@@ -34,7 +34,7 @@ import { frameActionDefinition } from "../instruction-graph-ownership";
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
 import { alternateNegativeMealNominal, type HpsgEventSelection } from "./event-constituents";
 import { eventExpressionPartsAt, eventOffsetQuantityAt, licensesTrailingEventOffset, mealRelationFromToken, relatedEventTimingExpression } from "./event-lexicon";
-import { parseClockToken, coordinationConnectorKind, EVENT_OFFSET_UNRESOLVED_CONNECTORS, normalizeTokenLower, pairedDoseSiteMarker } from "./lexical-classes";
+import { terminalClockStop, parseClockToken, coordinationConnectorKind, EVENT_OFFSET_UNRESOLVED_CONNECTORS, normalizeTokenLower, pairedDoseSiteMarker } from "./lexical-classes";
 import { closesCoordinatedIndication, pendingRepeatIndication, MEDICATION_PURPOSE_RULE } from "./rules/prn-rules";
 import { closedClockChoiceOperand, cadenceBoundaryNominalAt, durationNominalAt, pendingOccurrenceExtent, boundedAuthoredActivity, relativeAdministrationIntervalSign, timeOfDayRule, weekdayNominalAt, closedWeekdayPositionTail } from "./rules/timing-rules";
 
@@ -1540,6 +1540,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly pendingProcedureAdjunctEnd?: number;
   /** Original Time argument occurrence and value: the receiving Clock must match both. */
   readonly localClockIdentity?: string;
+  readonly localClockStop?: true;
   readonly pendingSiteHead?: AdviceFrame;
   readonly amountOwner?: TextRange & {
     readonly siteHead?: AdviceFrame;
@@ -3194,7 +3195,11 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   if (!action && !site && !head.method && !head.dose && timing?.timeOfDay?.length && valence.temporal?.clocks?.length === 1) {
     const clock = valence.temporal.clocks[0];
     const identity = clock.arguments && clockArgumentIdentity(clock.arguments, 0, clock.values);
-    if (identity) result = withLocalClockIdentity(result, identity);
+    if (identity) {
+      result = withLocalClockIdentity(result, identity);
+      if (clock.sourceRange.end === lastSource && terminalClockStop(sign.tokens, clock.sourceRange))
+        result = { ...result, localClockStop: true, key: result.key + "|clock-stop", countFreeKey: result.countFreeKey + "|clock-stop" };
+    }
   }
   if (calendarExclusion) return calendarExclusionSource(result);
   if (!head.method && !head.dose && !site && !valence.prn && !action &&
@@ -3769,6 +3774,13 @@ function signedMeasuredCalendarOperand(sign: HpsgSign): ScalarUnificationConstra
     selectedDirectiveClosure(sign).closed ? signedAlternativeScope(calendar, "governor") : calendar;
 }
 
+function pendingMeasuredClock(target: ScalarUnificationConstraint, time: AdviceArgument, values: readonly string[]) {
+  const id = clockArgumentIdentity([time], 0, values);
+  const selected = id ? withLocalClockIdentity(target, id) : target;
+  const key = selected.key + "|withholding-clock";
+  return { ...selected, calendarHold: "open", pendingWithholdClock: true, key, countFreeKey: key } as const;
+}
+
 /** The original signed directive can receive a clinical predicate without
  * a Dose. Require its entire selected Action to be present in this source. */
 function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | undefined {
@@ -3820,8 +3832,9 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
     const open = scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
       cont.clauseKind, 1, owned, true, sign.tokens.length, false, undefined, pendingCalendar.span.end, "target");
     if (targeted) return calendarState(open, "targeted", undefined, !!hold.target.site && !dose ? pendingCalendar.span.start : undefined);
-    const key = open.key + (clockTarget ? "|withholding-clock" : "|calendar-hold");
-    return { ...open, calendarHold: "open", pendingWithholdClock: clockTarget ? true : undefined,
+    if (clockTarget) return pendingMeasuredClock(open, pendingCalendar, hold.target.timeOfDay!);
+    const key = open.key + "|calendar-hold";
+    return { ...open, calendarHold: "open",
       key, countFreeKey: key };
   }
   if (dose) {
@@ -3852,7 +3865,7 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
   const high = sign.tokens[sign.tokens.length - 1].sourceEnd;
   if (selectedActionOrigin(directives[0].frame) !== selectedActionOrigin(action) ||
       action.span.start !== sign.tokens[0].sourceStart || action.span.end < high) return;
-  let pendingEnd: number | undefined, pendingSignedDay = false;
+  let pendingEnd: number | undefined, pendingTime: AdviceArgument | undefined, pendingSignedDay = false;
   if (action.span.end > high) {
     for (const argument of action.args) {
       const span = argument.span;
@@ -3860,6 +3873,7 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
       if (pendingEnd !== undefined || argument.role !== AdviceArgumentRole.Time ||
           span.start < high || span.end !== action.span.end) return;
       pendingEnd = span.end;
+      pendingTime = argument;
       pendingSignedDay = !!dose && action.polarity === AdvicePolarity.Negate &&
         action.force === AdviceForce.Warning && argument.relation === AdviceRelation.On &&
         isWeekdayTimeArgument(argument) && !hold.adviceOnly && !hold.target.hasUnconsumedSource &&
@@ -3885,9 +3899,8 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
       const key = target.key + "|pending-signed-day";
       return { ...target, calendarHold: "open", measuredProhibition: ProhibitionSlot.Head, key, countFreeKey: key };
     }
-    if (!target.signedNegative || !hold.target.timeOfDay?.length) return;
-    const key = target.key + "|withholding-clock";
-    return { ...target, calendarHold: "open", pendingWithholdClock: true, key, countFreeKey: key };
+    if (!target.signedNegative || !pendingTime || !hold.target.timeOfDay?.length) return;
+    return pendingMeasuredClock(target, pendingTime, hold.target.timeOfDay);
   }
   if (hold.frame.predicate.semanticClass === "withhold-administration" && !hold.adviceOnly && !action.polarity) {
     const key = target.key + "|measured-withhold-target";
@@ -4424,7 +4437,10 @@ function composeScalarConstraintFields(
   }
   if (left.calendarHold === "open" || left.calendarHold === "targeted" || left.calendarHold === "marked") {
 
-    if (left.pendingEnd !== sourceEnd || right.members || !right.schedule || right.route || right.prn ||
+    // Only the selected Time can carry its own unit stop past the Action.
+    const stopped = left.pendingWithholdClock && right.localClockStop && left.localClockIdentity &&
+      left.localClockIdentity === right.localClockIdentity;
+    if (left.pendingEnd !== sourceEnd && !stopped || right.members || !right.schedule || right.route || right.prn ||
         right.cycle || right.type !== "head-marker-phrase" && right.type !== "schedule-sign" && right.type !== "clause-sign") return;
     const schema = selectSchema(left.traits, right.traits, undefined, undefined, false);
     if (schema?.construction.operation !== "unify" || schema.motherType !== "clause-sign") return;
