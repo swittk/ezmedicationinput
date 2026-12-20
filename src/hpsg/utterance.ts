@@ -25588,6 +25588,7 @@ interface InstructionTextObservation extends HpsgActiveConstraint {
   readonly featureBound: number;
   readonly courseEnd?: TextRange;
   readonly courseEndPrefix?: TextRange;
+  readonly resultDestination?: TextRange;
   readonly courseLink?: TextRange;
   readonly separatedText?: TextRange;
   readonly textEvidence?: TextRange;
@@ -26153,8 +26154,12 @@ interface DetachedAmountObservation extends HpsgActiveConstraint {
 function detachedAmountObservation(sign: HpsgSign): DetachedAmountObservation | undefined {
   const { head, valence, cont, nonlocal } = sign.synsem;
   const dose = head.dose, binding = dose?.actionBinding, range = binding?.argument.span;
-  if (!dose || !binding || !range || binding.preparation ||
-      binding.argument.role !== AdviceArgumentRole.Amount) return;
+  if (!dose || !binding || !range || binding.argument.role !== AdviceArgumentRole.Amount) return;
+  // A starting Amount and final volume are distinct arguments of one
+  // preparation. Never expose the starting value as a literal dose.
+  if (binding.preparation && (binding.preparation !== "amount" || binding.administration ||
+      !binding.frame.args.some(arg => arg.role === AdviceArgumentRole.Destination &&
+        arg.relation === AdviceRelation.To && arg.quantity && arg.span && arg.span.start >= range.end))) return;
   const measured = binding.nominal ? selectedMeasuredAmountNominal(sign) : undefined;
   const measuredNominal = measured?.extent, observed = measuredNominal ?? range;
   const methodHeadEnd = measured?.headEnd;
@@ -26181,7 +26186,10 @@ function detachedAmountObservation(sign: HpsgSign): DetachedAmountObservation | 
     !dose.defaulted && !dose.unresolvedAmount && !dose.clinicalQuantity &&
     !dose.divisionCount && !dose.occurrenceMaximum && Number.isFinite(dose.value) &&
     dose.value === quantity.value ? dose.comparator + ":" + dose.value + ":" + dose.unit : undefined;
-  if (value === undefined && !intervalKey && !comparisonKey) return;
+  const preparationKey = binding.preparation && quantity?.value !== undefined &&
+    quantity.value === dose.value && dose.unit === quantity.unit && !dose.comparator && !dose.range
+    ? "preparation:" + dose.value + ":" + dose.unit : undefined;
+  if (value === undefined && !intervalKey && !comparisonKey && !preparationKey) return;
   const owner = binding.administration ?? binding.frame;
   const ownerRange = owner.span;
   const directObjectEnd = measuredNominal ? undefined : selectedDoseObjectEnd(owner, binding.argument);
@@ -26194,7 +26202,7 @@ function detachedAmountObservation(sign: HpsgSign): DetachedAmountObservation | 
   return { stage: "detached-amount", doseRange: range, literalAmount: value, directObjectEnd, precedingSite,
     interval: intervalKey && interval?.low !== undefined && interval.high !== undefined
       ? { low: interval.low, high: interval.high } : undefined, ownerRange, measuredNominal, methodHeadEnd,
-    key: "utterance-detached-amount:" + range.start + ":" + range.end + ":" + (intervalKey ?? comparisonKey ?? value) +
+    key: "utterance-detached-amount:" + range.start + ":" + range.end + ":" + (intervalKey ?? comparisonKey ?? preparationKey ?? value) +
       ":" + ownerRange.start + ":" + ownerRange.end + (measuredNominal ?
         ":nominal:" + observed.start + ":" + observed.end + ":" + methodHeadEnd :
         directObjectEnd !== undefined ? ":object:" + directObjectEnd : "") +
@@ -26471,6 +26479,14 @@ function closedInstructionReceiving(context: HpsgClauseContext,
   source: ScalarUnificationConstraint | GuardedScalarConstraint | undefined,
   left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint,
   start: number, split: number, end: number): ScalarAdministrationReceivingRead | null | undefined {
+  // The selected Result already identifies this adjacent destination
+  // volume. Its bare or marked nominal offers no administration slot.
+  if (source && !source.members && source.traits & SIGN_TRAIT_BITS.dose &&
+      right.stage === "instruction-text" && right.resultDestination &&
+      right.resultDestination.end === context.tokens[split - 1].sourceEnd) {
+    const nominal = left.stage === "scalar-source" && left.source.type === "head-marker-phrase" ? start + 1 : start;
+    if (nominal < split && right.resultDestination.start === context.tokens[nominal].sourceStart) return null;
+  }
   // The signed head can receive its overt OR without becoming a Dose or
   // losing its already selected restriction. Only its original peer can
   // discharge the now marked operand.
@@ -30926,16 +30942,21 @@ export function utteranceCurrentQuery(
       }
       if (sign.type === "instruction-sign") {
         const rule = evidenceAt(sign, 0)?.rule;
-        let selectedResult = false;
+        let selectedResult = false, destination: TextRange | undefined;
         if (rule === "hpsg.lex.action.resultComplement" && valence.instructionActions?.length === 1)
-          for (const arg of valence.instructionActions[0].args)
+          for (const arg of valence.instructionActions[0].args) {
+            if (arg.role === AdviceArgumentRole.Destination && arg.relation === AdviceRelation.To && arg.quantity)
+              destination = arg.span;
             if (arg.role === AdviceArgumentRole.Result && arg.relation === AdviceRelation.Until &&
-                arg.span?.end === sign.tokens[sign.tokens.length - 1].sourceEnd) { selectedResult = true; break; }
+                arg.span?.end === sign.tokens[sign.tokens.length - 1].sourceEnd) selectedResult = true;
+          }
         const directEnd = directCourseResultRange(sign);
         if (directEnd || rule === "hpsg.lex.instruction.openEndedCourseCondition" || selectedResult) {
           const courseEnd = directEnd ?? { start: sign.tokens[0].sourceStart, end: sign.tokens[sign.tokens.length - 1].sourceEnd };
-          return { stage: "instruction-text", courseEnd, key: "instruction-course-end:" + rule + ":" +
-            courseEnd.start + ":" + courseEnd.end, featureBound: 1 };
+          const resultDestination = selectedResult ? destination : undefined;
+          return { stage: "instruction-text", courseEnd, resultDestination, key: "instruction-course-end:" + rule + ":" +
+            courseEnd.start + ":" + courseEnd.end + (resultDestination
+              ? ":destination:" + resultDestination.start + ":" + resultDestination.end : ""), featureBound: 1 };
         }
       }
       if (sign.type === "instruction-sign" && valence.patientInstruction?.text &&

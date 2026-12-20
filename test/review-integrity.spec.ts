@@ -7215,6 +7215,20 @@ describe("instruction quantities and typed temporal complements", () => {
     const parsed = parseSig(source);
     return [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))];
   }
+  it("keeps the dilution amount, water and target volume on the same action", () => {
+    const source = "Dilute 1 mL with water to 10 mL.";
+    for (const input of forms(source)) {
+      const course = importCanonicalCourse(input);
+      const actions = course.stages[0].administrations[0].syntax!.instructionGraph!.actions;
+      expect(actions).toHaveLength(1);
+      expect(actions[0].args).toMatchObject([
+        { role: AdviceArgumentRole.Amount, quantity: { value: 1, unit: "mL" } },
+        { role: AdviceArgumentRole.Substance, relation: AdviceRelation.With, conceptId: "water" },
+        { role: AdviceArgumentRole.Destination, relation: AdviceRelation.To, quantity: { value: 10, unit: "mL" } }
+      ]);
+      expect(course.instruction).toBe(source);
+    }
+  });
   it.each(["0.5 - .75mL", ".5–.75 mL", "0.5-0.75 mL"])("keeps lexer-owned range values in a dilution amount: %s", amount => {
     const source = `Dilute ${amount} to 10 mL.`;
     for (const input of forms(source)) {
