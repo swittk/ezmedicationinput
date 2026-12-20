@@ -9593,7 +9593,7 @@ export function instructionActionLexicalCandidates(
     let indicatedAmount: { complete: NonNullable<typeof completedValence>; end: number } | undefined;
     let alternativeResultEnd: number | undefined;
     let repeatedNoun: { end: number; labels?: Record<string, string> } | undefined;
-    let measuredRepeat: ReturnType<typeof buildActionFrame>;
+    let elapsedRepeatCandidate: ReturnType<typeof buildActionFrame>;
     let measuredReference: AdviceArgument | undefined;
     let referenceCadence: AdviceArgument | undefined;
     // An Action can itself supply a governed Activity nominal. A bare
@@ -11156,25 +11156,22 @@ export function instructionActionLexicalCandidates(
       if (definition.semanticClass === "repeat" && prefix?.polarity !== AdvicePolarity.Negate &&
           MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(key(parts[index])) && index > argumentStart) {
         const limit = maximumConstituentAt({ tokens: parts, options, limit: end }, index);
-        // A measured direct nominal licenses a second lexical
+        // A closed elapsed complement licenses a second lexical
         // reading before a generic count. Keep the original reading
         // as well. Only the selected daughters can resolve the scope.
-        const measure = limit?.kind === "occurrence" && limit.occurrenceScope === "generic" &&
-          limit.headStart + limit.tokens.length === end &&
-          (definition.acceptsAmount || definition.acceptsAmount === undefined && !definition.definesDose)
-          ? medicationAmountAt({ tokens: parts, options, limit: index }, argumentStart) : undefined;
-        if (limit?.kind === "occurrence" && (limit.occurrenceScope === "medication" || measure?.unit)) {
+        const genericLimit = limit?.kind === "occurrence" && limit.occurrenceScope === "generic" &&
+          limit.headStart + limit.tokens.length === end;
+        if (limit?.kind === "occurrence" && (limit.occurrenceScope === "medication" || genericLimit)) {
           const stop = semanticArgumentBounds(parts, argumentStart, index).endExclusive;
           const complete = buildActionFrame(parts, start, stop, argumentStart, sourceText, 0, 0,
             options, prefix, undefined, undefined, elapsed, match);
           const args = complete?.frame.args, time = args?.[args.length - 1];
           if (args && time && isElapsedRepeatReference(time) && time.span?.end === parts[stop - 1].sourceEnd) {
             const nominal = args.length === 2 ? args[0] : undefined;
-            const exact = measure && nominal?.span?.start === parts[argumentStart].sourceStart &&
-              nominal.span.end === parts[measure.end - 1].sourceEnd;
-            if (exact && (nominal.role === AdviceArgumentRole.Object && !hasAdviceArgumentFacts(nominal) ||
-                nominal.role === AdviceArgumentRole.Amount && nominal.quantity?.unit)) measuredRepeat = complete;
-            if (!measure) {
+            if (genericLimit && (args.length === 1 ||
+                nominal && (nominal.role === AdviceArgumentRole.Object && !hasAdviceArgumentFacts(nominal) ||
+                  nominal.role === AdviceArgumentRole.Amount && nominal.quantity?.unit))) elapsedRepeatCandidate = complete;
+            if (!genericLimit) {
               completedValence = complete;
               end = stop;
               break;
@@ -11765,8 +11762,8 @@ export function instructionActionLexicalCandidates(
     }
     if (measuredTimeBeforeEllipsis && measuredTimeBeforeEllipsis.frame.span.end < built.frame.span.end)
       candidates.push(measuredTimeBeforeEllipsis);
-    if (measuredRepeat && measuredRepeat.frame.span.end < built.frame.span.end)
-      candidates.push(measuredRepeat);
+    if (elapsedRepeatCandidate && elapsedRepeatCandidate.frame.span.end < built.frame.span.end)
+      candidates.push(elapsedRepeatCandidate);
     if (measuredAccompaniment && measuredAccompaniment.end < end) {
       const { start: from, end: to } = measuredAccompaniment;
       const { frame } = built, { args } = frame;

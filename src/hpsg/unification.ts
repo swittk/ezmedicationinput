@@ -11675,11 +11675,21 @@ function dependentRepeatGuard(
     fullText: context.sourceText(Math.min(sourceStart, targetStart), Math.max(sourceEnd, targetEnd)),
     predicateDaughter: guard, safety: !!intrinsicActionDirective(target.frame)?.safetyScopeTarget
   };
+  const schedule = right.head.schedule;
+  const constraints = right.valence.temporal?.constraints;
+  // Only a separate medication ceiling survives outside the guarded action.
+  const bound = constraints?.length === 1 ? constraints[0] : undefined;
+  const range = schedule?.sourceRanges?.length === 1 ? schedule.sourceRanges[0] : undefined;
+  const limit = bound && !bound.owner && bound.occurrenceScope === "medication" &&
+    (bound.value.countMax !== undefined || bound.value.occurrenceCap !== undefined) &&
+    range && range.start === bound.sourceRange.start && range.end === bound.sourceRange.end
+      ? schedule : undefined;
   const scope: HpsgScopedAdministrationFeature = {
-    condition, head: right.head, site: right.valence.site, instructions: right.valence.instructions,
-    patientInstruction: right.valence.patientInstruction
+    condition, head: limit ? { ...right.head, schedule: undefined } : right.head, site: right.valence.site,
+    instructions: right.valence.instructions, patientInstruction: right.valence.patientInstruction
   };
-  return { ...right, head: {}, valence: { ...right.valence, prn: undefined, temporal: undefined,
+  return { ...right, head: limit ? { schedule: limit } : {}, valence: { ...right.valence, prn: undefined,
+    temporal: limit ? right.valence.temporal : undefined,
     site: undefined, instructions: scopedInstruction(condition, right, actions, scope),
     patientInstruction: condition.safety ? right.valence.patientInstruction : { text: condition.fullText } },
     cont: { ...right.cont, scopedAdministrations: [scope] } };

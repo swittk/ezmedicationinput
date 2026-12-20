@@ -17939,8 +17939,10 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
           (successors ??= new Set()).add(sign.span.end);
         }
         const need = sign?.type === "prn-sign" ? sign.synsem.valence.prn : condition?.prnReading;
-        if (sign && need?.enabled && sign.span.end < context.limit)
+        if (sign && need?.enabled && sign.span.end < context.limit) {
           (repeatEdges ??= new Set()).add(sign.span.end);
+          if (sign.type === "prn-sign" && successors?.has(start)) successors.add(sign.span.end);
+        }
         if (frame?.predicate.semanticClass === "repeat" && (!start && !frame.args.length || repeatEdges?.has(start)))
           (repeatHeads ??= new Set()).add(start);
         if (sign?.type === "connector-sign") {
