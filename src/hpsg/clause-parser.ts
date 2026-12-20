@@ -14133,7 +14133,7 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
     const closed = closedIndependentDirective(context, starts, start, end, plan);
     if (!closed) return;
     const owner = selectedActionOrigin(closed.synsem.valence.instructionActions![0]);
-    return { members: [owner], separators, polarity: AdvicePolarity.Negate, owners: new Set([owner]), links, closed, tail: undefined } as const;
+    return { members: [owner], separators, polarity: AdvicePolarity.Negate, owners: new Set([owner]), links, closed, localCadence: true, tail: undefined } as const;
   };
   // A registered preposed Time can have its own local delimiter.
   // The same native modifier and Action must close before using the
@@ -14164,7 +14164,7 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
   if (fronted) {
     const owner = selectedActionOrigin(fronted.synsem.valence.instructionActions![0]);
     return { members: [owner], separators, polarity: AdvicePolarity.Negate, owners: new Set([owner]),
-      links, closed: fronted, tail: undefined, frontedTime: true as const } as const;
+      links, closed: fronted, localCadence: false, tail: undefined, frontedTime: true as const } as const;
   }
   let lexical: HpsgSign | undefined;
   const span = { start: context.tokens[start].sourceStart, end: context.tokens[end - 1].sourceEnd };
@@ -14181,8 +14181,10 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
   }
   if (lexical) {
     const action = lexical.synsem.valence.instructionActions![0], owner = selectedActionOrigin(action);
+    const time = action.args[action.args.length - 1];
+    const localCadence = !!time?.authoredPhrase && isCadenceArgument(time) && time.span?.end === action.span.end;
     return { members: [owner], separators, polarity: AdvicePolarity.Negate, owners: new Set([owner]), links,
-      closed: lexical, tail: undefined } as const;
+      closed: lexical, localCadence, tail: undefined } as const;
   }
   let at = start;
   for (;;) {
