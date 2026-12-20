@@ -143,10 +143,12 @@ it("never rejects a valid original guarded two-Site combination", () => {
       sign.synsem.cont.coordinationMarker?.coordination === (link === "and " ? "conjunction" : "disjunction"));
     if (link) right = required(UNIFY_ADJACENT.combine(context, required(marker), right));
     const incompatible = incompatibleProcedureSites(left, right);
-    expect(incompatible).toBe(!guard && (link === "" || link === "or "));
+    expect(incompatible).toBe(!guard && link === "");
     const combined = UNIFY_ADJACENT.combine(context, left, right);
     if (incompatible) expect(combined).toBeUndefined();
-    if (!guard && link === "and ") {
+    if (!guard && (link === "and " || link === "or ")) {
+      expect(required(combined).synsem.valence.instructionCoordinations?.map(edge => edge.coordination))
+        .toEqual([link === "and " ? "conjunction" : "disjunction"]);
       const actions = required(combined).synsem.valence.instructionActions!;
       expect(actions.map(action => action.args.find(arg => arg.role === "site")?.text)).toEqual(["hands", "skin"]);
       expect(combined!.synsem.valence.site?.actionOwner).toBe(actions[1]);
