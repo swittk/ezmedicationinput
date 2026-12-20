@@ -1,5 +1,5 @@
 import { literalPortKey } from "./port-key";
-import { closedOperand as closed, closedLocalSiteQualifier, closedScope, closedValence, closedWithholding } from "./operand-closure";
+import { closedOperand as closed, closedLocalSiteQualifier, closedScope, closedScopeMarker, closedValence, closedWithholding } from "./operand-closure";
 import { retainSiteNominalWording } from "./argument-presentation";
 import {
   preserveSelectedActionOrigin, selectedActionOrigin, selectedActionPredecessor
@@ -30579,6 +30579,19 @@ function carriedScopePredicateObservation<T extends UtteranceCurrent | Utterance
   return undefined;
 }
 
+/** A closed standalone warning supplies no relation to consume a marked
+ * cadence. The original adjunct operation requires a closed scope. */
+function openCadenceBeforeWarning(active: HpsgActiveConstraint | undefined,
+  left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint): boolean {
+  const state = active as UtteranceConstraint | undefined;
+  if (left.stage !== "scalar-source" || left.receiving?.kind !== "scalar-modifier" ||
+      !left.receiving.cadenceRange || right.stage !== "scalar-source" || !right.source.warningPredicateTarget ||
+      !state || !isConstructedUtterance(state) || state.pending || state.members !== 1) return false;
+  const marker = left.receiving.coordinationMarker;
+  return !!marker?.sourceRange && left.receiving.cadenceRange.end <= marker.sourceRange.start &&
+    !closedScopeMarker(marker);
+}
+
 export function utteranceCurrentQuery(
   independentActions: HpsgRestrictedProduction<HpsgClauseContext>,
   utteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>,
@@ -30992,6 +31005,7 @@ export function utteranceCurrentQuery(
 
 
       if (producer === utteranceProduction) {
+        if (openCadenceBeforeWarning(active, left, right)) return undefined;
         // A left scalar adjunct without an Action member does not add or
         // replace the sole member of a constructed utterance.
         const scalarAdjunct = left.stage === "detached-amount" ||
@@ -31276,6 +31290,7 @@ export function utteranceCurrentQuery(
 
 
       if (producer === utteranceProduction) {
+        if (openCadenceBeforeWarning(active, left, right)) return undefined;
         const calendarScope = selectedCalendarScopeObservation(active);
         if (calendarScope) return calendarScope;
         // A predicate beyond an explicitly recorded separate conjunction

@@ -24,16 +24,19 @@ export function closedWithholding(sign: HpsgSign | NativeUnificationSource): boo
   }
   return true;
 }
-// None of these open slots can be discharged by selecting the calendar
-// targets or by inheriting a dose owner after local scope composition.
-export function closedScope(s: HpsgSynsem, selected?: HpsgInstructionRelationMarker): boolean {
-  const marker = s.cont.coordinationMarker;
+export function closedScopeMarker(marker: HpsgSynsem["cont"]["coordinationMarker"],
+  selected?: HpsgInstructionRelationMarker): boolean {
   // A local delimiter has both relation and coordination projections. It is
   // consumed once, only by the construction selecting its own original span.
   const consumed = !!selected?.implicit && selected.kind === AdviceRelation.Then &&
     !!marker?.implicit && marker.coordination === "conjunction" &&
     marker.sourceRange?.start === selected.sourceRange.start && marker.sourceRange.end === selected.sourceRange.end;
-  return !s.nonlocal?.scopeRequirements?.length && (!marker || consumed) &&
+  return !marker || consumed;
+}
+// None of these open slots can be discharged by selecting the calendar
+// targets or by inheriting a dose owner after local scope composition.
+export function closedScope(s: HpsgSynsem, selected?: HpsgInstructionRelationMarker): boolean {
+  return !s.nonlocal?.scopeRequirements?.length && closedScopeMarker(s.cont.coordinationMarker, selected) &&
     !s.valence.opaqueInstruction && !s.valence.instructionCondition && !s.valence.maximumBound &&
     !s.valence.instructionSiteEllipsis && (!s.cont.eventSyntax || s.cont.eventSyntax.kind === "phrase");
 }

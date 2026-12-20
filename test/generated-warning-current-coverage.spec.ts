@@ -5,6 +5,8 @@ describe("generated warning current row coverage", () => {
   it.each([
     "รับประทาน 1 เม็ด วันละ 2 ครั้ง หลีกเลี่ยงแอลกอฮอล์",
     "Take 1 tablet twice daily; avoid alcohol",
+    "Take 1 tablet twice daily and avoid alcohol.",
+    "กิน 1 เม็ดวันละ 2 ครั้ง และหลีกเลี่ยงแอลกอฮอล์.",
     "รับประทาน 1 เม็ด วันละ 2 ครั้ง ห้ามดื่มแอลกอฮอล์"
   ])("retains one complete warning through native and fresh wire views: %s", source => {
     const parsed = parseSig(source);
