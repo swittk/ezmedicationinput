@@ -2644,6 +2644,24 @@ function signedSentenceOperand(sign: HpsgSign, context: HpsgClauseContext): bool
 }
 
 function exclusivelyAdjunct(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign): boolean {
+  const tail = right.synsem.cont.utterance, pending = tail?.pending;
+  if (tail && pending?.kind === "independent" && pending.implicit && !pending.condition) {
+    const next = tail.members[0], connector = connectiveSigns.get(pending);
+    if (connector && next?.synsem.valence.instructionConditionAntecedents?.length &&
+        next.synsem.valence.instructionActions?.[0]?.predicate.semanticClass !== "observe") {
+      const recipient = memberSigns.get(next);
+      if (recipient && selectedClauseAdjunct(connector, recipient, context) &&
+          !closedIndependentProcedure(recipient, context) &&
+          !independentClosedWarningBody(connector, recipient, context) && independentDirectiveSentence(recipient, context)) {
+        // A condition alone does not detach advice from a medication. A preceding
+        // independently guarded action, however, is not a medication recipient.
+        // Decide only after the real preceding clause has joined the delimiter.
+        const members = left.synsem.cont.utterance?.members;
+        const before = members?.length ? memberSigns.get(members[members.length - 1]) : left;
+        if (!before?.synsem.valence.instructionConditionAntecedents?.length || !independentDirectiveSentence(before, context)) return true;
+      }
+    }
+  }
   if (!selectedClauseAdjunct(left, right, context) || independentClosedWarningBody(left, right, context)) return false;
   // The delimiter can attach this procedure to a measured recipient. Its
   // independently closed Action is still a valid next procedure or phase.
@@ -2652,7 +2670,6 @@ function exclusivelyAdjunct(context: HpsgClauseContext, left: HpsgSign, right: H
   // condition alone does not detach advice from its medication.
   const link = utteranceLink(left);
   if (link?.kind === "independent" && link.implicit && !link.condition &&
-      right.synsem.valence.instructionActions?.[0]?.predicate.semanticClass === "observe" &&
       independentDirectiveSentence(right, context)) return false;
   // A complete local Day+Time is also a potential coordinated position.
   // Its earlier measured recipient decides whether it coalesces. Keep

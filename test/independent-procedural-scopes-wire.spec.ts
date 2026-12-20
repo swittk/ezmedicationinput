@@ -197,3 +197,31 @@ it.each([
     expect(rows[1].asNeeded).toBeFalsy();
   }
 });
+
+it.each([
+  ["If irritated, clean skin. If redness develops, wash hands. If needed, rinse the eye.", ["clean skin", "wash hands", "rinse the eye"], ["irritated", "redness develops", "needed"]],
+  ["If flagstone, wash hands. If sapphire, clean skin.", ["wash hands", "clean skin"], ["flagstone", "sapphire"]]
+] as const)("retains each guarded sentence before a separate measured instruction: %s", (prefix, actions, guards) => {
+  const source = prefix + " Take 1 tablet by mouth daily";
+  const p = parseSig(source, { symptomMap: {
+    first: { text: "stone", aliases: ["flagstone"], coding: { system: "urn:test:scope", code: "stone" } },
+    second: { text: "gem", aliases: ["sapphire"], coding: { system: "urn:test:scope", code: "gem" } }
+  } });
+  expect(p.meta.leftoverText).toBeUndefined();
+  for (const wire of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)]) {
+    const rows = importCanonicalCourse(structuredClone(wire)).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(actions.length + 1);
+    for (let i = 0; i < actions.length; i++) {
+      const graph = rows[i].syntax?.instructionGraph;
+      expect(graph?.actions.map(a => source.slice(a.span.start, a.span.end))).toEqual([actions[i]]);
+      expect(graph?.relations?.map(r => [r.kind, r.toActionIndex, r.condition?.text])).toEqual([["if", 0, guards[i]]]);
+      if (guards[0] === "flagstone") expect(graph?.relations?.[0].condition?.coding?.code).toBe(i === 0 ? "stone" : "gem");
+      expect(rows[i].amounts).toBeUndefined();
+    }
+    const dose = rows[actions.length];
+    expect(dose.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(dose.route?.coding?.[0].code).toBe("26643006");
+    expect(dose.schedule?.recurrence?.frequency).toBe(1);
+    expect(dose.asNeeded).toBeFalsy();
+  }
+});
