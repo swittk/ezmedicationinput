@@ -301,3 +301,45 @@ it("retains a registered Time noun and the complete numeric cadence suffix", () 
     expect(() => nextDueDosesDetailed(wire, query)).toThrowError(conflict);
   }
 });
+
+const providerTimeLexicon = {
+  wardbell: { code: "ward-bell", display: "Ward bell", role: AdviceArgumentRole.Time, eventTiming: EventTiming.Breakfast },
+  restbell: { code: "rest-bell", display: "Rest bell", role: AdviceArgumentRole.Time, eventTiming: EventTiming.Dinner }
+};
+
+it.each(["once daily", "1 time daily"])("keeps the complete %s count after two declared Time nouns", count => {
+  const phrase = "30 minutes before wardbell 15 minutes after restbell";
+  const parsed = parseSig("Take 1 tablet " + phrase + " " + count, { instructionConceptMap: providerTimeLexicon });
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  expect(parsed.warnings.filter(warning => warning.includes(code))).toHaveLength(1);
+  for (const wire of views(parsed)) {
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].amounts?.[0].quantity.value).toBe(1);
+    expect(rows[0].schedule?.recurrence).toMatchObject({ frequency: 1, anchors: ["ACM", "PCV"] });
+    expect(rows[0].schedule?.recurrence?.offset).toBeUndefined();
+    expect(rows[0].schedule?.code?.text).toBe(phrase);
+    expect(() => nextDueDosesDetailed(wire, query)).toThrowError(conflict);
+    expect(() => calculateTotalUnits({ ...query, dosage: wire })).toThrowError(conflict);
+  }
+});
+
+it.each([" ", "; "])("publishes each authored provider offset with an independently valid count and %j delimiter", delimiter => {
+  const parsed = parseSig("Take 1 tablet 30 minutes before wardbell" + delimiter + "15 minutes after restbell 2 times daily", {
+    instructionConceptMap: providerTimeLexicon
+  });
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  expect(parsed.warnings.some(warning => warning.includes(code))).toBe(false);
+  for (const wire of views(parsed)) {
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => [row.amounts?.[0].quantity.value, row.schedule?.recurrence?.frequency,
+      row.schedule?.recurrence?.anchors, row.schedule?.recurrence?.offset]))
+      .toEqual([[1, 1, ["ACM"], 30], [1, 1, ["PCV"], 15]]);
+    const at = { ...query, eventClock: { ACM: "08:00", PCV: "18:00" }, limit: 4 };
+    expect(nextDueDosesDetailed(wire, at).map(dose => dose.time)).toEqual([
+      "2027-01-02T07:30:00+00:00", "2027-01-02T18:15:00+00:00",
+      "2027-01-03T07:30:00+00:00", "2027-01-03T18:15:00+00:00"
+    ]);
+    expect(calculateTotalUnits({ ...at, dosage: wire }).totalUnits).toBe(2);
+  }
+});

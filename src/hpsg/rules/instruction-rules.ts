@@ -10,7 +10,7 @@ import { ingredientUnitPeriod } from "./product-strength";
 import { hasOpenInstructionDirective } from "../action-directives";
 import { intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, otherwiseConditionMarkerAt } from "../constructions";
 import { precedingMedicationAmountEnd, quantityTokenAvailable, plainClinicalNumberAt, doseUnitIndexAfter } from "../quantity-lexicon";
-import { eventComplementCandidatesAt, opaqueNominalWord } from "../event-constituents";
+import { completeNominalCadence, eventComplementCandidatesAt, opaqueNominalWord } from "../event-constituents";
 import { isMedicationDosageFormConcept } from "../../instruction-concept-terminology";
 import { selectedWithholdingDaughter, terminalWithholdingClock } from "./condition-rules";
 import { isFirstAdministrationReference } from "../../instruction-concept-terminology";
@@ -2247,14 +2247,21 @@ function workflowInstructionAt(
   }
 
   const temporalRelation = resolveActionRelationSurface(firstLower);
+  const directedTime = temporalRelation === AdviceRelation.Before || temporalRelation === AdviceRelation.After;
   const bodyTokens: Token[] = [];
-  for (; cursor < context.limit; cursor += 1) {
+  body: for (; cursor < context.limit; cursor += 1) {
     const token = context.tokens[cursor];
     if (!token || context.state.consumed.has(token.index)) {
       break;
     }
     const lower = normalizeTokenLower(token);
     if (bodyTokens.length > 1 && independentActivityMaximumAt(context, temporalRelation, first.index + 1, cursor)) break;
+    // A typed Time already completes this workflow wording. Let the
+    // actual adjacent recurrence keep its entire count and period.
+    if (directedTime && cursor > first.index + 1 && completeNominalCadence(context, cursor)) {
+      for (const sign of eventComplementCandidatesAt(context, first.index))
+        if (sign.span.end === cursor && sign.synsem.cont.eventSelections?.[0]?.representation === "schedule") break body;
+    }
     const previousLower = bodyTokens.length ? normalizeTokenLower(bodyTokens[bodyTokens.length - 1]) : "";
     const nextLower = context.tokens[cursor + 1] ? normalizeTokenLower(context.tokens[cursor + 1]) : "";
     const actionDefinition = resolveMedicationInstructionAction(lower, context.options);

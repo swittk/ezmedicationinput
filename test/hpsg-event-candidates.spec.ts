@@ -559,3 +559,20 @@ describe("selected shared-nominal relation alternatives", () => {
     }
   });
 });
+
+it("keeps both exact provider meanings when a longer declared Time actually overlaps a cadence spelling", () => {
+  const source = "after restbell once daily";
+  const options: ParseOptions = { instructionConceptMap: {
+    restbell: { code: "ordinary-rest-bell", display: "Ordinary rest bell", role: AdviceArgumentRole.Time, eventTiming: EventTiming.Dinner },
+    "restbell once": { code: "special-rest-bell", display: "Special rest bell", role: AdviceArgumentRole.Time, eventTiming: EventTiming.Lunch }
+  } };
+  const chart = eventChart(lexInput(source, options), undefined, options, source);
+  const meanings = new Map<string, EventTiming>();
+  for (const sign of chart.signs) for (const event of sign.synsem.cont.eventSelections ?? []) {
+    const argument = event.daughters[0]?.nominal.argument;
+    const when = event.timing?.schedule.when;
+    if (event.daughters.length === 1 && argument?.conceptId && when?.length === 1) meanings.set(argument.conceptId, when[0]);
+  }
+  expect(meanings.get("ordinary-rest-bell")).toBe(EventTiming["After Dinner"]);
+  expect(meanings.get("special-rest-bell")).toBe(EventTiming["After Lunch"]);
+});

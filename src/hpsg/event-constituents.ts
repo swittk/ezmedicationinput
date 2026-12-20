@@ -362,9 +362,9 @@ export function opaqueNominalWord(context: HpsgClauseContext, index: number): bo
       Boolean(actionMatchAt(context.tokens, index, context.options)));
 }
 
-/** A complete numeric recurrence selects this count and the following
- * period. An open accompaniment cannot keep only the count as a noun. */
-function accompanimentCount(context: HpsgClauseContext, start: number): boolean {
+/** A complete recurrence selects its count and period together.
+ * Already complete adjacent nominals must not consume its count alone. */
+export function completeNominalCadence(context: HpsgClauseContext, start: number): boolean {
   if (context.clinicalCache.maximumRangeTokenIndices?.has(context.tokens[start].index)) return false;
   const count = countFrequencyNominalAt(context, start);
   return !!count && count.end > start + 1 && count.end <= context.limit && !count.unresolved &&
@@ -555,6 +555,10 @@ export function eventNominalCandidates(context: HpsgClauseContext, start: number
     const modified = (priorRelation === AdviceRelation.Before || priorRelation === AdviceRelation.After) &&
       quantityTokenAvailable(context, adjective) && hasRouteMeaning(context.tokens[adjective]) &&
       opaqueNominalWord(context, adjective + 1);
+    const directedTime = priorRelation === AdviceRelation.Before || priorRelation === AdviceRelation.After;
+    let namedTimes: Set<number> | undefined;
+    if (directedTime) for (const nominal of result)
+      if (nominal.kind === "event" && nominal.event) (namedTimes ??= new Set()).add(nominal.end);
     for (let end = start; end < context.limit; end++) {
       if (modified && end === adjective) continue;
       if (!opaqueNominalWord(context, end)) break;
@@ -564,11 +568,11 @@ export function eventNominalCandidates(context: HpsgClauseContext, start: number
       // The open complement cannot stop inside an attested phase.
       // A registered shorter nominal already has its own daughter above.
       if (end + 1 < phaseEnd || result.some(nominal => nominal.end === end + 1)) continue;
-      // A complete accompaniment already ends at this cut. Its open
-      // fallback cannot absorb the count of an adjacent recurrence and
-      // leave only its period. Longer registered nouns were added above.
-      if (end > start && (priorRelation === AdviceRelation.With || priorRelation === AdviceRelation.Without) &&
-          accompanimentCount(context, end)) break;
+      // A complete accompaniment or executable Event already ends here.
+      // Its opaque fallback cannot absorb the next recurrence's count.
+      // Longer registered nouns are independent and were added above.
+      if (end > start && (priorRelation === AdviceRelation.With || priorRelation === AdviceRelation.Without ||
+          namedTimes?.has(end)) && completeNominalCadence(context, end)) break;
       result.push({ start, end: end + 1, kind: "opaque", lead, specificity: 0 });
     }
   }
