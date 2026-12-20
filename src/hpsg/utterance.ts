@@ -29920,7 +29920,7 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     const last = frontier && (frontier.clock ?? frontier.event);
     const selected = owner.constraints.pendingPositionChoiceEnd !== undefined
       ? last && last.end === owner.requiredTime?.end
-      : owner.clockRange && frontier?.clock && owner.directiveClosed && owner.selectedSiteRange && owner.boundCadence &&
+      : owner.clockRange && frontier && frontier.clock && owner.directiveClosed && owner.selectedSiteRange && owner.boundCadence &&
         owner.dimensions === (ScalarModifierDimension.Cadence | ScalarModifierDimension.Time);
     if (first && last && !(frontier.clock && frontier.event) && selected && link?.coordination === "disjunction" &&
         nativeCombinationStrategies.scheduledPositionRelation.run(first, last, link)?.kind === "choose")
