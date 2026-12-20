@@ -418,19 +418,32 @@ function closedMeasuredEvent(scalarEventAt: typeof scalarEventLookup, context: H
  * rule, not permission to hide its interior from the rest of the grammar.
  * A consumer must separately establish that it owns this entire frontier. */
 export function closedEventCoordination(scalarEventAt: typeof scalarEventLookup, context: HpsgClauseContext, rows: Rows, lo: number, hi: number,
-  rule: HpsgPhraseRule<HpsgClauseContext>, mode: "conjunction" | "disjunction", allowSingle = false): HpsgSign | undefined {
+  rule: HpsgPhraseRule<HpsgClauseContext>, mode: "conjunction" | "disjunction", allowSingle = false,
+  acceptsPostposed?: (end: number) => boolean,
+  inactiveMeasureReading?: (sign: HpsgSign, measure: HpsgSign) => boolean): HpsgSign | undefined {
   const terms: HpsgSign[] = [], links: HpsgSign[] = [];
-  let at = lo;
+  let at = lo, finish = hi;
   while (at < hi) {
     const row = rows[at];
     if (!row) return;
-    const measure = row.length === 1 ? row[0].sign : undefined;
+    let measure = row.length === 1 ? row[0].sign : undefined;
+    if (!measure && inactiveMeasureReading) {
+      for (const {sign} of row) if (sign?.synsem.cont.eventSyntax?.kind === "measure") {
+        if (measure) return;
+        measure = sign;
+      }
+      if (measure) for (const {sign} of row)
+        if (sign !== measure && (!sign || !inactiveMeasureReading(sign, measure))) return;
+    }
     const term = measure ? closedMeasuredEvent(scalarEventAt, context, rows, at, hi, rule, measure)
       : closedPlainEvent(scalarEventAt, context, rows, at, hi)?.term;
     if (!term) return;
     terms.push(term);
     at = term.span.end;
     if (at === hi) break;
+    // An independently proven right qualifier can use this exact
+    // frontier. The caller still invokes the actual registered receiver.
+    if (acceptsPostposed?.(at)) { finish = at; break; }
     let link: HpsgSign | undefined, twinEnd: number | undefined;
     for (const {sign} of rows[at] ?? []) {
       if (!sign) return;
@@ -448,10 +461,10 @@ export function closedEventCoordination(scalarEventAt: typeof scalarEventLookup,
     links.push(link);
     at = link.span.end;
   }
-  if (at !== hi) return;
+  if (at !== finish) return;
   if (!links.length) return allowSingle ? terms[0] : undefined;
   const group = closedCoordination(context, rule, terms, links);
-  return group?.span.start === lo && group.span.end === hi ? group : undefined;
+  return group?.span.start === lo && group.span.end === finish ? group : undefined;
 }
 
 /** Share a constituent, not a sentence verdict. All registered operations

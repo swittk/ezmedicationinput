@@ -2916,7 +2916,7 @@ function nominalSupply(nominal: HpsgEventNominal): number {
   return slots;
 }
 
-function positionedCadence(sign: HpsgSign): boolean {
+export function positionedCadence(sign: HpsgSign): boolean {
   const { head, valence, cont, nonlocal } = sign.synsem, schedule = head.schedule;
   return sign.type === "schedule-sign" && !cont.eventSyntax && !!valence.temporal?.independentFrequency &&
     !!schedule && schedule.frequency !== undefined && !schedule.when?.length && !schedule.timeOfDay?.length &&

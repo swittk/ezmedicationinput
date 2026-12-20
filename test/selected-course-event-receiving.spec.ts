@@ -441,3 +441,33 @@ it("gives same-span registered cadence readings their own whole Event interpreta
     expect(observed).toEqual(new Set([2, 1]));
   } finally { spy.mockRestore(); }
 });
+
+it("keeps postposed cadence outside the same sealed native Event frontier", () => {
+  const registration: ParseOptions = { instructionActionMap: {} };
+  for (let i = 0; i < 128; i++) registration.instructionActionMap!["other-postposed-action-" + i] = {
+    code: "other-" + i, display: "Unused", semanticClass: "prepare", procedural: true
+  };
+  const terms = ["15 minutes before breakfast", "20 minutes before lunch", "1 hour after dinner", "80 minutes after breakfast",
+    "15 minutes before bedtime", "50 minutes before dinner", "40 minutes after lunch", "90 minutes after dinner"];
+  const offsets = [15, 20, 60, 80, 15, 50, 40, 90];
+  let priorCounts: number[] | undefined;
+  for (const width of [2, 4, 8]) for (const options of [undefined, registration]) {
+    observations.length = 0;
+    const parsed = parseSig("Take 1 tablet " + terms.slice(0, width).join(" and ") + " " + width + " times daily for 5 days.", options);
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    const counts = [0, 0];
+    for (const observed of observations) {
+      counts[0] += observed.constructivePairs;
+      counts[1] += observed.requestActivationReads;
+    }
+    expect(counts[0]).toBeGreaterThan(0);
+    if (priorCounts) expect(counts).toEqual(priorCounts);
+    else priorCounts = counts;
+    for (const wire of wires(parsed)) {
+      const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+      expect(rows.map(row => [row.amounts?.[0].quantity.value, row.schedule?.recurrence?.frequency,
+        row.schedule?.recurrence?.offset, row.schedule?.recurrence?.courseLength?.value, row.choice]))
+        .toEqual(offsets.slice(0, width).map(offset => [1, 1, offset, 5, undefined]));
+    }
+  }
+}, 30000);

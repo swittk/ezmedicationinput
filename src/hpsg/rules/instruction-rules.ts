@@ -716,6 +716,34 @@ function durationPlan(context: HpsgClauseContext) {
   return plan;
 }
 
+function selectedDurationPause(context: HpsgClauseContext, plan: DurationPlan, input: DurationLicenses,
+  left: HpsgSign, right: HpsgSign, duration: AdviceArgument): Pause | undefined {
+  const heads = input.heads ??= durationHeads(left);
+  for (const { owner, start } of heads.get(duration) ?? []) {
+    const pause = plan.pause(context, owner, start);
+    if (pause && pause.duration.span.start === right.span.start && pause.duration.span.end === right.span.end) return pause;
+  }
+}
+function selectedMeasuredCourseDuration(target: HpsgSynsem, duration: AdviceArgument, intrinsic: boolean | undefined): boolean {
+  const method = target.head.method, binding = target.head.dose?.actionBinding;
+  return !!binding && !binding.preparation && !binding.administration &&
+    method?.headClass === "administration" && !method.procedureHead && !method.doseReference &&
+    intrinsic !== undefined && duration.role === AdviceArgumentRole.Duration &&
+    duration.relation === AdviceRelation.For && !target.head.schedule?.duration;
+}
+
+/** Does this lexical Duration introduce a clinical operation on the
+ * original owner, or only expose argument source already carried by it?
+ * Source certification uses exactly the same native effects as the rule. */
+export function procedureDurationTransportsOnly(context: HpsgClauseContext, owner: HpsgSign, reading: HpsgSign): boolean {
+  const duration = reading.synsem.valence.nominalArgument;
+  if (!duration?.quantity || !duration.span || owner.synsem.valence.instructionWithholding?.length) return false;
+  const plan = durationPlan(context), input = plan.input(owner), intrinsic = input.args.get(duration);
+  if (intrinsic === undefined) return !input.extension;
+  return !selectedMeasuredCourseDuration(owner.synsem, duration, intrinsic) &&
+    !(intrinsic && selectedDurationPause(context, plan, input, owner, reading, duration));
+}
+
 /** A Duration following a governed nominal is a daughter in its own right.
  * Its lexical supplier may also be a verb inside that nominal. Only an actual
  * selected head can assert a predicate when the phrase closes. */
@@ -801,28 +829,18 @@ export const PROCEDURE_DURATION_RULE: HpsgNativePhraseRule<HpsgClauseContext> = 
           ...(target.cont.eventSyntax?.kind === "phrase" && target.cont.eventSyntax.selection === event ?
             { eventSyntax: { ...target.cont.eventSyntax, selection: selected } } : {}) } };
     }
-    if (intrinsic) {
-      const heads = input.heads ??= durationHeads(left);
-      for (const { owner, start } of heads.get(duration) ?? []) {
-        const pause = plan.pause(context, owner, start);
-        if (!pause || pause.duration.span.start !== right.span.start ||
-            pause.duration.span.end !== right.span.end) continue;
-        const completed = withTreatmentPause(synsem, pause.pause);
-        if (!completed) return undefined;
-        synsem = completed;
-        break;
-      }
+    const pause = intrinsic && selectedDurationPause(context, plan, input, left, right, duration);
+    if (pause) {
+      const completed = withTreatmentPause(synsem, pause.pause);
+      if (!completed) return undefined;
+      synsem = completed;
     }
     // The elapsed lexical alternative can also expose the exact
     // selected Course of a measured administration. Use the same
     // registered Schedule daughter and native equation as an overt
     // dose followed by that Course; consuming its text alone is not
     // equivalent to closing the Schedule slot.
-    const method = target.head.method, binding = target.head.dose?.actionBinding;
-    if (synsem === target && binding && !binding.preparation && !binding.administration &&
-        method?.headClass === "administration" && !method.procedureHead && !method.doseReference &&
-        intrinsic !== undefined && duration.role === AdviceArgumentRole.Duration &&
-        duration.relation === AdviceRelation.For && !target.head.schedule?.duration) {
+    if (synsem === target && selectedMeasuredCourseDuration(target, duration, intrinsic)) {
       const course = durationNominalAt(context.tokens, right.span.start, context.limit);
       const bound = course?.synsem.head.schedule;
       const proof = course?.synsem.valence.temporal?.durations;

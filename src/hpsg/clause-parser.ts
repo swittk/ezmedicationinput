@@ -74,7 +74,7 @@ import { directiveDaughterRelation } from "./directive-relation";
 import { codingEquivalent, frameActionDefinition } from "../instruction-graph-ownership";
 import { eventOffsetQuantityAt, mealRelationFromToken } from "./event-lexicon";
 import { resolveAdviceRelationSurface } from "../relation-terminology";
-import { admittedActivity, witnessedLocalEventTail, isCalendarGovernor, openEventDisplacement, needsLeftEventGovernor, eventConstituentLexicalRule, eventConstituentPhraseRule, lexicalEventComplement, lexicalSubstanceClosure } from "./event-constituents";
+import { positionedCadence, admittedActivity, witnessedLocalEventTail, isCalendarGovernor, openEventDisplacement, needsLeftEventGovernor, eventConstituentLexicalRule, eventConstituentPhraseRule, lexicalEventComplement, lexicalSubstanceClosure } from "./event-constituents";
 import { selectClauseDurationValence } from "./duration-valence";
 import { eventTimingExpressionAt } from "../event-timing-expression";
 import { HpsgGrammar, lexicalSign, HpsgLexicalRule, HpsgNativePhraseRule, HpsgDaughterJoin, HpsgDaughterRelation, HpsgSign, HpsgSynsem, HpsgInstructionManner, HpsgTemporalValence, ProhibitionSlot } from "./signature";
@@ -109,7 +109,7 @@ import {
   completeIndicatedCadence,
   instructionLexicalRule,
   negativeSiteEllipsisLexicalRule,
-  NEGATIVE_SITE_ELLIPSIS_PHRASE_RULE, PROCEDURE_DURATION_RULE,
+  NEGATIVE_SITE_ELLIPSIS_PHRASE_RULE, PROCEDURE_DURATION_RULE, procedureDurationTransportsOnly,
   proceduralActionLexicalRule
 } from "./rules/instruction-rules";
 import {
@@ -15706,7 +15706,7 @@ function witnessedMeasuredEventPositions(context: HpsgClauseContext, starts: Lex
   const { limit } = context;
   const final = starts[limit - 1]?.[0]?.sign;
   const end = final && terminalDelimiter(final) ? final.span.start : limit;
-  let base: HpsgSign | undefined;
+  let owner: HpsgSign | undefined, prefix: HpsgSign | undefined;
   for (const { sign: method } of starts[0] ?? []) {
     const action = method?.synsem.valence.instructionActions?.[0];
     if (!method || !action || action.polarity || action.modality ||
@@ -15717,17 +15717,20 @@ function witnessedMeasuredEventPositions(context: HpsgClauseContext, starts: Lex
           selectedAmountGovernor(amount) !== selectedActionOrigin(action)) continue;
       const measured = registeredNativeDaughter(SELECTED_AMOUNT_DAUGHTER_RULE, context, method, amount);
       if (!measured) continue;
+      if (owner && (owner.span.end !== measured.span.end || !equalSynsemMeaning(owner.synsem, measured.synsem))) return;
+      owner = measured;
       for (const { sign: time } of starts[measured.span.end] ?? []) {
         const cadence = time?.synsem.head.schedule;
         if (!time || time.span.end >= end || cadence?.frequency === undefined ||
             !time.synsem.valence.temporal?.independentFrequency) continue;
         const selected = registeredNativeDaughter(UNIFY_ADJACENT, context, measured, time);
         if (!selected) continue;
-        if (base && !equalSynsemMeaning(base.synsem, selected.synsem)) return;
-        base = selected;
+        if (prefix && (prefix.span.end !== selected.span.end || !equalSynsemMeaning(prefix.synsem, selected.synsem))) return;
+        prefix = selected;
       }
     }
   }
+  const base = prefix ?? owner;
   if (!base) return;
   const lo = base.span.end;
   if (lo >= end || !starts[lo]?.some(({sign}) => sign?.synsem.cont.eventSyntax?.kind === "measure")) return;
@@ -15747,27 +15750,55 @@ function witnessedMeasuredEventPositions(context: HpsgClauseContext, starts: Lex
     duration = sign;
     hi = sign.span.start;
   }
-  const argument = closedEventCoordination(scalarEventAt, context, starts, lo, hi, EVENT_CONSTITUENT_PHRASE_RULE, "conjunction");
+  let posterior: HpsgSign | undefined;
+  const plain = closedEventCoordination(scalarEventAt, context, starts, lo, hi, EVENT_CONSTITUENT_PHRASE_RULE, "conjunction", false,
+    prefix ? undefined : after => {
+      let candidate: HpsgSign | undefined;
+      for (const { sign } of starts[after] ?? []) {
+        if (sign?.span.end !== hi || !positionedCadence(sign)) continue;
+        if (candidate) return false;
+        candidate = sign;
+      }
+      posterior = candidate;
+      return !!candidate;
+    }, prefix ? undefined : (sign, measure) => {
+      const argument = sign.synsem.valence.nominalArgument, syntax = measure.synsem.cont.eventSyntax;
+      return sign.type === "procedure-duration-sign" && !sign.warnings?.length && syntax?.kind === "measure" &&
+        sign.span.end === measure.span.end && !syntax.quantity.bound && !syntax.quantity.ranged &&
+        !syntax.quantity.comparator && !!argument?.quantity && !argument.quantity.range && !argument.quantity.comparator &&
+        argument.quantity.value === syntax.quantity.value && argument.quantity.unit === syntax.quantity.unit &&
+        procedureDurationTransportsOnly(context, base, sign);
+    });
+  if (plain?.synsem.cont.eventSyntax?.kind !== "positions" || !prefix && !posterior) return;
+  const argument = posterior ? registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, plain, posterior) : plain;
   if (argument?.synsem.cont.eventSyntax?.kind !== "positions") return;
   const positioned = registeredNativeDaughter(UTTERANCE_RULE, context, base, argument);
   const value = positioned?.synsem.cont.utterance, dose = base.synsem.head.dose;
   if (!positioned || !value || value.pending || value.members.length < 2 ||
       value.members.length !== argument.synsem.cont.eventSyntax.modifiers.length ||
       positioned.consumedTokenIndices.length !== hi || !dose) return;
-  for (const member of value.members)
-    if (member.synsem.head.dose !== dose || member.choice || !member.synsem.head.schedule?.when?.length) return;
+  const binding = dose.actionBinding;
+  for (const member of value.members) {
+    const local = member.synsem.head.dose, selected = local?.actionBinding;
+    // Position reception may discharge an Object already filled by the
+    // original Amount. Only the same actual lineage may supply that dose.
+    if (member.choice || !member.synsem.head.schedule?.when?.length || local !== dose && (
+        !local || !binding || !selected || selected.argument !== binding.argument ||
+        !selectedActionDescendsFrom(selected.frame, binding.frame) ||
+        !equalStructuredValues({ ...local, actionBinding: { ...selected, frame: binding.frame } }, dose))) return;
+  }
   if (duration) {
     const bound = registeredNativeDaughter(UTTERANCE_RULE, context, positioned, duration);
     const rows = bound?.synsem.cont.utterance?.members, expected = duration.synsem.head.schedule!;
     if (!bound || bound.consumedTokenIndices.length !== end || rows?.length !== value.members.length) return;
     for (let i = 0; i < rows.length; i++) {
       const old = value.members[i], next = rows[i], schedule = next.synsem.head.schedule;
-      if (next.synsem.head.dose !== dose || next.choice || !schedule || schedule.duration !== expected.duration ||
+      if (next.synsem.head.dose !== old.synsem.head.dose || next.choice || !schedule || schedule.duration !== expected.duration ||
           schedule.durationUnit !== expected.durationUnit || schedule.durationMax !== expected.durationMax ||
           !equalStructuredValues(next.synsem.cont.eventSelections, old.synsem.cont.eventSelections)) return;
     }
   }
-  return closedArgumentConstituents([argument], limit, starts);
+  return closedArgumentConstituents([plain], limit, starts);
 }
 
 const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
