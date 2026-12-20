@@ -4754,7 +4754,8 @@ function composeScalarConstraintFields(
         selectedDay && (right.members !== 0 || !right.schedule))) return;
   if (left.closedInstructionAdjunct || right.closedInstructionAdjunct &&
       (left.members !== 1 || !left.scopeOwner || left.signedNegative || left.pendingStart !== undefined ||
-        left.pendingEnd !== undefined || !(left.traits & SIGN_TRAIT_BITS.dose) ||
+        (left.pendingEnd !== undefined && !(right.closedInstructionAdjunct === "note" && left.pendingEnd === sourceEnd &&
+          !left.materialValence && !left.localArgument && !left.pendingSiteHead)) || !(left.traits & SIGN_TRAIT_BITS.dose) ||
         selected.construction.kind !== "head-adjunct" || selected.construction.headSide !== "left")) return;
   const required = left.localArgument?.mode === "required" ? left.localArgument : undefined;
   const supplied = right.localArgument?.mode === "operand" ? right.localArgument : undefined;

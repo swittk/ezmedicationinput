@@ -26597,9 +26597,12 @@ function closedInstructionReceiving(context: HpsgClauseContext,
       left.receiving.marker.coordination === "conjunction" ? left.receiving.body : undefined);
     // The original unifier selected this complete administration-owned
     // note. It changes wording, not the measured head's executable slots.
-    if (measured?.bound && measured.doseRange && !measured.requiredSite && !measured.openDirectiveEnd &&
+    if (measured?.bound && measured.doseRange && !measured.requiredSite && !measured.requiredTime &&
         right.stage === "instruction-text" && right.textEvidence?.start === context.tokens[split].sourceStart &&
-        right.textEvidence.end === context.tokens[end - 1].sourceEnd) return scalarAdministrationReceiving(context, measured, start, end);
+        right.textEvidence.end === context.tokens[end - 1].sourceEnd &&
+        (measured.openDirectiveEnd === undefined || measured.openDirectiveEnd === right.textEvidence.end && source.pendingEnd === undefined))
+      return scalarAdministrationReceiving(context, measured.openDirectiveEnd ?
+        { ...measured, openDirectiveEnd: undefined, directiveClosed: true } : measured, start, end);
     return;
   }
   if (!owner?.doseRange || owner.requiredSite || owner.openDirectiveEnd) return;
