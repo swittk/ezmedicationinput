@@ -198,7 +198,7 @@ export function adviceNominalLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       selectedArgument.components.some(part => part.role === "qualifier" && QUALITATIVE_DOSE_MODIFIERS.has(part.text));
     const sign = lexicalSign({ type: "instruction-sign", rule: "hpsg.cx.advice-nominal", tokens,
       synsem: { head: {}, valence: presentation ? {
-        patientInstruction: { text: argumentText, sourceRange: argumentSpan }
+        patientInstruction: { text: argumentText, sourceRange: argumentSpan, selectedBy: owner.frame.span }
       } : {
         instructions: [row],
         // The overt negative head still governs its selected nominal frame

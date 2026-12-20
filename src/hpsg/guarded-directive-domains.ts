@@ -1419,7 +1419,7 @@ function compoundEventDemand(context: HpsgClauseContext, boundary: number,
 }
 
 interface LocalArgumentPort {
-  readonly mode: "required" | "operand" | "attached";
+  readonly mode: "required" | "available" | "operand" | "attached";
   readonly role: AdviceArgumentRole;
   readonly owner: TextRange;
   readonly argument: TextRange;
@@ -2639,6 +2639,24 @@ function continuedClockRole(left: ScalarUnificationConstraint, right: ScalarUnif
   }
 }
 
+/** Qualified Material and its patient wording originate on one selected
+ * Action. Keep that original occurrence; no Amount or new Action is created. */
+function qualifiedMaterialManner(sign: HpsgSign, context?: HpsgClauseContext): LocalArgumentPort | undefined {
+  const { head, valence } = sign.synsem, instruction = valence.patientInstruction;
+  const owner = instruction?.selectedBy, source = instruction?.sourceRange, product = head.route?.sourceRange;
+  if (!context || !owner || !source || !product || !head.route?.productFormKey) return;
+  const action = valence.instructionActions?.[0];
+  if (action && (valence.instructionActions!.length !== 1 || action.span.start !== owner.start || action.span.end !== owner.end) ||
+      !action && (source.start !== sign.tokens[0].sourceStart || product.end !== sign.tokens[sign.tokens.length - 1].sourceEnd)) return;
+  for (const argument of actionArgumentsAt(context, product.start)) {
+    if (argument.role !== AdviceArgumentRole.Material || argument.relation || argument.span?.end !== product.end) continue;
+    const original = soleActionArgumentOwner(context, argument);
+    if (original?.span.start === owner.start && original.span.end === owner.end &&
+        (!action || selectedActionOrigin(action) === selectedActionOrigin(original)))
+      return { mode: action ? "attached" : "operand", role: AdviceArgumentRole.Manner, owner, argument: source };
+  }
+}
+
 /** A registered Method selecting only an original Manner does not owe
  * a Dose. Its exact daughter closes that occurrence, not a neighboring
  * administration's Manner or a second clinical argument. */
@@ -2776,7 +2794,8 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
     routeRange.end <= methodRange.end);
   const phase = civilPhaseIntervalDaughter(sign.synsem);
   const hasFrontedPhase = phase?.sourceRange.start === sign.tokens[0].sourceStart;
-  const mannerPort = !guarded ? unmeasuredMethodMannerPort(sign, context) : undefined;
+  const presentation = !guarded ? qualifiedMaterialManner(sign, context) : undefined;
+  const mannerPort = presentation ?? (!guarded ? unmeasuredMethodMannerPort(sign, context) : undefined);
   const unmeasuredManner = mannerPort?.mode === "attached" || !head.dose && !head.schedule && !!valence.instructionManners?.length &&
     !hasFollowingAuthoredClause(context, sign.span.end) &&
     valence.instructionManners.every(manner => manner.frame.predicate.semanticClass === "administration" &&
@@ -2795,7 +2814,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       !onlyProcedureFields(head, ["method", "route", "dose", "schedule"]) ||
       !onlyProcedureFields(valence, guarded
         ? ["site", "prn", "temporal", "instructionActions", "instructionDirectives", "instructionAmounts", "instructionWithholding", "instructionCoordinations", "instructions", "instructionConditionAntecedents"]
-      : ["site", "prn", "temporal", "instructionActions", "instructionDirectives", "instructionAmounts", "instructionWithholding", "instructionCoordinations", "instructions", ...(unmeasuredManner || measuredManner ? ["instructionManners"] : []), ...(hasFrontedPhase || selectedElapsedStart(sign.synsem, "scalar") ? ["relativeInterval"] : []), ...(measuredFollowUp ? ["instructionReferences"] : [])]) ||
+      : ["site", "prn", "temporal", "instructionActions", "instructionDirectives", "instructionAmounts", "instructionWithholding", "instructionCoordinations", "instructions", ...(presentation ? ["patientInstruction"] : []), ...(unmeasuredManner || measuredManner ? ["instructionManners"] : []), ...(hasFrontedPhase || selectedElapsedStart(sign.synsem, "scalar") ? ["relativeInterval"] : []), ...(measuredFollowUp ? ["instructionReferences"] : [])]) ||
       !onlyProcedureFields(cont, guarded
         ? ["clauseKind", "coordinationMarker", "eventSyntax", "eventSelections", "scopeClosed", ...(clinical ? ["clinicalAdjunct"] : [])]
         : ["clauseKind", "coordinationMarker", "eventSyntax", "eventSelections", ...(calendarExclusion ? ["clinicalAdjunct"] : [])]) ||
@@ -3179,7 +3198,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   // still excludes any row carrying another selected recipient.
   for (const instruction of valence.instructions ?? [])
     if (instruction.frames?.length && instruction !== authoredAdvice?.instruction && !selectedAdviceRows?.has(instruction) &&
-        !((unmeasuredManner || measuredManner) && valence.instructionManners!.some(manner => manner.instruction === instruction))) return;
+        !((unmeasuredManner || measuredManner) && valence.instructionManners?.some(manner => manner.instruction === instruction))) return;
   const scopeOwner = !action || action.force !== AdviceForce.Warning && action.force !== AdviceForce.Caution;
   if (guarded) {
     const occurrences = actions?.length ? selectedActionOccurrences(actions) : undefined;
@@ -3230,6 +3249,18 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   if (!action && !site && !head.dose && !head.route && !valence.prn && !cont.coordinationMarker &&
       fullUnownedEventTail(sign, context)) result = withEventTail(result, "whole");
   if (mannerPort) return withLocalArgumentPort(result, mannerPort);
+  // A lexical Method may accept a qualified nominal at its next declared
+  // Manner. This is an offer, not a demand: independently valid readings of
+  // its ordinary complements remain available.
+  if (action && !binding && !expectsOwnAmount && method?.headClass === "administration" &&
+      nextStart !== undefined && !head.schedule && !head.route && !valence.site) {
+    const next = localDeclaredArgumentAt(action, nextStart);
+    if (next && next.role === AdviceArgumentRole.Manner && next.span)
+      for (const argument of action.args)
+        if (argument.role === AdviceArgumentRole.Material && !argument.relation && argument.span &&
+            argument.span.start >= next.span.end && argument.span.end <= action.span.end)
+          return withLocalArgumentPort(result, { mode: "available", role: next.role, owner: action.span, argument: next.span });
+  }
   if (pendingLocalArgument?.span && action)
     return withLocalArgumentPort(result, { mode: "required", role: pendingLocalArgument.role,
       owner: action.span, argument: pendingLocalArgument.span });
@@ -4877,14 +4908,16 @@ function composeScalarConstraintFields(
         (left.pendingEnd !== undefined && !(right.closedInstructionAdjunct === "note" && left.pendingEnd === sourceEnd &&
           !left.materialValence && !left.localArgument && !left.pendingSiteHead)) || !(left.traits & SIGN_TRAIT_BITS.dose) ||
         selected.construction.kind !== "head-adjunct" || selected.construction.headSide !== "left")) return;
-  const required = left.localArgument?.mode === "required" ? left.localArgument : undefined;
   const supplied = right.localArgument?.mode === "operand" ? right.localArgument : undefined;
+  const required = left.localArgument?.mode === "required" || supplied && left.localArgument?.mode === "available"
+    ? left.localArgument : undefined;
   if (left.localArgument?.mode === "operand" || right.localArgument?.mode === "required") return;
   if (required || supplied) {
     if (!required || !supplied || required.role !== supplied.role ||
         required.owner.start !== supplied.owner.start || required.owner.end !== supplied.owner.end ||
         required.argument.start !== supplied.argument.start || required.argument.end !== supplied.argument.end ||
-        selected.construction.operation !== "unify" || selected.construction.kind !== "head-adjunct" ||
+        selected.construction.operation !== "unify" || (selected.construction.kind !== "head-adjunct" &&
+        !(supplied.role === AdviceArgumentRole.Manner && right.route && selected.construction.kind === "head-complement")) ||
         selected.construction.headSide !== "left") return;
   }
   const operation = selected.construction.operation;

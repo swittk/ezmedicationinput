@@ -512,6 +512,8 @@ export interface HpsgPatientInstructionFeature {
   text: string;
   /** Actual selected authored program extent; text is its unchanged source slice. */
   sourceRange?: TextRange;
+  /** Original Action that selected this authored wording as its Manner. */
+  selectedBy?: TextRange;
 }
 
 /** A selected predicate daughter has no action target until its mother closes scope. */
