@@ -4515,7 +4515,8 @@ export function independentModalAdviceAction(value: HpsgSynsem, safetyScope = fa
 
 /** The original safety declaration also licenses a permission as advice. */
 export function permissiveSafetyAdvice(action: AdviceFrame): boolean {
-  return permissiveAction(action) && isSafetyScopeTarget(action);
+  // Permission does not detach a Repeat from its antecedent dose.
+  return action.predicate.semanticClass !== "repeat" && permissiveAction(action) && isSafetyScopeTarget(action);
 }
 
 export function scopedModalAdvice(action: AdviceFrame): boolean {
