@@ -16,7 +16,7 @@ import { exactSourceTokenIndex } from "./source-ranges";
 import { civilPhaseIntervalDaughter, selectedElapsedStart, fixedElapsedStartUnit, intrinsicElapsedPoint, elapsedPointSelects, type NativeElapsedPoint } from "./duration-valence";
 import { actionValencesEndingAtHead, actionValencesEndingAtSource, coveringActionValences, framesStartingAt, selectedActionValenceAt, soleActionArgumentOwner, actionArgumentsAt } from "./procedural-context";
 import { qualifiedMealAlternative, closedAdviceAmount, ownsLocalActionDose, conditionTargetToken, hardConditionDelimiter, implicitCoordinationDelimiter, unboundConjunctiveClockPositions, unownedMeasuredClockBound, directRepeatNominal } from "./action-scope";
-import { modalRepeat, modalRepeatNominal, isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, isMedicationOccurrenceCondition } from "../instruction-concept-terminology";
+import { measuredModalRepeat, modalRepeat, modalRepeatNominal, isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, isMedicationOccurrenceCondition } from "../instruction-concept-terminology";
 import { equalStructuredValues } from "../stable-structure";
 import { directiveSurfaceLicensed, actionDirectiveLicenseAt, actionMatchAt, selectedConsequentPrefixAt } from "../instruction-action-parser";
 import { ACTION_SEQUENCE_MARKERS, relationHasGrammarFeature, resolveActionRelationSurface } from "../relation-terminology";
@@ -36,7 +36,7 @@ import { standaloneWarningArguments, closedProcedureTimeFrame, selectedLexicalAc
 
 
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction, selectedOpaqueActionEnd, selectedSignedActionContinuations } from "./action-directives";
-import { nominalRepeatTarget, administrationMeasure, unboundAdministrationFlow, groundedProcedureSite, independentNominalDirective, standaloneProcedureCount, procedureDurationRange, procedureRecurrence, signedEventTime, governedCalendarArguments, measuredPendingWindow, selectsHoldCalendar, commandRole, BoundaryRole, durationProcedure, selectedDirectiveClosure, independentModalAdviceAction, permissiveSafetyAdvice, selectedAdviceCadenceSource, localUnboundAdviceCadence, type NativeUnificationSource } from "./unification";
+import { nominalRepeatTarget, administrationMeasure, unboundAdministrationFlow, groundedProcedureSite, independentNominalDirective, standaloneProcedureCount, procedureDurationRange, procedureRecurrence, signedEventTime, governedCalendarArguments, measuredPendingWindow, selectsHoldCalendar, commandRole, BoundaryRole, durationProcedure, selectedDirectiveClosure, unheadedAdviceAction, scopedModalAdvice, permissiveSafetyAdvice, selectedAdviceCadenceSource, localUnboundAdviceCadence, type NativeUnificationSource } from "./unification";
 import { resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { argumentEventTiming, frameActionDefinition } from "../instruction-graph-ownership";
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
@@ -6223,7 +6223,14 @@ function originalProcedureRecipient(sign: HpsgSign, context?: HpsgClauseContext)
   const adviceCadence = cadence && localUnboundAdviceCadence(cadence.action, cadence.range) &&
     cadence.action.span.start === sign.tokens[0].sourceStart &&
     Math.max(cadence.action.span.end, cadence.range.end) === sign.tokens[sign.tokens.length - 1].sourceEnd && selectedDirectiveClosure(sign).closed;
-  const modal = open && !head.schedule && independentModalAdviceAction(sign.synsem, true);
+  // The Immediate construction selects its own guarded Repeat, including
+  // any following interval. Outside that construction a measured permission
+  // can receive its local condition before attaching to the scheduled dose.
+  const action = open && !head.schedule && unheadedAdviceAction(sign.synsem);
+  const guardedRepeat = action && measuredModalRepeat(action) &&
+    !context?.clinicalCache.immediateSuccessors?.has(sign.span.start) &&
+    !!context?.clinicalCache.conditionLookahead?.get(sign.span.end)?.length;
+  const modal = action && (guardedRepeat || scopedModalAdvice(action)) && action;
   const endSource = sign.tokens[sign.tokens.length - 1]?.sourceEnd;
   const headAction = sign.type === "instruction-sign" && modal &&
     modal.span.start === sign.tokens[0]?.sourceStart && modal;
@@ -6232,7 +6239,7 @@ function originalProcedureRecipient(sign: HpsgSign, context?: HpsgClauseContext)
   // use their own receiving operations below.
   const lexicalAdvice = headAction && headAction.span.end === endSource && selectedDirectiveClosure(sign).closed;
   const bareAdvice = lexicalAdvice && !headAction.args.length;
-  const ownSafetyAdvice = lexicalAdvice && permissiveSafetyAdvice(headAction) && closedOperand(sign) &&
+  const ownSafetyAdvice = lexicalAdvice && (guardedRepeat || permissiveSafetyAdvice(headAction)) && closedOperand(sign) &&
     !valence.instructionWithholding?.length && !valence.instructionReferences?.length &&
     !selectedActionDoseArgument(headAction);
   // A lexical Action may nominate its Time before the Event daughter arrives.

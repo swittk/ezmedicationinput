@@ -4504,12 +4504,17 @@ function closeMeasuredPredicateCadence(
   return extendActionCondition(target, guard, frame, undefined, range.end);
 }
 
-/** A positive modal Action without any selected administration head. */
-export function independentModalAdviceAction(value: HpsgSynsem, safetyScope = false): AdviceFrame | undefined {
+/** A single Action without a selected administration head. */
+export function unheadedAdviceAction(value: HpsgSynsem): AdviceFrame | undefined {
   const { head, valence, cont } = value, actions = valence.instructionActions;
   if (head.dose || head.method || head.route || valence.prn || actions?.length !== 1 ||
       cont.utterance || cont.clinicalAdjunct?.withholding) return;
-  const action = actions[0];
+  return actions[0];
+}
+
+export function independentModalAdviceAction(value: HpsgSynsem, safetyScope = false): AdviceFrame | undefined {
+  const action = unheadedAdviceAction(value);
+  if (!action) return;
   if (safetyScope ? scopedModalAdvice(action) : positiveModalAdvice(action)) return action;
 }
 
