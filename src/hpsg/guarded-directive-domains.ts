@@ -3326,8 +3326,16 @@ function localProcedureActivity(sign: HpsgSign): ScalarUnificationConstraint | u
   for (let i = 0; i < event.daughters.length; i++) {
     const role = event.daughters[i], noun = role.nominal;
     if (event.kind === "relation-coordination" && noun !== nominal || noun.kind !== "activity" ||
-        role.quantity || role.timing && !schedule ||
+        role.timing && !schedule ||
         role.relation !== AdviceRelation.Before && role.relation !== AdviceRelation.After) return;
+    // A bounded interval belongs to the local Activity, not the fluid
+    // Amount or the administration's Course. Require the same Time limit
+    // on the selected Event and the signed procedural schedule.
+    if (role.quantity && (event.daughters.length !== 1 || role.quantity.bound !== "maximum" || role.quantity.minutes === undefined ||
+        event.arguments?.[0]?.role !== AdviceArgumentRole.Duration ||
+        event.arguments[0].relation !== AdviceRelation.Within ||
+        schedule?.activityTiming?.length !== 1 || schedule.activityTiming[0].relation !== role.relation ||
+        schedule.activityTiming[0].offsetMax !== role.quantity.minutes)) return;
     if (noun.temporalActivity && noun.argument?.role === AdviceArgumentRole.Activity) continue;
     // The Event production can select an entire unmeasured Action as its
     // Activity nominal, not only a lexical nonfinite or registered noun.
