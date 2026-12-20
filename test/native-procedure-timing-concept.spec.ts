@@ -54,3 +54,82 @@ it("keeps an exact clock and separately timed undosed action independent of a me
       .toEqual([["Take", 1, ["22:00:00"], []], ["Wash", null, [], ["NOON"]]]);
   }
 });
+
+const dayparts = { instructionConceptMap: {
+  wardbell: { role: AdviceArgumentRole.Time, display: "Clinic bell", code: "ward-A", eventTiming: EventTiming.Noon },
+  restbell: { role: AdviceArgumentRole.Time, display: "Rest bell", code: "ward-B", eventTiming: EventTiming["Before Sleep"] }
+} };
+
+it.each([
+  ["Wash the face at wardbell or at restbell", "Wash"],
+  ["Zindle the face at wardbell or at restbell", "Zindle"]
+])("retains the complete Action on both real Event alternatives: %s", (text, method) => {
+  const options = { ...dayparts, instructionActionMap: { zindle: { ...getMedicationInstructionAction("wash")!,
+    code: "zindle-redundancy", display: "Zindle", aliases: ["zindle"], i18n: { en: "zindle" } } } };
+  for (const rows of views(text, options)) {
+    expect(rows.map(row => [row.method?.text, row.schedule?.recurrence?.anchors,
+      row.syntax?.instructionGraph?.actions?.[0]?.args.find(a => a.role === AdviceArgumentRole.Site)?.normalized]))
+      .toEqual([[method, ["NOON"], "face"], [method, ["HS"], "face"]]);
+    expect(rows[0].choice?.groupId).toBeTruthy();
+    expect(rows[1].choice?.groupId).toBe(rows[0].choice?.groupId);
+    expect(rows[1].choice?.branchId).not.toBe(rows[0].choice?.branchId);
+  }
+});
+
+it.each([
+  ["Wash the hands at wardbell and at restbell", "NOON", "HS"],
+  ["Wash the hands in the morning and at noon", "MORN", "NOON"]
+])("conjoins timings on one original Site-bearing Action: %s", (text, first, second) => {
+  for (const rows of views(text, dayparts)) {
+    expect(rows).toHaveLength(1);
+    expect(rows[0].method?.text).toBe("Wash");
+    expect(rows[0].schedule?.recurrence?.anchors).toEqual([first, second]);
+    expect(rows[0].choice).toBeUndefined();
+    expect(rows[0].syntax?.instructionGraph?.actions?.[0]?.args.find(a => a.role === AdviceArgumentRole.Site)?.normalized).toBe("hands");
+  }
+});
+
+it("retains the measured eye treatment on both registered Event alternatives", () => {
+  for (const rows of views("Apply 2 drops to left eye at wardbell or at restbell", dayparts)) {
+    expect(rows.map(row => [row.method?.text, row.amounts?.[0].quantity.value,
+      row.target?.text?.toLowerCase(), row.schedule?.recurrence?.anchors]))
+      .toEqual([["Apply", 2, "left eye", ["NOON"]], ["Apply", 2, "left eye", ["HS"]]]);
+    expect(rows[0].choice?.groupId).toBeTruthy();
+    expect(rows[0].choice?.groupId).toBe(rows[1].choice?.groupId);
+    expect(rows[0].choice?.branchId).not.toBe(rows[1].choice?.branchId);
+  }
+});
+
+it.each([
+  ["Wash the face at wardbell or at 22:00", "NOON", "22:00:00"],
+  ["Wash the face at noon or at 22:00", "NOON", "22:00:00"],
+  ["Wash the face at 22:00 or at wardbell", "22:00:00", "NOON"]
+])("keeps either temporal daughter and the same undosed recipient: %s", (text, first, second) => {
+  for (const rows of views(text, dayparts)) {
+    expect(rows.map(row => [row.method?.text, row.target?.text, row.amounts?.length ?? 0,
+      ...(row.schedule?.recurrence?.anchors ?? []), ...(row.schedule?.recurrence?.clocks ?? [])]))
+      .toEqual([["Wash", "face", 0, first], ["Wash", "face", 0, second]]);
+    expect(rows[0].choice?.groupId).toBeTruthy();
+    expect(rows[1].choice?.groupId).toBe(rows[0].choice?.groupId);
+    expect(rows[1].choice?.branchId).not.toBe(rows[0].choice?.branchId);
+  }
+});
+
+it.each([
+  "Wash the face at wardbell or at 22:00. Take 3 capsules daily",
+  "Take 3 capsules daily. Wash the face at wardbell or at 22:00"
+])("keeps the separate measured dose outside either procedural time: %s", text => {
+  for (const rows of views(text, dayparts)) {
+    expect(rows).toHaveLength(3);
+    const care = rows.filter(row => row.method?.text === "Wash"), dose = rows.find(row => row.method?.text === "Take");
+    expect(care.map(row => [row.target?.text, row.amounts?.length ?? 0,
+      ...(row.schedule?.recurrence?.anchors ?? []), ...(row.schedule?.recurrence?.clocks ?? [])]))
+      .toEqual([["face", 0, "NOON"], ["face", 0, "22:00:00"]]);
+    expect(care[0].choice?.groupId).toBeTruthy();
+    expect(care[1].choice?.groupId).toBe(care[0].choice?.groupId);
+    expect(dose?.amounts?.[0].quantity.value).toBe(3);
+    expect(dose?.choice).toBeUndefined();
+    expect(dose?.schedule?.recurrence?.anchors?.length ?? 0).toBe(0);
+    expect(dose?.schedule?.recurrence?.clocks?.length ?? 0).toBe(0);
+  }
+});

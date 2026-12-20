@@ -3468,10 +3468,13 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       result = { ...result, clockChoiceOperand: "closed", key: result.key + suffix, countFreeKey: result.countFreeKey + suffix };
     }
   }
-  const eventArguments = result.eventTail === "whole" && cont.eventSelections?.length === 1
-    ? cont.eventSelections[0].timing?.arguments : undefined;
-  if (eventArguments && sign.type === "event-complement-phrase") {
-    const identity = timeArgumentIdentity(eventArguments, 0);
+  // A single completed Event can have several selected nominals. Publish
+  // the actual ordered Time requirement, not one special phrase-type name.
+  const event = result.traits & SIGN_TRAIT_BITS["event-adjunct"] && cont.eventSelections?.length === 1
+    ? cont.eventSelections[0] : undefined;
+  if (!result.members && !result.route && !result.prn && event?.timing && !event.owner && !event.condition &&
+      !event.initialActivity && event.source.start === firstSource && event.source.end === lastSource) {
+    const identity = timeArgumentIdentity(event.timing.arguments, 0);
     if (identity) result = withLocalTimeIdentity(result, identity);
   }
   if (timing && (timing.timeOfDay?.length || timing.when?.length || timing.clockWindow || timing.eventWindow ||
@@ -4917,7 +4920,7 @@ function composeScalarConstraintFields(
   // by the procedure. The original unifier assigns it to the Action, not a dose.
   const selectedTimeEvent = left.selectedProcedureSite !== "pending" && left.members === 1 && left.pendingProcedureAdjunctEnd === sourceEnd &&
     !!left.localTimeIdentity && left.localTimeIdentity === right.localTimeIdentity &&
-    right.type === "event-complement-phrase" && right.eventTail === "whole";
+    !!(right.traits & SIGN_TRAIT_BITS["event-adjunct"]);
   if ((right.localProcedureActivity === "open" || selectedTimeEvent) &&
       (selectedTimeEvent || left.selectedProcedureSite === "closed" || left.localProcedureAnchor || left.localProcedureActivity === "bound" || timedProcedure || signedProcedure)) {
     if (left.localTimeIdentity && !selectedTimeEvent || (left.pendingProcedureAdjunctEnd !== undefined && left.pendingProcedureAdjunctEnd !== sourceEnd)) return;
@@ -5360,7 +5363,7 @@ function composeScalarConstraintFields(
     if (!members && !(traits & (SIGN_TRAIT_BITS.site | SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS["administration-head"])) &&
         // A selected Event argument belongs to its whole Event sign.
         // Only the original Clock identity survives a compound modifier.
-        (left.localTimeIdentity ? left : right).type !== "event-complement-phrase" &&
+        !((left.localTimeIdentity ? left : right).traits & SIGN_TRAIT_BITS["event-adjunct"]) &&
         !!left.localTimeIdentity !== !!right.localTimeIdentity)
       result = withLocalTimeIdentity(result, (left.localTimeIdentity ?? right.localTimeIdentity)!);
   }

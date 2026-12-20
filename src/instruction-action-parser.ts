@@ -849,8 +849,10 @@ function timeArgumentFromParts(
     }
     return time;
   }
-  let event: EventTiming | undefined;
-  for (let index = first; index < canonicalParts.length; index += 1) {
+  // Both the Action and its Event daughter select the same registered Time.
+  // A complete provider nominal does not require a stock spelling as well.
+  let event = declared?.role === AdviceArgumentRole.Time ? declared.eventTiming : undefined;
+  for (let index = first; event === undefined && index < canonicalParts.length; index += 1) {
     const candidate = resolveEventTimingExpression(canonicalParts, index);
     if (candidate && (!complete || index + candidate.length === canonicalParts.length)) {
       // A contained generic event cannot replace the complete declared nominal.
