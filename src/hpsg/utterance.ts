@@ -27036,6 +27036,7 @@ function currentScalarSource(sign: HpsgSign, context?: HpsgClauseContext): Utter
         !closedLiteralActionObject(sign, context, true) &&
         (!method || method.headClass !== "administration" ||
           method.procedureHead && !sign.synsem.head.dose?.actionBinding && !scalar.selectedMethodNominal &&
+            !(scalar.localTimeIdentity && scalar.pendingProcedureAdjunctEnd !== undefined) &&
             !(scalar.localArgument?.role === AdviceArgumentRole.Manner && scalar.localArgument.mode !== "operand") &&
             !scalar.expectsOwnAmount ||
           !selectedActionOwnsMethod(actions[0], method))) return null;

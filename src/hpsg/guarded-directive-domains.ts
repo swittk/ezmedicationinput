@@ -34,7 +34,7 @@ import { selectedLexicalActionDefinition, nominalContainsSelectedAmount, selecte
 
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction, selectedOpaqueActionEnd, selectedSignedActionContinuations } from "./action-directives";
 import { nominalRepeatTarget, administrationMeasure, unboundAdministrationFlow, groundedProcedureSite, independentNominalDirective, standaloneProcedureCount, procedureDurationRange, procedureRecurrence, signedEventTime, governedCalendarArguments, measuredPendingWindow, selectsHoldCalendar, commandRole, BoundaryRole, durationProcedure, selectedDirectiveClosure, type NativeUnificationSource } from "./unification";
-import { frameActionDefinition } from "../instruction-graph-ownership";
+import { argumentEventTiming, frameActionDefinition } from "../instruction-graph-ownership";
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
 import { alternateNegativeMealNominal, lexicalEventComplement, type HpsgEventSelection } from "./event-constituents";
 import { eventExpressionPartsAt, eventOffsetQuantityAt, licensesTrailingEventOffset, mealRelationFromToken, relatedEventTimingExpression } from "./event-lexicon";
@@ -1553,8 +1553,8 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly displacedClock?: "point" | "argument" | "link" | "open-point" | "open-argument" | "prefixed-argument" | "delimited" | "delimited-point" | "signed-recipient" | "signed-argument" | "selected";
   readonly localProcedureAnchor?: true;
   readonly pendingProcedureAdjunctEnd?: number;
-  /** Original Time argument occurrence and value: the receiving Clock must match both. */
-  readonly localClockIdentity?: string;
+  /** Original Time valence: source, relation and selected value must match the receiving constituent. */
+  readonly localTimeIdentity?: string;
   readonly localClockStop?: true;
   readonly pendingSiteHead?: AdviceFrame;
   readonly amountOwner?: TextRange & {
@@ -3446,13 +3446,19 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       result = { ...result, clockChoiceOperand: "closed", key: result.key + suffix, countFreeKey: result.countFreeKey + suffix };
     }
   }
+  const eventArguments = result.eventTail === "whole" && cont.eventSelections?.length === 1
+    ? cont.eventSelections[0].timing?.arguments : undefined;
+  if (eventArguments && sign.type === "event-complement-phrase") {
+    const identity = timeArgumentIdentity(eventArguments, 0);
+    if (identity) result = withLocalTimeIdentity(result, identity);
+  }
   if (timing && (timing.timeOfDay?.length || timing.when?.length || timing.clockWindow || timing.eventWindow ||
       timing.calendarEvents?.length || timing.eventAlternatives?.length)) result = positionedCalendarSource(result);
   if (!action && !site && !head.method && !head.dose && timing?.timeOfDay?.length && valence.temporal?.clocks?.length === 1) {
     const clock = valence.temporal.clocks[0];
-    const identity = clock.arguments && clockArgumentIdentity(clock.arguments, 0, clock.values);
+    const identity = clock.arguments && timeArgumentIdentity(clock.arguments, 0, clock.values);
     if (identity) {
-      result = withLocalClockIdentity(result, identity);
+      result = withLocalTimeIdentity(result, identity);
       if (clock.sourceRange.end === lastSource && terminalClockStop(sign.tokens, clock.sourceRange))
         result = { ...result, localClockStop: true, key: result.key + "|clock-stop", countFreeKey: result.countFreeKey + "|clock-stop" };
     }
@@ -3762,24 +3768,26 @@ function withSiteCoordinator(value: ScalarUnificationConstraint, siteCoordinator
   return { ...value, siteCoordinator, key, countFreeKey: key };
 }
 
-/** The complete ordered clock constituent; do not identify occurrences just by
- * their displayed times, or identify a genuine alternative with a time list. */
-function clockArgumentIdentity(args: readonly AdviceArgument[], start: number,
+/** Match ordered selected Time arguments, not displayed text. A Clock's supplied
+ * values or a registered Event's original arguments witness the same valence. */
+function timeArgumentIdentity(args: readonly AdviceArgument[], start: number,
   values?: readonly string[]): string | undefined {
   if (args.length <= start || values && values.length !== args.length - start) return;
   let identity = "";
   for (let i = start; i < args.length; i++) {
     const arg = args[i];
-    if (arg.role !== AdviceArgumentRole.Time || arg.relation !== AdviceRelation.On ||
-        !arg.span || !arg.normalized || values && arg.normalized !== values[i - start]) return;
-    identity += arg.span.start + "/" + arg.span.end + "/" + literalPortKey(arg.normalized);
+    if (arg.role !== AdviceArgumentRole.Time || !arg.span || !arg.normalized ||
+        (values ? arg.relation !== AdviceRelation.On || arg.normalized !== values[i - start] :
+          !arg.relation || arg.quantity || arg.relationAlternatives?.length ||
+          arg.relation !== AdviceRelation.On && !argumentEventTiming(arg))) return;
+    identity += arg.span.start + "/" + arg.span.end + "/" + literalPortKey(arg.relation) + literalPortKey(arg.normalized);
   }
   return identity;
 }
 
-function withLocalClockIdentity(value: ScalarUnificationConstraint, id: string): ScalarUnificationConstraint {
-  const suffix = "|local-clock:" + id;
-  return { ...value, key: value.key + suffix, countFreeKey: value.countFreeKey + suffix, localClockIdentity: id };
+function withLocalTimeIdentity(value: ScalarUnificationConstraint, id: string): ScalarUnificationConstraint {
+  const suffix = "|local-time:" + id;
+  return { ...value, key: value.key + suffix, countFreeKey: value.countFreeKey + suffix, localTimeIdentity: id };
 }
 
 /** Identity of the selected operator and its own anatomical complement, not
@@ -3828,17 +3836,33 @@ function uncodedSiteTarget(lexeme: string, span: TextRange): string {
 function selectedProcedureSiteConstraint(sign: HpsgSign, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
   const { head, valence, cont, nonlocal } = sign.synsem;
   const action = valence.instructionActions?.[0], directive = valence.instructionDirectives?.[0];
+  const method = sign.type === "method-sign" && head.method?.procedureHead && action &&
+    selectedActionOwnsMethod(action, head.method);
   if (!action || !directive || action.force !== AdviceForce.Sequence || action.polarity || action.modality ||
       valence.instructionActions?.length !== 1 || valence.instructionDirectives?.length !== 1 ||
       selectedActionOrigin(directive.frame) !== selectedActionOrigin(action) ||
-      !onlyProcedureFields(head, []) || !onlyProcedureFields(valence, ["site", "instructionActions", "instructionDirectives"]) ||
+      !onlyProcedureFields(head, method ? ["method", "route"] : []) || !onlyProcedureFields(valence, ["site", "instructionActions", "instructionDirectives"]) ||
       !onlyProcedureFields(cont, ["clauseKind"]) || nonlocal && !onlyProcedureFields(nonlocal, []) ||
       sign.warnings?.length || sign.selectedScheduleDaughters?.length ||
-      !action.args.length || action.args[0].role !== AdviceArgumentRole.Site ||
-      !action.args[0].span ||
+      !action.args.length || !action.args[0].span ||
       !intrinsicActionDirective(action) || hasDirectiveGovernor(valence.instructionActions)) return;
   const owned = scalarSourceOwned(sign);
   if (owned === undefined || action.span.start !== sign.tokens[0].sourceStart) return;
+  const high = sign.tokens[sign.tokens.length - 1].sourceEnd;
+  if (action.args[0].role !== AdviceArgumentRole.Site) {
+    // Without a Site, the finite head can select the same original Time directly.
+    // Do not turn a medication Method, a nonfinite Activity or an unfilled
+    // non-temporal argument into an independent procedural recipient.
+    if (sign.type !== "instruction-sign" && !method || valence.site || directive.activityForm === "nonfinite" ||
+        high !== directive.head.end || directive.head.start !== action.span.start ||
+        action.args[0].span.start < high || action.args[action.args.length - 1].span?.end !== action.span.end ||
+        !argumentEventTiming(action.args[0])) return;
+    const time = timeArgumentIdentity(action.args, 0);
+    if (!time) return;
+    const head = scalarConstraint(sign.type, signTraits(sign), !!sign.synsem.head.route, false, false, false,
+      cont.clauseKind, 1, owned, true, sign.tokens.length, false);
+    return procedureAdjunctExtent(withLocalTimeIdentity(head, time), action.span.end);
+  }
   const range = action.args[0].span, targetCoding = action.args[0].coding, site = valence.site, origin = selectedActionOrigin(action);
   const spatial = selectedArgumentSpatialTarget(action.args[0]);
   const arg = action.args[0];
@@ -3853,15 +3877,14 @@ function selectedProcedureSiteConstraint(sign: HpsgSign, context?: HpsgClauseCon
     headStart: directive.head.start, headEnd: directive.head.end, activityForm: directive.activityForm,
     nonfinite: directive.activityForm === "nonfinite", cleansing: action.predicate.semanticClass === "cleanse", technique
   };
-  const high = sign.tokens[sign.tokens.length - 1].sourceEnd;
-  let pendingAdjunct: number | undefined, pendingClock: string | undefined;
+  let pendingAdjunct: number | undefined, pendingTime: string | undefined;
   if (action.args.length > 1) {
     // The Site may close first, leaving the selected Action's own Activity
     // or exact Clock argument outstanding. The arguments remain on the head.
-    pendingClock = clockArgumentIdentity(action.args, 1);
+    pendingTime = timeArgumentIdentity(action.args, 1);
     for (let i = 1; i < action.args.length; i++) {
       const arg = action.args[i];
-      if (pendingClock) {
+      if (pendingTime) {
         if (!arg.span || arg.span.start < (pendingAdjunct ?? range.end)) return;
         pendingAdjunct = arg.span.end;
         continue;
@@ -3876,16 +3899,17 @@ function selectedProcedureSiteConstraint(sign: HpsgSign, context?: HpsgClauseCon
     if (pendingAdjunct !== action.span.end) return;
   } else if (range.end !== action.span.end) return;
   if (!site) {
-    if (sign.type !== "instruction-sign" || high !== directive.head.end || range.start < high ||
+    if (method && !pendingTime) return;
+    if (sign.type !== "instruction-sign" && !method || high !== directive.head.end || range.start < high ||
         range.end <= high || directive.head.start !== action.span.start) return;
-    let value = procedureSiteScalar(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
+    let value = procedureSiteScalar(scalarConstraint(sign.type, signTraits(sign), !!sign.synsem.head.route, false, false, false,
       cont.clauseKind, 1, owned, true, sign.tokens.length, false, range.start, range.end), "pending", boundary);
     if (restricted) {
       const suffix = "|restricted-site-demand";
       value = { ...value, key: value.key + suffix, countFreeKey: value.countFreeKey + suffix, restrictedSiteDemand: true };
     }
     if (lexicalTarget) value = withLexicalSiteTarget(value, lexicalTarget);
-    if (pendingClock) value = withLocalClockIdentity(value, pendingClock);
+    if (pendingTime) value = withLocalTimeIdentity(value, pendingTime);
     const governor = action.args[0].relation;
     if (!governor) return procedureAdjunctExtent(value, pendingAdjunct);
     if (!targetCoding?.code || !context || sign.span.end >= context.limit ||
@@ -3901,7 +3925,7 @@ function selectedProcedureSiteConstraint(sign: HpsgSign, context?: HpsgClauseCon
         site.coding?.system !== targetCoding?.system || site.coding?.code !== targetCoding?.code ||
         !targetCoding && selectedSpatialTarget(site.spatialRelation) !== spatial ||
         uncoded && (!site.lookupRequest || site.lookupRequest.isProbe || site.text !== arg.normalized) || site.range.end !== high || (site.nominalRange ?? site.range).start !== range.start) || !selectedDirectiveClosure(sign).closed) return;
-  return procedureSiteScalar(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
+  return procedureSiteScalar(scalarConstraint(sign.type, signTraits(sign), !!sign.synsem.head.route, false, false, false,
     cont.clauseKind, 1, owned, true, sign.tokens.length, false), "closed", boundary);
 }
 
@@ -4064,8 +4088,8 @@ function signedMeasuredCalendarOperand(sign: HpsgSign): ScalarUnificationConstra
 }
 
 function pendingMeasuredClock(target: ScalarUnificationConstraint, time: AdviceArgument, values: readonly string[]) {
-  const id = clockArgumentIdentity([time], 0, values);
-  const selected = id ? withLocalClockIdentity(target, id) : target;
+  const id = timeArgumentIdentity([time], 0, values);
+  const selected = id ? withLocalTimeIdentity(target, id) : target;
   const key = selected.key + "|withholding-clock";
   return { ...selected, calendarHold: "open", pendingWithholdClock: true, key, countFreeKey: key } as const;
 }
@@ -4775,17 +4799,25 @@ function composeScalarConstraintFields(
   }
   if (right.procedurePeriod === "open") return;
   const timedProcedure = receivesTimedProcedureActivity(left);
-  if (right.localProcedureActivity === "open" &&
-      (left.selectedProcedureSite === "closed" || left.localProcedureAnchor || left.localProcedureActivity === "bound" || timedProcedure)) {
-    if (left.localClockIdentity || (left.pendingProcedureAdjunctEnd !== undefined && left.pendingProcedureAdjunctEnd !== sourceEnd)) return;
+  // An Event's temporal reading can supply exactly the Time already selected
+  // by the procedure. The original unifier assigns it to the Action, not a dose.
+  const selectedTimeEvent = left.selectedProcedureSite !== "pending" && left.members === 1 && left.pendingProcedureAdjunctEnd === sourceEnd &&
+    !!left.localTimeIdentity && left.localTimeIdentity === right.localTimeIdentity &&
+    right.type === "event-complement-phrase" && right.eventTail === "whole";
+  if ((right.localProcedureActivity === "open" || selectedTimeEvent) &&
+      (selectedTimeEvent || left.selectedProcedureSite === "closed" || left.localProcedureAnchor || left.localProcedureActivity === "bound" || timedProcedure)) {
+    if (left.localTimeIdentity && !selectedTimeEvent || (left.pendingProcedureAdjunctEnd !== undefined && left.pendingProcedureAdjunctEnd !== sourceEnd)) return;
     const selected = selectSchema(left.traits, right.traits, undefined, undefined, false);
     if (selected?.construction.operation !== "unify" || selected.construction.kind !== "head-adjunct" ||
         selected.construction.headSide !== "left") return;
-    const result = scalarConstraint(selected, left.traits, false, left.procedurePeriod === "bound" ? left.schedule : false, false, false,
+    const scheduled = selectedTimeEvent && !!(left.traits & SIGN_TRAIT_BITS["administration-head"]);
+    const result = scalarConstraint(selected, left.traits, left.route, scheduled || left.procedurePeriod === "bound" && left.schedule, false, false,
       left.clause, left.members, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false);
+    // A Method's original Event is a schedule, not an ancillary Activity.
+    if (scheduled) return result;
     // The local procedure anchor is only constructed for a selected finite
     // Action. Attaching a second Activity cannot erase the same owner.
-    const ownsProcedureActivities = timedProcedure || !!left.ownsProcedureActivities ||
+    const ownsProcedureActivities = selectedTimeEvent && !left.siteBoundary?.nonfinite || timedProcedure || !!left.ownsProcedureActivities ||
       !!left.localProcedureAnchor || !!left.siteBoundary && !left.siteBoundary.nonfinite;
     const key = result.key + "|local-procedure-activity-bound" +
       (left.procedurePeriod === "bound" ? "|procedure-period-bound" : "") +
@@ -4836,7 +4868,7 @@ function composeScalarConstraintFields(
   if (preparation && (!(preparation.schedule || preparation.prn || preparation.lexicalSiteTarget || preparation.closedInstructionAdjunct === "event") || preparation.route || preparation.members ||
       preparation.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS.marker | SIGN_TRAIT_BITS.marked))) return;
   const localClock = left.selectedProcedureSite === "closed" && left.pendingProcedureAdjunctEnd === sourceEnd &&
-    !!left.localClockIdentity && left.localClockIdentity === right.localClockIdentity && right.positionedTime;
+    !!left.localTimeIdentity && left.localTimeIdentity === right.localTimeIdentity && right.positionedTime;
   // A relative Time restrains an existing cadence; it cannot create one.
   // Its selected Point and coordination stay on the original daughter.
   const markedClock = right.displacedClock === "prefixed-argument";
@@ -4870,19 +4902,22 @@ function composeScalarConstraintFields(
         left.localSiteGovernor?.system !== right.localSiteGovernor?.system ||
         left.localSiteGovernor?.code !== right.localSiteGovernor?.code) return;
     const schema = selectSchema(left.traits, right.traits, undefined, undefined, false);
-    if (schema?.construction.operation !== "unify" || schema.motherType !== "clause-sign") return;
+    if (schema?.construction.operation !== "unify" ||
+        !(schema.motherType === "clause-sign" || (left.traits & SIGN_TRAIT_BITS["administration-head"]) &&
+          left.localTimeIdentity && schema.construction.kind === "head-complement" &&
+          schema.construction.headSide === "left")) return;
     const traits = ((left.traits | right.traits | SIGN_TRAIT_BITS.procedure | SIGN_TRAIT_BITS["closed-action-site"]) &
       ~(SIGN_TRAIT_BITS.marker | SIGN_TRAIT_BITS.marked | SIGN_TRAIT_BITS["site-head"] |
         SIGN_TRAIT_BITS["site-location"] | SIGN_TRAIT_BITS["event-adjunct"]));
-    const value = procedureSiteScalar(scalarConstraint(schema, traits, false, false, false, false, left.clause,
+    const value = procedureSiteScalar(scalarConstraint(schema, traits, left.route, false, false, false, left.clause,
       1, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false), "closed", left.siteBoundary);
-    return procedureAdjunctExtent(left.localClockIdentity ? withLocalClockIdentity(value, left.localClockIdentity) : value, left.pendingProcedureAdjunctEnd);
+    return procedureAdjunctExtent(left.localTimeIdentity ? withLocalTimeIdentity(value, left.localTimeIdentity) : value, left.pendingProcedureAdjunctEnd);
   }
   if (left.calendarHold === "open" || left.calendarHold === "targeted" || left.calendarHold === "marked") {
 
     // Only the selected Time can carry its own unit stop past the Action.
-    const stopped = left.pendingWithholdClock && right.localClockStop && left.localClockIdentity &&
-      left.localClockIdentity === right.localClockIdentity;
+    const stopped = left.pendingWithholdClock && right.localClockStop && left.localTimeIdentity &&
+      left.localTimeIdentity === right.localTimeIdentity;
     if (left.pendingEnd !== sourceEnd && !stopped || right.members || !right.schedule || right.route || right.prn ||
         right.cycle || right.type !== "head-marker-phrase" && right.type !== "schedule-sign" && right.type !== "clause-sign") return;
     const schema = selectSchema(left.traits, right.traits, undefined, undefined, false);
@@ -5202,8 +5237,8 @@ function composeScalarConstraintFields(
   if (left.positionedTime || right.positionedTime) {
     result = positionedCalendarSource(result);
     if (!members && !(traits & (SIGN_TRAIT_BITS.site | SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS["administration-head"])) &&
-        !!left.localClockIdentity !== !!right.localClockIdentity)
-      result = withLocalClockIdentity(result, (left.localClockIdentity ?? right.localClockIdentity)!);
+        !!left.localTimeIdentity !== !!right.localTimeIdentity)
+      result = withLocalTimeIdentity(result, (left.localTimeIdentity ?? right.localTimeIdentity)!);
   }
   if ((left.unmeasuredLimit || right.unmeasuredLimit) && !members && result.schedule && !result.prn &&
       !(traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS["administration-head"] | SIGN_TRAIT_BITS.marked | SIGN_TRAIT_BITS.marker)))
@@ -7403,7 +7438,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       const nested = b.kind === "scalar-unification" ? b.nestedAdministration : undefined;
       if (b.kind === "scalar-unification" && nested && nested.source.end === context.tokens[end - 1].sourceEnd &&
           (a.kind === "procedure-sequence" && a.members === 1 && !a.markerSide && !a.events && a.sourceEnd <= nested.source.start ||
-           a.kind === "scalar-unification" && a.selectedProcedureSite === "closed" && !a.localClockIdentity &&
+           a.kind === "scalar-unification" && a.selectedProcedureSite === "closed" && !a.localTimeIdentity &&
              (a.pendingProcedureAdjunctEnd === undefined
                // A complete selected finite procedure can govern its adjacent
                // before/after Event without an outstanding lexical adjunct.
@@ -7736,7 +7771,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             !result.prn && !result.cycle && leftScalar.kind === "scalar-unification" && rightScalar.kind === "scalar-unification") {
           const clock = leftScalar.calendarDay === "governed" ? rightScalar : rightScalar.calendarDay === "governed" ? leftScalar : undefined;
           if (clock?.type === "schedule-sign" && (clock.displacedClock === "argument" ||
-              clock.displacedClock === "point" && clock.localClockIdentity)) {
+              clock.displacedClock === "point" && clock.localTimeIdentity)) {
             const suffix = "|dated-clock";
             return { ...result, datedClockOperand: true, key: result.key + suffix, countFreeKey: result.countFreeKey + suffix };
           }
