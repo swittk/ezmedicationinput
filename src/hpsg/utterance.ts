@@ -155,7 +155,7 @@ function sourceRange(sign: HpsgSign): TextRange {
 const admitClosedScope: HpsgMotherAcceptance = (_type, _start, _end, s) => closedScope(s);
 /** A selected positive medication Method with an authored as-needed indication
  * can receive a constraint even though the prescriber supplied no Amount. */
-function indicatedAdministrationHead(head: HpsgSynsem["head"], valence: HpsgSynsem["valence"]): boolean {
+export function indicatedAdministrationHead(head: HpsgSynsem["head"], valence: HpsgSynsem["valence"]): boolean {
   return head.method?.headClass === "administration" && !!(valence.prn?.enabled && valence.prn.sourceRange);
 }
 function administrationDaughter(sign: HpsgSign | HpsgSynsem): boolean {
@@ -3677,7 +3677,7 @@ export function refinesLocalTemporalOwner(full: HpsgSign, partial: HpsgSign): bo
  * the ordinary complete mother. */
 export function completeLocalUtterance(sign: HpsgSign, context: HpsgClauseContext): HpsgSign | undefined {
   const value = sign.synsem.cont.utterance;
-  if (!value || value.pending || value.members.length < 2 ||
+  if (!value || value.pending || !value.members.length ||
       sign.consumedTokenIndices.length !== sign.span.end - sign.span.start) return;
   const selected = composeUtteranceDaughters(value, context, true);
   if (!selected) return;
@@ -26124,7 +26124,7 @@ interface PostposedLimitObservation extends HpsgActiveConstraint {
   readonly featureBound: number;
 }
 
-function postposedLimitObservation(sign: HpsgSign): PostposedLimitObservation | undefined {
+export function postposedLimitObservation(sign: HpsgSign): PostposedLimitObservation | undefined {
   const { head, valence, cont, nonlocal } = sign.synsem;
   if (sign.type !== "utterance-adjunct-phrase" || sign.construction?.kind !== "head-marker" ||
       sign.construction.headSide !== "right" || sign.warnings?.length || sign.selectedScheduleDaughters?.length ||

@@ -145,7 +145,7 @@ import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
 import { type AdviceArgument, AdviceArgumentRole, AdviceForce, type AdviceFrame, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, type TextRange } from "../types";
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
 import {
-  completeLocalUtterance, independentInstructionOperand, regimenAdjustmentObservation, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner,
+  completeLocalUtterance, indicatedAdministrationHead, postposedLimitObservation, independentInstructionOperand, regimenAdjustmentObservation, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner,
   sourceClosedProcedure, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
   sharedRecipientPosition, coordinatedPreparation, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardedMemberDomains, admittedMeasuredMembers, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
   beginsIndependentDirective, closedSignedSentenceMember, certifyAuthoredText, postposedAuthoredText,
@@ -13316,6 +13316,16 @@ function groundedSentenceRegion(
     if (frames?.length !== 1 || frames[0].polarity || frames[0].modality) continue;
     const owner = selectedActionOrigin(frames[0]);
     for (const { sign: amount } of starts[method.span.end] ?? []) {
+      if (!procedure && observeLocalProduct && amount?.synsem.valence.prn?.enabled && amount.span.end <= end) {
+        const selected = registeredNativeDaughter(UNIFY_ADJACENT, context, method, amount);
+        if (selected && indicatedAdministrationHead(selected.synsem.head, selected.synsem.valence) &&
+            selectedDirectiveClosure(selected).closed) {
+          anchored = true;
+          witnessed = Math.max(witnessed, selected.span.end);
+          observeLocalProduct("scalar");
+          break;
+        }
+      }
       if (!procedure && amount?.synsem.valence.patientInstruction?.selectedBy && amount.span.end <= end) {
         const slot = qualifiedMaterialManner(amount, context);
         if (slot?.mode === "operand" && slot.owner.start === owner.span.start && slot.owner.end === owner.span.end) {
@@ -13943,6 +13953,30 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
  * operand once before the original utterance relation folds them. */
 function groundedSentenceProductDomains(context: HpsgClauseContext, starts: LexicalBoundaries) {
   let cuts = authoredSentenceDelimiters(context, starts, false, true, true);
+  // A separator that actually marks a dependent is internal to the local
+  // operand. Retain a boundary whenever any consuming rival could be
+  // independent; the ordinary chart still owns competing interpretations.
+  if (cuts) {
+    const last = starts[context.limit - 1]?.[0]?.sign;
+    const end = last && terminalDelimiter(last) ? last.span.start : context.limit;
+    let write = 0;
+    for (let i = 0; i < cuts.length; i++) {
+      const marker = cuts[i], until = cuts[i + 1]?.span.start ?? end;
+      let dependent = false;
+      for (const { sign } of starts[marker.span.end] ?? []) {
+        if (!sign || !sign.consumedTokenIndices.length) continue;
+        const marked = sign.span.end === until && sign.synsem.head.schedule &&
+          registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, marker, sign);
+        if (!marked || !postposedLimitObservation(marked)) {
+          dependent = false;
+          break;
+        }
+        dependent = true;
+      }
+      if (!dependent) cuts[write++] = marker;
+    }
+    cuts.length = write;
+  }
   const coordinate = !cuts;
   if (coordinate) {
     if (!starts[0]?.some(({ sign }) => sign?.synsem.head.method?.headClass === "administration")) return;
@@ -14195,7 +14229,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
             !!head.method.procedureHead && binding?.preparation === "amount" && !binding.administration &&
               binding.frame === frame && !!valence.temporal?.independentCadence && !!head.dose?.unit &&
               !head.dose.defaulted && !head.dose.unresolvedAmount ||
-            !head.dose && hasSelectedQualifiedProduct(sign.synsem));
+            !head.dose && (hasSelectedQualifiedProduct(sign.synsem) || indicatedAdministrationHead(head, valence)));
       }
       if (!measuredDose) return false;
       // Coordination can live on the original scalar sign rather than on an
@@ -14229,7 +14263,8 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
           independentNominalDirective(member.synsem, context.options, true)?.args.length) continue;
       const original = memberSigns.get(member);
       if (original && localConditions.has(original.span.start) && independentInstructionOperand(original, context)) continue;
-      if (!original || dose || !hasSelectedQualifiedProduct(member.synsem) ||
+      if (!original || dose || !(hasSelectedQualifiedProduct(member.synsem) ||
+          indicatedAdministrationHead(member.synsem.head, member.synsem.valence)) ||
           !selectedDirectiveClosure(original).closed) return false;
     }
     return retainedEvents === (localScope ? Number(!!measuredEvent) : localEvents.size);
