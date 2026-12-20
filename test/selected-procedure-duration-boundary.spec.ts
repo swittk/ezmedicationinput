@@ -38,3 +38,20 @@ it.each([
     }
   }
 });
+
+it.each(["Inhale one puff, hold breath 10 seconds.", "Inhale 1 puff via inhalation. Hold breath 10 seconds."])(
+  "keeps the measured breath hold after the inhalation in %s", text => {
+    const parsed = parseSig(text);
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    for (const view of [parsed.meta.canonical.course!, toFhirR5Dosages(parsed.fhir, parsed.course), parsed.fhirNext]) {
+      const rows = importCanonicalCourse(view).stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "puff" });
+      expect(rows[0].syntax?.instructionGraph).toMatchObject({
+        actions: [{ predicate: { lemma: "hold" }, args: [
+          { role: "object", conceptId: "breath" }, { role: "duration", quantity: { value: 10, unit: "s" } }
+        ] }],
+        relations: [{ kind: "then", administrationSource: true, toActionIndex: 0 }]
+      });
+    }
+  });

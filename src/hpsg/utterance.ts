@@ -78,7 +78,7 @@ import { exactSourceTokenIndex } from "./source-ranges";
 import { exactPointSchedule, fitsNumberedWeek, hasRecurringSchedule, hasRecurringTiming, unresolvedAuthoredTime } from "./schedule-recurrence";
 import { licensesTrailingEventOffset } from "./event-lexicon";
 import { EVENT_CONSTITUENT_PHRASE_RULE, lexicalEventComplement, openEventDisplacement, eventMeasureArgument, timedAccompaniment, sharedDaypartMeal, isCalendarGovernor, selectedRegimenEventNominal, type HpsgEventSelection } from "./event-constituents";
-import { guardedRepeatTime, endsInImmediateDoseGuard, composeInstructionRelations, hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
+import { selectedInstructionBoundaryRelation, guardedRepeatTime, endsInImmediateDoseGuard, composeInstructionRelations, hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
 import { elapsedComplement, hasGenericMealAnchor, frontedElapsedComplement, bindAdministrationDuration, bindCivilDayOnset, closeRelativeAdministrationPoint, relativeDayOffset, RELATIVE_ADMINISTRATION_POINT_RULE, selectClauseDurationValence, selectClauseDurationSynsem, selectedNextDayEventCount, selectedRelativePhaseInterval, civilPhaseIntervalDaughter, selectedElapsedStart } from "./duration-valence";
 import { selectCalendarRestriction } from "./calendar-restriction";
 import { eventAlternativeScheduleProjections } from "../event-alternatives";
@@ -459,6 +459,11 @@ function indicatedLimit(sign: HpsgSign): boolean {
  * valence. The exact original selected body remains the local carrier. */
 const terminalInstructionBodies = new WeakMap<HpsgSign, HpsgSign>();
 
+function measuredObjectDuration(action: AdviceFrame): boolean {
+  return action.args[0]?.role === AdviceArgumentRole.Object &&
+    action.args.some(arg => arg.role === AdviceArgumentRole.Duration && !!arg.quantity);
+}
+
 /** A complete ordinary procedural Action with its actual local arguments
  * supplies a closed independent member, not a headless Time ellipsis. */
 function closedLocalProcedureBody(sign: HpsgSign, context: HpsgClauseContext): boolean {
@@ -490,7 +495,9 @@ function closedLocalProcedureBody(sign: HpsgSign, context: HpsgClauseContext): b
     if (arg.role === AdviceArgumentRole.Time && (arg.authoredPhrase && arg.normalized || isClockTimeArgument(arg)))
       localClock = true;
   }
-  return localClock;
+  // A complete object-duration procedure selects its own interval,
+  // just as it can select its own clock after an independent boundary.
+  return localClock || def.argumentParser === "object-duration" && measuredObjectDuration(action);
 }
 
 /** A source-complete administration Method need not specify an Amount. Its
@@ -16891,7 +16898,22 @@ function join(
     // attaches to the administration it follows.
     if (previous && (amount ? localDose || inheritedCadence : procedureInPhase && !medication)) {
       const head = memberWithSynsem(previous, predecessor.synsem);
-      const attached = composeSharedAdjunct(head, procedureSign, context);
+      // The independent delimiter belongs to the utterance. Give its
+      // original Then edge to the selected object-duration step before
+      // the shared adjunct construction consumes the two daughters.
+      let adjunct = procedureSign;
+      const binding = localTimedAdvice && localDose && medication?.actionBinding;
+      const markers = binding && connector?.synsem.cont.instructionRelationMarkers;
+      if (binding && markers && markers.length === 1 && markers[0].implicit && markers[0].kind === AdviceRelation.Then) {
+        const { cont, valence } = procedureSign.synsem;
+        const from = binding.administration ?? binding.frame, to = valence.instructionActions?.[0];
+        if (to && !cont.instructionRelations?.length && measuredObjectDuration(to) &&
+            from.span.end <= markers[0].sourceRange.start && markers[0].sourceRange.end <= to.span.start) {
+          adjunct = memberWithSynsem(procedureSign, { ...procedureSign.synsem,
+            cont: { ...cont, instructionRelations: [selectedInstructionBoundaryRelation(markers[0], from, to)] } });
+        }
+      }
+      const attached = composeSharedAdjunct(head, adjunct, context);
       const incoming = a.links[a.links.length - 1];
       const donor = incoming?.to === a.members.length - 1 && a.members[incoming.from];
       const owner = amount && donor && donor.sourceRange.start <= amount.start && amount.end <= donor.sourceRange.end &&
