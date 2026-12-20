@@ -35,3 +35,25 @@ it.each([
       expect(graph?.relations?.some(link => link.kind === "if" && link.toActionIndex === 0) ?? false).toBe(guarded);
     }
   });
+
+it("keeps independent follow-ups and their conditions with the indicated administrations", () => {
+  const source = "Take 1 tablet PRN, call clinic after 1 hour. " +
+    "Take 2 tablets if needed wardpage your doctor in 2 hours. " +
+    "Take 3 tablets at 11:00. Take 4 tablets, if dizzy call the clinic in 4 hours.";
+  const p = parseSig(source, provider);
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const wire of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)]) {
+    const rows = importCanonicalCourse(JSON.parse(JSON.stringify(wire))).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => {
+      const graph = row.syntax?.instructionGraph;
+      return [row.amounts?.[0]?.quantity.value, !!row.asNeeded, row.schedule?.recurrence?.clocks,
+        graph?.actions.map(action => action.predicate.lemma), graph?.actions[0]?.args[1]?.quantity?.value,
+        graph?.relations?.some(link => link.kind === "if" && link.toActionIndex === 0) ?? false];
+    })).toEqual([
+      [1, true, undefined, ["call"], 1, false],
+      [2, false, undefined, ["wardpage"], 2, true],
+      [3, false, ["11:00:00"], undefined, undefined, false],
+      [4, false, undefined, ["call"], 4, true]
+    ]);
+  }
+});

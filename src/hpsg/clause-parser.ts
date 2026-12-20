@@ -15126,17 +15126,31 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
         if (condition.targetStart === frame.span.start && condition.targetEnd === frame.span.end)
           (scoped ??= new Set()).add(frame);
       }
-      let measured = 0;
+      const closure = selectedDirectiveClosure(sign);
+      if (!closure.closed) return false;
+      let measured = 0, selectedFollowUps: Set<AdviceFrame> | undefined;
+      const primary = selectedActionOrigin(owner);
       for (let i = 0; i < frames.length; i++) {
         const frame = frames[i], origin = selectedActionOrigin(frame);
         if (frame.polarity || frame.modality) return false;
-        if (origin === selectedActionOrigin(owner)) measured++;
+        if (origin === primary) measured++;
         else if (!scoped?.has(frame) && (!links?.length || !frame.args.length ||
-            !independentProcedureNominal(frame, context.options, true))) return false;
+            !independentProcedureNominal(frame, context.options, true))) {
+          // The same original local product can contain an already selected
+          // follow-up. It need not also be a free nominal or owe an AND.
+          if (!selectedFollowUps) {
+            selectedFollowUps = new Set();
+            for (const head of closure.heads) {
+              const action = selectedActionOrigin(head.frame);
+              if (action.span.start >= primary.span.end && isFollowUpAction(head.frame)) selectedFollowUps.add(action);
+            }
+          }
+          if (!selectedFollowUps.has(origin)) return false;
+        }
         if (i && links?.length && (links[i - 1].coordination !== "conjunction" ||
             links[i - 1].left !== frames[i - 1] || links[i - 1].right !== frame)) return false;
       }
-      return measured === 1 && selectedDirectiveClosure(sign).closed;
+      return measured === 1;
     }
     const timeChoice = localScope ? timeChoices.get(sourceStart) : undefined;
     if ((timeChoice || !localScope && timeChoices.size) && !retainsTimeChoices(utterance, timeChoice)) return false;
