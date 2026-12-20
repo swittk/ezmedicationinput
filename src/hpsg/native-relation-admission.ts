@@ -134,7 +134,7 @@ type CompleteUtteranceLinkFields = AssertNoMissingFields<
 >;
 type CompleteUtteranceAdjunctFields = AssertNoMissingFields<
   Exclude<keyof HpsgUtteranceAdjunct,
-    "synsem" | "sourceRange" | "from" | "to" | "alternativeGroup" | "boundaryPending" | "pendingPhaseQualifier">
+    "synsem" | "sourceRange" | "from" | "to" | "alternativeGroup" | "boundaryPending" | "pendingPhaseQualifier" | "recipientBoundary">
 >;
 type CompleteFhirCodingFields = AssertNoMissingFields<
   Exclude<keyof FhirCoding,
@@ -320,7 +320,7 @@ const K_PRN_AMOUNT_ELLIPSIS = hashKey("prnAmountEllipsis");
 const K_REPEATED_ADMINISTRATION = hashKey("repeatedAdministration");
 const K_RECIPIENT_DOMAIN = hashKey("recipientDomain"), K_CONDITION = hashKey("condition");
 const K_ALT_GROUP = hashKey("alternativeGroup"), K_BOUNDARY_PENDING = hashKey("boundaryPending");
-const K_PENDING_PHASE_QUALIFIER = hashKey("pendingPhaseQualifier");
+const K_PENDING_PHASE_QUALIFIER = hashKey("pendingPhaseQualifier"), K_RECIPIENT_BOUNDARY = hashKey("recipientBoundary");
 const K_FRAME = hashKey("frame"), K_HEAD = hashKey("head"), K_EXPLICIT = hashKey("explicit");
 const K_DEPENDENT = hashKey("dependent"), K_ACTIVITY_FORM = hashKey("activityForm"), K_IMPLICIT_COMP = hashKey("implicitComplement");
 const K_PENDING_CALENDAR = hashKey("pendingCalendar");
@@ -1326,7 +1326,7 @@ function equalUtteranceAdjunct(a: HpsgUtteranceAdjunct, b: HpsgUtteranceAdjunct)
   if (a === b) return true;
   return a.from === b.from && a.to === b.to &&
     a.alternativeGroup === b.alternativeGroup && a.boundaryPending === b.boundaryPending &&
-    a.pendingPhaseQualifier === b.pendingPhaseQualifier &&
+    a.pendingPhaseQualifier === b.pendingPhaseQualifier && equalRange(a.recipientBoundary, b.recipientBoundary) &&
     a.sourceRange.start === b.sourceRange.start && a.sourceRange.end === b.sourceRange.end &&
     equalSynsemMeaning(a.synsem, b.synsem);
 }
@@ -2849,6 +2849,9 @@ export class NativeRelationAdmissionHash {
       let cnt = 4;
       if (a.alternativeGroup !== undefined) { ah = (ah + Math.imul(K_ALT_GROUP ^ hashStr(a.alternativeGroup), 0x01000193)) >>> 0; cnt++; }
       if (a.boundaryPending !== undefined) { ah = (ah + Math.imul(K_BOUNDARY_PENDING ^ hashBool(a.boundaryPending), 0x01000193)) >>> 0; cnt++; }
+      if (a.recipientBoundary !== undefined) {
+        ah = (ah + Math.imul(K_RECIPIENT_BOUNDARY ^ hashRange(a.recipientBoundary), 0x01000193)) >>> 0; cnt++;
+      }
       if (a.pendingPhaseQualifier !== undefined) {
         ah = (ah + Math.imul(K_PENDING_PHASE_QUALIFIER ^ hashBool(a.pendingPhaseQualifier), 0x01000193)) >>> 0; cnt++;
       }

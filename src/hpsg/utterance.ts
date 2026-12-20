@@ -19336,6 +19336,7 @@ function extendCore(
   const cadence = headSide === "right" && !!value.pending && initialCadence(adjunct) && initialCadenceRecipients(value);
   const guarded = headSide === "right" && !!value.pending && separatelyGuarded(adjunct, value);
   const conjunction = guarded ? value.pending!.sourceRange : undefined;
+  let recipientBoundary: HpsgUtteranceAdjunct["recipientBoundary"];
   if (value.pending && headSide === "right") {
     // A measured medication target with a local Clock selects its own
     // withholding sense. Keep the Clock on that Action as advice.
@@ -19354,6 +19355,8 @@ function extendCore(
     }
     const nextVal = applyExtendPendingRight(value, adjunct, context, cadence, guarded);
     if (!nextVal) return undefined;
+    if (value.pending.kind === "independent" && value.pending.implicit && !value.pending.condition)
+      recipientBoundary = value.pending.sourceRange;
     // The independent directive keeps its own side of the actual AND.
     // Inherited choices reuse this same ordered boundary.
     if (!guarded && value.pending.kind === "coordination" && !value.pending.implicit &&
@@ -20547,7 +20550,7 @@ function extendCore(
     // A continuation already belongs to its program. Only a shared daughter
     // can extend its domain when another conjunct subsequently joins.
     const scope: HpsgUtteranceAdjunct = { synsem: adjunct.synsem, sourceRange: adjRange,
-      from: domainStart, to: domainEnd };
+      from: domainStart, to: domainEnd, ...(recipientBoundary ? { recipientBoundary } : undefined) };
     utteranceAdjunctSigns.set(scope, adjunct);
     adjuncts = adjuncts ? adjuncts.concat(scope) : [scope];
   }

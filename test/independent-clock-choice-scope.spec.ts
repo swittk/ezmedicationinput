@@ -189,3 +189,36 @@ it.each([
     expect(nextDueDoses(wire, query)).toEqual([]);
   }
 });
+
+it.each([1, 2, 4, 8])("preserves the earlier dose when %i scoped warning delimiters attach later measured doses", groups => {
+  const clauses = ["Take 3 tablets at 15:00."], expectedHours = ["15:00:00"];
+  for (let i = 0; i < groups; i++) {
+    const warnings = i % 2 ? "rub or rinse" : "crush or chew or swallow";
+    const point = i % 2 ? "09:00" : "08:00";
+    const hour = (16 + i) + ":00";
+    clauses.push("At " + point + ", do not " + warnings + ". Take " + (i + 1) + " tablet" +
+      (i ? "s" : "") + " at " + hour + ".");
+    expectedHours.push(hour + ":00");
+  }
+  const parsed = parseSig(clauses.join(" "));
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const projection of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const wire = JSON.parse(JSON.stringify(projection));
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(groups + 1);
+    expect(rows[0].amounts?.[0].quantity.value).toBe(3);
+    expect(rows[0].syntax?.instructionGraph?.actions).toBeFalsy();
+    for (let i = 1; i < rows.length; i++) {
+      expect(rows[i].amounts?.[0].quantity.value).toBe(i);
+      const first = i % 2 === 1, actions = first ? ["crush", "chew", "swallow"] : ["rub", "rinse"];
+      expect(rows[i].syntax?.instructionGraph?.actions.map(action => [action.predicate.lemma, action.polarity,
+        action.args.filter(arg => arg.role === "time").map(arg => arg.normalized)])).toEqual(
+        actions.map(name => [name, "negate", [first ? "08:00:00" : "09:00:00"]])
+      );
+    }
+    expect(rows.map(row => row.schedule?.recurrence?.clocks)).toEqual(expectedHours.map(time => [time]));
+    expect(nextDueDoses(wire, { ...query, limit: groups + 1 })).toEqual(
+      expectedHours.map(time => "2027-01-04T" + time + "+00:00")
+    );
+  }
+});

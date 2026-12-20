@@ -6,7 +6,7 @@ import { AdviceArgumentRole, AdviceForce, AdvicePolarity, type AdviceFrame, type
 import { orderedIntervals } from "./closed-native-product";
 import type { EventOffsetQuantity } from "./event-lexicon";
 import type { HpsgClauseContext } from "./rule-context";
-import type { HpsgUtterance } from "./utterance-model";
+import type { HpsgUtterance, HpsgUtteranceAdjunct } from "./utterance-model";
 import type { HpsgSign, HpsgSynsem } from "./signature";
 import { atClauseEnd, type ClinicalMemberInput, ownsAccompaniment, realizesClinicalAmount, realizesClinicalDaughter } from "./clinical-daughter-domains";
 
@@ -1212,6 +1212,23 @@ export function signedMemberFactors(context: HpsgClauseContext,
   let coverage: WeakMap<AdviceFrame, ReturnType<typeof temporalCoverage>> | undefined;
   function scan(root: HpsgSign, visit?: (key: Obligation) => void) {
     const u = root.synsem.cont.utterance;
+    // An actual delimiter can mark a recipient of a fronted scope
+    // without introducing another independent utterance member.
+    let scopeLinks: Map<number, Map<number, HpsgUtteranceAdjunct>> | undefined;
+    function receivedScopeLink(from: number, to: number, recipient: number): HpsgUtteranceAdjunct | undefined {
+      if (!scopeLinks) {
+        scopeLinks = new Map();
+        for (const adjunct of u?.adjuncts ?? []) {
+          const boundary = adjunct.recipientBoundary;
+          if (!boundary || adjunct.sourceRange.end > boundary.start) continue;
+          let members = scopeLinks.get(boundary.start);
+          if (!members) scopeLinks.set(boundary.start, members = new Map());
+          members.set(adjunct.from, adjunct);
+        }
+      }
+      const adjunct = scopeLinks.get(from)?.get(recipient);
+      return adjunct?.recipientBoundary?.end === to ? adjunct : undefined;
+    }
     let m = 0, k = 0;
     if (support && !support.owns(root)) {
       if (!visit) return last;
@@ -1420,6 +1437,17 @@ export function signedMemberFactors(context: HpsgClauseContext,
         ok = !!edge && !edge.condition && edge.to === m && edge.sourceRange.start === a && edge.sourceRange.end === b &&
           (dep !== scope?.key || !!edge.implicit && edge.from === m - 1) &&
           (dep.mark ? edge.kind === dep.kind : !!edge.implicit && edge.kind === "coordination" && edge.from === m - 1);
+        if (!ok && dep.kind === "independent" && dep.mark?.span.end === dep.start) {
+          const attached = receivedScopeLink(a, b, m);
+          // The gap also owes its independent predecessor. A scoped
+          // delimiter only satisfies that obligation if the retained
+          // outer link still joins the original two measured owners.
+          const outer = u.links[k - 1], predecessor = u.members[m - 1]?.synsem.head.dose?.actionBinding;
+          const owner = predecessor?.administration ?? predecessor?.frame;
+          ok = !!attached && (dep !== scope?.key || !!outer && outer.kind === "independent" && outer.implicit === true &&
+            !outer.condition && outer.from === m - 1 && outer.to === m &&
+            outer.sourceRange.end <= attached.sourceRange.start && !!owner && selectedActionOrigin(owner) === dep.group.owner);
+        }
       }
       if (!ok) {
         if (!visit) return dep;

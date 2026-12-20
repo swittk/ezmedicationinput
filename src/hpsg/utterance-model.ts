@@ -61,6 +61,8 @@ export interface HpsgUtteranceAdjunct {
   sourceRange: TextRange;
   from: number;
   to: number;
+  /** Original implicit independent delimiter consumed by this scope's first recipient. */
+  recipientBoundary?: TextRange;
   /** A conditional consequent continues through its own coordination only. */
   alternativeGroup?: string;
   /** A whole postposed schedule daughter awaits its actual clause boundary. */
