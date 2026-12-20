@@ -15643,13 +15643,15 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
         !head.dose.defaulted && !head.dose.unresolvedAmount;
       if (frames.length === 1) {
         const frame = frames[0];
-        return scalarEnds.get(sign.span.start) === sign.span.end && !frame.polarity && !frame.modality &&
-          selectedActionOwnsMethod(frame, head.method) && selectedDirectiveClosure(sign).closed &&
-          (measuredDose && selectedActionOrigin(owner) === selectedActionOrigin(frame) ||
-            !!head.method.procedureHead && binding?.preparation === "amount" && !binding.administration &&
-              binding.frame === frame && !!valence.temporal?.independentCadence && !!head.dose?.unit &&
-              !head.dose.defaulted && !head.dose.unresolvedAmount ||
-            !head.dose && (hasSelectedQualifiedProduct(sign.synsem) || indicatedAdministrationHead(head, valence)));
+        if (scalarEnds.get(sign.span.start) !== sign.span.end || frame.polarity ||
+            !selectedActionOwnsMethod(frame, head.method) || !selectedDirectiveClosure(sign).closed) return false;
+        // The registered Method and its selected Amount close this measured
+        // operand. The same affirmative modality remains on its Action.
+        if (measuredDose) return selectedActionOrigin(owner) === selectedActionOrigin(frame);
+        return !frame.modality && (!!head.method.procedureHead && binding?.preparation === "amount" &&
+            !binding.administration && binding.frame === frame && !!valence.temporal?.independentCadence &&
+            !!head.dose?.unit && !head.dose.defaulted && !head.dose.unresolvedAmount ||
+          !head.dose && (hasSelectedQualifiedProduct(sign.synsem) || indicatedAdministrationHead(head, valence)));
       }
       if (!measuredDose || valence.instructionReferences?.length || owner.polarity || owner.modality ||
           !selectedActionOwnsMethod(owner, head.method)) return false;

@@ -131,3 +131,44 @@ it("retains a genuinely mandatory withholding predicate", () => {
     expect(projectCanonicalCourse(course).fhir[0].doseAndRate?.[0].doseQuantity?.value).toBe(1);
   }
 });
+
+it.each([
+  ["or", "any"],
+  ["and", "all"]
+])("retains the actual %s of comparison guards when the measured cadence closes", (join, kind) => {
+  const result = parseSig(`If SBP > 160 ${join} DBP > 100 may take 1 tablet before dinner twice daily. If rash may withhold the dose.`);
+  expect(result.meta.leftoverText).toBeFalsy();
+  for (const raw of [result.meta.canonical.course!, result.fhir, result.fhirNext,
+    toFhirR5Dosages(result.fhir, result.course)]) {
+    const course = importCanonicalCourse(JSON.parse(JSON.stringify(raw)));
+    const { fhir } = projectCanonicalCourse(course);
+    const measured = fhir.filter(row => row.doseAndRate?.length);
+    expect(measured).toHaveLength(1);
+    expect(measured[0]).toMatchObject({ doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { frequency: 2, when: ["ACV"] } } });
+    const dose = course.stages.flatMap(stage => stage.administrations).find(row => row.amounts?.length);
+    expect(dose?.predicate).toMatchObject({ kind, conditions: [
+      { kind: "measurement", name: "sbp", operation: "gt", value: 160 },
+      { kind: "measurement", name: "dbp", operation: "gt", value: 100 }
+    ] });
+  }
+});
+
+it("does not lend a later dosage's recurrence across its independently authored sentence", () => {
+  const result = parseSig("If SBP > 160 may take 1 tablet before dinner. Twice daily take 2 tablets after breakfast.");
+  expect(result.meta.leftoverText).toBeFalsy();
+  for (const raw of [result.meta.canonical.course!, result.fhir, result.fhirNext,
+    toFhirR5Dosages(result.fhir, result.course)]) {
+    const course = importCanonicalCourse(JSON.parse(JSON.stringify(raw)));
+    const { fhir } = projectCanonicalCourse(course);
+    expect(fhir).toHaveLength(2);
+    expect(fhir[0]).toMatchObject({ doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { when: ["ACV"] } } });
+    expect(fhir[0].timing?.repeat?.frequency).toBeUndefined();
+    expect(fhir[1]).toMatchObject({ doseAndRate: [{ doseQuantity: { value: 2, unit: "tab" } }],
+      timing: { repeat: { frequency: 2, when: ["PCM"] } } });
+    const [first, second] = course.stages.flatMap(stage => stage.administrations);
+    expect(first.predicate).toMatchObject({ kind: "measurement", name: "sbp", operation: "gt", value: 160 });
+    expect(second.predicate).toBeUndefined();
+  }
+});

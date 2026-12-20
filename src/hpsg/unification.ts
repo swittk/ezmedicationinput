@@ -4465,16 +4465,43 @@ export function independentNominalDirective(value: HpsgSynsem, options?: ParseOp
 /** The actual selected Time or bound extends this occurrence. Retain
  * both the predicate daughter and the scope's reference to its target. */
 function extendActionCondition(
-  target: HpsgSynsem, guard: HpsgClosedInstructionCondition, frame: AdviceFrame, fullText = frame.sourceText
+  target: HpsgSynsem, guard: HpsgClosedInstructionCondition, frame: AdviceFrame,
+  fullText = frame.sourceText, targetEnd = frame.span.end
 ): HpsgSynsem {
   const scope = target.cont.scopedAdministrations?.[0];
-  const complete = { ...guard, targetEnd: frame.span.end, frames: [frame] };
+  const complete = { ...guard, targetEnd, frames: [frame] };
   const predicate = selectedConditionPredicateSign(guard);
   if (predicate) CONDITION_PREDICATE_SIGNS.set(complete, predicate);
   if (!scope) return { ...target, valence: { ...target.valence, instructionConditionAntecedents: [complete] } };
-  const condition = { ...scope.condition, targetEnd: frame.span.end, fullText, frames: [frame] };
+  const condition = { ...scope.condition, targetEnd, fullText, frames: [frame] };
   return { ...target, valence: { ...target.valence, instructionConditionAntecedents: [complete] },
     cont: { ...target.cont, scopedAdministrations: [{ ...scope, condition }] } };
+}
+
+/** The same explicitly bound dose keeps its own local recurrence under
+ * its closed fronted predicate whether the cadence or predicate joined first. */
+function closeMeasuredPredicateCadence(
+  target: HpsgSynsem, prior: HpsgSynsem, adjunct: HpsgSynsem, context: HpsgUnificationContext
+): HpsgSynsem {
+  const cadence = adjunct.valence.temporal, schedule = adjunct.head.schedule;
+  const ranges = schedule?.sourceRanges, recurrence = cadence?.recurrenceRanges;
+  const dose = target.head.dose, bound = dose?.actionBinding;
+  const selected = target.valence.instructionConditionAntecedents;
+  if (!bound || bound.preparation || !dose?.unit || dose.defaulted || dose.unresolvedAmount ||
+      dose !== prior.head.dose || !prior.head.method || target.head.method !== prior.head.method ||
+      selected?.length !== 1 || prior.valence.instructionConditionAntecedents?.[0] !== selected[0] ||
+      adjunct.valence.instructionActions?.length || adjunct.head.dose || adjunct.head.method || adjunct.valence.prn ||
+      adjunct.cont.clinicalAdjunct || target.cont.scopedAdministrations?.length ||
+      !cadence?.independentCadence || ranges?.length !== 1 || recurrence?.length !== 1) return target;
+  const guard = selected[0], range = recurrence[0], scheduled = ranges[0];
+  if (!guard.clinicalGuard || guard.alternative || guard.frames.length !== 1 ||
+      guard.sourceEnd > guard.targetStart || guard.targetEnd > range.start ||
+      range.start !== scheduled.start || range.end !== scheduled.end) return target;
+  const frame = guard.frames[0], owner = bound.administration ?? bound.frame;
+  if (selectedActionOrigin(frame) !== selectedActionOrigin(owner) || guard.targetEnd !== frame.span.end ||
+      !target.head.schedule?.sourceRanges?.some(source => source.start === range.start && source.end === range.end) ||
+      context.sourceText?.(guard.targetEnd, range.start).trim() !== "") return target;
+  return extendActionCondition(target, guard, frame, undefined, range.end);
 }
 
 /** A positive modal Action without any selected administration head. */
@@ -8432,6 +8459,8 @@ export function unifySynsem(
   }
   if (right.cont.scopedAdministrations?.length && left.valence.prn)
     result = bindPrnRepeatCadence(left, right, result);
+  if (right.valence.temporal?.independentCadence && left.valence.instructionConditionAntecedents?.length && left.head.dose)
+    result = closeMeasuredPredicateCadence(result, left, right, context);
   return completeSelectedAdministrationNominal(result, context.sourceText);
 }
 
