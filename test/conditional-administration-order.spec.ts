@@ -290,6 +290,42 @@ describe("conditional administration daughter order", () => {
     }
   });
 
+  it.each([
+    { head: "Take per-dose", unit: "tablet", cadence: "daily", advice: "Should take with food daily if nausea",
+      separator: ".", condition: "nausea" },
+    { head: "Take per dose", unit: "tablet", cadence: "daily", advice: "Should take with food daily if nausea",
+      separator: ";", condition: "nausea" },
+    { head: "กินครั้งละ", unit: "เม็ด", cadence: "วันละครั้ง", advice: "ควรกิน พร้อมอาหาร วันละครั้ง ถ้าคลื่นไส้",
+      separator: ".", condition: "คลื่นไส้" },
+    { head: "รับประทานครั้งละ", unit: "เม็ด", cadence: "วันละครั้ง", advice: "ควรกิน พร้อมอาหาร วันละครั้ง ถ้าคลื่นไส้",
+      separator: ";", condition: "คลื่นไส้" },
+  ])("keeps each introduced Amount separate from postposed advice: $head $separator", fixture => {
+    const { head, unit, cadence, advice, separator, condition } = fixture;
+    const plural = unit === "tablet" ? "tablets" : unit;
+    const source = [head + " 1 " + unit + " " + cadence, advice,
+      head + " 2 " + plural + " " + cadence, advice].join(separator + " ") + ".";
+    const parsed = parseSig(source);
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    for (const form of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext,
+      toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+      const course = importCanonicalCourse(JSON.parse(JSON.stringify(form)));
+      const members = course.stages.flatMap(stage => stage.administrations);
+      const { fhir } = projectCanonicalCourse(course);
+      expect(members).toHaveLength(4);
+      for (let i = 0; i < 4; i += 2) {
+        const amount = i / 2 + 1;
+        expect(fhir[i].doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: amount, unit: "tab" });
+        expect(fhir[i].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+        expect(members[i].syntax?.instructionGraph?.relations?.some(edge => edge.kind === "if")).not.toBe(true);
+        expect(fhir[i + 1].timing).toBeUndefined();
+        expect(fhir[i + 1].doseAndRate?.[0]?.doseQuantity).toBeUndefined();
+        expect(members[i + 1].syntax?.instructionGraph?.relations).toContainEqual(expect.objectContaining({
+          kind: "if", condition: expect.objectContaining({ text: condition })
+        }));
+      }
+    }
+  });
+
   it("retains a registered modal Method, its measured Amount and its own Time", () => {
     const administer = {
       ...getMedicationInstructionAction("take")!, code: "clinictake", aliases: ["clinictake"],

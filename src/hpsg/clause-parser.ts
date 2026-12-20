@@ -13513,6 +13513,22 @@ function realizesAdjustmentGround(value: HpsgUtterance, phases: Map<number, Hpsg
   return bound.size === warnings.size;
 }
 
+/** Direct and introduced Amounts must finish the same selected Method.
+ * The lexical Amount's binding remains the authority on exact ownership. */
+function witnessedSentenceAmount(context: HpsgClauseContext, method: HpsgSign,
+  amount: HpsgSign, owner: AdviceFrame, procedure: boolean): HpsgSign | undefined {
+  const dose = amount.synsem.head.dose, binding = dose?.actionBinding;
+  if (!dose?.unit || dose.defaulted || dose.unresolvedAmount || dose.attachmentClass === "procedure" || !binding ||
+      (procedure ? binding.preparation !== "amount" || binding.administration : binding.preparation) ||
+      selectedActionOrigin(binding.administration ?? binding.frame) !== owner) return;
+  const measured = registeredNativeDaughter(UNIFY_ADJACENT, context, method, amount);
+  const selected = measured?.synsem.head.dose?.actionBinding;
+  const actual = selected?.administration ?? selected?.frame;
+  if (actual && selected?.argument === binding.argument && selectedActionOrigin(actual) === owner &&
+      measured?.synsem.head.method && selectedActionOwnsMethod(actual, measured.synsem.head.method) &&
+      (!procedure || measured.synsem.head.method.headClass === "administration")) return measured;
+}
+
 function groundedSentenceRegion(
   context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number,
   proveSplitHead: boolean, requireIndependentSupport: boolean,
@@ -13588,27 +13604,32 @@ function groundedSentenceRegion(
           }
         }
       }
-      const dose = amount?.synsem.head.dose, binding = dose?.actionBinding;
-      if (!amount || amount.span.end > end || !dose?.unit || dose.defaulted || dose.unresolvedAmount ||
-          dose.attachmentClass === "procedure" || !binding ||
-          (procedure ? binding.preparation !== "amount" || binding.administration : binding.preparation) ||
-          selectedActionOrigin(binding.administration ?? binding.frame) !== owner) continue;
-      // A lexical Method need not already contain its Amount. The
-      // binding and the native daughter must both establish the
-      // same source owner before this sentence can close locally.
-      const measured = registeredNativeDaughter(UNIFY_ADJACENT, context, method, amount);
-      const selected = measured?.synsem.head.dose?.actionBinding;
-      const governor = selected?.administration ?? selected?.frame;
-      if (governor && selected && selected.argument === binding.argument &&
-          selectedActionOrigin(governor) === owner && measured?.synsem.head.method &&
-          selectedActionOwnsMethod(governor, measured.synsem.head.method) &&
-          (!procedure || measured.synsem.head.method.headClass === "administration")) {
+      if (amount && amount.span.end <= end && witnessedSentenceAmount(context, method, amount, owner, !!procedure)) {
         if (procedure) {
           measuredProcedure = true;
           observeLocalProduct?.("scalar");
         }
         anchored = true;
         break;
+      }
+    }
+    if (!anchored && !procedure && observeLocalProduct) {
+      // The selected Amount can have an actual lexical introducer.
+      // Bind the original marker and Amount through their registered
+      // operation, then prove ownership on the same Method.
+      markedAmount: for (const { sign: marker } of starts[method.span.end] ?? []) {
+        if (!marker || marker.type !== "connector-sign" || marker.span.end >= end) continue;
+        for (const { sign: amount } of starts[marker.span.end] ?? []) {
+          if (!amount || amount.span.end > end || selectedAmountGovernor(amount) !== owner) continue;
+          const introduced = registeredNativeDaughter(UNIFY_ADJACENT, context, marker, amount);
+          if (!introduced || introduced.synsem.head.dose?.actionBinding !== amount.synsem.head.dose?.actionBinding) continue;
+          const measured = witnessedSentenceAmount(context, method, introduced, owner, false);
+          if (!measured) continue;
+          anchored = true;
+          witnessed = Math.max(witnessed, measured.span.end);
+          observeLocalProduct("scalar");
+          break markedAmount;
+        }
       }
     }
     if (anchored) break;
