@@ -19880,7 +19880,19 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
           event.daughters.every(daughter =>
             (daughter.relation === "with" || daughter.relation === "without") &&
             (right.type === "event-complement-phrase" || daughter.nominal.kind === "event")));
-      if (!marked && !timed && !offsetCourse && !applied && !closesMealState &&
+      // A material complement can end before the interval already
+      // selected by its Action. Complete that same slot with its Event.
+      const duration = selected?.arguments?.[0], interval = duration?.span;
+      const beverage = right.type === "event-complement-phrase" &&
+        selected?.daughters.length === 1 && selected.daughters[0].quantity?.bound === "maximum" &&
+        duration?.role === AdviceArgumentRole.Duration && duration.relation === AdviceRelation.Within &&
+        interval && selected.arguments?.[1]?.role === AdviceArgumentRole.Activity &&
+        selected.arguments[1].conceptId === "medication-administration" &&
+        left.synsem.valence.instructionActions?.length === 1 &&
+        left.synsem.valence.instructionActions[0].predicate.semanticClass === "ingest" &&
+        left.synsem.valence.instructionActions[0].args.some(arg => arg.role === AdviceArgumentRole.Duration &&
+          arg.relation === duration.relation && arg.span?.start === interval.start && arg.span.end === interval.end);
+      if (!beverage && !marked && !timed && !offsetCourse && !applied && !closesMealState &&
           !ownsAdjacentAuthoredAdvice(left, right) && !ownsAdjacentAuthoredClock(left, right)) return;
       return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
     },

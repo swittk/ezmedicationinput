@@ -5,7 +5,7 @@ import { EventTiming } from "../types";
 import lexicalVocabulary, {
   hardSegmentBoundaryTokens as fixedLexicalHardSegmentBoundaryTokens
 } from "../hpsg/lexical-classes.json";
-import { compactFrequencyParts, DOSE_COMPARATOR_SYMBOLS, doseComparatorNumberAt, DURATION_LEAD_TOKENS, INSTRUCTION_DURATION_UNITS,
+import { compactFrequencyParts, DOSE_COMPARATOR_SYMBOLS, doseComparatorNumberAt, EVENT_OFFSET_MAXIMUM_LEAD_SEQUENCES, DURATION_LEAD_TOKENS, INSTRUCTION_DURATION_UNITS,
   RELATIVE_INTERVAL_TRAILING_RELATIONS, MEAL_RELATION_BY_TOKEN, CLOCK_LEAD_TOKENS, isClockListSeparator,
   parseClockToken, parseClockAt, attachedNumberUnitAt, COMPOUND_DOSE_UNITS, DOSE_NUMBER_WORDS, DOSE_FRACTION_WORDS,
   DOSE_FRACTION_DENOMINATOR_WORDS, DOSE_ADDITIVE_QUANTITY_CONNECTORS, additiveDoseContinuationAt, millionDoseNumberAt,
@@ -1444,7 +1444,11 @@ function completeNumericLexemes(tokens: LexToken[], input: string, options?: Par
       const canonical = dottedDoseUnitAt(tokens, cursor);
       const lead = tokens[cursor + 2];
       const durationLead = lead && DURATION_LEAD_TOKENS.has(lead.canonical ?? lead.lower);
-      const durationIndex = durationLead ? cursor + 3 : cursor + 2;
+      // A dotted unit can precede a bounded interval with an explicit
+      // relative anchor, just as it can precede a course duration.
+      const boundedLead = canonical && lead && EVENT_OFFSET_MAXIMUM_LEAD_SEQUENCES.some(sequence =>
+        sequence.length === 1 && sequence[0] === (lead.canonical ?? lead.lower));
+      const durationIndex = durationLead || boundedLead ? cursor + 3 : cursor + 2;
       const duration = tokens[durationIndex];
       const durationUnit = tokens[durationIndex + 1];
       const relativeEnd = tokens[durationIndex + 2];
@@ -1464,7 +1468,8 @@ function completeNumericLexemes(tokens: LexToken[], input: string, options?: Par
           duration && (duration.kind === LexKind.Number || duration.kind === LexKind.NumberRange) &&
           durationUnit && INSTRUCTION_DURATION_UNITS.has(durationUnit.canonical ?? durationUnit.lower) &&
           !(relativeKey && RELATIVE_INTERVAL_TRAILING_RELATIONS.has(relativeKey)) &&
-          (durationLead || eventRelation !== "before" && eventRelation !== "after"))) {
+          (boundedLead ? eventRelation === "before" || eventRelation === "after" :
+            durationLead || eventRelation !== "before" && eventRelation !== "after"))) {
         const original = input.slice(token.sourceStart, dot.sourceEnd);
         token = { ...token, original, lower: original.toLowerCase(), canonical,
           sourceEnd: dot.sourceEnd, sourceText: original,

@@ -15153,6 +15153,7 @@ describe("bounded duration semantic owner admission", () => {
       JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const course = importCanonicalCourse(input), members = course.stages.flatMap(stage => stage.administrations);
       expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
       const row = projectCanonicalCourse(course).fhir[0];
       expect(row.site).toBeUndefined();
       expect(row.timing?.repeat?.boundsDuration).toBeUndefined();

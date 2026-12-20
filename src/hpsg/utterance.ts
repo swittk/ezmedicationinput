@@ -548,9 +548,24 @@ function bareProcedurePredecessor(sign: HpsgSign): boolean {
     range.start === sign.tokens[0]?.sourceStart && range.end === sign.tokens[sign.tokens.length - 1]?.sourceEnd &&
     closed(sign) && selectedDirectiveClosure(sign).closed;
 }
+/** A drink with a selected interval and Activity is a complete local
+ * instruction, including when it follows the administration directly. */
+function boundedMaterialActivity(sign: HpsgSign): boolean {
+  const { head, valence, cont } = sign.synsem;
+  if (head.schedule?.attachmentClass !== "procedure" || head.dose || valence.prn ||
+      cont.eventSelections?.length !== 1 || valence.instructionActions?.length !== 1) return false;
+  const event = cont.eventSelections[0], action = valence.instructionActions[0];
+  return event.owner === action && event.representation === "instruction" &&
+    action.predicate.semanticClass === "ingest" && action.force === AdviceForce.Sequence &&
+    !action.polarity && !action.modality && action.span.start === sign.tokens[0].sourceStart &&
+    action.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
+    action.args.some(arg => arg.role === AdviceArgumentRole.Duration && arg.relation === AdviceRelation.Within) &&
+    action.args.some(arg => arg.role === AdviceArgumentRole.Activity && arg.conceptId === "medication-administration") &&
+    closed(sign) && selectedDirectiveClosure(sign).closed;
+}
 function closedMaterialProcedure(sign: HpsgSign, options?: ParseOptions): boolean {
   const { head, valence } = sign.synsem;
-  return !head.dose && !!head.method?.procedureHead && valence.instructionDirectives?.length === 1 &&
+  return boundedMaterialActivity(sign) || !head.dose && !!head.method?.procedureHead && valence.instructionDirectives?.length === 1 &&
     valence.instructionDirectives[0].activityForm !== "nonfinite" && closedIndependentProcedure(sign, options);
 }
 function independentInstructionOperand(sign: HpsgSign, context: HpsgClauseContext): boolean {
@@ -1972,7 +1987,8 @@ function standaloneStep(sign: HpsgSign): boolean {
   return owner.force === AdviceForce.Sequence && !owner.polarity && !owner.modality &&
     FOLLOWING_STEP_CLASSES.has(owner.predicate.semanticClass!) &&
     // A bare beverage keeps its own material construction.
-    (owner.predicate.semanticClass !== "ingest" || owner.args.some(arg => arg.role === AdviceArgumentRole.Manner)) &&
+    (owner.predicate.semanticClass !== "ingest" || boundedMaterialActivity(sign) ||
+      owner.args.some(arg => arg.role === AdviceArgumentRole.Manner)) &&
     // A duration or a complete washing Object closes the procedure.
     ((owner.predicate.semanticClass !== "manipulate" && owner.predicate.semanticClass !== "cleanse") ||
       owner.args.some(arg => arg.role === AdviceArgumentRole.Duration ||
