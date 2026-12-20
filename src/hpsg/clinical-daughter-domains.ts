@@ -2,6 +2,7 @@ import { selectedActionOrigin } from "../action-origin";
 import { registeredNativeDaughter } from "./daughter-relation";
 import { evidenceLength } from "./evidence-history";
 import { foldPhaseRow, SourceCursor, nativeSourceMeaning } from "./source-history";
+import { fillLateralSite } from "./unification";
 import type { IndependentActionSource, NativeProcedureSequenceSource, NativeUnificationSource } from "./unification";
 import { indicationSelectsConsequent, withholdingBounds } from "./guarded-directive-domains";
 import { coordinatedClockHead } from "./action-scope";
@@ -66,12 +67,13 @@ function realizesWeekdays(schedule: NonNullable<HpsgSynsem["head"]["schedule"]>,
 }
 
 function realizes(context: HpsgClauseContext, reading: HpsgSynsem, actual: HpsgSynsem | NativeUnificationSource, owner: AdviceFrame | undefined,
-  local: boolean, requireTypedNominal: boolean, jointField?: "timeOfDay" | "dayOfWeek", timePosition?: number): boolean {
+  local: boolean, requireTypedNominal: boolean, jointField?: "timeOfDay" | "dayOfWeek", timePosition?: number,
+  site = reading.valence.site): boolean {
   if ("producing" in actual) {
     if (actual.nativeSign)
-      return realizes(context, reading, actual.nativeSign.synsem, owner, local, requireTypedNominal, jointField, timePosition);
+      return realizes(context, reading, actual.nativeSign.synsem, owner, local, requireTypedNominal, jointField, timePosition, site);
     if ("semantic" in actual)
-      return realizes(context, reading, actual.semantic, owner, local, requireTypedNominal, jointField, timePosition);
+      return realizes(context, reading, actual.semantic, owner, local, requireTypedNominal, jointField, timePosition, site);
   }
   const source = "producing" in actual ? actual : undefined;
   const synsem = "producing" in actual ? undefined : actual;
@@ -139,7 +141,6 @@ function realizes(context: HpsgClauseContext, reading: HpsgSynsem, actual: HpsgS
         (route.attachmentClass ?? "administration") !== (selected.attachmentClass ?? "administration") ||
         !context.deps.isCompatibleRouteRefinement(route.code, selected.code))) return false;
   }
-  const site = reading.valence.site;
   if (site && (!equalStructuredValues(site.range, selectedSite?.range) ||
       !equalStructuredValues(site.coding, selectedSite?.coding) ||
       !equalStructuredValues(site.spatialRelation, selectedSite?.spatialRelation))) return false;
@@ -1905,8 +1906,15 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
     // Recurrence or weekday alone can license a measured position.
     // Resolve these after a possible local Clock or Event.
     if (!time && dose) time = cadence ?? (days ? member.daughters.find(d => d.synsem.head.schedule?.dayOfWeek?.length) : undefined);
-    if (!time || !member.antecedent && !dose && !(site && member.owner)) return;
+    // A complete measured Site may coordinate with a second measured recipient.
+    // Do not demand a separate Time on the first conjunct: only the native
+    // join can determine whether a following Time belongs to both recipients.
+    if (!time && !(unify && dose && site && member.owner && !openArgument(member) &&
+        starts[at]?.some(({ sign }) => sign?.synsem.cont.coordinationMarker?.coordination === "conjunction" &&
+          !sign.synsem.cont.coordinationMarker.implicit && siteMeasureEntrance(starts, sign.span.end)))) return;
+    if (!member.antecedent && !dose && !(site && member.owner)) return;
     if (homograph) {
+      if (!time) return;
       const a = homograph.synsem.head.schedule!, b = time.synsem.head.schedule!;
       if (!a.frequency || !b.period || a.period === b.period && a.periodUnit === b.periodUnit &&
           (!b.frequency || a.frequency === b.frequency)) return;
@@ -1914,7 +1922,7 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
     // Alternative times can share an amount without sharing a weekday.
     // Preserve the authored calendar on its own signed operand.
     const independentTime = inputs && relation === "alternative" && member.antecedent &&
-      (time.synsem.valence.temporal?.clocks?.length || time.synsem.valence.temporal?.eventAnchors?.length) &&
+      (time?.synsem.valence.temporal?.clocks?.length || time?.synsem.valence.temporal?.eventAnchors?.length) &&
       (member.antecedent.time?.synsem.valence.temporal?.clocks?.length ||
         member.antecedent.time?.synsem.valence.temporal?.eventAnchors?.length);
     // A single trailing bound or day can range over the full coordination.
@@ -1985,7 +1993,7 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
       relation = kind;
     }
     if (!marker) {
-      if (time.synsem.head.schedule?.activityTiming && starts[at]?.some(d =>
+      if (time?.synsem.head.schedule?.activityTiming && starts[at]?.some(d =>
           d.sign?.synsem.valence.instructionActions?.length)) {
         // A separate negative directive can follow parallel timed
         // applications without taking the final Activity as its own.
@@ -2810,7 +2818,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
   // of positions can make that operand a whole additive program.
   // Without alignment, preserve every bracketing of the mixed links.
   const width = closed && mixed && !partition && parallelPositions(members.length,
-    i => members[i].link === "alternative", i => members[i].time!.synsem.head.schedule);
+    i => members[i].link === "alternative", i => members[i].time?.synsem.head.schedule);
   if (width) for (let i = 0; i < members.length; i++) {
     members[i].programEnd = members[i - i % width + width - 1].end;
   }
@@ -4409,6 +4417,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     return right.span.end <= (cells[start]?.end ?? -1);
   }
   const domain = {
+    fullLexicalInterval: !!lexical && !begin && end === limit,
     witnessedScalarScope: false,
     closedReadings: undefined as HpsgSign[] | undefined,
     completeProduct: undefined as ((inventory: Daughters, unique: (signs: HpsgSign[]) => HpsgSign | undefined,
@@ -5220,8 +5229,22 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
               prn?.sourceRange) ||
             !member.prn && prn?.sourceRange && prn.sourceRange.end > tokens[begin].sourceStart &&
               prn.sourceRange.start < tokens[end - 1].sourceEnd) return false;
-        return member.daughters.every(d => realizes(context, d.synsem, selected.synsem, member.owner, true, true) ||
-          ownsAccompaniment(context, member, d, selected.synsem));
+        const donor = index && member.link === "coordination" ? rows[position - 1].synsem.valence.site : undefined;
+        return member.daughters.every(d => {
+          const original = d.synsem.valence.site;
+          if (donor && original?.lateralComplementRequired) {
+            // A typed refinement is a witness for its own lexical argument,
+            // not a new site at the donor's position. Use the join's equation
+            // rather than comparing its refined coding with an empty coding.
+            const expected = fillLateralSite(original, donor, context.options);
+            const site = selected.synsem.valence.site;
+            if (!expected || !site || site.lateralComplementRequired || site.text !== expected.text ||
+                !equalStructuredValues(site.lookupRequest, expected.lookupRequest)) return false;
+            return realizes(context, d.synsem, selected.synsem, member.owner, true, true, undefined, undefined, expected);
+          }
+          return realizes(context, d.synsem, selected.synsem, member.owner, true, true) ||
+            ownsAccompaniment(context, member, d, selected.synsem);
+        });
       }) && (!!begin || end !== limit || position + 1 === rows.length);
     }
   };

@@ -14811,9 +14811,15 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       });
       if (singleton) return singleton;
       if (coordinated) {
+        // An open lexical constituent is not a hole once its actual native
+        // peers discharge it. Only a checked proof spanning every position
+        // may close such an input; never certify a provisional operand.
+        if (!partial || coordinated.fullLexicalInterval) {
+          const proof = coordinated.complete(UNIFY_ADJACENT, UTTERANCE_RULE);
+          if (proof && (!partial || proof.span.start === 0 && proof.span.end === context.limit &&
+              proof.consumedTokenIndices.length === context.limit)) return proof;
+        }
         if (partial) return coordinated.adjacent ? undefined : coordinated;
-        const proof = coordinated.complete(UNIFY_ADJACENT, UTTERANCE_RULE);
-        if (proof) return proof;
         if (coordinated.provisional || !coordinated.adjacent) return coordinated;
       }
     }

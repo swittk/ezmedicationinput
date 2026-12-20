@@ -58,3 +58,21 @@ it.each([
   const parsed = parseSig(source, { siteCodeMap: { "left eye": definition } });
   expect(parsed.meta.canonical.clauses.some(row => row.site?.coding?.code === "1290032005")).toBe(false);
 });
+
+it.each([
+  ["Instill 1 drop in left eye and right 2 drops daily", "left eye", "right eye", 1, 2],
+  ["Instill 2 drops in right eye and left 1 drop daily", "right eye", "left eye", 2, 1],
+  ["Instill 1 drop in left ear and right 2 drops daily", "left ear", "right ear", 1, 2]
+] as const)("retains the shared nominal but not a shared Amount: %s", (text, left, right, first, second) => {
+  const result = parseSig(text);
+  expect(result.meta.leftoverText).toBeFalsy();
+  const range = result.meta.canonical.clauses[1].site!.range!;
+  expect(text.slice(range.start, range.end)).toBe(right.split(" ")[0]);
+  for (const input of [result.meta.canonical.course!, result.fhir, result.fhirNext,
+      toFhirR5Dosages(result.fhir, result.course), toFhirR5Dosages(result.fhirNext)]) {
+    const fresh = structuredClone(input), rows = importCanonicalCourse(fresh).stages[0].administrations;
+    expect(rows.map(r => [r.target?.text, r.amounts?.[0]?.quantity?.value, r.schedule?.recurrence?.frequency]))
+      .toEqual([[left, first, 1], [right, second, 1]]);
+    expect(calculateTotalUnits({ dosage: fresh, ...query }).totalUnits).toBe(42);
+  }
+});

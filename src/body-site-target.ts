@@ -161,6 +161,11 @@ function locallyCodedSite(
   return stock;
 }
 
+export function unilateralBodySiteComplement(word: string) {
+  return BODY_SITE_LATERALITIES.find(value =>
+    value.textPrefix === word && value.code !== SNOMED_CT_BILATERAL_QUALIFIER_CODE);
+}
+
 /** A coordinated lateral daughter inherits the already selected anatomical head.
  * Only registered plain unilateral anatomy supplies a target; source stays local. */
 export function lateralBodySiteDefinition(

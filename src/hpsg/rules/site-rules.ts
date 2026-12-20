@@ -18,7 +18,7 @@ import { LexKind } from "../../lexer/token-types";
 import { Token } from "../../parser-state";
 import { AdviceArgumentRole, RouteCode, type AdviceArgument, type BodySiteDefinition, type TextRange } from "../../types";
 import { suffixedSiteAt, isBodySiteNominalModifier, bodySiteModifierNominalAt, bodySiteModifierHasLocativeGovernor, resolveBodySiteLexemeMeaning, resolveBodySiteAnatomyDefinition, resolveBodySiteRestrictionPredicate, lookupBodySiteDefinition, registeredBodySitePrefixes, type ResolvedBodySitePhrase } from "../../body-site-grammar";
-import { lateralBodySiteDefinition, registeredBilateralBodySiteDefinition } from "../../body-site-target";
+import { lateralBodySiteDefinition, registeredBilateralBodySiteDefinition, unilateralBodySiteComplement } from "../../body-site-target";
 import { SNOMED_CT_BILATERAL_QUALIFIER_CODE } from "../../snomed";
 import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { directiveSurfaceLicensed } from "../../instruction-action-parser";
@@ -119,8 +119,7 @@ function lateralSiteComplementSign(
   suffix?: typeof BODY_SITE_LATERALITIES[number]
 ): HpsgSign | undefined {
   const lower = normalizeTokenLower(nominal);
-  const laterality = suffix ?? BODY_SITE_LATERALITIES.find(value =>
-    value.textPrefix === lower && value.code !== SNOMED_CT_BILATERAL_QUALIFIER_CODE);
+  const laterality = suffix ?? unilateralBodySiteComplement(lower);
   if (!laterality) return undefined;
   const range = { start: nominal.sourceStart, end: tokens[tokens.length - 1].sourceEnd };
   const sourceText = context.state.input.slice(range.start, range.end);
@@ -216,7 +215,16 @@ function startsSiteCoordination(
   const connectorSpan = siteCoordinatorSpan(context, index);
   if (!connectorSpan) return false;
   const rightTokens = coordinatedRightSiteTokens(context, index);
-  if (!rightTokens) return false;
+  if (!rightTokens) {
+    // A separately measured lateral daughter ends this nominal even if it
+    // cannot inherit a head. Only the native join may resolve that valence.
+    const first = index + connectorSpan;
+    const token = context.tokens[first], side = token && unilateralBodySiteComplement(normalizeTokenLower(token));
+    if (!side || !explicitDoseLexicalEnd(context.tokens, first + 1, context.options, context.limit)) return false;
+    const left = resolveBodySiteLexemeMeaning(joinTokenText(leftTokens), context.options?.siteCodeMap,
+      { bodySiteContext: context.options?.context?.bodySiteContext });
+    return !!left?.definition;
+  }
 
   // A coded composite or explicitly counted bilateral site (for example
   // "left and right eyebrows") is one lexical target. A display-only alias
@@ -1035,8 +1043,7 @@ function collectAnchoredSite(
     const lateral = !inherited && !abbreviationCandidate && !resolved?.coding && !resolved?.definition &&
         !resolved?.nominalWording && !resolved?.siteI18n && !resolved?.spatialRelation &&
         instructionSite?.role !== AdviceArgumentRole.Site && displayTokens.length === 1
-      ? BODY_SITE_LATERALITIES.find(value => value.textPrefix === normalizeTokenLower(displayTokens[0]) &&
-          value.code !== SNOMED_CT_BILATERAL_QUALIFIER_CODE)
+      ? unilateralBodySiteComplement(normalizeTokenLower(displayTokens[0]))
       : undefined;
     const canonical = inherited ? normalizeBodySiteKey(displayText)
       : resolved?.resolutionCanonical ?? normalizeBodySiteKey(displayText);

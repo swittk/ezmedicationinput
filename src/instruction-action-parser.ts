@@ -21,6 +21,7 @@ import {
   resolveBodySitePhraseMeaning,
   resolveBodySiteRestrictionPredicate
 } from "./body-site-grammar";
+import { unilateralBodySiteComplement } from "./body-site-target";
 import { lateralizesBodySite } from "./body-site-selection";
 import { BODY_SITE_SOURCE_LEAD_PREFIXES, stripBodySiteSourceLead } from "./body-site-context-terminology";
 import { dottedDoseUnitAt, lexInput, tokenBoundaryAtOrAfter } from "./lexer/lex";
@@ -9863,9 +9864,10 @@ export function instructionActionLexicalCandidates(
         if (next?.unit && next.unit === primaryAmount?.unit) {
           measuredSiteCoordinator = undefined;
           const first = at + 1;
-          const right = index > first
+          const side = index === first + 1 && unilateralBodySiteComplement(key(parts[first]));
+          const right = index > first && !side
             ? argumentFromParts(parts, first, index, sourceText, undefined, options) : undefined;
-          if (index === first || right && right.role === AdviceArgumentRole.Site && (right.coding?.code || right.conceptId)) {
+          if (index === first || side || right && right.role === AdviceArgumentRole.Site && (right.coding?.code || right.conceptId)) {
             checkedSiteBoundary = true;
             const local = buildActionFrame(parts, start, at, argumentStart, sourceText, 0, 0,
               options, prefix, measuredReference, undefined, elapsed, match, routeEndAt);
