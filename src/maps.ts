@@ -1,3 +1,4 @@
+import { addStockSiteNames } from "./locales/site-terms";
 import { isStockRouteWording, ROUTE_TERMS } from "./locales/route-terms";
 import lexicalVocabulary, {
   routeLexicon as fixedLexicalRouteLexicon
@@ -2052,6 +2053,7 @@ export const DEFAULT_BODY_SITE_SNOMED = (() => {
       if (key) sites[key] = source.definition;
     }
   }
+  addStockSiteNames(sites);
   return sites;
 })();
 
