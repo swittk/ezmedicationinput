@@ -5633,7 +5633,7 @@ const HoldBoundary = 1 << 18, ScheduledDirectiveRecipient = 1 << 19;
 const PredicateBoundaryRole = 4096;
 const SignedAlternativeMarkerRole = 1 << 25, SignedAlternativePeerRole = 1 << 26;
 const LocalProcedureActivityRole = 1 << 23, LocalSiteCoordinationRole = 1 << 24;
-const SignedTimeScopeRole = 8192;
+export const SignedTimeScopeRole = 8192;
 const GovernedActivityRole = 1 << 30, SignedRouteRole = 1 << 31;
 const MeasuredSuccessor = 8;
 const DirectiveMarkerFromLeft = 16384, DirectiveMarkerFromRight = 32768;
@@ -7187,9 +7187,12 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       if (a.kind === "scalar-unification" && a.calendarHold === "targeted" &&
           !context.clinicalCache.conditionLookahead?.get(end)?.some(sign =>
             sign.synsem.valence.instructionCondition?.clinicalCondition)) {
-        if (!start || end !== context.limit || a.calendarSiteReference || b.kind !== "scalar-unification" ||
+        // A positioned Calendar has already selected both the Day and
+        // the Time. Only a bare weekday tail still needs nominal closure.
+        if (!start || end !== context.limit && !(end + 1 === context.limit && afterSentenceBoundary(context, end + 1)) ||
+            a.calendarSiteReference || b.kind !== "scalar-unification" ||
             !b.schedule || b.members || a.pendingEnd !== context.tokens[end - 1].sourceEnd ||
-            !closedWeekdayPositionTail(context, _split, end)) return;
+            !(b.positionedTime && b.calendarDay) && !closedWeekdayPositionTail(context, _split, end)) return;
         const dated = composeScalarUnificationConstraint(a, b, context.tokens[start].sourceStart, a.pendingEnd);
         return dated?.calendarHold === "dated" ? calendarState(dated, "unmarked") : undefined;
       }

@@ -39,7 +39,7 @@ import { signedMemberFactors, conjunctEvent, type ActivityPair, type SignedArgum
 import { completeClosedNativeProduct, joinIndependentOperands, joinLinkedOperands } from "./closed-native-product";
 import { procedureSequenceConstraint, procedureSequenceMarkerConstraint, type ProcedureSequenceConstraint, type ProcedureSequenceMarkerConstraint, incidentActivity, measuredSupport, selectedActivity, sole, preparedProcedureProduct, procedureSequenceDomains, scheduledProcedureRoot, serialProcedureCoverage, anchoredSiteCoverage } from "./procedure-sequence-domains";
 import { referencedContinuationProduct } from "./reference-continuation";
-import { RepeatMarker, RepeatAnchor, RepeatModifier, guardedDirectiveDomains, postposedConditionDomains, independentActionConstraint, markedIndependentActionConstraint, implicitThenConstraint, type MarkedIndependentActionConstraint, independentActionProduction } from "./guarded-directive-domains";
+import { SignedTimeScopeRole, RepeatMarker, RepeatAnchor, RepeatModifier, guardedDirectiveDomains, postposedConditionDomains, independentActionConstraint, markedIndependentActionConstraint, implicitThenConstraint, type MarkedIndependentActionConstraint, independentActionProduction } from "./guarded-directive-domains";
 import { completeSelectedActivityCover, directiveDomains, measuredProcedurePair, selectedDirectiveDomains, selectedSiteRepeat } from "./directive-domains";
 import { displacedTime, calendarPositions, calendarPositionAt, positionTimeAt, calendarPositionDomains, calendarPositionRoot, composeCalendarPositions } from "./calendar-position-domains";
 import { conditionalDirectives } from "./conditional-directives";
@@ -19843,7 +19843,7 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
       // preparation can consume its lexical Method. Keep the declared roles.
       if (producer === UNIFY_ADJACENT.restricted) return {
         left: RepeatAnchor | RepeatModifier | 1 | 8 | 32 | 64 | 256 | 512 | 1024 | 2048 | 16384 | 65536 | 131072,
-        right: RepeatMarker | RepeatAnchor | 2 | 32 | 64 | 256 | 512 | 1024 | 2048 | 32768 | 65536 | 131072
+        right: SignedTimeScopeRole | RepeatMarker | RepeatAnchor | 2 | 32 | 64 | 256 | 512 | 1024 | 2048 | 32768 | 65536 | 131072
       };
       // The one non-Utterance result mode belongs to the actual native seed,
       // so every constructed result of this bound producer is excluded.

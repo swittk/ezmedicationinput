@@ -676,3 +676,20 @@ it("keeps each completed recipient's own weekday when a third scoped administrat
       expect(due.some(t => t.startsWith(excluded))).toBe(false);
   }
 });
+
+it.each(["5", "2"])("keeps an adjacent Friday hold on the configured %s lune amount", amount => {
+  const source = "Take 5 mL at 8 am and 9 pm withhold " + amount + " lune at 9 pm on Friday.";
+  const unitMap = { lune: "mL" };
+  for (const dosage of forms(source, { unitMap })) {
+    const due = nextDueDoses(dosage, query);
+    expect(due).toContain("2027-01-08T08:00:00+00:00");
+    expect(due.includes("2027-01-08T21:00:00+00:00")).toBe(amount !== "5");
+    expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(amount === "5" ? 65 : 70);
+  }
+  for (const dosage of forms(source, { unitMap, instructionConceptMap: {
+    lune: { role: AdviceArgumentRole.Object, code: "sweets", display: "sweets" }
+  } })) {
+    expect(nextDueDoses(dosage, query)).toContain("2027-01-08T21:00:00+00:00");
+    expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(70);
+  }
+});
