@@ -131,32 +131,42 @@ export function completeClosedNativeProduct<T extends ClosedNativeScope>(
       // A single unresolved operand with a fixed exterior is a disjoint
       // set of native proofs, not a Cartesian product. If another operand
       // also needs a contextual choice, leave both to the normal forest.
-      if (open || !choices.length || !alternatives?.accepts(choices)) return;
+      if (open || reduce !== joinIndependentOperands || !choices.length || !alternatives?.accepts(choices)) return;
       open = { index: i, choices };
       // This slot is replaced before each fold; it is never a chosen reading.
       winners.length++;
     }
   }
-  const fold = (members: HpsgSign[]) => {
-    const terminal = members[members.length - 1];
-    const predecessor = members[members.length - 2];
-    return reduce(members, (left, j, right) => {
-      const marker = scopes[j - 1].link;
-      if (!marker) return;
-      // A dependent terminal linker can observe its actual predecessor.
-      const marked = terminalTails.get(right) ?? link(marker, right, open?.index === scopes.length - 2 && right === terminal ? predecessor : undefined);
-      return marked && link(left, marked);
-    });
+  const terminal = winners[winners.length - 1], predecessor = winners.length - 2;
+  const attach = (left: HpsgSign, j: number, right: HpsgSign, previous?: HpsgSign) => {
+    const marker = scopes[j - 1].link;
+    if (!marker) return;
+    const marked = terminalTails.get(right) ?? link(marker, right,
+      open?.index === predecessor && right === terminal ? previous : undefined);
+    return marked && link(left, marked);
   };
-  if (!open) return fold(winners);
-  const roots: HpsgSign[] = [];
-  for (const alternative of open.choices) {
-    const members = winners.slice();
-    members[open.index] = alternative;
-    const root = fold(members);
-    if (!root) return;
-    roots.push(root);
-  }
+  if (!open) return reduce(winners, attach);
+  // Only the ancestors of the unresolved operand observe its choice. All
+  // other intervals have the identical registered daughters and marker.
+  // Keep every complete root in its original local order for the ranker.
+  const source = open.choices, roots = source.slice();
+  let varying = open.index;
+  if (!orderedIntervals(scopes.length, (i, j) => {
+    if (i !== varying && j !== varying) {
+      const fixed = attach(winners[i], j, winners[j]);
+      if (!fixed) return false;
+      winners[i] = fixed;
+      return true;
+    }
+    for (let k = 0; k < roots.length; k++) {
+      const root = attach(i === varying ? roots[k] : winners[i], j,
+        j === varying ? roots[k] : winners[j], source[k]);
+      if (!root) return false;
+      roots[k] = root;
+    }
+    varying = i;
+    return true;
+  })) return;
   alternatives!.publish(roots);
 }
 

@@ -15019,7 +15019,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
         const { proof, reading } = best;
         return closed.every(other => other === reading || refinesLocalSchedule(proof, reading, other))
           ? sources.get(reading) : undefined;
-      }, link, (winners, attach) => joinLinkedOperands(winners, index => {
+      }, link, !hasSigned && !dependentStarts.size ? undefined : (winners, attach) => joinLinkedOperands(winners, index => {
         if (scopes[index + 1].annex) return "dependent";
         const signed = scopes[index].signed;
         if (!signed || !("frontedTime" in signed) || scopes[index + 1].signed) return;
