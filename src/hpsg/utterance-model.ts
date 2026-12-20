@@ -45,6 +45,10 @@ export interface HpsgUtteranceLink {
   sourceRange: TextRange;
   implicit?: true;
   phaseBoundary?: true;
+  /** Two temporal readings of one elapsed edge: its local Time daughter and
+   * the schedule after selecting a planned predecessor. A later condition
+   * can leave the origin unobserved without losing the original interval. */
+  plannedElapsed?: { local: HpsgScheduleFeature; selected: HpsgScheduleFeature };
   /** A restricted dose change selects a recurring predecessor position. */
   replacedPosition?: true;
   /** Actual right-daughter member whose cadence can close this shared head. */
@@ -88,7 +92,7 @@ export interface HpsgUtterance {
   links: readonly HpsgUtteranceLink[];
   adjuncts?: readonly HpsgUtteranceAdjunct[];
   /** A marked clause still needs its actual left conjunct. */
-  pending?: Omit<HpsgUtteranceLink, "from" | "to" | "phaseBoundary" | "replacedPosition" | "cadenceDonor" | "recipientDomain" | "prnAmountEllipsis" | "repeatedAdministration">;
+  pending?: Omit<HpsgUtteranceLink, "from" | "to" | "plannedElapsed" | "phaseBoundary" | "replacedPosition" | "cadenceDonor" | "recipientDomain" | "prnAmountEllipsis" | "repeatedAdministration">;
 }
 
 export const memberSigns = new WeakMap<HpsgUtteranceMember, HpsgSign>();

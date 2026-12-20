@@ -51,7 +51,7 @@ import { mealPatternRelation, refineMealPatternMember } from "./meal-pattern";
 import { completeLexicalRows, ownedClinicalSourceRanges, sourceLength, uniqueIndependentMaximum } from "./chart";
 import { directPurposeAt, pendingRepeatIndication, prnAt } from "./rules/prn-rules";
 import { bareWithholdingAction, generalEventOperandClosed, intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, isGuardMeasurementEndpoint, registeredGuardOwnsScalarLink, SIGN_TRAIT_BITS } from "./constructions";
-import type { HpsgActiveConstraint, HpsgCurrentDaughterQuery, HpsgDaughterProjectionInputs, HpsgSourceBoundProof, HpsgNativeRankSource, HpsgDaughterDeduction, HpsgDaughterPorts, HpsgRestrictedProduction } from "./signature";
+import type { HpsgDurationComplement, HpsgActiveConstraint, HpsgCurrentDaughterQuery, HpsgDaughterProjectionInputs, HpsgSourceBoundProof, HpsgNativeRankSource, HpsgDaughterDeduction, HpsgDaughterPorts, HpsgRestrictedProduction } from "./signature";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
 import { fillLateralSite, positiveModalAdvice, selectedScopedAdviceCadence, scopeInstructionCondition, BoundaryRole, deferredMeasuredWindow, sameScalarTargetDose, statedWindowClocks, warningRepeatAdjuncts } from "./unification";
 import { repeatAccompaniment, cadenceTimeArgument, isCadenceArgument, isLocalRepeatEvent, modalRepeatCadence } from "./cadence-argument";
@@ -1626,6 +1626,45 @@ export function coordinatedActionSign(head: HpsgSign, synsem: HpsgSynsem, tokenI
   return memberWithSynsem({ ...head, evidence: head.evidence.concat({
     rule: "hpsg.cx.utterance.coordinated-action-complements", tokenIndices
   }) }, synsem);
+}
+
+/** A scheduled opportunity is not evidence that a guarded predecessor occurred. */
+function needsObservedAdministration(origin: HpsgSynsem): boolean {
+  return !!(origin.valence.prn?.enabled || origin.cont.clinicalAdjunct?.condition ||
+    singleDurationComplement(origin.valence.temporal, "relative-interval")?.timingReference === "actual-previous");
+}
+
+function selectActualPredecessor(member: HpsgUtteranceMember, time: HpsgDurationComplement,
+    inherited?: HpsgUtteranceLink["plannedElapsed"]):
+    HpsgUtteranceMember | undefined {
+  const local = member.synsem, temporal = local.valence.temporal, source = temporal?.durations;
+  if (!source) return;
+  const index = source.indexOf(time);
+  if (index < 0) return;
+  const durations = source.slice();
+  durations[index] = { ...time, timingReference: "actual-previous", selectedScope: "administration" };
+  let schedule = local.head.schedule;
+  if (inherited && schedule) {
+    // Most groups retain the same selected schedule. If another Time
+    // adjunct subsequently filled the recipient, preserve its contribution.
+    if (schedule === inherited.selected) schedule = inherited.local;
+    else {
+      const result = { ...inherited.local };
+      for (const key of Object.keys(inherited.selected) as (keyof HpsgScheduleFeature)[])
+        if (!(key in schedule)) delete result[key];
+      for (const key of Object.keys(schedule) as (keyof HpsgScheduleFeature)[])
+        if (key !== "sourceRanges" && schedule[key] !== inherited.selected[key])
+          (result as Record<string, unknown>)[key] = schedule[key];
+      if (schedule.sourceRanges !== inherited.selected.sourceRanges && schedule.sourceRanges) {
+        const earlier = new Set(inherited.selected.sourceRanges), ranges = [...(result.sourceRanges ?? [])];
+        for (const range of schedule.sourceRanges) if (!earlier.has(range)) ranges.push(range);
+        result.sourceRanges = ranges;
+      }
+      schedule = result;
+    }
+  }
+  return changedMember(member, { ...local, head: schedule === local.head.schedule ? local.head : { ...local.head, schedule },
+    valence: { ...local.valence, temporal: { ...temporal, durations } } });
 }
 
 function changedMember(
@@ -16720,8 +16759,7 @@ function join(
   // predecessor. A sentence boundary leaves its timing unspecified.
   const bareOrigin = previousElapsed && !connective.implicit && !prior.synsem.head.schedule && !prior.synsem.valence.prn &&
     !prior.synsem.cont.guard && !prior.synsem.cont.condition;
-  const needsActual = previousElapsed && (prior.synsem.valence.prn?.enabled ||
-    singleDurationComplement(prior.synsem.valence.temporal, "relative-interval")?.timingReference === "actual-previous");
+  const needsActual = previousElapsed && needsObservedAdministration(prior.synsem);
   const relativePoint = previousElapsed && !needsActual && (bareOrigin || orderedPointCount(prior, next) !== undefined ||
     prior.synsem.head.schedule?.count === 1 || immediateMeasuredAntecedent(prior.synsem));
   const recurringElapsed = previousElapsed && !needsActual && !relativePoint && hasAnchors(prior.synsem.head.schedule);
@@ -16831,17 +16869,9 @@ function join(
   let predecessor = siteDonor;
   let successor = civilPhase ?? b.members[0];
   if (needsActual) {
-    // A due time on an optional dose does not prove it was administered.
-    // The original local interval and source stay on its measured successor.
-    const local = successor.synsem, temporal = local.valence.temporal;
-    const source = temporal?.durations;
-    if (!source) return;
-    let index = 0;
-    while (index < source.length && source[index] !== previousTime) index++;
-    if (index === source.length) return;
-    const durations = source.slice();
-    durations[index] = { ...source[index], timingReference: "actual-previous", selectedScope: "administration" };
-    successor = changedMember(successor, { ...local, valence: { ...local.valence, temporal: { ...temporal, durations } } });
+    const contingent = selectActualPredecessor(successor, previousTime);
+    if (!contingent) return;
+    successor = contingent;
   } else if (relativePoint || recurringElapsed) {
     const local = successor.synsem, schedule = local.head.schedule!;
     const originSchedule = predecessor.synsem.head.schedule;
@@ -17647,6 +17677,9 @@ function join(
   // A replacement may select the same named position in several options.
   // Map later links and scopes past all those actual projections.
   const link: HpsgUtteranceLink = Object.assign({}, connective, { from: predecessorIndex, to: offset });
+  if ((relativePoint || recurringElapsed) && nextSchedule && rightMembers[0].synsem.head.schedule &&
+      rightMembers[0].synsem.head.schedule !== nextSchedule)
+    link.plannedElapsed = { local: nextSchedule, selected: rightMembers[0].synsem.head.schedule };
   // Order the selected administration endpoints only. The connective
   // still governs the syntactic scope of an adjoining alternative.
   if (intervalRepeat) link.kind = "sequence";
@@ -20337,23 +20370,23 @@ function extendCore(
   // A phase-local adjunct has just one recipient in a strictly
   // increasing sequence. Keep the preliminary demand before that
   // recipient, including its original selection and failure ordering.
-  // A postposed PRN after an explicitly ordered, independently measured
-  // and timed member belongs to that member, not to the earlier dose.
-  const localPrn = headSide === "left" && !value.pending && edge > 0 && !edgeMember.choice &&
-    !adjunct.synsem.valence.instructionCondition?.clinicalGuard
-    ? adjunct.synsem.valence.prn ?? adjunct.synsem.valence.instructionCondition?.prnReading : undefined;
-  const prnRange = localPrn?.enabled ? localPrn.sourceRange : undefined;
+  // An independently measured successor owns its postposed predicate.
+  // Distinct actually selected Amounts and the overt ordered link identify
+  // its receiver; a Clock is not what makes it a different administration.
+  const indication = adjunct.synsem.valence.prn ?? guard?.prnReading;
+  const conditionStart = guard?.clinicalGuard && guard.clinicalCondition ? guard.sourceStart :
+    indication?.enabled ? indication.sourceRange?.start : undefined;
   const prior = value.members[edge - 1];
-  const localPrnAmount = prnRange && !prior.choice && separateMeasuredAmounts(prior, edgeMember)
-    ? doseSource(memberSigns.get(edgeMember)!) : undefined;
-  const ownsTailPrn = localPrnAmount && prnRange &&
-    value.links.some(link => link.to === edge && link.from === edge - 1 &&
-      link.kind === "sequence" && !link.implicit && !link.condition) &&
-    (adjacent.valence.temporal?.clocks?.some(clock => clock.selectedScope !== "procedure" &&
-      localPrnAmount.end <= clock.sourceRange.start && clock.sourceRange.end <= prnRange.start) ||
-      adjacent.valence.temporal?.recurrenceRanges?.some(range =>
-        localPrnAmount.end <= range.start && range.end <= prnRange.start));
-  const localEdge = !deferredPosition && (ownsTailPrn || deferredSchedule || !distribute ||
+  const localAmount = headSide === "left" && !value.pending && edge > 0 && !edgeMember.choice && !prior.choice &&
+    conditionStart !== undefined && separateMeasuredAmounts(prior, edgeMember) ? doseSource(memberSigns.get(edgeMember)!) : undefined;
+  let ownsTailCondition = false;
+  if (localAmount && conditionStart !== undefined && localAmount.end <= conditionStart)
+    for (const link of linksTo(edge)) {
+      if (link.from !== edge - 1 || link.kind !== "sequence" || link.implicit || link.condition) continue;
+      ownsTailCondition = true;
+      break;
+    }
+  const localEdge = !deferredPosition && (ownsTailCondition || deferredSchedule || !distribute ||
     !entirePhrase && sequence);
   const firstRequest = localEdge ? edge : 0, afterRequest = localEdge ? edge + 1 : memberCount;
   for (let request = demandEdge ? -1 : firstRequest; request < afterRequest;
@@ -20652,6 +20685,19 @@ function extendCore(
   }
   if (!changed) return undefined;
   const members = edits ?? value.members.slice();
+  // A fronted guard may fill the ordered group after its members were
+  // joined. Select the same occurrence dependency as when it fills the
+  // first daughter before the join. The original links keep OR separate.
+  if (conditionStart !== undefined) for (const link of value.links) {
+    if (link.kind !== "sequence" || link.condition) continue;
+    const prior = members[link.from], next = members[link.to];
+    if (prior.choice || next.choice || !needsObservedAdministration(prior.synsem) ||
+        !next.synsem.head.schedule?.relativeAdministrationInterval) continue;
+    const time = singleDurationComplement(next.synsem.valence.temporal, "relative-interval");
+    if (time?.timingReference !== "previous" || !inheritedTimeOwner(prior.synsem) || !inheritedTimeOwner(next.synsem)) continue;
+    const contingent = selectActualPredecessor(next, time, link.plannedElapsed);
+    if (contingent) { members[link.to] = contingent; onlyLast = false; }
+  }
   // A compound adjunct can realize two different dependencies: its Event
   // fills only the adjacent member's time, but an independent trailing Course
   // still has the same domain as when its original signed daughter attaches last.

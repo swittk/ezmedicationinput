@@ -130,7 +130,7 @@ type CompleteUtteranceMemberFields = AssertNoMissingFields<
 type CompleteUtteranceLinkFields = AssertNoMissingFields<
   Exclude<keyof HpsgUtteranceLink,
     "from" | "to" | "kind" | "sourceRange" | "implicit" | "phaseBoundary" | "replacedPosition" | "cadenceDonor" |
-    "recipientDomain" | "condition" | "prnAmountEllipsis" | "repeatedAdministration">
+    "recipientDomain" | "condition" | "prnAmountEllipsis" | "repeatedAdministration" | "plannedElapsed">
 >;
 type CompleteUtteranceAdjunctFields = AssertNoMissingFields<
   Exclude<keyof HpsgUtteranceAdjunct,
@@ -315,6 +315,7 @@ const K_SYNSEM = hashKey("synsem"), K_PHASE = hashKey("phase"), K_AUTHORED = has
 const K_ADMIN_GROUP = hashKey("administrationGroup"), K_ALLOWANCE = hashKey("allowance");
 const K_POSITION_CADENCE = hashKey("positionCadence"), K_POSITION_BOUNDARY = hashKey("positionBoundary");
 const K_DAUGHTERS = hashKey("daughters"), K_DAUGHTER_LINKS = hashKey("daughterLinks"), K_CHOICE = hashKey("choice");
+const K_PLANNED_ELAPSED = hashKey("plannedElapsed");
 const K_PHASE_BOUNDARY = hashKey("phaseBoundary"), K_CADENCE_DONOR = hashKey("cadenceDonor");
 const K_REPLACED_POSITION = hashKey("replacedPosition");
 const K_PRN_AMOUNT_ELLIPSIS = hashKey("prnAmountEllipsis");
@@ -1228,6 +1229,7 @@ function equalUtteranceLink(a: HpsgUtteranceLink, b: HpsgUtteranceLink): boolean
       a.cadenceDonor !== b.cadenceDonor || a.prnAmountEllipsis !== b.prnAmountEllipsis ||
       a.sourceRange.start !== b.sourceRange.start || a.sourceRange.end !== b.sourceRange.end) return false;
   if (!equalAdviceFrame(a.repeatedAdministration, b.repeatedAdministration)) return false;
+  if (a.plannedElapsed !== b.plannedElapsed && !equalStructuredValues(a.plannedElapsed, b.plannedElapsed)) return false;
   if (a.recipientDomain !== b.recipientDomain && !equalStructuredValues(a.recipientDomain, b.recipientDomain)) return false;
   return a.condition === b.condition || equalStructuredValues(a.condition, b.condition);
 }
@@ -2799,6 +2801,7 @@ export class NativeRelationAdmissionHash {
       if (l.cadenceDonor !== undefined) { lh = (lh + Math.imul(K_CADENCE_DONOR ^ hashInt(l.cadenceDonor), 0x01000193)) >>> 0; cnt++; }
       if (l.prnAmountEllipsis !== undefined) { lh = (lh + Math.imul(K_PRN_AMOUNT_ELLIPSIS ^ hashBool(l.prnAmountEllipsis), 0x01000193)) >>> 0; cnt++; }
       if (l.repeatedAdministration !== undefined) { lh = (lh + Math.imul(K_REPEATED_ADMINISTRATION ^ this.hashAdviceFrame(l.repeatedAdministration), 0x01000193)) >>> 0; cnt++; }
+      if (l.plannedElapsed !== undefined) { lh = (lh + Math.imul(K_PLANNED_ELAPSED ^ hashStructuredValue(l.plannedElapsed, this.values), 0x01000193)) >>> 0; cnt++; }
       if (l.recipientDomain !== undefined) { lh = (lh + Math.imul(K_RECIPIENT_DOMAIN ^ hashStructuredValue(l.recipientDomain, this.values), 0x01000193)) >>> 0; cnt++; }
       if (l.condition !== undefined) { lh = (lh + Math.imul(K_CONDITION ^ hashStructuredValue(l.condition, this.values), 0x01000193)) >>> 0; cnt++; }
       hash = appendArrayHash(hash, (Math.imul(lh ^ cnt, 0x01000193) >>> 0));
