@@ -19066,6 +19066,7 @@ function extendCore(
   phrase: HpsgSign, adjunct: HpsgSign, headSide: "left" | "right", context: HpsgClauseContext,
   scope: typeof composeAdjunct
 ): HpsgUtterance | undefined {
+  if (!closedScopeNominal(adjunct)) return;
   const markedCalendar = headSide === "left" && markedRecipientCalendar(adjunct);
   const calendarAdjunct = headSide === "left" ? markedCalendar || unmarkedCalendarAdjunct(adjunct) : frontedCalendarWarning(adjunct);
   if (markedCalendar) {
@@ -20913,7 +20914,13 @@ export function certifyAuthoredText(
 export function postposedAuthoredText(sign: HpsgSign, context: HpsgClauseContext): boolean {
   return closedAuthoredSource.get(context)?.has(sign) === true;
 }
+/** A bare nominal that selects a sibling head is not an independent scope
+ * adjunct. Its complement still participates in ordinary Site unification. */
+function closedScopeNominal(sign: HpsgSign): boolean {
+  return sign.type !== "site-sign" || !sign.synsem.valence.site?.lateralComplementRequired;
+}
 function scopeOperand(sign: HpsgSign): boolean {
+  if (!closedScopeNominal(sign)) return false;
   const { head, cont } = sign.synsem;
   return (!openTemporalGovernor(sign) && generalEventOperandClosed(sign)) ||
     sign.type === "utterance-adjunct-phrase" || !!cont.clinicalAdjunct ||
@@ -23197,6 +23204,12 @@ interface UtterancePendingCurrent {
   readonly marker: UtteranceSequenceCurrent;
 }
 
+/** The actual native member supplies its measured Amount; its selected Site
+ * still needs a nominal donor. Never classify it as a bare scalar Amount. */
+interface MeasuredSiteObligation extends HpsgActiveConstraint {
+  readonly stage: "measured-site-obligation";
+}
+
 interface UtteranceAmountCurrent {
   readonly stage: "scalar-amount";
   readonly sign: HpsgSign;
@@ -23233,6 +23246,7 @@ interface UtterancePendingScalarsCurrent {
   readonly stage: "pending-scalars";
   readonly marker: ScalarMemberMarkerCurrent;
   readonly hasAmountSource: boolean;
+  readonly nominal?: MeasuredSiteObligation;
   readonly measured?: { readonly start: number; readonly body: UtteranceScalarSourceCurrent };
   readonly innerAlternative?: ConditionalLinkObservation;
   readonly outgoingCourse?: TextRange;
@@ -26499,7 +26513,7 @@ function selectedCalendarScopeObservation(active: HpsgActiveConstraint | undefin
     return { stage: "selected-calendar-scope", key: source.key, closedMembers: source.pending ? undefined : source.members };
 }
 
-export type UtteranceCurrent = SharedEventPositions | RegimenAdjustmentObservation | OrderedMeasureObservation | SelectedCalendarScopeObservation | ConditionalLinkObservation | InstructionTextObservation | ClosedProceduralConjunct | ClosedDirectivePair | OpenAlternativePair | DetachedAmountObservation | PostposedLimitObservation | MarkedDirectiveObservation | TerminalDirectiveObservation | MeasuredRepeatObservation | ProcedureMaterialObservation | OpenPreparedRecipient | ProcedureProgramObservation | UtteranceTimeAttachment |
+export type UtteranceCurrent = MeasuredSiteObligation | SharedEventPositions | RegimenAdjustmentObservation | OrderedMeasureObservation | SelectedCalendarScopeObservation | ConditionalLinkObservation | InstructionTextObservation | ClosedProceduralConjunct | ClosedDirectivePair | OpenAlternativePair | DetachedAmountObservation | PostposedLimitObservation | MarkedDirectiveObservation | TerminalDirectiveObservation | MeasuredRepeatObservation | ProcedureMaterialObservation | OpenPreparedRecipient | ProcedureProgramObservation | UtteranceTimeAttachment |
   UtteranceSourceCurrent | UtteranceMarkedSourceCurrent | UtteranceSequenceCurrent | UtteranceImplicitThenCurrent | UtteranceDelimiterCurrent | UtterancePendingCurrent | UtteranceAmountCurrent |
   UtteranceTimeMarkerCurrent | UtteranceBoundAmountCurrent | UtteranceScalarsCurrent | UtterancePendingScalarsCurrent |
   UtteranceScopedScalarsCurrent | UtterancePendingScopedScalarsCurrent | UtteranceScalarSourceCurrent | UtteranceScopePredicateCurrent | UtterancePendingTimeCurrent | UtteranceBoundTimeChoice | OpenMeasuredPhase;
@@ -26565,6 +26579,7 @@ interface UtterancePendingScalarsQuery extends HpsgActiveConstraint {
   readonly stage: "pending-scalars";
   readonly marker: ScalarMemberMarkerQuery;
   readonly hasAmountSource: boolean;
+  readonly nominal?: MeasuredSiteObligation;
   readonly measured?: { readonly start: number; readonly body: UtteranceScalarSourceQuery };
   readonly innerAlternative?: ConditionalLinkObservation;
   readonly outgoingCourse?: TextRange;
@@ -26615,7 +26630,7 @@ interface UtteranceScopePredicateQuery extends HpsgActiveConstraint {
   readonly receiving: ScalarScopeReceivingRead;
 }
 
-export type UtteranceCurrentConstraint = SharedEventPositions | RegimenAdjustmentObservation | OrderedMeasureObservation | SelectedCalendarScopeObservation | ConditionalLinkObservation | InstructionTextObservation | ClosedProceduralConjunct | ClosedDirectivePair | OpenAlternativePair | DetachedAmountObservation | PostposedLimitObservation | MarkedDirectiveObservation | TerminalDirectiveObservation | MeasuredRepeatObservation | ProcedureMaterialObservation | OpenPreparedRecipient | ProcedureProgramObservation | UtteranceTimeAttachmentQuery |
+export type UtteranceCurrentConstraint = MeasuredSiteObligation | SharedEventPositions | RegimenAdjustmentObservation | OrderedMeasureObservation | SelectedCalendarScopeObservation | ConditionalLinkObservation | InstructionTextObservation | ClosedProceduralConjunct | ClosedDirectivePair | OpenAlternativePair | DetachedAmountObservation | PostposedLimitObservation | MarkedDirectiveObservation | TerminalDirectiveObservation | MeasuredRepeatObservation | ProcedureMaterialObservation | OpenPreparedRecipient | ProcedureProgramObservation | UtteranceTimeAttachmentQuery |
   UtteranceSourceQuery | UtteranceMarkedSourceQuery | UtteranceSequenceQuery | UtteranceImplicitThenQuery | UtteranceDelimiterQuery | UtterancePendingQuery | UtteranceScalarsQuery |
   UtteranceTimeMarkerQuery | UtterancePendingScalarsQuery | UtteranceBoundAmountQuery |
   UtteranceScopedScalarsQuery | UtterancePendingScopedScalarsQuery | UtteranceScalarSourceQuery | UtteranceScopePredicateQuery | UtterancePendingTimeQuery | UtteranceBoundTimeChoiceQuery | OpenMeasuredPhaseQuery;
@@ -27587,13 +27602,13 @@ function innerOtherwiseCannotBindSequence(left: UtteranceCurrent | UtteranceCurr
 
 function pendingScalarsQuery(
   marker: ScalarMemberMarkerQuery, hasAmountSource: boolean, innerAlternative?: ConditionalLinkObservation,
-  measured?: UtterancePendingScalarsQuery["measured"]
+  measured?: UtterancePendingScalarsQuery["measured"], nominal?: MeasuredSiteObligation
 ): UtterancePendingScalarsQuery {
   return { stage: "pending-scalars",
     key: "utterance-current-pending-scalars:" + marker.key + ":" + Number(hasAmountSource) +
       (innerAlternative ? ":" + innerAlternative.key : "") +
-      (measured ? ":measured:" + measured.start + ":" + measured.body.key : ""),
-    marker, hasAmountSource, innerAlternative, measured };
+      (measured ? ":measured:" + measured.start + ":" + measured.body.key : "") + (nominal ? ":" + nominal.key : ""),
+    marker, hasAmountSource, innerAlternative, measured, nominal };
 }
 
 function scopedScalarsQuery(memberFields: number, ownerAtTail: boolean, site: boolean): UtteranceScopedScalarsQuery {
@@ -27670,6 +27685,10 @@ function signedGovernorUsesAlternativeScope(context: HpsgClauseContext, start: n
 function selectedMeasuredMember(context: HpsgClauseContext, start: number, split: number,
   marker: UtteranceTimeMarkerCurrent | UtteranceTimeMarkerQuery,
   body: UtteranceCurrent | UtteranceCurrentConstraint): UtterancePendingScalarsCurrent["measured"] | false {
+  if (marker.stage === "conjunction-marker" && !marker.receiving?.marker.implicit && body.stage === "measured-site-obligation")
+    // A licensed overt conjunction may receive the dependent Amount. Only
+    // the original join discharges its selected Site against the predecessor.
+    return undefined;
   if (marker.stage === "conjunction-marker")
     return scalarMemberSeries(body) ? pendingMeasuredMember(body, context, split) : false;
   if (!start || body.stage !== "scalar-source") return false;
@@ -31302,6 +31321,9 @@ export function utteranceCurrentQuery(
   return {
     operation: procedureMemberInputs,
     native(sign) {
+      const site = sign.synsem.valence.site;
+      if (site?.lateralComplementRequired && site.range && lateralSiteFragment(sign))
+        return { stage: "measured-site-obligation", key: "measured-site:" + site.range.start + ":" + site.range.end + ":" + site.lateralComplement };
       if (coordinatedDurationProcedure(sign, context.options)) {
         const action = sign.synsem.valence.instructionActions![0].span;
         return { stage: "closed-procedural-conjunct", action,
@@ -31502,6 +31524,7 @@ export function utteranceCurrentQuery(
       return procedureProgramObservation(input) ?? procedureMaterialObservation(input) ?? openPreparedRecipient(input) ?? null;
     },
     classify(current): UtteranceCurrentConstraint {
+      if (current.stage === "measured-site-obligation") return current;
       if (current.stage === "shared-event-positions" || current.stage === "regimen-adjustment" || current.stage === "ordered-measure-owner" || current.stage === "selected-calendar-scope" || current.stage === "conditional-link" || current.stage === "instruction-text" || current.stage === "closed-directive-pair" || current.stage === "open-alternative-pair" ||
           current.stage === "detached-amount" || current.stage === "postposed-limit" || current.stage === "terminal-directive-observation" || current.stage === "marked-directive-observation" ||
           current.stage === "recipient" || current.stage === "procedure-program-observation" || current.stage === "procedure-material-observation" || current.stage === "measured-repeat") return current;
@@ -31531,7 +31554,7 @@ export function utteranceCurrentQuery(
           current.stage === "scalar-members" ? current.lastDose : undefined);
       if (current.stage === "pending-scalars") {
         const value = pendingScalarsQuery(this.classify(current.marker) as ScalarMemberMarkerQuery,
-          current.hasAmountSource, current.innerAlternative, pendingMeasuredMemberQuery(current.measured)),
+          current.hasAmountSource, current.innerAlternative, pendingMeasuredMemberQuery(current.measured), current.nominal),
           link = current.outgoingCourse;
         return link ? { ...value, outgoingCourse: link, key: value.key + ":outgoing-course:" + link.start + ":" + link.end } : value;
       }
@@ -31696,7 +31719,8 @@ export function utteranceCurrentQuery(
               retainsPendingTimeMarker(active, left.receiving?.marker)) {
             const measured = selectedMeasuredMember(context, start, split, left, right);
             if (measured !== false)
-              return pendingScalarsQuery(left, true, undefined, pendingMeasuredMemberQuery(measured));
+              return pendingScalarsQuery(left, true, undefined, pendingMeasuredMemberQuery(measured),
+                right.stage === "measured-site-obligation" ? right : undefined);
           }
           if ((left.stage === "sequence-marker" || left.stage === "implicit-then-marker") &&
               (scalarMemberSeries(right) || right.stage === "bound-amount-owner" &&
@@ -31970,7 +31994,8 @@ export function utteranceCurrentQuery(
               retainsPendingTimeMarker(active, left.receiving.marker)) {
             const measured = selectedMeasuredMember(context, start, split, left, right);
             if (measured !== false)
-              return { stage: "pending-scalars", marker: left, hasAmountSource: true, measured };
+              return { stage: "pending-scalars", marker: left, hasAmountSource: true, measured,
+                nominal: right.stage === "measured-site-obligation" ? right : undefined };
           }
           if ((left.stage === "sequence-marker" || left.stage === "implicit-then-marker") &&
               (scalarMemberSeries(right) || right.stage === "bound-amount-owner" &&
@@ -32364,7 +32389,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       closedLiteralInstruction: closedLiteralInstructionOperand(sign) ? true : undefined,
       acceptsMarker: acceptedUtteranceLinks(sign, isAdministration, context),
       localAlternateDirective: localTerminalAlternative(sign) ? true : undefined,
-      adjunct: guarded || measuredWarning || sign.type !== "procedure-duration-sign" &&
+      adjunct: guarded || measuredWarning || closedScopeNominal(sign) && sign.type !== "procedure-duration-sign" &&
         !connective && !isAdministration && !openTemporalGovernor(sign) && selectedDirectiveClosure(sign).closed &&
         (sign.type === "utterance-adjunct-phrase" || Boolean(pendingConditionalTarget(sign.synsem)) || postposedText || generalEventOperandClosed(sign)),
       terminal: terminalDelimiter(sign),

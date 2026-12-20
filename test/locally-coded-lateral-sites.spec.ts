@@ -76,3 +76,31 @@ it.each([
     expect(calculateTotalUnits({ dosage: fresh, ...query }).totalUnits).toBe(42);
   }
 });
+
+it.each([
+  ["in the right ear at bedtime", "right ear", "HS", undefined],
+  ["at 22:00 in the left eye", "left eye", undefined, "22:00:00"]
+] as const)("keeps the explicitly timed alternative separate from a measured pair: %s", (tail, target, event, clock) => {
+  const text = "Instill 1 drop in the left eye and right 2 drops daily or 3 drops " + tail;
+  const result = parseSig(text);
+  expect(result.meta.leftoverText).toBeFalsy();
+  for (const wire of [result.meta.canonical.course!, result.fhir, result.fhirNext,
+      toFhirR5Dosages(result.fhir, result.course), toFhirR5Dosages(result.fhirNext)]) {
+    const rows = importCanonicalCourse(structuredClone(wire)).stages[0].administrations;
+    expect(rows.map(row => [row.amounts?.[0]?.quantity?.value, row.target?.text,
+      row.schedule?.recurrence?.frequency, row.schedule?.recurrence?.anchors?.[0], row.schedule?.recurrence?.clocks?.[0]]))
+      .toEqual([[1, "left eye", 1, undefined, undefined], [2, "right eye", 1, undefined, undefined],
+        [3, target, undefined, event, clock]]);
+    expect(rows[1].choice?.branchId).toBeTruthy();
+    expect(rows[2].choice?.groupId).toBe(rows[1].choice?.groupId);
+    expect(rows[2].choice?.branchId).not.toBe(rows[1].choice?.branchId);
+  }
+});
+
+it("does not infer a contralateral target past a separate sentence", () => {
+  const result = parseSig("Instill 1 drop in the left eye. Right 2 drops daily or 3 drops at bedtime");
+  for (const wire of [result.meta.canonical.course!, result.fhir, result.fhirNext]) {
+    const rows = importCanonicalCourse(structuredClone(wire)).stages[0].administrations;
+    expect(rows.some(row => row.target?.coding?.[0]?.code === "1290032005")).toBe(false);
+  }
+});
