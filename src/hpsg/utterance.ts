@@ -26465,7 +26465,14 @@ function observedTerminalDirective(sign: HpsgSign, context?: HpsgClauseContext):
   if (cont.clinicalAdjunct?.conditionTarget && valence.instructionWithholding?.length &&
       unmarkedCalendarAdjunct(sign))
     return terminalDirectiveBound(2 * sign.tokens.length + 4, undefined, undefined, undefined, undefined, true);
-  if (closedTerminalInstruction(sign) || context && closedLocalProcedureBody(sign, context) || localTerminalAlternative(sign) || !head.route && !head.schedule &&
+  // The Method's own Route and selected direct Site belong to this complete
+  // procedure. They are not a second medication's Route or a missing role.
+  const siteOwner = valence.site?.actionOwner;
+  const ownedProcedure = siteOwner === action && closedDirectProcedure(sign.synsem, true) && untimedProcedureStep(action) &&
+    action.span.start === sign.tokens[0].sourceStart && action.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
+    !cont.guard && !valence.instructionCondition && !nonlocal?.scopeRequirements?.length &&
+    closed(sign) && selectedDirectiveClosure(sign).closed;
+  if (ownedProcedure || closedTerminalInstruction(sign) || context && closedLocalProcedureBody(sign, context) || localTerminalAlternative(sign) || !head.route && !head.schedule &&
       action.force === AdviceForce.Sequence && !action.polarity && !action.modality &&
       action.span.start === sign.tokens[0]?.sourceStart && terminalActionExtent(sign, action) &&
       onlyDefinedFields(valence, ["instructionActions", "instructionDirectives", "instructions"]) &&
