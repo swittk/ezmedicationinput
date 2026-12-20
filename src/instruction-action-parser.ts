@@ -7255,9 +7255,9 @@ function buildActionFrame(
         // A displaced Event begins before its relation. Keep the already
         // selected Duration and reserve the suffix for the native Event
         // rule instead of treating the offset as another Course duration.
-        // A conditioned or otherwise bounded suffix already has its
-        // own scope operation. This source receipt cannot cross it.
-        if (bound || semanticEnd < argumentLimit || tail.start !== afterDuration || tail.start >= semanticEnd)
+        // The condition, if present, remains outside this Event and
+        // selects the completed Course through the ordinary Scope rule.
+        if (bound || tail.start !== afterDuration || tail.start >= semanticEnd)
           return undefined;
         const measure = eventOffsetQuantityAt({ tokens: parts, options, limit: tail.endExclusive }, tail.start);
         const governor = measure?.next ?? tail.start;

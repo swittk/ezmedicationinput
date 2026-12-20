@@ -189,9 +189,11 @@ export function hasOpenInstructionDirective(synsem: HpsgSynsem): boolean {
       const origin = selectedActionOrigin(directive.frame);
       let assigned = false;
       for (const event of synsem.cont.eventSelections ?? []) {
+        // Scope can retain the same fully resolved Event as conditional
+        // advice. Its local position no longer supplies a standing Schedule.
         if (event.owner && selectedActionOrigin(event.owner) === origin &&
             event.source.start === pendingEvent.start && event.source.end === pendingEvent.end &&
-            event.representation === "schedule" && event.timing) {
+            event.timing && (event.representation === "schedule" || event.condition)) {
           assigned = true;
           break;
         }

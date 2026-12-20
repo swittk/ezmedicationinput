@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { AdviceArgumentRole, EventTiming, FhirPeriodUnit, importCanonicalCourse, nextDueDosesDetailed, parseSig, toFhirR5Dosages, type ParseOptions } from "../src";
+import { AdviceArgumentRole, EventTiming, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDosesDetailed, parseSig, toFhirR5Dosages, type ParseOptions } from "../src";
 import * as chart from "../src/hpsg/chart";
 import type { constraintForest } from "../src/hpsg/constraint-forest";
 
@@ -237,4 +237,25 @@ it("does not seal measured Event leaves when a reachable provider reads the orig
     expect(seen.has(60)).toBe(true);
     expect(rows.map(row => row.schedule?.recurrence?.offset)).toEqual([30, 60]);
   } finally { spy.mockRestore(); }
+});
+
+it("keeps a resolved displaced Event under its authored conditional Course, not the standing dose", () => {
+  const result = parseSig(displaced.slice(0, -1) + " if dizzy.");
+  expect(result.meta.leftoverText).toBeFalsy();
+  for (const wire of wires(result)) {
+    const rows = importCanonicalCourse(wire).stages.flatMap(s => s.administrations);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].amounts?.[0].quantity.value).toBe(1);
+    expect(rows[0].choice).toBeUndefined();
+    expect(rows[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+    expect(rows[0].schedule?.recurrence?.courseLength).toBeUndefined();
+    expect(rows[0].schedule?.recurrence?.offset).toBeUndefined();
+    const graph = rows[0].syntax?.instructionGraph;
+    expect(graph?.actions[0].args).toEqual(expect.arrayContaining([
+      expect.objectContaining({ role: AdviceArgumentRole.Duration, quantity: { value: 5, unit: "d" } }),
+      expect.objectContaining({ role: AdviceArgumentRole.Time, text: "30 minutes before breakfast or 1 hour after dinner" })
+    ]));
+    expect(graph?.relations).toMatchObject([{ kind: "if", toActionIndex: 0, condition: { text: "dizzy" } }]);
+    expect(formatSig(wire, "long", { locale: "en" })).toContain("30 minutes before breakfast or 1 hour after dinner if dizzy");
+  }
 });
