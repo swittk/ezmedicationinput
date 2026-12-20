@@ -1608,6 +1608,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly measuredProhibition?: ProhibitionSlot;
   readonly relativeTime?: true;
   readonly lexicalSiteTarget?: string;
+  readonly siteSuppliesRoute?: true;
   readonly selectedProcedureSite?: "pending" | "closed";
   readonly scheduledLocalSite?: true;
   readonly localSiteCoordination?: "closed" | "marked-conjunct" | "marked-successor";
@@ -3417,6 +3418,14 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
     const key = result.key + (measuredPeerTime ? "|closed-advice-amount:peer" : "|closed-advice-amount");
     result = { ...result, localMeasuredAdviceTarget: true, measuredPeerTime, key, countFreeKey: key };
   }
+  // A Site lexeme may itself supply a Route. This is a single grammatical
+  // daughter, not an independently authored route looking for a recipient.
+  if (sign.type === "site-sign" && site?.range && head.route?.sourceRange &&
+      head.route.code === site.routeHint && !head.route.sourceRanges?.length && !head.route.productFormKey &&
+      site.range.start === head.route.sourceRange.start && site.range.end === head.route.sourceRange.end &&
+      site.range.start === firstSource && site.range.end === lastSource) {
+    result = withSiteSuppliedRoute(result);
+  }
   if (site?.spatialRelation && !site.coding && !action && !head.method && !head.dose && !site.coordination && site.range?.end === lastSource) {
     const selected = selectedSpatialTarget(site.spatialRelation);
     if (selected) result = withLexicalSiteTarget(result, selected);
@@ -3863,6 +3872,11 @@ function withSiteGovernor(value: ScalarUnificationConstraint, relation: AdviceRe
   const key = value.key + "|site-governor:" + literalPortKey(relation) + literalPortKey(system) + literalPortKey(code);
   return { ...value, key, countFreeKey: key,
     localSiteGovernor: { relation, system, code } };
+}
+
+function withSiteSuppliedRoute(value: ScalarUnificationConstraint): ScalarUnificationConstraint {
+  const suffix = "|site-supplies-route";
+  return { ...value, siteSuppliesRoute: true, key: value.key + suffix, countFreeKey: value.countFreeKey + suffix };
 }
 
 function withLexicalSiteTarget(value: ScalarUnificationConstraint, target: string): ScalarUnificationConstraint {
@@ -5047,7 +5061,7 @@ function composeScalarConstraintFields(
   }
   if (left.selectedProcedureSite || right.selectedProcedureSite) {
     if (left.selectedProcedureSite !== "pending" || right.selectedProcedureSite ||
-        right.members || !(right.traits & SIGN_TRAIT_BITS.site) || right.route || right.schedule ||
+        right.members || !(right.traits & SIGN_TRAIT_BITS.site) || right.route && !right.siteSuppliesRoute || right.schedule ||
         (left.restrictedSiteDemand
           ? right.type !== "restricted-site-phrase" || right.sourceOperation !== "restrict-site" || left.pendingStart !== right.restrictedSiteStart
           : right.type !== "site-sign" && right.type !== "head-marker-phrase") || left.pendingEnd !== sourceEnd ||
@@ -5062,9 +5076,10 @@ function composeScalarConstraintFields(
     const traits = ((left.traits | right.traits | SIGN_TRAIT_BITS.procedure | SIGN_TRAIT_BITS["closed-action-site"]) &
       ~(SIGN_TRAIT_BITS.marker | SIGN_TRAIT_BITS.marked | SIGN_TRAIT_BITS["site-head"] |
         SIGN_TRAIT_BITS["site-location"] | SIGN_TRAIT_BITS["event-adjunct"]));
-    const value = procedureSiteScalar(scalarConstraint(schema, traits, left.route, false, false, false, left.clause,
+    const value = procedureSiteScalar(scalarConstraint(schema, traits, left.route || right.route, false, false, false, left.clause,
       1, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false), "closed", left.siteBoundary);
-    return procedureAdjunctExtent(left.localTimeIdentity ? withLocalTimeIdentity(value, left.localTimeIdentity) : value, left.pendingProcedureAdjunctEnd);
+    const typed = !left.route && right.siteSuppliesRoute && schema.motherType === "clause-sign" ? withSiteSuppliedRoute(value) : value;
+    return procedureAdjunctExtent(left.localTimeIdentity ? withLocalTimeIdentity(typed, left.localTimeIdentity) : typed, left.pendingProcedureAdjunctEnd);
   }
   if (left.calendarHold === "open" || left.calendarHold === "targeted" || left.calendarHold === "marked") {
 
@@ -5941,7 +5956,8 @@ export function composeScopePredicateConstraint(
   if (measuredAdvice) traits &= ~(SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS.complement);
   if (predicate.executable && !directive) traits |= SIGN_TRAIT_BITS["clinical-adjunct"];
   let original = scalarConstraint(selected, traits,
-    target.route, target.schedule, target.prn || !directive && !advice && !procedure && !predicate.executable, target.cycle, target.clause, target.members,
+    target.route && !(procedure && target.siteSuppliesRoute && target.selectedProcedureSite === "closed"),
+    target.schedule, target.prn || !directive && !advice && !procedure && !predicate.executable, target.cycle, target.clause, target.members,
     left.owned + right.owned, target.scopeOwner, left.sourceWidth + right.sourceWidth, target.preparationBinding,
     undefined, undefined, directive ? leftPredicate ? "fronted" : "postposed" : undefined,
     target.signedNegative);

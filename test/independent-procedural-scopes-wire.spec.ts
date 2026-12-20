@@ -103,3 +103,21 @@ it("keeps each scoped procedure, body site and typed finding with an unpunctuate
     expect(row.amounts).toBeUndefined();
   }
 });
+
+it.each([
+  ["If needed, wash eyes. Take 1 tablet by mouth daily", "en"],
+  ["ถ้าจำเป็น ล้างตา. กิน 1 เม็ด ทุกวัน", "th"]
+] as const)("keeps the Site's own Route inside its Action, apart from the next dose: %s", (source, locale) => {
+  const result = parseSig(source, { locale });
+  expect(result.meta.leftoverText).toBeUndefined();
+  for (const wire of [result.meta.canonical.course!, result.fhir, result.fhirNext, toFhirR5Dosages(result.fhir, result.course)]) {
+    const rows = importCanonicalCourse(structuredClone(wire)).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(2);
+    const graph = rows[0].syntax?.instructionGraph;
+    expect(graph?.actions[0].args[0]?.coding?.code).toBe("81745001");
+    expect(graph?.relations?.[0]).toMatchObject({ kind: "if", toActionIndex: 0 });
+    expect(rows[0].amounts).toBeUndefined();
+    expect(rows[1].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(rows[1].route?.coding?.[0]?.code).toBe("26643006");
+  }
+});
