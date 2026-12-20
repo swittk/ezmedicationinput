@@ -5989,6 +5989,10 @@ export function closedInstructionEvent(sign: HpsgSign): HpsgEventSelection | und
   return event;
 }
 
+function openMeasuredEvent(value: ScalarUnificationConstraint): boolean {
+  return !!value.nestedAdministration?.measured && !value.nestedAdministration.bound;
+}
+
 function nestedAdministrationOperand(sign: HpsgSign, existing?: ScalarUnificationConstraint): ScalarUnificationConstraint | undefined {
   const event = closedInstructionEvent(sign);
   if (!event || event.kind !== "complement" || event.daughters.length !== 1) return;
@@ -8103,7 +8107,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           right: signedClock | (state.signedAlternative === "connector" ? DirectiveMarkerFromLeft : 0) | (state.positionedWithholdTarget && !state.measuredWithholdTarget ? SignedTimeScopeRole : 0) | (markedSafetyOperand(state) || guardedSequel ? SequenceMarker : 0) | (state.sequencedDirective && state.sequencedDirective !== "trailing" ? ScheduledDirectiveRecipient | RepeatModifier : 0) | (markedAdvice ? 32 : 0) | scalar | sparse.right | (closedSignedConsequent(state) || guardedSequel || state.calendarHold === "direct-target" ? ScheduledDirectiveRecipient : 0) | (state.kind === "scalar-unification" && (receivesSharedSignedClock(state) || receivesProhibitionModifier(state) &&
             !((state.measuredProhibition ?? 0) & ProhibitionSlot.Time)) ? SignedTimeScopeRole : 0) | (independentMeasuredRecipient(state) ? MeasuredSuccessor : 0) | (state.administrationMeasure === "local" || boundProcedureAdvice(state) ? LocalMeasureDelimiter : 0) | (state.signedAlternative === "connector" ? SignedAlternativeMarkerRole :
             state.kind === "scalar-unification" && signedAlternativePeer(state) ? SignedAlternativePeerRole : 0) |
-            (state.localProcedureActivity === "open" ? LocalProcedureActivityRole : 0) | (state.selectedProcedureSite === "closed" ? DirectiveMarkerFromRight : 0) | (state.type === "prn-sign" || state.type === "dose-sign" || state.type === "schedule-sign" || state.repeatModifier || state.repeatNominal ? RepeatModifier : 0) | (plain ? DirectiveMarkerFromRight | DirectiveConjunctRight : marked ? DirectiveConjunctLeft :
+            (state.localProcedureActivity === "open" || state.kind === "scalar-unification" && openMeasuredEvent(state)
+              ? LocalProcedureActivityRole : 0) | (state.selectedProcedureSite === "closed" ? DirectiveMarkerFromRight : 0) | (state.type === "prn-sign" || state.type === "dose-sign" || state.type === "schedule-sign" || state.repeatModifier || state.repeatNominal ? RepeatModifier : 0) | (plain ? DirectiveMarkerFromRight | DirectiveConjunctRight : marked ? DirectiveConjunctLeft :
               state.kind === "scalar-unification" && positiveAdministrationRecipient(state) ? DirectiveConjunctRight : 0) |
             (!state.members && state.localAdjunctSlots === ProhibitionSlot.Route ? SignedRouteRole : 0) |
             (!state.members && (state.relativeTime || state.prn && state.type === "prn-sign" || state.schedule &&
@@ -8359,6 +8364,11 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       const nested = b.kind === "scalar-unification" ? b.nestedAdministration : undefined;
       if (b.kind === "scalar-unification" && nested && nested.source.end === context.tokens[end - 1].sourceEnd &&
           (a.kind === "procedure-sequence" && a.members === 1 && !a.markerSide && !a.events && a.sourceEnd <= nested.source.start ||
+           // A single closed nominal procedure can select the measured
+           // Before/After Event directly, without a Site or local cadence.
+           a.kind === "scalar-unification" && a.procedureCadence === "owner" &&
+             receivesTimedProcedureActivity(a) && openMeasuredEvent(b) &&
+             nested.source.start === context.tokens[_split].sourceStart ||
            a.kind === "scalar-unification" && a.selectedProcedureSite === "closed" && !a.localTimeIdentity &&
              (a.pendingProcedureAdjunctEnd === undefined
                // A complete selected finite procedure can govern its adjacent
