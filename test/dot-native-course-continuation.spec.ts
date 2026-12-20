@@ -163,3 +163,24 @@ it.each([
     if (rows.length === 3) expect(rows[2].schedule?.recurrence?.courseLength).toBeUndefined();
   }
 });
+
+it.each(["Continue", "Persist"] as const)(
+  "keeps each native Event and Duration on its measured recipient across repeated %s clauses", verb => {
+    const source = "Take 1 tablet daily. " + verb + " this medication for 4 days after breakfast. " +
+      "Take 2 capsules daily. " + verb + " this medication for 5 days before dinner. " +
+      "Take 1 capsule daily. " + verb + " this medication for 6 days after lunch.";
+    const parsed = parseSig(source, { instructionActionMap: { persist: {
+      code: "continue-treatment", semanticClass: "course", display: "Continue treatment",
+      procedural: true, argumentParser: "result", realizer: "result"
+    } } });
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    for (const form of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const course = importCanonicalCourse(JSON.parse(JSON.stringify(form)));
+      const rows = course.stages.flatMap(s => s.administrations);
+      expect(rows.map(a => [a.amounts?.[0].quantity.value, a.amounts?.[0].quantity.unit,
+        a.schedule?.recurrence?.courseLength?.value, a.schedule?.recurrence?.anchors]))
+        .toEqual([[1, "tab", 4, ["PCM"]], [2, "cap", 5, ["ACV"]], [1, "cap", 6, ["PCD"]]]);
+      expect(rows.map(a => a.syntax?.instructionGraph?.actions[0].args
+        .find(x => x.role === "time")?.text)).toEqual(["breakfast", "dinner", "lunch"]);
+    }
+  });

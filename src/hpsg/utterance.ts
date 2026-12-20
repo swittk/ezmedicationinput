@@ -17778,13 +17778,25 @@ function awaitsCourseCondition(context: HpsgClauseContext, target: HpsgSign): bo
   return false;
 }
 
+/** The original Action, not a spelling, names its one unresolved Event
+ * argument and the separate, already selected Course. */
+export function coursePositionOwner(sign: HpsgSign): AdviceFrame | undefined {
+  const { head, valence } = sign.synsem, actions = valence.instructionActions;
+  if (head.method || head.dose || head.schedule || valence.site || actions?.length !== 1) return;
+  const frame = actions[0];
+  let position: AdviceArgument | undefined;
+  for (const argument of frame.args) if (argument.role === AdviceArgumentRole.Time) {
+    if (position) return;
+    position = argument;
+  }
+  if (position && courseContinuationDuration(frame, position)) return frame;
+}
+
 export function selectedCourseEventDaughters(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign): boolean {
-  const a = left.synsem, b = right.synsem, actions = a.valence.instructionActions, events = b.cont.eventSelections;
-  if (a.head.method || a.head.dose || a.head.schedule || a.valence.site || actions?.length !== 1 ||
-      events?.length !== 1 || events[0].owner || events[0].start !== right.span.start || events[0].end !== right.span.end) return false;
-  const position = coursePosition(actions[0], events[0]);
-  if (!position || !courseContinuationDuration(actions[0], position) ||
-      !courseHeadIsExposed(context, actions[0])) return false;
+  const frame = coursePositionOwner(left), events = right.synsem.cont.eventSelections;
+  if (!frame || events?.length !== 1 || events[0].owner ||
+      events[0].start !== right.span.start || events[0].end !== right.span.end ||
+      !coursePosition(frame, events[0]) || !courseHeadIsExposed(context, frame)) return false;
   if (!intrinsicConditionMarkerAt(context, right.span.end)) return true;
   // A complete actual predicate must be available to receive the locally
   // composed Course. Do not lift bare Time out of an unfinished guard.

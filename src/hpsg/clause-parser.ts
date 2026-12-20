@@ -149,7 +149,7 @@ import {
   sourceClosedProcedure, independentWarnings, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
   sharedRecipientPosition, coordinatedPreparation, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardedMemberDomains, admittedMeasuredMembers, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
   beginsIndependentDirective, closedSignedSentenceMember, signedSentenceQualifier, certifyAuthoredText, postposedAuthoredText,
-  selectedDetachedCourse, selectedCourseEventDaughters, selectedCourseConditionDaughters,
+  selectedDetachedCourse, selectedCourseEventDaughters, selectedCourseConditionDaughters, coursePositionOwner,
 } from "./utterance";
 
 /** The original native operand retains either its actual Sign or its owned
@@ -14317,6 +14317,40 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     if (retained?.start === duration.start && retained.end === duration.end)
       return { source: sign, marked, duration };
   }
+  function localAnnex(marker: HpsgSign, start: number, end: number): Annex | undefined {
+    let found: Annex | undefined;
+    function admit(sign: HpsgSign): boolean {
+      const proof = detachedAnnex(marker, sign);
+      if (!proof || found && !equalStructuredValues(found.source.synsem, proof.source.synsem)) return false;
+      found ??= proof;
+      return true;
+    }
+    for (const { sign } of starts[start] ?? []) {
+      if (!sign || sign.span.end > end) continue;
+      if (sign.span.end === end) {
+        if (!admit(sign)) return;
+        continue;
+      }
+      if (!coursePositionOwner(sign)) continue;
+      const after = sign.span.end;
+      for (const { sign: position } of starts[after] ?? []) {
+        if (!position || position.span.end > end) continue;
+        if (position.span.end === end && selectedCourseEventDaughters(context, sign, position)) {
+          const closed = registeredNativeDaughter(UNIFY_ADJACENT, context, sign, position);
+          if (closed && !admit(closed)) return;
+        }
+        if (position.synsem.cont.eventSyntax?.kind !== "head" || position.span.end >= end) continue;
+        for (const { sign: argument } of starts[position.span.end] ?? []) {
+          if (!argument || argument.span.end !== end || argument.synsem.cont.eventSyntax?.kind !== "nominal") continue;
+          const event = lexicalEventComplement(context, position, argument);
+          if (!event || !selectedCourseEventDaughters(context, sign, event)) continue;
+          const closed = registeredNativeDaughter(UNIFY_ADJACENT, context, sign, event);
+          if (closed && !admit(closed)) return;
+        }
+      }
+    }
+    return found;
+  }
   const adjustments = new Map<number, LocalAdjustmentGround>();
   const last = starts[context.limit - 1]?.[0]?.sign;
   const terminal = last && terminalDelimiter(last) ? last : undefined;
@@ -14357,13 +14391,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     const preceding = i ? scopes[i - 1] : undefined;
     if (!coordinate && canPlanNativeUnification(context.deps) && preceding &&
         !preceding.signed && !preceding.annex && preceding.link && terminalDelimiter(preceding.link)) {
-      let annex: Annex | undefined;
-      for (const { sign } of starts[start] ?? []) {
-        if (!sign || sign.span.end !== end) continue;
-        if (annex) { annex = undefined; break; }
-        annex = detachedAnnex(preceding.link, sign);
-        if (!annex) break;
-      }
+      const annex = localAnnex(preceding.link, start, end);
       if (annex) {
         dependentStarts.add(start);
         scopes.push({ start, end, link: cut, annex, proof: annex.source });
