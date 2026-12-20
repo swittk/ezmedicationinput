@@ -854,6 +854,8 @@ function timeArgumentFromParts(
     const candidate = resolveEventTimingExpression(canonicalParts, index);
     if (candidate && (!complete || index + candidate.length === canonicalParts.length)) {
       // A contained generic event cannot replace the complete declared nominal.
+      if (declared?.role === AdviceArgumentRole.Time && (index > first || index + candidate.length < canonicalParts.length))
+        return argumentFromConceptDefinition(declared, trimSemanticText(sourceFor(parts, start, endExclusive, input)));
       if (index > first) {
         // A locative can already govern a complete Site. A recurring
         // Event following it then owns only its own suffix.
