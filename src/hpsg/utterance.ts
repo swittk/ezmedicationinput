@@ -17679,7 +17679,7 @@ const COURSE_CONTINUATION_COMPLEMENTS = new Set<AdviceArgumentRole>([
 ]);
 /** One affirmative continuation Action has one selected course Duration.
  * The same rule admits caller-registered surface forms by action identity. */
-function courseContinuationDuration(frame: AdviceFrame, position?: AdviceArgument): {
+function courseContinuationDuration(frame: AdviceFrame, positioned = false): {
   argument: AdviceArgument; span: TextRange; quantity: NonNullable<AdviceArgument["quantity"]> & { unit: string };
 } | undefined {
   if (frame.predicate.semanticClass !== "course" || frame.predicate.lemma !== "continue-treatment" ||
@@ -17689,7 +17689,8 @@ function courseContinuationDuration(frame: AdviceFrame, position?: AdviceArgumen
     if (argument.role === AdviceArgumentRole.Duration) {
       if (duration) return undefined;
       duration = argument;
-    } else if (argument !== position && !COURSE_CONTINUATION_COMPLEMENTS.has(argument.role)) return undefined;
+    } else if (!(positioned && argument.role === AdviceArgumentRole.Time) &&
+        !COURSE_CONTINUATION_COMPLEMENTS.has(argument.role)) return undefined;
   }
   return duration?.span && duration.quantity && duration.quantity.unit !== undefined
     ? { argument: duration, span: duration.span, quantity: { ...duration.quantity, unit: duration.quantity.unit } } : undefined;
@@ -17722,23 +17723,43 @@ function selectedLeadingImplicitThen(sign: HpsgSign): HpsgInstructionRelationMar
  * quantified Duration can supply that course to a preceding administration.
  * The generated schedule is the same native feature a lexical Duration uses;
  * the original Action keeps its authored argument. */
-function coursePosition(frame: AdviceFrame, event: HpsgEventSelection): AdviceArgument | undefined {
-  if (event.representation !== "schedule" || event.coordination || event.daughters.length !== 1 ||
-      !event.daughters[0].nominal.event || event.daughters[0].unresolved || event.condition) return;
-  const daughter = event.daughters[0], relation = daughter.argumentRelation ?? daughter.relation;
-  for (const arg of frame.args) if (arg.role === AdviceArgumentRole.Time && arg.relation === relation && arg.span &&
-      event.source.start < arg.span.start && arg.span.end === event.source.end) return arg;
+function coursePositions(frame: AdviceFrame, event: HpsgEventSelection, sign: HpsgSign): boolean {
+  if (event.representation !== "schedule" || !event.daughters.length || event.condition) return false;
+  for (const daughter of event.daughters) if (!daughter.nominal.event || daughter.unresolved) return false;
+  let next = 0;
+  for (const argument of frame.args) {
+    if (argument.role !== AdviceArgumentRole.Time) continue;
+    const daughter = event.daughters[next++], span = argument.span;
+    if (!daughter || !span || argument.relation !== (daughter.argumentRelation ?? daughter.relation)) return false;
+    // The registered Action may leave an entire OR in one lexical Time
+    // slot. Its actual Event owns all branches, not an inferred first one.
+    if (next === 1 && event.coordination === "disjunction" && span.end === event.source.end &&
+        sign.tokens[daughter.nominal.start - sign.span.start]?.sourceStart === span.start)
+      next = event.daughters.length;
+    else if (event.daughters.length === 1) {
+      if (!(event.source.start < span.start && span.end === event.source.end)) return false;
+    } else if (sign.tokens[daughter.nominal.start - sign.span.start]?.sourceStart !== span.start ||
+        sign.tokens[daughter.nominal.end - 1 - sign.span.start]?.sourceEnd !== span.end) return false;
+  }
+  return next === event.daughters.length;
 }
 
-function courseContinuationOperand(s: HpsgSynsem) {
-  const actions = s.valence.instructionActions, schedule = s.head.schedule;
-  if (s.head.method || s.head.dose || s.valence.site || actions?.length !== 1) return;
+function positionedCourse(frame: AdviceFrame, event: HpsgEventSelection, sign: HpsgSign) {
+  const course = courseContinuationDuration(frame, true);
+  // A selected duration and its Event occupy separate authored daughters.
+  // An offset analysis of these same tokens cannot also bound the Course.
+  if (course && (course.span.end <= event.source.start || event.source.end <= course.span.start) &&
+      coursePositions(frame, event, sign)) return course;
+}
+
+function courseContinuationOperand(sign: HpsgSign) {
+  const { head: { method, dose, schedule }, valence: { site, instructionActions: actions }, cont } = sign.synsem;
+  if (method || dose || site || actions?.length !== 1) return;
   if (!schedule) return courseContinuationDuration(actions[0]);
-  const events = s.cont.eventSelections, event = events?.[0], owner = event?.owner;
+  const events = cont.eventSelections, event = events?.[0], owner = event?.owner;
   if (schedule.duration !== undefined || schedule.frequency !== undefined || schedule.period !== undefined ||
-      events?.length !== 1 || !event || !owner || selectedActionOrigin(owner) !== selectedActionOrigin(actions[0])) return;
-  const position = coursePosition(actions[0], event);
-  if (position) return courseContinuationDuration(actions[0], position);
+      events?.length !== 1 || !owner || selectedActionOrigin(owner) !== selectedActionOrigin(actions[0])) return;
+  return positionedCourse(actions[0], event, sign);
 }
 
 /** A partial positive Course cannot outrank the signed or modal Action
@@ -17761,7 +17782,7 @@ function courseHeadIsExposed(context: HpsgClauseContext, frame: AdviceFrame): bo
 export function selectedCourseConditionDaughters(context: HpsgClauseContext,
   target: HpsgSign, predicate: HpsgSign): boolean {
   if (target.span.end !== predicate.span.start || !predicate.synsem.valence.instructionCondition?.predicate ||
-      !courseContinuationOperand(target.synsem)) return false;
+      !courseContinuationOperand(target)) return false;
   const frame = target.synsem.valence.instructionActions![0];
   if (!courseHeadIsExposed(context, frame)) return false;
   const selected = selectedInstructionCondition(predicate, target, context.deps.sourceText, context.tokens, context.options);
@@ -17772,31 +17793,26 @@ export function selectedCourseConditionDaughters(context: HpsgClauseContext,
 }
 
 function awaitsCourseCondition(context: HpsgClauseContext, target: HpsgSign): boolean {
-  if (!courseContinuationOperand(target.synsem) || !intrinsicConditionMarkerAt(context, target.span.end)) return false;
+  if (!courseContinuationOperand(target) || !intrinsicConditionMarkerAt(context, target.span.end)) return false;
   for (const predicate of intrinsicConditionCandidatesAt(context, target.span.end))
     if (selectedCourseConditionDaughters(context, target, predicate)) return true;
   return false;
 }
 
-/** The original Action, not a spelling, names its one unresolved Event
- * argument and the separate, already selected Course. */
+/** The original Action selects both a Course and outstanding Time. */
 export function coursePositionOwner(sign: HpsgSign): AdviceFrame | undefined {
   const { head, valence } = sign.synsem, actions = valence.instructionActions;
   if (head.method || head.dose || head.schedule || valence.site || actions?.length !== 1) return;
   const frame = actions[0];
-  let position: AdviceArgument | undefined;
-  for (const argument of frame.args) if (argument.role === AdviceArgumentRole.Time) {
-    if (position) return;
-    position = argument;
-  }
-  if (position && courseContinuationDuration(frame, position)) return frame;
+  for (const argument of frame.args) if (argument.role === AdviceArgumentRole.Time)
+    return courseContinuationDuration(frame, true) ? frame : undefined;
 }
 
 export function selectedCourseEventDaughters(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign): boolean {
   const frame = coursePositionOwner(left), events = right.synsem.cont.eventSelections;
   if (!frame || events?.length !== 1 || events[0].owner ||
       events[0].start !== right.span.start || events[0].end !== right.span.end ||
-      !coursePosition(frame, events[0]) || !courseHeadIsExposed(context, frame)) return false;
+      !positionedCourse(frame, events[0], right) || !courseHeadIsExposed(context, frame)) return false;
   if (!intrinsicConditionMarkerAt(context, right.span.end)) return true;
   // A complete actual predicate must be available to receive the locally
   // composed Course. Do not lift bare Time out of an unfinished guard.
@@ -17810,7 +17826,7 @@ function selectedDetachedCourseArgument(sign: HpsgSign, context: HpsgClauseConte
   const s = sign.synsem;
   if (s.cont.utterance || s.cont.guard || s.valence.instructionCondition ||
       s.valence.instructionConditionAntecedents?.length || intrinsicConditionMarkerAt(context, sign.span.end)) return;
-  const argument = courseContinuationOperand(s);
+  const argument = courseContinuationOperand(sign);
   const marker = selectedLeadingImplicitThen(sign);
   if (!argument || !closed(sign, false, undefined, marker)) return;
   const selected = selectedDirectiveClosure(sign), frame = s.valence.instructionActions![0];
@@ -33155,7 +33171,7 @@ export function utterancePhraseRule(
       sign.synsem.cont.eventSyntax?.kind === "positions" ||
       !sign.synsem.head.dose && !sign.synsem.head.method && sign.synsem.cont.eventSelections?.length === 1 ||
       Boolean(pendingConditionalTarget(sign.synsem)) || unmarkedCalendarAdjunct(sign) || markedRecipientCalendar(sign) ||
-      postposedTextCandidate(sign) || !!courseContinuationOperand(sign.synsem) }
+      postposedTextCandidate(sign) || !!courseContinuationOperand(sign) }
   ],
   restricted: {
     ...restrictedUtteranceProduction,

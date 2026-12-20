@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { calculateTotalUnits, FhirPeriodUnit, importCanonicalCourse, nextDueDosesDetailed, parseSig } from "../src";
+import { calculateTotalUnits, FhirPeriodUnit, importCanonicalCourse, nextDueDoses, nextDueDosesDetailed, parseSig, toFhirR5Dosages } from "../src";
 
 const start = "2027-01-01T00:00:00Z";
 const query = { orderedAt: start, from: start, timeZone: "UTC", limit: 8, durationValue: 5, durationUnit: FhirPeriodUnit.Day };
@@ -204,5 +204,65 @@ it.each([
     expect(rows[0].schedule?.recurrence?.anchors).toBeUndefined();
     expect(rows[1].schedule?.recurrence?.anchors).toEqual(conditions.length === 2 ? ["ACV"] : ["NIGHT"]);
     if (rows.length === 3) expect(rows[2].schedule?.recurrence?.anchors).toEqual(["HS"]);
+  }
+});
+
+it.each([
+  ["Take 1 tablet daily. Continue for 5 days after breakfast or after dinner.", ["PCM", "PCV"]],
+  ["Take 1 tablet daily. Persist this medication for 5 days after breakfast or before dinner.", ["PCM", "ACV"]],
+  ["Take 1 tablet daily. Continue for 5 days after breakfast or lunch or before dinner.", ["PCM", "PCD", "ACV"]],
+  ["รับประทาน 1 เม็ดทุกวัน. กินต่อเนื่อง 5 วัน หลังอาหารเช้าหรือก่อนอาหารเย็น", ["PCM", "ACV"]]
+] as const)("retains the same dose, duration and each Time choice: %s", (source, anchors) => {
+  const parsed = parseSig(source, { instructionActionMap: { persist: {
+    code: "continue-treatment", semanticClass: "course", display: "Continue treatment",
+    procedural: true, argumentParser: "result", realizer: "result"
+  } } });
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  const eventClock = { PCM: "08:30", PCD: "13:30", PCV: "19:30", ACV: "17:30" };
+  for (const form of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const wire = JSON.parse(JSON.stringify(form));
+    const rows = importCanonicalCourse(wire).stages.flatMap(s => s.administrations);
+    expect(rows.map(row => row.amounts?.[0].quantity.value)).toEqual(anchors.map(() => 1));
+    expect(new Set(rows.map(row => row.choice?.branchId)).size).toBe(anchors.length);
+    for (let i = 0; i < rows.length; i++) {
+      const { choice, schedule, syntax } = rows[i];
+      expect(choice?.groupId).toBeTruthy();
+      expect(choice?.groupId).toBe(rows[0].choice?.groupId);
+      expect(schedule?.recurrence).toMatchObject({ courseLength: { value: 5 }, anchors: [anchors[i]] });
+      expect(schedule?.recurrence?.offset).toBeUndefined();
+      expect(syntax?.instructionGraph?.actions[0].predicate.lemma).toBe("continue-treatment");
+      expect(nextDueDoses(wire, { ...query, limit: 1, eventClock, alternativeChoices: { [choice!.groupId]: choice!.branchId } }))
+        .toEqual(["2027-01-01T" + eventClock[anchors[i]] + ":00+00:00"]);
+    }
+  }
+});
+
+it("selects both conjunctive Time arguments without opening an alternative", () => {
+  const parsed = parseSig("Take 1 tablet twice daily. Continue for 5 days after breakfast and before dinner.");
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const form of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const wire = JSON.parse(JSON.stringify(form));
+    const rows = importCanonicalCourse(wire).stages.flatMap(s => s.administrations);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].amounts?.[0].quantity.value).toBe(1);
+    expect(rows[0].choice).toBeUndefined();
+    expect(rows[0].schedule?.recurrence).toMatchObject({ frequency: 2, courseLength: { value: 5 }, anchors: ["PCM", "ACV"] });
+    expect(nextDueDoses(wire, { ...query, limit: 2, eventClock: { PCM: "08:30", ACV: "17:30" } }))
+      .toEqual(["2027-01-01T08:30:00+00:00", "2027-01-01T17:30:00+00:00"]);
+  }
+});
+
+it("keeps an anchored Course choice guarded and a following dose independent", () => {
+  const parsed = parseSig("Take 1 tablet daily. Continue for 5 days after breakfast or before dinner if dizziness recurs. Take 2 capsules nightly.");
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const form of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const rows = importCanonicalCourse(JSON.parse(JSON.stringify(form))).stages.flatMap(s => s.administrations);
+    expect(rows.map(row => row.amounts?.[0].quantity.value)).toEqual([1, 2]);
+    expect(rows.map(row => row.choice)).toEqual([undefined, undefined]);
+    expect(rows.map(row => row.schedule?.recurrence?.courseLength)).toEqual([undefined, undefined]);
+    expect(rows.map(row => row.schedule?.recurrence?.anchors)).toEqual([undefined, ["NIGHT"]]);
+    const graph = rows[0].syntax?.instructionGraph;
+    expect(graph?.relations?.find(edge => edge.kind === "if")?.condition?.text).toBe("dizziness recurs");
+    expect(graph?.actions[0].args.find(argument => argument.role === "time")?.text).toBe("after breakfast or before dinner");
   }
 });
