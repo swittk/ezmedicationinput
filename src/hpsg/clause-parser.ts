@@ -19821,6 +19821,22 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
         left.synsem.head.method?.headClass === "administration" && left.synsem.head.method.applicationVerb &&
         !left.synsem.head.dose && (right.type === "schedule-sign" || right.type === "event-complement-phrase" ||
           right.type === "site-sign" || right.type === "head-marker-phrase" || right.type === "instruction-sign");
+      // The opening administration verb and the organ written onto it without
+      // a space ("หยอดตา", "พ่นจมูก") are one head, which then takes its Amount.
+      // A spaced object ("Wash hands") stays with its own procedure.
+      const namesOrgan = left.span.start === 0 && left.synsem.head.method?.headClass === "administration" &&
+        !left.synsem.head.dose &&
+        (left.type === "method-sign"
+          ? right.type === "site-sign" && left.tokens[left.tokens.length - 1].sourceEnd === right.tokens[0].sourceStart &&
+            // One target with its Amount directly after it. A paired site
+            // ("ตาข้างละ") keeps its own distributive reading.
+            !right.synsem.valence.site?.distributive &&
+            (right.synsem.valence.site?.administrationTargetCount ?? 1) === 1 &&
+            right.span.end < context.limit && (context.clinicalCache.lexicalAmountEnd?.has(context.tokens[right.span.end].sourceStart) ||
+              isPerDoseMarker(normalizeTokenLower(context.tokens[right.span.end])))
+          : left.type === "head-complement-phrase" && !!left.synsem.valence.site &&
+            left.tokens[0].sourceEnd === left.tokens[1]?.sourceStart &&
+            (right.type === "dose-sign" || right.type === "head-marker-phrase" && !!right.synsem.head.dose));
       // A Time or cadence that completes the input also closes a measured
       // head which already carries its meal state.
       const closesMealState = !!left.synsem.head.dose && left.span.start === 0 &&
@@ -19866,7 +19882,7 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
         (procedure.predicate.semanticClass === "prepare" || procedure.predicate.semanticClass === "cleanse") &&
         procedure.span.start === left.tokens[0].sourceStart &&
         procedure.span.end === left.tokens[left.tokens.length - 1].sourceEnd;
-      if (!conditioned && !extendsReference && !beverage && !marked && !timed && !offsetCourse && !applied && !closesMealState &&
+      if (!conditioned && !extendsReference && !beverage && !marked && !timed && !offsetCourse && !applied && !namesOrgan && !closesMealState &&
           !ownsAdjacentAuthoredAdvice(left, right) && !ownsAdjacentAuthoredClock(left, right) &&
           !ownsAdjacentElapsedCadence(context, left, right)) return;
       return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
