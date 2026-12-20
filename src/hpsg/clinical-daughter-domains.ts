@@ -670,6 +670,14 @@ function openArgument(m?: Administration) {
   return !!(m?.openSite || m?.accompaniment);
 }
 
+/** The selected Method has just its own complete, original Amount. */
+function standaloneAmount(member: Administration): boolean {
+  if (!member.owner || member.daughters.length !== 2 || member.owner.args.length !== 1) return false;
+  const [method, amount] = member.daughters, binding = amount.synsem.head.dose?.actionBinding;
+  return !!method.synsem.head.method && !!binding && !binding.preparation && binding.argument === member.owner.args[0] &&
+    bindsAmount(member.owner, method.span.end, amount);
+}
+
 /** A nominal can select either a Time or a Substance on the same
  * Action. Keep its actual lexical alternative, including its governor. */
 function accompanyingArgument(starts: Daughters, time: HpsgSign) {
@@ -1999,9 +2007,11 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
     // Recurrence or weekday alone can license a measured position.
     // Resolve these after a possible local Clock or Event.
     if (!time && dose) time = cadence ?? (days ? member.daughters.find(d => d.synsem.head.schedule?.dayOfWeek?.length) : undefined);
-    // A measured Site has its own Amount even without a Time. Only the
-    // registered joins decide whether a following Time is shared.
-    if (!time) {
+    // Without an explicit Time, an independent Method may have discharged
+    // its only Amount. A Site with a still-open Time keeps its normal joins.
+    const boundary = !time && unify && !inputs && (relation === "independent" || !relation) && standaloneAmount(member) &&
+      (atClauseEnd(starts, at, limit) || !!sole(starts[at], s => terminalDelimiter(s) && memberBoundary(s) === "independent"));
+    if (!time && !boundary) {
       if (!unify || !dose || !site || openArgument(member)) return;
       unanchoredSite = true;
     }
@@ -2205,7 +2215,7 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
     !openAttachments &&
     members.every((m, i) => m.owner && !m.owner.polarity && !m.owner.modality &&
       (!i || m.marker && m.link === "independent") && !m.prn && !m.antecedent && !openArgument(m) &&
-      !m.groupBound && m.time && m.daughters.some(d => d.synsem.head.dose?.actionBinding) &&
+      !m.groupBound && (m.time || sourceClosed && standaloneAmount(m)) && m.daughters.some(d => d.synsem.head.dose?.actionBinding) &&
       m.daughters.every(d => !d.synsem.head.schedule ||
         (d === m.time || d.synsem.head.schedule.calendarEvents?.length) &&
         (!d.synsem.head.schedule.activityTiming || sourceClosed && d === m.time && selectedActivityTiming(m)) &&

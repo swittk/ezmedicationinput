@@ -52,7 +52,12 @@ it.each([
   [noon + ". " + instill + ". " + apply + ".", [oral, eye, skin], ["2027-01-01T12:00:00+00:00"]],
   ["หยอด 2 หยด ในตาขวา 30 นาที หลังอาบน้ำ. รับประทาน 1 เม็ดตอนเที่ยง.", [
     [2, "1290032005", "after", "showering", 30, undefined, undefined], [1, undefined, undefined, undefined, undefined, undefined, "NOON"]
-  ], ["2027-01-01T12:00:00+00:00"]]
+  ], ["2027-01-01T12:00:00+00:00"]],
+  [apply + ". Take 2 tablets.", [skin, [2, undefined, undefined, undefined, undefined, undefined, undefined]], []],
+  [apply + ". Take 2 tablets. " + instill + ".", [skin, [2, undefined, undefined, undefined, undefined, undefined, undefined], eye], []],
+  ["หยอด 2 หยด ในตาขวา 30 นาที หลังอาบน้ำ. รับประทาน 1 เม็ด.", [
+    [2, "1290032005", "after", "showering", 30, undefined, undefined], [1, undefined, undefined, undefined, undefined, undefined, undefined]
+  ], []]
 ] as const)("keeps each independently measured Activity and clock on its own administration: %s", (text, expected, due) => {
   const parsed = parseSig(text, options);
   expect(parsed.meta.leftoverText).toBeUndefined();
