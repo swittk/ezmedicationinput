@@ -153,7 +153,7 @@ import { displacedEventConflict,
   completeLocalUtterance, indicatedAdministrationHead, postposedLimitObservation, closedScopedInstruction, terminalInstructionBody, independentInstructionOperand, regimenAdjustmentObservation, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner, refinesClosedScheduleEvidence,
   independentWarningAdvice, sourceClosedProcedure, independentWarnings, independentlyTimedAction, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
   sharedRecipientPosition, coordinatedPreparation, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardedMemberDomains, admittedMeasuredMembers, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
-  beginsIndependentDirective, closedSignedSentenceMember, frontedWarningRecipient, groundedSignedSentences, signedSentenceQualifier, certifyAuthoredText, postposedAuthoredText, authoredTextEndingAt, implicitSequenceDelimiter,
+  beginsIndependentDirective, beginsMeasuredConjunct, closedSignedSentenceMember, frontedWarningRecipient, groundedSignedSentences, signedSentenceQualifier, certifyAuthoredText, postposedAuthoredText, authoredTextEndingAt, implicitSequenceDelimiter,
   selectedDetachedCourse, selectedCourseEventDaughters, markedCourseEventOperand, selectedCourseConditionDaughters, positionedCourseOperand, coursePositionOwner, scopedAdviceAttachment,
 } from "./utterance";
 
@@ -23166,7 +23166,8 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
             right.synsem.head.schedule?.duration !== undefined)) ||
          right.type === "event-complement-phrase" &&
            (!!left.synsem.head.schedule ||
-           localEventTime && !!right.synsem.head.schedule?.when?.length && measuredActionBeforeEvent(left, selected.source.start) ||
+           localEventTime && !!right.synsem.head.schedule?.when?.length &&
+             beginsMeasuredConjunct(context, right.span.end) && measuredActionBeforeEvent(left, selected.source.start) ||
            selected?.representation === "schedule" &&
            !selected.coordination && companionFollows(context, right.span.end) ||
            // A verb and Amount also take a following "on" or "without" meal state.

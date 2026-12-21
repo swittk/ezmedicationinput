@@ -4856,11 +4856,10 @@ function sharedCadenceHead(left: HpsgUtteranceMember, right: HpsgUtteranceMember
   }
   return equalStructuredValues(left.synsem.head.method, right.synsem.head.method);
 }
-/** A coordinated member with its own cadence or anchor keeps that timing
- * local. A donor cadence or trailing anchor reaches only timing-bare peers;
- * the direct adjunct recipient still takes its own timing. */
-function ownsCoordinationTiming(schedule: HpsgScheduleFeature | undefined): boolean {
-  return hasAnchors(schedule) || hasScheduleKeys(schedule, CADENCE);
+/** An anchor belongs to its separately measured conjunct. Time
+ * alternatives of a single Amount can still share a cadence. */
+function keepsLocalAnchor(member: HpsgUtteranceMember, donor: HpsgUtteranceMember): boolean {
+  return hasAnchors(member.synsem.head.schedule) && separateMeasuredAmounts(member, donor);
 }
 /** Unresolved source inside this cadence clause leaves its shared domain open.
  * A selected independent administration boundary closes the earlier domain. */
@@ -4982,7 +4981,8 @@ function closeCoordinationCadence(value: HpsgUtterance, context: HpsgClauseConte
     });
     const donor = members[scope.to];
     for (let index = scope.to - 1; index >= scope.from; index--) {
-      if (ownsCoordinationTiming(members[index].synsem.head.schedule)) continue;
+      if (hasScheduleKeys(members[index].synsem.head.schedule, CADENCE) ||
+          keepsLocalAnchor(members[index], donor)) continue;
       const licenses = byTarget.get(index)?.filter(link =>
         scope.from <= link.cadenceDonor! && link.cadenceDonor! <= scope.to);
       if (!licenses?.length || members[index].phase !== donor.phase || !sharedCadenceHead(members[index], donor)) continue;
@@ -5005,7 +5005,7 @@ function closeCoordinationCadence(value: HpsgUtterance, context: HpsgClauseConte
     // completed right conjunct; each member's authored Time and Course stay local.
     const course = shareSchedule(target, donor, COURSE, context,
       Object.assign({}, proof, { rule: "hpsg.cx.coordination.trailing-shared-course-duration" }));
-    members[link.from] = ownsCoordinationTiming(target.synsem.head.schedule)
+    members[link.from] = keepsLocalAnchor(target, donor)
       ? course : shareSchedule(course, donor, CADENCE, context, proof);
   }
   const links = value.links.map(link => link.cadenceDonor === undefined ||
@@ -18527,8 +18527,9 @@ function sharedAdjunct(sign: HpsgSign, phrase: HpsgUtterance, phase: number, rec
   if (s.head.schedule?.timingReference === "previous-weekday-complement") return false;
   if (scheduleAdjunct(sign) || s.valence.temporal?.clocks?.some(clock => clock.selectedScope === "administration"))
     return !hasAnchors(s.head.schedule) ||
-    phrase.members.every(item => item.phase !== phase || item === recipient ||
-      !ownsCoordinationTiming(item.synsem.head.schedule)) ||
+    phrase.members.every(item => item.phase !== phase ||
+      !hasAnchors(item.synsem.head.schedule) && !(recipient && item !== recipient &&
+        hasScheduleKeys(item.synsem.head.schedule, CADENCE) && separateMeasuredAmounts(item, recipient))) ||
     extendsSharedEventChoice(sign, phrase, phase) || sharedPositionCalendar(sign, phrase, phase);
   return Boolean(s.valence.instructionCondition?.predicate) || negativeAdjunct(sign) || independentWarningAdvice(sign) || closed(sign) && !s.head.method && !s.head.dose && Boolean(s.valence.prn) || closed(sign) &&
     Boolean(s.cont.clinicalAdjunct || s.cont.scopedAdministrations?.length) && !s.head.dose && !s.head.method;
@@ -21658,6 +21659,10 @@ const closedAuthoredSource = new WeakMap<HpsgClauseContext, {
 }>();
 type DirectiveBoundary = { sentence: boolean; predicate: boolean; followsProcedure: boolean };
 const timedAmountLinks = new WeakMap<HpsgClauseContext, Set<number>>();
+const measuredConjunctions = new WeakMap<HpsgClauseContext, Set<number>>();
+export function beginsMeasuredConjunct(context: HpsgClauseContext, start: number): boolean {
+  return measuredConjunctions.get(context)?.has(start) === true;
+}
 const localAdjunctStarts = new WeakMap<HpsgClauseContext, Set<number>>();
 const independentDirectiveStarts = new WeakMap<HpsgClauseContext, Map<number, DirectiveBoundary>>();
 /** A single original separator can carry a registered independent Then even
@@ -21683,7 +21688,7 @@ export function certifyAuthoredText(
   let sawCandidate = false;
   let independent: Map<number, DirectiveBoundary> | undefined, local: Set<number> | undefined;
   let previousStart = 0;
-  let coordinatedAmount = false, timedLinks: Set<number> | undefined;
+  let coordinatedAmount = false, timedLinks: Set<number> | undefined, measuredLinks: Set<number> | undefined;
   for (let i = 0; i < context.limit; i++) {
     const token = context.tokens[i];
     const sentence = isSentenceBoundaryChar(token.original, 0);
@@ -21701,7 +21706,10 @@ export function certifyAuthoredText(
         if (slot === AdjunctSlot.Conjunction || sign.synsem.cont.coordinationMarker) {
           for (const { sign: amount } of starts[sign.span.end] ?? []) {
             if (amount?.type !== "dose-sign") continue;
-            if (slot === AdjunctSlot.Conjunction) coordinatedAmount = true;
+            if (slot === AdjunctSlot.Conjunction) {
+              coordinatedAmount = true;
+              (measuredLinks ??= new Set()).add(i);
+            }
             if (starts[amount.span.end]?.some(next => next.sign && lexicalCompanionTime(next.sign))) {
               (timedLinks ??= new Set()).add(i);
               break;
@@ -21729,6 +21737,8 @@ export function certifyAuthoredText(
       }
     }
   }
+  if (measuredLinks) measuredConjunctions.set(context, measuredLinks);
+  else measuredConjunctions.delete(context);
   if (timedLinks) timedAmountLinks.set(context, timedLinks);
   else timedAmountLinks.delete(context);
   if (local) localAdjunctStarts.set(context, local);
