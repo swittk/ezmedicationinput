@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { corpus } from "./obgyn-original-corpus.fixture";
 import {
   calculateTotalUnits, FhirPeriodUnit, importCanonicalCourse, nextDueDosesDetailed, parseSig, toFhirR5Dosages
 } from "../src";
@@ -98,3 +99,25 @@ it.each(["If nauseated, take 2 tablets with food.", "หากคลื่นไ
       expect(rows[1].asNeeded).toBe(true);
     }
   });
+
+it("keeps the selected meal counsel and adjacent measured warnings off the iron schedule", () => {
+  const source = corpus.find(([name]) => name === "iron")![1];
+  for (const input of views(source)) {
+    const rows = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(1);
+    const row = rows[0];
+    expect(row.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(row.predicate).toBeUndefined();
+    expect(row.asNeeded).not.toBe(true);
+    expect(row.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d", anchors: ["ACM"] });
+    const graph = row.syntax?.instructionGraph;
+    expect(graph?.actions.map(action => action.predicate.lemma)).toEqual(["take", "separate-administration-from", "cause"]);
+    expect(graph?.actions[0].args).toContainEqual(expect.objectContaining({ role: "time", relation: "with", normalized: "C" }));
+    expect(graph?.actions[1].args).toEqual([expect.objectContaining({ role: "substance" }),
+      expect.objectContaining({ role: "duration", quantity: { value: 2, unit: "h", comparator: ">=" } })]);
+    expect(graph?.relations).toHaveLength(1);
+    expect(graph?.relations?.[0]).toMatchObject({
+      kind: "if", toActionIndex: 0, condition: { operator: "any", operands: [{}, {}] }
+    });
+  }
+});

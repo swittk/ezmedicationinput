@@ -27654,6 +27654,24 @@ function observedTerminalDirective(sign: HpsgSign, context?: HpsgClauseContext):
   if (cont.clinicalAdjunct?.conditionTarget && valence.instructionWithholding?.length &&
       unmarkedCalendarAdjunct(sign))
     return terminalDirectiveBound(2 * sign.tokens.length + 4, undefined, undefined, undefined, undefined, true);
+  // The registered warning's nominal and elapsed bound are both locally
+  // closed. Transport the original warning, not a medication or guard.
+  const definition = selectedLexicalActionDefinition(action);
+  const [material, duration] = action.args;
+  if (definition?.procedural && definition.defaultForce === AdviceForce.Warning &&
+      definition.argumentParser === "object-duration" && action.force === AdviceForce.Warning &&
+      !action.polarity && !action.modality && action.args.length === 2 && material.span &&
+      (material.role === AdviceArgumentRole.Object || material.role === AdviceArgumentRole.Substance ||
+       material.role === AdviceArgumentRole.Material) && !material.quantity &&
+      duration.role === AdviceArgumentRole.Duration && duration.quantity && duration.span &&
+      material.span.end <= duration.span.start && duration.span.end === action.span.end &&
+      action.span.start === sign.tokens[0].sourceStart && action.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
+      onlyDefinedFields(head, []) && onlyDefinedFields(valence, ["instructionActions", "instructionDirectives"]) &&
+      onlyDefinedFields(cont, ["clauseKind"]) && onlyDefinedFields(nonlocal, []) &&
+      sign.consumedTokenIndices.length === sign.span.end - sign.span.start && selectedDirectiveClosure(sign).closed) {
+    const bound = terminalDirectiveBound(2 * sign.tokens.length + 4);
+    return { ...bound, independentAdvice: true, key: bound.key + ":advice" };
+  }
   // The Method's own Route and selected direct Site belong to this complete
   // procedure. They are not a second medication's Route or a missing role.
   const siteOwner = valence.site?.actionOwner;
@@ -33136,6 +33154,14 @@ export function utteranceCurrentQuery(
         valence.instructions[0].attachment === "independent" && onlyDefinedFields(head, []) &&
         onlyDefinedFields(valence, ["instructions", "instructionActions", "instructionDirectives"]) &&
         onlyDefinedFields(cont, ["clauseKind"]) && onlyDefinedFields(nonlocal, []);
+      if (independentText && act && act.span.end > sign.tokens[sign.tokens.length - 1].sourceEnd &&
+          mealCounselAction(act)) {
+        // The lexical Action already owns this wider meal argument. Let the
+        // original Event close that port before treating its prefix as prose.
+        const current = currentScalarSource(sign, context);
+        if (current?.stage === "scalar-source" && current.source.pendingProcedureAdjunctEnd !== undefined)
+          return current;
+      }
       if (administers && (independentText || head.method?.supportVerb && !head.dose && !head.schedule &&
           valence.instructionSupports?.length === 1 && !valence.site && !valence.prn && !valence.instructionCondition)) {
         const authoredInstruction = { start: sign.tokens[0].sourceStart,
