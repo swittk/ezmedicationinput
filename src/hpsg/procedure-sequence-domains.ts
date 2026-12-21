@@ -2638,11 +2638,152 @@ function joinPreparedSiteCadence(context: HpsgClauseContext, left: HpsgSign,
       closedRoot(complete, context.limit) && !complete.warnings?.length) return complete;
 }
 
+/** The measured preparation has one distinct selected consumer. A
+ * declared treatment locus must first close on its own cleansing Action,
+ * then select that actual application; only the original transfer reads
+ * the preparation's Amount. */
+function preparedTreatmentLocusProduct(context: HpsgClauseContext, starts: Inventory,
+  adjacent: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>) {
+  const { tokens, limit } = context;
+  const selected = prepareInstructionCandidates(context).actions;
+  let source: (typeof selected)[number] | undefined;
+  for (const action of selected) {
+    if (!action.dose?.actionBinding?.preparation) continue;
+    // This relation transfers one existing Amount. Separate prepared
+    // programs compete as their own registered utterance members.
+    if (source) return;
+    source = action;
+  }
+  const binding = source?.dose?.actionBinding;
+  if (!source || !binding || binding.administration || !source.frame.args.some(a =>
+      a.role === AdviceArgumentRole.Destination && !!a.span)) return;
+  const start = exactSourceTokenIndex(tokens, "starts", source.frame.span.start);
+  const preparation = selectedPreparation(starts, start), origin = selectedActionOrigin(binding.frame);
+  if (!preparation || preparation.synsem.head.dose?.actionBinding?.argument !== binding.argument ||
+      preparation.span.end >= limit) return;
+  const marker = (at: number) => sole(starts[at], s => s.type === "connector-sign" &&
+    s.synsem.cont.instructionRelationMarkers?.length === 1 &&
+    s.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then && !s.synsem.cont.coordinationMarker);
+  const incident = marker(preparation.span.end);
+  if (!incident) return;
+  const cleanAt = incident.span.end, left = sole(starts[cleanAt], s => s.type === "instruction-sign" &&
+    s.span.end === cleanAt + 1 && s.synsem.valence.instructionActions?.length === 1 &&
+    s.synsem.valence.instructionActions[0].predicate.semanticClass === "cleanse");
+  const cleanser = left?.synsem.valence.instructionActions?.[0];
+  const argument = cleanser?.args[0];
+  if (!left || !cleanser || cleanser.args.length !== 1 || cleanser.polarity || cleanser.modality ||
+      cleanser.force !== AdviceForce.Sequence || argument?.role !== AdviceArgumentRole.Site || !argument.span) return;
+  let eventPlan: ProcedurePartners | undefined;
+  const plan = orderedRightOperands(adjacent, context, "port");
+  const localSite = (at: number, argument: AdviceFrame["args"][number], treatment: boolean) => {
+    const article = sole(starts[at], s => s.synsem.cont.eventSyntax?.kind === "modifier" && !!s.synsem.cont.eventSyntax.article);
+    const noun = sole(starts[article?.span.end ?? at], s => s.type === "site-sign" && !!s.synsem.valence.site?.range &&
+      (!treatment || !!s.synsem.valence.site.treatmentLocus) &&
+      s.synsem.valence.site.range.end === argument.span?.end);
+    const constituent = noun && article
+      ? (eventPlan ??= orderedRightOperands(EVENT_CONSTITUENT_PHRASE_RULE, context, "port")).combine(article, noun)
+      : noun;
+    const site = constituent?.synsem.valence.site;
+    if (site && ownsProcedureSite(argument, site)) return constituent;
+  };
+  const anatomical = localSite(left.span.end, argument, true);
+  const site = anatomical?.synsem.valence.site;
+  const clean = anatomical && plan.combine(left, anatomical);
+  if (!clean || !site || clean.consumedTokenIndices.length !== clean.span.end - cleanAt ||
+      !clean.synsem.valence.site?.actionOwner || selectedActionOrigin(clean.synsem.valence.site.actionOwner) !== selectedActionOrigin(cleanser)) return;
+  const edge = marker(clean.span.end);
+  const apply = edge && sole(starts[edge.span.end], s => s.type === "method-sign" && !!s.synsem.head.method?.applicationVerb);
+  const consumer = apply?.synsem.valence.instructionActions?.[0], closing = sole(starts[limit - 1], terminalDelimiter);
+  const end = closing?.span.start ?? limit;
+  if (!edge || !apply || !consumer || consumer.polarity || consumer.modality ||
+      consumer.force !== AdviceForce.Sequence || consumer.args.some(a => a.role !== AdviceArgumentRole.Manner) ||
+      !consumer.args.every(a => !!a.span)) return;
+  const times: HpsgSign[] = [];
+  const use = appendPreparedQualifiers(context, plan, starts, apply, end, times, undefined, selectedActionOrigin(consumer));
+  if (!use || !times.length || !use.synsem.valence.temporal?.recurrenceRanges?.length || !selectedDirectiveClosure(use).closed) return;
+  const marked = plan.combine(clean, edge);
+  const receiver = marked && plan.combine(marked, use);
+  const selectedSite = receiver?.synsem.valence.site;
+  if (!receiver || !selectedSite?.administrationOwner || selectedActionOrigin(selectedSite.administrationOwner) !== selectedActionOrigin(consumer) ||
+      !equalStructuredValues(selectedSite.range, site.range) || !equalStructuredValues(selectedSite.coding, site.coding) ||
+      receiver.consumedTokenIndices.length !== end - cleanAt) return;
+  const join = orderedRightOperands(utterance, context, "port").combine;
+  const pending = join(incident, receiver);
+  const joined = pending && join(preparation, pending);
+  const u = joined?.synsem.cont.utterance;
+  if (!u || u.pending || u.members.length !== 1 || u.links.length || u.adjuncts?.length) return;
+  let root = selectedUtteranceClauseSigns(joined)?.[0];
+  if (!root) return;
+  const prefix: { sign: HpsgSign; edge: HpsgSign }[] = [];
+  for (let at = 0; at < preparation.span.start;) {
+    let member: HpsgSign | undefined, edge: HpsgSign | undefined;
+    for (const { sign } of starts[at] ?? []) {
+      const a = sign?.synsem.valence.instructionActions?.[0];
+      if (!sign || !a || sign.synsem.head.dose || sign.warnings?.length || sign.span.end >= preparation.span.start ||
+          a.polarity || a.modality || a.force !== AdviceForce.Sequence ||
+          sign.synsem.valence.instructionActions?.length !== 1 ||
+          sign.type !== "instruction-sign" && sign.type !== "head-complement-phrase") continue;
+      let source: HpsgSign | undefined = sign;
+      const siteArgument = a.args.find(arg => arg.role === AdviceArgumentRole.Site);
+      if (siteArgument?.span && siteArgument.span.end > sign.tokens[sign.tokens.length - 1].sourceEnd) {
+        const site = localSite(sign.span.end, siteArgument, false);
+        source = site && plan.combine(sign, site);
+      }
+      if (!source || a.args.some(arg => arg.role !== AdviceArgumentRole.Activity && arg.span &&
+          arg.span.end > source!.tokens[source!.tokens.length - 1].sourceEnd)) continue;
+      const at = source.span.end;
+      const head = sole(starts[at], s => s.type === "event-head-sign");
+      const phrase = sole(starts[at], s => s.type === "event-complement-phrase");
+      const activity = selectedActivity(head, phrase);
+      const local = activity && plan.combine(source, activity.phrase);
+      const link = local && marker(local.span.end), timing = local?.synsem.head.schedule;
+      if (!local || !link || link.span.end > preparation.span.start || local.synsem.head.dose ||
+          timing && (timing.attachmentClass !== "procedure" || timing.activityTiming?.length !== 1 ||
+            !onlyProcedureSourceFields(timing, ["attachmentClass", "activityTiming", "sourceRanges"])) ||
+          local.consumedTokenIndices.length !== local.span.end - sign.span.start ||
+          !selectedDirectiveClosure(local).closed ||
+          !local.synsem.cont.eventSelections?.some(x => x.owner && selectedActionOrigin(x.owner) === selectedActionOrigin(a) &&
+            x.source.start === activity!.event.source.start && x.source.end === activity!.event.source.end)) continue;
+      if (member && (link !== edge || !equalStructuredValues(member.synsem.valence.site, local.synsem.valence.site) ||
+          !equalSynsemMeaning(procedureEventView(member.synsem), procedureEventView(local.synsem)))) return;
+      if (!member || local.score > member.score) { member = local; edge = link; }
+    }
+    if (!member || !edge) return;
+    prefix.push({ sign: member, edge });
+    at = edge.span.end;
+  }
+  for (let i = prefix.length - 1; i >= 0; i--) {
+    const part = prefix[i], lead = plan.combine(part.sign, part.edge);
+    root = lead && plan.combine(lead, root);
+    if (!root) return;
+  }
+  const before = root.synsem, b = before.head.dose?.actionBinding, result = closing ? join(root, closing) : root;
+  const occurrence = before.valence.instructionActions;
+  if (!result || result.warnings?.length || !closedRoot(result, limit) ||
+      !b?.administration || selectedActionOrigin(b.administration) !== selectedActionOrigin(consumer) ||
+      selectedActionOrigin(b.frame) !== origin ||
+      b.argument !== preparation.synsem.head.dose?.actionBinding?.argument ||
+      !equalStructuredValues(before.valence.site?.range, site.range) ||
+      !equalStructuredValues(before.valence.site?.coding, site.coding) ||
+      !occurrence || occurrence.length !== prefix.length + 3 ||
+      selectedActionOrigin(occurrence[occurrence.length - 2]) !== selectedActionOrigin(cleanser) ||
+      !times.every(t => ownsPreparedTiming(t, before))) return;
+  return result;
+}
+
 /** The complete local application takes its own Site and authored Time.
  * A closed support Action does not become the preparer's or the
  * application's site. The original reciprocal preparation equation
  * decides whether it can intervene between the selected endpoints. */
 export function preparedApplicationProduct(context: HpsgClauseContext, starts: Inventory,
+  adjacent: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>,
+  measuredAt: (start: number, end: number) => { end: number; assemble(): HpsgSign | undefined } | undefined,
+  cadencedAt?: (marker: HpsgSign, end: number) => HpsgSign | undefined) {
+  return explicitlyLocatedPreparedApplication(context, starts, adjacent, utterance, measuredAt, cadencedAt) ??
+    preparedTreatmentLocusProduct(context, starts, adjacent, utterance);
+}
+
+function explicitlyLocatedPreparedApplication(context: HpsgClauseContext, starts: Inventory,
   adjacent: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>,
   measuredAt: (start: number, end: number) => { end: number; assemble(): HpsgSign | undefined } | undefined,
   cadencedAt?: (marker: HpsgSign, end: number) => HpsgSign | undefined) {
