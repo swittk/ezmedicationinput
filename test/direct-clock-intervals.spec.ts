@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  calculateTotalUnits, evaluateMedicationCondition, FhirPeriodUnit, formatSig, importCanonicalCourse,
+  calculateTotalUnits, evaluateMedicationCondition, FhirPeriodUnit, formatSig, importCanonicalCourse, type ParseOptions,
   nextDueDoses, nextDueDosesDetailed, parseSig, toFhirR5Dosages
 } from "../src";
 import {
@@ -8,8 +8,8 @@ import {
   CONDITION_ALLOCATION_UNRESOLVED_EXTENSION_URL
 } from "../src/fhir";
 
-function orders(source: string) {
-  const p = parseSig(source);
+function orders(source: string, options?: ParseOptions) {
+  const p = parseSig(source, options);
   const wire = <T>(value: T): T => JSON.parse(JSON.stringify(value));
   return [p.meta.canonical.course!, wire(p.fhir), wire(p.fhirNext), wire(toFhirR5Dosages(p.fhir, p.course))];
 }
@@ -161,6 +161,23 @@ describe("Direct clock intervals and independent amounts", () => {
       expect(rows.map(row => row.amounts?.[0]?.quantity?.value)).toEqual([1, 2]);
       expect(rows.map(row => row.schedule?.recurrence?.clocks)).toEqual([["20:00:00"], ["22:00:00"]]);
       expect(calculateTotalUnits({ ...query, dosage: order })).toMatchObject({ totalUnits: 21, unit: "tab" });
+    }
+  });
+
+  it("keeps the authored relative point outside the second custom-unit dose's clock", () => {
+    for (const order of orders("Take 1 zunit before 8 pm to 2 zunits at 10 pm.", {
+      unitMap: { zunit: "tab", zunits: "tab" }
+    })) {
+      const rows = importCanonicalCourse(order).stages[0].administrations;
+      expect(rows.map(row => row.amounts?.[0]?.quantity)).toMatchObject([
+        { value: 1, unit: "tab" }, { value: 2, unit: "tab" }
+      ]);
+      expect(rows[0].syntax?.instructionGraph?.actions?.[0].args).toContainEqual(expect.objectContaining({
+        role: "time", relation: "before", normalized: "20:00:00"
+      }));
+      expect(rows[0].schedule?.recurrence?.clocks).toBeUndefined();
+      expect(rows[1].schedule?.recurrence?.clocks).toEqual(["22:00:00"]);
+      expect(nextDueDoses(order, { ...query, limit: 1 })).toEqual(["2027-01-04T22:00:00+00:00"]);
     }
   });
 

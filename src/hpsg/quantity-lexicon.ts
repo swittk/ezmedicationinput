@@ -10,7 +10,7 @@ import type { HpsgSign, HpsgDimensionalQuantityTerm } from "./signature";
 import type { HpsgConditionInput } from "./condition-input";
 import { SourceCursor, type SourceToken } from "./source-history";
 import {
-  isPerDoseMarker, parseClockToken, parseClockAt, clockRangeAt, CLOCK_LEAD_TOKENS, MERIDIEM_TOKENS,
+  isPerDoseMarker, parseClockToken, parseClockAt, clockRangeAt, clockOperandStartBefore, CLOCK_LEAD_TOKENS, MERIDIEM_TOKENS,
   DURATION_LEAD_TOKENS, PRN_STANDALONE_REASON_LEADS,
   quantityTokenAvailable, declaredDoseUnitAt, normalizeTokenLower, attachedNumberUnitAt, doseComparatorNumberAt, doseRangeNumberAt,
   additiveDoseNumberAt, fractionalDoseNumberAt, millionDoseNumberAt, compactMillionDoseNumber,
@@ -293,6 +293,37 @@ export function medicationAmountAt(
   if (rawUnit) return normalizeClinicalDoseUnit(rawUnit, context.options)
     ? { end: (qualified?.numericIndex ?? index) + 1 } : undefined;
   return qualified ? directDoseUnitAfter(context, qualified.numericIndex + 1) : undefined;
+}
+
+const unconsumedClockTokens = new Set<number>();
+
+/** A range marker after a measured Clock can instead lead the next
+ * Amount. The right measure must already have its own governed Clock;
+ * an interval endpoint never supplies this evidence. Return the start
+ * of the first selected Time so its Action can close before the marker. */
+export function clockSeparatedMeasuredTimeStart(
+  context: QuantityLexicalContext, marker: number, firstAmountEnd?: number
+): number | undefined {
+  const { tokens, limit = tokens.length } = context;
+  if (marker + 3 >= limit || !quantityTokenAvailable(context, marker) ||
+      !RANGE_CONNECTORS.has(normalizeTokenLower(tokens[marker]))) return;
+  const right = marker + 1;
+  const measure = medicationAmountAt(context, right);
+  const scalar = measure ? undefined : plainClinicalNumberAt(context, right);
+  const clockLead = measure?.unit ? measure.end : scalar && scalar.numericIndex + 1;
+  if (clockLead === undefined || clockLead + 1 >= limit || !quantityTokenAvailable(context, clockLead) ||
+      !CLOCK_LEAD_TOKENS.has(normalizeTokenLower(tokens[clockLead])) ||
+      !parseClockAt(tokens, clockLead + 1, limit, context.state?.consumed)) return;
+  const clockStart = clockOperandStartBefore(tokens, marker, context.state?.consumed ?? unconsumedClockTokens);
+  if (clockStart === undefined) return;
+  let timeStart = clockStart;
+  if (clockStart > 0 && quantityTokenAvailable(context, clockStart - 1)) {
+    const lead = normalizeTokenLower(tokens[clockStart - 1]);
+    const relative = resolveActionRelationSurface(lead);
+    if (CLOCK_LEAD_TOKENS.has(lead) || relative === AdviceRelation.Before || relative === AdviceRelation.After)
+      timeStart--;
+  }
+  return (firstAmountEnd ?? precedingMedicationAmountEnd(context, timeStart)) === timeStart ? timeStart : undefined;
 }
 
 /** A bare second hour closes an incomplete interval. Keep a measured

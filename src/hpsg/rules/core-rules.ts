@@ -43,7 +43,7 @@ import { Token } from "../../parser-state";
 import { resolveBodySiteLexemeMeaning } from "../../body-site-grammar";
 import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, RouteCode, type AdviceArgument, type AdviceFrame, type ParseOptions } from "../../types";
 import { normalizeUnit } from "../../unit-lexicon";
-import { dottedDoseUnitAt } from "../quantity-lexicon";
+import { clockSeparatedMeasuredTimeStart, dottedDoseUnitAt } from "../quantity-lexicon";
 import { inferUnitFromContext } from "../../context";
 import { getMedicationInstructionAction, resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { actionMatchAt, isInstructionConditionActivity, materialAtQuantityBoundary } from "../../instruction-action-parser";
@@ -2639,8 +2639,9 @@ export function measuredClockSeparator(context: HpsgClauseContext, index: number
   const { tokens, limit } = context;
   if (index <= 0 || index + 1 >= limit) return false;
   const connector = normalizeTokenLower(tokens[index]);
-  if (CONNECTORS.has(connector) || !RANGE_CONNECTORS.has(connector) ||
-      !clockOperandEndsAt(tokens, index, context.state.consumed)) return false;
+  if (!RANGE_CONNECTORS.has(connector)) return false;
+  if (CONNECTORS.has(connector)) return clockSeparatedMeasuredTimeStart(context, index) !== undefined;
+  if (!clockOperandEndsAt(tokens, index, context.state.consumed)) return false;
   if (medicationAmountAt(context, index + 1)?.unit ||
       unresolvedTimedMeasureEnd(context, index + 1) !== undefined) return true;
   const head = actionMatchAt(tokens, index + 1, context.options, true, undefined, false, false, limit);
@@ -2731,8 +2732,12 @@ export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       if (left !== undefined && written(right) &&
           written(parseClockAt(context.tokens, left, start, context.state.consumed))) return [];
     }
+    const measuredBoundary = measuredClockSeparator(context, start);
+    // A contextual range word between two selected Amounts supplies the
+    // ordinary implicit sibling coordination, not an overt sequencing word.
+    const implicitMeasuredSibling = measuredBoundary && CONNECTORS.has(lower);
     const boundaryPunctuation = INSTRUCTION_LEADING_SEPARATORS.has(token.original) ||
-      HARD_SEGMENT_BOUNDARY_TOKENS.has(lower) || measuredClockSeparator(context, start);
+      HARD_SEGMENT_BOUNDARY_TOKENS.has(lower) || measuredBoundary;
     // The actual canonical tokens, including provider-produced aliases, must
     // cover the entire declared connector. Keep the existing shorter reading.
     const phraseStart = token.original === "," ? start + 1 : start;
@@ -2785,7 +2790,7 @@ export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (!tokens) return [];
     const coordination = followingSequence ? "unknown" : followingCoordination !== "unknown"
       ? followingCoordination
-      : token.original === "," || compactList
+      : token.original === "," || compactList || implicitMeasuredSibling
         ? "conjunction"
         : coordinationConnectorKind(lower);
     const declared = resolveActionRelationSurfaceByGrammarFeature(lower, "detectInActionGap");
@@ -2808,7 +2813,8 @@ export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const synsem = emptySynsem();
     if (coordination !== "unknown") synsem.cont.coordinationMarker = { coordination,
       sourceRange: { start: token.sourceStart, end: tokens[tokens.length - 1].sourceEnd },
-      ...(token.original === "," && followingCoordination === "unknown" ? { implicit: true as const } : {}) };
+      ...((token.original === "," || implicitMeasuredSibling) && followingCoordination === "unknown"
+        ? { implicit: true as const } : {}) };
     if (relation) synsem.cont.instructionRelationMarkers = [{ kind: relation,
       sourceRange: { start: token.sourceStart, end: tokens[tokens.length - 1].sourceEnd },
       ...(punctuation && !sequence ? { implicit: true as const } : {}) }];

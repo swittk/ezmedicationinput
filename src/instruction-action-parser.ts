@@ -33,7 +33,7 @@ import { enforceHouseholdUnitPolicy, normalizeUnit } from "./unit-lexicon";
 import { productRouteHint } from "./hpsg/rules/product-route";
 import { inferRouteFromContext } from "./context";
 import { additionalDoseCoordinationAt, explicitDoseLexicalEnd, hasGovernedRouteAt, phaseAdjustmentAt } from "./hpsg/rules/core-rules";
-import { hasPrecedingMedicationAmount, incompleteClockRangeAt } from "./hpsg/quantity-lexicon";
+import { clockSeparatedMeasuredTimeStart, hasPrecedingMedicationAmount, incompleteClockRangeAt } from "./hpsg/quantity-lexicon";
 import { onsetArgument, cadenceTimeArgument, dependentRepeatLimit, isCadenceArgument, isRepeatOccurrence, isIndicatedRepeatEvent, isLocalRepeatEvent, repeatAccompaniment, repeatCourse } from "./hpsg/cadence-argument";
 import { maximumRangeAt, calendarDateSchedule, ordinalPeriodStageHeaderAt, treatmentRelativePeriodStartAt, coordinatedWeekdayTimeAt, cadenceBoundaryNominalAt, cadenceNominalEnd, closedCadenceNominalEnd, countFrequencyNominalAt, markedCountNominalAt, authoredOccurrenceMaximumAt, singleOccurrencePhraseAt, independentActivityMaximumAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, weeklyWeekdayFromSurface, weekdayNominalAt, closedWeekdayAdjunct, weekdayNominalPrefixAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
 import { licensesTrailingEventOffset } from "./hpsg/event-lexicon";
@@ -10303,6 +10303,16 @@ export function instructionActionLexicalCandidates(
             }
           }
         }
+      }
+      // A Clock before a range marker and a separately governed next
+      // Amount cannot be the same nominal. Close the original selected
+      // first measured Action at its actual local Time.
+      if (primaryAmount?.unit && index > primaryAmount.end && !prefix?.modality &&
+          prefix?.polarity !== AdvicePolarity.Negate && CONNECTORS.has(key(parts[index])) &&
+          clockSeparatedMeasuredTimeStart({ tokens: parts, options, limit: end }, index, primaryAmount.end) !== undefined &&
+          closedMeasuredTimePrefix(index, index)) {
+        end = index;
+        break;
       }
       // The two sides already contain measured Amounts and actual registered
       // Event/Clock daughters. A delimiter cannot let an opaque Object consume
