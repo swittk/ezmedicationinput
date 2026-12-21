@@ -1605,6 +1605,8 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly nextMeasuredQualifier?: "weekday" | "interval";
   readonly displacedClock?: "point" | "argument" | "link" | "open-point" | "open-argument" | "prefixed-argument" | "delimited" | "delimited-point" | "signed-recipient" | "signed-argument" | "selected";
   readonly clockRecipientScope?: "administration";
+  /** Original implicit coordinator on a fronted Clock, still awaiting its left Action. */
+  readonly prefixedClockBoundary?: ProcedureSequenceMarkerConstraint;
   readonly localProcedureAnchor?: true;
   readonly preparedContinuation?: "marked" | "joined";
   readonly pendingProcedureDuration?: AdviceArgument;
@@ -2858,6 +2860,11 @@ function completeRelativeClockOperand(sign: HpsgSign): boolean {
 function clockSourceRole(source: ScalarUnificationConstraint, role: NonNullable<ScalarUnificationConstraint["displacedClock"]>) {
   const key = source.key + "|clock:" + role;
   return { ...source, displacedClock: role, key, countFreeKey: key };
+}
+
+function withPrefixedClockBoundary(value: ScalarUnificationConstraint, boundary: ProcedureSequenceMarkerConstraint): ScalarUnificationConstraint {
+  const suffix = "|prefixed-clock-boundary:" + boundary.key;
+  return { ...value, prefixedClockBoundary: boundary, key: value.key + suffix, countFreeKey: value.countFreeKey + suffix };
 }
 
 function directionalGroupValue(value: ScalarUnificationConstraint): ScalarUnificationConstraint {
@@ -10195,7 +10202,12 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       const first = !!appointment || leftSequence?.kind === "procedure-sequence" && leftSequence.markerSide === "trailing";
       const sequence = first ? leftSequence : rightSequence?.kind === "procedure-sequence" &&
         rightSequence.markerSide === "leading" ? rightSequence : undefined;
-      const marker = independentProcedureBoundary(sequence), measured = first ? b : a;
+      // The recipient owns the Clock; its original prefix coordinator stays
+      // available for the completed follow-up on the other side.
+      const fronted = appointment && !(appointment.traits & SIGN_TRAIT_BITS.marked) &&
+        b.kind === "scalar-unification" && b.displacedClock !== "prefixed-argument" &&
+        b.prefixedClockBoundary?.sourceStart === context.tokens[_split].sourceStart ? b.prefixedClockBoundary : undefined;
+      const marker = fronted ?? independentProcedureBoundary(sequence), measured = first ? b : a;
       // The selected scalar retains its recipient argument and can be
       // adjacent. A sparse program needs its own boundary witness.
       const proceduralPeer = appointment ?? (marker && (first ?
@@ -10218,8 +10230,9 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       const selectedRecipient = independentMeasuredRecipient(measured) || bare ? measured : scopedMeasured;
       if (proceduralPeer && selectedRecipient) {
         const measured = selectedRecipient;
-        const procedureTraits = proceduralPeer.traits | (marker?.coordinates ? SIGN_TRAIT_BITS["marked-action"] : 0);
-        const original = selectSchema(first ? procedureTraits : measured.traits, first ? measured.traits : procedureTraits,
+        const procedureTraits = proceduralPeer.traits | (marker?.coordinates && !fronted ? SIGN_TRAIT_BITS["marked-action"] : 0);
+        const measuredTraits = measured.traits | (fronted ? SIGN_TRAIT_BITS["marked-action"] : 0);
+        const original = selectSchema(first ? procedureTraits : measuredTraits, first ? measuredTraits : procedureTraits,
           undefined, undefined, false);
         if (original && (marker?.coordinates ? original.construction.operation === "coordinate-actions" :
             (original.construction.kind === "procedure-sequence" || bare && original.construction.kind === "generic") &&
@@ -10508,7 +10521,10 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       if (a.kind === "predicate-boundary" && a.localDelimiter && a.scalar?.kind === "scalar-unification" &&
           b.kind === "scalar-unification" && b.displacedClock === "argument") {
         const marked = composeScalarUnificationConstraint(a.scalar, b, context.tokens[start].sourceStart, context.tokens[end - 1].sourceEnd);
-        if (marked?.type === "head-marker-phrase") return clockSourceRole(marked, "prefixed-argument");
+        if (marked?.type === "head-marker-phrase") {
+          const value = clockSourceRole(marked, "prefixed-argument"), boundary = a.sequence;
+          return boundary?.implicit && boundary.coordinates ? withPrefixedClockBoundary(value, boundary) : value;
+        }
       }
       if (a.kind === "predicate-boundary" &&
           !(b.kind === "scalar-unification" && b.schedule && b.members === 0 &&
@@ -10672,6 +10688,11 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             a.kind === "predicate-boundary" && a.localDelimiter && rightScalar.kind === "scalar-unification" &&
             rightScalar.type === "schedule-sign" && !rightScalar.members && rightScalar.repeatModifier)
           return withRepeatModifier(result, rightScalar.repeatModifier);
+        if (result?.kind === "scalar-unification" && leftScalar.kind === "scalar-unification" &&
+            leftScalar.displacedClock === "prefixed-argument" && leftScalar.prefixedClockBoundary &&
+            rightScalar.kind === "scalar-unification" && independentMeasuredRecipient(rightScalar) &&
+            result.type === "head-adjunct-phrase")
+          return withPrefixedClockBoundary(result, leftScalar.prefixedClockBoundary);
         if (result?.kind === "scalar-unification" && leftScalar.kind === "scalar-unification" &&
             (leftScalar.displacedClock === "delimited" || leftScalar.displacedClock === "argument" &&
              rightScalar.kind === "scalar-unification" && rightScalar.members === 1 && rightScalar.scopeOwner &&
