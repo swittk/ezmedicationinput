@@ -20,7 +20,8 @@ it.each([[english, thai, "Rash", "Pain"], [thai, english, "Pain", "Rash"]] as co
         expect(row.schedule).toBeUndefined();
         expect(graph?.actions.map(action => action.predicate.lemma)).toEqual(["remove", symptom === "Rash" ? "apply" : "apply_patch"]);
         const guards = graph?.relations?.filter(edge => edge.kind === "if");
-        expect(guards?.map(edge => [edge.toActionIndex, edge.condition?.normalized])).toEqual([[0, symptom], [1, symptom]]);
+        expect(guards).toMatchObject([{ toActionIndex: 0, condition: { normalized: symptom } },
+          { toActionIndex: 1, condition: { normalized: symptom } }]);
         expect(graph?.relations).toEqual(expect.arrayContaining([expect.objectContaining({ kind: "then", fromActionIndex: 0, toActionIndex: 1 })]));
       }
       const from = "2027-01-01T00:00:00Z";
