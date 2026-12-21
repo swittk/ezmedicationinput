@@ -3204,6 +3204,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       const selectedAmount = !guarded && !head.dose && hold.target.dose
         ? selectedActionDoseArgument(action) : undefined;
       let pendingWeekdays = true;
+      let pendingMealState = false;
       for (let i = 0; i < action.args.length; i++) {
         const argument = action.args[i], span = argument.span;
         if (!span || span.end <= end || argument === pendingLocalArgument) continue;
@@ -3213,7 +3214,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
         // A qualified meal state is advice on this measured administration.
         // Its adjunct daughter covers it without occupying a target slot.
         if (!pending && argument.relation !== AdviceRelation.On && isPositiveMealState(argument) && head.dose?.actionBinding &&
-            hold.target.dose && span.start >= end) continue;
+            hold.target.dose && span.start >= end) { pendingMealState = true; continue; }
         if (span.start < end || span.end > action.span.end || pending &&
             // The bound Amount may still owe this same Action’s Site before its Time.
             // A delimiter outside the Action changes neither requirement.
@@ -3233,6 +3234,13 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
         if (!pendingRegisteredWeekday(argument, context)) pendingWeekdays = false;
         pending = argument;
         pendingIndex = i;
+      }
+      if (!pending && pendingMealState) {
+        // The only unresolved tail beyond this sign is its qualified
+        // material companion. Keep the measured head open for that
+        // original unowned Event instead of requiring another Time.
+        requiresEventTail = true;
+        continue withholding;
       }
       // A governed recipient can exhaust the frame's authored arguments
       // before its ordinary Clock/Course daughters have combined. Both
