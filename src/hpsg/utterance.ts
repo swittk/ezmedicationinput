@@ -24686,6 +24686,8 @@ interface ScalarAdministrationReceivingRead {
   /** The original Method is selected, with no Amount provided. */
   readonly unmeasured?: true;
   readonly unmeasuredAction?: TextRange;
+  /** This selected Site belongs to an undosed medication Method, not a procedure. */
+  readonly medicationSite?: true;
   /** The actual signed Site closed; its own independently timed argument must still arrive. */
   readonly independentSiteTime?: TextRange;
   readonly selectedSiteRange?: TextRange;
@@ -24881,6 +24883,7 @@ function scalarAdministrationReceiving(context: HpsgClauseContext, read: ScalarA
     (read.unmeasuredAction ? "|action:" + read.unmeasuredAction.start + ":" + read.unmeasuredAction.end : "") +
     (read.unmeasuredObject ? "|object:" + read.unmeasuredObject.start + ":" + read.unmeasuredObject.end : "") +
     (read.selectedSiteRange ? "|site:" + read.selectedSiteRange.start + ":" + read.selectedSiteRange.end : "") +
+    (read.medicationSite ? "|medication-site" : "") +
     (read.unheadedUnitDose ? "|unit-dose" : "") +
     (read.codedSite ? "|coded-site" : "") +
     (read.positionNominal ? "|position-nominal:" + read.positionNominal.role + ":" + read.positionNominal.span.start + ":" + read.positionNominal.span.end : "") +
@@ -25283,7 +25286,10 @@ function unmeasuredAdministrationRead(context: HpsgClauseContext, sign: HpsgSign
       constraints.terminal) return;
   return scalarAdministrationReceiving(context, { kind: "scalar-administration", key: "",
     positionNominal: nominal?.span && requiredTime ? { role: nominal.role, span: nominal.span } : undefined,
-    unmeasured: true, unmeasuredAction: selectedActionOrigin(action).span, selectedSiteRange: valence.site?.range, unmeasuredObject: object, requiredSite, requiredTime, requiredCourse, requiredIndication, left: l | (constraints.administration ? UtteranceRole.TreatmentIndex : 0), right: r,
+    unmeasured: true, unmeasuredAction: selectedActionOrigin(action).span, selectedSiteRange: valence.site?.range,
+    medicationSite: (valence.site || requiredSite || siteHead) && method.headClass === "administration" &&
+      !method.procedureHead && action.predicate.semanticClass === "administration" ? true : undefined,
+    unmeasuredObject: object, requiredSite, requiredTime, requiredCourse, requiredIndication, left: l | (constraints.administration ? UtteranceRole.TreatmentIndex : 0), right: r,
     constraints, dimensions, guarded: false, indicationEligible: false, directiveClosed: closure.closed,
     timed: independentlyTimed(sign), hasClock: !!head.schedule?.timeOfDay?.length,
     boundCadence: timing?.independentCadence && timing.recurrenceRanges?.length === 1 ? timing.recurrenceRanges[0] : undefined,
@@ -27062,6 +27068,7 @@ interface OpenMeasuredPhase {
   readonly frontedTiming?: true;
   readonly stage: "open-measured-phase";
   readonly dose?: TextRange;
+  readonly site?: TextRange;
   readonly link: TextRange;
   readonly occupied: number;
   readonly courseOrigin?: TextRange;
@@ -27073,7 +27080,8 @@ interface OpenMeasuredPhaseQuery extends HpsgActiveConstraint, OpenMeasuredPhase
 function openMeasuredPhaseQuery(body: OpenMeasuredPhase): OpenMeasuredPhaseQuery {
   return { ...body, key: "open-measured-phase:" + [
     body.link.start, body.link.end, body.dose?.start, body.dose?.end, body.occupied, body.courseOrigin?.start, body.courseOrigin?.end, body.courseRange?.start, body.courseRange?.end, body.phasePredicate?.start, body.phasePredicate?.end
-  ].join(":") + (body.frontedTiming ? ":fronted-time" : "") };
+  ].join(":") + (body.frontedTiming ? ":fronted-time" : "") +
+    (body.site ? ":site:" + body.site.start + ":" + body.site.end : "") };
 }
 
 function openMeasuredPhase(pending: HpsgUtterance["pending"], members: number,
@@ -27093,15 +27101,24 @@ function openMeasuredPhase(pending: HpsgUtterance["pending"], members: number,
     if (localIndication && dose.route && dose.dimensions === ScalarModifierDimension.Prn && !dose.procedureSchedule)
       return { stage: "open-measured-phase", link: pending.sourceRange, occupied: dose.dimensions };
   }
+  // A selected anatomical recipient is already closed on this Method.
+  // Keep its range on the original member while its Amount is still open.
+  const localSite = dose.kind === "scalar-administration" && dose.medicationSite && dose.selectedSiteRange &&
+    dose.boundCadence && dose.unmeasuredAction &&
+    pending.sourceRange.end <= dose.unmeasuredAction.start &&
+    dose.unmeasuredAction.start <= dose.selectedSiteRange.start &&
+    dose.selectedSiteRange.end === dose.unmeasuredAction.end &&
+    dose.unmeasuredAction.end <= dose.boundCadence.start ? dose.selectedSiteRange : undefined;
   if (dose.kind === "scalar-administration" && dose.unmeasured && dose.directiveClosed &&
       !dose.bound && !dose.doseRange && !dose.guarded && !dose.incoming && !dose.outgoing &&
-      !dose.unmeasuredObject && !dose.selectedSiteRange && !dose.requiredSite && !dose.requiredTime &&
+      !dose.unmeasuredObject && (!dose.selectedSiteRange || localSite) && !dose.requiredSite && !dose.requiredTime &&
       (dose.boundCadence && pending.sourceRange.end <= dose.boundCadence.start ||
         dose.boundPrn && pending.sourceRange.end <= dose.boundPrn.start) &&
       !(dose.dimensions & ~(ScalarModifierDimension.Cadence | ScalarModifierDimension.Course | ScalarModifierDimension.Prn)))
     // A scheduled Method can carry the same unfilled Amount port as a
     // bare scheduled phase. The original sequence still selects its donor.
-    return { stage: "open-measured-phase", link: pending.sourceRange, occupied: dose.dimensions };
+    return { stage: "open-measured-phase", link: pending.sourceRange, occupied: dose.dimensions,
+      ...(localSite ? { site: localSite } : {}) };
   // A selected local PRN still belongs to this closed measured recipient.
   // A clinical/timing guard with an outstanding dependency is not that port.
   if (dose.kind !== "scalar-administration" || !dose.bound || dose.guarded && !dose.localPrnOnly ||
