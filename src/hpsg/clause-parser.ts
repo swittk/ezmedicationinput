@@ -151,7 +151,7 @@ import { type AdviceArgument, AdviceArgumentRole, AdviceForce, type AdviceFrame,
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
 import { displacedEventConflict,
   completeLocalUtterance, indicatedAdministrationHead, postposedLimitObservation, closedScopedInstruction, terminalInstructionBody, independentInstructionOperand, regimenAdjustmentObservation, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner, refinesClosedScheduleEvidence,
-  independentWarningAdvice, sourceClosedProcedure, independentWarnings, independentlyTimedAction, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
+  independentWarningAdvice, sourceClosedProcedure, independentWarnings, independentWarningRecipient, selectedTimeDaughter, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
   sharedRecipientPosition, coordinatedPreparation, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardedMemberDomains, admittedMeasuredMembers, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
   beginsIndependentDirective, beginsMeasuredConjunct, closedSignedSentenceMember, frontedWarningRecipient, groundedSignedSentences, signedSentenceQualifier, certifyAuthoredText, postposedAuthoredText, authoredTextEndingAt, implicitSequenceDelimiter,
   selectedDetachedCourse, selectedCourseEventDaughters, markedCourseEventOperand, selectedCourseConditionDaughters, positionedCourseOperand, coursePositionOwner, scopedAdviceAttachment,
@@ -13755,7 +13755,7 @@ function completeLocalSchedule(context: HpsgClauseContext, starts: LexicalBounda
 function groundedSentenceRegion(
   context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number,
   proveSplitHead: boolean, requireIndependentSupport: boolean,
-  allowSelectedLocalInstruction: boolean, retainPhaseDependencies: boolean, observeLocalProduct?: (kind: "scalar" | "measured-cadence" | "coordination" | "administration-event" | NonNullable<HpsgSynsem["cont"]["coordinationMarker"]>, event?: LocalAdministrationEventWitness) => void,
+  allowSelectedLocalInstruction: boolean, retainPhaseDependencies: boolean, observeLocalProduct?: (kind: "scalar" | "timed-dose" | "coordination" | "administration-event" | NonNullable<HpsgSynsem["cont"]["coordinationMarker"]>, event?: LocalAdministrationEventWitness) => void,
   signed?: ReturnType<typeof localSignedSentence>,
   observeCondition?: (start: number, end: number, marker: number, predicate?: CanonicalInstructionCondition) => void,
   adjustment?: LocalAdjustmentGround,
@@ -14019,10 +14019,11 @@ function groundedSentenceRegion(
       if (requireIndependentSupport && i <= witnessed && (timing?.dayOfWeek?.length || localDayPredicate)) localDay = true;
       covered = Math.max(covered, sign.span.end);
       if (!requireIndependentSupport) continue;
-      // An adjacent cadence can nominate the measured Action as a local
-      // recipient. The complete native reading still has to own that Time.
-      if (locallyMeasured?.span.end === i && sign.span.end === end && valence.temporal?.independentCadence)
-        observeLocalProduct?.("measured-cadence");
+      // A cadence or a selected Time immediately following the measured
+      // Action can nominate it. The complete recipient must own that Time.
+      if (observeLocalProduct && locallyMeasured?.span.end === i && sign.span.end === end &&
+          (valence.temporal?.independentCadence || timing && selectedTimeDaughter(starts, sign)))
+        observeLocalProduct("timed-dose");
       // An independent constituent is evidence only for its actual source.
       // The completed local root must still close every member before folding.
       // The frontier observes supported source, not independent ownership.
@@ -15687,7 +15688,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
         if (nestedEvent && (nestedEvent.governor !== event.governor || nestedEvent.nested !== event.nested || nestedEvent.measured !== event.measured ||
             nestedEvent.sourceStart !== event.sourceStart || nestedEvent.relation !== event.relation)) differentEvent = true;
         nestedEvent = event;
-      } else if (kind === "measured-cadence") timedDose = true;
+      } else if (kind === "timed-dose") timedDose = true;
       else if (kind === "coordination") coordinated = true;
       else {
         scalar = true;
@@ -15746,7 +15747,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     if (!localEvents.size && !precedingClosedWarning) {
       // Consecutive unpositioned warnings belong to one local interval.
       // It must start with a dose. The scope check below requires each
-      // subsequent nondependent member to supply its own cadence.
+      // subsequent nondependent member to supply its own Time.
       if (!scopes[0].timedDose || scope.guarded || signed.closed.synsem.valence.instructionWithholding?.length) return;
       attachedWarnings = true;
       dependentStarts.add(scope.start);
@@ -16431,7 +16432,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
         const initial = candidates[0]?.span;
         if (attachedWarnings) {
           const best = unique(candidates);
-          return best && (signedScopes.has(best.span.start) || best.synsem.head.dose && independentlyTimedAction(best))
+          return best && (signedScopes.has(best.span.start) || independentWarningRecipient(best))
             ? best : undefined;
         }
         if (initial && dependentStarts.has(initial.start))

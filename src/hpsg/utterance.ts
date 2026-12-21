@@ -478,6 +478,20 @@ export function independentlyTimedAction(sign: HpsgSign): boolean {
     recurrence[0].start >= action.span.end && recurrence[0].end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
     selectedActionOwnsMethod(action, method) && closed(sign);
 }
+
+/** An independent warning can follow a measured Action with its own
+ * recurrence or one that selected a local Time as an argument. */
+export function independentWarningRecipient(sign: HpsgSign): boolean {
+  const { head, valence, cont } = sign.synsem;
+  if (!head.dose) return false;
+  if (independentlyTimedAction(sign)) return true;
+  const action = head.dose.actionBinding?.frame;
+  return !!action && !valence.site && !valence.prn && !cont.utterance &&
+    valence.instructionActions?.length === 1 && valence.instructionActions[0] === action &&
+    action.span.start === sign.tokens[0].sourceStart && action.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
+    independentlyTimedRecipient(sign) && closed(sign);
+}
+
 function scheduledNominalAction(sign: HpsgSign): boolean {
   if (sign.synsem.head.method?.headClass === "procedure" && independentlyTimedAction(sign)) return true;
   return !!sign.synsem.valence.temporal?.independentCadence && closedLocalSiteQualifier(sign);

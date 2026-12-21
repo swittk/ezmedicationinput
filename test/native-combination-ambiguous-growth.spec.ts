@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { AdviceArgumentRole, AdviceModality, getMedicationInstructionAction, importCanonicalCourse, parseSig, projectCanonicalCourse, toFhirR5Dosages, type ParseOptions } from "../src";
+import { AdviceArgumentRole, AdviceModality, type CanonicalRecurrence, EventTiming, FhirPeriodUnit, getMedicationInstructionAction, importCanonicalCourse, parseSig, projectCanonicalCourse, toFhirR5Dosages, type ParseOptions } from "../src";
 import {
   nativeCombinationStrategies,
   type NativeCombinationStrategy
@@ -617,9 +617,11 @@ it("closes each timed dose with its own negative advice before joining independe
   type Warning = { text: string; lemma: string; hours?: number };
   const driving: Warning = { text: "Do not drive", lemma: "drive" };
   const alcohol = { text: "Do not drink alcohol", lemma: "drink" };
-  const ordinary = { dose: "Take 1 tablet daily", warnings: [driving], amount: 1, frequency: 1 };
-  const twice = { dose: "Take 2 tablets twice daily", warnings: [alcohol], amount: 2, frequency: 2 };
-  const run = (parts: typeof ordinary[], options?: ParseOptions) => {
+  type Group = { dose: string; warnings: Warning[]; amount: number; recurrence: CanonicalRecurrence };
+  const day = { period: 1, periodUnit: FhirPeriodUnit.Day };
+  const ordinary: Group = { dose: "Take 1 tablet daily", warnings: [driving], amount: 1, recurrence: { ...day, frequency: 1 } };
+  const twice: Group = { dose: "Take 2 tablets twice daily", warnings: [alcohol], amount: 2, recurrence: { ...day, frequency: 2 } };
+  const run = (parts: Group[], options?: ParseOptions) => {
     const groups = parts.map(p => [p.dose, ...p.warnings.map(w => w.text)]);
     const source = groups.map(group => group.join(". ") + ".").join(" ");
     const observed = observeStrategyWork(() => parseSig(source, options));
@@ -635,9 +637,10 @@ it("closes each timed dose with its own negative advice before joining independe
       const rows = course.stages[0].administrations;
       expect(rows).toHaveLength(parts.length);
       let from = 0;
-      for (const [i, { amount, frequency, warnings }] of parts.entries()) {
+      for (const [i, { amount, recurrence, warnings }] of parts.entries()) {
         expect(rows[i].amounts).toMatchObject([{ quantity: { value: amount, unit: "tab" } }]);
-        expect(rows[i].schedule?.recurrence).toMatchObject({ frequency, period: 1, periodUnit: "d" });
+        const { provenance: _, ...actual } = rows[i].schedule!.recurrence!;
+        expect(actual).toEqual(recurrence);
         expect(rows[i].syntax?.instructionGraph?.actions).toMatchObject(warnings.map(({ text, lemma, hours }) => {
           const start = source.indexOf(text, from), end = start + text.length;
           from = end;
@@ -655,11 +658,17 @@ it("closes each timed dose with its own negative advice before joining independe
   };
   const both = { ...ordinary, warnings: [driving, alcohol] };
   const timed = { ...ordinary, warnings: [{ ...driving, text: "Do not drive for 8 hours", hours: 8 }] };
+  const bedtime = { ...ordinary, dose: "Take 1 tablet at bedtime", recurrence: { anchors: [EventTiming["Before Sleep"]] } };
+  const morning = { ...twice, dose: "Take 2 tablets every morning", recurrence: { ...day, anchors: [EventTiming.Morning] } };
+  const clock = { ...timed, dose: "Take 3 tablets at 8 am", amount: 3, recurrence: { clocks: ["08:00:00"] } };
   for (const count of [1, 2, 3, 4, 8]) {
     run(Array(count).fill(ordinary));
     run(Array(count).fill(both));
     run(Array(count).fill(timed));
+    run(Array(count).fill(bedtime));
   }
+  run([bedtime, morning, clock]);
+  run([clock, { ...morning, warnings: [alcohol, driving] }, bedtime]);
   run([timed, { ...twice, warnings: [{ ...driving, text: "Do not drive for 4 hours", hours: 4 }] }, timed]);
   run([{ ...ordinary, warnings: Array.from({ length: 8 }, () => [driving, alcohol]).flat() }]);
   run([ordinary, twice, ordinary]);
@@ -671,6 +680,9 @@ it("closes each timed dose with its own negative advice before joining independe
   run([thai, thaiTwice], { locale: "th" });
   const timedThai = { ...thai, warnings: [{ ...thaiDrive, text: "ห้ามขับรถเป็นเวลา 8 ชั่วโมง", hours: 8 }] };
   run([timedThai, thaiTwice, timedThai], { locale: "th" });
+  const thaiBedtime = { ...timedThai, dose: "รับประทาน 1 เม็ด ก่อนนอน", recurrence: bedtime.recurrence };
+  run([thaiBedtime, { ...thaiTwice, dose: "รับประทาน 2 เม็ด ทุกเช้า", recurrence: morning.recurrence }, thaiBedtime],
+    { locale: "th" });
   run([thai, { ...thaiTwice, warnings: [thaiDrive, { text: "ห้ามดื่มสุรา", lemma: "drink" }] }, thai],
     { locale: "th" });
 
