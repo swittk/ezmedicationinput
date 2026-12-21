@@ -1213,6 +1213,43 @@ function mergePatientInstruction(
   return { text: `${left.text}; ${right.text}` };
 }
 
+/** Two bare schedule Event complements joined directly by an overt conjunction
+ * belong to the Event coordination construction. Closing that same conjunction
+ * again through sequential head-first attachment would retain a second
+ * structurally distinct synsem (split eventSelections, coordinationRanges and
+ * sourceRanges) that multiplies across independent sentences. */
+function redundantEventComplementConjunction(
+  left: HpsgSynsem,
+  right: HpsgSynsem,
+  marker: NonNullable<HpsgSynsem["cont"]["coordinationMarker"]>,
+  context: HpsgUnificationContext
+): boolean {
+  if (marker.coordination !== "conjunction" || marker.implicit) return false;
+  const before = left.cont.eventSelections, after = right.cont.eventSelections;
+  if (!before?.length || !after?.length) return false;
+  const simple = (selections: NonNullable<HpsgSynsem["cont"]["eventSelections"]>) =>
+    selections.every(selection => {
+      if (selection.kind !== "complement" || selection.coordination !== undefined ||
+          selection.representation !== "schedule" || selection.alternativeDaughters?.length ||
+          selection.condition || selection.instruction || selection.immediateBase ||
+          selection.timing?.schedule.activityTiming?.length || selection.daughters.length !== 1) return false;
+      const daughter = selection.daughters[0];
+      return !daughter.quantity && !daughter.cadence && !daughter.unresolved && !daughter.bare &&
+        !daughter.relation && !daughter.nominal.action && !daughter.nominal.actionSynsem &&
+        daughter.nominal.kind === "event" && !!daughter.nominal.event;
+    });
+  if (!simple(before) || !simple(after)) return false;
+  const range = marker.sourceRange;
+  if (!range || !context.sourceText) return false;
+  const prior = before[before.length - 1].source, next = after[0].source;
+  if (prior.end > range.start || range.end > next.start) return false;
+  // Extra authored words between the event phrases and the conjunction keep
+  // their own attachment; only the direct coordination is redundant here.
+  const separator = /^[\s,;]*$/u;
+  return separator.test(context.sourceText(prior.end, range.start)) &&
+    separator.test(context.sourceText(range.end, next.start));
+}
+
 /** Actual Clock and Event daughters close their selected temporal coordination.
  * Source order and selected ownership keep an outer connective unresolved. */
 function closesSelectedTemporalCoordination(
@@ -7378,7 +7415,8 @@ function unifyClinicalAdjunctsAndCoordination(
   constraints: NonNullable<HpsgSynsem["valence"]["temporal"]>["constraints"],
   clocks: NonNullable<HpsgSynsem["valence"]["temporal"]>["clocks"],
   eventAnchors: NonNullable<HpsgSynsem["valence"]["temporal"]>["eventAnchors"],
-  eventSelections: HpsgSynsem["cont"]["eventSelections"]
+  eventSelections: HpsgSynsem["cont"]["eventSelections"],
+  context: HpsgUnificationContext
 ): UnifiedAdjunctState | undefined {
   // Join the administration's own PRN before closing a fronted condition
   // over both actions. Closing in the other order would merge their reasons
@@ -7576,6 +7614,7 @@ function unifyClinicalAdjunctsAndCoordination(
   let closedTemporalCoordination: HpsgSynsem["cont"]["coordinationMarker"];
   if (coordinationMarker && closesSelectedTemporalCoordination(
       left, right, coordinationMarker, clocks, eventAnchors, eventSelections, instructionActions)) {
+    if (redundantEventComplementConjunction(left, right, coordinationMarker, context)) return undefined;
     // A weekday exclusion between the first Clock and the coordinating
     // edge closes that position. Joining the clocks into one schedule here
     // would distribute this local calendar to both. The ordinary weekday
@@ -8436,7 +8475,7 @@ export function unifySynsem(
       instructionWithholding, instructionConditionAntecedents, temporalContext,
       scheduled ? scheduled.leftSchedule : left.head.schedule,
       scheduled ? scheduled.rightSchedule : right.head.schedule, leftTemporal, rightTemporal,
-      constraints, clocks, eventAnchors, eventSelections
+      constraints, clocks, eventAnchors, eventSelections, context
     );
     if (!adjunct) return undefined;
     schedule = adjunct.schedule;
