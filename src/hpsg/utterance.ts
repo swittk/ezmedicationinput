@@ -17832,7 +17832,34 @@ function join(
             cont: { ...cont, instructionRelations: [selectedInstructionBoundaryRelation(markers[0], from, to)] } });
         }
       }
-      const attached = composeSharedAdjunct(head, adjunct, context);
+      let attached = composeSharedAdjunct(head, adjunct, context);
+      // The closed procedure member omits the connector carried by its
+      // pending Utterance. Closing the existing adjunct must still hand
+      // that exact authored Then to the original Action relation equation.
+      // Only the terminal attachment closes here. An interior result
+      // still needs its enclosing procedure sequence to own later links.
+      const priorActions = head.synsem.valence.instructionActions;
+      const priorRepeat = priorActions?.[priorActions.length - 1];
+      const written = priorRepeat && affirmativeSequenceRepeat(priorRepeat) &&
+        right.span.end === context.limit &&
+        connective.kind === "sequence" && !connective.implicit && !connective.condition &&
+        connector?.span.start === right.span.start && connector.span.end === procedureSign.span.start &&
+        connector.synsem.cont.instructionRelationMarkers?.length === 1
+        ? connector.synsem.cont.instructionRelationMarkers[0] : undefined;
+      if (attached && priorRepeat && written?.kind === AdviceRelation.Then && !written.implicit &&
+          written.sourceRange === connective.sourceRange) {
+        const content = attached.synsem.cont;
+        const marked = { ...right, synsem: { ...procedureSign.synsem,
+          cont: { ...procedureSign.synsem.cont, instructionRelationMarkers: [written] } } };
+        const bound = composeInstructionRelations(head, marked, attached.synsem, {
+          instructionRelations: content.instructionRelations,
+          instructionRelationMarkers: [...(content.instructionRelationMarkers ?? []), written]
+        });
+        if (bound?.cont.instructionRelations?.some(relation =>
+          relation.kind === written.kind && relation.sourceRange === written.sourceRange &&
+          relation.from.action && selectedActionOrigin(relation.from.action) === selectedActionOrigin(priorRepeat)))
+          attached = memberWithSynsem(attached, bound);
+      }
       const incoming = a.links[a.links.length - 1];
       const donor = incoming?.to === a.members.length - 1 && a.members[incoming.from];
       const owner = amount && donor && donor.sourceRange.start <= amount.start && amount.end <= donor.sourceRange.end &&
