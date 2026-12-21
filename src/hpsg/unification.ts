@@ -4778,7 +4778,7 @@ function localRepeatNominal(frame: AdviceFrame, sign: HpsgConditionInput, contex
 /** A warning against a direct Object can specify its own recurrence
  * without a grammatical negative. Keep typed substances and other
  * medication restrictions under their separate attachment rules. */
-function avoidanceObject(action: AdviceFrame): boolean {
+export function avoidanceObject(action: AdviceFrame): boolean {
   return action.force === AdviceForce.Warning && action.predicate.semanticClass === "avoidance" &&
     action.args.length === 1 && action.args[0].role === AdviceArgumentRole.Object &&
     action.args[0].span?.end === action.span.end;

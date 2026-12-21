@@ -38,7 +38,7 @@ import { directAvoidanceNominal, selectedMaterialEvent, mealCounselAction, stand
 
 
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction, selectedOpaqueActionEnd, selectedSignedActionContinuations } from "./action-directives";
-import { nominalRepeatTarget, administrationMeasure, localAdministrationMeasureDelimiter, unboundAdministrationFlow, groundedProcedureSite, elapsedSiteProcedure, independentNominalDirective, standaloneProcedureCount, procedureDurationRange, procedureRecurrence, signedEventTime, governedCalendarArguments, measuredPendingWindow, selectsHoldCalendar, commandRole, BoundaryRole, selectedMaterialCadenceOwner, durationProcedure, selectedDirectiveClosure, unheadedAdviceAction, scopedModalAdvice, permissiveSafetyAdvice, selectedAdviceCadenceSource, localUnboundAdviceCadence, mergeCoordinationMarker, type NativeUnificationSource } from "./unification";
+import { avoidanceObject, nominalRepeatTarget, administrationMeasure, localAdministrationMeasureDelimiter, unboundAdministrationFlow, groundedProcedureSite, elapsedSiteProcedure, independentNominalDirective, standaloneProcedureCount, procedureDurationRange, procedureRecurrence, signedEventTime, governedCalendarArguments, measuredPendingWindow, selectsHoldCalendar, commandRole, BoundaryRole, selectedMaterialCadenceOwner, durationProcedure, selectedDirectiveClosure, unheadedAdviceAction, scopedModalAdvice, permissiveSafetyAdvice, selectedAdviceCadenceSource, localUnboundAdviceCadence, mergeCoordinationMarker, type NativeUnificationSource } from "./unification";
 import { resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { argumentEventTiming, frameActionDefinition, terminalDirectionalClock } from "../instruction-graph-ownership";
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
@@ -5313,9 +5313,12 @@ function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions, conte
   if (warning) {
     // A warning with an original direct nominal can take a guard or coordinate
     // with an independently headed action without passing on its force.
-    const operand = selectedNominal ? retainIndependentAdvice(withDirectiveCoordination(source, "ancillary"), true) : source;
-    const key = operand.key + "|warning-predicate-target";
-    return { ...operand, key, countFreeKey: key, localProcedureScopeTarget: true, warningPredicateTarget: true };
+    const localCadence = avoidanceObject(frame);
+    const operand = selectedNominal || localCadence ? retainIndependentAdvice(withDirectiveCoordination(source, "ancillary"), true) : source;
+    const target = warningPredicateTarget(operand);
+    // The very same registered closed Object also licenses its own
+    // recurrence. Keep both original ports on this Warning, never a Dose.
+    return localCadence ? procedureCadenceState(target, "owner") : target;
   }
   const value = withDirectiveCoordination(source, "ancillary");
   const original = retainDeclaredSafetyScope(retainIndependentAdvice(retainRegisteredFollowUp(value, followUp), independent),
@@ -5357,6 +5360,11 @@ function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions, conte
 /** This port is a lexical Directive declaration, not an inferred effect of
  * a verb name or a dose. The original scope operation still selects the
  * clinical predicate and the actual affected Actions. */
+function warningPredicateTarget(value: ScalarUnificationConstraint): ScalarUnificationConstraint {
+  const key = value.key + "|warning-predicate-target";
+  return { ...value, key, countFreeKey: key, localProcedureScopeTarget: true, warningPredicateTarget: true };
+}
+
 function retainDeclaredSafetyScope(value: ScalarUnificationConstraint, declared: boolean): ScalarUnificationConstraint {
   if (!declared || value.declaredSafetyScope) return value;
   const key = value.key + "|safety-scope";
@@ -9309,8 +9317,9 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const bound = procedureCadenceState(advice,
           position ? receiver.procedureCadence! : b.procedureCadence === "manner" ? "indicated" : "bound",
           (receiver.localCalendarSlots ?? 0) | (position || 0));
-        const result = receiver.localProcedureAnchor && receiver.procedureCadence === "owner" &&
+        const localTime = receiver.localProcedureAnchor && receiver.procedureCadence === "owner" &&
           b.procedureCadence === "operand" && !b.localCalendarSlots ? withSelectedMediumCadence(bound) : bound;
+        const result = receiver.warningPredicateTarget ? warningPredicateTarget(localTime) : localTime;
         if (receiver.kind === "guarded-scalar") return guardedScalarDescriptor(retainLocalProcedureScope(result));
         const seq = a.kind === "procedure-sequence" ? a : receiver.procedureSequence;
         // A point clock is discharged into the Action. A selected day can
