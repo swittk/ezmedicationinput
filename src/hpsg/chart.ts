@@ -282,6 +282,9 @@ export interface HpsgLexicalClosure<TContext> {
   /** Certify concatenation in the absence of gaps and lexical requests. */
   adjacentSpans?(context: TContext, grammar: HpsgGrammar<TContext>): boolean;
   rule: HpsgPhraseRule<TContext>;
+  /** The producing grammar declares which live lexical occurrences need
+   * its argument-binding visit. The chart does not select clinical roles. */
+  requestsArgumentBinding?(sign: HpsgSign, priorType: HpsgType | undefined): boolean;
   /** Resolve local valence against the live lexical inventory, before any
    * phrase is attempted. Other grammars need no extra dependency pass. */
   bindArguments?(context: TContext, candidates: readonly LiveDaughter[],
@@ -2108,20 +2111,6 @@ interface ChartAdmission {
   bucket?: ChartEntry[];
   slot: number;
   replacement: number;
-}
-
-/** Lexical owners need binding before the root proof precisely when this
- * receipt enters the grammar's deferred argument list. */
-export function requestsLexicalBinding(sign: HpsgSign, priorType: HpsgType | undefined): boolean {
-  return sign.type === "site-sign" && (priorType === "instruction-sign" || priorType === "dose-sign") ||
-    sign.type === "event-nominal-sign" && sign.synsem.cont.eventSyntax?.kind === "nominal" &&
-      sign.synsem.cont.eventSyntax.nominal.siteValence === "action" ||
-    sign.type === "instruction-sign" && sign.synsem.valence.instructionActions?.length === 1 &&
-      // A single word can still select a following argument. Preserve
-      // its withholding dependency through the end of the signed frame.
-      (sign.tokens.length > 1 || sign.tokens.length === 1 &&
-        sign.synsem.valence.instructionWithholding?.length === 1 &&
-        sign.synsem.valence.instructionWithholding[0].frame.span.end > sign.tokens[0].sourceEnd);
 }
 
 function closedSelection(sign: HpsgSign): boolean {
@@ -4133,7 +4122,8 @@ function runChartAgenda<TContext extends HpsgChartContext>(
 
   const admitLexeme = (sign: HpsgSign): void => {
     enqueue(sign);
-    if (lexicalClosure?.bindArguments && requestsLexicalBinding(sign, byEnd[sign.span.start]?.[0].sign?.type) &&
+    if (lexicalClosure?.bindArguments &&
+        lexicalClosure.requestsArgumentBinding?.(sign, byEnd[sign.span.start]?.[0].sign?.type) &&
         agenda[agenda.length - 1]?.sign === sign)
       (argumentsToBind ??= []).push(agenda[agenda.length - 1]);
     const syntax = sign.synsem.cont.eventSyntax;

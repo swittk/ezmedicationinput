@@ -54,3 +54,14 @@ it.each(["the wound", "the wounds", "a cup", "the zorb"])(
     const parsed = parseSig("Apply to the wound at 08:00 apply to " + object + " at 12:00.");
     expect(parsed.fhir.map(d => d.site?.text)).toEqual(["wound"]);
   });
+
+it.each(["a cup", "the zorb"])(
+  "keeps the authored wound clock while leaving %s unresolved", object => {
+    const parsed = parseSig("Apply to the wound at 08:00 apply to " + object + " at 12:00.");
+    expect(parsed.meta.leftoverText).toContain(object + " at 12:00");
+    for (const view of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const members = importCanonicalCourse(structuredClone(view)).stages.flatMap(stage => stage.administrations);
+      expect(members.map(member => [member.target?.text, member.schedule?.recurrence?.clocks]))
+        .toEqual([["wound", ["08:00:00"]]]);
+    }
+  });

@@ -73,7 +73,7 @@ import { selectedDoseArgumentBinding } from "./rules/core-rules";
 import { selectHpsgClauseDefaults } from "./defaults";
 import { medicationConditionLexicalFeatures } from "../medication-condition";
 import { inferMedicationLocale } from "../locale-detection";
-import { completesProceduralIndication, parseHpsgChart, requestsLexicalBinding, type HpsgLexicalClosure } from "./chart";
+import { completesProceduralIndication, parseHpsgChart, type HpsgLexicalClosure } from "./chart";
 import { canPlanNativeUnification } from "./native-unification-context";
 import { directiveDaughterRelation } from "./directive-relation";
 import { codingEquivalent, frameActionDefinition } from "../instruction-graph-ownership";
@@ -18815,6 +18815,21 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         }
       }
     }
+  },
+  requestsArgumentBinding(sign, priorType) {
+    // The second overt Method requests the same typed authority the
+    // native receiver already uses. Exact lexical closure still has to
+    // prove the earlier Time was owed; an unrelated Method is not a cut.
+    if (sign.type === "method-sign" && sign.span.start &&
+        independentTimedHeadBeyond(sign, sign.tokens[0].sourceStart)) return true;
+    return sign.type === "site-sign" && (priorType === "instruction-sign" || priorType === "dose-sign") ||
+      sign.type === "event-nominal-sign" && sign.synsem.cont.eventSyntax?.kind === "nominal" &&
+        sign.synsem.cont.eventSyntax.nominal.siteValence === "action" ||
+      sign.type === "instruction-sign" && sign.synsem.valence.instructionActions?.length === 1 &&
+        // A single word can still select a following argument.
+        (sign.tokens.length > 1 || sign.tokens.length === 1 &&
+          sign.synsem.valence.instructionWithholding?.length === 1 &&
+          sign.synsem.valence.instructionWithholding[0].frame.span.end > sign.tokens[0].sourceEnd);
   },
   bindArguments(context, candidates, starts, ends, grammar, generation) {
     if (!canPlanNativeUnification(context.deps)) return;
