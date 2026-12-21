@@ -1676,6 +1676,8 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly openAmount?: TextRange;
   readonly selectedMethodNominal?: true;
   readonly explicitProcedureNominalRoute?: ExplicitProcedureNominalRoute;
+  readonly applicationProduct?: { readonly object: TextRange } & (
+    { readonly state: "owner" } | { readonly state: "product" | "bound"; readonly route: TextRange; readonly code: string });
   readonly localProcedureScope?: true;
   readonly scopedProcedureLink?: true;
   readonly outgoingScopedProcedureLink?: TextRange;
@@ -3264,6 +3266,40 @@ function withExplicitProcedureNominalRoute(value: ScalarUnificationConstraint,
     key: value.key + suffix, countFreeKey: value.countFreeKey + suffix };
 }
 
+type ApplicationProductPort = NonNullable<ScalarUnificationConstraint["applicationProduct"]>;
+
+/** The qualified Object and registered Product route agree at one
+ * original complement. An opaque application has no such witness. */
+function applicationProductPort(sign: HpsgSign, context?: HpsgClauseContext): ApplicationProductPort | undefined {
+  const { head, valence } = sign.synsem, method = head.method;
+  if (head.dose || valence.site || sign.warnings?.length) return;
+  const start = sign.tokens[0].sourceStart, end = sign.tokens[sign.tokens.length - 1].sourceEnd;
+  const frame = valence.instructionActions?.[0], route = head.route, source = route?.sourceRange;
+  if (!frame && !method && sign.type === "phrase-sign" && route?.productFormKey &&
+      source && start < source.start && source.end === end)
+    return { state: "product", object: { start, end }, route: source, code: route.code };
+  const object = frame?.args[0];
+  if (!frame || valence.instructionActions?.length !== 1 || !method?.applicationVerb ||
+      method.headClass !== "administration" || method.doseReference || method.requiresPreparation ||
+      frame.polarity || frame.modality || frame.force !== AdviceForce.Sequence ||
+      !selectedActionOwnsMethod(frame, method) || frame.span.start !== start ||
+      frame.args.length !== 1 || object?.role !== AdviceArgumentRole.Object ||
+      object.quantity || object.relation || object.medicationReferenceI18n ||
+      !object.span || object.span.start >= object.span.end || frame.span.end !== object.span.end) return;
+  if (route?.productFormKey && source && route.attachmentClass !== "procedure" &&
+      object.span.start < source.start && source.end === object.span.end && source.end <= end)
+    return { state: "bound", object: object.span, route: source, code: route.code };
+  if (sign.type !== "method-sign" || head.schedule || route || !context ||
+      context.tokens[sign.span.end]?.sourceStart !== object.span.start) return;
+  return { state: "owner", object: object.span };
+}
+
+function withApplicationProduct(value: ScalarUnificationConstraint, port: ApplicationProductPort): ScalarUnificationConstraint {
+  const key = value.key + "|application-product:" + port.state + ":" + port.object.start + ":" + port.object.end +
+    (port.state === "owner" ? "" : ":" + port.route.start + ":" + literalPortKey(port.code));
+  return { ...value, applicationProduct: port, key, countFreeKey: key };
+}
+
 /** A standalone or phased Method can take its own cadence. In a separate
  * sentence the procedure owns that cadence unless a Clock extends it. */
 function selectedMethodNominal(sign: HpsgSign, context?: HpsgClauseContext): boolean {
@@ -4078,6 +4114,8 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   if (pendingActivity && action)
     return withLocalArgumentPort(result, { mode: "required", role: AdviceArgumentRole.Activity,
       owner: action.span, argument: pendingActivity });
+  const application = applicationProductPort(sign, context);
+  if (application) result = withApplicationProduct(result, application);
   if (explicitMethodRoute) result = withExplicitProcedureNominalRoute(result, explicitMethodRoute);
   else if (nominal) {
     const key = result.key + "|method-nominal";
@@ -7048,6 +7086,19 @@ function composeScalarConstraintFields(
   if (procedureRoute && selected.construction.headSide === "left" && !right.members &&
       sourceEnd <= procedureRoute.route.end && (right.route || right.traits & SIGN_TRAIT_BITS.site))
     result = withExplicitProcedureNominalRoute(result, procedureRoute);
+  const application = left.applicationProduct, applicationComplement = right.applicationProduct;
+  if (selected.construction.headSide === "left" &&
+      selected.construction.kind === "head-complement" && application?.state === "owner" &&
+      applicationComplement?.state === "product" &&
+      application.object.start === applicationComplement.object.start && application.object.end === applicationComplement.object.end)
+    result = withApplicationProduct(result, { ...applicationComplement, state: "bound" });
+  else if (selected.construction.headSide === "left" &&
+      selected.construction.kind === "head-adjunct" && !right.members && !right.prn && !right.route &&
+      right.procedureCadence === "operand" && application?.state === "bound")
+    result = withApplicationProduct(result, application);
+  else if (!members && selected.construction.kind === "head-adjunct" && selected.construction.headSide === "left" &&
+      !right.route && right.procedureCadence === "operand" && application?.state === "product")
+    result = withApplicationProduct(result, application);
   if (owner?.pendingSiteHead && pendingEnd && members === 1 && !(traits & SIGN_TRAIT_BITS.dose))
     result = withPendingSiteHead(result, owner.pendingSiteHead, owner.pendingSiteTime);
   if (left.materialAttachment && !right.members && right.schedule && selected.construction.headSide === "left")
@@ -8003,7 +8054,10 @@ export function composeScopePredicateConstraint(
   // medication predicate can precede a separate alternative instruction.
   const localAntecedent = leftPredicate && predicate.clinical && predicate.localPredicate;
   const fronted = (sentenceInitial || isolatedTarget) && localAntecedent;
-  if (!roles.scopeTarget && !postposedProcedure && !nestedDirective && !(roles.timedNeedTarget &&
+  const applicationNeed = !leftPredicate && predicate.explicitNeed && !predicate.clinical && !predicate.marked &&
+    target.applicationProduct?.state === "bound" && target.schedule && !target.prn && !target.signedNegative &&
+    target.pendingStart === undefined && target.pendingEnd === undefined && !target.preparationBinding;
+  if (!roles.scopeTarget && !postposedProcedure && !nestedDirective && !applicationNeed && !(roles.timedNeedTarget &&
       (predicate.explicitNeed || fronted && predicate.executable && !!(target.traits & SIGN_TRAIT_BITS["scope-target"]))) &&
       !(roles.preparedNeedTarget && !leftPredicate && !predicate.clinical &&
       !predicate.executable && !predicate.marked && !predicate.leadingDelimiter)) return;
@@ -8064,6 +8118,7 @@ export function composeScopePredicateConstraint(
   if (target.unmeasuredLimit && predicate.conditionalIndication && original.prn && !target.members) {
     original = { ...original, key: original.key + "|scoped-limit", countFreeKey: original.countFreeKey + "|scoped-limit", independentLimit: true };
   }
+  if (applicationNeed) original = withApplicationProduct(original, target.applicationProduct!);
   if (target.precedingProcedure) original = retainProceduralAdministration(original);
   // Guard attachment preserves the target's selected schedule. The
   // resulting current interface must retain the same position role.
@@ -10302,7 +10357,9 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       }
       const input = scalarInput(state), receiving = input && scalarScopeReceivingRoles(input);
       const scalar = (receiving?.scalarUnification ? 32 : 0) |
-        (receiving?.scopePredicate || receiving?.scopeTarget || receiving?.timedNeedTarget ? NativeScopeRole : 0);
+        (receiving?.scopePredicate || receiving?.scopeTarget || receiving?.timedNeedTarget ||
+          state.kind === "scalar-unification" && state.applicationProduct?.state === "bound" && state.schedule
+          ? NativeScopeRole : 0);
       if (state.kind === "scope-predicate") {
         if (state.indicationCoordination === "marked") return { left: 0, right: scalar };
         if (state.leadingDelimiter && state.clinical) return { left: 0, right: RepeatModifier };

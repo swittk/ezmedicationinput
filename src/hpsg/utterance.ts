@@ -26310,6 +26310,27 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
       !left.guarded && !left.incoming && !left.outgoing && !right &&
       left.doseRange.end <= context.tokens[split].sourceStart)
     return scalarAdministrationReceiving(context, left, start, end);
+  const product = source.applicationProduct;
+  if (product?.state === "bound" && source.schedule && source.members === 1 && source.pendingEnd === undefined &&
+      context.tokens[start].sourceStart < product.object.start && product.object.end < context.tokens[end - 1].sourceEnd &&
+      !source.signedNegative && !source.preparationBinding && !source.directiveScope &&
+      !(source.traits & SIGN_TRAIT_BITS.dose)) {
+    const range = { start: context.tokens[start].sourceStart, end: product.object.end };
+    const acceptsMarker = UtteranceRole.AnyMarker | UtteranceRole.SequenceMarker;
+    const selectedPrn = source.prn && right?.kind === "scope-predicate" && right.standaloneNeed && right.indicationRange;
+    const cadence = left?.kind === "scalar-administration" ? left.boundCadence :
+      right?.kind === "scalar-modifier" ? right.selectedCadenceRange : undefined;
+    return scalarAdministrationReceiving(context, { kind: "scalar-administration", key: "",
+      unmeasured: true, unmeasuredAction: range, unmeasuredObject: product.object,
+      dimensions: ScalarModifierDimension.Cadence | (selectedPrn ? ScalarModifierDimension.Prn : 0),
+      guarded: !!source.prn, indicationEligible: false, directiveClosed: true,
+      boundPrn: selectedPrn || undefined, boundCadence: cadence,
+      timed: true, hasClock: false,
+      left: administrationLeftRoles | UtteranceRole.TreatmentIndex,
+      right: administrationRightRoles | UtteranceRole.AfterPhrase,
+      constraints: { administration: true, juxtaposition: false, terminalBody: true,
+        acceptsMarker, adjunct: false, terminal: false, frontedPendingRight: 0 } }, start, end);
+  }
   const authoredRoute = source.kind === "scalar-unification" && source.explicitProcedureNominalRoute;
   if (authoredRoute && source.pendingEnd === undefined && context.tokens[end - 1].sourceEnd === authoredRoute.route.end) {
     // A method can be fully located and routed before any dose is authored.
@@ -33163,8 +33184,11 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
   }
   const ownsClosedUndosedMethod = (read: ScalarAdministrationReceivingRead | undefined) =>
     !!read?.unmeasured && !read.doseRange && !read.requiredSite && !read.requiredTime &&
-    (!read.guarded || read.dimensions === ScalarModifierDimension.Time && !!read.ownedEventRange &&
-      !read.incoming && !read.outgoing) &&
+    (!read.guarded || !read.incoming && !read.outgoing &&
+      (read.dimensions === ScalarModifierDimension.Time && !!read.ownedEventRange ||
+       read.dimensions === (ScalarModifierDimension.Cadence | ScalarModifierDimension.Prn) &&
+       !!read.unmeasuredObject && !!read.boundCadence && !!read.boundPrn &&
+       read.unmeasuredObject.end <= read.boundCadence.start && read.boundCadence.end <= read.boundPrn.start)) &&
     !!read.directiveClosed && !!(read.unmeasuredObject || read.ownedEventRange ||
       read.selectedSiteRange && !read.incoming && !read.outgoing && (!read.dimensions ||
         read.dimensions === ScalarModifierDimension.ActivityTime && !!read.activityRange &&
