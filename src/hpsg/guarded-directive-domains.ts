@@ -1430,7 +1430,9 @@ function compoundEventDemand(context: HpsgClauseContext, boundary: number,
 interface LocalArgumentPort {
   /** The measured Method selects this Site before its following Manner. */
   readonly afterSite?: TextRange;
+  readonly afterProduct?: { readonly range: TextRange; readonly concept: string };
   readonly governedObject?: TextRange;
+  readonly followingProductActivity?: { readonly end: number; readonly identity: string };
   readonly activity?: AdviceArgument;
   readonly mode: "required" | "available" | "operand" | "attached";
   readonly role: AdviceArgumentRole;
@@ -1492,7 +1494,10 @@ function withLocalArgumentPort(source: ScalarUnificationConstraint, port: LocalA
   const key = source.key + "|local-argument:" + port.mode + ":" + port.role + ":" +
     port.owner.start + ":" + port.owner.end + ":" + port.argument.start + ":" + port.argument.end +
     (port.afterSite ? ":site:" + port.afterSite.start + ":" + port.afterSite.end : "") +
+    (port.afterProduct ? ":product:" + port.afterProduct.range.start + ":" + port.afterProduct.range.end +
+      ":" + literalPortKey(port.afterProduct.concept) : "") +
     (port.governedObject ? ":object:" + port.governedObject.start + ":" + port.governedObject.end : "") +
+    (port.followingProductActivity ? ":product-activity:" + port.followingProductActivity.identity : "") +
     (port.activity ? ":activity:" + port.activity.relation + ":" + port.activity.span!.start : "");
   return { ...source, localArgument: port, key, countFreeKey: key };
 }
@@ -1583,6 +1588,8 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly governedActivity?: { readonly stage: "operand" | "selected"; readonly actions: number };
   readonly measuredHandlingAdvice?: true;
   readonly localArgument?: LocalArgumentPort;
+  readonly productNominal?: { readonly range: TextRange; readonly concept: string };
+  readonly productActivityIdentity?: string;
   readonly materialValence?: MaterialValencePort & { readonly amount?: TextRange };
   readonly materialAttachment?: { readonly role: AdviceArgumentRole; readonly amount: TextRange };
   readonly pendingActionOperator?: ActionOperator;
@@ -3102,10 +3109,46 @@ function unmeasuredMethodMannerPort(sign: HpsgSign, context?: HpsgClauseContext)
   if (head.dose || head.schedule || method?.headClass !== "administration" ||
       !method.procedureHead && (!method.verb || method.doseReference) || !method.sourceRange || actions?.length !== 1) return;
   const frame = actions[0], first = frame.args[0], governedObject = governedOpaqueArgument(frame, AdviceArgumentRole.Manner);
-  const arg = frame.args.length === 1 || governedObject ? first : mannerBeforeSelectedSite(frame);
+  // The registered Method and its own Product occupy one nominal
+  // port. A named direct Object or a coded Material must already
+  // cover that selected source; raw words cannot satisfy the port.
+  const routeProduct = head.route?.productFormKey;
+  const material = first?.role === AdviceArgumentRole.Material && first.conceptId && first.span &&
+    method.sourceRange.end <= first.span.start;
+  const openProduct = material && !routeProduct && method.sourceRange.end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
+    context?.tokens[sign.span.end]?.sourceStart === first.span!.start;
+  const typedProduct = material && first.conceptId === routeProduct &&
+    (sign.tokens[sign.tokens.length - 1].sourceEnd === first.span?.end ||
+      sign.tokens[sign.tokens.length - 1].sourceEnd === frame.args[1]?.span?.end);
+  const compound = method.productFormKey && method.lexicalHeadLength && method.lexicalHeadLength > 1 &&
+    first?.role === AdviceArgumentRole.Object && first.span &&
+    method.sourceRange.start < first.span.start && method.sourceRange.end === first.span.end;
+  const manner = frame.args[1], mannerSpan = manner?.span;
+  let named = !!((compound || typedProduct || openProduct) && first.span && !first.relation && !first.quantity &&
+    manner?.role === AdviceArgumentRole.Manner && mannerSpan && first.span.end <= mannerSpan.start);
+  for (let i = 2; named && i < frame.args.length; i++) {
+    const argument = frame.args[i];
+    named = !!(argument.span && argument.span.start >= mannerSpan!.end &&
+      (argument.role === AdviceArgumentRole.Activity || argument.role === AdviceArgumentRole.Time ||
+        argument.role === AdviceArgumentRole.Duration));
+  }
+  if (named && context) {
+    // An unowned suffix may still be a choice, a course endpoint or a
+    // separate command. This receipt is only for the complete local
+    // product wording, including its own selected Event or cadence.
+    const ownerEnd = tokenBoundaryAtOrAfter(context.tokens, "sourceStart", frame.span.end, sign.span.end);
+    const cadenceEnd = frame.args.length === 2 && ownerEnd < context.limit
+      ? closedCadenceNominalEnd(context, ownerEnd) : undefined;
+    const end = cadenceEnd ?? ownerEnd;
+    named = end >= context.limit || afterSentenceBoundary(context, end + 1);
+  }
+  const activity = named && frame.args.length === 3 ? frame.args[2] : undefined;
+  const identity = activity && directionalActivityIdentity(activity);
+  const followingProductActivity = identity ? { end: activity!.span!.end, identity } : undefined;
+  const arg = named ? manner : frame.args.length === 1 || governedObject ? first : mannerBeforeSelectedSite(frame);
   // An initial Method can close its selected Manner and Site before a
   // separator. A contiguous following cadence belongs to the application.
-  if (arg && !governedObject && frame.args.length > 1 && !sign.span.start) {
+  if (arg && !named && !governedObject && frame.args.length > 1 && !sign.span.start) {
     if (!context) return;
     const end = tokenBoundaryAtOrAfter(context.tokens, "sourceStart", frame.span.end, sign.span.end);
     if (end >= context.limit || context.tokens[end].kind !== LexKind.Separator) return;
@@ -3115,14 +3158,17 @@ function unmeasuredMethodMannerPort(sign: HpsgSign, context?: HpsgClauseContext)
       !arg || !span || arg.role !== AdviceArgumentRole.Manner || frame.args.length === 1 && span.end !== frame.span.end ||
       frame.span.start !== method.sourceRange.start || method.sourceRange.end > span.start ||
       !selectedActionOwnsMethod(frame, method)) return;
+  if (named && openProduct)
+    return { mode: "available", role: arg.role, owner: frame.span, argument: span, followingProductActivity,
+      afterProduct: { range: first.span!, concept: first.conceptId! } };
   if (context?.tokens[sign.span.end]?.sourceStart === span.start &&
-      method.sourceRange.end === sign.tokens[sign.tokens.length - 1].sourceEnd)
-    return { mode: "required", role: arg.role, owner: frame.span, argument: span, governedObject };
+      (named ? first.span!.end : method.sourceRange.end) === sign.tokens[sign.tokens.length - 1].sourceEnd)
+    return { mode: "required", role: arg.role, owner: frame.span, argument: span, governedObject, followingProductActivity };
   const rows = valence.instructionManners;
   if (rows?.length === 1 && rows[0].argument === arg &&
       selectedActionOrigin(rows[0].frame) === selectedActionOrigin(frame) &&
       span.end === sign.tokens[sign.tokens.length - 1].sourceEnd)
-    return { mode: "attached", role: arg.role, owner: frame.span, argument: span, governedObject };
+    return { mode: "attached", role: arg.role, owner: frame.span, argument: span, governedObject, followingProductActivity };
 }
 
 function siteAmountHead(action: AdviceFrame): AdviceFrame | undefined {
@@ -4001,6 +4047,13 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   if (selectedMethodTime)
     return procedureAdjunctExtent(withLocalTimeIdentity(result, selectedMethodTime.identity), selectedMethodTime.end);
   if (mannerPort) return withLocalArgumentPort(result, mannerPort);
+  if (!action && !head.method && !head.dose && !head.schedule && !site &&
+      sign.type === "phrase-sign" && head.route?.productFormKey) {
+    const range = { start: sign.tokens[0].sourceStart, end: sign.tokens[sign.tokens.length - 1].sourceEnd };
+    const productNominal = { range, concept: head.route.productFormKey };
+    const key = result.key + "|product-nominal:" + literalPortKey(productNominal.concept) + ":" + range.start + ":" + range.end;
+    result = { ...result, productNominal, key, countFreeKey: key };
+  }
   // A lexical Method may accept a qualified nominal at its next declared
   // Manner. This is an offer, not a demand: independently valid readings of
   // its ordinary complements remain available.
@@ -4418,10 +4471,13 @@ function localProcedureActivity(sign: HpsgSign, context?: HpsgClauseContext): Sc
   const frontedLocalActivity = event.kind === "complement" && !!schedule && !!argument?.span &&
     !!nominal.temporalActivity && !nominal.action && !nominal.actionSynsem && !event.daughters[0].quantity &&
     !openNominal && !preparationActivity;
+  const id = argument && directionalActivityIdentity(argument);
   const key = scalar.key + "|local-procedure-activity:" + event.daughters.length +
     (openNominal ? ":open-material-nominal" : "") + (preparationActivity ? ":consumption" : "") +
-    (postposedMedicationAdvice ? ":medication-reference" : "") + (frontedLocalActivity ? ":fronted" : "");
+    (postposedMedicationAdvice ? ":medication-reference" : "") + (frontedLocalActivity ? ":fronted" : "") +
+    (id ? "|product-activity:" + id : "");
   const activity = { ...scalar, key, countFreeKey: key, localProcedureActivity: "open" as const,
+    ...(id ? { productActivityIdentity: id } : {}),
     frontedLocalActivity: frontedLocalActivity ? true as const : undefined,
     preparationActivity, postposedMedicationAdvice, lexicalMaterialActivity: openNominal ? "open-nominal" as const : undefined };
   // One Event can be both procedure-local and a reference to another
@@ -4687,6 +4743,23 @@ export function selectedEventTimeIdentity(event: HpsgEventSelection): string | u
 function recurringTimeIdentity(span: TextRange, anchor: EventTiming, noun?: AdviceArgument): string {
   return "recurring:" + span.start + "/" + span.end + "/" + anchor +
     (noun?.conceptId ? "/" + literalPortKey(noun.conceptId) + literalPortKey(noun.coding?.system) + literalPortKey(noun.coding?.code) : "");
+}
+
+/** The registered Activity, relation and actual nominal span must
+ * agree on both sides. An unquantified Activity is not a clock range. */
+function directionalActivityIdentity(activity: AdviceArgument): string | undefined {
+  const span = activity.span;
+  if (activity.role !== AdviceArgumentRole.Activity || !span || !activity.conceptId || activity.quantity ||
+      activity.relation !== AdviceRelation.Before && activity.relation !== AdviceRelation.After) return;
+  let key = span.start + "/" + span.end + "/" + literalPortKey(activity.relation) +
+    literalPortKey(activity.conceptId) + literalPortKey(activity.coding?.system) + literalPortKey(activity.coding?.code);
+  // A registered nominal can contain its own coded qualifier. Do not
+  // equate a modified Activity with the otherwise identical bare one.
+  for (const part of activity.components ?? []) {
+    if (part.role !== "qualifier" || !part.coding?.code) return;
+    key += "/" + literalPortKey(part.coding.system) + literalPortKey(part.coding.code);
+  }
+  return key;
 }
 
 function withLocalTimeIdentity(value: ScalarUnificationConstraint, id: string): ScalarUnificationConstraint {
@@ -6507,8 +6580,12 @@ function composeScalarConstraintFields(
   if (left.lexicalMaterialActivity === "owner" && right.lexicalMaterialActivity === "open-nominal") return;
   // An Event's temporal reading can supply exactly the Time already selected
   // by the procedure. The original unifier assigns it to the Action, not a dose.
-  const selectedTimeEvent = left.selectedProcedureSite !== "pending" && left.members === 1 && left.pendingProcedureAdjunctEnd === sourceEnd &&
-    !!left.localTimeIdentity && left.localTimeIdentity === right.localTimeIdentity &&
+  const productActivity = left.localArgument?.mode === "attached" && left.localArgument.followingProductActivity;
+  const selectedProduct = productActivity && productActivity.end === sourceEnd &&
+    productActivity.identity === right.productActivityIdentity;
+  const selectedTimeEvent = left.selectedProcedureSite !== "pending" && left.members === 1 &&
+    (selectedProduct || left.pendingProcedureAdjunctEnd === sourceEnd &&
+      !!left.localTimeIdentity && left.localTimeIdentity === right.localTimeIdentity) &&
     !!(right.traits & SIGN_TRAIT_BITS["event-adjunct"]);
   const localConsumption = left.preparationActivity === "owner" && right.preparationActivity === "operand";
   if ((right.localProcedureActivity === "open" || selectedTimeEvent) &&
@@ -6836,7 +6913,7 @@ function composeScalarConstraintFields(
         !(ownRepeatManner && selected.construction.kind === "generic" && selected.construction.operation === "unify") &&
           (selected.construction.kind !== "head-adjunct" || selected.construction.headSide !== "left")))) return;
   const supplied = right.localArgument?.mode === "operand" ? right.localArgument : undefined;
-  const required = left.localArgument?.mode === "required" || supplied && left.localArgument?.mode === "available" && !left.localArgument.afterSite
+  const required = left.localArgument?.mode === "required" || supplied && left.localArgument?.mode === "available" && !left.localArgument.afterSite && !left.localArgument.afterProduct
     ? left.localArgument : undefined;
   if (left.localArgument?.mode === "operand" || right.localArgument?.mode === "required") return;
   if (required || supplied) {
@@ -7023,6 +7100,13 @@ function composeScalarConstraintFields(
     const key = result.key + "|attached-instruction-adjunct:" + attached;
     return { ...result, attachedInstructionAdjunct: attached, key, countFreeKey: key };
   }
+  const waiting = left.localArgument;
+  const product = right.productNominal;
+  if (waiting?.mode === "available" && waiting.afterProduct && product &&
+      waiting.afterProduct.concept === product.concept &&
+      waiting.afterProduct.range.start === product.range.start && waiting.afterProduct.range.end === product.range.end &&
+      selected.construction.kind === "head-complement" && selected.construction.headSide === "left")
+    return withLocalArgumentPort(result, { ...waiting, mode: "required", afterProduct: undefined });
   if (required) return withLocalArgumentPort(result, { ...required, mode: "attached" });
   // A native source can acquire another selected modifier without losing
   // the measured recipient it already owns after a closed preparation.
@@ -10226,6 +10310,9 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         if (state.localProcedureAnchor && !state.localProcedureActivity) return {
           left: LocalProcedureActivityRole | (state.procedureCadence === "owner" || state.localMaterialNeed === "open" ? SignedTimeScopeRole : 0) | (state.independentAdvice ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : 0),
           right: (receiving?.scopeTarget ? 64 : 0) | (state.independentAdvice ? DirectiveMarkerFromRight | DirectiveConjunctRight : 0) };
+        if (state.kind === "scalar-unification" && state.localArgument?.mode === "attached" &&
+            state.localArgument.followingProductActivity)
+          return { left: LocalProcedureActivityRole | 32, right: 0 };
         if (state.kind === "scalar-unification" && state.localArgument?.activity) {
           if (state.localArgument.mode === "attached") return { left: LocalProcedureActivityRole, right: 0 };
           return state.localArgument.mode === "required" ? { left: 32, right: 0 } : { left: 0, right: 32 };
