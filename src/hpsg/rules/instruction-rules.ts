@@ -1,3 +1,4 @@
+import { AUTHORED_QUALIFIED_MATERIAL_RULE } from "../instruction-occurrences";
 import { retainSiteNominalWording } from "../argument-presentation";
 import { selectNativeAdditionalInstruction } from "../instruction-wording";
 import { isSelectedProductPurpose, preserveSelectedActionOrigin, selectedActionOrigin } from "../../action-origin";
@@ -1430,7 +1431,8 @@ function matchProceduralActionAt(
         !directive.dependent && !directive.complementRelation && !frame.polarity && !frame.modality &&
         (!preceding || coordinationConnectorKind(normalizeTokenLower(preceding)) === "unknown" &&
           !relationHasSemanticClass(resolveAdviceRelationSurface(normalizeTokenLower(preceding)), "temporal"));
-      if (nominal || unresolvedMaterialQualifier(frame, definition)) {
+      const qualifiedMaterial = unresolvedMaterialQualifier(frame, definition);
+      if (nominal || qualifiedMaterial) {
         const members = frameTokens(context, frame);
         if (!members.length || members[0].sourceStart !== frame.span.start ||
             members[members.length - 1].sourceEnd !== frame.span.end ||
@@ -1454,7 +1456,8 @@ function matchProceduralActionAt(
                 governor && !isPunctuation(normalizeTokenLower(governor)))) continue;
           }
         }
-        signs.push(opaqueSourceInstruction(context, members, separators));
+        signs.push(opaqueSourceInstruction(context, members, separators, qualifiedMaterial
+          ? { rule: AUTHORED_QUALIFIED_MATERIAL_RULE } : undefined));
         continue;
       }
       // The actual procedural head can compose its selected Amount, Duration
@@ -1756,7 +1759,7 @@ function matchProceduralActionAt(
             if (!tail.length || tail[0] !== next || tail[tail.length - 1].sourceEnd !== candidate.span.end ||
                 tail.some(token => context.state.consumed.has(token.index))) continue;
             signs.push(opaqueSourceInstruction(context, tokens.concat(marker.tokens, tail),
-              context.tokens.slice(start, frameStart)));
+              context.tokens.slice(start, frameStart), { rule: AUTHORED_QUALIFIED_MATERIAL_RULE }));
           }
         }
       }
@@ -3349,7 +3352,8 @@ function opaqueSourceInstruction(
   const range = rangeFromTokens(tokens)!;
   const text = context.state.input.slice(range.start, range.end);
   const instruction: CanonicalAdditionalInstructionExpr = { text, frames: [], attachment: "administration",
-    evidence: [{ rule: prohibition && !pendingEvent ? AUTHORED_PROHIBITION_RULE : "hpsg.lex.instruction", lexicalCategory: "instruction",
+    evidence: [{ rule: prohibition && !pendingEvent ? AUTHORED_PROHIBITION_RULE :
+        rule === AUTHORED_QUALIFIED_MATERIAL_RULE ? rule : "hpsg.lex.instruction", lexicalCategory: "instruction",
       ...(pendingEvent ? { clinicalKind: "unresolved" as const } : {}), spans: [{ ...range, text }] }] };
   return lexicalSign({ type: "instruction-sign", rule, lexicalCategory: "instruction",
     tokens: separators.concat(tokens), synsem: { head: {}, valence: { instructions: [instruction],

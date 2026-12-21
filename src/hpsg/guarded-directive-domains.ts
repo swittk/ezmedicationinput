@@ -1,4 +1,5 @@
 import { AUTHORED_PROHIBITION_RULE } from "./rules/instruction-rules";
+import { AUTHORED_QUALIFIED_MATERIAL_RULE } from "./instruction-occurrences";
 import { isSentenceBoundaryChar } from "../lexer/surface";
 import { coordinatedRightSiteTokens, selectedAnchoredSites, independentSite, timedSiteNominal } from "./rules/site-rules";
 import { emptyNegativeWithholding } from "./withholding-source";
@@ -1519,8 +1520,8 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly unmeasuredLimit?: true;
   /** Original PRN scope closed on this medication limit without an administration Amount. */
   readonly independentLimit?: true;
-  readonly closedInstructionAdjunct?: "event" | "purpose" | "note" | "prohibition";
-  readonly attachedInstructionAdjunct?: "event" | "purpose" | "note" | "prohibition";
+  readonly closedInstructionAdjunct?: "event" | "purpose" | "note" | "prohibition" | "qualified-material";
+  readonly attachedInstructionAdjunct?: ScalarUnificationConstraint["closedInstructionAdjunct"];
   readonly eventTail?: EventTail;
   readonly nestedAdministration?: {
     readonly selectedManner?: true;
@@ -6494,18 +6495,22 @@ export function ownsAdministrationNote(sign: HpsgSign, context?: HpsgClauseConte
 
 /** The selected opaque administration row is an adjunct, not a second
  * administration. Its actual authored span is the entire dependency. */
-export function closedAuthoredAdministrationAdjunct(sign: HpsgSign): TextRange | undefined {
+export function closedAuthoredAdministrationAdjunct(sign: HpsgSign, rule = AUTHORED_PROHIBITION_RULE): TextRange | undefined {
   if (!sign.tokens.length || sign.consumedTokenIndices.length !== sign.span.end - sign.span.start) return;
   const {head, valence, cont, nonlocal} = sign.synsem, rows = valence.instructions;
   if (rows?.length !== 1 || rows[0].attachment !== "administration" || rows[0].frames?.length ||
       !onlyProcedureFields(head, []) || !onlyProcedureFields(valence, ["instructions"]) ||
       !onlyProcedureFields(cont, ["clauseKind"]) || nonlocal && !onlyProcedureFields(nonlocal, []) ||
-      rows[0].evidence?.length !== 1 || rows[0].evidence[0].rule !== AUTHORED_PROHIBITION_RULE ||
+      rows[0].evidence?.length !== 1 || rows[0].evidence[0].rule !== rule ||
       rows[0].evidence[0].spans?.length !== 1) return;
   const span = rows[0].evidence[0].spans[0], offset = sign.construction?.kind === "head-marker" &&
     sign.construction.leftType === "connector-sign" ? 1 : 0;
   if (span.start === sign.tokens[offset]?.sourceStart &&
       span.end === sign.tokens[sign.tokens.length - 1].sourceEnd) return span;
+}
+
+export function closedAuthoredQualifiedMaterial(sign: HpsgSign): TextRange | undefined {
+  return closedAuthoredAdministrationAdjunct(sign, AUTHORED_QUALIFIED_MATERIAL_RULE);
 }
 
 function closedInstructionOperand(sign: HpsgSign, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
@@ -6514,7 +6519,8 @@ function closedInstructionOperand(sign: HpsgSign, context?: HpsgClauseContext): 
   const row = sign.synsem.valence.instructions?.[0], span = row?.evidence?.[0]?.spans?.[0];
   const selected = ownsAdministrationNote(sign, context) ? "note" :
     evidenceAt(sign, 0)?.rule === MEDICATION_PURPOSE_RULE ? "purpose" :
-    closedAuthoredAdministrationAdjunct(sign) ? "prohibition" : undefined;
+    closedAuthoredAdministrationAdjunct(sign) ? "prohibition" :
+    closedAuthoredQualifiedMaterial(sign) ? "qualified-material" : undefined;
   if (selected && sign.type === "instruction-sign" && row && span && !row.frames?.length &&
       sign.synsem.valence.instructions?.length === 1 && row.attachment === "administration" &&
       span.start === sign.tokens[0].sourceStart && span.end === sign.tokens[sign.tokens.length - 1].sourceEnd) {
@@ -8610,6 +8616,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       if (state.kind === "scalar-unification" || state.kind === "guarded-scalar") {
         if (state.kind === "guarded-scalar" && state.localProcedureScope && state.sequencedDirective === "explicit")
           return { left: 0, right: DirectiveConjunctLeft };
+        if (state.closedInstructionAdjunct === "qualified-material")
+          return { left: 0, right: scalar | (state.type === "instruction-sign" ? LocalMeasureDelimiter : 0) };
         if (state.closedInstructionAdjunct === "prohibition")
           return { left: scalar | (state.type === "instruction-sign" ? LocalMeasureDelimiter : 0), right: scalar };
         if (state.pendingSignedResult) return { left: 32, right: 0 };
@@ -8875,6 +8883,17 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         value.kind === "procedure-sequence-marker" ? value :
           value.kind === "implicit-then-marker" || value.kind === "predicate-boundary" ? value.sequence : undefined;
       const measureDelimiter = measureBoundary(a), trailingMeasureDelimiter = measureBoundary(b);
+      // The explicit authored boundary introduces the selected undecided
+      // wording. It cannot make a Time/Amount from inside that opaque row.
+      if (measureDelimiter?.implicit && measureDelimiter.relation === AdviceRelation.Then &&
+          b.kind === "scalar-unification" && b.type === "instruction-sign" && b.closedInstructionAdjunct === "qualified-material") {
+        const mark = selectSchema(measureDelimiter.traits, b.traits);
+        if (mark?.construction.kind !== "head-marker" || mark.construction.headSide !== "right") return;
+        const held = scalarConstraint(mark, b.traits | SIGN_TRAIT_BITS.marked, false, false, false, false,
+          b.clause, 0, measureDelimiter.owned + b.owned, false, end - start, false);
+        const key = held.key + "|marked-qualified-material";
+        return { ...held, closedInstructionAdjunct: b.closedInstructionAdjunct, key, countFreeKey: key };
+      }
       if (a.kind === "scalar-unification" && a.type === "instruction-sign" &&
           a.closedInstructionAdjunct === "prohibition" && trailingMeasureDelimiter?.implicit &&
           !trailingMeasureDelimiter.coordinates && trailingMeasureDelimiter.relation === AdviceRelation.Then) {

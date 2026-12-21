@@ -2,6 +2,16 @@ import type { AdviceFrame, FhirCoding, TextRange } from "../types";
 import type { HpsgInstructionFeature } from "./signature";
 import { JoinedVector, foldPhaseRow, phasePrefixes } from "./source-history";
 
+export const AUTHORED_QUALIFIED_MATERIAL_RULE = "hpsg.lex.instruction.authoredQualifiedMaterial";
+
+/** Source-only wording whose registered material qualifier could not close.
+ * The unresolved local nominal does not contribute an Action or schedule. */
+export function authoredQualifiedMaterialSpan(row: HpsgInstructionFeature): TextRange | undefined {
+  if (row.attachment !== "administration" || row.frames?.length ||
+      row.evidence?.length !== 1 || row.evidence[0].rule !== AUTHORED_QUALIFIED_MATERIAL_RULE) return;
+  return instructionOccurrenceSpan(row);
+}
+
 /** A positive lexical span is the sole disjointness witness when
  * either instruction has no selected frames. */
 export function instructionOccurrenceSpan(row: HpsgInstructionFeature): TextRange | undefined {

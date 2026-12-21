@@ -13,13 +13,13 @@ import type { ProcedureSequenceConstraint, ProcedureSequenceMarkerConstraint } f
 import { procedureSequenceSource, joinDisjointProcedureSequenceSources, materializeProcedureSequenceSource,
   type ProcedureSequenceSource, type MaterializedProcedureSequence } from "./procedure-sequence-source";
 import { conditionEvidenceSource, recordConditionInput, recordConditionSource } from "./condition-source";
-import { InstructionOccurrenceIndex, joinDisjointInstructionSources } from "./instruction-occurrences";
+import { authoredQualifiedMaterialSpan, InstructionOccurrenceIndex, joinDisjointInstructionSources } from "./instruction-occurrences";
 export { instructionOccurrenceSpan, sameInstructionSourceOccurrence } from "./instruction-occurrences";
 import { EvidenceHistory, evidenceHistory, evidenceLength, evidenceAt, routeMembership,
   routeHistoryMembership, TimingEvidenceIndex, type NativeEvidenceSource } from "./evidence-history";
 import { materialize, phaseArray, foldPhaseRow, canonicalSource, completeCoverage, nativeSourceMeaning, joinedTokens, joinedCoverage, SourceCursor,
   JoinedVector, JoinedCoverage, ascendingCoverage, recordAscendingCoverage, originalTokens, originalOrderedCoverage, motherSources, sourceFirst, sourceLast, type PhaseList, type SourceVector } from "./source-history";
-import { conditionInputToken, conditionInputCoverage, type HpsgConditionInput } from "./condition-input";
+import { completeConditionInput, conditionInputToken, conditionInputCoverage, type HpsgConditionInput } from "./condition-input";
 import { weekdayListLabels } from "../weekday-wording";
 import { NativePortIndex, nativeDaughterPorts, observedOwners,
   type NativeDaughterObserver, type NativePortClass, type NativeObservedPort } from "./native-relation-admission";
@@ -11417,6 +11417,35 @@ function frontedEventConsequent<T extends HpsgConditionInput>(
     instructionRelationMarkers: undefined } } };
 }
 
+/** The lexical material row carries its own leading delimiter until the
+ * measured head actually takes the wording. At that attachment the marker
+ * is closed, not a pending Then of the whole medication. */
+function closeQualifiedMaterialDelimiter<T extends HpsgConditionInput>(owner: HpsgConditionInput, marked: T): T {
+  if (marked.type !== "head-marker-phrase") return marked;
+  const s = marked.synsem, links = s.cont.instructionRelationMarkers, rows = s.valence.instructions;
+  if (links?.length !== 1 || !links[0].implicit || links[0].kind !== AdviceRelation.Then || rows?.length !== 1)
+    return marked;
+  const range = authoredQualifiedMaterialSpan(rows[0]);
+  if (!range || !completeConditionInput(marked)) return marked;
+  const marker = links[0].sourceRange, edge = conditionInputToken(marked.tokens, 0);
+  if (marker.start !== edge?.sourceStart || marker.end !== edge.sourceEnd ||
+      range.start !== conditionInputToken(marked.tokens, 1)?.sourceStart ||
+      range.end !== conditionInputToken(marked.tokens, marked.tokens.length - 1)?.sourceEnd)
+    return marked;
+  const coordinating = s.cont.coordinationMarker;
+  if (coordinating && (!coordinating.implicit || coordinating.coordination !== "conjunction" ||
+      coordinating.sourceRange?.start !== marker.start || coordinating.sourceRange.end !== marker.end)) return marked;
+  const { head, valence, cont } = owner.synsem;
+  const dose = head.dose, binding = dose?.actionBinding, method = head.method;
+  if (!dose || dose.defaulted || dose.attachmentClass === "procedure" || !binding || binding.preparation ||
+      !method || method.headClass !== "administration" || cont.utterance || !selectedDirectiveClosure(owner).closed)
+    return marked;
+  const action = selectedActionOccurrences(valence.instructionActions ?? []).current(binding.administration ?? binding.frame);
+  if (!action || action.polarity || action.modality || !selectedActionOwnsMethod(action, method)) return marked;
+  return { ...marked, synsem: { ...s, cont: { ...s.cont,
+    coordinationMarker: undefined, instructionRelationMarkers: undefined } } };
+}
+
 export function preselectInstructionConditionDaughters<L extends HpsgConditionInput, R extends HpsgConditionInput>(
   left: L,
   right: R,
@@ -11492,6 +11521,7 @@ export function preselectInstructionConditionDaughters<L extends HpsgConditionIn
     }
     if (right.synsem.head.dose) left = localMeasureArgument(left, right, true);
     if (left.synsem.head.dose || left.synsem.valence.relativeInterval) right = localMeasureArgument(right, left, false);
+    if (left.synsem.head.dose) right = closeQualifiedMaterialDelimiter(left, right);
   }
   if (implicitBoundaryBlocksDaughter(left, right, context) || implicitBoundaryBlocksDaughter(right, left, context)) return undefined;
   // A fronted instruction and its trailing indication are on the
