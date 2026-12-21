@@ -7,7 +7,7 @@ import {
 import { equalStructuredValues } from "./stable-structure";
 import { registerIntrinsicActionDirective } from "./hpsg/action-binding";
 import type { HpsgInstructionDirective } from "./hpsg/signature";
-import { governedActionComplement, isClockTimeArgument } from "./action-complements";
+import { governedActionComplement, isClockTimeArgument, ownsProcedureDisplacement } from "./action-complements";
 import type { CanonicalSourceSpan } from "./types";
 import { coordinateInstructionNominals, selectedMaterialNominal, type SelectedInstructionNominal } from "./hpsg/nominal-coordination";
 import type { MedicationDateListMatch } from "./date-interpretation";
@@ -6448,7 +6448,7 @@ const DURATION_ACTIVITY_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     const selectedActivity = activity.role === AdviceArgumentRole.Activity &&
       (relative || c.relation === AdviceRelation.Until && activity.conceptId);
     if (selectedActivity) activity.relation = c.relation;
-    if (c.definition.semanticClass === "stop" && duration &&
+    if (ownsProcedureDisplacement(c.definition) && duration &&
         !duration.relation && durationTailStart === c.relIndex) {
       // A named event can also have a non-temporal lexical reading.
       // Require the whole governed nominal, never a matching prefix.
@@ -10808,14 +10808,13 @@ export function instructionActionLexicalCandidates(
         // independent head candidate remains available to the same chart.
         const activity = activityRelationStart === undefined ? undefined
           : activityEventNominalAt({ tokens: parts, options, limit: end }, activityRelationStart + 1);
-        // A Stop displacement selects its whole Activity, even when the
-        // registered nominal also spells a medication head. Keep its
-        // governor inside the duration-activity construction. A separately
-        // governed elapsed duration remains independent.
-        if (definition.semanticClass === "stop" && definition.argumentParser === "duration-activity" &&
+        // A complete duration-activity constituent keeps its terminal
+        // registered nominal even when it also spells a medication head.
+        // The argument production distinguishes a bare displacement from
+        // an independently governed Duration (e.g. For) plus its Activity.
+        if (ownsProcedureDisplacement(definition) &&
             activity?.activity && activity.end === end && !activity.phase &&
-            activityRelationStart !== undefined && activityRelationStart > argumentStart &&
-            !ACTION_DURATION_LEAD_TOKENS.has(key(parts[argumentStart]))) {
+            activityRelationStart !== undefined && activityRelationStart > argumentStart) {
           const relation = actionArgumentRelation(key(parts[activityRelationStart]));
           if (relation === AdviceRelation.Before || relation === AdviceRelation.After) {
             const measure = durationArgumentAt(parts, argumentStart, activityRelationStart, sourceText, 0);

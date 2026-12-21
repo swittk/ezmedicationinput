@@ -12,7 +12,7 @@ import { ProhibitionSlot } from "./signature";
 import { initialConditionTarget, medicationLimit, conditionCanCloseMarker, plainScopeTarget } from "./condition-source";
 import { literalPortKey } from "./port-key";
 import { isSelectedAuthoredClockWindow, isSelectedProductPurpose, selectedActionOrigin } from "../action-origin";
-import { isClockTimeArgument, isWeekdayTimeArgument } from "../action-complements";
+import { isClockTimeArgument, isWeekdayTimeArgument, ownsProcedureDisplacement } from "../action-complements";
 import { plainClinicalNumberAt } from "./quantity-lexicon";
 import { exactSourceTokenIndex } from "./source-ranges";
 import { civilPhaseIntervalDaughter, selectedElapsedStart, fixedElapsedStartUnit, intrinsicElapsedPoint, elapsedPointSelects, type NativeElapsedPoint } from "./duration-valence";
@@ -5323,6 +5323,7 @@ function adjoiningProcedureActivity(context: HpsgClauseContext | undefined, end:
 function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
   const { head, valence, cont, nonlocal } = sign.synsem;
   const frame = valence.instructionActions?.[0], directive = valence.instructionDirectives?.[0];
+  const definition = frame && frameActionDefinition(frame, options);
   const sequence = frame?.force === AdviceForce.Sequence && frame.predicate.semanticClass !== "administration";
   const followUp = sequence && isFollowUpAction(frame);
   // An undosed procedure can select this closed window even when the same
@@ -5333,7 +5334,7 @@ function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions, conte
   // Its registered medication effect stays unavailable absent its actual
   // withholding valence. Ordinary procedure Actions keep their existing port.
   const lexicalWarning = frame?.force === AdviceForce.Warning && !frame.args.length &&
-    frame.predicate.semanticClass === "procedure" && frameActionDefinition(frame, options)?.procedural;
+    frame.predicate.semanticClass === "procedure" && definition?.procedural;
   // A Duration nominal can take local Time or Activity. Before an
   // overt sequence it can also complete the preceding administration.
   // The actual recipient and link are selected by the utterance.
@@ -5347,8 +5348,15 @@ function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions, conte
       : cache?.beforeOvertSequence?.has(frame.span.end)))
     ? independentNominalDirective(sign.synsem, options) : undefined;
   const locatedMeasuredMedium = sequence && selectedLocatedMaterialProcedure(sign.synsem, frame);
+  // This registered Action already selected both of its local operands.
+  // Its Activity and measured Duration are not timing on the adjacent dose.
+  const args = frame?.args, measure = args?.[0], event = args?.[1];
+  const relativeProcedure = sequence && ownsProcedureDisplacement(selectedLexicalActionDefinition(frame) ?? definition) && args?.length === 2 &&
+    measure?.role === AdviceArgumentRole.Duration && measure.quantity && measure.span &&
+    event?.role === AdviceArgumentRole.Activity && event.span && measure.span.end <= event.span.start &&
+    event.span.end === frame.span.end && (event.relation === AdviceRelation.Before || event.relation === AdviceRelation.After);
   const independent = !!lexicalWarning || !!(sequence && !followUp &&
-    (locatedMeasuredMedium || localProcedure || localClockWindow || frameActionDefinition(frame, options)?.argumentParserConfig?.medicationConditionEffect ||
+    (relativeProcedure || locatedMeasuredMedium || localProcedure || localClockWindow || definition?.argumentParserConfig?.medicationConditionEffect ||
       // A measured Duration keeps a material procedure in its sequence
       // so that it can still receive the next authored Action.
       selectedMaterialAdvice(sign.synsem, frame, options) &&
@@ -5388,13 +5396,16 @@ function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions, conte
   const value = withDirectiveCoordination(source, "ancillary");
   const original = retainDeclaredSafetyScope(retainIndependentAdvice(retainRegisteredFollowUp(value, followUp), independent),
     safety);
+  if (relativeProcedure) {
+    const key = original.key + "|owned-relative-procedure-activity";
+    return { ...original, ownsProcedureActivities: true, localProcedureActivity: "bound", key, countFreeKey: key };
+  }
   const medium = locatedMeasuredMedium ? locatedMeasuredMedium.span : undefined;
   const advice = medium ? { ...original, locatedMeasuredMedium: medium,
     key: original.key + "|located-measured-medium:" + medium.start + ":" + medium.end,
     countFreeKey: original.countFreeKey + "|located-measured-medium:" + medium.start + ":" + medium.end } : original;
   // Both the original scalar source and its current reader need the
   // same nominal and the same already occupied calendar positions.
-  const definition = frameActionDefinition(frame, options);
   const briefRetention = definition && briefPhysicalRetentionDuration(definition, frame.args);
   if (briefRetention && briefRetention === selectedActionLocalDuration(frame)) {
     const key = advice.key + "|brief-physical-retention";

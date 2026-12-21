@@ -22,7 +22,7 @@ import { complementaryAdministrationFlow, procedureSequencePayload, type Procedu
   type ProcedureMethodInputSource, type BoundProcedureMethodSource, type ProcedureEventInputSource, type BoundProcedureEventSource } from "./unification";
 import { ownsAdministrationNote, scalarMealStateAdvice, procedureEventInputConstraint, type IndependentActionConstraint,
   type PreparedTransferConstraint, type ProcedureEventInputConstraint,
-  type ImplicitThenConstraint, type PredicateBoundaryConstraint, type PreparedConjunctionConstraint, type ScalarUnificationConstraint, type ScalarScopeConstraint, positionedWithholdRenderingWitness, selectedEventTimeIdentity, timeArgumentIdentity, hasSelectedQualifiedProduct, governedOpaqueArgument, qualifiedMaterialManner, selectedLocalArgumentOperand, closedInstructionEvent, scalarScopeReceivingRoles, scalarUnificationConstraint, scopePredicateConstraint, scopedLocalCoverage } from "./guarded-directive-domains";
+  type ImplicitThenConstraint, type PredicateBoundaryConstraint, type PreparedConjunctionConstraint, type ScalarUnificationConstraint, type ScalarScopeConstraint, boundProcedureAdvice, positionedWithholdRenderingWitness, selectedEventTimeIdentity, timeArgumentIdentity, hasSelectedQualifiedProduct, governedOpaqueArgument, qualifiedMaterialManner, selectedLocalArgumentOperand, closedInstructionEvent, scalarScopeReceivingRoles, scalarUnificationConstraint, scopePredicateConstraint, scopedLocalCoverage } from "./guarded-directive-domains";
 import type { HpsgMotherAcceptance, HpsgNativePayload, HpsgDaughterPorts, HpsgPhraseRule } from "./signature";
 import { evidenceLength, evidenceAt } from "./evidence-history";
 import { canonicalSource, foldPhaseRow, JoinedVector, nativeSourceIdentity, nativeSourceMeaning, sourceFirst, sourceLast, SourceCursor, type PhaseList, type SourceVector } from "./source-history";
@@ -13253,10 +13253,62 @@ function witnessedOrderedInstructionSuffix(context: HpsgClauseContext, starts: L
   return through;
 }
 
+/** Only the exterior of this interval can be sealed. The original scalar
+ * operation selects the actual measured host and Action. With an implicit
+ * linker Utterance can also select them independently; every such reading
+ * must cover the same interval and none is discarded inside the chart. */
+function witnessedLocalAdviceProgram(context: HpsgClauseContext, starts: LexicalBoundaries,
+  initial: HpsgSign, from: number, end: number, publish?: (value: HpsgSign) => void): number | undefined {
+  let link: HpsgSign | undefined;
+  for (const { sign } of starts[from - 1] ?? []) {
+    if (!sign || sign.span.end !== from || !implicitSequenceDelimiter(sign)) continue;
+    if (link && !equalSynsemMeaning(link.synsem, sign.synsem)) return;
+    link = sign;
+  }
+  if (publish && link) return;
+  let through: number | undefined, unique: HpsgSign | undefined;
+  for (const { sign: operand } of starts[from] ?? []) {
+    if (!operand || operand.type !== "instruction-sign" || operand.warnings?.length) continue;
+    const final = operand.span.end;
+    if (final !== end && !(final + 1 === end && end === context.limit &&
+        starts[final]?.some(({ sign }) => sign?.span.end === end && terminalDelimiter(sign)))) continue;
+    const role = scalarScopeConstraint(operand, context.options, context);
+    if (role?.kind !== "scalar-unification" || !boundProcedureAdvice(role)) continue;
+    const frame = operand.synsem.valence.instructionActions?.[0];
+    const owner = frame && selectedActionOrigin(frame);
+    if (!owner) continue;
+    const measured = completeLocalSchedule(context, starts, initial, link ? link.span.start : from);
+    const amount = measured?.synsem.head.dose?.actionBinding?.argument;
+    const marked = link ? registeredNativeDaughter(UNIFY_ADJACENT, context, link, operand) : operand;
+    if (!measured || !amount || !marked) continue;
+    const single = registeredNativeDaughter(UNIFY_ADJACENT, context, measured, marked);
+    if (single?.span.end !== final || single.synsem.head.dose?.actionBinding?.argument !== amount ||
+        !single.synsem.valence.instructionActions?.some(a => selectedActionOrigin(a) === owner)) continue;
+    const separate = registeredNativeDaughter(UTTERANCE_RULE, context, measured, marked);
+    const read = separate?.synsem.cont.utterance;
+    if (separate || link) {
+      if (separate?.span.end !== final || !read || read.pending || read.members.length !== 2 ||
+          read.members[0].synsem.head.dose?.actionBinding?.argument !== amount ||
+          !read.members[1].synsem.valence.instructionActions?.some(a => selectedActionOrigin(a) === owner)) continue;
+    }
+    if (through !== undefined && through !== final) return;
+    if (publish) {
+      // A marked Action also owns an independent Utterance reading. Never
+      // synthesize a scalar-only product in place of that distinct reading.
+      if (separate || unique && !equalSynsemMeaning(unique.synsem, single.synsem)) return;
+      unique = single;
+    }
+    through = final;
+  }
+  if (unique) publish?.(unique);
+  return through;
+}
+
+type IndependentSentenceTrial = { usedBoundAdvice?: true; exteriorPhase?: true };
 /** A hard authored boundary separates scopes only when the actual
  * source has no reference, guard, or selected governor crossing it. */
 function groundedSentenceBoundaries(
-  context: HpsgClauseContext, starts: LexicalBoundaries, proveSplitHead: boolean, requireIndependentSupport = false,
+  context: HpsgClauseContext, starts: LexicalBoundaries, proveSplitHead: boolean | IndependentSentenceTrial, requireIndependentSupport = false,
   selectedMarks?: readonly HpsgSign[], retainPhaseDependencies = false
 ): number[] | undefined {
   const { limit } = context;
@@ -13269,6 +13321,7 @@ function groundedSentenceBoundaries(
     if (!groundedSentenceRegion(context, starts, start, end, proveSplitHead, requireIndependentSupport,
         !!selectedMarks, retainPhaseDependencies)) return;
   }
+  if (typeof proveSplitHead === "object" && proveSplitHead.usedBoundAdvice && proveSplitHead.exteriorPhase) return;
   return boundaries;
 }
 
@@ -13823,14 +13876,14 @@ function completeLocalSchedule(context: HpsgClauseContext, starts: LexicalBounda
 }
 function groundedSentenceRegion(
   context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number,
-  proveSplitHead: boolean, requireIndependentSupport: boolean,
+  proveSplitHead: boolean | IndependentSentenceTrial, requireIndependentSupport: boolean,
   allowSelectedLocalInstruction: boolean, retainPhaseDependencies: boolean, observeLocalProduct?: (kind: "scalar" | "timed-dose" | "coordination" | "administration-event" | NonNullable<HpsgSynsem["cont"]["coordinationMarker"]>, event?: LocalAdministrationEventWitness) => void,
   signed?: ReturnType<typeof localSignedSentence>,
   observeCondition?: (start: number, end: number, marker: number, predicate?: CanonicalInstructionCondition) => void,
   adjustment?: LocalAdjustmentGround,
   positionChoice?: LocalPositionChoiceWitness,
   observeTime?: (time: LocalTimeWitness) => void,
-  complete?: { sign?: HpsgSign; receives?: ReturnType<typeof selectedLocalConnectives>; publish?(sign: HpsgSign): void }
+  complete?: { sign?: HpsgSign; receives?: ReturnType<typeof selectedLocalConnectives>; publish?(sign: HpsgSign): void; attachedAdvice?(sign: HpsgSign): void }
 ): boolean {
   const { tokens } = context;
   if (start >= end) return false;
@@ -13856,6 +13909,7 @@ function groundedSentenceRegion(
   }
   let measuredEvents: ReturnType<typeof orderedRightOperands<HpsgClauseContext>> | undefined;
   let measuredProcedure = false, directionalEnd = -1;
+  const trial = typeof proveSplitHead === "object" ? proveSplitHead : undefined;
   let routedEnd: number | undefined, cadenceEnd = -1;
   const witnessedLocal = complete?.sign?.span.start === start && complete.sign.span.end === end &&
     complete.sign.consumedTokenIndices.length === end - start;
@@ -14011,8 +14065,29 @@ function groundedSentenceRegion(
     }
   }
   if (!anchored && !measuredNominal) return false;
+  function useAttached(): boolean {
+    if (!complete?.attachedAdvice || !locallyMeasured || competingMeasure) return false;
+    let proof: HpsgSign | undefined, competing = false;
+    for (let at = locallyMeasured.span.end + 1; at <= witnessed && at < end; at++) {
+      witnessedLocalAdviceProgram(context, starts, locallyMeasured, at, end, sign => {
+        if (proof && !equalSynsemMeaning(proof.synsem, sign.synsem)) competing = true;
+        else proof = sign;
+      });
+      if (competing) return false;
+    }
+    if (!proof || proof.span.end !== end) return false;
+    complete.attachedAdvice(proof);
+    observeLocalProduct?.("scalar");
+    witnessed = end;
+    return true;
+  }
   for (let i = start; i < end; i++) {
-    if (i > covered || requireIndependentSupport && i > witnessed) return false;
+    if (i > covered || requireIndependentSupport && i > witnessed && !useAttached()) return false;
+    if (trial && requireIndependentSupport && i === witnessed && locallyMeasured &&
+        i > locallyMeasured.span.end) {
+      const through = witnessedLocalAdviceProgram(context, starts, locallyMeasured, i, end);
+      if (through !== undefined) { witnessed = through; trial.usedBoundAdvice = true; }
+    }
     if (requireIndependentSupport && i === witnessed) {
       const through = witnessedOrderedInstructionSuffix(context, starts, i, end);
       if (through !== undefined) witnessed = through;
@@ -14033,9 +14108,12 @@ function groundedSentenceRegion(
       // Absolute dates and authored phase origins are ports of the
       // parallel regimen, not closed local procedure qualifiers.
       // Their track and anchor must be chosen before this cut.
-      if (retainPhaseDependencies && (timing?.boundsStart !== undefined || timing?.boundsEnd !== undefined ||
+      if ((retainPhaseDependencies || trial) && (timing?.boundsStart !== undefined || timing?.boundsEnd !== undefined ||
           timing?.phaseStartReference || timing?.openEndedStart || timing?.treatmentStartOffsetDays !== undefined ||
-          valence.temporal?.periodHeader || valence.temporal?.dayOnset)) return false;
+          valence.temporal?.periodHeader || valence.temporal?.dayOnset)) {
+        if (retainPhaseDependencies) return false;
+        if (trial) trial.exteriorPhase = true;
+      }
       // A remaining-day reference can only be local after a genuine
       // day domain and its explicit receiving coordination in this interval.
       const localComplement = hasLocalReference && localDay && localDayConjunction &&
@@ -14429,7 +14507,7 @@ function groundedSentenceRegion(
       }
     }
   }
-  if (covered !== end || requireIndependentSupport && witnessed !== end) return false;
+  if (covered !== end || requireIndependentSupport && witnessed !== end && !useAttached()) return false;
   return true;
 }
 
@@ -16217,6 +16295,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   const scopes: Scope[] = [];
   const closedGuardGroups = new Map<number, NonNullable<ReturnType<typeof licensedLocalScopeProduct>>>();
   const positionedProofs = new Map<number, HpsgSign>();
+  const attachedAdviceProofs = new Map<number, HpsgSign>();
   const dependentStarts = new Set<number>();
   function annexObservation(sign: HpsgSign): AnnexObservation | undefined {
     const handling = governedMannerOccurrence(sign);
@@ -16442,7 +16521,8 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     }, signed, (from, to, marker, predicate) => observeLocalCondition(start, from, to, marker, predicate),
     adjustment, positionChoice, coordinate ? undefined : time => { selectedTime = time; },
       localMeasure ? { sign: localMeasure, receives: selectedLocalConnectives(localMeasure) } :
-        coordinate ? undefined : { publish(sign) { positionedProof = sign; } })) {
+        coordinate ? undefined : { publish(sign) { positionedProof = sign; },
+          attachedAdvice(sign) { attachedAdviceProofs.set(start, sign); } })) {
       // A sibling's guarded scope can still receive this original signed
       // source after the chart builds its complete argument daughters.
       // Do not treat token-flow coverage as proof against that native port.
@@ -16473,6 +16553,10 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     if (cut) ends[cut.span.start] = cut.span.end;
     start = cut?.span.end ?? end;
   }
+  // A neighboring instruction may still receive an independently guarded or
+  // signed directive. Only certify this new product when *every* local root
+  // needed and supplied its own original uniquely attached reading.
+  if (attachedAdviceProofs.size && attachedAdviceProofs.size !== scopes.length) return;
   if (!hasSigned && !hasProduct || reservedSigned && !hasGuardedSigned) return;
   let groundedObjects: Set<AdviceFrame> | undefined;
   let precedingClosedWarning = false, attachedWarnings = false;
@@ -16828,6 +16912,9 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     const adjustment = adjustments.get(sign.span.start);
     if (adjustment && sign.span.end === ends[sign.span.start] && (!utterance || !realizesAdjustmentGround(utterance, adjustment.phases, adjustment.warnings))) return false;
     if (!utterance) {
+      const proof = attachedAdviceProofs.get(sign.span.start);
+      if (proof && proof.span.end === sign.span.end && equalSynsemMeaning(proof.synsem, sign.synsem) &&
+          selectedDirectiveClosure(sign).closed) return true;
       if (localEvent?.end === sign.tokens[sign.tokens.length - 1].sourceEnd)
         return ownsLocalEvent(sign.synsem, localEvent.witness) && selectedDirectiveClosure(sign).closed;
       const { head, valence } = sign.synsem, binding = head.dose?.actionBinding;
@@ -17334,7 +17421,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
  * only interior ports of the already lexically grounded sentence scopes. */
 function groundedSentenceCoverage(context: HpsgClauseContext, starts: LexicalBoundaries) {
   let boundaries = groundedSentenceBoundaries(context, starts, false) ??
-    groundedSentenceBoundaries(context, starts, true, true);
+    groundedSentenceBoundaries(context, starts, {}, true);
   if (!boundaries) {
     // The registered implicit sequence can also delimit two closed roots.
     // Demand exactly the existing per-root source proof before sealing it.

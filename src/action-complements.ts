@@ -1,5 +1,12 @@
-import { AdviceArgumentRole, FhirDayOfWeek, type AdviceArgument, type AdviceFrame, type AdviceRelation, type TextRange } from "./types";
+import { AdviceArgumentRole, FhirDayOfWeek, type AdviceArgument, type AdviceFrame, type AdviceRelation, type MedicationInstructionActionDefinition, type TextRange } from "./types";
 import { relationHasSemanticClass } from "./relation-terminology";
+
+/** Only this registered construction makes the measured interval a displacement
+ * from the procedure. Wait uses the same argument parser but can introduce a
+ * following administration; its Activity is not a locally owned Stop anchor. */
+export function ownsProcedureDisplacement(definition: MedicationInstructionActionDefinition | undefined): boolean {
+  return definition?.semanticClass === "stop" && definition.argumentParser === "duration-activity";
+}
 
 /** The governor and its selected nominal are one typed complement.
  * Its relation belongs to this daughter, never to a sibling selected later. */
