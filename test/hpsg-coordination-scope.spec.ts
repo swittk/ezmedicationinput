@@ -7828,6 +7828,31 @@ describe("site-qualified medication withholding nouns", () => {
         evaluateCondition: condition => evaluateMedicationCondition(condition, { itchy: false }) })).toMatchObject({ totalUnits: 4 * targetCount, unit: "drop" });
     }
   });
+
+  it.each([
+    ["If itchy, withhold the right eye drops.", "right eye"],
+    ["Withhold the left eye drops if itchy.", "left eye"]
+  ] as const)("keeps the other eye's authored doses available: %s", (warning, selectedSite) => {
+    const parsed = parsePublicSig("Instill 1 drop OD BID and 1 drop OS BID for 5 days. " + warning);
+    const orderedAt = "2027-01-01T00:00:00Z";
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const rows = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(2);
+      for (const row of rows) {
+        expect(row.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "drop" });
+        expect(Boolean(row.predicate)).toBe(row.target?.text === selectedSite);
+      }
+      for (const itchy of [true, false]) {
+        expect(calculateTotalUnits({ dosage: input, orderedAt, from: orderedAt, timeZone: "UTC",
+          durationValue: 5, durationUnit: "d",
+          frequencyDefaults: { byCode: { BID: ["08:00", "20:00"] }, byFrequency: { "freq:2/d": ["08:00", "20:00"] } },
+          evaluateCondition: condition => evaluateMedicationCondition(condition, { itchy })
+        })).toMatchObject({ totalUnits: itchy ? 10 : 20, unit: "drop" });
+      }
+    }
+  });
 });
 
 describe("independently qualified withholding dose slots", () => {

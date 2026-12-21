@@ -5409,7 +5409,20 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
       key, countFreeKey: key };
   }
   const closed = selectedActionEnd(sign, action);
-  if (dose) {
+  const nominalSite = action.args.length === 1 ? action.args[0] : undefined;
+  // A unit-only medication noun qualifies its original anatomical
+  // target; it is not an authored scalar Amount. Expose the original
+  // scope target only after its whole nominal and selected Site close.
+  const siteQualifiedDoseNoun = !!dose?.unit && onlyProcedureFields(dose, ["unit"]) &&
+    Boolean(hold.target.site?.coding?.code) && onlyProcedureFields(hold.target, ["dose", "site"]) &&
+    !hold.adviceOnly && !hold.calendarAdviceOnly && closed &&
+    hold.frame.predicate.semanticClass === "withhold-administration" &&
+    selectedActionOrigin(hold.frame) === selectedActionOrigin(action) &&
+    action.force === AdviceForce.Sequence && !action.polarity && !action.modality &&
+    (nominalSite?.role === AdviceArgumentRole.Object || nominalSite?.role === AdviceArgumentRole.Theme) &&
+    !nominalSite.relation && nominalSite.span?.end === action.span.end &&
+    nominalSite.span.start >= directives[0].head.end;
+  if (dose && !siteQualifiedDoseNoun) {
     // In an explicit prohibition the original comparative Amount remains
     // a signed argument. It can select its own Time without becoming an
     // exact Dose selector or an open calendar target.
@@ -5479,7 +5492,7 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
   if (pendingEnd === undefined && unboundWithholdingAction(action, hold)) {
     return withUnboundWithholdingTarget(target);
   }
-  if (!dose) {
+  if (!dose || siteQualifiedDoseNoun) {
     // The same authored incomplete interval selected by the original
     // withholding equation can cross its real independent boundary.
     // The receiver still chooses a compatible measured standing owner.
