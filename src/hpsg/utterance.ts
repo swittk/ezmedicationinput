@@ -25,7 +25,7 @@ import type { ProcedureAtomConstraint, ProcedureMethodConstraint } from "./proce
 import { completedProcedureScope, type ProcedureSequenceConstraint, type ProcedureSequenceMarkerConstraint } from "./procedure-sequence-domains";
 import type { IndependentActionSource, NativeUnificationSource } from "./unification";
 import { orderedRightOperands } from "./selected-operands";
-import { closedAuthoredAdministrationAdjunct, closedAuthoredQualifiedMaterial, boundProcedureAdvice, mannerBeforeSelectedSite, inheritsLocalProcedureScope, independentScopeOperand, timedFollowUp, procedureSequenceHead, hasSelectedQualifiedProduct, markedScheduleObservation, RepeatFields, guardedSequenceAdvice, directCourseResultRange, closedLiteralActionObject, closedInstructionEvent, closedProcedureActionObservation, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, measuredFollowUpAction, materialActivityAnchor, selectedMaterialActivityAnchor, measuredPreparationRecipient, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, type PreparedUnificationInput, scalarActivityTime, scalarAuthoredEventTime, scalarAuthoredEvent, scalarScopeConstraint, localScalarActionBinding, ownsPredicateNumericOperand, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, localCalendarExclusion } from "./guarded-directive-domains";
+import { closedAuthoredAdministrationAdjunct, closedAuthoredQualifiedMaterial, boundProcedureAdvice, mannerBeforeSelectedSite, inheritsLocalProcedureScope, independentScopeOperand, timedFollowUp, procedureSequenceHead, hasSelectedQualifiedProduct, markedScheduleObservation, RepeatFields, guardedSequenceAdvice, directCourseResultRange, closedLiteralActionObject, closedInstructionEvent, closedProcedureActionObservation, selectedProcedureStep, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, measuredFollowUpAction, materialActivityAnchor, selectedMaterialActivityAnchor, measuredPreparationRecipient, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, type PreparedUnificationInput, scalarActivityTime, scalarAuthoredEventTime, scalarAuthoredEvent, scalarScopeConstraint, localScalarActionBinding, ownsPredicateNumericOperand, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, localCalendarExclusion } from "./guarded-directive-domains";
 import { JoinedVector, SourceCursor, sourceLast, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } from "./evidence-history";
@@ -27561,6 +27561,7 @@ interface TerminalDirectiveObservation extends HpsgActiveConstraint {
   readonly postposedHold?: true;
   readonly independentAuthoredScope?: true;
   readonly stage: "terminal-directive-observation";
+  readonly selectedTransferDestination?: true;
   readonly independentAdvice?: true;
   readonly selectedAdministration?: ScalarAdministrationReceivingRead;
   readonly localProcedureActivity?: true;
@@ -28487,7 +28488,9 @@ function closedInstructionReceiving(context: HpsgClauseContext,
   // The sequence keeps its measured recipient. A closed step has no
   // medication port of its own, even when it contributes a local Site.
   if (source?.measuredProcedureStep && left.stage === "scalar-source") {
-    const local = left.source.measuredProcedureStep === "activity" && right.stage === "terminal-directive-observation";
+    const local = right.stage === "terminal-directive-observation" && (
+      left.source.measuredProcedureStep === "activity" ||
+      source.measuredProcedureStep === "activity" && left.source.measuredSupportVolume && right.selectedTransferDestination);
     if (local && !left.receiving) return null;
     const dose = left.receiving;
     if (dose?.kind === "scalar-administration" && dose.bound && dose.directiveClosed && dose.doseRange && !dose.guarded &&
@@ -33587,7 +33590,12 @@ export function utteranceCurrentQuery(
         currentImplicitThenMarker(sign) ?? currentTimeMarker(sign) ?? conditionalLinkObservation(sign) ?? currentDelimiter(sign) ??
         currentScalarSource(sign, context) ?? orderedMeasureObservation(sign) ?? authoredEvent ?? detachedAmountObservation(sign, context) ??
         observedTerminalDirective(sign, context) ?? currentBoundAmountOwner(context, sign);
-      if (lexical) return lexical;
+      if (lexical) {
+        if (lexical.stage === "terminal-directive-observation" &&
+            selectedProcedureStep(context, sign)?.selectedTransferDestination)
+          return { ...lexical, selectedTransferDestination: true, key: lexical.key + ":transfer-destination" };
+        return lexical;
+      }
       const reference = head.method?.doseReference;
       if (reference?.unit && !head.dose && !valence.prn && !cont.guard &&
           valence.instructionActions?.length === 1 && administration(sign) &&

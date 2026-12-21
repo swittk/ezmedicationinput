@@ -1665,6 +1665,8 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   /** One measured owner with a local Activity can receive a closed step
    * or its final located application. An operand supplies no Dose. */
   readonly measuredProcedureStep?: "activity" | "site" | "operand" | "follow-up";
+  readonly measuredSupportVolume?: true;
+  readonly selectedTransferDestination?: true;
   /** The selected Time and independent advice retain their original
    * host role; local Actions do not themselves create another Amount. */
   readonly scheduledWithAdvice?: "administration" | "modifier";
@@ -3737,6 +3739,13 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       action === binding.frame && action.args.some(arg => arg.role === AdviceArgumentRole.Destination &&
         arg.span?.end === pendingEnd))
     result = keepPreparedDestination(result, { stage: "head", owner: action.span, amount: binding.argument.span });
+  if (!guarded && action && binding?.frame === action && !binding.preparation &&
+      method?.supportVerb && selectedActionOwnsMethod(action, method) &&
+      head.dose && !head.dose.defaulted && !head.dose.unresolvedAmount &&
+      (head.dose.unit === "mL" || head.dose.unit === "L") && pendingStart === undefined && pendingEnd === undefined) {
+    const key = result.key + "|transfer-volume";
+    result = { ...result, measuredSupportVolume: true, key, countFreeKey: key };
+  }
   if (pendingCourseResult) {
     const key = result.key + "|pending-course-result:" + pendingCourseResult.start + ":" + pendingCourseResult.end;
     result = { ...result, pendingCourseResult, key, countFreeKey: key };
@@ -5727,11 +5736,15 @@ function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentA
 
 /** Only the actual closed, single-role directive can supply this argument.
  * A provisional head, a medication reference or a course Result cannot. */
-function selectedProcedureStep(context: HpsgClauseContext, sign: HpsgSign) {
+export function selectedProcedureStep(context: HpsgClauseContext, sign: HpsgSign) {
   if (sign.type !== "instruction-sign") return;
   const closed = closedProcedureActionObservation(sign, "selected-step", context);
-  if (closed) return measuredProcedureStep(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
+  if (!closed) return;
+  const value = measuredProcedureStep(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
     sign.synsem.cont.clauseKind, 1, closed.owned, false, sign.tokens.length, false), "operand");
+  if (sign.synsem.valence.instructionActions![0].args[0].role !== AdviceArgumentRole.Destination) return value;
+  const key = value.key + "|transfer-destination";
+  return { ...value, selectedTransferDestination: true as const, key, countFreeKey: key };
 }
 
 function measuredProcedureStep(value: ScalarUnificationConstraint, step: NonNullable<ScalarUnificationConstraint["measuredProcedureStep"]>) {
@@ -5773,6 +5786,13 @@ function measuredActionWithIndependentAdvice(a: IndependentActionInput, b: Indep
     const traits = site ? a.traits | SIGN_TRAIT_BITS.site | SIGN_TRAIT_BITS.complement : a.traits;
     return measuredProcedureStep(scalarConstraint(schema, traits, a.route, a.schedule, false, false,
       a.clause, a.members + 1, a.owned + b.owned, true, a.sourceWidth + b.sourceWidth, false), site ? "site" : "activity");
+  }
+  if (independentMeasuredRecipient(a) && a.measuredSupportVolume && a.schedule && !a.prn && !a.cycle && !a.signedNegative &&
+      b.kind === "scalar-unification" && b.measuredProcedureStep === "operand" && b.selectedTransferDestination) {
+    const schema = selectSchema(a.traits, b.traits, undefined, undefined, false);
+    if (schema?.construction.kind !== "procedure-sequence" || schema.construction.operation !== "unify") return;
+    return measuredProcedureStep(scalarConstraint(schema, a.traits, a.route, a.schedule, false, false,
+      a.clause, a.members + b.members, a.owned + b.owned, true, a.sourceWidth + b.sourceWidth, false), "activity");
   }
   // Only completeExplicitProhibition supplies this unmodified signed
   // Action. Its own negation cannot govern the preceding dose or cadence.

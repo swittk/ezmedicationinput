@@ -127,3 +127,22 @@ it.each([
     expect(formatSig(input, "long", { locale: "th" }).split(th)).toHaveLength(2);
   }
 });
+
+it("retains a transfer Destination and handling Site without relocating the measured Use", () => {
+  const source = "Use 2 mL in the morning and evening pour into a cup then wash the face";
+  const result = parseSig(source);
+  expect(result.meta.leftoverText).toBeFalsy();
+  const r6 = JSON.parse(JSON.stringify(result.fhirNext));
+  for (const view of [result.meta.canonical.course!, result.fhir, r6, toFhirR5Dosages(r6)]) {
+    const members = importCanonicalCourse(JSON.parse(JSON.stringify(view))).stages.flatMap(s => s.administrations);
+    expect(members).toHaveLength(1);
+    const [member] = members;
+    expect(member.syntax?.site).toBeUndefined();
+    expect(member.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "mL" });
+    expect(member.schedule?.recurrence?.anchors).toEqual(["MORN", "EVE"]);
+    const actions = member.syntax!.instructionGraph!.actions;
+    expect(actions.map(a => a.predicate.lemma)).toEqual(["pour", "wash"]);
+    expect(actions[0].args).toMatchObject([{ role: AdviceArgumentRole.Destination, text: "a cup" }]);
+    expect(actions[1].args).toMatchObject([{ role: AdviceArgumentRole.Site, text: "the face" }]);
+  }
+});
