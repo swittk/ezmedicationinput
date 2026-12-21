@@ -36,6 +36,7 @@ import { additionalDoseCoordinationAt, explicitDoseLexicalEnd, hasGovernedRouteA
 import { clockSeparatedMeasuredTimeStart, hasPrecedingMedicationAmount, incompleteClockRangeAt } from "./hpsg/quantity-lexicon";
 import { onsetArgument, cadenceTimeArgument, dependentRepeatLimit, isCadenceArgument, isRepeatOccurrence, isIndicatedRepeatEvent, isLocalRepeatEvent, repeatAccompaniment, repeatCourse } from "./hpsg/cadence-argument";
 import { maximumRangeAt, calendarDateSchedule, ordinalPeriodStageHeaderAt, treatmentRelativePeriodStartAt, coordinatedWeekdayTimeAt, cadenceBoundaryNominalAt, cadenceNominalEnd, closedCadenceNominalEnd, countFrequencyNominalAt, markedCountNominalAt, authoredOccurrenceMaximumAt, singleOccurrencePhraseAt, independentActivityMaximumAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, weeklyWeekdayFromSurface, weekdayNominalAt, closedWeekdayAdjunct, weekdayNominalPrefixAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt, elapsedQualifierClockEnd, timedQuantitySeparator } from "./hpsg/rules/timing-rules";
+import { governedWeekdayComplementEnd } from "./hpsg/timing-lexicon";
 import { licensesTrailingEventOffset } from "./hpsg/event-lexicon";
 import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, WORD_FREQUENCIES } from "./maps";
 import { isAdviceConditionCue } from "./advice-locale-adapter";
@@ -10420,6 +10421,19 @@ export function instructionActionLexicalCandidates(
                 measuredTimeBeforeEllipsis = left;
             }
           }
+        }
+        // Each measured Amount has its own complete registered Calendar
+        // complement. An opaque nominal of the first Method cannot claim the
+        // next Amount. The remaining-day value still resolves only in U.
+        if (next?.unit === primaryAmount.unit && right < end &&
+            definitionCanRepresentPrimaryAdministration(definition) &&
+            closedWeekdayAdjunct({ tokens: parts, options }, lead, index) &&
+            (closedWeekdayAdjunct({ tokens: parts, options }, right, end) ||
+              governedWeekdayComplementEnd(parts, right, end) === end) &&
+            registeredArgumentEnd(parts, lead + Number(relationHasGrammarFeature(leftRelation, "timeComplement")),
+              end, sourceText, options) <= index) {
+          end = index;
+          break;
         }
         if (next?.unit === primaryAmount.unit && EVERY_INTERVAL_TOKENS.has(key(parts[lead])) &&
             EVERY_INTERVAL_TOKENS.has(key(parts[right]))) {

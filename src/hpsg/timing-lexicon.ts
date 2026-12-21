@@ -2,8 +2,9 @@ import { mapPeriodUnitLabel, mapIntervalUnit, INTERVAL_UNIT_TOKENS_DATA, normali
 import { LexKind, type LexToken } from "../lexer/token-types";
 import { TIMING_ABBREVIATIONS } from "../maps";
 import { ParserState } from "../parser-state";
-import { EventTiming, FhirPeriodUnit } from "../types";
+import { AdviceRelation, EventTiming, FhirPeriodUnit } from "../types";
 import { COUNT_CONNECTOR_WORDS_DATA, CALENDAR_COMPLEMENT_DAY_MODIFIERS, CALENDAR_COMPLEMENT_DETERMINERS, CALENDAR_UNIVERSAL_DAY_QUANTIFIERS, COURSE_CONTINUATION_MODIFIERS, COURSE_INITIAL_MODIFIERS, COURSE_DURATION_UNITS, DURATION_LEAD_TOKENS, EVENT_ARTICLE_TOKENS, EVENT_OFFSET_ARTICLES, EVENT_OFFSET_UNRESOLVED_CONNECTORS, TEMPORAL_RELATION_LEAD_WORDS, AS_NEEDED_LEAD_PHRASES, coordinationConnectorKind, OCCURRENCE_COUNT_MODIFIERS, INSTRUCTION_DURATION_UNITS, normalizeTokenLower, doseRangeNumberAt, COUNT_MARKER_TOKENS_DATA, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA, FREQUENCY_CONNECTOR_WORDS_DATA, FREQUENCY_NUMBER_WORDS_DATA, FREQUENCY_SIMPLE_WORDS_DATA, FREQUENCY_TIMES_WORDS_DATA } from "./lexical-classes";
+import { resolveActionRelationSurface } from "../relation-terminology";
 import { HpsgScheduleFeature } from "./signature";
 
 export const EVERY_INTERVAL_TOKENS = EVERY_INTERVAL_TOKENS_DATA;
@@ -161,6 +162,13 @@ export function weekdayComplementNominalEnd(tokens: readonly LexToken[], start: 
   const modifierFirst = CALENDAR_COMPLEMENT_DAY_MODIFIERS.has(first) && mapIntervalUnit(second) === "d";
   const nounFirst = mapIntervalUnit(first) === "d" && CALENDAR_COMPLEMENT_DAY_MODIFIERS.has(second);
   return modifierFirst || nounFirst ? cursor + 2 : undefined;
+}
+
+/** The registered remaining-day nominal can consume its own Calendar governor. */
+export function governedWeekdayComplementEnd(tokens: readonly LexToken[], start: number, limit = tokens.length): number | undefined {
+  const token = tokens[start];
+  const relation = token && resolveActionRelationSurface(normalizeTokenLower(token));
+  return weekdayComplementNominalEnd(tokens, start + Number(relation === AdviceRelation.On || relation === AdviceRelation.In), limit);
 }
 
 /** A course licenses temporal units from the shared instruction vocabulary. */

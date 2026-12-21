@@ -47,7 +47,7 @@ import { hasDayOfWeekMeaning, hasPrnMeaning, hasSiteMeaningCandidate } from "../
 import { getDoseUnitKind, getQuantityDurationUnit, normalizeUnit } from "../../unit-lexicon";
 import { explicitDoseLexicalEnd } from "./core-rules";
 import { siteLexicalRule } from "./site-rules";
-import { weekdayComplementNominalEnd } from "../timing-lexicon";
+import { governedWeekdayComplementEnd } from "../timing-lexicon";
 import {
   HpsgClauseContext,
   isMedicationGuardMarker,
@@ -1282,10 +1282,7 @@ function clinicalRangeTokens(
  * @param start Optional preposition/determiner or first noun constituent.
  */
 function weekdayComplementReferenceAt(context: HpsgClauseContext, start: number) {
-  const token = context.tokens[start];
-  const relation = token && resolveActionRelationSurface(normalizeTokenLower(token));
-  const nominalStart = relation === AdviceRelation.On || relation === AdviceRelation.In ? start + 1 : start;
-  const end = weekdayComplementNominalEnd(context.tokens, nominalStart, context.limit);
+  const end = governedWeekdayComplementEnd(context.tokens, start, context.limit);
   if (end === undefined) return undefined;
   const tokens = tokensAvailable(context, start, end - start);
   if (!tokens) return undefined;
@@ -1310,6 +1307,7 @@ function weekdayComplementReferenceAt(context: HpsgClauseContext, start: number)
 export function weekdayComplementReferenceLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.schedule.weekdayComplementReference", (context, start) => {
     const sign = weekdayComplementReferenceAt(context, start);
+    if (sign) context.clinicalCache.weekdayComplementReference = true;
     return sign ? [sign] : [];
   });
 }

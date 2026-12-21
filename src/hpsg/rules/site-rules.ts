@@ -38,6 +38,7 @@ import { withMedicationSourceI18n } from "../../locale-detection";
 import { normalizeUnit } from "../../unit-lexicon";
 import {
   EVERY_INTERVAL_TOKENS,
+  governedWeekdayComplementEnd,
   FREQUENCY_NUMBER_WORDS,
   FREQUENCY_SIMPLE_WORDS,
   FREQUENCY_TIMES_WORDS,
@@ -1070,6 +1071,15 @@ function collectAnchoredSite(
         !inherited && !abbreviationCandidate && !resolved?.coding && !resolved?.definition &&
         !resolved?.nominalWording && !resolved?.siteI18n && !resolved?.spatialRelation && instructionSite?.role !== AdviceArgumentRole.Site)
       return signs;
+    // An opaque prefix of a registered remaining-day nominal is not a
+    // complete body part. Preserve all genuinely selected anatomical readings.
+    if (!declared && !inherited && !abbreviationCandidate && !resolved?.coding && !resolved?.definition &&
+        !resolved?.nominalWording && !resolved?.siteI18n && !resolved?.spatialRelation &&
+        instructionSite?.role !== AdviceArgumentRole.Site) {
+      const end = governedWeekdayComplementEnd(context.tokens, start, context.limit);
+      if (end && phraseTokens[phraseTokens.length - 1].sourceEnd < context.tokens[end - 1].sourceEnd &&
+          tokensAvailable(context, start, end - start)) return signs;
+    }
     // The governed unknown nominal remains a complete authored Site. Its
     // registered side can also select an anatomy from an actual conjunction.
     const lateral = !inherited && !abbreviationCandidate && !resolved?.coding && !resolved?.definition &&

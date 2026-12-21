@@ -153,7 +153,7 @@ import { emptyNegativeWithholding, WithholdingSources } from "./withholding-sour
 import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
 import { type AdviceArgument, AdviceArgumentRole, AdviceForce, type AdviceFrame, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, type TextRange } from "../types";
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
-import { continuedMeasureSource, displacedEventConflict, closedPositionNeeds,
+import { continuedMeasureSource, localWeekdayReference, displacedEventConflict, closedPositionNeeds,
   completeLocalUtterance, indicatedAdministrationHead, postposedLimitObservation, closedScopedInstruction, terminalInstructionBody, independentInstructionOperand, regimenAdjustmentObservation, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner, refinesClosedScheduleEvidence,
   independentWarningAdvice, sourceClosedProcedure, independentWarnings, independentWarningRecipient, selectedTimeDaughter, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
   sharedRecipientPosition, coordinatedPreparation, governedMannerOccurrence, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardedMemberDomains, admittedMeasuredMembers, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
@@ -13944,7 +13944,7 @@ function groundedSentenceRegion(
   adjustment?: LocalAdjustmentGround,
   positionChoice?: LocalPositionChoiceWitness,
   observeTime?: (time: LocalTimeWitness) => void,
-  complete?: { sign?: HpsgSign; resolvedTime?: TextRange; receives?: ReturnType<typeof selectedLocalConnectives>; publish?(sign: HpsgSign): void; attachedAdvice?(sign: HpsgSign): void }
+  complete?: { sign?: HpsgSign; resolvedTime?: TextRange; resolvedWeekdays?: TextRange; receives?: ReturnType<typeof selectedLocalConnectives>; publish?(sign: HpsgSign): void; attachedAdvice?(sign: HpsgSign): void }
 ): boolean {
   const { tokens } = context;
   if (start >= end) return false;
@@ -14177,8 +14177,10 @@ function groundedSentenceRegion(
       }
       // A remaining-day reference can only be local after a genuine
       // day domain and its explicit receiving coordination in this interval.
-      const localComplement = hasLocalReference && localDay && localDayConjunction &&
-        timing?.timingReference === "previous-weekday-complement";
+      const selectedDays = complete?.resolvedWeekdays, ownDays = timing?.sourceRanges?.[0];
+      const localComplement = timing?.timingReference === "previous-weekday-complement" &&
+        (hasLocalReference && localDay && localDayConjunction || witnessedLocal && selectedDays && ownDays &&
+          timing?.sourceRanges?.length === 1 && selectedDays.start <= ownDays.start && selectedDays.end === ownDays.end);
       const reference = head.method?.doseReference;
       // A reference with its exact Object already selected by this closed
       // signed Action is internal, not a separate cross-sentence dependency.
@@ -14605,6 +14607,16 @@ function measuredCoordinationNote(context: HpsgClauseContext, starts: LexicalBou
       actual.synsem.valence.instructions[0] === row) return actual;
 }
 
+/** Each selected named weekday comes from a constraint on this same member;
+ * a transferred or unresolved calendar is not an independent source. */
+function locallyNamedWeekdays(member: HpsgUtteranceMember): boolean {
+  const sched = member.synsem.head.schedule, span = member.sourceRange;
+  if (!sched?.dayOfWeek?.length || sched.timingReference || !sched.sourceRanges?.length ||
+      !sched.sourceRanges.every(r => span.start <= r.start && r.end <= span.end)) return false;
+  return sched.dayOfWeek.every(day => member.synsem.valence.temporal?.constraints?.some(c =>
+    (c.value.dayOfWeek?.indexOf(day) ?? -1) >= 0 && span.start <= c.sourceRange.start && c.sourceRange.end <= span.end));
+}
+
 /** Complete all independently grounded operands through their own
  * native rules; do not use a partial local proof to narrow the chart. */
 function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBoundaries) {
@@ -14620,11 +14632,17 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
   // measured Action; a delimiter without this witness never closes it.
   const referred = !boundaries && context.clinicalCache.scalarTimeReference && context.clinicalCache.explicitPhaseSequence &&
     authoredSentenceDelimiters(context, starts, false, true);
-  if (!boundaries && !referred) return;
-  const stops = boundaries ?? (referred ? referred.map(sign => sign.span.start) : []);
+  const calendar = !referred && !context.clinicalCache.explicitPhaseSequence &&
+    (context.clinicalCache.weekdayComplementReference || context.clinicalCache.explicitConjunction &&
+      starts[0]?.some(({ sign }) => sign?.synsem.head.method?.headClass === "administration" &&
+        sign.synsem.valence.instructionActions?.some(a => a.args.some(arg => arg.role === AdviceArgumentRole.Time &&
+          arg.relation === AdviceRelation.On)))) ? authoredSentenceDelimiters(context, starts, false, true) : undefined;
+  if (!boundaries && !referred && !calendar) return;
+  const sourceMarkers = referred || calendar;
+  const stops = boundaries ?? (sourceMarkers ? sourceMarkers.map(sign => sign.span.start) : []);
   const { limit } = context;
   const groups: HpsgSign[] = [], markers: HpsgSign[] = [];
-  let start = 0;
+  let start = 0, selectedCalendar = !boundaries && !!calendar;
   for (let i = 0; i <= stops.length; i++) {
     const end = stops[i] ?? limit;
     let local = measuredPhaseDomains({ ...context, limit: end }, starts, UTTERANCE_RULE, UNIFY_ADJACENT, start)?.product;
@@ -14635,6 +14653,17 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
         const edge = sole(starts[end - 1], candidate => terminalDelimiter(candidate) && candidate.span.end === end);
         if (edge) local = registeredNativeDaughter(UTTERANCE_RULE, context, note, edge);
       }
+    }
+    if (!local && calendar) {
+      const edge = end === limit && starts[end - 1]?.length === 1 ? starts[end - 1]![0].sign : undefined;
+      const terminal = edge && terminalDelimiter(edge) && edge.span.end === end ? edge : undefined;
+      const scope = { ...context, limit: terminal?.span.start ?? end };
+      const memberDomain = coordinatedDaughterDomains(scope, starts, UNIFY_ADJACENT, {
+        utterance: UTTERANCE_RULE, receive(sign) { local = sign; }
+      }, start);
+      local ??= memberDomain?.complete(UNIFY_ADJACENT, UTTERANCE_RULE);
+      if (terminal && local) local = registeredNativeDaughter(UTTERANCE_RULE, context, local, terminal);
+      selectedCalendar = true;
     }
     if (!local || local.span.start !== start || local.span.end !== end ||
         local.consumedTokenIndices.length !== end - start) return;
@@ -14647,39 +14676,53 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
           !localBinding || !previousTimeOfAmount(localBinding.argument)) return;
     }
     groups.push(local);
-    if (i < stops.length) markers.push(referred ? referred[i] : starts[end]![0].sign!);
+    if (i < stops.length) markers.push(!boundaries && sourceMarkers ? sourceMarkers[i] : starts[end]![0].sign!);
     start = end + 1;
   }
-  const joined = joinIndependentOperands(referred ? groups.slice() : groups, (left, i, right) => {
+  const joined = joinIndependentOperands(referred || selectedCalendar ? groups.slice() : groups, (left, i, right) => {
     const pending = registeredNativeDaughter(UTTERANCE_RULE, context, markers[i - 1], right);
     return pending && registeredNativeDaughter(UTTERANCE_RULE, context, left, pending);
   });
-  if (joined && referred) {
+  if (joined && (referred || selectedCalendar)) {
     const result = joined.synsem.cont.utterance;
     if (!result || result.pending || result.members.length !== groups.length * 2 ||
         result.links.length !== result.members.length - 1) return;
-    // Suffixes can keep their references open until the final ordered
-    // production. Only that actual resolution proves which prior supplied
-    // each unit/time. A closed prefix cannot certify another suffix.
+    // Suffixes can keep their references open until the final registered
+    // join. Verify each actual recipient, locally or explicitly authored
+    // antecedent, and the exterior link: a complete prefix alone cannot
+    // certify any other program's resolution.
     for (let i = 0; i < groups.length; i++) {
-      const group = groups[i], pair = group.synsem.cont.utterance!.members;
-      const first = result.members[2 * i], next = result.members[2 * i + 1];
-      const dose = next.synsem.head.dose, selected = dose && continuedMeasureSource(dose);
-      const local = pair[1].synsem.head.dose;
-      const bound = local && (continuedMeasureSource(local)?.local ?? local).actionBinding;
-      const reference = selected?.reference, ranges = reference?.sourceRanges, localLink = result.links[2 * i];
-      if (!bound || !dose?.unit || selected?.local.actionBinding?.argument !== bound.argument ||
-          selected.prior !== first.synsem.head.dose || first.synsem.head.dose !== pair[0].synsem.head.dose ||
+      const group = groups[i], local = group.synsem.cont.utterance;
+      if (!local || local.pending || local.members.length !== 2 || local.links.length !== 1) return;
+      const pair = local.members, first = result.members[2 * i], next = result.members[2 * i + 1];
+      const dose = next.synsem.head.dose, link = result.links[2 * i];
+      if (!dose?.unit || first.synsem.head.dose !== pair[0].synsem.head.dose ||
           !equalStructuredValues(first.sourceRange, pair[0].sourceRange) || !equalStructuredValues(next.sourceRange, pair[1].sourceRange) ||
-          reference?.timingReference !== "previous" || ranges?.length !== 1 || localLink.kind !== "sequence" ||
-          localLink.from !== 2 * i || localLink.to !== 2 * i + 1 || !localLink.phaseBoundary || localLink.implicit ||
-          !equalStructuredValues(localLink.sourceRange, group.synsem.cont.utterance!.links[0].sourceRange) ||
-          !groundedSentenceRegion(context, starts, group.span.start, group.span.end, true, true, true, true,
-            undefined, undefined, undefined, undefined, undefined, undefined, undefined, { sign: group, resolvedTime: ranges[0] })) return;
+          link.from !== 2 * i || link.to !== 2 * i + 1 || link.implicit ||
+          !equalStructuredValues(link.sourceRange, local.links[0].sourceRange)) return;
+      let resolvedTime: TextRange | undefined, resolvedWeekdays: TextRange | undefined;
+      if (referred) {
+        const selected = continuedMeasureSource(dose), amount = pair[1].synsem.head.dose;
+        const bound = amount && (continuedMeasureSource(amount)?.local ?? amount).actionBinding;
+        const reference = selected?.reference, ranges = reference?.sourceRanges;
+        if (!bound || selected?.local.actionBinding?.argument !== bound.argument || selected.prior !== first.synsem.head.dose ||
+            reference?.timingReference !== "previous" || ranges?.length !== 1 || link.kind !== "sequence" || !link.phaseBoundary) return;
+        resolvedTime = ranges[0];
+      } else {
+        if (link.kind !== "coordination" || link.phaseBoundary || !first.synsem.head.dose?.unit ||
+            dose !== pair[1].synsem.head.dose || !locallyNamedWeekdays(first)) return;
+        resolvedWeekdays = localWeekdayReference(first, next);
+        if (resolvedWeekdays ? next.sourceRange.start > resolvedWeekdays.start || resolvedWeekdays.end > next.sourceRange.end
+            : !locallyNamedWeekdays(pair[1]) || !locallyNamedWeekdays(next) ||
+              !equalStructuredValues(next.synsem.head.schedule, pair[1].synsem.head.schedule)) return;
+      }
+      if (!groundedSentenceRegion(context, starts, group.span.start, group.span.end, true, true, true, true,
+          undefined, undefined, undefined, undefined, undefined, undefined, undefined, { sign: group, resolvedTime, resolvedWeekdays,
+            receives: selectedCalendar ? selectedLocalConnectives(group) : undefined })) return;
       if (i) {
         const exterior = result.links[2 * i - 1], mark = markers[i - 1];
-        if (exterior.kind !== "independent" || !exterior.implicit || exterior.from !== 2 * i - 1 ||
-            exterior.to !== 2 * i || exterior.sourceRange.start !== mark.tokens[0].sourceStart ||
+        if (selectedCalendar && !terminalDelimiter(mark) || exterior.kind !== "independent" || !exterior.implicit ||
+            exterior.from !== 2 * i - 1 || exterior.to !== 2 * i || exterior.sourceRange.start !== mark.tokens[0].sourceStart ||
             exterior.sourceRange.end !== mark.tokens[mark.tokens.length - 1].sourceEnd) return;
       }
     }

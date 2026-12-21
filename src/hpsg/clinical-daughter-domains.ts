@@ -12,7 +12,7 @@ import { orderedRightOperands } from "./selected-operands";
 import { joinIndependentOperands } from "./closed-native-product";
 import { licensesTrailingEventOffset } from "./event-lexicon";
 import { type HpsgEventNominal, type HpsgEventSelection, admittedActivity, measuredClockOf, EVENT_CONSTITUENT_PHRASE_RULE, isCalendarGovernor, openEventDisplacement, sharedDaypartMeal, timedAccompaniment } from "./event-constituents";
-import { administrationRoutePort, anatomicalRecipientParts, completeIndication, closedCourseDurationAt, eventCalendarTargetMatches, closedMeasurementDaughter, markedAdjunctRule, parallelPositions, parallelMeasuredChoice, postposedNeed, scalarCountAt, selectedRouteDaughter, selectedTimeDaughter, selectsAnatomicalSite, terminalDelimiter } from "./utterance";
+import { administrationRoutePort, anatomicalRecipientParts, completeIndication, closedCourseDurationAt, eventCalendarTargetMatches, closedMeasurementDaughter, markedAdjunctRule, parallelPositions, parallelMeasuredChoice, postposedNeed, scalarCountAt, selectedRouteDaughter, selectedTimeDaughter, realizesWeekdayReference, selectsAnatomicalSite, terminalDelimiter } from "./utterance";
 import { isPerDoseMarker, mealTimingForRelation, normalizeTokenLower } from "./lexical-classes";
 import { uniqueIndependentMaximum, type HpsgChartProvisional } from "./chart";
 import { selectedMeasuredAmountNominal, unannotatedCoordinatedArgument, sourceEventMatches, sourceHasActionOrigin, retainedEvents } from "./action-binding";
@@ -1703,6 +1703,10 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
         } else if (sched.dayOfWeek) {
           if (days) return;
           days = true;
+        } else if (dose && !days && !time && !member.owner && marker && relation === "coordination" && members.length && calendar &&
+            sched.timingReference === "previous-weekday-complement") {
+          days = true;
+          time = actual;
         } else if (activity && time && !cadence && member.owner && dose &&
             time.span.end === actual.span.start && time.synsem.valence.temporal?.independentCadence &&
             !time.synsem.head.schedule?.when?.length && !time.synsem.head.schedule?.timeOfDay?.length) {
@@ -1934,6 +1938,22 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
           allClockArguments(time, ordered);
         let cursor = 0;
         for (;;) {
+          // Bare adjacent Days can be one selected calendar just as
+          // overtly conjoined Days can. Offer the actual nominal to the
+          // registered Day composition only when no competing row exists.
+          const bare = unify && dose && starts[at]?.length === 1 ? starts[at]![0].sign : undefined;
+          if (bare?.type === "schedule-sign" && bare.span.start === at && bare.span.end === at + 1 &&
+              !bare.synsem.head.method && !bare.synsem.head.dose && !bare.synsem.head.route &&
+              bare.span.end <= limit && !bare.warnings?.length && !bare.selectedScheduleDaughters?.length &&
+              !bare.synsem.nonlocal?.scopeRequirements?.length && bare.synsem.head.schedule?.dayOfWeek?.length === 1 &&
+              bare.synsem.valence.temporal?.constraints?.length === 1 && !bare.synsem.valence.temporal.constraints[0].owner) {
+            const grouped: HpsgSign | undefined = registeredNativeDaughter(unify!, context, actual, bare);
+            if (!grouped?.synsem.head.schedule?.dayOfWeek || grouped.synsem.cont.coordinationMarker) break;
+            groupedCalendar = true;
+            actual = grouped;
+            at = grouped.span.end;
+            continue;
+          }
           const marker = starts[at]?.find(d => d.sign?.type === "connector-sign" &&
             d.sign.synsem.cont.coordinationMarker?.coordination === "conjunction")?.sign;
           if (!marker || marker.warnings?.length || starts[at]?.some(({ sign }) => sign && sign !== marker &&
@@ -1941,7 +1961,21 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
           const row = starts[marker.span.end], next = row?.length === 1 && row[0].sign;
           if (!next || next.type !== "schedule-sign" || next.warnings?.length ||
               !next.synsem.head.schedule?.dayOfWeek?.length || next.span.end !== marker.span.end + 1) break;
-          if (marker.synsem.cont.instructionRelationMarkers?.length || next.selectedScheduleDaughters?.length ||
+          // A separator may also open a new phase. An actual lexical
+          // head can instead select both of these separate Day arguments;
+          // without both original incidences leave the separator open.
+          const competingLinks = marker.synsem.cont.instructionRelationMarkers;
+          if (competingLinks?.length) {
+            const selectsDay = (d: HpsgSign) => {
+              const day = d.synsem.head.schedule?.dayOfWeek, range = d.synsem.head.schedule?.sourceRanges;
+              return day?.length === 1 && range?.length === 1 && member.owner?.args.some(a =>
+                a.role === AdviceArgumentRole.Time && a.relation === AdviceRelation.On &&
+                a.normalized === day[0] && a.span?.start === range[0].start && a.span.end === range[0].end);
+            };
+            if (!unify || !dose || !marker.synsem.cont.coordinationMarker?.implicit ||
+                !competingLinks.every(link => link.implicit) || !selectsDay(actual) || !selectsDay(next)) break;
+          }
+          if (next.selectedScheduleDaughters?.length ||
               next.synsem.nonlocal?.scopeRequirements?.length || next.synsem.valence.temporal?.constraints?.some(c => c.owner)) break;
           if (!unify) {
             // A preceding Event or Clock can already have selected
@@ -5504,7 +5538,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
             return realizes(context, d.synsem, selected.synsem, member.owner, true, true, undefined, undefined, expected);
           }
           return realizes(context, d.synsem, selected.synsem, member.owner, true, true) ||
-            ownsAccompaniment(context, member, d, selected.synsem);
+            realizesWeekdayReference(selected, d) || ownsAccompaniment(context, member, d, selected.synsem);
         });
       }) && (!!begin || end !== limit || position + 1 === rows.length);
     }

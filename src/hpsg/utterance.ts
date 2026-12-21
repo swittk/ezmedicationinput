@@ -3581,6 +3581,35 @@ function sharePartitionClock(
   return inherited.synsem.valence.temporal?.clocks?.some(clock => clock.values[0] === selected) ? inherited : target;
 }
 
+// Keep the actual lexical reference and selected antecedents of the native
+// resolution. Observers must not recompute a day set from neighboring text.
+const resolvedCalendarSources = new WeakMap<HpsgScheduleFeature, {
+  reference: HpsgScheduleFeature; proofs: HpsgSign["evidence"]; antecedents: readonly HpsgUtteranceMember[]
+}>();
+
+export function realizesWeekdayReference(member: HpsgUtteranceMember, daughter: HpsgSign): boolean {
+  const source = daughter.synsem.head.schedule, actual = member.synsem.head.schedule;
+  if (daughter.type !== "schedule-sign" || source?.timingReference !== "previous-weekday-complement" ||
+      !source.sourceRanges?.length || Object.keys(source).some(k => k !== "timingReference" && k !== "sourceRanges") ||
+      !actual?.dayOfWeek?.length || actual.timingReference) return false;
+  const receipt = resolvedCalendarSources.get(actual);
+  return !!receipt && equalStructuredValues(source.sourceRanges, receipt.reference.sourceRanges) &&
+    daughter.evidence.some(e => receipt.proofs.indexOf(e) >= 0);
+}
+
+/** A repeated program can only be independent when the resolution actually
+ * consumed exactly this prior member, not another equal-valued weekday list. */
+export function localWeekdayReference(prior: HpsgUtteranceMember, target: HpsgUtteranceMember): TextRange | undefined {
+  const schedule = target.synsem.head.schedule;
+  const receipt = schedule && resolvedCalendarSources.get(schedule);
+  const selected = receipt?.antecedents[0];
+  if (receipt?.antecedents.length !== 1 || receipt.reference.sourceRanges?.length !== 1 || !selected ||
+      selected.synsem.head.dose !== prior.synsem.head.dose ||
+      !equalStructuredValues(selected.sourceRange, prior.sourceRange) ||
+      !equalStructuredValues(selected.synsem.head.schedule, prior.synsem.head.schedule)) return;
+  return receipt.reference.sourceRanges[0];
+}
+
 /** A remaining-day nominal refers to the preceding selected calendar component.
  * Independent punctuation can separate the reference from its antecedent; an
  * explicit sequence or choice does not supply an unambiguous calendar domain. */
@@ -3715,6 +3744,7 @@ function closeWeekdayComplementReferences(
     delete selected.timingReference;
     const original = memberSigns.get(target)!;
     const reference = original.evidence.filter(proof => (proof.scheduleFields?.indexOf("timingReference") ?? -1) >= 0);
+    resolvedCalendarSources.set(selected, { reference: schedule, proofs: reference, antecedents: domain });
     const tokenIndices: number[] = [];
     for (const proofs of [reference, evidence]) for (const proof of proofs)
       for (const token of proof.tokenIndices) tokenIndices.push(token);
