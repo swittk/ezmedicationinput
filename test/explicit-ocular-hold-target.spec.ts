@@ -33,6 +33,33 @@ describe("explicit quantified ocular withholding target", () => {
     }
     expect(JSON.stringify(parsed)).toBe(original);
   });
+  it.each([
+    ["hold 1 drop in the right eye", false],
+    ["hold 2 drops OD", true],
+  ] as const)("requires agreement with the authored amount and site: %s", (directive, unresolved) => {
+    const parsed = parseSig("Instill 1 drop OD BID and 1 drop OS BID for 5 days. If eye pain, " + directive + ".");
+    const warning = "Unresolved medication-condition target: confirm which administration the instruction refers to.";
+    expect(parsed.warnings.filter(value => value === warning)).toHaveLength(unresolved ? 1 : 0);
+    for (const input of [parsed.meta.canonical.course, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      for (const member of members) {
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "drop" });
+        expect(Boolean(member.predicate)).toBe(!unresolved && member.target?.text === "right eye");
+      }
+      for (const painful of [true, false]) {
+        const supply = () => calculateTotalUnits({ dosage: input, orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+          timeZone: "UTC", durationValue: 5, durationUnit: "d",
+          evaluateCondition: condition => evaluateMedicationCondition(condition, { "eye pain": painful })
+        });
+        if (unresolved && painful) {
+          expect(supply).toThrow(expect.objectContaining({ code: "condition-allocation-unresolved" }));
+        } else expect(supply()).toMatchObject({ totalUnits: painful ? 10 : 20, unit: "drop" });
+      }
+    }
+  });
+
   it.each(["Hold OD", "Hold 1 drop OD"])("does not infer a withholding regimen from standalone %s", source => {
     const parsed = parseSig(source), original = JSON.stringify(parsed);
     for (const input of [parsed.meta.canonical.course, JSON.parse(JSON.stringify(parsed.fhir)),

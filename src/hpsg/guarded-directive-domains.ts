@@ -5409,19 +5409,26 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
       key, countFreeKey: key };
   }
   const closed = selectedActionEnd(sign, action);
-  const nominalSite = action.args.length === 1 ? action.args[0] : undefined;
-  // A unit-only medication noun qualifies its original anatomical
-  // target; it is not an authored scalar Amount. Expose the original
-  // scope target only after its whole nominal and selected Site close.
-  const siteQualifiedDoseNoun = !!dose?.unit && onlyProcedureFields(dose, ["unit"]) &&
+  const nominalSite = action.args[0];
+  const followingSite = action.args.length === 2 ? action.args[1] : undefined;
+  const wholeSiteNominal = action.args.length === 1 && nominalSite?.span?.end === action.span.end;
+  const separateSite = dose?.value !== undefined && followingSite?.role === AdviceArgumentRole.Site &&
+    followingSite.coding?.code === hold.target.site?.coding?.code &&
+    followingSite.span?.end === action.span.end && nominalSite?.span &&
+    nominalSite.span.end <= followingSite.span.start;
+  // A closed medication noun can qualify the exact anatomy the
+  // original withholding daughter selected. Neither the Site nor its
+  // unit-only or measured Dose may be reapplied as an independent fact.
+  const siteQualifiedDoseNoun = !!dose?.unit && onlyProcedureFields(dose, ["unit", "value"]) &&
+    (dose.value === undefined || Number.isFinite(dose.value) && dose.value > 0) &&
     Boolean(hold.target.site?.coding?.code) && onlyProcedureFields(hold.target, ["dose", "site"]) &&
     !hold.adviceOnly && !hold.calendarAdviceOnly && closed &&
     hold.frame.predicate.semanticClass === "withhold-administration" &&
     selectedActionOrigin(hold.frame) === selectedActionOrigin(action) &&
     action.force === AdviceForce.Sequence && !action.polarity && !action.modality &&
     (nominalSite?.role === AdviceArgumentRole.Object || nominalSite?.role === AdviceArgumentRole.Theme) &&
-    !nominalSite.relation && nominalSite.span?.end === action.span.end &&
-    nominalSite.span.start >= directives[0].head.end;
+    !nominalSite.relation && (wholeSiteNominal || separateSite) &&
+    nominalSite.span && nominalSite.span.start >= directives[0].head.end;
   if (dose && !siteQualifiedDoseNoun) {
     // In an explicit prohibition the original comparative Amount remains
     // a signed argument. It can select its own Time without becoming an
