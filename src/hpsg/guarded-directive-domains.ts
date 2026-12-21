@@ -7351,14 +7351,16 @@ function terminalRinseStep(value: ProcedureSequenceConstraint): boolean {
 }
 
 /** A closed procedure exposes its authored boundary to a measured peer.
- * A leading Then without coordination remains an explicit phase, not a
- * candidate for the sibling's action-coordination construction. */
+ * An independent implicit boundary can retain a closed nominal as advice.
+ * A leading explicit Then still belongs to the separate phase construction. */
 function independentProcedureBoundary(value: ProcedureSequenceInputConstraint | undefined) {
   if (value?.kind !== "procedure-sequence" || value.method.kind !== "absent-method" || value.events || value.rows ||
       value.marker?.relation !== AdviceRelation.Then) return;
   if (value.markerSide === "trailing" && (value.siteMembers || value.serial) &&
       value.sourceEnd <= value.marker.sourceStart ||
-      value.markerSide === "leading" && value.serial && !value.siteMembers && value.marker.coordinates &&
+      value.markerSide === "leading" && !value.siteMembers &&
+      (value.marker.coordinates && value.serial || !value.marker.coordinates && value.marker.implicit &&
+       value.members === 1 && value.first.localNominalAdvice) &&
       value.marker.sourceEnd <= value.sourceStart) return value.marker;
 }
 
@@ -9108,7 +9110,19 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       const proceduralPeer = appointment ?? (marker && (first ?
         marker.sourceEnd <= context.tokens[_split].sourceStart : context.tokens[_split - 1].sourceEnd <= marker.sourceStart)
         ? sequence : undefined);
-      if (proceduralPeer && independentMeasuredRecipient(measured)) {
+      // A local nominal with its own closed Object stays advice after
+      // the selected medication. An independent source delimiter is not
+      // an implicit coordinator and cannot discharge a missing Amount.
+      const nominalAdvice = !first && marker?.implicit && !marker.coordinates;
+      const scopedMeasured = nominalAdvice && measured.kind === "scalar-unification" &&
+        measured.scopeCoordination === "target" && measured.schedule && measured.members === 1 &&
+        !measured.directiveScope && !measured.preparationBinding && !measured.signedNegative &&
+        measured.pendingStart === undefined && measured.pendingEnd === undefined &&
+        (measured.traits & SIGN_TRAIT_BITS.dose) !== 0 && (measured.traits & SIGN_TRAIT_BITS["administration-head"]) !== 0
+        ? measured : undefined;
+      const selectedRecipient = independentMeasuredRecipient(measured) ? measured : scopedMeasured;
+      if (proceduralPeer && selectedRecipient) {
+        const measured = selectedRecipient;
         const procedureTraits = proceduralPeer.traits | (marker?.coordinates ? SIGN_TRAIT_BITS["marked-action"] : 0);
         const original = selectSchema(first ? procedureTraits : measured.traits, first ? measured.traits : procedureTraits,
           undefined, undefined, false);

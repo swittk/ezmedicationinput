@@ -12,7 +12,7 @@ import { compileDaughterPlan } from "./daughter-relation";
 import { calendarPositions, governedWeekdays } from "./calendar-position-domains";
 import { EVENT_CONSTITUENT_PHRASE_RULE, isCalendarGovernor, selectedLeadingEventDisplacement } from "./event-constituents";
 import { selectedUnitPeriod } from "./quantity-lexicon";
-import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
+import { getMedicationInstructionAction, resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { ownsSealedIndication } from "./sealed-indication";
 import { selectedEventInterval } from "./directive-domains";
 import { implicitCoordinationDelimiter, unlocatedCleansingAction } from "./action-scope";
@@ -21,7 +21,7 @@ import { completeClosedNativeProduct, joinIndependentOperands, joinLinkedOperand
 import { equalSynsemMeaning } from "./native-relation-admission";
 import { equalStructuredValues } from "../stable-structure";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, type AdviceFrame } from "../types";
-import { selectedMeasuredComplement, selectedTimeAction, selectActionArguments, publishSelectedActionOccurrences, unannotatedCoordinatedArgument, directIngestionObject, intrinsicActionDirective, selectedActionOwnsMethod, selectedPreparedUseImmediateArgument, selectedReciprocalPreparation, selectedSiteOwnerView } from "./action-binding";
+import { selectedMeasuredComplement, selectedTimeAction, selectActionArguments, publishSelectedActionOccurrences, unannotatedCoordinatedArgument, directIngestionObject, intrinsicActionDirective, selectedActionOwnsMethod, selectedPreparedUseImmediateArgument, selectedReciprocalPreparation, selectedSiteOwnerView, selectedLexicalActionDefinition } from "./action-binding";
 import { prepareInstructionCandidates } from "./procedural-context";
 import { selectedDirectiveClosure } from "./unification";
 import { frameActionDefinition } from "../instruction-graph-ownership";
@@ -3118,6 +3118,7 @@ export interface ProcedureSequenceBoundary {
   readonly nonfinite: boolean;
   readonly cleansing: boolean;
   readonly terminalRinse?: boolean;
+  readonly localNominalAdvice?: true;
   /** Original singleton boundary observation. The selected path and its
    * positions are carried separately by the whole producing interface. */
   readonly technique: IndependentActionTechnique;
@@ -3204,7 +3205,7 @@ function sparseProcedureTraits(method: ProcedureMethodInterface, rows: number, m
 function sparseBoundaryKey(value: ProcedureSequenceBoundary): string {
   return [value.actionStart, value.actionEnd, value.originStart, value.originEnd,
     value.headStart, value.headEnd, value.activityForm, Number(value.nonfinite),
-    Number(value.cleansing), Number(!!value.terminalRinse), value.technique.key].join(":");
+    Number(value.cleansing), Number(!!value.terminalRinse), value.technique.key, Number(!!value.localNominalAdvice)].join(":");
 }
 
 // The receiving production distinguishes zero, one, an exact pair,
@@ -3275,11 +3276,19 @@ export function procedureSequenceConstraint(context: HpsgClauseContext, sign: Hp
   const method = procedureMethodInterfaceIndex(context).native(undefined);
   const traits = signTraits(sign);
   if (traits !== sparseProcedureTraits(method, 0)) return;
+  const argument = frame.args.length === 1 ? frame.args[0] : undefined;
+  // The extra source port belongs to a caller-selected lexical definition
+  // and its complete uncoded Object. The stock head keeps its existing
+  // Time, ordering, and follow-on receivers, even when its code collides.
+  const selected = context.options?.instructionActionMap && selectedLexicalActionDefinition(frame);
+  const localNominalAdvice = selected && selected !== getMedicationInstructionAction(selected.code) &&
+    argument?.role === AdviceArgumentRole.Object && argument.span?.end === frame.span.end &&
+    !hasAdviceArgumentFacts(argument) && !argument.medicationReferenceI18n && !argument.administrationSiteReference ? true : undefined;
   const boundary: ProcedureSequenceBoundary = {
     actionStart: frame.span.start, actionEnd: frame.span.end,
     originStart: origin.span.start, originEnd: origin.span.end,
     headStart: directive.head.start, headEnd: directive.head.end, activityForm: directive.activityForm,
-    nonfinite: false, cleansing: unlocatedCleansingAction(frame), terminalRinse: terminalRinseAction(frame), technique: action.technique
+    nonfinite: false, cleansing: unlocatedCleansingAction(frame), terminalRinse: terminalRinseAction(frame), localNominalAdvice, technique: action.technique
   };
   return sparseProcedureConstraint({
     type: sign.type, traits, members: 1, directives: 1, rows: 0, events: 0, relations: 0,
