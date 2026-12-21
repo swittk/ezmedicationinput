@@ -14,7 +14,9 @@ it.each([
   if (th) expect(formatSig(parsed.fhir, "long", { locale: "th" })).toContain(th);
   for (const original of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext,
     toFhirR5Dosages(parsed.fhir, parsed.course)]) {
-    const rows = importCanonicalCourse(JSON.parse(JSON.stringify(original))).stages.flatMap(s => s.administrations);
+    const { stages } = importCanonicalCourse(JSON.parse(JSON.stringify(original)));
+    expect(stages).toHaveLength(1);
+    const rows = stages[0].administrations;
     expect(rows).toHaveLength(1);
     const row = rows[0];
     expect(row.syntax?.instructionGraph?.actions?.find(a => a.predicate.lemma === "avoid")?.args[0])
