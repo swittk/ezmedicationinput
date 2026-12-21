@@ -351,6 +351,9 @@ export interface HpsgClauseContext extends HpsgChartContext {
     /** Starts admitted by a registered signed coordination and its authored
      * Action extent. A candidate port, not a polarity assignment. */
     signedCoordinationIncoming?: ReadonlySet<number>;
+    /** Known authored OR after exact locally cadenced signed source.
+     * Admission nominates; the registered compound still selects owners. */
+    signedCadenceLinks?: { governors: Map<number, Set<number>>; incoming: Set<number> };
     /** Open signed-compilation candidates; not a proof against independent scope. */
     compatibleSignedIncoming?: ReadonlySet<number>;
     scopedSignedRoots?: ReadonlySet<number>;

@@ -48,7 +48,7 @@ import { factorNativeOperands, completeClosedNativeProduct, joinIndependentOpera
 import { independentNestedProcedureEvent } from "./operand-closure";
 import { procedureSequenceConstraint, procedureSequenceMarkerConstraint, type ProcedureSequenceConstraint, type ProcedureSequenceMarkerConstraint, incidentActivity, measuredSupport, selectedActivity, sole, preparedRecipientDomains, preparedApplicationProduct, preparedProcedureProduct, procedureSequenceDomains, scheduledProcedureRoot, serialProcedureCoverage, anchoredSiteCoverage } from "./procedure-sequence-domains";
 import { referencedContinuationProduct } from "./reference-continuation";
-import { SignedTimeScopeRole, RepeatMarker, RepeatAnchor, RepeatModifier, positionedRepeatAmountUnit, guardedDirectiveDomains, postposedConditionDomains, independentActionConstraint, markedIndependentActionConstraint, implicitThenConstraint, scalarScopeConstraint, signedLocalAdjunctOperand, completeExplicitProhibition, closedSignedSequenceRoles, type MarkedIndependentActionConstraint, independentActionProduction } from "./guarded-directive-domains";
+import { SignedTimeScopeRole, RepeatMarker, RepeatAnchor, RepeatModifier, positionedRepeatAmountUnit, guardedDirectiveDomains, postposedConditionDomains, independentActionConstraint, markedIndependentActionConstraint, implicitThenConstraint, scalarScopeConstraint, signedLocalAdjunctOperand, completeExplicitProhibition, signedClockArgumentOwner, signedLocalCadenceSource, closedSignedSequenceRoles, type MarkedIndependentActionConstraint, independentActionProduction } from "./guarded-directive-domains";
 import { completeSelectedActivityCover, directiveDomains, measuredProcedurePair, selectedDirectiveDomains, selectedSiteRepeat } from "./directive-domains";
 import { displacedTime, calendarPositions, calendarPositionAt, positionTimeAt, governedWeekdayOperand, calendarPositionDomains, calendarPositionRoot, composeCalendarPositions } from "./calendar-position-domains";
 import { ownsSealedIndication } from "./sealed-indication";
@@ -21239,6 +21239,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     let applicationMarkers: { start: number; end: number } | undefined;
     let finalAmountStart: number | undefined;
     let signedEnds: Set<number> | undefined, signedIncoming: Set<number> | undefined;
+    let signedCadenceLinks: HpsgClauseContext["clinicalCache"]["signedCadenceLinks"];
     let scopedSignedRoots: Set<number> | undefined;
     let positionedWithholdRenderings: Map<number, HpsgSign[]> | undefined;
     let compatibleEnds: Set<number> | undefined, compatibleIncoming: Set<number> | undefined;
@@ -21431,6 +21432,26 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
             if (end !== undefined && end >= sign.span.end) {
               if (narrow) (signedEnds ??= new Set()).add(end);
               if (compatible) (compatibleEnds ??= new Set()).add(end);
+              if (explicit && sign.span.end === end && signedClockArgumentOwner(sign)) {
+                // Index the actual original signed source beside its local
+                // cadence and overt OR. Do not assemble or select peers here.
+                for (const entry of starting(end) ?? []) {
+                  if (entry.agendaIndex >= limit) break;
+                  const cadence = entry.sign;
+                  if (cadence?.type !== "schedule-sign") continue;
+                  for (const offer of starting(cadence.span.end) ?? []) {
+                    if (offer.agendaIndex >= limit) break;
+                    const next = offer.sign, marker = next?.synsem.cont.coordinationMarker;
+                    if (next?.type !== "connector-sign" || marker?.coordination !== "disjunction" ||
+                        marker.implicit || !marker.sourceRange || !signedLocalCadenceSource(context, cadence)) continue;
+                    const links = signedCadenceLinks ??= { governors: new Map(), incoming: new Set() };
+                    let origins = links.governors.get(cadence.span.end);
+                    if (!origins) links.governors.set(cadence.span.end, origins = new Set());
+                    origins.add(start);
+                    links.incoming.add(next.span.end);
+                  }
+                }
+              }
             }
           }
         }
@@ -21585,6 +21606,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     context.clinicalCache.lexicalAmountAlternativeEnds = alternativeAmountEnds;
     context.clinicalCache.lexicalCompanionTimeEnds = times;
     context.clinicalCache.signedCoordinationIncoming = signedIncoming;
+    context.clinicalCache.signedCadenceLinks = signedCadenceLinks;
     context.clinicalCache.compatibleSignedIncoming = compatibleIncoming;
     context.clinicalCache.scopedSignedRoots = scopedSignedRoots;
     context.clinicalCache.positionedWithholdRenderings = positionedWithholdRenderings;

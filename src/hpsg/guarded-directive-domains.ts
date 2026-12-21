@@ -5555,13 +5555,21 @@ export function completeExplicitProhibition(sign: HpsgSign): number | undefined 
 
 /** A surfaced Point can select this signed Action; it has no executable
  * schedule and does not manufacture a withholding dose or a PRN receiver. */
-function signedClockArgumentOwner(sign: HpsgSign, scalar?: ScalarUnificationConstraint): ScalarUnificationConstraint | undefined {
+export function signedClockArgumentOwner(sign: HpsgSign, scalar?: ScalarUnificationConstraint): ScalarUnificationConstraint | undefined {
   if (sign.synsem.head.method || sign.synsem.head.route) return;
   const owned = completeExplicitProhibition(sign);
   if (owned === undefined) return;
   return clockSourceRole(scalar ?? scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
     sign.synsem.cont.clauseKind, 1, owned, true, sign.tokens.length, false, undefined, undefined,
     "target", true), "signed-recipient");
+}
+
+/** Expose the exact original recurrence port while lexical sources still
+ * cannot select their actual signed receiving Action. */
+export function signedLocalCadenceSource(context: HpsgClauseContext, sign: HpsgSign): boolean {
+  if (sign.type !== "schedule-sign") return false;
+  const source = scalarScopeConstraint(sign, context.options, context);
+  return source?.kind === "scalar-unification" && source.procedureCadence === "operand";
 }
 
 function signedAlternativeScope(value: ScalarUnificationConstraint,
@@ -5624,7 +5632,8 @@ function signedPeerAdmission(sign: HpsgSign, frame: AdviceFrame, context?: HpsgC
   if (!certified && !ordinary && !optional) return;
   const directlyGoverned = previous && actionValencesEndingAtSource(context, previous.sourceEnd).some(({ frame }) =>
     explicitNegativeGovernor(frame));
-  const ordinaryAdmission = ordinary && (directlyGoverned || context.clinicalCache.signedCoordinationIncoming?.has(sign.span.start));
+  const ordinaryAdmission = ordinary && (directlyGoverned || context.clinicalCache.signedCoordinationIncoming?.has(sign.span.start) ||
+    operator === "disjunction" && context.clinicalCache.signedCadenceLinks?.incoming.has(sign.span.start));
   if (!certified && !ordinaryAdmission && !optional) return;
   return { role: directlyGoverned ? "action" as const : "peer" as const, certified, tail: list?.opaqueEnd,
     optional: !certified && !ordinaryAdmission && optional };
@@ -5727,6 +5736,12 @@ function signedExplicitPeer(sign: HpsgSign, context: HpsgClauseContext | undefin
     })) return;
   }
   if (frame.polarity === AdvicePolarity.Negate) {
+    // A separately signed peer keeps its original measured source; the
+    // marked left Action supplies neither its polarity nor its recurrence.
+    if (operator === "disjunction" && context?.clinicalCache.signedCadenceLinks?.incoming.has(sign.span.start) &&
+        scalar?.measuredProhibition && scalar.directiveScope === "target" && scalar.pendingEnd === undefined &&
+        selectedDirectiveClosure(sign).closed)
+      return signedAlternativeScope(scalar, "explicit-peer");
     const owned = completeExplicitProhibition(sign);
     if (owned === undefined) return;
     const peer = signedAlternativeScope(scalarConstraint(sign.type, signTraits(sign), false, false,
@@ -6181,7 +6196,8 @@ function prohibitedModifier(left: ScalarConstraintFields, right: ScalarConstrain
   if (target.displacedClock === "signed-recipient") return clockSourceRole(result, "signed-argument");
   const measuredProhibition = (target.measuredProhibition ?? ProhibitionSlot.Head) | slot;
   const key = result.key + "|measured-prohibition:" + measuredProhibition;
-  return { ...result, measuredProhibition, key, countFreeKey: key };
+  const measured = { ...result, measuredProhibition, key, countFreeKey: key };
+  return target.signedAlternative === "explicit-peer" ? signedAlternativeScope(measured, "explicit-peer") : measured;
 }
 
 /** Carry the existence of a selected Position, never a target allocation.
@@ -11874,7 +11890,9 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         // The generic signed argument also represents a fronted Clock.
         // Preserve the actual recurrence proof at the receiving boundary.
         const closed = prohibitedModifier(a, b, a, ProhibitionSlot.Time);
-        return closed && procedureCadenceState(closed, "bound");
+        if (!closed) return;
+        const followed = context.clinicalCache.signedCadenceLinks?.governors.get(end)?.has(start);
+        return procedureCadenceState(followed ? signedAlternativeScope(closed, "governor") : closed, "bound");
       }
       if (a.kind === "scalar-unification" && a.displacedClock === "point" &&
           b.kind === "scalar-unification" && (receivesProhibitionModifier(b) || b.displacedClock === "signed-recipient" || receivesSharedSignedClock(b)))
