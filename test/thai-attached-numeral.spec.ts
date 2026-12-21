@@ -250,3 +250,43 @@ it("keeps the iteration mark on its registered word and requires a unit for an a
     for (const { members } of readings(source)) expect(members[0].schedule?.recurrence).toBeUndefined();
   }
 });
+
+it.each([
+  ["กลั้นหายใจไว้10 วินาที", "หายใจไว้", "10 วินาที", { value: 10, unit: "s" }],
+  ["กลั้นหายใจไว้ 10 วินาที", "หายใจไว้", "10 วินาที", { value: 10, unit: "s" }],
+  ["กลั้นหายใจไว้๑๐ วินาที", "หายใจไว้", "๑๐ วินาที", { value: 10, unit: "s" }],
+  ["กลั้นหายใจไว้5-10 วินาที", "หายใจไว้", "5-10 วินาที", { range: { low: 5, high: 10 }, unit: "s" }],
+  ["กลั้นหายใจ10 วินาที", "หายใจ", "10 วินาที", { value: 10, unit: "s" }],
+  ["Hold your breath for 10 seconds", "your breath", "for 10 seconds", { value: 10, unit: "s" }]
+] as const)("keeps the breath object and the hold duration separate in %s", (source, object, text, quantity) => {
+  const span = (part: string) => ({ start: source.indexOf(part), end: source.indexOf(part) + part.length });
+  for (const { members } of readings(source)) {
+    expect(members).toHaveLength(1);
+    expect(members[0].syntax?.instructionGraph?.actions).toMatchObject([{ predicate: { lemma: "hold" }, args: [
+      { role: "object", conceptId: "breath", text: object, span: span(object) },
+      { role: "duration", text, quantity, span: span(text) }
+    ] }]);
+    expect(members[0].schedule?.recurrence).toBeUndefined();
+  }
+});
+
+it("retains twice-daily actuations alongside the breath hold", () => {
+  const from = "2027-01-04T00:00:00Z";
+  for (const { input, members } of readings("สูดพ่น 2 กด วันละ 2 ครั้ง กลั้นหายใจไว้10 วินาที")) {
+    expect(members).toMatchObject([{ method: { text: "Inhale" }, amounts: [{ quantity: { value: 2, unit: "actuation" } }],
+      schedule: { recurrence: { frequency: 2, period: 1, periodUnit: "d" } },
+      syntax: { instructionGraph: { actions: [{ predicate: { lemma: "hold" }, args: [
+        { role: "object", conceptId: "breath" }, { role: "duration", quantity: { value: 10, unit: "s" } }
+      ] }] } } }]);
+    expect(calculateTotalUnits({ dosage: input, orderedAt: from, from, timeZone: "UTC",
+      durationValue: 7, durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: 28, unit: "actuation" });
+  }
+});
+
+it("retains negative force and restricts the boundary to the full breath expression", () => {
+  for (const { members } of readings("ห้ามกลั้นหายใจไว้10 วินาที")) {
+    expect(members[0].syntax?.instructionGraph?.actions).toMatchObject([{ predicate: { lemma: "hold" },
+      polarity: "negate", args: [{ conceptId: "breath" }, { role: "duration", quantity: { value: 10, unit: "s" } }] }]);
+  }
+  expect(lexInput("ปิดตาไว้5 นาที").some(t => t.value === 5 || t.canonical === "breath")).toBe(false);
+});
