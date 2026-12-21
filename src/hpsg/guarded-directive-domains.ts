@@ -3235,13 +3235,6 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
         pending = argument;
         pendingIndex = i;
       }
-      if (!pending && pendingMealState) {
-        // The only unresolved tail beyond this sign is its qualified
-        // material companion. Keep the measured head open for that
-        // original unowned Event instead of requiring another Time.
-        requiresEventTail = true;
-        continue withholding;
-      }
       // A governed recipient can exhaust the frame's authored arguments
       // before its ordinary Clock/Course daughters have combined. Both
       // original readings remain on the same Action until they do.
@@ -3267,6 +3260,13 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
           hold.target.dose &&
           selectedActionOrigin(head.dose.actionBinding.administration ?? head.dose.actionBinding.frame) === selectedActionOrigin(action) &&
           head.dose.actionBinding.argument.span?.end === end) continue;
+      // Once the measured head has taken its Time, its remaining
+      // companion needs the original Event. The Amount itself stays
+      // open above for the Method's own nominal and manner daughters.
+      if (!pending && pendingMealState) {
+        requiresEventTail = true;
+        continue withholding;
+      }
       // The authored duration at the head of an uncodable bounded Event
       // is a source argument, not a treatment Course.
       if (!guarded && context && binding && !binding.preparation && hold.target.dose &&
