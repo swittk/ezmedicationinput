@@ -649,7 +649,8 @@ export function calendarPositionRoot(context: HpsgClauseContext, starts: Daughte
 export function composeCalendarPositions(context: HpsgClauseContext, starts: Daughters,
   administration: HpsgSign, positions: NonNullable<ReturnType<typeof calendarPositions>>, dose: HpsgDoseFeature,
   adjacent: HpsgPhraseRule<HpsgClauseContext>, event: HpsgPhraseRule<HpsgClauseContext>,
-  utterance: HpsgPhraseRule<HpsgClauseContext>): HpsgSign | undefined {
+  utterance: HpsgPhraseRule<HpsgClauseContext>,
+  bindFirst?: (local: HpsgSign) => HpsgSign | undefined): HpsgSign | undefined {
   const combineAdjacent = orderedRightOperands(adjacent, context, "ordinal").combine;
   const combineEvent = orderedRightOperands(event, context, "ordinal").combine;
   const combineUtterance = orderedRightOperands(utterance, context, "ordinal").combine;
@@ -684,6 +685,7 @@ export function composeCalendarPositions(context: HpsgClauseContext, starts: Dau
     let local: HpsgSign | undefined = first;
     if (!root) local = combineAdjacent(administration, first);
     local = local && combineAdjacent(local, second);
+    if (!root && local && bindFirst) local = bindFirst(local);
     if (!local) return;
     if (root) {
       const tail = combineUtterance(positions.members[i - 1].link!, local);
@@ -695,15 +697,27 @@ export function composeCalendarPositions(context: HpsgClauseContext, starts: Dau
   // First retain the authored ordered positions of this one projecting
   // administration. Its selected Need can then scope that complete group
   // by the same utterance rule as any other immediately adjacent adjunct.
-  if (root && positions.indication) root = combineUtterance(root, positions.indication);
-  const final = positions.indication && positions.indication.span.end < context.limit
-    ? positions.indication.span.end : positions.final;
+  // A prepared consumer can leave its Course open until the complete
+  // projected alternative decides the scope. Use the same registered
+  // utterance adjunct as the authored terminal modifier.
+  const course = bindFirst && positions.duration, extension = course || positions.indication;
+  if (root && extension) root = combineUtterance(root, extension);
+  const final = extension && extension.span.end < context.limit ? extension.span.end : positions.final;
   if (root && final) {
     const punctuation = starts[final]?.find(({ sign }) => sign?.span.end === context.limit &&
       sign.synsem.cont.instructionRelationMarkers?.[0]?.implicit)?.sign;
     root = punctuation && combineUtterance(root, punctuation);
   }
-  return root && positions.owns(root, dose, true) ? root : undefined;
+  if (!root || !positions.owns(root, dose, true)) return;
+  if (course) {
+    const bound = course.synsem.valence.temporal!.durations![0], authored = course.synsem.head.schedule!;
+    for (const { synsem: sem } of root.synsem.cont.utterance!.members) {
+      const actual = sem.head.schedule!;
+      if (actual.duration !== authored.duration || actual.durationUnit !== authored.durationUnit ||
+          !actual.sourceRanges?.some(r => r.start === bound.sourceRange.start && r.end === bound.sourceRange.end)) return;
+    }
+  }
+  return root;
 }
 
 /** The position can select a Clock or a single event anchor.

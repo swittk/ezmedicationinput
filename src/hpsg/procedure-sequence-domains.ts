@@ -2700,6 +2700,48 @@ export function preparedApplicationProduct(context: HpsgClauseContext, starts: I
   const measured = ownAmount && measuredAt(start, stop);
   const site = ownAmount ? undefined : sole(starts[method.span.end], sign => !!sign.synsem.valence.site?.range);
   const useHead = site ? plan.combine(method, site) : undefined;
+  const preparedDose = preparation.synsem.head.dose!;
+  function locusOf(use: HpsgSign) {
+    const locus = selectedSiteOwnerView(use.synsem.valence);
+    if (!locus.site || !locus.tail || !locus.ownerAtTail || selectedActionOrigin(locus.tail) !== consumer) return;
+    for (const { action } of support)
+      if (!selectedReciprocalPreparation(action, locus.tail, locus.site, use.synsem.head.dose)) return;
+    return locus.site;
+  }
+  function bindUse(use: HpsgSign, precedent: HpsgSign, edge: HpsgSign) {
+    // An intervening procedure carries the preparation on its original
+    // registered link; it does not contribute another Amount.
+    let left = precedent;
+    for (const member of support) {
+      const marked = plan.combine(member.link, member.sign);
+      const result = marked && plan.combine(left, marked);
+      const transported = result?.synsem.head.dose?.actionBinding;
+      if (!result || transported?.argument !== prepArgument || transported.administration) return;
+      left = result;
+    }
+    const marked = plan.combine(edge, use);
+    let root = marked && plan.combine(left, marked);
+    if (!root && !support.length && !lead && edge.synsem.cont.instructionRelationMarkers![0].implicit &&
+        original.args.some(argument => argument.role === AdviceArgumentRole.Destination && !!argument.span)) {
+      const join = orderedRightOperands(utterance, context, "port").combine;
+      const pending = join(edge, use);
+      const linked = pending && join(left, pending), value = linked?.synsem.cont.utterance;
+      if (value && !value.pending && value.members.length === 1 && !value.links.length && !value.adjuncts?.length)
+        root = selectedUtteranceClauseSigns(linked)?.[0];
+    }
+    if (root && lead && leadLink) {
+      const head = plan.combine(lead, leadLink);
+      const tail = plan.combine(leadLink, root);
+      root = (head && plan.combine(head, root)) ?? (tail && plan.combine(lead, tail));
+    }
+    return root;
+  }
+  if (!ownAmount && useHead) {
+    const precedent = preparation, edge = link;
+    const calendar = preparedCalendarCourse(context, starts, useHead, consumer, preparedDose,
+      local => locusOf(local) ? bindUse(local, precedent, edge) : undefined, adjacent, utterance);
+    if (calendar) return calendar;
+  }
   const cutoff = useHead ? exactSourceTokenIndex(context.tokens, "ends", consumer.span.end) + 1 : 0;
   const hold = cutoff && cutoff < stop ? selectedMarkedWeekdayHold(context, starts, cutoff, adjacent) : undefined;
   const signedChoice = hold && useHead &&
@@ -2716,41 +2758,13 @@ export function preparedApplicationProduct(context: HpsgClauseContext, starts: I
   if (!use || use.span.end !== stop || use.synsem.cont.utterance ||
       calendar && !ownsPreparedTiming(calendar.phrase, use.synsem)) return;
   const useEvidence = use, useMeaning = useEvidence.synsem;
-  const locus = selectedSiteOwnerView(useMeaning.valence);
-  if (!locus.site || !locus.tail || !locus.ownerAtTail || selectedActionOrigin(locus.tail) !== consumer) return;
-  for (const { action } of support)
-    if (!selectedReciprocalPreparation(action, locus.tail, locus.site, useMeaning.head.dose)) return;
-  // Only now can an intervening procedure carry a preparation. Use its
-  // actual registered links instead of treating a signed support as a Dose.
-  let left = preparation;
-  for (const member of support) {
-    const marked = plan.combine(member.link, member.sign);
-    const result = marked && plan.combine(left, marked);
-    const transported = result?.synsem.head.dose?.actionBinding;
-    if (!result || transported?.argument !== binding.argument || transported.administration) return;
-    left = result;
-  }
-  const marked = plan.combine(link, use);
-  let root = marked && plan.combine(left, marked);
-  if (!root && !support.length && !lead && link.synsem.cont.instructionRelationMarkers![0].implicit &&
-      original.args.some(argument => argument.role === AdviceArgumentRole.Destination && !!argument.span)) {
-    const join = orderedRightOperands(utterance, context, "port").combine;
-    const pending = join(link, use);
-    const linked = pending && join(left, pending), value = linked?.synsem.cont.utterance;
-    if (value && !value.pending && value.members.length === 1 && !value.links.length && !value.adjuncts?.length)
-      root = selectedUtteranceClauseSigns(linked)?.[0];
-  }
-  if (!root) return;
-  if (lead && leadLink) {
-    const head = plan.combine(lead, leadLink);
-    const tail = plan.combine(leadLink, root);
-    root = (head && plan.combine(head, root)) ?? (tail && plan.combine(lead, tail));
-  }
+  const siteWitness = locusOf(use);
+  if (!siteWitness) return;
+  const authoredSite = siteWitness, root = bindUse(use, preparation, link);
   if (!root || root.span.start !== 0 || root.span.end !== stop || root.consumedTokenIndices.length !== stop ||
       root.synsem.cont.utterance || root.warnings?.length || root.synsem.nonlocal?.scopeRequirements?.length) return;
   const leadOwner = lead && selectedActionOrigin(lead.synsem.valence.instructionActions![0]);
-  const recipientDose = ownAmount ? useMeaning.head.dose : preparation.synsem.head.dose;
-  const authoredSite = locus.site;
+  const recipientDose = ownAmount ? useMeaning.head.dose : preparedDose;
   function owns(value: HpsgSynsem, projected?: { when: readonly EventTiming[]; held?: AdviceFrame }) {
     const dose = value.head.dose, amount = dose?.actionBinding, actual = selectedSiteOwnerView(value.valence);
     const actualSite = projected ? value.valence.site : actual.site;
@@ -2804,6 +2818,51 @@ export function preparedApplicationProduct(context: HpsgClauseContext, starts: I
       owns(members?.members[0].synsem ?? finished.synsem)) return finished;
 }
 
+/** Both transfer orders select the same scope: first close the real
+ * Clock+Day on the consuming Method, then transfer the Amount before
+ * the original Calendar choice carries its single shared Course. */
+function preparedCalendarCourse(context: HpsgClauseContext, starts: Inventory, head: HpsgSign,
+  consumer: AdviceFrame, amount: NonNullable<HpsgSynsem["head"]["dose"]>, bind: (local: HpsgSign) => HpsgSign | undefined,
+  adjacent: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>) {
+  const last = context.limit - 1;
+  const closing = sole(starts[last], sign => sign.span.end === context.limit && terminalDelimiter(sign));
+  // The exact selected consumer closes at the terminal boundary. An
+  // earlier prepared course in a longer program is not this terminal
+  // product; don't read its Calendar candidates again to discover that.
+  if (consumer.span.end !== context.tokens[(closing?.span.start ?? context.limit) - 1]?.sourceEnd) return;
+  const site = head.synsem.valence.site;
+  const times = consumer.args.filter(a => a.role === AdviceArgumentRole.Time && !!a.span);
+  const duration = consumer.args.find(a => a.role === AdviceArgumentRole.Duration);
+  if (!times.length || !duration && !site || consumer.args.length !== times.length + Number(!!duration) + Number(!!site)) return;
+  if (site && (!site.actionOwner || selectedActionOrigin(site.actionOwner) !== consumer)) return;
+  const positions = calendarPositions(context, starts, head.span.end, {
+    requireDisjoint: true, allowExtension: true, administration: true, sharedGovernor: true,
+    preparedTimes: times.map(a => a.span!), terminalBoundary: true
+  });
+  const course = positions?.duration;
+  const source = course?.synsem.valence.temporal?.durations?.[0]?.sourceRange;
+  if (!positions?.alternative || positions.shared || positions.mixed || positions.indication || !course || !source ||
+      duration && (duration.span?.start !== source.start || duration.span.end !== source.end)) return;
+  let opening: HpsgSign | undefined;
+  const result = composeCalendarPositions(context, starts, head, positions, amount, adjacent,
+    EVENT_CONSTITUENT_PHRASE_RULE, utterance, local => opening = bind(local));
+  const original = opening?.synsem.valence.instructionActions, binding = amount.actionBinding;
+  if (!result || result.warnings?.length || !closedRoot(result, context.limit) || !original?.length || !binding) return;
+  for (const { synsem } of result.synsem.cont.utterance!.members) {
+    const selected = synsem.head.dose?.actionBinding, actual = synsem.valence.instructionActions;
+    if (!selected?.administration || selected.argument !== binding.argument ||
+        selectedActionOrigin(selected.administration) !== consumer || selectedActionOrigin(selected.frame) !== selectedActionOrigin(binding.frame) ||
+        actual?.length !== original.length) return;
+    for (let i = 0; i < actual.length; i++) {
+      if (selectedActionOrigin(actual[i]) !== selectedActionOrigin(original[i])) return;
+    }
+    const local = synsem.valence.site;
+    if (site && (!local?.actionOwner || selectedActionOrigin(local.actionOwner) !== consumer ||
+        !equalStructuredValues(local.range, site.range) || !equalStructuredValues(local.coding, site.coding))) return;
+  }
+  return result;
+}
+
 export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inventory,
   adjacent: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>,
   measuredAt: (start: number, end: number) => { end: number; assemble(): HpsgSign | undefined } | undefined,
@@ -2832,6 +2891,18 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
       if (joined) return joined;
     }
     const times = initial.consumer.args;
+    if (times.some(a => a.role === AdviceArgumentRole.Duration || a.role === AdviceArgumentRole.Site)) {
+      const plan = qualifiers ??= orderedRightOperands(adjacent, context, "port");
+      const site = sole(starts[initial.head.span.end], sign => sign.type === "site-sign" && !!sign.synsem.valence.site?.range);
+      const head = site ? plan.combine(initial.head, site) : initial.head;
+      if (head) {
+        const calendar = preparedCalendarCourse(context, starts, head, initial.consumer, initial.dose, local => {
+          const marked = plan.combine(initial.preparation, initial.edge);
+          return marked && plan.combine(marked, local);
+        }, adjacent, utterance);
+        if (calendar) return calendar;
+      }
+    }
     if (times.length >= 2 && times.every(a => a.role === AdviceArgumentRole.Time && !!a.span)) {
       const positions = calendarPositions(context, starts, initial.head.span.end, {
         requireDisjoint: true, allowExtension: true, administration: true, sharedGovernor: true,
