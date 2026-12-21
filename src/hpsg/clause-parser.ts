@@ -154,7 +154,7 @@ import { emptyNegativeWithholding, WithholdingSources } from "./withholding-sour
 import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
 import { type AdviceArgument, AdviceArgumentRole, AdviceForce, type AdviceFrame, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, type TextRange } from "../types";
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
-import { continuedMeasureSource, localWeekdayReference, displacedEventConflict, closedPositionNeeds,
+import { independentlyPositionedMeasuredPair, continuedMeasureSource, localWeekdayReference, displacedEventConflict, closedPositionNeeds,
   completeLocalUtterance, indicatedAdministrationHead, postposedLimitObservation, closedScopedInstruction, terminalInstructionBody, independentInstructionOperand, regimenAdjustmentObservation, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner, refinesClosedScheduleEvidence,
   independentWarningAdvice, sourceClosedProcedure, independentWarnings, independentWarningRecipient, selectedTimeDaughter, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
   sharedRecipientPosition, coordinatedPreparation, governedMannerOccurrence, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardReadings, guardedMemberDomains, admittedMeasuredMembers, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
@@ -15252,6 +15252,7 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
   const { limit } = context;
   const groups: HpsgSign[] = [], markers: HpsgSign[] = [];
   let start = 0, selectedCalendar = !boundaries && !!calendar;
+  let enclosedProducts = 0;
   for (let i = 0; i <= stops.length; i++) {
     const end = stops[i] ?? limit;
     let local = measuredPhaseDomains({ ...context, limit: end }, starts, UTTERANCE_RULE, UNIFY_ADJACENT, start)?.product;
@@ -15265,16 +15266,36 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
         if (edge) local = registeredNativeDaughter(UTTERANCE_RULE, context, operand, edge);
       }
     }
-    if (!local && calendar) {
+    // If the original local coordination already provides two separately
+    // measured and scheduled commands, its actual daughters can supply the
+    // previously certified sentence. A bare concurrent Amount cannot.
+    let measuredNominal = false;
+    if (!local && !calendar && boundaries && !context.clinicalCache.explicitPhaseSequence) {
+      for (let at = start; at < end && !measuredNominal; at++) for (const { sign } of starts[at] ?? []) {
+        if (sign && sign.span.end <= end && sign.synsem.head.dose?.actionBinding?.nominal) { measuredNominal = true; break; }
+      }
+    }
+    if (!local && (calendar || measuredNominal)) {
       const edge = end === limit && starts[end - 1]?.length === 1 ? starts[end - 1]![0].sign : undefined;
       const terminal = edge && terminalDelimiter(edge) && edge.span.end === end ? edge : undefined;
       const scope = { ...context, limit: terminal?.span.start ?? end };
       const memberDomain = coordinatedDaughterDomains(scope, starts, UNIFY_ADJACENT, {
-        utterance: UTTERANCE_RULE, receive(sign) { local = sign; }
+        utterance: UTTERANCE_RULE, selectedAmount: measuredNominal ? SELECTED_AMOUNT_DAUGHTER_RULE : undefined, receive(sign) { local = sign; }
       }, start);
       local ??= memberDomain?.complete(UNIFY_ADJACENT, UTTERANCE_RULE);
+      if (!calendar) {
+        const actual = local?.synsem.cont.utterance;
+        const pair = local && selectedUtteranceClauseSigns(local);
+        const link = actual?.links.length === 1 && actual.links[0];
+        if (!local || !pair || pair.length !== 2 || !pair[0] || !pair[1] || !link ||
+            link.kind !== "coordination" || !link.implicit || link.phaseBoundary ||
+            !independentlyPositionedMeasuredPair(pair[0], pair[1]) ||
+            !groundedSentenceRegion(context, starts, start, scope.limit, true, true, true, true,
+              undefined, undefined, undefined, undefined, undefined, undefined, undefined, { sign: local })) return;
+        enclosedProducts++;
+      }
       if (terminal && local) local = registeredNativeDaughter(UTTERANCE_RULE, context, local, terminal);
-      selectedCalendar = true;
+      selectedCalendar ||= !!calendar;
     }
     if (!local || local.span.start !== start || local.span.end !== end ||
         local.consumedTokenIndices.length !== end - start) return;
@@ -15290,10 +15311,33 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
     if (i < stops.length) markers.push(!boundaries && sourceMarkers ? sourceMarkers[i] : starts[end]![0].sign!);
     start = end + 1;
   }
-  const joined = joinIndependentOperands(referred || selectedCalendar ? groups.slice() : groups, (left, i, right) => {
+  const joined = joinIndependentOperands(referred || selectedCalendar || enclosedProducts ? groups.slice() : groups, (left, i, right) => {
     const pending = registeredNativeDaughter(UTTERANCE_RULE, context, markers[i - 1], right);
     return pending && registeredNativeDaughter(UTTERANCE_RULE, context, left, pending);
   });
+  if (joined && enclosedProducts) {
+    const program = joined.synsem.cont.utterance;
+    if (!program || program.pending || enclosedProducts !== groups.length || program.links.length !== 2 * groups.length - 1) return;
+    let index = 0;
+    for (let i = 0; i < groups.length; i++) {
+      const group = groups[i].synsem.cont.utterance;
+      const original = group?.links[0], internal = program.links[index];
+      if (!group || group.pending || !original || internal?.kind !== original.kind || internal.implicit !== original.implicit ||
+          internal.phaseBoundary !== original.phaseBoundary || internal.from !== index || internal.to !== index + 1 ||
+          !equalStructuredValues(internal.sourceRange, original.sourceRange)) return;
+      for (const source of group.members) {
+        const member = program.members[index++];
+        if (!member || member.synsem !== source.synsem || !equalStructuredValues(member.sourceRange, source.sourceRange)) return;
+      }
+      if (i < markers.length) {
+        const link = program.links[index - 1], mark = markers[i];
+        if (!link || !terminalDelimiter(mark) || link.kind !== "independent" || !link.implicit ||
+            link.from !== index - 1 || link.to !== index || link.sourceRange.start !== mark.tokens[0].sourceStart ||
+            link.sourceRange.end !== mark.tokens[mark.tokens.length - 1].sourceEnd) return;
+      }
+    }
+    if (index !== program.members.length) return;
+  }
   if (joined && (referred || selectedCalendar)) {
     const result = joined.synsem.cont.utterance;
     if (!result || result.pending || result.members.length !== groups.length * 2 ||

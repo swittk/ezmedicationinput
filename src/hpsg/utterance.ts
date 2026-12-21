@@ -59,7 +59,7 @@ import { measuredModalRepeat, isDirectElapsedRepeat, isElapsedRepeatReference } 
 import { readDefaultSymptomDefinition } from "../symptom-terminology";
 import { acceptsElidedRepeatDose, isRepeatedAdministrationAction, isMedicationWithholdingHeadCandidate } from "../instruction-action-terminology";
 import { buildTranslationPrimitiveElement } from "../fhir-translations";
-import { argumentEventTiming, codingEquivalent, frameActionDefinition, isClockTimeArgument,
+import { argumentContainsAmountOccurrence, argumentEventTiming, codingEquivalent, frameActionDefinition, isClockTimeArgument,
   isSupplementalHydrationInstruction } from "../instruction-graph-ownership";
 import { bilateralBodySiteTargets } from "../body-site-target";
 import { DEFAULT_UNIT_BY_NORMALIZED_FORM, DEFAULT_UNIT_BY_ROUTE } from "../maps";
@@ -8485,6 +8485,41 @@ function terminalAdministrationInstruction(sign: HpsgSign, after = 0): boolean {
     row.evidence?.some(e => e.spans.some(span => after <= span.start && span.end === sourceRange(sign).end)));
 }
 
+/** A separately measured product can select a local Clock or recurrence.
+ * Its measured material belongs to the same occurrence as its own Amount;
+ * an untimed beverage or an accompaniment has no independent position. */
+function scheduledMeasuredNominal(sign: HpsgSign, wantNominal: boolean): boolean {
+  const s = sign.synsem, { head, valence, cont } = s;
+  const binding = head.dose?.actionBinding, method = head.method;
+  const action = binding?.frame, amount = binding?.argument, noun = binding?.nominal;
+  const positions = head.schedule?.sourceRanges, timing = positions?.length === 1 && positions[0];
+  if (!action || !amount?.span || !method?.sourceRange || !timing || action.force !== AdviceForce.Sequence ||
+      action.polarity || action.modality || action.span.start !== sourceRange(sign).start ||
+      !selectedActionOwnsMethod(action, method) || !independentlyScheduledRecipient(s) ||
+      valence.prn || valence.site || cont.clinicalAdjunct || cont.condition || cont.guard || cont.utterance ||
+      valence.instructionActions?.length !== 1 || selectedActionOrigin(valence.instructionActions[0]) !== selectedActionOrigin(action) ||
+      binding.preparation || binding.administration || method.requiresPreparation || method.doseReference ||
+      !!noun !== wantNominal || amount.span.end > timing.start || timing.end !== sourceRange(sign).end ||
+      !selectedDirectiveClosure(sign).closed) return false;
+  if (noun && (noun.role !== AdviceArgumentRole.Object && noun.role !== AdviceArgumentRole.Substance ||
+      !!noun.relation || !noun.span || noun.span.end > timing.start || !argumentContainsAmountOccurrence(noun, amount))) return false;
+  if (valence.temporal?.clocks?.length === 1) {
+    const clock = valence.temporal.clocks[0];
+    return !!clock.owner && selectedActionOrigin(clock.owner) === selectedActionOrigin(action) &&
+      clock.selectedScope === "administration" && clock.sourceRange.start === timing.start && clock.sourceRange.end === timing.end;
+  }
+  const recurrence = valence.temporal?.recurrenceRanges;
+  return !!valence.temporal?.independentCadence && recurrence?.length === 1 && recurrence[0].start === timing.start &&
+    recurrence[0].end === timing.end && action.span.end <= timing.start;
+}
+
+export function independentlyPositionedMeasuredPair(first: HpsgSign, second: HpsgSign): boolean {
+  return !!(first.synsem.head.dose?.actionBinding?.nominal || second.synsem.head.dose?.actionBinding?.nominal) &&
+      first.synsem.head.method?.verb !== second.synsem.head.method?.verb &&
+      (scheduledMeasuredNominal(first, false) && scheduledMeasuredNominal(second, true) ||
+       scheduledMeasuredNominal(first, true) && scheduledMeasuredNominal(second, false));
+}
+
 /** A selected administration owns its postposed instruction up to the
  * next measured command. Its neighbor's Time or predicate belongs to
  * the neighbor, even when the first Amount has no schedule of its own. */
@@ -8492,6 +8527,7 @@ function distinctMeasuredCommands(first: HpsgSign, from: TextRange, second: Hpsg
   const prior = measuredAdministrationOwner(first.synsem), next = measuredAdministrationOwner(second.synsem);
   if (!prior || !next || prior === next || prior.modality || next.modality ||
       first.synsem.head.dose?.actionBinding?.preparation || second.synsem.head.dose?.actionBinding?.preparation) return false;
+  if (independentlyPositionedMeasuredPair(first, second)) return true;
   return guarded && independentlyScheduledRecipient(first.synsem) ||
     terminalAdministrationInstruction(first, from.end) && (guarded || independentlyScheduledRecipient(second.synsem));
 }
