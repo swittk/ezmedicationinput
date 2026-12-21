@@ -38,3 +38,19 @@ it("does not let the transfer swallow an independent measured successor", () => 
     expect(rows[1].schedule?.recurrence).toBeUndefined();
   }
 });
+
+it("retains the original cadence warning and two genuine consumer alternatives", () => {
+  const input = "ละลายยา 1 เม็ดในน้ำวันเว้นวัน แล้วดื่มตอนเช้าหรือก่อนนอน";
+  expect(parseSig(input).warnings).toContain("Avoid ambiguous timing abbreviation QOD.");
+  for (const view of roundTrips(input)) {
+    const rows = importCanonicalCourse(view).stages[0].administrations;
+    expect(rows.map(row => row.schedule?.recurrence?.anchors)).toEqual([["MORN"], ["HS"]]);
+    expect(rows[0].choice?.groupId).toBeDefined();
+    expect(rows[0].choice?.groupId).toBe(rows[1].choice?.groupId);
+    expect(rows[0].choice?.branchId).not.toBe(rows[1].choice?.branchId);
+    for (const row of rows) {
+      expect(row.schedule?.recurrence).toMatchObject({ period: 2, periodUnit: "d" });
+      expect(row.syntax?.instructionGraph?.primaryOwnership).toMatchObject({ dose: { actionIndex: 0 }, administrationActionIndex: 1 });
+    }
+  }
+});

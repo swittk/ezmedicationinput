@@ -1376,7 +1376,8 @@ function preparedTransfer(context: HpsgClauseContext, starts: Inventory, leading
       if (recipient && owner && !owner.args.some(a => a.role === AdviceArgumentRole.Amount)) {
         const local = orderedRightOperands(adjacent, context, "port").combine(preparation, cadence);
         const actual = local?.synsem.head.dose?.actionBinding;
-        if (local && !local.warnings?.length && actual && !actual.administration &&
+        if (local && equalStructuredValues(local.warnings ?? [], cadence.warnings ?? []) &&
+            actual && !actual.administration &&
             actual.argument === binding.argument && selectedActionOrigin(actual.frame) === preparer &&
             ownsPreparedTiming(cadence, local.synsem)) {
           preparation = local;
@@ -1973,7 +1974,9 @@ function preparedIngestion(context: HpsgClauseContext, starts: Inventory,
   const object = overt?.synsem.valence.instructionActions![0].args.find(a => a.role === AdviceArgumentRole.Object);
   const body = reference.span.end;
   if (overt && (!object?.span || object.span.end !== context.tokens[body - 1].sourceEnd)) return;
-  const first = sole(starts[body], s => s.type === "event-complement-phrase" && s.synsem.head.schedule?.when?.length === 1);
+  const first = sole(starts[body], s => s.type === "event-complement-phrase" && s.synsem.head.schedule?.when?.length === 1) ??
+    (priorCadence && sole(starts[body], s => s.type === "schedule-sign" && s.synsem.head.schedule?.when?.length === 1 &&
+      !!selectedEventPart(starts, s)));
   const bareTimedRecipient = !!priorCadence && !object && !consumer.args.length && consumer.predicate.semanticClass === "ingest";
   if (!first && !bareTimedRecipient &&
       (!object || !directIngestionObject(reference.type, reference.tokens[reference.tokens.length - 1].sourceEnd,
@@ -2030,7 +2033,8 @@ function preparedIngestion(context: HpsgClauseContext, starts: Inventory,
   const closing = stop < end ? sole(starts[stop], terminalDelimiter) : undefined;
   if ((closing?.span.end ?? stop) !== end || consumer.span.end !== context.tokens[stop - 1].sourceEnd) return;
   for (let i = start; i < end; i++) for (const { sign } of starts[i] ?? []) {
-    if (!sign || sign.span.end > end || sign.warnings?.length || sign.synsem.nonlocal?.scopeRequirements?.length) return;
+    if (!sign || sign.span.end > end || sign !== priorCadence && sign.warnings?.length ||
+        sign.synsem.nonlocal?.scopeRequirements?.length) return;
     const { head: h, valence: v } = sign.synsem;
     if (v.instructionCondition || v.prn || v.instructionWithholding?.length ||
         h.dose?.actionBinding && h.dose.actionBinding.argument !== binding.argument &&
@@ -2046,12 +2050,13 @@ function preparedIngestion(context: HpsgClauseContext, starts: Inventory,
     route: reference.synsem.head.route };
   const source = signedPreparation(context, starts, transfer, adjacent);
   if (!source) return;
-  let phrase = members[0];
+  let phrase = first && (first.type === "event-complement-phrase" ? first : selectedEventPart(starts, first));
+  if (first && !phrase) return;
   for (let i = 1; i < members.length; i++) {
     const link = connectors[i - 1];
     const time = members[i];
     const next = time.type === "event-complement-phrase" ? time : selectedEventPart(starts, time);
-    const group = next && extendSelectedTime(combineEvent ??= orderedRightOperands(EVENT_CONSTITUENT_PHRASE_RULE, context, "ordinal").combine, phrase, link, next);
+    const group = phrase && next && extendSelectedTime(combineEvent ??= orderedRightOperands(EVENT_CONSTITUENT_PHRASE_RULE, context, "ordinal").combine, phrase, link, next);
     if (!group) return;
     phrase = group;
   }
@@ -2059,12 +2064,15 @@ function preparedIngestion(context: HpsgClauseContext, starts: Inventory,
   // discharge its own Duration. An overt Object binds first.
   const combineAdjacent = orderedRightOperands(adjacent, context, "ordinal").combine;
   const marked = combineAdjacent(source, edge);
-  let use = marked && (first ? combineAdjacent(reference, phrase) : reference);
+  let use = marked && (phrase ? combineAdjacent(reference, phrase) : reference);
   if (use && !overt && duration) use = combineAdjacent(use, duration);
   let full = marked && use && combineAdjacent(marked, use);
   if (full && overt && duration) full = combineAdjacent(full, duration);
   const root = full && closing ? orderedRightOperands(utterance, context, "ordinal").combine(full, closing) : full;
-  if (!root || root.warnings?.length || root.span.start !== start || root.span.end !== end || root.consumedTokenIndices.length !== end - start) return;
+  // The existing cadence advisory is carried with its actual source,
+  // never suppressed or used to license a different warned daughter.
+  if (!root || !equalStructuredValues(root.warnings ?? [], priorCadence?.warnings ?? []) ||
+      root.span.start !== start || root.span.end !== end || root.consumedTokenIndices.length !== end - start) return;
   const u = root.synsem.cont.utterance;
   if (u && (u.pending || u.members.length !== 1)) return;
   const s = u ? u.members[0].synsem : root.synsem;
@@ -2075,10 +2083,10 @@ function preparedIngestion(context: HpsgClauseContext, starts: Inventory,
     } else if (ref || s.valence.instructionActions?.[1]?.args.some(a => a.role === AdviceArgumentRole.Object)) return false;
     if (!first) return (bareTimedRecipient && !!time && !time.when?.length && !time.timeOfDay?.length ||
         !time || !!duration && !time.when && !time.period && !time.frequency) && ownsPreparedProcedure(s, receipt);
-    const left = first.synsem.head.schedule!;
+    const recurrence = priorCadence?.synsem.head.schedule ?? first.synsem.head.schedule!;
     const event = s.cont.eventSelections?.find(e => e.start === body && e.end === at &&
       e.coordination === kind && e.owner && selectedActionOrigin(e.owner) === consumer);
-    if (!time || time.period !== left.period || time.periodUnit !== left.periodUnit ||
+    if (!time || time.period !== recurrence.period || time.periodUnit !== recurrence.periodUnit ||
         !time.sourceRanges?.some(r => r.start === context.tokens[body].sourceStart &&
           r.end === context.tokens[at - 1].sourceEnd) ||
         !event || event.daughters.length !== members.length) return false;
