@@ -4100,7 +4100,7 @@ function measuredWeekdayComplement(starts: LexicalBoundaries, start: number, end
 /** Recover the actual terminal withholding origin, authored delimiter,
  * and the boundary of its conditional or calendar daughter. This does
  * not infer which administration the restriction modifies. */
-function sourceTerminalRestriction(context: HpsgClauseContext, starts: LexicalBoundaries, named = false) {
+function sourceTerminalRestriction(context: HpsgClauseContext, starts: LexicalBoundaries, named = false, phase = false) {
   const { tokens, limit } = context;
   let end = limit;
   const terminal = soleSequenceLink(starts[limit - 1]);
@@ -4145,7 +4145,7 @@ function sourceTerminalRestriction(context: HpsgClauseContext, starts: LexicalBo
       held.target.hasUnconsumedSource && held.target.site?.text) &&
     (held.target.site || held.target.members?.length && held.target.members.every(t => t.site)) ? held.target : undefined;
   const namedObject = named && hold.args.length === (guard ? 1 : 2) &&
-    hold.args[0].role === AdviceArgumentRole.Object && boundary;
+    hold.args[0].role === AdviceArgumentRole.Object && (boundary || phase);
   const target = namedObject && held.target.when?.length ? held.target.when : undefined;
   const clockTarget = namedObject && !guard && !target && held.target.timeOfDay?.length === 1 &&
     !held.target.dose && !held.target.site && !held.target.clockRanges?.length
@@ -4992,10 +4992,10 @@ function closedClockRecipient(context: HpsgClauseContext, starts: LexicalBoundar
  * native measured program without changing any of its positions. */
 function restrictedMeasuredProgram(context: HpsgClauseContext, starts: LexicalBoundaries,
   fronted?: ReturnType<typeof selectedFrontedCourse>,
-  local?: { start: number; authored: NonNullable<ReturnType<typeof sourceTerminalRestriction>> }
+  local?: { start: number; authored: NonNullable<ReturnType<typeof sourceTerminalRestriction>>; phase?: boolean }
 ): HpsgSign | undefined {
   const actual = local?.authored ?? sourceTerminalRestriction(context, starts, true);
-  if (!actual?.boundary) return;
+  if (!actual || !actual.boundary && !local?.phase) return;
   const { after, boundary, cut, terminal, target, clockTarget, anatomy, rule: day } = actual;
   let recipient: HpsgSign | undefined, restriction = actual.guardSign;
   if (day) {
@@ -5035,7 +5035,7 @@ function restrictedMeasuredProgram(context: HpsgClauseContext, starts: LexicalBo
     if (!recipient?.synsem.cont.utterance) {
       if (fronted) return;
       const times = clockTarget ? recipient?.synsem.head.schedule?.timeOfDay : recipient?.synsem.head.schedule?.when;
-      if (!times || times.length < 2 || new Set(times).size !== times.length ||
+      if (!times || times.length < (local?.phase ? 1 : 2) || new Set(times).size !== times.length ||
           times.filter(t => clockTarget ? clockTarget === t : target!.indexOf(t as EventTiming) >= 0).length !== 1) return;
     }
   } else {
@@ -5112,6 +5112,7 @@ function restrictedMeasuredProgram(context: HpsgClauseContext, starts: LexicalBo
       const event = measured.cont.eventSelections?.[0];
       if (!times || !event && !clockTarget) return false;
       const authoredDays = measured.head.schedule?.dayOfWeek;
+      if (local?.phase && (!authoredDays || !actual.weekdays?.every(day => authoredDays.indexOf(day) >= 0))) return false;
       const removedDays = new Set(actual.weekdays);
       const remainingDays = authoredDays?.filter(value => !removedDays.has(value));
       // A matched position can sit between two unaffected siblings.
@@ -5203,9 +5204,9 @@ function restrictedMeasuredProgram(context: HpsgClauseContext, starts: LexicalBo
       plan.select(predicate, true, rows, admitted => {
         for (const { sign: hold } of admitted) {
           const suffix = registeredNativeDaughter(rule, context, hold, predicate);
-          if (!suffix || suffix.span.end !== actual.end || !marker.admits(boundary, suffix)) continue;
-          const marked = registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, boundary, suffix);
-          if (!marked || marked.type !== "utterance-adjunct-phrase" || !root.admits(prefix, marked)) continue;
+          if (!suffix || suffix.span.end !== actual.end || boundary && !marker.admits(boundary, suffix)) continue;
+          const marked = boundary ? registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, boundary, suffix) : suffix;
+          if (!marked || boundary && marked.type !== "utterance-adjunct-phrase" || !root.admits(prefix, marked)) continue;
           let result = registeredNativeDaughter(UTTERANCE_RULE, context, prefix, marked);
           if (result && terminal && result.span.end === terminal.span.start && root.admits(result, terminal))
             result = registeredNativeDaughter(UTTERANCE_RULE, context, result, terminal);
@@ -5219,6 +5220,48 @@ function restrictedMeasuredProgram(context: HpsgClauseContext, starts: LexicalBo
     }
   }
   return candidates.length === 1 ? candidates[0] : uniqueIndependentMaximum(candidates, local ? undefined : context.limit);
+}
+
+/** A named weekday exception can complete the existing measured program
+ * before an independent affirmative phase. The original utterance attaches
+ * the signed owner before the second explicitly measured Amount is offered. */
+function offerRestrictedPhase(context: HpsgClauseContext, starts: LexicalBoundaries, offer: (s: HpsgSign) => void) {
+  if (!context.clinicalCache.explicitPhaseSequence || !selectedMeasuredAction(starts, 0)) return;
+  const last = sole(starts[context.limit - 1], s => s.span.end === context.limit && terminalDelimiter(s));
+  const end = last?.span.start ?? context.limit;
+  for (let i = 1; i < end; i++) {
+    // The existing original restriction closes on exactly one authored weekday.
+    // A different terminal cannot expose this receipt at the following edge.
+    const day = starts[i - 1];
+    if (day?.length !== 1 || day[0].sign?.synsem.head.schedule?.dayOfWeek?.length !== 1) continue;
+    const edge = alignedSequenceLink(starts, i);
+    const owner = edge && !edge.synsem.cont.instructionRelationMarkers?.[0]?.implicit && selectedMeasuredAction(starts, edge);
+    if (!edge || !owner) continue;
+    const local = { ...context, limit: i }, authored = sourceTerminalRestriction(local, starts, true, true);
+    if (!authored?.target?.length || !authored.weekdays || authored.terminal || authored.guard ||
+        authored.hold.args[0].role !== AdviceArgumentRole.Object) continue;
+    const a = restrictedMeasuredProgram(local, starts, undefined, { start: 0, authored, phase: true });
+    const b = a && measuredPhaseDomains({ ...context, limit: end }, starts, UTTERANCE_RULE, UNIFY_ADJACENT, edge.span.end)?.product;
+    const prior = a?.synsem.cont.utterance, amount = b?.synsem.head.dose?.actionBinding;
+    if (!a || !prior || !b || b.span.end !== end || !amount || b.synsem.cont.utterance ||
+        selectedActionOrigin(amount.frame) !== owner || amount.frame.modality || amount.frame.polarity) continue;
+    const marked = registeredNativeDaughter(UTTERANCE_RULE, context, edge, b);
+    const joined = marked && registeredNativeDaughter(UTTERANCE_RULE, context, a, marked);
+    const result = joined && last ? registeredNativeDaughter(UTTERANCE_RULE, context, joined, last) : joined;
+    const program = result?.synsem.cont.utterance, next = program?.members[prior.members.length];
+    const link = program?.links[prior.links.length];
+    if (!result || result.span.end !== context.limit || result.consumedTokenIndices.length !== context.limit ||
+        result.warnings?.length || !program || program.pending || program.members.length !== prior.members.length + 1 ||
+        program.links.length !== prior.links.length + 1 || !link?.phaseBoundary || link.implicit || link.kind !== "sequence" ||
+        link.sourceRange.start !== edge.tokens[0].sourceStart || link.sourceRange.end !== edge.tokens[edge.tokens.length - 1].sourceEnd ||
+        link.from !== prior.members.length - 1 || link.to !== prior.members.length ||
+        !next || next.choice || next.phase !== prior.members[link.from].phase + 1 ||
+        !equalSynsemMeaning(next.synsem, b.synsem) ||
+        !prior.links.every((e, i) => equalStructuredValues(e, program.links[i])) ||
+        !prior.members.every((m, i) => m.phase === program.members[i].phase && equalStructuredValues(m.choice, program.members[i].choice) &&
+          equalSynsemMeaning(m.synsem, program.members[i].synsem))) continue;
+    offer(result);
+  }
 }
 
 /** A finite procedure must discharge its own Site, cadence and Need
@@ -22284,6 +22327,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (scopedProcedures) return scopedProcedures;
       const warnings = measuredWarningDomains(context, starts, grammar, offer);
       if (warnings) return warnings;
+      offerRestrictedPhase(context, starts, offer);
       const independentRestriction = independentWeekdayRestriction(context, starts);
       if (independentRestriction) return independentRestriction;
       const mixedDirective = closedMixedDirectiveSequence(context, starts);
