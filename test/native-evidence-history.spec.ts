@@ -2,6 +2,8 @@ import { nativeDaughterPorts } from "../src/hpsg/native-relation-admission";
 import { expect, it } from "vitest";
 import { EventTiming, RouteCode } from "../src/types";
 import { tokenize } from "../src/parser";
+import { eventContext } from "./helpers/event-chart";
+import { timeOfDayRule } from "../src/hpsg/rules/timing-rules";
 import { configuredRouteCoveringSplit } from "../src/hpsg/rules/core-rules";
 import { unificationDaughterPorts } from "../src/hpsg/unification";
 import { EvidenceHistory, evidenceHistory, EventEvidenceIndex, TimingEvidenceIndex, evidenceAt, evidenceLength } from "../src/hpsg/evidence-history";
@@ -207,4 +209,28 @@ it("indexes overlapping timing intervals without rebuilding each ordinal", () =>
   expect(clocks(ordinals.slice(19), ordinals.slice(0, 35))).toBe(all);
   expect(clocks([3, 5, 5, 6]).has(4)).toBe(false);
   expect(clocks([3, 5, 4, 6])).toBe(clocks([3, 4, 5, 6]));
+});
+
+it("observes each clock connector once across overlapping lexical suffixes", () => {
+  class Visits extends EventEvidenceIndex {
+    count = 0;
+    protected token(index: number) {
+      this.count++;
+      return super.token(index);
+    }
+  }
+  const times = ["06:00", "08:00", "10:00", "12:00", "14:00", "16:00", "18:00", "20:00"];
+  const text = times.join(" and ");
+  const context = eventContext(tokenize(text), undefined, { locale: "en" }, text);
+  const index = new Visits(context.tokens), rule = timeOfDayRule();
+  for (let i = 0; i < times.length; i++) {
+    const sign = rule.match(context, 2 * i)[0];
+    expect(sign.synsem.head.schedule?.timeOfDay).toEqual(times.slice(i).map(t => t + ":00"));
+    const support = index.read(sign).conjunctions;
+    const markers = times.slice(i + 1).map((_, j) => 2 * (i + j) + 1);
+    expect(context.tokens.filter(t => support?.has(t.index)).map(t => t.index)).toEqual(markers);
+    expect(sign.evidence.slice(1).map(e => e.tokenIndices)).toEqual(markers.map(j => [j]));
+    expect(evidenceLength(sign)).toBe(1 + markers.length);
+  }
+  expect(index.count).toBe(times.length - 1);
 });

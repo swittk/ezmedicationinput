@@ -76,7 +76,7 @@ function flatten(proof: Proof): HpsgEvidence[] {
   return result;
 }
 
-type EvidenceSource = EvidenceHistory | EvidenceLeaf;
+export type EvidenceSource = EvidenceHistory | EvidenceLeaf;
 const histories = new WeakMap<HpsgSign | HpsgEvidence[], EvidenceSource>();
 
 // Only these proof items enter the route and schedule observations of
@@ -86,7 +86,7 @@ function contributes(proof: HpsgEvidence[]): boolean {
   return false;
 }
 
-class EvidenceLeaf {
+export class EvidenceLeaf {
   readonly firstItem?: HpsgEvidence;
   readonly active?: HpsgEvidence[];
   constructor(readonly proof: HpsgEvidence[]) {

@@ -4,6 +4,7 @@ import {
   DOSE_TARGET_EVENT_MEMBERS, compactIntervalParts
 } from "../../timing-period";
 import { predicateOwnsElapsedWindow } from "../constructions";
+import { EvidenceHistory, EvidenceLeaf, type EvidenceSource } from "../evidence-history";
 import { exactSourceTokenIndex } from "../source-ranges";
 import { hardConditionDelimiter } from "../condition-source";
 import { terminalClockStop, weeklyWeekdayFromSurface } from "../lexical-classes";
@@ -3751,13 +3752,46 @@ export function closedClockChoiceOperand(schedule?: HpsgScheduleFeature) {
   return span;
 }
 
+// List daughters with different starts can share the same connector
+// suffix. The lexical token, its selected role and the entire following
+// proof identify one link. A shorter prefix may stop at this same token.
+interface ConnectorProof {
+  leaf: EvidenceLeaf;
+  tails?: WeakMap<EvidenceSource, EvidenceHistory>;
+}
+const connectorProofs = new WeakMap<Token, Partial<Record<ClockConnector["coordination"], ConnectorProof>>>();
+const noTail: HpsgSign["evidence"] = [];
+
+function prependConnector(token: Token, coordination: ClockConnector["coordination"],
+  following?: EvidenceSource): EvidenceSource {
+  let roles = connectorProofs.get(token);
+  if (!roles) connectorProofs.set(token, roles = {});
+  const row = roles[coordination] ??= { leaf: new EvidenceLeaf([{
+    rule: "hpsg.lex.connector", lexicalCategory: "connector", coordination, tokenIndices: [token.index]
+  }]) };
+  if (!following) return row.leaf;
+  const tails = row.tails ??= new WeakMap();
+  let proof = tails.get(following);
+  if (!proof) tails.set(following, proof = new EvidenceHistory(row.leaf, following, noTail));
+  return proof;
+}
+
 function clockListSign(
   consumed: Token[], timeOfDay: string[], clockArguments: AdviceArgument[] | undefined,
   clockConnectors?: ClockConnector[]
 ): HpsgSign {
   let isChoice = !!clockConnectors?.length && clockConnectors.length === timeOfDay.length - 1;
-  if (isChoice) for (const connector of clockConnectors!)
-    if (connector.coordination !== "disjunction") { isChoice = false; break; }
+  let connectors: EvidenceSource | undefined;
+  let coordinationRanges: Array<TextRange & Pick<ClockConnector, "coordination">> | undefined;
+  if (clockConnectors) {
+    coordinationRanges = new Array(clockConnectors.length);
+    for (let i = clockConnectors.length - 1; i >= 0; i--) {
+      const { token, coordination } = clockConnectors[i];
+      if (coordination !== "disjunction") isChoice = false;
+      coordinationRanges[i] = { start: token.sourceStart, end: token.sourceEnd, coordination };
+      connectors = prependConnector(token, coordination, connectors);
+    }
+  }
   let schedule: HpsgScheduleFeature = { timeOfDay };
   if (isChoice) {
     const alternatives: NonNullable<HpsgScheduleFeature["eventAlternatives"]> = [];
@@ -3776,18 +3810,18 @@ function clockListSign(
     synsem: {
       head: { schedule },
       valence: { temporal: {
-        ...(clockConnectors ? { coordinationRanges: clockConnectors.map(({ token, coordination }) =>
-          ({ start: token.sourceStart, end: token.sourceEnd, coordination })) } : {}),
+        ...(coordinationRanges ? { coordinationRanges } : {}),
         clocks: [{ values: timeOfDay, arguments: clockArguments,
           sourceRange: { start: consumed[0].sourceStart, end: consumed[consumed.length - 1].sourceEnd } }] } },
       cont: { clauseKind: "administration" }
     },
     score: 10 + timeOfDay.length
   });
-  if (clockConnectors) for (const { token, coordination } of clockConnectors)
-    sign.evidence.push({ rule: "hpsg.lex.connector", lexicalCategory: "connector", coordination,
-      tokenIndices: [token.index] });
-  return sign;
+  if (!connectors) return sign;
+  const history = new EvidenceHistory(sign, connectors, noTail);
+  // Retain the lexical sign and expose its ordered array on demand.
+  Object.defineProperty(sign, "evidence", { get: () => history.read() });
+  return history.attach(sign);
 }
 
 function clockWindowSign(tokens: Token[], left: { value: string; tokens: Token[] }, right: { value: string; tokens: Token[] }) {
