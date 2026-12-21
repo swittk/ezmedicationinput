@@ -4886,10 +4886,16 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
   }
   const closed = selectedActionEnd(sign, action);
   if (dose) {
-    if (!dose.unit || dose.comparator || action.modality ||
+    // In an explicit prohibition the original comparative Amount remains
+    // a signed argument. It can select its own Time without becoming an
+    // exact Dose selector or an open calendar target.
+    const comparableWarning = closed && sign.type === "instruction-sign" &&
+      action.polarity === AdvicePolarity.Negate && action.force === AdviceForce.Warning &&
+      directives[0].explicit && !directives[0].dependent;
+    if (!dose.unit || dose.comparator && (!comparableWarning || dose.range) || action.modality ||
         selectedActionOrigin(hold.frame) !== selectedActionOrigin(action)) return;
     const sameSelectedQuantity = (quantity: AdviceArgument["quantity"]): boolean => {
-      if (!quantity || quantity.unit !== dose.unit || quantity.comparator) return false;
+      if (!quantity || quantity.unit !== dose.unit || quantity.comparator !== dose.comparator) return false;
       if (dose.range) return Number.isFinite(dose.range.low) && Number.isFinite(dose.range.high) &&
         quantity.range?.low === dose.range.low && quantity.range?.high === dose.range.high;
       return dose.value !== undefined && quantity.value === dose.value && !quantity.range;
