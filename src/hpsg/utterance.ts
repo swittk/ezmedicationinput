@@ -342,7 +342,8 @@ function leadingProcedureOperand(sign: HpsgSign, link: HpsgUtterance["pending"],
   if (scheduledNominalAction(sign) ||
       (link.kind === "independent" && link.implicit || link.kind === "sequence") &&
         (closedSelectedProcedureSite(sign) && !sign.synsem.valence.site?.nominalRange ||
-          prior !== AdviceRelation.Before && prior !== AdviceRelation.After && closedIndependentProcedure(sign) ||
+          prior !== AdviceRelation.Before && prior !== AdviceRelation.After &&
+            (link.kind === "sequence" ? closedSequenceProcedure(sign, context) : closedIndependentProcedure(sign)) ||
           closedLocalSiteQualifier(sign) ||
           closedElapsedProcedureStep(sign, context))) return true;
   if (link.kind === "alternative" && !link.implicit && localSiteProcedure(sign, context)) return true;
@@ -2360,11 +2361,24 @@ function closedRecipientAdvice(sign: HpsgSign, offset = 0, slot = AdjunctSlot.In
     selectedDirectiveClosure(sign).closed;
 }
 
+/** A located instruction can precede an authored administration when
+ * the same finite Action owns its material and elapsed interval. It
+ * remains advice across an independent sentence boundary. */
+function elapsedMaterialInstruction(sign: HpsgSign, context: HpsgClauseContext): boolean {
+  return !!sign.synsem.valence.instructions?.length &&
+    durationProcedure(sign.synsem)?.args[0]?.role === AdviceArgumentRole.Site &&
+    finiteMaterialInstruction(sign, context);
+}
+
+function closedSequenceProcedure(sign: HpsgSign, context: HpsgClauseContext): boolean {
+  return closedIndependentProcedure(sign) || elapsedMaterialInstruction(sign, context);
+}
+
 /** An overt AND can mark a complete finite instruction, not the
  * nonfinite Activity reading of the same registered predicate. The
  * selected Substance/Material and its registered row must share the head. */
-function finiteMaterialInstruction(sign: HpsgSign): boolean {
-  return sign.type === "instruction-sign" && closedRecipientAdvice(sign, 0, AdjunctSlot.Conjunction);
+function finiteMaterialInstruction(sign: HpsgSign, context?: HpsgClauseContext): boolean {
+  return sign.type === "instruction-sign" && closedRecipientAdvice(sign, 0, AdjunctSlot.Conjunction, context);
 }
 
 function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: boolean, context?: HpsgClauseContext): MarkedAdjunctSelection | undefined {
@@ -12419,7 +12433,7 @@ function fuseReferencedMembers(
   // ordinary daughter unifier must retain that administration's actual owner.
   const preparedSign = !dose && link.kind === "sequence" && !link.condition && !link.phaseBoundary && memberSigns.get(left);
   const localProcedure = preparedSign && !a.head.schedule && !a.valence.relativeInterval &&
-    closedIndependentProcedure(preparedSign)
+    closedSequenceProcedure(preparedSign, context)
       ? a.valence.instructionActions?.[0] : undefined;
   const preparationOwner = preparedAction ?? localProcedure;
   // A second measured Action across a closed sentence has its own dose.
@@ -12442,7 +12456,10 @@ function fuseReferencedMembers(
     !a.cont.clinicalAdjunct && !a.cont.scopedAdministrations?.length &&
     preparationOwner.polarity !== AdvicePolarity.Negate && !preparationOwner.modality &&
     preparationOwner.force !== AdviceForce.Warning && preparationOwner.force !== AdviceForce.Caution &&
-    (timed || !a.valence.instructionActions?.some(action => action.args.some(argument => temporalArgument(argument, action)))) &&
+    // Only the original local Duration has already been discharged.
+    // A separate Time or unbound duration still needs its own recipient.
+    (timed || !a.valence.instructionActions?.some(action => action.args.some(argument =>
+      temporalArgument(argument, action) && (action !== localProcedure || argument !== selectedActionLocalDuration(action))))) &&
     b.head.dose.attachmentClass !== "procedure" && b.head.method?.headClass !== "procedure" &&
     (followUp ? b.head.method?.sourceRange &&
       selectedActionOwnsMethod(followUp.administration ?? followUp.frame, b.head.method)
@@ -16616,7 +16633,7 @@ function join(
   // Bind a local preparation to its independently measured consumer
   // before a shared adjunct makes the preparation a second recipient.
   const localProcedureStart = !administered && connective.kind === "sequence" &&
-    !connective.condition && closedIndependentProcedure(left);
+    !connective.condition && closedSequenceProcedure(left, context);
   if ((administered || localProcedureStart) && occurrence && next.synsem.head.method &&
       !prior.synsem.head.method && !prior.synsem.head.schedule &&
       prior.synsem.valence.instructionActions?.length && !connective.condition &&
@@ -21562,6 +21579,7 @@ function frontedSlots(sign: HpsgSign, guarded: boolean, context: HpsgClauseConte
       slots |= UtteranceRole.BeforeIndependent | UtteranceRole.BeforeSequence;
     else if (sign.span.end + 1 < context.limit && framesStartingAt(context, context.tokens[sign.span.end + 1].sourceStart).length) slots |= UtteranceRole.BeforeSequence;
   }
+  if (elapsedMaterialInstruction(sign, context)) slots |= UtteranceRole.BeforeSequence;
   if (closedElapsedProcedureStep(sign, context)) {
     const action = sign.synsem.valence.instructionActions![0];
     let object: TextRange | undefined, site: TextRange | undefined;

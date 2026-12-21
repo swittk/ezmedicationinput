@@ -90,10 +90,24 @@ export function selectedMaterialAdvice(source: HpsgSynsem, action: AdviceFrame, 
   // complements without emitting a separate display instruction.
   if (!owned && !(selected && governor && !source.valence.instructions?.length &&
       source.valence.instructionDirectives?.length === 1 && source.valence.instructionDirectives[0].frame === action)) return false;
-  let material = false;
+  // A single independent row can locate the Action at a Site and
+  // select its WITH material before the same head's intrinsic Duration.
+  // The registered role owns that complement even without a coded noun.
+  const medium = action.args[1], elapsed = action.args[2];
+  const located = owned && source.valence.instructions?.length === 1 && action.args.length === 3 &&
+    !source.head.method && !source.head.dose && !source.head.schedule &&
+    direct.role === AdviceArgumentRole.Site && !direct.relation && direct.span &&
+    medium.relation === AdviceRelation.With && !medium.quantity && medium.span &&
+    (medium.role === AdviceArgumentRole.Substance || medium.role === AdviceArgumentRole.Material) &&
+    elapsed.quantity && elapsed.span && elapsed.span.end === action.span.end &&
+    direct.span.end <= medium.span.start && medium.span.end <= elapsed.span.start &&
+    elapsed === selectedActionLocalDuration(action) && intrinsicActionDirective(action)?.frame === action &&
+    selectedActionAttachment(action, undefined, undefined, medium) === "procedure";
+  let material = !!located;
   for (const arg of action.args) {
     if (!arg.span || arg.span.start < action.span.start || action.span.end < arg.span.end ||
         arg.medicationReferenceI18n || arg.administrationSiteReference) return false;
+    if (located) continue;
     if (selected && arg !== direct && arg.role !== AdviceArgumentRole.Amount &&
         (hasAdviceArgumentFacts(arg) || arg.normalized || arg.authoredPhrase) &&
         selectedActionAttachment(action, source.head.dose, source.head.method, arg) === "procedure") continue;
