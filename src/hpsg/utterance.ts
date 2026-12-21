@@ -25290,7 +25290,7 @@ function scalarModifierReceivingAt(context: HpsgClauseContext, read: ScalarModif
 }
 
 function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgSign,
-  source: ScalarUnificationConstraint | GuardedScalarConstraint): ScalarReceivingRead | undefined {
+  source: ScalarUnificationConstraint | GuardedScalarConstraint, markedSchedule = false): ScalarReceivingRead | undefined {
   if (sign.selectedScheduleDaughters?.length) return;
   if (source.members) {
     // The original scalar source has already certified the closed positive
@@ -25481,7 +25481,7 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
     selectedCourseRange: course ? selectedScalarCourseRange(sign.synsem) : undefined, followingCourseRange, occurrenceBoundRange, openOccurrenceRange,
     independentPhaseOrigin: timing?.independentPhaseOrigin ? true : undefined,
     dosePeriodMaxRange, doseAdminMaxRange, statedCount, initialIndicationRange, constraints, position }, sign.span.start, sign.span.end,
-    sign.type === "utterance-adjunct-phrase" && sign.construction?.rightType === "schedule-sign");
+    markedSchedule);
   // Bind this family only when all original observations agree. An unproved
   // source remains unrepresented; it does not become a negative admission.
   if (left !== (UtteranceRole.BeforePhrase | read.constraints.frontedPendingRight) ||
@@ -28246,8 +28246,9 @@ function boundSelectedAmount(context: HpsgClauseContext, source: ScalarUnificati
 function currentScalarSource(sign: HpsgSign, context?: HpsgClauseContext): UtteranceScalarSourceCurrent | UtteranceScopePredicateCurrent | null {
   const preparation = sign.synsem.head.dose?.actionBinding?.preparation &&
     !sign.synsem.head.dose.actionBinding.administration && preparedTransferConstraint(sign);
-  const marked = sign.type === "utterance-adjunct-phrase" && sign.construction?.rightType === "schedule-sign";
-  const source = marked ? markedScheduleObservation(sign, context) : preparation && preparedScalarUnificationConstraint(preparation) ||
+  const markedSource = markedScheduleObservation(sign, context);
+  const marked = markedSource || sign.type === "utterance-adjunct-phrase" && sign.construction?.rightType === "schedule-sign";
+  const source = marked ? markedSource : preparation && preparedScalarUnificationConstraint(preparation) ||
     (scalarScopeConstraint(sign, context?.options, context) ??
       (!independentActionConstraint(sign) ? selectedMaterialActivityAnchor(sign) : undefined));
   if (source?.kind === "scope-predicate") return { stage: "scope-predicate", source, receiving: scalarScopeReceivingRead(sign) };
@@ -28346,7 +28347,7 @@ function currentScalarSource(sign: HpsgSign, context?: HpsgClauseContext): Utter
             !(scalar.localArgument?.role === AdviceArgumentRole.Manner && scalar.localArgument.mode !== "operand") &&
             !scalar.expectsOwnAmount ||
           !selectedActionOwnsMethod(actions[0], method))) return null;
-  const receiving = scalarReceivingRead(context, sign, scalar);
+  const receiving = scalarReceivingRead(context, sign, scalar, !!markedSource);
   if (marked && receiving?.kind !== "scalar-modifier") return null;
   if (localScalarActionBinding(sign) && !receiving &&
       (scalar.kind !== "scalar-unification" || scalar.pendingEnd === undefined ||

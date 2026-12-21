@@ -2922,20 +2922,35 @@ function withPendingSiteHead(value: ScalarUnificationConstraint, origin: AdviceF
 export function markedScheduleObservation(sign: HpsgSign, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
   const c = sign.construction;
   if (sign.type !== "utterance-adjunct-phrase" || c?.kind !== "head-marker" || c.operation !== "scope" ||
-      c.headSide !== "right" || c.leftType !== "connector-sign" || c.rightType !== "schedule-sign" || sign.warnings?.length ||
+      c.headSide !== "right" || c.leftType !== "connector-sign" ||
+      c.rightType !== "schedule-sign" && c.rightType !== "event-complement-phrase" || sign.warnings?.length ||
       sign.selectedScheduleDaughters?.length || sign.consumedTokenIndices.length !== sign.tokens.length ||
       sign.span.end - sign.span.start !== sign.tokens.length) return;
   const { head, valence, cont } = sign.synsem, schedule = head.schedule;
   if (!schedule || !onlyProcedureFields(head, ["schedule"]) || !onlyProcedureFields(valence, ["temporal"]) ||
-      !onlyProcedureFields(cont, ["clauseKind"]) || schedule.attachmentClass === "procedure" ||
-      schedule.sourceRanges?.length !== 1) return;
+      !onlyProcedureFields(cont, ["clauseKind", "eventSyntax", "eventSelections"]) ||
+      schedule.attachmentClass === "procedure" || schedule.sourceRanges?.length !== 1) return;
   const range = schedule.sourceRanges[0];
   if (range.start < sign.tokens[0].sourceEnd || range.end !== sign.tokens[sign.tokens.length - 1].sourceEnd) return;
   const time = valence.temporal;
-  if (!time || !(time.clocks?.length === 1 && !time.clocks[0].owner && !time.clocks[0].selectedScope &&
-      schedule.timeOfDay?.length === 1 && time.clocks[0].values[0] === schedule.timeOfDay[0] ||
-      time.independentCadence && time.recurrenceRanges?.length === 1 && schedule.period !== undefined ||
-      time.durations?.length === 1 && time.durations[0].kind === "duration" && schedule.duration !== undefined)) return;
+  if (!time) return;
+  if (c.rightType === "event-complement-phrase") {
+    // The selected Event is the marked daughter's actual Schedule. Keep
+    // its original anchor and owner; no daypart or delimiter is re-read.
+    const event = cont.eventSelections?.[0], anchor = time.eventAnchors?.[0];
+    if (!event || cont.eventSelections?.length !== 1 || cont.eventSyntax?.kind !== "phrase" ||
+        cont.eventSyntax.selection !== event || event.representation !== "schedule" ||
+        event.owner || event.administration || event.condition || event.initialActivity ||
+        event.timing?.schedule !== schedule || event.timing.anchors !== time.eventAnchors ||
+        event.source.start !== range.start || event.source.end !== range.end || event.end !== sign.span.end ||
+        time.eventAnchors?.length !== 1 || !anchor || anchor.owner || anchor.administration ||
+        anchor.selectedScope || anchor.onset || schedule.when?.length !== 1 || schedule.when[0] !== anchor.event ||
+        range.start !== anchor.sourceRange.start || range.end !== anchor.sourceRange.end) return;
+  } else if (!onlyProcedureFields(cont, ["clauseKind"]) ||
+      !(time.clocks?.length === 1 && !time.clocks[0].owner && !time.clocks[0].selectedScope &&
+        schedule.timeOfDay?.length === 1 && time.clocks[0].values[0] === schedule.timeOfDay[0] ||
+        time.independentCadence && time.recurrenceRanges?.length === 1 && schedule.period !== undefined ||
+        time.durations?.length === 1 && time.durations[0].kind === "duration" && schedule.duration !== undefined)) return;
   return readScalarConstraint(sign, false, context, true);
 }
 
