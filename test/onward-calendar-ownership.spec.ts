@@ -124,3 +124,27 @@ it.each([false, true])("keeps the timed provider dose independent only when defi
     }
   }
 });
+
+it.each([
+  ["Take 1 tablet now, repeat twice daily from day 2 at 08:00 PRN. " +
+   "Take 2 tablets now, repeat twice daily from day 2 at 09:00 PRN.", "from day 2"],
+  ["กิน 1 เม็ดทันที, กินซ้ำ วันละ 2 ครั้ง ตั้งแต่วันที่ 2 เวลา 08:00 PRN. " +
+   "กิน 2 เม็ดทันที, กินซ้ำ วันละ 2 ครั้ง ตั้งแต่วันที่ 2 เวลา 09:00 PRN.", "ตั้งแต่วันที่ 2"]
+])("keeps both original immediate Amounts and their own indicated Repeat Clocks in %s", (source, onset) => {
+  for (const dosage of views(source)) {
+    const rows = [];
+    for (const stage of importCanonicalCourse(dosage).stages)
+      for (const row of stage.administrations) rows.push(row);
+    expect(rows.map(row => row.amounts?.[0]?.quantity?.value)).toEqual([1, 2]);
+    expect(rows.map(row => row.schedule?.recurrence?.anchors)).toEqual([["IMD"], ["IMD"]]);
+    expect(rows.map(row => row.asNeeded ?? false)).toEqual([false, false]);
+    for (let i = 0; i < rows.length; i++) {
+      const args = rows[i].syntax!.instructionGraph!.actions[0].args;
+      expect(args.map(arg => arg.role)).toEqual(["time", "time", "time", "manner"]);
+      expect(args[1].text).toBe(onset);
+      expect(args[2].normalized).toBe(i === 0 ? "08:00:00" : "09:00:00");
+      expect(args[3].text).toBe("PRN");
+    }
+    expect(nextDueDoses(dosage, query)).toEqual([immediate, immediate]);
+  }
+});
