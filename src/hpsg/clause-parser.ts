@@ -48,7 +48,7 @@ import { factorNativeOperands, completeClosedNativeProduct, joinIndependentOpera
 import { independentNestedProcedureEvent } from "./operand-closure";
 import { procedureSequenceConstraint, procedureSequenceMarkerConstraint, type ProcedureSequenceConstraint, type ProcedureSequenceMarkerConstraint, incidentActivity, measuredSupport, selectedActivity, sole, preparedApplicationProduct, preparedProcedureProduct, procedureSequenceDomains, scheduledProcedureRoot, serialProcedureCoverage, anchoredSiteCoverage } from "./procedure-sequence-domains";
 import { referencedContinuationProduct } from "./reference-continuation";
-import { SignedTimeScopeRole, RepeatMarker, RepeatAnchor, RepeatModifier, guardedDirectiveDomains, postposedConditionDomains, independentActionConstraint, markedIndependentActionConstraint, implicitThenConstraint, scalarScopeConstraint, signedLocalAdjunctOperand, completeExplicitProhibition, type MarkedIndependentActionConstraint, independentActionProduction } from "./guarded-directive-domains";
+import { SignedTimeScopeRole, RepeatMarker, RepeatAnchor, RepeatModifier, guardedDirectiveDomains, postposedConditionDomains, independentActionConstraint, markedIndependentActionConstraint, implicitThenConstraint, scalarScopeConstraint, signedLocalAdjunctOperand, completeExplicitProhibition, closedSignedSequenceRoles, type MarkedIndependentActionConstraint, independentActionProduction } from "./guarded-directive-domains";
 import { completeSelectedActivityCover, directiveDomains, measuredProcedurePair, selectedDirectiveDomains, selectedSiteRepeat } from "./directive-domains";
 import { displacedTime, calendarPositions, calendarPositionAt, positionTimeAt, calendarPositionDomains, calendarPositionRoot, composeCalendarPositions } from "./calendar-position-domains";
 import { conditionalDirectives } from "./conditional-directives";
@@ -24651,13 +24651,16 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
       if (producer === UTTERANCE_RULE.restricted && isConstructedUtterance(active)) return undefined;
       return null;
     },
-    constructedRoles(_context, producer) {
+    constructedRoles(_context, producer, state) {
       // Constructed coordination can receive a leading marker; a marked
       // preparation can consume its lexical Method. Keep the declared roles.
-      if (producer === UNIFY_ADJACENT.restricted) return {
-        left: RepeatAnchor | RepeatModifier | 1 | 8 | 32 | 64 | 256 | 512 | 1024 | 2048 | 16384 | 65536 | 131072,
-        right: SignedTimeScopeRole | RepeatMarker | RepeatAnchor | 2 | 32 | 64 | 256 | 512 | 1024 | 2048 | 32768 | 65536 | 131072
-      };
+      if (producer === UNIFY_ADJACENT.restricted) {
+        const signed = closedSignedSequenceRoles(state);
+        return {
+          left: signed.left | RepeatAnchor | RepeatModifier | 1 | 8 | 32 | 64 | 256 | 512 | 1024 | 2048 | 16384 | 65536 | 131072,
+          right: signed.right | SignedTimeScopeRole | RepeatMarker | RepeatAnchor | 2 | 32 | 64 | 256 | 512 | 1024 | 2048 | 32768 | 65536 | 131072
+        };
+      }
       // The one non-Utterance result mode belongs to the actual native seed,
       // so every constructed result of this bound producer is excluded.
       if (producer === UTTERANCE_RULE.restricted) return { left: 0, right: 0 };

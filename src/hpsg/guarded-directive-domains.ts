@@ -7765,6 +7765,52 @@ function closedSignedConsequent(value: IndependentActionInput): value is Guarded
     value.pendingStart === undefined && value.pendingEnd === undefined;
 }
 
+function closedPostposedProhibition(value: IndependentActionInput):
+  value is GuardedScalarConstraint & { directiveScope: "postposed"; signedNegative: true; members: 1 } {
+  return value.kind === "guarded-scalar" && value.directiveScope === "postposed" &&
+    !!value.signedNegative && !!value.measuredProhibition && value.members === 1 && value.scopeOwner &&
+    !value.preparationBinding && !value.schedule && !value.prn &&
+    value.pendingStart === undefined && value.pendingEnd === undefined;
+}
+
+function closedWarningSequel(value: IndependentActionInput):
+  value is ScalarUnificationConstraint & { type: "clause-sign"; members: 1 } {
+  if (value.kind !== "scalar-unification" || value.members !== 1 || value.type !== "clause-sign" ||
+      value.preparationBinding || value.schedule || value.prn ||
+      value.pendingStart !== undefined || value.pendingEnd !== undefined ||
+      value.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS.marked)) return false;
+  return !value.directiveScope && !value.signedNegative &&
+    value.repeatSlots === (RepeatFields.Head | RepeatFields.MeasuredObject | RepeatFields.ScalarNominal | RepeatFields.Cadence);
+}
+
+/** The registered short predicate stays on its selected prohibition.
+ * The separately completed lexical Action has no dose that could donate an
+ * affirmative antecedent. Their original unifier owns the resulting span. */
+function closedSignedSequenceInputs(left: IndependentActionInput, right: IndependentActionInput) {
+  if (closedPostposedProhibition(left) && closedWarningSequel(right)) return { left, right };
+}
+export function closedSignedSequencePair(left: IndependentActionInput, right: IndependentActionInput): boolean {
+  return !!closedSignedSequenceInputs(left, right);
+}
+function composeClosedSignedSequence(first: IndependentActionInput, second: IndependentActionInput) {
+  const inputs = closedSignedSequenceInputs(first, second);
+  if (!inputs) return;
+  const { left, right } = inputs;
+  const selected = selectSchema(left.traits, right.traits, undefined, undefined, false);
+  if (selected?.construction.kind !== "procedure-sequence" || selected.construction.operation !== "unify") return;
+  const scope = scalarConstraint(selected, left.traits, false, false, false, false, left.clause,
+    left.members + right.members, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false);
+  return guardedScalarDescriptor(retainLocalProcedureScope(retainIndependentAdvice(scope, true)));
+}
+
+export function closedSignedSequenceRoles(active?: HpsgActiveConstraint) {
+  const value = active as IndependentActionInput | undefined;
+  return {
+    left: !value || closedPostposedProhibition(value) ? ScheduledDirectiveRecipient : 0,
+    right: !value || closedWarningSequel(value) ? ScheduledDirectiveRecipient : 0
+  };
+}
+
 function independentMeasuredRecipient(value: IndependentActionInput): value is ScalarUnificationConstraint | GuardedScalarConstraint {
   return (value.kind === "scalar-unification" || value.kind === "guarded-scalar") &&
     value.scopeOwner && value.members === 1 && !value.preparationBinding &&
@@ -8443,7 +8489,13 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
   const initial = !!a.repeatSlots && initialBareRepeat(a.repeatSlots) &&
     (fields === RepeatFields.Cadence && pendingRepeatIndication(context, rightEnd) ||
      fields === RepeatFields.Count && a.repeatSlots & RepeatFields.Need && a.repeatSlots & RepeatFields.Cadence);
-  if (a.repeatSlots && (repeatRecipient(a.repeatSlots, a.traits) || initial || choice && fields === RepeatFields.Cadence) &&
+  // The original measured lexical Object can own its adjacent recurrence
+  // without becoming an administered Amount. Its separate Dose reading is
+  // still an alternative, and an affirmative predecessor keeps its port.
+  const localNominalCadence = (a.repeatSlots === (RepeatFields.Head | RepeatFields.OpenAmount |
+    RepeatFields.MeasuredObject | RepeatFields.ScalarNominal)) &&
+    fields === RepeatFields.Cadence && b.type === "schedule-sign";
+  if (a.repeatSlots && (repeatRecipient(a.repeatSlots, a.traits) || initial || localNominalCadence || choice && fields === RepeatFields.Cadence) &&
       (choice || nominalModifier || bareMeasuredEvent || pendingMeasuredEvent || a.repeatSlots & RepeatFields.Event &&
         (fields === RepeatFields.Cadence || fields === (RepeatFields.Cadence | RepeatFields.Course)) ||
         a.repeatSlots & RepeatFields.ModalCadence && (fields === RepeatFields.Cadence ||
@@ -9084,7 +9136,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       left: slots === RepeatFields.SelectAmount || slots === standaloneElapsedNominal || slots === RepeatFields.Measured || slots & RepeatFields.Head && !(slots & RepeatFields.Marked)
             ? RepeatModifier | DirectiveConjunctLeft : 0,
       right: !(slots & RepeatFields.Head) ? 0 : slots & RepeatFields.Marked
-            ? RepeatAnchor : RepeatMarker | (elapsedRepeatPeer(state) ? DirectiveMarkerFromRight : 0) |
+            ? RepeatAnchor : RepeatMarker | (closedWarningSequel(state) ? ScheduledDirectiveRecipient : 0) | (elapsedRepeatPeer(state) ? DirectiveMarkerFromRight : 0) |
               (dependentRepeat(slots) ? RepeatAnchor : 0) |
               (state.kind === "scalar-unification" && repeatPredicateReceiver(slots, true, state.traits) ? RepeatPredicateRole : 0)
     };
@@ -9231,7 +9283,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const qualitativePort = !state.qualitativeDoseInstruction ? 0 :
           markedQualitativeSequence(state) || markedQualitativeConjunct(state) ? MeasuredSuccessor :
           state.traits & SIGN_TRAIT_BITS.marked ? 0 : LocalMeasureDelimiter;
-        return { left: signedClock | (guardedCalendarRecipient(state) ? DirectiveConjunctLeft : 0) | (measuredCalendarRecipient(state) ? ScheduledDirectiveRecipient | SequenceMarker : 0) |
+        return { left: signedClock | (closedPostposedProhibition(state) ? ScheduledDirectiveRecipient : 0) | (guardedCalendarRecipient(state) ? DirectiveConjunctLeft : 0) | (measuredCalendarRecipient(state) ? ScheduledDirectiveRecipient | SequenceMarker : 0) |
             (state.measuredProcedureStep === "activity" || independentMeasuredRecipient(state) ? MeasuredSuccessor : 0) | (state.signedAlternative === "connector" ? DirectiveMarkerFromRight : 0) | (temporalHead || state.calendarDay === "governed" ? PredicateBoundaryRole : 0) | (eventDelimiter ? LocalMeasureDelimiter : 0) | (state.materialValence ? 128 : 0) | onsite | appointment | indicatedLead | (state.displacedClock === "argument" ? PredicateBoundaryRole : state.displacedClock === "point" ? PredicateBoundaryRole | SignedTimeScopeRole : 0) |
             (receiving?.preparedNeedTarget ? PreparedNeedRole : 0) |
             (state.kind === "scalar-unification" ? signedMarkerRoles(state) : 0) |
@@ -9241,7 +9293,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             (plain ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : marked ? DirectiveConjunctRight : 0),
           right: qualitativePort | signedClock | (state.postposedMedicationAdvice === "bound" ? 32 : 0) | (nestedWithholdingTarget(state) ? NativeScopeRole : 0) | (guardedMeasuredAlternative(state) ? DirectiveMarkerFromRight : 0) |
             (state.signedAlternative === "connector" ? DirectiveMarkerFromLeft : 0) | (state.positionedWithholdTarget && !state.measuredWithholdTarget ||
-              state.kind === "scalar-unification" && admissibleFrontedCalendarAction(state) ? SignedTimeScopeRole : 0) | (state.selectedMediumCadence || state.authoredProcedureWindow || markedSafetyOperand(state) || guardedSequel ? SequenceMarker : 0) | (state.sequencedDirective && state.sequencedDirective !== "trailing" ? ScheduledDirectiveRecipient | RepeatModifier : 0) | (markedAdvice ? 32 : 0) | scalar | sparse.right | (closedSignedConsequent(state) || guardedSequel || state.calendarHold === "direct-target" ? ScheduledDirectiveRecipient : 0) | (state.kind === "scalar-unification" && (receivesSharedSignedClock(state) || receivesProhibitionModifier(state) &&
+              state.kind === "scalar-unification" && admissibleFrontedCalendarAction(state) ? SignedTimeScopeRole : 0) | (state.selectedMediumCadence || state.authoredProcedureWindow || markedSafetyOperand(state) || guardedSequel ? SequenceMarker : 0) | (state.sequencedDirective && state.sequencedDirective !== "trailing" ? ScheduledDirectiveRecipient | RepeatModifier : 0) | (markedAdvice ? 32 : 0) | scalar | sparse.right | (closedSignedConsequent(state) || closedWarningSequel(state) || guardedSequel || state.calendarHold === "direct-target" ? ScheduledDirectiveRecipient : 0) | (state.kind === "scalar-unification" && (receivesSharedSignedClock(state) || receivesProhibitionModifier(state) &&
             !((state.measuredProhibition ?? 0) & ProhibitionSlot.Time)) ? SignedTimeScopeRole : 0) | (independentMeasuredRecipient(state) || locatedBareMeasuredRecipient(state) ? MeasuredSuccessor : 0) | (state.administrationMeasure === "local" || boundProcedureAdvice(state) ||
             state.briefPhysicalRetention && state.type === "instruction-sign" ? LocalMeasureDelimiter : 0) | (state.signedAlternative === "connector" ? SignedAlternativeMarkerRole :
             state.kind === "scalar-unification" && signedAlternativePeer(state) ? SignedAlternativePeerRole : 0) |
@@ -9671,6 +9723,12 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           (a.kind === "conjunction-marker" || a.kind === "predicate-boundary" ||
            a.kind === "scope-predicate" ||
            a.kind === "scalar-unification" && a.immediate)) return repeatJoin(a, b.scalar, context, end);
+      // Only the terminally closed local body can detach its exact
+      // recurrence from a possible following Count, Course or qualifier.
+      if (end === context.limit || end + 1 === context.limit && afterSentenceBoundary(context, end + 1)) {
+        const signedSequence = composeClosedSignedSequence(a, b);
+        if (signedSequence) return signedSequence;
+      }
       if ((a.kind === "scalar-unification" || a.kind === "guarded-scalar") && (a.repeatSlots || a.elapsedDemand) ||
           (b.kind === "scalar-unification" || b.kind === "guarded-scalar") && b.repeatSlots) {
         if (!start && a.kind === "scalar-unification" &&
