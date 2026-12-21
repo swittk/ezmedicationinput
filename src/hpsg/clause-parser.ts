@@ -151,7 +151,7 @@ import { type AdviceArgument, AdviceArgumentRole, AdviceForce, type AdviceFrame,
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
 import { displacedEventConflict,
   completeLocalUtterance, indicatedAdministrationHead, postposedLimitObservation, closedScopedInstruction, terminalInstructionBody, independentInstructionOperand, regimenAdjustmentObservation, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner, refinesClosedScheduleEvidence,
-  independentWarningAdvice, sourceClosedProcedure, independentWarnings, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
+  independentWarningAdvice, sourceClosedProcedure, independentWarnings, independentlyTimedAction, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
   sharedRecipientPosition, coordinatedPreparation, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardedMemberDomains, admittedMeasuredMembers, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
   beginsIndependentDirective, closedSignedSentenceMember, groundedSignedSentences, signedSentenceQualifier, certifyAuthoredText, postposedAuthoredText, authoredTextEndingAt, implicitSequenceDelimiter,
   selectedDetachedCourse, selectedCourseEventDaughters, markedCourseEventOperand, selectedCourseConditionDaughters, positionedCourseOperand, coursePositionOwner, scopedAdviceAttachment,
@@ -13755,7 +13755,7 @@ function completeLocalSchedule(context: HpsgClauseContext, starts: LexicalBounda
 function groundedSentenceRegion(
   context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number,
   proveSplitHead: boolean, requireIndependentSupport: boolean,
-  allowSelectedLocalInstruction: boolean, retainPhaseDependencies: boolean, observeLocalProduct?: (kind: "scalar" | "coordination" | "administration-event" | NonNullable<HpsgSynsem["cont"]["coordinationMarker"]>, event?: LocalAdministrationEventWitness) => void,
+  allowSelectedLocalInstruction: boolean, retainPhaseDependencies: boolean, observeLocalProduct?: (kind: "scalar" | "measured-cadence" | "coordination" | "administration-event" | NonNullable<HpsgSynsem["cont"]["coordinationMarker"]>, event?: LocalAdministrationEventWitness) => void,
   signed?: ReturnType<typeof localSignedSentence>,
   observeCondition?: (start: number, end: number, marker: number, predicate?: CanonicalInstructionCondition) => void,
   adjustment?: LocalAdjustmentGround,
@@ -14019,6 +14019,10 @@ function groundedSentenceRegion(
       if (requireIndependentSupport && i <= witnessed && (timing?.dayOfWeek?.length || localDayPredicate)) localDay = true;
       covered = Math.max(covered, sign.span.end);
       if (!requireIndependentSupport) continue;
+      // An adjacent cadence can nominate the measured Action as a local
+      // recipient. The complete native reading still has to own that Time.
+      if (locallyMeasured?.span.end === i && sign.span.end === end && valence.temporal?.independentCadence)
+        observeLocalProduct?.("measured-cadence");
       // An independent constituent is evidence only for its actual source.
       // The completed local root must still close every member before folding.
       // The frontier observes supported source, not independent ownership.
@@ -14862,7 +14866,7 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
     const closed = closedIndependentDirective(context, starts, start, end, plan);
     if (!closed) return;
     const owner = selectedActionOrigin(closed.synsem.valence.instructionActions![0]);
-    return { members: [owner], separators, polarity: AdvicePolarity.Negate, owners: new Set([owner]), links, closed, localCadence: true, tail: undefined } as const;
+    return { members: [owner], separators, polarity: AdvicePolarity.Negate, owners: new Set([owner]), links, closed, timing: "cadence", tail: undefined } as const;
   };
   // A registered preposed Time can have its own local delimiter.
   // The same native modifier and Action must close before using the
@@ -14898,9 +14902,10 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
   if (fronted) {
     const owner = selectedActionOrigin(fronted.synsem.valence.instructionActions![0]);
     return { members: [owner], separators, polarity: AdvicePolarity.Negate, owners: new Set([owner]),
-      links, closed: fronted, localCadence: false, tail: undefined, frontedTime: true as const } as const;
+      links, closed: fronted, timing: "fronted", tail: undefined, frontedTime: true as const } as const;
   }
   let lexical: HpsgSign | undefined;
+  let localCadence = false;
   const span = { start: context.tokens[start].sourceStart, end: context.tokens[end - 1].sourceEnd };
   for (const { sign } of starts[start] ?? []) {
     if (sign?.span.end !== end || sign.consumedTokenIndices.length !== end - start || sign.warnings?.length ||
@@ -14911,14 +14916,15 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
     const cadence = !!time?.authoredPhrase && isCadenceArgument(time) && time.span?.end === action.span.end;
     if (!cadence && !independentWarnings(sign.synsem, true)) continue;
     if (lexical && !equalStructuredValues(lexical.synsem, sign.synsem)) return;
-    if (!lexical || lexical.score < sign.score) lexical = sign;
+    if (!lexical || lexical.score < sign.score) {
+      lexical = sign;
+      localCadence = cadence;
+    }
   }
   if (lexical) {
     const action = lexical.synsem.valence.instructionActions![0], owner = selectedActionOrigin(action);
-    const time = action.args[action.args.length - 1];
-    const localCadence = !!time?.authoredPhrase && isCadenceArgument(time) && time.span?.end === action.span.end;
     return { members: [owner], separators, polarity: AdvicePolarity.Negate, owners: new Set([owner]), links,
-      closed: lexical, localCadence, tail: undefined } as const;
+      closed: lexical, timing: localCadence ? "cadence" : "unpositioned", tail: undefined } as const;
   }
   const first = pointHead?.start ?? start;
   let at = first;
@@ -15483,7 +15489,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   type Annex = { readonly source: HpsgSign; readonly marked: HpsgSign; readonly observation: AnnexObservation;
     readonly eventArgument?: HpsgSign };
   type Scope = { start: number; end: number; link?: HpsgSign; proof?: HpsgSign;
-    annex?: Annex; signed?: LocalSignedScope;
+    annex?: Annex; signed?: LocalSignedScope; timedDose?: boolean;
     guarded?: GuardedSignedScope };
   const scopes: Scope[] = [];
   const closedGuardGroups = new Map<number, NonNullable<ReturnType<typeof licensedLocalScopeProduct>>>();
@@ -15668,6 +15674,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       }
       for (const marker of measuredChoice.armMarkers) frontier[marker.span.start] = marker.span.end;
     }
+    let timedDose = false;
     let scalar = false, coordinated = !!adjustment || !!measuredChoice || !!scopedGroup, nestedEvent: LocalAdministrationEventWitness | undefined;
     let differentEvent = false, selectedTime: LocalTimeWitness | undefined, positionedProof: HpsgSign | undefined;
     // A coordinator has its own pending scope (including punctuation plus OR).
@@ -15678,7 +15685,8 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
         if (nestedEvent && (nestedEvent.governor !== event.governor || nestedEvent.nested !== event.nested || nestedEvent.measured !== event.measured ||
             nestedEvent.sourceStart !== event.sourceStart || nestedEvent.relation !== event.relation)) differentEvent = true;
         nestedEvent = event;
-      } else if (kind === "coordination") coordinated = true;
+      } else if (kind === "measured-cadence") timedDose = true;
+      else if (kind === "coordination") coordinated = true;
       else {
         scalar = true;
         if (kind !== "scalar" && kind.sourceRange) {
@@ -15715,24 +15723,34 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     hasSigned ||= !!signed;
     if (positionedProof) positionedProofs.set(start, positionedProof);
     if (scopedGroup) closedGuardGroups.set(start, scopedGroup);
-    scopes.push({ start, end, link: cut, signed, guarded, proof: bare?.closed ?? modalScope ?? measuredChoice?.proof ?? localMeasure ?? positionedProof });
+    scopes.push({ start, end, link: cut, signed, guarded, timedDose: timedDose && !coordinated && !signed,
+      proof: bare?.closed ?? modalScope ?? measuredChoice?.proof ?? localMeasure ?? positionedProof });
     ends.fill(end, start, end);
     if (cut) ends[cut.span.start] = cut.span.end;
     start = cut?.span.end ?? end;
   }
   if (!hasSigned && !hasProduct || reservedSigned && !hasGuardedSigned) return;
   let groundedObjects: Set<AdviceFrame> | undefined;
-  let precedingClosedWarning = false;
-  for (const scope of scopes) {
+  let precedingClosedWarning = false, attachedWarnings = false;
+  for (let i = 0; i < scopes.length; i++) {
+    const scope = scopes[i];
     const signed = scope.signed;
-    if (signed && (signed.closed && signed.localCadence || signed.separators.length > 0)) {
+    if (signed && (signed.closed && signed.timing === "cadence" || signed.separators.length > 0)) {
       precedingClosedWarning = true;
       continue;
     }
-    if (!signed?.closed || !independentWarnings(signed.closed.synsem, true)) continue;
+    if (!signed?.closed || signed.timing !== "unpositioned") continue;
     // A preceding closed group or local warning with its own cadence anchors a
     // following warning. Neither supplies a medication recipient.
-    if (!localEvents.size && !precedingClosedWarning) return;
+    if (!localEvents.size && !precedingClosedWarning) {
+      // An unpositioned warning has no independent receiving port here.
+      // Keep its marked attachment local until the actual preceding
+      // administration proves its own cadence in the registered join.
+      if (!scopes[i - 1]?.timedDose || scope.guarded || signed.closed.synsem.valence.instructionWithholding?.length) return;
+      attachedWarnings = true;
+      dependentStarts.add(scope.start);
+      continue;
+    }
     (groundedObjects ??= new Set()).add(signed.members[0]);
   }
   const adjustedPhases = new Map<number, HpsgSign>(), localWarnings = new Set<AdviceFrame>();
@@ -15745,7 +15763,12 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   const guardedScopes = new Map<number, GuardedSignedScope>();
   const guardedSources = new Map<number, GuardedSignedScope>();
   const signedOwners = new Set<AdviceFrame>();
-  for (const scope of scopes) if (scope.signed) {
+  for (const scope of scopes) {
+    // A fronted reading may still compete at an untimed or open neighbor.
+    // Only stage a run of independently timed doses and their own warnings.
+    if (attachedWarnings && (scope.link && !terminalDelimiter(scope.link) ||
+        !scope.timedDose && !(scope.signed && dependentStarts.has(scope.start)))) return;
+    if (!scope.signed) continue;
     signedScopes.set(scope.start, scope.signed);
     if (scope.guarded) {
       guardedScopes.set(scope.start, scope.guarded);
@@ -16382,7 +16405,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       }
       let contextual: HpsgSign[] | undefined;
       const dependency = (index: number, left: HpsgSign, right: HpsgSign) => {
-        if (scopes[index + 1].annex) return "dependent";
+        if (dependentStarts.has(scopes[index + 1].start)) return "dependent";
         const marker = scopes[index].link;
         if (marker && measuredGuardedOperand(marker, right, left)) return "recipient";
         if (left.synsem.head.dose?.actionBinding && scopedAdviceAttachment(right, context) === "recipient") return "recipient";
@@ -16405,6 +16428,11 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
           !sign.synsem.nonlocal?.scopeRequirements?.length && !sign.warnings?.length &&
           !sign.synsem.head.schedule?.timingReference && selectedDirectiveClosure(sign).closed, candidates => {
         const initial = candidates[0]?.span;
+        if (attachedWarnings) {
+          const best = unique(candidates);
+          return best && (signedScopes.has(best.span.start) || best.synsem.head.dose && independentlyTimedAction(best))
+            ? best : undefined;
+        }
         if (initial && dependentStarts.has(initial.start))
           return unique(candidates) ?? rank(candidates, initial.end, undefined, initial.start);
         if (candidates.length && (signedScopes.has(candidates[0].span.start) ||

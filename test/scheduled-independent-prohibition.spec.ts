@@ -15,3 +15,34 @@ it.each([
     { predicate: { lemma: "drive" }, polarity: "negate", args: [] }
   ]);
 });
+
+it.each(["If dizzy, do not drive", "Do not drive if dizzy"])(
+  "keeps a guard on the warning beside a scheduled dose in %s", instruction => {
+    const parsed = parseSig("Take 1 tablet daily. " + instruction + ".");
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    const [dose] = parsed.meta.canonical.course!.stages[0].administrations;
+    expect(dose.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(dose.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+    expect(dose.syntax?.prn).toBeUndefined();
+    const graph = dose.syntax?.instructionGraph;
+    expect(graph?.actions).toMatchObject([{ predicate: { lemma: "drive" }, polarity: "negate" }]);
+    expect(graph?.relations).toMatchObject([{ kind: "if", condition: { text: "dizzy" } }]);
+  }
+);
+
+it("keeps a conditional follow-up after the warning with the one prescribed dose", () => {
+  const parsed = parseSig("Take 1 tablet daily. Do not drive. If dizzy, call the clinic.");
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  const rows = parsed.meta.canonical.course!.stages.flatMap(stage => stage.administrations);
+  expect(rows).toHaveLength(1);
+  expect(rows[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+  expect(rows[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+  const graph = rows[0].syntax?.instructionGraph;
+  expect(graph?.actions).toMatchObject([
+    { predicate: { lemma: "drive" }, polarity: "negate" },
+    { predicate: { lemma: "call" } }
+  ]);
+  expect(graph?.relations).toMatchObject([
+    { kind: "if", toActionIndex: 1, condition: { text: "dizzy" } }
+  ]);
+});

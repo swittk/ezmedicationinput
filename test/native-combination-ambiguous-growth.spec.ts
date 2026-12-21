@@ -611,3 +611,52 @@ it.each([
   expect(extended.attempted).toEqual(four.attempted);
   expect(extended.retained).toEqual(four.retained);
 }, 30000);
+
+it("closes each timed dose with its own negative advice before joining independent sentences", () => {
+  const drive = getMedicationInstructionAction("drive")!;
+  const ordinary = { dose: "Take 1 tablet daily", advice: "Do not drive", lemma: "drive", amount: 1, frequency: 1 };
+  const run = (parts: typeof ordinary[], options?: ParseOptions) => {
+    const source = parts.map(p => p.dose + ". " + p.advice + ".").join(" ");
+    const observed = observeStrategyWork(() => parseSig(source, options));
+    const parsed = observed.result;
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext,
+      toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+      const course = importCanonicalCourse(JSON.parse(JSON.stringify(input)));
+      expect(course.stages).toHaveLength(1);
+      const rows = course.stages[0].administrations;
+      expect(rows).toHaveLength(parts.length);
+      let from = 0;
+      for (const [i, { amount, frequency, advice, lemma }] of parts.entries()) {
+        const start = source.indexOf(advice, from), end = start + advice.length;
+        expect(rows[i].amounts).toMatchObject([{ quantity: { value: amount, unit: "tab" } }]);
+        expect(rows[i].schedule?.recurrence).toMatchObject({ frequency, period: 1, periodUnit: "d" });
+        expect(rows[i].syntax?.instructionGraph?.actions).toMatchObject([
+          { predicate: { lemma }, polarity: "negate", span: { start, end } }
+        ]);
+        from = end;
+      }
+    }
+    // One local edge per warning and one exterior edge per pair of groups.
+    expect(observed.attempted.independentIntervalFold).toBe(2 * parts.length - 1);
+    expect(observed.totalAttempted).toBeLessThanOrEqual(4 * parts.length);
+    return observed.attempted;
+  };
+  for (const count of [1, 2, 3, 4, 8]) run(Array(count).fill(ordinary));
+  run([ordinary, { dose: "Take 2 tablets twice daily", advice: "Do not drink alcohol",
+    lemma: "drink", amount: 2, frequency: 2 }, ordinary]);
+  run([{ ...ordinary, dose: "รับประทาน 1 เม็ด วันละครั้ง", advice: "ห้ามขับรถ" },
+    { dose: "รับประทาน 2 เม็ด วันละ 2 ครั้ง", advice: "ห้ามขับรถ", lemma: "drive", amount: 2, frequency: 2 }],
+    { locale: "th" });
+
+  const parts = [ordinary, { ...ordinary, advice: "Do not pilotcraft", lemma: "pilotcraft" }, ordinary];
+  const instructionActionMap: NonNullable<ParseOptions["instructionActionMap"]> = {
+    pilotcraft: { ...drive, code: "pilotcraft", aliases: ["pilotcraft"] }
+  };
+  const custom = run(parts, { instructionActionMap: { ...instructionActionMap } });
+  for (let i = 0; i < 64; i++) {
+    const code = "unused-activity-" + i;
+    instructionActionMap[code] = { ...drive, code, aliases: [code] };
+  }
+  expect(run(parts, { instructionActionMap })).toEqual(custom);
+}, 30000);
