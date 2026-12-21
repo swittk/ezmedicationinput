@@ -2,7 +2,7 @@ import { selectedActionOrigin } from "../action-origin";
 import { coordinationConnectorKind } from "./lexical-classes";
 import { closedRoot, uniqueIndependentMaximum } from "./chart";
 import { associativeProcedureMethod } from "./procedure-method-interface";
-import { terminalRinseAction, inertProcedureSequenceTechnique, neutralProcedureTechniqueEdge } from "./administration-technique";
+import { selectedRinseRetention, terminalRinseAction, inertProcedureSequenceTechnique, neutralProcedureTechniqueEdge } from "./administration-technique";
 import { durationProcedure } from "./unification";
 import type { NativeUnificationSource } from "./unification";
 import { nativeSourceMeaning, nativeSourceIdentity } from "./source-history";
@@ -513,11 +513,67 @@ function onlyProcedureSourceFields(value: object, allowed: readonly string[]): b
   return true;
 }
 
+/** A measured oral preparation may still own its terminal disposition
+ * through independently authored physical retention. Reuse the registered
+ * local Action/technique equation for every actual link. */
+function selectedMeasuredRinseTechnique(context: HpsgClauseContext, starts: Inventory,
+  adjacent: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>) {
+  const source = selectedPreparation(starts, 0);
+  const measure = source?.synsem.head.dose, binding = measure?.actionBinding;
+  const owner = binding && selectedActionOrigin(binding.frame);
+  if (!source || measure?.unit !== "mL" || !owner || !binding || binding.administration ||
+      owner.polarity || owner.modality || owner.predicate.lemma !== "swish" ||
+      // An already authored Clock/Course has its own receiving domain.
+      // The raw technique equation alone cannot certify its schedule.
+      source.synsem.head.schedule || owner.args.length !== 1 || owner.args[0] !== binding.argument) return;
+  const plan = orderedRightOperands(adjacent, context, "port");
+  let local = source;
+  while (local.span.end < context.limit) {
+    const edge = sole(starts[local.span.end], sign => {
+      const link = utteranceLink(sign);
+      return sign.type === "connector-sign" && !!link && !link.implicit && !link.condition &&
+        (link.kind === "sequence" || link.kind === "coordination");
+    });
+    if (!edge) return;
+    const step = sole(starts[edge.span.end], sign => {
+      const { head, valence, cont, nonlocal } = sign.synsem;
+      const action = valence.instructionActions?.[0];
+      return sign.type === "instruction-sign" && valence.instructionActions?.length === 1 &&
+        !!action && (selectedRinseRetention(action) || terminalRinseAction(action)) &&
+        action.span.start === sign.tokens[0].sourceStart &&
+        action.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
+        sign.consumedTokenIndices.length === sign.span.end - sign.span.start &&
+        !sign.warnings?.length && !head.dose && !head.method && !head.schedule &&
+        !cont.guard && !valence.prn && !valence.instructionCondition &&
+        !nonlocal?.scopeRequirements?.length && selectedDirectiveClosure(sign).closed;
+    });
+    const marked = step && plan.combine(edge, step), next = marked && plan.combine(local, marked);
+    const technique = next?.synsem.cont.administrationTechnique, action = step?.synsem.valence.instructionActions?.[0];
+    const actual = next?.synsem.head.dose?.actionBinding;
+    if (!next || !technique || !action || actual?.argument !== binding.argument ||
+        selectedActionOrigin(technique.head) !== owner ||
+        next.synsem.valence.instructionActions?.length !== local.synsem.valence.instructionActions!.length + 1) return;
+    if (terminalRinseAction(action)) {
+      if (technique.kind !== "swish-spit" && technique.kind !== "swish-swallow" ||
+          selectedActionOrigin(technique.complement) !== selectedActionOrigin(action)) return;
+      if (next.span.end === context.limit) return next;
+      const final = sole(starts[next.span.end], sign => terminalDelimiter(sign) && sign.span.end === context.limit);
+      return final && orderedRightOperands(utterance, context, "port").combine(next, final);
+    }
+    if (technique.kind !== "oral-rinse-pending") return;
+    local = next;
+  }
+}
+
 /** Closed actions expose only their real sequence links. Resolve all
  * local valence before connecting the independently authored steps. */
 export function procedureSequenceDomains(context: HpsgClauseContext, starts: Inventory,
   adjacent: HpsgPhraseRule<HpsgClauseContext>, utterance?: HpsgPhraseRule<HpsgClauseContext>, native = false) {
   const { tokens, limit } = context, steps: Step[] = [];
+  if (native && utterance) {
+    const technique = selectedMeasuredRinseTechnique(context, starts, adjacent, utterance);
+    if (technique) return technique;
+  }
   if (native && utterance && (context.clinicalCache.explicitConjunction || context.clinicalCache.supportActivities?.size)) {
     const product = closedCoordinatedProcedures(context, starts, adjacent, utterance);
     if (product) return product;

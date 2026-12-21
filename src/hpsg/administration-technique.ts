@@ -230,6 +230,14 @@ function disposition(kind: HpsgAdministrationTechnique["kind"]): RinseDispositio
 function bridge(frame: AdviceFrame): boolean {
   return frame.predicate.lemma === "hold" || frame.predicate.lemma === "wait";
 }
+/** A finite intra-procedure retention step is not a course or a
+ * withholding instruction. Its original duration stays on Wait or Hold. */
+export function selectedRinseRetention(frame: AdviceFrame): boolean {
+  const duration = frame.args[0];
+  return bridge(frame) && !frame.polarity && !frame.modality && frame.args.length === 1 &&
+    duration.role === AdviceArgumentRole.Duration && !!duration.quantity &&
+    (duration.quantity.unit === "s" || duration.quantity.unit === "min");
+}
 function independentTablet(frame: AdviceFrame): boolean {
   return frame.args.some(argument => argument.conceptId === "medication-tablet" ||
     argument.conceptId === "medication-capsule");

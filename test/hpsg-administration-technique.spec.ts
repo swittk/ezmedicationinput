@@ -58,6 +58,20 @@ describe("selected HPSG administration techniques", () => {
     }
   });
 
+  it("does not replace the established clock on a measured swish with an unscheduled technique", () => {
+    const parsed = parseSig("Swish 10 mL at 08:00 and hold for 30 seconds then swallow");
+    const clone = <T,>(input: T): T => JSON.parse(JSON.stringify(input));
+    const r6 = clone(parsed.fhirNext);
+    const start = "2027-01-01T00:00:00Z";
+    for (const input of [clone(parsed.meta.canonical.course!), clone(parsed.fhir), r6]) {
+      const course = importCanonicalCourse(input);
+      expect(course.stages[0].administrations[0].amounts?.[0]?.quantity)
+        .toMatchObject({ value: 10, unit: "mL" });
+      expect(nextDueDoses(input, { from: start, orderedAt: start, timeZone: "UTC", limit: 2 }))
+        .toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+    }
+  });
+
   it("retains the quantified topical head, its dressing, cadence and supply", () => {
     const source = "Apply 1 FTU to the left knee twice daily then cover with an occlusive dressing";
     const parsed = parseSig(source);
