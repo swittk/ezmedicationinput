@@ -32,7 +32,7 @@ import { procedureMethodInputConstraint, composeProcedureMethodConstraint, pendi
   type ProcedureMethodInputConstraint, type ProcedureAtomConstraint } from "./procedure-method-domains";
 import { independentActionTechnique, composeIndependentActionTechnique, type IndependentActionTechnique } from "./administration-technique";
 import { EventTiming, AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceArgument, type AdviceFrame, type BodySiteSpatialRelation, type FhirCoding, type ParseOptions, type RouteCode, type TextRange } from "../types";
-import { standaloneWarningArguments, closedProcedureTimeFrame, selectedLexicalActionDefinition, nominalContainsSelectedAmount, selectedActionDoseArgument, ownsProcedureIndication, selectedArgumentHeads, selectedMaterialAdvice, inheritedOrderedEvents, selectedActionOccurrences, selectedActionOwnsMethod, lexicalMethodAmountOwner, selectedActionAttachment, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, selectsCompleteSite, typedMeasuredSiteArgument } from "./action-binding";
+import { mealCounselAction, standaloneWarningArguments, closedProcedureTimeFrame, selectedLexicalActionDefinition, nominalContainsSelectedAmount, selectedActionDoseArgument, ownsProcedureIndication, selectedArgumentHeads, selectedMaterialAdvice, inheritedOrderedEvents, selectedActionOccurrences, selectedActionOwnsMethod, lexicalMethodAmountOwner, selectedActionAttachment, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, selectsCompleteSite, typedMeasuredSiteArgument } from "./action-binding";
 
 
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction, selectedOpaqueActionEnd, selectedSignedActionContinuations } from "./action-directives";
@@ -6522,7 +6522,10 @@ function originalProcedureRecipient(sign: HpsgSign, context?: HpsgClauseContext)
   const guardedRepeat = action && measuredModalRepeat(action) &&
     !context?.clinicalCache.immediateSuccessors?.has(sign.span.start) &&
     !!context?.clinicalCache.conditionLookahead?.get(sign.span.end)?.length;
-  const modal = action && (guardedRepeat || scopedModalAdvice(action)) && action;
+  // The same lexical imperative can sit inside a longer permission. Only
+  // the affirmative recipient at its actual registered guard may open this port.
+  const counsel = action && mealCounselAction(action) && conditionalDirectiveBoundaryAt(context, sign.span.start);
+  const modal = action && (guardedRepeat || scopedModalAdvice(action) || counsel) && action;
   const endSource = sign.tokens[sign.tokens.length - 1]?.sourceEnd;
   const headAction = sign.type === "instruction-sign" && modal &&
     modal.span.start === sign.tokens[0]?.sourceStart && modal;
@@ -6535,7 +6538,7 @@ function originalProcedureRecipient(sign: HpsgSign, context?: HpsgClauseContext)
   const lexicalFollowUp = lexicalAdvice && isFollowUpAction(headAction) && selectedDirective?.explicit &&
     selectedDirective.frame === headAction && !selectedDirective.dependent && !selectedDirective.complementRelation &&
     sign.span.start > 0 && conditionalDirectiveBoundaryAt(context, sign.span.start - 1);
-  const ownSafetyAdvice = lexicalAdvice && (guardedRepeat || permissiveSafetyAdvice(headAction)) && closedOperand(sign) &&
+  const ownSafetyAdvice = lexicalAdvice && (guardedRepeat || counsel || permissiveSafetyAdvice(headAction)) && closedOperand(sign) &&
     !valence.instructionWithholding?.length && !valence.instructionReferences?.length &&
     !selectedActionDoseArgument(headAction);
   // A lexical Action may nominate its Time before the Event daughter arrives.

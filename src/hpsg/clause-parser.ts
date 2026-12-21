@@ -15,7 +15,7 @@ import { complementaryAdministrationFlow, procedureSequencePayload, type Procedu
   procedureMethodPayload, procedureEventPayload, nativePreparedTransferSource, markedPreparedTransferSource,
   preparedAdministrationSource, materializePreparedTransferSource, materializeNativeConditionScope,
   nativeScalarSource, composeNativeScalarSource, composeNativeCoordinatedIndication, composeNativeConditionScope, materializeNativeScalarSource,
-  independentModalAdviceAction, permissiveSafetyAdvice,
+  independentModalAdviceAction, unheadedAdviceAction, permissiveSafetyAdvice,
   type ProcedureMethodInputSource, type BoundProcedureMethodSource, type ProcedureEventInputSource, type BoundProcedureEventSource } from "./unification";
 import { ownsAdministrationNote, scalarMealStateAdvice, procedureEventInputConstraint, type IndependentActionConstraint,
   type PreparedTransferConstraint, type ProcedureEventInputConstraint,
@@ -65,7 +65,7 @@ import { occurrenceCountLabels } from "../locale-realization";
 import { DURATION_LEAD_TOKENS, OCCURRENCE_COUNT_WORDS } from "./lexical-classes";
 import { FREQUENCY_TIMES_WORDS } from "./timing-lexicon";
 import { opaqueWorkflowArgument, selectsCompleteSite, selectedRelativeClockChoice, publishSelectedActionOccurrences, refineSelectedAction, typedMeasuredSiteArgument, selectedMeasuredAmountNominal, selectedCalendarArgument as boundTimeArgument } from "./action-binding";
-import { independentApplicationChoice, selectedActionLocalDuration, registerIntrinsicActionDirective, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, sourceHasActionOrigin, sourceEventRangeMatches, sourceEventEndsAt, selectedActionOwnsMethod, unannotatedCoordinatedArgument } from "./action-binding";
+import { mealCounselAction, independentApplicationChoice, selectedActionLocalDuration, registerIntrinsicActionDirective, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, sourceHasActionOrigin, sourceEventRangeMatches, sourceEventEndsAt, selectedActionOwnsMethod, unannotatedCoordinatedArgument } from "./action-binding";
 import { selectedDoseArgumentBinding } from "./rules/core-rules";
 import { selectHpsgClauseDefaults } from "./defaults";
 import { medicationConditionLexicalFeatures } from "../medication-condition";
@@ -15671,7 +15671,9 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
         for (const { sign } of starts[from] ?? []) {
           if (!sign || sign.span.end !== to || sign.warnings?.length) continue;
           const action = independentModalAdviceAction(sign.synsem, true);
-          if (action && permissiveSafetyAdvice(action)) (modal ??= []).push(sign);
+          const counsel = !sign.synsem.head.schedule && unheadedAdviceAction(sign.synsem);
+          if (action && permissiveSafetyAdvice(action) || counsel && mealCounselAction(counsel))
+            (modal ??= []).push(sign);
         }
         return signed || modal ? { signed, modal } : undefined;
       }, boundary)

@@ -31,6 +31,12 @@ import { canPlanNativeUnification } from "./native-unification-context";
 import { JoinedVector, SourceCursor, materialize, phasePrefixes, type SourceVector, type PhaseList, foldPhaseRow, nativeSourceMeaning } from "./source-history";
 import { conditionInputCoverage, conditionInputToken, type HpsgConditionInput } from "./condition-input";
 
+/** The independently selected affirmative command and a permission share
+ * the same original medication and meal argument evidence. */
+export function mealCounselAction(action: AdviceFrame): boolean {
+  return !action.modality && !action.polarity && action.force === AdviceForce.Sequence && sameMedicationMeal(action);
+}
+
 /** A permission offers an action; it does not require a change to a regimen. */
 export function permissiveAction(action: AdviceFrame): boolean {
   if (action.polarity === AdvicePolarity.Negate) return false;

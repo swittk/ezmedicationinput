@@ -30,7 +30,7 @@ import { boundProcedureAdvice, mannerBeforeSelectedSite, inheritsLocalProcedureS
 import { JoinedVector, SourceCursor, sourceLast, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } from "./evidence-history";
-import { sameMedicationMeal, permissiveAction, closedProcedureTimeFrame, selectedMaterialAdvice, standaloneWarningArguments, localSignedMeasure, applicationSupportDaughters, inheritedOrderedEvents, selectedSiteOwnerView, appendIndependentSiteOwnerViews, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, typedMeasuredSiteArgument, type SelectedSiteOwnerView } from "./action-binding";
+import { mealCounselAction, sameMedicationMeal, permissiveAction, closedProcedureTimeFrame, selectedMaterialAdvice, standaloneWarningArguments, localSignedMeasure, applicationSupportDaughters, inheritedOrderedEvents, selectedSiteOwnerView, appendIndependentSiteOwnerViews, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, typedMeasuredSiteArgument, type SelectedSiteOwnerView } from "./action-binding";
 import { selectedMaterialNominal } from "./nominal-coordination";
 import { medicationLimit } from "./condition-source";
 import { signedAdministrationClocks } from "./signed-clock-support";
@@ -2353,11 +2353,11 @@ export function scopedAdviceAttachment(sign: HpsgSign, context?: HpsgClauseConte
       (object.role === AdviceArgumentRole.Object && !object.quantity && !object.medicationReferenceI18n ||
        object.role === AdviceArgumentRole.Amount && !!object.quantity);
     if (owners.current(scope.frames[i]) !== action) return;
-    // The original permission or a signed safety Action selecting only
+    // An original permission, meal counsel or safety Action selecting only
     // its own material can qualify an existing dose. A different measured,
     // timed, PRN or withholding action cannot use this recipient.
-    if (actions.length === 1 && action.modality && !action.polarity && !scope.clinicalGuard && !scope.prnReading &&
-        recipientPermission(sign, action)) return "recipient";
+    if (actions.length === 1 && !action.polarity && !scope.clinicalGuard && !scope.prnReading &&
+        (mealCounselAction(action) || recipientPermission(sign, action))) return "recipient";
     if (action.predicate.semanticClass === "administration" &&
         !literalAdvice && !(procedure && selectedActionOwnsMethod(action, procedure)) ||
         action.polarity || action.modality ||

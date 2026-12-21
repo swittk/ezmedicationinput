@@ -67,3 +67,34 @@ it.each([
     expect(edge?.toActionIndex === undefined ? undefined : graph?.actions[edge.toActionIndex]?.predicate.lemma).toBe(action);
   }
 });
+
+it.each([
+  ["Take 1 tablet daily at 09:00. If nauseated, take it with food.", "nauseated"],
+  ["กิน 1 เม็ด เวลา 9:00 ทุกวัน. หากคลื่นไส้ ให้รับประทานพร้อมอาหาร", "คลื่นไส้"]
+])("keeps an unmeasured meal instruction within its selected condition: %s", (source, predicate) => {
+  for (const input of views(source)) {
+    const rows = importCanonicalCourse(input).stages[0].administrations;
+    expect(rows).toHaveLength(1);
+    expect(rows[0].predicate).toBeUndefined();
+    expect(rows[0].asNeeded).not.toBe(true);
+    const graph = rows[0].syntax?.instructionGraph;
+    const edge = graph?.relations?.find(r => r.kind === "if" && r.condition?.text?.includes(predicate));
+    const target = edge?.toActionIndex;
+    expect(target === undefined ? undefined : graph?.actions[target]?.args)
+      .toContainEqual(expect.objectContaining({ role: "time", relation: "with", normalized: "C" }));
+    expect(nextDueDosesDetailed(input, query).map(e => e.time)).toEqual([
+      "2027-01-04T09:00:00+00:00", "2027-01-05T09:00:00+00:00", "2027-01-06T09:00:00+00:00"
+    ]);
+    expect(calculateTotalUnits({ ...query, dosage: input })).toMatchObject({ totalUnits: 3, unit: "tab" });
+  }
+});
+
+it.each(["If nauseated, take 2 tablets with food.", "หากคลื่นไส้ ให้รับประทาน 2 เม็ดพร้อมอาหาร"])(
+  "does not drop a separately selected Amount to make meal advice: %s", instruction => {
+    for (const input of views("Take 1 tablet daily at 09:00. " + instruction)) {
+      const rows = importCanonicalCourse(input).stages[0].administrations;
+      expect(rows.map(row => row.amounts?.[0]?.quantity?.value)).toEqual([1, 2]);
+      expect(rows[0].asNeeded).not.toBe(true);
+      expect(rows[1].asNeeded).toBe(true);
+    }
+  });
