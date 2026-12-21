@@ -6621,8 +6621,11 @@ function afterSentenceBoundary(context: HpsgClauseContext, start: number): boole
 }
 
 export function guardedSequenceAdvice(value: ScalarUnificationConstraint | GuardedScalarConstraint): boolean {
-  return value.kind === "guarded-scalar" && (value.followUp || value.declaredSafetyScope) === true && value.members > 0 && !value.prn &&
-    !value.schedule && !value.signedNegative && !(value.traits & SIGN_TRAIT_BITS.dose);
+  // A follow-up coordinated with a positioned Hold still needs the
+  // selected recipient. It cannot close the group as free advice.
+  return value.kind === "guarded-scalar" && (value.followUp || value.declaredSafetyScope) === true &&
+    value.members > 0 && !value.positionedWithholdTarget && !value.prn && !value.schedule &&
+    !value.signedNegative && !(value.traits & SIGN_TRAIT_BITS.dose);
 }
 
 function markedSafetyOperand(value: ScalarUnificationConstraint | GuardedScalarConstraint): boolean {
