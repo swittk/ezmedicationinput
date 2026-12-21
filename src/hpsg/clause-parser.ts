@@ -15268,7 +15268,119 @@ function measuredClockPhasePair(context: HpsgClauseContext, starts: LexicalBound
     undefined, undefined, undefined, undefined, undefined, undefined, undefined, { sign: proof, resolvedPhase: onset }) ? proof : undefined;
 }
 
+/** The original replacement can use an implicit phase boundary only after its
+ * own literal Amount explicitly selects a Time and the preceding measured
+ * Action closes a finite course. Verify that reading before folding any
+ * outer independent scopes; a free anaphor cannot establish a boundary. */
+function resolvedReplacementOperand(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number) {
+  const owner = independentSuccessor(starts, start), method = owner && sole(starts[start], s =>
+    s.type === "method-sign" && s.synsem.head.method?.headClass === "administration" &&
+    selectedActionOwnsMethod(owner, s.synsem.head.method) && !s.synsem.head.method.doseReference);
+  if (!owner || owner.polarity || owner.modality || !method) return;
+  const dose = sole(starts[method.span.end], s => s.type === "dose-sign" &&
+    s.synsem.head.dose?.actionBinding?.frame === owner && !s.synsem.head.dose.actionBinding.preparation);
+  if (!dose) return;
+  const stop = exactSourceTokenIndex(context.tokens, "ends", owner.span.end) + 1;
+  const terminal = end === context.limit ? sole(starts[end - 1], s => terminalDelimiter(s) && s.span.end === end) : undefined;
+  if (stop <= start || stop > (terminal?.span.start ?? end)) return;
+  const measured = witnessedSentenceAmount(context, method, dose, selectedActionOrigin(owner), false);
+  const host = measured && completeLocalSchedule(context, starts, measured, stop);
+  const clock = host?.synsem.valence.temporal?.clocks, schedule = host?.synsem.head.schedule;
+  if (!host || !selectedDirectiveClosure(host).closed || !schedule?.timeOfDay?.length ||
+      clock?.length !== 1 || !equalStructuredValues(clock[0].values, schedule.timeOfDay)) return;
+  if (stop === (terminal?.span.start ?? end)) {
+    const local = terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, host, terminal) : host;
+    if (local && groundedSentenceRegion(context, starts, start, end, true, true, true, true, undefined, undefined,
+        undefined, undefined, undefined, undefined, undefined, { sign: local, receives: selectedLocalConnectives(host) }))
+      return { sign: local, original: host, replacement: false };
+    return;
+  }
+  const boundary = sole(starts[stop], implicitSequenceDelimiter);
+  const operator = boundary && sole(starts[boundary.span.end], s =>
+    s.synsem.cont.regimenAdjustment === "replace" && !!regimenAdjustmentObservation(s));
+  const amount = operator && sole(starts[operator.span.end], s => s.type === "dose-sign" &&
+    !!s.synsem.head.dose?.unit && s.synsem.head.dose.value !== undefined && !s.synsem.head.dose.defaulted &&
+    !s.synsem.head.dose.actionBinding && !s.synsem.head.dose.unresolvedAmount && !s.synsem.head.dose.clinicalQuantity &&
+    s.synsem.valence.temporal?.doseRanges?.length === 1);
+  const ref = amount && sole(starts[amount.span.end], s => s.type === "schedule-sign" &&
+    s.synsem.head.schedule?.timingReference === "previous" && s.span.end === (terminal?.span.start ?? end));
+  const range = ref?.synsem.head.schedule?.sourceRanges?.length === 1 && ref.synsem.head.schedule.sourceRanges[0];
+  if (!boundary || !operator || !amount || !ref || !range || ref.synsem.valence.instructions?.length !== 1) return;
+  const proof = ref.synsem.valence.instructions[0].evidence;
+  if (proof?.length !== 1 || proof[0].scheduleFields?.length !== 1 || proof[0].scheduleFields[0] !== "timingReference" ||
+      proof[0].spans?.length !== 1 || proof[0].spans[0].start !== range.start || proof[0].spans[0].end !== range.end) return;
+  if (!schedule.duration) return;
+  const selected = registeredNativeDaughter(UNIFY_ADJACENT, context, amount, ref);
+  const body = selected && registeredNativeDaughter(UNIFY_ADJACENT, context, operator, selected);
+  const pending = body && registeredNativeDaughter(UTTERANCE_RULE, context, boundary, body);
+  const root = pending && registeredNativeDaughter(UTTERANCE_RULE, context, host, pending);
+  const local = root && (terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, root, terminal) : completeLocalUtterance(root, context));
+  const value = local?.synsem.cont.utterance, link = value?.links[0], second = value?.members[1];
+  const actual = second?.synsem.head.schedule;
+  if (!local || local.span.start !== start || local.span.end !== end || local.consumedTokenIndices.length !== end - start ||
+      !value || value.pending || value.members.length !== 2 || value.links.length !== 1 ||
+      !link || link.kind !== "sequence" || !link.implicit || !link.phaseBoundary || link.from !== 0 || link.to !== 1 ||
+      value.members[0].synsem.head.dose !== host.synsem.head.dose || second?.synsem.head.dose !== amount.synsem.head.dose ||
+      !actual || actual.duration !== undefined ||
+      (actual.timingReference === "previous" ? !start || actual.sourceRanges?.length !== 1 || !equalStructuredValues(actual.sourceRanges[0], range) :
+        !!actual.timingReference || !equalStructuredValues(actual.timeOfDay, schedule.timeOfDay) ||
+        !equalStructuredValues(second.synsem.valence.temporal?.clocks?.[0]?.sourceRange, clock[0].sourceRange))) return;
+  const adjustment = { operands: new Set([operator]), phases: new Map([[link.sourceRange.end, amount]]), warnings: new Set<AdviceFrame>() };
+  if (!groundedSentenceRegion(context, starts, start, end, true, true, true, true, undefined, undefined, undefined,
+      undefined, adjustment, undefined, undefined, { sign: local, resolvedTime: range, receives: selectedLocalConnectives(host) })) return;
+  return { sign: local, original: host, replacement: true };
+}
+
+function resolvedReplacementPrograms(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  if (!context.clinicalCache.previousTimingDaughter) return;
+  const edges = authoredSentenceDelimiters(context, starts, false, true) ?? [];
+  const groups: NonNullable<ReturnType<typeof resolvedReplacementOperand>>[] = [];
+  let expected = 0, adjusted = false;
+  for (let i = 0; i <= edges.length; i++) {
+    const local = resolvedReplacementOperand(context, starts, i ? edges[i - 1].span.end : 0, edges[i]?.span.start ?? context.limit);
+    if (!local) return;
+    adjusted ||= local.replacement;
+    expected += local.replacement ? 2 : 1;
+    groups.push(local);
+  }
+  if (!adjusted) return;
+  if (!edges.length) return groups[0].sign;
+  const joined = joinIndependentOperands(groups.map(g => g.sign), (left, i, right) => {
+    const pending = registeredNativeDaughter(UTTERANCE_RULE, context, edges[i - 1], right);
+    return pending && registeredNativeDaughter(UTTERANCE_RULE, context, left, pending);
+  });
+  const value = joined?.synsem.cont.utterance;
+  if (!value || value.pending || value.members.length !== expected || value.links.length + 1 !== expected) return;
+  let at = 0;
+  for (let i = 0; i < groups.length; i++) {
+    const { sign, original, replacement } = groups[i], local = sign.synsem.cont.utterance;
+    const first = value.members[at], prior = original.synsem;
+    if (first.synsem.head.dose !== prior.head.dose || !equalStructuredValues(first.synsem.head.schedule, prior.head.schedule)) return;
+    if (i) {
+      const exterior = value.links[at - 1], boundary = edges[i - 1];
+      if (!terminalDelimiter(boundary) || exterior.kind !== "independent" || !exterior.implicit || exterior.condition ||
+          exterior.from !== at - 1 || exterior.to !== at || exterior.sourceRange.start !== boundary.tokens[0].sourceStart ||
+          exterior.sourceRange.end !== boundary.tokens[boundary.tokens.length - 1].sourceEnd) return;
+    }
+    if (replacement) {
+      const inside = value.links[at], second = value.members[at + 1], after = second.synsem.head.schedule;
+      if (inside.kind !== "sequence" || !inside.phaseBoundary || !inside.implicit || inside.from !== at || inside.to !== at + 1 ||
+          !local || !equalStructuredValues(inside.sourceRange, local.links[0].sourceRange) ||
+          second.synsem.head.dose !== local.members[1].synsem.head.dose ||
+          !equalStructuredValues(second.sourceRange, local.members[1].sourceRange) ||
+          !after || after.timingReference || after.duration !== undefined ||
+          !equalStructuredValues(after.timeOfDay, prior.head.schedule?.timeOfDay) ||
+          !equalStructuredValues(second.synsem.valence.temporal?.clocks?.[0]?.sourceRange, prior.valence.temporal?.clocks?.[0]?.sourceRange)) return;
+      at++;
+    }
+    at++;
+  }
+  return joined;
+}
+
 function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const replacements = resolvedReplacementPrograms(context, starts);
+  if (replacements) return replacements;
   let operands: Map<number, HpsgSign | null> | undefined;
   const boundaries = groundedSentenceBoundaries(context, starts, true, !context.clinicalCache.explicitPhaseSequence,
     undefined, false, actual => {

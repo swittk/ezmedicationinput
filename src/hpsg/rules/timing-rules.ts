@@ -1419,6 +1419,7 @@ export function timingLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
           context.state.input.slice(members[index].sourceStart, members[members.length - 1].sourceEnd));
         break;
       }
+      context.clinicalCache.previousTimingDaughter = true;
       return [lexicalSign({
         type: "schedule-sign",
         rule: "hpsg.lex.schedule.previousTimingReference",

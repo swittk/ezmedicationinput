@@ -152,6 +152,8 @@ export interface HpsgClauseContext extends HpsgChartContext {
     explicitPhaseSequence?: true;
     /** An actual unitless Amount daughter selected an anaphoric Time on its Action. */
     scalarTimeReference?: true;
+    /** A lexical previous-time sign was offered; it does not yet own an antecedent. */
+    previousTimingDaughter?: true;
     weekdayComplementReference?: true;
     /** Source ends immediately preceding a lexical overt Then daughter. */
     beforeOvertSequence?: Set<number>;
