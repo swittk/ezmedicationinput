@@ -33684,6 +33684,15 @@ function closedProcedureScopeReceipt(
   source: ScalarUnificationConstraint | GuardedScalarConstraint | undefined,
   left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint
 ): GuardedScalarConstraint | ScalarUnificationConstraint | undefined {
+  if (source?.kind === "scalar-unification" &&
+      (source.priorDurationCadence === "local" &&
+        (left.stage === "procedure-program-observation" || left.stage === "terminal-directive-observation") &&
+        right.stage === "scalar-source" && right.source.procedureCadence === "operand" ||
+       source.priorDurationCadence === "marked" && left.stage === "scalar-source" &&
+        left.source.priorDurationCadence === "local" && right.stage === "conjunction-marker" ||
+       source.precedingProcedure && source.sourceOperation === "coordinate-actions" &&
+        left.stage === "scalar-source" && left.source.priorDurationCadence === "marked" &&
+        right.stage === "scalar-source" && right.source.traits & SIGN_TRAIT_BITS.dose)) return source;
   if (source?.kind === "guarded-scalar" && source.localProcedureScope) {
     // The earlier unifier already bound the short predicate and the local
     // Repeat. Its terminal reader must carry that same two-Action source,

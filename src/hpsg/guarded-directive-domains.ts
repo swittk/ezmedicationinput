@@ -1769,6 +1769,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly procedureSequence?: ProcedureSequenceConstraint;
   /** One measured administration preceded by a closed, unmeasured Action program. */
   readonly precedingProcedure?: true;
+  readonly priorDurationCadence?: "local" | "marked";
   readonly measuredClinicalScope?: true;
   readonly declaredSafetyScope?: true;
   readonly terminalCessation?: TextRange;
@@ -8489,6 +8490,44 @@ export function procedureSequenceHead(value: IndependentActionInput): value is S
     (independentAdviceOperand(value) || independentScopeOperand(value));
 }
 
+function localDurationCadenceOwner(value: IndependentActionInput | undefined): ProcedureSequenceConstraint | undefined {
+  const sequence = value && sequenceInput(value);
+  if (sequence?.kind === "procedure-sequence" && sequence.singleDuration && sequence.members === 1 &&
+      sequence.directives === 1 && !sequence.events && !sequence.rows && !sequence.markerSide &&
+      sequence.method.kind === "absent-method" && sequence.first.actionEnd === sequence.sourceEnd)
+    return sequence;
+}
+
+/** A true local cadence may look across the authored conjunction only
+ * to its own complete positive measured peer. A signed peer or the
+ * beginning of an unresolved outer choice keeps its existing interface. */
+function independentDurationSuccessor(context: HpsgClauseContext, start: number, end: number): boolean {
+  const marker = context.tokens[end], next = context.tokens[end + 1];
+  if (!marker || !next || coordinationConnectorKind(normalizeTokenLower(marker)) !== "conjunction" ||
+      start > 0 && !afterSentenceBoundary(context, start) && !conditionalDirectiveBoundaryAt(context, start - 1)) return false;
+  let selected: AdviceFrame | undefined;
+  for (const member of coveringActionValences(context, next.sourceStart, next.sourceEnd)) {
+    const frame = member.frame, dose = member.dose, binding = dose?.actionBinding, amount = binding?.argument.span;
+    if (frame.span.start !== next.sourceStart || frame.polarity || frame.modality ||
+        frame.force !== AdviceForce.Sequence || !member.definition?.administrationMethod ||
+        !dose?.unit || dose.defaulted || dose.unresolvedAmount || !binding || binding.preparation || !amount ||
+        selectedActionOrigin(binding.frame) !== selectedActionOrigin(frame)) continue;
+    const last = exactSourceTokenIndex(context.tokens, "ends", amount.end);
+    if (last < end + 1) continue;
+    const complete = closedCadenceNominalEnd(context, last + 1) ?? last + 1;
+    if (complete < context.limit && !afterSentenceBoundary(context, complete + 1)) continue;
+    if (selected && selected !== frame) return false;
+    selected = frame;
+  }
+  return !!selected;
+}
+
+function withPriorDurationCadence(value: ScalarUnificationConstraint,
+  priorDurationCadence: "local" | "marked"): ScalarUnificationConstraint {
+  const key = value.key + "|prior-duration-cadence:" + priorDurationCadence;
+  return { ...value, priorDurationCadence, key, countFreeKey: key };
+}
+
 function retainProceduralAdministration(value: ScalarUnificationConstraint): ScalarUnificationConstraint {
   const key = value.key + "|preceding-procedure";
   return { ...value, precedingProcedure: true, key, countFreeKey: key };
@@ -10474,7 +10513,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       if (state.kind === "procedure-material") return { left: 0, right: 128 };
       if (state.kind === "procedure-atom")
         return { left: sparse.left | (!state.nonfinite && state.sequence ? LocalProcedureActivityRole : 0), right: sparse.right };
-      if (state.kind === "procedure-action") return { left: 16 | sparse.left,
+      if (state.kind === "procedure-action") return { left: 16 | sparse.left |
+          (localDurationCadenceOwner(state) ? 32 : 0),
         right: sparse.right | 64 | (unlocatedCleansingSequence(state.sequence) ? LocalSiteCoordinationRole : 0) };
       if (state.kind === "procedure-event") return { left: 0, right: 16 };
       if (state.kind === "predicate-boundary") {
@@ -10499,6 +10539,9 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
               (!state.indicationCoordination ? DirectiveMarkerFromRight : 0) : 0) };
       }
       if (state.kind === "scalar-unification" || state.kind === "guarded-scalar") {
+        if (state.kind === "scalar-unification" && state.priorDurationCadence)
+          return state.priorDurationCadence === "local"
+            ? { left: DirectiveMarkerFromLeft, right: 0 } : { left: DirectiveConjunctRight | 32, right: 0 };
         if (state.kind === "guarded-scalar" && state.localProcedureScope && state.sequencedDirective === "explicit")
           return { left: 0, right: DirectiveConjunctLeft };
         if (isDetachedInstructionRole(state.closedInstructionAdjunct))
@@ -10711,6 +10754,44 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         return { ...bound, key, countFreeKey: key, localProcedureActivity: "bound", ownsProcedureActivities: true };
       }
       if (b.kind === "scalar-unification" && b.localPreparationMeal?.eventOnly) return;
+      // The original duration Action can select its own cadence before
+      // an overt conjunction recruits a distinct measured Action. Carry
+      // this receipt through those same three original constructions;
+      // never combine their schedules or license a second Dose.
+      const durationOwner = context.clinicalCache.explicitConjunction &&
+        b.kind === "scalar-unification" && b.type === "schedule-sign" && b.procedureCadence === "operand" &&
+        !b.localCalendarSlots && !b.members && b.schedule && !b.prn && !b.route && !b.cycle && localDurationCadenceOwner(a);
+      if (durationOwner && durationOwner.sourceEnd === context.tokens[_split - 1].sourceEnd &&
+          b.kind === "scalar-unification" && independentDurationSuccessor(context, start, end)) {
+        const original = selectSchema(durationOwner.traits, b.traits, undefined, undefined, false);
+        if (original?.construction.operation === "unify" &&
+            (original.construction.kind === "generic" || original.construction.kind === "head-adjunct")) {
+          const traits = durationOwner.traits | SIGN_TRAIT_BITS.adjunct;
+          return withPriorDurationCadence(scalarConstraint(original, traits,
+            false, true, false, false, b.clause, 1, durationOwner.owned + b.owned, false, end - start, false), "local");
+        }
+      }
+      if (a.kind === "scalar-unification" && a.priorDurationCadence === "local") {
+        const operand = actionOperatorSign(b);
+        if (!operand || operand.kind === "scope-predicate") return;
+        const marker = operand.originalCoordinationMarker;
+        if (!marker || marker.implicit || marker.coordination !== "conjunction" ||
+            !marker.sourceRange || marker.sourceRange.start !== context.tokens[_split].sourceStart) return;
+        const original = selectSchema(a.traits, operand.traits, undefined, undefined, false);
+        if (original?.construction.operation === "unify" &&
+            original.construction.kind === "head-marker" && original.construction.headSide === "left")
+          return withPriorDurationCadence(scalarConstraint(original, a.traits | SIGN_TRAIT_BITS.marked,
+            false, true, false, false, a.clause, 1, a.owned + operand.owned, false, end - start, false), "marked");
+        return;
+      }
+      if (a.kind === "scalar-unification" && a.priorDurationCadence === "marked") {
+        if (!independentMeasuredRecipient(b) || b.kind !== "scalar-unification" || b.schedule || b.prn || b.signedNegative)
+          return;
+        const original = selectSchema(a.traits | SIGN_TRAIT_BITS["marked-action"], b.traits, undefined, undefined, false);
+        if (original?.construction.operation !== "coordinate-actions") return;
+        return retainProceduralAdministration(scalarConstraint(original, b.traits, b.route, false, false, false, b.clause,
+          2, a.owned + b.owned, true, end - start, false));
+      }
       // The actual right-hand advice owns this Activity; no clinical
       // schedule or new medication is created by the fronted constituent.
       if (a.kind === "scalar-unification" && a.frontedLocalActivity && b.kind === "scalar-unification" &&
