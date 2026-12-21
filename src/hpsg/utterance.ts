@@ -31,6 +31,7 @@ import { JoinedVector, SourceCursor, sourceLast, phaseArray, phaseSequences, typ
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } from "./evidence-history";
 import { closedProcedureTimeFrame, selectedMaterialAdvice, standaloneWarningArguments, localSignedMeasure, applicationSupportDaughters, inheritedOrderedEvents, selectedSiteOwnerView, appendIndependentSiteOwnerViews, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, typedMeasuredSiteArgument, type SelectedSiteOwnerView } from "./action-binding";
+import { selectedMaterialNominal } from "./nominal-coordination";
 import { medicationLimit } from "./condition-source";
 import { signedAdministrationClocks } from "./signed-clock-support";
 import { equalSynsemMeaning, NativePortIndex, nativeDaughterPorts, sourceDaughterPort, type NativeObservedPort } from "./native-relation-admission";
@@ -2323,7 +2324,14 @@ export function scopedAdviceAttachment(sign: HpsgSign, context?: HpsgClauseConte
       !scope.clinicalGuard && !scope.prnReading && !!object?.span &&
       (object.role === AdviceArgumentRole.Object && !object.quantity && !object.medicationReferenceI18n ||
        object.role === AdviceArgumentRole.Amount && !!object.quantity);
-    if (owners.current(scope.frames[i]) !== action || action.predicate.semanticClass === "administration" &&
+    if (owners.current(scope.frames[i]) !== action) return;
+    // The original permission or a signed safety Action selecting only
+    // its own material can qualify an existing dose. A different measured,
+    // timed, PRN or withholding action cannot use this recipient.
+    if (actions.length === 1 && action.modality && !action.polarity && !scope.clinicalGuard && !scope.prnReading &&
+        (standaloneModalPredicate(action) || scopedSafetyInstruction(sign) &&
+          action.args.length && action.args.every(selectedMaterialNominal))) return "recipient";
+    if (action.predicate.semanticClass === "administration" &&
         !literalAdvice && !(procedure && selectedActionOwnsMethod(action, procedure)) ||
         action.polarity || action.modality ||
         action.force !== AdviceForce.Sequence && action.force !== AdviceForce.Instruction &&
