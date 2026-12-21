@@ -592,6 +592,28 @@ const NON_SITE_ANCHORED_PARTS = Array.from(
 /** A reference head can request the very same anchored Site signs before
  * the chart reaches their position. The regular lexical pass still checks
  * availability and independently established quantity ownership. */
+/** A registered, text-selected anatomical site can be a complete
+ * recipient even when its entry carries no code. Keep the original
+ * nominal and its source range. A pending lookup or a destination
+ * cannot establish an independent boundary. */
+export function timedSiteNominal(site: NonNullable<HpsgSynsem["valence"]["site"]>): string | undefined {
+  const request = site.lookupRequest, span = site.range;
+  if (site.source !== "text" || !span || !site.routeHint || !site.text || site.destination ||
+      site.spatialRelation || site.restrictions?.length || site.lateralComplementRequired ||
+      !request || request.isProbe || request.nominalModifiers?.length ||
+      request.range?.start !== span.start || request.range.end !== span.end ||
+      normalizeBodySiteKey(request.text) !== request.canonical) return;
+  const entry = DEFAULT_BODY_SITE_SNOMED[request.canonical];
+  if (entry?.text === site.text && entry.routeHint === site.routeHint &&
+      (site.coding?.code || !entry.coding && !site.coding)) return entry.text;
+}
+
+/** A nominal can establish an independent recipient only on its actual
+ * anatomical reading. Use the same typed daughter before and after packing. */
+export function independentSite(site: NonNullable<HpsgSynsem["valence"]["site"]>): boolean {
+  return !!(site.range && (site.coding?.code || timedSiteNominal(site)) && !site.coordination &&
+    !site.lateralComplement && !site.locationOnly && site.attachmentClass !== "procedure");
+}
 export function selectedAnchoredSites(context: HpsgClauseContext, start: number): HpsgSign[] {
   const cache = context.clinicalCache.anchoredSiteLookahead ??= new Map();
   let signs = cache.get(start);

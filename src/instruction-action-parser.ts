@@ -3697,8 +3697,28 @@ function appendDefaultRelationArguments(
   semanticEnd: number | undefined
 ): ReturnType<ActionArgumentParser> | undefined {
   const { parts, segmentEnd, input, offset, options, relation, relIndex, relationTargetEnd, duration } = c;
+  const appendLocatedAdjuncts = (locative: AdviceArgumentRole.Site | undefined, elapsed?: AdviceArgument) => {
+    const selected = siteWithTerminalAdjuncts(parts, relIndex + 1, relationTargetEnd, input, offset, options, locative, elapsed);
+    if (!selected) return false;
+    // The locative selects only its registered Site. The independently
+    // selected adjuncts must not inherit that relation's source span.
+    for (const argument of selected) {
+      if (argument.role === AdviceArgumentRole.Site) argument.relation = relation;
+      pushArgument(args, argument);
+    }
+    return true;
+  };
   const times = relationTimes;
   if (times) {
+    const first = relIndex + 1;
+    // A polymorphic governor can introduce a direct Time or an anatomical
+    // complement. If a Time lookup started over a registered Site, test the
+    // original local nominal + adjunct equation before adopting the wide
+    // Time. A whole registered provider complement remains authoritative.
+    if (c.definition.applicationVerb && relationHasSemanticClass(relation, "locative") &&
+        relationTargetEnd > first + 1 && times[0].span?.start === offset + parts[first].sourceStart &&
+        !resolveMedicationInstructionConcept(sourceFor(parts, first, relationTargetEnd, input), options) &&
+        appendLocatedAdjuncts(AdviceArgumentRole.Site)) return { args, semanticEnd };
     // A single directed civil clock owns its adjacent displacement.
     const time = times[0];
     if (measuredEventOffset && times.length === 1 && duration?.span && duration.quantity &&
@@ -3760,19 +3780,9 @@ function appendDefaultRelationArguments(
       pushArgument(args, { ...measuredSite, relation });
       return { args, semanticEnd };
     }
-    const selected = siteWithTerminalAdjuncts(parts, relIndex + 1, relationTargetEnd, input, offset, options,
-      fallbackRole === AdviceArgumentRole.Site ? fallbackRole : undefined,
-      c.definition.argumentParserConfig?.directObjectDuration && !c.amount && relationTargetEnd === segmentEnd
-        ? duration : undefined);
-    if (selected) {
-      // The locative selected the Site daughter; its trailing Time/Manner
-      // daughters cannot take ownership of that same governor.
-      for (const argument of selected) {
-        if (argument.role === AdviceArgumentRole.Site) argument.relation = relation;
-        pushArgument(args, argument);
-      }
-      return { args, semanticEnd };
-    }
+    if (appendLocatedAdjuncts(fallbackRole === AdviceArgumentRole.Site ? fallbackRole : undefined,
+        c.definition.argumentParserConfig?.directObjectDuration && !c.amount && relationTargetEnd === segmentEnd
+          ? duration : undefined)) return { args, semanticEnd };
   }
   const accompaniment = relationHasGrammarFeature(relation, "accompanimentComplement");
   const accompanyingQuantity = !relationDuration && accompaniment

@@ -1,5 +1,5 @@
 import { isSentenceBoundaryChar } from "../lexer/surface";
-import { coordinatedRightSiteTokens, selectedAnchoredSites } from "./rules/site-rules";
+import { coordinatedRightSiteTokens, selectedAnchoredSites, independentSite, timedSiteNominal } from "./rules/site-rules";
 import { emptyNegativeWithholding } from "./withholding-source";
 import { unmeasuredProcedureRecipient, closedIndependentProcedure, closedOperand } from "./operand-closure";
 import { getDoseQuantityUnit } from "../maps";
@@ -2418,6 +2418,37 @@ function boundedRecipientTimingSuffix(context: HpsgClauseContext, at: number, en
   return false;
 }
 
+/** A closed lexical anatomical nominal and the Method's original typed
+ * Time keep their incidence even if no possible withholding target was
+ * generated (notably registered anatomy without a code). */
+function authoredTimedSitePort(context: HpsgClauseContext, at: number, action: AdviceFrame, methodRange: TextRange) {
+  if (action.polarity || action.modality || action.args.length !== 2) return;
+  const [site, time] = action.args;
+  if (site.role !== AdviceArgumentRole.Site || !site.span || time.role !== AdviceArgumentRole.Time || !time.span ||
+      site.span.start < methodRange.end || site.span.end > time.span.start || time.span.end !== action.span.end ||
+      time.quantity || !isClockTimeArgument(time) && !argumentEventTiming(time)) return;
+  const direct = !time.relation || relationHasGrammarFeature(time.relation, "directTimeRealization");
+  for (const daughter of selectedAnchoredSites(context, at)) {
+    const nominated = daughter.synsem.valence.site;
+    if (!nominated?.range || !independentSite(nominated) || nominated.range.end !== site.span.end ||
+        nominated.range.start < site.span.start ||
+        !(site.coding?.code && site.coding.code === nominated.coding?.code && site.coding.system === nominated.coding.system ||
+          !site.coding && timedSiteNominal(nominated) === site.normalized)) continue;
+    if (!direct && !eventComplementCandidatesAt(context, daughter.span.end).some(phrase => {
+      const event = phrase.synsem.cont.eventSelections?.[0], selected = event?.daughters[0];
+      const timing = event?.timing?.schedule.when;
+      // The governed Event already realizes this exact Time as a direct
+      // position. A direction-only clock bound has no such daughter.
+      return event?.representation === "schedule" && !event.owner && !event.administration &&
+        event.source.end === time.span!.end && event.daughters.length === 1 &&
+        selected?.relation === time.relation && selected?.nominal.kind === "event" &&
+        context.tokens[selected.nominal.start]?.sourceStart === time.span!.start &&
+        timing?.length === 1 && timing[0] === argumentEventTiming(time);
+    })) continue;
+    if (retainsPositiveSiteOwner(context, action, methodRange)) return { site, time };
+  }
+}
+
 function pendingSelectedSite(action: AdviceFrame, end: number, bound: boolean, expectsAmount: boolean,
   target: HpsgInstructionWithholdingDaughter["target"], context: HpsgClauseContext | undefined,
   methodRange: TextRange | undefined): boolean | NonNullable<ScalarUnificationConstraint["pendingSiteTime"]> {
@@ -3121,7 +3152,9 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   if (pendingLocalArgument === false) return; // The original branch must refine the ambiguous argument before projecting it.
   let requiresEventTail = false;
   let eventMeasure: BoundedEventMeasure | undefined;
-  let pendingSiteTime: ScalarUnificationConstraint["pendingSiteTime"];
+  let pendingSiteTime = !guarded && context && sign.type === "method-sign" && method?.applicationVerb &&
+    method.sourceRange && action && !head.dose && !valence.site
+      ? authoredTimedSitePort(context, sign.span.end, action, method.sourceRange) : undefined;
   let pendingCourseResult: TextRange | undefined;
   let elapsedDemand: AdviceFrame["args"][number] | undefined;
   let pendingActivity: TextRange | undefined;
@@ -3198,6 +3231,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       for (const member of hold.target.members ?? []) {
         if (!member.site) { groupedRecipient = false; break; }
       }
+      if (pendingSiteTime) continue;
       if (hold.target.site || groupedRecipient) {
         const selected = pendingSelectedSite(action, end, !!head.dose?.actionBinding, !!hold.target.dose,
           hold.target, context, method.sourceRange);

@@ -62,7 +62,8 @@ import { buildTranslationPrimitiveElement } from "../fhir-translations";
 import { argumentEventTiming, codingEquivalent, frameActionDefinition, isClockTimeArgument,
   isSupplementalHydrationInstruction } from "../instruction-graph-ownership";
 import { bilateralBodySiteTargets } from "../body-site-target";
-import { DEFAULT_BODY_SITE_SNOMED, DEFAULT_UNIT_BY_NORMALIZED_FORM, DEFAULT_UNIT_BY_ROUTE, normalizeBodySiteKey } from "../maps";
+import { DEFAULT_UNIT_BY_NORMALIZED_FORM, DEFAULT_UNIT_BY_ROUTE } from "../maps";
+import { independentSite, timedSiteNominal } from "./rules/site-rules";
 import { eventChoiceBranch, eventChoiceGroup, memberSigns, utteranceAdjunctSigns, type HpsgRecipientDomain, type HpsgUtteranceAdjunct, type HpsgUtterance, type HpsgUtteranceMember, type HpsgUtteranceLink } from "./utterance-model";
 import type { AdviceArgument, AdviceFrame, BodySiteCode, CanonicalSiteExpr, MedicationCondition, ParseOptions, TextRange } from "../types";
 import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, AdviceForce, AdviceModality, EventTiming, FhirDayOfWeek, FhirPeriodUnit, RouteCode } from "../types";
@@ -7879,28 +7880,6 @@ export function parallelGuardOwnership(local: HpsgSign, other: HpsgSign): boolea
   return displaced;
 }
 
-/** A registered, text-selected anatomical site can be a complete
- * recipient even when its entry carries no code. Keep the original
- * nominal and its source range. A pending lookup or a destination
- * cannot establish an independent boundary. */
-function timedSiteNominal(site: NonNullable<HpsgSynsem["valence"]["site"]>): string | undefined {
-  const request = site.lookupRequest, span = site.range;
-  if (site.source !== "text" || !span || !site.routeHint || !site.text || site.destination ||
-      site.spatialRelation || site.restrictions?.length || site.lateralComplementRequired ||
-      !request || request.isProbe || request.nominalModifiers?.length ||
-      request.range?.start !== span.start || request.range.end !== span.end ||
-      normalizeBodySiteKey(request.text) !== request.canonical) return;
-  const entry = DEFAULT_BODY_SITE_SNOMED[request.canonical];
-  if (entry?.text === site.text && entry.routeHint === site.routeHint &&
-      (site.coding?.code || !entry.coding && !site.coding)) return entry.text;
-}
-
-/** A nominal can establish an independent recipient only on its actual
- * anatomical reading. Use the same typed daughter before and after packing. */
-function independentSite(site: NonNullable<HpsgSynsem["valence"]["site"]>): boolean {
-  return !!(site.range && (site.coding?.code || timedSiteNominal(site)) && !site.coordination &&
-    !site.lateralComplement && !site.locationOnly && site.attachmentClass !== "procedure");
-}
 function independentTimeArgument(arg: AdviceArgument, headEnd: number): boolean {
   return arg.role === AdviceArgumentRole.Time && !!arg.span && arg.span.start >= headEnd;
 }
