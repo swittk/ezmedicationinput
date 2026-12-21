@@ -80,7 +80,7 @@ import { codingEquivalent, frameActionDefinition } from "../instruction-graph-ow
 import { eventOffsetQuantityAt, mealRelationFromToken } from "./event-lexicon";
 import { resolveAdviceRelationSurface } from "../relation-terminology";
 import { positionedCadence, admittedActivity, witnessedLocalEventTail, isCalendarGovernor, openEventDisplacement, needsLeftEventGovernor, eventConstituentLexicalRule, eventConstituentPhraseRule, lexicalEventComplement, lexicalSubstanceClosure } from "./event-constituents";
-import { selectClauseDurationValence, selectedElapsedStart } from "./duration-valence";
+import { selectClauseDurationValence, selectedElapsedStart, intrinsicElapsedPoint } from "./duration-valence";
 import { eventTimingExpressionAt } from "../event-timing-expression";
 import { HpsgGrammar, lexicalSign, HpsgLexicalRule, HpsgNativePhraseRule, HpsgDaughterJoin, HpsgDaughterRelation, HpsgSign, HpsgSynsem, HpsgInstructionManner, HpsgTemporalValence, ProhibitionSlot } from "./signature";
 import { combineSignFeatureStructures, signFeatureStructure, synsemFeatureStructure } from "./feature-structure";
@@ -18688,6 +18688,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     let successors: Set<number> | undefined, scopedSuccessors: Set<number> | undefined;
     let repeatEdges: Set<number> | undefined, repeatHeads: Set<number> | undefined;
     let repeatProcedureAlternatives: Set<number> | undefined;
+    let elapsedBeforeChoice: Map<number, Set<number>> | undefined;
+    let elapsedAlternativeStarts: Set<number> | undefined;
     const observeRepeat = prepareInstructionCandidates(context).actions.some(({ frame }) => affirmativeSequenceRepeat(frame));
     let repeatSiteCadences: Set<number> | undefined;
     let repeatTerminalSites: Map<number, string | false> | undefined;
@@ -18750,6 +18752,13 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
           if (start) laterMethod = true;
           if (sign.synsem.head.method?.applicationVerb) application = start === 0;
         }
+        if (successors?.size && sign?.type === "schedule-sign" &&
+            sign.synsem.valence.relativeInterval && intrinsicElapsedPoint(sign.synsem)) {
+          const byEnd = elapsedBeforeChoice ??= new Map();
+          let starts = byEnd.get(sign.span.end);
+          if (!starts) byEnd.set(sign.span.end, starts = new Set());
+          starts.add(start);
+        }
         if (sign?.type === "connector-sign" && sign.span.end < context.limit) {
           if (terminalDelimiter(sign)) divided = true;
           const choice = sign.synsem.cont.coordinationMarker;
@@ -18782,6 +18791,10 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
               }
               if (complete) {
                 (repeatProcedureAlternatives ??= new Set()).add(start);
+                // Only a selected relative-Time daughter ending at the
+                // proven OR can preserve a preceding local recurrence.
+                for (const offset of elapsedBeforeChoice?.get(start) ?? [])
+                  (elapsedAlternativeStarts ??= new Set()).add(offset);
                 break;
               }
             }
@@ -18967,6 +18980,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     context.clinicalCache.immediateSuccessors = successors;
     context.clinicalCache.repeatDaughters = repeatProcedureAlternatives || repeatImmediateRoutes ? {
       procedureAlternatives: repeatProcedureAlternatives,
+      elapsedAlternativeStarts,
       routes: repeatImmediateRoutes,
       terminalSites: repeatTerminalSites,
       siteCadences: repeatSiteCadences

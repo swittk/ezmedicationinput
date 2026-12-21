@@ -7794,6 +7794,9 @@ export const enum RepeatFields {
   Sequence = 512, Antecedent = 1024, MeasuredObject = 2048, Cadence = 4096, Event = 8192, Course = 16384, Count = 32768, Day = 65536, Bare = 131072, Peer = 262144, Elapsed = 524288, PeriodLimit = 1048576, ClosedInterval = 2097152, ScalarNominal = 4194304, OpenNominal = 8388608, Origin = 16777216, SelectedObject = 33554432, LeadingChoice = 67108864, FollowingChoice = 134217728, ModalCadence = 268435456, Unscheduled = 536870912, ScopedTime = 1073741824
 }
 
+const measuredRepeatAntecedent = RepeatFields.Head | RepeatFields.Antecedent | RepeatFields.MeasuredObject;
+const repeatCadenceAndOffset = RepeatFields.Cadence | RepeatFields.Elapsed;
+
 /** Independent occurrence limits and courses refine an actual cadence.
  * Neither one alone supplies an interval or completes a measured successor. */
 const repeatLimits = RepeatFields.Count | RepeatFields.Course | RepeatFields.PeriodLimit;
@@ -8089,7 +8092,14 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
     (a.repeatSlots & RepeatFields.FollowingChoice ? a.repeatSlots & RepeatFields.Need || pendingRepeatIndication(context, rightEnd) :
      !terminal && (!(a.repeatSlots & RepeatFields.Bare) && repeatChoiceLink(context, rightEnd) ||
        context.clinicalCache.conditionLookahead?.get(rightEnd)?.some(guard => repeatChoiceLink(context, guard.span.end))));
-  const fields = b.repeatModifier ?? (choice ? RepeatFields.Cadence : RepeatFields.Timing);
+  // The original OR can take the same cadence and relative Time either
+  // as successive daughters or as their registered scalar constituent.
+  const postCadenceElapsed = a.repeatSlots === (measuredRepeatAntecedent | RepeatFields.Cadence) &&
+    b.kind === "scalar-unification" && (b.frontedElapsed || b.elapsedPoint) &&
+    context.clinicalCache.repeatDaughters?.procedureAlternatives?.has(rightEnd);
+  const fields = b.repeatModifier ?? (postCadenceElapsed ? RepeatFields.Elapsed : choice ? RepeatFields.Cadence : RepeatFields.Timing);
+  const compoundElapsed = fields === repeatCadenceAndOffset && a.repeatSlots === measuredRepeatAntecedent &&
+    b.type === "clause-sign" && !b.members && !b.prn && !b.directiveScope;
   // A limit and cadence together close the repeat. Do not admit a
   // partial schedule ahead of an unbound continuation.
   // With an explicit measured Object the interval belongs to the Repeat,
@@ -8117,7 +8127,7 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
         a.repeatSlots & RepeatFields.Bare && bareModifier ||
         a.repeatSlots & RepeatFields.Elapsed && (fields === RepeatFields.Count || fields === RepeatFields.PeriodLimit)) &&
       !(a.repeatSlots & (RepeatFields.Marked | fields)) &&
-      (completeEvent || b.schedule && (b.type === "schedule-sign" ||
+      (completeEvent || b.schedule && (b.type === "schedule-sign" || compoundElapsed ||
         bareModifier && !!b.repeatModifier && !b.members && !b.directiveScope && !b.prn &&
           (b.type === "head-marker-phrase" || b.type === "clause-sign") ||
         nominalModifier && b.type === "clause-sign" &&
@@ -9300,8 +9310,11 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
              end === context.limit && b.directiveCoordination === "marked-ancillary" &&
                b.repeatAlternative && b.members === 1 && elapsedRepeatPeer(a.scalar) &&
                dependentRepeat(a.scalar.repeatSlots) ||
+             b.repeatModifier === repeatCadenceAndOffset && a.scalar.repeatSlots === measuredRepeatAntecedent ||
              b.schedule && b.type === "schedule-sign" && !!(a.scalar.repeatSlots & RepeatFields.MeasuredObject) &&
-               !(a.scalar.repeatSlots & RepeatFields.Antecedent && b.repeatModifier === RepeatFields.Cadence)))) {
+               (!(a.scalar.repeatSlots & RepeatFields.Antecedent && b.repeatModifier === RepeatFields.Cadence) ||
+                a.scalar.repeatSlots === measuredRepeatAntecedent &&
+                context.clinicalCache.repeatDaughters?.elapsedAlternativeStarts?.has(end))))) {
         return repeatJoin(a.scalar, b, context, end);
       }
       if (b.kind === "prepared-transfer" && b.scalar?.kind === "scalar-unification" && b.scalar.repeatSlots &&
@@ -9795,6 +9808,10 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             directiveSurfaceLicensed(context.tokens, start)));
         if (result?.kind === "scalar-unification" && result.type === "clause-sign" && !result.members &&
             !result.prn && !result.cycle && leftScalar.kind === "scalar-unification" && rightScalar.kind === "scalar-unification") {
+          if (context.clinicalCache.repeatDaughters?.procedureAlternatives?.has(end) &&
+              leftScalar.repeatModifier === RepeatFields.Cadence && leftScalar.procedureCadence === "operand" &&
+              (rightScalar.frontedElapsed || rightScalar.elapsedPoint))
+            return withRepeatModifier(result, repeatCadenceAndOffset);
           const clock = leftScalar.calendarDay === "governed" ? rightScalar : rightScalar.calendarDay === "governed" ? leftScalar : undefined;
           if (clock?.type === "schedule-sign" && (clock.displacedClock === "argument" ||
               clock.displacedClock === "point" && clock.localTimeIdentity)) {

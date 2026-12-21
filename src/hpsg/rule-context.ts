@@ -311,6 +311,8 @@ export interface HpsgClauseContext extends HpsgChartContext {
     repeatDaughters?: {
       /** OR markers followed by their complete local procedure operand. */
       readonly procedureAlternatives?: ReadonlySet<number>;
+      /** Typed relative-Time daughters ending at a complete procedural OR. */
+      readonly elapsedAlternativeStarts?: ReadonlySet<number>;
       /** Route of the preceding single lexical Immediate Amount, by Repeat start. */
       readonly routes?: ReadonlyMap<number, string>;
       /** Terminal selected Sites, with conflicting routes kept unresolved. */
