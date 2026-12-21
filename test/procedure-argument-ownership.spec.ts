@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { importCanonicalCourse, nextDueDoses, parseSig, projectCanonicalCourse } from "../src/index";
+import { importCanonicalCourse, nextDueDoses, parseSig, projectCanonicalCourse, toFhirR5Dosages } from "../src/index";
 
 describe("procedural arguments and their source", () => {
   it.each([
@@ -22,6 +22,26 @@ describe("procedural arguments and their source", () => {
         expect.objectContaining({ role: "material", relation: "with", text: "ไซริงค์" })
       ]));
       for (const arg of measure.args) expect(source.slice(arg.span!.start, arg.span!.end)).toBe(arg.text);
+    }
+  });
+
+  it("round-trips the tool for the preparation and the separate smaller dose after an unmarked boundary", () => {
+    const source = "Measure 10 mL with a dosing syringe take 5 mL twice daily.";
+    const parsed = parseSig(source);
+    const wire = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+    for (const input of [parsed.meta.canonical.course!, wire(parsed.fhir), wire(parsed.fhirNext),
+      wire(toFhirR5Dosages(parsed.fhir, parsed.course))]) {
+      const rows = importCanonicalCourse(input).stages[0].administrations;
+      expect(rows).toHaveLength(1);
+      const row = rows[0];
+      expect(row.amounts?.[0]?.quantity).toMatchObject({ value: 5, unit: "mL" });
+      expect(row.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1 });
+      const preparation = row.syntax?.instructionGraph?.actions?.find(action => action.predicate.lemma === "measure");
+      expect(preparation?.args).toEqual(expect.arrayContaining([
+        expect.objectContaining({ role: "amount", quantity: { value: 10, unit: "mL" } }),
+        expect.objectContaining({ role: "material", relation: "with", text: "a dosing syringe" })
+      ]));
+      expect(preparation?.args.some(arg => arg.role === "time")).toBe(false);
     }
   });
 

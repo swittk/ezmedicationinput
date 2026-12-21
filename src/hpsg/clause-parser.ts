@@ -67,7 +67,7 @@ import { hasOpenInstructionRelation, measuredSequenceRelation } from "./instruct
 import { occurrenceCountLabels } from "../locale-realization";
 import { DURATION_LEAD_TOKENS, OCCURRENCE_COUNT_WORDS } from "./lexical-classes";
 import { FREQUENCY_TIMES_WORDS } from "./timing-lexicon";
-import { opaqueWorkflowArgument, selectsCompleteSite, selectedRelativeClockChoice, publishSelectedActionOccurrences, refineSelectedAction, typedMeasuredSiteArgument, selectedMeasuredAmountNominal, selectedCalendarArgument as boundTimeArgument } from "./action-binding";
+import { opaqueWorkflowArgument, selectsCompleteSite, selectedRelativeClockChoice, publishSelectedActionOccurrences, refineSelectedAction, typedMeasuredSiteArgument, selectedMeasuredAmountNominal, selectedMaterialEvent, selectedCalendarArgument as boundTimeArgument } from "./action-binding";
 import { mealCounselAction, independentApplicationChoice, selectedActionLocalDuration, registerIntrinsicActionDirective, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, sourceHasActionOrigin, sourceEventRangeMatches, sourceEventEndsAt, selectedActionOwnsMethod, unannotatedCoordinatedArgument } from "./action-binding";
 import { selectedDoseArgumentBinding } from "./rules/core-rules";
 import { selectHpsgClauseDefaults } from "./defaults";
@@ -24057,6 +24057,63 @@ function ownsMeasuredWorkflowTail(left: HpsgSign, right: HpsgSign): boolean {
   return false;
 }
 
+/** Both the methodless preparation and the sequence carrying it
+ * retain this actual Amount binding and its own selected Material Event. */
+function selectedPreparationMaterial(sign: HpsgSign, action: AdviceFrame) {
+  const { valence, cont } = sign.synsem;
+  if (action.polarity || action.modality || action.force !== AdviceForce.Sequence ||
+      cont.eventSelections?.length !== 1 || !selectedMaterialEvent(cont.eventSelections[0], action)) return;
+  for (const { dose } of valence.instructionAmounts ?? []) {
+    const binding = dose.actionBinding;
+    if (binding?.preparation && !binding.administration &&
+        selectedActionOrigin(binding.frame) === selectedActionOrigin(action) &&
+        action.args.indexOf(binding.argument) >= 0 && selectedDirectiveClosure(sign).closed) return binding;
+  }
+}
+
+function closedPreparationMaterial(sign: HpsgSign) {
+  const { head, valence } = sign.synsem, actions = valence.instructionActions;
+  if (!head.dose?.actionBinding?.preparation || head.method || head.schedule || actions?.length !== 1) return;
+  const amount = selectedPreparationMaterial(sign, actions[0]);
+  return amount && amount === head.dose.actionBinding ? actions[0] : undefined;
+}
+
+/** Deliver the original preparation/material source and its selected
+ * sequence or following independently measured recipient as one pair.
+ * The registered unifier still chooses the mother and owns the cadence. */
+function adjacentPreparationMaterialDaughters(left: HpsgSign, right: HpsgSign): boolean {
+  if (left.type === "procedure-sequence-phrase" && right.type === "schedule-sign" &&
+      !left.synsem.head.schedule) {
+    const actions = left.synsem.valence.instructionActions, dose = left.synsem.head.dose?.actionBinding;
+    const method = left.synsem.head.method, cadence = procedureRecurrence(right.synsem);
+    if (actions?.length === 2 && dose && !dose.preparation && !dose.administration && method &&
+        selectedActionOrigin(dose.frame) === selectedActionOrigin(actions[1]) &&
+        selectedActionOwnsMethod(actions[1], method) && actions[0].span.end <= actions[1].span.start &&
+        cadence?.start === right.tokens[0].sourceStart &&
+        cadence.end === right.tokens[right.tokens.length - 1].sourceEnd &&
+        selectedPreparationMaterial(left, actions[0])) return true;
+  }
+  const preparer = closedPreparationMaterial(right);
+  if (preparer) {
+    const marked = right.type === "head-marker-phrase" && right.construction?.headSide === "right";
+    const markerSign = marked ? right : left;
+    const links = markerSign.synsem.cont.instructionRelationMarkers, marker = links?.[0];
+    if (links?.length !== 1 || !marker || marker.kind !== AdviceRelation.Then || marker.implicit ||
+        marker.sourceRange.end > preparer.span.start || marker.sourceRange.start !== markerSign.tokens[0].sourceStart)
+      return false;
+    const actions = left.synsem.valence.instructionActions;
+    return !marked ? left.type === "connector-sign" :
+      !left.synsem.head.dose && !left.synsem.head.method && actions?.length === 1 &&
+      actions[0].force === AdviceForce.Sequence && !actions[0].polarity && !actions[0].modality &&
+      actions[0].span.end <= marker.sourceRange.start && selectedDirectiveClosure(left).closed;
+  }
+  const prior = closedPreparationMaterial(left);
+  const owner = prior && adjacentMeasuredAction(right);
+  const method = right.synsem.head.method;
+  return !!prior && !!owner && !!method && selectedActionOwnsMethod(owner, method) &&
+    prior.span.end <= owner.span.start && selectedDirectiveClosure(right).closed;
+}
+
 /** The original sequence link can bind a complete prepared Amount to
  * its own bare consuming Method. Neither seed opens a timed administration. */
 function adjacentPreparedUseDaughters(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign): boolean {
@@ -24477,7 +24534,8 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
     // coordinated times, then one meal or event adjunct after them.
     seed(context, left, right, acceptMother): HpsgSign | undefined {
       if (left.span.end !== right.span.start) return;
-      if (ownsAdjacentMeasuredNominal(left, right) || ownsMeasuredWorkflowTail(left, right) || adjacentPreparedUseDaughters(context, left, right))
+      if (ownsAdjacentMeasuredNominal(left, right) || ownsMeasuredWorkflowTail(left, right) ||
+          adjacentPreparedUseDaughters(context, left, right) || adjacentPreparationMaterialDaughters(left, right))
         return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
       if (selectedCourseEventDaughters(context, left, right))
         return registeredNativeDaughter(courseEventReceiver(right), context, left, right, acceptMother);
