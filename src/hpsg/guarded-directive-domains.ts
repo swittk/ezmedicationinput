@@ -6989,9 +6989,12 @@ export function composeScopePredicateConstraint(
     !leftPredicate && predicate.clinical && predicate.localPredicate && !predicate.marked && !predicate.leadingDelimiter &&
     target.kind === "scalar-unification" && target.members === 1 && target.procedureCadence === "owner" &&
     !target.schedule && !target.prn && !target.signedNegative);
-  if (advice && !nominalNeed && !safety && !predicate.executable && !frontedProcedure && !localFollowUp &&
+  // An original Warning still owns its selected clinical predicate when
+  // its nominal also offers the independent-advice coordination port.
+  const localWarning = target.warningPredicateTarget && (localSuffix || fronted);
+  if (advice && !nominalNeed && !safety && !predicate.executable && !frontedProcedure && !localFollowUp && !localWarning &&
       !(target.declaredSafetyScope && target.directiveCoordination === "coordinated")) return;
-  if (target.warningPredicateTarget && !predicate.executable && !localSuffix) return;
+  if (target.warningPredicateTarget && !predicate.executable && !localWarning) return;
   if (!nominalNeed && (directive || advice || procedure ? !predicate.clinical : predicate.clinical && !predicate.executable)) return;
   const markerPrecedes = target.scopeCoordination === "leading" && predicate.localPredicate ? !leftPredicate : undefined;
   const scopePossible = conditionCanCloseMarker(!predicate.clinical, markerPrecedes);

@@ -14487,6 +14487,194 @@ function closedIndependentDirective(context: HpsgClauseContext, starts: LexicalB
   return result;
 }
 
+/** A measured member can have a series of separately authored warning
+ * sentences. Each warning supplies a completely selected local witness;
+ * its opening link and any original predicate remain on that occurrence.
+ * Keep every local source reading in the native chart and fold only
+ * after those readings certify the same measured recipient. */
+function measuredWarningDomains(context: HpsgClauseContext, starts: LexicalBoundaries, grammar: HpsgGrammar<HpsgClauseContext>,
+  offer: (sign: HpsgSign) => void) {
+  if (!starts[0]?.some(({ sign }) => !!sign?.synsem.head.method || !!sign?.synsem.head.dose)) return;
+  const marks = authoredSentenceDelimiters(context, starts, true);
+  if (!marks || marks.length < 2) return;
+  const last = marks[marks.length - 1], terminal = last.span.end === context.limit;
+  const count = marks.length - Number(terminal);
+  if (count < 2) return;
+  let ordered: ReturnType<typeof orderedRightOperands<HpsgClauseContext>> | undefined;
+  const plan = () => ordered ??= orderedRightOperands(UNIFY_ADJACENT, context, "port");
+  const parts: HpsgSign[] = [];
+  for (let i = 0; i < count; i++) {
+    const start = marks[i].span.end, end = marks[i + 1]?.span.start ?? context.limit;
+    let selected: HpsgSign | undefined, conflict = false;
+    const consider = (sign?: HpsgSign) => {
+      if (!sign || conflict || sign.span.start !== start || sign.span.end !== end ||
+          sign.consumedTokenIndices.length !== end - start || sign.warnings?.length ||
+          sign.synsem.valence.instructionActions?.length !== 1 || !sign.synsem.valence.instructions?.length ||
+          sign.synsem.valence.instructionActions[0].force !== AdviceForce.Warning ||
+          !completeWarning(sign, end) && !closedScopedInstruction(sign)) return;
+      // An uncoded nominal can offer the same Action but no selected warning
+      // row. Only a scope that actually received the original warning can
+      // witness a warning sequence. Other constituents stay in the chart.
+      for (const scope of sign.synsem.cont.scopedAdministrations ?? []) {
+        const actions = scope.condition.frames;
+        if (!scope.instructions?.some(row => row.frames?.some(frame =>
+            actions.some(action => selectedActionOrigin(action) === selectedActionOrigin(frame))))) return;
+      }
+      if (selected && (!equalSynsemMeaning(selected.synsem, sign.synsem) ||
+          selectedActionOrigin(selected.synsem.valence.instructionActions![0]) !==
+          selectedActionOrigin(sign.synsem.valence.instructionActions[0]))) { conflict = true; return; }
+      if (!selected || sign.score > selected.score) selected = sign;
+    };
+    for (const { sign } of starts[start] ?? []) consider(sign);
+    visitSelectedLocalScopes(starts, start, end, plan, consider);
+    if (!selected || conflict) return;
+    parts.push(selected);
+  }
+  // A terminal fragment cannot establish a new fixed medication. Prove the
+  // actual complete measured recipient, without choosing its action from text.
+  const first = marks[0], dose = measuredPhaseDomains({ ...context, limit: first.span.start },
+    starts, UTTERANCE_RULE, UNIFY_ADJACENT, 0)?.product;
+  const binding = dose?.synsem.head.dose?.actionBinding;
+  if (!dose || !binding || dose.span.start || dose.span.end !== first.span.start ||
+      dose.consumedTokenIndices.length !== first.span.start || !dose.synsem.head.schedule ||
+      dose.synsem.head.dose?.attachmentClass === "procedure" || dose.synsem.valence.instructionActions?.length !== 1 ||
+      dose.synsem.cont.utterance || dose.synsem.cont.guard || dose.synsem.valence.prn ||
+      !selectedDirectiveClosure(dose).closed) return;
+  // Every marked warning selects the same original measured host. These
+  // dependencies cannot be balanced as independent administrations. Close
+  // each registered adjunct once in authored order; never combine prefixes
+  // with every possible suffix.
+  const join = (left: HpsgSign, right: HpsgSign) =>
+    registeredNativeDaughter(terminalDelimiter(left) ? MARKED_ADJUNCT_RULE : UTTERANCE_RULE, context, left, right);
+  let root: HpsgSign | undefined = dose;
+  const guardHosts = new Map<number, HpsgSign>();
+  for (let i = 0; i < parts.length; i++) {
+    // Only a competing whole predicate needs its actual exterior receiver.
+    const part = parts[i];
+    for (const { sign } of starts[part.span.start] ?? []) {
+      if (sign?.span.end === part.span.end && scopePredicateConstraint(sign)) {
+        guardHosts.set(part.span.start, root);
+        break;
+      }
+    }
+    const marked = join(marks[i], part);
+    root = marked && join(root, marked);
+    if (!root) return;
+  }
+  if (root.synsem.head.dose?.actionBinding !== binding || !equalStructuredValues(root.synsem.head.schedule, dose.synsem.head.schedule)) return;
+  const actions = root.synsem.valence.instructionActions;
+  if (actions?.length !== parts.length + 1 || selectedActionOrigin(actions[0]) !== selectedActionOrigin(dose.synsem.valence.instructionActions[0])) return;
+  for (let i = 0; i < parts.length; i++) {
+    const action = parts[i].synsem.valence.instructionActions![0], retained = actions[i + 1];
+    if (selectedActionOrigin(retained) !== selectedActionOrigin(action) || retained.polarity !== action.polarity ||
+        retained.modality !== action.modality || !equalStructuredValues(retained.args, action.args)) return;
+  }
+  if (terminal) root = registeredNativeDaughter(UTTERANCE_RULE, context, root, last);
+  if (!root || root.span.start !== 0 || root.span.end !== context.limit ||
+      root.consumedTokenIndices.length !== context.limit || root.warnings?.length) return;
+  offer(root);
+  const sourced = [dose, ...parts], spans = sourced.map((proof, i) => ({
+    start: proof.span.start, end: proof.span.end, proof, index: i, link: marks[i]
+  }));
+  // Every live lexical obligation must be local to the asserted member.
+  // A distinct dose, incomplete outside attachment or unresolved reference
+  // prevents factoring. The original root may still compete in that chart.
+  const ends = new Int32Array(context.limit);
+  for (let i = 0; i < spans.length; i++) {
+    const { start, end, link } = spans[i], lo = context.tokens[start].sourceStart, hi = context.tokens[end - 1].sourceEnd;
+    ends.fill(end, start, end);
+    if (link) ends.fill(link.span.end, link.span.start, link.span.end);
+    for (let at = start; at < end; at++) for (const { sign } of starts[at] ?? []) {
+      if (!sign || sign === root) continue;
+      const { head, valence, nonlocal } = sign.synsem;
+      if (sign.span.end > end || nonlocal?.scopeRequirements?.length || valence.instructionReferences?.length ||
+          i && (head.dose || head.method || head.schedule || valence.temporal || valence.prn) ||
+          !i && head.dose && head.dose.actionBinding !== binding ||
+          valence.instructionActions?.some(action => action.span.start < lo || action.span.end > hi ||
+            action.args.some(arg => arg.span && (arg.span.start < lo || arg.span.end > hi)))) return;
+    }
+  }
+  const expected = root;
+  const within = (start: number, end: number) => end <= ends[start];
+  let local = true, certified = false;
+  const admits = (start: number, end: number) => !local || within(start, end);
+  const product = { acceptsLocalSelectedRequests: true as const, memberEnds: ends, localOperandSpans: spans,
+    admits, admitsStaged: admits, unrestricted: within,
+    owns(sign: HpsgSign) { return certified && (sign === expected || equalSynsemMeaning(sign.synsem, expected.synsem)); },
+    completeProduct(inventory: LexicalBoundaries, unique: (choices: HpsgSign[]) => HpsgSign | undefined,
+      rank: (choices: HpsgSign[], end: number, marker?: HpsgSign, start?: number) => HpsgSign | undefined) {
+      const prior = local;
+      local = false;
+      context.writeLiveProperty?.(product, "local", prior, local);
+      let conflict = false;
+      let folded = completeClosedNativeProduct(spans, inventory, (sign, scope) => {
+        const target = scope.proof.synsem, actual = sign.synsem;
+        const action = actual.valence.instructionActions?.[0];
+        if (action && (selectedActionOrigin(action) !== selectedActionOrigin(target.valence.instructionActions![0]) ||
+            actual.head.dose?.actionBinding !== target.head.dose?.actionBinding)) { conflict = true; return false; }
+        if (equalSynsemMeaning(actual, target)) return true;
+        // A whole lexical IF can contain the action as opaque predicate text.
+        // Keep the exterior chart if its original marked guard can take a host
+        // on either side, or if any other complete local reading competes.
+        if (scopePredicateConstraint(sign)) {
+          const i = scope.index, previous = guardHosts.get(scope.start);
+          if (!previous) { conflict = true; return false; }
+          const rules = NATIVE_PHRASE_FAMILIES.has(grammar.phraseRules) ? grammar.phraseRules :
+            (installedNativePrefix(grammar)?.grammar ?? grammar).phraseRules;
+          for (const before of [true, false]) {
+            const marker = before ? spans[i - 1]?.link : scope.link;
+            if (!marker) continue;
+            const next = before ? previous : spans[i + 1]?.proof;
+            for (const rule of rules) {
+              const marked = registeredNativeDaughter(rule, context, before ? marker : sign, before ? sign : marker);
+              if (!marked) continue;
+              if (scopePredicateConstraint(marked)) { conflict = true; break; }
+              if (next) for (const receiver of rules) {
+                if (registeredNativeDaughter(receiver, context, before ? next : marked, before ? marked : next)) {
+                  conflict = true;
+                  break;
+                }
+              }
+            }
+            if (conflict) break;
+          }
+          return false;
+        }
+        // The same original predicate/recipient can have a strictly weaker
+        // proof lacking the selected warning row. Let both proofs compete;
+        // no different Action, argument or source may use this factorization.
+        if (target.valence.instructions?.length && !actual.valence.instructions &&
+            equalSynsemMeaning(target, { ...actual, valence: { ...actual.valence,
+              instructions: target.valence.instructions } })) return true;
+        const full = target.cont.scopedAdministrations, partial = actual.cont.scopedAdministrations;
+        if (full?.length === 1 && partial?.length === 1 && full[0].instructions?.length && !partial[0].instructions &&
+            equalSynsemMeaning(target, { ...actual, cont: { ...actual.cont,
+              scopedAdministrations: [{ ...partial[0], instructions: full[0].instructions }] } })) return true;
+        conflict = true;
+        return false;
+      }, choices => {
+        const dominant = unique(choices);
+        if (dominant || !choices.length) return dominant;
+        // Alternate native construction histories with the exact same
+        // meaning still compete on their original source/evidence order.
+        const first = choices[0];
+        for (let i = 1; i < choices.length; i++) if (!equalSynsemMeaning(first.synsem, choices[i].synsem)) return;
+        return rank(choices, first.span.end, undefined, first.span.start);
+      }, join, (winners, attach) => {
+        let host: HpsgSign | undefined = winners[0];
+        for (let i = 1; i < winners.length && host; i++) host = attach(host, i, winners[i]);
+        return host;
+      });
+      if (conflict || !folded) return;
+      if (terminal) folded = registeredNativeDaughter(UTTERANCE_RULE, context, folded, last);
+      if (!folded || !equalSynsemMeaning(folded.synsem, expected.synsem)) return;
+      certified = true;
+      return folded;
+    }
+  };
+  return product;
+}
+
 /** A closed procedure can link to another closed directive even when neither
  * supplies a medication. Offer the original marked procedure sequence; its
  * other syntax and any competing attachments remain ordinary chart readings. */
@@ -15197,8 +15385,38 @@ function witnessedCourseEvent(context: HpsgClauseContext, starts: LexicalBoundar
   return event;
 }
 
-/** The same grounded source interface lets the chart rank each local
- * operand once before the original utterance relation folds them. */
+/** Enumerate the original local scope daughters through the registered
+ * unifier. Clause sequences and coordinated local predicates consume this
+ * same relation; neither predicts a predicate or changes its recipient. */
+function visitSelectedLocalScopes(starts: LexicalBoundaries, start: number, limit: number,
+  plan: () => ReturnType<typeof orderedRightOperands<HpsgClauseContext>>, propose: (sign?: HpsgSign) => void) {
+  for (const { sign: first } of starts[start] ?? []) {
+    if (!first || first.span.end >= limit) continue;
+    const predicate = scopePredicateConstraint(first);
+    const actual = first.synsem.valence.instructionActions;
+    if (predicate?.localPredicate) {
+      for (const { sign: target } of plan()(first, starts[first.span.end])) {
+        if (target.span.end > limit) continue;
+        if (target.synsem.valence.instructionActions?.length === 1)
+          propose(plan().combine(first, target));
+        else if (implicitCoordinationDelimiter(target)) {
+          const marked = plan().combine(first, target);
+          if (marked) for (const { sign: head } of plan()(marked, starts[marked.span.end])) {
+            if (head.span.end <= limit && head.synsem.valence.instructionActions?.length === 1)
+              propose(plan().combine(marked, head));
+          }
+        }
+      }
+    } else if (actual?.length === 1) {
+      // The adjacent original predicate supplies the declared port.
+      // An ordinary unguarded command does not even need a plan.
+      for (const { sign: guard } of starts[first.span.end] ?? [])
+        if (guard && guard.span.end <= limit && scopePredicateConstraint(guard)?.localPredicate)
+          propose(plan().combine(first, guard));
+    }
+  }
+}
+
 /** A finite sequence of already saturated local predicate/Action scopes.
  * The original productions, not an inferred connector or spelling, witness
  * every scope and its exterior link. Competing complete interiors remain
@@ -15275,31 +15493,7 @@ function licensedLocalScopeProduct(context: HpsgClauseContext, starts: LexicalBo
       if (body && !equalStructuredValues(body.synsem, sign.synsem)) { conflict = true; return; }
       if (!body || sign.score > body.score) { body = sign; next = link; }
     }
-    for (const { sign: first } of starts[start] ?? []) {
-      if (!first || first.span.end >= limit) continue;
-      const predicate = scopePredicateConstraint(first);
-      const actual = first.synsem.valence.instructionActions;
-      if (predicate?.localPredicate) {
-        for (const { sign: target } of plan()(first, starts[first.span.end])) {
-          if (target.span.end > limit) continue;
-          if (target.synsem.valence.instructionActions?.length === 1)
-            propose(plan().combine(first, target));
-          else if (implicitCoordinationDelimiter(target)) {
-            const marked = plan().combine(first, target);
-            if (marked) for (const { sign: head } of plan()(marked, starts[marked.span.end])) {
-              if (head.span.end <= limit && head.synsem.valence.instructionActions?.length === 1)
-                propose(plan().combine(marked, head));
-            }
-          }
-        }
-      } else if (actual?.length === 1) {
-        // The adjacent original predicate supplies the declared port.
-        // An ordinary unguarded command does not even need a plan.
-        for (const { sign: guard } of starts[first.span.end] ?? [])
-          if (guard && guard.span.end <= limit && scopePredicateConstraint(guard)?.localPredicate)
-            propose(plan().combine(first, guard));
-      }
-    }
+    visitSelectedLocalScopes(starts, start, limit, plan, propose);
     if (conflict || !body) return;
     operands.push(body);
     if (!next) break;
@@ -17610,6 +17804,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       const pair = guardedElapsedSuccessor(context, starts);
       if (pair) return pair;
       offerClosedProcedureSequence(context, starts, offer);
+      const warnings = measuredWarningDomains(context, starts, grammar, offer);
+      if (warnings) return warnings;
       const mixedDirective = closedMixedDirectiveSequence(context, starts);
       if (mixedDirective) return mixedDirective;
       const paired = calendarPositionRoot(context, starts, UNIFY_ADJACENT, EVENT_CONSTITUENT_PHRASE_RULE, UTTERANCE_RULE);
