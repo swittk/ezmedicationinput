@@ -6879,6 +6879,109 @@ function cadenceSupport(cadence: HpsgSign, manner?: HpsgSign) {
   };
 }
 
+function companionCadence(starts: LexicalBoundaries, at: number, end: number) {
+  const cadence = sole(starts[at], item => item.type === "schedule-sign" && completeCadence(item, starts));
+  if (!cadence || cadence.span.end > end) return;
+  if (cadence.span.end === end) return { cadence, need: undefined };
+  const need = sole(starts[cadence.span.end],
+    item => item.span.end === end && item.type === "prn-sign" && !!item.synsem.valence.prn?.enabled &&
+      !item.synsem.valence.prn.conditional);
+  if (need) return { cadence, need };
+}
+
+/** An opaque Object closes at its original instruction extent, or at
+ * its own proved cadence. The Event uses the original nominal and linker
+ * daughters; no word grants the Object a role. */
+function lexicalOpaqueCompanion(context: HpsgClauseContext, starts: LexicalBoundaries, at: number, end: number): HpsgSign | undefined {
+  const wording = sole(starts[at], sign => sign.span.end < end && localInstruction(sign));
+  const governor = sole(starts[at], sign => sign.synsem.cont.eventSyntax?.kind === "head");
+  if (!governor) return;
+  const stop = wording?.span.end ?? end, rule = EVENT_CONSTITUENT_PHRASE_RULE;
+  const isEnd = (at: number) => wording ? at === stop : !!companionCadence(starts, at, end);
+  const connective = (at: number) => sole(starts[at], sign =>
+    sign.type === "event-coordinator-sign" && sign.span.end < stop);
+  const nominal = (start: number): HpsgSign | undefined => {
+    let selected: HpsgSign | undefined;
+    for (const { sign } of starts[start] ?? []) {
+      const syntax = sign?.synsem.cont.eventSyntax;
+      if (!sign || syntax?.kind !== "nominal" || syntax.nominal.kind !== "opaque" || syntax.nominal.argument ||
+          syntax.nominal.adjuncts || syntax.nominal.specificity ||
+          !isEnd(sign.span.end) && (sign.span.end >= stop || !connective(sign.span.end))) continue;
+      if (!selected) { selected = sign; continue; }
+      if (wording || selected.span.end === sign.span.end) return;
+      const earlier = selected.span.end < sign.span.end ? selected : sign;
+      const later = earlier === selected ? sign : selected;
+      const counted = companionCadence(starts, earlier.span.end, end)?.cadence;
+      const suffix = companionCadence(starts, later.span.end, end)?.cadence;
+      // A bare opaque noun cannot absorb the leading count of the same
+      // original authored recurrence. This longer cadence is complete
+      // over that suffix, with its own selected count/period.
+      if (!counted || !suffix || counted.span.end !== suffix.span.end ||
+          counted.synsem.head.schedule?.period !== suffix.synsem.head.schedule?.period ||
+          counted.synsem.head.schedule?.periodUnit !== suffix.synsem.head.schedule?.periodUnit ||
+          counted.synsem.head.schedule?.frequency === suffix.synsem.head.schedule?.frequency ||
+          !counted.synsem.valence.temporal?.independentFrequency) return;
+      selected = earlier;
+    }
+    return selected;
+  };
+  const first = nominal(governor.span.end);
+  let event = first && registeredNativeDaughter(rule, context, governor, first);
+  while (event && event.span.end < stop && !isEnd(event.span.end)) {
+    const marker = connective(event.span.end);
+    const next = marker && nominal(marker.span.end);
+    const tail = next && registeredNativeDaughter(rule, context, marker!, next);
+    event = tail && registeredNativeDaughter(rule, context, event, tail);
+  }
+  if (event && isEnd(event.span.end) && (!wording || equalStructuredValues(
+      event.synsem.valence.instructions?.map(row => row.text), wording.synsem.valence.instructions?.map(row => row.text))))
+    return event;
+}
+
+/** A separate application can own an opaque equipment complement and
+ * its own recurrence. Close the actual Event before requesting its cadence;
+ * neither daughter can become part of the preceding prepared Amount. */
+function scheduledApplicationCompanion(context: HpsgClauseContext, starts: LexicalBoundaries,
+  method: HpsgSign, end: number): HpsgSign | undefined {
+  const action = method.synsem.valence.instructionActions?.[0];
+  if (!method.synsem.head.method?.applicationVerb || !action ||
+      action.args.length !== 1 || action.args[0].role !== AdviceArgumentRole.Site) return;
+  const site = sole(starts[method.span.end], sign =>
+    sign.type === "site-sign" && !!sign.synsem.valence.site?.range);
+  const located = site && registeredNativeDaughter(UNIFY_ADJACENT, context, method, site);
+  const owner = located?.synsem.valence.site?.actionOwner;
+  if (!located || !owner || selectedActionOrigin(owner) !== selectedActionOrigin(action)) return;
+  let selected: HpsgSign | undefined;
+  const material = lexicalOpaqueCompanion(context, starts, located.span.end, end);
+  const actual = starts[located.span.end] ?? [];
+  const candidates = material ? actual.concat({ sign: material }) : actual;
+  for (const { sign } of candidates) {
+    const events = sign?.synsem.cont.eventSelections, event = events?.length === 1 ? events[0] : undefined;
+    const object = event?.arguments?.length === 1 ? event.arguments[0] : undefined;
+    if (!sign || !event || event.owner || event.representation !== "instruction" ||
+        event.start !== sign.span.start || event.end !== sign.span.end ||
+        sign.consumedTokenIndices.length !== sign.span.end - sign.span.start ||
+        object?.role !== AdviceArgumentRole.Object || object.quantity || object.coding ||
+        object.relation !== AdviceRelation.With && object.relation !== AdviceRelation.Without ||
+        !event.daughters.length || event.daughters.some(daughter => daughter.relation !== object.relation ||
+          daughter.nominal.kind !== "opaque" || daughter.nominal.argument || daughter.nominal.adjuncts)) continue;
+    const timing = companionCadence(starts, sign.span.end, end);
+    if (!timing) continue;
+    const { cadence, need } = timing;
+    const argument = registeredNativeDaughter(UNIFY_ADJACENT, context, located, sign);
+    if (!argument || !successorOccurrence(located, argument.synsem, sign)) continue;
+    const timed = registeredNativeDaughter(UNIFY_ADJACENT, context, argument, cadence);
+    const complete = timed && (need ? registeredNativeDaughter(UNIFY_ADJACENT, context, timed, need) : timed);
+    if (!complete || complete.synsem.head.dose || complete.warnings?.length ||
+        complete.span.end !== end || complete.consumedTokenIndices.length !== end - method.span.start ||
+        !complete.synsem.head.schedule || Boolean(complete.synsem.valence.prn?.enabled) !== !!need ||
+        !successorOccurrence(located, complete.synsem, sign) || !selectedDirectiveClosure(complete).closed) continue;
+    if (selected && !equalSynsemMeaning(selected.synsem, complete.synsem)) return;
+    selected = complete;
+  }
+  return selected;
+}
+
 function scheduledSupport(context: HpsgClauseContext, starts: LexicalBoundaries,
   transfers = context.clinicalCache.preparationDestinations, ends?: LexicalBoundaries) {
   const { limit, tokens } = context;
@@ -7208,6 +7311,7 @@ function scheduledSupport(context: HpsgClauseContext, starts: LexicalBoundaries,
     const { marker, method } = following, left = closedReadings[0], entry = marker.span.end;
     const end = final?.span.start ?? limit;
     const prefixMember = single(left);
+    const qualified = scheduledApplicationCompanion(context, starts, method, end);
     const admits = (start: number, end: number) => end <= stopAt || start >= entry;
     function complete(root: HpsgSign) {
       const group = root.synsem.cont.utterance, first = group?.members[0], second = group?.members[1];
@@ -7218,13 +7322,19 @@ function scheduledSupport(context: HpsgClauseContext, starts: LexicalBoundaries,
         root.span.end === limit && !root.warnings?.length && root.consumedTokenIndices.length === limit &&
         !second.synsem.head.dose && !!second.synsem.head.schedule && !!second.synsem.valence.site &&
         second.synsem.valence.site.actionOwner === second.synsem.valence.instructionActions?.[0] &&
-        successorOccurrence(method, second.synsem);
+        (successorOccurrence(method, second.synsem) || !!qualified && equalSynsemMeaning(qualified.synsem, second.synsem));
     }
     return {
       restrict: true, admits, unrestricted: admits, admitsStaged: admits, localOperandSpans: [{ start: entry, end }],
       owns: complete, compareRoots: (a: HpsgSign, b: HpsgSign) => Number(complete(a)) - Number(complete(b)),
       completeProduct(rows: LexicalBoundaries) {
         const roots: HpsgSign[] = [];
+        if (qualified) {
+          const tail = registeredNativeDaughter(UTTERANCE_RULE, context, marker, qualified);
+          const joined = tail && registeredNativeDaughter(UTTERANCE_RULE, context, left, tail);
+          const root = joined && final ? registeredNativeDaughter(UTTERANCE_RULE, context, joined, final) : joined;
+          if (root && complete(root)) roots.push(root);
+        }
         for (const { sign } of rows[entry] ?? []) {
           if (!sign || sign.span.end !== end || sign.warnings?.length || sign.consumedTokenIndices.length !== end - entry) continue;
           const right = final ? registeredNativeDaughter(UTTERANCE_RULE, context, sign, final) : sign;
