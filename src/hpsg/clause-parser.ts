@@ -13786,13 +13786,13 @@ function closedFrontedEvent(context: HpsgClauseContext, starts: LexicalBoundarie
 /** Complete only original closed schedule daughters following this same
  * local native program. Ambiguous local continuations stay in the chart. */
 function completeLocalSchedule(context: HpsgClauseContext, starts: LexicalBoundaries,
-  initial: HpsgSign, end: number): HpsgSign | undefined {
+  initial: HpsgSign, end: number, keepRegimenAdjuncts = false): HpsgSign | undefined {
   let current = initial;
   const members = initial.synsem.cont.utterance?.members.length;
   while (current.span.end < end) {
     let selected: HpsgSign | undefined, incompatible = false;
     const relation = members === undefined ? UNIFY_ADJACENT : UTTERANCE_RULE;
-    localScheduleDaughters(context, starts, current.span.end, end, candidate => {
+    const visit = (candidate: HpsgSign) => {
       const value = registeredNativeDaughter(relation, context, current, candidate);
       if (!value || value.span.end <= current.span.end || value.synsem.cont.utterance?.members.length !== members ||
           value.synsem.cont.utterance?.pending) return false;
@@ -13802,7 +13802,13 @@ function completeLocalSchedule(context: HpsgClauseContext, starts: LexicalBounda
       }
       if (!selected || selected.score < value.score) selected = value;
       return false;
-    });
+    };
+    localScheduleDaughters(context, starts, current.span.end, end, visit);
+    if (keepRegimenAdjuncts) for (const { sign } of starts[current.span.end] ?? []) {
+      if (!sign || sign.span.end > end ||
+          !(sign.type === "route-sign" || sign.type === "site-sign" || ownsAdministrationNote(sign, context))) continue;
+      if (visit(sign)) break;
+    }
     if (incompatible) return;
     if (!selected) return;
     current = selected;
@@ -14844,6 +14850,106 @@ function closedSiteExclusion(context: HpsgClauseContext, starts: LexicalBoundari
   }
   if (!result || result.span.end !== end || result.consumedTokenIndices.length !== end) return;
   return terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, result, terminal) : result;
+}
+
+/** A fully selected procedural occurrence may close its Object before
+ * the surrounding regimen chooses its lexical connector. Observe the real
+ * Directive and argument sources, not the appearance of an anatomy word.
+ */
+function selectedFiniteRecommendation(sign: HpsgSign, context: HpsgClauseContext) {
+  const { head, valence, cont, nonlocal } = sign.synsem;
+  const actions = valence.instructionActions;
+  const action = actions?.[0];
+  if (actions?.length !== 1 || !action || action.polarity || action.modality ||
+      !frameActionDefinition(action, context.options)?.procedural ||
+      head.dose || head.method?.headClass === "administration" || head.schedule ||
+      cont.condition || cont.guard || cont.utterance || valence.prn || valence.instructionCondition ||
+      nonlocal?.scopeRequirements?.length || !selectedDirectiveClosure(sign).closed ||
+      sign.consumedTokenIndices.length !== sign.span.end - sign.span.start ||
+      action.span.end !== sign.tokens[sign.tokens.length - 1]?.sourceEnd ||
+      cont.coordinationMarker || cont.instructionRelationMarkers?.length ||
+      action.span.start !== sign.tokens[0]?.sourceStart) return;
+  let nominal = false;
+  for (const arg of action.args) {
+    if (!arg.span || arg.span.start < action.span.start || arg.span.end > action.span.end || arg.quantity) return;
+    if (arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Container ||
+        arg.role === AdviceArgumentRole.Site) nominal = true;
+    else if (arg.role !== AdviceArgumentRole.Manner) return;
+  }
+  return nominal ? action : undefined;
+}
+
+/** Apply the original connector/Action equation to each closed recommendation.
+ * This finite path is certified only with an existing measured prefix and
+ * distinct selected argument occurrences. Ambiguous partitions stay live. */
+function measuredRegimenRecommendations(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const terminal = sole(starts[context.limit - 1], s => terminalDelimiter(s) && s.span.end === context.limit);
+  const end = terminal?.span.start ?? context.limit;
+  const edge = (sign: HpsgSign) => sign.type === "connector-sign" &&
+    (terminalDelimiter(sign) || sign.synsem.cont.coordinationMarker?.coordination === "conjunction");
+  // A competing chart owns its Method/Amount admission. Only attempt
+  // the closed lexical composition after seeing an actual procedural
+  // recommendation on the far side of its own authored delimiter.
+  let witnessedTail = false;
+  for (let at = 1; at < end && !witnessedTail; at++) {
+    const link = sole(starts[at], sign => terminalDelimiter(sign) && sign.span.end < end);
+    if (!link) continue;
+    for (const { sign } of starts[link.span.end] ?? []) {
+      if (sign && selectedFiniteRecommendation(sign, context)) { witnessedTail = true; break; }
+    }
+  }
+  if (!witnessedTail) return;
+  let prefix: HpsgSign | undefined;
+  for (const { sign: method } of starts[0] ?? []) {
+    const frame = method?.synsem.valence.instructionActions?.[0];
+    if (!method || !frame || method.synsem.head.method?.headClass !== "administration" ||
+        method.type !== "method-sign" || frame.polarity || frame.modality) continue;
+    for (const { sign: actualAmount } of starts[method.span.end] ?? []) {
+      const actual = actualAmount && witnessedSentenceAmount(context, method, actualAmount, selectedActionOrigin(frame), false);
+      if (!actual) continue;
+      if (prefix && !equalSynsemMeaning(prefix.synsem, actual.synsem)) return;
+      prefix = actual;
+    }
+  }
+  if (!prefix) return;
+  let delimiter: HpsgSign | undefined;
+  for (let at = prefix.span.end; at < end && !delimiter; at++)
+    delimiter = sole(starts[at], sign => terminalDelimiter(sign) && sign.span.end < end);
+  if (!delimiter || !starts[delimiter.span.end]?.some(({ sign }) =>
+      sign && selectedFiniteRecommendation(sign, context))) return;
+  const regimen = completeLocalSchedule(context, starts, prefix, delimiter.span.start, true);
+  if (!regimen?.synsem.head.schedule?.frequency ||
+      !adjacentMeasuredAction(regimen) || !selectedDirectiveClosure(regimen).closed) return;
+  let current = regimen;
+  while (delimiter) {
+    const begin = delimiter.span.end;
+    const outcome: { selected?: HpsgSign } = {};
+    const nominate = (step: HpsgSign) => {
+      if (!selectedFiniteRecommendation(step, context) || step.span.end > end ||
+          step.span.end < end && !sole(starts[step.span.end], edge)) return true;
+      const marked = registeredNativeDaughter(UNIFY_ADJACENT, context, delimiter!, step);
+      const received = marked && registeredNativeDaughter(UNIFY_ADJACENT, context, current, marked);
+      const sameDose = received?.synsem.head.dose;
+      if (!received || sameDose !== regimen.synsem.head.dose || received.synsem.valence.instructionActions?.length !==
+          (current.synsem.valence.instructionActions?.length ?? 0) + 1) return true;
+      const selected = outcome.selected;
+      if (selected && (selected.span.end !== received.span.end || !equalSynsemMeaning(selected.synsem, received.synsem))) return false;
+      outcome.selected = received;
+      return true;
+    };
+    for (const { sign } of starts[begin] ?? [])
+      if (sign && !nominate(sign)) return;
+    if (!outcome.selected) {
+      const next = closedLocalProcedurePrefix(context, starts, begin, end);
+      if (!next || !nominate(next)) return;
+    }
+    const selected = outcome.selected;
+    if (!selected) return;
+    current = selected;
+    if (current.span.end === end)
+      return terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, current, terminal) : current;
+    delimiter = sole(starts[current.span.end], edge);
+  }
 }
 
 /** A selected Manner can precede either the Site or an explicit Route.
@@ -17980,6 +18086,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         const exclusion = closedSiteExclusion(context, starts);
         if (exclusion) return exclusion;
       }
+      const recommendations = measuredRegimenRecommendations(context, starts);
+      if (recommendations) return recommendations;
       const application = closedMannerApplication(context, starts);
       if (application) return application;
       const pair = guardedElapsedSuccessor(context, starts);
