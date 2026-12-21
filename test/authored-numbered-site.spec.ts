@@ -43,3 +43,16 @@ it("keeps an explicitly supplied anatomical label instead of inflecting the stoc
       .toMatchObject({ en: "clinic lens and lips", th: "เลนส์คลินิกและริมฝีปาก" });
   }
 });
+
+it("keeps a stock Site normalized alone but keeps its authored number inside a list", () => {
+  for (const [source, expected] of [
+    ["Avoid feet", "Avoid the foot."],
+    ["Avoid feet and lips", "Avoid feet and lips."]
+  ]) {
+    const parsed = parseSig(source);
+    for (const view of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const fresh = JSON.parse(JSON.stringify(view));
+      expect(formatSig(fresh, "long", { locale: "en", realizationMode: "normalized" })).toBe(expected);
+    }
+  }
+});

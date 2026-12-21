@@ -1,4 +1,4 @@
-import type { BodySiteObjectWording, BodySiteNominalFeatures } from "./body-site-grammar";
+import type { BodySiteObjectWording } from "./body-site-grammar";
 import { BODY_SITE_POSTPOSITIVE_MODIFIERS } from "./hpsg/lexical-classes";
 
 // English site-nominal word order is shared: site grammar composes it and the
@@ -38,12 +38,13 @@ export function pluralizeBodySiteText(text: string): string {
  * code. An explicit plural fills the number and determiner of this original
  * lexical daughter; it does not assert laterality or multiply a dose. */
 export function selectedNumberedSiteObject(
-  wording: BodySiteObjectWording, source: string, features: BodySiteNominalFeatures
+  wording: BodySiteObjectWording, source: string
 ): BodySiteObjectWording {
   if (wording.length !== 1) return wording;
   const part = wording[0];
   if (typeof part === "string" || !("kind" in part) || part.kind !== "site-object" ||
-      part.features !== features) return wording;
+      part.features.kind !== "nominal" || part.features.qualifier) return wording;
+  const features = part.features;
   const lower = source.toLowerCase(), definite = lower.startsWith("the ");
   const nominal = definite ? lower.slice(4) : lower;
   if (nominal === features.text || nominal !== pluralizeBodySiteText(features.text)) return wording;

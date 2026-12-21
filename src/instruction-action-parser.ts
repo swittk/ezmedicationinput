@@ -21,7 +21,6 @@ import {
   resolveBodySitePhraseMeaning,
   resolveBodySiteRestrictionPredicate
 } from "./body-site-grammar";
-import { selectedNumberedSiteObject } from "./body-site-nominal";
 import { unilateralBodySiteComplement } from "./body-site-target";
 import { lateralizesBodySite } from "./body-site-selection";
 import { BODY_SITE_SOURCE_LEAD_PREFIXES, stripBodySiteSourceLead } from "./body-site-context-terminology";
@@ -646,9 +645,7 @@ function argumentFromResolvedSite(
   } else if (resolved.nominalWording) {
     result[argumentPresentation] = { kind: "nominal-site", wording: resolved.nominalWording, englishObjectWording };
   } else if (englishObjectWording) {
-    const parts = simple && resolved.features.kind === "nominal" && definition?.coding?.code
-      ? selectedNumberedSiteObject(englishObjectWording, text, resolved.features) : englishObjectWording;
-    result[argumentPresentation] = { kind: "english-object", parts };
+    result[argumentPresentation] = { kind: "english-object", parts: englishObjectWording };
   }
   return result;
 }

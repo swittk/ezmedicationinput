@@ -1,3 +1,4 @@
+import { selectedNumberedSiteObject } from "../body-site-nominal";
 import { argumentPresentation, type PresentationArgument } from "./argument-presentation";
 import type { AdviceArgument } from "../types";
 import { AdviceArgumentRole } from "../types";
@@ -46,7 +47,21 @@ export function coordinateInstructionNominals(
   }
   const result: PresentationArgument = { role: first.role, text, normalized: i18n?.en ?? text.toLowerCase(), i18n,
     ...(components ? { components } : {}) };
-  if (retainDaughters) result[argumentPresentation] = { kind: "coordinated-nominal", daughters };
+  if (retainDaughters) {
+    // An authored list selects each noun's own number and article. The same
+    // lexical Site on its own retains its normalized stock object wording.
+    let numbered: SelectedInstructionNominal[] | undefined;
+    if (first.role === AdviceArgumentRole.Site) for (let i = 0; i < daughters.length; i++) {
+      const daughter = daughters[i], argument: PresentationArgument = daughter.argument;
+      const object = argument[argumentPresentation];
+      if (object?.kind !== "english-object" || !argument.coding?.code) continue;
+      const parts = selectedNumberedSiteObject(object.parts, argument.text);
+      if (parts === object.parts) continue;
+      const selected: PresentationArgument = { ...argument, [argumentPresentation]: { kind: "english-object", parts } };
+      (numbered ??= daughters.slice())[i] = { ...daughter, argument: selected };
+    }
+    result[argumentPresentation] = { kind: "coordinated-nominal", daughters: numbered ?? daughters };
+  }
   return result;
 }
 
