@@ -48,7 +48,7 @@ import { factorNativeOperands, completeClosedNativeProduct, joinIndependentOpera
 import { independentNestedProcedureEvent } from "./operand-closure";
 import { procedureSequenceConstraint, procedureSequenceMarkerConstraint, type ProcedureSequenceConstraint, type ProcedureSequenceMarkerConstraint, incidentActivity, measuredSupport, selectedActivity, sole, preparedApplicationProduct, preparedProcedureProduct, procedureSequenceDomains, scheduledProcedureRoot, serialProcedureCoverage, anchoredSiteCoverage } from "./procedure-sequence-domains";
 import { referencedContinuationProduct } from "./reference-continuation";
-import { SignedTimeScopeRole, RepeatMarker, RepeatAnchor, RepeatModifier, guardedDirectiveDomains, postposedConditionDomains, independentActionConstraint, markedIndependentActionConstraint, implicitThenConstraint, scalarScopeConstraint, signedLocalAdjunctOperand, type MarkedIndependentActionConstraint, independentActionProduction } from "./guarded-directive-domains";
+import { SignedTimeScopeRole, RepeatMarker, RepeatAnchor, RepeatModifier, guardedDirectiveDomains, postposedConditionDomains, independentActionConstraint, markedIndependentActionConstraint, implicitThenConstraint, scalarScopeConstraint, signedLocalAdjunctOperand, completeExplicitProhibition, type MarkedIndependentActionConstraint, independentActionProduction } from "./guarded-directive-domains";
 import { completeSelectedActivityCover, directiveDomains, measuredProcedurePair, selectedDirectiveDomains, selectedSiteRepeat } from "./directive-domains";
 import { displacedTime, calendarPositions, calendarPositionAt, positionTimeAt, calendarPositionDomains, calendarPositionRoot, composeCalendarPositions } from "./calendar-position-domains";
 import { conditionalDirectives } from "./conditional-directives";
@@ -14816,17 +14816,28 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
   let from = 0, last: HpsgSign | undefined;
   while (from < limit) {
     let selected: HpsgSign | undefined, pendingManner = false;
+    const withoutLink = leaves.length > 0 && marks[marks.length - 1] === undefined;
     for (const { sign } of starts[from] ?? []) {
       if (!sign || sign.synsem.head.dose || sign.synsem.head.schedule) continue;
       const command = independentHandlingCommand(context, sign);
-      if (sign.span.end !== limit && !alignedSequenceLink(starts, sign.span.end) &&
+      const localSigned = withoutLink && completeExplicitProhibition(sign) !== undefined;
+      // Even without a marker, the next complete signed directive owns its
+      // own polarity and is not a complement of this closed handling Method.
+      let followedBySigned = false;
+      if (command?.args[1]?.role === AdviceArgumentRole.Manner && sign.span.end < limit)
+        for (const { sign: successor } of starts[sign.span.end] ?? []) {
+          if (!successor || completeExplicitProhibition(successor) === undefined) continue;
+          followedBySigned = true;
+          break;
+        }
+      if (sign.span.end !== limit && !alignedSequenceLink(starts, sign.span.end) && !followedBySigned &&
           !(command && intrinsicActionDirective(command)?.terminalMethodManner) ||
-          !(command || sourceClosedProcedure(sign, context) || independentWarningAdvice(sign))) continue;
+          !(command || localSigned || sourceClosedProcedure(sign, context) || independentWarningAdvice(sign))) continue;
       const source = command ? closedHandlingMethod(context, starts, sign, command) : sign;
       if (!source) continue;
       if (selected && (selected.span.end !== source.span.end || !equalSynsemMeaning(selected.synsem, source.synsem))) return;
       selected = source;
-      pendingManner = !!command && !!intrinsicActionDirective(command)?.terminalMethodManner;
+      pendingManner = !!(followedBySigned || command && intrinsicActionDirective(command)?.terminalMethodManner);
     }
     selected ??= closedLocalProcedurePrefix(context, starts, from, limit);
     if (!selected || selected.span.end <= from || selected.consumedTokenIndices.length !== selected.span.end - from) return;

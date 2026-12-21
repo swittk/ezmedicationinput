@@ -5023,7 +5023,7 @@ function ownsLocalDirectiveEvents(events: HpsgSynsem["cont"]["eventSelections"],
 
 /** The selected negative head exists independently of an OR or an Amount.
  * Its lexical directive must be complete on this very source occurrence. */
-function completeExplicitProhibition(sign: HpsgSign): number | undefined {
+export function completeExplicitProhibition(sign: HpsgSign): number | undefined {
   const { head, valence, cont, nonlocal } = sign.synsem;
   const frame = valence.instructionActions?.[0], directive = valence.instructionDirectives?.[0];
   const first = sign.tokens[0], last = sign.tokens[sign.tokens.length - 1];
