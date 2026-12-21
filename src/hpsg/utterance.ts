@@ -21652,6 +21652,8 @@ function closeTerminalSource(
  * Agreement licenses a full composition attempt, including all native
  * ownership, position, scope and shared-identity checks. */
 const enum UtteranceRole {
+  ConjunctionMarker = 1,
+  AlternativeMarker = 2,
   SequenceMarker = 4,
   AnyMarker = 8,
   ImplicitIndependent = 16,
@@ -21679,9 +21681,9 @@ const enum UtteranceRole {
   ExplicitProcedureConjunction = 67108864
 }
 function markerDomain(connective: NonNullable<HpsgUtterance["pending"]>): number {
-  return UtteranceRole.AnyMarker | (connective.kind === "coordination" ? 1 |
+  return UtteranceRole.AnyMarker | (connective.kind === "coordination" ? UtteranceRole.ConjunctionMarker |
       (!connective.implicit && !connective.condition ? UtteranceRole.ExplicitProcedureConjunction : 0) :
-    connective.kind === "alternative" ? 2 :
+    connective.kind === "alternative" ? UtteranceRole.AlternativeMarker :
     connective.kind === "sequence" ? UtteranceRole.SequenceMarker : connective.implicit ? UtteranceRole.ImplicitIndependent : 0);
 }
 /** An implicit sequence marker can select an application whose direct
@@ -21697,10 +21699,21 @@ function openLocatedApplication(sign: HpsgSign): boolean {
 /** This local operation produces a marked native application rather than
  * an Utterance. Its actual Method/Site daughter cannot be a constructed
  * member of either current factored production. */
-function markedApplicationDaughters(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign): boolean {
-  const connective = marker(left);
+function markedApplicationDaughters(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign,
+  connective: HpsgUtterance["pending"]): boolean {
   return Boolean(connective?.implicit && connective.kind === "independent" &&
-    !displacedPosition(context, left, right) && !connective.condition && openLocatedApplication(right));
+    !connective.condition && openLocatedApplication(right) && !displacedPosition(context, left, right));
+}
+
+/** Reinterpret an implicit delimiter only with its concrete original
+ * daughter. Preserve the original connector occurrence for both paths. */
+function resolvedUtteranceLink(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign,
+  link: HpsgUtterance["pending"]): HpsgUtterance["pending"] {
+  if (!link?.implicit || link.kind !== "independent") return link;
+  if (displacedPosition(context, left, right))
+    return selectedConnective(left, { ...link, kind: "coordination" });
+  if (indexedAddition(right)) return selectedConnective(left, { ...link, kind: "sequence" });
+  return link;
 }
 
 /** An explicit sequence can receive a completed undosed procedural
@@ -21836,18 +21849,54 @@ function coordinatedDurationProcedure(sign: HpsgSign, options?: ParseOptions): b
     selectedDirectiveClosure(sign).closed;
 }
 
-function acceptedUtteranceLinks(sign: HpsgSign, isAdministration: boolean, context: HpsgClauseContext): number {
-  const { options } = context;
-  return (isAdministration || scheduledNominalAction(sign) || eventFragment(sign) || timedRecipientFragment(sign) || recipientRepeatFragment(sign) || boundedRepeatFragment(sign) ? 8 : 0) |
-    (indexedAddition(sign) || openLocatedApplication(sign) || independentInstructionOperand(sign, context)
-      ? UtteranceRole.ImplicitIndependent : 0) | (nextDayFragment(sign) ? 5 : 0) |
-    (lateralSiteFragment(sign) || pendingCalendarAmount(sign) || pendingActivityTime(sign) ||
-      independentClockTime(sign) || closedSelectedProcedureSite(sign) || closedLiteralInstructionOperand(sign) ? 1 : 0) |
-    (coordinatedDurationProcedure(sign, options) ? UtteranceRole.ExplicitProcedureConjunction : 0) |
-    (clockFragment(sign) || pendingActivityTime(sign) || bareEventFragment(sign) || instructionAlternativeOperand(sign) || alternativeTiming(sign) ||
-      localTerminalAlternative(sign) ? 2 : 0) |
-    (cadenceFragment(sign) || recipientFragment(sign) || prnSequenceFragment(sign, context) || elapsedRepeatPoint(sign) || additionSequenceFragment(sign) || closedBarePhaseEvent(sign) || sequencedProcedureOperand(sign, undefined, options) ? 4 : 0);
+/** The original link operation and its discovery roles read the same typed
+ * operands. With no selected connector, enumerate the possible links. With
+ * an original connector, enforce its authored kind, scope and explicitness. */
+function acceptedUtteranceLinks(sign: HpsgSign, isAdministration: boolean, context: HpsgClauseContext,
+  link?: NonNullable<HpsgUtterance["pending"]>): number {
+  const kind = link?.kind, unconditional = !link?.condition, overt = unconditional && !link?.implicit;
+  if (link && (authoredRecommendationBoundary(link) && closedRecommendation(sign) ||
+      sign.synsem.cont.utterance && !sign.synsem.cont.utterance.pending)) return UtteranceRole.AnyMarker;
+  let accepts = isAdministration || unconditional && scheduledNominalAction(sign) || eventFragment(sign) ||
+    timedRecipientFragment(sign) || recipientRepeatFragment(sign) || boundedRepeatFragment(sign)
+    ? UtteranceRole.AnyMarker : 0;
+  if (link && accepts) return accepts;
+  if ((!link || kind === "independent" && link.implicit && unconditional) &&
+      (!link && (indexedAddition(sign) || openLocatedApplication(sign)) || independentInstructionOperand(sign, context)))
+    accepts |= UtteranceRole.ImplicitIndependent;
+  if ((!kind || kind === "coordination" || kind === "sequence") && nextDayFragment(sign))
+    accepts |= kind === "coordination" ? UtteranceRole.ConjunctionMarker :
+      kind === "sequence" ? UtteranceRole.SequenceMarker : UtteranceRole.ConjunctionMarker | UtteranceRole.SequenceMarker;
+  if (!kind || kind === "coordination") {
+    if (lateralSiteFragment(sign) || pendingCalendarAmount(sign) || pendingActivityTime(sign) || independentClockTime(sign) ||
+        unconditional && (closedSelectedProcedureSite(sign) || closedLiteralInstructionOperand(sign)))
+      accepts |= UtteranceRole.ConjunctionMarker;
+    if (overt && coordinatedDurationProcedure(sign, context.options))
+      accepts |= UtteranceRole.ExplicitProcedureConjunction;
+  }
+  if ((!kind || kind === "alternative") &&
+      (clockFragment(sign) || pendingActivityTime(sign) || bareEventFragment(sign) || alternativeTiming(sign) ||
+        overt && instructionAlternativeOperand(sign) || (!link || link.condition) && localTerminalAlternative(sign)))
+    accepts |= UtteranceRole.AlternativeMarker;
+  if ((!kind || kind === "sequence") &&
+      (cadenceFragment(sign) || recipientFragment(sign) || prnSequenceFragment(sign, context) || elapsedRepeatPoint(sign) ||
+        additionSequenceFragment(sign) || overt && (closedBarePhaseEvent(sign) || sequencedProcedureOperand(sign, undefined, context.options))))
+    accepts |= UtteranceRole.SequenceMarker;
+  return accepts;
 }
+/** undefined leaves other original utterance constructions open; false
+ * rejects a consequent whose already selected relation escapes its scope. */
+function selectedUtteranceLinkBody(sign: HpsgSign, administration: boolean, context: HpsgClauseContext,
+  link: NonNullable<HpsgUtterance["pending"]>): boolean | undefined {
+  if (!acceptedUtteranceLinks(sign, administration, context, link)) return;
+  if (link.condition) {
+    for (const selected of sign.synsem.cont.utterance?.links ?? []) {
+      if (selected.kind === "independent" || selected.kind === "sequence") return false;
+    }
+  }
+  return true;
+}
+
 /** An open marker selects its own modifier domain. In particular an
  * alternative has a left operand but no position for a fronted modifier.
  * The actual recipient, arguments and source ranges are checked at extend. */
@@ -34465,7 +34514,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     };
     if (a && b && exclusivelyAdjunct(context, a, b)) return undefined;
     // The explicit native seed owns the one non-Utterance result mode.
-    if (a && b && markedApplicationDaughters(context, a, b)) return undefined;
+    if (a && b && markedApplicationDaughters(context, a, b, ac?.connective)) return undefined;
     // A positive Amount is also a terminal body. It selects both actual
     // positions unless its explicit count conflicts; a negative has one
     // instruction with both temporal dependents.
@@ -34492,7 +34541,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       const course = left.attachedCourse;
       return course ? { ...value, attachedCourse: course, key: value.key + ":course:" + course.start + ":" + course.end } : value;
     }
-    const connective = ac?.connective;
+    const connective = a && b ? resolvedUtteranceLink(context, a, b, ac?.connective) : ac?.connective;
     const linker = rightComposed && punctuatedLinker(connective, right.pending);
     if (linker)
       return make(linker, linker === connective ? left.identity : right.pendingIdentity, right.members, right.rankMode, undefined,
@@ -34502,7 +34551,9 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       return { ...value, markedRecommendation: true, key: value.key + ":authored-recommendation",
         countFreeKey: value.countFreeKey && value.countFreeKey + ":authored-recommendation" };
     }
-    if (connective && (bc ? Boolean(bc.acceptsMarker & markerDomain(connective)) : !right.pending))
+    const originalBody = connective && a && b ? selectedUtteranceLinkBody(b, !!bc?.administration, context, connective) : undefined;
+    if (originalBody === false) return undefined;
+    if (connective && (a && b ? originalBody : bc ? bc.acceptsMarker & markerDomain(connective) : !right.pending))
       return make(connective, left.identity, right.members, right.rankMode, undefined,
         right.literalDoseRun, Boolean(right.hasLiteralClock),
         (b || right.scalarTemporal) && connective.kind === "coordination" ? right.position : undefined,
@@ -34948,7 +34999,7 @@ export function utterancePhraseRule(
       };
     },
     seed(context, left, right, acceptMother) {
-      if (markedApplicationDaughters(context, left, right))
+      if (markedApplicationDaughters(context, left, right, marker(left)))
         return registeredNativeDaughter(rule, context, left, right, acceptMother);
     },
     project(context, producer, active, start, end, inputs?: HpsgDaughterProjectionInputs) {
@@ -35057,14 +35108,10 @@ export function utterancePhraseRule(
         left.span.start === 0);
       return selected && makeMother(left, right, selected, context, this.id, acceptMother);
     }
-    let connective = marker(left);
-    if (connective?.implicit && connective.kind === "independent" && displacedPosition(context, left, right))
-      connective = selectedConnective(left, { ...connective, kind: "coordination" });
-    if (connective?.implicit && connective.kind === "independent" && !connective.condition &&
-        openLocatedApplication(right))
+    const originalLink = marker(left);
+    if (markedApplicationDaughters(context, left, right, originalLink))
       return markedMember(context, left, right, "hpsg.cx.utterance.marked-reference-action", true);
-    if (connective?.implicit && connective.kind === "independent" && indexedAddition(right))
-      connective = selectedConnective(left, { ...connective, kind: "sequence" });
+    const connective = resolvedUtteranceLink(context, left, right, originalLink);
     const linker = punctuatedLinker(connective, right.synsem.cont.utterance?.pending);
     if (linker) {
       const body = right.synsem.cont.utterance!, connector = connectiveSigns.get(body.pending!)!;
@@ -35093,27 +35140,10 @@ export function utterancePhraseRule(
       connectiveSigns.set(marked, selected);
       return makeMother(left, right, { ...body, pending: marked }, context, this.id, acceptMother);
     }
-    // The marker selects the actual Action. It cannot supply a Dose.
-    const independentInstruction = connective && (connective.implicit && connective.kind === "independent" &&
-      !connective.condition && independentInstructionOperand(right, context) ||
-      authoredRecommendationBoundary(connective) && closedRecommendation(right));
-    if (connective && (independentInstruction || !connective.condition && scheduledNominalAction(right) || administration(right) || eventFragment(right) || timedRecipientFragment(right) || recipientRepeatFragment(right) || boundedRepeatFragment(right) ||
-        (connective.kind === "coordination" || connective.kind === "sequence") && nextDayFragment(right) ||
-        connective.kind === "coordination" && (lateralSiteFragment(right) || pendingCalendarAmount(right) ||
-          pendingActivityTime(right) || independentClockTime(right) || !connective.condition &&
-          (closedSelectedProcedureSite(right) || closedLiteralInstructionOperand(right) ||
-            !connective.implicit && coordinatedDurationProcedure(right, context.options))) ||
-        connective.kind === "alternative" && (clockFragment(right) || pendingActivityTime(right) || bareEventFragment(right) ||
-          alternativeTiming(right) || connective.condition && localTerminalAlternative(right) ||
-          !connective.implicit && !connective.condition && instructionAlternativeOperand(right)) ||
-        connective.kind === "sequence" && (cadenceFragment(right) || recipientFragment(right) || prnSequenceFragment(right, context) || elapsedRepeatPoint(right) || additionSequenceFragment(right) || !connective.implicit && !connective.condition && closedBarePhaseEvent(right) || !connective.implicit && !connective.condition && sequencedProcedureOperand(right, undefined, context.options)) ||
-        right.synsem.cont.utterance && !right.synsem.cont.utterance.pending)) {
-      const body = utterance(right);
-      // An independent or sequential daughter lies outside this consequent.
-      // Its outer utterance mother composes after the conditional closes.
-      if (connective.condition && body.links.some(link => link.kind === "independent" || link.kind === "sequence"))
-        return undefined;
-      return makeMother(left, right, Object.assign({}, body, { pending: connective }), context, this.id, acceptMother);
+    if (connective) {
+      const body = selectedUtteranceLinkBody(right, administration(right), context, connective);
+      if (body === false) return undefined;
+      if (body) return makeMother(left, right, { ...utterance(right), pending: connective }, context, this.id, acceptMother);
     }
     const pending = right.synsem.cont.utterance?.pending;
     const firstMember = right.synsem.cont.utterance?.members[0];
