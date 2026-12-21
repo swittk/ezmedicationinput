@@ -201,3 +201,52 @@ it.each([
     if (method === "Instill") expect(members[0].target?.text).toBe("left eye");
   }
 });
+
+it.each([
+  "กิน 1 เม็ด ทุกๆ6 ชั่วโมง", "กิน 1 เม็ด ทุกๆ 6 ชั่วโมง", "กิน 1 เม็ด ทุก ๆ๖ ชั่วโมง",
+  "กิน 1 เม็ด ทุก ๆ 6 ชั่วโมง", "กิน 1 เม็ด ทุกๆ6ชั่วโมง", "กิน 1 เม็ด ทุก6 ชั่วโมง",
+  "Take 1 tablet every 6 hours"
+])("preserves the six-hour interval in %s", source => {
+  const from = "2027-01-04T00:00:00Z";
+  for (const { input, members } of readings(source)) {
+    expect(members).toMatchObject([{ amounts: [{ quantity: { value: 1, unit: "tab" } }],
+      schedule: { recurrence: { period: 6, periodUnit: "h" } } }]);
+    expect(nextDueDoses(input, { from, orderedAt: from, timeZone: "UTC", limit: 4 }))
+      .toEqual(["00", "06", "12", "18"].map(hour => `2027-01-04T${hour}:00:00+00:00`));
+  }
+});
+
+it.each([
+  ["ทุกๆ 15 นาที", { period: 15, periodUnit: "min" }],
+  ["ทุกๆ6-8 ชั่วโมง", { period: 6, periodMax: 8, periodUnit: "h" }],
+  ["ทุกๆวัน", { frequency: 1, period: 1, periodUnit: "d" }],
+  ["ทุก ๆ2 วัน", { period: 2, periodUnit: "d" }],
+  ["ทุกๆ 2 สัปดาห์", { period: 2, periodUnit: "wk" }]
+] as const)("retains the authored interval and unit in %s", (interval, recurrence) => {
+  for (const { members } of readings("กิน 1 เม็ด " + interval)) {
+    expect(members).toMatchObject([{ amounts: [{ quantity: { value: 1, unit: "tab" } }], schedule: { recurrence } }]);
+  }
+});
+
+it("keeps the interval on the left eye and the PRN status on a conditional dose", () => {
+  for (const { members } of readings("หยอดตาซ้าย1 หยด ทุกๆ4 ชั่วโมง")) {
+    expect(members).toMatchObject([{ target: { text: "left eye" }, amounts: [{ quantity: { value: 1, unit: "drop" } }],
+      schedule: { recurrence: { period: 4, periodUnit: "h" } } }]);
+  }
+  for (const { members } of readings("กิน 1 เม็ด ทุกๆ 4 ชั่วโมง เมื่อปวด")) {
+    expect(members).toMatchObject([{ asNeeded: true, amounts: [{ quantity: { value: 1, unit: "tab" } }],
+      schedule: { recurrence: { period: 4, periodUnit: "h" } } }]);
+  }
+});
+
+it("keeps the iteration mark on its registered word and requires a unit for an attached number", () => {
+  expect(lexInput("กิน 1 เม็ด ทุก ๆ๖ ชั่วโมง").slice(3, 5)).toMatchObject([
+    { canonical: "every", sourceText: "ทุก ๆ", sourceStart: 11, sourceEnd: 16 },
+    { value: 6, sourceText: "๖", sourceStart: 16, sourceEnd: 17 }
+  ]);
+  expect(lexInput("ทาบาง ๆ วันละ 2 ครั้ง")[1]).toMatchObject({ canonical: "thinly", sourceText: "บาง ๆ" });
+  for (const source of ["กิน 1 เม็ด ทุก ๆ6 หมายเลข", "กิน 1 เม็ด ๆ6 ชั่วโมง"]) {
+    expect(lexInput(source).some(t => t.value === 6)).toBe(false);
+    for (const { members } of readings(source)) expect(members[0].schedule?.recurrence).toBeUndefined();
+  }
+});

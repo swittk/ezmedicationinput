@@ -47,6 +47,7 @@ const NON_RELATION_THAI_LEXEME_ALIASES: Readonly<Record<string, string>> = {
   // Retain the lead key; the argument owner resolves its nominal use.
   "บริเวณ": "บริเวณ",
   "ทุก": "every",
+  "ทุกๆ": "every",
   "และ": "and",
   "หรือ": "or",
   // Bare Thai temporal linker maps to the already declared Until relation;

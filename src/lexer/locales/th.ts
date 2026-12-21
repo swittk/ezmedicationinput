@@ -859,6 +859,17 @@ function excludedWeekdayAt(tokens: readonly LexToken[], start: number, input: st
 
 const THAI_COMPOUND_TOKEN_LIMIT = 8;
 
+// The iteration mark can be separated from its word by whitespace,
+// including when a numeral is still attached to the mark.
+function joinsThaiCompound(previous: LexToken, current: LexToken, input: string, word = current.original): boolean {
+  return previous.sourceEnd === current.sourceStart ||
+    word === "ๆ" && /^\s*$/u.test(input.slice(previous.sourceEnd, current.sourceStart));
+}
+
+function thaiCompoundSpelling(input: string, start: number, end: number): string {
+  return input.slice(start, end).replace(/\s+ๆ/gu, "ๆ");
+}
+
 function knownDomainCompoundAt(
   tokens: readonly LexToken[],
   start: number,
@@ -874,17 +885,8 @@ function knownDomainCompoundAt(
   for (let end = start + 1; end <= maxEnd; end += 1) {
     const previous = tokens[end - 1];
     const current = tokens[end];
-    if (
-      !current ||
-      current.kind !== LexKind.Word ||
-      (previous.sourceEnd !== current.sourceStart &&
-       !(current.original === "ๆ" &&
-         /^\s*$/u.test(input.slice(previous.sourceEnd, current.sourceStart))))
-    ) {
-      break;
-    }
-    const sourceText = input.slice(first.sourceStart, current.sourceEnd)
-      .replace(/\s+ๆ/gu, "ๆ");
+    if (!current || current.kind !== LexKind.Word || !joinsThaiCompound(previous, current, input)) break;
+    const sourceText = thaiCompoundSpelling(input, first.sourceStart, current.sourceEnd);
     if (isKnownThaiDomainTerm(sourceText)) {
       bestEnd = end;
       bestIsSymptom = Boolean(DEFAULT_SYMPTOM_DEFINITIONS[sourceText.toLowerCase()]);
@@ -905,8 +907,7 @@ function knownDomainCompoundAt(
   if (bestEnd < 0) {
     return undefined;
   }
-  const sourceText = input.slice(first.sourceStart, tokens[bestEnd].sourceEnd)
-    .replace(/\s+ๆ/gu, "ๆ").toLowerCase();
+  const sourceText = thaiCompoundSpelling(input, first.sourceStart, tokens[bestEnd].sourceEnd).toLowerCase();
   const canonical = canonicalLocaleLexeme(sourceText);
   if (bestEnd === start + 1 && canonical && canonicalLocaleLexeme(first.lower) === canonical &&
       getMedicationInstructionAction(canonical) && LOCALE_PHRASES_BY_FIRST_WORD.get(tokens[bestEnd].lower)?.some(
@@ -1115,9 +1116,10 @@ function registeredThaiTerm(
       DOSE_COMPARATOR_PREFIXES.get(head)?.some(entry => entry.words.length === 1)) return true;
   const end = tokens[start].sourceStart + head.length;
   for (let i = start - 1; i >= 0 && start - i < THAI_COMPOUND_TOKEN_LIMIT; i--) {
-    const previous = tokens[i];
-    if (previous.kind !== LexKind.Word || previous.sourceEnd !== tokens[i + 1].sourceStart) break;
-    const term = input.slice(previous.sourceStart, end);
+    const previous = tokens[i], current = tokens[i + 1];
+    const word = i + 1 === start ? head : current.original;
+    if (previous.kind !== LexKind.Word || !joinsThaiCompound(previous, current, input, word)) break;
+    const term = thaiCompoundSpelling(input, previous.sourceStart, end);
     if (KNOWN_THAI_DOMAIN_TERMS.has(term) ||
         LOCALE_PHRASES_BY_FIRST_WORD.get(previous.lower)?.some(phrase =>
           phrase.parts.length === start - i + 1 && phrase.parts.join("") === term)) return true;
