@@ -1953,6 +1953,25 @@ function signedPreparation(context: HpsgClauseContext, starts: Inventory,
   if (signed && !signed.warnings?.length) return signed;
 }
 
+/** The consumer can select a single prepared Calendar/Daypart
+ * argument after already bound local objects such as its Site. */
+function selectedPreparedCalendarTime(context: HpsgClauseContext, starts: Inventory, owner: AdviceFrame,
+  start: number, end: number, adjacent: HpsgPhraseRule<HpsgClauseContext>) {
+  if (start >= end) return;
+  let selected: AdviceFrame["args"][number] | undefined;
+  for (const argument of owner.args) {
+    if (argument.role !== AdviceArgumentRole.Time) {
+      if (!argument.span || argument.span.end > context.tokens[start].sourceStart) return;
+      continue;
+    }
+    if (selected || !argument.span || argument.span.end !== owner.span.end) return;
+    selected = argument;
+  }
+  const phrase = selected?.span &&
+    governedWeekdayTimeOperand(context, starts, start, end, selected.span, selected.normalized, adjacent);
+  if (phrase && selected) return { selected, phrase };
+}
+
 /** A prepared Method may select a material reference before its Event.
  * An untyped prefix inside that Event is discharged by bindEvent and
  * cannot simultaneously refer to the preparer. */
@@ -1977,12 +1996,10 @@ function preparedIngestion(context: HpsgClauseContext, starts: Inventory,
   const first = sole(starts[body], s => s.type === "event-complement-phrase" && s.synsem.head.schedule?.when?.length === 1) ??
     (priorCadence && sole(starts[body], s => s.type === "schedule-sign" && s.synsem.head.schedule?.when?.length === 1 &&
       !!selectedEventPart(starts, s)));
-  const selected = consumer.args.length === 1 ? consumer.args[0] : undefined;
-  // The registered calendar operand can already own every weekday and
-  // one shared Daypart. It is one actual Time argument, not an event list.
-  const calendar = !first && selected?.role === AdviceArgumentRole.Time && selected.span &&
-    selected.span.end === consumer.span.end ?
-    governedWeekdayTimeOperand(context, starts, body, end, selected.span, selected.normalized, adjacent) : undefined;
+  // Every weekday and its shared Daypart are one actual Time argument.
+  const ownedCalendar = !first && consumer.args.length === 1
+    ? selectedPreparedCalendarTime(context, starts, consumer, body, end, adjacent) : undefined;
+  const calendar = ownedCalendar?.phrase, selected = ownedCalendar?.selected;
   const bareTimedRecipient = !!priorCadence && !object && !consumer.args.length && consumer.predicate.semanticClass === "ingest";
   if (!first && !calendar && !bareTimedRecipient &&
       (!object || !directIngestionObject(reference.type, reference.tokens[reference.tokens.length - 1].sourceEnd,
@@ -2354,9 +2371,13 @@ export function preparedApplicationProduct(context: HpsgClauseContext, starts: I
   const site = ownAmount ? undefined : sole(starts[method.span.end], sign => !!sign.synsem.valence.site?.range);
   const useHead = site ? plan.combine(method, site) : undefined;
   const times: HpsgSign[] = [];
+  const calendar = useHead && useHead.span.end < stop
+    ? selectedPreparedCalendarTime(context, starts, consumer, useHead.span.end, stop, adjacent) : undefined;
   const use = measured?.end === stop ? measured.assemble() :
-    useHead ? appendPreparedQualifiers(context, plan, starts, useHead, stop, times, undefined) : undefined;
-  if (!use || use.span.end !== stop || use.synsem.cont.utterance) return;
+    useHead ? calendar ? plan.combine(useHead, calendar.phrase) :
+      appendPreparedQualifiers(context, plan, starts, useHead, stop, times, undefined) : undefined;
+  if (!use || use.span.end !== stop || use.synsem.cont.utterance ||
+      calendar && !ownsPreparedTiming(calendar.phrase, use.synsem)) return;
   const useEvidence = use, useMeaning = useEvidence.synsem;
   const locus = selectedSiteOwnerView(useMeaning.valence);
   if (!locus.site || !locus.tail || !locus.ownerAtTail || selectedActionOrigin(locus.tail) !== consumer) return;
@@ -2399,7 +2420,8 @@ export function preparedApplicationProduct(context: HpsgClauseContext, starts: I
     const prep = actions[pos++];
     if (selectedActionOrigin(prep) !== original || prep.args.indexOf(prepArgument) < 0) return false;
     for (const { action } of support) if (selectedActionOrigin(actions[pos++]) !== action) return false;
-    if (selectedActionOrigin(actions[pos]) !== consumer) return false;
+    if (selectedActionOrigin(actions[pos]) !== consumer ||
+        calendar && actions[pos].args.indexOf(calendar.selected) < 0) return false;
     return ownAmount ? !amount.preparation && selectedActionOrigin(amount.frame) === consumer &&
       amount.argument === useMeaning.head.dose?.actionBinding?.argument :
       !!amount.administration && amount.argument === prepArgument && selectedActionOrigin(amount.administration) === consumer;
