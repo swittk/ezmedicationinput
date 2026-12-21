@@ -19277,7 +19277,13 @@ function independentInstructionBody(sign: HpsgSign, context?: HpsgClauseContext,
   // The source index only observes the closed body. The constructed
   // pair checks whether it begins at a registered independent boundary.
   const independentStart = !context || beginsIndependentDirective(context, sign.span.start);
-  if (!frontedMeasuredWarning(sign, context) && (!independentStart || !independentInstructionHead(sign, true))) return false;
+  // A complete modal Effect is its own authored warning, not the
+  // consequence or the predicate of the separate marked warning.
+  const effect = sign.synsem.valence.instructionActions?.[0];
+  const modalEffect = effect?.predicate.semanticClass === "effect" &&
+    (independentWarningAdvice(sign) || standaloneHandlingAdvice(sign));
+  if (!frontedMeasuredWarning(sign, context) &&
+      (!independentStart || !modalEffect && !independentInstructionHead(sign, true))) return false;
   if (!adjunct) return true;
   const boundary = adjunct.synsem.cont.clinicalAdjunct?.programBoundary;
   return !!boundary?.implicit && !implicitCoordinationDelimiter(connectiveSigns.get(boundary));

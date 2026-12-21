@@ -5433,14 +5433,24 @@ function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions, conte
   // The registered warning directive may select an authored predicate
   // without offering any executable medication target.
   const selectedNominal = frame && directAvoidanceNominal(frame);
-  const warning = !!(directive?.safetyScopeTarget && directive.explicit &&
+  const sourceEnd = sign.tokens[sign.tokens.length - 1]?.sourceEnd;
+  // The original signed Action can already own a closed opaque coordinate
+  // and its exact wording. Only a bare signed Action with no selected
+  // arguments contributes this receipt. An Action that already owns a
+  // nominal can still select a larger coordinated Object in the original
+  // construction; do not close that different reading as opaque advice.
+  const signedOpaque = sign.type === "coordination-phrase" && directive?.explicit && !directive.dependent &&
+    frame?.polarity === AdvicePolarity.Negate && !frame.args.length && sourceEnd !== undefined &&
+    !!selectedOpaqueActionEnd(valence, directive, sourceEnd);
+  const warning = !!(directive?.explicit && (directive.safetyScopeTarget || signedOpaque) &&
     frame?.force === AdviceForce.Warning && !valence.instructionWithholding?.length &&
     frame.predicate.semanticClass !== "administration" && frame.predicate.semanticClass !== "withhold-administration" &&
     (selectedNominal || standaloneWarningArguments(frame)));
   const safety = warning || !!(sequence && !followUp && directive?.safetyScopeTarget);
   if ((sign.type !== "instruction-sign" && !(sign.type === "head-complement-phrase" && (independent || followUp || safety)) &&
-       !(locatedMeasuredMedium && sign.type === "head-adjunct-phrase")) ||
-      !frame || !directive || frame.force !== AdviceForce.Instruction && !independent && !followUp && !safety || frame.polarity || frame.modality ||
+       !(locatedMeasuredMedium && sign.type === "head-adjunct-phrase") && !(signedOpaque && warning)) ||
+      !frame || !directive || frame.force !== AdviceForce.Instruction && !independent && !followUp && !safety ||
+      frame.polarity && !signedOpaque || frame.modality ||
       valence.instructionActions?.length !== 1 || valence.instructionDirectives?.length !== 1 ||
       directive.frame !== frame || !onlyProcedureFields(head, []) ||
       !onlyProcedureFields(valence, ["instructionActions", "instructionDirectives", "instructions"]) ||
@@ -5448,10 +5458,11 @@ function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions, conte
       nonlocal && !onlyProcedureFields(nonlocal, [])) return;
   const owned = scalarSourceOwned(sign);
   if (owned === undefined || !selectedDirectiveClosure(sign).closed ||
-      frame.span.start !== sign.tokens[0].sourceStart || frame.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
+      frame.span.start !== sign.tokens[0].sourceStart || !signedOpaque && frame.span.end !== sourceEnd ||
       !warning && hasDirectiveGovernor(valence.instructionActions)) return;
   const source = scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
     cont.clauseKind, 1, owned, false, sign.tokens.length, false);
+  if (signedOpaque) return warningPredicateTarget(source);
   if (warning) {
     // A warning with an original direct nominal can take a guard or coordinate
     // with an independently headed action without passing on its force.
