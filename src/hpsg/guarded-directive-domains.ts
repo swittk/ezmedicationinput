@@ -34,7 +34,7 @@ import { procedureMethodInputConstraint, composeProcedureMethodConstraint, pendi
   type ProcedureMethodInputConstraint, type ProcedureAtomConstraint } from "./procedure-method-domains";
 import { independentActionTechnique, composeIndependentActionTechnique, type IndependentActionTechnique } from "./administration-technique";
 import { EventTiming, AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceArgument, type AdviceFrame, type BodySiteSpatialRelation, type FhirCoding, type ParseOptions, type RouteCode, type TextRange } from "../types";
-import { directAvoidanceNominal, selectedMaterialEvent, mealCounselAction, standaloneWarningArguments, closedProcedureTimeFrame, selectedLexicalActionDefinition, nominalContainsSelectedAmount, selectedActionDoseArgument, ownsProcedureIndication, selectedArgumentHeads, selectedMaterialAdvice, selectedLocatedMaterialProcedure, inheritedOrderedEvents, selectedActionOccurrences, selectedActionOwnsMethod, lexicalMethodAmountOwner, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, selectsCompleteSite, typedMeasuredSiteArgument } from "./action-binding";
+import { directPreparationNominal, directAvoidanceNominal, selectedMaterialEvent, mealCounselAction, standaloneWarningArguments, closedProcedureTimeFrame, selectedLexicalActionDefinition, nominalContainsSelectedAmount, selectedActionDoseArgument, ownsProcedureIndication, selectedArgumentHeads, selectedMaterialAdvice, selectedLocatedMaterialProcedure, inheritedOrderedEvents, selectedActionOccurrences, selectedActionOwnsMethod, lexicalMethodAmountOwner, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, selectsCompleteSite, typedMeasuredSiteArgument } from "./action-binding";
 
 
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction, selectedOpaqueActionEnd, selectedSignedActionContinuations } from "./action-directives";
@@ -7004,8 +7004,19 @@ function originalProcedureRecipient(sign: HpsgSign, context?: HpsgClauseContext)
     !selectedActionDoseArgument(headAction);
   // A lexical Action may nominate its Time before the Event daughter arrives.
   // Expose exactly that outstanding author-selected Time, not a closed Action.
-  const pendingArgument = headAction && endSource !== undefined && solePendingTimeArgument(headAction, endSource);
-  const pendingTime = pendingArgument && timeArgumentIdentity([pendingArgument], 0);
+  const nominal = action && action.args[0];
+  const preparation = nominal && (sign.type === "instruction-sign" || sign.type === "head-complement-phrase") &&
+    !sign.warnings?.length && action.args.length === 2 && directPreparationNominal(action, nominal, context.options) &&
+    nominal.span!.end === endSource && action.span.start === sign.tokens[0]?.sourceStart &&
+    selectedDirective?.frame === action && selectedDirective.head.end <= nominal.span!.start &&
+    !selectedDirective.dependent && !selectedDirective.activityForm && valence.instructionDirectives?.length === 1 &&
+    onlyProcedureFields(head, []) && onlyProcedureFields(cont, ["clauseKind"]) &&
+    onlyProcedureFields(valence, ["instructionActions", "instructionDirectives"]) &&
+    (!sign.synsem.nonlocal || onlyProcedureFields(sign.synsem.nonlocal, [])) && action;
+  const pendingOwner = headAction || preparation;
+  const pendingArgument = pendingOwner && endSource !== undefined && solePendingTimeArgument(pendingOwner, endSource);
+  const pendingTime = pendingArgument && (!preparation || isClockTimeArgument(pendingArgument)) &&
+    timeArgumentIdentity([pendingArgument], 0);
   const localEvent = modal && cont.eventSelections?.length === 1 && cont.eventSelections[0];
   const closedAdvice = modal && localEvent && localEvent.owner === modal && localEvent.representation === "instruction" &&
     localEvent.source.end === endSource && modal.span.end === endSource && selectedDirectiveClosure(sign).closed;
@@ -7034,8 +7045,13 @@ function originalProcedureRecipient(sign: HpsgSign, context?: HpsgClauseContext)
   if (owned === undefined) return;
   const state = scalarConstraint(sign.type, signTraits(sign), !!head.route, !!adviceCadence, false,
     false, cont.clauseKind, 1, owned, false, sign.tokens.length, false);
-  if (pendingTime && headAction)
-    return procedureAdjunctExtent(withLocalTimeIdentity(state, pendingTime), headAction.span.end);
+  if (pendingTime && pendingOwner) {
+    // A completed direct nominal does not consume its Action's outstanding
+    // Time. Keep it an independent procedure at this original receiving port.
+    const source = preparation ? procedureCadenceState(retainIndependentAdvice(withDirectiveCoordination(state,
+      "ancillary"), true), "owner") : state;
+    return procedureAdjunctExtent(withLocalTimeIdentity(source, pendingTime), pendingOwner.span.end);
+  }
   const recipient = bareAdvice && !ownSafetyAdvice ? state
     : localProcedureRecipient(state, !!adviceCadence && cadence.range.end >= cadence.action.span.end);
   if (!bareAdvice) return retainRegisteredFollowUp(recipient, !!lexicalFollowUp);
@@ -9569,6 +9585,9 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
            position && (receiver.independentAdvice || receiver.followUp) && (receiver.procedureCadence === "owner" ||
              receiver.procedureCadence === "indicated" || receiver.procedureCadence === "bound") &&
              !((receiver.localCalendarSlots ?? 0) & position))) {
+        if (receiver.pendingProcedureAdjunctEnd !== undefined && receiver.localTimeIdentity &&
+            (!position || receiver.localTimeIdentity !== b.localTimeIdentity ||
+             receiver.pendingProcedureAdjunctEnd !== context.tokens[end - 1].sourceEnd)) return;
         const schema = selectSchema(receiver.traits, b.traits, undefined, undefined, false);
         if (schema?.construction.operation !== "unify" || schema.motherType !== "clause-sign") return;
         const local = withDirectiveCoordination(scalarConstraint(schema, receiver.traits,

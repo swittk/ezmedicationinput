@@ -133,6 +133,21 @@ export function selectedLocatedMaterialProcedure(source: HpsgSynsem, action: Adv
   return medium;
 }
 
+/** The affirmative preparation selected a direct substance or container. Its identity
+ * is not a dose or a reference to one, and no preposition is required. */
+export function directPreparationNominal(action: AdviceFrame, arg: AdviceArgument | undefined, options?: ParseOptions): boolean {
+  if (!arg || action.force !== AdviceForce.Sequence || action.polarity || action.modality ||
+      action.predicate.semanticClass !== "prepare" || arg !== action.args[0] ||
+      arg.relation || !arg.span || arg.quantity ||
+      arg.medicationReferenceI18n || arg.administrationSiteReference ||
+      !(arg.role === AdviceArgumentRole.Substance && selectedMaterialNominal(arg) ||
+        arg.role === AdviceArgumentRole.Container && (arg.conceptId || arg.coding?.code)) ||
+      selectedActionDoseArgument(action)) return false;
+  const definition = frameActionDefinition(action, options);
+  return !!definition?.procedural && !definition.definesDose && !definition.acceptsAmount &&
+    !definition.primaryAdministrationHead && !definition.administrationMethod;
+}
+
 /** A complete selected participant belongs to its own Action, not to the
  * medication's Amount. A selected local Time qualifies the same material
  * Action; time alone, an open nominal or a reference is not this proof. */
@@ -155,7 +170,7 @@ export function selectedMaterialAdvice(source: HpsgSynsem, action: AdviceFrame, 
     intrinsicActionDirective(action)?.frame === action && !selectedActionDoseArgument(action);
   // A registered procedural head can own its WITH material and local
   // complements without emitting a separate display instruction.
-  if (!owned && !(selected && governor && !source.valence.instructions?.length &&
+  if (!owned && !(selected && (governor || directPreparationNominal(action, direct, options)) && !source.valence.instructions?.length &&
       source.valence.instructionDirectives?.length === 1 && source.valence.instructionDirectives[0].frame === action)) return false;
   // A single independent row can locate the Action at a Site and
   // select its WITH material before the same head's intrinsic Duration.
