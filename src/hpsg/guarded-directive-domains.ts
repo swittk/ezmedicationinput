@@ -2759,6 +2759,13 @@ function guardedCalendarRecipient(value: ScalarUnificationConstraint | GuardedSc
     value.directiveScope === "postposed" && value.signedNegative === true && value.members === 1;
 }
 
+/** A closed authored Site and positioned Time can remain on one
+ * Method without licensing a missing Amount in the following advice. */
+function undosedTimedSiteHost(value: ScalarUnificationConstraint): boolean {
+  return positiveAdministrationRecipient(value) && !!value.positionedTime && value.schedule && !value.prn &&
+    (value.traits & (SIGN_TRAIT_BITS.site | SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS.marked)) === SIGN_TRAIT_BITS.site;
+}
+
 function boundedRecurrenceBody(source: ScalarUnificationConstraint): boolean {
   const measured = SIGN_TRAIT_BITS["administration-head"] | SIGN_TRAIT_BITS.dose;
   return source.members === 1 && source.scopeOwner && source.pendingStart === undefined &&
@@ -11077,7 +11084,9 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           b.terminalCessation?.end === context.tokens[end - 1].sourceEnd &&
           (end === context.limit || end + 1 === context.limit && afterSentenceBoundary(context, end + 1)) &&
           independentMeasuredRecipient(a) && a.schedule && !a.signedNegative ? b.terminalCessation : undefined;
-        if (calendar || interval || cessation || indicatedCessation ||
+        const scopedSiteFollowUp = !coordinated && guarded && b.followUp && a.kind === "scalar-unification" &&
+          undosedTimedSiteHost(a);
+        if (calendar || interval || cessation || indicatedCessation || scopedSiteFollowUp ||
             (guarded || b.sequencedDirective === "leading-procedure") && independentMeasuredRecipient(a) ||
             a.kind === "scalar-unification" && (a.boundedRecurrence || standing) && boundedRecurrenceBody(a)) {
           const schema = selectSchema(a.traits, coordinated ? b.traits | SIGN_TRAIT_BITS["marked-action"] : b.traits);
@@ -11090,7 +11099,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             !interval, a.sourceWidth + b.sourceWidth, false);
           // A measured Site belongs to the administration before the
           // marker. The guarded follow-up has no new dose or Site.
-          if (!interval && !calendar && guarded && b.followUp && a.traits & SIGN_TRAIT_BITS.site)
+          if (!scopedSiteFollowUp && !interval && !calendar && guarded && b.followUp && a.traits & SIGN_TRAIT_BITS.site)
             return measuredProcedureStep(phrase, "follow-up");
           return interval ? repeatState(phrase, interval) :
             indicatedCessation && indicatedSlots ? repeatState(withTerminalCessation(phrase, indicatedCessation), indicatedSlots | RepeatFields.Peer) :

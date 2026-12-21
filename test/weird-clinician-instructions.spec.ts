@@ -110,6 +110,27 @@ describe("weird TH/EN clinician instructions", () => {
   }
 
 
+  it.each([
+    { source: "instill both eyes once daily at bedtime; if irritation occurs consult a doctor", locale: "en" as const },
+    { source: "หยอด OU วันละครั้ง HS if irritation consult doctor", locale: "th" as const }
+  ])("retains undosed positioned administration and separate guarded consultation: $locale", ({ source, locale }) => {
+    const parsed = parsePublicSig(source, { locale });
+    expect(parsed.meta.leftoverText ?? "").toBe("");
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input);
+      const [row, ...rest] = projectCanonicalCourse(course).fhir;
+      expect(rest).toHaveLength(0);
+      expect(row.method?.coding?.[0]?.code).toBe("738994005");
+      expect(row.route?.coding?.[0]?.code).toBe("54485002");
+      expect(row.site?.coding?.[0]?.code).toBe("40638003");
+      expect(row.timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d", when: ["HS"] });
+      expect(row.doseAndRate ?? []).toEqual([]);
+      expect(row.asNeeded).not.toBe(true);
+      expect(row.asNeededFor ?? []).toEqual([]);
+      expect(row.additionalInstruction?.some(item => item.text?.match(/if irritation.*consult/i))).toBe(true);
+    }
+  });
+
   it("preserves the explicit zero lower frequency bound through FHIR", () => {
     const parsed = parseSig(
       "หยอดตาทั้งสองข้าง วันละ 0-2 ครั้ง ปรับตามช่วงที่มีอาการคันตา",
