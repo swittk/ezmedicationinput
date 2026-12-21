@@ -24795,7 +24795,8 @@ function selectedSuccessorTime(source: ScalarUnificationConstraint | GuardedScal
 
 function followingRepeatChoice(source: ScalarUnificationConstraint | GuardedScalarConstraint): boolean {
   const slots = source.repeatSlots;
-  return measuredRepeatBeforeChoice(source) || !!slots && !!(slots & RepeatFields.FollowingChoice) &&
+  return source.kind === "scalar-unification" && source.proceduralRepeatAmount === "timed" ||
+    measuredRepeatBeforeChoice(source) || !!slots && !!(slots & RepeatFields.FollowingChoice) &&
     !(slots & RepeatFields.Marked) && (!!(slots & RepeatFields.Need) ||
       source.kind === "scalar-unification" && !!source.proceduralRepeatObject &&
       !!(slots & RepeatFields.Cadence) && !(slots & RepeatFields.OpenAmount));
@@ -28373,6 +28374,21 @@ function markedRepeatPeerSource(active: HpsgActiveConstraint | undefined,
       left.receiving?.marker.sourceRange &&
       right.stage === "measured-repeat" && right.source.repeatSlots && right.source.repeatSlots & RepeatFields.Elapsed)
     return source;
+}
+
+/** The ordinary coordination kept the standing measured owner and a
+ * no-dose procedure. Only the standing owner's receiving view survives. */
+function standingWithProceduralRepeat(context: HpsgClauseContext, active: HpsgActiveConstraint | undefined,
+  left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint,
+  start: number, end: number) {
+  const source = scalarProcedureSource(active);
+  if (source?.kind !== "scalar-unification" || source.proceduralRepeatAmount !== "attached" ||
+      left.stage !== "scalar-source" || right.stage !== "measured-repeat" ||
+      right.source.kind !== "scalar-unification" || right.source.proceduralRepeatAmount !== "marked") return;
+  const read = left.receiving;
+  if (read?.kind !== "scalar-administration" || !read.bound || !read.directiveClosed || !read.doseRange ||
+      read.incoming || read.outgoing || read.guarded) return;
+  return { source, receiving: scalarAdministrationReceiving(context, read, start, end) };
 }
 
 function repeatPhaseObservation(context: HpsgClauseContext, active: HpsgActiveConstraint | undefined,
@@ -34633,6 +34649,8 @@ export function utteranceCurrentQuery(
       if (producer === utteranceProduction &&
           (left.stage === "measured-site-obligation" && left.pendingRepeat ||
            right.stage === "measured-site-obligation" && right.pendingRepeat)) return undefined;
+      const standing = producer === independentActions && standingWithProceduralRepeat(context, active, left, right, start, end);
+      if (standing && left.stage === "scalar-source") return scalarSourceQuery(standing.source, left.memberFields, standing.receiving);
       const lateral = producer === independentActions && currentMeasuredSite(active);
       if (lateral) return lateral;
       const nested = producer === independentActions && selectedProcedureAdministration(context, active, left, right, split, end);
@@ -35122,6 +35140,9 @@ export function utteranceCurrentQuery(
       if (marked && left.stage === "scalar-source") return { ...left, receiving: marked };
       const cessation = producer === independentActions && selectedMeasuredCessation(active, left, right);
       if (cessation) return { stage: "scalar-source", ...cessation, memberRead: { fields: 0 } };
+      const standing = producer === independentActions && standingWithProceduralRepeat(context, active, left, right, start, end);
+      if (standing && left.stage === "scalar-source")
+        return { stage: "scalar-source", source: standing.source, memberRead: left.memberRead, receiving: standing.receiving };
       const repeatPeer = producer === independentActions && (sequencedDirectiveSource(active, left, right) ?? markedRepeatPeerSource(active, left, right));
       if (repeatPeer) return { stage: "scalar-source", source: repeatPeer, memberRead: { fields: 0 } };
       const program = producer === independentActions ? measuredRepeatObservation(active) ?? procedureProgramObservation(active) ?? procedureMaterialObservation(active) : undefined;
@@ -35230,6 +35251,10 @@ export function utteranceCurrentQuery(
     },
     project(producer, active, queryInput, start, end, premises) {
       const query = queryInput as UtteranceCurrentConstraint;
+      if (producer === independentActions && query.stage === "scalar-source" &&
+          query.source.kind === "scalar-unification" && query.source.proceduralRepeatAmount === "attached" &&
+          query.source.key === active.key && query.receiving?.kind === "scalar-administration")
+        return projectScalarReceiving(context, query.source, query.receiving, start);
       if (producer === independentActions && (awaitingSignedCoordinator(active) || awaitingMeasureOwner(active) ||
           awaitingBriefRetentionRecipient(active))) return undefined;
 
