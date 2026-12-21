@@ -58,7 +58,7 @@ import { admittedSelectedProcedure, recordSelectedProcedure, selectedLocalSite, 
 import { equalStructuredValues } from "../stable-structure";
 import { hasAdviceArgumentFacts } from "../advice";
 import { acceptsElidedRepeatDose, getMedicationInstructionAction, definitionCanRepresentPrimaryAdministration } from "../instruction-action-terminology";
-import { modalObjectRepeat, affirmativeSequenceRepeat, signedPostfixIndex, elapsedRepeatHead, procedureOperand, unownedRelativeClock, implicitCoordinationDelimiter, independentlyGuardedConjunct, markedRepeatIndication, selectedActivityCondition } from "./action-scope";
+import { modalObjectRepeat, affirmativeSequenceRepeat, signedPostfixIndex, elapsedRepeatHead, procedureOperand, unownedRelativeClock, implicitCoordinationDelimiter, independentlyGuardedConjunct, markedRepeatIndication, selectedActivityCondition, unboundConjunctiveClockPositions } from "./action-scope";
 import { visitConditionSyntax } from "./guard-support";
 import { hardConditionDelimiter } from "./condition-source";
 import { crossesPendingCalendar, hasDirectiveGovernor, hasOpenInstructionDirective, hasWithoutComplement } from "./action-directives";
@@ -84,7 +84,7 @@ import { selectClauseDurationValence, selectedElapsedStart, intrinsicElapsedPoin
 import { eventTimingExpressionAt } from "../event-timing-expression";
 import { HpsgGrammar, lexicalSign, HpsgLexicalRule, HpsgNativePhraseRule, HpsgDaughterJoin, HpsgDaughterRelation, HpsgSign, HpsgSynsem, HpsgInstructionManner, HpsgTemporalValence, ProhibitionSlot } from "./signature";
 import { combineSignFeatureStructures, signFeatureStructure, synsemFeatureStructure } from "./feature-structure";
-import { independentActionPayload, durationProcedure, procedureRecurrence, selectsProcedureSiteArgument, independentNominalDirective, independentProcedureNominal, nativeMarkerSource, leadingIndependentActionSource, unificationDaughterPorts, qualifiesDaypartEvent, procedureOwnsScopedHead, selectedAdviceCadenceSource, combineSigns, selectedGovernedMaterialPair, detachedProcedureActivity, incompatibleProcedureSites, generalConstructionDaughter, selectedDirectiveClosure, fixedCoordinationSource, measuredIndicationRelation, selectedCourseEndResult } from "./unification";
+import { independentActionPayload, retainsPreposedAdministrationClock, durationProcedure, procedureRecurrence, selectsProcedureSiteArgument, independentNominalDirective, independentProcedureNominal, nativeMarkerSource, leadingIndependentActionSource, unificationDaughterPorts, qualifiesDaypartEvent, procedureOwnsScopedHead, selectedAdviceCadenceSource, combineSigns, selectedGovernedMaterialPair, detachedProcedureActivity, incompatibleProcedureSites, generalConstructionDaughter, selectedDirectiveClosure, fixedCoordinationSource, measuredIndicationRelation, selectedCourseEndResult } from "./unification";
 import { selectHpsgConstruction, constructionDaughterJoin, generalEventOperandClosed } from "./constructions";
 import {
   compactIntervalRule,
@@ -13835,13 +13835,12 @@ function localScheduleDaughters(context: HpsgClauseContext, starts: LexicalBound
   return false;
 }
 
-/** Certify a fronted Event on a complete local medication before folding
- * independent sentences. Neither the delimiter nor a later Method alone
- * proves attachment: retain the original Event and selected Amount. */
-function closedFrontedEvent(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number) {
+/** Certify a fronted Time on a complete local medication before folding
+ * independent sentences. Neither the delimiter nor a later Method proves
+ * attachment: retain the original Time and its selected Amount. */
+function closedFrontedTime(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number) {
   let selected: HpsgSign | undefined;
-  function receive(front: HpsgSign) {
-    const target = measuredPhaseDomains({ ...context, limit: end }, starts, UTTERANCE_RULE, UNIFY_ADJACENT, front.span.end)?.product;
+  function retain(front: HpsgSign, target: HpsgSign | undefined, clock?: ReturnType<typeof unboundConjunctiveClockPositions>) {
     const binding = target?.synsem.head.dose?.actionBinding;
     if (!target || !binding || binding.preparation || target.synsem.cont.utterance ||
         target.synsem.nonlocal?.scopeRequirements?.length) return true;
@@ -13850,18 +13849,46 @@ function closedFrontedEvent(context: HpsgClauseContext, starts: LexicalBoundarie
         complete.consumedTokenIndices.length !== end - start || complete.warnings?.length ||
         complete.synsem.head.dose?.actionBinding?.argument !== binding.argument ||
         complete.synsem.cont.instructionRelationMarkers?.length || complete.synsem.nonlocal?.scopeRequirements?.length) return true;
+    if (clock && (!selectedDirectiveClosure(complete).closed ||
+        !retainsPreposedAdministrationClock(front.synsem, target.synsem, complete.synsem))) return true;
     if (selected && !equalStructuredValues(selected.synsem, complete.synsem)) return false;
     if (!selected || selected.score < complete.score) selected = complete;
     return true;
   }
+  function receive(front: HpsgSign, clock?: ReturnType<typeof unboundConjunctiveClockPositions>) {
+    if (clock) {
+      // A bare, lexically completed Amount cannot qualify as a timed
+      // independent phase until the fronted Clock selects it.
+      for (const { sign: target } of starts[front.span.end] ?? []) {
+        if (!target?.synsem.head.method || target.span.end > end) continue;
+        if (target.span.end === end) {
+          if (!retain(front, target, clock)) return false;
+          continue;
+        }
+        const frame = target.synsem.valence.instructionActions?.[0];
+        if (target.type !== "method-sign" || !frame) continue;
+        const owner = selectedActionOrigin(frame);
+        for (const { sign: amount } of starts[target.span.end] ?? []) {
+          if (!amount || amount.span.end !== end) continue;
+          const local = witnessedSentenceAmount(context, target, amount, owner, false);
+          if (local && !retain(front, local, clock)) return false;
+        }
+      }
+    }
+    const target = measuredPhaseDomains({ ...context, limit: end }, starts, UTTERANCE_RULE, UNIFY_ADJACENT, front.span.end)?.product;
+    return retain(front, target, clock);
+  }
   for (const { sign: event } of starts[start] ?? []) {
-    if (!event || event.span.end >= end || event.type !== "event-complement-phrase" ||
-        !scalarUnificationConstraint(event, context)?.positionedTime) continue;
-    if (!receive(event)) return;
+    if (!event || event.span.end >= end || !scalarUnificationConstraint(event, context)?.positionedTime) continue;
+    const clock = event.type === "schedule-sign" ? unboundConjunctiveClockPositions(event.synsem) : undefined;
+    if (!clock && event.type !== "event-complement-phrase") continue;
+    if (clock && (event.synsem.cont.coordinationMarker || clock[0].sourceRange.start !== event.tokens[0].sourceStart ||
+        clock[clock.length - 1].sourceRange.end !== event.tokens[event.tokens.length - 1].sourceEnd)) continue;
+    if (!receive(event, clock)) return;
     for (const { sign: link } of starts[event.span.end] ?? []) {
       if (!link || link.span.end >= end || !link.synsem.cont.coordinationMarker?.implicit) continue;
       const marked = registeredNativeDaughter(UNIFY_ADJACENT, context, event, link);
-      if (marked?.type === "head-marker-phrase" && !receive(marked)) return;
+      if (marked?.type === "head-marker-phrase" && !receive(marked, clock)) return;
     }
   }
   return selected;
@@ -16529,7 +16556,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       ? localMeasuredChoiceWitness(context, starts, start, end) : undefined;
     const opaque = measuredGoverned.get(context)?.get(start);
     const localMeasure = opaque?.span.end === end ? opaque : !coordinate && !signed && !adjustment && !positionChoice && !measuredChoice
-      ? localMeasuredActivity(context, starts, start, end, UNIFY_ADJACENT) ?? closedFrontedEvent(context, starts, start, end) : undefined;
+      ? localMeasuredActivity(context, starts, start, end, UNIFY_ADJACENT) ?? closedFrontedTime(context, starts, start, end) : undefined;
     const timeChoice: LocalChoiceWitness | undefined = positionChoice ?? measuredChoice;
     if (measuredChoice) {
       // The native OR has already composed its complete authored terms

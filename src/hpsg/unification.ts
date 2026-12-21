@@ -14484,6 +14484,31 @@ function openSelectedScheduleSources(
   return selected;
 }
 
+/** An authored preposed Clock survives only on the administration
+ * selected by its actual measured body. No other Clock or Amount can
+ * supply either half of this proof. */
+export function retainsPreposedAdministrationClock(
+  front: HpsgSynsem, body: HpsgSynsem, result: HpsgSynsem
+): boolean {
+  const original = front.valence.temporal?.clocks, actual = result.valence.temporal?.clocks;
+  const actions = body.valence.instructionActions, owner = actions?.[0], binding = body.head.dose?.actionBinding;
+  if (!original?.length || !actual?.length || actions?.length !== 1 || !owner || !binding || binding.preparation ||
+      result.head.dose?.actionBinding?.argument !== binding.argument ||
+      !result.head.method || !selectedActionOwnsMethod(owner, result.head.method) ||
+      selectedActionOrigin(binding.administration ?? binding.frame) !== selectedActionOrigin(owner)) return false;
+  const origin = selectedActionOrigin(owner);
+  let at = 0;
+  for (const clock of actual) {
+    const point = original[at].arguments?.[0];
+    if (!point) return false;
+    if (clock.arguments?.[0] !== point) continue;
+    if (clock.selectedScope !== "administration" ||
+        clock.owner && selectedActionOrigin(clock.owner) !== origin) return false;
+    if (++at === original.length) return true;
+  }
+  return false;
+}
+
 /** Run the original ordinary selection, preparation, unification and
  * finalization on actual source operands. The certified producing interface
  * and shared Work admission remain the existing caller's responsibility. */
@@ -14510,34 +14535,30 @@ export function composeNativeScalarSource<TProducing extends NativeScalarResultC
     // A lexical head beside the boundary is only a candidate. The actual
     // native Clock must survive on that selected Action and consume its own
     // punctuation, not become a free schedule or migrate to another member.
-    const clocks = leftInput.synsem.valence.temporal?.clocks, bound = semantic.valence.temporal?.clocks;
-    const body = rightInput.synsem.valence.instructionActions;
-    if (!clocks?.length || !bound?.length || body?.length !== 1) return;
-    const administrative = producing.kind === "scalar-unification" && producing.clockRecipientScope === "administration";
-    const binding = rightInput.synsem.head.dose?.actionBinding;
-    const selectedBinding = semantic.head.dose?.actionBinding;
-    if (administrative && (!binding || binding.preparation || selectedBinding?.argument !== binding.argument ||
-        !semantic.head.method || !selectedActionOwnsMethod(body[0], semantic.head.method) ||
-        selectedActionOrigin(binding.administration ?? binding.frame) !== selectedActionOrigin(body[0]))) return;
     const edge = leftSource.lastToken;
     const sameBoundary = (range?: TextRange) => range?.start === edge.sourceStart && range.end === edge.sourceEnd;
     if (sameBoundary(semantic.cont.coordinationMarker?.sourceRange) ||
         semantic.cont.instructionRelationMarkers?.some(link => sameBoundary(link.sourceRange))) return;
-    const owner = selectedActionOrigin(body[0]);
-    // Clock arguments retain their source order in the registered temporal
-    // graph. Skip clocks already on the body; every fronted point must have
-    // been selected by this very Action, including both disjuncts.
-    let index = 0;
-    for (const clock of bound) {
-      const point = clocks[index].arguments?.[0];
-      if (!point) return;
-      if (clock.arguments?.[0] !== point) continue;
-      if (administrative ? clock.selectedScope !== "administration" ||
-          !!clock.owner && selectedActionOrigin(clock.owner) !== owner :
-          clock.selectedScope !== "procedure" || !clock.owner || selectedActionOrigin(clock.owner) !== owner) return;
-      if (++index === clocks.length) break;
+    if (producing.kind === "scalar-unification" && producing.clockRecipientScope === "administration") {
+      if (!retainsPreposedAdministrationClock(leftInput.synsem, rightInput.synsem, semantic)) return;
+    } else {
+      const clocks = leftInput.synsem.valence.temporal?.clocks, bound = semantic.valence.temporal?.clocks;
+      const body = rightInput.synsem.valence.instructionActions;
+      if (!clocks?.length || !bound?.length || body?.length !== 1) return;
+      const owner = selectedActionOrigin(body[0]);
+      // Clock arguments retain their source order in the registered temporal
+      // graph. Skip clocks already on the body; every fronted point must have
+      // been selected by this very Action, including both disjuncts.
+      let index = 0;
+      for (const clock of bound) {
+        const point = clocks[index].arguments?.[0];
+        if (!point) return;
+        if (clock.arguments?.[0] !== point) continue;
+        if (clock.selectedScope !== "procedure" || !clock.owner || selectedActionOrigin(clock.owner) !== owner) return;
+        if (++index === clocks.length) break;
+      }
+      if (index !== clocks.length) return;
     }
-    if (index !== clocks.length) return;
   }
   const fs = combineSignFeatureStructures(leftSource.fs, rightSource.fs, construction.motherType,
     construction.construction.headSide, combinedFeatureSelection(leftInput, rightInput, construction, prepared, finalized, semantic));
