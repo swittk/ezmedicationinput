@@ -13,7 +13,7 @@ import {
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, type AdviceFrame, type TextRange } from "../types";
 import { EVENT_TIMING_TOKENS } from "../maps";
 import { inferMedicationLocale } from "../locale-detection";
-import { isFirstAdministrationReference, isElapsedRepeatReference } from "../instruction-concept-terminology";
+import { isDirectElapsedRepeat, isFirstAdministrationReference, isElapsedRepeatReference } from "../instruction-concept-terminology";
 import { medicationConditionLexicalFeatures } from "../medication-condition";
 import { resolveBodySitePhrase } from "../body-site-grammar";
 import { ACTION_SEQUENCE_MARKERS, ACTION_SEQUENCE_RELATION_SURFACES, relationHasGrammarFeature, resolveActionRelationSurface } from "../relation-terminology";
@@ -196,7 +196,9 @@ function lexicalActionAttachment(
 function actionDoseValence(
   frame: AdviceFrame, definition: ActionValenceSelection["definition"]
 ): ActionValenceSelection["dose"] {
-  if (frame.polarity === AdvicePolarity.Negate) return undefined;
+  // A provider owns the Amount argument even for a modal Repeat.
+  // That authored option is not an independent administration Dose.
+  if (frame.polarity === AdvicePolarity.Negate || frame.modality && isDirectElapsedRepeat(frame)) return undefined;
   const preparation = definition?.semanticClass === "prepare" ||
     Boolean(definition?.procedural && definition.definesDose && !definitionCanRepresentPrimaryAdministration(definition));
   const amount = definition?.definesDose || preparation
