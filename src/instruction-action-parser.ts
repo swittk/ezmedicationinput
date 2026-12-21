@@ -78,7 +78,7 @@ import {
 } from "./relation-terminology";
 import {
   ACTION_COORDINATION_CONNECTORS, ACTION_COORDINATION_CONNECTOR_I18N, ACTION_DISCOURSE_CONNECTORS,
-  LIST_SEPARATORS,
+  LIST_SEPARATORS, COMPACT_LIST_SEPARATORS,
   INSTRUCTION_LEADING_SEPARATORS,
   coordinationConnectorKind,
   parseClockAt, clockOperandEndsAt, relativeNoonAt, clockRangeAt, doseIntervalPositionAt, framedClockRangeAt,
@@ -10363,7 +10363,19 @@ export function instructionActionLexicalCandidates(
         const marker = key(parts[index]);
         const context = { tokens: parts, options, limit: end };
         let selectedPoint = false;
-        if (CONNECTORS.has(marker)) {
+        if (COMPACT_LIST_SEPARATORS.has(marker)) {
+          // The compact separator also belongs to clock lists and numeric
+          // fractions. Only a separately measured and fully timed daughter
+          // can establish an independent Action boundary here.
+          const lead = primaryAmount.end, first = lead + 1;
+          const clock = CLOCK_LEAD_TOKENS.has(key(parts[lead])) && parseClockAt(parts, first, index);
+          if (clock && first + clock.tokens.length === index) {
+            const next = medicationAmountAt(context, index + 1);
+            selectedPoint = !!next && next.unit === primaryAmount.unit &&
+              governedTimeOperand(parts, next.end, end, sourceText, options)?.end === end;
+          }
+        }
+        if (!selectedPoint && CONNECTORS.has(marker)) {
           firstUnresolvedPoint ??= unresolvedGovernedClockPoint(context, primaryAmount.end, sourceText) ?? false;
           selectedPoint = clockSeparatedMeasuredTimeStart(context, index, primaryAmount.end,
             firstUnresolvedPoint || undefined) !== undefined;

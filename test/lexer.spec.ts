@@ -704,6 +704,30 @@ describe("integer slash doses retain quantity ownership", () => {
     expect(tokens.find(token => token.original === "2")).toMatchObject({ kind: LexKind.Number, value: 2 });
   });
 
+  it("uses the caller's measured units and preserves both authored clock owners across the compact boundary", () => {
+    const source = "Take 5 clinicdose at 08:00/2.50 clinicdose at 8 PM";
+    const parsed = reviewedClockSig(source, { unitMap: { clinicdose: "mL" } });
+    const timing = { from: "2026-12-01T00:00:00Z", orderedAt: "2026-12-01T00:00:00Z", timeZone: "UTC" };
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const members = reviewedClockCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members.map(member => member.amounts?.[0].quantity))
+        .toMatchObject([{ value: 5, unit: "mL" }, { value: 2.5, unit: "mL" }]);
+      expect(members.map(member => member.schedule?.recurrence?.clocks)).toEqual([["08:00:00"], ["20:00:00"]]);
+      expect(nextDueDoses(input, { ...timing, limit: 2 }))
+        .toEqual(["2026-12-01T08:00:00+00:00", "2026-12-01T20:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 1, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 7.5, unit: "mL", quantityKind: "scheduled" });
+    }
+  });
+
+  it("does not turn an unqualified right amount after a compact separator into a timed dose", () => {
+    const parsed = reviewedClockSig("Take 1 tablet at 08:00/2 tablets");
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const members = reviewedClockCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members.some(member => member.amounts?.some(amount => amount.quantity?.value === 2))).toBe(false);
+    }
+  });
+
   it("honors registered quantity lexemes after a clock-attached slash", () => {
     const saved = getBoundedLexerPack("en")!;
     registerBoundedLexerPack({ ...saved, apply: (tokens, input) =>
