@@ -5765,6 +5765,17 @@ export function selectedWarningSite(frame: AdviceFrame): AdviceArgument | undefi
   return directive?.explicit && directive.safetyScopeTarget ? site : undefined;
 }
 
+/** An affirmative avoidance predicate selects its own direct Site or
+ * Substance. This is the warning's nominal, not a Site or dose of a
+ * coordinated independent administration. */
+export function directAvoidanceNominal(frame: AdviceFrame): AdviceArgument | undefined {
+  if (frame.force !== AdviceForce.Warning || frame.predicate.semanticClass !== "avoidance" ||
+      frame.polarity || frame.modality || frame.relation || frame.args.length !== 1) return;
+  const arg = frame.args[0];
+  if (!arg.relation && !arg.quantity && arg.span && arg.span.start > frame.span.start && arg.span.end === frame.span.end &&
+      (arg.role === AdviceArgumentRole.Site || arg.role === AdviceArgumentRole.Substance)) return arg;
+}
+
 /** Selected anatomical complements of a warning stay on that directive;
  * an Amount, Time or unowned Site still requires a separate recipient. */
 export function standaloneWarningArguments(frame: AdviceFrame): boolean {

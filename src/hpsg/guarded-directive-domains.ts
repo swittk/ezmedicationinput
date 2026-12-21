@@ -32,7 +32,7 @@ import { procedureMethodInputConstraint, composeProcedureMethodConstraint, pendi
   type ProcedureMethodInputConstraint, type ProcedureAtomConstraint } from "./procedure-method-domains";
 import { independentActionTechnique, composeIndependentActionTechnique, type IndependentActionTechnique } from "./administration-technique";
 import { EventTiming, AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceArgument, type AdviceFrame, type BodySiteSpatialRelation, type FhirCoding, type ParseOptions, type RouteCode, type TextRange } from "../types";
-import { selectedMaterialEvent, mealCounselAction, standaloneWarningArguments, closedProcedureTimeFrame, selectedLexicalActionDefinition, nominalContainsSelectedAmount, selectedActionDoseArgument, ownsProcedureIndication, selectedArgumentHeads, selectedMaterialAdvice, inheritedOrderedEvents, selectedActionOccurrences, selectedActionOwnsMethod, lexicalMethodAmountOwner, selectedActionAttachment, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, selectsCompleteSite, typedMeasuredSiteArgument } from "./action-binding";
+import { directAvoidanceNominal, selectedMaterialEvent, mealCounselAction, standaloneWarningArguments, closedProcedureTimeFrame, selectedLexicalActionDefinition, nominalContainsSelectedAmount, selectedActionDoseArgument, ownsProcedureIndication, selectedArgumentHeads, selectedMaterialAdvice, inheritedOrderedEvents, selectedActionOccurrences, selectedActionOwnsMethod, lexicalMethodAmountOwner, selectedActionAttachment, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, selectsCompleteSite, typedMeasuredSiteArgument } from "./action-binding";
 
 
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction, selectedOpaqueActionEnd, selectedSignedActionContinuations } from "./action-directives";
@@ -5084,10 +5084,11 @@ function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions, conte
         !frame.args.some(arg => arg.role === AdviceArgumentRole.Duration && arg.quantity)));
   // The registered warning directive may select an authored predicate
   // without offering any executable medication target.
+  const selectedNominal = frame && directAvoidanceNominal(frame);
   const warning = !!(directive?.safetyScopeTarget && directive.explicit &&
     frame?.force === AdviceForce.Warning && !valence.instructionWithholding?.length &&
     frame.predicate.semanticClass !== "administration" && frame.predicate.semanticClass !== "withhold-administration" &&
-    standaloneWarningArguments(frame));
+    (selectedNominal || standaloneWarningArguments(frame)));
   const safety = warning || !!(sequence && !followUp && directive?.safetyScopeTarget);
   if ((sign.type !== "instruction-sign" && !(sign.type === "head-complement-phrase" && (independent || followUp || safety))) ||
       !frame || !directive || frame.force !== AdviceForce.Instruction && !independent && !followUp && !safety || frame.polarity || frame.modality ||
@@ -5102,8 +5103,11 @@ function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions, conte
   const source = scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
     cont.clauseKind, 1, owned, false, sign.tokens.length, false);
   if (warning) {
-    const key = source.key + "|warning-predicate-target";
-    return { ...source, key, countFreeKey: key, localProcedureScopeTarget: true, warningPredicateTarget: true };
+    // A warning with an original direct nominal can take a guard or coordinate
+    // with an independently headed action without passing on its force.
+    const operand = selectedNominal ? retainIndependentAdvice(withDirectiveCoordination(source, "ancillary"), true) : source;
+    const key = operand.key + "|warning-predicate-target";
+    return { ...operand, key, countFreeKey: key, localProcedureScopeTarget: true, warningPredicateTarget: true };
   }
   const value = withDirectiveCoordination(source, "ancillary");
   const advice = retainDeclaredSafetyScope(retainIndependentAdvice(retainRegisteredFollowUp(value, followUp), independent),
@@ -5359,6 +5363,13 @@ function actionOperator(value: IndependentActionInput): ActionOperator | undefin
 function actionOperatorSign(value: IndependentActionInput) {
   return value.kind === "scalar-unification" && actionOperator(value) ? value : directiveConjunction(value)?.scalar;
 }
+/** This finite positive Action has filled its own Site and every local
+ * adjunct. In a coordination it is a procedure, not a medication Method. */
+function finiteSiteConjunct(value: ScalarUnificationConstraint): boolean {
+  return value.selectedProcedureSite === "closed" && !!value.siteBoundary && !value.siteBoundary.nonfinite &&
+    value.pendingProcedureAdjunctEnd === undefined && value.members === 1 && !value.schedule && !value.prn &&
+    !value.directiveScope && !(value.traits & SIGN_TRAIT_BITS.dose);
+}
 function independentPositiveConjunct(term: ScalarUnificationConstraint): boolean {
   return !term.directiveScope && !term.signedNegative && !(term.traits & SIGN_TRAIT_BITS.dose) &&
     (!!term.ownsProcedureActivities || !!term.independentAdvice &&
@@ -5422,7 +5433,8 @@ function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentA
   const independent = marked.directiveCoordination === "marked-ancillary" &&
     (marked.ownsProcedureActivities && plain.ownsProcedureActivities ||
      !!(marked.independentAdvice || plain.independentAdvice || marked.declaredSafetyScope || plain.declaredSafetyScope)) &&
-    (plain.ownsProcedureActivities || plain.directiveCoordination === "ancillary" || plain.directiveCoordination === "coordinated" && !plain.directiveScope);
+    (first === marked && marked.pendingActionOperator === "conjunction" && marked.independentAdvice && finiteSiteConjunct(plain) ||
+     plain.ownsProcedureActivities || plain.directiveCoordination === "ancillary" || plain.directiveCoordination === "coordinated" && !plain.directiveScope);
   // A local Activity can precede an administration across a trailing
   // marker. Only finite procedure owners can also form a procedure list.
   if (!procedureToAdmin && marked.localProcedureActivity === "bound" && !marked.ownsProcedureActivities) return;
@@ -8574,7 +8586,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             state.kind === "scalar-unification" && signedAlternativePeer(state) ? SignedAlternativePeerRole : 0) |
             (state.localProcedureActivity === "open" || state.kind === "scalar-unification" && openMeasuredEvent(state)
               ? LocalProcedureActivityRole : 0) | (state.selectedProcedureSite === "closed" ? DirectiveMarkerFromRight : 0) | (state.type === "prn-sign" || state.type === "dose-sign" || state.type === "schedule-sign" || state.repeatModifier || state.repeatNominal ? RepeatModifier : 0) | (plain ? DirectiveMarkerFromRight | DirectiveConjunctRight : marked ? DirectiveConjunctLeft :
-              state.kind === "scalar-unification" && positiveAdministrationRecipient(state) ? DirectiveConjunctRight : 0) |
+              state.kind === "scalar-unification" && (positiveAdministrationRecipient(state) || finiteSiteConjunct(state)) ? DirectiveConjunctRight : 0) |
             (!state.members && state.localAdjunctSlots === ProhibitionSlot.Route ? SignedRouteRole : 0) |
             (!state.members && (state.relativeTime || state.prn && state.type === "prn-sign" || state.schedule &&
             (state.type === "schedule-sign" || state.type === "clause-sign" || state.type === "head-marker-phrase" || state.traits & SIGN_TRAIT_BITS["event-adjunct"])) ? SignedTimeScopeRole : 0) };
