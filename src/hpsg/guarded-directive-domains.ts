@@ -6066,14 +6066,17 @@ function measuredActionWithIndependentAdvice(a: IndependentActionInput, b: Indep
   // Action. Its own negation cannot govern the preceding dose or cadence.
   if (b.kind === "scalar-unification" && b.displacedClock === "signed-recipient" &&
       b.signedNegative && b.members === 1 && signedConjunct(b) && !b.measuredProhibition &&
-      a.kind === "scalar-unification" && a.members === 1) {
-    const prohibited = receivesProhibitionModifier(a) &&
+      a.kind === "scalar-unification") {
+    const prohibited = a.members === 1 && receivesProhibitionModifier(a) &&
       a.measuredProhibition === (ProhibitionSlot.Head | ProhibitionSlot.Cadence);
-    if (prohibited || independentMeasuredRecipient(a) && a.schedule && !a.prn && !a.cycle && !a.signedNegative) {
+    // Already appended advice does not consume another administration
+    // slot. The very same measured source can accept an explicit sibling.
+    if (prohibited || (a.scheduledWithAdvice === "administration" || independentMeasuredRecipient(a)) &&
+        a.schedule && !a.prn && !a.cycle && !a.signedNegative) {
       const schema = selectSchema(a.traits, b.traits, undefined, undefined, false);
       if (schema?.construction.kind === "procedure-sequence" && schema.construction.operation === "unify") {
         const result = scalarConstraint(schema, a.traits | b.traits, a.route, a.schedule, false, false,
-          a.clause, 2, a.owned + b.owned, true, a.sourceWidth + b.sourceWidth, false,
+          a.clause, a.members + b.members, a.owned + b.owned, true, a.sourceWidth + b.sourceWidth, false,
           undefined, undefined, prohibited ? "target" : undefined, prohibited || undefined);
         return prohibited ? result : scheduledWithAdvice(result);
       }
@@ -6084,12 +6087,20 @@ function measuredActionWithIndependentAdvice(a: IndependentActionInput, b: Indep
   const localAdvice = b.kind === "scalar-unification" && closedPositiveAdvice(b);
   // A closed follow-up already owns its arguments. An elapsed interval does
   // not need to occupy a calendar slot to remain on that Action.
+  // A fully selected signed conjunction is already an independent
+  // instruction operand; it must not masquerade as affirmative advice.
+  const signedConjunction = b.kind === "scalar-unification" && b.directiveCoordination === "coordinated" &&
+    signedConjunct(b) && !b.measuredProhibition && !b.schedule && !b.positionedWithholdTarget && !b.preparationBinding;
+  // Only the bare closed group gains this new admission. A signed
+  // complement can still own cadence or a later clock even when the
+  // coordination correctly exposes no positive Dose or schedule.
+  const signedGroup = signedConjunction && b.kind === "scalar-unification" &&
+    b.signedAlternative === "closed-action" && !b.prn &&
+    !(b.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS.complement));
   if (independentMeasuredRecipient(a) && b.kind === "scalar-unification" &&
-      (b.independentAdvice || b.followUp) && (b.members === 1 && b.directiveCoordination === "ancillary" ||
+      (signedGroup || (b.independentAdvice || b.followUp) && (b.members === 1 && b.directiveCoordination === "ancillary" ||
         b.directiveCoordination === "marked-ancillary" && b.pendingActionOperator !== "disjunction" &&
-          (b.members === 1 || localAdvice) ||
-        b.directiveCoordination === "coordinated" && signedConjunct(b) && !b.measuredProhibition &&
-          !b.schedule && !b.positionedWithholdTarget && !b.preparationBinding)) {
+          (b.members === 1 || localAdvice) || signedConjunction))) {
     const marked = b.directiveCoordination === "marked-ancillary", schema = selectSchema(a.traits,
       b.traits | (marked ? SIGN_TRAIT_BITS["marked-action"] : 0), undefined, undefined, false);
     if (schema && (marked ? schema.construction.operation === "coordinate-actions" :
@@ -6102,7 +6113,7 @@ function measuredActionWithIndependentAdvice(a: IndependentActionInput, b: Indep
       if (boundProcedureAdvice(b) &&
           a.schedule && !a.prn && !a.cycle && !(a.traits & SIGN_TRAIT_BITS.site))
         return measuredProcedureStep(result, "activity");
-      if (localAdvice && a.schedule && !a.prn && !a.cycle && !a.signedNegative) {
+      if ((localAdvice || signedGroup) && a.schedule && !a.prn && !a.cycle && !a.signedNegative) {
         return scheduledWithAdvice(result);
       }
       return result;
