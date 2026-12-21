@@ -27445,6 +27445,19 @@ function independentActionBoundPayload(context: HpsgClauseContext,
         if (!leftInput || !rightInput)
           throw new TypeError("The declared scalar operation requires its actual semantic source inputs");
         if (!positionedRepeatAmountUnit(context, scalar, leftInput.synsem.head.dose)) return;
+        const oral = scalar.kind === "scalar-unification" && scalar.leadingSwish;
+        if (oral) {
+          const first = leftInput.synsem.valence.instructionActions?.[0];
+          const last = rightInput.synsem.valence.instructionActions?.[0];
+          const marker = rightInput.synsem.cont.coordinationMarker;
+          const { dose, method } = rightInput.synsem.head;
+          if (!first || first.args.length || first.polarity || first.modality ||
+              !last || last.predicate.lemma !== "swallow" || last.polarity || last.modality ||
+              marker?.coordination !== "conjunction" || marker.implicit ||
+              marker.sourceRange?.start !== right.firstToken.sourceStart ||
+              dose?.unit !== "mL" || (dose.actionBinding?.frame && selectedActionOrigin(dose.actionBinding.frame)) !== selectedActionOrigin(last) ||
+              !method || !selectedActionOwnsMethod(last, method)) return;
+        }
         const measure = left.producing as ScalarUnificationConstraint;
         if (measure.kind === "scalar-unification" && measure.administrationMeasure === "trailing-marker" &&
             !complementaryAdministrationFlow(leftInput.synsem, rightInput.synsem)) return;
@@ -27474,6 +27487,16 @@ function independentActionBoundPayload(context: HpsgClauseContext,
               : composeNativeScalarSource(scalar, left, right, leftInput, selectedRightInput,
                   context.deps, completeSourceLimit, accept, temporal, undefined, projectClosedProgram);
             if (!source) return;
+            if (oral) {
+              const selected = source.semantic, prior = rightInput.synsem;
+              const actions = selected.valence.instructionActions;
+              if (actions?.length !== 2 ||
+                  selectedActionOrigin(actions[0]) !== selectedActionOrigin(leftInput.synsem.valence.instructionActions![0]) ||
+                  selectedActionOrigin(actions[1]) !== selectedActionOrigin(prior.valence.instructionActions![0]) ||
+                  selected.head.dose !== prior.head.dose || selected.head.method !== prior.head.method ||
+                  !equalStructuredValues(selected.head.route, prior.head.route) ||
+                  !equalStructuredValues(selected.head.schedule, prior.head.schedule)) return;
+            }
             if (accept) {
               if (!accept.native) throw new TypeError("The original acceptance has no scalar source observation");
               if (!accept.native(source)) return;

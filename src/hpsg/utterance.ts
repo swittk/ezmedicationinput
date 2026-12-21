@@ -24806,6 +24806,8 @@ function projectIndependentActions(context: HpsgClauseContext, input: HpsgActive
         adjunct: false, terminal: false, acceptsMarker, frontedPendingRight: 0 },
       nativeRoles: { left: 0, right: acceptsMarker } };
   }
+  if (scalar.kind === "scalar-unification" && scalar.leadingSwish)
+    return measuredAdministrationObservation(scalar, "foreign-procedure-administration:");
   if (scalar.kind === "scalar-unification" && scalar.scheduledWithAdvice) return timedAdviceReceiving(scalar);
   if ((scalar.kind === "scalar-unification" || scalar.kind === "guarded-scalar") && (scalar.repeatSlots || scalar.elapsedClosed)) {
     const administration = !!(scalar.traits & SIGN_TRAIT_BITS.dose);

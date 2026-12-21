@@ -1593,6 +1593,8 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly governedOpaque?: TextRange;
   readonly governedActivity?: { readonly stage: "operand" | "selected"; readonly actions: number };
   readonly measuredHandlingAdvice?: true;
+  /** The existing coordination still needs the actual liquid Swallow owner. */
+  readonly leadingSwish?: true;
   readonly localArgument?: LocalArgumentPort;
   readonly productNominal?: { readonly range: TextRange; readonly concept: string };
   readonly productActivityIdentity?: string;
@@ -11079,6 +11081,24 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           undefined, undefined, a.directiveScope, true);
         const local = retainLocalProcedureScope(retainIndependentAdvice(value, true));
         return guardedScalarDescriptor(local);
+      }
+      // Only the closed original liquid action can receive this neutral
+      // authored prep. The actual selected Action and Amount are checked
+      // by the native source reducer before either reading is published.
+      if (!start && (end === context.limit || end + 1 === context.limit && afterSentenceBoundary(context, end + 1)) &&
+          a.kind === "procedure-sequence" && a.members === 1 &&
+          !a.markerSide && a.neutral && a.technique.first === "swish" &&
+          a.first.actionEnd === a.first.headEnd && b.kind === "scalar-unification" &&
+          b.type === "head-marker-phrase" && b.scopeCoordination === "leading" &&
+          independentMeasuredRecipient(b) && !b.signedNegative) {
+        const schema = selectSchema(a.traits, b.traits | SIGN_TRAIT_BITS["marked-action"]);
+        if (schema?.construction.operation === "coordinate-actions") {
+          const traits = b.traits & ~(SIGN_TRAIT_BITS.marked | SIGN_TRAIT_BITS["marked-action"]);
+          const closed = scalarConstraint(schema, traits, b.route, b.schedule, b.prn, b.cycle,
+            b.clause, 2, a.owned + b.owned, true, end - start, false);
+          const key = closed.key + "|leading-swish";
+          return retainProceduralAdministration({ ...closed, leadingSwish: true, key, countFreeKey: key });
+        }
       }
       if (a.kind === "scalar-unification" && (a.localPreparationMeal?.role === "owner" ||
           a.localPreparationMeal?.role === "vehicle-owner")) {

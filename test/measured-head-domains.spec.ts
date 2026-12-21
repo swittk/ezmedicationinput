@@ -24,3 +24,22 @@ it.each([
       }
     }
   });
+
+it.each([
+  ["en", "Swish and swallow 5 mL twice daily."],
+  ["th", "กลั้วปากและกลืน 5 มล. วันละสองครั้ง"]
+] as const)("keeps the original positive liquid coordination in %s across fresh wires", (locale, source) => {
+  const parsed = parseSig(source, { locale });
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const wire of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+    const members = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    expect(members).toHaveLength(1);
+    const member = members[0];
+    expect(member.amounts.map(row => row.quantity)).toMatchObject([{ value: 5, unit: "mL" }]);
+    expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+    const actions = member.syntax?.instructionGraph?.actions ?? [];
+    expect(actions.map(action => action.predicate.lemma)).toEqual(["swish", "swallow"]);
+    expect(actions[0].args).toEqual([]);
+    expect(actions[1].args.map(arg => arg.role)).toEqual(["amount"]);
+  }
+});
