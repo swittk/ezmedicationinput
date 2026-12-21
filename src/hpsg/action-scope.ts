@@ -1657,6 +1657,35 @@ export function provisionalDestinationSite(site: HpsgSiteFeature): boolean {
     !site.coordination && !site.restrictions?.length && !site.spatialRelation && !site.administrationTargetCount;
 }
 
+/** The selected original Destination can reuse a lookup without gaining a
+ * patient Site. A matching anatomical nominal keeps that same Action owner. */
+export function selectedDestinationSite(site: HpsgSiteFeature, actions: readonly AdviceFrame[] | undefined,
+  dose: HpsgDoseFeature | undefined, method: HpsgMethodFeature | undefined
+): { readonly kind: "coded" | "lookup"; readonly owner: AdviceFrame; readonly argument: AdviceArgument } | undefined {
+  const range = site.range;
+  if (site.actionOwner || !range || !(site.coding?.code || provisionalDestinationSite(site))) return;
+  const { owner, argument } = selectedActionScope(range, actions, dose, method, undefined, AdviceArgumentRole.Destination);
+  // A determiner or trailing punctuation may extend the selected Argument
+  // around the complete nominal, but containment alone is not a match.
+  if (!owner || !argument?.span || argument.span.start > range.start ||
+      range.end !== argument.span.end && !(range.end < argument.span.end &&
+        argument.span.start < range.start && argument.text === site.text &&
+        argument.text.length === range.end - range.start)) return;
+  if (site.coding?.code && argument.coding?.code === site.coding.code &&
+      argument.coding.system === site.coding.system) return { kind: "coded", owner, argument };
+  if (!site.coding && !argument.coding && relationHasSemanticClass(argument.relation, "locative"))
+    return { kind: "lookup", owner, argument };
+  // The original transferred product can own the complete possessed
+  // Destination. Only the consuming application can own its patient Site.
+  if (site.coding?.code && !argument.coding && !argument.codings?.length && !argument.conceptId &&
+      !site.administrationOwner && !site.coordination && !site.spatialRelation && !site.restrictions?.length &&
+      site.source === "text" && range.end === argument.span.end && site.locativeGovernor &&
+      site.locativeGovernor === argument.relation && method?.applicationVerb && method.doseReference &&
+      dose?.actionBinding?.preparation === "amount" && dose.actionBinding.frame === owner &&
+      dose.actionBinding.administration === method.doseReference.frame)
+    return { kind: "coded", owner, argument };
+}
+
 /** A recipient remains local until its actual selected administration head owns it. */
 export function scopeSelectedSite(
   site: HpsgSiteFeature | undefined, actions: readonly AdviceFrame[] | undefined,
@@ -1693,37 +1722,9 @@ export function scopeSelectedSite(
         argument.span.start <= site.range.start && site.range.end === argument.span.end &&
         (!site.actionOwner || selectedActionOrigin(site.actionOwner) === selectedActionOrigin(action))) return undefined;
   }
-  let provisional: AdviceArgument | undefined;
-  if (!site.actionOwner && site.range && (site.coding?.code || provisionalDestinationSite(site))) {
-    const destination = selectedActionScope(site.range, actions, dose, method, undefined, AdviceArgumentRole.Destination);
-    const argument = destination.argument;
-    // A complete selected anatomical destination owns its lexical Site even
-    // when the nominal's determiner precedes the bare anatomical span.
-    // A delimited argument can contain punctuation outside its selected
-    // Site. Require the complete same nominal, not a contained body part.
-    if (destination.owner && argument?.span && argument.span.start <= site.range.start &&
-        (site.range.end === argument.span.end || site.range.end < argument.span.end &&
-          argument.span.start < site.range.start && argument.text === site.text &&
-          argument.text.length === site.range.end - site.range.start)) {
-      if (site.coding?.code && argument.coding?.code === site.coding.code &&
-          argument.coding.system === site.coding.system)
-        site = Object.assign({}, site, { actionOwner: destination.owner });
-      else if (!site.coding && !argument.coding && relationHasSemanticClass(argument.relation, "locative"))
-        provisional = argument;
-      else if (site.coding?.code && !argument.coding && !argument.codings?.length && !argument.conceptId &&
-          !site.administrationOwner && !site.coordination && !site.spatialRelation && !site.restrictions?.length &&
-          site.source === "text" && site.range.end === argument.span.end &&
-          site.locativeGovernor && site.locativeGovernor === argument.relation &&
-          method?.applicationVerb && method.doseReference && dose?.actionBinding?.preparation === "amount" &&
-          dose.actionBinding.frame === destination.owner &&
-          dose.actionBinding.administration === method.doseReference.frame) {
-        // The selected transfer owns the entire Destination, including
-        // a coded lexical Site inside an uncoded possessed nominal.
-        // Only the actual consuming application owns the patient Site.
-        site = { ...site, actionOwner: destination.owner };
-      }
-    }
-  }
+  const destination = selectedDestinationSite(site, actions, dose, method);
+  const provisional = destination?.kind === "lookup" ? destination.argument : undefined;
+  if (destination?.kind === "coded") site = { ...site, actionOwner: destination.owner };
   // Rebind to the actual selected argument after refinement. A separately
   // selected recipient takes precedence and clears an earlier provisional link.
   if (site.destination !== provisional) {

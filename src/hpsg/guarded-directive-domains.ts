@@ -105,7 +105,7 @@ function pendingMethodPredicate(context: HpsgClauseContext | undefined, end: num
 }
 
 import { dependentRepeatLimit, isCadenceArgument, isIndicatedRepeatEvent, isRepeatOccurrence, isRepeatTime, repeatCourse } from "./cadence-argument";
-import { elapsedRepeatHead, selectedRepeatObjectMeasure, repeatCadenceNominal, selectedActionEnd, completeIndicationManner, markedRepeatIndication, scopeSelectedSite, unmeasuredRepeat } from "./action-scope";
+import { elapsedRepeatHead, selectedRepeatObjectMeasure, repeatCadenceNominal, selectedActionEnd, completeIndicationManner, markedRepeatIndication, scopeSelectedSite, selectedDestinationSite, unmeasuredRepeat } from "./action-scope";
 import { ownedClinicalSourceRanges, sourceLength } from "./chart";
 import { selectedDirectiveDomains } from "./directive-domains";
 import { activityEventNominalAt, type HpsgClauseContext } from "./rule-context";
@@ -1596,6 +1596,8 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   /** Original Time valence: source, relation and selected value must match the receiving constituent. */
   readonly localTimeIdentity?: string;
   readonly localClockStop?: true;
+  /** Original preparation Amount, scoped to its actual Destination boundary. */
+  readonly preparedDestination?: { readonly stage: "head" | "nominal"; readonly owner: TextRange; readonly amount: TextRange };
   readonly pendingSiteHead?: AdviceFrame;
   /** The original positive, undosed Action selected both outstanding daughters. */
   readonly pendingSiteTime?: { readonly site: AdviceArgument; readonly time: AdviceArgument };
@@ -3722,6 +3724,10 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   let result = scalarConstraint(scalarType, signTraits(sign), !!head.route, !!head.schedule, !!valence.prn,
     !!head.schedule?.repeatCycle, cont.clauseKind, prepared ? 2 : action ? 1 : 0, owned,
     scopeOwner, sign.tokens.length, !!binding?.preparation, pendingStart, pendingEnd);
+  if (pendingEnd !== undefined && binding?.preparation === "amount" && binding.argument.span && !binding.administration &&
+      action === binding.frame && action.args.some(arg => arg.role === AdviceArgumentRole.Destination &&
+        arg.span?.end === pendingEnd))
+    result = keepPreparedDestination(result, { stage: "head", owner: action.span, amount: binding.argument.span });
   if (pendingCourseResult) {
     const key = result.key + "|pending-course-result:" + pendingCourseResult.start + ":" + pendingCourseResult.end;
     result = { ...result, pendingCourseResult, key, countFreeKey: key };
@@ -3841,6 +3847,27 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       site.coding?.code && !site.locationOnly && site.range?.end === lastSource &&
       (site.nominalRange ?? site.range).start >= firstSource) {
     result = withSiteGovernor(result, site.locativeGovernor, site.coding.system, site.coding.code);
+  }
+  const markedDestination = sign.type === "head-marker-phrase" && sign.construction?.kind === "head-marker" &&
+    sign.construction.headSide === "right" && sign.construction.operation === "unify" &&
+    sign.construction.rightType === "site-sign";
+  if (context && (sign.type === "site-sign" || markedDestination) && site?.range?.end === lastSource &&
+      !result.members && !head.route && !site.actionOwner && !site.administrationOwner &&
+      !site.coordination && !site.locationOnly && !site.restrictions?.length) {
+    const previous = context.tokens[sign.span.start - 1];
+    let selected: ScalarUnificationConstraint["preparedDestination"], conflict = false;
+    for (const { frame, dose } of actionValencesEndingAtSource(context, lastSource)) {
+      const binding = dose?.actionBinding;
+      if (!previous || binding?.preparation !== "amount" || binding.frame !== frame ||
+          binding.administration || !binding.argument.span || binding.argument.span.end > previous.sourceEnd || binding.argument.span.start >= firstSource ||
+          frame.polarity || frame.modality || frame.force !== AdviceForce.Sequence) continue;
+      const observed = selectedDestinationSite(site, [frame], dose, undefined);
+      if (observed?.owner !== frame || observed.argument.span?.end !== lastSource ||
+          observed.argument.span.start < firstSource) continue;
+      if (selected) { conflict = true; break; }
+      selected = { stage: "nominal", owner: frame.span, amount: binding.argument.span };
+    }
+    if (selected && !conflict) result = keepPreparedDestination(result, selected);
   }
   if (!result.members) {
     const manner = sign.type === "prn-sign" && !head.schedule && completeIndicationManner(valence.prn);
@@ -4341,6 +4368,13 @@ function selectedArgumentSpatialTarget(value: AdviceArgument): string | undefine
   const [head, qualifier] = components;
   return head.role === "head" && qualifier.role === "qualifier"
     ? spatialSiteSelection(qualifier.text, qualifier.coding, head.text, head.coding) : undefined;
+}
+
+function keepPreparedDestination(value: ScalarUnificationConstraint,
+  preparedDestination: NonNullable<ScalarUnificationConstraint["preparedDestination"]>): ScalarUnificationConstraint {
+  const { stage, owner, amount } = preparedDestination;
+  const key = value.key + "|prepared-destination:" + stage + ":" + owner.start + ":" + owner.end + ":" + amount.start + ":" + amount.end;
+  return { ...value, preparedDestination, key, countFreeKey: key };
 }
 
 function withSiteGovernor(value: ScalarUnificationConstraint, relation: AdviceRelation,
@@ -6003,8 +6037,16 @@ function composeScalarConstraintFields(
   // or scope equation; none can be a modifier of this material occurrence.
   const preparation = left.preparationBinding && left.members === 1 ? right :
     right.preparationBinding && right.members === 1 ? left : undefined;
-  if (preparation && (!(preparation.schedule || preparation.prn || preparation.lexicalSiteTarget || preparation.closedInstructionAdjunct === "event") || preparation.route || preparation.members ||
-      preparation.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS.marker | SIGN_TRAIT_BITS.marked))) return;
+  const headDestination = left.preparedDestination, nominalDestination = right.preparedDestination;
+  const ownPreparedDestination = headDestination?.stage === "head" && nominalDestination?.stage === "nominal" &&
+    left.preparationBinding && left.members === 1 && left.pendingEnd === sourceEnd &&
+    nominalDestination.owner.start === sourceStart && nominalDestination.owner.end === sourceEnd &&
+    equalStructuredValues(headDestination.owner, nominalDestination.owner) &&
+    equalStructuredValues(headDestination.amount, nominalDestination.amount);
+  if (preparation && (!(preparation.schedule || preparation.prn || preparation.lexicalSiteTarget ||
+      ownPreparedDestination || preparation.closedInstructionAdjunct === "event") || preparation.route || preparation.members ||
+      preparation.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS.marker |
+        (ownPreparedDestination ? 0 : SIGN_TRAIT_BITS.marked)))) return;
   const localClock = left.selectedProcedureSite === "closed" && left.pendingProcedureAdjunctEnd === sourceEnd &&
     !!left.localTimeIdentity && left.localTimeIdentity === right.localTimeIdentity && right.positionedTime;
   const localElapsed = left.selectedProcedureSite === "closed" && left.pendingProcedureAdjunctEnd === sourceEnd &&
@@ -6347,6 +6389,13 @@ function composeScalarConstraintFields(
   }
   if (suppliesIndependentMeasure && selected.construction.kind === "head-complement" && selected.construction.headSide === "left")
     return awaitingSelectedAmount(result, openAmount);
+  if (!members && selected.construction.kind === "head-marker" && selected.construction.headSide === "right" &&
+      nominalDestination?.stage === "nominal" && nominalDestination.owner.start < sourceStart &&
+      nominalDestination.owner.end === sourceEnd)
+    result = keepPreparedDestination(result, nominalDestination);
+  if (headDestination?.stage === "head" && pendingEnd === headDestination.owner.end &&
+      selected.construction.kind === "head-marker" && selected.construction.headSide === "left")
+    result = keepPreparedDestination(result, headDestination);
   if (owner?.pendingSiteHead && pendingEnd && members === 1 && !(traits & SIGN_TRAIT_BITS.dose))
     result = withPendingSiteHead(result, owner.pendingSiteHead, owner.pendingSiteTime);
   if (left.materialAttachment && !right.members && right.schedule && selected.construction.headSide === "left")
