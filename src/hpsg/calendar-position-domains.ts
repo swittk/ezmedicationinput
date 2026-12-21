@@ -896,6 +896,23 @@ export function calendarPositions(context: HpsgClauseContext, starts: Daughters,
   // administration positions. The staged measured head must witness a
   // distinct choice for every argument even when Times coincide.
   const alternative = mixed || administration && connective === "disjunction";
+  if (shared && alternative && !mixed && duration && !indication) {
+    // A shared Course bounds the already separated choices. The same
+    // weekday is still a different position if its original Times are
+    // independently distinguishable. Do not disambiguate equal points
+    // or a Clock/Event refinement here.
+    const byDay = new Map<string, { kind: "clock" | "event"; values: Set<string> }>();
+    shared = false;
+    for (const member of members) {
+      const kind = member.when ? "event" : "clock";
+      const time = (member.when ?? member.clock)!;
+      const prior = byDay.get(member.day);
+      if (prior) {
+        if (prior.kind !== kind || prior.values.has(time)) { shared = true; break; }
+        prior.values.add(time);
+      } else byDay.set(member.day, { kind, values: new Set([time]) });
+    }
+  }
   if (mixed || !alternative && (requireDisjoint || extension)) {
     // If adjacent positions can share a schedule, they must compete
     // as a single head as well as independently measured members.

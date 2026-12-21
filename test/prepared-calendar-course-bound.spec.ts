@@ -50,3 +50,34 @@ it("keeps the local day out of the following governed event with distinct daypar
     expect(times[0].text.toLowerCase()).not.toContain("monday");
   }
 });
+
+it("retains distinct times on the same weekday under one prepared course", () => {
+  const parsed = parseSig("Dissolve 1 tablet in water and drink at noon on Monday or at noon on Friday or at bedtime on Monday for 3 days.");
+  const views = [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)];
+  const expected = [
+    ["mon", "NOON", ["2027-01-04T12:00:00+00:00"]],
+    ["fri", "NOON", []],
+    ["mon", "HS", ["2027-01-04T22:00:00+00:00"]]
+  ] as const;
+  for (const view of views) {
+    const dosage = JSON.parse(JSON.stringify(view));
+    const { stages } = importCanonicalCourse(dosage);
+    expect(stages).toHaveLength(1);
+    const rows = stages[0].administrations;
+    expect(rows).toHaveLength(expected.length);
+    const group = rows[0].choice!.groupId, branches = new Set<string>();
+    for (const [i, row] of rows.entries()) {
+      const [day, event, due] = expected[i], choice = row.choice!;
+      expect(choice.groupId).toBe(group);
+      expect(branches.has(choice.branchId)).toBe(false);
+      branches.add(choice.branchId);
+      expect(row.amounts?.[0].quantity?.value).toBe(1);
+      expect(row.schedule?.recurrence?.dayOfWeek).toEqual([day]);
+      expect(row.schedule?.recurrence?.anchors).toEqual([event]);
+      expect(row.schedule?.recurrence?.courseLength?.value).toBe(3);
+      const options = { ...week, alternativeChoices: { [group]: choice.branchId } };
+      expect(nextDueDoses(dosage, { ...options, limit: 3 })).toEqual(due);
+      expect(calculateTotalUnits({ dosage, ...options }).totalUnits).toBe(due.length);
+    }
+  }
+});
