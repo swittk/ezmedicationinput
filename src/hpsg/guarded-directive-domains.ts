@@ -8450,9 +8450,16 @@ function localMeasuredRepeatCount(): number {
   return localMeasuredRepeat() | RepeatFields.Count;
 }
 
+function localBareWarningRepeat(): number {
+  return RepeatFields.Head | RepeatFields.Antecedent | RepeatFields.Bare |
+    RepeatFields.Cadence | RepeatFields.Unscheduled;
+}
+
 function markedWarningCount(value: IndependentActionInput): boolean {
-  return value.kind === "scalar-unification" && value.type === "head-marker-phrase" &&
-    value.repeatSlots === (localMeasuredRepeatCount() | RepeatFields.Marked | RepeatFields.Sequence);
+  if (value.kind !== "scalar-unification" || value.type !== "head-marker-phrase") return false;
+  const mark = RepeatFields.Marked | RepeatFields.Sequence, fields = value.repeatSlots;
+  return fields === (localMeasuredRepeatCount() | mark) ||
+    fields === (localBareWarningRepeat() | RepeatFields.Count | mark);
 }
 
 function closedWarningSequel(value: IndependentActionInput):
@@ -8462,7 +8469,8 @@ function closedWarningSequel(value: IndependentActionInput):
       value.pendingStart !== undefined || value.pendingEnd !== undefined ||
       value.traits & SIGN_TRAIT_BITS.dose || value.directiveScope || value.signedNegative) return false;
   return value.type === "clause-sign" && !(value.traits & SIGN_TRAIT_BITS.marked) &&
-    (value.repeatSlots === localMeasuredRepeat() || value.repeatSlots === localMeasuredRepeatCount()) ||
+    (value.repeatSlots === localMeasuredRepeat() || value.repeatSlots === localMeasuredRepeatCount() ||
+      value.repeatSlots === localBareWarningRepeat()) ||
     !!(value.traits & SIGN_TRAIT_BITS.marked) && markedWarningCount(value);
 }
 
@@ -10904,7 +10912,10 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
            a.kind === "scalar-unification" && a.immediate)) return repeatJoin(a, b.scalar, context, end);
       // Only the terminally closed local body can detach its exact
       // recurrence from a possible following Count, Course or qualifier.
-      if ((!markedWarningCount(b) || !start) &&
+      const bareWarningRepeat = b.kind === "scalar-unification" && b.repeatSlots === localBareWarningRepeat();
+      // A bare Repeat has no authored Amount. An interior warning is
+      // not proof that an earlier positive medication is absent.
+      if ((!(markedWarningCount(b) || bareWarningRepeat) || !start) &&
           (end === context.limit || end + 1 === context.limit && afterSentenceBoundary(context, end + 1))) {
         const signedSequence = composeClosedSignedSequence(a, b);
         if (signedSequence) return signedSequence;

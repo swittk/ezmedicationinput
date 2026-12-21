@@ -497,6 +497,40 @@ describe("Repeat after a prohibition without an affirmative dose", () => {
     }
   });
 
+  it.each([
+    { source: "ห้ามกิน 1 เม็ด เมื่อจำเป็น แล้วกินซ้ำทุก 6 ชั่วโมง ไม่เกิน 3 ครั้ง.", unit: "tab", comparator: "<=" },
+    { source: "Do not take 1 clinicdose when needed then repeat every 6 hours for 3 doses.",
+      unit: "mL", options: { unitMap: { clinicdose: "mL" } } as ParseOptions }
+  ])("retains a bare finite Then as non-executable after the authored warning in $source",
+    ({ source, options, unit, comparator }) => {
+      const parsed = parseSig(source, options);
+      expect(parsed.meta.leftoverText).toBeUndefined();
+      const rebuilt = structuredClone(toFhirR5Dosages(parsed.fhirNext));
+      for (const dosage of [...views(parsed), rebuilt]) {
+        const course = importCanonicalCourse(dosage);
+        expect(course.stages).toHaveLength(1);
+        expect(course.stages[0].administrations).toHaveLength(1);
+        const [administration] = course.stages[0].administrations;
+        expect(administration.amounts?.length ?? 0).toBe(0);
+        const graph = administration.syntax?.instructionGraph;
+        expect(graph?.actions).toHaveLength(2);
+        expect(graph?.actions[0]).toMatchObject({
+          polarity: "negate", args: [{ role: "amount", quantity: { value: 1, unit } }]
+        });
+        expect(graph?.actions[1]).toMatchObject({
+          predicate: { semanticClass: "repeat" },
+          args: [{ role: "time", normalized: "Q6H" },
+            { role: "time", quantity: { value: 3, ...(comparator ? { comparator } : {}) } }]
+        });
+        expect(graph?.relations).toContainEqual(expect.objectContaining({
+          kind: "when", toActionIndex: 0, condition: expect.objectContaining({ conceptId: "needed" })
+        }));
+        expect(nextDueDoses(dosage, query)).toEqual([]);
+        expect(() => calculateTotalUnits({ dosage, ...query, ...week }))
+          .toThrowError(expect.objectContaining({ code: "missing-dose" }));
+      }
+    });
+
   it("does not move Repeat's indication onto the following capsules", () => {
     const parsed = parseSig("Do not take 1 tablet daily. Repeat as needed. Take 2 capsules every morning.");
     for (const dosage of views(parsed)) {

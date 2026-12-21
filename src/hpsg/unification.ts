@@ -13005,27 +13005,34 @@ export function warningRepeatAdjuncts(
   const directive = value.valence.instructionDirectives?.find(d => d.frame === owner && !d.dependent);
   if (!directive) return value;
   const countDaughter = temporal?.constraints?.length === 1 ? temporal.constraints[0] : undefined;
-  const [object, localCadence] = owner.args;
+  const [object] = owner.args;
+  const selectedObject = object?.role === AdviceArgumentRole.Object && object.span && directRepeatNominal(owner) === object;
+  const localIndex = selectedObject ? 1 : 0;
+  const localCadence = owner.args[localIndex];
   const warning = actions[i - 1];
   // The original marked Repeat can already own its cadence after its
   // exact direct Object. Its separate Count then uses the same registered
   // Time recipient, not the outer administration schedule.
-  const markedCadence = !directive.complementSource && !dose && !method && !prn && !!countDaughter &&
-    object?.role === AdviceArgumentRole.Object && object.span && directRepeatNominal(owner) === object &&
-    localCadence?.span && isCadenceArgument(localCadence) && object.span.end <= localCadence.span.start &&
+  const markedRepeat = !directive.complementSource && !dose && !method && !prn && !!countDaughter &&
     value.cont.instructionRelations?.some(link => link.kind === AdviceRelation.Then && !link.implicit &&
       link.from.action && selectedActionOrigin(link.from.action) === selectedActionOrigin(warning) &&
       link.to.action && selectedActionOrigin(link.to.action) === selectedActionOrigin(owner) &&
-      warning.span.end <= link.sourceRange.start && link.sourceRange.end <= directive.head.start)
-    ? localCadence : undefined;
+      warning.span.end <= link.sourceRange.start && link.sourceRange.end <= directive.head.start);
+  const markedCadence = markedRepeat && countDaughter && localCadence?.span && isCadenceArgument(localCadence) &&
+    localCadence !== countDaughter.argument && localCadence.span.end <= countDaughter.sourceRange.start &&
+    (!selectedObject || object.span!.end <= localCadence.span.start) ? localCadence : undefined;
   const existing = directive.complementSource ?? markedCadence?.span;
-  const cadenceIndex = markedCadence ? 1 : 0;
-  // An occurrence bound can bind directly to a previously selected Time.
-  // Keep the very same constraint and its selected argument in that order.
-  const attached = existing && !schedule && !prn && countDaughter?.selectedScope === "procedure" &&
-    countDaughter.owner === owner && owner.args.length === cadenceIndex + 2 && owner.args[cadenceIndex + 1] === countDaughter.argument &&
+  const cadenceIndex = markedCadence ? localIndex : 0;
+  // Both orders keep the original selected occurrence argument and
+  // the exact local cadence; neither promotes part of a warning to treatment.
+  const selectedCount = countDaughter?.selectedScope === "procedure" && countDaughter.owner === owner &&
     countDaughter.sourceRange.end === owner.span.end && countDaughter.argument?.span?.start === countDaughter.sourceRange.start &&
     countDaughter.argument.span.end === owner.span.end && !countDaughter.argument.quantity ? countDaughter : undefined;
+  const attached = existing && !schedule && !prn && selectedCount && owner.args.length === cadenceIndex + 2 &&
+    owner.args[cadenceIndex + 1] === selectedCount.argument ? selectedCount : undefined;
+  const countFirst = markedRepeat && !existing && !selectedObject && schedule && schedule.count === undefined &&
+    schedule.countMax === undefined && selectedCount && owner.args.length === 1 &&
+    owner.args[0] === selectedCount.argument ? selectedCount : undefined;
   if (existing && (!attached && (existing.end !== owner.span.end || owner.args.length !== cadenceIndex + 1) ||
       !isCadenceArgument(owner.args[cadenceIndex]) || owner.args[cadenceIndex].span?.start !== existing.start ||
       owner.args[cadenceIndex].span.end !== existing.end)) return value;
@@ -13035,21 +13042,21 @@ export function warningRepeatAdjuncts(
   const args: AdviceArgument[] = [];
   // A bound can close with the cadence or after that cadence has
   // already selected its owner. No independent dose or clock is consumed.
-  const local = schedule && !method && (!dose && (existing || !owner.args.length) || measuredNominal)
+  const local = schedule && !method && (!dose && (existing || !owner.args.length || countFirst) || measuredNominal)
     ? measuredNominal ? { ...temporal, doseRanges: undefined } : temporal : undefined;
   const limit = attached ?? (local ? countDaughter : undefined);
   if (local && schedule) {
     const bound = local.durations?.length === 1 ? local.durations[0] : undefined;
     const ranges = schedule.sourceRanges;
     if (!ranges?.length) return value;
-    if (limit && (limit.owner || limit.selectedScope || limit.argument?.role !== AdviceArgumentRole.Time ||
+    if (limit && !countFirst && (limit.owner || limit.selectedScope || limit.argument?.role !== AdviceArgumentRole.Time ||
         limit.sourceRange.start !== limit.argument.span?.start || limit.sourceRange.end !== limit.argument.span.end ||
         schedule.count === undefined && schedule.countMax === undefined ||
         limit.value.count !== schedule.count || limit.value.countMax !== schedule.countMax)) return value;
     if (bound && (bound.kind !== "duration" || bound.selectedScope || bound.followsCourse ||
         bound.phaseOrigin || bound.treatmentOrigin || !schedule.duration || !schedule.durationUnit)) return value;
     const suffix = (limit ?? bound)?.sourceRange;
-    if (suffix && (ranges[ranges.length - 1].start !== suffix.start ||
+    if (suffix && !countFirst && (ranges[ranges.length - 1].start !== suffix.start ||
         ranges[ranges.length - 1].end !== suffix.end)) return value;
     if (existing) {
       if (!suffix || ranges.length !== 1 || Object.keys(schedule).some(key =>
@@ -13062,11 +13069,11 @@ export function warningRepeatAdjuncts(
     } else {
       const calendar = limit ? { ...value,
         head: { ...value.head, schedule: { ...schedule, count: undefined, countMax: undefined,
-          attachmentClass: undefined, sourceRanges: ranges.slice(0, -1) } },
+          attachmentClass: undefined, sourceRanges: countFirst ? ranges : ranges.slice(0, -1) } },
         valence: { ...value.valence, temporal: { ...local, constraints: undefined } } } : value;
       const range = procedureRecurrence(calendar, bound?.sourceRange);
       if (!range) return value;
-      args.push(selectedCadenceTimeArgument(value, range, owner.args, source(range.start, range.end)));
+      args.push(selectedCadenceTimeArgument(value, range, countFirst ? [] : owner.args, source(range.start, range.end)));
     }
     if (bound) args.push(procedureDuration(schedule, bound.sourceRange,
       source(bound.sourceRange.start, bound.sourceRange.end), bound.relation));
@@ -13094,7 +13101,7 @@ export function warningRepeatAdjuncts(
   const covered = manner && indication && owner.args[0]?.role === AdviceArgumentRole.Condition &&
     owner.args[0].span?.start === indication.start && owner.span.end === indication.end &&
     owner.args.every(a => !!a.span && indication.start <= a.span.start && a.span.end <= indication.end);
-  if (owner.args.length && !covered && !existing && !measuredNominal) return value;
+  if (owner.args.length && !covered && !existing && !measuredNominal && !(countFirst && local)) return value;
   let end = measuredNominal?.span?.end ?? existing?.end ?? directive.head.end;
   for (const arg of args) {
     if (!arg.span || end > arg.span.start || source(end, arg.span.start).trim()) return value;
@@ -13103,7 +13110,7 @@ export function warningRepeatAdjuncts(
   if (actions[i + 1] && end > actions[i + 1].span.start ||
       method && (!method.sourceRange || method.sourceRange.start < end) ||
       dose && !measuredNominal && (dose.actionBinding?.argument.span?.start ?? -1) < end) return value;
-  const head = covered || attached ? preserveSelectedActionOrigin(owner, { ...owner,
+  const head = covered || attached || countFirst ? preserveSelectedActionOrigin(owner, { ...owner,
     args: attached ? owner.args.slice(0, -1) : [],
     span: { start: owner.span.start, end: existing?.end ?? directive.head.end } }) : owner;
   const completed = selectLocalActionAdjuncts(head, args, end, source, manner ? prn : undefined);
