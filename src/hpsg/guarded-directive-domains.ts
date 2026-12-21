@@ -4496,7 +4496,7 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
         action.args[0].role === AdviceArgumentRole.Object &&
         action.args[0].span?.end === sign.tokens[sign.tokens.length - 1].sourceEnd) &&
       pendingCalendar?.role === AdviceArgumentRole.Time &&
-      (compoundCalendar || pendingCalendar.relation === AdviceRelation.On) &&
+      (compoundCalendar || pendingCalendar.relation === AdviceRelation.On || pendingCalendar.relation === AdviceRelation.In && isWeekdayTimeArgument(pendingCalendar)) &&
       pendingCalendar.span && pendingCalendar.span.start >= sign.tokens[sign.tokens.length - 1].sourceEnd &&
       pendingCalendar.span.end === action.span.end &&
       selectedActionOrigin(hold.frame) === selectedActionOrigin(action) &&

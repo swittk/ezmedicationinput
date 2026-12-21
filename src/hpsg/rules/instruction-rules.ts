@@ -9,7 +9,7 @@ import { directActionNominalSign, phaseAdjustmentAt } from "./core-rules";
 import { ingredientUnitPeriod } from "./product-strength";
 import { hasOpenInstructionDirective } from "../action-directives";
 import { intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, otherwiseConditionMarkerAt } from "../constructions";
-import { precedingMedicationAmountEnd, quantityTokenAvailable, plainClinicalNumberAt, doseUnitIndexAfter } from "../quantity-lexicon";
+import { precedingMedicationAmountEnd, quantityTokenAvailable, plainClinicalNumberAt, doseUnitIndexAfter, dottedDoseUnitAt } from "../quantity-lexicon";
 import { completeNominalCadence, eventComplementCandidatesAt, opaqueNominalWord } from "../event-constituents";
 import { isMedicationDosageFormConcept } from "../../instruction-concept-terminology";
 import { postposedLimitWeekday, selectedWithholdingDaughter, terminalWithholdingClock } from "./condition-rules";
@@ -1836,9 +1836,16 @@ function matchProceduralActionAt(
               withholdingDaughters.some(member => postposedLimitWeekday(member, argument)))) continue;
         const nominalStart = tokens.findIndex(token => token.sourceStart === argument.span!.start);
         const relation = tokens[nominalStart - 1];
-        if (relation && resolveActionRelationSurface(normalizeTokenLower(relation)) === argument.relation) {
+        const bareDottedDays = withholdingDaughters.length && relation?.original === "." &&
+          nominalStart >= 2 && argument.relation === AdviceRelation.On &&
+          !frame.args.some(candidate => candidate !== argument && candidate.role === AdviceArgumentRole.Time) &&
+          dottedDoseUnitAt(tokens, nominalStart - 2)
+          ? weekdayNominalAt({ tokens, options: context.options, limit: tokens.length }, nominalStart) : undefined;
+        const bareDottedWeekday = !!bareDottedDays && !bareDottedDays.alternative &&
+          tokens[bareDottedDays.end - 1]?.sourceEnd === argument.span!.end;
+        if (relation && (resolveActionRelationSurface(normalizeTokenLower(relation)) === argument.relation || bareDottedWeekday)) {
           if (withholdingDaughters.length && (preposedActionDaughters(frame)?.head.start ?? -1) >= relation.sourceEnd) continue;
-          let temporalStart = nominalStart - 1;
+          let temporalStart = bareDottedWeekday ? nominalStart : nominalStart - 1;
           // A measured relative event owns its quantity before the governor.
           // Leaving that prefix with a leading local Time hides the offset sign.
           if (argument.relation === AdviceRelation.Before || argument.relation === AdviceRelation.After) {

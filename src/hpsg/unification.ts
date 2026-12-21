@@ -10334,7 +10334,9 @@ export function selectsHoldCalendar(sign: HpsgConditionInput): boolean {
   // locative argument or invent an Amount before admitting its Time.
   const nominalSite = !amount && !!target.site?.coding?.code && Object.keys(target).length === 1 &&
     action.args.length === 2 && object.role === AdviceArgumentRole.Object && object.span?.end === end;
-  if (sign.type !== "head-complement-phrase" && !((reference || nominalSite) && sign.type === "instruction-sign") ||
+  const dottedMeasured = !!measured && object?.role === AdviceArgumentRole.Object &&
+    object.span !== undefined && selectedUnitPeriod(sign, amount!.unit, object.span.end, end);
+  if (sign.type !== "head-complement-phrase" && !((reference || nominalSite || dottedMeasured) && sign.type === "instruction-sign") ||
       hold.adviceOnly || hold.requiresNegation || target.hasUnconsumedSource ||
       !(amount ? measured || reference : nominalSite || target.quantifier === "both" || target.when?.length || target.timeOfDay?.length === 1) ||
       (action.force !== AdviceForce.Sequence && !(measured && action.force === AdviceForce.Warning && action.predicate.semanticClass === "avoidance")) || action.polarity || action.modality ||
@@ -10343,8 +10345,9 @@ export function selectsHoldCalendar(sign: HpsgConditionInput): boolean {
   const calendar = localSite ? action.args[2] : local;
   return object.role === AdviceArgumentRole.Object && (localSite
     ? object.span !== undefined && object.span.end <= local.span!.start
-    : object.span?.end === end) &&
-    calendar.role === AdviceArgumentRole.Time && calendar.relation === AdviceRelation.On &&
+    : object.span?.end === end || dottedMeasured) &&
+    calendar.role === AdviceArgumentRole.Time &&
+    (calendar.relation === AdviceRelation.On || calendar.relation === AdviceRelation.In && isWeekdayTimeArgument(calendar)) &&
     !!calendar.span && end <= calendar.span.start && calendar.span.end === action.span.end;
 }
 
