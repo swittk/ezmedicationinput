@@ -1218,7 +1218,7 @@ interface PreparedProcedureReceipt {
   binding: PreparationBinding;
   measured?: HpsgSign;
   extendedAmount?: HpsgSign;
-  edge: HpsgSign;
+  edge?: HpsgSign;
   route: HpsgSynsem["head"]["route"];
   times: HpsgSign[];
   need?: HpsgSign;
@@ -1234,6 +1234,7 @@ function ownsPreparedProcedure(sem: HpsgSynsem, receipt: PreparedProcedureReceip
       selectedActionOrigin(actions[0]) !== preparer || selectedActionOrigin(actions[1]) !== consumer) return false;
   const measured = receipt.measured?.synsem.head.dose;
   if (measured) {
+    if (!receipt.edge) return false;
     const links = sem.cont.instructionRelations, relation = links?.[0];
     const marker = receipt.edge.synsem.cont.instructionRelationMarkers?.[0];
     // A unit extension still belongs to the preparer. Its relation
@@ -1320,12 +1321,21 @@ function appendPreparedQualifiers(plan: ProcedurePartners, starts: Inventory,
   return local;
 }
 
+function selectedPreparation(starts: Inventory, leading: number) {
+  return sole(starts[leading], sign => !!sign.synsem.head.dose?.actionBinding?.preparation &&
+    sign.synsem.valence.instructionActions?.length === 1);
+}
+
+function selectedPreparedMethod(starts: Inventory, at: number) {
+  return sole(starts[at], sign => sign.type === "method-sign" &&
+    sign.synsem.head.method?.headClass === "administration" && sign.synsem.valence.instructionActions?.length === 1);
+}
+
 /** Both a conditional Event choice and a sequence of measured procedures
  * must select one signed transfer. Keep the actual endpoints and marker
  * together so an alternative cannot substitute an equal Amount. */
 function preparedTransfer(context: HpsgClauseContext, starts: Inventory, leading: number) {
-  const preparation = sole(starts[leading], sign => !!sign.synsem.head.dose?.actionBinding?.preparation &&
-    sign.synsem.valence.instructionActions?.length === 1);
+  const preparation = selectedPreparation(starts, leading);
   const dose = preparation?.synsem.head.dose, binding = dose?.actionBinding;
   if (!preparation || !dose?.unit || !binding) return;
   const preparer = selectedActionOrigin(binding.frame);
@@ -1360,8 +1370,7 @@ function preparedTransfer(context: HpsgClauseContext, starts: Inventory, leading
   const edge = sequence ?? sole(row, sign => sign.synsem.cont.coordinationMarker?.coordination === "conjunction" &&
     !sign.synsem.cont.coordinationMarker.implicit && !sign.synsem.cont.instructionRelationMarkers?.length);
   if (!edge) return;
-  const head = sole(starts[edge.span.end], sign => sign.type === "method-sign" &&
-    sign.synsem.head.method?.headClass === "administration" && sign.synsem.valence.instructionActions?.length === 1);
+  const head = selectedPreparedMethod(starts, edge.span.end);
   if (!head) return;
   const consumer = selectedActionOrigin(head.synsem.valence.instructionActions![0]);
   if (preparer.force !== AdviceForce.Sequence || preparer.polarity || preparer.modality ||
@@ -2196,6 +2205,40 @@ function locallyTimedPreparation(context: HpsgClauseContext, starts: Inventory,
   return selected;
 }
 
+/** Prepared use can be unmarked when the actual adjacent qualified Method
+ * accepts the preparer's exact Amount. Unify the two closed constituents;
+ * an independent, untimed or competing recipient keeps its chart reading. */
+function adjacentTimedPreparedUse(context: HpsgClauseContext, starts: Inventory,
+  adjacent: HpsgPhraseRule<HpsgClauseContext>): HpsgSign | undefined {
+  const preparation = selectedPreparation(starts, 0);
+  const binding = preparation?.synsem.head.dose?.actionBinding;
+  if (!preparation || !binding || binding.administration ||
+      preparation.synsem.head.dose?.unresolvedAmount || preparation.warnings?.length) return;
+  const preparer = selectedActionOrigin(binding.frame);
+  let head = selectedPreparedMethod(starts, preparation.span.end);
+  const priorTime = head ? undefined : sole(starts[preparation.span.end], sign =>
+    preparedTimeOperand(sign) && sign.synsem.valence.temporal?.independentCadence !== undefined &&
+    !!selectedPreparedMethod(starts, sign.span.end));
+  if (priorTime) head = selectedPreparedMethod(starts, priorTime.span.end);
+  if (!head || head.span.end >= context.limit || head.synsem.head.method?.supportVerb || head.warnings?.length) return;
+  const consumer = selectedActionOrigin(head.synsem.valence.instructionActions![0]);
+  if (preparer.force !== AdviceForce.Sequence || preparer.polarity || preparer.modality ||
+      consumer.force !== AdviceForce.Sequence || consumer.polarity || consumer.modality) return;
+  const plan = orderedRightOperands(adjacent, context, "port");
+  const times: HpsgSign[] = [];
+  const use = appendPreparedQualifiers(plan, starts, head, context.limit, times, undefined);
+  if (!use || !times.length || use.warnings?.length) return;
+  const source = priorTime ? plan.combine(preparation, priorTime) : preparation;
+  if (!source || priorTime && !ownsPreparedTiming(priorTime, source.synsem)) return;
+  if (priorTime) times.unshift(priorTime);
+  const root = plan.combine(source, use);
+  if (!root || root.warnings?.length || root.span.start !== 0 || root.span.end !== context.limit ||
+      root.consumedTokenIndices.length !== context.limit || root.synsem.nonlocal?.scopeRequirements?.length ||
+      root.synsem.cont.utterance) return;
+  const receipt = { start: 0, end: context.limit, preparer, consumer, binding, route: use.synsem.head.route, times };
+  if (ownsPreparedProcedure(root.synsem, receipt)) return root;
+}
+
 export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inventory,
   adjacent: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>,
   measuredAt: (start: number, end: number) => { end: number; assemble(): HpsgSign | undefined } | undefined) {
@@ -2223,7 +2266,7 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
     const timing = preparedTimingDomains(context, starts, initial);
     if (timing) return timing;
   } else {
-    const local = locallyTimedPreparation(context, starts, adjacent);
+    const local = adjacentTimedPreparedUse(context, starts, adjacent) ?? locallyTimedPreparation(context, starts, adjacent);
     if (local) return local;
     if (!starts[0]?.some(d => d.sign?.synsem.head.method?.headClass === "administration") ||
         !prepareInstructionCandidates(context).actions.some(action => action.dose?.actionBinding?.preparation)) return;
