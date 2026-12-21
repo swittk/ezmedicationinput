@@ -4535,7 +4535,8 @@ function closeSequenceCadence(value: HpsgUtterance, context: HpsgClauseContext):
   // An actual cadence closes every offer this operation can make, including
   // the independent ordered-point case. Fold the unchanged member prefix
   // once; scope edits produce different members, not a reused decision.
-  if (!extension && value.members.length > 1 && foldPhaseRow(value.members, cadencedMembers,
+  if (!extension && value.members.length > 1 && !value.members.some(m => m.synsem.valence.temporal?.periodHeader) &&
+      foldPhaseRow(value.members, cadencedMembers,
       (_, member) => hasScheduleKeys(member.synsem.head.schedule, CADENCE) ? 1 : false,
       (left, right) => left && right)) return value;
   let phases: Map<number, number[]> | undefined, open: Map<number, number[]> | undefined, offsets: number[] | undefined;
