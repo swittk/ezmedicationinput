@@ -20102,22 +20102,58 @@ function preparedChoiceOwner(value: HpsgUtterance, index: number, adjunct: HpsgS
 /** A postposed guard can take all clock positions of the same measured
  * administration. Their typed time daughters own the abbreviation stops
  * inside the full phrase without contributing times to one another. */
+/** The actual Amount and Action, not the position's current extended span,
+ * identify the recipient which a native Time choice has projected. */
+function measuredChoiceSubject(member: HpsgUtteranceMember) {
+  const choice = member.choice, amount = member.synsem.head.dose?.actionBinding?.argument;
+  const owner = choice && amount && measuredAdministrationOwner(member.synsem);
+  if (choice && amount && owner) return { group: choice.groupId, amount, owner };
+}
+function sameMeasuredChoiceSubject(
+  subject: NonNullable<ReturnType<typeof measuredChoiceSubject>>, member: HpsgUtteranceMember,
+  source = member.synsem
+): boolean {
+  return member.choice?.groupId === subject.group &&
+    source.head.dose?.actionBinding?.argument === subject.amount &&
+    measuredAdministrationOwner(source) === subject.owner;
+}
 function sharedChoiceClockStops(members: readonly HpsgUtteranceMember[], edge: number): HpsgClockDaughter[] | undefined {
-  const last = members[edge], group = last.choice, amount = last.synsem.head.dose?.actionBinding;
-  if (!group || group.nested || !amount) return;
-  const owner = measuredAdministrationOwner(last.synsem);
-  if (!owner) return;
+  const last = members[edge], subject = measuredChoiceSubject(last);
+  if (!subject || last.choice?.nested) return;
+  const owner = subject.owner;
   let stops: HpsgClockDaughter[] | undefined;
   for (const member of members) {
-    if (member.choice?.groupId !== group.groupId || member.choice.nested || member.phase !== last.phase ||
-        member.synsem.head.dose?.actionBinding?.argument !== amount.argument ||
-        measuredAdministrationOwner(member.synsem) !== owner) continue;
+    if (member.choice?.nested || member.phase !== last.phase || !sameMeasuredChoiceSubject(subject, member)) continue;
     const clocks = member.synsem.valence.temporal?.clocks;
     if (clocks?.length === 1 && clocks[0].selectedScope === "administration" && clocks[0].owner &&
         selectedActionOrigin(clocks[0].owner) === owner &&
         terminalClockStop(memberSigns.get(member)!.tokens, clocks[0].sourceRange)) (stops ??= []).push(clocks[0]);
   }
   return stops;
+}
+
+/** This independently authored Manner still modifies one selected Amount.
+ * Any of its retained Event views can receive the original adjunct, with
+ * its own Time and predicate still present. A different Action, Amount,
+ * phase or Event product cannot inherit the adjunct. */
+function localMannerEventViewStart(
+  value: HpsgUtterance, edge: number, adjunct: HpsgSign
+): number | undefined {
+  if (edge === 0 || value.pending || adjunct.type !== "utterance-adjunct-phrase" ||
+      adjunct.synsem.valence.instructionActions?.length !== 1 || !localMannerAdvice(adjunct)) return;
+  const terminal = value.members[edge], subject = measuredChoiceSubject(terminal);
+  if (!subject || terminal.choice?.nested || memberSigns.get(terminal)!.span.end !== adjunct.span.start) return;
+  const event = terminal.synsem.cont.eventSelections?.find(e =>
+    e.representation === "schedule" && eventChoiceGroup(e) === subject.group);
+  if (!event) return;
+  let first = edge;
+  while (first > 0) {
+    const peer = value.members[first - 1];
+    if (peer.choice?.nested || peer.phase !== terminal.phase || !sameMeasuredChoiceSubject(subject, peer) ||
+        !peer.synsem.cont.eventSelections?.some(e => e.representation === "schedule" && e.source === event.source)) break;
+    first--;
+  }
+  return first < edge ? first : undefined;
 }
 
 function extendCore(
@@ -20987,9 +21023,11 @@ function extendCore(
       ownsTailCondition = true;
       break;
     }
-  const localEdge = !deferredPosition && (ownsTailCondition || deferredSchedule || !distribute ||
+  const mannerStart = headSide === "left" && !phaseTail && localAdvice
+    ? localMannerEventViewStart(value, edge, adjunct) : undefined;
+  const localEdge = mannerStart === undefined && !deferredPosition && (ownsTailCondition || deferredSchedule || !distribute ||
     !entirePhrase && sequence);
-  const firstRequest = localEdge ? edge : 0, afterRequest = localEdge ? edge + 1 : memberCount;
+  const firstRequest = mannerStart ?? (localEdge ? edge : 0), afterRequest = localEdge ? edge + 1 : memberCount;
   for (let request = demandEdge ? -1 : firstRequest; request < afterRequest;
       request = request < 0 ? firstRequest : request + 1) {
     const index = request < 0 ? edge : request;
@@ -20998,7 +21036,7 @@ function extendCore(
     if (branchPositions && !branchPositions.has(index)) continue;
     const currentEdge = edits?.[edge] ?? edgeMember;
     const recipientMember = index === edge ? currentEdge : (edits ?? value.members)[index];
-    if (index !== edge && !deferredPosition && (deferredSchedule || !distribute || !entirePhrase && recipientMember.phase !== phase ||
+    if (mannerStart === undefined && index !== edge && !deferredPosition && (deferredSchedule || !distribute || !entirePhrase && recipientMember.phase !== phase ||
         entirePhrase && (index < domainStart || index > domainEnd))) continue;
     // In a coordinated Event list a position with its own selected
     // Course is already bounded. Only unbounded siblings share the tail.
@@ -21085,18 +21123,19 @@ function extendCore(
         adjunct.synsem.head.schedule?.dayOfWeek?.length && !adjunct.synsem.cont.coordinationMarker &&
         original.synsem.valence.temporal?.constraints?.some(c => c.value.dayOfWeek?.length &&
           c.selectedScope !== "procedure" && c.sourceRange.end <= recipientMember.sourceRange.start)) return undefined;
-    // A postposed indication or weekday hold selects the whole measured choice when
-    // its alternatives share one actual administration. Use its full
-    // phrase for attachment, preserving each position’s local SYNSEM.
+    // A composed modifier can select multiple views of the same measured
+    // choice. Use its full phrase for original attachment without replacing
+    // a view's local SYNSEM (especially another selected withholding).
     if (index !== edge && headSide === "left" &&
-        (dateStart !== undefined || deferredPosition && selectedDay || adjunct.synsem.valence.instructionCondition?.prnReading) &&
-        recipientMember.choice && recipientMember.choice.groupId === currentEdge.choice?.groupId) {
-      const neighbor = currentEdge, binding = original.synsem.head.dose?.actionBinding;
-      const whole = memberSigns.get(neighbor)!, owner = measuredAdministrationOwner(neighbor.synsem);
-      if (binding && binding.argument === neighbor.synsem.head.dose?.actionBinding?.argument &&
-          owner && measuredAdministrationOwner(original.synsem) === owner && whole.span.start <= original.span.start &&
-          whole.span.end === adjunct.span.start && whole.span.end > original.span.end)
-        original = memberWithSynsem(whole, original.synsem);
+        (mannerStart !== undefined || dateStart !== undefined || deferredPosition && selectedDay ||
+          adjunct.synsem.valence.instructionCondition?.prnReading)) {
+      const subject = measuredChoiceSubject(currentEdge);
+      if (subject && sameMeasuredChoiceSubject(subject, recipientMember, original.synsem)) {
+        const whole = memberSigns.get(currentEdge)!;
+        if (whole.span.start <= original.span.start &&
+            whole.span.end === adjunct.span.start && whole.span.end > original.span.end)
+          original = memberWithSynsem(whole, original.synsem);
+      }
     }
     if (choiceStops && original.span.end === adjunct.span.start &&
         (index === edge || recipientMember.choice?.groupId === currentEdge.choice?.groupId &&
@@ -21119,10 +21158,12 @@ function extendCore(
       canPlanNativeUnification(context.deps) &&
       negativeAdjunct(adjunct) && administration(original) ? "administration" : undefined;
     const boundEdge = index === edge && (recipientSelection ?? completedCourseEdge ?? selectedCalendar);
+    // A proven Event view selects the exact same direct Manner daughter.
+    // It is not inherited calendar/schedule or conditional advice.
     const selected = boundEdge || ((anatomical || linkedAmount) && index !== edge ? inheritCalendarAdjunct(original, adjunct, selectedTargets!, context)
       : mealRelation ? refineMealPatternMember(original, adjunct, value.mealPattern!, mealRelation, context, headSide)
       : scope(original, adjunct, context, headSide, selectedTargets, unresolved, incompatible,
-          !!continuation, index !== warningOwner, requiredHead, true));
+          !!continuation, mannerStart === undefined && index !== warningOwner, requiredHead, true));
     if (!selected) return undefined;
     if (!(index === edge && recipientSelection)) {
       const owner = index === edge && index > 0 && headSide === "left" && !selected.synsem.valence.instructionActions?.length
