@@ -150,6 +150,8 @@ export interface HpsgClauseContext extends HpsgChartContext {
     procedureIndication?: true;
     /** A sequence connector was proposed. The phase grammar checks its admitted sign. */
     explicitPhaseSequence?: true;
+    /** An actual unitless Amount daughter selected an anaphoric Time on its Action. */
+    scalarTimeReference?: true;
     /** Source ends immediately preceding a lexical overt Then daughter. */
     beforeOvertSequence?: Set<number>;
     explicitConjunction?: true;

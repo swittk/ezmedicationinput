@@ -35,7 +35,7 @@ import { HPSG_TYPE_SYSTEM, requiresExtensionType } from "./type-system";
 import type { HpsgUtterance } from "./utterance-model";
 import { amountDaughterRelation } from "./amount-relation";
 import { eventPositionRelation, scheduleDaughterRelation } from "./schedule-relation";
-import { signedLocalIndicationAlternative } from "../instruction-action-parser";
+import { signedLocalIndicationAlternative, previousTimeOfAmount } from "../instruction-action-parser";
 import { isDirectElapsedRepeat, isElapsedRepeatReference } from "../instruction-concept-terminology";
 import { dependentRepeatLimit, isCadenceArgument } from "./cadence-argument";
 import { equalSynsemMeaning, NativePortIndex, rankedInterfaceWitnesses, sourceDaughterPorts } from "./native-relation-admission";
@@ -153,7 +153,7 @@ import { emptyNegativeWithholding, WithholdingSources } from "./withholding-sour
 import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
 import { type AdviceArgument, AdviceArgumentRole, AdviceForce, type AdviceFrame, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, type TextRange } from "../types";
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
-import { displacedEventConflict, closedPositionNeeds,
+import { continuedMeasureSource, displacedEventConflict, closedPositionNeeds,
   completeLocalUtterance, indicatedAdministrationHead, postposedLimitObservation, closedScopedInstruction, terminalInstructionBody, independentInstructionOperand, regimenAdjustmentObservation, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner, refinesClosedScheduleEvidence,
   independentWarningAdvice, sourceClosedProcedure, independentWarnings, independentWarningRecipient, selectedTimeDaughter, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
   sharedRecipientPosition, coordinatedPreparation, governedMannerOccurrence, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardedMemberDomains, admittedMeasuredMembers, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
@@ -13937,7 +13937,7 @@ function groundedSentenceRegion(
   adjustment?: LocalAdjustmentGround,
   positionChoice?: LocalPositionChoiceWitness,
   observeTime?: (time: LocalTimeWitness) => void,
-  complete?: { sign?: HpsgSign; receives?: ReturnType<typeof selectedLocalConnectives>; publish?(sign: HpsgSign): void; attachedAdvice?(sign: HpsgSign): void }
+  complete?: { sign?: HpsgSign; resolvedTime?: TextRange; receives?: ReturnType<typeof selectedLocalConnectives>; publish?(sign: HpsgSign): void; attachedAdvice?(sign: HpsgSign): void }
 ): boolean {
   const { tokens } = context;
   if (start >= end) return false;
@@ -14184,7 +14184,11 @@ function groundedSentenceRegion(
           containedReference = true;
           break;
         }
-      if (sign.span.end > end || reference && !containedReference || timing?.timingReference && !localComplement ||
+      const resolvedTime = complete?.resolvedTime;
+      const localTime = resolvedTime && witnessedLocal && timing?.timingReference === "previous" &&
+        timing.sourceRanges?.length === 1 && timing.sourceRanges[0].start === resolvedTime.start &&
+        timing.sourceRanges[0].end === resolvedTime.end;
+      if (sign.span.end > end || reference && !containedReference || timing?.timingReference && !localComplement && !localTime ||
           valence.instructionReferences?.length || nonlocal?.scopeRequirements?.length ||
           cont.regimenAdjustment && !adjustment?.operands.has(sign) ||
           !requireIndependentSupport && valence.instructionCondition?.clinicalGuard ||
@@ -14604,14 +14608,20 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
       if (previous === undefined || previous && equalSynsemMeaning(previous.synsem, actual.synsem)) notes.set(actual.span.start, actual);
       else notes.set(actual.span.start, null);
     });
-  if (!boundaries) return;
+  // A PreviousTime can be local to a fully resolved two-phase program.
+  // The actual resolution must point back to this program's own first
+  // measured Action; a delimiter without this witness never closes it.
+  const referred = !boundaries && context.clinicalCache.scalarTimeReference && context.clinicalCache.explicitPhaseSequence &&
+    authoredSentenceDelimiters(context, starts, false, true);
+  if (!boundaries && !referred) return;
+  const stops = boundaries ?? (referred ? referred.map(sign => sign.span.start) : []);
   const { limit } = context;
   const groups: HpsgSign[] = [], markers: HpsgSign[] = [];
   let start = 0;
-  for (let i = 0; i <= boundaries.length; i++) {
-    const end = boundaries[i] ?? limit;
+  for (let i = 0; i <= stops.length; i++) {
+    const end = stops[i] ?? limit;
     let local = measuredPhaseDomains({ ...context, limit: end }, starts, UTTERANCE_RULE, UNIFY_ADJACENT, start)?.product;
-    if (!local && notes?.size === boundaries.length + 1 && !context.clinicalCache.explicitPhaseSequence) {
+    if (!local && boundaries && notes?.size === boundaries.length + 1 && !context.clinicalCache.explicitPhaseSequence) {
       const note = notes.get(start);
       if (note?.span.end === end) local = note;
       else if (note?.span.end === end - 1 && end === limit) {
@@ -14621,14 +14631,53 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
     }
     if (!local || local.span.start !== start || local.span.end !== end ||
         local.consumedTokenIndices.length !== end - start) return;
+    if (referred) {
+      const program = local.synsem.cont.utterance;
+      const dose = program?.members[1]?.synsem.head.dose;
+      const localBinding = dose && (continuedMeasureSource(dose)?.local ?? dose).actionBinding;
+      if (!program || program.pending || program.members.length !== 2 || program.links.length !== 1 ||
+          program.links[0].implicit || !program.links[0].phaseBoundary ||
+          !localBinding || !previousTimeOfAmount(localBinding.argument)) return;
+    }
     groups.push(local);
-    if (i < boundaries.length) markers.push(starts[end]![0].sign!);
+    if (i < stops.length) markers.push(referred ? referred[i] : starts[end]![0].sign!);
     start = end + 1;
   }
-  return joinIndependentOperands(groups, (left, i, right) => {
+  const joined = joinIndependentOperands(referred ? groups.slice() : groups, (left, i, right) => {
     const pending = registeredNativeDaughter(UTTERANCE_RULE, context, markers[i - 1], right);
     return pending && registeredNativeDaughter(UTTERANCE_RULE, context, left, pending);
   });
+  if (joined && referred) {
+    const result = joined.synsem.cont.utterance;
+    if (!result || result.pending || result.members.length !== groups.length * 2 ||
+        result.links.length !== result.members.length - 1) return;
+    // Suffixes can keep their references open until the final ordered
+    // production. Only that actual resolution proves which prior supplied
+    // each unit/time. A closed prefix cannot certify another suffix.
+    for (let i = 0; i < groups.length; i++) {
+      const group = groups[i], pair = group.synsem.cont.utterance!.members;
+      const first = result.members[2 * i], next = result.members[2 * i + 1];
+      const dose = next.synsem.head.dose, selected = dose && continuedMeasureSource(dose);
+      const local = pair[1].synsem.head.dose;
+      const bound = local && (continuedMeasureSource(local)?.local ?? local).actionBinding;
+      const reference = selected?.reference, ranges = reference?.sourceRanges, localLink = result.links[2 * i];
+      if (!bound || !dose?.unit || selected?.local.actionBinding?.argument !== bound.argument ||
+          selected.prior !== first.synsem.head.dose || first.synsem.head.dose !== pair[0].synsem.head.dose ||
+          !equalStructuredValues(first.sourceRange, pair[0].sourceRange) || !equalStructuredValues(next.sourceRange, pair[1].sourceRange) ||
+          reference?.timingReference !== "previous" || ranges?.length !== 1 || localLink.kind !== "sequence" ||
+          localLink.from !== 2 * i || localLink.to !== 2 * i + 1 || !localLink.phaseBoundary || localLink.implicit ||
+          !equalStructuredValues(localLink.sourceRange, group.synsem.cont.utterance!.links[0].sourceRange) ||
+          !groundedSentenceRegion(context, starts, group.span.start, group.span.end, true, true, true, true,
+            undefined, undefined, undefined, undefined, undefined, undefined, undefined, { sign: group, resolvedTime: ranges[0] })) return;
+      if (i) {
+        const exterior = result.links[2 * i - 1], mark = markers[i - 1];
+        if (exterior.kind !== "independent" || !exterior.implicit || exterior.from !== 2 * i - 1 ||
+            exterior.to !== 2 * i || exterior.sourceRange.start !== mark.tokens[0].sourceStart ||
+            exterior.sourceRange.end !== mark.tokens[mark.tokens.length - 1].sourceEnd) return;
+      }
+    }
+  }
+  return joined;
 }
 
 /** An Amount-capable activity such as a lab Procedure can instead

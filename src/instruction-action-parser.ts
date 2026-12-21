@@ -81,7 +81,7 @@ import {
   INSTRUCTION_LEADING_SEPARATORS,
   coordinationConnectorKind,
   parseClockAt, clockOperandEndsAt, relativeNoonAt, clockRangeAt, doseIntervalPositionAt, framedClockRangeAt,
-  isClockListSeparator, CLOCK_LEAD_TOKENS,
+  isClockListSeparator, CLOCK_LEAD_TOKENS, previousTimeConcept, matchesTimingAnaphora, TIMING_ANAPHORA_PHRASES,
   DURATION_LEAD_TOKENS,
   ACTION_DIRECTIVE_PREFIXES, ACTION_MODAL_DIRECTIVE_LEADS,
   ACTION_COORDINATED_DIRECTIVE_PREFIXES, coordinatedProhibitionAt,
@@ -2090,6 +2090,7 @@ interface ActionArgumentParseContext {
   offset: number;
   options?: ParseOptions;
   polarity?: AdvicePolarity;
+  modality?: AdviceFrame["modality"];
   relation?: AdviceRelation;
   relIndex: number;
   relationTargetEnd: number;
@@ -3882,6 +3883,47 @@ function comparativeDoseWindow(c: Pick<ActionArgumentParseContext,
     quantity: { value: period.period, unit: period.periodUnit } };
 }
 
+const previousTimeAmounts = new WeakMap<AdviceArgument, AdviceArgument>();
+/** Exact original argument selected beside the local, still unitless Amount. */
+export function previousTimeOfAmount(amount: AdviceArgument) { return previousTimeAmounts.get(amount); }
+
+/** A numerical direct complement and a distinct registered anaphoric Time
+ * are original daughters of this Action. The local scalar has no unit;
+ * only the subsequent utterance can decide whether its antecedent supplies one. */
+function measuredPreviousTimeArguments(c: ActionArgumentParseContext): ParsedActionArguments | undefined {
+  const { parts, argumentStart: start, segmentEnd: end, offset, input, options, definition } = c;
+  if (c.amount || c.polarity || c.modality || start + 1 >= end || !definition.acceptsAmount ||
+      !definitionCanRepresentPrimaryAdministration(definition) || !definition.administrationMethod ||
+      definition.argumentParserConfig?.directObjectRole || definition.argumentParserConfig?.directObjectCategory) return;
+  const initial = key(parts[start]);
+  if (INSTRUCTION_NOMINAL_ARTICLES.has(initial)) return;
+  const qualified = doseComparatorNumberAt(parts, start, end, initial);
+  const scalar = qualified ?? plainClinicalNumberAt({ tokens: parts, options, limit: end }, start);
+  if (!scalar || qualified?.rawUnit) return;
+  const next = scalar.numericIndex + 1;
+  if (next >= end) return;
+  const timeAt = c.routeEndAt?.(next, false) ?? next;
+  if (timeAt >= end) return;
+  const targetStart = timeAt === c.relIndex ? timeAt + 1 : timeAt;
+  if (targetStart >= end || c.relIndex >= 0 && (timeAt !== c.relIndex ||
+      c.relation !== AdviceRelation.On || c.relationTargetEnd !== end)) return;
+  if (!TIMING_ANAPHORA_PHRASES.some(phrase => timeAt + phrase.length === end &&
+      matchesTimingAnaphora(parts, timeAt, end, phrase))) return;
+  const targetText = sourceFor(parts, targetStart, end, input);
+  const target = internalArgument(canonicalTokenRange(parts, targetStart, end), targetText, options);
+  if (target && (target.role !== AdviceArgumentRole.Time || !previousTimeConcept(target.conceptId))) return;
+  // An exact registered product, including a whole numeric-looking name,
+  // wins its nominal. It cannot be dismantled into a clinical Amount.
+  if (registeredArgumentEnd(parts, start, end, input, options) > start) return;
+  const amount: AdviceArgument = { role: AdviceArgumentRole.Amount, text: sourceFor(parts, start, next, input),
+    span: rangeFor(parts, start, next, offset),
+    quantity: { value: scalar.value, ...(qualified ? { comparator: qualified.comparator } : {}) } };
+  const time: AdviceArgument = { role: AdviceArgumentRole.Time, text: targetText, ...target, ...(c.relation ? { relation: c.relation } : {}),
+    span: rangeFor(parts, targetStart, end, offset) };
+  previousTimeAmounts.set(amount, time);
+  return { args: [amount, time], ownsAmount: true, ownsFrameRelation: true, tailRelationIndex: -1 };
+}
+
 const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const { parts, argumentStart, segmentEnd, input, offset, options, relation, relIndex,
     relationTargetEnd, conditionalTail, duration, separableParticleIndex } = c;
@@ -3889,6 +3931,8 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     const window = comparativeDoseWindow(c);
     if (window) return { args: [window], ownsFrameRelation: true };
   }
+  const referencedScalar = measuredPreviousTimeArguments(c);
+  if (referencedScalar) return referencedScalar;
   // An Object registered under a quantified name may itself
   // contain a clock governor. The whole qualified nominal is
   // unresolved, so none of its internal positions may be scheduled.
@@ -7221,7 +7265,7 @@ function buildActionFrame(
     : argumentParser({
     routeEndAt, definition, parts, actionIndex, argumentStart, boundedDose,
     segmentEnd: semanticEnd,
-    input, offset, options, polarity,
+    input, offset, options, polarity, modality,
     relation, relIndex, relationTargetEnd, conditionalTail, relationTimes, accompaniment, amount, duration,
     interleavedCadence, measuredCompanions,
     firstAdministrationTime: firstAdministrationTime?.span && semanticEnd > argumentStart &&

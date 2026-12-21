@@ -102,7 +102,7 @@ import {
   DOSE_COMPARATOR_PREFIXES, DOSE_COMPARATOR_SYMBOLS, doseComparatorPrefixAt, doseComparatorNumberAt,
   EVENT_OFFSET_MINIMUM_LEAD_SEQUENCES,
   EVENT_PREPOSITIONS,
-  TIMING_ANAPHORA_PHRASES,
+  TIMING_ANAPHORA_PHRASES, matchesTimingAnaphora,
   FOOD_EVENT_ALIASES,
   FREQUENCY_ALTERNATIVE_CONNECTORS,
   LIST_SEPARATORS,
@@ -1404,8 +1404,7 @@ export function timingLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     for (const parts of TIMING_ANAPHORA_PHRASES) {
       if (parts[0] !== lower) continue;
       const members = tokensAvailable(context, start, parts.length);
-      if (!members || members.some((member, index) =>
-        normalizeTokenLower(member) !== parts[index])) continue;
+      if (!members || !matchesTimingAnaphora(members, 0, members.length, parts)) continue;
       const continuation = context.tokens[start + parts.length];
       const extended = continuation && !context.state.consumed.has(continuation.index) &&
         fixedLexicalOpenEndedContinuationTokens.indexOf(normalizeTokenLower(continuation)) >= 0

@@ -1,5 +1,6 @@
 import { selectedMeasuredAmountNominal } from "./action-binding";
 import { selectedActionOrigin } from "../action-origin";
+import { previousTimeOfAmount } from "../instruction-action-parser";
 import { disjointBodySiteSelections } from "../body-site-selection";
 import { registeredNativeDaughter } from "./daughter-relation";
 import { nativeSourceMeaning } from "./source-history";
@@ -15,7 +16,7 @@ import { joinIndependentOperands, orderedIntervals } from "./closed-native-produ
 import { ownedClinicalSourceRanges, sourceLength } from "./chart";
 import { INSTRUCTION_LEADING_SEPARATORS, MEAL_TIMING_BY_RELATION } from "./lexical-classes";
 import { EVENT_CONSTITUENT_PHRASE_RULE, isCalendarGovernor } from "./event-constituents";
-import { datedReplacementPair, defersScheduleAtBoundary, inheritedPosition, admitsSequenceCadence, blocksTimeInheritance, postposedNeed, sameConditionMarkerPrefix, terminalDelimiter } from "./utterance";
+import { continuedMeasureSource, datedReplacementPair, defersScheduleAtBoundary, inheritedPosition, admitsSequenceCadence, blocksTimeInheritance, postposedNeed, sameConditionMarkerPrefix, terminalDelimiter } from "./utterance";
 import type { HpsgUtteranceMember } from "./utterance-model";
 import type { HpsgClauseContext } from "./rule-context";
 import type { HpsgInstructionConditionDaughter, HpsgMotherAcceptance, HpsgPhraseRule, HpsgSign, HpsgSynsem } from "./signature";
@@ -128,7 +129,8 @@ function clockPosition(sign: HpsgSign): boolean {
   return sign.synsem.head.schedule?.timeOfDay?.length === 1 && sign.synsem.valence.temporal?.clocks?.length === 1;
 }
 
-function phaseExtent(starts: Lexicon, start: number, end: number, last: boolean, parallel: boolean, dated = false): PhaseExtent | undefined {
+function phaseExtent(starts: Lexicon, start: number, end: number, last: boolean, parallel: boolean, dated = false,
+  admitsMeasured?: (method: HpsgSign, amount: HpsgSign) => boolean): PhaseExtent | undefined {
   let replacement: HpsgSign | undefined, reference: HpsgSign | undefined, alternatives: HpsgSign[] | undefined;
   let replacementAmount: HpsgSign | undefined;
   let weekdayChoice: HpsgSign | undefined;
@@ -273,7 +275,8 @@ function phaseExtent(starts: Lexicon, start: number, end: number, last: boolean,
       }
     }
     if (head.schedule?.timingReference === "previous") {
-      if (parallel || !start || reference || !head.schedule.sourceRanges?.length) return;
+      if (parallel || !start && (!amount || amount.synsem.head.dose?.unit) ||
+          reference || !head.schedule.sourceRanges?.length) return;
       reference = sign;
     }
     if (cont.coordinationMarker?.coordination === "disjunction") {
@@ -310,12 +313,25 @@ function phaseExtent(starts: Lexicon, start: number, end: number, last: boolean,
           valence.instructionActions[0].modality || method && method !== sign) return;
       method = sign;
     }
-    if (sign.type === "dose-sign" && head.dose?.unit) {
+    const scalar = !parallel && method && sign.type === "dose-sign" && head.dose && !head.dose.unit
+      ? head.dose.actionBinding : undefined;
+    const scalarOwner = scalar && method?.synsem.valence.instructionActions?.[0];
+    const selectedTime = scalar && previousTimeOfAmount(scalar.argument);
+    const referencedAmount = scalar && scalarOwner && scalar.argument.role === AdviceArgumentRole.Amount &&
+      scalarOwner === scalar.frame && scalarOwner.args.indexOf(scalar.argument) >= 0 &&
+      selectedTime && scalarOwner.args.indexOf(selectedTime) >= 0;
+    if (sign.type === "dose-sign" && head.dose && (head.dose.unit || referencedAmount)) {
       if (head.dose.actionBinding?.preparation || head.dose.unresolvedAmount || head.dose.clinicalQuantity) return;
       const prior = amounts?.[amounts.length - 1] ?? amount;
       if (!prior) amount = sign;
       else if (prior.span.end === sign.span.end) {
-        if (prior.synsem.head.dose!.unit !== head.dose.unit || i === prior.span.start && sign !== prior) return;
+        if (prior.synsem.head.dose!.unit !== head.dose.unit) return;
+        if (i === prior.span.start && sign !== prior) {
+          if (!method || method.span.end !== i || !admitsMeasured || amounts) return;
+          const hasPrior = admitsMeasured(method, prior), hasCurrent = admitsMeasured(method, sign);
+          if (hasPrior === hasCurrent) return;
+          if (hasCurrent) amount = sign;
+        }
       } else {
         if (parallel || sign.span.start < prior.span.end || reference || replacement) return;
         (amounts ??= [amount!]).push(sign);
@@ -335,6 +351,7 @@ function phaseExtent(starts: Lexicon, start: number, end: number, last: boolean,
     if (sign === reference || schedule.period || schedule.frequency || schedule.when ||
         schedule.timeOfDay || schedule.dayOfWeek || schedule.dayOfMonth) timings.push(sign);
   }
+  if (amount && !amount.synsem.head.dose?.unit && !reference) return;
   if (parallel) {
     if (!sites.length || !amount) return;
     const daughters = [amount, ...sites, ...routes, ...timings, ...bounds];
@@ -551,7 +568,10 @@ function phaseReading(part: PhaseExtent, synsem: HpsgSynsem, previous?: HpsgSyns
   if (!groupedAlternative && part.alternatives?.some(link => !synsem.cont.eventSelections?.some(event =>
       event.start < link.span.start && event.end > link.span.end))) return false;
   if (wanted) {
-    if (!dose || dose.unit !== wanted.unit || dose.value !== wanted.value || dose.comparator !== wanted.comparator ||
+    const resolved = dose && part.reference && !wanted.unit && continuedMeasureSource(dose);
+    if (!dose || (dose.unit !== wanted.unit || !wanted.unit && dose.unresolvedAmount !== wanted.unresolvedAmount) &&
+        (!resolved || !wanted.actionBinding || resolved.local.actionBinding?.argument !== wanted.actionBinding.argument) ||
+        dose.value !== wanted.value || dose.comparator !== wanted.comparator ||
         !equalStructuredValues(dose.range, wanted.range) || !ranges?.length ||
         !ranges.every(r => (synsem.valence.temporal?.doseRanges ?? governor.valence.temporal?.doseRanges)?.some(a => a.start === r.start && a.end === r.end))) return false;
   } else if (dose !== previous?.head.dose || synsem.valence.site !== previous?.valence.site ||
@@ -1039,6 +1059,10 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
       alternativesAt = undefined;
     }
   }
+  // Distinct Amounts over one extent remain different if the original
+  // Method can take both. Only its real registered join can exclude one.
+  const admitsReferencedMeasure = adjacent && context.clinicalCache.scalarTimeReference
+    ? (method: HpsgSign, dose: HpsgSign) => !!registeredNativeDaughter(adjacent, context, method, dose) : undefined;
   let opening: ReturnType<typeof openingPositions>;
   for (let i = 0; i <= links.length; i++) {
     const previous = links[i - 1], start = previous?.span.end ?? scopeStart, end = links[i]?.span.start ?? context.limit;
@@ -1048,7 +1072,7 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
     const marker = i === alternativesAt && starts[start]?.length === 1 ? starts[start]?.[0].sign : undefined;
     const prefix = marker?.type === "connector-sign" && !openScope(marker) && !Object.keys(marker.synsem.cont).length &&
       !Object.keys(marker.synsem.valence).length && !Object.keys(marker.synsem.head).length ? marker : undefined;
-    let part = phaseExtent(starts, prefix?.span.end ?? start, end, i === links.length, parallel, dated);
+    let part = phaseExtent(starts, prefix?.span.end ?? start, end, i === links.length, parallel, dated, admitsReferencedMeasure);
     if (dated) {
       if (part && prefix) part = { ...part, start, prefix };
       if (!part || !closedPointPhase(part) || !part.bounds.some(sign => sign.synsem.head.schedule?.boundsStart) ||
@@ -1170,7 +1194,7 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
     // A plain Calendar following the reference filters every position
     // of the adjusted dose. Keep the actual shared-adjunct derivation.
     // A separate cadence or weekday choice still competes locally.
-    if (end > at && !tail.weekdayChoice && parts[parts.length - 2].replacement &&
+    if (end > at && !tail.weekdayChoice && parts[parts.length - 2]?.replacement &&
         tail.amount?.span.end === tail.reference.span.start &&
         starts[at]?.some(d => isCalendarGovernor(d.sign?.synsem.cont.eventSyntax))) {
       for (let i = tail.start; i < at; i++) {
@@ -1348,7 +1372,10 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
   // the same qualified phase production as a linked phase. Its outer
   // boundary is closed only when that original proof owns the need.
   const localNeed = single ? parts[0].need : undefined;
-  if (scopeStart && !pointOnly && !localNeed) return;
+  const localMeasuredReference = boundTailReference && !!tail.amount &&
+    !!tail.amount.synsem.head.dose?.actionBinding && !tail.amount.synsem.head.dose.unit &&
+    !!previousTimeOfAmount(tail.amount.synsem.head.dose.actionBinding.argument);
+  if (scopeStart && !pointOnly && !localNeed && !localMeasuredReference) return;
   if (alternativesAt !== undefined && (!pointOnly || localChoice || counted)) return;
   // Each alternative or administration can close its own temporal
   // coordination before it participates in any higher-scope relation.
@@ -2602,9 +2629,11 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
   // the selected temporal arguments together. The resulting complete
   // member still has to own every source; one lexical Time shape is not
   // a prerequisite for a valid mixed temporal group.
-  if (single && (!pointOnly && !localNeed || localChoice || counted || parts[0].modifier || parts[0].onset ||
+  const unresolvedReference = single && boundTailReference && tail.amount && !tail.amount.synsem.head.dose?.unit &&
+    tail.timings.length === 1 && tail.timings[0] === tail.reference;
+  if (single && (!pointOnly && !localNeed && !unresolvedReference || localChoice || counted || parts[0].modifier || parts[0].onset ||
       parts[0].openNeed || parts[0].terminalGuard || !unambiguousTemporalRoles(parts[0]) ||
-      !localSelection && !closedTemporalGroup(parts[0]))) return;
+      !localSelection && !unresolvedReference && !closedTemporalGroup(parts[0]))) return;
   const conflict = dependent ? conflictingTarget(starts, parts, context.limit) : undefined;
   // An explicit Then keeps its original boundary. Continuation Time
   // resolves on the complete ordered links, so it need not copy every
@@ -2667,7 +2696,7 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
       // Conjuncts can share a trailing Time. Every right-hand marked prefix
       // and every complete left prefix can still take that actual adjunct.
       if (until[start] !== undefined && end > until[start] || from[end] !== undefined && start < from[end]) return false;
-      if (scope[end] && (start === 0 || start === links[links.length - 1].span.start)) return true;
+      if (scope[end] && (start === 0 || start === links[links.length - 1]?.span.start)) return true;
       if (parallel) return end <= localEnd[start] || start === 0 || !!markedEnd[start];
       return end <= localEnd[start] || !local && (markedEnd[start] === end || !!joins[start]?.has(end));
     },
@@ -2736,6 +2765,8 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
         const course = root.synsem.cont.utterance, part = parts[0];
         if (course && (course.pending || course.links.length || course.adjuncts?.length || course.members.length !== 1)) return false;
         const recipient = course?.members[0].synsem ?? root.synsem;
+        if (unresolvedReference && (recipient.head.schedule?.timingReference !== "previous" ||
+            recipient.head.dose?.actionBinding?.argument !== part.amount?.synsem.head.dose?.actionBinding?.argument)) return false;
         return phaseReading(part, recipient) && (!localNeed || ownsSealedIndication(localNeed, recipient));
       }
       const course = root.synsem.cont.utterance;
@@ -3023,7 +3054,7 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
   });
   const product = selected?.span.end === context.limit &&
     (admitted === selected.synsem || domain.owns(selected)) ? selected : undefined;
-  if (single && !product) return;
+  if (!product && (single || parts.some(p => p.amount && !p.amount.synsem.head.dose?.unit))) return;
   if (parts.some(part => part.terminalGuard || part.modifier) && !product) return;
   // A distinct typed predicate first requires a complete native proof.
   // A missing or competing local witness must not narrow ordinary scope.

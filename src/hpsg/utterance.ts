@@ -87,7 +87,7 @@ import { selectCalendarRestriction } from "./calendar-restriction";
 import { eventAlternativeScheduleProjections } from "../event-alternatives";
 import { remainingDosePositions, selectHpsgClauseDefaults } from "./defaults";
 import { singleClockTargetDomain, measuredWeekdayPoint, separateClockRestrictions, targetSelectsClock, timingCodeFrequency, dailyEventCountConflict, namedDailyEventCount } from "../timing-summary";
-import { guardConsequentPrefixAt, terminalClockStop, coordinationConnectorKind, parseClockToken, INSTRUCTION_NOMINAL_ARTICLES, SITE_DISPLAY_FILLERS, MEDICATION_OBJECT_FILLERS, normalizeTokenLower, MEAL_TIMING_BY_RELATION, TIMING_ANAPHORA_PHRASES, clockOperandEndsAt, CLOCK_LEAD_TOKENS, isPerDoseMarker } from "./lexical-classes";
+import { guardConsequentPrefixAt, terminalClockStop, coordinationConnectorKind, parseClockToken, INSTRUCTION_NOMINAL_ARTICLES, SITE_DISPLAY_FILLERS, MEDICATION_OBJECT_FILLERS, normalizeTokenLower, MEAL_TIMING_BY_RELATION, previousTimeConcept, clockOperandEndsAt, CLOCK_LEAD_TOKENS, isPerDoseMarker } from "./lexical-classes";
 
 const clauseMembers = new WeakMap<HpsgSign, HpsgUtteranceMember>();
 // Meaning stays in the typed link. This map retains its actual lexical daughter
@@ -5331,7 +5331,7 @@ function previousTimeEvent(target: HpsgSynsem): HpsgEventSelection | undefined {
         event.instruction?.attachment !== "administration") continue;
     const argument = event.arguments[0];
     if (argument.role === AdviceArgumentRole.Time && argument.relation === AdviceRelation.On &&
-        argument.conceptId && TIMING_ANAPHORA_PHRASES.some(parts => parts.length === 1 && parts[0] === argument.conceptId) &&
+        previousTimeConcept(argument.conceptId) &&
         event.owner.args.indexOf(argument) >= 0 && event.owner === inheritedTimeOwner(target)) return event;
   }
   return undefined;
@@ -5371,10 +5371,18 @@ function weeklyPositionTime(
     administrationHeadCompatible(target, source);
 }
 
+type ContinuedMeasure = NonNullable<HpsgSynsem["head"]["dose"]>;
+const continuedMeasureSources = new WeakMap<ContinuedMeasure,
+  { local: ContinuedMeasure; prior: ContinuedMeasure; reference: HpsgSynsem["head"]["schedule"] }>();
+/** Source identity of the original local scalar before reference resolution. */
+export function continuedMeasureSource(dose: ContinuedMeasure) {
+  return continuedMeasureSources.get(dose);
+}
+
 /** A repeated measured Action can select the unit of the same medication
  * when its explicit Time reference resolves to one preceding administration.
  * Its local Amount, comparison, lexical span and Action remain its own. */
-function selectContinuationUnit(target: HpsgUtteranceMember, source: HpsgSynsem): HpsgUtteranceMember {
+function selectContinuationUnit(target: HpsgUtteranceMember, source: HpsgSynsem, reference: HpsgSynsem["head"]["schedule"]): HpsgUtteranceMember {
   const next = target.synsem, dose = next.head.dose, prior = source.head.dose, binding = dose?.actionBinding;
   const method = next.head.method, previous = source.head.method;
   if (!dose || dose.unit || dose.defaulted || dose.clinicalQuantity || dose.unresolvedAmount ||
@@ -5403,6 +5411,7 @@ function selectContinuationUnit(target: HpsgUtteranceMember, source: HpsgSynsem)
   if (frame.args.indexOf(selected) < 0) return target;
   const amount = share ? { ...dose, unit: prior.unit, actionBinding: { ...binding, frame, argument: selected } }
     : { ...dose, unresolvedAmount: "missing-unit" as const };
+  continuedMeasureSources.set(amount, { local: dose, prior, reference });
   const actions = next.valence.instructionActions!.slice();
   actions[actions.indexOf(current)] = frame;
   const amounts = next.valence.instructionAmounts?.map(value => value.dose === dose ? { ...value, dose: amount } : value);
@@ -6001,7 +6010,7 @@ function closeContinuationTime(value: HpsgUtterance, context: HpsgClauseContext,
       let selected = shareSchedule(target, whole ?? donor, whole ? [...CADENCE, ...CONTINUATION_TIME] : CONTINUATION_TIME, context);
       if (selected === target) continue;
       if (reference && common && phases.get(donor.phase)!.length === 1)
-        selected = selectContinuationUnit(selected, donor.synsem);
+        selected = selectContinuationUnit(selected, donor.synsem, schedule);
       if (weekdays) selected = shareSchedule(selected, weekdays, ["dayOfWeek"], context);
       // Finish the deferred count only when this successor has no
       // independent frequency or calendar of its own.

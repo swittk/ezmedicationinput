@@ -38,7 +38,7 @@ import { getRouteMeaning, getDayOfWeekMeaning } from "../../lexer/meaning";
 import { registeredMedicationMaterialReference, hasAdviceArgumentFacts } from "../../advice";
 import { selectNativeAdditionalInstruction } from "../instruction-wording";
 import { LexKind } from "../../lexer/token-types";
-import { governedScalarTime, organRestatedAfterAmount } from "../../instruction-action-parser";
+import { governedScalarTime, organRestatedAfterAmount, previousTimeOfAmount } from "../../instruction-action-parser";
 import { Token } from "../../parser-state";
 import { resolveBodySiteLexemeMeaning } from "../../body-site-grammar";
 import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, RouteCode, type AdviceArgument, type AdviceFrame, type ParseOptions } from "../../types";
@@ -1861,6 +1861,7 @@ export function selectedDoseArgumentBinding(
     dose.comparator === action.dose?.comparator && equalStructuredValues(dose.range, action.dose?.range);
   if (preparedTheme) return { ...dose, attachmentClass: action.dose!.attachmentClass, actionBinding: binding };
   if (complement && binding?.argument === complement.argument) {
+    if (!dose.unit && previousTimeOfAmount(binding.argument)) context.clinicalCache.scalarTimeReference = true;
     // The numeric realization of a dependent administration inherits its
     // local license. A preparation's Amount instead remains available to
     // the prepared-use binder, which selects its consuming administration.

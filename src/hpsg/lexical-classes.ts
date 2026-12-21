@@ -561,6 +561,21 @@ export const TIMING_ANAPHORA_PHRASES =
   source.timingAnaphoraPhrases.map(parts => [...parts])
     .sort((left, right) => right.length - left.length);
 
+/** Source matching for the original anaphoric Time daughter, shared with
+ * its lexical argument selector. No antecedent is resolved here. */
+export function matchesTimingAnaphora(tokens: readonly LexToken[], start: number, limit: number,
+  parts: readonly string[]): boolean {
+  if (start + parts.length > limit) return false;
+  for (let i = 0; i < parts.length; i++)
+    if (normalizeTokenLower(tokens[start + i]) !== parts[i]) return false;
+  return true;
+}
+
+/** A declared Time nominal can explicitly select a preceding phase. */
+export function previousTimeConcept(id: string | undefined): boolean {
+  return !!id && TIMING_ANAPHORA_PHRASES.some(parts => parts.length === 1 && parts[0] === id);
+}
+
 export const CLOCK_LEAD_TOKENS = setOf(source.clockLeadTokens);
 export const EVENT_OFFSET_UNRESOLVED_CONNECTORS = setOf(source.eventOffsetUnresolvedConnectors);
 export const ACTIVITY_NOMINAL_RESTRICTORS = setOf(source.activityNominalRestrictors);
