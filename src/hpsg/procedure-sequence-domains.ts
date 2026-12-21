@@ -1276,6 +1276,14 @@ function overtTimedConsumption(action: AdviceFrame): boolean {
   return true;
 }
 
+function exactPreparedClock(sign: HpsgSign) {
+  const timing = sign.synsem.head.schedule, clocks = sign.synsem.valence.temporal?.clocks;
+  if (sign.type === "schedule-sign" && timing?.timeOfDay?.length === 1 && clocks?.length === 1 &&
+      clocks[0].values.length === 1 && clocks[0].values[0] === timing.timeOfDay[0] &&
+      onlyProcedureSourceFields(timing, ["timeOfDay", "sourceRanges"]) && timing.sourceRanges?.length === 1)
+    return clocks[0];
+}
+
 function ownsPreparedTiming(time: HpsgSign, reading: HpsgSynsem): boolean {
   const expected = time.synsem.head.schedule, actual = reading.head.schedule;
   return !!(expected?.sourceRanges?.length && actual && Object.keys(expected).every(key => {
@@ -1358,6 +1366,7 @@ function preparedTransfer(context: HpsgClauseContext, starts: Inventory, leading
   };
   let row = starts[preparation.span.end], sequence = sole(row, then);
   let priorCadence: HpsgSign | undefined;
+  let priorClock: HpsgSign | undefined;
   // The preparer's own declared cadence is part of the original source
   // argument before Then. Close it on the same Amount rather than
   // testing the marker against the shorter untimed lexical view.
@@ -1393,21 +1402,48 @@ function preparedTransfer(context: HpsgClauseContext, starts: Inventory, leading
   // overt conjunction. Keep the longer Amount on the preparer's
   // side of that link and retain the authored token in the chart.
   if (sequence) {
-    const next = preparation.span.end + 1;
+    const preparationEnd = preparation.span.end, next = preparationEnd + 1;
     const inner = next < sequence.span.end ? programLink(starts[next]) : undefined;
     if (inner?.span.end === sequence.span.end || sequence.synsem.cont.instructionRelationMarkers?.[0].implicit &&
         next === sequence.span.end && starts[next]?.some(d => d.sign?.synsem.cont.coordinationMarker?.coordination === "conjunction")) {
       const token = preparation.tokens.find(t => t.sourceStart === binding.argument.span?.start);
       const amount = token && sole(starts[token.index], s => s.type === "dose-sign" &&
-        s.span.end === preparation.span.end && s.synsem.head.dose?.actionBinding?.argument === binding.argument);
+        s.span.end === preparationEnd && s.synsem.head.dose?.actionBinding?.argument === binding.argument);
       const dotted = token && amount && sole(starts[token.index], s => s.type === "dose-sign" &&
         s.span.end === next && !s.synsem.head.dose?.actionBinding && selectedUnitPeriod(s, dose.unit,
-          context.tokens[preparation.span.end - 1].sourceEnd, context.tokens[next - 1].sourceEnd));
+          context.tokens[preparationEnd - 1].sourceEnd, context.tokens[next - 1].sourceEnd));
       if (dotted && equalStructuredValues(dotted.synsem.head.dose,
           { ...amount.synsem.head.dose, actionBinding: undefined })) {
         extendedAmount = dotted;
         row = starts[next];
         sequence = inner;
+      }
+    }
+  }
+  if (!sequence && adjacent && !binding.administration && !preparation.synsem.head.schedule) {
+    // Keep the preparer's authored Clock distinct from the recipient's. Both
+    // original timed heads must close before a prepared Dose can cross Then.
+    const time = sole(row, sign => !!exactPreparedClock(sign));
+    const edge = time && sole(starts[time.span.end], sign => then(sign) &&
+      !sign.synsem.cont.instructionRelationMarkers![0].implicit);
+    const recipient = edge && selectedPreparedMethod(starts, edge.span.end);
+    const owner = recipient?.synsem.valence.instructionActions?.[0];
+    const successor = recipient && sole(starts[recipient.span.end], sign => !!exactPreparedClock(sign));
+    const clock = time && exactPreparedClock(time);
+    if (clock && time && edge && owner && successor && owner.predicate.semanticClass === "ingest" &&
+        owner.args.length === 1 && owner.args[0].role === AdviceArgumentRole.Time &&
+        owner.args[0].normalized === exactPreparedClock(successor)!.values[0] &&
+        preparer.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.normalized === clock.values[0] &&
+          arg.span && clock.sourceRange.start <= arg.span.start && arg.span.end === clock.sourceRange.end)) {
+      const local = orderedRightOperands(adjacent, context, "port").combine(preparation, time);
+      const actual = local?.synsem.head.dose?.actionBinding;
+      if (local && !local.warnings?.length && actual && !actual.administration &&
+          actual.argument === binding.argument && selectedActionOrigin(actual.frame) === preparer &&
+          selectedDirectiveClosure(local).closed && ownsPreparedTiming(time, local.synsem)) {
+        preparation = local;
+        priorClock = time;
+        row = starts[time.span.end];
+        sequence = edge;
       }
     }
   }
@@ -1420,7 +1456,7 @@ function preparedTransfer(context: HpsgClauseContext, starts: Inventory, leading
   if (preparer.force !== AdviceForce.Sequence || preparer.polarity || preparer.modality ||
       consumer.force !== AdviceForce.Sequence || consumer.polarity || consumer.modality ||
       consumer.span.start !== context.tokens[head.span.start].sourceStart || head.synsem.head.method?.supportVerb) return;
-  return { preparation, dose, binding, preparer, edge, sequence, head, consumer, extendedAmount, priorCadence };
+  return { preparation, dose, binding, preparer, edge, sequence, head, consumer, extendedAmount, priorCadence, priorClock };
 }
 
 /** A postposed argument sees the complete prepared recipient. Its
@@ -2703,7 +2739,7 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
 
   function selectedMember(transfer: NonNullable<ReturnType<typeof preparedTransfer>>, at: number,
     delimiter: HpsgSign | undefined) {
-    const { preparation, binding, preparer, edge, sequence, head, consumer } = transfer;
+    const { preparation, binding, preparer, edge, sequence, head, consumer, priorClock } = transfer;
     // A distinct measured recipient selects its own overt Amount. The
     // preparer's Amount remains an argument of the preparer alone.
     const amount = consumer.args.find(a => a.role === AdviceArgumentRole.Amount);
@@ -2783,17 +2819,23 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
       const localQuantity = !localAmount && !!local.dose?.unit && sign.span.end <= preparation.span.end &&
         preparer.args.some(arg => {
           const span = arg.span;
-          if (!span || !selectedMeasuredComplement(preparer, arg, local.dose!)) return false;
+          const materialDestination = priorClock && arg.role === AdviceArgumentRole.Destination &&
+            arg.relation === AdviceRelation.In && arg.quantity?.value === local.dose!.value &&
+            arg.quantity?.unit === local.dose!.unit && !arg.quantity?.range && !local.dose!.range;
+          if (!span || !materialDestination && !selectedMeasuredComplement(preparer, arg, local.dose!)) return false;
           const first = sign.tokens[0].sourceStart, last = sign.tokens[sign.tokens.length - 1].sourceEnd;
           if (first < span.start || last > span.end) return false;
-          if ((measured || implicitAmount) && arg.role === AdviceArgumentRole.Substance &&
+          if ((measured || implicitAmount || priorClock) &&
+              (arg.role === AdviceArgumentRole.Substance || materialDestination) &&
               arg.relation === AdviceRelation.In && first === span.start) return true;
           return binding.preparation === "theme" && sign.type === "dose-sign" &&
             (first === span.start || last === span.end) &&
             (arg === binding.argument || arg.role === AdviceArgumentRole.Substance &&
               arg.relation === AdviceRelation.With && !!binding.argument.span && span.start >= binding.argument.span.end);
         });
-      if (local.schedule && (pos < suffixStart || !preparedTimeOperand(sign)) ||
+      const ownedPrepClock = priorClock && priorClock.span.start <= pos && sign.span.end === priorClock.span.end &&
+        exactPreparedClock(sign)?.values[0] === exactPreparedClock(priorClock)!.values[0];
+      if (local.schedule && !ownedPrepClock && (pos < suffixStart || !preparedTimeOperand(sign)) ||
           local.dose?.unit && !localInstrument && !localQuantity && sign !== measured && (!localAmount || localAmount.argument !== binding.argument ||
           selectedActionOrigin(localAmount.frame) !== preparer) ||
           valence.prn || valence.instructionCondition || valence.instructionReferences?.length ||
@@ -2828,6 +2870,13 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
           sem.nonlocal?.scopeRequirements?.length) return true;
       const receipt = { start: leading, end: at, preparer, consumer, binding, edge, measured, route: selectedRoute, times, need };
       if (!ownsPreparedProcedure(sem, receipt)) return true;
+      if (priorClock) {
+        const clock = exactPreparedClock(priorClock)!;
+        if (!sem.valence.instructionActions![0].args.some(arg => arg.role === AdviceArgumentRole.Time &&
+              arg.normalized === clock.values[0] && arg.span && clock.sourceRange.start <= arg.span.start &&
+              arg.span.end <= clock.sourceRange.end) ||
+            !times.some(time => time.span.start >= head.span.end && !!exactPreparedClock(time))) return true;
+      }
       const prior = selection.current;
       if (prior && !equalSynsemMeaning(prior.sign.synsem, sem)) return false;
       if (!prior || option.score > prior.sign.score) selection.current = { sign: option, receipt };
