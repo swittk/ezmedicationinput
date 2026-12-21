@@ -46,7 +46,9 @@ it("keeps the two medication owners in each complete sentence, including a diffe
   const parsed = parseSig(same + " " + other);
   expect(parsed.meta.leftoverText).toBeFalsy();
   for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
-    const rows = importCanonicalCourse(JSON.parse(JSON.stringify(input))).stages.flatMap(stage => stage.administrations);
+    const { stages } = importCanonicalCourse(JSON.parse(JSON.stringify(input)));
+    const rows: typeof stages[number]["administrations"] = [];
+    for (const stage of stages) rows.push(...stage.administrations);
     expect(rows.map(row => [row.amounts?.[0].quantity?.value, row.amounts?.[0].quantity?.unit, !!row.asNeeded,
       row.additionalInstructions?.some(i => i.text === note) ?? false])).toEqual([
       [1, "tab", false, false], [2, "tab", true, true],
