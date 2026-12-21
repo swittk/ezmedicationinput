@@ -11129,10 +11129,19 @@ function completeSelectedProcedureCoordination(
   // antecedent without introducing a separate condition scope.
   // An explicit conjunction can also introduce a disjunction whose
   // predicate selects the timed Repeat alone, leaving its peer independent.
+  // A complete optional elapsed Repeat may already own a separate
+  // coordinated procedure. The original Call edge remains inside the
+  // right operand; only the preceding measured dose's comma discharges.
+  const modalPeer = actions?.length === 2 ? actions[1] : undefined;
+  const peerNominal = modalPeer?.args.length === 1 ? modalPeer.args[0] : undefined;
+  const modalPair = first && modalRepeat(first) && elapsedRepeatHead(first) && !b.head.dose &&
+    modalPeer && isFollowUpAction(modalPeer) && peerNominal?.span &&
+    (peerNominal.conceptId || peerNominal.coding?.code) &&
+    modalPeer.span.end === conditionInputToken(procedure.tokens, procedure.tokens.length - 1)?.sourceEnd;
   const coordinated = local || (scopes?.length
     ? !marker!.implicit && first && scopes.length === 1 && predicateSelectsRepeat(first, scopes[0].condition) &&
       timedRepeatWithProcedure(b)
-    : (!marker!.implicit || first && nominalRepeat(first)) && timedRepeatWithProcedure(b, true));
+    : (!marker!.implicit || first && (nominalRepeat(first) || modalPair)) && timedRepeatWithProcedure(b, true));
   // A complete predicate can license the same measured dependency
   // without an interval. Use its actual selected action, also when
   // the right side coordinates a distinct procedure with the Repeat.
