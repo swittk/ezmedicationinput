@@ -5901,16 +5901,36 @@ export function selectedWarningSite(frame: AdviceFrame): AdviceArgument | undefi
   return directive?.explicit && directive.safetyScopeTarget ? site : undefined;
 }
 
+function directAvoidanceArgument(frame: AdviceFrame, argument: AdviceArgument, end: number, acceptsActivity: boolean,
+  relation?: AdviceRelation):
+  AdviceArgument | undefined {
+  if (frame.force === AdviceForce.Warning && frame.predicate.semanticClass === "avoidance" &&
+      !frame.polarity && !frame.modality && (!frame.relation || frame.relation === relation) &&
+      !argument.relation && !argument.quantity && argument.span &&
+      argument.span.start > frame.span.start && argument.span.end === end &&
+      (argument.role === AdviceArgumentRole.Site || argument.role === AdviceArgumentRole.Substance ||
+        acceptsActivity && argument.role === AdviceArgumentRole.Activity)) return argument;
+}
+
 /** An affirmative avoidance predicate owns its direct Site or Substance
  * and, for a local relative adjunct, its direct Activity. The nominal is
  * not a Site or dose of a coordinated independent administration. */
 export function directAvoidanceNominal(frame: AdviceFrame, acceptsActivity = false): AdviceArgument | undefined {
-  if (frame.force !== AdviceForce.Warning || frame.predicate.semanticClass !== "avoidance" ||
-      frame.polarity || frame.modality || frame.relation || frame.args.length !== 1) return;
-  const arg = frame.args[0];
-  if (!arg.relation && !arg.quantity && arg.span && arg.span.start > frame.span.start && arg.span.end === frame.span.end &&
-      (arg.role === AdviceArgumentRole.Site || arg.role === AdviceArgumentRole.Substance ||
-        acceptsActivity && arg.role === AdviceArgumentRole.Activity)) return arg;
+  if (frame.args.length === 1)
+    return directAvoidanceArgument(frame, frame.args[0], frame.span.end, acceptsActivity);
+}
+
+/** Use the selected Action's own Duration, not the surrounding time envelope
+ * or the Duration of an independently authored Action. */
+export function selectedBoundedAvoidanceNominal(frame: AdviceFrame): AdviceArgument | undefined {
+  if (frame.args.length !== 2) return;
+  const [nominal, duration] = frame.args;
+  const high = nominal.span?.end;
+  if (high === undefined || duration.role !== AdviceArgumentRole.Duration ||
+      duration.relation && duration.relation !== AdviceRelation.For ||
+      !duration.quantity || !duration.span || duration.span.start < high ||
+      duration.span.start >= duration.span.end || duration.span.end !== frame.span.end) return;
+  return directAvoidanceArgument(frame, nominal, high, false, duration.relation);
 }
 
 /** Selected anatomical complements of a warning stay on that directive;

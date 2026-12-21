@@ -37,7 +37,7 @@ import { procedureMethodInputConstraint, composeProcedureMethodConstraint, pendi
   type ProcedureMethodInputConstraint, type ProcedureAtomConstraint } from "./procedure-method-domains";
 import { independentActionTechnique, composeIndependentActionTechnique, type IndependentActionTechnique } from "./administration-technique";
 import { EventTiming, AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceArgument, type AdviceFrame, type BodySiteSpatialRelation, type FhirCoding, type ParseOptions, type RouteCode, type TextRange } from "../types";
-import { directPreparationNominal, directAvoidanceNominal, selectedMaterialEvent, measuredWithAccompanimentDose, mealCounselAction, standaloneWarningArguments, closedProcedureTimeFrame, selectedLexicalActionDefinition, nominalContainsSelectedAmount, selectedActionDoseArgument, ownsProcedureIndication, selectedArgumentHeads, selectedMaterialAdvice, selectedLocatedMaterialProcedure, inheritedOrderedEvents, selectedActionOccurrences, selectedActionOwnsMethod, lexicalMethodAmountOwner, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, selectsCompleteSite, typedMeasuredSiteArgument, type ExplicitProcedureNominalRoute } from "./action-binding";
+import { directPreparationNominal, directAvoidanceNominal, selectedBoundedAvoidanceNominal, selectedMaterialEvent, measuredWithAccompanimentDose, mealCounselAction, standaloneWarningArguments, closedProcedureTimeFrame, selectedLexicalActionDefinition, nominalContainsSelectedAmount, selectedActionDoseArgument, ownsProcedureIndication, selectedArgumentHeads, selectedMaterialAdvice, selectedLocatedMaterialProcedure, inheritedOrderedEvents, selectedActionOccurrences, selectedActionOwnsMethod, lexicalMethodAmountOwner, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, selectsCompleteSite, typedMeasuredSiteArgument, type ExplicitProcedureNominalRoute } from "./action-binding";
 
 
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction, selectedOpaqueActionEnd, selectedSignedActionContinuations } from "./action-directives";
@@ -1621,6 +1621,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly bareModalAdvice?: true;
   readonly warningPredicateTarget?: true;
   readonly localNominalWarning?: true;
+  readonly closedAvoidanceWarning?: TextRange;
   readonly localMeasuredAdviceTarget?: true;
   /** One selected unsigned peer may discharge its own Time, then receive the shared directive. */
   readonly measuredPeerTime?: true;
@@ -5973,11 +5974,13 @@ function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions, conte
     // A warning with an original direct nominal can take a guard or coordinate
     // with an independently headed action without passing on its force.
     const localCadence = avoidanceObject(frame);
-    const operand = selectedNominal || localCadence ? retainIndependentAdvice(withDirectiveCoordination(source, "ancillary"), true) : source;
+    const bounded = selectedBoundedAvoidanceNominal(frame);
+    const operand = selectedNominal || localCadence || bounded ? retainIndependentAdvice(withDirectiveCoordination(source, "ancillary"), true) : source;
     const target = warningPredicateTarget(operand, selectedNominal || directAvoidanceNominal(frame, true) ? "nominal" : undefined);
     // The very same registered closed Object also licenses its own
     // recurrence. Keep both original ports on this Warning, never a Dose.
-    return localCadence ? procedureCadenceState(target, "owner") : target;
+    return localCadence ? procedureCadenceState(target, "owner") :
+      bounded ? ownedAvoidanceWarning(target, frame.span) : target;
   }
   const value = withDirectiveCoordination(source, "ancillary");
   const original = retainDeclaredSafetyScope(retainIndependentAdvice(retainRegisteredFollowUp(value, followUp), independent),
@@ -6032,6 +6035,11 @@ function warningPredicateTarget(value: ScalarUnificationConstraint, activity?: "
   const key = value.key + "|warning-predicate-target" + (activity ? "|nominal-warning:" + activity : "");
   return { ...value, key, countFreeKey: key, localProcedureScopeTarget: true, warningPredicateTarget: true,
     localNominalWarning: activity === "nominal" || undefined };
+}
+
+function ownedAvoidanceWarning(value: ScalarUnificationConstraint, span: TextRange): ScalarUnificationConstraint {
+  const key = value.key + "|closed-avoidance:" + span.start + ":" + span.end;
+  return { ...value, closedAvoidanceWarning: span, key, countFreeKey: key };
 }
 
 function retainDeclaredSafetyScope(value: ScalarUnificationConstraint, declared: boolean): ScalarUnificationConstraint {
@@ -6497,7 +6505,9 @@ function measuredActionWithIndependentAdvice(a: IndependentActionInput, b: Indep
       !!(b.traits & SIGN_TRAIT_BITS.site) && !(b.traits & SIGN_TRAIT_BITS.dose) &&
       (b.type === "head-complement-phrase" && b.scopeCoordination === "target" && !!(b.traits & SIGN_TRAIT_BITS["administration-head"]) ||
         b.selectedProcedureSite === "closed" && b.siteBoundary && !b.siteBoundary.nonfinite && b.pendingProcedureAdjunctEnd === undefined);
-    if (!site && b.measuredProcedureStep !== "operand") return;
+    const localWarning = b.members === 1 && b.closedAvoidanceWarning && b.directiveCoordination === "ancillary" &&
+      closedPositiveAdvice(b);
+    if (!site && !localWarning && b.measuredProcedureStep !== "operand") return;
     const schema = selectSchema(a.traits, b.traits, undefined, undefined, false);
     if (schema?.construction.kind !== "procedure-sequence" || schema.construction.operation !== "unify") return;
     const traits = site ? a.traits | SIGN_TRAIT_BITS.site | SIGN_TRAIT_BITS.complement : a.traits;

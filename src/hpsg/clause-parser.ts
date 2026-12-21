@@ -69,7 +69,7 @@ import { occurrenceCountLabels } from "../locale-realization";
 import { DURATION_LEAD_TOKENS, OCCURRENCE_COUNT_WORDS, previousTimeConcept } from "./lexical-classes";
 import { FREQUENCY_TIMES_WORDS } from "./timing-lexicon";
 import { selectedSiteOwnerView, opaqueWorkflowArgument, selectsCompleteSite, selectedRelativeClockChoice, publishSelectedActionOccurrences, refineSelectedAction, typedMeasuredSiteArgument, selectedMeasuredAmountNominal, selectedMaterialEvent, measuredWithAccompanimentDose, selectedCalendarArgument as boundTimeArgument } from "./action-binding";
-import { mealCounselAction, independentApplicationChoice, selectedActionLocalDuration, registerIntrinsicActionDirective, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, sourceHasActionOrigin, sourceEventRangeMatches, sourceEventEndsAt, registerPairedMeasuredNominal, isSelectedPairedMeasuredNominal, selectedActionOwnsMethod, unannotatedCoordinatedArgument } from "./action-binding";
+import { selectedBoundedAvoidanceNominal, mealCounselAction, independentApplicationChoice, selectedActionLocalDuration, registerIntrinsicActionDirective, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, sourceHasActionOrigin, sourceEventRangeMatches, sourceEventEndsAt, registerPairedMeasuredNominal, isSelectedPairedMeasuredNominal, selectedActionOwnsMethod, unannotatedCoordinatedArgument } from "./action-binding";
 import { measuredWordingTargets } from "./instruction-wording";
 import { selectedDoseArgumentBinding } from "./rules/core-rules";
 import { selectHpsgClauseDefaults } from "./defaults";
@@ -17053,6 +17053,42 @@ function closedMixedDirectiveSequence(context: HpsgClauseContext, starts: Lexica
   return root;
 }
 
+/** A complete elapsed procedure can be posted directly or selected
+ * by its original Method, Amount, and Duration daughters. The owner's
+ * authored extent only nominates those daughters; it cannot certify them. */
+function selectedElapsedProcedureHead(context: HpsgClauseContext, starts: LexicalBoundaries,
+  start: number, end: number): HpsgSign | undefined {
+  let selected: HpsgSign | undefined;
+  for (const { sign: method } of starts[start] ?? []) {
+    const frame = method?.synsem.valence.instructionActions?.[0];
+    if (!method?.synsem.head.method?.procedureHead || !frame || frame.polarity || frame.modality ||
+        frame.args.length !== 2 || frame.span.end >= context.tokens[end - 1].sourceEnd) continue;
+    const [amount, duration] = frame.args;
+    if (amount.role !== AdviceArgumentRole.Amount || !amount.quantity || !amount.span ||
+        duration.role !== AdviceArgumentRole.Duration || !duration.quantity || !duration.span ||
+        duration.span.end !== frame.span.end) continue;
+    const amountEnd = exactSourceTokenIndex(context.tokens, "ends", amount.span.end) + 1;
+    const durationEnd = exactSourceTokenIndex(context.tokens, "ends", duration.span.end) + 1;
+    if (method.span.end >= amountEnd || amountEnd >= durationEnd ||
+        amount.span.start !== context.tokens[method.span.end].sourceStart ||
+        duration.span.start !== context.tokens[amountEnd].sourceStart) continue;
+    for (const { sign: argument } of starts[method.span.end] ?? []) {
+      if (!argument || argument.span.end !== amountEnd) continue;
+      const measured = witnessedSentenceAmount(context, method, argument, selectedActionOrigin(frame), false);
+      if (!measured) continue;
+      for (const { sign: elapsed } of starts[amountEnd] ?? []) {
+        if (!elapsed || elapsed.type !== "procedure-duration-sign" || elapsed.span.end !== durationEnd) continue;
+        const closed = registeredNativeDaughter(UNIFY_ADJACENT, context, measured, elapsed);
+        if (!closed || closed.synsem.head.schedule || measuredProcedureElapsed(closed) !== duration ||
+            closed.synsem.head.dose?.actionBinding?.argument !== amount) continue;
+        if (selected && !equalSynsemMeaning(selected.synsem, closed.synsem)) return;
+        if (!selected || selected.score < closed.score) selected = closed;
+      }
+    }
+  }
+  return selected;
+}
+
 /** Close an authored independent sentence in its original local grammar.
  * A measured preparation may contribute Material and elapsed Duration;
  * those do not become a foreign receiving administration at a sentence edge. */
@@ -17061,6 +17097,7 @@ function groundedProcedureProducts(context: HpsgClauseContext, starts: LexicalBo
   const { tokens, limit } = context, cuts = authoredSentenceDelimiters(context, starts, true, false, false, localLinks);
   if (!cuts || cuts.length === 1 && cuts[0].span.end === limit) return;
   const parts: HpsgSign[] = [];
+  const boundedWarnings = new Map<number, AdviceFrame>();
   let start = 0, terminal: HpsgSign | undefined;
   for (let i = 0; i <= cuts.length; i++) {
     const edge = cuts[i], end = edge?.span.start ?? limit;
@@ -17070,24 +17107,42 @@ function groundedProcedureProducts(context: HpsgClauseContext, starts: LexicalBo
       break;
     }
     let at = start, body: HpsgSign | undefined, pending: HpsgSign | undefined;
+    let selectedAmount: AdviceArgument | undefined;
+    function exactWarning(sign: HpsgSign, act: AdviceFrame) {
+      return !!selectedBoundedAvoidanceNominal(act) &&
+        !sign.synsem.head.dose && !sign.synsem.head.method && !sign.synsem.head.schedule &&
+        sign.span.end === end;
+    }
+    let warningEnd = false;
+    for (let i = start; i < end && !warningEnd; i++) for (const { sign } of starts[i] ?? []) {
+      const action = sign?.synsem.valence.instructionActions?.[0];
+      if (sign && action && sign.synsem.valence.instructionActions!.length === 1 && exactWarning(sign, action)) {
+        warningEnd = true;
+        break;
+      }
+    }
+    const elapsed = warningEnd ? selectedElapsedProcedureHead(context, starts, start, end) : undefined;
     const owners = new Set<AdviceFrame>();
     while (at < end) {
       let part: HpsgSign | undefined, owner: AdviceFrame | undefined;
-      for (const { sign: lexical } of starts[at] ?? []) {
+      for (const { sign: lexical } of at === start && elapsed ? [...(starts[at] ?? []), { sign: elapsed }] : starts[at] ?? []) {
         if (!lexical || lexical.span.end > end || lexical.warnings?.length) continue;
         const filled = lexical.selectedScheduleDaughters?.length
           ? dischargeNominatedSchedules(context, starts, lexical) : undefined;
         const sign = filled?.local ?? lexical;
         const { head, valence, cont, nonlocal } = sign.synsem;
         const act = valence.instructionActions?.[0], binding = head.dose?.actionBinding;
+        const localWarning = body && act && exactWarning(sign, act);
+        const localMeasured = warningEnd && !body && !!head.dose && binding && !binding.preparation &&
+          !valence.prn && measuredProcedureElapsed(sign)?.span?.end === act?.span.end;
         if (!act || valence.instructionActions?.length !== 1 || act.polarity || act.modality ||
-            act.force !== AdviceForce.Sequence || !frameActionDefinition(act, context.options)?.procedural ||
+            !localWarning && (act.force !== AdviceForce.Sequence || !frameActionDefinition(act, context.options)?.procedural) ||
             act.span.start !== tokens[at].sourceStart || act.span.end !== tokens[sign.span.end - 1].sourceEnd ||
             sign.consumedTokenIndices.length !== sign.span.end - at || head.schedule && !filled || head.method?.doseReference ||
             valence.instructionReferences?.length || valence.instructionCondition || valence.prn || valence.patientInstruction ||
             cont.utterance || cont.guard || cont.condition || cont.coordinationMarker ||
             nonlocal?.scopeRequirements?.length || !selectedDirectiveClosure(sign).closed ||
-            head.dose && (!binding || binding.preparation !== "amount" || binding.administration ||
+            head.dose && !localMeasured && (!binding || binding.preparation !== "amount" || binding.administration ||
               selectedActionOrigin(binding.frame) !== selectedActionOrigin(act) ||
               act.args.indexOf(binding.argument) < 0)) continue;
         if (part && (!equalStructuredValues(part.synsem, sign.synsem) || part.span.end !== sign.span.end)) return;
@@ -17096,8 +17151,24 @@ function groundedProcedureProducts(context: HpsgClauseContext, starts: LexicalBo
       }
       if (!part || !owner) return;
       owners.add(owner);
-      if (!body) body = part;
+      if (!body) {
+        body = part;
+        selectedAmount = part.synsem.head.dose?.actionBinding?.argument;
+      }
       else {
+        const action = part.synsem.valence.instructionActions![0];
+        if (exactWarning(part, action)) {
+          if (!selectedAmount || !body.synsem.valence.instructionActions?.length || !body.synsem.head.dose) return;
+          const right = pending ? registeredNativeDaughter(UNIFY_ADJACENT, context, pending, part) : part;
+          const joined = right && registeredNativeDaughter(UNIFY_ADJACENT, context, body, right);
+          const actions = joined?.synsem.valence.instructionActions;
+          if (!joined || joined.synsem.head.dose?.actionBinding?.argument !== selectedAmount ||
+              !actions || actions[actions.length - 1] !== action) return;
+          body = joined;
+          boundedWarnings.set(parts.length, action);
+          at = end;
+          break;
+        }
         if (!pending) return;
         if (localLinks.has(pending)) {
           // Only an actual, independently closed measured material can own
@@ -17110,16 +17181,34 @@ function groundedProcedureProducts(context: HpsgClauseContext, starts: LexicalBo
           localLinks.delete(pending);
         }
         const linked = registeredNativeDaughter(UNIFY_ADJACENT, context, body, pending);
-        body = linked && registeredNativeDaughter(UNIFY_ADJACENT, context, linked, part);
-        if (!body) return;
+        const preceding = linked && registeredNativeDaughter(UNIFY_ADJACENT, context, linked, part);
+        if (warningEnd && selectedAmount) {
+          // The same authored link has two ordinary attachment orders.
+          // Compare successful receivers, without suppressing another local meaning.
+          const right = registeredNativeDaughter(UNIFY_ADJACENT, context, pending, part);
+          const following = right && registeredNativeDaughter(UNIFY_ADJACENT, context, body, right);
+          if (preceding && following && !equalSynsemMeaning(preceding.synsem, following.synsem)) return;
+          body = preceding ?? following;
+          if (!body || body.synsem.head.dose?.actionBinding?.argument !== selectedAmount) return;
+        } else {
+          if (!preceding) return;
+          body = preceding;
+        }
       }
       at = part.span.end;
       if (at < end) {
-        const link = alignedSequenceLink(starts, at);
-        if (link?.synsem.cont.instructionRelationMarkers?.[0].implicit) return;
-        if (!link || link.span.end >= end) return;
+        const row = starts[at];
+        const implicit = warningEnd && selectedAmount ? sole(row, implicitSequenceDelimiter) : undefined;
+        const coincident = implicit && row?.every(({ sign }) => sign === implicit ||
+          sign?.type === "event-coordinator-sign" && sign.span.end === implicit.span.end);
+        const link = alignedSequenceLink(starts, at) ?? (coincident ? implicit : undefined);
+        if (link && link.span.end >= end) return;
+        if (link?.synsem.cont.instructionRelationMarkers?.[0].implicit || !link) {
+          if (!warningEnd || !selectedAmount || !(starts[link?.span.end ?? at] ?? []).some(({ sign }) =>
+              sign && sign.synsem.valence.instructionActions?.length === 1 && exactWarning(sign, sign.synsem.valence.instructionActions[0]))) return;
+        }
         pending = link;
-        at = link.span.end;
+        at = link?.span.end ?? at;
       }
     }
     if (!body || body.span.start !== start || body.span.end !== end ||
@@ -17137,11 +17226,26 @@ function groundedProcedureProducts(context: HpsgClauseContext, starts: LexicalBo
     start = edge?.span.end ?? limit;
   }
   if (parts.length < 2 || localLinks.size) return;
-  const combined = joinIndependentOperands(parts, (left, i, right) => {
+  const combined = joinIndependentOperands(boundedWarnings.size ? parts.slice() : parts, (left, i, right) => {
     const marked = registeredNativeDaughter(UTTERANCE_RULE, context, cuts[i - 1], right);
     return marked && registeredNativeDaughter(UTTERANCE_RULE, context, left, marked);
   });
-  return combined && terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, combined, terminal) : combined;
+  const result = combined && terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, combined, terminal) : combined;
+  if (!boundedWarnings.size) return result;
+  const members = result?.synsem.cont.utterance?.members;
+  if (!members || members.length !== parts.length) return;
+  for (const [index, warning] of boundedWarnings) {
+    const local = parts[index], actual = members[index];
+    const expected = local.synsem.valence.instructionActions, retained = actual.synsem.valence.instructionActions;
+    if (!expected || !retained || expected.length !== retained.length ||
+        actual.sourceRange.start !== local.tokens[0].sourceStart ||
+        actual.sourceRange.end !== (terminal && index === parts.length - 1 ?
+          terminal.tokens[terminal.tokens.length - 1].sourceEnd : local.tokens[local.tokens.length - 1].sourceEnd) ||
+        actual.synsem.head.dose?.actionBinding?.argument !== local.synsem.head.dose?.actionBinding?.argument ||
+        retained[retained.length - 1] !== warning) return;
+    for (let i = 0; i < expected.length; i++) if (retained[i] !== expected[i]) return;
+  }
+  return result;
 }
 
 /** Nominate the original typed Time after the last signed Action. The
