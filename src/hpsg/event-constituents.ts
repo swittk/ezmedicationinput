@@ -200,6 +200,14 @@ export interface HpsgEventSelection {
   /** Proved regimen-governor inheritance survives later phrase composition. */
   inheritedAdministration?: true;
 }
+/** Original direction plus its own measured Event nominal, before any Action binds it. */
+export function unownedQuantifiedDirectionalEvent(event: HpsgEventSelection | undefined): boolean {
+  if (!event || event.kind !== "complement" || event.owner || event.condition || event.initialActivity ||
+      event.daughters.length !== 1) return false;
+  const daughter = event.daughters[0];
+  return !!daughter.quantity && (daughter.relation === AdviceRelation.Before || daughter.relation === AdviceRelation.After);
+}
+
 /** Open valence is visible to the chart and can only be discharged by the event
  * phrase rules. Completed selections retain their daughters through projection. */
 export type HpsgEventSyntax =

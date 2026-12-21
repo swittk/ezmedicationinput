@@ -692,20 +692,20 @@ export function methodLexicalRule(directive?: ActionValenceSelection): HpsgLexic
  * and procedural heads. It retains the actual selected Action and argument. */
 export function directActionNominalSign(
   context: HpsgClauseContext, sign: HpsgSign, actionValence: ActionValenceSelection | undefined,
-  selectedAction: AdviceFrame | undefined, rateMaterial?: AdviceArgument
+  selectedAction: AdviceFrame | undefined, rateMaterial?: AdviceArgument, procedureAmount?: AdviceArgument
 ): HpsgSign | undefined {
   const amountSpan = actionValence?.dose?.actionBinding?.argument.span;
   const nominal = selectedAction && selectedAction.polarity !== AdvicePolarity.Negate
     ? actionValence?.complements.find(complement => {
       const argument = complement.argument;
-      return !argument.relation && !argument.quantity && complement.span &&
+      return !argument.relation && complement.span && (argument === procedureAmount || !argument.quantity &&
         (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme ||
           argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Material ||
           argument.role === AdviceArgumentRole.Container ||
           // A simple Site reference is the head’s own nominal, not a new anatomical target.
           argument.role === AdviceArgumentRole.Site && argument.administrationSiteReference && !argument.components?.length ||
           selectedAction.predicate.semanticClass === "course" && argument.role === AdviceArgumentRole.Activity &&
-            argument.conceptId === "medication-administration") &&
+            argument.conceptId === "medication-administration")) &&
         // The independently licensed Amount remains available to its head.
         (!amountSpan || amountSpan.end <= complement.span.start || complement.span.end <= amountSpan.start) &&
         complement.span.start === context.tokens[sign.span.end]?.sourceStart;

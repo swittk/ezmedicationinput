@@ -42,7 +42,7 @@ import { avoidanceObject, nominalRepeatTarget, administrationMeasure, localAdmin
 import { resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { argumentEventTiming, frameActionDefinition, terminalDirectionalClock } from "../instruction-graph-ownership";
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
-import { alternateNegativeMealNominal, eventComplementCandidatesAt, eventConstituentLexicalRule, lexicalEventComplement, type HpsgEventSelection } from "./event-constituents";
+import { unownedQuantifiedDirectionalEvent, alternateNegativeMealNominal, eventComplementCandidatesAt, eventConstituentLexicalRule, lexicalEventComplement, type HpsgEventSelection } from "./event-constituents";
 import { eventExpressionPartsAt, eventOffsetQuantityAt, licensesTrailingEventOffset, mealRelationFromToken, relatedEventTimingExpression } from "./event-lexicon";
 import { terminalClockStop, parseClockToken, coordinationConnectorKind, EVENT_OFFSET_UNRESOLVED_CONNECTORS, normalizeTokenLower, pairedDoseSiteMarker } from "./lexical-classes";
 import { closesCoordinatedIndication, pendingRepeatIndication, prnNominalOwnsOpaqueRange, prnAt, MEDICATION_PURPOSE_RULE } from "./rules/prn-rules";
@@ -9024,9 +9024,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         !value.members && !value.prn && !value.repeatModifier &&
         (value.eventTail === "whole" || value.localProcedureActivity === "open") &&
         sign.synsem.cont.eventSelections?.length === 1 && fullUnownedEventTail(sign, context)) {
-      const event = sign.synsem.cont.eventSelections[0], daughter = event.daughters.length === 1 && event.daughters[0];
-      const relative = daughter && daughter.quantity &&
-        (daughter.relation === AdviceRelation.Before || daughter.relation === AdviceRelation.After);
+      const event = sign.synsem.cont.eventSelections[0];
+      const relative = unownedQuantifiedDirectionalEvent(event);
       const modifier = withRepeatModifier(value, RepeatFields.Event);
       return relative && pendingRepeatIndication(context, sign.span.end) ? withMeasuredRepeatEvent(modifier, event.source) : modifier;
     }

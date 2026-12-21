@@ -5,18 +5,18 @@ import { isSelectedProductPurpose, preserveSelectedActionOrigin, selectedActionO
 import { mapIntervalUnit } from "../../timing-period";
 import { recurringEventLabels } from "../../locale-realization";
 import { canPlanNativeUnification } from "../native-unification-context";
-import { selectedDirectionalStop, selectDirectEventAnchors, selectEventDaughters } from "../action-scope";
+import { affirmativeSequenceRepeat, selectedDirectionalStop, selectDirectEventAnchors, selectEventDaughters } from "../action-scope";
 import { directActionNominalSign, phaseAdjustmentAt } from "./core-rules";
 import { ingredientUnitPeriod } from "./product-strength";
 import { hasOpenInstructionDirective } from "../action-directives";
 import { intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, otherwiseConditionMarkerAt } from "../constructions";
 import { precedingMedicationAmountEnd, quantityTokenAvailable, plainClinicalNumberAt, doseUnitIndexAfter, dottedDoseUnitAt } from "../quantity-lexicon";
-import { completeNominalCadence, eventComplementCandidatesAt, opaqueNominalWord } from "../event-constituents";
+import { completeNominalCadence, eventComplementCandidatesAt, eventConstituentLexicalRule, opaqueNominalWord, unownedQuantifiedDirectionalEvent } from "../event-constituents";
 import { isMedicationDosageFormConcept } from "../../instruction-concept-terminology";
 import { postposedLimitWeekday, selectedWithholdingDaughter, terminalWithholdingClock } from "./condition-rules";
 import { isFirstAdministrationReference } from "../../instruction-concept-terminology";
 import { isInstructionSeparator, registeredStyleAtSpan } from "./advice-nominal-rules";
-import { selectedActionOccurrences, selectedWarningSite, bindSelectedActionEvents, selectActionArguments, extendLocalDuration, selectedActionOwnsMethod, selectedActionDoseArgument, registerIntrinsicActionDirective, intrinsicActionDirective, publishSelectedActionOccurrences } from "../action-binding";
+import { selectedProcedureAmount, selectedActionOccurrences, selectedWarningSite, bindSelectedActionEvents, selectActionArguments, extendLocalDuration, selectedActionOwnsMethod, selectedActionDoseArgument, registerIntrinsicActionDirective, intrinsicActionDirective, publishSelectedActionOccurrences } from "../action-binding";
 import { observedOwners, sourceDaughterPort } from "../native-relation-admission";
 import { unificationDaughterPorts, combineSigns, directRepeatAmount, unifySynsem, positiveModalAdvice } from "../unification";
 import { completeWithholdingSign } from "../withholding-source";
@@ -24,7 +24,7 @@ import { isCadenceArgument, isLocalRepeatEvent } from "../cadence-argument";
 import { exactSourceTokenIndex } from "../source-ranges";
 import { countedProcedureObject, durationArgumentAt, nativeDeclaredMaterial, negativeLocativeAt, preposedActionDaughters, referenceClockNominal, repeatPositionTail } from "../../instruction-action-parser";
 import { actionArgumentsAt, soleActionArgumentOwner, selectedActionDose, selectedActionValenceAt, terminalPreparedUse, widerResultValence } from "../procedural-context";
-import { MEDICATION_PURPOSE_RULE, medicationPurposeEnd, prnAt, prnNominalOwnsUnresolvedToken } from "./prn-rules";
+import { MEDICATION_PURPOSE_RULE, medicationPurposeEnd, pendingRepeatIndication, prnAt, prnNominalOwnsUnresolvedToken } from "./prn-rules";
 import { directArticleSite, selectedAnchoredSites, bareSiteHasSign, siteModifierHasSign, siteRelativeHasSign, siteLexicalRule } from "./site-rules";
 import { isAccompanimentClauseBoundary, isExplicitPrnClauseLead } from "../../event-timing-expression";
 import { frameActionDefinition, isMedicationAdministrationAdvice } from "../../instruction-graph-ownership";
@@ -1368,6 +1368,25 @@ function indicatedMeasuredPosition(
   });
 }
 
+/** A provider's procedural Amount is its direct nominal, not a medication
+ * Dose. Retain the actual selected prefix only if the remainder has a
+ * registered measured Event and a following indication. */
+function measuredEventProcedureNominal(context: HpsgClauseContext, frame: AdviceFrame,
+  headEnd: number): AdviceArgument | undefined {
+  if (!affirmativeSequenceRepeat(frame)) return;
+  const amount = selectedProcedureAmount(frame), span = amount?.span;
+  if (!span || span.start !== context.tokens[headEnd]?.sourceStart || span.end >= frame.span.end) return;
+  const amountEnd = exactSourceTokenIndex(context.tokens, "ends", span.end) + 1;
+  const eventEnd = exactSourceTokenIndex(context.tokens, "ends", frame.span.end) + 1;
+  if (amountEnd <= headEnd || eventEnd <= amountEnd || !pendingRepeatIndication(context, eventEnd)) return;
+  for (const word of eventConstituentLexicalRule().match(context, amountEnd)) {
+    if (word.synsem.cont.eventSyntax?.kind !== "measure") continue;
+    const measureEnd = context.tokens[word.span.end - 1].sourceEnd;
+    for (const event of eventComplementCandidatesAt(context, amountEnd, measureEnd, eventEnd))
+      if (unownedQuantifiedDirectionalEvent(event.synsem.cont.eventSelections?.[0])) return amount;
+  }
+}
+
 function matchProceduralActionAt(
   context: HpsgClauseContext,
   start: number,
@@ -1511,7 +1530,9 @@ function matchProceduralActionAt(
           score: 8 + head.length
         });
         const nominal = durationOwner?.frame === frame
-          ? directActionNominalSign(context, actionHead, durationOwner, frame) : undefined;
+          ? directActionNominalSign(context, actionHead, durationOwner, frame, undefined,
+            head.definition.definesDose === false ? measuredEventProcedureNominal(context, frame, actionHead.span.end) : undefined)
+          : undefined;
         // A counted procedure selects the entire direct nominal before
         // its local time. Exposing the verb alone would let the nominal's
         // count unify as a bare medication dose. A measured Amount keeps
