@@ -7613,6 +7613,16 @@ function unifyClinicalAdjunctsAndCoordination(
   );
   if (coordinationMarker === undefined &&
       left.cont.coordinationMarker && right.cont.coordinationMarker) return undefined;
+  // A direct Clock preceding an overt conjunction and a selected NEXT
+  // daypart cannot be an occurrence in that NEXT day's scalar schedule.
+  // Its original Utterance connector selects the distinct phase instead.
+  const nextDay = rightTemporal?.dayOnset, edge = coordinationMarker?.sourceRange;
+  if (coordinationMarker?.coordination === "conjunction" && !coordinationMarker.implicit && edge &&
+      nextDay?.event && rightTemporal?.singleDayOnset && !rightTemporal.independentPhaseOrigin &&
+      !leftTemporal?.dayOnset && right.head.schedule?.phaseStartReference === "treatment-day-start" &&
+      !right.head.method && !right.head.dose && edge.end <= nextDay.sourceRange.start &&
+      leftTemporal?.clocks?.some(clock => !clock.relation && clock.selectedScope !== "procedure" &&
+        clock.sourceRange.end <= edge.start)) return undefined;
   if (prn && coordinationMarker?.coordination === "disjunction" && !coordinationMarker.implicit &&
       coordinationMarker.sourceRange && left.valence.prn && right.valence.prn) {
     const first = left.valence.prn.sourceRange, second = right.valence.prn.sourceRange;

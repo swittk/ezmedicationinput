@@ -1924,6 +1924,17 @@ describe("round56: explicit NEXT daughter with its own dose", () => {
       }
   });
 
+  it("does not turn OR before a typed NEXT morning into a mandatory second occurrence", () => {
+    const parsed = parseSig("Take 1 tablet at 18:00 or the next morning");
+    expect(parsed.meta.leftoverText).toContain("or the next morning");
+    for (const input of [parsed.meta.canonical.course!, parsed.fhirNext, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhirNext)))]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].schedule?.recurrence?.clocks).toEqual(["18:00:00"]);
+      expect(members[0].phaseStart).toBeUndefined();
+    }
+  });
+
   it("keeps ordinary coordination without typed NEXT on its own daily schedule", () => {
     const parsed = parseSig("Take 1 tablet at 22:00 and take 2 tablets in the morning");
     expect(parsed.meta.canonical.clauses[1].schedule?.phaseStartReference).toBeUndefined();
