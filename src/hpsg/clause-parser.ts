@@ -46,11 +46,11 @@ import { clinicalMemberInputs, localMeasuredActivity, clinicalDaughterDomains, c
 import { signedMemberFactors, selectedActivityDuration, recordInternalAlternativeCourse, conjunctEvent, type ActivityPair, type SignedArgumentSpan } from "./signed-member-factors";
 import { factorNativeOperands, completeClosedNativeProduct, joinIndependentOperands, joinLinkedOperands } from "./closed-native-product";
 import { independentNestedProcedureEvent } from "./operand-closure";
-import { procedureSequenceConstraint, procedureSequenceMarkerConstraint, type ProcedureSequenceConstraint, type ProcedureSequenceMarkerConstraint, incidentActivity, measuredSupport, selectedActivity, sole, preparedApplicationProduct, preparedProcedureProduct, procedureSequenceDomains, scheduledProcedureRoot, serialProcedureCoverage, anchoredSiteCoverage } from "./procedure-sequence-domains";
+import { procedureSequenceConstraint, procedureSequenceMarkerConstraint, type ProcedureSequenceConstraint, type ProcedureSequenceMarkerConstraint, incidentActivity, measuredSupport, selectedActivity, sole, preparedRecipientDomains, preparedApplicationProduct, preparedProcedureProduct, procedureSequenceDomains, scheduledProcedureRoot, serialProcedureCoverage, anchoredSiteCoverage } from "./procedure-sequence-domains";
 import { referencedContinuationProduct } from "./reference-continuation";
 import { SignedTimeScopeRole, RepeatMarker, RepeatAnchor, RepeatModifier, positionedRepeatAmountUnit, guardedDirectiveDomains, postposedConditionDomains, independentActionConstraint, markedIndependentActionConstraint, implicitThenConstraint, scalarScopeConstraint, signedLocalAdjunctOperand, completeExplicitProhibition, closedSignedSequenceRoles, type MarkedIndependentActionConstraint, independentActionProduction } from "./guarded-directive-domains";
 import { completeSelectedActivityCover, directiveDomains, measuredProcedurePair, selectedDirectiveDomains, selectedSiteRepeat } from "./directive-domains";
-import { displacedTime, calendarPositions, calendarPositionAt, positionTimeAt, calendarPositionDomains, calendarPositionRoot, composeCalendarPositions } from "./calendar-position-domains";
+import { displacedTime, calendarPositions, calendarPositionAt, positionTimeAt, governedWeekdayOperand, calendarPositionDomains, calendarPositionRoot, composeCalendarPositions } from "./calendar-position-domains";
 import { ownsSealedIndication } from "./sealed-indication";
 import { conditionalDirectives } from "./conditional-directives";
 import type { CanonicalInstructionCondition, FhirDayOfWeek, PrnReasonLookupRequest } from "../types";
@@ -68,13 +68,13 @@ import { hasOpenInstructionRelation, measuredSequenceRelation } from "./instruct
 import { occurrenceCountLabels } from "../locale-realization";
 import { DURATION_LEAD_TOKENS, OCCURRENCE_COUNT_WORDS } from "./lexical-classes";
 import { FREQUENCY_TIMES_WORDS } from "./timing-lexicon";
-import { opaqueWorkflowArgument, selectsCompleteSite, selectedRelativeClockChoice, publishSelectedActionOccurrences, refineSelectedAction, typedMeasuredSiteArgument, selectedMeasuredAmountNominal, selectedMaterialEvent, measuredWithAccompanimentDose, selectedCalendarArgument as boundTimeArgument } from "./action-binding";
+import { selectedSiteOwnerView, opaqueWorkflowArgument, selectsCompleteSite, selectedRelativeClockChoice, publishSelectedActionOccurrences, refineSelectedAction, typedMeasuredSiteArgument, selectedMeasuredAmountNominal, selectedMaterialEvent, measuredWithAccompanimentDose, selectedCalendarArgument as boundTimeArgument } from "./action-binding";
 import { mealCounselAction, independentApplicationChoice, selectedActionLocalDuration, registerIntrinsicActionDirective, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, sourceHasActionOrigin, sourceEventRangeMatches, sourceEventEndsAt, registerPairedMeasuredNominal, isSelectedPairedMeasuredNominal, selectedActionOwnsMethod, unannotatedCoordinatedArgument } from "./action-binding";
 import { selectedDoseArgumentBinding } from "./rules/core-rules";
 import { selectHpsgClauseDefaults } from "./defaults";
 import { medicationConditionLexicalFeatures } from "../medication-condition";
 import { inferMedicationLocale } from "../locale-detection";
-import { completesProceduralIndication, parseHpsgChart, type HpsgLexicalClosure } from "./chart";
+import { closedRoot, completesProceduralIndication, parseHpsgChart, type HpsgLexicalClosure } from "./chart";
 import { canPlanNativeUnification } from "./native-unification-context";
 import { directiveDaughterRelation } from "./directive-relation";
 import { argumentEventTiming, codingEquivalent, frameActionDefinition } from "../instruction-graph-ownership";
@@ -4236,7 +4236,65 @@ function procedureRestriction(context: HpsgClauseContext, starts: LexicalBoundar
     }
     return true;
   };
+  // Realize the exact daughters certified above through the existing
+  // registered operations. The same ownership proof remains the
+  // acceptance boundary; no calendar interpretation is added here.
+  function assemble() {
+    if (!boundary || !day || !prior.conjunction || !seam || !final.cadence) return;
+    const { after, guardSign, rule, terminal } = actual!;
+    const cadence = final.cadence;
+    const recipient = preparedRecipientDomains(context, starts, prior.end);
+    const prepared = recipient?.assembleSingle(UNIFY_ADJACENT);
+    if (!prepared) return;
+    const adjacent = orderedRightOperands(UNIFY_ADJACENT, context, "port");
+    const utterance = orderedRightOperands(UTTERANCE_RULE, context, "port");
+    const local = sole(starts[final.start], sign => sign.type === "method-sign" &&
+      sign.synsem.head.method?.procedureHead === true && !sign.synsem.head.dose &&
+      sign.synsem.valence.instructionActions?.length === 1 &&
+      selectedActionOrigin(sign.synsem.valence.instructionActions[0]) === final.origin);
+    if (!local) return;
+    let located: HpsgSign | undefined;
+    for (const { sign: candidate } of starts[local.span.end] ?? []) {
+      if (!candidate || !visitLocalProcedureSite(context, starts, candidate, cadence.span.start, site => {
+        const selected = adjacent.combine(local, site);
+        const observation = selected && selectedSiteOwnerView(selected.synsem.valence);
+        if (selected?.span.end !== cadence.span.start || !observation?.ownerAtTail || !observation.tail ||
+            selectedActionOrigin(observation.tail) !== final.origin) return true;
+        if (located && !equalSynsemMeaning(located.synsem, selected.synsem)) return false;
+        located = selected;
+        return true;
+      })) return;
+    }
+    const cadenced = located && adjacent.combine(located, cadence);
+    let procedure = cadenced && final.indication ? adjacent.combine(cadenced, final.indication) : cadenced;
+    if (procedure && days) {
+      const calendar = governedWeekdayOperand(context, starts, split, cut, UNIFY_ADJACENT);
+      procedure = calendar && adjacent.combine(procedure, calendar);
+    }
+    if (!procedure || procedure.span.end !== cut) return;
+    let restriction: HpsgSign | undefined;
+    for (const { sign: candidate } of starts[after] ?? []) {
+      const withheld = candidate?.synsem.valence.instructionWithholding?.[0];
+      if (candidate?.type !== "instruction-sign" || !withheld ||
+          selectedActionOrigin(withheld.frame) !== origin) continue;
+      const through = guardSign?.span.start ?? end;
+      const calendar = rule?.span.start === candidate.span.end ? rule :
+        governedWeekdayOperand(context, starts, candidate.span.end, through, UNIFY_ADJACENT);
+      const dated = calendar && adjacent.combine(candidate, calendar);
+      const bound = dated && guardSign ? adjacent.combine(dated, guardSign) : dated;
+      if (!bound || bound.span.end !== end) continue;
+      if (restriction && !equalSynsemMeaning(restriction.synsem, bound.synsem)) return;
+      restriction = bound;
+    }
+    const marked = restriction && compileDaughterPlan(markedAdjunctRule(), context).combine(boundary, restriction, undefined, "port");
+    const scheduled = marked && utterance.combine(procedure, marked);
+    const successor = scheduled && utterance.combine(seam, scheduled);
+    const joint = successor && utterance.combine(prepared, successor);
+    const root = joint && terminal ? utterance.combine(joint, terminal) : joint;
+    if (root?.span.end === context.limit && !root.warnings?.length && closedRoot(root, context.limit) && owns(root)) return root;
+  }
   return {
+    assemble,
     admits(start: number, stop: number) {
       if (start >= cut) return true;
       if (start >= split) return stop <= cut;
@@ -19958,7 +20016,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       const referenced = native && referencedContinuationProduct(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE, offer, visitSelectedLocalScopes);
       if (referenced) return referenced;
       const restricted = context.clinicalCache.explicitPhaseSequence && procedureRestriction(context, starts);
-      if (restricted) return restricted;
+      if (restricted) return restricted.assemble() ?? restricted;
       const phases = phaseRead ? knownPhases : measuredPhaseDomains(context, starts, UTTERANCE_RULE, UNIFY_ADJACENT);
       if (phases) return phases.product ?? phases;
       const restrictionScope = native && context.clinicalCache.preparationDestinations?.size === 1 &&

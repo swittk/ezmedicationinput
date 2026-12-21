@@ -1591,6 +1591,17 @@ export function preparedRecipientDomains(context: HpsgClauseContext, starts: Inv
   };
   return {
     end, consumer, preparer, shared,
+    assembleSingle(adjacent: HpsgPhraseRule<HpsgClauseContext>) {
+      if (days || shared || end !== limit || consumer.span.end !== context.tokens[end - 1].sourceEnd) return;
+      const combine = orderedRightOperands(adjacent, context, "port").combine;
+      let local = combine(head, site);
+      if (local && time) local = combine(local, time);
+      if (!local) return;
+      const marked = combine(edge, local), root = marked && combine(preparation, marked);
+      if (root && root.span.start === preparation.span.start && root.span.end === end &&
+          root.consumedTokenIndices.length === end - root.span.start && !root.warnings?.length &&
+          !root.synsem.cont.utterance && this.owns(root.synsem)) return root;
+    },
     // The complete recipient must expose the selected Method and
     // Site before the transfer. A bare instruction cannot recover
     // either argument by attaching a later Time or restriction.
