@@ -27432,6 +27432,16 @@ function markedCalendarSource(source: ScalarUnificationConstraint | GuardedScala
 function sequencedDirectiveSource(active: HpsgActiveConstraint | undefined,
   left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint) {
   const source = scalarProcedureSource(active);
+  if (source?.qualitativeDoseInstruction && source.directiveCoordination === "marked-ancillary") {
+    const head = right.stage === "instruction-text" ? right : left.stage === "instruction-text" ? left : undefined;
+    const link = head === right ? left : right;
+    const marker = link.stage === "implicit-delimiter" && link.pending.kind === "coordination"
+      ? { coordination: "conjunction", sourceRange: link.pending.sourceRange }
+      : link.stage === "conjunction-marker" || link.stage === "alternative-marker" ? link.receiving?.marker : undefined;
+    const span = source.qualitativeDoseInstruction, range = marker?.sourceRange;
+    if (head?.authoredInstruction?.start === span.start && head.authoredInstruction.end === span.end && range &&
+        marker.coordination === source.pendingActionOperator && (head === right ? range.end <= span.start : span.end <= range.start)) return source;
+  }
   const span = source?.qualitativeDoseInstruction;
   if (span && left.stage === "implicit-then-marker" && left.pending.implicit &&
       left.pending.sourceRange.end <= span.start && right.stage === "instruction-text" &&

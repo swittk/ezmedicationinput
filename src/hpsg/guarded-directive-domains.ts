@@ -5199,6 +5199,8 @@ function withDirectiveCoordination(value: ScalarUnificationConstraint,
   return { ...value, key, countFreeKey: key, directiveCoordination: role, pendingActionOperator: operator };
 }
 
+/** A registered instruction's evidence remains attached to the original
+ * Action as it receives a separator or coordinator. */
 function withQualitativeDoseInstruction(value: ScalarUnificationConstraint, span: AdviceFrame["span"]): ScalarUnificationConstraint {
   const key = value.key + "|qualitative-dose-instruction:" + span.start + ":" + span.end;
   return { ...value, qualitativeDoseInstruction: span, key, countFreeKey: key };
@@ -5206,6 +5208,11 @@ function withQualitativeDoseInstruction(value: ScalarUnificationConstraint, span
 
 function markedQualitativeSequence(value: ScalarConstraintFields): boolean {
   return !!value.qualitativeDoseInstruction && !value.directiveCoordination && !!(value.traits & SIGN_TRAIT_BITS.marked);
+}
+
+function markedQualitativeConjunct(source: ScalarConstraintFields): boolean {
+  return !!source.qualitativeDoseInstruction && source.directiveCoordination === "marked-ancillary" &&
+    source.pendingActionOperator === "conjunction";
 }
 
 function signedConjunct(value: Pick<ScalarUnificationConstraint, "directiveScope" | "pendingEnd">): boolean {
@@ -5478,7 +5485,8 @@ function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentA
       return guardedScalarDescriptor(withDirectiveCoordination({ ...result, measuredProhibition: source.measuredProhibition },
         "marked-target", operator));
     const marked = withDirectiveCoordination(result, signedConjunct(source) ? "marked-target" : "marked-ancillary", operator);
-    const positioned = withPositionedWithhold(marked, !!source.positionedWithholdTarget);
+    const located = source.qualitativeDoseInstruction ? withQualitativeDoseInstruction(marked, source.qualitativeDoseInstruction) : marked;
+    const positioned = withPositionedWithhold(located, !!source.positionedWithholdTarget);
     const scoped = retainRegisteredFollowUp(source.positionedWithholdAlias ? positionedWithholdAlias(positioned) : positioned, !!source.followUp);
     const advice = retainDeclaredSafetyScope(retainIndependentAdvice(scoped, !!source.independentAdvice), !!source.declaredSafetyScope);
     return transportedProcedureActivity(advice, source, undefined, !!markerLast);
@@ -8668,6 +8676,9 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         // A marked independent Action admits a scalar host on its left;
         // a measured host already advertises ordinary scalar unification.
         const markedAdvice = state.directiveCoordination === "marked-ancillary" && (state.independentAdvice || state.followUp);
+        const qualitativePort = !state.qualitativeDoseInstruction ? 0 :
+          markedQualitativeSequence(state) || markedQualitativeConjunct(state) ? MeasuredSuccessor :
+          state.traits & SIGN_TRAIT_BITS.marked ? 0 : LocalMeasureDelimiter;
         return { left: signedClock | (guardedCalendarRecipient(state) ? DirectiveConjunctLeft : 0) | (measuredCalendarRecipient(state) ? ScheduledDirectiveRecipient | SequenceMarker : 0) |
             (state.measuredProcedureStep === "activity" || independentMeasuredRecipient(state) ? MeasuredSuccessor : 0) | (state.signedAlternative === "connector" ? DirectiveMarkerFromRight : 0) | (temporalHead || state.calendarDay === "governed" ? PredicateBoundaryRole : 0) | (state.materialValence ? 128 : 0) | onsite | appointment | indicatedLead | (state.displacedClock === "argument" ? PredicateBoundaryRole : state.displacedClock === "point" ? PredicateBoundaryRole | SignedTimeScopeRole : 0) |
             (receiving?.preparedNeedTarget ? PreparedNeedRole : 0) |
@@ -8676,7 +8687,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             (activityGovernor ? GovernedActivityRole : 0) |
             (state.kind === "scalar-unification" && state.postposedLocalProcedureScopeTarget ? NativeScopeRole : 0) | scalar | sparse.left | (state.administrationMeasure === "local" ? LocalMeasureDelimiter : 0) | (state.localProcedureAnchor || receivesTimedProcedureActivity(state) || receivesSignedProcedureActivity(state) ? LocalProcedureActivityRole : 0) | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose || unscheduledRepeatAnchor(state) ? RepeatAnchor : 0) | ((state.members === 1 || !state.members && state.scopeOwner) && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? ScheduledDirectiveRecipient : 0) | (pendingTime || state.procedureCadence === "owner" || state.procedureCadence === "indicated" || state.procedureCadence === "bound" && (state.independentAdvice || state.followUp) || signedAfterRoute ? SignedTimeScopeRole : 0) | signedRoute |
             (plain ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : marked ? DirectiveConjunctRight : 0),
-          right: (state.qualitativeDoseInstruction ? markedQualitativeSequence(state) ? MeasuredSuccessor : LocalMeasureDelimiter : 0) | signedClock | (nestedWithholdingTarget(state) ? NativeScopeRole : 0) | (guardedMeasuredAlternative(state) ? DirectiveMarkerFromRight : 0) |
+          right: qualitativePort | signedClock | (nestedWithholdingTarget(state) ? NativeScopeRole : 0) | (guardedMeasuredAlternative(state) ? DirectiveMarkerFromRight : 0) |
             (state.signedAlternative === "connector" ? DirectiveMarkerFromLeft : 0) | (state.positionedWithholdTarget && !state.measuredWithholdTarget ||
               state.kind === "scalar-unification" && admissibleFrontedCalendarAction(state) ? SignedTimeScopeRole : 0) | (state.selectedMediumCadence || markedSafetyOperand(state) || guardedSequel ? SequenceMarker : 0) | (state.sequencedDirective && state.sequencedDirective !== "trailing" ? ScheduledDirectiveRecipient | RepeatModifier : 0) | (markedAdvice ? 32 : 0) | scalar | sparse.right | (closedSignedConsequent(state) || guardedSequel || state.calendarHold === "direct-target" ? ScheduledDirectiveRecipient : 0) | (state.kind === "scalar-unification" && (receivesSharedSignedClock(state) || receivesProhibitionModifier(state) &&
             !((state.measuredProhibition ?? 0) & ProhibitionSlot.Time)) ? SignedTimeScopeRole : 0) | (independentMeasuredRecipient(state) ? MeasuredSuccessor : 0) | (state.administrationMeasure === "local" || boundProcedureAdvice(state) ? LocalMeasureDelimiter : 0) | (state.signedAlternative === "connector" ? SignedAlternativeMarkerRole :
@@ -8967,7 +8978,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const result = existingSequence ? { ...body, sequencedDirective, key, countFreeKey: key } : body;
         return retainRegisteredFollowUp(qualitative ? withQualitativeDoseInstruction(result, qualitative) : result, !!b.followUp);
       }
-      const qualitativePeer = b.kind === "scalar-unification" && markedQualitativeSequence(b);
+      const qualifiedConjunct = b.kind === "scalar-unification" && markedQualitativeConjunct(b);
+      const qualitativePeer = b.kind === "scalar-unification" && (qualifiedConjunct || markedQualitativeSequence(b));
       if (a.kind === "scalar-unification" && (b.kind === "scalar-unification" && (qualitativePeer || b.sequencedDirective && b.sequencedDirective !== "trailing") ||
           b.kind === "guarded-scalar" && guardedSequenceAdvice(b))) {
         // A course endpoint still needs its dose. It cannot host a sequenced
@@ -8979,8 +8991,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           (!(slots & RepeatFields.Cadence) || slots & RepeatFields.Need);
         const interval = a.members === 1 && slots && (counted || slots & RepeatFields.ClosedInterval) &&
           !(slots & (RepeatFields.Marked | RepeatFields.Attached)) ? slots : undefined;
-        const coordinated = b.sequencedDirective === "guarded-coordination";
-        const guarded = coordinated || b.sequencedDirective === "guarded" || b.kind === "guarded-scalar";
+        const coordinated = qualifiedConjunct || b.sequencedDirective === "guarded-coordination";
+        const guarded = b.sequencedDirective === "guarded-coordination" || b.sequencedDirective === "guarded" || b.kind === "guarded-scalar";
         const standing = (guarded && a.schedule || qualitativePeer) && !a.directiveScope;
         // The signed calendar remains on its own Action. Only the
         // registered Follow-up carries the separate local predicate.
