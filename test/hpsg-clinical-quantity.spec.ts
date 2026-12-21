@@ -2656,6 +2656,37 @@ describe("round36 complete quantity constituents", () => {
       expect(getQuantityComparator(evening.doseAndRate?.[0].doseQuantity)).toBe(amount.startsWith("about") ? "~" : "<=");
     });
 
+  it("changes only the named clock after a bounded course without inventing another bound", () => {
+    const source = "Take 2 tablets at 08:00 and 20:00 for 3 days, then reduce the 20:00 dose to about half a tablet.";
+    const parsed = parsePublicSig(source);
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    const strictR5 = toFhirR5Dosages(parsed.fhirNext);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(strictR5)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const { stages } = importCanonicalCourse(input);
+      expect(stages).toHaveLength(2);
+      const initialCourse = stages[0].administrations[0].schedule?.recurrence?.courseLength;
+      expect(initialCourse?.value).toBe(3);
+      expect(initialCourse?.unit).toMatch(/^(d|days?)$/);
+      const later = stages[1].administrations;
+      expect(later.map(a => [a.schedule?.recurrence?.clocks, a.amounts?.[0].quantity?.value])).toEqual([
+        [["08:00:00"], 2], [["20:00:00"], 0.5]
+      ]);
+      expect(getQuantityComparator(later[0].amounts?.[0].quantity)).toBeUndefined();
+      expect(getQuantityComparator(later[1].amounts?.[0].quantity)).toBe("~");
+      expect(later[0].schedule?.recurrence?.courseLength).toBeUndefined();
+      expect(later[1].schedule?.recurrence?.courseLength).toBeUndefined();
+    }
+  });
+
+  it("does not use an unselected clock to replace another authored position", () => {
+    const parsed = parsePublicSig("Take 2 tablets at 08:00 and 20:00 for 3 days, then reduce the 18:00 dose to about half a tablet");
+    const prior = parsed.meta.canonical.course!.stages[0].administrations;
+    expect(prior.flatMap(a => a.schedule?.recurrence?.clocks ?? [])).toEqual(["08:00:00", "20:00:00"]);
+    expect(prior.map(a => a.amounts?.[0].quantity?.value)).toEqual([2]);
+    expect(parsed.meta.leftoverText).toContain("18:00");
+  });
+
   it.each(["via a peripheral IV", "via an intravenous line", "IV"])(
     "keeps a route determiner separate from the amount: %s", route => {
       const parsed = parsePublicSig("Give " + route + " 500 mL for 2 hours");

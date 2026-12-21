@@ -130,6 +130,7 @@ function clockPosition(sign: HpsgSign): boolean {
 
 function phaseExtent(starts: Lexicon, start: number, end: number, last: boolean, parallel: boolean, dated = false): PhaseExtent | undefined {
   let replacement: HpsgSign | undefined, reference: HpsgSign | undefined, alternatives: HpsgSign[] | undefined;
+  let replacementAmount: HpsgSign | undefined;
   let weekdayChoice: HpsgSign | undefined;
   let indicated: HpsgSign | undefined, exception: HpsgSign | undefined, need: HpsgSign | undefined;
   let onset: HpsgSign | undefined, allowance: HpsgSign | undefined;
@@ -143,6 +144,12 @@ function phaseExtent(starts: Lexicon, start: number, end: number, last: boolean,
   for (let i = start; i < end; i++) for (const { sign } of starts[i] ?? []) {
     if (!sign) continue;
     const { head, valence, cont } = sign.synsem;
+    // The original selector owns its linker, and the adjacent dimensional
+    // Amount owns its whole nominal. Interior readings (including a Site
+    // spanning the linker and qualifier) may compete locally, but cannot
+    // introduce a second phase daughter inside this proved replacement.
+    if (replacementAmount && i > start && sign !== replacementAmount &&
+        sign.span.end <= replacementAmount.span.end) continue;
     if (reference && i >= reference.span.end && (valence.instructionCondition || valence.prn)) {
       // A condition can precede or follow this recipient's Course.
       // Keep both native attachments. The winner must own the selected
@@ -242,6 +249,16 @@ function phaseExtent(starts: Lexicon, start: number, end: number, last: boolean,
       if (parallel || !start || i !== start || replacement || cont.regimenAdjustment !== "replace-target" ||
           !head.schedule?.sourceRanges?.length) return;
       replacement = sign;
+      for (const { sign: candidate } of starts[sign.span.end] ?? []) {
+        const dose = candidate?.synsem.head.dose;
+        if (candidate?.type !== "dose-sign" || candidate.span.end > end ||
+            !dose?.unit || dose.unresolvedAmount || dose.clinicalQuantity || dose.actionBinding) continue;
+        if (replacementAmount && replacementAmount !== candidate) {
+          replacementAmount = undefined;
+          break;
+        }
+        replacementAmount = candidate;
+      }
     }
     // An onset selects its local measured recipient. A predecessor-dependent
     // onset keeps its signed duration until the ordinary sequence binds it.
@@ -1322,6 +1339,7 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
       : part.bounds.length && (closedPointPhase(part) || !!part.replacement || boundReferencePhases[i]));
   const boundedReplacement = replacements && !parallel && !multi && !opening &&
     parts.every((part, i) => part.bounds.length && (closedPointPhase(part) || !!part.replacement) ||
+      part === tail && !!part.replacement ||
       !!boundTailReference && part === tail && boundReferencePhases[i]);
   const pointOnly = !parallel && !dependent && !multi && parts.every((part, i) => closedPointPhase(part, i !== 0));
   // A caller requesting a source-local proved product cannot reuse this
@@ -2185,6 +2203,12 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
     const plan = partners(adjacent);
     const local = plan.combine(selector, amount);
     if (!local) return;
+    // A final explicit replacement need not author a new Course. It
+    // still closes through its original selector+Amount production.
+    if (!part.bounds.length && (local.span.end === part.end || starts[local.span.end]?.some(({ sign }) =>
+          sign?.span.end === part.end && terminalDelimiter(sign))) &&
+        local.consumedTokenIndices.length === local.span.end - part.start &&
+        local.synsem.cont.regimenAdjustment === "replace-target" && phaseReading(part, local.synsem)) return local;
     let result: HpsgSign | undefined;
     for (const bound of part.bounds) {
       if (bound.span.end !== part.end) continue;
@@ -2229,7 +2253,8 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
         const change = closedReplacement(part, adjacent);
         if (!change) return;
         operands.push(change);
-        finalDelimiter = undefined;
+        finalDelimiter = change.span.end === part.end ? undefined : starts[change.span.end]?.find(({ sign }) =>
+          sign?.span.end === part.end && terminalDelimiter(sign))?.sign;
         continue;
       }
       if (!part.reference && !closedPointPhase(part, pointOnly && i !== 0)) return;
