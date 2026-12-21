@@ -6223,6 +6223,14 @@ function awaitingSelectedAmount(source: ScalarUnificationConstraint, amount?: Te
   return { ...source, expectsOwnAmount: true, openAmount: amount, key, countFreeKey: key };
 }
 
+/** The registered lexical Method specialization already owns its product
+ * complement. The same original local Amount can close either representation. */
+export function ownsPriorAmountComplement(source: Pick<ScalarConstraintFields, "type" | "traits" | "pendingEnd">,
+  end: number): boolean {
+  return source.pendingEnd === end && (source.type === "head-complement-phrase" ||
+    source.type === "phrase-sign" && !!(source.traits & SIGN_TRAIT_BITS["method-specialization"]));
+}
+
 function composeScalarConstraintFields(
   left: ScalarConstraintFields, right: ScalarConstraintFields, sourceStart: number, sourceEnd: number, independentlyLicensed = false
 ): ScalarUnificationConstraint | undefined {
@@ -6605,7 +6613,7 @@ function composeScalarConstraintFields(
       !(left.traits & SIGN_TRAIT_BITS["administration-head"]) || sourceStart !== amountOwner.start ||
       !completesMeasuredOwner && (left.traits & SIGN_TRAIT_BITS.dose ||
         (amountOwner.site ? !(left.traits & SIGN_TRAIT_BITS.site) || left.pendingEnd !== amountOwner.end :
-          amountOwner.priorComplement ? left.type !== "head-complement-phrase" || left.pendingEnd !== amountOwner.end :
+          amountOwner.priorComplement ? !ownsPriorAmountComplement(left, amountOwner.end) :
           left.type !== "method-sign" || (amountOwner.measuredNominal
             ? left.pendingEnd !== undefined && left.pendingEnd !== amountOwner.end : left.pendingEnd !== undefined))))) return;
   if (right.indicatedConsequent) return;
