@@ -45,3 +45,26 @@ it("keeps advice on its own dose across successive measured actions", () => {
       .toEqual([[2, ["Take with water"]], [1, ["Take on an empty stomach"]]]);
   }
 });
+
+it.each([
+  ["Take 2 tablets on an empty stomach 30 minutes before breakfast with water", "Take with water"],
+  ["รับประทาน 2 เม็ด ขณะท้องว่าง ก่อนอาหารเช้า 30 นาที พร้อมน้ำ 1 แก้ว", "Take with น้ำ 1 แก้ว"]
+])("keeps the complete meal state, independent offset and separate water in %s", (source, water) => {
+  for (const result of rows(source)) {
+    expect(result).toHaveLength(1);
+    expect(result[0].doseAndRate?.[0].doseQuantity?.value).toBe(2);
+    expect(result[0].timing?.repeat).toMatchObject({ when: ["ACM"], offset: 30 });
+    expect(result[0].additionalInstruction).toMatchObject([
+      { coding: [{ code: "717154004" }] }, { text: water }
+    ]);
+  }
+});
+
+it.each([
+  ["Take 2 tablets on an empty stomach then take 1 tablet with water", "Take with water"],
+  ["รับประทาน 2 เม็ด ขณะท้องว่าง แล้ว รับประทาน 1 เม็ด พร้อมน้ำ 1 แก้ว", "Take with น้ำ 1 แก้ว"]
+])("does not let the next dose veto or acquire the earlier meal state in %s", (source, water) => {
+  for (const result of rows(source))
+    expect(result.map(row => [row.doseAndRate?.[0].doseQuantity?.value, row.additionalInstruction?.map(item => item.text)]))
+      .toEqual([[2, ["Take on an empty stomach"]], [1, [water]]]);
+});

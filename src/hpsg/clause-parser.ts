@@ -23187,6 +23187,11 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
          right.type === "schedule-sign" && left.synsem.head.schedule?.offset !== undefined &&
           right.synsem.head.schedule?.duration !== undefined &&
           !!right.synsem.valence.temporal?.durations?.[0]?.introducer);
+      // A registered complete meal-state daughter has no measure slot of
+      // its own. Only an independent Time may take a following offset.
+      const mealAdvice = !!left.synsem.head.dose && selected?.representation === "instruction" && selected.kind === "complement" &&
+        (right.type === "event-complement-phrase" || right.type === "instruction-sign") &&
+        isVerbMealState(scalarMealStateAdvice(right.synsem, context)?.arguments?.[0]?.relation);
       const timed = !!left.synsem.head.dose && !((eventOffsetQuantityAt(context, right.span.end)?.minutes ?? 1440) < 1440) &&
         (right.type === "event-coordination-phrase" || indication ||
          right.type === "schedule-sign" && ((right.synsem.head.schedule?.timeOfDay?.length ?? 0) > 1 ||
@@ -23200,13 +23205,12 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
            localEventTime && !!right.synsem.head.schedule?.when?.length &&
              beginsMeasuredConjunct(context, right.span.end) && measuredActionBeforeEvent(left, selected.source.start) ||
            selected?.representation === "schedule" &&
-           !selected.coordination && companionFollows(context, right.span.end) ||
-           // A verb and Amount also take a following "on" or "without" meal state.
-           isVerbMealState(scalarMealStateAdvice(right.synsem, context)?.arguments?.[0]?.relation) ||
+           !selected.coordination && companionFollows(context, right.span.end) || mealAdvice ||
            // Only the closing guard of a "without" state sees the cadence after it.
            right.span.end < context.limit &&
            isVerbMealState(scalarMealStateAdvice(right.synsem, { ...context, limit: right.span.end })?.arguments?.[0]?.relation))) &&
         (localGroup || (context.clinicalCache.lastLexicalAmountStart ?? -1) < right.tokens[right.tokens.length - 1].sourceEnd);
+      const advised = !timed && mealAdvice && measuredActionBeforeEvent(left, selected.source.start);
       const applied = context.clinicalCache.singleApplication && left.span.start === 0 &&
         left.synsem.head.method?.headClass === "administration" && left.synsem.head.method.applicationVerb &&
         !left.synsem.head.dose && (right.type === "schedule-sign" || right.type === "event-complement-phrase" ||
@@ -23291,7 +23295,7 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
         (procedure.predicate.semanticClass === "prepare" || procedure.predicate.semanticClass === "cleanse") &&
         procedure.span.start === left.tokens[0].sourceStart &&
         procedure.span.end === left.tokens[left.tokens.length - 1].sourceEnd;
-      if (!selectedCourseConditionDaughters(context, left, right) && !conditioned && !extendsReference && !beverage && !marked && !timed && !offsetCourse && !applied && !namesOrgan && !timesVerb &&
+      if (!selectedCourseConditionDaughters(context, left, right) && !conditioned && !extendsReference && !beverage && !marked && !timed && !advised && !offsetCourse && !applied && !namesOrgan && !timesVerb &&
           !closesDistribution && !closesMealState && !ownsAdjacentAuthoredAdvice(left, right) && !ownsAdjacentAuthoredClock(left, right) &&
           !ownsAdjacentElapsedComplement(context, left, right)) return;
       return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
