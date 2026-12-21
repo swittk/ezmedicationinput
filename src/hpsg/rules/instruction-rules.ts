@@ -2856,6 +2856,13 @@ function unresolvedFractionNoun(context: HpsgClauseContext, start: number): numb
       !medicationAmountAt(context, start) && hasPrecedingMedicationAmount(context, start - 1)) return noun;
 }
 
+/** The note displays the original nominal, but its licensed lexical
+ * daughter includes any leading connector selected by the same rule. */
+function administrationNote(sign: HpsgSign): HpsgSign {
+  sign.administrationNote = rangeFromTokens(sign.tokens);
+  return sign;
+}
+
 /** A bare measure is not another Amount. Keep the selected relative
  * Clock with its measure; neither its anchor nor an ungoverned interval
  * can license a new due time. Procedures and registered units retain
@@ -2872,9 +2879,7 @@ function coordinatedElapsedAdjuncts(context: HpsgClauseContext, link: number): H
 
   const source = (end: number) => {
     const tokens = context.tokens.slice(start, end);
-    const note = opaqueSourceInstruction(context, tokens, [context.tokens[link]]);
-    note.administrationNote = rangeFromTokens(note.tokens);
-    return note;
+    return administrationNote(opaqueSourceInstruction(context, tokens, [context.tokens[link]]));
   };
   const tail = elapsed.end < context.limit ? normalizeTokenLower(context.tokens[elapsed.end]) : "";
   const relation = resolveActionRelationSurface(tail, ["temporal"]);
@@ -4009,14 +4014,19 @@ function matchLicensedInstructionBody(
     // A local indication or clock qualifying the unresolved conjunct
     // cannot supply a second administration time or make the preceding
     // dose conditional. Retain the complete selected qualification.
-    if (fractionNoun !== undefined && cursor < context.limit) {
+    // A coordinated fraction selecting its own overt non-medication noun
+    // is a note on the already measured administration, never another
+    // medication Amount. Its lexical entry can include the coordinating
+    // marker even though the authored note wording starts after it.
+    const selectedFraction = fractionNoun !== undefined && cursor > fractionNoun;
+    if (selectedFraction && cursor < context.limit) {
       const adjuncts = isExplicitPrnClauseLead(context.tokens, cursor, context.state.consumed)
         ? prnAt(context, cursor) : CLOCK_COMPLEMENT_RULE.match(context, cursor);
       const readings: HpsgSign[] = [];
       for (const sign of adjuncts) {
         if (sign.span.start === cursor && (sign.synsem.valence.prn?.enabled ||
             sign.synsem.valence.temporal?.clocks?.length))
-          readings.push(opaqueSourceInstruction(context, bodyTokens.concat(sign.tokens), consumed));
+          readings.push(administrationNote(opaqueSourceInstruction(context, bodyTokens.concat(sign.tokens), consumed)));
       }
       if (readings.length) return readings;
     }
@@ -4188,10 +4198,13 @@ function matchLicensedInstructionBody(
     });
     // Only the selected unframed, unsigned adjunct owns this note. A residual
     // conjunct, open guard, negative command or temporal nominal is not one.
-    if (unresolvedTail && opaqueBody && !consumed.length && !opaqueNegative && !disjunct &&
+    if ((selectedFraction || unresolvedTail && opaqueBody && !consumed.length) && !opaqueNegative && !disjunct &&
         !opaqueCoordinated && !owned && !selectedFrame && !bodyRelation && !hasStructuredInstruction &&
         instructions.length === 1 && instructions[0].attachment === "administration" &&
-        !instructions[0].frames?.length) head.administrationNote = range;
+        !instructions[0].frames?.length) {
+      if (consumed.length) administrationNote(head);
+      else head.administrationNote = range;
+    }
     if (disjunct && !hasStructuredInstruction) head.prohibitedAlternative = disjunct;
     // A separately licensed modal head has the same actual tail valence as
     // the procedural head. Preserve both lexical alternatives and close the
