@@ -1557,6 +1557,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly postposedLocalProcedureScopeTarget?: true;
   readonly bareModalAdvice?: true;
   readonly warningPredicateTarget?: true;
+  readonly localNominalWarning?: true;
   readonly localMeasuredAdviceTarget?: true;
   /** One selected unsigned peer may discharge its own Time, then receive the shared directive. */
   readonly measuredPeerTime?: true;
@@ -5375,7 +5376,7 @@ function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions, conte
     // with an independently headed action without passing on its force.
     const localCadence = avoidanceObject(frame);
     const operand = selectedNominal || localCadence ? retainIndependentAdvice(withDirectiveCoordination(source, "ancillary"), true) : source;
-    const target = warningPredicateTarget(operand);
+    const target = warningPredicateTarget(operand, selectedNominal || directAvoidanceNominal(frame, true) ? "nominal" : undefined);
     // The very same registered closed Object also licenses its own
     // recurrence. Keep both original ports on this Warning, never a Dose.
     return localCadence ? procedureCadenceState(target, "owner") : target;
@@ -5424,9 +5425,10 @@ function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions, conte
 /** This port is a lexical Directive declaration, not an inferred effect of
  * a verb name or a dose. The original scope operation still selects the
  * clinical predicate and the actual affected Actions. */
-function warningPredicateTarget(value: ScalarUnificationConstraint): ScalarUnificationConstraint {
-  const key = value.key + "|warning-predicate-target";
-  return { ...value, key, countFreeKey: key, localProcedureScopeTarget: true, warningPredicateTarget: true };
+function warningPredicateTarget(value: ScalarUnificationConstraint, activity?: "nominal" | "bound"): ScalarUnificationConstraint {
+  const key = value.key + "|warning-predicate-target" + (activity ? "|nominal-warning:" + activity : "");
+  return { ...value, key, countFreeKey: key, localProcedureScopeTarget: true, warningPredicateTarget: true,
+    localNominalWarning: activity === "nominal" || undefined };
 }
 
 function retainDeclaredSafetyScope(value: ScalarUnificationConstraint, declared: boolean): ScalarUnificationConstraint {
@@ -6053,6 +6055,7 @@ function composeScalarConstraintFields(
   if (right.procedurePeriod === "open") return;
   const timedProcedure = receivesTimedProcedureActivity(left);
   const signedProcedure = receivesSignedProcedureActivity(left);
+  const nominalWarning = left.localNominalWarning;
   // An Event's temporal reading can supply exactly the Time already selected
   // by the procedure. The original unifier assigns it to the Action, not a dose.
   const selectedTimeEvent = left.selectedProcedureSite !== "pending" && left.members === 1 && left.pendingProcedureAdjunctEnd === sourceEnd &&
@@ -6060,7 +6063,7 @@ function composeScalarConstraintFields(
     !!(right.traits & SIGN_TRAIT_BITS["event-adjunct"]);
   const localConsumption = left.preparationActivity === "owner" && right.preparationActivity === "operand";
   if ((right.localProcedureActivity === "open" || selectedTimeEvent) &&
-      (selectedTimeEvent || left.selectedProcedureSite === "closed" || left.localProcedureAnchor || left.localProcedureActivity === "bound" || timedProcedure || signedProcedure || localConsumption)) {
+      (selectedTimeEvent || left.selectedProcedureSite === "closed" || left.localProcedureAnchor || left.localProcedureActivity === "bound" || timedProcedure || signedProcedure || localConsumption || nominalWarning)) {
     if (left.localTimeIdentity && !selectedTimeEvent || (left.pendingProcedureAdjunctEnd !== undefined && left.pendingProcedureAdjunctEnd !== sourceEnd)) return;
     const selected = selectSchema(left.traits, right.traits, undefined, undefined, false);
     if (selected?.construction.operation !== "unify" || selected.construction.kind !== "head-adjunct" ||
@@ -6068,6 +6071,12 @@ function composeScalarConstraintFields(
     const scheduled = selectedTimeEvent && !!(left.traits & SIGN_TRAIT_BITS["administration-head"]);
     const result = scalarConstraint(selected, left.traits, left.route, scheduled || left.procedurePeriod === "bound" && left.schedule, false, false,
       left.clause, left.members, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false);
+    if (nominalWarning) {
+      // A local authored Event modifies the original warning, not the
+      // warning's nominal or an executable medication schedule.
+      const scoped = left.directiveCoordination ? withDirectiveCoordination(result, left.directiveCoordination) : result;
+      return warningPredicateTarget(retainIndependentAdvice(scoped, !!left.independentAdvice), "bound");
+    }
     // Preserve the selected prohibition as the owner of the Activity.
     if (signedProcedure) {
       const signed = left.signedAlternative ? signedAlternativeScope(result, left.signedAlternative) : result;
@@ -9289,7 +9298,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             (state.kind === "scalar-unification" ? signedMarkerRoles(state) : 0) |
             (independentScopeOperand(state) ? DirectiveConjunctLeft : 0) |
             (activityGovernor ? GovernedActivityRole : 0) |
-            (state.kind === "scalar-unification" && state.postposedLocalProcedureScopeTarget ? NativeScopeRole : 0) | scalar | sparse.left | (state.administrationMeasure === "local" ? LocalMeasureDelimiter : 0) | (state.localProcedureAnchor || state.preparationActivity === "owner" || receivesTimedProcedureActivity(state) || receivesSignedProcedureActivity(state) ? LocalProcedureActivityRole : 0) | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose || unscheduledRepeatAnchor(state) ? RepeatAnchor : 0) | ((state.members === 1 || !state.members && state.scopeOwner) && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? ScheduledDirectiveRecipient : 0) | (pendingTime || state.procedureCadence === "owner" || state.procedureCadence === "indicated" || state.procedureCadence === "bound" && (state.independentAdvice || state.followUp) || signedAfterRoute ? SignedTimeScopeRole : 0) | signedRoute |
+            (state.kind === "scalar-unification" && state.postposedLocalProcedureScopeTarget ? NativeScopeRole : 0) | scalar | sparse.left | (state.administrationMeasure === "local" ? LocalMeasureDelimiter : 0) | (state.localProcedureAnchor || state.preparationActivity === "owner" || receivesTimedProcedureActivity(state) || receivesSignedProcedureActivity(state) || state.localNominalWarning ? LocalProcedureActivityRole : 0) | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose || unscheduledRepeatAnchor(state) ? RepeatAnchor : 0) | ((state.members === 1 || !state.members && state.scopeOwner) && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? ScheduledDirectiveRecipient : 0) | (pendingTime || state.procedureCadence === "owner" || state.procedureCadence === "indicated" || state.procedureCadence === "bound" && (state.independentAdvice || state.followUp) || signedAfterRoute ? SignedTimeScopeRole : 0) | signedRoute |
             (plain ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : marked ? DirectiveConjunctRight : 0),
           right: qualitativePort | signedClock | (state.postposedMedicationAdvice === "bound" ? 32 : 0) | (nestedWithholdingTarget(state) ? NativeScopeRole : 0) | (guardedMeasuredAlternative(state) ? DirectiveMarkerFromRight : 0) |
             (state.signedAlternative === "connector" ? DirectiveMarkerFromLeft : 0) | (state.positionedWithholdTarget && !state.measuredWithholdTarget ||
