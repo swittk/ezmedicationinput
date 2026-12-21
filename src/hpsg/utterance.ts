@@ -19927,7 +19927,7 @@ function extendCore(
     phrase = selected;
   }
   let value = phrase.synsem.cont.utterance ??
-    ((adjunct.type === "utterance-adjunct-phrase" || pendingConditionalTarget(adjunct.synsem) || calendarAdjunct || closedAlternativeStop(adjunct) || headSide === "left" && postposedAuthoredText(adjunct, context)) &&
+    ((adjunct.type === "utterance-adjunct-phrase" || pendingConditionalTarget(adjunct.synsem) || calendarAdjunct || closedAlternativeAdvice(adjunct) || headSide === "left" && postposedAuthoredText(adjunct, context)) &&
       (administration(phrase) || markedInstructionWarning(adjunct) && independentInstructionBody(phrase, context, adjunct)) ? utterance(phrase) : undefined);
   if (!value || adjunct.synsem.cont.utterance || marker(adjunct) || administration(adjunct)) return undefined;
   // An independent instruction may be retained as advice on the previous
@@ -21292,8 +21292,13 @@ function localWithholdingDirective(sign: HpsgSign, selectedSense = false, headOf
     selectedActionOrigin(daughter.frame) === origin));
 }
 
-/** These authored non-dose consequents close on the same selected
- * antecedent. A Stop remains its registered Action, not a Hold synonym. */
+/** A terminal instruction can answer the inverse branch of a medication
+ * condition without contributing a new administration. Its original Action,
+ * whether Stop or ordinary clinical follow-up, remains the selected target. */
+function terminalAlternativeAdvice(action: AdviceFrame): boolean {
+  return action.predicate.semanticClass === "stop" || isFollowUpAction(action);
+}
+
 function localTerminalAlternative(sign: HpsgSign): boolean {
   const { head, valence, cont } = sign.synsem, actions = valence.instructionActions;
   if (head.method || head.dose || head.schedule || cont.utterance ||
@@ -21301,18 +21306,18 @@ function localTerminalAlternative(sign: HpsgSign): boolean {
       actions?.length !== 1 || !closed(sign) || !selectedDirectiveClosure(sign).closed) return false;
   if (localWithholdingDirective(sign, true)) return true;
   const action = actions[0];
-  return action.predicate.semanticClass === "stop" && !action.polarity && !action.modality &&
+  return !action.polarity && !action.modality && terminalAlternativeAdvice(action) &&
     action.span.start === sign.tokens[0]?.sourceStart &&
     action.span.end === sign.tokens[sign.tokens.length - 1]?.sourceEnd;
 }
 
-/** The alternate Stop has no schedule to refine. Its already selected
+/** The alternate instruction has no schedule to refine. Its already selected
  * condition and Action remain together when the original recipient extends. */
-function closedAlternativeStop(sign: HpsgSign): boolean {
+function closedAlternativeAdvice(sign: HpsgSign): boolean {
   const { head, valence, cont } = sign.synsem;
   return !head.method && !head.dose && !head.schedule &&
     !!cont.scopeClosed && valence.instructionActions?.length === 1 &&
-    valence.instructionActions[0].predicate.semanticClass === "stop" &&
+    terminalAlternativeAdvice(valence.instructionActions[0]) &&
     valence.instructionConditionAntecedents?.length === 1 &&
     !!valence.instructionConditionAntecedents[0].alternative &&
     !!valence.instructionConditionAntecedents[0].antecedent && closed(sign);
