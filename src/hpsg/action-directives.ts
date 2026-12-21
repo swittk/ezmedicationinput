@@ -2026,7 +2026,6 @@ function completedPreparationRows(
       break;
     }
   }
-  if (events.length < 2) return rows;
   for (const event of events) {
     const owner = event.owner;
     if (owner?.predicate.semanticClass !== "prepare" || actions.indexOf(owner) < 0 ||
@@ -2045,15 +2044,23 @@ function completedPreparationRows(
     if (!ownsComplement(event)) continue;
     const material = events.find(value =>
       value.arguments?.[0]?.role === AdviceArgumentRole.Substance && ownsComplement(value));
-    if (!material || rows.some(row => (row.frames?.indexOf(owner) ?? -1) >= 0)) continue;
+    // The preparation may have selected its material lexically,
+    // not through a second Event row. Read it from the same original
+    // Action and let the existing advice rule test the whole meaning.
+    const origin = !material && events.length === 1 && selectedActionOrigin(owner);
+    const lexical = origin && origin.args.some(argument => owner.args.indexOf(argument) >= 0 &&
+      (argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Material) &&
+      (argument.relation === AdviceRelation.In || argument.relation === AdviceRelation.With) && argument.span &&
+      argument.span.start >= origin.span.start && argument.span.end <= event.source.start);
+    if ((!material && !lexical) || rows.some(row => (row.frames?.indexOf(owner) ?? -1) >= 0)) continue;
     const frames = [owner], scoped = selectedAdviceCodingFrames(frames, selected);
     if (!scoped) continue;
     const complete = { ...event.instruction, text: owner.sourceText, frames };
-    if (material.instruction?.evidence)
+    if (material?.instruction?.evidence)
       complete.evidence = material.instruction.evidence.concat(complete.evidence ?? []);
     const [coded] = nativeAdvicePartitions(complete, locale, scoped, false);
     if (!coded?.coding?.code) continue;
-    const first = material.instruction ?? event.instruction;
+    const first = material?.instruction ?? event.instruction;
     const next: CanonicalAdditionalInstructionExpr[] = [];
     for (const row of rows) {
       if (row === first) next.push(coded);

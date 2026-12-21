@@ -42,7 +42,7 @@ import { nominalRepeatTarget, administrationMeasure, localAdministrationMeasureD
 import { resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { argumentEventTiming, frameActionDefinition, terminalDirectionalClock } from "../instruction-graph-ownership";
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
-import { alternateNegativeMealNominal, eventComplementCandidatesAt, lexicalEventComplement, type HpsgEventSelection } from "./event-constituents";
+import { alternateNegativeMealNominal, eventComplementCandidatesAt, eventConstituentLexicalRule, lexicalEventComplement, type HpsgEventSelection } from "./event-constituents";
 import { eventExpressionPartsAt, eventOffsetQuantityAt, licensesTrailingEventOffset, mealRelationFromToken, relatedEventTimingExpression } from "./event-lexicon";
 import { terminalClockStop, parseClockToken, coordinationConnectorKind, EVENT_OFFSET_UNRESOLVED_CONNECTORS, normalizeTokenLower, pairedDoseSiteMarker } from "./lexical-classes";
 import { closesCoordinatedIndication, pendingRepeatIndication, prnNominalOwnsOpaqueRange, prnAt, MEDICATION_PURPOSE_RULE } from "./rules/prn-rules";
@@ -1544,6 +1544,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly boundedEventMeasure?: BoundedEventMeasure;
   readonly localProcedureActivity?: "open" | "bound" | "marked";
   readonly briefPhysicalRetention?: true;
+  readonly preparationActivity?: "owner" | "operand";
   readonly measuredRelativeActivity?: true;
   readonly localProcedureScopeTarget?: true;
   /** The already bound cadence refines a target to its left. */
@@ -4072,7 +4073,13 @@ function localProcedureActivity(sign: HpsgSign): ScalarUnificationConstraint | u
   const scalar = scalarConstraint(sign.type, signTraits(sign), false, false, false, false, cont.clauseKind,
     0, owned, true, sign.tokens.length, false);
   const key = scalar.key + "|local-procedure-activity:" + event.daughters.length;
-  const activity = { ...scalar, key, countFreeKey: key, localProcedureActivity: "open" as const };
+  const argument = event.arguments?.[0];
+  const consumption = event.daughters.length === 1 && event.arguments?.length === 1 &&
+    argument?.role === AdviceArgumentRole.Activity && argument.relation === AdviceRelation.Before &&
+    (argument.conceptId === "medication-administration" || argument.conceptId === "drinking-activity");
+  const activity = consumption ? { ...scalar, key: key + ":consumption", countFreeKey: key + ":consumption",
+    localProcedureActivity: "open" as const, preparationActivity: "operand" as const } :
+    { ...scalar, key, countFreeKey: key, localProcedureActivity: "open" as const };
   // One Event can be both procedure-local and a reference to another
   // source Action. Receiving the first role must not hide the second.
   return nominal.actionSynsem ? nestedAdministrationOperand(sign, activity) ?? activity : activity;
@@ -5842,8 +5849,9 @@ function composeScalarConstraintFields(
   const selectedTimeEvent = left.selectedProcedureSite !== "pending" && left.members === 1 && left.pendingProcedureAdjunctEnd === sourceEnd &&
     !!left.localTimeIdentity && left.localTimeIdentity === right.localTimeIdentity &&
     !!(right.traits & SIGN_TRAIT_BITS["event-adjunct"]);
+  const localConsumption = left.preparationActivity === "owner" && right.preparationActivity === "operand";
   if ((right.localProcedureActivity === "open" || selectedTimeEvent) &&
-      (selectedTimeEvent || left.selectedProcedureSite === "closed" || left.localProcedureAnchor || left.localProcedureActivity === "bound" || timedProcedure || signedProcedure)) {
+      (selectedTimeEvent || left.selectedProcedureSite === "closed" || left.localProcedureAnchor || left.localProcedureActivity === "bound" || timedProcedure || signedProcedure || localConsumption)) {
     if (left.localTimeIdentity && !selectedTimeEvent || (left.pendingProcedureAdjunctEnd !== undefined && left.pendingProcedureAdjunctEnd !== sourceEnd)) return;
     const selected = selectSchema(left.traits, right.traits, undefined, undefined, false);
     if (selected?.construction.operation !== "unify" || selected.construction.kind !== "head-adjunct" ||
@@ -5869,14 +5877,14 @@ function composeScalarConstraintFields(
     }
     // A material or target can close an Action inside an Event. Only a
     // separately licensed directive owns the Activity at this level.
-    const ownsProcedureActivities = selectedTimeEvent && !left.siteBoundary?.nonfinite || timedProcedure || !!left.ownsProcedureActivities || independentlyLicensed ||
+    const ownsProcedureActivities = selectedTimeEvent && !left.siteBoundary?.nonfinite || timedProcedure || !!left.ownsProcedureActivities || independentlyLicensed || localConsumption ||
       !!left.siteBoundary && !left.siteBoundary.nonfinite;
     const key = result.key + "|local-procedure-activity-bound" +
       (left.procedurePeriod === "bound" ? "|procedure-period-bound" : "") +
-      (left.localProcedureAnchor ? "|bound-material" : "") + (ownsProcedureActivities ? "|owned-activities" : "");
+      (left.localProcedureAnchor || localConsumption ? "|bound-material" : "") + (ownsProcedureActivities ? "|owned-activities" : "");
     const bound: ScalarUnificationConstraint = { ...result, key, countFreeKey: key, localProcedureActivity: "bound",
       ...(left.procedurePeriod === "bound" ? { procedurePeriod: "bound" as const } : {}),
-      localProcedureAnchor: left.localProcedureAnchor };
+      localProcedureAnchor: left.localProcedureAnchor || (localConsumption ? true : undefined) };
     // The original finite directive has now received its own Site and Activity.
     // It can be coordinated as an Action without reinterpreting its Activity as another step.
     if (timedProcedure && !left.localProcedureScope && left.directiveCoordination === "ancillary")
@@ -8114,8 +8122,46 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
   }
 }
 
+/** The new preparation port is relevant only if the next registered
+ * governor can take its local Activity. Its eventual lexical/constructed
+ * nominal is still selected exclusively by the original Event operation. */
+function localConsumptionCandidate(context: HpsgClauseContext, at: number): boolean {
+  const heads = context.clinicalCache.eventDaughters?.words[at] ??
+    eventConstituentLexicalRule().match(context, at);
+  return heads.some(sign => {
+    const syntax = sign.synsem.cont.eventSyntax;
+    return syntax?.kind === "head" && syntax.heads.length === 1 &&
+      syntax.heads[0].relation === AdviceRelation.Before;
+  });
+}
+
+function localPreparationActivityOwner(sign: HpsgSign, context: HpsgClauseContext | undefined,
+  existing?: ScalarUnificationConstraint): ScalarUnificationConstraint | undefined {
+  const { head, valence, cont } = sign.synsem, frame = valence.instructionActions?.[0];
+  if (!frame || valence.instructionActions?.length !== 1 || frame.predicate.semanticClass !== "prepare" ||
+      frame.polarity || frame.modality || frame.force !== AdviceForce.Sequence || head.schedule || valence.prn ||
+      valence.site || valence.instructionCondition || cont.guard || cont.condition || cont.utterance ||
+      !context || !frameActionDefinition(frame, context.options)?.procedural || !selectedDirectiveClosure(sign).closed ||
+      frame.span.start !== sign.tokens[0].sourceStart || frame.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd)
+    return;
+  const final = frame.args.find(arg => (arg.role === AdviceArgumentRole.Material || arg.role === AdviceArgumentRole.Substance) &&
+    (arg.relation === AdviceRelation.In || arg.relation === AdviceRelation.With) && arg.span?.end === frame.span.end);
+  const dose = head.dose?.actionBinding;
+  if (!final || head.dose && (!dose?.preparation || dose.administration || dose.frame !== frame)) return;
+  if (!localConsumptionCandidate(context, sign.span.end)) return;
+  const owned = scalarSourceOwned(sign);
+  if (owned === undefined) return;
+  const scalar = existing ?? scalarConstraint(sign.type, signTraits(sign), false, false, false, false, cont.clauseKind,
+    1, owned, true, sign.tokens.length, false);
+  const key = scalar.key + "|prepared-local-activity";
+  return { ...scalar, preparationActivity: "owner", key, countFreeKey: key };
+}
+
 function independentActionInput(sign: HpsgSign, options: ParseOptions | undefined, context?: HpsgClauseContext): IndependentActionInput | undefined {
-  const scalar = scalarScopeConstraint(sign, options, context);
+  const observed = scalarScopeConstraint(sign, options, context);
+  const localPreparation = (!observed || observed.kind === "scalar-unification")
+    ? localPreparationActivityOwner(sign, context, observed) : undefined;
+  const scalar = localPreparation ?? observed;
   if (scalar?.kind === "scalar-unification" && (scalar.signedAlternative === "list-connector" ||
       scalar.signedAlternative === "connector" && sign.synsem.cont.coordinationMarker &&
       selectedSignedActionContinuations(context?.deps)?.markers.has(sign.synsem.cont.coordinationMarker))) return scalar;
@@ -8151,7 +8197,7 @@ function independentActionInput(sign: HpsgSign, options: ParseOptions | undefine
   }
   const conjunction = preparedConjunctionConstraint(sign);
   if (conjunction) return sharedPreparedInput(conjunction, scalar);
-  if (scalar) return scalar;
+  if (observed) return scalar;
   const boundary = predicateBoundaryConstraint(sign);
   if (boundary) return boundary;
   const source = independentActionConstraint(sign, options);
@@ -8616,14 +8662,15 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         return { ...marker, scalar, key, countFreeKey: key };
       }
       const sequence = procedureSequenceConstraint(context, sign);
-      if (!sequence) return repeatActionSource(sign, context) ?? selectedProcedureStep(context, sign);
+      const preparation = localPreparationActivityOwner(sign, context);
+      if (!sequence) return repeatActionSource(sign, context) ?? selectedProcedureStep(context, sign) ?? preparation;
       const singleton = sequence.members === 1 && !sequence.markerSide && !sequence.events;
       const activity = singleton && countedDeviceActivityAnchor(context, sign);
       const nominal = singleton && !activity && independentNominalOperand(sign, context.options, context, true);
       const local = activity || nominal && nominal.procedureCadence === "owner" && nominal;
-      if (!local) return sequence;
-      const key = sequence.key + "|" + local.key;
-      return { ...sequence, localNeed: local, key, countFreeKey: key };
+      if (!local && !preparation) return sequence;
+      const key = sequence.key + (local ? "|" + local.key : "") + (preparation ? "|" + preparation.key : "");
+      return { ...sequence, localNeed: local || undefined, localPreparationActivity: preparation, key, countFreeKey: key };
     }
     if (value.kind === "procedure-action") {
       const sequence = procedureSequenceConstraint(context, sign);
@@ -8661,6 +8708,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           { left: sparse.left | (state.localNeed ? SignedTimeScopeRole | NativeScopeRole | LocalProcedureActivityRole : 0) | MeasuredSuccessor, right: sparse.right | (state.localNeed ? NativeScopeRole : 0) };
       if (state.kind === "procedure-sequence" && state.members === 1 && !state.markerSide && !state.events)
         return { left: sparse.left | (state.localNeed ? SignedTimeScopeRole | LocalProcedureActivityRole : 0) |
+            (state.localPreparationActivity ? LocalProcedureActivityRole : 0) |
             (state.localNeed || completedProcedureScope(state) ? NativeScopeRole : 0) | 32,
           right: sparse.right | (state.localNeed || completedProcedureScope(state) ? NativeScopeRole : 0) |
             (unlocatedCleansingSequence(state) ? LocalSiteCoordinationRole : 0) };
@@ -8791,7 +8839,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             (state.kind === "scalar-unification" ? signedMarkerRoles(state) : 0) |
             (independentScopeOperand(state) ? DirectiveConjunctLeft : 0) |
             (activityGovernor ? GovernedActivityRole : 0) |
-            (state.kind === "scalar-unification" && state.postposedLocalProcedureScopeTarget ? NativeScopeRole : 0) | scalar | sparse.left | (state.administrationMeasure === "local" ? LocalMeasureDelimiter : 0) | (state.localProcedureAnchor || receivesTimedProcedureActivity(state) || receivesSignedProcedureActivity(state) ? LocalProcedureActivityRole : 0) | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose || unscheduledRepeatAnchor(state) ? RepeatAnchor : 0) | ((state.members === 1 || !state.members && state.scopeOwner) && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? ScheduledDirectiveRecipient : 0) | (pendingTime || state.procedureCadence === "owner" || state.procedureCadence === "indicated" || state.procedureCadence === "bound" && (state.independentAdvice || state.followUp) || signedAfterRoute ? SignedTimeScopeRole : 0) | signedRoute |
+            (state.kind === "scalar-unification" && state.postposedLocalProcedureScopeTarget ? NativeScopeRole : 0) | scalar | sparse.left | (state.administrationMeasure === "local" ? LocalMeasureDelimiter : 0) | (state.localProcedureAnchor || state.preparationActivity === "owner" || receivesTimedProcedureActivity(state) || receivesSignedProcedureActivity(state) ? LocalProcedureActivityRole : 0) | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose || unscheduledRepeatAnchor(state) ? RepeatAnchor : 0) | ((state.members === 1 || !state.members && state.scopeOwner) && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? ScheduledDirectiveRecipient : 0) | (pendingTime || state.procedureCadence === "owner" || state.procedureCadence === "indicated" || state.procedureCadence === "bound" && (state.independentAdvice || state.followUp) || signedAfterRoute ? SignedTimeScopeRole : 0) | signedRoute |
             (plain ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : marked ? DirectiveConjunctRight : 0),
           right: qualitativePort | signedClock | (nestedWithholdingTarget(state) ? NativeScopeRole : 0) | (guardedMeasuredAlternative(state) ? DirectiveMarkerFromRight : 0) |
             (state.signedAlternative === "connector" ? DirectiveMarkerFromLeft : 0) | (state.positionedWithholdTarget && !state.measuredWithholdTarget ||
@@ -8813,7 +8861,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const repeat = state.scalar?.kind === "scalar-unification" && state.scalar.repeatSlots
           ? repeatRoles(state.scalar, state.scalar.repeatSlots) : undefined;
         return {
-          left: (repeat?.left ?? 0) | (state.stage === "preparation" ? PreparedTransferRole : state.stage === "marked" ? MeasuredSuccessor : 0) | scalar,
+          left: (repeat?.left ?? 0) | (state.stage === "preparation" ? PreparedTransferRole : state.stage === "marked" ? MeasuredSuccessor : 0) | scalar |
+            (state.scalar?.kind === "scalar-unification" && state.scalar.preparationActivity === "owner" ? LocalProcedureActivityRole : 0),
           right: (repeat?.right ?? 0) | (state.stage === "recipient" ? MeasuredSuccessor : 0) | scalar |
             (state.scalar?.kind === "scalar-unification" && signedAlternativePeer(state.scalar) ? SignedAlternativePeerRole : 0)
         };
@@ -8958,6 +9007,12 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       }
       if (a.kind === "scope-predicate" && b.kind === "procedure-sequence" && b.localNeed)
         return composeScopePredicateConstraint(a, b.localNeed, start === 0 || afterSentenceBoundary(context, start));
+      // The shared sparse sequence retains its normal sequence roles.
+      // Only the actual nested consumption uses this local Activity port.
+      if (a.kind === "procedure-sequence" && a.localPreparationActivity && b.kind === "scalar-unification" &&
+          b.preparationActivity === "operand" && !a.markerSide && a.sourceEnd === context.tokens[_split - 1].sourceEnd)
+        return composeScalarConstraintFields(a.localPreparationActivity, b, a.sourceStart, context.tokens[end - 1].sourceEnd,
+          independentActivityAnchor(context, start, _split));
       // The sequence and the Event must use the same selected local nominal.
       if (a.kind === "procedure-sequence" && a.localNeed && b.kind === "scalar-unification" &&
           b.localProcedureActivity === "open" && !a.markerSide && a.members === 1 && !a.events &&
