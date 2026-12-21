@@ -8,6 +8,12 @@ const timing = { orderedAt: day, from: day, timeZone: "UTC", limit: 2,
 const views = (p: ReturnType<typeof parseSig>) =>
   [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)].map(input => JSON.parse(JSON.stringify(input)));
 
+function administrations(course: ReturnType<typeof importCanonicalCourse>) {
+  const rows: typeof course.stages[number]["administrations"] = [];
+  for (const stage of course.stages) rows.push(...stage.administrations);
+  return rows;
+}
+
 it.each([
   ["Take 2 tablets daily drink 150 mL water", 2, 150],
   ["รับประทาน 2 เม็ด วันละครั้ง ดื่มน้ำตาม 150 มล.", 2, 150],
@@ -16,7 +22,7 @@ it.each([
   const parsed = parseSig(source);
   expect(parsed.meta.leftoverText).toBeFalsy();
   for (const input of views(parsed)) {
-    const course = importCanonicalCourse(input), members = course.stages.flatMap(s => s.administrations);
+    const course = importCanonicalCourse(input), members = administrations(course);
     expect(members).toHaveLength(1);
     const beverage = members[0].syntax?.instructionGraph?.actions.filter(a => a.predicate.lemma === "drink");
     expect(beverage).toHaveLength(1);
@@ -40,7 +46,7 @@ it.each([
   const parsed = parseSig(source);
   expect(parsed.meta.leftoverText).toBeFalsy();
   for (const input of views(parsed)) {
-    const members = importCanonicalCourse(input).stages.flatMap(s => s.administrations);
+    const members = administrations(importCanonicalCourse(input));
     expect(members.map(m => m.amounts?.[0]?.quantity?.unit)).toEqual(reverse ? ["cap", "tab"] : ["tab", "cap"]);
     const indices = members.map(m => m.syntax?.instructionGraph?.actions.some(a => a.predicate.lemma === "drink") ?? false);
     expect(indices).toEqual(reverse ? [false, true] : [true, false]);
@@ -53,7 +59,7 @@ it("retains each tablet and its measured water across four unit-ending sentences
   const parts = [1, 2, 3, 4].map(n => `รับประทาน ${n} เม็ด วันละครั้ง ดื่มน้ำตาม ${n * 50} มล.`);
   const parsed = parseSig(parts.join(" "));
   for (const input of views(parsed)) {
-    const rows = importCanonicalCourse(input).stages.flatMap(s => s.administrations);
+    const rows = administrations(importCanonicalCourse(input));
     expect(rows.map(m => [m.amounts?.[0]?.quantity?.value, m.syntax?.instructionGraph?.actions
       .find(a => a.predicate.lemma === "drink")?.args.find(a => a.conceptId === "water")?.quantity?.value]))
       .toEqual([[1, 50], [2, 100], [3, 150], [4, 200]]);
