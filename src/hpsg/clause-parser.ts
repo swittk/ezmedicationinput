@@ -21782,6 +21782,27 @@ function onlyPresentFields<T extends object>(value: T, fields: readonly (keyof T
   return true;
 }
 
+/** A following closed procedure is an independent exterior sentence,
+ * even when it has no Dose to anchor the measured sentence observer. */
+function independentlyClosedProcedureRegion(context: HpsgClauseContext, starts: LexicalBoundaries,
+  start: number, end: number): boolean {
+  const procedure = closedLocalProcedurePrefix(context, starts, start, end);
+  if (!procedure || procedure.span.start !== start || procedure.synsem.head.dose ||
+      procedure.synsem.head.schedule || procedure.synsem.valence.prn ||
+      procedure.consumedTokenIndices.length !== procedure.span.end - start) return false;
+  const actions = procedure.synsem.valence.instructionActions;
+  if (actions?.length !== 1 || actions[0].polarity || actions[0].modality) return false;
+  if (procedure.span.end === end) return true;
+  for (const { sign: predicate } of starts[procedure.span.end] ?? []) {
+    if (!predicate || predicate.span.end !== end || !scopePredicateConstraint(predicate)?.localPredicate) continue;
+    const selected = registeredNativeDaughter(UNIFY_ADJACENT, context, procedure, predicate);
+    if (selected?.synsem.cont.scopeClosed && selected.consumedTokenIndices.length === end - start &&
+        selected.synsem.valence.instructionConditionAntecedents?.some(guard =>
+          guard.frames.length === 1 && selectedActionOrigin(guard.frames[0]) === selectedActionOrigin(actions[0]))) return true;
+  }
+  return false;
+}
+
 /** Select a complete signed action list on one side of a native sequence
  * boundary. A neighboring independent administration cannot own its
  * arguments. A fronted list establishes continuation edges only. */
@@ -21802,7 +21823,8 @@ function independentlyObservedActionRegion(context: HpsgClauseContext, starts: L
     if (!fronted) for (let i = origin + 1; i < limit; i++) {
       const tail = soleSequenceLink(starts[i]);
       if (!tail?.synsem.cont.instructionRelationMarkers?.[0]?.implicit || tail.span.end >= limit) continue;
-      if (!groundedSentenceRegion(context, starts, tail.span.end, limit, true, true, false, true)) return;
+      if (!groundedSentenceRegion(context, starts, tail.span.end, limit, true, true, false, true) &&
+          !independentlyClosedProcedureRegion(context, starts, tail.span.end, limit)) return;
       end = i;
       exterior = tail.span.end;
       break;
@@ -21813,18 +21835,42 @@ function independentlyObservedActionRegion(context: HpsgClauseContext, starts: L
       if (sign && sign.span.end > after) return;
     if (exterior !== after) for (let i = origin; i < exterior; i++) for (const { sign } of starts[i] ?? [])
       if (sign && sign.span.end > exterior) return;
-    const opaque = new Map<HpsgSign, number>();
-    for (let i = origin; i < end; i++) for (const { sign } of starts[i] ?? []) {
-      if (!sign) continue;
-      const start = workflowTextStart(context, sign);
-      if (start !== undefined) opaque.set(sign, start);
+    function localMembership(boundary: number) {
+      const opaque = new Map<HpsgSign, number>();
+      for (let i = origin; i < boundary; i++) for (const { sign } of starts[i] ?? []) {
+        if (!sign || boundary !== end && sign.span.end > boundary) continue;
+        const start = workflowTextStart(context, sign);
+        if (start !== undefined) opaque.set(sign, start);
+      }
+      const graph = lexicalCoordinationCuts(starts, boundary, opaque, origin, true);
+      const member = graph && closedActionCoordinationMembership(context, starts, graph, origin, true, boundary);
+      if (!member?.polarity || !graph || !coversWorkflowText(context, member, opaque, graph.prefix) ||
+          member.directiveBody || member.scope) return;
+      return member;
     }
-    const graph = lexicalCoordinationCuts(starts, end, opaque, origin, true);
-    const membership = graph && closedActionCoordinationMembership(context, starts, graph, origin, true, end);
-    if (!membership?.polarity || !graph || !coversWorkflowText(context, membership, opaque, graph.prefix) ||
-        membership.directiveBody || membership.scope) return;
-    // The new fronted region is evidence for licensed implicit edges;
-    // the original chart still decides which exterior reading survives.
+    let membership = localMembership(end);
+    if (!membership) {
+      // A selected trailing predicate receives the complete warning.
+      // Certify its opaque signed prefix without treating that predicate
+      // as part of the final Action or closing any exterior alternative.
+      let qualifierStart: number | undefined;
+      for (let from = origin + 1; from < end; from++) for (const { sign } of starts[from] ?? []) {
+        if (!sign || sign.span.end !== end) continue;
+        const predicate = sign.synsem.valence.instructionCondition;
+        if (!predicate?.predicate || predicate.alternative ||
+            predicate.relation !== AdviceRelation.If && predicate.relation !== AdviceRelation.Unless ||
+            !scopePredicateConstraint(sign)?.localPredicate) continue;
+        if (qualifierStart !== undefined && qualifierStart !== from) return;
+        qualifierStart = from;
+      }
+      if (qualifierStart === undefined) return;
+      const prefix = localMembership(qualifierStart);
+      if (prefix?.opaqueEnd?.sourceRange.end !== context.tokens[qualifierStart - 1].sourceEnd) return;
+      membership = prefix;
+      membership.continuationOnly = true;
+    }
+    // The region only proves internal continuation. The actual query
+    // still selects its exterior attachment and the predicate recipient.
     if (end !== limit) membership.continuationOnly = true;
     return membership;
   }
