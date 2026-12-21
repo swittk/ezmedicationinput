@@ -56,10 +56,15 @@ export function getInstructionActionCandidates(
 ): InstructionCandidates {
   const cached = INSTRUCTION_CANDIDATE_CACHE.get(context.state);
   if (cached) return cached;
+  const locale = context.options?.locale ?? inferMedicationLocale(context.state.input);
+  const cycleCue = medicationConditionLexicalFeatures(locale).calendar.cycle.cue;
+  let calendarStarts: Set<number> | undefined;
+  if (cycleCue.test(context.state.input)) for (const [start, cycle] of cycleSchedulesForContext(context))
+    if (cycle.kind === "calendar-days") (calendarStarts ??= new Set()).add(start);
   const candidates = instructionActionLexicalCandidates(
     context.state.input, context.options, context.rawTokens,
     (start, compound, required) => explicitRouteEnd(context, start, compound, required), context.dateSpans,
-    at => conditionalDirectiveBoundaryAt(context, at)
+    at => conditionalDirectiveBoundaryAt(context, at), calendarStarts
   );
   INSTRUCTION_CANDIDATE_CACHE.set(context.state, candidates);
   return candidates;

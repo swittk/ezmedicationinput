@@ -9271,7 +9271,8 @@ const ALL_ACTION_TOKENS_AVAILABLE: ReadonlySet<number> = new Set();
 export function instructionActionLexicalCandidates(
   sourceText: string, options?: ParseOptions, parts = lexInput(sourceText, options),
   routeEndAt?: RouteEndAt, dateSpans?: readonly MedicationDateListMatch[],
-  conditionalBoundaryAt?: (index: number) => boolean
+  conditionalBoundaryAt?: (index: number) => boolean,
+  calendarCycleStarts?: ReadonlySet<number>
 ): Pick<InstructionActionProgram, "frames" | "interleavedCadences" | "governedElapsedNominals" | "widerResults"> {
   type Head = { start: number; actionStart: number; argumentStart: number;
     prefix: ReturnType<typeof prefixedActionAt>; match: NonNullable<ReturnType<typeof actionMatchAt>> };
@@ -9304,7 +9305,7 @@ export function instructionActionLexicalCandidates(
   let governedElapsedNominals: InstructionActionProgram["governedElapsedNominals"];
   let widerResults: InstructionActionProgram["widerResults"];
   let dates: Map<number, MedicationDateListMatch> | undefined;
-  let rawStops: Int32Array | undefined, dateStops: Int32Array | undefined;
+  let rawStops: Int32Array | undefined, dateStops: Int32Array | undefined, calendarStops: Int32Array | undefined;
   let sequenceStops: Uint8Array | undefined;
   // A separate measured regimen cannot be an argument of a prohibition.
   function measuredCadenceListedAt(index: number, hasQuantity: boolean): boolean {
@@ -9321,8 +9322,8 @@ export function instructionActionLexicalCandidates(
         (actionArgumentRelation(key(parts[event])) || INSTRUCTION_NOMINAL_ARTICLES.has(key(parts[event])))) event++;
     return EVENT_TIMING_TOKENS[key(parts[event])] !== undefined;
   }
-  function argumentStops(withDates: boolean): Int32Array {
-    const previous = withDates ? dateStops : rawStops;
+  function argumentStops(withDates: boolean, withCycles: boolean): Int32Array {
+    const previous = withCycles ? calendarStops : withDates ? dateStops : rawStops;
     if (previous) return previous;
     const boundaries = new Int32Array(parts.length + 1);
     // Every lexical Action consults the same registered sequence boundary,
@@ -9364,10 +9365,12 @@ export function instructionActionLexicalCandidates(
       const part = parts[i];
       const date = withDates ? dates?.get(part.sourceStart) : undefined;
       if (sequenceStops[i] || /^[;.!?]$/u.test(part.lower) ||
+          withCycles && calendarCycleStarts?.has(part.sourceStart) ||
           date && (date.explicitLead || date.events.length)) next = i;
       boundaries[i] = next;
     }
-    if (withDates) dateStops = boundaries;
+    if (withCycles) calendarStops = boundaries;
+    else if (withDates) dateStops = boundaries;
     else rawStops = boundaries;
     return boundaries;
   }
@@ -9451,7 +9454,7 @@ export function instructionActionLexicalCandidates(
     if (!head) continue;
     const { start, actionStart, argumentStart, prefix, match } = head;
     const definition = match.definition;
-    const calendarAmount = dateSpans?.length && definition.semanticClass === "administration" &&
+    const calendarAmount = (dateSpans?.length || calendarCycleStarts?.size) && definition.semanticClass === "administration" &&
       !definition.administrationDurationIntroducers?.length &&
       !prefix && !definition.argumentParserConfig?.medicationConditionEffect && argumentStart < parts.length
       ? medicationAmountAt({ tokens: parts, options }, argumentStart) : undefined;
@@ -9461,7 +9464,8 @@ export function instructionActionLexicalCandidates(
     }
     // Boundary identity is shared across lexical heads. A head still
     // decides whether its actual date or dotted operand can extend it.
-    const stops = argumentStops(!!dates && (!!calendarAmount?.unit || definition.semanticClass === "repeat"));
+    const stops = argumentStops(!!dates && (!!calendarAmount?.unit || definition.semanticClass === "repeat"),
+      !!calendarAmount?.unit && !!calendarCycleStarts?.size);
     let end = argumentStart;
     while (end < parts.length) {
       end = stops[end];
@@ -9470,6 +9474,9 @@ export function instructionActionLexicalCandidates(
       // lexical action. The measured head may also own intervening
       // arguments; adjacency to its Amount is not required.
       if (calendarAmount?.unit && end >= calendarAmount.end) {
+        // A registered calendar enumeration owns its entire source, even
+        // when its dates cannot execute. The measured Action ends before it.
+        if (calendarCycleStarts?.has(parts[end].sourceStart)) break;
         const date = dates?.get(parts[end].sourceStart);
         if (date?.explicitLead) {
           // A complete quantity range can overlap a short numeric date

@@ -2081,6 +2081,17 @@ describe("unresolved calendar-cycle ordinal numbers never replace an explicit dr
   const scenarios = quantities.flatMap(quantity =>
     invalidCycles.map(cycle => ({ ...quantity, ...cycle }))
   );
+  it("keeps the independently authored dose and clock with a valid cycle", () => {
+    const parsed = parseSig("Take 0.5 tab at 08:00 on days 1,8 every 28 days starting 28/9/2026 for 2 cycles");
+    const strict = toFhirR5Dosages(parsed.fhirNext);
+    for (const version of [parsed, fromFhir(toDosageDetails(strict))]) {
+      expect(version.fhir).toHaveLength(1);
+      expect(version.fhir[0].doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 0.5, unit: "tab" });
+      expect(version.fhir[0].timing?.repeat?.timeOfDay).toEqual(["08:00:00"]);
+      expect(version.meta.canonical.clauses[0].schedule?.calendarEvents?.map(event => event.isoDate))
+        .toEqual(["2026-09-28", "2026-10-05", "2026-10-26", "2026-11-02"]);
+    }
+  });
   it.each(scenarios)("$surface, $descriptor", ({ surface, value, unit, source, error }) => {
     const input = "Take " + surface + " at 08:00 " + source;
     const parsed = parseSig(input);
