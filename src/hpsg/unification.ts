@@ -3012,7 +3012,7 @@ function repeatWindow(target: HpsgSynsem, frame: AdviceFrame) {
   const course = temporal?.durations?.[0];
   if (course || schedule.duration !== undefined) {
     if (!course || temporal?.durations?.length !== 1 || course.kind !== "duration" ||
-        course.relation !== AdviceRelation.For || course.treatmentOrigin || course.phaseOrigin ||
+        course.relation !== AdviceRelation.For || course.phaseOrigin ||
         course.selectedScope || course.followsCourse || !schedule.duration || !schedule.durationUnit) return;
   }
   const cadence = schedule.period && schedule.periodUnit ? ranges[0] : undefined;
@@ -3040,17 +3040,27 @@ function repeatWindow(target: HpsgSynsem, frame: AdviceFrame) {
     clocks = unboundClockPositions(target, frame);
   }
   if ((schedule.timeOfDay?.length || temporal?.clocks?.length) && !clocks) return;
-  if (ranges.length !== index + (course ? 2 : 1) + (clocks?.length ?? 0)) return;
+  // One authored indexed turn (such as "for the second week") supplies
+  // the origin and the bounded Duration in a single selected daughter.
+  // Unlike a separate onset and course, it spends only one source range.
+  const numbered = relative && course?.treatmentOrigin && schedule.duration === 1 &&
+    selectedBoundedProcedureCourse(target) === course.sourceRange &&
+    course.sourceRange.start === ranges[index]?.start && course.sourceRange.end === ranges[index]?.end;
+  if (course?.treatmentOrigin && !numbered ||
+      ranges.length !== index + (course && !numbered ? 2 : 1) + (clocks?.length ?? 0)) return;
   let edge = frame.span.end;
   for (const range of ranges) {
     if (range.start < edge) return;
     edge = range.end;
   }
   const duration = course?.sourceRange;
-  let onset = ranges[index];
-  if (duration) {
-    if (duration.start === onset.start && duration.end === onset.end) onset = ranges[index + 1];
-    else if (duration.start !== ranges[index + 1].start || duration.end !== ranges[index + 1].end) return;
+  let onset: TextRange | undefined;
+  if (!numbered) {
+    onset = ranges[index];
+    if (duration) {
+      if (duration.start === onset.start && duration.end === onset.end) onset = ranges[index + 1];
+      else if (duration.start !== ranges[index + 1].start || duration.end !== ranges[index + 1].end) return;
+    }
   }
   // The complete clock daughter can contain several conjuncts. A
   // choice still needs its own link and cannot supply these positions.
@@ -3066,10 +3076,10 @@ function repeatWindow(target: HpsgSynsem, frame: AdviceFrame) {
     }
   }
   const header = temporal?.periodHeader;
-  if (header && (!header.openEnded || header.sourceRange.start !== onset.start ||
+  if (header && (!header.openEnded || !onset || header.sourceRange.start !== onset.start ||
       header.sourceRange.end !== onset.end || !relative)) return;
   // A date list also has its own recurrence provenance.
-  if (times && times.length > index && !(times.length === index + 1 && schedule.calendarEvents?.length &&
+  if (times && times.length > index && !(onset && times.length === index + 1 && schedule.calendarEvents?.length &&
       times[index].start === onset.start && times[index].end === onset.end)) return;
   return { cadence, onset, duration, local, clocks, header, edge };
 }
@@ -3091,11 +3101,11 @@ function localRepeatTime(target: HpsgSynsem, frame: AdviceFrame, end: number,
       if (!isCadenceArgument(time)) return;
       args.push(time);
     }
-    args.push(onsetArgument(schedule, onset, source(onset)));
+    if (onset) args.push(onsetArgument(schedule, onset, source(onset)));
     for (const clock of window.clocks ?? []) args.push(...clock.arguments!);
-    // Here the origin is already an argument. Only a single bounded
-    // ordinal needs its original wording on the Duration itself.
-    if (duration) args.push(procedureDuration({ ...schedule, phaseStartReference: undefined },
+    // A distinct onset has already declared the index; otherwise the
+    // one selected ordinal keeps its authored wording on its Duration.
+    if (duration) args.push(procedureDuration(onset ? { ...schedule, phaseStartReference: undefined } : schedule,
       duration, source(duration), AdviceRelation.For));
     if (local) args.push(local);
     return preserveSelectedActionOrigin(frame, { ...frame, span: { start: frame.span.start, end },
@@ -3200,9 +3210,9 @@ function indicatedRepeatCalendar(
   const window = repeatWindow(target, action);
   if (calendar && !window) return;
   if (!temporal.independentCadence && !window) return;
-  if (action.args.length ? !window && !action.args.some(isIndicatedRepeatEvent) && !temporal.clocks?.length
-    : !window && temporal.durations?.length !== 1) return;
   const period = temporal.independentPhaseOrigin && (window || boundedProcedureCourse(target));
+  if (action.args.length ? !period && !window && !action.args.some(isIndicatedRepeatEvent) && !temporal.clocks?.length
+    : !window && temporal.durations?.length !== 1) return;
   if (Object.keys(temporal).some(key => temporal[key as keyof typeof temporal] !== undefined &&
       !(period && key === "independentPhaseOrigin") &&
       !(window?.clocks && key === "coordinationRanges" || window?.header && key === "periodHeader") &&
@@ -4940,15 +4950,20 @@ function localizedStockHead(
 
 /** The duration and phase origin of a bounded treatment period
  * describe one selected course. A separate onset cannot fill it. */
-function boundedProcedureCourse(calendar: HpsgSynsem): boolean {
+function selectedBoundedProcedureCourse(calendar: HpsgSynsem): TextRange | undefined {
   const schedule = calendar.head.schedule, temporal = calendar.valence.temporal;
   const bound = temporal?.durations?.length === 1 && temporal.durations[0];
-  return !!(bound && bound.kind === "duration" && bound.relation === AdviceRelation.For &&
-    !bound.selectedScope && !bound.phaseOrigin && !bound.followsCourse &&
-    temporal?.independentPhaseOrigin && schedule?.treatmentStartOffsetDays !== undefined &&
-    (schedule.treatmentStartOffsetDays === 0 || bound.treatmentOrigin) &&
-    schedule.phaseStartReference === "treatment-day-start" && schedule.duration && schedule.durationUnit &&
-    completeProcedureTimeRanges(schedule.sourceRanges, bound.sourceRange));
+  if (bound && bound.kind === "duration" && bound.relation === AdviceRelation.For &&
+      !bound.selectedScope && !bound.phaseOrigin && !bound.followsCourse &&
+      temporal.independentPhaseOrigin && schedule?.treatmentStartOffsetDays !== undefined &&
+      (schedule.treatmentStartOffsetDays === 0 || bound.treatmentOrigin) &&
+      schedule.phaseStartReference === "treatment-day-start" && schedule.duration && schedule.durationUnit)
+    return bound.sourceRange;
+}
+
+function boundedProcedureCourse(calendar: HpsgSynsem): boolean {
+  const course = selectedBoundedProcedureCourse(calendar);
+  return !!course && completeProcedureTimeRanges(calendar.head.schedule?.sourceRanges, course);
 }
 
 /** A complete local duration is distinct from an elapsed interval or
