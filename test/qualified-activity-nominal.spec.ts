@@ -968,6 +968,36 @@ describe("A product qualifier on the measured dose", () => {
   });
 });
 
+describe("Independent amounts beside a completed product purpose", () => {
+  const pair = "Take 1 tablet for 8 pm use 2 drops in each eye daily.";
+  it.each([
+    { suffix: pair, units: ["tab", "drop", "tab", "drop"], hours: ["09", "09"] },
+    { suffix: "Take 3 capsules at 20:00.", units: ["tab", "drop", "cap"], hours: ["09", "20"] }
+  ])("keeps every original recipient and only actual scheduled times before $suffix", ({ suffix, units, hours }) => {
+    const parsed = parseSig(pair + " " + suffix);
+    expect(parsed.meta.leftoverText).toBeUndefined();
+    for (const raw of [...views(parsed), toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+      const fresh = JSON.parse(JSON.stringify(raw));
+      const rows = importCanonicalCourse(fresh).stages[0].administrations;
+      expect(rows.map(row => row.amounts?.[0].quantity.unit)).toEqual(units);
+      for (const row of rows) {
+        const amount = row.amounts![0].quantity;
+        if (amount.unit === "tab") {
+          expect(amount.value).toBe(1);
+          expect(row.additionalInstructions?.[0].text).toBe("for 8 pm use");
+          expect(row.timing).toBeUndefined();
+        } else {
+          expect(amount.value).toBe(amount.unit === "drop" ? 2 : 3);
+          expect(row.additionalInstructions).toBeUndefined();
+        }
+      }
+      expect(nextDueDoses(fresh, query)).toEqual(hours.map(hour => "2027-01-04T" + hour + ":00:00+00:00"));
+      expect(() => calculateTotalUnits({ dosage: fresh, ...query, ...week }))
+        .toThrow(expect.objectContaining({ code: "timing-required" }));
+    }
+  });
+});
+
 describe("A punctuated amount after a complete product purpose", () => {
   it("preserves a provider-selected reason without making the other amount optional", () => {
     const purpose = "evening use";
