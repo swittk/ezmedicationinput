@@ -66,7 +66,7 @@ import { crossesPendingCalendar, hasDirectiveGovernor, hasOpenInstructionDirecti
 import { adviceNominalLexicalRule } from "./rules/advice-nominal-rules";
 import { hasOpenInstructionRelation, measuredSequenceRelation } from "./instruction-relations";
 import { occurrenceCountLabels } from "../locale-realization";
-import { DURATION_LEAD_TOKENS, OCCURRENCE_COUNT_WORDS } from "./lexical-classes";
+import { DURATION_LEAD_TOKENS, OCCURRENCE_COUNT_WORDS, previousTimeConcept } from "./lexical-classes";
 import { FREQUENCY_TIMES_WORDS } from "./timing-lexicon";
 import { selectedSiteOwnerView, opaqueWorkflowArgument, selectsCompleteSite, selectedRelativeClockChoice, publishSelectedActionOccurrences, refineSelectedAction, typedMeasuredSiteArgument, selectedMeasuredAmountNominal, selectedMaterialEvent, measuredWithAccompanimentDose, selectedCalendarArgument as boundTimeArgument } from "./action-binding";
 import { mealCounselAction, independentApplicationChoice, selectedActionLocalDuration, registerIntrinsicActionDirective, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, sourceHasActionOrigin, sourceEventRangeMatches, sourceEventEndsAt, registerPairedMeasuredNominal, isSelectedPairedMeasuredNominal, selectedActionOwnsMethod, unannotatedCoordinatedArgument } from "./action-binding";
@@ -14203,7 +14203,7 @@ function groundedSentenceRegion(
   adjustment?: LocalAdjustmentGround,
   positionChoice?: LocalPositionChoiceWitness,
   observeTime?: (time: LocalTimeWitness) => void,
-  complete?: { sign?: HpsgSign; disconnectedMaterial?: ReadonlySet<HpsgSign>; boundHold?: WithholdingTargetSource; resolvedTime?: TextRange; resolvedWeekdays?: TextRange; resolvedPhase?: HpsgSign; receives?: ReturnType<typeof selectedLocalConnectives>; alternative?: LocalAlternativeReceipt; publish?(sign: HpsgSign): void; attachedAdvice?(sign: HpsgSign): void }
+  complete?: { sign?: HpsgSign; disconnectedMaterial?: ReadonlySet<HpsgSign>; boundHold?: WithholdingTargetSource; resolvedTime?: TextRange; independentTime?: TextRange; resolvedWeekdays?: TextRange; resolvedPhase?: HpsgSign; receives?: ReturnType<typeof selectedLocalConnectives>; alternative?: LocalAlternativeReceipt; publish?(sign: HpsgSign): void; attachedAdvice?(sign: HpsgSign): void }
 ): boolean {
   const { tokens } = context;
   if (start >= end) return false;
@@ -14467,7 +14467,9 @@ function groundedSentenceRegion(
           containedReference = true;
           break;
         }
-      const resolvedTime = complete?.resolvedTime;
+      // A fully witnessed local action can also retain an unresolved reference;
+      // that caller must verify every exterior link is independent, not a sequence.
+      const resolvedTime = complete?.resolvedTime ?? complete?.independentTime;
       const localTime = resolvedTime && witnessedLocal && timing?.timingReference === "previous" &&
         timing.sourceRanges?.length === 1 && timing.sourceRanges[0].start === resolvedTime.start &&
         timing.sourceRanges[0].end === resolvedTime.end;
@@ -15151,22 +15153,56 @@ function attachedHydration(context: HpsgClauseContext, starts: LexicalBoundaries
   return result;
 }
 
-/** A partial attached-water proof must not displace a subsequent
- * independently dosed medicine. Close and retain every original member. */
-function measuredHydrationProgram(context: HpsgClauseContext, starts: LexicalBoundaries) {
+/** A registered PreviousTime is a local adjunct on this measured Action,
+ * not its Object. It has an exterior reference port but no concrete clock. */
+function measuredTimeAdjunct(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number) {
+  const action = independentSuccessor(starts, start), quantity = action && selectedMeasure(starts, start, action);
+  const head = starts[start]?.[0]?.sign, binding = quantity?.synsem.head.dose?.actionBinding;
+  if (!action || !quantity || !head || !binding || quantity.span.end >= end ||
+      !binding.argument.quantity?.unit || action.args.indexOf(binding.argument) < 0) return;
+  const reference = sole(starts[quantity.span.end], sign =>
+    sign.type === "schedule-sign" && sign.synsem.head.schedule?.timingReference === "previous" &&
+    sign.synsem.head.schedule.sourceRanges?.length === 1 && sign.span.end <= end);
+  const range = reference?.synsem.head.schedule?.sourceRanges?.[0];
+  if (!reference || !range || range.start !== context.tokens[quantity.span.end].sourceStart ||
+      range.end !== reference.tokens[reference.tokens.length - 1].sourceEnd) return;
+  for (const arg of action.args) {
+    if (arg === binding.argument) continue;
+    if (!arg.span || arg.span.start < range.start || arg.span.end !== range.end ||
+        !(arg.role === AdviceArgumentRole.Time && previousTimeConcept(arg.conceptId) ||
+          arg.role === AdviceArgumentRole.Object && arg.relation === AdviceRelation.On &&
+          !hasAdviceArgumentFacts({ ...arg, relation: undefined }) && !arg.authoredPhrase && !arg.sourceExtensions?.length && arg.sourceId === undefined)) return;
+  }
+  const measured = registeredNativeDaughter(UNIFY_ADJACENT, context, head, quantity);
+  const attached = measured && registeredNativeDaughter(UNIFY_ADJACENT, context, measured, reference);
+  const member = attached && completeLocalSchedule(context, starts, attached, end);
+  const schedule = member?.synsem.head.schedule;
+  if (!member || member.synsem.head.dose?.actionBinding?.argument !== binding.argument ||
+      schedule?.timingReference !== "previous" || !schedule.sourceRanges?.some(r => equalStructuredValues(r, range)) ||
+      !onlyPresentFields(schedule, ["timingReference", "sourceRanges", "attachmentClass", "frequency", "period", "periodUnit",
+        "timingCode"]) || member.synsem.cont.utterance || member.synsem.cont.guard || member.synsem.valence.prn ||
+      member.synsem.valence.instructionActions?.length !== 1 ||
+      selectedActionOrigin(member.synsem.valence.instructionActions[0]) !== selectedActionOrigin(action)) return;
+  return { member, range };
+}
+
+/** A local measured adjunct is not another medicine. Preserve every original
+ * member, its own Amount and its own schedule before factoring the product. */
+function measuredAdjunctProgram(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const frames = prepareInstructionCandidates(context).actions;
-  if (!frames.some(({ frame }) => frame.args.length === 2 && isSupplementalHydrationInstruction(frame, true) &&
-      frame.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity))) return;
+  if (!context.clinicalCache.previousTimingDaughter && !frames.some(({ frame }) => frame.args.length === 2 &&
+      isSupplementalHydrationInstruction(frame, true) && frame.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity))) return;
   const last = sole(starts[context.limit - 1], sign => sign.span.end === context.limit && terminalDelimiter(sign));
   const marks = authoredSentenceDelimiters(context, starts, false, true) ?? [];
   const groups: HpsgSign[] = [];
-  let start = 0, observed = false;
+  let start = 0, observed = false, openReference = false;
   let reach: Uint8Array | undefined;
   for (let i = 0; i <= marks.length; i++) {
     const end = marks[i]?.span.start ?? last?.span.start ?? context.limit;
     const scoped = { ...context, limit: end };
     const hydration = attachedHydration(context, starts, start, end);
-    let member = hydration;
+    const reference = !hydration && context.clinicalCache.previousTimingDaughter ? measuredTimeAdjunct(context, starts, start, end) : undefined;
+    let member = hydration ?? reference?.member;
     if (!member && marks.length) {
       // Only a separately headed, explicitly measured medicine is a
       // simple peer. An elliptical dose or an independent advice program
@@ -15178,7 +15214,8 @@ function measuredHydrationProgram(context: HpsgClauseContext, starts: LexicalBou
     }
     if (!member || member.span.end !== end || member.span.start !== start ||
         member.consumedTokenIndices.length !== end - start || member.warnings?.length || !member.synsem.head.dose?.actionBinding) return;
-    groups.push(member); observed ||= !!hydration;
+    groups.push(member); observed ||= !!hydration || !!reference;
+    openReference ||= !!reference;
     const marker = marks[i] ?? last;
     let excluded: Set<HpsgSign> | undefined;
     if (hydration && marker) {
@@ -15205,7 +15242,7 @@ function measuredHydrationProgram(context: HpsgClauseContext, starts: LexicalBou
     }
     if (!groundedSentenceRegion(context, starts, start, end, true, true, true, true,
         undefined, undefined, undefined, undefined, undefined, undefined, undefined,
-        { sign: member, disconnectedMaterial: excluded })) return;
+        { sign: member, disconnectedMaterial: excluded, independentTime: reference?.range })) return;
     start = marks[i]?.span.end ?? end;
   }
   if (!observed) return;
@@ -15215,7 +15252,19 @@ function measuredHydrationProgram(context: HpsgClauseContext, starts: LexicalBou
   });
   if (last && root) root = registeredNativeDaughter(UTTERANCE_RULE, context, root, last);
   if (!root || root.span.start !== 0 || root.span.end !== context.limit || root.consumedTokenIndices.length !== context.limit) return;
-  const actual = root.synsem.cont.utterance?.members;
+  const program = root.synsem.cont.utterance, actual = program?.members;
+  if (openReference && marks.length) {
+    // The original continuation production only selects an antecedent over
+    // a phase-changing sequence. Require all real exterior links to preserve
+    // independence; a sentence delimiter alone proves neither scope nor timing.
+    if (!program || program.pending || program.links.length !== marks.length) return;
+    for (let i = 0; i < marks.length; i++) {
+      const link = program.links[i], tokens = marks[i].tokens;
+      if (link.kind !== "independent" || !link.implicit || link.condition ||
+          link.from !== i || link.to !== i + 1 || link.sourceRange.start !== tokens[0].sourceStart ||
+          link.sourceRange.end !== tokens[tokens.length - 1].sourceEnd) return;
+    }
+  }
   if (groups.length > 1 && actual?.length !== groups.length) return;
   for (let i = 0; i < groups.length; i++) {
     const got = actual?.[i]?.synsem ?? root.synsem;
@@ -20364,8 +20413,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     // One fully witnessed calendar position per clause participates in the
     // original coordination before provisional partial Time spans compete.
     if (native && !partial && canPlanNativeUnification(context.deps)) {
-      const hydrated = measuredHydrationProgram(context, starts);
-      if (hydrated) return hydrated;
+      const measuredAdjuncts = measuredAdjunctProgram(context, starts);
+      if (measuredAdjuncts) return measuredAdjuncts;
       const bound = measuredWithUnresolvedCeiling(context, starts, 0, context.limit);
       if (bound) return bound;
       if (context.clinicalCache.hasSiteEllipsis) {
