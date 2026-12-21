@@ -1361,10 +1361,16 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
     parts.every((part, i) => part === tail
       ? boundReferencePhases[i] || closedPointPhase(part)
       : part.bounds.length && (closedPointPhase(part) || !!part.replacement || boundReferencePhases[i]));
+  // After a named change, the next measured Action can refer to the
+  // preceding positions while selecting two independent weekday choices.
+  const replacementWeekdayReference = !!(tail.reference && tail.weekdayChoice && tail.method && tail.amount &&
+    !tail.routes.length && !tail.sites.length && !tail.bounds.length && !tail.need &&
+    !tail.terminalGuard && !tail.allowance && !tail.exception && !tail.indicated && !tail.alternatives?.length &&
+    parts[parts.length - 2]?.replacement);
   const boundedReplacement = replacements && !parallel && !multi && !opening &&
     parts.every((part, i) => part.bounds.length && (closedPointPhase(part) || !!part.replacement) ||
       part === tail && !!part.replacement ||
-      !!boundTailReference && part === tail && boundReferencePhases[i]);
+      part === tail && (replacementWeekdayReference || !!boundTailReference && boundReferencePhases[i]));
   const pointOnly = !parallel && !dependent && !multi && parts.every((part, i) => closedPointPhase(part, i !== 0));
   // A caller requesting a source-local proved product cannot reuse this
   // reader's wider span restrictions for the enclosing clause.
@@ -2351,8 +2357,13 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
         const allowed = new Set(part.timings);
         const plan = partners(adjacent);
         let calendarEnd = 0;
+        const weekdayMarker = replacementWeekdayReference && part === tail ? part.weekdayChoice : undefined;
+        // The left Calendar cannot look past its overt alternative.
+        const choiceStart = weekdayMarker?.span.start ?? part.end;
+        let selectedWeekdayChoice: HpsgSign | undefined;
         for (const qualifier of part.timings)
-          if (calendarPosition(qualifier)) calendarEnd = Math.max(calendarEnd, qualifier.span.end);
+          if (qualifier.span.end <= choiceStart && calendarPosition(qualifier))
+            calendarEnd = Math.max(calendarEnd, qualifier.span.end);
         while (referring.span.end < part.end) {
           const at = referring.span.end;
           const offer = (right: HpsgSign) => {
@@ -2362,7 +2373,25 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
           };
           if (at === time.span.start) referring = offer(time);
           else if (refBound?.span.start === at) referring = offer(refBound);
-          else if (part.exception?.span.start === at) {
+          else if (weekdayMarker?.span.start === at) {
+            const join = partners(utterance);
+            let selected: HpsgSign | undefined;
+            for (const { sign: right } of join(weekdayMarker, starts[weekdayMarker.span.end])) {
+              if (!allowed.has(right) || right.span.end !== part.end ||
+                  right.synsem.head.schedule?.dayOfWeek?.length !== 1) continue;
+              const marked = join.combine(weekdayMarker, right);
+              const candidate = marked && join.combine(referring, marked);
+              const members = candidate?.synsem.cont.utterance?.members;
+              if (!candidate || members?.length !== 2 || !members[0].choice ||
+                  members[0].choice.groupId !== members[1].choice?.groupId ||
+                  !ownsTime(right, members[1].synsem) ||
+                  !members.every(member => phaseReading(part, member.synsem, undefined, false, members, false, false, time)))
+                continue;
+              if (selected && !equalStructuredValues(selected.synsem, candidate.synsem)) return;
+              if (!selected || selected.score < candidate.score) selected = candidate;
+            }
+            selectedWeekdayChoice = referring = selected;
+          } else if (part.exception?.span.start === at) {
             const actual = part.exception, evidence = actual.synsem.cont.clinicalAdjunct!.evidence[0];
             const selected = plan.combine(referring, actual);
             if (selected?.span.end !== actual.span.end) return;
@@ -2393,7 +2422,8 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
         }
         // This local daughter must still owe its original reference
         // while the exception waits for the selected preceding positions.
-        if (!referring || !phaseReading(part, referring.synsem, undefined, false, undefined, false, false, time)) return;
+        if (!referring || (referring !== selectedWeekdayChoice &&
+            !phaseReading(part, referring.synsem, undefined, false, undefined, false, false, time))) return;
         finalDelimiter = referring.span.end === part.end ? undefined : starts[referring.span.end]?.find(({ sign }) =>
           sign?.span.end === part.end && terminalDelimiter(sign))?.sign;
         if (referring.span.end !== part.end && !finalDelimiter) return;
