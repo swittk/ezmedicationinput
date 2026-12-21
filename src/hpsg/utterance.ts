@@ -2971,6 +2971,10 @@ export function markedAdjunctRule(
       // The adjunct rule still selects the actual closed step and its marker.
       if (producer === independentActions && source.key === active.key && source.kind === "scalar-unification" &&
           boundProcedureAdvice(source)) return active;
+      // The selected temporal daughter has closed this Site-bearing warning,
+      // not its outer boundary. The original marker consumes that exact body.
+      if (producer === independentActions && source.key === active.key && source.calendarHold === "dated" &&
+          source.calendarSiteReference) return active;
       const manner = source.kind === "scalar-unification" && source.localArgument;
       if (producer === independentActions && source.key === active.key && !source.signedNegative && !source.directiveScope &&
           manner && manner.mode === "attached" && manner.role === AdviceArgumentRole.Manner && source.members === 1 &&
@@ -26780,6 +26784,8 @@ function projectScalarReceiving(context: HpsgClauseContext, source: ScalarUnific
     return measuredAdministrationObservation(source, "foreign-procedure-administration:");
   if (source.calendarHold === "dated" || source.calendarHold === "conditioned") {
     const open = source.calendarHold === "dated";
+    // Its recipient is selected by the marked adjunct, not by a bare scalar.
+    if (open && source.calendarSiteReference) return null;
     const slots = UtteranceRole.BeforeIndependent |
       (open ? UtteranceRole.BeforeImplicitCoordination | UtteranceRole.BeforeCalendar : 0);
     return { key: "foreign-hold:" + source.key, members: 1, rankMode: 12,
@@ -27536,7 +27542,26 @@ interface PostposedLimitObservation extends HpsgActiveConstraint {
   readonly stage: "postposed-limit";
   readonly featureBound: number;
 }
+interface ClosedPostposedLimit extends HpsgActiveConstraint {
+  readonly stage: "closed-postposed-limit";
+}
 
+/** The measured Action's envelope includes the trailing limit. Only that
+ * actual adjunct discharges it; no Dose, target or cadence is inferred. */
+function closedPostposedLimit(context: HpsgClauseContext, active: HpsgActiveConstraint | undefined,
+  left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint,
+  split: number, end: number): ClosedPostposedLimit | undefined {
+  const state = active as UtteranceConstraint | undefined;
+  if (state?.kind !== "utterance" || state.members !== 1 || state.pending ||
+      right.stage !== "postposed-limit" || left.stage !== "scalar-source" ||
+      left.source.kind !== "scalar-unification" || left.source.members !== 1 || !left.source.scopeOwner ||
+      left.source.directiveScope || left.source.signedNegative ||
+      left.source.pendingEnd !== context.tokens[end - 1].sourceEnd) return;
+  const read = left.receiving;
+  if (read?.kind === "scalar-administration" && read.bound && read.doseRange && !read.guarded &&
+      read.doseRange.end <= context.tokens[split].sourceStart && read.timed && read.constraints.administration)
+    return { stage: "closed-postposed-limit", key: state.key };
+}
 export function postposedLimitObservation(sign: HpsgSign): PostposedLimitObservation | undefined {
   const { head, valence, cont, nonlocal } = sign.synsem;
   if (sign.type !== "utterance-adjunct-phrase" || sign.construction?.kind !== "head-marker" ||
@@ -27935,7 +27960,7 @@ function selectedCalendarScopeObservation(active: HpsgActiveConstraint | undefin
     return { stage: "selected-calendar-scope", key: source.key, closedMembers: source.pending ? undefined : source.members };
 }
 
-export type UtteranceCurrent = DetachedCourseObservation | MeasuredSiteObligation | SharedEventPositions | RegimenAdjustmentObservation | OrderedMeasureObservation | SelectedCalendarScopeObservation | ConditionalLinkObservation | InstructionTextObservation | ClosedProceduralConjunct | ClosedDirectivePair | OpenAlternativePair | DetachedAmountObservation | PostposedLimitObservation | MarkedDirectiveObservation | TerminalDirectiveObservation | MeasuredRepeatObservation | ProcedureMaterialObservation | OpenPreparedRecipient | ProcedureProgramObservation | UtteranceTimeAttachment |
+export type UtteranceCurrent = DetachedCourseObservation | MeasuredSiteObligation | SharedEventPositions | RegimenAdjustmentObservation | OrderedMeasureObservation | SelectedCalendarScopeObservation | ConditionalLinkObservation | InstructionTextObservation | ClosedProceduralConjunct | ClosedDirectivePair | OpenAlternativePair | DetachedAmountObservation | PostposedLimitObservation | ClosedPostposedLimit | MarkedDirectiveObservation | TerminalDirectiveObservation | MeasuredRepeatObservation | ProcedureMaterialObservation | OpenPreparedRecipient | ProcedureProgramObservation | UtteranceTimeAttachment |
   UtteranceSourceCurrent | UtteranceMarkedSourceCurrent | UtteranceSequenceCurrent | UtteranceImplicitThenCurrent | UtteranceDelimiterCurrent | UtterancePendingCurrent | UtteranceAmountCurrent |
   UtteranceTimeMarkerCurrent | UtteranceBoundAmountCurrent | UtteranceScalarsCurrent | UtterancePendingScalarsCurrent |
   UtteranceScopedScalarsCurrent | UtterancePendingScopedScalarsCurrent | UtteranceScalarSourceCurrent | UtteranceScopePredicateCurrent | UtterancePendingTimeCurrent | UtteranceBoundTimeChoice | OpenMeasuredPhase;
@@ -28052,7 +28077,7 @@ interface UtteranceScopePredicateQuery extends HpsgActiveConstraint {
   readonly receiving: ScalarScopeReceivingRead;
 }
 
-export type UtteranceCurrentConstraint = DetachedCourseObservation | MeasuredSiteObligation | SharedEventPositions | RegimenAdjustmentObservation | OrderedMeasureObservation | SelectedCalendarScopeObservation | ConditionalLinkObservation | InstructionTextObservation | ClosedProceduralConjunct | ClosedDirectivePair | OpenAlternativePair | DetachedAmountObservation | PostposedLimitObservation | MarkedDirectiveObservation | TerminalDirectiveObservation | MeasuredRepeatObservation | ProcedureMaterialObservation | OpenPreparedRecipient | ProcedureProgramObservation | UtteranceTimeAttachmentQuery |
+export type UtteranceCurrentConstraint = DetachedCourseObservation | MeasuredSiteObligation | SharedEventPositions | RegimenAdjustmentObservation | OrderedMeasureObservation | SelectedCalendarScopeObservation | ConditionalLinkObservation | InstructionTextObservation | ClosedProceduralConjunct | ClosedDirectivePair | OpenAlternativePair | DetachedAmountObservation | PostposedLimitObservation | ClosedPostposedLimit | MarkedDirectiveObservation | TerminalDirectiveObservation | MeasuredRepeatObservation | ProcedureMaterialObservation | OpenPreparedRecipient | ProcedureProgramObservation | UtteranceTimeAttachmentQuery |
   UtteranceSourceQuery | UtteranceMarkedSourceQuery | UtteranceSequenceQuery | UtteranceImplicitThenQuery | UtteranceDelimiterQuery | UtterancePendingQuery | UtteranceScalarsQuery |
   UtteranceTimeMarkerQuery | UtterancePendingScalarsQuery | UtteranceBoundAmountQuery |
   UtteranceScopedScalarsQuery | UtterancePendingScopedScalarsQuery | UtteranceScalarSourceQuery | UtteranceScopePredicateQuery | UtterancePendingTimeQuery | UtteranceBoundTimeChoiceQuery | OpenMeasuredPhaseQuery;
@@ -33337,7 +33362,7 @@ export function utteranceCurrentQuery(
       return procedureProgramObservation(input) ?? procedureMaterialObservation(input) ?? openPreparedRecipient(input) ?? null;
     },
     classify(current): UtteranceCurrentConstraint {
-      if (current.stage === "measured-site-obligation" || current.stage === "detached-course") return current;
+      if (current.stage === "closed-postposed-limit" || current.stage === "measured-site-obligation" || current.stage === "detached-course") return current;
       if (current.stage === "shared-event-positions" || current.stage === "regimen-adjustment" || current.stage === "ordered-measure-owner" || current.stage === "selected-calendar-scope" || current.stage === "conditional-link" || current.stage === "instruction-text" || current.stage === "closed-directive-pair" || current.stage === "open-alternative-pair" ||
           current.stage === "detached-amount" || current.stage === "postposed-limit" || current.stage === "terminal-directive-observation" || current.stage === "marked-directive-observation" ||
           current.stage === "recipient" || current.stage === "procedure-program-observation" || current.stage === "procedure-material-observation" || current.stage === "measured-repeat") return current;
@@ -33410,6 +33435,8 @@ export function utteranceCurrentQuery(
 
 
       if (producer === utteranceProduction) {
+        const limited = closedPostposedLimit(context, active, left, right, split, end);
+        if (limited) return limited;
         if (isConstructedUtterance(active)) {
           const state = active as UtteranceConstraint;
           if (right.stage === "detached-course" && !right.memberCount && state.attachedCourse &&
@@ -33717,6 +33744,8 @@ export function utteranceCurrentQuery(
 
 
       if (producer === utteranceProduction) {
+        const limited = closedPostposedLimit(context, active, left, right, split, end);
+        if (limited) return limited;
         if (openCadenceBeforeWarning(active, left, right)) return undefined;
         const calendarScope = selectedCalendarScopeObservation(active);
         if (calendarScope) return calendarScope;
@@ -34079,6 +34108,8 @@ export function utteranceCurrentQuery(
           : query.body.source.features + Number(!!query.localSite) * 4 };
       if (producer === utteranceProduction && isConstructedUtterance(active)) {
         const state = active as UtteranceConstraint;
+        if (query.stage === "closed-postposed-limit" && query.key === state.key)
+          return state;
         if (query.stage === "detached-course" && query.memberCount === state.members && !state.pending &&
             state.attachedCourse && equalStructuredValues(state.attachedCourse, query.course))
           return state;
@@ -34230,11 +34261,15 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     const postposedText = postposedAuthoredText(sign, context);
     // The original scoped adjunct may already have consumed its link.
     // Its published boundary still carries the same selected recipient.
-    const boundary = s.cont.clinicalAdjunct?.programBoundary;
-    const selectedCalendar = sign.type === "utterance-adjunct-phrase" && s.cont.clinicalAdjunct?.conditionTarget?.clockWindow &&
-      boundary?.implicit && boundary.kind === AdviceRelation.Then &&
+    const target = s.cont.clinicalAdjunct?.conditionTarget;
+    const markedBoundary = target?.site && connectiveSigns.get(sign)?.synsem.cont.instructionRelationMarkers;
+    const boundary = s.cont.clinicalAdjunct?.programBoundary ?? (markedBoundary?.length === 1 ? markedBoundary[0] : undefined);
+    const selected = target?.site && markedBoundary ? eventCalendarTargets(sign) : undefined;
+    const actions = selected && s.valence.instructionActions;
+    const selectedCalendar = sign.type === "utterance-adjunct-phrase" && boundary?.implicit && boundary.kind === AdviceRelation.Then &&
       boundary.sourceRange.start === sign.tokens[0].sourceStart && boundary.sourceRange.end === sign.tokens[0].sourceEnd &&
-      hasSelectedCalendarRecipient(sign);
+      (target?.clockWindow && hasSelectedCalendarRecipient(sign) ||
+       selected && actions?.length === 1 && ownsCalendarTargets(s, actions[0], selected));
     const nativeConstraints: NativeUtteranceConstraints = {
       detachedCourse: selectedDetachedCourse(sign, context),
       dependentManner: dependentUtteranceManner(sign, context) ? true : undefined,

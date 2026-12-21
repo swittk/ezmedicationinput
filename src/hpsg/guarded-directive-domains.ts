@@ -5909,7 +5909,7 @@ function composeScalarConstraintFields(
     const held = scalarConstraint(schema, traits | SIGN_TRAIT_BITS["clinical-adjunct"],
       false, false, false, false, left.clause, 1, left.owned + right.owned, true,
       left.sourceWidth + right.sourceWidth, false, undefined, undefined, "target");
-    if (left.calendarHold === "targeted") return calendarState(held, "dated");
+    if (left.calendarHold === "targeted") return calendarState(held, "dated", undefined, left.calendarNominalStart);
     if (left.calendarHold === "marked") return calendarState(held, "selected", left.calendarSequence, left.calendarNominalStart);
     const key = held.key + "|calendar-hold";
     return { ...held, calendarHold: "closed", key, countFreeKey: key };
@@ -9227,6 +9227,11 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       if (a.kind === "scalar-unification" && a.calendarHold === "targeted" &&
           !context.clinicalCache.conditionLookahead?.get(end)?.some(sign =>
             sign.synsem.valence.instructionCondition?.clinicalCondition)) {
+        // A named recipient closes its governed Calendar before the original
+        // outer marker selects the warning. Do not turn it into a scalar recipient.
+        if (a.calendarSiteReference && b.kind === "scalar-unification" && b.calendarDay === "governed" &&
+            a.pendingEnd === context.tokens[end - 1].sourceEnd)
+          return composeScalarUnificationConstraint(a, b, context.tokens[start].sourceStart, a.pendingEnd);
         // The original Hold still owns its governed weekday before a
         // marked Follow-up. The marker and guard must close separately.
         if (!start && end + 1 < context.limit && !a.calendarSiteReference &&
