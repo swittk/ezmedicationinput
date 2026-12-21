@@ -7269,7 +7269,12 @@ function independentNominalOperand(sign: HpsgSign, options?: ParseOptions, conte
         if (selected) frame = action;
       }
     }
-    if (frame?.args.length && sign.synsem.valence.instructionDirectives?.length === 1 &&
+    // The original nominal receiver also accepts a complete bare procedural
+    // head. Its actual following cadence can close the same Action, rather
+    // than becoming an anonymous medication schedule.
+    const bareCadence = frame && !frame.args.length && context &&
+      sign.span.end < context.limit && closedCadenceNominalEnd(context, sign.span.end) !== undefined;
+    if (frame && (frame.args.length || bareCadence) && sign.synsem.valence.instructionDirectives?.length === 1 &&
         frame.span.start === sign.tokens[0].sourceStart && frame.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd) {
       // A sequence with its own nominal already has an original receiving equation.
       // Do not replace it with a different scalar identity.
