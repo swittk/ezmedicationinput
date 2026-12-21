@@ -50,7 +50,7 @@ import { procedureSequenceConstraint, procedureSequenceMarkerConstraint, type Pr
 import { referencedContinuationProduct } from "./reference-continuation";
 import { SignedTimeScopeRole, RepeatMarker, RepeatAnchor, RepeatModifier, positionedRepeatAmountUnit, guardedDirectiveDomains, postposedConditionDomains, independentActionConstraint, markedIndependentActionConstraint, implicitThenConstraint, scalarScopeConstraint, signedLocalAdjunctOperand, completeExplicitProhibition, signedClockArgumentOwner, signedLocalCadenceSource, closedSignedSequenceRoles, type MarkedIndependentActionConstraint, independentActionProduction } from "./guarded-directive-domains";
 import { completeSelectedActivityCover, directiveDomains, measuredProcedurePair, selectedDirectiveDomains, selectedSiteRepeat } from "./directive-domains";
-import { displacedTime, calendarPositions, calendarPositionAt, positionTimeAt, governedWeekdayOperand, calendarPositionDomains, calendarPositionRoot, composeCalendarPositions } from "./calendar-position-domains";
+import { displacedTime, calendarPositions, calendarPositionAt, positionTimeAt, governedWeekdayOperand, listedWeekdayAdministrations, calendarPositionDomains, calendarPositionRoot, composeCalendarPositions } from "./calendar-position-domains";
 import { ownsSealedIndication } from "./sealed-indication";
 import { conditionalDirectives } from "./conditional-directives";
 import type { CanonicalInstructionCondition, FhirDayOfWeek, PrnReasonLookupRequest } from "../types";
@@ -22118,6 +22118,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       const mixedDirective = closedMixedDirectiveSequence(context, starts);
       if (mixedDirective) return mixedDirective;
       offerCalendarClockUnions(context, starts, offer);
+      const listed = listedWeekdayAdministrations(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE);
+      if (listed) offer(listed);
       const paired = calendarPositionRoot(context, starts, UNIFY_ADJACENT, EVENT_CONSTITUENT_PHRASE_RULE, UTTERANCE_RULE);
       if (paired) return paired;
       if (!context.clinicalCache.explicitPhaseSequence) {

@@ -1,10 +1,10 @@
 import { selectedActionOrigin } from "../action-origin";
 import { nativeSourceMeaning } from "./source-history";
 import type { NativeUnificationSource } from "./unification";
-import { AdviceArgumentRole, AdviceForce, EventTiming, type TextRange } from "../types";
+import { AdviceArgumentRole, AdviceForce, AdviceRelation, EventTiming, type TextRange } from "../types";
 import { orderedRightOperands } from "./selected-operands";
 import { EVENT_CONSTITUENT_PHRASE_RULE, isCalendarGovernor, openEventDisplacement, recurringMealDaypart, mealAtDaypart } from "./event-constituents";
-import { completeIndication, positionAgreement, scalarEventAt } from "./utterance";
+import { completeIndication, positionAgreement, scalarEventAt, terminalDelimiter } from "./utterance";
 import type { HpsgClauseContext } from "./rule-context";
 import type { HpsgDoseFeature, HpsgPhraseRule, HpsgSign } from "./signature";
 
@@ -32,31 +32,33 @@ export function displacedTime(starts: Daughters, start: number, measure?: HpsgSi
 export function governedWeekdays(starts: Daughters, at: number, end: number,
   selected?: (day: HpsgSign, link: HpsgSign | undefined) => void) {
   const governor = at < end && starts[at]?.find(e => isCalendarGovernor(e.sign?.synsem.cont.eventSyntax))?.sign;
-  if (governor) {
-    // The governed list grows from its first Day. A partial list is
-    // not an argument of the outer administration or a local Time.
-    const firstDay = governor.span.end;
-    let cursor = firstDay, last = firstDay;
-    while (cursor < end) {
-      const list = starts[cursor], day = list?.length === 1 && list[0].sign;
-      if (!day || day.type !== "schedule-sign" || day.span.end <= cursor || day.span.end > end || day.warnings?.length ||
-          day.synsem.head.schedule?.dayOfWeek?.length !== 1 ||
-          day.synsem.valence.temporal?.constraints?.length !== 1) break;
-      last = day.span.end;
-      const link = starts[last]?.find(e => e.sign?.synsem.cont.coordinationMarker?.coordination === "conjunction")?.sign;
-      // Adjacent signed Days can share a governor without an overt
-      // coordinator. The next iteration still requires a sole Day.
-      if (link && link.span.end <= last) break;
-      selected?.(day, link);
-      cursor = link?.span.end ?? last;
-    }
-    if (last > firstDay) return { governor, firstDay, last };
+  if (!governor) return;
+  const firstDay = governor.span.end, last = selectedWeekdayEnd(starts, firstDay, end, selected);
+  if (last > firstDay) return { governor, firstDay, last };
+}
+
+function selectedWeekdayEnd(starts: Daughters, firstDay: number, end: number,
+  selected?: (day: HpsgSign, link: HpsgSign | undefined) => void) {
+  let cursor = firstDay, last = firstDay;
+  while (cursor < end) {
+    const list = starts[cursor], day = list?.length === 1 && list[0].sign;
+    if (!day || day.type !== "schedule-sign" || day.span.end <= cursor || day.span.end > end || day.warnings?.length ||
+        day.synsem.head.schedule?.dayOfWeek?.length !== 1 ||
+        day.synsem.valence.temporal?.constraints?.length !== 1) break;
+    last = day.span.end;
+    const link = starts[last]?.find(e => e.sign?.synsem.cont.coordinationMarker?.coordination === "conjunction")?.sign;
+    // Adjacent signed Days can share a governor without an overt
+    // coordinator. The next iteration still requires a sole Day.
+    if (link && link.span.end <= last) break;
+    selected?.(day, link);
+    cursor = link?.span.end ?? last;
   }
+  return last;
 }
 
 type GovernedDay = { day: HpsgSign; link?: HpsgSign };
 
-function closeGovernedWeekdays(context: HpsgClauseContext, governor: HpsgSign, members: readonly GovernedDay[],
+function closeGovernedWeekdays(context: HpsgClauseContext, governor: HpsgSign | undefined, members: readonly GovernedDay[],
   adjacent: HpsgPhraseRule<HpsgClauseContext>, time?: HpsgSign) {
   const plan = orderedRightOperands(adjacent, context, "ordinal");
   const last = members[members.length - 1].day;
@@ -66,8 +68,9 @@ function closeGovernedWeekdays(context: HpsgClauseContext, governor: HpsgSign, m
     const tail = link ? plan.combine(link, result) : result;
     result = tail && plan.combine(day, tail);
   }
-  if (!result) return;
-  const closing = orderedRightOperands(EVENT_CONSTITUENT_PHRASE_RULE, context, "ordinal").combine(governor, result);
+  if (!governor || !result) return result;
+  const closing = governor.type === "connector-sign" ? plan.combine(governor, result) :
+    orderedRightOperands(EVENT_CONSTITUENT_PHRASE_RULE, context, "ordinal").combine(governor, result);
   if (closing?.type === "head-marker-phrase") return closing;
 }
 
@@ -130,6 +133,76 @@ function measuredEntrance(starts: Daughters, members = false) {
       !dose.actionBinding || dose.actionBinding.preparation ||
       selectedActionOrigin(dose.actionBinding.frame) !== selectedActionOrigin(action)) return;
   return { head, action, entrance, amount, dose, extended };
+}
+
+/** A single selected On argument can contain more than one adjacent Day.
+ * Keep the verb's original compound argument; give its completed Calendar
+ * to the same measured head, not to the noun inside its Amount. An overt
+ * conjunction may then join another independently measured Calendar. */
+export function listedWeekdayAdministrations(context: HpsgClauseContext, starts: Daughters,
+  adjacent: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>): HpsgSign | undefined {
+  const selected = measuredEntrance(starts);
+  if (!selected || selected.entrance.length !== 1 || selected.head.warnings?.length ||
+      selected.action.predicate.semanticClass !== "administration") return;
+  const { amount, head, action, dose } = selected;
+  if (dose.occurrenceMaximum || dose.clinicalQuantity || dose.allocation || dose.unresolvedAmount) return;
+  const at = amount.span.end, row = starts[at], members: GovernedDay[] = [];
+  const gov = row?.find(e => isCalendarGovernor(e.sign?.synsem.cont.eventSyntax))?.sign;
+  // An Action can select a bare calendar or its own locative introducer;
+  // the latter is licensed by its scoped In arguments, not by spelling.
+  const locative = !gov && row?.length === 1 && row[0].sign?.type === "connector-sign" &&
+    !row[0].sign.synsem.cont.coordinationMarker && !row[0].sign.synsem.cont.instructionRelationMarkers &&
+    action.args.some(a => a.role === AdviceArgumentRole.Time && a.relation === AdviceRelation.In) ? row[0].sign : undefined;
+  const governor = gov ?? locative;
+  selectedWeekdayEnd(starts, governor?.span.end ?? at, context.limit, (day, link) => members.push({ day, link }));
+  if (members.length < 2 || !members.some((m, i) => !m.link && i + 1 < members.length)) return;
+  // All of the head's obligations must be the physical Amount and its own
+  // On arguments. Each consumes whole registered Day daughters in order.
+  let d = 0, compound = false;
+  for (const arg of action.args) {
+    if (arg === dose.actionBinding!.argument) continue;
+    const day = members[d]?.day;
+    if (arg.role !== AdviceArgumentRole.Time || arg.relation !== (locative ? AdviceRelation.In : AdviceRelation.On) || !arg.span || !day ||
+        arg.conceptId || arg.quantity || arg.span.start !== day.tokens[0].sourceStart) return;
+    const begin = d;
+    while (d < members.length && members[d].day.tokens[0].sourceStart < arg.span.end) d++;
+    const last = members[d - 1]?.day;
+    if (!last || last.tokens[last.tokens.length - 1].sourceEnd !== arg.span.end) return;
+    if (d - begin > 1) compound = true;
+  }
+  if (!compound || d !== members.length) return;
+  const join = orderedRightOperands(adjacent, context, "port").combine;
+  const group = orderedRightOperands(utterance, context, "port").combine;
+  const calendar = closeGovernedWeekdays(context, governor, members, adjacent);
+  if (!calendar) return;
+  const core = join(head, amount);
+  let root: HpsgSign | undefined = core && join(core, calendar);
+  if (!root || root.synsem.head.dose?.actionBinding?.argument !== dose.actionBinding!.argument) return;
+  while (root.span.end < context.limit) {
+    const at: number = root.span.end;
+    const finish = starts[at]?.find(e => e.sign?.type === "connector-sign" && e.sign.span.end === context.limit && terminalDelimiter(e.sign))?.sign;
+    if (finish) return group(root, finish);
+    const marker: HpsgSign | undefined = starts[at]?.find(e => e.sign?.type === "connector-sign" &&
+      e.sign.synsem.cont.coordinationMarker?.coordination === "conjunction")?.sign;
+    if (!marker || marker.warnings?.length || marker.synsem.cont.coordinationMarker?.implicit) return;
+    const row: Daughters[number] = starts[marker.span.end];
+    const peer: HpsgSign | undefined = row?.length === 1 ? row[0].sign : undefined;
+    const value = peer?.synsem.head.dose;
+    if (!peer || peer.type !== "dose-sign" || peer.warnings?.length || !value?.unit || value.value === undefined ||
+        value.unit !== dose.unit || value.defaulted || value.range || value.comparator || value.actionBinding ||
+        value.occurrenceMaximum || value.clinicalQuantity || value.allocation || value.unresolvedAmount) return;
+    const next: GovernedDay[] = [];
+    const period = governedWeekdays(starts, peer.span.end, context.limit, (day, link) => next.push({ day, link }));
+    if (!period) return;
+    const when = closeGovernedWeekdays(context, period.governor, next, adjacent);
+    const member: HpsgSign | undefined = when && join(peer, when);
+    const tail: HpsgSign | undefined = member && group(marker, member);
+    const result: HpsgSign | undefined = tail && group(root, tail);
+    if (!result?.synsem.cont.utterance || result.warnings?.length || result.span.end !== period.last ||
+        result.synsem.cont.utterance.members[result.synsem.cont.utterance.members.length - 1].synsem.head.dose?.value !== value.value) return;
+    root = result;
+  }
+  return root.warnings?.length ? undefined : root;
 }
 
 /** Each measured member supplies an entrance for its own arguments. A
