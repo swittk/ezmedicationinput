@@ -472,6 +472,54 @@ it("keeps a bare weekday before the measured warning's framed clock window in bo
   }
 });
 
+it("binds the explicit In governor to its own weekday window in either order", () => {
+  const start = "รับประทาน 1 เม็ด วันละ 2 ครั้ง. ";
+  const warning = "ห้ามรับประทาน 1 เม็ด ";
+  const monday = { days: ["mon"], start: "08:00:00", end: "10:00:00",
+    text: warning + "ในวันจันทร์ ระหว่าง 08:00 และ 10:00." };
+  const tuesday = { days: ["tue"], start: "18:00:00", end: "20:00:00",
+    text: warning + "ระหว่าง 18:00 และ 20:00 ในวันอังคาร." };
+  const both = { days: ["mon", "wed"], start: "08:00:00", end: "10:00:00",
+    text: warning + "ระหว่าง 08:00 และ 10:00 ในวันจันทร์และวันพุธ." };
+  for (const [restrictions, total] of [
+    [[monday], 13], [[tuesday], 13], [[monday, tuesday], 12],
+    [[tuesday, monday], 12], [[both], 12]
+  ] as const) {
+    const parsed = parseSig(start + restrictions.map(r => r.text).join(" "), { locale: "th" });
+    expect(parsed.meta.leftoverText).toBeUndefined();
+    for (const input of views(parsed).map(view => JSON.parse(JSON.stringify(view)) as Input)) {
+      const [row] = importCanonicalCourse(input).stages[0].administrations;
+      const target = row.conditionTarget!;
+      const members = target?.members ?? [target];
+      expect(members).toEqual(restrictions.map(r => expect.objectContaining({
+        excludedWeekdays: r.days, dose: { value: 1, unit: "tab" },
+        clockWindow: { start: r.start, end: r.end, endInclusive: true }
+      })));
+      expect(row.schedule?.recurrence?.frequency).toBe(2);
+      expect(row.schedule?.recurrence?.clockWindow).toBeUndefined();
+      expect(row.syntax?.instructionGraph?.actions).toHaveLength(restrictions.length);
+      for (const action of row.syntax!.instructionGraph!.actions) {
+        expect(action.polarity).toBe("negate");
+        expect(action.args).toEqual(expect.arrayContaining([
+          expect.objectContaining({ role: "time", relation: "in" })
+        ]));
+      }
+      expect(calculateTotalUnits({ ...query, ...week, dosage: input }).totalUnits).toBe(total);
+      expect(nextDueDoses(input, query)).toEqual(restrictions[0] === tuesday && restrictions.length === 1
+        ? [daily[0], "2027-01-04T20:00:00+00:00"] : ["2027-01-04T20:00:00+00:00", daily[1]]);
+    }
+  }
+  // A different amount, a day alternative, and an elapsed In do not select the standing dose.
+  for (const tail of [
+    monday.text.replace("1 เม็ด", "2 เม็ด"),
+    warning + "ระหว่าง 08:00 และ 10:00 ในวันจันทร์หรือวันพุธ.",
+    warning + "ใน 6 ชั่วโมง"
+  ]) for (const input of views(parseSig(start + tail, { locale: "th" })).map(view => JSON.parse(JSON.stringify(view)) as Input)) {
+    expect(importCanonicalCourse(input).stages[0].administrations[0].conditionTarget?.excludedWeekdays).toBeUndefined();
+    expect(calculateTotalUnits({ ...query, ...week, dosage: input }).totalUnits).toBe(14);
+  }
+});
+
 it("continues through each independently selected weekday window regardless of warning order", () => {
   const restrictions = [
     { day: "mon", start: "08:00:00", end: "10:00:00", text: "Do not take 1 tablet on Mondays between 8 am and 10 am." },

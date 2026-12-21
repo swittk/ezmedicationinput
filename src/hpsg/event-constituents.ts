@@ -146,7 +146,8 @@ export interface HpsgEventHead {
 export function isCalendarGovernor(syntax: HpsgEventSyntax | undefined): boolean {
   if (syntax?.kind !== "head" || syntax.heads.length !== 1) return false;
   const head = syntax.heads[0];
-  return head.argumentRelation === AdviceRelation.On && !head.relation && !head.quantity &&
+  return (head.argumentRelation === AdviceRelation.On || head.argumentRelation === AdviceRelation.In) &&
+    !head.relation && !head.quantity &&
     !head.cadence && !head.recurring && !head.nominalRelation && !head.unresolved;
 }
 
@@ -2895,7 +2896,7 @@ function clinicalEventSlots(value: HpsgEventSyntax): number {
     const h = value.heads[0];
     const directed = h.relation === "before" || h.relation === "after";
     if (directed && !h.quantity && !h.recurring && !h.cadence) slots |= EventSlot.Amount;
-    if (h.argumentRelation === AdviceRelation.On && !h.relation) slots |= EventSlot.Constraint;
+    if (isCalendarGovernor(value)) slots |= EventSlot.Constraint;
     if (directed) slots |= EventSlot.Action;
     if (h.relation === "without") slots |= EventSlot.Activity;
   } else if (value.kind === "connector")

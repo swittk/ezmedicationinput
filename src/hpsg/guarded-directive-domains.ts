@@ -4616,6 +4616,7 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
   const pendingCalendar = compoundCalendar
     ? action.args.find(argument => argument.role === AdviceArgumentRole.Time &&
         argument.span?.end === action.span.end && (argument.relation === AdviceRelation.On ||
+          argument.relation === AdviceRelation.In && isWeekdayTimeArgument(argument) ||
           argument.relation === AdviceRelation.Before || argument.relation === AdviceRelation.After))
     : time;
   const targeted = bare || (!dose || !!sign.span.start || compoundCalendar) && typedCalendar;

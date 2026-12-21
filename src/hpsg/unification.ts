@@ -7221,7 +7221,8 @@ export function deferredMeasuredWindow(
   let clock = false;
   for (const arg of frame.args) {
     if (arg.role !== AdviceArgumentRole.Time) continue;
-    if ((arg.relation === AdviceRelation.On || limit && arg.relation === AdviceRelation.In) &&
+    if ((arg.relation === AdviceRelation.On || arg.relation === AdviceRelation.In &&
+        (limit || isWeekdayTimeArgument(arg) && target.excludedWeekdays?.some(day => day === arg.normalized))) &&
         target.excludedWeekdays?.length) {
       if (point && arg.normalized === target.timeOfDay![0] && !arg.quantity) clock = true;
       continue;
@@ -10443,7 +10444,8 @@ export function selectsHoldCalendar(sign: HpsgConditionInput): boolean {
       else if (!clock && end <= argument.span.start && isClockTimeArgument(argument) &&
           argument.relation === clockRelation && argument.normalized === selectedClock && !argument.quantity) clock = argument;
       else if (end <= argument.span.start && isWeekdayTimeArgument(argument) &&
-          argument.relation === AdviceRelation.On && !argument.quantity && !argument.coding) {
+          (argument.relation === AdviceRelation.On || argument.relation === AdviceRelation.In) &&
+          !argument.quantity && !argument.coding) {
         if (argument.span.start < dayStart) dayStart = argument.span.start;
         if (argument.span.end > dayEnd) dayEnd = argument.span.end;
         days++;
