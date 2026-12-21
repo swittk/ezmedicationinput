@@ -9488,12 +9488,17 @@ function selectCalendarTargets(
     const paired = clinical.conditionTarget?.members;
     if (paired && paired[0] === previous && paired[1] === current &&
         separateClockRestrictions(paired)) return selected;
-    const joint = previous?.allocationUnresolved && (current.clockWindow || current.clockLimit || measuredWeekdayPoint(current)) &&
+    // An earlier complete Window can already be on this recipient
+    // without a pending-allocation flag. The merged mother's exact
+    // member identity proves that this is the same bound restriction.
+    const joint = previous && (current.clockWindow || current.clockLimit || measuredWeekdayPoint(current)) &&
       current.excludedWeekdays?.length && (previous.members ?? [previous]).every(member =>
-        member.allocationUnresolved && (member.clockWindow || member.clockLimit || measuredWeekdayPoint(member)) && member.excludedWeekdays?.length)
+        (member.allocationUnresolved || member.clockWindow && (paired?.indexOf(member) ?? -1) >= 0) &&
+        (member.clockWindow || member.clockLimit || measuredWeekdayPoint(member)) && member.excludedWeekdays?.length)
       ? mergeConditionTargets(previous, current) : undefined;
+    const target = joint?.members && !joint.allocationUnresolved ? { ...joint, allocationUnresolved: true as const } : joint ?? current;
     const synsem = { ...selected.synsem, cont: { ...selected.synsem.cont, clinicalAdjunct: {
-      ...clinical, conditionTarget: joint ?? current
+      ...clinical, conditionTarget: target
     } } };
     return { ...selected, synsem,
       fs: { ...selected.fs, features: { ...selected.fs.features, SYNSEM: synsemFeatureStructure(synsem) } } };

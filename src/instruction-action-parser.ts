@@ -4615,7 +4615,7 @@ function boundedClockDoseNominal(
   parts: Lexeme[], start: number, limit: number, input: string, offset: number, options?: ParseOptions,
   procedure?: "recipient" | "bare"
 ): { end: number; object: AdviceArgument; site?: AdviceArgument; time?: AdviceArgument;
-  postposedWeekday?: true } | undefined {
+  postposedWeekday?: true; precedingWeekday?: AdviceArgument } | undefined {
   if (start >= limit) return;
   const first = start + (DOSE_INTERVAL_DETERMINERS.has(key(parts[start])) ? 1 : 0);
   if (start + 2 >= limit) return;
@@ -4706,8 +4706,27 @@ function boundedClockDoseNominal(
   // period is part of the measurement, not the interval governor.
   const measureEnd = measured?.unit && !measured.range
     ? measured.end + (measured.end < limit && dottedDoseUnitAt(parts, measured.end - 1) ? 1 : 0) : undefined;
-  const window = measureEnd !== undefined ? framedClockRangeAt(parts, measureEnd, limit) ??
+  const directWindow = measureEnd !== undefined ? framedClockRangeAt(parts, measureEnd, limit) ??
     clockRangeAt(parts, measureEnd, limit) : undefined;
+  // The measured nominal can select its bounded Time after a distinct,
+  // adjacent weekday complement too. Keep the original Day expression
+  // so that its registered Calendar daughter still owns the exclusion.
+  const weekdayWindow = (at: number) => {
+    const marker = actionArgumentRelation(key(parts[at]));
+    const relation = marker === AdviceRelation.On || marker === AdviceRelation.In ? marker : undefined;
+    if (!relation) return;
+    const start = at + 1;
+    const day = weekdayNominalAt({ tokens: parts, options, limit }, start);
+    if (!day || day.alternative || day.end >= limit) return;
+    const window = framedClockRangeAt(parts, day.end, limit);
+    if (!window) return;
+    const argument = timeArgumentFromParts(parts, start, day.end, input, true, options, true);
+    if (argument?.role === AdviceArgumentRole.Time)
+      return { window, start: day.end, argument: { ...argument, relation, span: rangeFor(parts, start, day.end, offset) } };
+  };
+  const beforeWindow = !directWindow && measureEnd !== undefined && measureEnd < limit ? weekdayWindow(measureEnd) : undefined;
+  const windowStart = beforeWindow?.start ?? measureEnd;
+  const window = directWindow ?? beforeWindow?.window;
   const unresolved = !window && measureEnd !== undefined
     ? incompleteClockRangeAt({ tokens: parts, limit, options }, measureEnd) : undefined;
   // A measured interval can precede a weekday or a separate duration.
@@ -4731,7 +4750,7 @@ function boundedClockDoseNominal(
         amount.span.end !== parts[measureEnd - 1].sourceEnd + offset) return;
     if (options?.instructionConceptMap &&
         (resolveMedicationInstructionConcept(sourceFor(parts, start, end, input), options) ||
-         resolveMedicationInstructionConcept(sourceFor(parts, measureEnd, end, input), options))) return;
+         resolveMedicationInstructionConcept(sourceFor(parts, windowStart!, end, input), options))) return;
     // A measured tablet/capsule has both unit morphology and a lexical
     // dosage-form head. A physical unit or a provider nominal is not one.
     const form = resolveMedicationInstructionConcept(parts[measured.end - 1].lower, options);
@@ -4740,8 +4759,9 @@ function boundedClockDoseNominal(
         quantity: amount.quantity, span: rangeFor(parts, start, measureEnd, offset) }
       : form?.role === AdviceArgumentRole.Object && isMedicationDosageFormConcept(form.code)
         ? { ...amount, conceptId: form.code } : amount;
-    return { end, object, time: window ? clockArgument(window, measureEnd)
+    return { end, object, time: window ? clockArgument(window, windowStart!)
       : authoredClockArgument(parts, measureEnd, end, input, offset),
+      ...(beforeWindow ? { precedingWeekday: beforeWindow.argument } : {}),
       ...(postposedWeekday ? { postposedWeekday: true as const } : {}) };
   }
   let position = doseIntervalPositionAt(parts, first, limit);
@@ -7204,6 +7224,7 @@ function buildActionFrame(
       boundedDose.time && arg.role === boundedDose.object.role && arg.span && boundedDose.object.span &&
       arg.span.start === boundedDose.object.span.start && arg.span.end === boundedDose.object.span.end)) {
     pushArgument(args, boundedDose.site);
+    pushArgument(args, boundedDose.precedingWeekday);
     pushArgument(args, boundedDose.time);
   }
   // A modal, indicated or bounded Repeat can select an Amount

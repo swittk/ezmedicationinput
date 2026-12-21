@@ -422,7 +422,15 @@ it("keeps each measured weekday paired with its own complete interval", () => {
   for (const warnings of [[monday, tuesday], [tuesday, monday]]) {
     for (const input of views(parseSig("Take 1 tablet twice daily. " + warnings.join(" ")))) {
       const [row] = importCanonicalCourse(input).stages[0].administrations;
-      expect(row.conditionTarget?.members).toHaveLength(2);
+      expect(row.conditionTarget?.members).toEqual((warnings[0] === monday ? ["mon", "tue"] : ["tue", "mon"]).map(day =>
+        expect.objectContaining({
+          dose: { value: 1, unit: "tab" }, excludedWeekdays: [day],
+          clockWindow: day === "mon"
+            ? { start: "08:00:00", end: "10:00:00", endInclusive: true }
+            : { start: "18:00:00", end: "20:00:00", endInclusive: true }
+        })));
+      expect(row.schedule?.recurrence?.frequency).toBe(2);
+      expect(row.schedule?.recurrence?.clockWindow).toBeUndefined();
       expect(nextDueDoses(input, query)).toEqual(["2027-01-04T20:00:00+00:00", daily[1]]);
       expect(calculateTotalUnits({ ...query, ...week, dosage: input }).totalUnits).toBe(12);
     }

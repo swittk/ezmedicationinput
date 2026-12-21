@@ -1861,7 +1861,9 @@ function matchProceduralActionAt(
               (pendingHour || terminalClock) && (argument.relation === AdviceRelation.On || argument.relation === AdviceRelation.In)))
             temporalStart = nominalStart;
           const followingComplement = frame.args.some(candidate => candidate !== argument &&
-            (candidate.role !== AdviceArgumentRole.Time || candidate === terminalClock || candidate === pendingHour) &&
+            (candidate.role !== AdviceArgumentRole.Time || candidate === terminalClock || candidate === pendingHour ||
+              candidate.span && withholdingDaughters.some(({ clockWindowRange }) =>
+                clockWindowRange?.start === candidate.span!.start && clockWindowRange.end === candidate.span!.end)) &&
             candidate.span &&
             argument.span!.end <= candidate.span.start);
           if (withholdingDaughters.length || followingComplement) {
