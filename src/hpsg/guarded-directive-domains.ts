@@ -1568,6 +1568,9 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly clockIntervalOperand?: true;
   /** The original disjunctive Time is either waiting for its other Clock or closed. */
   readonly clockChoiceOperand?: "open" | "closed";
+  readonly clockArgumentGroup?: true;
+  readonly directionalClockLinkSide?: "left" | "right";
+  readonly objectClockRecipient?: "open" | "closed" | "marked";
   /** On a daughter: the source-complete original adjunct. On its signed
    * recipient: the local slots already consumed, never a positive PRN. */
   readonly localAdjunctSlots?: ProhibitionSlot;
@@ -2785,6 +2788,39 @@ function completeRelativeClockOperand(sign: HpsgSign): boolean {
 function clockSourceRole(source: ScalarUnificationConstraint, role: NonNullable<ScalarUnificationConstraint["displacedClock"]>) {
   const key = source.key + "|clock:" + role;
   return { ...source, displacedClock: role, key, countFreeKey: key };
+}
+
+function directionalGroupValue(value: ScalarUnificationConstraint): ScalarUnificationConstraint {
+  const suffix = "|directional-clock-group";
+  return { ...value, clockArgumentGroup: true, key: value.key + suffix, countFreeKey: value.countFreeKey + suffix };
+}
+
+function selectedObjectClockRecipient(sign: HpsgSign, options?: ParseOptions): ScalarUnificationConstraint | undefined {
+  if (sign.type !== "head-complement-phrase") return;
+  const { head, valence, cont, nonlocal } = sign.synsem;
+  const action = valence.instructionActions?.[0], object = action?.args[0], directive = valence.instructionDirectives?.[0];
+  if (!action || !object?.span || action.polarity || action.modality || action.force !== AdviceForce.Sequence ||
+      action.args.length !== 1 || object.role !== AdviceArgumentRole.Object || object.quantity ||
+      object.relation || object.medicationReferenceI18n || object.administrationSiteReference ||
+      valence.instructionActions?.length !== 1 || valence.instructionDirectives?.length !== 1 ||
+      directive?.frame !== action || !selectedDirectiveClosure(sign).closed ||
+      !onlyProcedureFields(head, []) || !onlyProcedureFields(valence, ["instructionActions", "instructionDirectives"]) ||
+      !onlyProcedureFields(cont, ["clauseKind"]) || nonlocal && !onlyProcedureFields(nonlocal, []) ||
+      action.span.start !== sign.tokens[0]?.sourceStart || directive.head.end > object.span.start ||
+      object.span.end !== action.span.end || action.span.end !== sign.tokens[sign.tokens.length - 1]?.sourceEnd) return;
+  const def = frameActionDefinition(action, options);
+  if (!def?.procedural || def.argumentParser !== "object-time" || def.primaryAdministrationHead || def.administrationMethod) return;
+  const owned = scalarSourceOwned(sign);
+  if (owned === undefined) return;
+  const value = scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
+    cont.clauseKind, 1, owned, false, sign.tokens.length, false);
+  return withObjectClockRecipient(value, "open");
+}
+
+function withObjectClockRecipient(value: ScalarUnificationConstraint,
+  stage: NonNullable<ScalarUnificationConstraint["objectClockRecipient"]>): ScalarUnificationConstraint {
+  const suffix = "|object-clock-recipient:" + stage;
+  return { ...value, objectClockRecipient: stage, key: value.key + suffix, countFreeKey: value.countFreeKey + suffix };
 }
 
 /** Observe only the original temporal nominal and its explicitly registered
@@ -6792,7 +6828,8 @@ export function scalarScopeConstraint(sign: HpsgSign, options?: ParseOptions, co
     selectedProhibitionPeer(sign, context) ??
     ancillaryDirectiveOperand(sign, options, context) ?? selectedLocalArgumentOperand(sign) ??
     selectedLocalActivityOperand(sign, context) ?? selectedProductPurposeOperand(sign, context) ?? nestedAdministrationOperand(sign) ?? closedInstructionOperand(sign, context) ??
-    signedClockArgumentOwner(sign) ?? independentNominalOperand(sign, options, context) ?? originalProcedureRecipient(sign, context);
+    signedClockArgumentOwner(sign) ?? independentNominalOperand(sign, options, context) ??
+    selectedObjectClockRecipient(sign, options) ?? originalProcedureRecipient(sign, context);
 }
 
 /** A procedure owning a selected nominal has two different latent complements:
@@ -8653,6 +8690,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           return { left: 0, right: scalar | (state.type === "instruction-sign" ? LocalMeasureDelimiter : 0) };
         if (state.closedInstructionAdjunct === "prohibition")
           return { left: scalar | (state.type === "instruction-sign" ? LocalMeasureDelimiter : 0), right: scalar };
+        if (state.objectClockRecipient === "marked") return { left: DirectiveConjunctRight, right: 0 };
         if (state.pendingSignedResult) return { left: 32, right: 0 };
         if (state.governedActivity?.stage === "operand") return { left: 0, right: GovernedActivityRole };
         if (state.signedAlternative === "governor") return { left: signedMarkerRoles(state) | LocalProcedureActivityRole,
@@ -8830,6 +8868,42 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
     classify(context, sign) { return input(context, sign); },
     compose(context, left, right, start, _split, end, packed) {
       const a = left as IndependentActionInput, b = right as IndependentActionInput;
+      if (a.kind === "scalar-unification" && a.objectClockRecipient === "open" && b.kind === "scalar-unification" && b.clockArgumentGroup) {
+        const schema = selectSchema(a.traits, b.traits, undefined, undefined, false);
+        if (schema?.construction.operation !== "unify" || schema.motherType !== "clause-sign") return;
+        const local = scalarConstraint(schema, a.traits, false, false, false, false, a.clause,
+          1, a.owned + b.owned, false, end - start, false);
+        const advice = procedureCadenceState(retainIndependentAdvice(withDirectiveCoordination(local, "ancillary"), true),
+          "bound", LocalProcedureCalendar.Clock);
+        return withObjectClockRecipient(advice, "closed");
+      }
+      // A leading Clock link followed by another directional operand
+      // extends the same original group. Bind it as a Time daughter before
+      // joining the Object; otherwise refining each partial Object repeats
+      // the exact same ordered clock arguments and connective.
+      if (a.kind === "scalar-unification" && a.objectClockRecipient === "closed" &&
+          b.kind === "scalar-unification" && b.displacedClock === "open-argument" &&
+          b.directionalClockLinkSide === "left") return;
+      if (a.kind === "scalar-unification" && a.objectClockRecipient === "closed" &&
+          b.kind === "procedure-sequence-marker" && !b.implicit && b.relation === AdviceRelation.Then) {
+        const schema = selectSchema(a.traits, b.traits);
+        if (schema?.construction.kind !== "head-marker" || schema.construction.headSide !== "left") return;
+        const marked = scalarConstraint(schema, a.traits | SIGN_TRAIT_BITS.marked, false, false, false, false,
+          a.clause, 1, a.owned + b.owned, false, end - start, false);
+        return withObjectClockRecipient(marked, "marked");
+      }
+      if (a.kind === "scalar-unification" && a.objectClockRecipient === "marked" &&
+          b.kind === "scalar-unification" && independentAdviceOperand(b) && b.members === 1 &&
+          !b.schedule && !b.prn && !b.scopeOwner && !b.directiveScope && !b.signedNegative &&
+          b.pendingStart === undefined && b.pendingEnd === undefined) {
+        const schema = selectSchema(a.traits, b.traits, undefined, undefined, false);
+        if (schema?.construction.operation !== "unify" || schema.construction.kind !== "procedure-sequence") return;
+        const ordered = scalarConstraint(schema, a.traits & ~SIGN_TRAIT_BITS.marked, false, false, false, false,
+          a.clause, 2, a.owned + b.owned, false, end - start, false);
+        return retainIndependentAdvice(withDirectiveCoordination(ordered, "coordinated"), true);
+      }
+      if (a.kind === "scalar-unification" && a.objectClockRecipient === "open" ||
+          b.kind === "scalar-unification" && b.objectClockRecipient === "open") return;
       if (a.kind === "prepared-transfer" && a.measuredDuration && b.kind === "procedure-sequence" && terminalRinseStep(b)) {
         const schema = selectSchema(a.traits, b.traits, undefined, undefined, false);
         if (schema?.construction.kind !== "procedure-sequence" || schema.construction.operation !== "unify") return;
@@ -9620,7 +9694,14 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             leftScalar.displacedClock && rightScalar.displacedClock) {
           const role = continuedClockRole(leftScalar, rightScalar, result);
           if (role) {
-            const original = clockSourceRole(result, role);
+            let clockResult = clockSourceRole(result, role);
+            if (role === "open-argument") {
+              const side = leftScalar.displacedClock === "link" ? "left" : "right";
+              const key = clockResult.key + "|clock-link-side:" + side;
+              clockResult = { ...clockResult, directionalClockLinkSide: side, key, countFreeKey: key };
+            }
+            const original = role === "argument" && (leftScalar.displacedClock === "open-argument" ||
+              rightScalar.displacedClock === "open-argument") ? directionalGroupValue(clockResult) : clockResult;
             // Keep the disjunctive linker on its own actual Clock daughter.
             // A lexical list denotes a single operand; a structural OR closes
             // only after its other real position has been joined.
