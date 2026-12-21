@@ -22,6 +22,7 @@ import { closesDirectiveScope, isFollowUpAction } from "./action-directives";
 import type { HpsgInstructionRelationView } from "./native-relation-projection";
 import type { HpsgEventComplement, HpsgEventSelection } from "./event-constituents";
 import type { HpsgConditionFeature, HpsgScheduleConstraintDaughter } from "./signature";
+import { namedDailyEventCount } from "../timing-summary";
 import { equalStructuredValues } from "../stable-structure";
 import { hasAdviceArgumentFacts, registeredMedicationMaterialReference } from "../advice";
 import { relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";
@@ -159,6 +160,32 @@ export function hasIndependentAnchors(schedule: HpsgScheduleFeature | undefined)
 }
 export function hasAnchors(schedule: HpsgScheduleFeature | undefined): boolean {
   return Boolean(schedule?.eventAlternatives?.length) || hasIndependentAnchors(schedule);
+}
+
+/** Classification of an authored daily cadence, before any Time joins it. */
+export function positionedRepeatCadence(schedule: HpsgScheduleFeature): "cadence" | "counted-cadence" | undefined {
+  if (schedule.frequencyMax !== undefined || schedule.periodMax !== undefined) return;
+  const day = schedule.period === 1 && schedule.periodUnit === FhirPeriodUnit.Day;
+  if ((schedule.frequency === undefined || schedule.frequency === 1) &&
+      (day || schedule.period === 24 && schedule.periodUnit === FhirPeriodUnit.Hour)) return "cadence";
+  if (day && schedule.frequency !== undefined && schedule.frequency > 1) return "counted-cadence";
+}
+
+export function repeatEventPosition(event: HpsgEventSelection): "position" | "related-position" | "meal-position" | undefined {
+  const daughter = event.daughters[0], positions = event.timing?.schedule.when;
+  if (event.kind !== "complement" || event.daughters.length !== 1 ||
+      daughter.nominal.kind !== "event" || daughter.quantity || daughter.cadence || daughter.recurring ||
+      positions?.length !== 1) return;
+  if (daughter.nominal.event?.timing === EventTiming.Meal) return "meal-position";
+  if (namedDailyEventCount(positions) === 1) return daughter.relation ? "related-position" : "position";
+}
+
+export function repeatClockPosition(value: HpsgSynsem): TextRange | undefined {
+  const clocks = value.valence.temporal?.clocks;
+  if (clocks?.length !== 1) return;
+  const clock = clocks[0];
+  if (!clock.relation && clock.values.length === 1 && clock.arguments?.length === 1 && clock.selectedScope !== "procedure")
+    return clock.sourceRange;
 }
 
 /** A fixed interval without a separate event or local anchor can

@@ -17,7 +17,7 @@ import { plainClinicalNumberAt } from "./quantity-lexicon";
 import { exactSourceTokenIndex } from "./source-ranges";
 import { civilPhaseIntervalDaughter, selectedElapsedStart, fixedElapsedStartUnit, intrinsicElapsedPoint, elapsedPointSelects, type NativeElapsedPoint } from "./duration-valence";
 import { actionValencesEndingAtHead, actionValencesEndingAtSource, coveringActionValences, framesStartingAt, selectedActionValenceAt, soleActionArgumentOwner, actionArgumentsAt } from "./procedural-context";
-import { frontedEventAtComma, frontedEventAcceptsOwner, qualifiedMealAlternative, closedAdviceAmount, ownsLocalActionDose, conditionTargetToken, hardConditionDelimiter, implicitCoordinationDelimiter, unlocatedCleansingAction, unboundConjunctiveClockPositions, unownedMeasuredClockBound, directRepeatNominal, measuredRepeatBinding } from "./action-scope";
+import { frontedEventAtComma, frontedEventAcceptsOwner, qualifiedMealAlternative, closedAdviceAmount, ownsLocalActionDose, conditionTargetToken, hardConditionDelimiter, implicitCoordinationDelimiter, unlocatedCleansingAction, unboundConjunctiveClockPositions, unownedMeasuredClockBound, directRepeatNominal, measuredRepeatBinding, positionedRepeatCadence, repeatEventPosition, repeatClockPosition } from "./action-scope";
 import { measuredModalRepeat, modalRepeat, modalRepeatNominal, isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, isMedicationOccurrenceCondition } from "../instruction-concept-terminology";
 import { equalStructuredValues } from "../stable-structure";
 import { directiveSurfaceLicensed, actionDirectiveLicenseAt, actionMatchAt, selectedConsequentPrefixAt } from "../instruction-action-parser";
@@ -1633,6 +1633,8 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
     continuation: NonNullable<ReturnType<typeof measuredRepeatEventContinuation>>;
   };
   readonly pendingRepeatEvent?: true;
+  readonly measuredRepeatPosition?: "cadence" | "counted-cadence" | "position" | "related-position" |
+    "meal-position" | "clock-position" | "positioned-cadence" | "positioned-amount" | "open-position-amount";
   /** Original nominal selected by a governor or supplied by a measured, scheduled daughter. */
   readonly repeatNominal?: TextRange;
   /** An actual provider-bound Amount and its original pending lexical extent. */
@@ -4048,7 +4050,18 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       (schedule.duration ? RepeatFields.Course : 0) |
       (schedule.count || schedule.countMax ? RepeatFields.Count : 0) |
       (schedule.occurrenceCap ? RepeatFields.PeriodLimit : 0);
-    if (repeatModifier) return withRepeatModifier(timed, repeatModifier);
+    if (repeatModifier) {
+      const source = withRepeatModifier(timed, repeatModifier);
+      if (repeatModifier === RepeatFields.Cadence && dailyPositionAntecedent(context) !== undefined &&
+          procedureRecurrence(sign.synsem)) {
+        const cadence = positionedRepeatCadence(schedule);
+        if (cadence) return measuredRepeatPosition(source, cadence);
+      }
+      if (repeatModifier === RepeatFields.Event && repeatClockPosition(sign.synsem) &&
+          dailyPositionAntecedent(context) !== undefined)
+        return measuredRepeatPosition(source, "clock-position");
+      return source;
+    }
   }
   return clinical ? measuredClinicalScalar(timed) : timed;
 }
@@ -8136,6 +8149,52 @@ function competingRepeatPosition(value: ScalarUnificationConstraint): ScalarUnif
   return { ...value, competingRepeatPosition: true, key, countFreeKey: key };
 }
 
+function measuredRepeatPosition(value: ScalarUnificationConstraint,
+  measuredRepeatPosition: NonNullable<ScalarUnificationConstraint["measuredRepeatPosition"]>): ScalarUnificationConstraint {
+  const key = value.key + "|measured-repeat-position:" + measuredRepeatPosition;
+  return { ...value, measuredRepeatPosition, key, countFreeKey: key };
+}
+
+type DailyPositionAntecedent = { readonly end: number; readonly unit: string };
+const dailyPositionAntecedents = new WeakMap<ReadonlySet<number>, DailyPositionAntecedent | false>();
+
+/** Nominate a methodless positioned Repeat only after an actual
+ * affirmative Immediate source. The original Utterance must still
+ * select its compatible Amount and single predecessor. */
+function dailyPositionAntecedent(context: HpsgClauseContext): DailyPositionAntecedent | undefined {
+  const starts = context.clinicalCache.immediateSuccessors;
+  if (!starts || !context.tokens.length) return;
+  const known = dailyPositionAntecedents.get(starts);
+  if (known !== undefined) return known || undefined;
+  let selected: DailyPositionAntecedent | undefined;
+  for (const frame of framesStartingAt(context, context.tokens[0].sourceStart)) {
+    if (frame.predicate.semanticClass !== "administration" || frame.force !== AdviceForce.Sequence ||
+        frame.polarity || frame.modality || frame.args.length !== 2) continue;
+    const first = frame.args[0], second = frame.args[1];
+    const amount = first.role === AdviceArgumentRole.Amount ? first : second;
+    const time = first === amount ? second : first;
+    if (amount.role !== AdviceArgumentRole.Amount || !amount.quantity?.unit ||
+        time.role !== AdviceArgumentRole.Time ||
+        (time.conceptId !== "immediacy" && argumentEventTiming(time) !== EventTiming.Immediate)) continue;
+    if (selected && (selected.end !== frame.span.end || selected.unit !== amount.quantity.unit)) {
+      dailyPositionAntecedents.set(starts, false);
+      return;
+    }
+    selected = { end: frame.span.end, unit: amount.quantity.unit };
+  }
+  dailyPositionAntecedents.set(starts, selected ?? false);
+  return selected;
+}
+
+/** The original Amount daughter must use the compatible unit before
+ * this methodless positioned constituent can reach any public member. */
+export function positionedRepeatAmountUnit(context: HpsgClauseContext, value: ScalarScopeConstraint,
+  dose: HpsgSynsem["head"]["dose"]): boolean {
+  if (value.kind !== "scalar-unification" || value.measuredRepeatPosition !== "positioned-amount") return true;
+  const antecedent = dailyPositionAntecedent(context);
+  return !!antecedent && !!dose?.unit && dose.unit === antecedent.unit;
+}
+
 function immediateSource(value: ScalarUnificationConstraint): ScalarUnificationConstraint {
   const key = value.key + "|immediate";
   return { ...value, immediate: true, key, countFreeKey: key };
@@ -8313,6 +8372,19 @@ function repeatActionSource(sign: HpsgSign, context: HpsgClauseContext): ScalarU
         cont.clauseKind, 1, owned, false, sign.tokens.length, false, undefined, action.span.end),
         RepeatFields.SelectAmount);
       return withRepeatNominal(source, openNominal);
+    }
+    // This shorter original head exposes the very same measured nominal.
+    // Until its positioned recurrence closes, it cannot be an Amount by itself.
+    const positionedNominal = nominal && nominal.span;
+    const predecessor = positionedNominal ? dailyPositionAntecedent(context)?.end : undefined;
+    if (positionedNominal && predecessor !== undefined && predecessor < positionedNominal.start && positionedNominal.start >= end &&
+        context.clinicalCache.lexicalAmountEnd?.get(positionedNominal.start) === positionedNominal.end &&
+        action.args.length > 1 && action.args.every(argument => argument === nominal ||
+          argument.role === AdviceArgumentRole.Time && !!argument.span && argument.span.start >= positionedNominal.end) &&
+        acceptsElidedRepeatDose(frameActionDefinition(action, context.options))) {
+      const open = repeatState(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
+        cont.clauseKind, 1, owned, false, sign.tokens.length, false, undefined, action.span.end), RepeatFields.SelectAmount);
+      return measuredRepeatPosition(withRepeatNominal(open, positionedNominal), "open-position-amount");
     }
     const arg = action.args[0];
     if (!sign.span.start && elapsedRepeatHead(action) && arg?.span && end <= arg.span.start) {
@@ -8507,6 +8579,7 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
       b.repeatSlots | RepeatFields.Marked | (sequence ? RepeatFields.Sequence : 0), b.wholeModalRepeatObject);
   }
   if (a.kind !== "scalar-unification" && a.kind !== "guarded-scalar") return;
+  if (a.measuredRepeatPosition === "open-position-amount" && b.measuredRepeatPosition !== "positioned-amount") return;
   if (a.elapsedDemand) {
     if (!b.elapsedPoint || !elapsedPointSelects(b.elapsedPoint, a.elapsedDemand) ||
         a.pendingEnd !== end || hasOpenElapsedDependent(context, rightEnd)) return;
@@ -8640,6 +8713,10 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
   if (a.repeatSlots === RepeatFields.SelectAmount && b.kind === "scalar-unification" &&
       a.repeatNominal && b.repeatNominal && a.repeatNominal.start === b.repeatNominal.start &&
       a.repeatNominal.end === b.repeatNominal.end && b.schedule && !b.members) {
+    if (b.measuredRepeatPosition === "positioned-amount") {
+      const antecedent = dailyPositionAntecedent(context)?.end;
+      if (antecedent === undefined || antecedent >= a.repeatNominal.start) return;
+    }
     const selected = selectSchema(a.traits, b.traits);
     if (selected?.construction.operation !== "unify") return;
     const measured = context.clinicalCache.repeatDaughters?.explicitElapsedNominals?.get(a.repeatNominal.start);
@@ -9205,7 +9282,10 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       const event = sign.synsem.cont.eventSelections[0];
       const continuation = unownedQuantifiedDirectionalEvent(event) && measuredRepeatEventContinuation(context, sign.span.end);
       const modifier = withRepeatModifier(value, RepeatFields.Event);
-      return continuation ? withMeasuredRepeatEvent(modifier, event.source, continuation) : modifier;
+      if (continuation) return withMeasuredRepeatEvent(modifier, event.source, continuation);
+      const position = repeatEventPosition(event);
+      return position && dailyPositionAntecedent(context) !== undefined
+        ? measuredRepeatPosition(modifier, position) : modifier;
     }
     if (value?.kind === "scalar-unification") {
       const sequence = siteOnlySequenceReceipt(context, value, sign.span.start, sign.span.end);
@@ -10422,13 +10502,28 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             return { ...result, datedClockOperand: true, key: result.key + suffix, countFreeKey: result.countFreeKey + suffix };
           }
         }
+        // The existing scalar join selects the complete recurrence. Expose
+        // its exact daily position only to the already selected Repeat Amount.
+        if (result?.kind === "scalar-unification" && result.type === "clause-sign" && result.schedule &&
+            !result.members && !result.prn && !result.route && leftScalar.kind === "scalar-unification" &&
+            rightScalar.kind === "scalar-unification") {
+          const first = leftScalar.measuredRepeatPosition, second = rightScalar.measuredRepeatPosition;
+          if (first === "cadence" && second === "position" ||
+              (first === "position" || first === "related-position" || first === "clock-position") && second === "cadence" ||
+              first === "meal-position" && (second === "cadence" || second === "counted-cadence"))
+            return measuredRepeatPosition(result, "positioned-cadence");
+        }
         if (result?.kind === "scalar-unification" && !result.members && !result.route && !result.prn &&
             leftScalar.kind === "scalar-unification" && leftScalar.type === "dose-sign" && !leftScalar.members &&
-            rightScalar.kind === "scalar-unification" && rightScalar.repeatModifier && !rightScalar.members &&
-            boundedRepeatSchedule(rightScalar.repeatModifier) && !leftScalar.schedule &&
+            rightScalar.kind === "scalar-unification" && !rightScalar.members &&
+            (rightScalar.repeatModifier && boundedRepeatSchedule(rightScalar.repeatModifier) ||
+             rightScalar.measuredRepeatPosition === "positioned-cadence") && !leftScalar.schedule &&
             context.clinicalCache.lexicalAmountEnd?.get(context.tokens[start].sourceStart) === context.tokens[_split - 1].sourceEnd) {
           // The governor selects this Amount, not the entire surrounding Schedule.
-          return withRepeatNominal(result, { start: context.tokens[start].sourceStart, end: context.tokens[_split - 1].sourceEnd });
+          const nominal = withRepeatNominal(result,
+            { start: context.tokens[start].sourceStart, end: context.tokens[_split - 1].sourceEnd });
+          return rightScalar.measuredRepeatPosition === "positioned-cadence"
+            ? measuredRepeatPosition(nominal, "positioned-amount") : nominal;
         }
         if (result?.kind === "scalar-unification" && result.type === "head-marker-phrase" &&
             a.kind === "predicate-boundary" && a.localDelimiter && rightScalar.kind === "scalar-unification" &&

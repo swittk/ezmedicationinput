@@ -76,7 +76,7 @@ import { internalPreparationCadence, selectedCadenceTimeArgument } from "./caden
 import { actionValencesEndingAtSource, coveringActionValences, framesStartingAt, prepareInstructionCandidates, selectedActionValenceAt, widerResultValence } from "./procedural-context";
 import { selectedLocalEventInstruction, selectedTimeAction, selectedClauseDose, selectedDurationAcceptsDose, independentApplicationChoice, scheduledWeekday, coordinatedTokensCovered, preparationDayChoice, ownsProcedureIndication, selectedActionAdjunctDaughters, selectLocalActionAdjuncts, intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, sameCoordinatedTime, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedLexicalActionDefinition, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOwnsMethod } from "./action-binding";
 import { unresolvedCoordinatedNominal, selectedOpaqueActionEnd, crossesPendingCalendar, hasOpenInstructionDirective, hasUnresolvedWarningBoundary, isFollowUpAction, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
-import { affirmativeSequenceRepeat, signedPostfixIndex, selectedActionEnd, unboundConjunctiveClockPositions, sharedSignedClockRecipients, bindFrontedSignedClockPositions, implicitCoordinationRange, selectedInstructionCondition, indicationBeforeOccurrenceLimit, clockPositionChoice, coordinatedClockHead, selectedActionLink, sharedProhibitionAmount, prohibitedCadenceBefore, elapsedRepeatHead, pendingRepeatCadence, repeatCadenceNominal, timedNominalRepeat, fixedRepeatInterval, hasAnchors, hasIndependentAnchors, measuredRepeatBoundary, measuredPrnRepeatCadence, implicitCoordinationDelimiter, indicatedScheduledRepeat, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, selectedRepeatObjectMeasure, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
+import { affirmativeSequenceRepeat, signedPostfixIndex, selectedActionEnd, unboundConjunctiveClockPositions, sharedSignedClockRecipients, bindFrontedSignedClockPositions, implicitCoordinationRange, selectedInstructionCondition, indicationBeforeOccurrenceLimit, clockPositionChoice, coordinatedClockHead, selectedActionLink, sharedProhibitionAmount, prohibitedCadenceBefore, elapsedRepeatHead, pendingRepeatCadence, repeatCadenceNominal, timedNominalRepeat, fixedRepeatInterval, positionedRepeatCadence, repeatEventPosition, repeatClockPosition, hasAnchors, hasIndependentAnchors, measuredRepeatBoundary, measuredPrnRepeatCadence, implicitCoordinationDelimiter, indicatedScheduledRepeat, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, selectedRepeatObjectMeasure, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { exactSourceTokenIndex } from "./source-ranges";
 import { exactPointSchedule, fitsNumberedWeek, lexicalCompanionTime, hasRecurringSchedule, hasRecurringTiming, selectedOccurrenceBoundRange, unresolvedAuthoredTime } from "./schedule-recurrence";
 import { licensesTrailingEventOffset } from "./event-lexicon";
@@ -1122,6 +1122,27 @@ function scheduledRepeatHead(sign: HpsgSign, context: HpsgClauseContext): Advice
   if (!cont.scopedAdministrations?.length) return soleRepeatDirective(sign, action);
 }
 
+/** A registered position and cadence are both on this methodless Repeat.
+ * Only the actual adjacent Utterance may supply its compatible Method. */
+function independentDailyRepeatPosition(sign: HpsgSign): boolean {
+  const { head, valence, cont } = sign.synsem, schedule = head.schedule;
+  const recurrence = valence.temporal?.recurrenceRanges, events = cont.eventSelections;
+  const action = valence.instructionActions?.[0], nominal = action?.args[0];
+  const start = sign.tokens[0].sourceStart;
+  if (!schedule || valence.prn || (head.method && (!head.method.sourceRange || head.method.sourceRange.end > start)) ||
+      recurrence?.length !== 1 || !valence.temporal?.independentCadence || !action ||
+      !affirmativeSequenceRepeat(action) || action.span.start !== start ||
+      action.args.length !== 1 || !nominal || head.dose?.actionBinding ||
+      !matchesRepeatNominal(sign.synsem, nominal, sign)) return false;
+  const cadence = positionedRepeatCadence(schedule), cycle = recurrence[0];
+  const event = events?.length === 1 && events[0], position = event ? repeatEventPosition(event) : undefined;
+  const point = position && event ? event.source : repeatClockPosition(sign.synsem);
+  if (!point || action.span.end > Math.min(cycle.start, point.start) ||
+      Math.max(cycle.end, point.end) > sourceRange(sign).end) return false;
+  return cycle.end <= point.start ? position === "position" && cadence === "cadence" :
+    point.end <= cycle.start && (position === "meal-position" ? !!cadence : cadence === "cadence");
+}
+
 /** Only an otherwise unresolved direct nominal can be realized
  * entirely by the administration. Keep coded Objects and bound
  * provider Amounts on their own instruction graph. */
@@ -1189,7 +1210,8 @@ function completeRecipientMeasure(s: HpsgSynsem, arg: AdviceArgument, context: H
  * Recheck at closure because an earlier conjunct or bound may still
  * attach when the right-hand sequence was built first. */
 function immediateRepeatSource(
-  item: HpsgUtteranceMember, members: readonly HpsgUtteranceMember[], context?: HpsgClauseContext
+  item: HpsgUtteranceMember, members: readonly HpsgUtteranceMember[], context?: HpsgClauseContext,
+  before?: HpsgUtteranceMember
 ): boolean {
   const { head, valence, cont } = item.synsem, dose = head.dose, timing = head.schedule;
   if (item.choice || !dose?.unit || dose.value === undefined || dose.defaulted || dose.comparator ||
@@ -1204,7 +1226,8 @@ function immediateRepeatSource(
   if (actions?.length && (actions.length !== 1 || actions[0].modality || actions[0].polarity === AdvicePolarity.Negate ||
       actions[0].args.some(arg => arg.role !== AdviceArgumentRole.Time && arg.role !== AdviceArgumentRole.Amount &&
         arg.role !== AdviceArgumentRole.Site && !(context && completeRecipientMeasure(item.synsem, arg, context))))) return false;
-  for (const other of members) if (other !== item && other.phase === item.phase) return false;
+  for (const other of members)
+    if (other !== item && other.phase === item.phase && (!before || other.sourceRange.start < before.sourceRange.start)) return false;
   return true;
 }
 
@@ -13800,6 +13823,11 @@ function composeUtteranceDaughters(
       if (measuredPoint && delayedAmount && measuredPoint.nominal.end === delayedAmount.end &&
           context.tokens[measuredPoint.pointEnd - 1].sourceEnd === successor.sourceRange.end &&
           !immediateRepeatSource(prior, value.members)) return undefined;
+      // A methodless Repeat can inherit the same product only from one
+      // affirmative Immediate. Other conjuncts may arrive after this edge.
+      if (independentDailyRepeatPosition(memberSigns.get(successor)!) &&
+          (!immediateRepeatSource(prior, value.members, context, successor) ||
+           prior.synsem.head.dose?.unit !== successor.synsem.head.dose?.unit)) return undefined;
       // The selected local recurrence can close after an early delimiter
       // join. That reading still owes the same civil-origin equation as
       // the bracket where the successor closed first; an independent
@@ -17460,6 +17488,9 @@ function join(
   // Headless Time disjunction coordinates temporal complements of this head.
   // A Course Duration alone supplies no antecedent for that ellipsis.
   const successorSign = memberSigns.get(successor)!;
+  if (independentDailyRepeatPosition(successorSign) &&
+      (!immediateRepeatSource(predecessor, a.members, context) ||
+       predecessor.synsem.head.dose?.unit !== successor.synsem.head.dose?.unit)) return undefined;
   const timeAlternative = connective.kind === "alternative" && !condition &&
     !successor.synsem.head.dose && !successor.synsem.head.method &&
     (weekdayAlternative || eventFragment(successorSign) || pendingActivityTime(successorSign) || clockFragment(successorSign) ||
