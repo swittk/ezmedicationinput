@@ -23107,6 +23107,14 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
          right.type === "schedule-sign" && left.synsem.head.schedule?.offset !== undefined &&
           right.synsem.head.schedule?.duration !== undefined &&
           !!right.synsem.valence.temporal?.durations?.[0]?.introducer);
+      // A later lexical Amount after a sentence boundary belongs to a
+      // following clause; it cannot veto the completed Time of this head.
+      const rightEnd = right.tokens[right.tokens.length - 1].sourceEnd;
+      const laterAmountStart = context.clinicalCache.lastLexicalAmountStart ?? -1;
+      const separatedLaterAmount = laterAmountStart < rightEnd ||
+        context.tokens.some(token => token.sourceStart >= rightEnd && token.sourceStart < laterAmountStart &&
+          (token.kind === LexKind.Punctuation || token.kind === LexKind.Separator) &&
+          /^[.;!?]+$/u.test(token.original.trim()));
       const timed = !!left.synsem.head.dose && !((eventOffsetQuantityAt(context, right.span.end)?.minutes ?? 1440) < 1440) &&
         (right.type === "event-coordination-phrase" || indication ||
          right.type === "schedule-sign" && ((right.synsem.head.schedule?.timeOfDay?.length ?? 0) > 1 ||
@@ -23123,7 +23131,7 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
            // Only the closing guard of a "without" state sees the cadence after it.
            right.span.end < context.limit &&
            isVerbMealState(scalarMealStateAdvice(right.synsem, { ...context, limit: right.span.end })?.arguments?.[0]?.relation))) &&
-        (localGroup || (context.clinicalCache.lastLexicalAmountStart ?? -1) < right.tokens[right.tokens.length - 1].sourceEnd);
+        (localGroup || separatedLaterAmount);
       const applied = context.clinicalCache.singleApplication && left.span.start === 0 &&
         left.synsem.head.method?.headClass === "administration" && left.synsem.head.method.applicationVerb &&
         !left.synsem.head.dose && (right.type === "schedule-sign" || right.type === "event-complement-phrase" ||
