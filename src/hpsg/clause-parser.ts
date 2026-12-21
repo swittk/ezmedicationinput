@@ -18039,7 +18039,7 @@ function witnessedCourseEvent(context: HpsgClauseContext, starts: LexicalBoundar
 }
 
 type WithholdingTargetSource = NonNullable<HpsgSynsem["valence"]["instructionWithholding"]>[number];
-type MeasuredRestrictionEntrance = ({ guard: HpsgSign; delimiter?: HpsgSign } | { standing: HpsgSign }) & {
+type MeasuredRestrictionEntrance = ({ guard: HpsgSign; delimiter?: HpsgSign } | { standing: HpsgSign; nominalHold?: WithholdingTargetSource }) & {
   warning: HpsgSign; owner: AdviceFrame; hold: WithholdingTargetSource };
 function terminalTimeOwner(sign?: HpsgSign): AdviceFrame | undefined {
   const actions = sign?.synsem.valence.instructionActions, frame = actions?.[0];
@@ -18056,21 +18056,55 @@ function measuredRestrictionEntrances(context: HpsgClauseContext, starts: Lexica
     // The original affirmative Action can already own an Amount and a
     // positioned Time. Its own endpoint, not a word or punctuation, locates
     // the possible warning; an unfinished or distinct source cannot close it.
-    const frame = guard?.type === "method-sign" && terminalTimeOwner(guard);
-    if (frame && guard) {
+    const frame = guard?.type === "method-sign" && guard.synsem.valence.instructionActions?.length === 1 &&
+      guard.synsem.valence.instructionActions[0];
+    if (frame && guard && !guard.warnings?.length && !frame.modality && !frame.polarity &&
+        guard.synsem.head.method?.headClass === "administration") {
       const after = exactSourceTokenIndex(context.tokens, "ends", frame.span.end) + 1;
-      if (after >= guard.span.end) for (const { sign: warning } of starts[after] ?? []) {
-        const hold = warning?.synsem.valence.instructionWithholding;
-        const acts = warning?.synsem.valence.instructionActions;
+      const timed = terminalTimeOwner(guard);
+      const cadence = !timed && frame.args.length === 1 && frame.args[0].quantity &&
+        frame.args[0].span?.end === frame.span.end ? sole(starts[after], s => s.type === "schedule-sign" &&
+          !!s.synsem.head.schedule?.frequency && !!s.synsem.head.schedule.period) : undefined;
+      const right = timed ? after : cadence?.span.end;
+      if (right !== undefined && after >= guard.span.end) for (const { sign: warning } of starts[right] ?? []) {
+        const hold = warning?.synsem.valence.instructionWithholding, acts = warning?.synsem.valence.instructionActions;
         if (warning?.type !== "instruction-sign" || warning.warnings?.length || acts?.length !== 1 || hold?.length !== 1 ||
-            !measuredPendingWindow(hold[0]) || !selectedDirectiveClosure(warning).closed ||
             selectedActionOrigin(hold[0].frame) !== selectedActionOrigin(acts[0]) ||
-            acts[0].span.start !== context.tokens[after].sourceStart ||
+            acts[0].span.start !== context.tokens[right].sourceStart ||
             acts[0].span.end !== context.tokens[warning.span.end - 1].sourceEnd) continue;
-        for (const { sign: amount } of starts[guard.span.end] ?? []) {
-          if (!amount || amount.span.end > after) continue;
-          const standing = witnessedSentenceAmount(context, guard, amount, selectedActionOrigin(frame), false);
-          if (standing) openings.push({ standing, warning, owner: acts[0], hold: hold[0] });
+        const enter = (body: HpsgSign, member: WithholdingTargetSource, original?: WithholdingTargetSource) => {
+          for (const { sign: amount } of starts[guard.span.end] ?? []) {
+            if (!amount || amount.span.end > after) continue;
+            const standing = witnessedSentenceAmount(context, guard, amount, selectedActionOrigin(frame), false);
+            if (standing) openings.push({ standing, warning: body, owner: member.frame, hold: member, nominalHold: original });
+          }
+        };
+        if (measuredPendingWindow(hold[0]) && selectedDirectiveClosure(warning).closed) enter(warning, hold[0]);
+        else {
+          // The signed measured head may still select two separate original
+          // schedule daughters: its local cadence, then the unfinished Clock.
+          const nominal = hold[0], owner = acts[0], dose = nominal.target.dose;
+          if (!dose || owner.modality || owner.polarity !== AdvicePolarity.Negate || nominal.requiresNegation ||
+              owner.args.length !== 1 || owner.args[0].quantity !== dose) continue;
+          for (const { sign: recurrence } of starts[warning.span.end] ?? []) {
+            if (recurrence?.type !== "schedule-sign" || !recurrence.synsem.head.schedule?.frequency ||
+                !recurrence.synsem.head.schedule.period) continue;
+            for (const { sign: clock } of starts[recurrence.span.end] ?? []) {
+              if (clock?.type !== "schedule-sign" || !clock.synsem.head.schedule?.unresolvedClock) continue;
+              const local = registeredNativeDaughter(UNIFY_ADJACENT, context, warning, recurrence);
+              const body = local && registeredNativeDaughter(UNIFY_ADJACENT, context, local, clock);
+              const members = body?.synsem.valence.instructionWithholding, member = members?.[0];
+              const actual = body?.synsem.valence.instructionActions?.[0], range = member?.clockWindowRange;
+              const selectsTime = (source: HpsgSign) => actual?.args.some(arg => arg.role === AdviceArgumentRole.Time &&
+                arg.span?.start === source.tokens[0].sourceStart && arg.span.end === source.tokens[source.tokens.length - 1].sourceEnd);
+              if (body && members?.length === 1 && member && actual && member.frame === actual &&
+                  body.synsem.valence.instructionActions?.length === 1 && member.target.incompleteClockWindow &&
+                  member.target.dose === dose && actual.span.start === owner.span.start &&
+                  actual.args.length === 3 && actual.args.indexOf(owner.args[0]) >= 0 && selectsTime(recurrence) && selectsTime(clock) &&
+                  range?.start === clock.tokens[0].sourceStart && range.end === clock.tokens[clock.tokens.length - 1].sourceEnd &&
+                  actual.span.end === range.end) enter(body, member, nominal);
+            }
+          }
         }
       }
     }
@@ -18096,17 +18130,48 @@ function visitMeasuredRestrictionScope(context: HpsgClauseContext, starts: Lexic
   for (const opening of openings) {
     const { warning, owner, hold } = opening;
     if ("standing" in opening) {
-      if (warning.span.end !== end) continue;
+      if (warning.span.end > end) continue;
       const host = completeLocalSchedule(context, starts, opening.standing, warning.span.start);
       const binding = host?.synsem.head.dose?.actionBinding;
-      if (!host || !binding || !host.synsem.head.schedule?.timeOfDay?.length || binding !== opening.standing.synsem.head.dose?.actionBinding) continue;
+      if (!host || !binding || (!host.synsem.head.schedule?.timeOfDay?.length &&
+          !(opening.nominalHold && host.synsem.head.schedule?.frequency && host.synsem.head.schedule.period)) ||
+          binding !== opening.standing.synsem.head.dose?.actionBinding) continue;
+      if (warning.span.end < end) {
+        // A postposed condition is a new original daughter of the signed
+        // Action. Only its own complete, sole matching administration is
+        // certified here; other possible recipients remain in ordinary work.
+        if (!opening.nominalHold || host.span.start !== 0 ||
+            !(end === context.limit || starts[end]?.some(({ sign }) => sign && terminalDelimiter(sign) && sign.span.end === context.limit)) ||
+            !equalStructuredValues(hold.target.dose, binding.argument.quantity)) continue;
+        for (const { sign: predicate } of starts[warning.span.end] ?? []) {
+          const original = predicate?.synsem.valence.instructionCondition;
+          if (predicate?.type !== "medication-guard-phrase" || predicate.span.end !== end ||
+              !original?.predicate || !original.clinicalCondition || original.alternative) continue;
+          const guarded = adjacent.combine(warning, predicate);
+          const own = guarded?.synsem.cont.scopedAdministrations?.[0]?.condition;
+          const selected = own?.boundWithholdingActions;
+          if (!guarded || !own || own.predicateDaughter !== original || own.targetStart !== owner.span.start ||
+              own.targetEnd !== owner.span.end || selected?.length !== 1 || selectedActionOrigin(selected[0]) !== selectedActionOrigin(owner)) continue;
+          const result = registeredNativeDaughter(UTTERANCE_RULE, context, host, guarded), course = result?.synsem.cont.utterance;
+          const member = course?.members[0]?.synsem, local = member?.cont.scopedAdministrations?.[0]?.condition;
+          const target = member?.cont.clinicalAdjunct?.conditionTarget;
+          if (result && course?.members.length === 1 && !course.pending && !course.links.length && !course.adjuncts?.length &&
+              member?.head.dose?.actionBinding === binding && local?.predicateDaughter === original &&
+              local.boundWithholdingActions?.length === 1 && selectedActionOrigin(local.boundWithholdingActions[0]) === selectedActionOrigin(owner) &&
+              target && target.dose === hold.target.dose && target.incompleteClockWindow && target.allocationUnresolved &&
+              target.sourceActionRanges?.length === 1 && target.sourceActionRanges[0].start === owner.span.start &&
+              target.sourceActionRanges[0].end === owner.span.end && target.condition &&
+              !adjacent.combine(host, guarded)) offer(result, opening.nominalHold);
+        }
+        continue;
+      }
       const body = adjacent.combine(host, warning);
       const actual = body?.synsem.valence.instructionActions, targets = body?.synsem.valence.instructionWithholding;
       if (body?.span.end === end && body.consumedTokenIndices.length === end - host.span.start &&
           body.synsem.head.dose?.actionBinding === binding && actual?.length === 2 &&
           selectedActionOrigin(actual[0]) === selectedActionOrigin(binding.administration ?? binding.frame) &&
           selectedActionOrigin(actual[1]) === selectedActionOrigin(owner) && targets && targets.indexOf(hold) >= 0 &&
-          !registeredNativeDaughter(UTTERANCE_RULE, context, host, warning)) offer(body, hold);
+          !registeredNativeDaughter(UTTERANCE_RULE, context, host, warning)) offer(body, opening.nominalHold ?? hold);
       continue;
     }
     const { guard, delimiter } = opening;
@@ -18257,9 +18322,12 @@ function measuredRestrictionScopes(context: HpsgClauseContext, starts: LexicalBo
             member.sourceRange.start !== original.tokens[0].sourceStart || member.sourceRange.end !== last?.sourceEnd) grounded = false;
       } else {
         const local = isolated?.members[0];
-        if (!local || !enclosed || !scope || isolated?.adjuncts?.length !== 1 || enclosed.from !== 0 || enclosed.to !== 0 ||
-            scope.from !== j || scope.to !== j || !equalStructuredValues({ ...scope, from: 0, to: 0 }, enclosed) ||
-            !equalSynsemMeaning(member.synsem, local.synsem) || !equalStructuredValues(member.sourceRange, local.sourceRange)) grounded = false;
+        if (!local || !equalSynsemMeaning(member.synsem, local.synsem) ||
+            !equalStructuredValues(member.sourceRange, local.sourceRange)) grounded = false;
+        if (enclosed) {
+          if (!scope || isolated?.adjuncts?.length !== 1 || enclosed.from !== 0 || enclosed.to !== 0 ||
+              scope.from !== j || scope.to !== j || !equalStructuredValues({ ...scope, from: 0, to: 0 }, enclosed)) grounded = false;
+        } else if (groups.length !== 1 || !windows || scope || !local?.synsem.cont.scopedAdministrations?.length) grounded = false;
       }
       const edge = course.links[j - 1], mark = marks[j - 1];
       if (j && (edge.kind !== "independent" || !edge.implicit || edge.from !== j - 1 || edge.to !== j ||
