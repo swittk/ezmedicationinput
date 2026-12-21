@@ -4124,11 +4124,16 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   const unheadedClock = !method && !head.route && !head.dose && !head.schedule && !site && !valence.prn &&
     !authoredTime && !calendarExclusion && !unmeasuredManner && sign.type !== "connector-sign";
   if (unheadedClock && !completeRelativeClockOperand(sign)) return;
-  // A displacement coordinated with an exact Clock is its sibling,
-  // not an independent relative argument of a new administration.
+  // A displacement coordinated with an exact Clock is its sibling, not an
+  // independent relative argument of a new administration. Keep it a clock
+  // operand only when the coordinated phrase closes or continues with a
+  // connector; following material could give it its own course.
+  const next = context?.tokens[sign.span.end];
   if (unheadedClock && context && sign.span.start >= 2 &&
       coordinationConnectorKind(normalizeTokenLower(context.tokens[sign.span.start - 1])) !== "unknown" &&
-      parseClockToken(context.tokens[sign.span.start - 2])) return;
+      parseClockToken(context.tokens[sign.span.start - 2]) &&
+      next && next.kind !== LexKind.Punctuation && next.kind !== LexKind.Separator &&
+      coordinationConnectorKind(normalizeTokenLower(next)) === "unknown") return;
   const previousEnd = sign.tokens[sign.tokens.length - 1].sourceEnd;
   const pendingStart = action && action.span.start < sign.tokens[0].sourceStart ? action.span.start : undefined;
   const pendingEnd = action && action.span.end > previousEnd ? action.span.end : undefined;
