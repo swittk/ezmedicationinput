@@ -9295,7 +9295,7 @@ export function instructionActionLexicalCandidates(
       // Use the registered prefix already selected for the lexical head.
       // A procedure keeps its normal coordinated object reading. A limit
       // with a measured argument may coordinate two quantities.
-      let prohibitionHead = -1, hasQuantity = false;
+      let prohibitionHead = -1, mannerHead = -1, hasQuantity = false;
       for (let i = 0; i < parts.length; i++) {
         const head = heads[i];
         if (head && head.actionStart !== prohibitionHead) {
@@ -9307,12 +9307,17 @@ export function instructionActionLexicalCandidates(
               coordinationConnectorKind(key(parts[head.argumentStart])) !== "unknown");
           prohibitionHead = shared || head.prefix?.polarity === AdvicePolarity.Negate ||
             head.match.definition.semanticClass === "avoidance" ? head.actionStart : -1;
+          // An administration technique with its own complement, such as
+          // swallowing whole, cannot also take a comma-listed regimen.
+          mannerHead = prohibitionHead < 0 && definitionCanRepresentPrimaryAdministration(head.match.definition) &&
+            head.argumentStart < parts.length && parts[head.argumentStart].original !== "," ? head.actionStart : -1;
           hasQuantity = false;
         }
         if (sequenceConnectorEnd(parts, i) !== undefined ||
-            prohibitionHead >= 0 && measuredCadenceListedAt(i, hasQuantity)) sequenceStops[i] = 1;
-        if (prohibitionHead < 0) continue;
-        if (sequenceStops[i] || /^[,;.!?:]$/u.test(parts[i].original)) prohibitionHead = -1;
+            (prohibitionHead >= 0 || mannerHead >= 0 && !hasQuantity && parts[i].original === ",") &&
+            measuredCadenceListedAt(i, hasQuantity)) sequenceStops[i] = 1;
+        if (prohibitionHead < 0 && mannerHead < 0) continue;
+        if (sequenceStops[i] || /^[,;.!?:]$/u.test(parts[i].original)) prohibitionHead = mannerHead = -1;
         else if (parts[i].kind === "NUMBER" || parts[i].kind === "NUMBER_RANGE") hasQuantity = true;
       }
     }
