@@ -3526,6 +3526,8 @@ export interface ProcedureSequenceConstraint extends HpsgActiveConstraint {
   readonly localNeed?: import("./guarded-directive-domains").ScalarUnificationConstraint;
   /** The closed preparation also owns one independently nominated local Activity. */
   readonly localPreparationActivity?: import("./guarded-directive-domains").ScalarUnificationConstraint;
+  /** A complete procedure Object can keep its own local Event without opening Need. */
+  readonly localObjectActivity?: import("./guarded-directive-domains").ScalarUnificationConstraint;
   readonly kind: "procedure-sequence";
   readonly type: HpsgType;
   readonly traits: number;

@@ -10040,6 +10040,30 @@ function countedDeviceActivityAnchor(context: HpsgClauseContext, sign: HpsgSign)
   return { ...value, localProcedureAnchor: true, key, countFreeKey: key };
 }
 
+/** Only the original undosed procedure with its complete registered
+ * Object can accept this additional local directional Activity. */
+function selectedObjectActivityOwner(sign: HpsgSign, options?: ParseOptions): ScalarUnificationConstraint | undefined {
+  const { head, valence, cont } = sign.synsem, action = valence.instructionActions?.[0];
+  const directive = action && intrinsicActionDirective(action), object = action?.args[0];
+  if (sign.type !== "instruction-sign" || sign.construction || !action || action.force !== AdviceForce.Sequence ||
+      action.polarity || action.modality || action.args.length !== 1 || valence.instructionActions?.length !== 1 ||
+      !directive || directive.dependent || directive.activityForm === "nonfinite" || !object?.span ||
+      object.role !== AdviceArgumentRole.Object || object.relation || object.quantity ||
+      (!object.conceptId && !object.coding?.code) || object.span.end !== action.span.end ||
+      action.span.start !== sign.tokens[0]?.sourceStart || action.span.end !== sign.tokens[sign.tokens.length - 1]?.sourceEnd ||
+      head.method || head.dose || head.schedule || valence.site || valence.prn || valence.instructionCondition ||
+      cont.coordinationMarker || cont.guard || cont.condition || !selectedDirectiveClosure(sign).closed) return;
+  const definition = frameActionDefinition(action, options);
+  if (!definition?.procedural || definition.primaryAdministrationHead || definition.administrationMethod ||
+      definition.definesDose || definition.acceptsAmount || selectedActionDoseArgument(action)) return;
+  const owned = scalarSourceOwned(sign);
+  if (owned === undefined) return;
+  const value = scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
+    cont.clauseKind, 1, owned, true, sign.tokens.length, false);
+  const key = value.key + "|local-object-activity-owner";
+  return { ...value, localProcedureAnchor: true, key, countFreeKey: key };
+}
+
 export function independentActionProduction(): HpsgRestrictedProduction<HpsgClauseContext> {
   const input = (context: HpsgClauseContext, sign: HpsgSign): IndependentActionInput | undefined => {
     let value = independentActionInput(sign, context.options, context) ?? procedureMethodInputConstraint(context, sign) ??
@@ -10104,9 +10128,12 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       const activity = singleton && countedDeviceActivityAnchor(context, sign);
       const nominal = singleton && !activity && independentNominalOperand(sign, context.options, context, true);
       const local = activity || nominal && nominal.procedureCadence === "owner" && nominal;
-      if (!local && !preparation) return sequence;
-      const key = sequence.key + (local ? "|" + local.key : "") + (preparation ? "|" + preparation.key : "");
-      return { ...sequence, localNeed: local || undefined, localPreparationActivity: preparation, key, countFreeKey: key };
+      const object = singleton && selectedObjectActivityOwner(sign, context.options) || undefined;
+      if (!local && !preparation && !object) return sequence;
+      const key = sequence.key + (local ? "|" + local.key : "") + (preparation ? "|" + preparation.key : "") +
+        (object ? "|" + object.key : "");
+      return { ...sequence, localNeed: local || undefined, localPreparationActivity: preparation,
+        localObjectActivity: object, key, countFreeKey: key };
     }
     if (value.kind === "procedure-action") {
       const sequence = procedureSequenceConstraint(context, sign);
@@ -10148,7 +10175,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           { left: sparse.left | (state.localNeed ? SignedTimeScopeRole | NativeScopeRole | LocalProcedureActivityRole : 0) | MeasuredSuccessor, right: sparse.right | (state.localNeed ? NativeScopeRole : 0) };
       if (state.kind === "procedure-sequence" && state.members === 1 && !state.markerSide && !state.events)
         return { left: sparse.left | (state.localNeed ? SignedTimeScopeRole | LocalProcedureActivityRole : 0) |
-            (state.localPreparationActivity ? LocalProcedureActivityRole : 0) |
+            (state.localPreparationActivity || state.localObjectActivity ? LocalProcedureActivityRole : 0) |
             (state.localNeed || completedProcedureScope(state) ? NativeScopeRole : 0) | 32,
           right: sparse.right | (state.localNeed || completedProcedureScope(state) ? NativeScopeRole : 0) |
             (unlocatedCleansingSequence(state) || completedProcedureScope(state) ? LocalSiteCoordinationRole : 0) };
@@ -10494,6 +10521,11 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       if (a.kind === "procedure-sequence" && a.localPreparationActivity && b.kind === "scalar-unification" &&
           b.preparationActivity === "operand" && !a.markerSide && a.sourceEnd === context.tokens[_split - 1].sourceEnd)
         return composeScalarConstraintFields(a.localPreparationActivity, b, a.sourceStart, context.tokens[end - 1].sourceEnd,
+          independentActivityAnchor(context, start, _split));
+      if (a.kind === "procedure-sequence" && a.localObjectActivity && b.kind === "scalar-unification" &&
+          b.localProcedureActivity === "open" && !a.markerSide && a.members === 1 && !a.events &&
+          a.sourceEnd === context.tokens[_split - 1].sourceEnd)
+        return composeScalarConstraintFields(a.localObjectActivity, b, a.sourceStart, context.tokens[end - 1].sourceEnd,
           independentActivityAnchor(context, start, _split));
       // The sequence and the Event must use the same selected local nominal.
       if (a.kind === "procedure-sequence" && a.localNeed && b.kind === "scalar-unification" &&
