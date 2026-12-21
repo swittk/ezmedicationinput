@@ -5976,6 +5976,11 @@ function independentPositiveConjunct(term: ScalarUnificationConstraint): boolean
       (term.directiveCoordination === "ancillary" || term.directiveCoordination === "coordinated"));
 }
 
+function unmeasuredFollowUpSource(value: ScalarUnificationConstraint): boolean {
+  return !!value.followUp && value.members === 1 && !value.route && !value.directiveScope &&
+    !value.signedNegative && !value.schedule && !value.prn && !(value.traits & SIGN_TRAIT_BITS.dose);
+}
+
 /** An overt alternative can mark a complete prohibition whose own
  * postposed condition is already bound to its single measured target. */
 function guardedMeasuredAlternative(value: IndependentActionInput): value is GuardedScalarConstraint {
@@ -6034,8 +6039,13 @@ function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentA
       !signedConjunct(plain) && plain.directiveCoordination !== "ancillary") return;
   const procedureToAdmin = marked.pendingActionOperator !== "disjunction" && first === marked && marked.directiveCoordination === "marked-ancillary" &&
     (marked.localProcedureActivity === "bound" || marked.independentAdvice) && positiveAdministrationRecipient(plain);
+  // The original OR can join two locally complete registered follow-ups.
+  // Nothing on either Action can introduce another schedule or Dose.
+  const followUpAlternatives = !leftMarked && marked.pendingActionOperator === "disjunction" &&
+    marked.originalCoordinationMarker?.sourceRange && !marked.originalCoordinationMarker.implicit &&
+    unmeasuredFollowUpSource(marked) && unmeasuredFollowUpSource(plain);
   const independent = marked.directiveCoordination === "marked-ancillary" &&
-    (marked.ownsProcedureActivities && plain.ownsProcedureActivities ||
+    (followUpAlternatives || marked.ownsProcedureActivities && plain.ownsProcedureActivities ||
      !!(marked.independentAdvice || plain.independentAdvice || marked.declaredSafetyScope || plain.declaredSafetyScope)) &&
     (first === marked && marked.pendingActionOperator === "conjunction" && marked.independentAdvice && finiteSiteConjunct(plain) ||
      plain.ownsProcedureActivities || plain.directiveCoordination === "ancillary" || plain.directiveCoordination === "coordinated" && !plain.directiveScope);
