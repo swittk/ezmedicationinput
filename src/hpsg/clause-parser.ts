@@ -9550,7 +9550,8 @@ function procedureArguments(context: HpsgClauseContext, starts: LexicalBoundarie
 /** Preserve actual heads, including instructions without a Method
  * reading. The same Activity may be selected by an adjacent head. */
 function signedArguments(context: HpsgClauseContext, starts: LexicalBoundaries, stop: number,
-  entrance?: HpsgSign, grammar?: HpsgGrammar<HpsgClauseContext>, localAlternativeCourses = false) {
+  entrance?: HpsgSign, grammar?: HpsgGrammar<HpsgClauseContext>, localAlternativeCourses = false,
+  procedureStepStart?: number) {
   const spans: SignedArgumentSpan[] = [];
   let hasDuration: boolean | undefined, ownsEarlierCourse = false;
   for (let at = 0; at < stop;) {
@@ -9583,6 +9584,14 @@ function signedArguments(context: HpsgClauseContext, starts: LexicalBoundaries, 
             localDuration = value;
           }
         }
+      }
+      if (procedureStepStart !== undefined && spans.length === 2 && spans[1].start === procedureStepStart &&
+          localActivity(starts, at)?.phrase === event) {
+        const course = activityCourse(starts[event.span.end]);
+        if (course && course.span.end < stop && sole(starts[course.span.end], s =>
+            s.synsem.cont.coordinationMarker?.coordination === "conjunction" &&
+            !s.synsem.cont.coordinationMarker.implicit &&
+            !!starts[s.span.end]?.some(d => d.sign?.synsem.head.method?.applicationVerb))) localDuration = course;
       }
       const end = localDuration?.span.end ?? event.span.end;
       spans.push({ start: at, end, event, ...(event !== lexical ? { lexicalEvent: lexical } : {}),
@@ -9885,7 +9894,9 @@ function selectedRecipientProduct(context: HpsgClauseContext, starts: LexicalBou
       sign.synsem.valence.instructionActions?.[0]?.args[0]?.role === AdviceArgumentRole.Site)) return;
   const disjunction = starts.some(group => group?.some(d => d.sign?.synsem.cont.coordinationMarker?.coordination === "disjunction"));
   const run = projected ? timedRecipientOperands(context, starts, disjunction) : undefined;
-  if (!disjunction && !run && !bare) return;
+  const possibleStep = !!lexical && context.clinicalCache.explicitConjunction && !run &&
+    !!lexical.synsem.head.dose?.actionBinding?.frame.args.some(arg => arg.role === AdviceArgumentRole.Destination);
+  if (!disjunction && !run && !bare && !possibleStep) return;
   const preparation = run?.preparation ?? lexical;
   const binding = preparation?.synsem.head.dose?.actionBinding;
   if (!bare && (!preparation || !binding || binding.administration || !binding.argument.quantity)) return;
@@ -9901,13 +9912,17 @@ function selectedRecipientProduct(context: HpsgClauseContext, starts: LexicalBou
     else if (!earlierCourse) branchCourse = bound;
     break;
   }
+  const stepStart = possibleStep && (!entrance || implicitCoordinationDelimiter(entrance)) && preparation ?
+    (entrance ?? preparation).span.end : undefined;
   const full = run?.spans ?? signedArguments(context, starts, course?.span.start ?? context.limit,
-    entrance, bare ? grammar : undefined, bare && disjunction);
+    entrance, bare ? grammar : undefined, bare && disjunction, stepStart);
   if (full) branchCourse = undefined;
   const spans = full ?? (branchCourse && signedArguments(context, starts, branchCourse.span.start, entrance));
   if (!spans?.length || !bare && !run && (!binding || !preparation || spans[0]?.owner !== selectedActionOrigin(binding.frame) ||
       spans[0].end !== preparation.span.end || spans[1]?.start !== (entrance ?? preparation).span.end)) return;
 
+  const step = stepStart !== undefined && !!spans[1]?.owner && !!spans[2]?.event && localActivity(starts, spans[1].end)?.phrase === spans[2].event;
+  if (!disjunction && !run && !bare && !step) return;
   const ending = soleSequenceLink(starts[context.limit - 1]);
   const terminal = ending && terminalDelimiter(ending) ? ending : undefined;
   const last = spans[spans.length - 1];
@@ -10228,6 +10243,41 @@ function selectedRecipientProduct(context: HpsgClauseContext, starts: LexicalBou
     return;
   }
   if (branchCourse) return;
+  if (step && preparation && binding && initial === preparation && !support && !course &&
+      members.length >= 3 && markers.length === members.length - 1) {
+    const procedure = members[0], local = procedure.synsem.cont.eventSelections?.[0];
+    // Close the separate procedure before asking the first Apply to
+    // select a later choice. The unbound preparer is not its branch.
+    if (!procedure.synsem.head.dose && local?.representation === "instruction" &&
+        local.owner && selectedActionOrigin(local.owner) === spans[1].owner) {
+      const before = entrance ? a(entrance, procedure) : procedure;
+      const initial = before && attach(preparation, undefined, before);
+      const latter = joinLinkedOperands(members.slice(1), index =>
+        markers[index + 1].synsem.cont.coordinationMarker?.coordination === "conjunction" ? "coordination" : undefined,
+        (left, index, right) => attach(left, markers[index], right));
+      let result = initial && latter && attach(initial, markers[0], latter);
+      if (result && terminal && result.span.end === terminal.span.start)
+        result = registeredNativeDaughter(UTTERANCE_RULE, context, result, terminal);
+      const u = result?.synsem.cont.utterance;
+      if (result?.span.end === context.limit && result.consumedTokenIndices.length === context.limit &&
+          !result.warnings?.length && u?.members.length === members.length + 1 &&
+          u.members[0].synsem.head.dose?.actionBinding?.argument === binding.argument &&
+          !u.members[0].synsem.head.dose.actionBinding.administration && !u.members[1].choice &&
+          coordinatedPreparation(result, alternative) && (!alternative || recipientScope(result))) {
+        let retained = true;
+        for (let i = 0; i < members.length; i++) {
+          const selected = u.members[i + 1].synsem, expected = members[i].synsem;
+          if (selected.valence.site?.actionOwner !== expected.valence.site?.actionOwner ||
+              selected.head.dose?.actionBinding?.argument !== expected.head.dose?.actionBinding?.argument ||
+              !equalStructuredValues(selected.head.schedule, expected.head.schedule)) {
+            retained = false;
+            break;
+          }
+        }
+        if (retained) return result;
+      }
+    }
+  }
   const preparedScope = !bare && (alternative || run) && (additive || initial !== preparation || timed) &&
     (!repeatedAlternative || timed || run);
   if (!preparedScope && (members.length < 2 || !alternative && !additive)) return;

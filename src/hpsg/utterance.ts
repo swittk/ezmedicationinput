@@ -8301,6 +8301,14 @@ function preparationRecipients(u: HpsgUtterance | undefined, choice: boolean): n
       (edge.kind === "coordination" || edge.kind === "independent") && localPreparationStep(member) :
       edge.kind === "sequence" && (!choice || localPreparationStep(member)));
     const target = member.synsem.valence.site?.actionOwner;
+    // An actual leading comma can be carried by the closed local
+    // Activity daughter rather than its implicit Utterance edge.
+    // Keep the typed owner's own extent, not the marked hull's start.
+    const marker = step && edge.implicit && member.synsem.cont.instructionRelationMarkers?.[0];
+    const markedStep = !!target && !!marker && marker.kind === AdviceRelation.Then && marker.implicit &&
+      marker.sourceRange.start === member.sourceRange.start &&
+      marker.sourceRange.end <= target.span.start && edge.sourceRange.start === marker.sourceRange.start &&
+      member.synsem.cont.instructionRelationMarkers?.length === 1;
     // A transition can also open an entire coordinated choice branch.
     const compound = i === 1 && choice && current &&
       (edge.implicit ? edge.kind === "coordination" || edge.kind === "independent" : edge.kind === "sequence") &&
@@ -8311,7 +8319,8 @@ function preparationRecipients(u: HpsgUtterance | undefined, choice: boolean): n
       (i > 2 && localProcedureObject(u.members[1]) || frontedProcedureTime(u.members[1]))) &&
       localMeasuredApplication(member.synsem);
     if (!step && !!current !== choice || member.allowance || !target ||
-        !measured && !selectedRecipient(member.synsem) || !compound && target.span.start !== member.sourceRange.start &&
+        !measured && !selectedRecipient(member.synsem) || !compound && !markedStep &&
+          target.span.start !== member.sourceRange.start &&
           !(step && !choice && edge.kind === "sequence" && !edge.implicit && frontedProcedureTime(member)) &&
           !(edge.kind === "coordination" && sharedRecipientPosition(u.members[i - 1], member)) ||
         edge.from !== i - 1 || edge.to !== i ||
