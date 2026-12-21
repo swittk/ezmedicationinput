@@ -68,7 +68,7 @@ import { hasOpenInstructionRelation, measuredSequenceRelation } from "./instruct
 import { occurrenceCountLabels } from "../locale-realization";
 import { DURATION_LEAD_TOKENS, OCCURRENCE_COUNT_WORDS, previousTimeConcept } from "./lexical-classes";
 import { FREQUENCY_TIMES_WORDS } from "./timing-lexicon";
-import { selectedSiteOwnerView, opaqueWorkflowArgument, selectsCompleteSite, selectedRelativeClockChoice, publishSelectedActionOccurrences, refineSelectedAction, typedMeasuredSiteArgument, selectedMeasuredAmountNominal, selectedMaterialEvent, measuredWithAccompanimentDose, selectedCalendarArgument as boundTimeArgument } from "./action-binding";
+import { selectedSiteOwnerView, opaqueWorkflowArgument, selectsCompleteSite, selectedRelativeClockChoice, publishSelectedActionOccurrences, refineSelectedAction, typedMeasuredSiteArgument, selectedMeasuredAmountNominal, selectedMaterialEvent, measuredWithAccompanimentDose, selectedMeasuredActivityMaterial, selectedCalendarArgument as boundTimeArgument } from "./action-binding";
 import { selectedBoundedAvoidanceNominal, mealCounselAction, independentApplicationChoice, selectedActionLocalDuration, registerIntrinsicActionDirective, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, sourceHasActionOrigin, sourceEventRangeMatches, sourceEventEndsAt, registerPairedMeasuredNominal, isSelectedPairedMeasuredNominal, selectedActionOwnsMethod, unannotatedCoordinatedArgument } from "./action-binding";
 import { measuredWordingTargets } from "./instruction-wording";
 import { selectedDoseArgumentBinding } from "./rules/core-rules";
@@ -13782,9 +13782,16 @@ interface LocalAdministrationEventWitness {
  * Witness the original Method and argument on their actual native daughter. */
 function localAdministrationEventWitness(context: HpsgClauseContext, starts: LexicalBoundaries,
   closed: HpsgSign, sign: HpsgSign, end: number): LocalAdministrationEventWitness | undefined {
+  const selected = localAdministrationEvent(context, starts, sign, end);
+  return selected && { sourceStart: selected.event.source.start, through: selected.phrase.span.end,
+    relation: selected.relation, governor: selectedActionOrigin(closed.synsem.valence.instructionActions![0]),
+    nested: selected.nested, measured: selected.measured };
+}
+
+function localAdministrationEvent(context: HpsgClauseContext, starts: LexicalBoundaries, sign: HpsgSign, end: number) {
   if (sign.synsem.cont.eventSyntax?.kind !== "head" || sign.span.end >= end) return;
-  const governor = selectedActionOrigin(closed.synsem.valence.instructionActions![0]);
-  let selected: HpsgSign | undefined, witness: LocalAdministrationEventWitness | undefined;
+  let selection: { phrase: HpsgSign; event: NonNullable<HpsgSynsem["cont"]["eventSelections"]>[number];
+    relation: LocalAdministrationEventWitness["relation"]; nested: AdviceFrame; measured: boolean } | undefined;
   for (const { sign: method } of starts[sign.span.end] ?? []) {
     if (!method || method.span.end > end || method.synsem.head.method?.headClass !== "administration") continue;
     const action = method.synsem.valence.instructionActions?.[0];
@@ -13841,12 +13848,10 @@ function localAdministrationEventWitness(context: HpsgClauseContext, starts: Lex
     if (!phrase || event?.kind !== "complement" || event.daughters.length !== 1 || !daughter || event.owner || event.condition ||
         (daughter.relation !== AdviceRelation.Before && daughter.relation !== AdviceRelation.After) ||
         daughter.nominal.kind !== "activity" || daughter.nominal.actionSynsem !== complete.synsem) continue;
-    if (selected && (witness?.nested !== owner || !equalStructuredValues(selected.synsem, phrase.synsem))) return;
-    selected = phrase;
-    witness = { sourceStart: event.source.start, through: complete.span.end,
-      relation: daughter.relation, governor, nested: owner, measured: !!binding };
+    if (selection && (selection.nested !== owner || !equalStructuredValues(selection.phrase.synsem, phrase.synsem))) return;
+    selection = { phrase, event, relation: daughter.relation, nested: owner, measured: !!binding };
   }
-  return witness;
+  return selection;
 }
 
 interface ChoiceDoseSource {
@@ -14278,6 +14283,79 @@ function completeLocalSchedule(context: HpsgClauseContext, starts: LexicalBounda
     current = selected;
   }
   return current.consumedTokenIndices.length === end - initial.span.start && !current.warnings?.length ? current : undefined;
+}
+/** A completed nonfinite procedure with its own measured Material is
+ * one original Event daughter of the independently measured recipient. */
+function governedMeasuredActivity(context: HpsgClauseContext, starts: LexicalBoundaries,
+  start: number, end: number): HpsgSign | undefined {
+  const { tokens } = context;
+  let selected: HpsgSign | undefined;
+  for (let at = start; at < end; at++) for (const { sign: governor } of starts[at] ?? []) {
+    const syntax = governor?.synsem.cont.eventSyntax;
+    if (!governor || syntax?.kind !== "head" || syntax.heads.length !== 1 ||
+        syntax.heads[0].relation !== AdviceRelation.Before && syntax.heads[0].relation !== AdviceRelation.After ||
+        !starts[governor.span.end]?.some(({ sign }) =>
+          sign?.synsem.head.method?.procedureHead &&
+          sign.synsem.valence.instructionActions?.some(action => intrinsicActionDirective(action)?.activityForm === "nonfinite" &&
+            action.args.some(argument => argument.quantity &&
+              (argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Material))))) continue;
+    const closed = localAdministrationEvent(context, starts, governor, end);
+    if (!closed || !selectedMeasuredActivityMaterial(closed.event)) continue;
+    const { phrase: event, nested, relation } = closed, front = at === start;
+    const comma = front ? sole(starts[event.span.end], implicitCoordinationDelimiter) : undefined;
+    if (front && (!comma || !closed.event.initialActivity)) continue;
+    const left = comma?.span.end ?? start;
+    const last = sole(starts[end - 1], sign => sign.span.end === end && terminalDelimiter(sign));
+    const right = front ? last?.span.start ?? end : at;
+    const method = sole(starts[left], sign => sign.type === "method-sign" &&
+      sign.synsem.head.method?.headClass === "administration" && !sign.synsem.head.method.doseReference);
+    const frame = method?.synsem.valence.instructionActions?.[0];
+    if (!method || !frame || frame.modality || frame.polarity ||
+        !selectedActionOwnsMethod(frame, method.synsem.head.method!) ||
+        method.synsem.valence.instructionActions?.length !== 1) continue;
+    const owner = selectedActionOrigin(frame);
+    for (const { sign: amount } of starts[method.span.end] ?? []) {
+      if (!amount || amount.span.end > right) continue;
+      const measured = witnessedSentenceAmount(context, method, amount, owner, false);
+      const head = measured && completeLocalSchedule(context, starts, measured, right, true);
+      const selectedAmount = head?.synsem.head.dose?.actionBinding?.argument;
+      if (!head || !selectedAmount) continue;
+      const adjunct = comma ? registeredNativeDaughter(UNIFY_ADJACENT, context, event, comma) : event;
+      const local = adjunct && registeredNativeDaughter(UNIFY_ADJACENT, context,
+        front ? adjunct : head, front ? head : adjunct);
+      function retains(root: HpsgSign | undefined): root is HpsgSign {
+        return !!root && root.synsem.head.dose?.actionBinding?.argument === selectedAmount &&
+          !!root.synsem.cont.instructionRelations?.some(link => link.kind === relation &&
+            link.from.action && selectedActionOrigin(link.from.action) === owner &&
+            link.to.action && selectedActionOrigin(link.to.action) === nested);
+      }
+      if (!retains(local) || !equalStructuredValues(local.synsem.head.schedule, head.synsem.head.schedule) ||
+          local.synsem.valence.instructionActions?.length !== 1) continue;
+      let result: HpsgSign | undefined = local;
+      const through = local.span.end;
+      if (through < end) {
+        const marker = sole(starts[through], sign => terminalDelimiter(sign) && sign.span.end === through + 1);
+        if (!marker) result = completeLocalSchedule(context, starts, local, end, true);
+        else if (marker.span.end === end) result = registeredNativeDaughter(UTTERANCE_RULE, context, local, marker);
+        else {
+          // A separate marked warning uses the original utterance consumer;
+          // it is not another procedural argument or part of the Event.
+          const warning = sole(starts[marker.span.end], sign => sign.span.end === end &&
+            warningBody(sign, 0, sign.tokens.length - 1, true));
+          const marked = warning && registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, marker, warning);
+          result = marked && registeredNativeDaughter(UTTERANCE_RULE, context, local, marked);
+          const signed = warning?.synsem.valence.instructionActions?.[0];
+          if (!signed || !result?.synsem.valence.instructionActions?.some(action => action.polarity === AdvicePolarity.Negate &&
+              selectedActionOrigin(action) === selectedActionOrigin(signed))) continue;
+        }
+      }
+      if (!retains(result) || result.warnings?.length || result.consumedTokenIndices.length !== end - start ||
+          result.tokens[0].sourceStart !== tokens[start].sourceStart || result.tokens[result.tokens.length - 1].sourceEnd !== tokens[end - 1].sourceEnd) continue;
+      if (selected && !equalSynsemMeaning(selected.synsem, result.synsem)) return;
+      selected = result;
+    }
+  }
+  return selected;
 }
 type LocalAlternativeReceipt = {
   readonly marker: HpsgSign;
@@ -21067,6 +21145,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       }
     }
     if (native && !partial) {
+      const activity = governedMeasuredActivity(context, starts, 0, context.limit);
+      if (activity) offer(activity);
       const application = preparedApplicationProduct(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE,
         (start, end) => measuredConsequent(context, starts, start, UNIFY_ADJACENT, UTTERANCE_RULE, end),
         (marker, end) => selectedFinalSiteCadence(context, starts, marker, end));

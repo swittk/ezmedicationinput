@@ -15320,6 +15320,34 @@ describe("authored anchors of measured procedural bounds", () => {
 });
 
 describe("complete governed preparation source ownership", () => {
+  it("keeps a fronted measured medium on the original nonfinite preparation across fresh wires", () => {
+    const parsed = parsePublicSig("After rinsing mouth with 15 mL water, apply 1 g gel BID.");
+    const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
+    const canonical = clone(parsed.meta.canonical.course!);
+    const r5 = clone(toFhirR5Dosages(parsed.fhir, parsed.course));
+    const r6 = clone(parsed.fhirNext);
+    const regenerated = clone(toFhirR5Dosages(r6));
+    for (const input of [canonical, r5, r6, regenerated]) {
+      const course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const actual = members[0], graph = actual.syntax!.instructionGraph!;
+      expect(actual.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "g" });
+      const apply = graph.primaryOwnership!.administrationActionIndex!;
+      const rinse = graph.actions.findIndex(action => action.predicate.lemma === "rinse");
+      expect(graph.actions[apply].predicate.lemma).toBe("apply");
+      expect(graph.actions[rinse].args).toEqual(expect.arrayContaining([
+        expect.objectContaining({ role: AdviceArgumentRole.Site, conceptId: "mouth" }),
+        expect.objectContaining({ role: AdviceArgumentRole.Substance, relation: AdviceRelation.With,
+          quantity: { value: 15, unit: "mL" } }),
+        expect.objectContaining({ role: AdviceArgumentRole.Amount, quantity: { value: 15, unit: "mL" } })
+      ]));
+      expect(graph.relations).toEqual([expect.objectContaining({ kind: AdviceRelation.After,
+        fromActionIndex: apply, toActionIndex: rinse })]);
+      expect(graph.coverage?.complete).toBe(true);
+    }
+  });
+
   it.each([
     { primary: "Apply 1 g gel BID", preparation: "after washing hands with soap and water", unit: "g" },
     { primary: "Apply 1 g gel BID", preparation: "after cleaning wound with saline", unit: "g" },

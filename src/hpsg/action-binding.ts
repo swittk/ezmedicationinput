@@ -4831,6 +4831,15 @@ export function eventHeadDaughters(
     actions[0].span.start === conditionInputToken(headSign.tokens, 0)?.sourceStart &&
     actions[0].span.end === conditionInputToken(headSign.tokens, headSign.tokens.length - 1)?.sourceEnd &&
     !head.head.dose && (!head.head.method || cleansing) && !head.head.schedule && frontedAdviceComplement(event);
+  const exactMeasured = marked && event.initialActivity && !head.cont.utterance &&
+    head.head.dose?.actionBinding && !head.head.dose.defaulted && head.head.dose.attachmentClass !== "procedure" &&
+    !head.head.dose.actionBinding.preparation && head.head.method?.headClass === "administration" &&
+    actions.length === 1 && !actions[0].polarity && !actions[0].modality &&
+    selectedActionOwnsMethod(actions[0], head.head.method) &&
+    selectedActionOrigin(head.head.dose.actionBinding.administration ?? head.head.dose.actionBinding.frame) ===
+      selectedActionOrigin(actions[0]) &&
+    conditionInputToken(headSign.tokens, 0)?.sourceStart === actions[0].span.start &&
+    selectedMeasuredActivityMaterial(event);
   // Binding this Event discharges only the fronted Activity. The Site
   // and its Method remain the head of the original administration.
   const initialSite = initial && (fronted || marked) && local && actions.length === 1 &&
@@ -4872,7 +4881,7 @@ export function eventHeadDaughters(
     return undefined;
   // A following head can select its own preposed complement. It cannot
   // acquire an earlier standing schedule outside that authored head's valence.
-  if (!localActivity && headSide === "right" && events.some(event => !event.owner &&
+  if (!localActivity && !exactMeasured && headSide === "right" && events.some(event => !event.owner &&
       (event.source.start < origin.span.start || origin.span.end < event.source.end))) return undefined;
   if (!head.valence.instructionDirectives?.some(directive => selectedActionOrigin(directive.frame) === selectedActionOrigin(owner)) &&
       !(head.head.method && selectedActionOwnsMethod(owner, head.head.method)) &&
@@ -4932,14 +4941,14 @@ export function eventHeadDaughters(
   const bound = { ...adjunct, valence, ...(localTiming ? { head: { ...adjunct.head, schedule: undefined } } : {}),
     cont: { ...adjunct.cont,
       eventSelections: selected.length ? selected : undefined,
-      ...(advice || initialSite && marked || localActivity && delimited ? { coordinationMarker: undefined, instructionRelationMarkers: undefined } : {}),
+      ...(advice || exactMeasured || initialSite && marked || localActivity && delimited ? { coordinationMarker: undefined, instructionRelationMarkers: undefined } : {}),
       ...(syntax?.kind === "phrase" ? { eventSyntax: selectedSyntax
         ? { ...syntax, selection: selectedSyntax } : undefined } : {}) } };
   const method = head.head.method;
   const selectedHead = localActivity && !initialSite && method?.procedureHead && !method.doseReference &&
       selectedActionOwnsMethod(owner, method) && method.headClass !== "procedure"
     ? { ...head, head: { ...head.head, method: { ...method, headClass: "procedure" as const } } } : head;
-  if ((advice || initialSite) && marked) return { left: bound, right: selectedHead, dischargedDelimiter: true };
+  if ((advice || initialSite || exactMeasured) && marked) return { left: bound, right: selectedHead, dischargedDelimiter: true };
   return headSide === "left" ? { left: selectedHead, right: bound } : { left: bound, right: selectedHead };
 }
 
@@ -5176,6 +5185,27 @@ export function measuredWithAccompanimentDose(frame: AdviceFrame, event: HpsgEve
       material.role !== AdviceArgumentRole.Material && material.role !== AdviceArgumentRole.Substance) return;
   const dose = measuredComplementDose(frame, event);
   return dose?.attachmentClass === "administration" && !dose.actionBinding?.preparation ? dose : undefined;
+}
+
+/** A nonfinite procedure's own selected measure can qualify a separate
+ * administration, but cannot itself supply another medication occurrence. */
+export function selectedMeasuredActivityMaterial(event: HpsgEventSelection): boolean {
+  if (event.kind !== "complement" || event.representation !== "instruction" ||
+      event.condition || event.timing || event.daughters.length !== 1) return false;
+  const daughter = event.daughters[0], nominal = daughter.nominal, action = nominal.action;
+  const inner = nominal.actionSynsem, binding = inner?.head.dose?.actionBinding;
+  if (daughter.relation !== AdviceRelation.Before && daughter.relation !== AdviceRelation.After ||
+      daughter.quantity || daughter.unresolved || !action || !inner?.head.method?.procedureHead ||
+      !binding || binding.preparation || binding.administration || inner.head.schedule || inner.valence.prn ||
+      inner.valence.instructionActions?.length !== 1 ||
+      inner.valence.instructionActions[0] !== action ||
+      intrinsicActionDirective(action)?.activityForm !== "nonfinite" ||
+      action.polarity || action.modality || action.span.end !== event.source.end ||
+      action.args.indexOf(binding.argument) < 0 || selectedActionOrigin(binding.frame) !== selectedActionOrigin(action)) return false;
+  const material = inner.cont.eventSelections;
+  return material?.length === 1 && material[0].owner === action &&
+    material[0].source.end === action.span.end &&
+    measuredWithAccompanimentDose(action, material[0])?.actionBinding?.argument === binding.argument;
 }
 
 /** The recurring marker and its nominal are a single Time on an
