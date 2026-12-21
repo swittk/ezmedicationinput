@@ -9,7 +9,7 @@ import { nativeSourceMeaning, nativeSourceIdentity } from "./source-history";
 import { hasAdviceArgumentFacts, registeredMedicationMaterialReference } from "../advice";
 import { orderedRightOperands } from "./selected-operands";
 import { compileDaughterPlan } from "./daughter-relation";
-import { calendarPositions, governedWeekdays } from "./calendar-position-domains";
+import { calendarPositions, composeCalendarPositions, governedWeekdays, governedWeekdayTimeOperand } from "./calendar-position-domains";
 import { EVENT_CONSTITUENT_PHRASE_RULE, isCalendarGovernor, selectedLeadingEventDisplacement } from "./event-constituents";
 import { selectedUnitPeriod } from "./quantity-lexicon";
 import { getMedicationInstructionAction, resolveMedicationInstructionAction } from "../instruction-action-terminology";
@@ -1977,14 +1977,20 @@ function preparedIngestion(context: HpsgClauseContext, starts: Inventory,
   const first = sole(starts[body], s => s.type === "event-complement-phrase" && s.synsem.head.schedule?.when?.length === 1) ??
     (priorCadence && sole(starts[body], s => s.type === "schedule-sign" && s.synsem.head.schedule?.when?.length === 1 &&
       !!selectedEventPart(starts, s)));
+  const selected = consumer.args.length === 1 ? consumer.args[0] : undefined;
+  // The registered calendar operand can already own every weekday and
+  // one shared Daypart. It is one actual Time argument, not an event list.
+  const calendar = !first && selected?.role === AdviceArgumentRole.Time && selected.span &&
+    selected.span.end === consumer.span.end ?
+    governedWeekdayTimeOperand(context, starts, body, end, selected.span, selected.normalized, adjacent) : undefined;
   const bareTimedRecipient = !!priorCadence && !object && !consumer.args.length && consumer.predicate.semanticClass === "ingest";
-  if (!first && !bareTimedRecipient &&
+  if (!first && !calendar && !bareTimedRecipient &&
       (!object || !directIngestionObject(reference.type, reference.tokens[reference.tokens.length - 1].sourceEnd,
         reference.synsem.head.schedule, consumer))) return;
   const members = first ? [first] : [];
   const connectors: HpsgSign[] = [];
   let combineEvent: ProcedurePartners["combine"] | undefined;
-  let at = first?.span.end ?? body, kind: "conjunction" | "disjunction" | undefined;
+  let at = calendar ? calendar.span.end : first?.span.end ?? body, kind: "conjunction" | "disjunction" | undefined;
   // A separator belongs to a Time list only when it has a signed
   // Event connector, the following member is another Time and the
   // selected Action owns the entire list. Retain the final overt
@@ -2046,11 +2052,12 @@ function preparedIngestion(context: HpsgClauseContext, starts: Inventory,
   }
   const times = duration ? [duration] : [];
   if (priorCadence) times.unshift(priorCadence);
+  if (calendar) times.unshift(calendar);
   const receipt: PreparedProcedureReceipt = { start, end, edge, preparer, consumer, binding, times,
     route: reference.synsem.head.route };
   const source = signedPreparation(context, starts, transfer, adjacent);
   if (!source) return;
-  let phrase = first && (first.type === "event-complement-phrase" ? first : selectedEventPart(starts, first));
+  let phrase = calendar ?? (first && (first.type === "event-complement-phrase" ? first : selectedEventPart(starts, first)));
   if (first && !phrase) return;
   for (let i = 1; i < members.length; i++) {
     const link = connectors[i - 1];
@@ -2081,6 +2088,10 @@ function preparedIngestion(context: HpsgClauseContext, starts: Inventory,
     if (object) {
       if (!ref || ref.argument !== object || selectedActionOrigin(ref.frame) !== consumer) return false;
     } else if (ref || s.valence.instructionActions?.[1]?.args.some(a => a.role === AdviceArgumentRole.Object)) return false;
+    if (calendar) {
+      const authored = s.valence.instructionActions?.[1]?.args;
+      return !!selected && !!authored && authored.indexOf(selected) >= 0 && ownsPreparedProcedure(s, receipt);
+    }
     if (!first) return (bareTimedRecipient && !!time && !time.when?.length && !time.timeOfDay?.length ||
         !time || !!duration && !time.when && !time.period && !time.frequency) && ownsPreparedProcedure(s, receipt);
     const recurrence = priorCadence?.synsem.head.schedule ?? first.synsem.head.schedule!;
@@ -2409,6 +2420,25 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
   const opening = preparedTransfer(context, starts, 0, adjacent);
   const initial = opening?.priorCadence ? undefined : opening;
   if (initial) {
+    const times = initial.consumer.args;
+    if (times.length >= 2 && times.every(a => a.role === AdviceArgumentRole.Time && !!a.span)) {
+      const positions = calendarPositions(context, starts, initial.head.span.end, {
+        requireDisjoint: true, allowExtension: false, administration: true, sharedGovernor: true,
+        preparedTimes: times.map(a => a.span!), terminalBoundary: true
+      });
+      if (positions && !positions.shared) {
+        const plan = orderedRightOperands(adjacent, context, "ordinal");
+        const marked = plan.combine(initial.preparation, initial.edge);
+        const local = marked && plan.combine(marked, initial.head);
+        const actual = local?.synsem.head.dose;
+        const calendar = local && actual?.actionBinding?.administration &&
+          composeCalendarPositions(context, starts, local, positions, actual, adjacent, EVENT_CONSTITUENT_PHRASE_RULE, utterance);
+        if (calendar && calendar.synsem.cont.utterance?.members.every(x => ownsPreparedProcedure(x.synsem, {
+          start: 0, end: context.limit, binding: initial.binding, preparer: initial.preparer, consumer: initial.consumer,
+          edge: initial.edge, route: initial.head.synsem.head.route, times: []
+        }))) return calendar;
+      }
+    }
     const first = member(initial, context.limit);
     if (first) return first.root;
     const closing = sole(starts[context.limit - 1], sign => sign.span.end === context.limit && terminalDelimiter(sign));

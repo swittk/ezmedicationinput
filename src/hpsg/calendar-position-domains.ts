@@ -3,7 +3,7 @@ import { nativeSourceMeaning } from "./source-history";
 import type { NativeUnificationSource } from "./unification";
 import { AdviceArgumentRole, AdviceForce, EventTiming, type TextRange } from "../types";
 import { orderedRightOperands } from "./selected-operands";
-import { isCalendarGovernor, openEventDisplacement, recurringMealDaypart, mealAtDaypart } from "./event-constituents";
+import { EVENT_CONSTITUENT_PHRASE_RULE, isCalendarGovernor, openEventDisplacement, recurringMealDaypart, mealAtDaypart } from "./event-constituents";
 import { completeIndication, positionAgreement, scalarEventAt } from "./utterance";
 import type { HpsgClauseContext } from "./rule-context";
 import type { HpsgDoseFeature, HpsgPhraseRule, HpsgSign } from "./signature";
@@ -29,7 +29,8 @@ export function displacedTime(starts: Daughters, start: number, measure?: HpsgSi
 
 /** Only an uninterrupted sequence of signed weekday constraints can
  * fill this governor. Keep the first incomplete boundary available. */
-export function governedWeekdays(starts: Daughters, at: number, end: number) {
+export function governedWeekdays(starts: Daughters, at: number, end: number,
+  selected?: (day: HpsgSign, link: HpsgSign | undefined) => void) {
   const governor = at < end && starts[at]?.find(e => isCalendarGovernor(e.sign?.synsem.cont.eventSyntax))?.sign;
   if (governor) {
     // The governed list grows from its first Day. A partial list is
@@ -46,10 +47,36 @@ export function governedWeekdays(starts: Daughters, at: number, end: number) {
       // Adjacent signed Days can share a governor without an overt
       // coordinator. The next iteration still requires a sole Day.
       if (link && link.span.end <= last) break;
+      selected?.(day, link);
       cursor = link?.span.end ?? last;
     }
-    if (last > firstDay) return { firstDay, last };
+    if (last > firstDay) return { governor, firstDay, last };
   }
+}
+
+/** The same weekday source used for bounded calendar admission can be
+ * closed by its original registered complement and Daypart operations. */
+export function governedWeekdayTimeOperand(context: HpsgClauseContext, starts: Daughters,
+  at: number, limit: number, selected: TextRange,
+  when: string | undefined, adjacent: HpsgPhraseRule<HpsgClauseContext>) {
+  const members: { day: HpsgSign; link?: HpsgSign }[] = [];
+  const days = governedWeekdays(starts, at, limit, (day, link) => members.push({ day, link }));
+  if (!days || !members.length || days.last >= limit ||
+      context.tokens[days.firstDay].sourceStart !== selected.start) return;
+  const position = positionTimeAt(starts, days.last);
+  if (!position?.when || position.when !== when) return;
+  const time = position.time;
+  if (time.span.end > limit || time.tokens[time.tokens.length - 1].sourceEnd !== selected.end) return;
+  const plan = orderedRightOperands(adjacent, context, "ordinal");
+  let result = plan.combine(members[members.length - 1].day, time);
+  for (let i = members.length - 2; result && i >= 0; i--) {
+    const { day, link } = members[i];
+    const tail = link ? plan.combine(link, result) : result;
+    result = tail && plan.combine(day, tail);
+  }
+  if (!result) return;
+  const closing = orderedRightOperands(EVENT_CONSTITUENT_PHRASE_RULE, context, "ordinal").combine(days.governor, result);
+  if (closing?.type === "head-marker-phrase") return closing;
 }
 
 function measuredEntrance(starts: Daughters, members = false) {
