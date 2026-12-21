@@ -4619,6 +4619,23 @@ function frontedAdviceComplement(event: HpsgEventSelection): boolean {
     (args[0].relation === AdviceRelation.Before || args[0].relation === AdviceRelation.After);
 }
 
+/** A sole selected verbal reference supplies its original local relation
+ * without also providing an executable administration or elapsed limit. */
+export function selectedVerbalAdviceReference(event: HpsgEventSelection): AdviceFrame | undefined {
+  if (event.administration || event.condition || event.timing || !selectedVerbalActivity(event) ||
+      !frontedAdviceComplement(event)) return;
+  const part = event.daughters[0], nominal = part.nominal, source = nominal.actionSynsem!;
+  const actions = source.valence.instructionActions, directive = source.valence.instructionDirectives?.[0];
+  const action = actions?.[0], argument = event.arguments?.[0];
+  if (actions?.length !== 1 || !action || !directive?.activityForm ||
+      selectedActionOrigin(directive.frame) !== selectedActionOrigin(action) ||
+      source.head.dose || source.head.schedule || source.valence.instructionCondition || source.cont.condition ||
+      source.cont.guard || source.nonlocal?.scopeRequirements?.length || action.polarity || action.modality ||
+      !argument?.span || argument.span.start !== action.span.start || argument.span.end !== action.span.end ||
+      !argument.normalized || argument.span.end !== event.source.end) return;
+  return selectedActionOrigin(action);
+}
+
 /** Only an adjacent, overtly selected recipient can require local scope.
  * An undelimited Activity can still trail the earlier dose unless its
  * own administration recurs as the verbal noun of an explicit procedure. */
