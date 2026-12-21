@@ -22833,6 +22833,15 @@ function ownsAdjacentElapsedComplement(context: HpsgClauseContext, left: HpsgSig
   return false;
 }
 
+/** The selected local Event can complete its own measured Action
+ * before a later member supplies an independent Amount. */
+function measuredActionBeforeEvent(left: HpsgSign, eventStart: number): boolean {
+  const dose = left.synsem.head.dose;
+  const amount = dose?.actionBinding?.argument.span;
+  return !!amount && !dose.defaulted && !dose.unresolvedAmount &&
+    amount.end <= eventStart && !!adjacentMeasuredAction(left);
+}
+
 /** Bind the actual lexical Clock of a measured Action before the next
  * local Advice needs its owner. No clock is inferred from advice text. */
 function ownsAdjacentAuthoredClock(left: HpsgSign, right: HpsgSign): boolean {
@@ -23156,8 +23165,10 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
            (right.synsem.head.schedule?.frequency !== undefined || right.synsem.head.schedule?.period !== undefined ||
             right.synsem.head.schedule?.duration !== undefined)) ||
          right.type === "event-complement-phrase" &&
-           (!!left.synsem.head.schedule || right.synsem.cont.eventSelections?.[0]?.representation === "schedule" &&
-           !right.synsem.cont.eventSelections[0].coordination && companionFollows(context, right.span.end) ||
+           (!!left.synsem.head.schedule ||
+           localEventTime && !!right.synsem.head.schedule?.when?.length && measuredActionBeforeEvent(left, selected.source.start) ||
+           selected?.representation === "schedule" &&
+           !selected.coordination && companionFollows(context, right.span.end) ||
            // A verb and Amount also take a following "on" or "without" meal state.
            isVerbMealState(scalarMealStateAdvice(right.synsem, context)?.arguments?.[0]?.relation) ||
            // Only the closing guard of a "without" state sees the cadence after it.
