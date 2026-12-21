@@ -40,7 +40,7 @@ import { getDoseUnitKind, getDoseUnitSemantics } from "../unit-lexicon";
 import { resolveAdviceRelationSurface } from "../relation-terminology";
 import { hasProcedureSpan, procedureRun, selectedLocalSite } from "./procedure-spans";
 import { closedAdjunctDependencies } from "./adjunct-dependencies";
-import { materialReferent, boundAdviceMaterialReferenceArguments, registeredMedicationMaterialReference, repeatedMedicationMaterial, hasAdviceArgumentFacts, preservesAdviceFrameFacts } from "../advice";
+import { materialReferent, boundAdviceMaterialReferenceArguments, registeredMedicationMaterialReference, repeatedMedicationMaterial, hasAdviceArgumentFacts, preservesAdviceArgumentFacts, preservesAdviceFrameFacts } from "../advice";
 import { scalarScheduleOperand } from "./schedule-constituents";
 import { isNativeUnificationContext, canPlanNativeUnification } from "./native-unification-context";
 import { splitsMeasurementUnit } from "./rules/condition-rules";
@@ -12305,8 +12305,16 @@ function fuseMedicationReferenceAdvice(
   if (timed) {
     const current = selectedActionOccurrences(selected.synsem.valence.instructionActions ?? []).current(frame);
     const bound = selected.synsem.head.dose?.actionBinding;
+    const originalObject = reference.argument;
+    // Material binding may annotate the exact Object with localized wording.
+    // The selected copy must still be the registered source occurrence.
+    const objectRetained = current?.args.some(argument => argument === originalObject ||
+      argument.span && originalObject.span && argument.span.start === originalObject.span.start &&
+      argument.span.end === originalObject.span.end && argument.text === originalObject.text &&
+      preservesAdviceArgumentFacts(originalObject, argument) &&
+      registeredMedicationMaterialReference(originalObject) && registeredMedicationMaterialReference(argument));
     if (!current || !bound || bound.argument !== dose.actionBinding!.argument ||
-        bound.administration !== current || current.args.indexOf(reference.argument) < 0 ||
+        bound.administration !== current || !objectRetained ||
         !selected.synsem.head.method || !selectedActionOwnsMethod(current, selected.synsem.head.method) ||
         !selected.synsem.cont.eventSelections?.some(item => item.owner === current && item.timing === timed)) return undefined;
   } else if (selected.synsem.head.dose !== dose ||

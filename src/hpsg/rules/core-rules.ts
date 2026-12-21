@@ -551,7 +551,8 @@ export function methodLexicalRule(directive?: ActionValenceSelection): HpsgLexic
         ? selectedAction.args.find(argument => !argument.relation &&
             (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme) &&
             (argument.conceptId === "product" || argument.conceptId === "medication-dose" ||
-              isMedicationDosageFormConcept(argument.conceptId))) : undefined;
+              isMedicationDosageFormConcept(argument.conceptId) ||
+              selectedAction.predicate.semanticClass === "ingest" && Boolean(registeredMedicationMaterialReference(argument)))) : undefined;
       const referenceUnit = referenceArgument && isMedicationDosageFormConcept(referenceArgument.conceptId)
         ? normalizeUnit(referenceArgument.normalized ?? referenceArgument.text, context.options) : undefined;
       const doseReference = selectedAction && referenceArgument &&

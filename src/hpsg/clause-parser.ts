@@ -25216,14 +25216,25 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
         left.synsem.valence.instructionActions[0].predicate.semanticClass === "ingest" &&
         left.synsem.valence.instructionActions[0].args.some(arg => arg.role === AdviceArgumentRole.Duration &&
           arg.relation === duration.relation && arg.span?.start === interval.start && arg.span.end === interval.end);
-      // The administration with an explicit dosage-form Object still
-      // selects its own manner, accompaniment or clock. The Utterance
-      // resolves the reference against its actual preceding Amount.
+      // Keep the actual Timed Object daughter reachable before the
+      // Utterance resolves it against an earlier selected Amount.
       const reference = left.synsem.head.method?.doseReference;
-      const extendsReference = reference?.unit && !left.synsem.head.dose &&
+      const referenceTime = selected?.daughters.length === 1 ? selected.daughters[0] : undefined;
+      const referencePosition = referenceTime && context.tokens[referenceTime.nominal.start]?.sourceStart;
+      const referenceWhen = selected?.timing?.schedule.when;
+      const localReferenceEvent = reference && localEventTime && referenceWhen?.length === 1 &&
+        referenceTime && referencePosition !== undefined && !selected?.alternativeDaughters &&
+        reference.frame.predicate.semanticClass === "ingest" &&
+        left.synsem.valence.instructionActions?.length === 1 &&
+        selectedActionOrigin(left.synsem.valence.instructionActions[0]) === selectedActionOrigin(reference.frame) &&
+        reference.frame.args.some(argument => argument.role === AdviceArgumentRole.Time &&
+          argument.normalized === referenceWhen[0] && argument.span?.start === referencePosition &&
+          argument.span?.end === selected?.source.end);
+      const extendsReference = reference && !left.synsem.head.dose &&
         (left.type === "head-complement-phrase" || left.type === "head-adjunct-phrase") &&
-        (right.type === "event-complement-phrase" || right.type === "schedule-sign" ||
-          right.type === "instruction-sign" && right.synsem.valence.instructionManners?.length);
+        (localReferenceEvent || reference.unit &&
+          (right.type === "event-complement-phrase" || right.type === "schedule-sign" ||
+            right.type === "instruction-sign" && right.synsem.valence.instructionManners?.length));
       // An unmeasured procedure can take a trailing condition even
       // when its Result or Material has already closed locally.
       const predicate = right.type === "medication-guard-phrase" && right.synsem.valence.instructionCondition;
