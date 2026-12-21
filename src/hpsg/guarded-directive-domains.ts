@@ -8967,6 +8967,13 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
   const postCadenceElapsed = (slots === (measuredRepeatAntecedent | RepeatFields.Cadence) || localProcedureObject ||
     localBare && !!(slots & RepeatFields.Cadence)) &&
     b.kind === "scalar-unification" && (b.frontedElapsed || b.elapsedPoint) && localAlternative;
+  // A provider's independently measured Repeat already owns its local
+  // predicate. Selecting its last elapsed daughter cannot drop that scope
+  // before the same administration receives a finite occurrence bound.
+  const independentGuardedElapsed = a.kind === "guarded-scalar" &&
+    slots === (RepeatFields.Head | RepeatFields.MeasuredObject | RepeatFields.Need) &&
+    a.members === 1 && !!(a.traits & SIGN_TRAIT_BITS.dose) && !a.schedule &&
+    b.kind === "scalar-unification" && (b.frontedElapsed || b.elapsedPoint) && !b.members && !b.prn;
   const modalCadence = terminal && !!a.wholeModalRepeatObject &&
     b.procedureCadence === "operand" && b.schedule && !b.members && !b.prn && !b.directiveScope;
   if (a.proceduralRepeatObject && b.proceduralElapsedComplement &&
@@ -8979,7 +8986,7 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
   }
   const fields = b.repeatModifier ?? (modalCadence ? RepeatFields.Cadence |
     ((b.localCalendarSlots ?? 0) & LocalProcedureCalendar.Course ? RepeatFields.Course : 0) :
-      postCadenceElapsed ? RepeatFields.Elapsed : choice ? RepeatFields.Cadence : RepeatFields.Timing);
+      postCadenceElapsed || independentGuardedElapsed ? RepeatFields.Elapsed : choice ? RepeatFields.Cadence : RepeatFields.Timing);
   const compoundElapsed = fields === repeatCadenceAndOffset &&
     (slots === measuredRepeatAntecedent || localBare && !(slots & RepeatFields.Cadence)) &&
     b.type === "clause-sign" && !b.members && !b.prn && !b.directiveScope;
@@ -9052,7 +9059,8 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
     const result = repeatState(scalarConstraint(selected, a.traits | b.traits, false, false, a.prn, false,
       a.clause, 1, a.owned + b.owned, false, a.sourceWidth + b.sourceWidth, false),
       closed ? slots | RepeatFields.ClosedInterval : slots, a.wholeModalRepeatObject);
-    return a.proceduralRepeatObject && fields === RepeatFields.Cadence ? qualifiedProceduralRepeat(result) : result;
+    return independentGuardedElapsed ? guardedScalarDescriptor(result) :
+      a.proceduralRepeatObject && fields === RepeatFields.Cadence ? qualifiedProceduralRepeat(result) : result;
   }
   if (a.repeatSlots === RepeatFields.SelectAmount && b.kind === "scalar-unification" &&
       a.repeatNominal && b.repeatNominal && a.repeatNominal.start === b.repeatNominal.start &&
