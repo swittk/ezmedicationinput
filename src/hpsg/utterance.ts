@@ -4521,15 +4521,29 @@ function countedEventContinuation(donor: HpsgUtteranceMember, target: HpsgUttera
  * this bound. Generic meals, windows and caller-authored counts stay open. */
 function exceedsSelectedEventPositions(donor: HpsgUtteranceMember, target: HpsgUtteranceMember): boolean {
   const prior = donor.synsem.head.schedule, next = target.synsem.head.schedule;
-  if (!next?.when?.length || next.attachmentClass !== "administration" || !prior?.period || !prior.periodUnit || !target.synsem.head.dose ||
+  if (!next?.when?.length || next.attachmentClass === "procedure" || !prior?.period || !prior.periodUnit || !target.synsem.head.dose ||
       hasGenericMealAnchor(next.when) || next.when.indexOf(EventTiming.Immediate) >= 0) return false;
   const positions = selectedDailyTimeCount(next);
   if (!positions || positions !== next.when.length) return false;
   const days = elapsedDurationInUnit(prior.periodMax ?? prior.period, prior.periodUnit, FhirPeriodUnit.Day);
   if (!days || (prior.frequency ?? 1) <= positions * days) return false;
+  // Without a repeated Method, the selected Event can carry the
+  // administration attachment itself. Require the successor's own Amount
+  // and the original anchor, never an inherited position or a local Action.
+  const attached = next.attachmentClass === "administration";
+  const range = target.sourceRange;
+  if (!attached) {
+    const amount = doseSource(target.synsem);
+    if (!amount || amount.start < range.start || amount.end > range.end ||
+        target.synsem.head.dose.attachmentClass === "procedure" || next.timingReference) return false;
+  }
   return next.when.every(value => target.synsem.valence.temporal?.eventAnchors?.some(anchor =>
     anchor.event === value && anchor.selectedScope !== "procedure" &&
-    target.sourceRange.start <= anchor.sourceRange.start && anchor.sourceRange.end <= target.sourceRange.end));
+    range.start <= anchor.sourceRange.start && anchor.sourceRange.end <= range.end &&
+    (attached || anchor.selectedScope === "administration" || target.synsem.cont.eventSelections?.some(event =>
+      event.representation === "schedule" && event.timing?.instruction.attachment === "administration" &&
+      (event.timing.anchors?.indexOf(anchor) ?? -1) >= 0 &&
+      range.start <= event.source.start && event.source.end <= range.end))));
 }
 
 /** A sequence's Cadence closes after its local daughters. The actual link
