@@ -14752,22 +14752,81 @@ function measuredWarningDomains(context: HpsgClauseContext, starts: LexicalBound
   return product;
 }
 
+/** A registered, finite primary Method can itself be an independent
+ * instruction rather than a dose. Preserve its actual selected Object, row,
+ * and any declared terminal Manner; a competing prefix is not that head. */
+function independentHandlingCommand(context: HpsgClauseContext, sign: HpsgSign): AdviceFrame | undefined {
+  const { head, valence, cont } = sign.synsem, action = valence.instructionActions?.[0];
+  const row = valence.instructions?.[0], directive = valence.instructionDirectives?.[0];
+  if (!action || !row || !directive || sign.type !== "instruction-sign" || head.method || head.schedule || head.dose ||
+      valence.instructionActions?.length !== 1 || valence.instructions?.length !== 1 ||
+      row.attachment !== "independent" || row.frames?.length !== 1 || row.frames[0] !== action ||
+      directive.frame !== action || valence.instructionDirectives?.length !== 1 ||
+      directive.activityForm === "nonfinite" || directive.dependent ||
+      directive.head.start !== sign.tokens[0].sourceStart || action.span.start !== directive.head.start ||
+      action.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd || action.polarity || action.modality ||
+      valence.prn || cont.guard || cont.utterance || action.force !== AdviceForce.Sequence ||
+      !frameActionDefinition(action, context.options)?.primaryAdministrationHead || !selectedDirectiveClosure(sign).closed) return;
+  const [object, manner] = action.args;
+  if (!object?.span || object.role !== AdviceArgumentRole.Object || object.relation || object.quantity ||
+      object.medicationReferenceI18n || object.administrationSiteReference || object.span.start < directive.head.end ||
+      action.args.length !== (manner ? 2 : 1) || directive.terminalMethodManner && manner !== directive.terminalMethodManner ||
+      (manner ? manner.role !== AdviceArgumentRole.Manner || !manner.span || manner.span.start < object.span.end ||
+        manner.span.end !== action.span.end : object.span.end !== action.span.end)) return;
+  return action;
+}
+
+/** A medication-form Object in a standalone instruction projection still
+ * selects its own administration Method. Recover precisely that original
+ * saturated Method and its terminal Manner, not an unsigned nominal stand-in. */
+function closedHandlingMethod(context: HpsgClauseContext, starts: LexicalBoundaries,
+  sign: HpsgSign, frame: AdviceFrame): HpsgSign | undefined {
+  const directive = sign.synsem.valence.instructionDirectives![0];
+  if (!directive.requiredPolarity) return sign;
+  const manner = frame.args[1];
+  if (manner?.role !== AdviceArgumentRole.Manner || !manner.span) return;
+  const owns = selectedActionOrigin(frame);
+  let result: HpsgSign | undefined;
+  for (const { sign: head } of starts[sign.span.start] ?? []) {
+    const method = head?.synsem.head.method, owner = head?.synsem.valence.instructionActions?.[0];
+    if (!head || !method || method.headClass !== "administration" || !owner || selectedActionOrigin(owner) !== owns ||
+        !selectedActionOwnsMethod(owner, method) || head.span.end >= sign.span.end ||
+        head.tokens[head.tokens.length - 1].sourceEnd !== frame.args[0].span?.end) continue;
+    for (const { sign: daughter } of starts[head.span.end] ?? []) {
+      const receipt = daughter?.synsem.valence.instructionManners?.[0];
+      if (!daughter || daughter.span.end !== sign.span.end || !receipt || receipt.argument !== manner ||
+          receipt.frame !== owner || daughter.synsem.valence.instructionManners?.length !== 1) continue;
+      const closed = registeredNativeDaughter(UNIFY_ADJACENT, context, head, daughter);
+      if (!closed || !selectedDirectiveClosure(closed).closed || hasOpenInstructionDirective(closed.synsem) ||
+          closed.synsem.valence.instructionActions?.[0] !== owner) continue;
+      if (result && !equalSynsemMeaning(closed.synsem, result.synsem)) return;
+      result = closed;
+    }
+  }
+  return result;
+}
+
 /** A closed procedure can link to another closed directive even when neither
  * supplies a medication. Offer the original marked procedure sequence; its
  * other syntax and any competing attachments remain ordinary chart readings. */
 function offerClosedProcedureSequence(context: HpsgClauseContext, starts: LexicalBoundaries,
   offer: (sign: HpsgSign) => void) {
   const { limit } = context;
-  const marks: HpsgSign[] = [], leaves: HpsgSign[] = [], owners: AdviceFrame[] = [];
+  const marks: (HpsgSign | undefined)[] = [], leaves: HpsgSign[] = [], owners: AdviceFrame[] = [];
   let from = 0, last: HpsgSign | undefined;
   while (from < limit) {
-    let selected: HpsgSign | undefined;
+    let selected: HpsgSign | undefined, pendingManner = false;
     for (const { sign } of starts[from] ?? []) {
-      if (!sign || sign.synsem.head.dose || sign.synsem.head.schedule ||
-          sign.span.end !== limit && !alignedSequenceLink(starts, sign.span.end) ||
-          !(sourceClosedProcedure(sign, context) || independentWarningAdvice(sign))) continue;
-      if (selected && (selected.span.end !== sign.span.end || !equalSynsemMeaning(selected.synsem, sign.synsem))) return;
-      selected = sign;
+      if (!sign || sign.synsem.head.dose || sign.synsem.head.schedule) continue;
+      const command = independentHandlingCommand(context, sign);
+      if (sign.span.end !== limit && !alignedSequenceLink(starts, sign.span.end) &&
+          !(command && intrinsicActionDirective(command)?.terminalMethodManner) ||
+          !(command || sourceClosedProcedure(sign, context) || independentWarningAdvice(sign))) continue;
+      const source = command ? closedHandlingMethod(context, starts, sign, command) : sign;
+      if (!source) continue;
+      if (selected && (selected.span.end !== source.span.end || !equalSynsemMeaning(selected.synsem, source.synsem))) return;
+      selected = source;
+      pendingManner = !!command && !!intrinsicActionDirective(command)?.terminalMethodManner;
     }
     selected ??= closedLocalProcedurePrefix(context, starts, from, limit);
     if (!selected || selected.span.end <= from || selected.consumedTokenIndices.length !== selected.span.end - from) return;
@@ -14775,21 +14834,64 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
     owners.push(selected.synsem.valence.instructionActions![0]);
     if (selected.span.end === limit) break;
     const edge = alignedSequenceLink(starts, selected.span.end);
-    if (!edge) return;
+    if (!edge) {
+      if (!pendingManner) return;
+      marks.push(undefined);
+      from = selected.span.end;
+      continue;
+    }
     if (edge.span.end === limit) last = edge;
     else marks.push(edge);
     from = edge.span.end;
   }
   if (leaves.length < 2 || leaves.length !== marks.length + 1) return;
-  let root = joinIndependentOperands(leaves, (left, index, right) =>
-    joinMarkedProcedure(context, left, marks[index - 1], right));
+  const local = (group: HpsgSign[], offset: number) => joinIndependentOperands(group, (left, index, right) => {
+    const marker = marks[offset + index - 1];
+    return marker ? joinMarkedProcedure(context, left, marker, right) :
+      registeredNativeDaughter(UNIFY_ADJACENT, context, left, right);
+  });
+  let root: HpsgSign | undefined;
+  // An actual Method retaining a coded medication Object remains the head
+  // of its sentence. A separate such sentence takes the registered Utterance
+  // delimiter, not an action-level Then selecting another medication's Method.
+  if (leaves.some(sign => sign.synsem.head.method?.headClass === "administration" &&
+      sign.synsem.valence.instructionManners?.length)) {
+    const groups: HpsgSign[] = [], separators: HpsgSign[] = [];
+    let start = 0;
+    for (let i = 0; i < marks.length; i++) {
+      const mark = marks[i];
+      if (!mark || !terminalDelimiter(mark) ||
+          !isSentenceBoundaryChar(context.state.input, mark.tokens[0].sourceStart)) continue;
+      const group = local(leaves.slice(start, i + 1), start);
+      if (!group) return;
+      groups.push(group);
+      separators.push(mark);
+      start = i + 1;
+    }
+    const final = local(leaves.slice(start), start);
+    if (!final) return;
+    groups.push(final);
+    root = joinIndependentOperands(groups, (left, index, right) => {
+      if (!(left.synsem.head.method || left.synsem.cont.utterance) ||
+          !(right.synsem.head.method || right.synsem.cont.utterance))
+        return joinMarkedProcedure(context, left, separators[index - 1], right);
+      const pending = registeredNativeDaughter(UTTERANCE_RULE, context, separators[index - 1], right);
+      return pending && registeredNativeDaughter(UTTERANCE_RULE, context, left, pending);
+    });
+  } else root = local(leaves, 0);
   if (!root || root.span.start !== 0 || root.span.end !== (last?.span.start ?? limit) ||
       root.consumedTokenIndices.length !== root.span.end || !selectedDirectiveClosure(root).closed) return;
-  const frames = root.synsem.valence.instructionActions;
-  if (!frames || frames.length !== owners.length) return;
-  for (let i = 0; i < frames.length; i++) if (frames[i] !== owners[i] &&
-      (selectedActionOrigin(frames[i]) !== selectedActionOrigin(owners[i]) ||
-       !equalStructuredValues(frames[i].args, owners[i].args))) return;
+  let current = 0;
+  for (const member of root.synsem.cont.utterance?.members ?? [root]) {
+    const frames = member.synsem.valence.instructionActions;
+    if (!frames?.length) return;
+    for (const frame of frames) {
+      const owner = owners[current++];
+      if (frame !== owner && (!owner || selectedActionOrigin(frame) !== selectedActionOrigin(owner) ||
+          !equalStructuredValues(frame.args, owner.args))) return;
+    }
+  }
+  if (current !== owners.length) return;
   if (last) root = registeredNativeDaughter(UTTERANCE_RULE, context, root, last);
   if (root) offer(root);
 }

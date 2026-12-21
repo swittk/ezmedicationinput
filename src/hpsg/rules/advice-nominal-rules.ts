@@ -1,8 +1,8 @@
 import { preserveSelectedActionOrigin } from "../../action-origin";
 import { connectorLexicalRule, measuredClockSeparator, productLexicalRule } from "./core-rules";
 import { combineSigns } from "../unification";
-import { registerIntrinsicActionDirective, unannotatedCoordinatedArgument } from "../action-binding";
-import { selectedActionValenceAt } from "../procedural-context";
+import { intrinsicActionDirective, registerIntrinsicActionDirective, unannotatedCoordinatedArgument } from "../action-binding";
+import { actionValencesEndingAtSource, selectedActionValenceAt } from "../procedural-context";
 import { selectNativeAdditionalInstruction } from "../instruction-wording";
 import { selectedWarningWording, resolveAdviceEllipticalEffectAt,
   resolveAdviceStyleAt, resolveAdviceActionStyleArgument, resolveAdviceNominalArgument, isAdviceNegativeNominalLead,
@@ -13,7 +13,7 @@ import { joinLocalizedTokens } from "../../locale-realization";
 import { INSTRUCTION_LEADING_SEPARATORS, isInstructionQuantityNominalConnector, QUALITATIVE_DOSE_MODIFIERS, QUALITATIVE_DOSE_UNITS } from "../lexical-classes";
 import { HpsgClauseContext, lexicalRule, normalizeTokenLower, rangeFromTokens,
   tokensAvailable } from "../rule-context";
-import { HpsgInstructionFeature, HpsgLexicalRule, lexicalSign } from "../signature";
+import { HpsgInstructionFeature, HpsgLexicalRule, HpsgSign, lexicalSign } from "../signature";
 import { combineSignFeatureStructures } from "../feature-structure";
 import { AdviceArgument, AdviceArgumentRole, AdviceForce, AdviceFrame, AdvicePolarity } from "../../types";
 
@@ -41,7 +41,8 @@ export function registeredStyleAtSpan(context: HpsgClauseContext, start: number,
 /** Elliptical advice is a lexical nominal construction. It neither reparses an
  * action program nor manufactures an independent administration head. */
 export function adviceNominalLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
-  return lexicalRule("hpsg.cx.advice-nominal", (context, start) => {
+  function adviceNominalAt(context: HpsgClauseContext, start: number,
+    selectedOwner?: ReturnType<typeof selectedActionValenceAt>): HpsgSign[] {
     const first = context.tokens[start];
     if (!first || context.state.consumed.has(first.index)) return [];
     const effect = resolveAdviceEllipticalEffectAt(context.tokens, start);
@@ -90,7 +91,7 @@ export function adviceNominalLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       const supplied = resolveMedicationInstructionConcept(text, context.options);
       if (supplied && supplied !== resolveMedicationInstructionConcept(text)) return [];
     }
-    const owner = negative || effect ? undefined : selectedActionValenceAt(context, argumentSpan.start, argumentSpan.end);
+    const owner = negative || effect ? undefined : selectedOwner ?? selectedActionValenceAt(context, argumentSpan.start, argumentSpan.end);
     // A complete object such as "water slowly" owns its internal style.
     // The lexical style can also be a declared Method-bound Manner in a
     // provisional relational nominal. Keep that candidate with its own span.
@@ -240,6 +241,22 @@ export function adviceNominalLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     return fs ? [{ ...sign, type: "head-complement-phrase", fs,
       construction: { kind: "head-complement", operation: "unify", headSide: "left",
         leftType: head.type, rightType: daughter.type }, evidence: [...head.evidence, ...daughter.evidence] }] : [];
+  }
+  return lexicalRule("hpsg.cx.advice-nominal", (context, start) => {
+    const signs = adviceNominalAt(context, start);
+    const receipt = signs[0]?.synsem.valence.instructionManners?.[0];
+    const source = receipt?.argument.span;
+    if (!receipt || !source) return signs;
+    // A terminal Manner and the following head's preposed style can share
+    // an extent. Keep each actual Method's argument, not just its shortest
+    // covering Action. Other covering frames have no such terminal claim.
+    for (const owner of actionValencesEndingAtSource(context, source.end)) {
+      if (owner.frame === receipt.frame) continue;
+      const terminal = intrinsicActionDirective(owner.frame)?.terminalMethodManner;
+      if (!terminal || terminal.span?.start !== source.start || terminal.span.end !== source.end ||
+          owner.frame.args.indexOf(terminal) < 0) continue;
+      for (const value of adviceNominalAt(context, start, owner)) signs.push(value);
+    }
+    return signs;
   });
 }
-
