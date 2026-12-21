@@ -1343,17 +1343,50 @@ function selectedPreparedMethod(starts: Inventory, at: number) {
 /** Both a conditional Event choice and a sequence of measured procedures
  * must select one signed transfer. Keep the actual endpoints and marker
  * together so an alternative cannot substitute an equal Amount. */
-function preparedTransfer(context: HpsgClauseContext, starts: Inventory, leading: number) {
-  const preparation = selectedPreparation(starts, leading);
+function preparedTransfer(context: HpsgClauseContext, starts: Inventory, leading: number,
+  adjacent?: HpsgPhraseRule<HpsgClauseContext>) {
+  let preparation = selectedPreparation(starts, leading);
   const dose = preparation?.synsem.head.dose, binding = dose?.actionBinding;
   if (!preparation || !dose?.unit || !binding) return;
   const preparer = selectedActionOrigin(binding.frame);
   let extendedAmount: HpsgSign | undefined;
-  let row = starts[preparation.span.end], sequence = sole(row, sign => {
+  const then = (sign: HpsgSign) => {
     const markers = sign.synsem.cont.instructionRelationMarkers;
     return sign.type === "connector-sign" && markers?.length === 1 && markers[0].kind === AdviceRelation.Then &&
       (!sign.synsem.cont.coordinationMarker || implicitCoordinationDelimiter(sign));
-  });
+  };
+  let row = starts[preparation.span.end], sequence = sole(row, then);
+  let priorCadence: HpsgSign | undefined;
+  // The preparer's own declared cadence is part of the original source
+  // argument before Then. Close it on the same Amount rather than
+  // testing the marker against the shorter untimed lexical view.
+  if (!sequence && adjacent && !binding.administration && selectedDirectiveClosure(preparation).closed &&
+      !preparation.synsem.head.schedule) {
+    const cadence = sole(row, sign => {
+      const temporal = sign.synsem.valence.temporal, timing = sign.synsem.head.schedule;
+      return sign.type === "schedule-sign" && !!temporal?.independentCadence && !!timing?.period &&
+        !!timing.periodUnit && !!timing.sourceRanges?.length &&
+        !timing.when?.length && !timing.timeOfDay?.length && !timing.dayOfWeek?.length &&
+        !timing.duration && !timing.timingReference && !timing.eventAlternatives?.length;
+    });
+    const edge = cadence && sole(starts[cadence.span.end], sign => then(sign) && !sign.synsem.cont.instructionRelationMarkers![0].implicit);
+    if (edge && cadence) {
+      const recipient = selectedPreparedMethod(starts, edge.span.end);
+      const owner = recipient?.synsem.valence.instructionActions?.[0];
+      if (recipient && owner && !owner.args.some(a => a.role === AdviceArgumentRole.Amount)) {
+        const local = orderedRightOperands(adjacent, context, "port").combine(preparation, cadence);
+        const actual = local?.synsem.head.dose?.actionBinding;
+        if (local && !local.warnings?.length && actual && !actual.administration &&
+            actual.argument === binding.argument && selectedActionOrigin(actual.frame) === preparer &&
+            ownsPreparedTiming(cadence, local.synsem)) {
+          preparation = local;
+          priorCadence = cadence;
+          row = starts[cadence.span.end];
+          sequence = edge;
+        }
+      }
+    }
+  }
   // A period can complete the exact same signed unit before the
   // overt conjunction. Keep the longer Amount on the preparer's
   // side of that link and retain the authored token in the chart.
@@ -1385,7 +1418,7 @@ function preparedTransfer(context: HpsgClauseContext, starts: Inventory, leading
   if (preparer.force !== AdviceForce.Sequence || preparer.polarity || preparer.modality ||
       consumer.force !== AdviceForce.Sequence || consumer.polarity || consumer.modality ||
       consumer.span.start !== context.tokens[head.span.start].sourceStart || head.synsem.head.method?.supportVerb) return;
-  return { preparation, dose, binding, preparer, edge, sequence, head, consumer, extendedAmount };
+  return { preparation, dose, binding, preparer, edge, sequence, head, consumer, extendedAmount, priorCadence };
 }
 
 /** A postposed argument sees the complete prepared recipient. Its
@@ -1882,8 +1915,9 @@ function preparedTimeChoice(context: HpsgClauseContext, starts: Inventory,
  * to close on that same Action before the link is available. */
 function signedPreparation(context: HpsgClauseContext, starts: Inventory,
   transfer: NonNullable<ReturnType<typeof preparedTransfer>>, adjacent: HpsgPhraseRule<HpsgClauseContext>) {
-  const { preparation, edge, binding, preparer } = transfer;
+  const { preparation, edge, binding, preparer, priorCadence } = transfer;
   if (preparation.span.end !== edge.span.start) return;
+  if (priorCadence) return preparation;
   const actions = preparation.synsem.valence.instructionActions!;
   if (binding.argument.span?.end === context.tokens[edge.span.start - 1].sourceEnd ||
       preparation.synsem.cont.eventSelections?.some(e => e.representation === "instruction" &&
@@ -1925,7 +1959,7 @@ function preparedIngestion(context: HpsgClauseContext, starts: Inventory,
   transfer: NonNullable<ReturnType<typeof preparedTransfer>>,
   adjacent: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>, end = context.limit) {
   const start = transfer.preparation.span.start;
-  const { preparer, consumer, binding, edge, head } = transfer;
+  const { preparer, consumer, binding, edge, head, priorCadence } = transfer;
   if (binding.administration || transfer.dose.unresolvedAmount) return;
   const overt = sole(starts[head.span.start], s => {
     const method = s.synsem.head.method, actions = s.synsem.valence.instructionActions;
@@ -1940,7 +1974,10 @@ function preparedIngestion(context: HpsgClauseContext, starts: Inventory,
   const body = reference.span.end;
   if (overt && (!object?.span || object.span.end !== context.tokens[body - 1].sourceEnd)) return;
   const first = sole(starts[body], s => s.type === "event-complement-phrase" && s.synsem.head.schedule?.when?.length === 1);
-  if (!first && (!object || !directIngestionObject(reference.type, reference.tokens[reference.tokens.length - 1].sourceEnd, reference.synsem.head.schedule, consumer))) return;
+  const bareTimedRecipient = !!priorCadence && !object && !consumer.args.length && consumer.predicate.semanticClass === "ingest";
+  if (!first && !bareTimedRecipient &&
+      (!object || !directIngestionObject(reference.type, reference.tokens[reference.tokens.length - 1].sourceEnd,
+        reference.synsem.head.schedule, consumer))) return;
   const members = first ? [first] : [];
   const connectors: HpsgSign[] = [];
   let combineEvent: ProcedurePartners["combine"] | undefined;
@@ -2004,6 +2041,7 @@ function preparedIngestion(context: HpsgClauseContext, starts: Inventory,
     }
   }
   const times = duration ? [duration] : [];
+  if (priorCadence) times.unshift(priorCadence);
   const receipt: PreparedProcedureReceipt = { start, end, edge, preparer, consumer, binding, times,
     route: reference.synsem.head.route };
   const source = signedPreparation(context, starts, transfer, adjacent);
@@ -2035,8 +2073,8 @@ function preparedIngestion(context: HpsgClauseContext, starts: Inventory,
     if (object) {
       if (!ref || ref.argument !== object || selectedActionOrigin(ref.frame) !== consumer) return false;
     } else if (ref || s.valence.instructionActions?.[1]?.args.some(a => a.role === AdviceArgumentRole.Object)) return false;
-    if (!first) return (!time || !!duration && !time.when && !time.period && !time.frequency) &&
-      ownsPreparedProcedure(s, receipt);
+    if (!first) return (bareTimedRecipient && !!time && !time.when?.length && !time.timeOfDay?.length ||
+        !time || !!duration && !time.when && !time.period && !time.frequency) && ownsPreparedProcedure(s, receipt);
     const left = first.synsem.head.schedule!;
     const event = s.cont.eventSelections?.find(e => e.start === body && e.end === at &&
       e.coordination === kind && e.owner && selectedActionOrigin(e.owner) === consumer);
@@ -2360,7 +2398,8 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
   measuredAt: (start: number, end: number) => { end: number; assemble(): HpsgSign | undefined } | undefined) {
   let qualifiers: ProcedurePartners | undefined;
   let leading = 0, trailing: HpsgSign | undefined;
-  const initial = preparedTransfer(context, starts, 0);
+  const opening = preparedTransfer(context, starts, 0, adjacent);
+  const initial = opening?.priorCadence ? undefined : opening;
   if (initial) {
     const first = member(initial, context.limit);
     if (first) return first.root;
@@ -2382,6 +2421,10 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
     const timing = preparedTimingDomains(context, starts, initial);
     if (timing) return timing;
   } else {
+    if (opening?.priorCadence) {
+      const closed = preparedIngestion(context, starts, opening, adjacent, utterance);
+      if (closed) return closed.root;
+    }
     const local = adjacentTimedPreparedUse(context, starts, adjacent) ?? locallyTimedPreparation(context, starts, adjacent);
     if (local) return local;
     if (!starts[0]?.some(d => d.sign?.synsem.head.method?.headClass === "administration") ||
