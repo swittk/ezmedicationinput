@@ -154,7 +154,7 @@ import { emptyNegativeWithholding, WithholdingSources } from "./withholding-sour
 import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
 import { type AdviceArgument, AdviceArgumentRole, AdviceForce, type AdviceFrame, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, type TextRange } from "../types";
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
-import { independentlyPositionedMeasuredPair, continuedMeasureSource, localWeekdayReference, displacedEventConflict, closedPositionNeeds,
+import { indexedAdministrationPair, independentlyPositionedMeasuredPair, continuedMeasureSource, localWeekdayReference, displacedEventConflict, closedPositionNeeds,
   completeLocalUtterance, indicatedAdministrationHead, postposedLimitObservation, closedScopedInstruction, terminalInstructionBody, independentInstructionOperand, regimenAdjustmentObservation, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner, refinesClosedScheduleEvidence,
   independentWarningAdvice, sourceClosedProcedure, independentWarnings, independentWarningRecipient, selectedTimeDaughter, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
   sharedRecipientPosition, coordinatedPreparation, governedMannerOccurrence, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardReadings, guardedMemberDomains, admittedMeasuredMembers, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
@@ -15228,6 +15228,46 @@ function measuredHydrationProgram(context: HpsgClauseContext, starts: LexicalBou
 
 /** Complete all independently grounded operands through their own
  * native rules; do not use a partial local proof to narrow the chart. */
+/** Reuse both complete original measured Clock operands. The same registered
+ * onset must bind the following affirmative Amount as in the ordinary U join;
+ * two clock-shaped strings or a sentence boundary are not evidence of a phase. */
+function measuredClockPhasePair(context: HpsgClauseContext, starts: LexicalBoundaries,
+  start: number, end: number, onset: HpsgSign): HpsgSign | undefined {
+  const phase = onset.synsem.head.schedule, range = phase?.sourceRanges?.[0];
+  if (!onset.synsem.valence.temporal?.independentPhaseOrigin || phase?.phaseStartReference !== "treatment-day-start" ||
+      !phase.treatmentStartOffsetDays || phase.sourceRanges?.length !== 1 || !range ||
+      onset.span.start <= start || onset.span.end >= end) return;
+  function clocked(from: number, to: number) {
+    const proof = measuredPhaseDomains({ ...context, limit: to }, starts, UTTERANCE_RULE, UNIFY_ADJACENT, from)?.product;
+    const s = proof?.synsem, clocks = s?.valence.temporal?.clocks, frame = s?.head.dose?.actionBinding?.frame;
+    if (proof && proof.span.start === from && proof.span.end === to && !proof.warnings?.length &&
+        s && frame && !frame.polarity && !frame.modality && s.head.schedule?.timeOfDay?.length && clocks?.length &&
+        clocks.every(c => c.selectedScope === "administration" && c.owner && selectedActionOrigin(c.owner) === selectedActionOrigin(frame)) &&
+        !s.valence.prn && !s.cont.utterance && !s.valence.instructionWithholding?.some(w =>
+          !w.requiresNegation || selectedActionOrigin(w.frame) !== selectedActionOrigin(frame)) &&
+        !s.nonlocal?.scopeRequirements?.length && selectedDirectiveClosure(proof).closed) return proof;
+  }
+  const first = clocked(start, onset.span.start), next = clocked(onset.span.end, end);
+  if (!first || !next) return;
+  const following = registeredNativeDaughter(UNIFY_ADJACENT, context, onset, next);
+  if (!following || !indexedAdministrationPair(first, following, context)) return;
+  const proof = registeredNativeDaughter(UTTERANCE_RULE, context, first, following);
+  const body = proof?.synsem.cont.utterance, link = body?.links[0], pair = body?.members;
+  if (!proof || !body || body.pending || pair?.length !== 2 || body.links.length !== 1 || !link?.phaseBoundary ||
+      link.kind !== "sequence" || !link.implicit || pair[0].phase === pair[1].phase ||
+      pair[0].synsem.head.dose?.actionBinding?.argument !== first.synsem.head.dose?.actionBinding?.argument ||
+      pair[1].synsem.head.dose?.actionBinding?.argument !== next.synsem.head.dose?.actionBinding?.argument ||
+      !equalStructuredValues(pair[0].synsem.valence.temporal?.clocks, first.synsem.valence.temporal?.clocks) ||
+      !equalStructuredValues(pair[0].synsem.head.schedule?.timeOfDay, first.synsem.head.schedule?.timeOfDay) ||
+      !equalStructuredValues(pair[1].synsem.valence.temporal?.clocks, next.synsem.valence.temporal?.clocks) ||
+      !equalStructuredValues(pair[1].synsem.head.schedule?.timeOfDay, next.synsem.head.schedule?.timeOfDay) ||
+      pair[0].synsem.head.schedule?.phaseStartReference || pair[1].synsem.head.schedule?.phaseStartReference !== phase.phaseStartReference ||
+      pair[1].synsem.head.schedule?.treatmentStartOffsetDays !== phase.treatmentStartOffsetDays ||
+      !pair[1].synsem.head.schedule.sourceRanges?.some(r => r.start === range.start && r.end === range.end)) return;
+  return groundedSentenceRegion(context, starts, start, end, true, true, true, true,
+    undefined, undefined, undefined, undefined, undefined, undefined, undefined, { sign: proof, resolvedPhase: onset }) ? proof : undefined;
+}
+
 function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBoundaries) {
   let operands: Map<number, HpsgSign | null> | undefined;
   const boundaries = groundedSentenceBoundaries(context, starts, true, !context.clinicalCache.explicitPhaseSequence,
@@ -15266,33 +15306,40 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
         if (edge) local = registeredNativeDaughter(UTTERANCE_RULE, context, operand, edge);
       }
     }
-    // If the original local coordination already provides two separately
-    // measured and scheduled commands, its actual daughters can supply the
-    // previously certified sentence. A bare concurrent Amount cannot.
-    let measuredNominal = false;
+    // A complete original pair can supply a previously certified sentence.
+    // Its local daughters must prove either both independent clocks and
+    // the exact intervening phase, or a separately scheduled measured product.
+    let measuredNominal = false, phaseOrigin: HpsgSign | null | undefined;
     if (!local && !calendar && boundaries && !context.clinicalCache.explicitPhaseSequence) {
-      for (let at = start; at < end && !measuredNominal; at++) for (const { sign } of starts[at] ?? []) {
-        if (sign && sign.span.end <= end && sign.synsem.head.dose?.actionBinding?.nominal) { measuredNominal = true; break; }
+      for (let at = start; at < end; at++) for (const { sign } of starts[at] ?? []) {
+        if (!sign || sign.span.end > end) continue;
+        if (sign.synsem.head.dose?.actionBinding?.nominal) measuredNominal = true;
+        if (sign.synsem.valence.temporal?.independentPhaseOrigin)
+          phaseOrigin = phaseOrigin === undefined ? sign : null;
       }
     }
-    if (!local && (calendar || measuredNominal)) {
+    if (!local && (calendar || measuredNominal || phaseOrigin)) {
       const edge = end === limit && starts[end - 1]?.length === 1 ? starts[end - 1]![0].sign : undefined;
       const terminal = edge && terminalDelimiter(edge) && edge.span.end === end ? edge : undefined;
       const scope = { ...context, limit: terminal?.span.start ?? end };
-      const memberDomain = coordinatedDaughterDomains(scope, starts, UNIFY_ADJACENT, {
-        utterance: UTTERANCE_RULE, selectedAmount: measuredNominal ? SELECTED_AMOUNT_DAUGHTER_RULE : undefined, receive(sign) { local = sign; }
-      }, start);
-      local ??= memberDomain?.complete(UNIFY_ADJACENT, UTTERANCE_RULE);
-      if (!calendar) {
-        const actual = local?.synsem.cont.utterance;
-        const pair = local && selectedUtteranceClauseSigns(local);
-        const link = actual?.links.length === 1 && actual.links[0];
-        if (!local || !pair || pair.length !== 2 || !pair[0] || !pair[1] || !link ||
-            link.kind !== "coordination" || !link.implicit || link.phaseBoundary ||
-            !independentlyPositionedMeasuredPair(pair[0], pair[1]) ||
-            !groundedSentenceRegion(context, starts, start, scope.limit, true, true, true, true,
-              undefined, undefined, undefined, undefined, undefined, undefined, undefined, { sign: local })) return;
-        enclosedProducts++;
+      const phaseProduct = phaseOrigin && !measuredNominal && measuredClockPhasePair(context, starts, start, scope.limit, phaseOrigin);
+      if (phaseProduct) { local = phaseProduct; enclosedProducts++; }
+      else if (measuredNominal || calendar) {
+        const memberDomain = coordinatedDaughterDomains(scope, starts, UNIFY_ADJACENT, {
+          utterance: UTTERANCE_RULE, selectedAmount: measuredNominal ? SELECTED_AMOUNT_DAUGHTER_RULE : undefined, receive(sign) { local = sign; }
+        }, start);
+        local ??= memberDomain?.complete(UNIFY_ADJACENT, UTTERANCE_RULE);
+        if (!calendar) {
+          const actual = local?.synsem.cont.utterance;
+          const pair = local && selectedUtteranceClauseSigns(local);
+          const link = actual?.links.length === 1 && actual.links[0];
+          if (!local || !pair || pair.length !== 2 || !pair[0] || !pair[1] || !link ||
+              link.kind !== "coordination" || !link.implicit || link.phaseBoundary ||
+              !independentlyPositionedMeasuredPair(pair[0], pair[1]) ||
+              !groundedSentenceRegion(context, starts, start, scope.limit, true, true, true, true,
+                undefined, undefined, undefined, undefined, undefined, undefined, undefined, { sign: local })) return;
+          enclosedProducts++;
+        }
       }
       if (terminal && local) local = registeredNativeDaughter(UTTERANCE_RULE, context, local, terminal);
       selectedCalendar ||= !!calendar;

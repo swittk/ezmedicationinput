@@ -10925,14 +10925,24 @@ export function instructionActionLexicalCandidates(
         if (!wholeNominal && primary && primaryAmount?.unit && !sequencer && !governedNominal &&
             index > primaryAmount.end + 2 && CLOCK_LEAD_TOKENS.has(key(parts[primaryAmount.end])) &&
             definitionCanRepresentPrimaryAdministration(nextHead.match.definition)) {
-          const initial = ordinalPeriodStageHeaderAt(parts, 0);
-          if (initial?.ordinal === 1 && !initial.openEnded) {
-            const clock = referenceClocksAt(parts, primaryAmount.end, sourceText, 0, options);
-            const boundary = clock && localCourseCut?.start === clock.end ? localCourseCut.end : clock?.end;
-            const header = boundary !== undefined && !clock?.alternative && ordinalPeriodStageHeaderAt(parts, boundary);
-            if (header && header.tokenEnd === index && header.unit === initial.unit && header.ordinal > 1 &&
-                explicitDoseLexicalEnd(parts, nextHead.argumentStart, options, end) !== undefined) {
-              end = header.tokenStart;
+          const clock = referenceClocksAt(parts, primaryAmount.end, sourceText, 0, options);
+          const boundary = clock && localCourseCut?.start === clock.end ? localCourseCut.end : clock?.end;
+          if (boundary !== undefined && boundary < index && !clock?.alternative) {
+            // A registered treatment onset directly before a second positive
+            // measured head belongs to that independent phase. It is not
+            // part of the preceding Clock or its Action's selected extent.
+            const onset = !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate &&
+              !nextHead.prefix && treatmentRelativePeriodStartAt(parts, boundary);
+            let nextPhase = onset && onset.tokenEnd === index;
+            if (!nextPhase) {
+              const initial = ordinalPeriodStageHeaderAt(parts, 0);
+              if (initial?.ordinal === 1 && !initial.openEnded) {
+                const header = ordinalPeriodStageHeaderAt(parts, boundary);
+                nextPhase = !!header && header.tokenEnd === index && header.unit === initial.unit && header.ordinal > 1;
+              }
+            }
+            if (nextPhase && explicitDoseLexicalEnd(parts, nextHead.argumentStart, options, end) !== undefined) {
+              end = boundary;
               break;
             }
           }

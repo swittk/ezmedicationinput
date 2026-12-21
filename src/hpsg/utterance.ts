@@ -7376,7 +7376,7 @@ function treatmentIndexAtEdge(sign: HpsgSign, edge: "start" | "end"): TextRange 
 }
 /** Without a connector, the independent index must precede a second
  * overt measured administration. Its Amount cannot complete the first. */
-function indexedAdministrationPair(first: HpsgSign, second: HpsgSign, context: HpsgClauseContext): boolean {
+export function indexedAdministrationPair(first: HpsgSign, second: HpsgSign, context: HpsgClauseContext): boolean {
   const previous = first.synsem.valence.temporal?.periodHeader;
   const following = second.synsem.valence.temporal?.periodHeader;
   const series = context.clinicalCache.periodSeries;
