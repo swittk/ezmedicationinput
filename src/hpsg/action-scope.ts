@@ -3126,9 +3126,10 @@ export function selectedInstructionCondition(
 ): HpsgConditionFeature | undefined {
   const daughter = conditionSign.synsem.valence.instructionCondition;
   if (!daughter || targetSign.synsem.valence.instructionCondition) return undefined;
-  // A mid-sentence guard cannot attach to a consequent that is already
-  // qualified by its own postposed condition; leave it for the preceding head.
-  if (conditionSign.span.start > 0 && conditionSign.span.end <= targetSign.span.start &&
+  // Competing indications stay on their respective commands. A fronted
+  // clinical guard can still select a command with its own trailing PRN.
+  if (daughter.prnReading?.conditional && !daughter.clinicalGuard &&
+      conditionSign.span.start > 0 && conditionSign.span.end <= targetSign.span.start &&
       targetSign.type === "conditional-instruction-phrase" && targetSign.synsem.valence.prn &&
       sourceTokens && !hardConditionDelimiter(sourceTokens[conditionSign.span.start - 1])) return undefined;
   if ((!sourceTokens || conditionSourceCanSeparate(sourceTokens)) && nonlocalConditionTarget(targetSign)) return undefined;

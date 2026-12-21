@@ -7718,13 +7718,8 @@ function independentActionInput(sign: HpsgSign, options: ParseOptions | undefine
     if (context && preparation.stage === "preparation" && preparation.continuable &&
         scalar?.kind === "scalar-unification") {
       const frame = sign.synsem.valence.instructionActions![0];
-      const last = frame.args[frame.args.length - 1];
-      if (last?.role === AdviceArgumentRole.Duration && last.quantity &&
-          last.span?.end === frame.span.end && frame.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd) {
-        const input = sharedPreparedInput(preparation, scalar);
-        const key = input.key + "|duration";
-        return { ...input, measuredDuration: true, key, countFreeKey: key };
-      }
+      // An elapsed Repeat owns its measured argument and delay. Select
+      // that binding before a generic preparation with a final Duration.
       if (frame.predicate.semanticClass === "repeat" &&
           frame.args[0] === sign.synsem.head.dose?.actionBinding?.argument) {
         const adjacent = !!context.clinicalCache.immediateSuccessors?.has(sign.span.start);
@@ -7735,6 +7730,13 @@ function independentActionInput(sign: HpsgSign, options: ParseOptions | undefine
         if (frame.args.length === 1 && (!adjacent || !frame.modality))
           return sharedPreparedInput(preparation, repeatState(scalar,
             RepeatFields.Head | RepeatFields.MeasuredObject | (adjacent ? RepeatFields.Antecedent : 0)));
+      }
+      const last = frame.args[frame.args.length - 1];
+      if (last?.role === AdviceArgumentRole.Duration && last.quantity &&
+          last.span?.end === frame.span.end && frame.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd) {
+        const input = sharedPreparedInput(preparation, scalar);
+        const key = input.key + "|duration";
+        return { ...input, measuredDuration: true, key, countFreeKey: key };
       }
     }
     return sharedPreparedInput(preparation, scalar);
