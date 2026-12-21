@@ -22,7 +22,7 @@ import { complementaryAdministrationFlow, procedureSequencePayload, type Procedu
   type ProcedureMethodInputSource, type BoundProcedureMethodSource, type ProcedureEventInputSource, type BoundProcedureEventSource } from "./unification";
 import { ownsAdministrationNote, scalarMealStateAdvice, procedureEventInputConstraint, type IndependentActionConstraint,
   type PreparedTransferConstraint, type ProcedureEventInputConstraint,
-  type ImplicitThenConstraint, type PredicateBoundaryConstraint, type PreparedConjunctionConstraint, type ScalarUnificationConstraint, type ScalarScopeConstraint, positionedWithholdRenderingWitness, selectedEventTimeIdentity, timeArgumentIdentity, hasSelectedQualifiedProduct, mannerGovernedObject, qualifiedMaterialManner, selectedLocalArgumentOperand, closedInstructionEvent, scalarScopeReceivingRoles, scalarUnificationConstraint, scopePredicateConstraint, scopedLocalCoverage } from "./guarded-directive-domains";
+  type ImplicitThenConstraint, type PredicateBoundaryConstraint, type PreparedConjunctionConstraint, type ScalarUnificationConstraint, type ScalarScopeConstraint, positionedWithholdRenderingWitness, selectedEventTimeIdentity, timeArgumentIdentity, hasSelectedQualifiedProduct, governedOpaqueArgument, qualifiedMaterialManner, selectedLocalArgumentOperand, closedInstructionEvent, scalarScopeReceivingRoles, scalarUnificationConstraint, scopePredicateConstraint, scopedLocalCoverage } from "./guarded-directive-domains";
 import type { HpsgMotherAcceptance, HpsgNativePayload, HpsgDaughterPorts, HpsgPhraseRule } from "./signature";
 import { evidenceLength, evidenceAt } from "./evidence-history";
 import { canonicalSource, foldPhaseRow, JoinedVector, nativeSourceIdentity, nativeSourceMeaning, sourceFirst, sourceLast, SourceCursor, type PhaseList, type SourceVector } from "./source-history";
@@ -13711,7 +13711,7 @@ function selectedLocalConnectives(sign: HpsgSign) {
   const owner = binding && selectedActionOrigin(binding.administration ?? binding.frame);
   let eventLinks: Set<string> | undefined;
   if (owner) for (const event of sign.synsem.cont.eventSelections ?? []) {
-    if (event.representation !== "schedule" || !event.owner || selectedActionOrigin(event.owner) !== owner ||
+    if (event.representation !== "schedule" && event !== measuredGovernedEvent(sign) || !event.owner || selectedActionOrigin(event.owner) !== owner ||
         !event.coordination) continue;
     const { daughters } = event;
     for (let i = 1; i < daughters.length; i++) {
@@ -15977,6 +15977,71 @@ function closedGuardedScopeProduct(context: HpsgClauseContext, group: ScopedDire
   return product;
 }
 
+function uniqueLocalCandidate(starts: LexicalBoundaries, end: number, at: number, matches: (s: HpsgSign) => boolean): HpsgSign | undefined {
+  let found: HpsgSign | undefined;
+  for (const { sign } of starts[at] ?? []) if (sign && sign.span.end <= end && matches(sign)) {
+    if (found) return;
+    found = sign;
+  }
+  return found;
+}
+
+function completeGovernedArgument(context: HpsgClauseContext, starts: LexicalBoundaries, method: HpsgSign, demand: TextRange, end: number) {
+  const relation = uniqueLocalCandidate(starts, end, method.span.end, s => s.synsem.cont.eventSyntax?.kind === "head");
+  const nominal = relation && uniqueLocalCandidate(starts, end, relation.span.end, s => s.synsem.cont.eventSyntax?.kind === "nominal" &&
+    s.tokens[0].sourceStart === demand.start && s.tokens[s.tokens.length - 1].sourceEnd === demand.end);
+  let event = nominal && lexicalEventComplement(context, relation!, nominal);
+  while (event && event.span.end < end) {
+    const marker = uniqueLocalCandidate(starts, end, event.span.end, s => s.synsem.cont.eventSyntax?.kind === "connector");
+    const body = marker && uniqueLocalCandidate(starts, end, marker.span.end, s => !!s.synsem.valence.instructionActions?.length);
+    const tail = body && registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, marker!, body);
+    const extended = tail && registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, event, tail);
+    if (!extended || extended.span.end <= event.span.end) break;
+    event = extended;
+  }
+  return event && registeredNativeDaughter(UNIFY_ADJACENT, context, method, event);
+}
+
+/** The complete coordinated Activity and the Amount must both still
+ * be original arguments of this same finite head. */
+function measuredGovernedEvent(sign: HpsgSign) {
+  const binding = sign.synsem.head.dose?.actionBinding, actions = sign.synsem.valence.instructionActions;
+  const events = sign.synsem.cont.eventSelections;
+  if (!binding || binding.preparation || actions?.length !== 1 || events?.length !== 1) return;
+  const owner = actions[0], event = events[0], arg = event.arguments?.[0];
+  if (event.owner === owner && event.kind === "coordination" && event.representation === "instruction" &&
+      !!event.instruction && event.arguments?.length === 1 && arg?.role === AdviceArgumentRole.Activity &&
+      arg.relation === AdviceRelation.Without && !arg.coding && !arg.quantity && owner.args.indexOf(arg) >= 0 &&
+      owner.args.indexOf(binding.argument) >= 0 && selectedActionOrigin(owner) === selectedActionOrigin(binding.administration ?? binding.frame)) return event;
+}
+
+const measuredGoverned = new WeakMap<HpsgClauseContext, Map<number, HpsgSign | null>>();
+/** An actual registered Amount and its Action can own a complete Activity
+ * over a lexical coverage hole. Keep the exact mother for the ordinary
+ * independent-clause product, and keep competing meanings in the chart. */
+function coverMeasuredGovernedArgument(context: HpsgClauseContext, starts: LexicalBoundaries, head: HpsgSign, coverage: Uint8Array) {
+  if (!head.synsem.head.method?.procedureHead || head.synsem.valence.instructionActions?.length !== 1) return;
+  const frame = head.synsem.valence.instructionActions[0], demand = governedOpaqueArgument(frame, AdviceArgumentRole.Amount);
+  if (!demand) return;
+  const amount = uniqueLocalCandidate(starts, context.limit, head.span.end, s => {
+    const binding = s.synsem.head.dose?.actionBinding;
+    return !!binding && !binding.preparation && selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(frame) &&
+      frame.args.indexOf(binding.argument) >= 0 && binding.argument.role === AdviceArgumentRole.Amount;
+  });
+  const method = amount && registeredNativeDaughter(UNIFY_ADJACENT, context, head, amount);
+  const selected = method && completeGovernedArgument(context, starts, method, demand, context.limit);
+  if (!selected || !amount || selected.warnings?.length || selected.synsem.nonlocal?.scopeRequirements?.length ||
+      selected.consumedTokenIndices.length !== selected.span.end - selected.span.start ||
+      selected.synsem.head.dose?.actionBinding?.argument !== amount.synsem.head.dose?.actionBinding?.argument) return;
+  const governed = measuredGovernedEvent(selected);
+  if (!governed || governed.arguments![0].span?.start !== demand.start) return;
+  let proofs = measuredGoverned.get(context);
+  if (!proofs) measuredGoverned.set(context, proofs = new Map());
+  const before = proofs.get(head.span.start);
+  if (before === undefined) proofs.set(head.span.start, selected);
+  else if (before && !equalStructuredValues(before.synsem, selected.synsem)) proofs.set(head.span.start, null);
+  for (const token of selected.consumedTokenIndices) coverage[token] = 1;
+}
 function groundedSentenceProductDomains(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const attachedAnnexes = new Map<HpsgSign, Annex>();
   let cuts = authoredSentenceDelimiters(context, starts, false, true, (preceding, sequence, measured) => {
@@ -16055,6 +16120,23 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       () => plan ??= orderedRightOperands(UNIFY_ADJACENT, context, "port"));
     if (group && (!terminal || registeredNativeDaughter(UTTERANCE_RULE, context, group.proof, terminal)))
       return closedGuardedScopeProduct(context, group, terminal);
+  }
+  // An internal Event coordinator is not an exterior sentence link.
+  // A conjunction following the entire certified occurrence still needs
+  // a distinct original measured successor and its registered receiver.
+  if (!cuts) {
+    const roots = measuredGoverned.get(context);
+    if (roots?.size) for (const [from, proof] of roots) {
+      if (!proof) break;
+      const end = proof.span.end;
+      if (from !== (cuts?.[cuts.length - 1]?.span.end ?? 0) || end >= context.limit) break;
+      const mark = uniqueLocalCandidate(starts, context.limit, end, sign => {
+        const marker = sign.synsem.cont.coordinationMarker;
+        return sign.type === "connector-sign" && !marker?.implicit && marker?.coordination === "conjunction";
+      });
+      if (!mark || !selectedMeasuredAction(starts, mark)) break;
+      (cuts ??= []).push(mark);
+    }
   }
   const coordinate = !cuts;
   if (coordinate) {
@@ -16162,34 +16244,16 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     // A Method and its original Manner can close over one coordinated
     // argument. Ask the existing productions for every daughter; ambiguous
     // or open competitors stay with the local chart.
-    function only(at: number, matches: (s: HpsgSign) => boolean): HpsgSign | undefined {
-      let found: HpsgSign | undefined;
-      for (const { sign } of starts[at] ?? []) if (sign && sign.span.end <= end && matches(sign)) {
-        if (found) return;
-        found = sign;
-      }
-      return found;
-    }
     for (const { sign: head } of starts[start] ?? []) {
       const frame = head?.synsem.valence.instructionActions?.[0];
       if (!head?.synsem.head.method?.procedureHead || head.span.end >= end || !frame) continue;
-      const demand = mannerGovernedObject(frame);
+      const demand = governedOpaqueArgument(frame, AdviceArgumentRole.Manner);
       if (!demand) continue;
-      const manner = only(head.span.end, s => !!s.synsem.valence.instructionManners?.length);
+      const manner = uniqueLocalCandidate(starts, end, head.span.end, s => !!s.synsem.valence.instructionManners?.length);
       const method = manner && registeredNativeDaughter(UNIFY_ADJACENT, context, head, manner);
       if (!method) continue;
-      const relation = only(method.span.end, s => s.synsem.cont.eventSyntax?.kind === "head");
-      const nominal = relation && only(relation.span.end, s => s.synsem.cont.eventSyntax?.kind === "nominal" &&
-        s.tokens[0].sourceStart === demand.start && s.tokens[s.tokens.length - 1].sourceEnd === demand.end);
-      let event = nominal && lexicalEventComplement(context, relation!, nominal);
-      while (event && event.span.end < end) {
-        const marker = only(event.span.end, s => s.synsem.cont.eventSyntax?.kind === "connector");
-        const body = marker && only(marker.span.end, s => !!s.synsem.valence.instructionActions?.length);
-        const tail = body && registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, marker!, body);
-        event = tail && registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, event, tail);
-      }
-      const selected = event?.span.end === end && registeredNativeDaughter(UNIFY_ADJACENT, context, method, event);
-      if (selected && governedMannerOccurrence(selected) && !admit(selected)) return;
+      const selected = completeGovernedArgument(context, starts, method, demand, end);
+      if (selected?.span.end === end && governedMannerOccurrence(selected) && !admit(selected)) return;
     }
     for (const { sign } of starts[start] ?? []) {
       if (!sign || sign.span.end > end) continue;
@@ -16319,7 +16383,8 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     const positionChoice = !coordinate && !signed && start < end ? localPositionChoiceWitness(context, starts, start, end) : undefined;
     const measuredChoice = !coordinate && !signed && !positionChoice && !adjustment && start < end
       ? localMeasuredChoiceWitness(context, starts, start, end) : undefined;
-    const localMeasure = !coordinate && !signed && !adjustment && !positionChoice && !measuredChoice
+    const opaque = measuredGoverned.get(context)?.get(start);
+    const localMeasure = opaque?.span.end === end ? opaque : !coordinate && !signed && !adjustment && !positionChoice && !measuredChoice
       ? localMeasuredActivity(context, starts, start, end, UNIFY_ADJACENT) ?? closedFrontedEvent(context, starts, start, end) : undefined;
     const timeChoice: LocalChoiceWitness | undefined = positionChoice ?? measuredChoice;
     if (measuredChoice) {
@@ -18620,7 +18685,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   closedCoverage(context, starts, coverage) {
     if (context.clinicalCache.accompanimentEventLexemes) bindAccompanimentCounts(context, starts);
     if (!canPlanNativeUnification(context.deps)) return;
-    if (context.clinicalCache.preparationDestinations && coverage.indexOf(0) >= 0)
+    const incomplete = coverage.indexOf(0) >= 0;
+    if (context.clinicalCache.preparationDestinations && incomplete)
       coordinatedObjectCoverage(context, starts, coverage);
     const coordination = actionCoordinationDomain(context, starts);
     const region = coordination ? undefined : independentlyObservedActionRegion(context, starts);
@@ -18633,6 +18699,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     // A measured Event's unit can be invisible as an independent lexical
     // sign. Only its actual original Action/Event mother covers that source.
     for (const row of starts) for (const { sign } of row ?? []) {
+      if (incomplete && sign?.synsem.head.method?.procedureHead)
+        coverMeasuredGovernedArgument(context, starts, sign, coverage);
       const action = sign?.synsem.valence.instructionDirectives?.[0]?.pendingEvent && coursePositionOwner(sign);
       if (!action || !intrinsicActionDirective(selectedActionOrigin(action))?.pendingEvent) continue;
       const event = witnessedCourseEvent(context, starts, sign!, action);

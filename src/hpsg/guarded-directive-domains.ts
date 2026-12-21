@@ -2922,12 +2922,13 @@ export function mannerBeforeSelectedSite(owner: AdviceFrame, site?: TextRange): 
 /** The original unmeasured Method owns its Manner and a provisional
  * opaque Object. Only an Event containing this exact nominal can
  * replace the Object with its full governed Activity. */
-export function mannerGovernedObject(frame: AdviceFrame): TextRange | undefined {
+export function governedOpaqueArgument(frame: AdviceFrame, slot: AdviceArgumentRole.Manner | AdviceArgumentRole.Amount): TextRange | undefined {
   if (frame.args.length !== 2 || frame.force !== AdviceForce.Sequence || frame.polarity || frame.modality) return;
-  const [manner, tail] = frame.args;
-  if (manner.role === AdviceArgumentRole.Manner && manner.span && tail.role === AdviceArgumentRole.Object &&
+  const first = frame.args[0], head = first.role === slot ? first : frame.args[1];
+  const tail = first === head ? frame.args[1] : first;
+  if (head.role === slot && head.span && tail.role === AdviceArgumentRole.Object &&
       tail.relation === AdviceRelation.Without && !tail.coding && !tail.codings?.length && !tail.conceptId &&
-      !tail.quantity && tail.span && tail.span.start >= manner.span.end && tail.span.end === frame.span.end) return tail.span;
+      !tail.quantity && tail.span && tail.span.start >= head.span.end && tail.span.end === frame.span.end) return tail.span;
 }
 
 /** A registered Method can select a Manner without a Dose. Its exact
@@ -2937,7 +2938,7 @@ function unmeasuredMethodMannerPort(sign: HpsgSign, context?: HpsgClauseContext)
   const actions = valence.instructionActions;
   if (head.dose || head.schedule || method?.headClass !== "administration" ||
       !method.procedureHead && (!method.verb || method.doseReference) || !method.sourceRange || actions?.length !== 1) return;
-  const frame = actions[0], first = frame.args[0], governedObject = mannerGovernedObject(frame);
+  const frame = actions[0], first = frame.args[0], governedObject = governedOpaqueArgument(frame, AdviceArgumentRole.Manner);
   const arg = frame.args.length === 1 || governedObject ? first : mannerBeforeSelectedSite(frame);
   // An initial Method can close its selected Manner and Site before a
   // separator. A contiguous following cadence belongs to the application.
