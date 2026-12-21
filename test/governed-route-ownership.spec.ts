@@ -41,6 +41,24 @@ describe("governed route source ownership", () => {
     }
   });
 
+  it("keeps the two local oral instructions and the sole inhaled dose across fresh wires", () => {
+    const source = "Inhale 2 puffs twice daily; rinse mouth and spit after use.";
+    const parsed = parseSig(source);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const rows = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(1);
+      const member = rows[0];
+      expect(member.amounts[0].quantity).toMatchObject({ value: 2, unit: "puff" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      const actions = member.syntax?.instructionGraph?.actions ?? [];
+      expect(actions.map(frame => frame.predicate.lemma)).toEqual(["rinse_mouth", "spit"]);
+      expect(actions[1].args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Activity, relation: "after", text: "use"
+      }));
+      expect(member.syntax?.instructionGraph?.opaqueSpans ?? []).toEqual([]);
+    }
+  });
+
   it("keeps listed preparations out of both independent administration clocks", () => {
     const parsed = parseSig("Wash hands, pull lower eyelid down, instill one drop in right eye at 08:00, then instill two drops in left eye at 20:00.");
     for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {

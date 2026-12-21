@@ -11871,6 +11871,132 @@ function accompaniedRestriction(context: HpsgClauseContext, starts: LexicalBound
   };
 }
 
+/** The original Method can select a run of conjunctive dayparts before
+ * the oral sequel. Form that same Time with the actual selected daughters. */
+function measuredOralLead(context: HpsgClauseContext, starts: LexicalBoundaries, begin: number, end: number) {
+  const direct = measuredConsequent(context, starts, begin, UNIFY_ADJACENT, UTTERANCE_RULE, end);
+  if (direct?.end === end) return direct.assemble();
+  const head = sole(starts[begin], s => s.type === "method-sign");
+  const owner = head?.synsem.valence.instructionActions?.[0];
+  const nominal = owner && selectedMeasure(starts, begin, owner);
+  if (!head || !owner || !nominal || nominal.synsem.head.dose?.unit !== "puff") return;
+  const dose = witnessedSentenceAmount(context, head, nominal, selectedActionOrigin(owner), false);
+  if (!dose) return;
+  const time = (at: number) => sole(starts[at], s => s.type === "schedule-sign" && s.span.end <= end &&
+    s.synsem.head.schedule?.when?.length === 1 && !s.synsem.head.schedule.frequency &&
+    !s.synsem.head.schedule.timeOfDay?.length && !s.synsem.head.schedule.activityTiming?.length);
+  const merge = (a: HpsgSign, b: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, a, b);
+  // Preserve an explicitly selected native Route before the original
+  // complete cadence; the regenerated program may carry both.
+  const route = sole(starts[dose.span.end], s => s.type === "route-sign" &&
+    !!s.synsem.head.route?.sourceRange && s.synsem.head.route.code === dose.synsem.head.route?.code);
+  const body = route ? merge(dose, route) : dose;
+  if (!body || body.synsem.head.dose !== dose.synsem.head.dose) return;
+  const originalRoute = route?.synsem.head.route, selectedRoute = body.synsem.head.route;
+  if (originalRoute && (originalRoute.code !== selectedRoute?.code ||
+      !selectedRoute.sourceRanges?.some(range => equalStructuredValues(range, originalRoute.sourceRange)))) return;
+  const cadence = sole(starts[body.span.end], s => s.span.end === end && selectedScheduleOperand(s) &&
+    completeCadence(s, starts));
+  if (cadence) {
+    const scheduled = merge(body, cadence);
+    if (scheduled && scheduled.synsem.head.dose === dose.synsem.head.dose &&
+        equalStructuredValues(scheduled.synsem.head.route, body.synsem.head.route) &&
+        equalStructuredValues(scheduled.synsem.head.schedule, cadence.synsem.head.schedule)) return scheduled;
+    return;
+  }
+  const initial = time(body.span.end);
+  if (!initial) return;
+  const values = [initial.synsem.head.schedule!.when![0]];
+  let root = merge(body, initial);
+  while (root && root.span.end < end) {
+    const marker = sole(starts[root.span.end], s => s.type === "connector-sign" &&
+      s.synsem.cont.coordinationMarker?.coordination === "conjunction" && !s.synsem.cont.coordinationMarker.implicit);
+    const event = marker && time(marker.span.end);
+    if (!event || values.indexOf(event.synsem.head.schedule!.when![0]) >= 0) return;
+    const selected = merge(marker!, event);
+    values.push(event.synsem.head.schedule!.when![0]);
+    root = selected && merge(root, selected);
+  }
+  if (root?.span.end === end && root.synsem.head.dose === dose.synsem.head.dose &&
+      equalStructuredValues(root.synsem.head.schedule?.when, values)) return root;
+}
+
+/** Close the two local undosed procedure operands before either
+ * can enter a measured program as an independent scheduled Action. */
+function disposedOralSequel(context: HpsgClauseContext, starts: LexicalBoundaries): HpsgSign | undefined {
+  const terminal = sole(starts[context.limit - 1], terminalDelimiter);
+  const limit = terminal?.span.start ?? context.limit;
+  const merge = (a: HpsgSign, b: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, a, b);
+  function action(sign: HpsgSign, kind: AdviceFrame["predicate"]["semanticClass"]) {
+    const { head, valence, cont } = sign.synsem, k = valence.instructionActions;
+    const a = k?.length === 1 ? k[0] : undefined;
+    if (!a || a.predicate.semanticClass !== kind || a.polarity || a.modality || a.force !== AdviceForce.Sequence ||
+        head.dose || head.method || valence.prn || valence.instructionCondition ||
+        cont.utterance || cont.clinicalAdjunct || cont.guard || sign.warnings?.length) return undefined;
+    return a;
+  }
+  let sequel: HpsgSign | undefined, measuredEdge: HpsgSign | undefined, first: AdviceFrame | undefined, last: AdviceFrame | undefined;
+  for (let at = 1; at < limit; at++) {
+    const link = sole(starts[at], implicitSequenceDelimiter);
+    if (!link) continue;
+    const from = link.span.end;
+    for (const { sign: wash } of starts[from] ?? []) {
+      const rinse = wash && action(wash, "cleanse");
+      if (!rinse || frameActionDefinition(rinse, context.options)?.argumentParser !== "amount-duration") continue;
+      const material = sole(starts[wash!.span.end], s => {
+        const events = s.synsem.cont.eventSelections, event = events?.length === 1 ? events[0] : undefined;
+        return event?.representation === "instruction" && event.daughters.length === 1 &&
+          event.daughters[0].relation === AdviceRelation.With && !s.synsem.head.dose && !s.synsem.head.schedule;
+      });
+      const cleansing = material ? merge(wash!, material) : wash;
+      const connector = cleansing && sole(starts[cleansing.span.end], s =>
+        s.type === "connector-sign" && s.synsem.cont.coordinationMarker?.coordination === "conjunction" &&
+        !s.synsem.cont.coordinationMarker.implicit);
+      const bare = connector && sole(starts[connector.span.end], s => !!action(s, "expel"));
+      if (!cleansing || !connector || !bare || !selectedDirectiveClosure(cleansing).closed) continue;
+      const local = bare.span.end < limit ? incidentActivity(context, starts, bare.span.end) : undefined;
+      if (local && (local.event.daughters[0].relation !== AdviceRelation.After || local.phrase.span.end !== limit)) continue;
+      const disposed = local ? merge(bare, local.phrase) : bare;
+      const tail = disposed?.span.end === limit ? merge(connector, disposed) : undefined;
+      const joined = tail && merge(cleansing, tail), frames = joined?.synsem.valence.instructionActions;
+      if (!joined || frames?.length !== 2 || selectedActionOrigin(frames[0]) !== selectedActionOrigin(rinse) ||
+          selectedActionOrigin(frames[1]) !== selectedActionOrigin(action(bare, "expel")!) ||
+          joined.consumedTokenIndices.length !== limit - from || !selectedDirectiveClosure(joined).closed) continue;
+      if (sequel && (measuredEdge !== link || !equalSynsemMeaning(sequel.synsem, joined.synsem))) return;
+      sequel = joined; measuredEdge = link; first = frames[0]; last = frames[1];
+    }
+  }
+  if (!sequel || !measuredEdge || !first || !last) return;
+  const end = measuredEdge.span.start, scope = { ...context, limit: end };
+  const preparer = sole(starts[0], s => {
+    const original = action(s, "prepare_device") || action(s, "prepare");
+    return s.type === "instruction-sign" && !!original && original.args.length > 0 &&
+      original.span.end === s.tokens[s.tokens.length - 1].sourceEnd && selectedDirectiveClosure(s).closed;
+  });
+  const lead = preparer && sole(starts[preparer.span.end], implicitSequenceDelimiter);
+  const begin = lead?.span.end ?? 0;
+  const amount = measuredOralLead(scope, starts, begin, end);
+  if (!amount || amount.span.start !== begin || amount.span.end !== end ||
+      !amount.synsem.head.dose?.actionBinding || amount.synsem.head.dose.unit !== "puff" || !amount.synsem.head.schedule) return;
+  const markedLead = preparer && lead && merge(preparer, lead);
+  const measured = markedLead ? merge(markedLead, amount) : amount;
+  if (!measured || measured.span.start || measured.span.end !== end || measured.synsem.head.dose !== amount.synsem.head.dose ||
+      !equalStructuredValues(measured.synsem.head.schedule, amount.synsem.head.schedule)) return;
+  const marked = merge(measuredEdge, sequel);
+  const whole = marked && merge(measured, marked);
+  const done = whole && terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, whole, terminal) : whole;
+  const member = done?.synsem.cont.utterance?.members?.[0]?.synsem ?? done?.synsem;
+  const suffix = member?.valence.instructionActions, count = suffix?.length ?? 0;
+  if (done && done.consumedTokenIndices.length === context.limit && done.span.end === context.limit &&
+      member?.head.dose === measured.synsem.head.dose && member.head.method === measured.synsem.head.method &&
+      equalStructuredValues(member.head.route, measured.synsem.head.route) &&
+      equalStructuredValues(member.head.schedule, measured.synsem.head.schedule) &&
+      count >= 3 && selectedActionOrigin(suffix![count - 2]) === selectedActionOrigin(first) &&
+      selectedActionOrigin(suffix![count - 1]) === selectedActionOrigin(last) &&
+      equalStructuredValues(suffix![count - 2].args, first.args) &&
+      equalStructuredValues(suffix![count - 1].args, last.args)) return done;
+}
+
 function procedureAfterDose(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const candidates = prepareInstructionCandidates(context).actions;
   if (candidates.length < 2) return;
@@ -21683,6 +21809,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (owners) return owners;
       const restriction = native && accompaniedRestriction(context, starts);
       if (restriction) return restriction;
+      const oral = disposedOralSequel(context, starts);
+      if (oral) return oral;
       const terminal = procedureAfterDose(context, starts);
       if (terminal) return terminal;
       const terminalQualifier = selectedTerminalQualifiers(context, starts);
