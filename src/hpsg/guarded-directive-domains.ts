@@ -1592,6 +1592,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly boundedEventMeasure?: BoundedEventMeasure;
   readonly localProcedureActivity?: "open" | "bound" | "marked";
   readonly frontedLocalActivity?: true;
+  readonly localMaterialNeed?: "open" | "closed";
   readonly postposedMedicationAdvice?: "activity" | "duration" | "bound";
   readonly briefPhysicalRetention?: true;
   readonly preparationActivity?: "owner" | "operand";
@@ -8597,7 +8598,46 @@ export function selectedMaterialActivityAnchor(sign: HpsgSign): ScalarUnificatio
   // operand. Its local Activity port is additional, not exclusive.
   const local = closedIndependentProcedure(sign)
     ? retainIndependentAdvice(withDirectiveCoordination(anchor, "ancillary"), true) : anchor;
-  return selectedMaterialCadenceOwner(sign.synsem) ? procedureCadenceState(local, "owner") : local;
+  return head.method?.procedureHead && independentMaterialNeedOwner(event, owner)
+    ? localMaterialNeedState(local, "open")
+    : selectedMaterialCadenceOwner(sign.synsem) ? procedureCadenceState(local, "owner") : local;
+}
+
+/** An independently realized procedure publishes its own Action row,
+ * not the separate instruction-only material row of an administration. */
+function independentMaterialNeedOwner(event: HpsgEventSelection | undefined, owner: AdviceFrame): boolean {
+  const row = event?.instruction, constituent = event?.daughters[0], actual = row?.frames?.[0], medium = owner.args[0];
+  return !!medium && !!actual && row?.attachment === "independent" && row.frames?.length === 1 &&
+    selectedActionOrigin(actual) === selectedActionOrigin(owner) && actual.args[0] === medium &&
+    event?.owner === owner && event.representation === "instruction" && !event.timing && !event.condition &&
+    event.daughters.length === 1 && event.arguments?.length === 1 && event.arguments[0] === medium &&
+    !constituent?.quantity && !constituent?.unresolved && constituent?.relation === AdviceRelation.With &&
+    (medium.role === AdviceArgumentRole.Material || medium.role === AdviceArgumentRole.Substance) &&
+    !medium.quantity && medium.relation === AdviceRelation.With && medium.span?.end === event.source.end;
+}
+
+/** The already selected medium and explicit local Manner belong to
+ * the same procedure. This is not a recurrence or medication PRN. */
+function localMaterialNeedState(value: ScalarUnificationConstraint, stage: "open" | "closed"): ScalarUnificationConstraint {
+  const key = value.key + "|local-material-need:" + stage;
+  return { ...value, key, countFreeKey: key, localMaterialNeed: stage };
+}
+
+function completedMaterialNeed(sign: HpsgSign): ScalarUnificationConstraint | undefined {
+  const { head, valence, cont } = sign.synsem, owner = valence.instructionActions?.[0];
+  const event = cont.eventSelections?.length === 1 ? cont.eventSelections[0] : undefined;
+  const manner = owner?.args[1];
+  if (sign.type !== "head-adjunct-phrase" || !owner || valence.instructionActions?.length !== 1 ||
+      !head.method?.procedureHead || !selectedActionOwnsMethod(owner, head.method) || head.dose || head.schedule ||
+      valence.prn || valence.site || valence.instructionCondition || cont.condition || cont.coordinationMarker ||
+      owner.args.length !== 2 || !independentMaterialNeedOwner(event, owner) ||
+      !manner?.span || !ownsProcedureIndication(owner, manner) || manner.span.end !== owner.span.end ||
+      owner.span.start !== sign.tokens[0]?.sourceStart || owner.span.end !== sign.tokens[sign.tokens.length - 1]?.sourceEnd ||
+      !selectedDirectiveClosure(sign).closed) return;
+  const owned = scalarSourceOwned(sign);
+  if (owned === undefined) return;
+  return localMaterialNeedState(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
+    cont.clauseKind, 1, owned, true, sign.tokens.length, false), "closed");
 }
 
 export function independentActionConstraint(sign: HpsgSign, options?: ParseOptions): IndependentActionConstraint | undefined {
@@ -9568,6 +9608,12 @@ function independentActionInput(sign: HpsgSign, options: ParseOptions | undefine
   if (observed) return scalar;
   const boundary = predicateBoundaryConstraint(sign);
   if (boundary) return boundary;
+  const preceding = context && sign.span.start > 0 &&
+    resolveActionRelationSurface(normalizeTokenLower(context.tokens[sign.span.start - 1]));
+  if (preceding === AdviceRelation.Before || preceding === AdviceRelation.After) {
+    const materialNeed = completedMaterialNeed(sign);
+    if (materialNeed) return materialNeed;
+  }
   const source = independentActionConstraint(sign, options);
   if (source) return source;
   const anchor = selectedMaterialActivityAnchor(sign);
@@ -10087,6 +10133,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
     nativeConstraintEdges: () => true,
     daughterRoles(active) {
       const state = active as IndependentActionInput;
+      if (state.kind === "scalar-unification" && state.localMaterialNeed === "closed")
+        return { left: 0, right: 0 };
       if (state.kind === "scalar-unification" && state.measuredProcedureStep === "operand")
         return { left: 0, right: MeasuredSuccessor };
       const sparse = sequenceRoles(sequenceInput(state));
@@ -10149,7 +10197,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         if (state.signedAlternative === "list-connector") return { left: SignedAlternativePeerRole, right: 0 };
         if (state.signedAlternative === "right-marked") return { left: 0, right: SignedAlternativeMarkerRole };
         if (state.localProcedureAnchor && !state.localProcedureActivity) return {
-          left: LocalProcedureActivityRole | (state.procedureCadence === "owner" ? SignedTimeScopeRole : 0) | (state.independentAdvice ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : 0),
+          left: LocalProcedureActivityRole | (state.procedureCadence === "owner" || state.localMaterialNeed === "open" ? SignedTimeScopeRole : 0) | (state.independentAdvice ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : 0),
           right: (receiving?.scopeTarget ? 64 : 0) | (state.independentAdvice ? DirectiveMarkerFromRight | DirectiveConjunctRight : 0) };
         if (state.kind === "scalar-unification" && state.localArgument?.activity) {
           if (state.localArgument.mode === "attached") return { left: LocalProcedureActivityRole, right: 0 };
@@ -10336,6 +10384,16 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const local: ScalarUnificationConstraint = { ...bound, key, countFreeKey: key,
           localProcedureActivity: "bound", ownsProcedureActivities: true };
         return b.followUp ? retainIndependentAdvice(withDirectiveCoordination(local, "ancillary"), true) : local;
+      }
+      if (a.kind === "scalar-unification" && a.localMaterialNeed === "open" &&
+          b.kind === "scalar-unification" && b.procedureCadence === "manner") {
+        const governor = start > 0 && resolveActionRelationSurface(normalizeTokenLower(context.tokens[start - 1]));
+        if (governor !== AdviceRelation.Before && governor !== AdviceRelation.After) return;
+        const schema = selectSchema(a.traits, b.traits, undefined, undefined, false);
+        if (schema?.construction.operation !== "unify" || schema.construction.kind !== "head-adjunct" ||
+            schema.construction.headSide !== "left") return;
+        return localMaterialNeedState(scalarConstraint(schema, a.traits, false, false, false, false,
+          a.clause, 1, a.owned + b.owned, true, end - start, false), "closed");
       }
       if (a.kind === "scalar-unification" && a.objectClockRecipient === "open" && b.kind === "scalar-unification" && b.clockArgumentGroup) {
         const schema = selectSchema(a.traits, b.traits, undefined, undefined, false);
