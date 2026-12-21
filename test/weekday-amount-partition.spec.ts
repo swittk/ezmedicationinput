@@ -7,7 +7,7 @@ function expectWeeks(parsed: ReturnType<typeof parseSig>, expected: unknown[]) {
     const course = importCanonicalCourse(JSON.parse(JSON.stringify(form)));
     const rows: unknown[] = [];
     for (const stage of course.stages) for (const row of stage.administrations)
-      rows.push([row.amounts[0]?.quantity?.value, row.schedule?.recurrence?.dayOfWeek]);
+      rows.push([row.amounts?.[0]?.quantity?.value, row.schedule?.recurrence?.dayOfWeek]);
     expect(rows).toEqual(expected);
   }
 }
