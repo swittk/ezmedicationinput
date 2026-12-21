@@ -160,3 +160,16 @@ it.each([
     expect(rows.every(r => !r.amounts?.length)).toBe(true);
   }
 });
+
+it("keeps a complete three-position group on its own separately authored Site", () => {
+  const parsed = parseSig("ทายาที่แขนซ้ายเช้ากลางวันเย็น ทาที่แขนขวาก่อนนอน.");
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  const r6 = JSON.parse(JSON.stringify(parsed.fhirNext));
+  for (const view of [parsed.meta.canonical.course!, parsed.fhir, r6, toFhirR5Dosages(r6)]) {
+    const rows = importCanonicalCourse(JSON.parse(JSON.stringify(view))).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => [row.target?.text, row.schedule?.recurrence?.anchors])).toEqual([
+      ["left arm", ["MORN", "NOON", "EVE"]], ["right arm", ["HS"]]
+    ]);
+    expect(rows.every(row => !row.amounts?.length)).toBe(true);
+  }
+});

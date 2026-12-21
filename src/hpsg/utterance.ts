@@ -25331,6 +25331,13 @@ function unmeasuredAdministrationRead(context: HpsgClauseContext, sign: HpsgSign
       if (!range || range.end <= end) continue;
       if (argument === nominal && action.args.length === 2) continue;
       if (manner === argument && context.tokens[sign.span.end]?.sourceStart === range.start) continue;
+      const positions = pair?.positions?.source;
+      if (positions && argument.role === AdviceArgumentRole.Time && range.start >= positions.start &&
+          range.end <= positions.end) {
+        if (positions.start < end || requiredSite && requiredSite.end > positions.start) return;
+        requiredTime = positions;
+        continue;
+      }
       if (range.start < end || requiredSite && (!selectedProcedureTime && !manner && argument !== pair?.time || argument.role !== AdviceArgumentRole.Time || requiredSite.end > range.start) || requiredIndication) return;
       if (argument.role === AdviceArgumentRole.Site && !valence.site && !requiredTime && !requiredCourse &&
           (range.end === action.span.end || selectedProcedureTime || manner || argument === pair?.site)) requiredSite = range;
@@ -26178,16 +26185,21 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
             terminal: false, terminalBody: false, frontedPendingRight: 0, pendingPositionChoiceEnd: openTime.end }
         }, start, end);
       }
+      const selectedPair = source.pendingSiteTime;
+      const siteTime = selectedPair?.positions?.source ?? selectedPair?.time.span;
+      const ownSiteTime = siteTime === openTime || !!(selectedPair?.positions && siteTime && openTime &&
+        siteTime.start === openTime.start && siteTime.end === openTime.end);
       if (openTime && required && site && !modifier &&
           (source.selectedProcedureSite === "closed" && source.pendingProcedureAdjunctEnd === openTime.end && source.localTimeIdentity ||
            source.pendingSiteHead && source.pendingEnd === openTime.end &&
-             (source.pendingSiteTime?.site.span === required && source.pendingSiteTime.time.span === openTime ||
+             (selectedPair?.site.span === required && ownSiteTime ||
               mannerBeforeSelectedSite(source.pendingSiteHead, required))))
         // The Site is filled; the same original Method still awaits its Time.
         return scalarAdministrationReceiving(context, { ...prior, selectedSiteRange: site,
-          independentSiteTime: recipient?.independentSite && source.pendingSiteTime &&
+          independentSiteTime: recipient?.independentSite && selectedPair &&
             !context.tokens[start].parenthesis && !prior.guarded && !prior.unmeasuredObject &&
-            source.pendingSiteTime.time.span === openTime && independentTimeArgument(source.pendingSiteTime.time, site.end)
+            ownSiteTime && (selectedPair.positions ? site.end <= openTime.start :
+              independentTimeArgument(selectedPair.time, site.end))
             ? openTime : undefined, requiredSite: undefined }, start, end);
       if (openTime) {
         const times = modifier?.timeFrontier;

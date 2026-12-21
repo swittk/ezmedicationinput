@@ -1600,7 +1600,8 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly preparedDestination?: { readonly stage: "head" | "nominal"; readonly owner: TextRange; readonly amount: TextRange };
   readonly pendingSiteHead?: AdviceFrame;
   /** The original positive, undosed Action selected both outstanding daughters. */
-  readonly pendingSiteTime?: { readonly site: AdviceArgument; readonly time: AdviceArgument };
+  readonly pendingSiteTime?: { readonly site: AdviceArgument; readonly time: AdviceArgument;
+    readonly positions?: { readonly source: TextRange; readonly identity: string } };
   readonly amountOwner?: TextRange & {
     readonly siteHead?: AdviceFrame;
     readonly site: boolean; readonly measuredNominal?: true; readonly indicatedAmount?: true; readonly priorComplement?: true; readonly argument: TextRange;
@@ -2441,12 +2442,32 @@ function boundedRecipientTimingSuffix(context: HpsgClauseContext, at: number, en
 /** A closed lexical anatomical nominal and the Method's original typed
  * Time keep their incidence even if no possible withholding target was
  * generated (notably registered anatomy without a code). */
-function authoredTimedSitePort(context: HpsgClauseContext, at: number, action: AdviceFrame, methodRange: TextRange) {
-  if (action.polarity || action.modality || action.args.length !== 2) return;
+function authoredTimedSitePort(context: HpsgClauseContext, at: number, action: AdviceFrame,
+  methodRange: TextRange, application?: boolean, existingSite?: HpsgSynsem["valence"]["site"]):
+  NonNullable<ScalarUnificationConstraint["pendingSiteTime"]> | undefined {
+  if (action.polarity || action.modality || action.args.length < 2) return;
+  const ordered = action.args.length > 2 && adjacentPositionIdentity(action.args, 1);
+  if (action.args.length > 2 && !ordered) return;
   const [site, time] = action.args;
   if (site.role !== AdviceArgumentRole.Site || !site.span || time.role !== AdviceArgumentRole.Time || !time.span ||
-      site.span.start < methodRange.end || site.span.end > time.span.start || time.span.end !== action.span.end ||
+      site.span.start < methodRange.end || site.span.end > time.span.start ||
+      action.args[action.args.length - 1].span?.end !== action.span.end ||
       time.quantity || !isClockTimeArgument(time) && !argumentEventTiming(time)) return;
+  const positions = ordered ? { source: { start: time.span.start, end: action.span.end }, identity: ordered } : undefined;
+  if (positions) {
+    if (!site.coding?.code || !retainsPositiveSiteOwner(context, action, methodRange) ||
+        existingSite && (existingSite.actionOwner !== action || existingSite.range?.end !== site.span.end ||
+          existingSite.coding?.code !== site.coding.code || existingSite.coding.system !== site.coding.system)) return;
+    return { site, time, positions };
+  }
+  // An ungoverned coded Site on a positive Method can precede its
+  // original named position even if Site lexical lookahead has no row yet.
+  // The actual Site and temporal daughters still have to close separately.
+  if (!application) {
+    if (!site.relation && site.coding?.code && argumentEventTiming(time) &&
+        retainsPositiveSiteOwner(context, action, methodRange)) return { site, time };
+    return;
+  }
   const direct = !time.relation || relationHasGrammarFeature(time.relation, "directTimeRealization");
   for (const daughter of selectedAnchoredSites(context, at)) {
     const nominated = daughter.synsem.valence.site;
@@ -2994,6 +3015,7 @@ function withPendingSiteHead(value: ScalarUnificationConstraint, origin: AdviceF
     const { site, time } = pendingSiteTime;
     suffix += "|ordered-site-time:" + site.span!.start + ":" + site.span!.end + ":" +
       time.span!.start + ":" + time.span!.end + ":" + literalPortKey(site.coding?.system) + literalPortKey(site.coding?.code) + literalPortKey(time.normalized);
+    if (pendingSiteTime.positions) suffix += "|" + pendingSiteTime.positions.identity;
   }
   return { ...value, pendingSiteHead: origin, ...(pendingSiteTime ? { pendingSiteTime } : {}), key: value.key + suffix, countFreeKey: value.countFreeKey + suffix };
 }
@@ -3280,9 +3302,11 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   if (pendingLocalArgument === false) return; // The original branch must refine the ambiguous argument before projecting it.
   let requiresEventTail = false;
   let eventMeasure: BoundedEventMeasure | undefined;
-  let pendingSiteTime = !guarded && context && sign.type === "method-sign" && method?.applicationVerb &&
-    method.sourceRange && action && !head.dose && !valence.site
-      ? authoredTimedSitePort(context, sign.span.end, action, method.sourceRange) : undefined;
+  let pendingSiteTime = !guarded && context && (sign.type === "method-sign" ||
+      sign.type === "head-complement-phrase" && valence.site && !head.schedule && action && action.args.length > 2) &&
+    method?.headClass === "administration" && method.sourceRange && action && !head.dose
+      ? authoredTimedSitePort(context, sign.span.end, action, method.sourceRange, method.applicationVerb, valence.site)
+      : undefined;
   let pendingCourseResult: TextRange | undefined;
   let elapsedDemand: AdviceFrame["args"][number] | undefined;
   let pendingActivity: TextRange | undefined;
@@ -4343,6 +4367,22 @@ export function timeArgumentIdentity(args: readonly AdviceArgument[], start: num
   return identity;
 }
 
+/** An ungoverned sequence of the owner's already selected named positions.
+ * Match the complete registered Event, not a grouped clock or alternative. */
+function adjacentPositionIdentity(args: readonly AdviceArgument[], at: number): string | undefined {
+  if (args.length - at < 2) return;
+  let key = "adjacent-positions:", lastEnd = -1;
+  for (let i = at; i < args.length; i++) {
+    const arg = args[i], span = arg.span, event = argumentEventTiming(arg);
+    if (arg.role !== AdviceArgumentRole.Time || !span || span.start < lastEnd ||
+        arg.relation || arg.relationAlternatives?.length || !event || arg.quantity || arg.components ||
+        arg.authoredPhrase) return;
+    lastEnd = span.end;
+    key += span.start + "/" + span.end + "/" + event + ";";
+  }
+  return key;
+}
+
 /** Source receipt shared by initial admission and by the composed member
  * proof. A quantified occurrence spans its determiner plus registered
  * position, while the nominal argument alone spans only the position. */
@@ -4352,7 +4392,9 @@ export function selectedEventTimeIdentity(event: HpsgEventSelection): string | u
   const anchor = daughter && daughter.recurring && event.timing.arguments.length === 1 &&
     event.timing.schedule.when?.length === 1 && event.timing.schedule.when[0];
   return anchor ? recurringTimeIdentity(event.source, anchor,
-    daughter.nominal.lexicalPosition ? undefined : daughter.nominal.argument) : timeArgumentIdentity(event.timing.arguments, 0);
+    daughter.nominal.lexicalPosition ? undefined : daughter.nominal.argument) : timeArgumentIdentity(event.timing.arguments, 0) ??
+    (event.coordination === "conjunction" && event.timing.schedule.when?.length === event.timing.arguments.length
+      ? adjacentPositionIdentity(event.timing.arguments, 0) : undefined);
 }
 
 function recurringTimeIdentity(span: TextRange, anchor: EventTiming, noun?: AdviceArgument): string {
