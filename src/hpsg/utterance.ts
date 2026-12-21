@@ -2231,7 +2231,7 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign,
         if (!/^[.;,!]$/.test(context.tokens[i].original)) return;
     } else {
       if (amounts?.size !== 2 || adjunctSlot(left) !== AdjunctSlot.ImplicitSequence ||
-          !timedAmountLinks.get(context)?.has(right.span.end)) return;
+          !hasAmountLink(context, right.span.end, AmountLink.Timed)) return;
       const [first, second] = amounts.values();
       if (Math.min(first, second) > context.tokens[left.span.start].sourceStart) return;
     }
@@ -18522,13 +18522,13 @@ function sharedPositionCalendar(sign: HpsgSign, value: HpsgUtterance, phase: num
   return true;
 }
 
-function sharedAdjunct(sign: HpsgSign, phrase: HpsgUtterance, phase: number, recipient?: HpsgUtteranceMember): boolean {
+function sharedAdjunct(sign: HpsgSign, phrase: HpsgUtterance, phase: number, recipient: HpsgUtteranceMember): boolean {
   const s = sign.synsem;
   if (s.head.schedule?.timingReference === "previous-weekday-complement") return false;
   if (scheduleAdjunct(sign) || s.valence.temporal?.clocks?.some(clock => clock.selectedScope === "administration"))
     return !hasAnchors(s.head.schedule) ||
     phrase.members.every(item => item.phase !== phase ||
-      !hasAnchors(item.synsem.head.schedule) && !(recipient && item !== recipient &&
+      !hasAnchors(item.synsem.head.schedule) && !(item !== recipient &&
         hasScheduleKeys(item.synsem.head.schedule, CADENCE) && separateMeasuredAmounts(item, recipient))) ||
     extendsSharedEventChoice(sign, phrase, phase) || sharedPositionCalendar(sign, phrase, phase);
   return Boolean(s.valence.instructionCondition?.predicate) || negativeAdjunct(sign) || independentWarningAdvice(sign) || closed(sign) && !s.head.method && !s.head.dose && Boolean(s.valence.prn) || closed(sign) &&
@@ -21658,10 +21658,15 @@ const closedAuthoredSource = new WeakMap<HpsgClauseContext, {
   signs: WeakSet<HpsgSign>; endings: Map<number, HpsgSign | null>;
 }>();
 type DirectiveBoundary = { sentence: boolean; predicate: boolean; followsProcedure: boolean };
-const timedAmountLinks = new WeakMap<HpsgClauseContext, Set<number>>();
-const measuredConjunctions = new WeakMap<HpsgClauseContext, Set<number>>();
+// A conjunction can introduce an Amount without an adjacent Time.
+// A different coordination marker can introduce a timed Amount.
+const enum AmountLink { Conjunction = 1, Timed = 2 }
+const amountLinks = new WeakMap<HpsgClauseContext, Map<number, number>>();
+function hasAmountLink(context: HpsgClauseContext, start: number, kind: AmountLink): boolean {
+  return !!((amountLinks.get(context)?.get(start) ?? 0) & kind);
+}
 export function beginsMeasuredConjunct(context: HpsgClauseContext, start: number): boolean {
-  return measuredConjunctions.get(context)?.has(start) === true;
+  return hasAmountLink(context, start, AmountLink.Conjunction);
 }
 const localAdjunctStarts = new WeakMap<HpsgClauseContext, Set<number>>();
 const independentDirectiveStarts = new WeakMap<HpsgClauseContext, Map<number, DirectiveBoundary>>();
@@ -21688,7 +21693,7 @@ export function certifyAuthoredText(
   let sawCandidate = false;
   let independent: Map<number, DirectiveBoundary> | undefined, local: Set<number> | undefined;
   let previousStart = 0;
-  let coordinatedAmount = false, timedLinks: Set<number> | undefined, measuredLinks: Set<number> | undefined;
+  let coordinatedAmount = false, links: Map<number, number> | undefined;
   for (let i = 0; i < context.limit; i++) {
     const token = context.tokens[i];
     const sentence = isSentenceBoundaryChar(token.original, 0);
@@ -21706,14 +21711,12 @@ export function certifyAuthoredText(
         if (slot === AdjunctSlot.Conjunction || sign.synsem.cont.coordinationMarker) {
           for (const { sign: amount } of starts[sign.span.end] ?? []) {
             if (amount?.type !== "dose-sign") continue;
-            if (slot === AdjunctSlot.Conjunction) {
-              coordinatedAmount = true;
-              (measuredLinks ??= new Set()).add(i);
-            }
-            if (starts[amount.span.end]?.some(next => next.sign && lexicalCompanionTime(next.sign))) {
-              (timedLinks ??= new Set()).add(i);
-              break;
-            }
+            if (slot === AdjunctSlot.Conjunction) coordinatedAmount = true;
+            const timed = starts[amount.span.end]?.some(next => next.sign && lexicalCompanionTime(next.sign));
+            const flags = (slot === AdjunctSlot.Conjunction ? AmountLink.Conjunction : 0) |
+              (timed ? AmountLink.Timed : 0);
+            if (flags) (links ??= new Map()).set(i, (links.get(i) ?? 0) | flags);
+            if (timed) break;
           }
         }
       }
@@ -21737,10 +21740,8 @@ export function certifyAuthoredText(
       }
     }
   }
-  if (measuredLinks) measuredConjunctions.set(context, measuredLinks);
-  else measuredConjunctions.delete(context);
-  if (timedLinks) timedAmountLinks.set(context, timedLinks);
-  else timedAmountLinks.delete(context);
+  if (links) amountLinks.set(context, links);
+  else amountLinks.delete(context);
   if (local) localAdjunctStarts.set(context, local);
   else localAdjunctStarts.delete(context);
   if (independent) independentDirectiveStarts.set(context, independent);
