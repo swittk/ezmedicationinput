@@ -8721,8 +8721,7 @@ function governedEventLocalizesMaterial(
 ): boolean {
   const dose = outerDose?.actionBinding, measured = dose?.argument, range = measured?.span;
   const counted = inner.head.dose?.actionBinding, relation = event.daughters[0].relation;
-  if (!dose?.preparation || dose.administration || !range || !measured?.quantity ||
-      !counted || counted.preparation || counted.administration ||
+  if (!counted || counted.preparation || counted.administration ||
       owner.polarity || owner.modality || counted.frame.polarity || counted.frame.modality ||
       relation !== AdviceRelation.Before && relation !== AdviceRelation.After ||
       !inner.head.schedule || !inner.valence.temporal?.independentCadence ||
@@ -8732,6 +8731,19 @@ function governedEventLocalizesMaterial(
       return false;
   const def = frameActionDefinition(owner, context.options);
   if (!def) return false;
+  if (!outerDose) {
+    // The physical material can be unmeasured or use a household noun.
+    // Without a dose it must still be the procedure's exact attached
+    // WITH argument, not a headless inferred medication vehicle.
+    if (!def.procedural || source.head.dose || source.head.schedule) return false;
+    return !!source.cont.eventSelections?.some(material => material.owner === owner &&
+      material.representation === "instruction" && material.daughters.length === 1 &&
+      material.daughters[0].relation === AdviceRelation.With &&
+      material.arguments?.length === 1 && material.source.end === owner.span.end &&
+      owner.args.some(arg => arg === material.arguments![0] &&
+        (arg.role === AdviceArgumentRole.Substance || arg.role === AdviceArgumentRole.Material)));
+  }
+  if (!dose?.preparation || dose.administration || !range || !measured?.quantity) return false;
   return owner.args.some(nominal => doseDefiningAccompaniment(def, nominal) && nominal.span &&
     nominal.span.start <= range.start && range.end <= nominal.span.end &&
     nominal.span.end === owner.span.end && equalStructuredValues(nominal.quantity, measured.quantity));
@@ -8741,10 +8753,12 @@ function governedEventLocalizesMaterial(
  * registered adjacent material owner without first representing its
  * nested medication as an independent scope source. */
 export function selectedGovernedMaterialPair(left: HpsgSign, right: HpsgSign, context: HpsgUnificationContext): boolean {
-  if (right.type !== "head-marker-phrase" || right.construction?.rightType !== "event-complement-phrase" ||
+  if ((right.type !== "event-complement-phrase" &&
+       (right.type !== "head-marker-phrase" || right.construction?.rightType !== "event-complement-phrase")) ||
       left.span.end !== right.span.start || right.synsem.cont.eventSelections?.length !== 1) return false;
   const event = right.synsem.cont.eventSelections[0];
-  const dose = left.synsem.head.dose, owner = dose?.actionBinding?.frame;
+  const dose = left.synsem.head.dose, actions = left.synsem.valence.instructionActions;
+  const owner = dose?.actionBinding?.frame ?? (!dose && actions?.length === 1 ? actions[0] : undefined);
   const nominal = event.daughters[0]?.nominal, inner = nominal?.actionSynsem;
   return !!owner && event.daughters.length === 1 && !event.owner && !event.administration &&
     !!nominal?.action && !!inner && selectedDirectiveClosure(left).closed &&
