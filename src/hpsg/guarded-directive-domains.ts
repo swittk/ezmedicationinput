@@ -44,7 +44,7 @@ import { instructionOccurrenceSpan } from "./instruction-occurrences";
 import { alternateNegativeMealNominal, eventComplementCandidatesAt, lexicalEventComplement, type HpsgEventSelection } from "./event-constituents";
 import { eventExpressionPartsAt, eventOffsetQuantityAt, licensesTrailingEventOffset, mealRelationFromToken, relatedEventTimingExpression } from "./event-lexicon";
 import { terminalClockStop, parseClockToken, coordinationConnectorKind, EVENT_OFFSET_UNRESOLVED_CONNECTORS, normalizeTokenLower, pairedDoseSiteMarker } from "./lexical-classes";
-import { closesCoordinatedIndication, pendingRepeatIndication, prnAt, MEDICATION_PURPOSE_RULE } from "./rules/prn-rules";
+import { closesCoordinatedIndication, pendingRepeatIndication, prnNominalOwnsOpaqueRange, prnAt, MEDICATION_PURPOSE_RULE } from "./rules/prn-rules";
 import { hasIndependentEventTime, closedCadenceNominalEnd, closedClockChoiceOperand, cadenceBoundaryNominalAt, durationNominalAt, pendingOccurrenceExtent, boundedAuthoredActivity, relativeAdministrationIntervalSign, timeOfDayRule, weekdayNominalAt, closedWeekdayPositionTail } from "./rules/timing-rules";
 
 const trailingEventMeasures = new WeakMap<HpsgClauseContext, Map<number, number>>();
@@ -1585,7 +1585,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly pendingSiteTime?: { readonly site: AdviceArgument; readonly time: AdviceArgument };
   readonly amountOwner?: TextRange & {
     readonly siteHead?: AdviceFrame;
-    readonly site: boolean; readonly measuredNominal?: true; readonly priorComplement?: true; readonly argument: TextRange;
+    readonly site: boolean; readonly measuredNominal?: true; readonly indicatedAmount?: true; readonly priorComplement?: true; readonly argument: TextRange;
   };
   readonly expectsOwnAmount?: true;
   readonly openAmount?: TextRange;
@@ -2556,9 +2556,9 @@ function calendarExclusionSource(source: ScalarUnificationConstraint, position =
 // lexical reading retains provenance only; it supplies no exclusion value.
 function withAmountOwner(source: ScalarUnificationConstraint,
   owner: NonNullable<ScalarUnificationConstraint["amountOwner"]>): ScalarUnificationConstraint {
-  const { start, end, site, siteHead, argument, measuredNominal, priorComplement } = owner;
+  const { start, end, site, siteHead, argument, measuredNominal, indicatedAmount, priorComplement } = owner;
   const key = source.key + "|amount-owner:" + start + ":" + end + ":" + Number(site) +
-    (measuredNominal ? ":" + argument.start + ":" + argument.end + ":measured-nominal" : priorComplement ? ":prior-complement" : "") +
+    ((measuredNominal || indicatedAmount) ? ":" + argument.start + ":" + argument.end + (indicatedAmount ? ":indicated-amount" : ":measured-nominal") : priorComplement ? ":prior-complement" : "") +
     (siteHead ? siteHeadKey(siteHead) : "");
   return { ...source, key, countFreeKey: key, amountOwner: owner };
 }
@@ -3004,6 +3004,23 @@ export function localScalarActionBinding(sign: HpsgSign) {
   return !head.schedule && !cont.eventSelections?.length ? binding : undefined;
 }
 
+/** The same measured Action owns this Amount before its actual registered
+ * indication. Only the original adjunct may close the outstanding source. */
+function measuredPurposeArgument(context: HpsgClauseContext | undefined, action: AdviceFrame) {
+  if (!context || action.polarity || action.modality || action.force !== AdviceForce.Sequence || action.args.length !== 2) return;
+  const [first, second] = action.args, amount = first.role === AdviceArgumentRole.Amount ? first : second;
+  const reason = amount === first ? second : first;
+  if (amount.role !== AdviceArgumentRole.Amount || !amount.quantity?.unit || !amount.span ||
+      reason.role !== AdviceArgumentRole.Object || reason.relation !== AdviceRelation.For || !reason.span ||
+      reason.span.end !== action.span.end || amount.span.end >= reason.span.start) return;
+  const stop = exactSourceTokenIndex(context.tokens, "ends", amount.span.end);
+  if (stop < 0 || context.tokens[stop + 2]?.sourceStart !== reason.span.start ||
+      resolveActionRelationSurface(normalizeTokenLower(context.tokens[stop + 1])) !== AdviceRelation.For) return;
+  const declared = resolveMedicationInstructionConcept(reason.text, context.options);
+  if (declared && declared.role !== AdviceArgumentRole.Condition) return;
+  return prnNominalOwnsOpaqueRange(context, stop + 1, reason.span) === reason.span.end ? amount : undefined;
+}
+
 function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgClauseContext,
   markedSchedule = false): ScalarUnificationConstraint | undefined {
   if (ownsPredicateNumericOperand(sign, context)) return;
@@ -3245,6 +3262,17 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       // The unsigned Method's lexical withholding target is only latent.
       // Carry its original exposed Amount as a receiving requirement; it
       // cannot supply a prohibition or a completed dose on its own.
+      const reasonAmount = !guarded && method.headClass === "administration" && !valence.site && !head.schedule &&
+        !valence.prn && hold.target.dose ? measuredPurposeArgument(context, action) : undefined;
+      if (reasonAmount?.span && reasonAmount.quantity === hold.target.dose &&
+          (binding?.argument === reasonAmount && !binding.preparation && reasonAmount.span.end === end ||
+            !head.dose && sign.type === "method-sign" && reasonAmount.span.start >= end)) {
+        if (!head.dose) {
+          openAmount = reasonAmount.span;
+          expectsOwnAmount = true;
+        }
+        continue;
+      }
       const soleAmount = context?.clinicalCache.measuredAmountNominals && action.args.length === 1 ? action.args[0] : undefined;
       if (!guarded && (sign.type === "method-sign" && !head.dose ||
           sign.type === "head-complement-phrase" && method.durationValence &&
@@ -3550,14 +3578,15 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       (selectedDoseObjectEnd(frame, amount) ?? coveredDoseComplementEnd(frame, amount, boundary)) === boundary;
     // A measured nominal can follow its own intervening flow. A Site
     // already selects the Amount through the Site-bearing head instead.
+    const selectedIndication = !site && !priorComplement && !measuredNominal && measuredPurposeArgument(context, frame) === amount;
     if (measuredNominal ? boundary === undefined || measuredNominal.headEnd > boundary ||
         site && measuredNominal.headEnd !== boundary :
-        site || priorComplement ? frame.span.end < span.end : frame.span.end !== boundary) return;
+        site || priorComplement ? frame.span.end < span.end : !selectedIndication && frame.span.end !== boundary) return;
     const scalar = scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
       cont.clauseKind, 0, owned, false, sign.tokens.length, false);
     const siteHead = site ? siteAmountHead(frame) : undefined;
     return withAmountOwner(scalar, { ...frame.span, site, siteHead, argument: span,
-      measuredNominal: measuredNominal ? true : undefined, priorComplement: priorComplement ? true : undefined });
+      measuredNominal: measuredNominal ? true : undefined, indicatedAmount: selectedIndication ? true : undefined, priorComplement: priorComplement ? true : undefined });
   }
   if (binding && (!action || binding.preparation && !prepared && !localPreparation ||
       selectedActionOrigin(binding.administration ?? binding.frame) !== selectedActionOrigin(action))) return;
@@ -5957,9 +5986,10 @@ function composeScalarConstraintFields(
   if (amountOwner?.siteHead && left.pendingSiteHead &&
       amountOwner.siteHead.span.start !== left.pendingSiteHead.span.start &&
       !selectedArgumentHeads([left.pendingSiteHead])(amountOwner.siteHead)) return;
-  const completesMeasuredOwner = openAmount && amountOwner?.measuredNominal && !amountOwner.site && !amountOwner.priorComplement &&
+  const completesMeasuredOwner = openAmount && (amountOwner?.measuredNominal || amountOwner?.indicatedAmount) && !amountOwner.site && !amountOwner.priorComplement &&
     openAmount.start === amountOwner.argument.start && openAmount.end === amountOwner.argument.end &&
     left.pendingEnd === amountOwner.end;
+  if (amountOwner?.indicatedAmount && !completesMeasuredOwner) return;
   if (amountOwner && (left.members !== 1 ||
       !(left.traits & SIGN_TRAIT_BITS["administration-head"]) || sourceStart !== amountOwner.start ||
       !completesMeasuredOwner && (left.traits & SIGN_TRAIT_BITS.dose ||
