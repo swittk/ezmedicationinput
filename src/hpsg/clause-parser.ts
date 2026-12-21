@@ -13787,7 +13787,7 @@ function groundedSentenceRegion(
   }
   let measuredEvents: ReturnType<typeof orderedRightOperands<HpsgClauseContext>> | undefined;
   let measuredProcedure = false, directionalEnd = -1;
-  let routedEnd: number | undefined;
+  let routedEnd: number | undefined, cadenceEnd = -1;
   const witnessedLocal = complete?.sign?.span.start === start && complete.sign.span.end === end &&
     complete.sign.consumedTokenIndices.length === end - start;
   let anchored = !!signed || witnessedLocal, covered = start, witnessed = signed?.closed || witnessedLocal ? end : start,
@@ -13956,6 +13956,7 @@ function groundedSentenceRegion(
     // A same-start Route reading cannot consume the boundary before
     // the original Event head has had a chance to select its nominal.
     const atFrontier = i === witnessed;
+    const afterCadence = i === cadenceEnd;
     for (const { sign } of starts[i] ?? []) {
       if (!sign) continue;
       const { head, valence, cont, nonlocal } = sign.synsem;
@@ -14020,11 +14021,18 @@ function groundedSentenceRegion(
       if (requireIndependentSupport && i <= witnessed && (timing?.dayOfWeek?.length || localDayPredicate)) localDay = true;
       covered = Math.max(covered, sign.span.end);
       if (!requireIndependentSupport) continue;
-      // The measured Action can take its own Route before the Time.
-      // A nomination still needs the complete local reading.
-      if (observeLocalProduct && (locallyMeasured?.span.end === i || routedEnd === i) && sign.span.end === end &&
-          (valence.temporal?.independentCadence || timing && selectedTimeDaughter(starts, sign)))
-        observeLocalProduct("timed-dose");
+      // A measured Action can take a Route before its cadence, and
+      // the cadence can have its own Time or Duration. Nominate only
+      // contiguous daughters. The completed head must own the final source.
+      if (observeLocalProduct && timing) {
+        const measured = locallyMeasured?.span.end === i || routedEnd === i;
+        if (measured && valence.temporal?.independentCadence ||
+            afterCadence && (valence.temporal?.durations?.[0]?.kind === "duration" || selectedTimeDaughter(starts, sign))) {
+          cadenceEnd = Math.max(cadenceEnd, sign.span.end);
+          if (sign.span.end === end) observeLocalProduct("timed-dose");
+        } else if (measured && sign.span.end === end && selectedTimeDaughter(starts, sign))
+          observeLocalProduct("timed-dose");
+      }
       // An independent constituent is evidence only for its actual source.
       // The completed local root must still close every member before folding.
       // The frontier observes supported source, not independent ownership.
@@ -14324,6 +14332,7 @@ function groundedSentenceRegion(
       // Competing route boundaries cannot nominate a unique Time.
       if (explicitRoute && locallyMeasured?.span.end === i)
         routedEnd = routedEnd === undefined || routedEnd === sign.span.end ? sign.span.end : -1;
+      if (explicitRoute && afterCadence && sign.span.end === end) observeLocalProduct?.("timed-dose");
       const signedEvent = signed?.tail?.event && signed.tail.event === cont.eventSelections?.[0]?.arguments;
       // The native adjunct already proved that this wording belongs to the preceding
       // administration. Offer the same local product as for an interior note;

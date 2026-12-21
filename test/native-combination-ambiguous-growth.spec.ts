@@ -621,7 +621,7 @@ it("closes each timed dose with its own negative advice before joining independe
   const day = { period: 1, periodUnit: FhirPeriodUnit.Day };
   const ordinary: Group = { dose: "Take 1 tablet daily", warnings: [driving], amount: 1, recurrence: { ...day, frequency: 1 } };
   const twice: Group = { dose: "Take 2 tablets twice daily", warnings: [alcohol], amount: 2, recurrence: { ...day, frequency: 2 } };
-  const run = (parts: Group[], options?: ParseOptions) => {
+  const read = (parts: Group[], options?: ParseOptions) => {
     const groups = parts.map(p => [p.dose, ...p.warnings.map(w => w.text)]);
     const source = groups.map(group => group.join(". ") + ".").join(" ");
     const observed = observeStrategyWork(() => parseSig(source, options));
@@ -640,7 +640,11 @@ it("closes each timed dose with its own negative advice before joining independe
       for (const [i, { amount, recurrence, warnings }] of parts.entries()) {
         expect(rows[i].amounts).toMatchObject([{ quantity: { value: amount, unit: "tab" } }]);
         const { provenance: _, ...actual } = rows[i].schedule!.recurrence!;
-        expect(actual).toEqual(recurrence);
+        const expected = recurrence.courseLength && input !== parsed.meta.canonical.course
+          ? { ...recurrence, courseLength: { value: recurrence.courseLength.value, unit: "days",
+            system: "http://unitsofmeasure.org", code: FhirPeriodUnit.Day } }
+          : recurrence;
+        expect(actual).toEqual(expected);
         expect(rows[i].syntax?.instructionGraph?.actions).toMatchObject(warnings.map(({ text, lemma, hours }) => {
           const start = source.indexOf(text, from), end = start + text.length;
           from = end;
@@ -653,6 +657,10 @@ it("closes each timed dose with its own negative advice before joining independe
     // One local edge per warning and one exterior edge per pair of groups.
     const sentences = groups.reduce((total, group) => total + group.length, 0);
     expect(observed.attempted.independentIntervalFold).toBe(sentences - 1);
+    return { observed, sentences };
+  };
+  const run = (parts: Group[], options?: ParseOptions) => {
+    const { observed, sentences } = read(parts, options);
     expect(observed.totalAttempted).toBeLessThanOrEqual(2 * sentences);
     return observed.attempted;
   };
@@ -685,6 +693,29 @@ it("closes each timed dose with its own negative advice before joining independe
     { locale: "th" });
   run([thai, { ...thaiTwice, warnings: [thaiDrive, { text: "ห้ามดื่มสุรา", lemma: "drink" }] }, thai],
     { locale: "th" });
+
+  // The final qualifier belongs to the dose, even when the following
+  // warning also has a duration. Keep each distinct schedule intact.
+  const dailyBedtime = { ...ordinary, dose: "Take 1 tablet daily at bedtime",
+    recurrence: { ...ordinary.recurrence, ...bedtime.recurrence } };
+  const threeDays = { courseLength: { value: 3, unit: FhirPeriodUnit.Day } };
+  const bounded = { ...twice, dose: "Take 2 tablets twice daily for 3 days",
+    recurrence: { ...twice.recurrence, ...threeDays } };
+  const dailyClock = { ...clock, dose: "Take 3 tablets daily at 8 am",
+    recurrence: { ...ordinary.recurrence, ...clock.recurrence } };
+  read([dailyBedtime, bounded, dailyClock]);
+  read([{ ...ordinary, dose: "Take 1 tablet daily by mouth" }, bounded,
+    { ...dailyBedtime, dose: "Take 1 tablet by mouth daily at bedtime for 3 days",
+      recurrence: { ...dailyBedtime.recurrence, ...threeDays } }]);
+  const thaiDailyBedtime = { ...timedThai, dose: "รับประทาน 1 เม็ด วันละครั้ง ก่อนนอน",
+    recurrence: dailyBedtime.recurrence };
+  read([thaiDailyBedtime, { ...thaiTwice, dose: "รับประทาน 2 เม็ด วันละ 2 ครั้ง เป็นเวลา 3 วัน",
+    recurrence: bounded.recurrence }, thaiDailyBedtime], { locale: "th" });
+  // Compare equal increments of local work without assuming that a
+  // qualified dose costs the same as a bare recurrence.
+  const attempts = (n: number) => read(Array(n).fill(dailyBedtime)).observed.totalAttempted;
+  const two = attempts(2), four = attempts(4);
+  expect(attempts(8) - four).toBeLessThanOrEqual(2 * (four - two));
 
   const parts = [ordinary, { ...ordinary, warnings: [{ text: "Do not pilotcraft", lemma: "pilotcraft" }, alcohol] }, ordinary];
   const instructionActionMap: NonNullable<ParseOptions["instructionActionMap"]> = {

@@ -461,22 +461,27 @@ function splitRepeatTime(sign: HpsgSign, context: HpsgClauseContext): boolean {
 /** A signed administration with a direct nominal can be realized as a
  * procedure. Its independent recurrence closes that Action even without a
  * numeric Amount. Keep the Method and nominal on the original daughter. */
-export function independentlyTimedAction(sign: HpsgSign): boolean {
+function independentActionCadence(sign: HpsgSign): TextRange | undefined {
   const { head, valence, cont } = sign.synsem, method = head.method;
   const action = valence.instructionActions?.[0], recurrence = valence.temporal?.recurrenceRanges;
   const arg = action?.args[0], binding = head.dose?.actionBinding;
   if (!method || method.doseReference || !arg || arg.relation || !arg.span || !action ||
-      action.args.length !== 1 || arg.span.end !== action.span.end || action.span.start !== sign.tokens[0].sourceStart) return false;
+      action.args.length !== 1 || arg.span.end !== action.span.end || action.span.start !== sign.tokens[0].sourceStart) return;
   if (head.dose) {
     if (!binding || binding.argument !== arg || binding.frame !== action || binding.preparation ||
-        arg.role !== AdviceArgumentRole.Amount || method.headClass !== "administration") return false;
-  } else if (method.headClass !== "procedure" || arg.role !== AdviceArgumentRole.Object) return false;
+        arg.role !== AdviceArgumentRole.Amount || method.headClass !== "administration") return;
+  } else if (method.headClass !== "procedure" || arg.role !== AdviceArgumentRole.Object) return;
   return action.predicate.semanticClass === "administration" && valence.instructionActions?.length === 1 &&
     action.force === AdviceForce.Sequence && !action.polarity && !action.modality &&
     !valence.site && !valence.prn && !cont.utterance && !cont.guard && !cont.condition &&
     !!head.schedule?.period && !!valence.temporal?.independentCadence && recurrence?.length === 1 &&
-    recurrence[0].start >= action.span.end && recurrence[0].end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
-    selectedActionOwnsMethod(action, method) && closed(sign);
+    recurrence[0].start >= action.span.end && selectedActionOwnsMethod(action, method) && closed(sign)
+    ? recurrence[0] : undefined;
+}
+
+export function independentlyTimedAction(sign: HpsgSign): boolean {
+  const cadence = independentActionCadence(sign);
+  return !!cadence && cadence.end === sign.tokens[sign.tokens.length - 1].sourceEnd;
 }
 
 /** An independent warning can follow a measured Action with its own
@@ -484,11 +489,19 @@ export function independentlyTimedAction(sign: HpsgSign): boolean {
 export function independentWarningRecipient(sign: HpsgSign): boolean {
   const { head, valence, cont } = sign.synsem;
   if (!head.dose) return false;
-  if (independentlyTimedAction(sign)) return true;
+  const cadence = independentActionCadence(sign);
+  const end = sign.tokens[sign.tokens.length - 1].sourceEnd;
+  if (cadence) {
+    // A Route or a qualifier of this same Schedule may follow the
+    // recurrence. The measured head must retain that final source.
+    return cadence.end === end ||
+      !!head.schedule?.sourceRanges?.some(r => r.start >= cadence.end && r.end === end) ||
+      !!head.route?.sourceRanges?.some(r => r.start >= cadence.end && r.end === end);
+  }
   const action = head.dose.actionBinding?.frame;
   return !!action && !valence.site && !valence.prn && !cont.utterance &&
     valence.instructionActions?.length === 1 && valence.instructionActions[0] === action &&
-    action.span.start === sign.tokens[0].sourceStart && action.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
+    action.span.start === sign.tokens[0].sourceStart && action.span.end === end &&
     independentlyTimedRecipient(sign) && closed(sign);
 }
 
