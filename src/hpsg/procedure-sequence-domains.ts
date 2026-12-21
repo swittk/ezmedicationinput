@@ -10,7 +10,7 @@ import { hasAdviceArgumentFacts, registeredMedicationMaterialReference } from ".
 import { orderedRightOperands } from "./selected-operands";
 import { compileDaughterPlan } from "./daughter-relation";
 import { calendarPositions, governedWeekdays } from "./calendar-position-domains";
-import { EVENT_CONSTITUENT_PHRASE_RULE, isCalendarGovernor } from "./event-constituents";
+import { EVENT_CONSTITUENT_PHRASE_RULE, isCalendarGovernor, selectedLeadingEventDisplacement } from "./event-constituents";
 import { selectedUnitPeriod } from "./quantity-lexicon";
 import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { ownsSealedIndication } from "./sealed-indication";
@@ -1297,13 +1297,17 @@ function ownsPreparedTiming(time: HpsgSign, reading: HpsgSynsem): boolean {
 
 type ProcedurePartners = ReturnType<typeof orderedRightOperands<HpsgClauseContext>>;
 
-function appendPreparedQualifiers(plan: ProcedurePartners, starts: Inventory,
+function appendPreparedQualifiers(context: HpsgClauseContext, plan: ProcedurePartners, starts: Inventory,
   local: HpsgSign, end: number, times: HpsgSign[], need: HpsgSign | undefined): HpsgSign | undefined {
   while (local.span.end < end) {
     let best: HpsgSign | undefined, selected: HpsgSign | undefined;
     // postposedNeed has already required the unique lexical indication.
     // Only it and actual schedule daughters can extend the prepared head.
-    for (const { sign } of plan(local, starts[local.span.end])) {
+    const right = plan(local, starts[local.span.end]);
+    const displacement = local.synsem.head.dose?.actionBinding?.administration &&
+      selectedLeadingEventDisplacement(context, starts, local.span.end, end);
+    const candidates = displacement ? [...right, { sign: displacement }] : right;
+    for (const { sign } of candidates) {
       const schedule = sign.synsem.head.schedule;
       if (sign.span.end > end || sign !== need && (!preparedTimeOperand(sign) ||
           !schedule?.sourceRanges?.length || schedule.timingReference || schedule.eventAlternatives?.length)) continue;
@@ -2188,7 +2192,7 @@ function locallyTimedPreparation(context: HpsgClauseContext, starts: Inventory,
     }
     if (!local) continue;
     const times: HpsgSign[] = [];
-    const complete = appendPreparedQualifiers(plan ??= orderedRightOperands(adjacent, context, "port"),
+    const complete = appendPreparedQualifiers(context, plan ??= orderedRightOperands(adjacent, context, "port"),
       starts, sign, context.limit, times, undefined);
     const actual = complete?.synsem.head.dose?.actionBinding;
     if (!complete || complete.span.end !== context.limit || complete.consumedTokenIndices.length !== context.limit ||
@@ -2226,7 +2230,7 @@ function adjacentTimedPreparedUse(context: HpsgClauseContext, starts: Inventory,
       consumer.force !== AdviceForce.Sequence || consumer.polarity || consumer.modality) return;
   const plan = orderedRightOperands(adjacent, context, "port");
   const times: HpsgSign[] = [];
-  const use = appendPreparedQualifiers(plan, starts, head, context.limit, times, undefined);
+  const use = appendPreparedQualifiers(context, plan, starts, head, context.limit, times, undefined);
   if (!use || !times.length || use.warnings?.length) return;
   const source = priorTime ? plan.combine(preparation, priorTime) : preparation;
   if (!source || priorTime && !ownsPreparedTiming(priorTime, source.synsem)) return;
@@ -2471,13 +2475,13 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
       const base = route ? plan.combine(sign, route) : sign;
       if (!base) continue;
       const times: HpsgSign[] = [];
-      if (!retains(appendPreparedQualifiers(plan, starts, base, at, times, need), times)) return;
+      if (!retains(appendPreparedQualifiers(context, plan, starts, base, at, times, need), times)) return;
     }
     // An open consuming Method may need to discharge its own Time and
     // Course daughters before either registered marked transfer can bind.
     if (!boundHead && !linkedHead && !measured && !route && !need) {
       const times: HpsgSign[] = [];
-      const local = appendPreparedQualifiers(plan, starts, recipient, at, times, undefined);
+      const local = appendPreparedQualifiers(context, plan, starts, recipient, at, times, undefined);
       if (local && times.length) {
         const marked = plan.combine(edge, local);
         if (!retains(pending && plan.combine(pending, local), times) ||

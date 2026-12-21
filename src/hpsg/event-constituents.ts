@@ -1,3 +1,4 @@
+import { orderedRightOperands } from "./selected-operands";
 import { HPSG_TYPE_SYSTEM } from "./type-system";
 import { selectNativeAdditionalInstruction } from "./instruction-wording";
 import type { HpsgInstructionFeature } from "./signature";
@@ -2989,6 +2990,32 @@ function localEventMeasure(starts: EventRows, at: number): HpsgSign | undefined 
   for (const { sign } of starts[at] ?? [])
     if (sign?.synsem.head.schedule && sign.span.end > measure.span.end) return;
   return measure;
+}
+
+/** The early inventory exposes the signed Measure and open Event as
+ * separate daughters. Give an exact local reader their registered closed
+ * constituency without manufacturing a schedule or selecting a recipient. */
+export function selectedLeadingEventDisplacement(context: HpsgClauseContext, starts: EventRows,
+  at: number, limit: number): HpsgSign | undefined {
+  const measure = localEventMeasure(starts, at), syntax = measure?.synsem.cont.eventSyntax;
+  if (!measure || syntax?.kind !== "measure") return;
+  const plan = orderedRightOperands(EVENT_CONSTITUENT_PHRASE_RULE, context, "port");
+  let selected: HpsgSign | undefined;
+  for (const { sign: tail } of plan(measure, starts[measure.span.end])) {
+    const ev = tail.synsem.cont.eventSelections;
+    if (tail.span.end > limit || ev?.length !== 1 || ev[0].representation !== "schedule" ||
+        ev[0].owner || ev[0].daughters.length !== 1 || !openEventDisplacement(ev[0])) continue;
+    const result = plan.combine(measure, tail);
+    const value = result?.synsem.cont.eventSelections;
+    if (!result || result.type !== "event-complement-phrase" || result.warnings?.length ||
+        result.synsem.nonlocal?.scopeRequirements?.length || value?.length !== 1 ||
+        value[0].representation !== "schedule" || value[0].owner || value[0].daughters.length !== 1 ||
+        value[0].daughters[0].unresolved || !value[0].daughters[0].nominal.event ||
+        !equalStructuredValues(value[0].daughters[0].quantity, syntax.quantity)) continue;
+    if (selected && (selected.span.end !== result.span.end || !equalStructuredValues(selected.synsem, result.synsem))) return;
+    if (!selected || result.score > selected.score) selected = result;
+  }
+  return selected;
 }
 
 /** A following directional head owns its adjacent displacement.
