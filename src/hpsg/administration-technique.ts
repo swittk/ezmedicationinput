@@ -5,7 +5,7 @@ import { AdviceArgumentRole, AdviceModality, AdvicePolarity, AdviceRelation } fr
 import type { AdviceArgument, AdviceFrame } from "../types";
 import { relationHasGrammarFeature, relationHasSemanticClass } from "../relation-terminology";
 import { selectedActionOwnsMethod } from "./action-binding";
-import type { HpsgAdministrationTechnique, HpsgSiteFeature, HpsgSynsem } from "./signature";
+import type { HpsgAdministrationTechnique, HpsgMethodFeature, HpsgSign, HpsgSiteFeature, HpsgSynsem } from "./signature";
 
 function sameHead(left: AdviceFrame, right: AdviceFrame): boolean {
   return left === right || selectedActionOrigin(left) === selectedActionOrigin(right);
@@ -68,19 +68,103 @@ function unqualified(frame: AdviceFrame, synsem: HpsgSynsem, mandatory = false):
   return true;
 }
 
+function selectedTechniqueSite(head: AdviceFrame, site: HpsgSiteFeature): AdviceArgument | undefined {
+  const range = site.range;
+  if (range) for (const argument of head.args)
+    if (argument.role === AdviceArgumentRole.Site && argument.span &&
+        argument.span.start <= range.start && range.end <= argument.span.end) return argument;
+}
+
+function topicalTechniqueMethod(method: HpsgMethodFeature | undefined, head: AdviceFrame, route?: string): boolean {
+  return method?.coding?.code === "738991002" && selectedActionOwnsMethod(head, method) &&
+    (route ?? method.defaultRoute) === "6064005";
+}
+
+function selectedOcclusiveMaterial(argument: AdviceArgument, cover: AdviceFrame): boolean {
+  return argument.role === AdviceArgumentRole.Material && argument.conceptId === "occlusive_dressing" &&
+    (argument.relation ?? cover.relation) === AdviceRelation.With;
+}
+
+function singleUnqualifiedAction(synsem: HpsgSynsem, kind: RinseAction): AdviceFrame | undefined {
+  const actions = synsem.valence.instructionActions;
+  if (actions?.length === 1 && rinseAction(actions[0]) === kind &&
+      unqualified(actions[0], synsem, kind === "cover")) return actions[0];
+}
+
+/** The same actual receiver and material are required before transport
+ * and when the original unifier certifies the resulting technique. */
+export function selectedOcclusiveCover(synsem: HpsgSynsem): AdviceFrame | undefined {
+  const cover = singleUnqualifiedAction(synsem, "cover");
+  if (cover?.args.some(arg => selectedOcclusiveMaterial(arg, cover))) return cover;
+}
+
+export function occlusiveTechniqueLink(synsem: HpsgSynsem): boolean {
+  const { coordinationMarker, instructionRelationMarkers } = synsem.cont;
+  return (coordinationMarker?.coordination === "conjunction" && !coordinationMarker.implicit) ||
+    (instructionRelationMarkers?.length === 1 && instructionRelationMarkers[0].kind === AdviceRelation.Then &&
+      !instructionRelationMarkers[0].implicit);
+}
+
+export interface OcclusiveSourceWitness {
+  readonly covers: ReadonlySet<AdviceFrame>;
+  readonly after: (boundary: number) => AdviceFrame | undefined;
+}
+
+/** Deliver an actual source daughter of an attested, unqualified Cover.
+ * In particular an ordinary Apply+Site is not a dressing receiver. */
+export function occlusiveTechniqueOperands(left: HpsgSign, right: HpsgSign, witnessed?: OcclusiveSourceWitness): boolean {
+  if (!witnessed) return false;
+  const before = left.synsem, after = right.synsem;
+  if (right.type === "site-sign") {
+    const cover = witnessed.after(right.span.end);
+    if (!cover) return false;
+    const site = after.valence.site, method = before.head.method;
+    if (!site?.range || !site.coding?.code || before.valence.site || !method?.applicationVerb) return false;
+    const owner = singleUnqualifiedAction(before, "apply");
+    const argument = owner && selectedTechniqueSite(owner, site);
+    return !!owner && topicalTechniqueMethod(method, owner, before.head.route?.code) &&
+      argument?.span?.end === site.range.end && argument.relation === site.locativeGovernor &&
+      argument.coding?.code === site.coding.code && argument.coding.system === site.coding.system &&
+      occlusiveMaterial(cover, site, owner);
+  }
+  if (right.type === "event-complement-phrase") {
+    const owner = selectedOcclusiveCover(before), events = after.cont.eventSelections;
+    const args = events?.length === 1 && events[0].arguments;
+    const argument = args && args.length === 1 && args[0];
+    return !!owner && witnessed.covers.has(selectedActionOrigin(owner)) && !!argument &&
+      selectedOcclusiveMaterial(argument, owner) &&
+      owner.args.some(arg => selectedOcclusiveMaterial(arg, owner) &&
+        arg.span?.start === argument.span?.start && arg.span?.end === argument.span?.end);
+  }
+  if (left.type !== "connector-sign" && right.type !== "head-marker-phrase") return false;
+  if (!occlusiveTechniqueLink(left.type === "connector-sign" ? before : after)) return false;
+  const cover = selectedOcclusiveCover(after);
+  if (!cover || !witnessed.covers.has(selectedActionOrigin(cover)) ||
+      cover.span.end !== right.tokens[right.tokens.length - 1].sourceEnd) return false;
+  if (left.type === "connector-sign")
+    return witnessed.after(left.span.start) === selectedActionOrigin(cover);
+  const apply = singleUnqualifiedAction(before, "apply");
+  return !!apply && witnessed.after(right.span.start) === selectedActionOrigin(cover) &&
+    apply.span.end === left.tokens[left.tokens.length - 1].sourceEnd &&
+    topicalTechniqueMethod(before.head.method, apply, before.head.route?.code);
+}
+
+function bareTechniqueReference(argument: AdviceArgument): boolean {
+  return argument.administrationSiteReference === true && !argument.components?.length;
+}
+
 /** Compare selected nominal identities; no anatomy or source text is parsed here. */
 function recipientAgrees(argument: AdviceArgument, site: HpsgSiteFeature | undefined, head: AdviceFrame): boolean {
   if (argument.relation && !relationHasSemanticClass(argument.relation, "locative")) return false;
   // A Cover-owned reference is its argument, not a second administration target.
   if (site?.attachmentClass === "procedure") site = undefined;
   if (site?.actionOwner && !sameHead(site.administrationOwner ?? site.actionOwner, head)) return false;
-  if (argument.administrationSiteReference && !argument.components?.length) {
+  if (bareTechniqueReference(argument)) {
     return argument.administrationTargetCount === undefined || Boolean(site) &&
       argument.administrationTargetCount === (site!.administrationTargetCount ?? 1);
   }
   if (!site || argument.role !== AdviceArgumentRole.Site) return false;
-  const target = head.args.find(value => value.role === AdviceArgumentRole.Site && value.span && site.range &&
-    value.span.start <= site.range.start && site.range.end <= value.span.end);
+  const target = selectedTechniqueSite(head, site);
   const identity = target?.conceptId ?? target?.normalized ?? site.lookupRequest?.canonical;
   if (!identity || (argument.conceptId ?? argument.normalized) !== identity) return false;
   if (argument.coding?.code && site.coding?.code &&
@@ -91,8 +175,7 @@ function recipientAgrees(argument: AdviceArgument, site: HpsgSiteFeature | undef
 function occlusiveMaterial(frame: AdviceFrame, site: HpsgSiteFeature | undefined, head: AdviceFrame): boolean {
   let material = false;
   for (const argument of frame.args) {
-    if (argument.role === AdviceArgumentRole.Material && argument.conceptId === "occlusive_dressing" &&
-        (argument.relation ?? frame.relation) === AdviceRelation.With) material = true;
+    if (selectedOcclusiveMaterial(argument, frame)) material = true;
     if ((argument.role === AdviceArgumentRole.Site || argument.role === AdviceArgumentRole.Object ||
         argument.role === AdviceArgumentRole.Theme || argument.role === AdviceArgumentRole.Container) &&
         !recipientAgrees(argument, site, head)) return false;
@@ -107,16 +190,22 @@ function compatible(value: HpsgAdministrationTechnique, synsem: HpsgSynsem): boo
   if (!head || !complement || !unqualified(head, synsem) ||
       !unqualified(complement, synsem, value.kind === "occlusive-dressing")) return false;
   const method = synsem.head.method, dose = synsem.head.dose;
-  // This is the same original compatibility decision on an unmeasured
-  // procedure head. Keep it shared with retained sparse procedure sources.
+  const binding = dose?.actionBinding;
+  if (value.kind === "occlusive-dressing") {
+    if (!method || !topicalTechniqueMethod(method, head, synsem.head.route?.code) ||
+        binding && !sameHead(binding.administration ?? binding.frame, head)) return false;
+    const site = synsem.valence.site;
+    // The genuine Apply Method can own the bare registered implicit
+    // reference without manufacturing anatomy or a second administration.
+    if (method.headClass === "procedure" &&
+        (dose || site || method.procedureHead || !method.applicationVerb ||
+          head.args.some(arg => arg.role === AdviceArgumentRole.Site) ||
+          !head.args.some(arg => arg.role === AdviceArgumentRole.Material && arg.conceptId) ||
+          !complement.args.some(arg => bareTechniqueReference(arg) && arg.administrationTargetCount === undefined))) return false;
+    return occlusiveMaterial(complement, site, head);
+  }
   if (!dose && (!method || method.headClass === "procedure"))
     return compatibleUnmeasuredProcedureTechnique(value.kind);
-  const binding = dose?.actionBinding;
-  if (value.kind === "occlusive-dressing") return Boolean(
-    (!binding || sameHead(binding.administration ?? binding.frame, head)) && method && method.headClass !== "procedure" &&
-    method.coding?.code === "738991002" && selectedActionOwnsMethod(head, method) &&
-    (synsem.head.route?.code ?? method.defaultRoute) === "6064005" &&
-    occlusiveMaterial(complement, synsem.valence.site, head));
   const tail = head.predicate.lemma !== "swish";
   if (!tail && binding && !sameHead(binding.frame, head) &&
       (!binding.administration || !sameHead(binding.administration, head))) return false;
@@ -172,8 +261,8 @@ function mayCloseRinseKinds(first: RinseAction, last: RinseAction): boolean {
   return continuationRinseAction(last);
 }
 
-/** Exact compatible() branch after current membership and qualification
- * have been proved: no Dose, and either no Method or a procedure Method. */
+/** Compatibility for sparse unmeasured sources. Their Method producer
+ * requires procedureHead; this cannot be the bare topical recipient. */
 function compatibleUnmeasuredProcedureTechnique(kind: HpsgAdministrationTechnique["kind"]): boolean {
   return kind !== "occlusive-dressing" && kind !== "swish-swallow";
 }

@@ -1,3 +1,6 @@
+import {
+  occlusiveTechniqueLink, occlusiveTechniqueOperands, selectedOcclusiveCover, type OcclusiveSourceWitness
+} from "./administration-technique";
 import { lexicalCompanionTime } from "./schedule-recurrence";
 import { selectedMaterialNominal } from "./nominal-coordination";
 import { associativeArgumentFrontiers, closedArgumentConstituents, closedEventCoordination, witnessedPositionArgument,
@@ -17163,11 +17166,50 @@ function witnessedMeasuredEventPositions(context: HpsgClauseContext, starts: Lex
   return review ? undefined : closedArgumentConstituents([plain], limit, starts);
 }
 
+const occlusiveSources = new WeakMap<HpsgClauseContext, OcclusiveSourceWitness>();
+
+/** The early Cover receiver uses the original lexical relation and its
+ * whole authored Cover, not a topology inferred from the Apply Site. */
+function observeOcclusiveSources(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const covers = new Set<AdviceFrame>(), at = new Map<number, AdviceFrame | null>();
+  for (const { frame } of prepareInstructionCandidates(context).actions) {
+    if (frame.predicate.lemma !== "cover") continue;
+    const span = tokenSpanForSource(context, frame.span), origin = selectedActionOrigin(frame);
+    if (!span || starts[span.end]?.some(({ sign }) => sign?.synsem.valence.instructionCondition ||
+        sign?.synsem.valence.prn?.enabled || sign?.synsem.cont.condition || sign?.synsem.cont.guard)) continue;
+    for (const { sign } of starts[span.start] ?? []) {
+      const cover = sign?.span.end === span.end && selectedOcclusiveCover(sign.synsem);
+      if (!cover || selectedActionOrigin(cover) !== origin) continue;
+      covers.add(origin);
+      const prior = at.get(span.start);
+      at.set(span.start, prior === undefined || prior === origin ? origin : null);
+      break;
+    }
+  }
+  if (!covers.size) { occlusiveSources.delete(context); return; }
+  const linked = new Map<number, AdviceFrame | null>();
+  occlusiveSources.set(context, { covers, after(boundary) {
+    const known = linked.get(boundary);
+    if (known !== undefined) return known ?? undefined;
+    let selected: AdviceFrame | null = null;
+    for (const { sign } of starts[boundary] ?? []) {
+      if (sign?.type !== "connector-sign" || !occlusiveTechniqueLink(sign.synsem)) continue;
+      const frame = at.get(sign.span.end);
+      if (frame === undefined) continue;
+      if (!frame || selected && frame !== selected) { selected = null; break; }
+      selected = frame;
+    }
+    linked.set(boundary, selected);
+    return selected ?? undefined;
+  } });
+}
+
 const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   observeLexicalInventory(context, starts) {
     context.clinicalCache.frontedDirectiveAt = undefined;
     context.clinicalCache.governedMarkerRelation = undefined;
     certifyAuthoredText(context, starts);
+    observeOcclusiveSources(context, starts);
   },
   nativeDependencyCut(context, grammar, starts) {
     if (canPlanNativeUnification(context.deps) && nativeProductions(grammar)) {
@@ -23444,7 +23486,9 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
         return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
       if (selectedCourseEventDaughters(context, left, right))
         return registeredNativeDaughter(courseEventReceiver(right), context, left, right, acceptMother);
-      if (selectedGovernedMaterialPair(left, right, context.deps))
+      // The two material receipts select the same original unifier.
+      // Unlike the Course case above, neither changes its receiving ports.
+      if (selectedGovernedMaterialPair(left, right, context.deps) || occlusiveTechniqueOperands(left, right, occlusiveSources.get(context)))
         return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
       const courseLink = left.type === "connector-sign" && left.synsem.cont.instructionRelationMarkers?.[0];
       if (courseLink && courseLink.implicit && courseLink.kind === AdviceRelation.Then && selectedDetachedCourse(right, context))
