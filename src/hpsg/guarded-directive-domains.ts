@@ -3754,9 +3754,8 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   return clinical ? measuredClinicalScalar(timed) : timed;
 }
 
-/** A registered Until Result is a dependent of its original Action, not
- * another Action head or Amount. The native semantic rule still verifies
- * the shared owner, Course and disjunction against the exact daughters. */
+/** A course boundary depends on its original Action. The registered
+ * rule verifies the shared owner, course and exact daughters. */
 export function directCourseResultRange(sign: HpsgSign): TextRange | undefined {
   if (sign.type !== "instruction-sign") return;
   const { head, valence, cont, nonlocal } = sign.synsem, bound = cont.clinicalAdjunct;
@@ -3769,8 +3768,9 @@ export function directCourseResultRange(sign: HpsgSign): TextRange | undefined {
       !courseResultArgument(frames[0].args[0]) || frames[0].args[0].span.end !== frames[0].span.end ||
       frames[0].span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd)) return;
   const start = sign.tokens[0].sourceStart, end = sign.tokens[sign.tokens.length - 1].sourceEnd;
-  if (bound?.courseEnd && onlyProcedureFields(cont, ["clauseKind", "clinicalAdjunct"]) &&
-      onlyProcedureFields(bound, ["courseEnd", "unresolved", "localRanges", "evidence"]) &&
+  if (bound && (bound.courseEnd || bound.courseStart) && onlyProcedureFields(cont, ["clauseKind", "clinicalAdjunct"]) &&
+      (bound.courseEnd ? onlyProcedureFields(bound, ["courseEnd", "unresolved", "localRanges", "evidence"]) :
+        onlyProcedureFields(bound, ["courseStart", "localRanges", "evidence"])) &&
       bound.localRanges?.length === 1 && bound.localRanges[0].start === start && bound.localRanges[0].end === end)
     return bound.localRanges[0];
   if (evidenceAt(sign, 0)?.rule === "hpsg.lex.instruction.openEndedCourseCondition" &&
