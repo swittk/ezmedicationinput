@@ -8816,9 +8816,9 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
     if (marker) return markAncillaryPeer(marker, b);
   }
   if (b.kind !== "scalar-unification" && b.kind !== "guarded-scalar") return;
-  // Keep an intermediate bare cadence open for its indication. The
-  // other closed case already owns its elapsed point and genuine peer.
-  const ownedBareChoice = RepeatFields.Bare | RepeatFields.Cadence | RepeatFields.Elapsed | RepeatFields.Peer;
+  // Keep an intermediate bare cadence open for its indication. A
+  // complete original alternative already owns its genuine other peer.
+  const ownedBareChoice = RepeatFields.Bare | RepeatFields.Cadence | RepeatFields.Peer;
   if (b.repeatSlots && b.repeatSlots & RepeatFields.Bare && b.repeatSlots & RepeatFields.Cadence &&
       !(b.repeatSlots & (RepeatFields.Need | RepeatFields.Unscheduled)) &&
       (!terminal || (b.repeatSlots & ownedBareChoice) !== ownedBareChoice)) return;
@@ -10211,7 +10211,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
              b.schedule && b.type === "schedule-sign" && !!(a.scalar.repeatSlots & RepeatFields.MeasuredObject) &&
                (!(a.scalar.repeatSlots & RepeatFields.Antecedent && b.repeatModifier === RepeatFields.Cadence) ||
                 a.scalar.repeatSlots === measuredRepeatAntecedent &&
-                context.clinicalCache.repeatDaughters?.elapsedAlternativeStarts?.has(end))))) {
+                (context.clinicalCache.repeatDaughters?.elapsedAlternativeStarts?.has(end) ||
+                  context.clinicalCache.repeatDaughters?.procedureAlternatives?.has(end)))))) {
         return repeatJoin(a.scalar, b, context, end);
       }
       if (b.kind === "prepared-transfer" && b.scalar?.kind === "scalar-unification" && b.scalar.repeatSlots &&
