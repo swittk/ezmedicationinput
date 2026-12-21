@@ -8355,12 +8355,23 @@ export function closedProcedureActionObservation(sign: HpsgSign, argumentShape: 
     const def = frameActionDefinition(action, context.options);
     if (!def?.procedural || def.primaryAdministrationHead) return;
   }
+  // A preparation provider may select a counted local argument without
+  // claiming that quantity as a medication Amount. Expose the original
+  // procedural boundary; the dosage head remains absent on this leaf.
+  const definition = argumentShape === "closed-arguments" && context && frameActionDefinition(action, context.options);
+  const localDeviceAmount = definition && definition.semanticClass === "prepare_device" &&
+    definition.procedural && definition.acceptsAmount && !definition.definesDose && !definition.primaryAdministrationHead;
+  let counted = false;
   let resultTarget: TextRange | undefined;
   for (const argument of action.args) {
     if (!argument.span || argument.span.start < low || argument.span.end > high ||
         argument.span.start >= argument.span.end) return;
     if (argumentShape === "selected-step") continue;
     if (argumentShape === "closed-arguments") {
+      if (localDeviceAmount && argument.role === AdviceArgumentRole.Amount && argument.quantity?.unit && !counted) {
+        counted = true;
+        continue;
+      }
       if (localNominal === action && (ownsProcedureIndication(action, argument) ||
           isCadenceArgument(argument) || isIndicatedRepeatEvent(argument) ||
           argument.role === AdviceArgumentRole.Object && argument.relation &&
