@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { AdviceArgumentRole, fromFhir, importCanonicalCourse, parseSig, projectCanonicalCourse } from "../src";
+import { AdviceArgumentRole, fromFhir, importCanonicalCourse, parseSig, projectCanonicalCourse, toFhirR5Dosages } from "../src";
 import { parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
 
 it.each([
@@ -82,3 +82,54 @@ it.each([["daily", "d"], ["weekly", "wk"], ["monthly", "mo"]] as const)(
     expect(result.meta.leftoverText).toBeUndefined();
   }
 );
+
+function projections(text: string, options?: Parameters<typeof parseSig>[1]) {
+  const parsed = parseSig(text, options);
+  return [parsed.meta.canonical.course!, structuredClone(toFhirR5Dosages(parsed.fhir, parsed.course)),
+    structuredClone(parsed.fhirNext)].map(v => projectCanonicalCourse(importCanonicalCourse(v)).fhir);
+}
+
+it.each([
+  ["ทาที่แผลด้วยผ้าก๊อซหรือสำลี วันละ 2 ครั้ง", "Apply with ผ้าก๊อซหรือสำลี", 2, 1],
+  ["Apply to the wound without gauze or cotton every 3 days.", "Apply without gauze or cotton", undefined, 3]
+] as const)("keeps the site and local Object with their distinct cadence: %s", (text, object, frequency, period) => {
+  for (const [dose] of projections(text)) {
+    expect(dose.method?.text).toBe("Apply");
+    expect(dose.site?.text).toBe("wound");
+    expect(dose.additionalInstruction?.[0].text).toBe(object);
+    expect(dose.timing?.repeat).toMatchObject({ period, periodUnit: "d" });
+    expect(dose.timing?.repeat?.frequency).toBe(frequency);
+  }
+});
+
+it.each([["once", 1, "cotton once"], ["twice", 2, "cotton"], ["three times", 3, "cotton"]] as const)(
+  "preserves a whole registered companion unless it erases the genuine %s count", (count, frequency, selected) => {
+    const options = { instructionConceptMap: {
+      cotton: { role: AdviceArgumentRole.Material, code: "base", display: "Cotton" },
+      ["cotton " + count]: { role: AdviceArgumentRole.Material, code: "wrap", display: "Cotton " + count }
+    } };
+    for (const [dose] of projections("Apply to the wound with gauze or cotton " + count + " daily.", options)) {
+      expect(dose.additionalInstruction?.[0].text).toBe("Apply with gauze or " + selected);
+      expect(dose.timing?.repeat).toMatchObject({ frequency, period: 1, periodUnit: "d" });
+    }
+  }
+);
+
+it.each(["Do not apply to the wound with gauze or cotton twice daily.",
+  "อย่าทาที่แผลด้วยผ้าก๊อซหรือสำลี วันละ 2 ครั้ง"])("does not turn a prohibition into a scheduled application: %s", text => {
+  for (const [dose] of projections(text)) {
+    expect(dose.additionalInstruction?.[0].text).toBeTruthy();
+    expect(dose.timing?.repeat).toBeUndefined();
+    expect(dose.method).toBeUndefined();
+  }
+});
+
+it("does not move the next explicit tablet amount and cadence onto the application", () => {
+  for (const rows of projections("Apply to the wound with gauze or cotton, then take 2 tablets twice daily.")) {
+    const take = rows.find(d => d.method?.text === "Take");
+    expect(take?.doseAndRate?.[0].doseQuantity?.value).toBe(2);
+    expect(take?.timing?.repeat?.frequency).toBe(2);
+    expect(take?.site).toBeUndefined();
+    for (const dose of rows) if (dose !== take) expect(dose.doseAndRate?.[0]?.doseQuantity).toBeUndefined();
+  }
+});

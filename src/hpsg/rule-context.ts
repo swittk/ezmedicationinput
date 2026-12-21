@@ -320,7 +320,8 @@ export interface HpsgClauseContext extends HpsgChartContext {
     signedCoordinationIncoming?: ReadonlySet<number>;
     /** Largest original source start in the native lexical Amount index. */
     lastLexicalAmountStart?: number;
-    singleApplication?: boolean;
+    /** One opening Method; when coordinated, every marker must belong to its selected Event. */
+    singleApplication?: true | { start: number; end: number };
     interiorDelimiter?: boolean;
     /** Nearest preceding temporal governor at each visited token boundary. */
     conditionGovernors?: ({ index: number; relation: AdviceRelation } | undefined)[];

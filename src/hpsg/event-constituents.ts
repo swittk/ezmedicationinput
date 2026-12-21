@@ -2740,7 +2740,8 @@ function combineEventTail(
         (!(inherited || governing.recurring) || !governing.nominal.event ||
           !MEAL_TIMING_BY_RELATION.get("with")?.has(governing.nominal.event.timing))) return undefined;
     // The shared governor selects an Object only up to the boundary
-    // of its actual recurrence daughter. Registered nouns remain intact.
+    // of its actual recurrence daughter. A full registered name remains
+    // eligible unless its registered prefix retains an otherwise lost count.
     if ((inherited === "with" || inherited === "without") && following.length === 1 &&
         next.bare && !next.relation && next.nominal.start === next.start && next.nominal.end === next.end &&
         context.clinicalCache.accompanimentCounts?.has(next.nominal)) return undefined;

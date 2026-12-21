@@ -1,4 +1,5 @@
 import { lexicalCompanionTime } from "./schedule-recurrence";
+import { selectedMaterialNominal } from "./nominal-coordination";
 import { associativeArgumentFrontiers, closedArgumentConstituents, closedEventCoordination, witnessedPositionArgument,
   witnessedSiteArgument, witnessedSelectedEventArgument } from "./associative-operand-domains";
 import { unmeasuredProcedureRecipient } from "./operand-closure";
@@ -3352,16 +3353,19 @@ function fixedMarkerOperand(context: HpsgClauseContext, sign: HpsgConditionInput
   return true;
 }
 
-/** Join fallback nouns to overlapping lexical recurrence daughters.
- * A single reverse pass suffices. At each position the next recurrence
- * starts strictly to its right. Keep the noun itself available until
- * the construction supplies its actual governor. */
+function declaredCompanionNoun(argument: AdviceArgument | undefined): boolean {
+  return selectedMaterialNominal(argument) ||
+    argument?.role === AdviceArgumentRole.Object && !!(argument.conceptId || argument.coding?.code || argument.codings?.length);
+}
+
+/** A noun can overlap a lexical recurrence. Bind actual daughters
+ * in one reverse pass and defer the choice to their original governor. */
 function bindAccompanimentCounts(context: HpsgClauseContext, starts: LexicalBoundaries): void {
   let next: HpsgSign | undefined;
   for (let start = starts.length - 1; start >= 0; start--) {
     const entries = starts[start];
     if (!entries) continue;
-    let current: HpsgSign | undefined;
+    let current: HpsgSign | undefined, hasNamedPrefix: boolean | undefined;
     for (const { sign } of entries) {
       if (!sign || sign.warnings?.length) continue;
       if (sign.type === "schedule-sign" && sign.span.end > start + 1) {
@@ -3373,9 +3377,27 @@ function bindAccompanimentCounts(context: HpsgClauseContext, starts: LexicalBoun
         const syntax = sign.synsem.cont.eventSyntax;
         if (syntax?.kind !== "nominal") continue;
         const noun = syntax.nominal;
-        if (noun.kind === "opaque" && !noun.specificity && !noun.argument && !noun.adjuncts &&
-            noun.start === start && noun.end === sign.span.end)
-          (context.clinicalCache.accompanimentCounts ??= new Map()).set(noun, next);
+        if (noun.start !== start || noun.end !== sign.span.end || noun.adjuncts) continue;
+        const opaque = noun.kind === "opaque" && !noun.specificity && !noun.argument;
+        if (!opaque) {
+          if (!declaredCompanionNoun(noun.argument)) continue;
+          const counted = next, long = counted.synsem.head.schedule!;
+          // Both names must be registered. A residual adverb can stand in
+          // for the overlapping counted recurrence only if it retains its
+          // frequency over the same interval. Equal readings keep the name.
+          hasNamedPrefix ??= entries.some(({ sign: prefix }) => {
+            const n = prefix?.synsem.cont.eventSyntax;
+            return n?.kind === "nominal" && n.nominal.end === counted.span.start && declaredCompanionNoun(n.nominal.argument);
+          });
+          if (!hasNamedPrefix || !starts[noun.end]?.some(({ sign: suffix }) => {
+            const short = suffix?.synsem.head.schedule;
+            return suffix?.type === "schedule-sign" && suffix.span.end === counted.span.end &&
+              suffix.synsem.valence.temporal?.independentCadence && short?.frequency !== undefined &&
+              short.period === long.period && short.periodUnit === long.periodUnit && short.periodMax === long.periodMax &&
+              short.frequencyMax === undefined && long.frequencyMax === undefined && short.frequency !== long.frequency;
+          })) continue;
+        }
+        (context.clinicalCache.accompanimentCounts ??= new Map()).set(noun, next);
       }
     }
     if (current) next = current;
@@ -17922,7 +17944,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     let repeatEdges: Set<number> | undefined, repeatHeads: Set<number> | undefined;
     let alternativeAmountEnds: Set<number> | undefined;
     let amounts: Map<number, number> | undefined;
-    let application = false, divided = false;
+    let application = false, divided = false, laterMethod = false;
+    let applicationMarkers: { start: number; end: number } | undefined;
     let finalAmountStart: number | undefined;
     let signedEnds: Set<number> | undefined, signedIncoming: Set<number> | undefined;
     let sourceEnds: Map<number, number> | undefined;
@@ -17947,14 +17970,20 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         else if (sign && (sign.type === "schedule-sign" && !sign.synsem.head.schedule?.openEndedStart ||
             sign.type === "event-complement-phrase" || sign.type === "connector-sign"))
           typedThrough = Math.max(typedThrough, sign.span.end);
-        // An opening application Method can take an adjacent complement
-        // until another Method, connective or sentence opens a new step.
-        if (sign?.type === "method-sign" && sign.synsem.head.method?.applicationVerb)
-          application = start === 0;
+        // A sequence divides the Action; coordination can instead belong
+        // to its selected Object. Keep the markers' actual token extent.
+        if (sign?.type === "method-sign") {
+          if (start) laterMethod = true;
+          if (sign.synsem.head.method?.applicationVerb) application = start === 0;
+        }
         if (sign?.type === "connector-sign" && sign.span.end < context.limit) {
           if (terminalDelimiter(sign)) divided = true;
-          if (sign.synsem.cont.coordinationMarker || sign.synsem.cont.instructionRelationMarkers?.some(link => link.kind === AdviceRelation.Then))
+          if (sign.synsem.cont.instructionRelationMarkers?.some(link => link.kind === AdviceRelation.Then))
             application = false;
+          if (application && sign.synsem.cont.coordinationMarker) {
+            if (applicationMarkers) applicationMarkers.end = Math.max(applicationMarkers.end, sign.span.end);
+            else applicationMarkers = { start, end: sign.span.end };
+          }
         }
         if (sign && lexicalCompanionTime(sign)) postModifier(start, sign.span.end);
         // Register a qualified advice extent only when the actual lexical
@@ -18051,7 +18080,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     context.clinicalCache.lexicalCompanionTimeEnds = times;
     context.clinicalCache.signedCoordinationIncoming = signedIncoming;
     context.clinicalCache.lastLexicalAmountStart = finalAmountStart;
-    context.clinicalCache.singleApplication = application && !divided;
+    context.clinicalCache.singleApplication = application && !divided && (!applicationMarkers || !laterMethod)
+      ? applicationMarkers ?? true : undefined;
     context.clinicalCache.interiorDelimiter = divided;
     // A Repeat still has one local predicate port. A proposed scoped head
     // does not in turn introduce another independently scoped successor.
@@ -19544,10 +19574,45 @@ function successorOccurrence(method: HpsgSign, source: HpsgSynsem, local?: HpsgS
   if (prior.span.end !== action.span.end && (!local?.synsem.valence.instructions ||
       local.span.start !== event.start || local.span.end !== event.end ||
       event.source.start !== local.tokens[0].sourceStart || event.source.end !== action.span.end ||
-      prior.span.end >= event.source.start || action.span.end !== local.tokens[local.tokens.length - 1].sourceEnd))
+      prior.span.end >= event.source.start && !crossesDeclaredNominal() ||
+      action.span.end !== local.tokens[local.tokens.length - 1].sourceEnd))
     return false;
   for (let i = 0; i < prior.args.length; i++) if (prior.args[i] !== action.args[i]) return false;
   return true;
+  function crossesDeclaredNominal(): boolean {
+    // The original Event can finish a registered name through a word that
+    // also opens the recurrence. An opaque continuation cannot extend it.
+    if (!local || !event?.coordination || event.source.end <= prior.span.end) return false;
+    const last = event.daughters[event.daughters.length - 1].nominal;
+    return declaredCompanionNoun(last.argument) && last.end === event.end &&
+      local.tokens[last.start - local.span.start].sourceStart < prior.span.end;
+  }
+}
+
+/** A coordinator inside a registered Object is not a separator between
+ * Actions. Reuse the original Site owner, Event refinement and cadence. */
+function selectedApplicationCompanion(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign,
+  markers: { start: number; end: number }, accept?: HpsgMotherAcceptance): HpsgSign | undefined {
+  const method = left.synsem.head.method, actions = left.synsem.valence.instructionActions;
+  const owner = actions?.length === 1 && actions[0];
+  if (!method?.applicationVerb || !owner || owner.polarity || owner.modality || !selectedActionOwnsMethod(owner, method)) return;
+  if (left.type === "method-sign" && right.type === "site-sign" && right.span.end <= markers.start) {
+    const selected = registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, accept);
+    return selected?.synsem.valence.site?.actionOwner === owner ? selected : undefined;
+  }
+  if (left.synsem.valence.site?.actionOwner !== owner) return;
+  const selection = right.synsem.cont.eventSelections?.[0];
+  if (selection?.coordination && selection.representation === "instruction" &&
+      selection.start <= markers.start && markers.end <= selection.end &&
+      selection.start === right.span.start && selection.end === right.span.end) {
+    const selected = registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, accept);
+    return selected && successorOccurrence(left, selected.synsem, right) ? selected : undefined;
+  }
+  const event = left.synsem.cont.eventSelections?.[0];
+  if (event?.owner === owner && event.coordination && event.representation === "instruction" &&
+      event.start <= markers.start && markers.end <= event.end && event.end === left.span.end &&
+      right.type === "schedule-sign" && right.synsem.valence.temporal?.independentCadence)
+    return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, accept);
 }
 
 /** The selected owner extends past this Site. Do not combine its
@@ -23214,7 +23279,12 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
            isVerbMealState(scalarMealStateAdvice(right.synsem, { ...context, limit: right.span.end })?.arguments?.[0]?.relation))) &&
         (localGroup || (context.clinicalCache.lastLexicalAmountStart ?? -1) < right.tokens[right.tokens.length - 1].sourceEnd);
       const advised = !timed && mealAdvice && measuredActionBeforeEvent(left, selected.source.start);
-      const applied = context.clinicalCache.singleApplication && left.span.start === 0 &&
+      const scope = context.clinicalCache.singleApplication;
+      if (scope && scope !== true && left.span.start === 0 && !left.synsem.head.dose) {
+        const receipt = selectedApplicationCompanion(context, left, right, scope, acceptMother);
+        if (receipt) return receipt;
+      }
+      const applied = scope === true && left.span.start === 0 &&
         left.synsem.head.method?.headClass === "administration" && left.synsem.head.method.applicationVerb &&
         !left.synsem.head.dose && (right.type === "schedule-sign" || right.type === "event-complement-phrase" ||
           right.type === "site-sign" || right.type === "head-marker-phrase" || right.type === "instruction-sign");
