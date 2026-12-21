@@ -10228,22 +10228,30 @@ export function complementaryAdministrationFlow(rate: HpsgSynsem, target: HpsgSy
     (amount.unit === "mL" || amount.unit === "L");
 }
 
-function localMeasureArgument<T extends HpsgConditionInput>(marked: T, owner: HpsgConditionInput, before: boolean): T {
+/** Exact authored separator on the original measured complement. Both
+ * scalar transfer and finalization use its selected edge, not a second
+ * punctuation or rate recognizer. */
+export function localAdministrationMeasureDelimiter(marked: HpsgConditionInput, trailing: boolean): TextRange | undefined {
   const s = marked.synsem, links = s.cont.instructionRelationMarkers;
   if (links?.length !== 1 || !links[0].implicit || links[0].kind !== AdviceRelation.Then ||
-      !administrationMeasure(s)) return marked;
-  const edge = conditionInputToken(marked.tokens, before ? marked.tokens.length - 1 : 0)!, delimiter = links[0].sourceRange;
-  const target = owner.synsem, amount = target.head.dose;
-  const onset = !before && !s.head.dose && !amount && target.valence.relativeInterval &&
-    target.head.schedule?.relativeAdministrationInterval && !target.head.method;
+      !administrationMeasure(s)) return;
+  const edge = conditionInputToken(marked.tokens, trailing ? marked.tokens.length - 1 : 0)!, delimiter = links[0].sourceRange;
   if (edge.sourceStart !== delimiter.start || edge.sourceEnd !== delimiter.end ||
-      edge.original !== "," && edge.original !== ";" || target.cont.utterance) return marked;
-  if (s.head.dose ? !complementaryAdministrationFlow(s, target)
-      : !onset && (!amount || amount.defaulted || amount.attachmentClass === "procedure" ||
-        amount.value === undefined && !amount.range || !target.head.method?.durationValence)) return marked;
+      edge.original !== "," && edge.original !== ";") return;
   const boundary = s.cont.coordinationMarker;
   if (boundary && (!boundary.implicit || boundary.coordination !== "conjunction" ||
-      boundary.sourceRange?.start !== delimiter.start || boundary.sourceRange.end !== delimiter.end)) return marked;
+      boundary.sourceRange?.start !== delimiter.start || boundary.sourceRange.end !== delimiter.end)) return;
+  return delimiter;
+}
+
+function localMeasureArgument<T extends HpsgConditionInput>(marked: T, owner: HpsgConditionInput, before: boolean): T {
+  if (!localAdministrationMeasureDelimiter(marked, before)) return marked;
+  const s = marked.synsem, target = owner.synsem, amount = target.head.dose;
+  const onset = !before && !s.head.dose && !amount && target.valence.relativeInterval &&
+    target.head.schedule?.relativeAdministrationInterval && !target.head.method;
+  if (target.cont.utterance || (s.head.dose ? !complementaryAdministrationFlow(s, target)
+      : !onset && (!amount || amount.defaulted || amount.attachmentClass === "procedure" ||
+        amount.value === undefined && !amount.range || !target.head.method?.durationValence))) return marked;
   return { ...marked, synsem: { ...s, cont: { ...s.cont,
     coordinationMarker: undefined, instructionRelationMarkers: undefined } } };
 }

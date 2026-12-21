@@ -23913,6 +23913,15 @@ function awaitingSignedCoordinator(input: HpsgActiveConstraint): boolean {
     !scalar.scopeOwner && !scalar.directiveScope;
 }
 
+/** A delimited dimensional measure still owes its exact Amount or Method
+ * in scalar composition. It has no independent utterance reading. */
+function awaitingMeasureOwner(input: HpsgActiveConstraint): boolean {
+  const scalar = input as ScalarUnificationConstraint;
+  return scalar.kind === "scalar-unification" &&
+    (scalar.administrationMeasure === "marked" || scalar.administrationMeasure === "trailing-marker" ||
+      scalar.administrationMeasure === "unheaded-amount");
+}
+
 function projectIndependentActions(context: HpsgClauseContext, input: HpsgActiveConstraint, start: number): UtteranceConstraint | null {
   const scalar = input as ScalarUnificationConstraint | GuardedScalarConstraint;
   if (scalar.kind === "scalar-unification" && scalar.scheduledWithAdvice)
@@ -33675,7 +33684,7 @@ export function utteranceCurrentQuery(
     },
     project(producer, active, queryInput, start, end, premises) {
       const query = queryInput as UtteranceCurrentConstraint;
-      if (producer === independentActions && awaitingSignedCoordinator(active)) return undefined;
+      if (producer === independentActions && (awaitingSignedCoordinator(active) || awaitingMeasureOwner(active))) return undefined;
 
       if (producer === independentActions && query.stage === "instruction-text" &&
           query.courseEnd && scalarProcedureSource(active)?.courseResult)
@@ -33706,7 +33715,7 @@ export function utteranceCurrentQuery(
         const source = query.source;
         // A site-relative clause is selected only by the registered
         // Site construction. It has no independent utterance role.
-        if (source.type === "site-relative-clause" || source.administrationMeasure === "marked" ||
+        if (source.type === "site-relative-clause" ||
             source.signedAlternative === "marked" || source.preparedContinuation === "marked" ||
             source.kind === "scalar-unification" && source.indicatedConsequent) return undefined;
         if (source.pendingProcedureAdjunctEnd !== undefined || source.amountOwner ||
@@ -34531,7 +34540,7 @@ export function utterancePhraseRule(
         return registeredNativeDaughter(rule, context, left, right, acceptMother);
     },
     project(context, producer, active, start, end, inputs?: HpsgDaughterProjectionInputs) {
-      if (producer === independentActions && awaitingSignedCoordinator(active)) return undefined;
+      if (producer === independentActions && (awaitingSignedCoordinator(active) || awaitingMeasureOwner(active))) return undefined;
       const scalar = active as ScalarUnificationConstraint | GuardedScalarConstraint;
       if (producer === independentActions && (scalar.kind === "scalar-unification" || scalar.kind === "guarded-scalar") &&
           measuredPreparationRecipient(scalar) && (scalar.traits & SIGN_TRAIT_BITS.site)) {

@@ -11,7 +11,7 @@ import { isFollowUpAction, publishSignedActionContinuations, requiresSharedNegat
 import { registeredNativeDaughter } from "./daughter-relation";
 import { procedureMethodInputConstraint, type ProcedureMethodInputConstraint, type ProcedureAtomConstraint } from "./procedure-method-domains";
 import { procedureMethodRecordIdentity, procedureMethodSourceIdentity } from "./procedure-method-source";
-import { procedureSequencePayload, type ProcedureSequenceOperand, type NativeProcedureSequenceSource,
+import { complementaryAdministrationFlow, procedureSequencePayload, type ProcedureSequenceOperand, type NativeProcedureSequenceSource,
   procedureMethodPayload, procedureEventPayload, nativePreparedTransferSource, markedPreparedTransferSource,
   preparedAdministrationSource, materializePreparedTransferSource, materializeNativeConditionScope,
   nativeScalarSource, composeNativeScalarSource, composeNativeCoordinatedIndication, composeNativeConditionScope, materializeNativeScalarSource,
@@ -22674,6 +22674,9 @@ function independentActionBoundPayload(context: HpsgClauseContext,
         const leftInput = scalarDaughterInput(left), rightInput = scalarDaughterInput(right);
         if (!leftInput || !rightInput)
           throw new TypeError("The declared scalar operation requires its actual semantic source inputs");
+        const measure = left.producing as ScalarUnificationConstraint;
+        if (measure.kind === "scalar-unification" && measure.administrationMeasure === "trailing-marker" &&
+            !complementaryAdministrationFlow(leftInput.synsem, rightInput.synsem)) return;
         const repeatIndication = markedRepeatIndication(rightInput as HpsgSign);
         const selectedRightInput = repeatIndication
           ? { ...rightInput, type: repeatIndication, construction: undefined,
