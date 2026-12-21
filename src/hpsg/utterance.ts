@@ -20246,6 +20246,34 @@ function inheritedEventOwner(value: HpsgUtterance, index: number, selected: Hpsg
   return prior.synsem;
 }
 
+/** Retain the original Amount owner when an exact scheduled Repeat takes
+ * independently scoped advice rather than another medication argument. */
+function inheritedScheduledRepeatOwner(value: HpsgUtterance, index: number,
+  original: HpsgSign, result: HpsgSign, adjunct: HpsgSign, context: HpsgClauseContext) {
+  if (index !== 1 || value.members.length !== 2 || value.pending || value.links.length !== 1 ||
+      adjunct.type !== "utterance-adjunct-phrase" || original.span.end !== adjunct.span.start) return;
+  const [first, repeat] = value.members, incoming = value.links[0];
+  if (first.choice || repeat.choice || incoming.from !== 0 || incoming.to !== 1 ||
+      incoming.condition || incoming.kind !== "sequence" || !incoming.phaseBoundary ||
+      !immediateMeasuredAntecedent(first.synsem)) return;
+  const local = original.synsem, firstHead = first.synsem.head;
+  const site = local.valence.site, actions = local.valence.instructionActions;
+  const action = actions?.length === 1 ? actions[0] : undefined;
+  const cadence = local.valence.temporal?.recurrenceRanges;
+  if (!local.head.dose || local.head.dose !== firstHead.dose || result.synsem.head.dose !== firstHead.dose ||
+      !local.head.method || local.head.method !== firstHead.method || result.synsem.head.method !== firstHead.method ||
+      local.head.schedule !== result.synsem.head.schedule ||
+      !action || !affirmativeSequenceRepeat(action) || !site?.coding?.code || !site.range ||
+      !fixedRepeatInterval(local) || local.valence.prn || cadence?.length !== 1 ||
+      !(site.actionOwner ? selectsCompleteSite(action, site) : !action.args.length &&
+          action.span.end <= cadence[0].start && cadence[0].end <= site.range.start) ||
+      !closed(original, false, first.synsem) || !scopedAdviceAttachment(adjunct, context, true)) return;
+  const realized = local.head.schedule?.sourceRanges?.some(range => range === action.span);
+  const retained = incoming.repeatedAdministration &&
+    selectedActionOrigin(incoming.repeatedAdministration) === selectedActionOrigin(action);
+  return { donor: first.synsem, realized: !!realized || !!retained, site };
+}
+
 /** A single prepared dose can select alternative Events. An elided
  * position borrows the Dose. A projected position has its own Dose
  * and selected Action readings, but retains the same Amount argument
@@ -21387,7 +21415,7 @@ function extendCore(
     const boundEdge = index === edge && (recipientSelection ?? completedCourseEdge ?? selectedCalendar);
     // A proven Event view selects the exact same direct Manner daughter.
     // It is not inherited calendar/schedule or conditional advice.
-    const selected = boundEdge || ((anatomical || linkedAmount) && index !== edge ? inheritCalendarAdjunct(original, adjunct, selectedTargets!, context)
+    let selected = boundEdge || ((anatomical || linkedAmount) && index !== edge ? inheritCalendarAdjunct(original, adjunct, selectedTargets!, context)
       : mealRelation ? refineMealPatternMember(original, adjunct, value.mealPattern!, mealRelation, context, headSide)
       : scope(original, adjunct, context, headSide, selectedTargets, unresolved, incompatible,
           !!continuation, mannerStart === undefined && index !== warningOwner, requiredHead, true));
@@ -21395,7 +21423,21 @@ function extendCore(
     if (!(index === edge && recipientSelection)) {
       const owner = index === edge && index > 0 && headSide === "left" && !selected.synsem.valence.instructionActions?.length
         ? inheritedEventOwner(value, index, selected, adjunct) : undefined;
-      if (!closed(selected, false, index === edge && preparedOwner ? preparedOwner : owner) || patternHead && !selectedDirectiveClosure(selected).closed) return undefined;
+      const repeatBoundary = context.clinicalCache.repeatDaughters?.siteFollowUpBoundaries?.has(adjunct.span.start);
+      const repeatOwner = index === edge && headSide === "left" && localAdvice && !owner && repeatBoundary
+        ? inheritedScheduledRepeatOwner(value, index, original, selected, adjunct, context) : undefined;
+      if (repeatOwner) {
+        // Closing only the separate Advice does not renew a previously
+        // settled Repeat or reclassify its already selected recipient.
+        const before = repeatOwner.site, synsem = selected.synsem, after = synsem.valence.site;
+        if (!repeatOwner.realized || !after || before.range !== after.range || !codingEquivalent(before.coding, after.coding) ||
+            (before.actionOwner && selectedActionOrigin(before.actionOwner)) !==
+            (after.actionOwner && selectedActionOrigin(after.actionOwner))) return undefined;
+        if (before.attachmentClass !== after.attachmentClass) selected = memberWithSynsem(selected,
+          { ...synsem, valence: { ...synsem.valence, site: { ...after, attachmentClass: before.attachmentClass } } });
+      }
+      if (!closed(selected, false, index === edge && preparedOwner ? preparedOwner : owner ?? repeatOwner?.donor) ||
+          patternHead && !selectedDirectiveClosure(selected).closed) return undefined;
       if (owner) extendedTime = true;
     }
     if (splitRepeatTime(selected, context)) return undefined;
@@ -27933,6 +27975,15 @@ function conditionalLinkObservation(sign: HpsgSign): ConditionalLinkObservation 
   return { stage: "conditional-link", pending,
     key: "utterance-conditional-link:" + pending.condition.relation + ":" + pending.sourceRange.start + ":" + pending.sourceRange.end };
 }
+/** Exact original undosed Site/Interval receiver, before and after Then. */
+interface AnatomicalRepeatReceiving extends HpsgActiveConstraint {
+  readonly stage: "anatomical-repeat-recipient";
+  readonly start: number;
+  readonly end: number;
+  readonly openSite?: string;
+  readonly pending?: NonNullable<HpsgUtterance["pending"]>;
+}
+
 interface MeasuredRepeatObservation extends HpsgActiveConstraint {
   readonly stage: "measured-repeat";
   readonly source: ScalarUnificationConstraint | GuardedScalarConstraint;
@@ -28017,6 +28068,19 @@ function repeatPhaseObservation(context: HpsgClauseContext, active: HpsgActiveCo
   left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint,
   split: number, end: number) {
   const state = active as UtteranceConstraint | undefined;
+  if (state?.kind === "utterance" && right.stage === "anatomical-repeat-recipient" && right.end === end) {
+    if (state.members === 1 && state.pending?.kind === "sequence" && !state.pending.implicit &&
+        !state.pending.condition && left.stage === "sequence-marker" && !right.pending &&
+        left.pending.sourceRange === state.pending.sourceRange && right.start === split)
+      return { ...right, pending: state.pending, key: right.key + ":then:" + state.pending.sourceRange.start };
+    const donor = left.stage === "scalar-source" ? left.receiving : undefined;
+    if (state.members === 2 && !state.pending && right.pending && !right.pending.condition && !right.openSite &&
+        left.stage === "scalar-source" && left.source.immediate && donor?.kind === "scalar-administration" &&
+        donor.directiveClosed && donor.doseRange && !donor.guarded &&
+        right.pending.sourceRange.start === context.tokens[split].sourceStart)
+      return { stage: "closed-directive-pair" as const, hasAmountSource: true as const, memberCount: 2,
+        closedPhaseEnd: context.tokens[end - 1].sourceEnd, key: "closed-directive-pair:site-repeat:" + end };
+  }
   if (state?.kind === "utterance" && !state.pending && state.members === 2 &&
       left.stage === "measured-repeat" && attachedMeasuredMember(left.source) &&
       right.stage === "pending-scalars" && right.marker.stage === "alternative-marker" &&
@@ -28520,7 +28584,7 @@ function selectedCalendarScopeObservation(active: HpsgActiveConstraint | undefin
     return { stage: "selected-calendar-scope", key: source.key, closedMembers: source.pending ? undefined : source.members };
 }
 
-export type UtteranceCurrent = DetachedCourseObservation | MeasuredSiteObligation | SharedEventPositions | RegimenAdjustmentObservation | OrderedMeasureObservation | SelectedCalendarScopeObservation | ConditionalLinkObservation | InstructionTextObservation | ClosedProceduralConjunct | ClosedDirectivePair | OpenAlternativePair | DetachedAmountObservation | PostposedLimitObservation | ClosedPostposedLimit | MarkedDirectiveObservation | TerminalDirectiveObservation | MeasuredRepeatObservation | ProcedureMaterialObservation | OpenPreparedRecipient | ProcedureProgramObservation | UtteranceTimeAttachment |
+export type UtteranceCurrent = DetachedCourseObservation | MeasuredSiteObligation | SharedEventPositions | RegimenAdjustmentObservation | OrderedMeasureObservation | SelectedCalendarScopeObservation | ConditionalLinkObservation | InstructionTextObservation | ClosedProceduralConjunct | ClosedDirectivePair | OpenAlternativePair | DetachedAmountObservation | PostposedLimitObservation | ClosedPostposedLimit | MarkedDirectiveObservation | TerminalDirectiveObservation | MeasuredRepeatObservation | AnatomicalRepeatReceiving | ProcedureMaterialObservation | OpenPreparedRecipient | ProcedureProgramObservation | UtteranceTimeAttachment |
   UtteranceSourceCurrent | UtteranceMarkedSourceCurrent | UtteranceSequenceCurrent | UtteranceImplicitThenCurrent | UtteranceDelimiterCurrent | UtterancePendingCurrent | UtteranceAmountCurrent |
   UtteranceTimeMarkerCurrent | UtteranceBoundAmountCurrent | UtteranceScalarsCurrent | UtterancePendingScalarsCurrent |
   UtteranceScopedScalarsCurrent | UtterancePendingScopedScalarsCurrent | UtteranceScalarSourceCurrent | UtteranceScopePredicateCurrent | UtterancePendingTimeCurrent | UtteranceBoundTimeChoice | OpenMeasuredPhase;
@@ -28637,7 +28701,7 @@ interface UtteranceScopePredicateQuery extends HpsgActiveConstraint {
   readonly receiving: ScalarScopeReceivingRead;
 }
 
-export type UtteranceCurrentConstraint = DetachedCourseObservation | MeasuredSiteObligation | SharedEventPositions | RegimenAdjustmentObservation | OrderedMeasureObservation | SelectedCalendarScopeObservation | ConditionalLinkObservation | InstructionTextObservation | ClosedProceduralConjunct | ClosedDirectivePair | OpenAlternativePair | DetachedAmountObservation | PostposedLimitObservation | ClosedPostposedLimit | MarkedDirectiveObservation | TerminalDirectiveObservation | MeasuredRepeatObservation | ProcedureMaterialObservation | OpenPreparedRecipient | ProcedureProgramObservation | UtteranceTimeAttachmentQuery |
+export type UtteranceCurrentConstraint = DetachedCourseObservation | MeasuredSiteObligation | SharedEventPositions | RegimenAdjustmentObservation | OrderedMeasureObservation | SelectedCalendarScopeObservation | ConditionalLinkObservation | InstructionTextObservation | ClosedProceduralConjunct | ClosedDirectivePair | OpenAlternativePair | DetachedAmountObservation | PostposedLimitObservation | ClosedPostposedLimit | MarkedDirectiveObservation | TerminalDirectiveObservation | MeasuredRepeatObservation | AnatomicalRepeatReceiving | ProcedureMaterialObservation | OpenPreparedRecipient | ProcedureProgramObservation | UtteranceTimeAttachmentQuery |
   UtteranceSourceQuery | UtteranceMarkedSourceQuery | UtteranceSequenceQuery | UtteranceImplicitThenQuery | UtteranceDelimiterQuery | UtterancePendingQuery | UtteranceScalarsQuery |
   UtteranceTimeMarkerQuery | UtterancePendingScalarsQuery | UtteranceBoundAmountQuery |
   UtteranceScopedScalarsQuery | UtterancePendingScopedScalarsQuery | UtteranceScalarSourceQuery | UtteranceScopePredicateQuery | UtterancePendingTimeQuery | UtteranceBoundTimeChoiceQuery | OpenMeasuredPhaseQuery;
@@ -33836,6 +33900,22 @@ export function utteranceCurrentQuery(
         const current = source && measuredRepeatObservation(source);
         if (current) return current;
       }
+      if (repeat?.siteFollowUpBoundaries?.has(sign.span.end) &&
+          sign.synsem.valence.site?.routeHint === repeat.routes?.get(sign.span.start)) {
+        const repeat = recipientRepeatFragment(sign);
+        if (repeat && sign.synsem.valence.instructionActions?.length === 1 && eligibleRepeatRecipient(repeat, context))
+          return { stage: "anatomical-repeat-recipient", start: sign.span.start, end: sign.span.end,
+            key: "anatomical-repeat-recipient:" + sign.span.start + ":" + sign.span.end };
+      }
+      if (route && repeat?.siteFollowUpStarts?.has(sign.span.end) && repeat.terminalSites?.get(sign.span.end) === route &&
+          !sign.synsem.valence.site && !sign.synsem.head.method && !sign.synsem.head.dose &&
+          !sign.synsem.valence.prn && !sign.synsem.cont.utterance && fixedRepeatInterval(sign.synsem)) {
+        const action = sign.synsem.valence.instructionActions;
+        if (action?.length === 1 && !action[0].args.length && affirmativeSequenceRepeat(action[0]) &&
+            eligibleRepeatRecipient(action[0], context) && closed(sign))
+          return { stage: "anatomical-repeat-recipient", start: sign.span.start, end: sign.span.end,
+            openSite: route, key: "anatomical-repeat-recipient:" + sign.span.start + ":" + sign.span.end + ":site:" + route };
+      }
       const course = selectedDetachedCourse(sign, context);
       if (course) return { stage: "detached-course", course, key: "detached-course:" + course.start + ":" + course.end };
       const site = sign.synsem.valence.site;
@@ -34068,7 +34148,8 @@ export function utteranceCurrentQuery(
       if (current.stage === "closed-postposed-limit" || current.stage === "measured-site-obligation" || current.stage === "detached-course") return current;
       if (current.stage === "shared-event-positions" || current.stage === "regimen-adjustment" || current.stage === "ordered-measure-owner" || current.stage === "selected-calendar-scope" || current.stage === "conditional-link" || current.stage === "instruction-text" || current.stage === "closed-directive-pair" || current.stage === "open-alternative-pair" ||
           current.stage === "detached-amount" || current.stage === "postposed-limit" || current.stage === "terminal-directive-observation" || current.stage === "marked-directive-observation" ||
-          current.stage === "recipient" || current.stage === "procedure-program-observation" || current.stage === "procedure-material-observation" || current.stage === "measured-repeat") return current;
+          current.stage === "recipient" || current.stage === "procedure-program-observation" || current.stage === "procedure-material-observation" || current.stage === "measured-repeat" ||
+          current.stage === "anatomical-repeat-recipient") return current;
       if (current.stage === "measured-time-continuation" || current.stage === "positioned-measured-tail" || current.stage === "postposed-time" || current.stage === "unmeasured-time" || current.stage === "unmeasured-time-pair" || current.stage === "recipient-marker" || current.stage === "recipient-predicate") return timeAttachmentQuery(current);
       if (current.stage === "implicit-delimiter")
         return { ...current, key: "utterance-current-delimiter:" + current.end };
@@ -34851,6 +34932,8 @@ export function utteranceCurrentQuery(
           return state;
         if (query.stage === "selected-calendar-scope" && state.selectedCalendarScope && query.key === state.key)
           return state;
+        if (query.stage === "anatomical-repeat-recipient" && state.members === 1 && query.pending &&
+            equalStructuredValues(state.pending, query.pending)) return state;
         if (query.stage === "closed-procedural-conjunct" && query.pending && state.members === 1 &&
             equalStructuredValues(state.pending, query.pending)) return state;
         if ((query.stage === "closed-directive-pair" || query.stage === "open-alternative-pair") &&

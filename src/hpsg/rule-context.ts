@@ -328,6 +328,9 @@ export interface HpsgClauseContext extends HpsgChartContext {
       readonly siteCadences?: ReadonlySet<number>;
       readonly siteChoiceEnds?: ReadonlySet<number>;
       readonly siteChoiceStarts?: ReadonlySet<number>;
+      /** Positive follow-up after the exact independently closed Site/Interval boundary. */
+      readonly siteFollowUpBoundaries?: ReadonlyMap<number, number>;
+      readonly siteFollowUpStarts?: ReadonlySet<number>;
     };
     /** Initial Repeat heads and those after PRN or a clause boundary. */
     localRepeatHeads?: Set<number>;

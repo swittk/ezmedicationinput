@@ -20112,6 +20112,40 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       return true;
     }
     let repeatTerminalSites: Map<number, string | false> | undefined;
+    let repeatSiteFollowUpBoundaries: Map<number, number> | undefined;
+    let repeatSiteFollowUpStarts: Set<number> | undefined;
+    let rejectedSiteFollowUps: Set<number> | undefined;
+    function repeatSiteFollowUp(end: number): boolean {
+      if (repeatSiteFollowUpBoundaries?.has(end)) return true;
+      if (rejectedSiteFollowUps?.has(end)) return false;
+      (rejectedSiteFollowUps ??= new Set()).add(end);
+      // The existing independent delimiter and actual local guarded Action
+      // delimit this lexical candidate, not a different interpretation of the Repeat.
+      if (end >= context.limit || !isSentenceBoundaryChar(context.state.input, context.tokens[end].sourceStart)) return false;
+      for (const { sign, agendaIndex } of starting(end) ?? []) {
+        if (agendaIndex >= limit) break;
+        if (!sign || !terminalDelimiter(sign) || sign.synsem.cont.coordinationMarker || sign.span.end !== end + 1) continue;
+        const next = sign.span.end;
+        for (const { sign: body, agendaIndex: bodyIndex } of starting(next) ?? []) {
+          if (bodyIndex >= limit) break;
+          const f = body?.synsem.valence.instructionActions?.[0];
+          if (body?.type !== "instruction-sign" || body.synsem.valence.instructionActions?.length !== 1 ||
+              !f || f.predicate.semanticClass !== "communicate" || f.polarity || f.modality ||
+              f.span.start !== context.tokens[next].sourceStart ||
+              f.span.end !== context.tokens[body.span.end - 1].sourceEnd) continue;
+          for (const { sign: guard, agendaIndex: guardIndex } of starting(body.span.end) ?? []) {
+            if (guardIndex >= limit) break;
+            if (!guard || !terminalRepeat(guard.span.end) || !scopePredicateConstraint(guard)?.clinical ||
+                guard.synsem.valence.instructionCondition?.prnReading) continue;
+            const selected = registeredNativeDaughter(UNIFY_ADJACENT, context, body, guard);
+            if (!selected || scopedAdviceAttachment(selected, context, true) !== "independent") continue;
+            (repeatSiteFollowUpBoundaries ??= new Map()).set(end, next);
+            return true;
+          }
+        }
+      }
+      return false;
+    }
     let repeatImmediateRoutes: Map<number, string> | undefined;
     let repeatAmount: TextRange | undefined, conflictingRepeatAmount = false, indicatedRepeatSource = false;
     let repeatSourceRoute: string | undefined, conflictingRepeatRoute = false;
@@ -20229,8 +20263,10 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         const repeatSite = observeRepeat && sign?.type === "site-sign" ? sign.synsem.valence.site : undefined;
         if (repeatSite?.routeHint && repeatSite.coding?.code) {
           const siteChoice = successors?.size && sign && repeatSiteChoiceAfter(sign.span.end);
+          const siteFollowUp = successors?.size && sign && repeatSiteFollowUp(sign.span.end);
           if (siteChoice) (repeatSiteChoiceStarts ??= new Set()).add(start);
-          if (successors?.size && sign && (sign.span.end === context.limit || siteChoice)) {
+          if (siteFollowUp) (repeatSiteFollowUpStarts ??= new Set()).add(start);
+          if (successors?.size && sign && (sign.span.end === context.limit || siteChoice || siteFollowUp)) {
             const sites = repeatTerminalSites ??= new Map();
             const previous = sites.get(start);
             sites.set(start, previous === undefined || previous === repeatSite.routeHint ? repeatSite.routeHint : false);
@@ -20269,7 +20305,10 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
               break;
             }
           }
-          if (closed) (repeatSiteCadences ??= new Set()).add(start);
+          if (closed) {
+            repeatSiteFollowUp(sign.span.end);
+            (repeatSiteCadences ??= new Set()).add(start);
+          }
         }
         // Register a qualified advice extent only when the actual lexical
         // governor and its own nominal satisfy the original Event equation.
@@ -20496,7 +20535,9 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       terminalSites: repeatTerminalSites,
       siteCadences: repeatSiteCadences,
       siteChoiceEnds: repeatSiteChoiceEnds,
-      siteChoiceStarts: repeatSiteChoiceStarts
+      siteChoiceStarts: repeatSiteChoiceStarts,
+      siteFollowUpBoundaries: repeatSiteFollowUpBoundaries,
+      siteFollowUpStarts: repeatSiteFollowUpStarts
     } : undefined;
     context.clinicalCache.localRepeatHeads = repeatHeads;
     context.clinicalCache.localProceduralRepeatNeeds = localProceduralRepeatNeeds;
@@ -25838,7 +25879,8 @@ function selectedRepeatDaughter(context: HpsgClauseContext, left: HpsgSign, righ
   const site = value.valence.site, target = adjacent.valence.site;
   // Site before Time and Time before Site keep the same authored Action.
   // Only the original Utterance may fill an omitted Amount.
-  const closesLocalSite = end === context.limit || receipt.siteChoiceEnds?.has(end) === true;
+  const closesLocalSite = end === context.limit || receipt.siteChoiceEnds?.has(end) === true ||
+    receipt.siteFollowUpBoundaries?.has(end) === true;
   if (site) return site.routeHint === route && site.actionOwner === action && selectsCompleteSite(action, site) &&
     closesLocalSite && !!procedureRecurrence(adjacent);
   if (target?.routeHint === route && selectsCompleteSite(action, target) &&

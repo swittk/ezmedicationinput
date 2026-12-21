@@ -7318,7 +7318,9 @@ function originalProcedureRecipient(sign: HpsgSign, context?: HpsgClauseContext)
   // The same lexical imperative can sit inside a longer permission. Only
   // the affirmative recipient at its actual registered guard may open this port.
   const counsel = action && mealCounselAction(action) && conditionalDirectiveBoundaryAt(context, sign.span.start);
-  const modal = action && (guardedRepeat || scopedModalAdvice(action) || counsel) && action;
+  const localFollowUp = action && action.predicate.semanticClass === "communicate" && !action.polarity && !action.modality &&
+    context.clinicalCache.repeatDaughters?.siteFollowUpBoundaries?.get(sign.span.start - 1) === sign.span.start;
+  const modal = action && (guardedRepeat || scopedModalAdvice(action) || counsel || localFollowUp) && action;
   const endSource = sign.tokens[sign.tokens.length - 1]?.sourceEnd;
   const headAction = sign.type === "instruction-sign" && modal &&
     modal.span.start === sign.tokens[0]?.sourceStart && modal;
@@ -7326,12 +7328,12 @@ function originalProcedureRecipient(sign: HpsgSign, context?: HpsgClauseContext)
   // Action ineligible for the original predicate. Open complements still
   // use their own receiving operations below.
   const lexicalAdvice = headAction && headAction.span.end === endSource && selectedDirectiveClosure(sign).closed;
-  const bareAdvice = lexicalAdvice && !headAction.args.length;
+  const bareAdvice = lexicalAdvice && !headAction.args.length && !localFollowUp;
   const selectedDirective = valence.instructionDirectives?.[0];
   const lexicalFollowUp = lexicalAdvice && isFollowUpAction(headAction) && selectedDirective?.explicit &&
     selectedDirective.frame === headAction && !selectedDirective.dependent && !selectedDirective.complementRelation &&
     sign.span.start > 0 && conditionalDirectiveBoundaryAt(context, sign.span.start - 1);
-  const ownSafetyAdvice = lexicalAdvice && (guardedRepeat || counsel || permissiveSafetyAdvice(headAction)) && closedOperand(sign) &&
+  const ownSafetyAdvice = lexicalAdvice && (guardedRepeat || counsel || localFollowUp || permissiveSafetyAdvice(headAction)) && closedOperand(sign) &&
     !valence.instructionWithholding?.length && !valence.instructionReferences?.length &&
     !selectedActionDoseArgument(headAction);
   // A lexical Action may nominate its Time before the Event daughter arrives.
