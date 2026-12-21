@@ -12881,17 +12881,31 @@ export function warningRepeatAdjuncts(
       value.valence.instructionConditionAntecedents?.some(d => d.frames.indexOf(owner) >= 0)) return value;
   const directive = value.valence.instructionDirectives?.find(d => d.frame === owner && !d.dependent);
   if (!directive) return value;
-  const existing = directive.complementSource;
   const countDaughter = temporal?.constraints?.length === 1 ? temporal.constraints[0] : undefined;
+  const [object, localCadence] = owner.args;
+  const warning = actions[i - 1];
+  // The original marked Repeat can already own its cadence after its
+  // exact direct Object. Its separate Count then uses the same registered
+  // Time recipient, not the outer administration schedule.
+  const markedCadence = !directive.complementSource && !dose && !method && !prn && !!countDaughter &&
+    object?.role === AdviceArgumentRole.Object && object.span && directRepeatNominal(owner) === object &&
+    localCadence?.span && isCadenceArgument(localCadence) && object.span.end <= localCadence.span.start &&
+    value.cont.instructionRelations?.some(link => link.kind === AdviceRelation.Then && !link.implicit &&
+      link.from.action && selectedActionOrigin(link.from.action) === selectedActionOrigin(warning) &&
+      link.to.action && selectedActionOrigin(link.to.action) === selectedActionOrigin(owner) &&
+      warning.span.end <= link.sourceRange.start && link.sourceRange.end <= directive.head.start)
+    ? localCadence : undefined;
+  const existing = directive.complementSource ?? markedCadence?.span;
+  const cadenceIndex = markedCadence ? 1 : 0;
   // An occurrence bound can bind directly to a previously selected Time.
   // Keep the very same constraint and its selected argument in that order.
   const attached = existing && !schedule && !prn && countDaughter?.selectedScope === "procedure" &&
-    countDaughter.owner === owner && owner.args.length === 2 && owner.args[1] === countDaughter.argument &&
+    countDaughter.owner === owner && owner.args.length === cadenceIndex + 2 && owner.args[cadenceIndex + 1] === countDaughter.argument &&
     countDaughter.sourceRange.end === owner.span.end && countDaughter.argument?.span?.start === countDaughter.sourceRange.start &&
     countDaughter.argument.span.end === owner.span.end && !countDaughter.argument.quantity ? countDaughter : undefined;
-  if (existing && (!attached && (existing.end !== owner.span.end || owner.args.length !== 1) ||
-      !isCadenceArgument(owner.args[0]) || owner.args[0].span?.start !== existing.start ||
-      owner.args[0].span.end !== existing.end)) return value;
+  if (existing && (!attached && (existing.end !== owner.span.end || owner.args.length !== cadenceIndex + 1) ||
+      !isCadenceArgument(owner.args[cadenceIndex]) || owner.args[cadenceIndex].span?.start !== existing.start ||
+      owner.args[cadenceIndex].span.end !== existing.end)) return value;
 
   const measuredNominal = noExternalRepeatAntecedent && !existing && countDaughter
     ? unboundWarningRepeatObject(value, actions[i - 1], owner) : undefined;

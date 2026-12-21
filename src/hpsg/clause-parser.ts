@@ -22,7 +22,7 @@ import { complementaryAdministrationFlow, procedureSequencePayload, type Procedu
   type ProcedureMethodInputSource, type BoundProcedureMethodSource, type ProcedureEventInputSource, type BoundProcedureEventSource } from "./unification";
 import { ownsAdministrationNote, scalarMealStateAdvice, procedureEventInputConstraint, type IndependentActionConstraint,
   type PreparedTransferConstraint, type ProcedureEventInputConstraint,
-  type ImplicitThenConstraint, type PredicateBoundaryConstraint, type PreparedConjunctionConstraint, type ScalarUnificationConstraint, type ScalarScopeConstraint, boundProcedureAdvice, positionedWithholdRenderingWitness, selectedEventTimeIdentity, timeArgumentIdentity, hasSelectedQualifiedProduct, governedOpaqueArgument, qualifiedMaterialManner, selectedLocalArgumentOperand, closedInstructionEvent, scalarScopeReceivingRoles, scalarUnificationConstraint, scopePredicateConstraint, scopedLocalCoverage } from "./guarded-directive-domains";
+  type ImplicitThenConstraint, type PredicateBoundaryConstraint, type PreparedConjunctionConstraint, type ScalarUnificationConstraint, type ScalarScopeConstraint, boundProcedureAdvice, positionedWithholdRenderingWitness, selectedEventTimeIdentity, timeArgumentIdentity, hasSelectedQualifiedProduct, governedOpaqueArgument, qualifiedMaterialManner, selectedLocalArgumentOperand, closedInstructionEvent, scalarScopeReceivingRoles, scalarUnificationConstraint, scopePredicateConstraint, scopedLocalCoverage, closedSignedFiniteRepeatOpening } from "./guarded-directive-domains";
 import type { HpsgMotherAcceptance, HpsgNativePayload, HpsgDaughterPorts, HpsgPhraseRule } from "./signature";
 import { evidenceLength, evidenceAt } from "./evidence-history";
 import { canonicalSource, foldPhaseRow, JoinedVector, nativeSourceIdentity, nativeSourceMeaning, sourceFirst, sourceLast, SourceCursor, type PhaseList, type SourceVector } from "./source-history";
@@ -19232,7 +19232,40 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     if (successors && scopedSuccessors)
       for (const end of scopedSuccessors) successors.add(end);
     context.clinicalCache.immediateSuccessors = successors;
-    context.clinicalCache.repeatDaughters = repeatProcedureAlternatives || repeatImmediateRoutes || explicitElapsedNominals ? {
+    let closedSignedFiniteStart: number | undefined;
+    if (repeatHeads) {
+      signed: for (const { sign: warning, agendaIndex } of starting(0) ?? []) {
+        if (agendaIndex >= limit) break;
+        if (!warning?.synsem.valence.instructionActions?.some(action => action.polarity === AdvicePolarity.Negate)) continue;
+        for (const { sign: guard, agendaIndex: guardOrder } of starting(warning.span.end) ?? []) {
+          if (guardOrder >= limit) break;
+          if (!guard?.synsem.valence.instructionCondition?.predicate) continue;
+          for (const { sign: marker, agendaIndex: markerOrder } of starting(guard.span.end) ?? []) {
+            if (markerOrder >= limit) break;
+            if (marker?.type !== "connector-sign" || !repeatHeads.has(marker.span.end) ||
+                !marker.synsem.cont.instructionRelationMarkers?.some(link => link.kind === AdviceRelation.Then && !link.implicit)) continue;
+            if (closedSignedFiniteStart === marker.span.end) break;
+            // The same original scope ports must close on these two
+            // exact daughters. An earlier affirmative clause cannot
+            // open this terminal local-Repeat-only demand.
+            const original = UNIFY_ADJACENT.restricted;
+            const target = original?.classify(context, warning, agendaIndex);
+            const predicate = original?.classify(context, guard, guardOrder);
+            if (!target || !predicate || !original || !closedSignedFiniteRepeatOpening(original.compose(
+              context, target, predicate, warning.span.start, guard.span.start, guard.span.end))) continue;
+            if (!registeredNativeDaughter(UNIFY_ADJACENT, context, warning, guard)) continue;
+            if (closedSignedFiniteStart !== undefined && closedSignedFiniteStart !== marker.span.end) {
+              closedSignedFiniteStart = undefined;
+              break signed;
+            }
+            closedSignedFiniteStart = marker.span.end;
+            break;
+          }
+        }
+      }
+    }
+    context.clinicalCache.repeatDaughters = repeatProcedureAlternatives || repeatImmediateRoutes || explicitElapsedNominals || closedSignedFiniteStart !== undefined ? {
+      closedSignedFiniteStart,
       procedureAlternatives: repeatProcedureAlternatives,
       elapsedAlternativeStarts,
       explicitElapsedNominals,

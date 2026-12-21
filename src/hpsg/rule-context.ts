@@ -309,6 +309,8 @@ export interface HpsgClauseContext extends HpsgChartContext {
     immediateSuccessors?: Set<number>;
     /** Source-local receipts for the original Repeat's outstanding daughters. */
     repeatDaughters?: {
+      /** Original terminal Repeat recipient of the complete signed opening. */
+      readonly closedSignedFiniteStart?: number;
       /** OR markers followed by their complete local procedure operand. */
       readonly procedureAlternatives?: ReadonlySet<number>;
       /** Typed relative-Time daughters ending at a complete procedural OR. */

@@ -7864,14 +7864,28 @@ function closedPostposedProhibition(value: IndependentActionInput):
     value.pendingStart === undefined && value.pendingEnd === undefined;
 }
 
+export function closedSignedFiniteRepeatOpening(source: HpsgActiveConstraint | undefined): boolean {
+  return !!source && closedPostposedProhibition(source as IndependentActionInput);
+}
+
+const localMeasuredRepeat = RepeatFields.Head | RepeatFields.MeasuredObject |
+  RepeatFields.ScalarNominal | RepeatFields.Cadence;
+const localMeasuredRepeatCount = localMeasuredRepeat | RepeatFields.Count;
+
+function markedWarningCount(value: IndependentActionInput): boolean {
+  return value.kind === "scalar-unification" && value.type === "head-marker-phrase" &&
+    value.repeatSlots === (localMeasuredRepeatCount | RepeatFields.Marked | RepeatFields.Sequence);
+}
+
 function closedWarningSequel(value: IndependentActionInput):
-  value is ScalarUnificationConstraint & { type: "clause-sign"; members: 1 } {
-  if (value.kind !== "scalar-unification" || value.members !== 1 || value.type !== "clause-sign" ||
+  value is ScalarUnificationConstraint & { type: "clause-sign" | "head-marker-phrase"; members: 1 } {
+  if (value.kind !== "scalar-unification" || value.members !== 1 ||
       value.preparationBinding || value.schedule || value.prn ||
       value.pendingStart !== undefined || value.pendingEnd !== undefined ||
-      value.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS.marked)) return false;
-  return !value.directiveScope && !value.signedNegative &&
-    value.repeatSlots === (RepeatFields.Head | RepeatFields.MeasuredObject | RepeatFields.ScalarNominal | RepeatFields.Cadence);
+      value.traits & SIGN_TRAIT_BITS.dose || value.directiveScope || value.signedNegative) return false;
+  return value.type === "clause-sign" && !(value.traits & SIGN_TRAIT_BITS.marked) &&
+    (value.repeatSlots === localMeasuredRepeat || value.repeatSlots === localMeasuredRepeatCount) ||
+    !!(value.traits & SIGN_TRAIT_BITS.marked) && markedWarningCount(value);
 }
 
 /** The registered short predicate stays on its selected prohibition.
@@ -8540,7 +8554,7 @@ function repeatChoiceLink(context: HpsgClauseContext, at: number): boolean {
   return at < context.limit && coordinationConnectorKind(normalizeTokenLower(context.tokens[at])) === "disjunction";
 }
 
-function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, context: HpsgClauseContext, rightEnd: number): ScalarUnificationConstraint | GuardedScalarConstraint | undefined {
+function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, context: HpsgClauseContext, rightEnd: number, start?: number): ScalarUnificationConstraint | GuardedScalarConstraint | undefined {
   const end = context.tokens[rightEnd - 1].sourceEnd, terminal = rightEnd === context.limit;
   const fronted = a.kind === "scope-predicate";
   const predicate = fronted ? a : b;
@@ -8587,7 +8601,8 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
       !(b.repeatSlots & RepeatFields.Marked) && (!(b.repeatSlots & RepeatFields.OpenAmount) ||
         a.kind === "predicate-boundary" && b.repeatSlots & RepeatFields.SelectedObject)) {
     const width = a.kind === "predicate-boundary" || a.kind === "conjunction-marker" && b.repeatSlots & RepeatFields.Antecedent
-      ? a.sourceWidth : sequence?.relation === AdviceRelation.Then && b.repeatSlots & RepeatFields.Antecedent
+      ? a.sourceWidth : sequence?.relation === AdviceRelation.Then && (b.repeatSlots & RepeatFields.Antecedent ||
+          !sequence.implicit && b.repeatSlots === localMeasuredRepeatCount && closedWarningSequel(b))
         ? sequence.spanEnd - sequence.spanStart : undefined;
     if (width !== undefined) return repeatState(scalarConstraint("head-marker-phrase", b.traits | SIGN_TRAIT_BITS.marked,
       false, false, b.prn, false, b.clause, b.members, a.owned + b.owned, false, width + b.sourceWidth, false),
@@ -8690,9 +8705,11 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
   // The original measured lexical Object can own its adjacent recurrence
   // without becoming an administered Amount. Its separate Dose reading is
   // still an alternative, and an affirmative predecessor keeps its port.
-  const localNominalCadence = (a.repeatSlots === (RepeatFields.Head | RepeatFields.OpenAmount |
-    RepeatFields.MeasuredObject | RepeatFields.ScalarNominal)) &&
-    fields === RepeatFields.Cadence && b.type === "schedule-sign";
+  const localNominalCadence = b.type === "schedule-sign" &&
+    (a.repeatSlots === (RepeatFields.Head | RepeatFields.OpenAmount | RepeatFields.MeasuredObject | RepeatFields.ScalarNominal) &&
+      fields === RepeatFields.Cadence || a.repeatSlots === localMeasuredRepeat && fields === RepeatFields.Count &&
+        start !== undefined && context.clinicalCache.repeatDaughters?.closedSignedFiniteStart === start &&
+        (terminal || rightEnd + 1 === context.limit && afterSentenceBoundary(context, rightEnd + 1)));
   if (a.repeatSlots && (repeatRecipient(a.repeatSlots, a.traits) || initial || localNominalCadence || modalCadence || choice && fields === RepeatFields.Cadence) &&
       (choice || nominalModifier || bareMeasuredEvent || pendingMeasuredEvent || a.repeatSlots & RepeatFields.Event &&
         (fields === RepeatFields.Cadence || fields === (RepeatFields.Cadence | RepeatFields.Course)) ||
@@ -9357,7 +9374,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       left: slots === RepeatFields.SelectAmount || slots === standaloneElapsedNominal || slots === RepeatFields.Measured || slots & RepeatFields.Head && !(slots & RepeatFields.Marked)
             ? RepeatModifier | DirectiveConjunctLeft : 0,
       right: !(slots & RepeatFields.Head) ? 0 : slots & RepeatFields.Marked
-            ? RepeatAnchor | (completeModalObjectRepeat(state, slots) ? ScheduledDirectiveRecipient : 0)
+            ? RepeatAnchor | (completeModalObjectRepeat(state, slots) || closedWarningSequel(state) ? ScheduledDirectiveRecipient : 0)
             : RepeatMarker | (closedWarningSequel(state) ? ScheduledDirectiveRecipient : 0) | (elapsedRepeatPeer(state) ? DirectiveMarkerFromRight : 0) |
               (dependentRepeat(slots) ? RepeatAnchor : 0) |
               (state.kind === "scalar-unification" && repeatPredicateReceiver(slots, true, state.traits) ? RepeatPredicateRole : 0)
@@ -9950,7 +9967,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
            a.kind === "scalar-unification" && a.immediate)) return repeatJoin(a, b.scalar, context, end);
       // Only the terminally closed local body can detach its exact
       // recurrence from a possible following Count, Course or qualifier.
-      if (end === context.limit || end + 1 === context.limit && afterSentenceBoundary(context, end + 1)) {
+      if ((!markedWarningCount(b) || !start) &&
+          (end === context.limit || end + 1 === context.limit && afterSentenceBoundary(context, end + 1))) {
         const signedSequence = composeClosedSignedSequence(a, b);
         if (signedSequence) return signedSequence;
       }
@@ -9962,7 +9980,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             a.repeatNominal.end === b.repeatNominal.end &&
             !b.members && b.schedule && !b.prn && !b.directiveScope)
           return composeScalarUnificationConstraint(a, b, context.tokens[start].sourceStart, context.tokens[end - 1].sourceEnd);
-        return repeatJoin(a, b, context, end);
+        return repeatJoin(a, b, context, end, start);
       }
       if (a.kind === "scope-predicate" && a.clinical && a.marked && b.kind === "procedure-action") {
         const target = scalarConstraint("instruction-sign", b.scopeTraits, false, false, false, false,
