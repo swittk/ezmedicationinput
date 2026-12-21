@@ -2431,7 +2431,9 @@ function locallyOwnedScopedAdvice(sign: HpsgSign): boolean {
     for (const argument of action.args) {
       const role = argument.role;
       if (role !== AdviceArgumentRole.Object && role !== AdviceArgumentRole.Amount &&
-          role !== AdviceArgumentRole.Duration && role !== AdviceArgumentRole.Activity) return false;
+          role !== AdviceArgumentRole.Duration && role !== AdviceArgumentRole.Activity &&
+          !(independentSafetyAdvice(action) &&
+            (role === AdviceArgumentRole.Substance || isClockTimeArgument(argument)))) return false;
     }
   }
   return true;
@@ -7900,10 +7902,21 @@ export function ownsSafetyCondition(local: HpsgSign, other: HpsgSign): boolean {
     const origin = selectedActionOrigin(f);
     return last.valence.instructionActions?.some(frame => selectedActionOrigin(frame) === origin);
   })) return false;
+  // The same original alternative is still a choice. Moving its exact
+  // following warning's own guard off a Dose does not select a branch.
+  const retainsChoice = a?.kind === "alternative" && b?.kind === "alternative" && size === count &&
+    singleNonWithhold && condition.safety && action.force === AdviceForce.Warning &&
+    action.span.start === condition.targetStart && action.span.end === condition.targetEnd;
+  if (retainsChoice) for (let i = 0; i < count; i++) {
+    const left = a.members[i], right = b.members[i], edge = a.links[i - 1], peer = b.links[i - 1];
+    if (!left.choice || !equalStructuredValues(left.choice, right.choice) ||
+        i && (edge?.kind !== "alternative" || peer?.kind !== "alternative" ||
+          edge.implicit !== peer.implicit || !equalStructuredValues(edge.sourceRange, peer.sourceRange))) return false;
+  }
   let repeated = false;
   if (singleNonWithhold && a && b) for (let i = 0; i < count - 1; i++) {
     const left = a.members[i], right = b.members[i];
-    if (left.choice || right.choice || !left.synsem.head.dose ||
+    if ((left.choice || right.choice) && !retainsChoice || !left.synsem.head.dose ||
         left.synsem.head.dose !== right.synsem.head.dose || left.synsem.cont.scopedAdministrations?.length) return false;
     if (right.synsem.cont.scopedAdministrations?.some(({ condition: prior }) =>
         prior.sourceStart === condition.sourceStart && prior.sourceEnd === condition.sourceEnd &&
@@ -26564,6 +26577,12 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     // A feature-free daughter can extend the original span, but
     // cannot certify closing an unresolved receiving construction.
     return scalarAdministrationReceiving(context, { ...left, directiveClosed: false }, start, end);
+  if (source.kind === "scalar-unification" && source.type === "procedure-sequence-phrase" &&
+      source.terminalStandaloneWarning?.start === context.tokens[split].sourceStart &&
+      source.terminalStandaloneWarning.end === context.tokens[end - 1].sourceEnd &&
+      left?.kind === "scalar-administration" && left.bound && left.directiveClosed && left.doseRange && !left.guarded)
+    // The boundary binds the following warning, not its own Medication.
+    return scalarAdministrationReceiving(context, left, start, end);
   if (source.kind === "guarded-scalar" && source.followUp && source.members === 1 &&
       !!(source.traits & SIGN_TRAIT_BITS.dose) && administration?.doseRange)
     // This is the original medication read beside its scoped advice,
@@ -28039,6 +28058,7 @@ interface ClosedDirectivePair extends HpsgActiveConstraint {
   readonly adjustment?: RegimenAdjustmentObservation;
   readonly independentAuthoredScope?: true;
   readonly stage: "closed-directive-pair";
+  readonly terminalStandaloneWarning?: TextRange;
   readonly localProcedureSeries?: true;
   readonly localPositionChoice?: true;
   readonly hasAmountSource?: true;
@@ -31454,6 +31474,19 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
 ): TerminalDirectiveObservation | ClosedDirectivePair | OpenAlternativePair | UtterancePositionedTail | P | undefined {
   const state = active as UtteranceConstraint | undefined;
   if (state?.kind !== "utterance") return;
+  if (!state.pending && state.members > 1 && left.stage === "scalar-members" && left.hasAmountSource &&
+      right.stage === "scalar-source" && right.source.kind === "guarded-scalar") {
+    const selected = right.source.terminalStandaloneWarning;
+    if (selected?.start === context.tokens[split].sourceStart && selected.end === context.tokens[end - 1].sourceEnd)
+      // The original local Scope has already selected its exact Action.
+      // This attachment closes alongside the existing doses; no new member.
+      return { stage: "closed-directive-pair", hasAmountSource: true, memberCount: state.members,
+        terminalStandaloneWarning: selected, key: "closed-directive-pair:warning:" + state.members +
+          ":" + right.source.key };
+  }
+  if (!state.pending && left.stage === "closed-directive-pair" && left.terminalStandaloneWarning &&
+      state.members === left.memberCount && right.stage === "implicit-delimiter" && end === context.limit &&
+      left.terminalStandaloneWarning.end === context.tokens[split - 1].sourceEnd) return left;
   function pendingKey(pending: HpsgUtterance["pending"]) {
     return pending
       ? ":" + pending.kind + ":" + Number(!!pending.implicit) + ":" + pending.sourceRange.start + ":" + pending.sourceRange.end : "";

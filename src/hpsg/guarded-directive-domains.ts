@@ -1774,6 +1774,8 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly priorDurationCadence?: "local" | "marked";
   readonly measuredClinicalScope?: true;
   readonly declaredSafetyScope?: true;
+  /** Terminal scope of this independently selected warning, never a Dose. */
+  readonly terminalStandaloneWarning?: TextRange;
   readonly terminalCessation?: TextRange;
   readonly directiveCoordination?: "ancillary" | "marked-ancillary" | "marked-target" | "coordinated";
   readonly kind: "scalar-unification";
@@ -8013,6 +8015,52 @@ function witnessedFrontedTarget(context: HpsgClauseContext, start: number, body:
   return member?.start === start && member.body === body && member.end === end;
 }
 
+/** A closed registered warning can select the predicate after a complete
+ * measured Clock. Use the action's actual valence and argument extent,
+ * not the warning verb, numeric text, or the earlier dose's unit. */
+function frontedStandaloneWarning(
+  context: HpsgClauseContext, start: number, predicateEnd: number, body: number
+): number | undefined {
+  if (!start || predicateEnd > body || body - predicateEnd > 1 ||
+      predicateEnd !== body && !hasSelectedConsequent(context, predicateEnd)) return;
+  const previous = context.tokens[start - 1], next = context.tokens[body];
+  if (!previous || !next ||
+      !actionValencesEndingAtSource(context, previous.sourceEnd).some(owner =>
+        owner.attachmentClass === "administration" && owner.dose &&
+        !owner.frame.polarity && !owner.frame.modality && owner.frame.args.some(arg =>
+          arg.span?.end === previous.sourceEnd && isClockTimeArgument(arg)))) return;
+  let chosen: AdviceFrame | undefined;
+  for (const owner of coveringActionValences(context, next.sourceStart, next.sourceEnd)) {
+    const frame = owner.frame, declaration = intrinsicActionDirective(frame);
+    if (frame.span.start !== next.sourceStart || frame.polarity || frame.modality ||
+        owner.dose || owner.attachmentClass === "administration" || frame.force !== AdviceForce.Warning ||
+        !declaration?.explicit || declaration.dependent || !declaration.safetyScopeTarget ||
+        !frame.args.length || !standaloneWarningArguments(frame)) continue;
+    if (chosen && chosen !== frame) return;
+    chosen = frame;
+  }
+  return chosen?.span.end;
+}
+
+function withTerminalStandaloneWarning<T extends ScalarUnificationConstraint | GuardedScalarConstraint>(
+  source: T, range: TextRange
+): T {
+  const key = source.key + "|terminal-standalone-warning:" + range.start + ":" + range.end;
+  return { ...source, terminalStandaloneWarning: range, key, countFreeKey: key };
+}
+
+function selectedFrontedWarning(
+  context: HpsgClauseContext, start: number, body: number, end: number,
+  predicate: ScopePredicateConstraint, target: ScalarScopeConstraint
+): boolean {
+  if (!predicate.clinical || !predicate.localPredicate || !predicate.structuredCondition ||
+      predicate.leadingDelimiter || predicate.periodConsequent || target.kind !== "scalar-unification" ||
+      !target.warningPredicateTarget || target.members !== 1 || target.schedule || target.prn || target.directiveScope ||
+      end !== context.limit && !(end + 1 === context.limit && afterSentenceBoundary(context, end + 1))) return false;
+  const predicateEnd = predicate.marked ? body - 1 : body;
+  return frontedStandaloneWarning(context, start, predicateEnd, body) === context.tokens[end - 1].sourceEnd;
+}
+
 /** The scope reader already distinguishes an independent fronted predicate
  * from a qualifier on the preceding Action. Carry its exact consequent
  * incidence instead of consuming every Then after a closed predicate. */
@@ -8320,11 +8368,15 @@ export function composeScalarScopeConstraint(
   // A completed independent measured head and a later safety consequent
   // are distinct participants of the original procedure-sequence. The
   // head retains its Time and Amount; the guard stays with its signed Action.
-  if (closedSignedConsequent(right) && left.kind === "scalar-unification" && independentMeasuredRecipient(left)) {
+  const standaloneWarning = right.kind === "guarded-scalar" && right.terminalStandaloneWarning;
+  if ((closedSignedConsequent(right) || standaloneWarning) &&
+      left.kind === "scalar-unification" && independentMeasuredRecipient(left)) {
     const selected = selectSchema(left.traits, right.traits, undefined, undefined, false);
-    if (selected?.construction.kind === "procedure-sequence" && selected.construction.operation === "unify")
-      return scalarConstraint(selected, left.traits, left.route, left.schedule, left.prn, left.cycle,
+    if (selected?.construction.kind === "procedure-sequence" && selected.construction.operation === "unify") {
+      const bound = scalarConstraint(selected, left.traits, left.route, left.schedule, left.prn, left.cycle,
         left.clause, left.members + right.members, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false);
+      return standaloneWarning ? withTerminalStandaloneWarning(bound, standaloneWarning) : bound;
+    }
   }
   const direct = right.directCourseResult;
   if (direct && (left.courseResult || !right.courseResult || left.members !== 1 ||
@@ -10718,7 +10770,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             (plain ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : marked ? DirectiveConjunctRight : 0),
           right: receivesFronted | qualitativePort | signedClock | (state.weekdayExclusion === "bare" ? PredicateBoundaryRole : 0) | (state.postposedMedicationAdvice === "bound" ? 32 : 0) | (nestedWithholdingTarget(state) ? NativeScopeRole : 0) | (guardedMeasuredAlternative(state) ? DirectiveMarkerFromRight : 0) |
             (state.signedAlternative === "connector" ? DirectiveMarkerFromLeft : 0) | (state.positionedWithholdTarget && !state.measuredWithholdTarget ||
-              state.kind === "scalar-unification" && admissibleFrontedCalendarAction(state) ? SignedTimeScopeRole : 0) | (state.selectedMediumCadence || state.authoredProcedureWindow || markedSafetyOperand(state) || guardedSequel ? SequenceMarker : 0) | (state.sequencedDirective && state.sequencedDirective !== "trailing" ? ScheduledDirectiveRecipient | RepeatModifier : 0) | (markedAdvice ? 32 : 0) | scalar | sparse.right | (closedSignedConsequent(state) || closedWarningSequel(state) || guardedSequel || state.calendarHold === "direct-target" ? ScheduledDirectiveRecipient : 0) | (state.kind === "scalar-unification" && (receivesSharedSignedClock(state) || receivesProhibitionModifier(state) &&
+              state.kind === "scalar-unification" && admissibleFrontedCalendarAction(state) ? SignedTimeScopeRole : 0) | (state.selectedMediumCadence || state.authoredProcedureWindow || markedSafetyOperand(state) || guardedSequel ? SequenceMarker : 0) | (state.sequencedDirective && state.sequencedDirective !== "trailing" ? ScheduledDirectiveRecipient | RepeatModifier : 0) | (markedAdvice ? 32 : 0) | scalar | sparse.right | (state.kind === "guarded-scalar" && state.terminalStandaloneWarning || closedSignedConsequent(state) || closedWarningSequel(state) || guardedSequel || state.calendarHold === "direct-target" ? ScheduledDirectiveRecipient : 0) | (state.kind === "scalar-unification" && (receivesSharedSignedClock(state) || receivesProhibitionModifier(state) &&
             !((state.measuredProhibition ?? 0) & ProhibitionSlot.Time)) ? SignedTimeScopeRole : 0) | (independentMeasuredRecipient(state) || locatedBareMeasuredRecipient(state) ? MeasuredSuccessor : 0) | (state.administrationMeasure === "local" || boundProcedureAdvice(state) ||
             state.briefPhysicalRetention && state.type === "instruction-sign" ? LocalMeasureDelimiter : 0) | (state.signedAlternative === "connector" ? SignedAlternativeMarkerRole :
             state.kind === "scalar-unification" && signedAlternativePeer(state) ? SignedAlternativePeerRole : 0) |
@@ -11776,10 +11828,12 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             !(b.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS["administration-head"] | SIGN_TRAIT_BITS.marked)) &&
             !b.directiveScope)) return;
       if (leftScalar && rightScalar) {
+        const frontedWarning = leftScalar.kind === "scope-predicate" &&
+          selectedFrontedWarning(context, start, _split, end, leftScalar, rightScalar);
         if (rightScalar.kind === "scalar-unification" && rightScalar.localProcedureScopeTarget &&
             leftScalar.kind === "scope-predicate" && !leftScalar.marked &&
             !(leftScalar.clinical && leftScalar.localPredicate &&
-              (start === 0 || witnessedFrontedTarget(context, start, _split, end)))) return;
+              (start === 0 || frontedWarning || witnessedFrontedTarget(context, start, _split, end)))) return;
         // Each independent command already owns the complete recurrence
         // up to the next label. It cannot join that label as one adjunct.
         const series = context.clinicalCache.periodSeries;
@@ -11831,9 +11885,13 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           leftScalar.kind !== "scope-predicate" && !!leftScalar.localProcedureAnchor &&
           rightScalar.kind !== "scope-predicate" && rightScalar.localProcedureActivity === "open" &&
           independentActivityAnchor(context, start, _split),
-          leftScalar.kind === "scope-predicate" && (witnessedFrontedTarget(context, start, _split, end) ||
+          leftScalar.kind === "scope-predicate" && (frontedWarning || witnessedFrontedTarget(context, start, _split, end) ||
             !initial && rightScalar.kind !== "scope-predicate" && rightScalar.followUp &&
             directiveSurfaceLicensed(context.tokens, start)));
+        if (frontedWarning && result?.kind === "guarded-scalar" && result.localProcedureScope) {
+          return withTerminalStandaloneWarning(result, { start: context.tokens[start].sourceStart,
+            end: context.tokens[end - 1].sourceEnd });
+        }
         if (result?.kind === "scalar-unification" && !result.members && result.schedule &&
             leftScalar.kind !== "scope-predicate" && rightScalar.kind !== "scope-predicate" &&
             (leftScalar.competingRepeatPosition || rightScalar.competingRepeatPosition))

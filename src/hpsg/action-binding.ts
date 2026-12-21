@@ -5887,19 +5887,24 @@ export function directAvoidanceNominal(frame: AdviceFrame, acceptsActivity = fal
 /** Selected anatomical complements of a warning stay on that directive;
  * an Amount, Time or unowned Site still requires a separate recipient. */
 export function standaloneWarningArguments(frame: AdviceFrame): boolean {
-  let object = false, localTime = false;
+  let object = false, substance = false, localTime = false, allClocks = true;
   for (const arg of frame.args) {
     if (arg.role === AdviceArgumentRole.Amount ||
         arg.role === AdviceArgumentRole.Site && selectedWarningSite(frame) !== arg) return false;
     if (arg.role === AdviceArgumentRole.Object) object = true;
+    if (arg.role === AdviceArgumentRole.Substance && !arg.relation && arg.span &&
+        (arg.conceptId || arg.coding?.code) && arg.span.start > frame.span.start && arg.span.end < frame.span.end)
+      substance = true;
     if (arg.role === AdviceArgumentRole.Time) {
       if (frame.polarity || frame.modality || frame.predicate.semanticClass !== "avoidance" ||
           !arg.span || arg.span.start < frame.span.start || arg.span.end > frame.span.end) return false;
       localTime = true;
+      if (!isClockTimeArgument(arg)) allClocks = false;
     }
   }
-  // A time inside an avoidance warning modifies its own Object.
-  return !localTime || object;
+  // A timed avoidance keeps its Object, or an actual coded Substance and
+  // only its authored Clock, on its own warning instead of the earlier Dose.
+  return !localTime || object || substance && allClocks;
 }
 
 export function selectedActionEventsCompatible(
