@@ -3706,7 +3706,13 @@ function matchLicensedInstructionBody(
       // Retain that constituent's source ownership in the selected sign.
       if (registeredAdvice) for (const lexicalFrame of registeredAdvice.frames)
         registerIntrinsicActionDirective(lexicalFrame, { head: lexicalFrame.span });
-      instruction.attachment = "independent";
+      // The registered shared relation choice is an instruction for the
+      // administration, not a second independently dosed action. Keep the
+      // actual authored extent just as the composed Event production does.
+      if (registeredAdvice?.attachment === "administration") {
+        instruction.evidence = [{ rule: "hpsg.lex.instruction", lexicalCategory: "instruction",
+          spans: [{ ...frame.span, text: frame.sourceText }] }];
+      } else instruction.attachment = "independent";
       const registeredMethods = registeredAdvice &&
         registeredAdviceMethodSigns(context, cursor, consumed, tokens, instruction, selectedAction);
       if (registeredMethods?.length) return registeredMethods;

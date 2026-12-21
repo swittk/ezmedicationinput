@@ -25,7 +25,7 @@ import type { ProcedureAtomConstraint, ProcedureMethodConstraint } from "./proce
 import { completedProcedureScope, type ProcedureSequenceConstraint, type ProcedureSequenceMarkerConstraint } from "./procedure-sequence-domains";
 import type { IndependentActionSource, NativeUnificationSource } from "./unification";
 import { orderedRightOperands } from "./selected-operands";
-import { closedSignedSequencePair, ownsOpenMeasuredAmount, closedAuthoredAdministrationAdjunct, closedAuthoredQualifiedMaterial, ownsAdministrationNote, boundProcedureAdvice, mannerBeforeSelectedSite, inheritsLocalProcedureScope, independentScopeOperand, timedFollowUp, procedureSequenceHead, hasSelectedQualifiedProduct, markedScheduleObservation, RepeatFields, guardedSequenceAdvice, directCourseResultRange, closedLiteralActionObject, closedInstructionEvent, closedProcedureActionObservation, selectedProcedureStep, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, measuredFollowUpAction, materialActivityAnchor, selectedMaterialActivityAnchor, measuredPreparationRecipient, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, type PreparedUnificationInput, scalarActivityTime, scalarAuthoredEventTime, scalarAuthoredEvent, scalarScopeConstraint, localScalarActionBinding, ownsPredicateNumericOperand, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, localCalendarExclusion } from "./guarded-directive-domains";
+import { closedSignedSequencePair, ownsOpenMeasuredAmount, closedAuthoredAdministrationAdjunct, detachedInstructionSource, isDetachedInstructionRole, type DetachedInstructionRole, ownsAdministrationNote, boundProcedureAdvice, mannerBeforeSelectedSite, inheritsLocalProcedureScope, independentScopeOperand, timedFollowUp, procedureSequenceHead, hasSelectedQualifiedProduct, markedScheduleObservation, RepeatFields, guardedSequenceAdvice, directCourseResultRange, closedLiteralActionObject, closedInstructionEvent, closedProcedureActionObservation, selectedProcedureStep, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, measuredFollowUpAction, materialActivityAnchor, selectedMaterialActivityAnchor, measuredPreparationRecipient, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, type PreparedUnificationInput, scalarActivityTime, scalarAuthoredEventTime, scalarAuthoredEvent, scalarScopeConstraint, localScalarActionBinding, ownsPredicateNumericOperand, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, localCalendarExclusion } from "./guarded-directive-domains";
 import { JoinedVector, SourceCursor, sourceLast, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } from "./evidence-history";
@@ -27608,7 +27608,7 @@ interface InstructionTextObservation extends HpsgActiveConstraint {
   readonly independentAuthoredScope?: true;
   readonly stage: "instruction-text";
   readonly authoredProhibition?: true;
-  readonly authoredQualifiedMaterial?: true;
+  readonly detachedInstructionRole?: DetachedInstructionRole;
   readonly featureBound: number;
   readonly courseEnd?: TextRange;
   readonly courseEndPrefix?: TextRange;
@@ -28759,9 +28759,9 @@ function closedInstructionReceiving(context: HpsgClauseContext,
       return scalarAdministrationReceiving(context, measured, start, end);
     return;
   }
-  if (source.attachedInstructionAdjunct === "qualified-material") {
+  if (isDetachedInstructionRole(source.attachedInstructionAdjunct)) {
     if (owner?.bound && owner.doseRange && owner.directiveClosed && !owner.requiredSite && !owner.requiredTime &&
-        !owner.openDirectiveEnd && right.stage === "instruction-text" && right.authoredQualifiedMaterial && right.textEvidence &&
+        !owner.openDirectiveEnd && right.stage === "instruction-text" && right.detachedInstructionRole === source.attachedInstructionAdjunct && right.textEvidence &&
         context.tokens[split].sourceStart <= right.textEvidence.start &&
         right.textEvidence.end === context.tokens[end - 1].sourceEnd)
       return scalarAdministrationReceiving(context, owner, start, end);
@@ -33693,9 +33693,9 @@ export function utteranceCurrentQuery(
         const authored = markedDirectiveObservation(sign);
         if (authored) return authored;
       }
-      const qualifiedMaterial = closedAuthoredQualifiedMaterial(sign);
-      if (qualifiedMaterial) return { stage: "instruction-text", featureBound: 1, authoredQualifiedMaterial: true,
-        textEvidence: qualifiedMaterial, key: "authored-qualified-material:" + qualifiedMaterial.start + ":" + qualifiedMaterial.end };
+      const detached = detachedInstructionSource(sign);
+      if (detached) return { stage: "instruction-text", featureBound: 1, detachedInstructionRole: detached.role,
+        textEvidence: detached.range, key: "authored-" + detached.role + ":" + detached.range.start + ":" + detached.range.end };
       const authoredProhibition = sign.type === "instruction-sign" && closedAuthoredAdministrationAdjunct(sign);
       if (authoredProhibition) return { stage: "instruction-text", featureBound: 1, authoredProhibition: true,
         textEvidence: authoredProhibition, key: "authored-prohibition:" + authoredProhibition.start + ":" + authoredProhibition.end };
@@ -34083,8 +34083,8 @@ export function utteranceCurrentQuery(
       if (scalar?.localSiteCoordination || scalar?.precedingProcedure && right.stage === "scalar-source" && right.source.precedingProcedure)
         return { stage: "scalar-source" as const, key: scalar.key, source: scalar, memberRead: { fields: scalarProcedureFields(scalar, 0) } };
 
-      if (scalar?.closedInstructionAdjunct === "qualified-material" && scalar.type === "head-marker-phrase" &&
-          right.stage === "instruction-text" && right.authoredQualifiedMaterial) return right;
+      if (scalar && isDetachedInstructionRole(scalar.closedInstructionAdjunct) && scalar.type === "head-marker-phrase" &&
+          right.stage === "instruction-text" && right.detachedInstructionRole === scalar.closedInstructionAdjunct) return right;
       if (scalar?.closedInstructionAdjunct === "prohibition" && scalar.type === "head-marker-phrase" &&
           left.stage === "instruction-text" && left.authoredProhibition &&
           (right.stage === "implicit-delimiter" || right.stage === "implicit-then-marker")) return left;
@@ -34347,8 +34347,8 @@ export function utteranceCurrentQuery(
       const nested = producer === independentActions && selectedProcedureAdministration(context, active, left, right, split, end);
       if (nested) return { stage: "scalar-source", source: nested, memberRead: { fields: scalarProcedureFields(nested, 0) } };
 
-      if (scalar?.closedInstructionAdjunct === "qualified-material" && scalar.type === "head-marker-phrase" &&
-          right.stage === "instruction-text" && right.authoredQualifiedMaterial) return right;
+      if (scalar && isDetachedInstructionRole(scalar.closedInstructionAdjunct) && scalar.type === "head-marker-phrase" &&
+          right.stage === "instruction-text" && right.detachedInstructionRole === scalar.closedInstructionAdjunct) return right;
       if (scalar?.closedInstructionAdjunct === "prohibition" && scalar.type === "head-marker-phrase" &&
           left.stage === "instruction-text" && left.authoredProhibition &&
           (right.stage === "implicit-delimiter" || right.stage === "implicit-then-marker")) return left;
@@ -34434,9 +34434,9 @@ export function utteranceCurrentQuery(
       if (producer === independentActions && (awaitingSignedCoordinator(active) || awaitingMeasureOwner(active) ||
           awaitingBriefRetentionRecipient(active))) return undefined;
 
-      if (producer === independentActions && query.stage === "instruction-text" && query.authoredQualifiedMaterial &&
+      if (producer === independentActions && query.stage === "instruction-text" && query.detachedInstructionRole &&
           scalarProcedureSource(active)?.type === "head-marker-phrase" &&
-          scalarProcedureSource(active)?.closedInstructionAdjunct === "qualified-material")
+          scalarProcedureSource(active)?.closedInstructionAdjunct === query.detachedInstructionRole)
         // The original marked instruction still needs its left measured
         // recipient; it contributes no independent Utterance member.
         return undefined;

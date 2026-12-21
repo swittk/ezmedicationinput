@@ -1,3 +1,4 @@
+import { registeredRelationAlternativeCoding } from "../advice";
 import { closedTimedReviewOnlyOperand } from "./operand-closure";
 import { AUTHORED_PROHIBITION_RULE, administrationStyleNominalEnd } from "./rules/instruction-rules";
 import { explicitRouteEnd } from "./rules/core-rules";
@@ -1563,7 +1564,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly unmeasuredLimit?: true;
   /** Original PRN scope closed on this medication limit without an administration Amount. */
   readonly independentLimit?: true;
-  readonly closedInstructionAdjunct?: "event" | "purpose" | "note" | "prohibition" | "qualified-material";
+  readonly closedInstructionAdjunct?: "event" | "purpose" | "note" | "prohibition" | DetachedInstructionRole;
   readonly closedAdministrationStyle?: true;
   readonly attachedInstructionAdjunct?: ScalarUnificationConstraint["closedInstructionAdjunct"];
   readonly eventTail?: EventTail;
@@ -7023,15 +7024,44 @@ export function closedAuthoredQualifiedMaterial(sign: HpsgSign): TextRange | und
   return closedAuthoredAdministrationAdjunct(sign, AUTHORED_QUALIFIED_MATERIAL_RULE);
 }
 
+export type DetachedInstructionRole = "qualified-material" | "relation-advice";
+export function isDetachedInstructionRole(role: ScalarUnificationConstraint["closedInstructionAdjunct"]): role is DetachedInstructionRole {
+  return role === "qualified-material" || role === "relation-advice";
+}
+
+/** An original registered literal or completed Event has one closed
+ * instruction row for the whole shared-governor choice. Its individual
+ * relations are not executable clock anchors. */
+export function detachedInstructionSource(sign: HpsgSign): { role: DetachedInstructionRole; range: TextRange } | undefined {
+  const material = closedAuthoredQualifiedMaterial(sign);
+  if (material) return { role: "qualified-material", range: material };
+  const { head, valence, cont, nonlocal } = sign.synsem, rows = valence.instructions, row = rows?.[0];
+  if (!row || rows?.length !== 1 || row.attachment !== "administration" || row.frames?.length ||
+      !registeredRelationAlternativeCoding(row.coding) || nonlocal && !onlyProcedureFields(nonlocal, []) ||
+      !onlyProcedureFields(head, []) || !onlyProcedureFields(valence, ["instructions"]) ||
+      sign.consumedTokenIndices.length !== sign.span.end - sign.span.start || !sign.tokens.length) return;
+  const event = cont.eventSelections?.[0];
+  if (event ? event.kind !== "relation-coordination" || event.representation !== "instruction" ||
+      event.instruction !== row || event.owner || event.administration || event.timing || event.condition ||
+      cont.eventSelections!.length !== 1 || cont.eventSyntax?.kind !== "phrase" || cont.eventSyntax.selection !== event :
+      sign.type !== "instruction-sign" || evidenceAt(sign, 0)?.rule !== "hpsg.lex.instruction" ||
+      !onlyProcedureFields(cont, ["clauseKind"])) return;
+  const start = sign.tokens[0].sourceStart, end = sign.tokens[sign.tokens.length - 1].sourceEnd;
+  const range = event?.source ?? (row.evidence?.length === 1 && row.evidence[0].spans?.length === 1 ? row.evidence[0].spans[0] : undefined);
+  if (range?.start !== start || range.end !== end) return;
+  return { role: "relation-advice", range };
+}
+
 function closedInstructionOperand(sign: HpsgSign, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
   // The original lexical production owns the whole administration adjunct.
   // It is either a selected purpose or an explicitly uncoded wording row.
-  const row = sign.synsem.valence.instructions?.[0], span = row?.evidence?.[0]?.spans?.[0];
+  const detached = detachedInstructionSource(sign);
+  const row = sign.synsem.valence.instructions?.[0], span = detached?.range ?? row?.evidence?.[0]?.spans?.[0];
   const selected = ownsAdministrationNote(sign, context) ? "note" :
     evidenceAt(sign, 0)?.rule === MEDICATION_PURPOSE_RULE ? "purpose" :
     closedAuthoredAdministrationAdjunct(sign) ? "prohibition" :
-    closedAuthoredQualifiedMaterial(sign) ? "qualified-material" : undefined;
-  if (selected && sign.type === "instruction-sign" && row && span && !row.frames?.length &&
+    detached?.role;
+  if (selected && (detached?.role === "relation-advice" || sign.type === "instruction-sign") && row && span && !row.frames?.length &&
       sign.synsem.valence.instructions?.length === 1 && row.attachment === "administration" &&
       (span.start === sign.tokens[0].sourceStart || selected === "note" &&
         sign.administrationNote?.start === sign.tokens[0].sourceStart && span.start === sign.tokens[1]?.sourceStart) &&
@@ -9634,8 +9664,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       if (state.kind === "scalar-unification" || state.kind === "guarded-scalar") {
         if (state.kind === "guarded-scalar" && state.localProcedureScope && state.sequencedDirective === "explicit")
           return { left: 0, right: DirectiveConjunctLeft };
-        if (state.closedInstructionAdjunct === "qualified-material")
-          return { left: 0, right: scalar | (state.type === "instruction-sign" ? LocalMeasureDelimiter : 0) };
+        if (isDetachedInstructionRole(state.closedInstructionAdjunct))
+          return { left: 0, right: scalar | (state.type !== "head-marker-phrase" ? LocalMeasureDelimiter : 0) };
         if (state.closedInstructionAdjunct === "prohibition")
           return { left: scalar | (state.type === "instruction-sign" ? LocalMeasureDelimiter : 0), right: scalar };
         if (state.objectClockRecipient === "marked") return { left: DirectiveConjunctRight, right: 0 };
@@ -9965,12 +9995,12 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       // The explicit authored boundary introduces the selected undecided
       // wording. It cannot make a Time/Amount from inside that opaque row.
       if (measureDelimiter?.implicit && measureDelimiter.relation === AdviceRelation.Then &&
-          b.kind === "scalar-unification" && b.type === "instruction-sign" && b.closedInstructionAdjunct === "qualified-material") {
+          b.kind === "scalar-unification" && b.type !== "head-marker-phrase" && isDetachedInstructionRole(b.closedInstructionAdjunct)) {
         const mark = selectSchema(measureDelimiter.traits, b.traits);
         if (mark?.construction.kind !== "head-marker" || mark.construction.headSide !== "right") return;
         const held = scalarConstraint(mark, b.traits | SIGN_TRAIT_BITS.marked, false, false, false, false,
           b.clause, 0, measureDelimiter.owned + b.owned, false, end - start, false);
-        const key = held.key + "|marked-qualified-material";
+        const key = held.key + "|marked-" + b.closedInstructionAdjunct;
         return { ...held, closedInstructionAdjunct: b.closedInstructionAdjunct, key, countFreeKey: key };
       }
       if (a.kind === "scalar-unification" && a.type === "instruction-sign" &&

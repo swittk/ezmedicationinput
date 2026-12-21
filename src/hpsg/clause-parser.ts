@@ -20,7 +20,7 @@ import { complementaryAdministrationFlow, procedureSequencePayload, type Procedu
   nativeScalarSource, composeNativeScalarSource, composeNativeCoordinatedIndication, composeNativeConditionScope, materializeNativeScalarSource,
   independentModalAdviceAction, unheadedAdviceAction, permissiveSafetyAdvice, selectedActionRecurrence, selectedActionElapsedComplement,
   type ProcedureMethodInputSource, type BoundProcedureMethodSource, type ProcedureEventInputSource, type BoundProcedureEventSource } from "./unification";
-import { ownsAdministrationNote, scalarMealStateAdvice, procedureEventInputConstraint, type IndependentActionConstraint,
+import { detachedInstructionSource, ownsAdministrationNote, scalarMealStateAdvice, procedureEventInputConstraint, type IndependentActionConstraint,
   type PreparedTransferConstraint, type ProcedureEventInputConstraint,
   type ImplicitThenConstraint, type PredicateBoundaryConstraint, type PreparedConjunctionConstraint, type ScalarUnificationConstraint, type ScalarScopeConstraint, boundProcedureAdvice, positionedWithholdRenderingWitness, selectedEventTimeIdentity, timeArgumentIdentity, hasSelectedQualifiedProduct, governedOpaqueArgument, qualifiedMaterialManner, selectedLocalArgumentOperand, closedInstructionEvent, scalarScopeReceivingRoles, scalarUnificationConstraint, scopePredicateConstraint, scopedLocalCoverage, closedSignedFiniteRepeatOpening } from "./guarded-directive-domains";
 import type { HpsgMotherAcceptance, HpsgNativePayload, HpsgDaughterPorts, HpsgPhraseRule } from "./signature";
@@ -3156,15 +3156,22 @@ function precedingAction(context: HpsgClauseContext, start: number, ending: Lexi
  * rule actually admits both heads with one complete lexical argument.
  * Keep every nominal and every coordinated Event interpretation live. */
 function sharedEventArgument(head: HpsgSign, fallbackEnd: number, limit: number,
-  starting: LexicalLookup,
-  offer: Parameters<HpsgLexicalClosure<HpsgClauseContext>["apply"]>[4]): boolean {
+  starting: (at: number) => readonly { readonly sign?: HpsgSign; readonly agendaIndex?: number }[] | undefined,
+  offer: (left: HpsgSign, right: HpsgSign) => HpsgSign | undefined,
+  accept?: (event: HpsgSign) => boolean,
+  nominees?: (heads: HpsgSign, from: number) => readonly { readonly sign: HpsgSign }[]): boolean {
   function shared(next: HpsgSign, marker: HpsgSign): boolean {
     const syntax = next.synsem.cont.eventSyntax;
     if (syntax?.kind !== "head" || syntax.heads.length !== 1 ||
         !syntax.heads[0].relation || syntax.heads[0].unresolved) return false;
     let heads: HpsgSign | undefined;
-    for (const item of starting(next.span.end) ?? []) {
-      if (item.agendaIndex >= limit) break;
+    if (nominees) {
+      const tail = offer(marker, next);
+      if (!tail || !(heads = offer(head, tail))) return false;
+    }
+    const nouns = nominees && heads ? nominees(heads, next.span.end) : starting(next.span.end);
+    for (const item of nouns ?? []) {
+      if ("agendaIndex" in item && item.agendaIndex !== undefined && item.agendaIndex >= limit) break;
       const noun = item.sign, value = noun?.synsem.cont.eventSyntax;
       if (!noun || value?.kind !== "nominal" || value.nominal.kind === "opaque" ||
           !value.nominal.argument?.coding && !value.nominal.event) continue;
@@ -3172,22 +3179,22 @@ function sharedEventArgument(head: HpsgSign, fallbackEnd: number, limit: number,
         const tail = offer(marker, next);
         if (!tail || !(heads = offer(head, tail))) break;
       }
-      const event = offer(heads, noun)?.synsem.cont.eventSelections?.[0];
+      const phrase = offer(heads, noun), event = phrase?.synsem.cont.eventSelections?.[0];
       if (event?.kind === "relation-coordination" && event.daughters.length === 2 &&
           event.daughters.every(d => !d.unresolved && d.nominal.start === noun.span.start &&
-            d.nominal.end === noun.span.end)) return true;
+            d.nominal.end === noun.span.end) && (!accept || accept(phrase!))) return true;
     }
     return false;
   }
   for (const link of starting(head.span.end) ?? []) {
-    if (link.agendaIndex >= limit) break;
+    if (link.agendaIndex !== undefined && link.agendaIndex >= limit) break;
     const marker = link.sign;
     const linkSyntax = marker?.synsem.cont.eventSyntax;
     if (!marker || linkSyntax?.kind !== "connector" ||
         coordinationConnectorKind(linkSyntax.connector) !== linkSyntax.coordination ||
         fallbackEnd !== head.span.end && fallbackEnd !== marker.span.end) continue;
     for (const entry of starting(marker.span.end) ?? []) {
-      if (entry.agendaIndex >= limit) break;
+      if (entry.agendaIndex !== undefined && entry.agendaIndex >= limit) break;
       const next = entry.sign, syntax = next?.synsem.cont.eventSyntax;
       if (!next) continue;
       if (syntax?.kind === "head" && shared(next, marker)) return true;
@@ -3196,7 +3203,7 @@ function sharedEventArgument(head: HpsgSign, fallbackEnd: number, limit: number,
       // their shared nominal; the lexical boundary has no such phrase yet.
       if (syntax?.kind !== "measure") continue;
       for (const item of starting(next.span.end) ?? []) {
-        if (item.agendaIndex >= limit) break;
+        if (item.agendaIndex !== undefined && item.agendaIndex >= limit) break;
         const direction = item.sign, value = direction?.synsem.cont.eventSyntax;
         if (!direction || value?.kind !== "head" || value.heads.length !== 1 ||
             !value.heads[0].relation || value.heads[0].unresolved) continue;
@@ -13063,7 +13070,7 @@ function closedCalendarCoverage(context: HpsgClauseContext, starts: LexicalBound
 function authoredSentenceDelimiters(context: HpsgClauseContext, starts: LexicalBoundaries,
   includeTerminal = false, keepClosedDependents = false,
   includeClosedSequence: boolean | ((previous: HpsgSign | undefined, link: HpsgSign, measured?: AdviceFrame) => boolean) = false,
-  localProcedureLinks?: Set<HpsgSign>
+  localProcedureLinks?: Set<HpsgSign>, closedPrefix?: (sign: HpsgSign) => boolean
 ): HpsgSign[] | undefined {
   const { limit, tokens } = context, marks: HpsgSign[] = [];
   const stop = includeTerminal ? limit : limit - 1;
@@ -13151,7 +13158,7 @@ function authoredSentenceDelimiters(context: HpsgClauseContext, starts: LexicalB
           break;
         }
         if (!repeated && keepClosedDependents) repeated = repeatedLocalDirective(context, starts, sign, i + 1);
-        if (!repeated) return;
+        if (!(sentence && closedPrefix?.(sign)) && !repeated) return;
       }
     }
     if (!link) return;
@@ -16308,6 +16315,56 @@ function coverMeasuredGovernedArgument(context: HpsgClauseContext, starts: Lexic
 }
 function groundedSentenceProductDomains(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const attachedAnnexes = new Map<HpsgSign, Annex>();
+  const sharedInstructions = new Map<number, HpsgSign>();
+  let eventOperands: ReturnType<typeof orderedRightOperands<HpsgClauseContext>> | undefined;
+  function plainInstructionPrefix(sign: HpsgSign, from: number, to: number): boolean {
+    const { head, valence, cont, nonlocal } = sign.synsem, row = valence.instructions?.[0];
+    const evidence = row?.evidence?.[0], source = evidence?.spans[0];
+    return sign.type === "instruction-sign" && !sign.warnings?.length &&
+      valence.instructions?.length === 1 && row?.attachment === "administration" && !row.frames?.length && !row.coding &&
+      row.evidence?.length === 1 && evidence?.spans.length === 1 && !!source &&
+      source.start === from && source.end === to && !row.wordingIntent &&
+      onlyPresentFields(head, []) && onlyPresentFields(valence, ["instructions"]) &&
+      onlyPresentFields(cont, ["clauseKind"]) && onlyPresentFields(nonlocal ?? {}, []);
+  }
+  function ownsOpaqueRelationPrefix(prefix: HpsgSign): boolean {
+    const start = prefix.span.start + 1, from = context.tokens[start]?.sourceStart, to = context.tokens[prefix.span.end - 1].sourceEnd;
+    if (from === undefined || !plainInstructionPrefix(prefix, from, to)) return false;
+    // The plain lexical prefix ends exactly at the original Event connector.
+    // Keep it local only if every full registered complement supplies the
+    // same instruction. A different or incomplete outer reading stays live.
+    let selected: HpsgSign | undefined, other = false;
+    let original: HpsgSign | undefined;
+    for (const {sign: governor} of starts[start] ?? []) {
+      if (!governor) return false;
+      if (governor.synsem.cont.eventSyntax?.kind !== "head") continue;
+      if (governor.span.end >= prefix.span.end || original && original !== governor) return false;
+      original = governor;
+      const plan = eventOperands ??= orderedRightOperands(EVENT_CONSTITUENT_PHRASE_RULE, context, "port");
+      sharedEventArgument(governor, prefix.span.end, Infinity, at => starts[at], plan.combine, full => {
+          if (detachedInstructionSource(full)?.role !== "relation-advice" ||
+              selected && (selected.span.end !== full.span.end || !equalStructuredValues(selected.synsem, full.synsem))) other = true;
+          else selected ??= full;
+          return other;
+        }, (heads, from) => plan(heads, starts[from]));
+      if (other) return false;
+    }
+    if (!selected || !original || original.synsem.cont.eventSyntax?.kind !== "head" ||
+        original.synsem.cont.eventSyntax.heads.length !== 1) return false;
+    for (const {sign: candidate} of starts[start] ?? []) {
+      if (!candidate) return false;
+      if (candidate === original || candidate.span.end === prefix.span.end && plainInstructionPrefix(candidate, from, to)) continue;
+      // The alternative relation sign is the same original governor.
+      // The overt Event connective is its immediate daughter; this bare
+      // reading cannot instead introduce a relation to a later Method.
+      const links = candidate.synsem.cont.instructionRelationMarkers;
+      if (candidate.type !== "connector-sign" || candidate.span.end !== original.span.end ||
+          candidate.synsem.cont.coordinationMarker || links?.length !== 1 || links[0].implicit ||
+          links[0].kind !== original.synsem.cont.eventSyntax.heads[0].relation) return false;
+    }
+    sharedInstructions.set(start, selected);
+    return true;
+  }
   let cuts = authoredSentenceDelimiters(context, starts, false, true, (preceding, sequence, measured) => {
     // An independently headed Action can own a Time but no Amount. The
     // marker nominates a cut only; groundedSentenceRegion and ownsLocalEvent
@@ -16327,7 +16384,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     if (!annex) return false;
     attachedAnnexes.set(preceding, annex);
     return true;
-  });
+  }, undefined, ownsOpaqueRelationPrefix);
   // A measured head alone does not establish the extent of a phase.
   // For a series of independently guarded doses, require the actual
   // predicate daughter at each Amount before proposing this product.
@@ -16453,6 +16510,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   const timeChoiceMarkers = new Map<number, LocalChoiceMarker>();
   let timeChoiceConjunctions: Map<number, LocalChoiceMarker> | undefined;
   type AnnexObservation =
+    | { readonly kind: "relation-advice"; readonly row: NonNullable<HpsgSynsem["valence"]["instructions"]>[number]; readonly range: TextRange }
     | { readonly kind: "governed-manner"; readonly owner: AdviceFrame; readonly argument: AdviceArgument }
     | { readonly kind: "course"; readonly duration: TextRange }
     | { readonly kind: "guarded-advice"; readonly predicate: CanonicalInstructionCondition; readonly owner: AdviceFrame };
@@ -16467,6 +16525,8 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   const attachedAdviceProofs = new Map<number, HpsgSign>();
   const dependentStarts = new Set<number>();
   function annexObservation(sign: HpsgSign): AnnexObservation | undefined {
+    const detached = detachedInstructionSource(sign);
+    if (detached?.role === "relation-advice") return { kind: detached.role, row: sign.synsem.valence.instructions![0], range: detached.range };
     const handling = governedMannerOccurrence(sign);
     if (handling) return { kind: "governed-manner", owner: selectedActionOrigin(handling), argument: handling.args[1] };
     const duration = selectedDetachedCourse(sign, context);
@@ -16479,7 +16539,8 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       return { kind: "guarded-advice", predicate: condition.predicate, owner: selectedActionOrigin(frame) };
   }
   function sameAnnex(a: AnnexObservation, b?: AnnexObservation): boolean {
-    return a.kind === "governed-manner" ? b?.kind === a.kind && a.owner === b.owner && equalStructuredValues(a.argument, b.argument) :
+    return a.kind === "relation-advice" ? b?.kind === a.kind && a.range.start === b.range.start && a.range.end === b.range.end && equalStructuredValues(a.row, b.row) :
+      a.kind === "governed-manner" ? b?.kind === a.kind && a.owner === b.owner && equalStructuredValues(a.argument, b.argument) :
       a.kind === "course" ? b?.kind === "course" && a.duration.start === b.duration.start && a.duration.end === b.duration.end :
       b?.kind === "guarded-advice" && a.owner === b.owner && equalStructuredValues(a.predicate, b.predicate);
   }
@@ -16487,7 +16548,9 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     const observation = annexObservation(sign);
     if (!observation) return;
     const marked = registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, marker, sign);
-    if (marked && sameAnnex(observation, annexObservation(marked))) return { source: sign, marked, observation };
+    if (marked && (observation.kind === "relation-advice"
+      ? marked.synsem.valence.instructions?.length === 1 && marked.synsem.valence.instructions[0] === observation.row
+      : sameAnnex(observation, annexObservation(marked)))) return { source: sign, marked, observation };
   }
   function localAnnex(marker: HpsgSign, start: number, end: number): Annex | undefined {
     let found: Annex | undefined;
@@ -16506,6 +16569,8 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       }
       return true;
     }
+    const shared = sharedInstructions.get(start);
+    if (shared && (shared.span.end !== end || !admit(shared, shared))) return;
     // A Method and its original Manner can close over one coordinated
     // argument. Ask the existing productions for every daughter; ambiguous
     // or open competitors stay with the local chart.
@@ -17358,7 +17423,8 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
         const annex = annexCandidates.get(right);
         if (annex && terminalDelimiter(left) && left.span.end === right.span.start)
           return annex.marked;
-        const relation = terminalDelimiter(left) && (followUp || owners && localSigned(right, owners) && !independentSignedRun)
+        const relation = marked.get(right)?.observation.kind === "relation-advice" ? UNIFY_ADJACENT :
+          terminalDelimiter(left) && (followUp || owners && localSigned(right, owners) && !independentSignedRun)
           ? MARKED_ADJUNCT_RULE : UTTERANCE_RULE;
         let made: HpsgSign | undefined;
         const prior = groundedSignedSentences.get(context);
@@ -17391,7 +17457,10 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
         const result = members?.[members.length - 1]?.synsem ?? made.synsem;
         const expected = continued.observation;
         if (owner.head.dose?.actionBinding && owner.head.dose === result.head.dose) {
-          if (expected.kind === "course") {
+          if (expected.kind === "relation-advice") {
+            if (owner.head.schedule === result.head.schedule && result.valence.instructions &&
+                result.valence.instructions.indexOf(expected.row) >= 0) return made;
+          } else if (expected.kind === "course") {
             const positions = continued.source.synsem.cont.eventSyntax?.kind === "positions";
             // Only the actual administration receiver can prove every
             // positioned member inherited this dose and the exact Course.

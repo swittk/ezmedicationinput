@@ -858,6 +858,7 @@ function buildAdviceCodingRule(source: AdviceCodingRuleSource): AdviceCodingRule
 }
 
 const ADDITIONAL_INSTRUCTION_RULES: AdviceCodingRule[] = [];
+const REGISTERED_ADVICE_BY_CODING = new Map<string, Map<string, AdviceCodingRule>>();
 const REGISTERED_ADVICE_BY_TEXT = new Map<string, AdviceCodingRule>();
 // A literal inside an ALL branch need not by itself be registered wording.
 const POSITIVE_ADVICE_WORDING = new Set<string>();
@@ -878,6 +879,12 @@ function registerAdviceTexts(rule: AdviceCodingRule, matcher: AdviceMatcher): vo
 for (const sourceRule of ADVICE_RULES.rules) {
   const rule = buildAdviceCodingRule(sourceRule);
   ADDITIONAL_INSTRUCTION_RULES.push(rule);
+  const coding = rule.definition.coding;
+  if (coding?.system !== undefined && coding.code !== undefined) {
+    let byCode = REGISTERED_ADVICE_BY_CODING.get(coding.system);
+    if (!byCode) REGISTERED_ADVICE_BY_CODING.set(coding.system, byCode = new Map());
+    if (!byCode.has(coding.code)) byCode.set(coding.code, rule);
+  }
   registerAdviceTexts(rule, rule.matcher);
   for (const conceptId of rule.relationAlternative?.argument.conceptIds ?? []) {
     const rules = RELATION_ALTERNATIVE_ADVICE_BY_CONCEPT.get(conceptId);
@@ -1484,17 +1491,7 @@ export function localizedStockGuardClause(
 }
 
 function findRuleByCoding(system: string, code: string): AdviceCodingRule | undefined {
-  for (let index = 0; index < ADDITIONAL_INSTRUCTION_RULES.length; index++) {
-    const rule = ADDITIONAL_INSTRUCTION_RULES[index];
-    if (rule.definition.coding?.system !== system) {
-      continue;
-    }
-    if (rule.definition.coding?.code !== code) {
-      continue;
-    }
-    return rule;
-  }
-  return undefined;
+  return REGISTERED_ADVICE_BY_CODING.get(system)?.get(code);
 }
 
 /**
@@ -3192,8 +3189,15 @@ export function resolveRegisteredAdditionalInstruction(
   return rule && (selectedAction || !rule.frames.length) ? {
     text: rule.definition.text ?? sourceText,
     coding: cloneDefinitionCoding(rule.definition.coding, rule.definition.i18n),
+    ...(rule.relationAlternative && !rule.frames.length ? { attachment: "administration" as const } : {}),
     frames: instantiateTemplateFrames(rule.frames, sourceText, span)
   } : undefined;
+}
+
+/** The lexical row already resolved this registered alternative; its
+ * coding names the same declaration as the composed shared Event. */
+export function registeredRelationAlternativeCoding(coding?: { system?: string; code?: string }): boolean {
+  return !!(coding?.system && coding.code && findRuleByCoding(coding.system, coding.code)?.relationAlternative);
 }
 
 export function findAdditionalInstructionDefinitionByCoding(
