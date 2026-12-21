@@ -21762,7 +21762,14 @@ function localTerminalAlternative(sign: HpsgSign): boolean {
       actions?.length !== 1 || !closed(sign) || !selectedDirectiveClosure(sign).closed) return false;
   if (localWithholdingDirective(sign, true)) return true;
   const action = actions[0];
-  return !action.polarity && !action.modality && terminalAlternativeAdvice(action) &&
+  // A custom Action retains its declared semantic class and display.
+  // Only its selected withholding valence, on this exact bare Action,
+  // can make it the no-dose consequent of the existing Otherwise.
+  const selectedWithholding = !action.args.length &&
+    selectedLexicalActionDefinition(action)?.argumentParserConfig?.medicationConditionEffect === "withhold" &&
+    valence.instructionWithholding?.some(daughter => !daughter.requiresNegation && !daughter.adviceOnly &&
+      selectedActionOrigin(daughter.frame) === selectedActionOrigin(action));
+  return !action.polarity && !action.modality && (selectedWithholding || terminalAlternativeAdvice(action)) &&
     action.span.start === sign.tokens[0]?.sourceStart &&
     action.span.end === sign.tokens[sign.tokens.length - 1]?.sourceEnd;
 }
