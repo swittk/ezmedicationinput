@@ -119,6 +119,34 @@ describe("body-site preposition grammar", () => {
     }
   );
 
+  it.each([
+    ["apply 1 mL at 08:00 to treatment zone where tender", "en", "treatment zone", "zone-1", "mL"],
+    ["หยอด 1 หยด เวลา 08:00 ที่ตาซ้าย", "th", "left eye", "1290031003", "drop"]
+  ] as const)("retains the measured clock recipient before the locally governed site in %s", (source, locale, site, code, unit) => {
+    const parsed = parseClinical(source, { locale, siteCodeMap: {
+      "treatment zone": {
+        text: "treatment zone",
+        coding: { system: "urn:test:body-site", code: "zone-1", display: "Treatment zone" }
+      }
+    } });
+    expect(parsed.meta.leftoverText).toBeUndefined();
+    const r5 = JSON.parse(JSON.stringify(parsed.fhir));
+    const r6 = JSON.parse(JSON.stringify(parsed.fhirNext));
+    const regenerated = JSON.parse(JSON.stringify(toFhirR5Dosages(r5, parsed.course)));
+    for (const input of [JSON.parse(JSON.stringify(parsed.meta.canonical.course)), r5, r6, regenerated]) {
+      const [member] = importCanonicalCourse(input).stages[0].administrations;
+      expect(member.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit });
+      expect(member.target).toMatchObject({ text: site, coding: [{ code }] });
+      expect(member.schedule?.recurrence?.clocks).toStrictEqual(["08:00:00"]);
+      const start = "2027-01-04T00:00:00Z";
+      expect(nextDueDoses(input, { orderedAt: start, from: start, timeZone: "UTC", limit: 1 }))
+        .toEqual(["2027-01-04T08:00:00+00:00"]);
+    }
+    if (locale === "en") {
+      for (const wire of [r5, regenerated[0]]) expect(formatSig(wire, "long")).toContain("where tender");
+    }
+  });
+
   it("retains an unknown predicate as typed raw content on a custom coded site", () => {
     const parsed = parseSig("apply 1 mL to treatment zone where tender", {
       siteCodeMap: {
