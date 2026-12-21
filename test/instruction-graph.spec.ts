@@ -15320,6 +15320,32 @@ describe("authored anchors of measured procedural bounds", () => {
 });
 
 describe("complete governed preparation source ownership", () => {
+  it("preserves each measured preparation and independent recipient across authored periods", () => {
+    const source = "Apply 1 g gel BID after rinsing mouth with 15 mL water. " +
+      "Before rinsing mouth with 16 mL water, take 2 tablets BID. " +
+      "Apply 3 g gel BID after rinsing mouth with 17 mL water.";
+    const parsed = parsePublicSig(source);
+    const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
+    const r6 = clone(parsed.fhirNext);
+    for (const input of [clone(parsed.meta.canonical.course!), clone(toFhirR5Dosages(parsed.fhir, parsed.course)),
+      r6, clone(toFhirR5Dosages(r6))]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members.map(member => [member.amounts?.[0]?.quantity?.value, member.amounts?.[0]?.quantity?.unit,
+        member.schedule?.recurrence?.frequency])).toEqual([[1, "g", 2], [2, "tab", 2], [3, "g", 2]]);
+      for (let i = 0; i < members.length; i++) {
+        const graph = members[i].syntax!.instructionGraph!;
+        const primary = graph.primaryOwnership!.administrationActionIndex!;
+        const rinse = graph.actions.findIndex(action => action.predicate.lemma === "rinse");
+        expect(graph.actions[primary].predicate.lemma).toBe(i === 1 ? "take" : "apply");
+        expect(graph.actions[rinse].args).toEqual(expect.arrayContaining([
+          expect.objectContaining({ role: AdviceArgumentRole.Substance, quantity: { value: 15 + i, unit: "mL" } })
+        ]));
+        expect(graph.relations).toEqual([expect.objectContaining({ kind: i === 1 ? AdviceRelation.Before : AdviceRelation.After,
+          fromActionIndex: primary, toActionIndex: rinse })]);
+      }
+    }
+  });
+
   it("keeps a fronted measured medium on the original nonfinite preparation across fresh wires", () => {
     const parsed = parsePublicSig("After rinsing mouth with 15 mL water, apply 1 g gel BID.");
     const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value));

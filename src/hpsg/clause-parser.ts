@@ -13694,6 +13694,16 @@ function groundedSentenceBoundaries(
   for (const mark of marks) boundaries.push(mark.span.start);
   for (let k = 0; k <= boundaries.length; k++) {
     const start = k ? marks[k - 1].span.end : 0, end = boundaries[k] ?? limit;
+    // The closed original graph can prove a whole operand even though its
+    // nested measured Material has no independent scope receipt.
+    if (observeOperand && marks.length && !retainPhaseDependencies) {
+      const prepared = governedMeasuredActivity(context, starts, start, end);
+      const program = prepared?.synsem.cont.utterance;
+      if (prepared && (!program || program.members.length === 1 && !program.pending)) {
+        observeOperand(prepared);
+        continue;
+      }
+    }
     if (!groundedSentenceRegion(context, starts, start, end, proveSplitHead, requireIndependentSupport,
         !!selectedMarks, retainPhaseDependencies, observeOperand)) return;
   }
@@ -15838,10 +15848,15 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
   const { limit } = context;
   const groups: HpsgSign[] = [], markers: HpsgSign[] = [];
   let start = 0, selectedCalendar = !boundaries && !!calendar;
-  let enclosedProducts = 0;
+  let enclosedProducts = 0, governedPreparation = false;
   for (let i = 0; i <= stops.length; i++) {
     const end = stops[i] ?? limit;
-    let local = measuredPhaseDomains({ ...context, limit: end }, starts, UTTERANCE_RULE, UNIFY_ADJACENT, start)?.product;
+    const observed = operands?.get(start);
+    const observedScope = observed?.synsem.cont.utterance?.members[0]?.synsem ?? observed?.synsem;
+    const prepared = observed?.span.end === end &&
+      observedScope?.cont.eventSelections?.some(selectedMeasuredActivityMaterial) ? observed : undefined;
+    governedPreparation ||= !!prepared;
+    let local = prepared ?? measuredPhaseDomains({ ...context, limit: end }, starts, UTTERANCE_RULE, UNIFY_ADJACENT, start)?.product;
     if (!local && boundaries && !context.clinicalCache.explicitPhaseSequence) local = groundedMeasuredLimit(context, starts, start, end);
     if (!local && boundaries) local = measuredWithUnresolvedCeiling(context, starts, start, end);
     if (!local && boundaries && operands?.size === boundaries.length + 1 && !context.clinicalCache.explicitPhaseSequence) {
@@ -15904,10 +15919,30 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
     if (i < stops.length) markers.push(!boundaries && sourceMarkers ? sourceMarkers[i] : starts[end]![0].sign!);
     start = end + 1;
   }
-  const joined = joinIndependentOperands(referred || selectedCalendar || enclosedProducts ? groups.slice() : groups, (left, i, right) => {
+  const joined = joinIndependentOperands(referred || selectedCalendar || enclosedProducts || governedPreparation ? groups.slice() : groups, (left, i, right) => {
     const pending = registeredNativeDaughter(UTTERANCE_RULE, context, markers[i - 1], right);
     return pending && registeredNativeDaughter(UTTERANCE_RULE, context, left, pending);
   });
+  if (joined && governedPreparation) {
+    // Admit only the original independent join for these closed singleton
+    // programs. Their actual Event, medication Amount, cadence and exact
+    // authored boundary must survive the same ordinary Utterance fold.
+    const program = joined.synsem.cont.utterance;
+    if (!program || program.pending || program.members.length !== groups.length ||
+        program.links.length !== markers.length) return;
+    for (let i = 0; i < groups.length; i++) {
+      const original = groups[i].synsem, local = original.cont.utterance, member = program.members[i];
+      if (local && (local.pending || local.members.length !== 1)) return;
+      const expected = local?.members[0].synsem ?? original;
+      if (member.synsem !== expected && !equalSynsemMeaning(member.synsem, expected)) return;
+      if (!i) continue;
+      const marker = markers[i - 1], link = program.links[i - 1];
+      if (!terminalDelimiter(marker) || !link.implicit || link.kind !== "independent" ||
+          link.from !== i - 1 || link.to !== i ||
+          link.sourceRange.start !== marker.tokens[0].sourceStart ||
+          link.sourceRange.end !== marker.tokens[marker.tokens.length - 1].sourceEnd) return;
+    }
+  }
   if (joined && enclosedProducts) {
     const program = joined.synsem.cont.utterance;
     if (!program || program.pending || enclosedProducts !== groups.length || program.links.length !== 2 * groups.length - 1) return;
