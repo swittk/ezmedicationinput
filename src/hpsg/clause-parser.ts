@@ -36,7 +36,7 @@ import type { HpsgUtterance } from "./utterance-model";
 import { amountDaughterRelation } from "./amount-relation";
 import { eventPositionRelation, scheduleDaughterRelation } from "./schedule-relation";
 import { signedLocalIndicationAlternative, previousTimeOfAmount } from "../instruction-action-parser";
-import { isDirectElapsedRepeat, isElapsedRepeatReference } from "../instruction-concept-terminology";
+import { isDirectElapsedRepeat, isElapsedRepeatReference, repeatMedicationReference } from "../instruction-concept-terminology";
 import { dependentRepeatLimit, isCadenceArgument } from "./cadence-argument";
 import { equalSynsemMeaning, NativePortIndex, rankedInterfaceWitnesses, sourceDaughterPorts } from "./native-relation-admission";
 import { closedOwnerIncidence, earlierSequenceLink, sharesDisjointScope, signedBranchScopeFrontier, signedDependencyPrefixDomain, signedPrefixSpanFrontier, soleSequenceLink } from "./signed-dependency-domain";
@@ -20174,6 +20174,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       }
       return false;
     }
+    let repeatTerminalReferenceElapsed: Set<number> | undefined;
     let repeatImmediateRoutes: Map<number, string> | undefined;
     let repeatAmount: TextRange | undefined, conflictingRepeatAmount = false, indicatedRepeatSource = false;
     let repeatSourceRoute: string | undefined, conflictingRepeatRoute = false;
@@ -20320,6 +20321,9 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
             }
           }
         }
+        if (observeRepeat && successors?.size && sign?.type === "schedule-sign" &&
+            sign.synsem.valence.relativeInterval && terminalRepeat(sign.span.end) && selectedActionElapsedComplement(sign))
+          (repeatTerminalReferenceElapsed ??= new Set()).add(start);
         if (observeRepeat && repeatImmediateRoutes?.size && sign?.type === "schedule-sign" && procedureRecurrence(sign.synsem)) {
           // A bare Time before an open bound or choice is not a closed
           // recipient phase. Only its actual terminal boundary can license
@@ -20554,7 +20558,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         }
       }
     }
-    context.clinicalCache.repeatDaughters = repeatProcedureAlternatives || repeatImmediateRoutes || explicitElapsedNominals || closedSignedFiniteStart !== undefined ? {
+    context.clinicalCache.repeatDaughters = repeatProcedureAlternatives || repeatImmediateRoutes || explicitElapsedNominals ||
+        repeatTerminalReferenceElapsed?.size || closedSignedFiniteStart !== undefined ? {
       closedSignedFiniteStart,
       procedureAlternatives: repeatProcedureAlternatives,
       elapsedAlternativeStarts,
@@ -20565,7 +20570,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       siteChoiceEnds: repeatSiteChoiceEnds,
       siteChoiceStarts: repeatSiteChoiceStarts,
       siteFollowUpBoundaries: repeatSiteFollowUpBoundaries,
-      siteFollowUpStarts: repeatSiteFollowUpStarts
+      siteFollowUpStarts: repeatSiteFollowUpStarts,
+      terminalReferenceElapsed: repeatTerminalReferenceElapsed
     } : undefined;
     context.clinicalCache.localRepeatHeads = repeatHeads;
     context.clinicalCache.localProceduralRepeatNeeds = localProceduralRepeatNeeds;
@@ -25891,6 +25897,19 @@ function selectedRepeatDaughter(context: HpsgClauseContext, left: HpsgSign, righ
   const actions = value.valence.instructionActions;
   if (actions?.length !== 1) return false;
   const action = actions[0], end = right.span.end;
+  // An actual medication reference keeps an elapsed Duration and a
+  // recurrence on the same undosed operand. Neither is a dose slot.
+  if (affirmativeSequenceRepeat(action) && action.args.length &&
+      repeatMedicationReference(action.args[0]) && !value.head.dose && !value.head.method &&
+      !value.valence.prn && !value.cont.scopeClosed) {
+    const terminal = end === context.limit || end + 1 === context.limit &&
+      isSentenceBoundaryChar(context.state.input, context.tokens[end].sourceStart);
+    if (action.args.length === 1 && receipt?.terminalReferenceElapsed?.has(end) &&
+        selectedActionRecurrence(value, adjacent, context.options)) return true;
+    if (action.args.length === 2 && terminal &&
+        (isCadenceArgument(action.args[1]) && selectedActionElapsedComplement(right) ||
+         isElapsedRepeatReference(action.args[1]) && selectedActionRecurrence(value, adjacent, context.options))) return true;
+  }
   // A selected elapsed Duration does not spend the Time slot. The
   // original recurrence selector still licenses this precise daughter.
   const proceduralOr = receipt?.procedureAlternatives?.has(end);

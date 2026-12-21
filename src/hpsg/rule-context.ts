@@ -331,6 +331,8 @@ export interface HpsgClauseContext extends HpsgChartContext {
       /** Positive follow-up after the exact independently closed Site/Interval boundary. */
       readonly siteFollowUpBoundaries?: ReadonlyMap<number, number>;
       readonly siteFollowUpStarts?: ReadonlySet<number>;
+      /** Original terminal relative intervals available after a closed local recurrence. */
+      readonly terminalReferenceElapsed?: ReadonlySet<number>;
     };
     /** Initial Repeat heads and those after PRN or a clause boundary. */
     localRepeatHeads?: Set<number>;
