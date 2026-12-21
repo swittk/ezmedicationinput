@@ -130,7 +130,12 @@ function localProcedureDuration(
       frame.polarity === AdvicePolarity.Negate || frame.modality) return undefined;
   const retention = briefPhysicalRetentionDuration(definition, frame.args);
   if (retention) return retention;
-  const quantifiedHead = definition.argumentParser === "amount-duration" && frameHasQuantifiedAmount(frame);
+  // A Site-capable procedure may select a measured dose rather than an
+  // anatomical Site. Its separately selected local elapsed argument keeps
+  // that owner; a medication course has no such Duration on the Action.
+  const quantifiedHead = (definition.argumentParser === "amount-duration" ||
+    definition.argumentParser === "site-relation" && definition.acceptsAmount && definition.definesDose) &&
+    frameHasQuantifiedAmount(frame);
   const siteHead = (definition.argumentParser === "site-relation" ||
     definition.argumentParser === undefined && definition.semanticClass === "cleanse") &&
     frame.args.some(argument => argument.role === AdviceArgumentRole.Site);

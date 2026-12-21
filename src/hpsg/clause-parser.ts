@@ -23880,6 +23880,24 @@ function ownsAdjacentProcedureIndication(left: HpsgSign, right: HpsgSign): boole
     !!measuredProcedureElapsed(left);
 }
 
+/** After a measured procedure's own indication closes, an overt Then
+ * introduces a different action. Carry the registered marker on that
+ * measured endpoint until the next original directive can discharge it. */
+function indicatedProcedureSequence(left: HpsgSign, right: HpsgSign): boolean {
+  const prn = left.synsem.valence.prn;
+  if (!prn?.enabled || !prn.sourceRange || !measuredProcedureElapsed(left)) return false;
+  const opening = right.type === "connector-sign", marked = opening ? right : left;
+  const markers = marked.synsem.cont.instructionRelationMarkers, marker = markers?.[0];
+  if (!marker || markers!.length !== 1 || marker.implicit || marker.kind !== AdviceRelation.Then ||
+      marker.sourceRange.start < prn.sourceRange.end ||
+      marker.sourceRange.end !== marked.tokens[marked.tokens.length - 1].sourceEnd) return false;
+  if (opening) return prn.sourceRange.end === left.tokens[left.tokens.length - 1].sourceEnd;
+  const action = right.synsem.valence.instructionActions?.[0];
+  return left.type === "head-marker-phrase" && !!action && right.synsem.valence.instructionActions?.length === 1 &&
+    independentWarnings(right.synsem, "unpositioned") && selectedDirectiveClosure(right).closed &&
+    action.span.start === right.tokens[0].sourceStart && action.span.end === right.tokens[right.tokens.length - 1].sourceEnd;
+}
+
 /** Publish the actual head with its intervening complement so the
  * elapsed-complement rule can receive its own Duration nominal. */
 function ownsAdjacentElapsedComplement(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign): boolean {
@@ -24240,7 +24258,8 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
         return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
       if (selectedCourseEventDaughters(context, left, right))
         return registeredNativeDaughter(courseEventReceiver(right), context, left, right, acceptMother);
-      if (selectedRepeatDaughter(context, left, right) || ownsAdjacentProcedureIndication(left, right))
+      if (selectedRepeatDaughter(context, left, right) || ownsAdjacentProcedureIndication(left, right) ||
+          indicatedProcedureSequence(left, right))
         return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
       // The two material receipts select the same original unifier.
       // Unlike the Course case above, neither changes its receiving ports.
