@@ -4,7 +4,7 @@ import {
 import { lexicalCompanionTime } from "./schedule-recurrence";
 import { selectedMaterialNominal } from "./nominal-coordination";
 import { associativeArgumentFrontiers, closedArgumentConstituents, closedEventCoordination, witnessedPositionArgument,
-  witnessedSiteArgument, witnessedSelectedEventArgument } from "./associative-operand-domains";
+  witnessedSiteArgument, witnessedSelectedEventArgument, selectedSiteOperands } from "./associative-operand-domains";
 import { closedIndependentProcedure, unmeasuredProcedureRecipient } from "./operand-closure";
 import {
   selectedActionOrigin, selectedActionPredecessor, selectedActionDescendsFrom
@@ -15444,25 +15444,34 @@ function offerScopedTimedSequence(context: HpsgClauseContext, starts: LexicalBou
   const terminal = marks[marks.length - 1];
   if (result && terminal?.span.end === context.limit) result = registeredNativeDaughter(UTTERANCE_RULE, context, result, terminal);
   if (!result) return;
+  if (grounded && preservesIndependentScalarMembers(context, result, operands, marks)) return result;
+  offer(result);
+}
+
+/** Certify that an exterior independent link did not change an operand's
+ * complete meaning or move its authored source interval. */
+function preservesIndependentScalarMembers(context: HpsgClauseContext, result: HpsgSign,
+  operands: readonly HpsgSign[], marks: readonly HpsgSign[]): boolean {
+  const terminal = marks[marks.length - 1];
   const course = result.synsem.cont.utterance;
-  if (grounded && marks.length && course?.members.length === operands.length &&
+  if (marks.length && course?.members.length === operands.length &&
       !course.pending && !course.adjuncts?.length && course.links.length === operands.length - 1) {
     for (let j = 0; j < operands.length; j++) {
       const leaf = operands[j], member = course.members[j];
       const end = j + 1 === operands.length && terminal?.span.end === context.limit ? terminal : leaf;
       if (!equalSynsemMeaning(member.synsem, leaf.synsem) ||
           member.sourceRange.start !== leaf.tokens[0].sourceStart ||
-          member.sourceRange.end !== end.tokens[end.tokens.length - 1].sourceEnd) grounded = false;
+          member.sourceRange.end !== end.tokens[end.tokens.length - 1].sourceEnd) return false;
       if (j) {
         const edge = course.links[j - 1], mark = marks[j - 1];
         if (edge.kind !== "independent" || !edge.implicit || edge.from !== j - 1 || edge.to !== j ||
             edge.sourceRange.start !== mark.tokens[0].sourceStart ||
-            edge.sourceRange.end !== mark.tokens[mark.tokens.length - 1].sourceEnd) grounded = false;
+            edge.sourceRange.end !== mark.tokens[mark.tokens.length - 1].sourceEnd) return false;
       }
     }
-    if (grounded) return result;
+    return true;
   }
-  offer(result);
+  return false;
 }
 
 /** A closed procedure can link to another closed directive even when neither
@@ -15653,7 +15662,7 @@ function closedSiteExclusion(context: HpsgClauseContext, starts: LexicalBoundari
  * the surrounding regimen chooses its lexical connector. Observe the real
  * Directive and argument sources, not the appearance of an anatomy word.
  */
-function selectedFiniteRecommendation(sign: HpsgSign, context: HpsgClauseContext) {
+function selectedFiniteRecommendation(sign: HpsgSign, context: HpsgClauseContext, localTime = false) {
   const { head, valence, cont, nonlocal } = sign.synsem;
   const actions = valence.instructionActions;
   const action = actions?.[0];
@@ -15671,9 +15680,113 @@ function selectedFiniteRecommendation(sign: HpsgSign, context: HpsgClauseContext
     if (!arg.span || arg.span.start < action.span.start || arg.span.end > action.span.end || arg.quantity) return;
     if (arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Container ||
         arg.role === AdviceArgumentRole.Site) nominal = true;
-    else if (arg.role !== AdviceArgumentRole.Manner) return;
+    else if (arg.role !== AdviceArgumentRole.Manner && !(localTime && arg.role === AdviceArgumentRole.Time)) return;
   }
   return nominal ? action : undefined;
+}
+
+/** A completed procedure may refer to the Site selected by a preceding
+ * administration. Its own Time remains a procedural argument. The two
+ * original Actions supply both extents before constructing any prefix. */
+function selectedSiteReferenceRecommendation(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number) {
+  const method = sole(starts[start], s => s.type === "method-sign" && s.synsem.head.method?.headClass === "administration");
+  const source = method?.synsem.valence.instructionActions?.[0];
+  if (!method || !source || source.polarity || source.modality || !selectedActionOwnsMethod(source, method.synsem.head.method!)) return;
+  const siteArg = source.args.find(arg => arg.role === AdviceArgumentRole.Site);
+  if (!siteArg?.span || siteArg.span.end !== source.span.end ||
+      source.args.some(arg => arg !== siteArg && arg.role === AdviceArgumentRole.Site)) return;
+  const boundary = exactSourceTokenIndex(context.tokens, "ends", source.span.end) + 1;
+  if (boundary < method.span.end || boundary >= end) return;
+  const edge = sole(starts[boundary], s => s.type === "connector-sign" && implicitCoordinationDelimiter(s));
+  const recommendation = sole(starts[edge?.span.end ?? boundary], s => {
+    if (s.type !== "instruction-sign" || s.span.end !== end) return false;
+    const action = selectedFiniteRecommendation(s, context, true);
+    return action?.args.length === 2 && action.args[0].administrationSiteReference === true &&
+      action.args[1].role === AdviceArgumentRole.Time && !!action.args[1].conceptId &&
+      s.synsem.valence.instructionDirectives?.[0].frame === action;
+  });
+  if (!recommendation) return;
+  const amount = sole(starts[method.span.end], s => !!s.synsem.head.dose?.actionBinding);
+  const prefix = amount && witnessedSentenceAmount(context, method, amount, selectedActionOrigin(source), false);
+  if (!prefix) return;
+  const join = (a: HpsgSign, b: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, a, b);
+  const route = sole(starts[prefix.span.end], s => s.type === "route-sign");
+  const routed = route ? join(prefix, route) : prefix;
+  if (!routed) return;
+  const atom = (at: number) => sole(starts[at], s => s.type === "site-sign" &&
+    !!s.synsem.valence.site?.coding && s.span.end <= boundary);
+  const first = atom(routed.span.end);
+  if (!first || first.synsem.valence.site?.range?.start !== siteArg.span.start) return;
+  const parts = [first], marks: HpsgSign[] = [];
+  let at = first.span.end;
+  while (at < boundary) {
+    const marker = sole(starts[at], s => s.type === "connector-sign" &&
+      !!s.synsem.cont.coordinationMarker && !s.synsem.cont.coordinationMarker.implicit);
+    const next = marker && atom(marker.span.end);
+    if (!marker || !next || next.span.end <= at) return;
+    parts.push(next); marks.push(marker); at = next.span.end;
+  }
+  const kind = marks[0]?.synsem.cont.coordinationMarker?.coordination;
+  const group = kind ? selectedSiteOperands(context, UNIFY_ADJACENT, parts, marks, kind) : first;
+  if (!group || group.synsem.valence.site?.range?.end !== siteArg.span.end ||
+      marks.length && !ownsTargets(context, marks, group.synsem.valence.site)) return;
+  const host = join(routed, group);
+  const owner = host && adjacentMeasuredAction(host);
+  if (!host || !owner || !selectedDirectiveClosure(host).closed || selectedActionOrigin(owner) !== selectedActionOrigin(source) ||
+      host.synsem.valence.site?.actionOwner !== owner || owner.args.indexOf(siteArg) < 0) return;
+  const marked = edge ? join(edge, recommendation) : recommendation;
+  const root = marked && join(host, marked), actions = root?.synsem.valence.instructionActions;
+  if (!root || actions?.length !== 2 || actions[0] !== owner ||
+      actions[1] !== recommendation.synsem.valence.instructionActions![0] ||
+      root.synsem.head.dose !== host.synsem.head.dose || root.synsem.valence.site !== host.synsem.valence.site ||
+      root.synsem.head.schedule !== host.synsem.head.schedule) return;
+  return root;
+}
+
+/** A neighboring medication keeps its own Amount, schedule, and procedure
+ * identities. A source-incomplete or ambiguous region remains on the chart. */
+function siteReferencePrograms(context: HpsgClauseContext, starts: LexicalBoundaries, offer: (s: HpsgSign) => void) {
+  if (!starts.some(row => row?.some(({ sign }) => {
+    const args = sign?.synsem.valence.instructionActions?.[0]?.args;
+    return sign?.type === "instruction-sign" && args?.length === 2 &&
+      args[0].administrationSiteReference && args[1].role === AdviceArgumentRole.Time;
+  }))) return;
+  const marks = authoredSentenceDelimiters(context, starts, true, true) ?? [];
+  const groups: (HpsgSign | undefined)[] = [];
+  let start = 0, used = false;
+  // Verify at least one real reference before evaluating the other independent
+  // regions. Mere recognition of a procedure must not issue a Method/Amount.
+  for (let i = 0; start < context.limit; i++) {
+    const mark = marks[i], end = mark?.span.start ?? context.limit;
+    const group = selectedSiteReferenceRecommendation(context, starts, start, end);
+    groups.push(group);
+    if (group) used = true;
+    if (!mark) break;
+    start = mark.span.end;
+  }
+  if (!used) return;
+  const operands: HpsgSign[] = [];
+  start = 0;
+  let grounded = true;
+  for (let i = 0; i < groups.length; i++) {
+    const end = marks[i]?.span.start ?? context.limit;
+    const group = groups[i] ?? measuredPhaseDomains({ ...context, limit: end }, starts, UTTERANCE_RULE, UNIFY_ADJACENT, start)?.product;
+    if (!group || group.span.start !== start || group.span.end !== end ||
+        group.consumedTokenIndices.length !== end - start || group.warnings?.length) return;
+    if (!groundedSentenceRegion(context, starts, start, end, true, true, true, true,
+        undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+        { sign: group, receives: selectedLocalConnectives(group) })) grounded = false;
+    operands.push(group);
+    start = marks[i]?.span.end ?? end;
+  }
+  let result = operands.length === 1 ? operands[0] :
+    joinIndependentOperands(operands.slice(), (a, i, b) => joinMeasuredChoice(context, a, marks[i - 1], b));
+  const last = marks[marks.length - 1];
+  if (result && last?.span.end === context.limit)
+    result = registeredNativeDaughter(UTTERANCE_RULE, context, result, last);
+  if (!result) return;
+  if (grounded && (!marks.length || preservesIndependentScalarMembers(context, result, operands, marks))) return result;
+  offer(result);
 }
 
 /** Apply the original connector/Action equation to each closed recommendation.
@@ -19735,6 +19848,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       }
       const restriction = measuredRestrictionScopes(context, starts, offer);
       if (restriction) return restriction;
+      const siteReference = siteReferencePrograms(context, starts, offer);
+      if (siteReference) return siteReference;
       const recommendations = measuredRegimenRecommendations(context, starts);
       if (recommendations) return recommendations;
       const application = closedMannerApplication(context, starts);

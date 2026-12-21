@@ -321,22 +321,8 @@ export function witnessedSiteArgument(context: HpsgClauseContext, rows: Rows,
     if (leaves.length > 1) add(leaves[0].span.start, leaves[1].span.end, leaves[1].span.start);
   }
   for (const edge of links) add(edge.span.start, edge.span.end);
-  const group = joinIndependentOperands(terms.slice(), (left, i, right) => {
-    const edge = links[i - 1];
-    const marked = registeredNativeDaughter(rule, context, edge, right);
-    const joined = marked && registeredNativeDaughter(rule, context, left, marked);
-    if (!joined || joined.type !== "site-coordination-phrase" || joined.warnings?.length ||
-        joined.synsem.valence.site?.coordination?.coordination !== kind) return;
-    add(edge.span.start, right.span.end, edge.span.end);
-    add(left.span.start, right.span.end, edge.span.start);
-    return joined;
-  });
-  const targets = group?.synsem.valence.site?.coordination?.targets;
-  if (!group || !targets || targets.length !== terms.length) return;
-  for (let i = 0; i < terms.length; i++) {
-    const site = terms[i].synsem.valence.site!;
-    if (!equalStructuredValues(targets[i], site)) return;
-  }
+  const group = selectedSiteOperands(context, rule, terms, links, kind, add);
+  if (!group) return;
   if (adjunct) {
     const rest = rows[adjunct.span.end];
     if (adjunct.span.end !== limit && (rest?.length !== 1 || !rest[0].sign || rest[0].sign.span.end !== limit ||
@@ -347,6 +333,30 @@ export function witnessedSiteArgument(context: HpsgClauseContext, rows: Rows,
     b <= lo || a >= hi || a <= lo && b >= hi || a >= lo && b <= hi && !!spans[a]?.has(b);
   return Object.assign(admits, { sealed: { admits, end: (a: number) => a > lo && a < hi ? hi : limit,
     splits: (a: number, b: number) => spans[a]?.get(b) } });
+}
+
+/** Reuse the original marking and coordination on independently selected
+ * Site daughters. The result has to preserve every typed target in order. */
+export function selectedSiteOperands(context: HpsgClauseContext, rule: HpsgPhraseRule<HpsgClauseContext>,
+  terms: readonly HpsgSign[], links: readonly HpsgSign[], kind: "conjunction" | "disjunction",
+  add?: (start: number, end: number, split: number) => void): HpsgSign | undefined {
+  const group = joinIndependentOperands(terms.slice(), (left, i, right) => {
+    const edge = links[i - 1];
+    const marked = registeredNativeDaughter(rule, context, edge, right);
+    const joined = marked && registeredNativeDaughter(rule, context, left, marked);
+    if (!joined || joined.type !== "site-coordination-phrase" || joined.warnings?.length ||
+        joined.synsem.valence.site?.coordination?.coordination !== kind) return;
+    add?.(edge.span.start, right.span.end, edge.span.end);
+    add?.(left.span.start, right.span.end, edge.span.start);
+    return joined;
+  });
+  const targets = group?.synsem.valence.site?.coordination?.targets;
+  if (!group || !targets || targets.length !== terms.length) return;
+  for (let i = 0; i < terms.length; i++) {
+    const site = terms[i].synsem.valence.site!;
+    if (!equalStructuredValues(targets[i], site)) return;
+  }
+  return group;
 }
 
 /** A terminal modifier stays outside an associative argument only if the
