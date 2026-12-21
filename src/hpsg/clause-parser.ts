@@ -18,7 +18,7 @@ import { complementaryAdministrationFlow, procedureSequencePayload, type Procedu
   procedureMethodPayload, procedureEventPayload, nativePreparedTransferSource, markedPreparedTransferSource,
   preparedAdministrationSource, materializePreparedTransferSource, materializeNativeConditionScope,
   nativeScalarSource, composeNativeScalarSource, composeNativeCoordinatedIndication, composeNativeConditionScope, materializeNativeScalarSource,
-  independentModalAdviceAction, unheadedAdviceAction, permissiveSafetyAdvice, selectedActionRecurrence,
+  independentModalAdviceAction, unheadedAdviceAction, permissiveSafetyAdvice, selectedActionRecurrence, selectedActionElapsedComplement,
   type ProcedureMethodInputSource, type BoundProcedureMethodSource, type ProcedureEventInputSource, type BoundProcedureEventSource } from "./unification";
 import { ownsAdministrationNote, scalarMealStateAdvice, procedureEventInputConstraint, type IndependentActionConstraint,
   type PreparedTransferConstraint, type ProcedureEventInputConstraint,
@@ -58,7 +58,7 @@ import { admittedSelectedProcedure, recordSelectedProcedure, selectedLocalSite, 
 import { equalStructuredValues } from "../stable-structure";
 import { hasAdviceArgumentFacts } from "../advice";
 import { acceptsElidedRepeatDose, getMedicationInstructionAction, definitionCanRepresentPrimaryAdministration } from "../instruction-action-terminology";
-import { modalObjectRepeat, affirmativeSequenceRepeat, signedPostfixIndex, elapsedRepeatHead, procedureOperand, unownedRelativeClock, implicitCoordinationDelimiter, independentlyGuardedConjunct, markedRepeatIndication, selectedActivityCondition, unboundConjunctiveClockPositions } from "./action-scope";
+import { modalObjectRepeat, affirmativeSequenceRepeat, signedPostfixIndex, elapsedRepeatHead, timedNominalRepeat, proceduralRepeatObject, procedureOperand, unownedRelativeClock, implicitCoordinationDelimiter, independentlyGuardedConjunct, markedRepeatIndication, selectedActivityCondition, unboundConjunctiveClockPositions } from "./action-scope";
 import { visitConditionSyntax } from "./guard-support";
 import { hardConditionDelimiter } from "./condition-source";
 import { crossesPendingCalendar, hasDirectiveGovernor, hasOpenInstructionDirective, hasWithoutComplement } from "./action-directives";
@@ -24737,15 +24737,22 @@ const COURSE_CONDITION_PORT = {
  * receipt; the receiver, not the lexical index, decides clinical ownership. */
 function selectedRepeatDaughter(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign): boolean {
   const receipt = context.clinicalCache.repeatDaughters;
-  if (!receipt || !context.clinicalCache.immediateSuccessors?.has(left.span.start)) return false;
+  if (!context.clinicalCache.immediateSuccessors?.has(left.span.start)) return false;
   const value = left.synsem, adjacent = right.synsem;
   const actions = value.valence.instructionActions;
   if (actions?.length !== 1) return false;
   const action = actions[0], end = right.span.end;
   // A selected elapsed Duration does not spend the Time slot. The
   // original recurrence selector still licenses this precise daughter.
-  if (receipt.procedureAlternatives?.has(end) && adjacent.valence.temporal?.independentCadence &&
+  const proceduralOr = receipt?.procedureAlternatives?.has(end);
+  if (proceduralOr && adjacent.valence.temporal?.independentCadence &&
       elapsedRepeatHead(action) && selectedActionRecurrence(value, adjacent, context.options)) return true;
+  // An independent nonmedication Object keeps its own two time slots on
+  // the same Action. It does not need an alternative to close them.
+  if ((proceduralOr || end === context.limit) && action.args.length === 2 && proceduralRepeatObject(value, action, context) &&
+      (elapsedRepeatHead(action) && selectedActionRecurrence(value, adjacent, context.options) ||
+       timedNominalRepeat(action) && !isElapsedRepeatReference(action.args[1]) && selectedActionElapsedComplement(right))) return true;
+  if (!receipt) return false;
   const route = receipt.routes?.get(left.span.start);
   if (!route || !affirmativeSequenceRepeat(action) || value.head.dose || value.head.method) return false;
   const site = value.valence.site, target = adjacent.valence.site;

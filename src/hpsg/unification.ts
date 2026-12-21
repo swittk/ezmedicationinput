@@ -5279,6 +5279,25 @@ function proceduralRepeatWindow(
 /** An adjacent complete calendar phrase fills its selected Action's Time.
  * Medication withholding retains its target operation; an ordinary procedure
  * owns the same authored constituent without conditioning another Dose. */
+/** One lexical After/In measurement, with no separate course or anchor.
+ * The original Action Calendar scope and native daughter seed share its extent. */
+export function selectedActionElapsedComplement(
+  sign: HpsgConditionInput, value: HpsgSynsem = sign.synsem
+) {
+  const interval = value.valence.relativeInterval, schedule = value.head.schedule;
+  const temporal = value.valence.temporal;
+  return interval && schedule?.relativeAdministrationInterval &&
+    (interval.relation === AdviceRelation.After || interval.relation === AdviceRelation.In) &&
+    temporal?.durations?.length === 1 && temporal.durations[0].kind === "relative-interval" &&
+    !temporal.durations[0].treatmentOrigin && !temporal.durations[0].phaseOrigin &&
+    sign.tokens.length > 1 && conditionInputToken(sign.tokens, 0)!.sourceStart === interval.sourceRange.start &&
+    conditionInputToken(sign.tokens, sign.tokens.length - 1)!.sourceEnd === interval.sourceRange.end &&
+    schedule.sourceRanges?.length === 1 && schedule.sourceRanges[0].start === interval.sourceRange.start &&
+    schedule.sourceRanges[0].end === interval.sourceRange.end &&
+    Object.keys(schedule).every(key => key === "sourceRanges" || key === "relativeAdministrationInterval" ||
+      key === "administrationOffsetMinutes") ? interval : undefined;
+}
+
 function selectedActionCalendarDaughters(
   left: HpsgConditionInput, right: HpsgConditionInput, leftSynsem: HpsgSynsem, rightSynsem: HpsgSynsem,
   context: HpsgUnificationContext
@@ -5373,18 +5392,9 @@ function selectedActionCalendarDaughters(
     const single = interval && target.valence.instructionActions?.length === 1
       ? target.valence.instructionActions[0] : undefined;
     const timedObject = single && timedNominalRepeat(single) && !single.args.some(isElapsedRepeatReference) && single;
-    const elapsed = interval && measure && !recurrence && !constraints?.length && !adjunct &&
-      targetSign.span.end === calendarSign.span.start && (indicated || timedObject || postposedActionCondition(target, true)) &&
-      (interval.relation === AdviceRelation.After || interval.relation === AdviceRelation.In) &&
-      temporal?.durations?.length === 1 && temporal.durations[0].kind === "relative-interval" &&
-      !temporal.durations[0].treatmentOrigin && !temporal.durations[0].phaseOrigin &&
-      calendarSign.tokens.length > 1 && conditionInputToken(calendarSign.tokens, 0)!.sourceStart === interval.sourceRange.start &&
-      conditionInputToken(calendarSign.tokens, calendarSign.tokens.length - 1)!.sourceEnd === interval.sourceRange.end &&
-      schedule.sourceRanges?.length === 1 && schedule.sourceRanges[0].start === interval.sourceRange.start &&
-      schedule.sourceRanges[0].end === interval.sourceRange.end &&
-      Object.keys(schedule).every(key => key === "sourceRanges" ||
-        key === "relativeAdministrationInterval" || key === "administrationOffsetMinutes")
-      ? interval : undefined;
+    const elapsed = !recurrence && !constraints?.length && !adjunct &&
+      targetSign.span.end === calendarSign.span.start && (indicated || timedObject || postposedActionCondition(target, true))
+      ? selectedActionElapsedComplement(calendarSign, calendar) : undefined;
     // A signed occurrence already carrying a recurrence can take its
     // own calendar restriction. The complete adjacent calendar must
     // be independent of any other dose, event, guard or procedure.

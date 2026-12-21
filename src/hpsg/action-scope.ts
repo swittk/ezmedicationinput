@@ -3,6 +3,8 @@ import { nativeCombinationStrategies } from "./native-combination-registry";
 import type { HpsgUnificationContext, NativeUnificationSource } from "./unification";
 import { JoinedCoverage, JoinedVector, SourceCursor, foldPhaseRow, nativeSourceMeaning, sourceLast, type PhaseList, type SourceToken } from "./source-history";
 import type { ProcedureSequenceSource } from "./procedure-sequence-source";
+import { framesStartingAt } from "./procedural-context";
+import type { HpsgClauseContext } from "./rule-context";
 import { completeConditionInput, conditionInputCoverage, conditionInputToken, type HpsgConditionInput } from "./condition-input";
 import { initialConditionTarget, medicationLimit, conditionCanCloseMarker, markerPrecedesPredicate, coversConditionTarget, conditionSourceCanSeparate, conditionTargetToken, hardConditionDelimiter, nonlocalConditionTarget, selectedFinalArgumentPeriod } from "./condition-source";
 import { selectedSourceTokens } from "./source-ranges";
@@ -734,6 +736,18 @@ export function nominalRepeat(action: AdviceFrame): boolean {
 
 export function timedNominalRepeat(action: AdviceFrame): boolean {
   return !!repeatCadenceNominal(action) && action.args.some(isCadenceArgument);
+}
+
+/** A separately named procedural Object cannot introduce a medication dose.
+ * Reuse the selected original nominal and measure when carrying its local Time. */
+export function proceduralRepeatObject(value: HpsgSynsem, frame: AdviceFrame, context: HpsgClauseContext): boolean {
+  const object = frame.args[0], range = object?.span;
+  if (value.head.dose || value.head.method || !affirmativeSequenceRepeat(frame) ||
+      object?.role !== AdviceArgumentRole.Object || !range || directRepeatNominal(frame) !== object ||
+      selectedRepeatObjectMeasure(frame) || !procedureOperand(value, frame) ||
+      context.clinicalCache.lexicalAmountEnd?.get(range.start) === range.end ||
+      context.clinicalCache.lexicalAmountAlternativeEnds?.has(range.end)) return false;
+  return !framesStartingAt(context, context.tokens[0].sourceStart).some(a => !!a.polarity || !!a.modality);
 }
 
 /** A lexical measure proves uncertainty only while it is still
