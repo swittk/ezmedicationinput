@@ -24410,7 +24410,9 @@ function selectedSuccessorTime(source: ScalarUnificationConstraint | GuardedScal
 function followingRepeatChoice(source: ScalarUnificationConstraint | GuardedScalarConstraint): boolean {
   const slots = source.repeatSlots;
   return measuredRepeatBeforeChoice(source) || !!slots && !!(slots & RepeatFields.FollowingChoice) &&
-    !!(slots & RepeatFields.Need) && !(slots & RepeatFields.Marked);
+    !(slots & RepeatFields.Marked) && (!!(slots & RepeatFields.Need) ||
+      source.kind === "scalar-unification" && !!source.proceduralRepeatObject &&
+      !!(slots & RepeatFields.Cadence) && !(slots & RepeatFields.OpenAmount));
 }
 
 function leadingRepeatChoice(source: ScalarUnificationConstraint | GuardedScalarConstraint): boolean {

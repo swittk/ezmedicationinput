@@ -8604,7 +8604,8 @@ function repeatActionSource(sign: HpsgSign, context: HpsgClauseContext): ScalarU
   if (action?.predicate.semanticClass !== "repeat" || action.polarity || sign.warnings?.length ||
       valence.instructionActions?.length !== 1 || head.method || head.schedule ||
       action.span.start !== sign.tokens[0]?.sourceStart) return;
-  const adjacent = context.clinicalCache.immediateSuccessors?.has(sign.span.start);
+  const immediate = context.clinicalCache.immediateSuccessors;
+  const adjacent = immediate?.has(sign.span.start);
   const modal = adjacent && modalRepeat(action);
   const modalNominal = modal && modalRepeatNominal(action);
   const modalObject = modalObjectRepeat(action);
@@ -8732,6 +8733,7 @@ function repeatActionSource(sign: HpsgSign, context: HpsgClauseContext): ScalarU
     repeatCourse(action.args[0]) && action.args[0].span?.end === end &&
     closedCadenceNominalEnd(context, sign.span.end);
   const courseOnly = remainingCadence && alternatives!.has(remainingCadence);
+  const followingChoice = sign.span.start > 0 && !!immediate && repeatChoiceLink(context, sign.span.start - 1);
   const result = repeatState(scalarConstraint(sign.type, signTraits(sign), false, false, !!valence.prn, false,
     cont.clauseKind, 1, owned, false, sign.tokens.length, false), RepeatFields.Head |
       (adjacent ? countedRepeatComplement(action) : 0) |
@@ -8744,14 +8746,16 @@ function repeatActionSource(sign: HpsgSign, context: HpsgClauseContext): ScalarU
         ? RepeatFields.OpenNominal : 0) |
       (!sign.span.start && (repeatCadenceNominal(action) || !action.args.length && unmeasuredRepeat(action))
         ? RepeatFields.LeadingChoice : 0) |
-      (sign.span.start && context.clinicalCache.immediateSuccessors && repeatChoiceLink(context, sign.span.start - 1) &&
-        (repeatCadenceNominal(action) || action.args.some(isCadenceArgument) ||
+      (followingChoice && (repeatCadenceNominal(action) || action.args.some(isCadenceArgument) ||
           !action.args.length && unmeasuredRepeat(action)) ? RepeatFields.FollowingChoice : 0) |
       (adjacent || unscheduled ? RepeatFields.Antecedent : 0) | (unscheduled ? RepeatFields.Unscheduled : 0) |
       (measured ? RepeatFields.MeasuredObject : 0) | (elapsed ? RepeatFields.Elapsed : selectedTime ? RepeatFields.ScopedTime : 0) |
       (courseOnly ? RepeatFields.Bare | RepeatFields.Course :
         !action.args.length && unmeasuredRepeat(action) ? RepeatFields.Bare : 0), modalObject ? true : undefined);
-  return adjacent && selectedObject && proceduralRepeatObject(sign.synsem, action, context) ? qualifiedProceduralRepeat(result) : result;
+  // The original procedure may stand opposite the Immediate, without
+  // inheriting its medication Amount across the disjunction.
+  return selectedObject && (adjacent || followingChoice && immediate?.has(sign.span.start - 1)) &&
+    proceduralRepeatObject(sign.synsem, action, context) ? qualifiedProceduralRepeat(result) : result;
 }
 
 function exactRepeatScalar(context: HpsgClauseContext, span: TextRange): boolean {
@@ -8951,10 +8955,13 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
   // owns the argument values and all alternative attachment orders.
   // A leading procedural Repeat can take its own cadence before OR
   // without borrowing an immediate antecedent from the other branch.
+  const timedObjectChoice = a.kind === "scalar-unification" && a.proceduralRepeatObject &&
+    (terminal || rightEnd + 1 === context.limit && afterSentenceBoundary(context, rightEnd + 1));
   const choice = elapsedRepeatChoiceCadence(a, b, context, rightEnd) ||
     !!a.repeatSlots && !!(a.repeatSlots & (RepeatFields.LeadingChoice | RepeatFields.FollowingChoice)) &&
     b.procedureCadence === "operand" &&
-    (a.repeatSlots & RepeatFields.FollowingChoice ? a.repeatSlots & RepeatFields.Need || pendingRepeatIndication(context, rightEnd) :
+    (a.repeatSlots & RepeatFields.FollowingChoice ? a.repeatSlots & RepeatFields.Need ||
+      timedObjectChoice || pendingRepeatIndication(context, rightEnd) :
      !terminal && (!(a.repeatSlots & RepeatFields.Bare) && repeatChoiceLink(context, rightEnd) ||
        context.clinicalCache.conditionLookahead?.get(rightEnd)?.some(guard => repeatChoiceLink(context, guard.span.end))));
   // The original OR can take the same cadence and relative Time either
