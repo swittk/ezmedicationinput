@@ -26,7 +26,7 @@ import { NativePortIndex, nativeDaughterPorts, observedOwners,
 import { completeWithholdingSign, selectsWithholdingTime } from "./withholding-source";
 import { signedAdministrationClocks } from "./signed-clock-support";
 import { convertQuantityValue, sameConvertedQuantityValue } from "../utils/units";
-import { parseQuantityArgument, recurringWeekdayLabels } from "../instruction-action-parser";
+import { doseDefiningAccompaniment, parseQuantityArgument, recurringWeekdayLabels } from "../instruction-action-parser";
 import { frameActionDefinition } from "../instruction-graph-ownership";
 import { canPlanNativeUnification } from "./native-unification-context";
 import { amountFollowsMarker } from "./schedule-constituents";
@@ -8712,6 +8712,45 @@ function completeReferencedLocationHead(
  * A prior recurrence on the governing procedure makes the event local; otherwise
  * an explicitly selected administration inside that event supplies its own
  * clinical head, with its measured Amount when one is present. */
+/** The dose-defining accompaniment is a procedural quantity when
+ * the complete governed Event supplies its own prescribed occurrence.
+ * Keep a separately timed outer course or bare measured Action intact. */
+function governedEventLocalizesMaterial(
+  owner: AdviceFrame, outerDose: HpsgDoseFeature | undefined, inner: HpsgSynsem,
+  event: HpsgEventSelection, source: HpsgSynsem, other: HpsgSynsem, context: HpsgUnificationContext
+): boolean {
+  const dose = outerDose?.actionBinding, measured = dose?.argument, range = measured?.span;
+  const counted = inner.head.dose?.actionBinding, relation = event.daughters[0].relation;
+  if (!dose?.preparation || dose.administration || !range || !measured?.quantity ||
+      !counted || counted.preparation || counted.administration ||
+      owner.polarity || owner.modality || counted.frame.polarity || counted.frame.modality ||
+      relation !== AdviceRelation.Before && relation !== AdviceRelation.After ||
+      !inner.head.schedule || !inner.valence.temporal?.independentCadence ||
+      owner.span.end > event.source.start || event.source.end <= counted.frame.span.end) return false;
+  for (const { head, valence } of [source, other])
+    if (valence.prn || head.schedule?.sourceRanges?.some(a => owner.span.start <= a.start && a.end <= event.source.start))
+      return false;
+  const def = frameActionDefinition(owner, context.options);
+  if (!def) return false;
+  return owner.args.some(nominal => doseDefiningAccompaniment(def, nominal) && nominal.span &&
+    nominal.span.start <= range.start && range.end <= nominal.span.end &&
+    nominal.span.end === owner.span.end && equalStructuredValues(nominal.quantity, measured.quantity));
+}
+
+/** A marked Event already in the ordinary inventory can take its
+ * registered adjacent material owner without first representing its
+ * nested medication as an independent scope source. */
+export function selectedGovernedMaterialPair(left: HpsgSign, right: HpsgSign, context: HpsgUnificationContext): boolean {
+  if (right.type !== "head-marker-phrase" || right.construction?.rightType !== "event-complement-phrase" ||
+      left.span.end !== right.span.start || right.synsem.cont.eventSelections?.length !== 1) return false;
+  const event = right.synsem.cont.eventSelections[0];
+  const dose = left.synsem.head.dose, owner = dose?.actionBinding?.frame;
+  const nominal = event.daughters[0]?.nominal, inner = nominal?.actionSynsem;
+  return !!owner && event.daughters.length === 1 && !event.owner && !event.administration &&
+    !!nominal?.action && !!inner && selectedDirectiveClosure(left).closed &&
+    governedEventLocalizesMaterial(owner, dose, inner, event, left.synsem, right.synsem, context);
+}
+
 function selectedActionEventDaughters(
   left: HpsgSynsem, right: HpsgSynsem, context: HpsgUnificationContext,
   leftSign: HpsgConditionInput, rightSign: HpsgConditionInput
@@ -8846,7 +8885,9 @@ function selectedActionEventDaughters(
           continue;
         }
       }
-      if ((outerDose || !binding && !headless) && !outerMethod?.procedureHead && !selectedActionLocalDuration(event.owner)) continue;
+      if ((outerDose || !binding && !headless) && !outerMethod?.procedureHead &&
+          !selectedActionLocalDuration(event.owner) &&
+          !governedEventLocalizesMaterial(event.owner, outerDose, inner, event, current, other, context)) continue;
       // A complete nested administration keeps its local Amount when the
       // selected phrase continues with a separately measured administration.
       // Its Activity relation does not make it a second primary head.

@@ -5439,7 +5439,7 @@ function nominalAccompanimentArgument(
 /** The amount-duration valence may use its present measured material as the
  * dose. Site-relation material, excluded material, and instruments keep
  * their own quantities. */
-function doseDefiningAccompaniment(definition: ActionDefinition, argument?: AdviceArgument): boolean {
+export function doseDefiningAccompaniment(definition: ActionDefinition, argument?: AdviceArgument): boolean {
   return Boolean(definition.definesDose && definition.argumentParser === "amount-duration" &&
     argument?.quantity && argument.relation === AdviceRelation.With &&
     (argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Material));
