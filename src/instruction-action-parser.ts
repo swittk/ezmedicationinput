@@ -9269,11 +9269,19 @@ export function instructionActionLexicalCandidates(
   let dates: Map<number, MedicationDateListMatch> | undefined;
   let rawStops: Int32Array | undefined, dateStops: Int32Array | undefined;
   let sequenceStops: Uint8Array | undefined;
-  // A comma followed by a measured dose and its own cadence lists another
-  // administration. An earlier instruction cannot take it as an argument.
+  // A list separator followed by a measured dose and its own cadence lists
+  // another administration. An earlier instruction cannot take it as an argument.
   function measuredCadenceListedAt(index: number): boolean {
-    if (parts[index].original !== ",") return false;
-    const end = explicitDoseLexicalEnd(parts, index + 1, options);
+    let start = index + 1;
+    if (parts[index].original === ",") {
+      if (coordinationConnectorKind(key(parts[start])) !== "unknown") start++;
+    } else {
+      if (coordinationConnectorKind(key(parts[index])) === "unknown") return false;
+      // A bare connector may join two quantities of one limit.
+      for (let i = index - 1; i >= 0 && !/^[,;.!?:]$/u.test(parts[i].original); i--)
+        if (/\d/u.test(parts[i].original)) return false;
+    }
+    const end = explicitDoseLexicalEnd(parts, start, options);
     return end !== undefined && end < parts.length && !!cadenceBoundaryNominalAt({ tokens: parts, options }, end);
   }
   function argumentStops(withDates: boolean): Int32Array {

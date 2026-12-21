@@ -13,6 +13,9 @@ const actions = (input: string) => {
 describe("a comma-listed measured cadence after an instruction", () => {
   it.each([
     "1 tab bid, do not chew, 2 tab daily",
+    "1 tab bid, do not chew, and 2 tab daily",
+    "1 tab bid, do not drive, or 2 tab daily",
+    "1 tab bid, do not drive and 2 tab daily",
     "1 tab bid, do not drive, 2 tab daily",
     "1 tab bid, avoid alcohol, 2 tab daily",
     "1 เม็ด วันละ 2 ครั้ง ห้ามขับรถ, 2 เม็ด วันละครั้ง"
@@ -20,6 +23,11 @@ describe("a comma-listed measured cadence after an instruction", () => {
     const { advice, leftover } = actions(input);
     expect(advice).not.toMatch(/2 tab|2 เม็ด/);
     expect(leftover).toMatch(/2 (tab|เม็ด)/);
+  });
+
+  it("keeps two quantities of one limit in its instruction", () => {
+    const { advice, leftover } = actions("1 tab bid, do not take 4 tab daily and 2 tab daily");
+    expect(advice + leftover).toContain("2 tab daily");
   });
 
   it("keeps an unlisted measured object in its instruction", () => {
