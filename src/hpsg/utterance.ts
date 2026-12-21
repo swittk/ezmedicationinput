@@ -17287,17 +17287,27 @@ function join(
     }
   }
   const condition = connective.condition && selectAlternativeCondition(connective.condition, candidates);
-  if (connective.condition && !condition) return undefined;
-  const localAlternateDirective = !!condition && b.members.length === 1 &&
-    !b.links.length && !b.adjuncts?.length && localTerminalAlternative(memberSigns.get(b.members[0])!);
-  if (localAlternateDirective && condition) {
-    const origin = connectiveSigns.get(connective);
-    const target = memberSigns.get(b.members[0])!;
-    const selected = origin && combineSigns(selectedAlternativeMarker(origin, condition), target,
-      context.deps, "hpsg.cx.utterance.alternate-consequent");
-    if (!selected || !closed(selected)) return;
-    const extended = extend(left, selected, "left", context, composeSharedAdjunct);
-    return extended;
+  if (connective.condition) {
+    const target = b.members.length === 1 && !b.links.length && !b.adjuncts?.length
+      ? memberSigns.get(b.members[0]) : undefined;
+    if (target && localTerminalAlternative(target)) {
+      const origin = connectiveSigns.get(connective);
+      if (!origin) return;
+      if (!condition) {
+        // No predicate was selected. The original measured head can carry
+        // the unresolved marker to a separate directive, without applying a
+        // condition to the medication or synthesizing an alternative dose.
+        if (a.members.length !== 1 || a.links.length || a.adjuncts?.length || a.members[0].choice || b.members[0].choice) return;
+        const prior = memberSigns.get(a.members[0])!;
+        const marked = combineSigns(prior, origin, context.deps, "hpsg.cx.utterance.alternate-consequent");
+        const scoped = marked && combineSigns(marked, target, context.deps, "hpsg.cx.utterance.alternate-consequent");
+        return scoped && closed(scoped) ? utterance(scoped) : undefined;
+      }
+      const selected = combineSigns(selectedAlternativeMarker(origin, condition), target,
+        context.deps, "hpsg.cx.utterance.alternate-consequent");
+      return selected && closed(selected) ? extend(left, selected, "left", context, composeSharedAdjunct) : undefined;
+    }
+    if (!condition) return undefined;
   }
   const concurrentWithholding = condition && withholdingContinuation(condition, a.members);
   // An ordinary conditional creates an exclusive branch and must own
@@ -34999,8 +35009,12 @@ export function utterancePhraseRule(
           condition.sourceStart === first.sourceRange.start && condition.sourceEnd <= condition.targetStart &&
           condition.targetEnd === first.sourceRange.end)) return undefined;
       }
-      const selected = clauseMother(left, connector, linker === connective ? left.synsem : connector.synsem,
-        "hpsg.cx.utterance.punctuated-linker");
+      // A punctuated conditional linker is itself an original marked
+      // adjunct. Keep its head-marker type for the measured antecedent.
+      const selected = linker !== connective && linker.condition?.alternative && !linker.condition.predicate
+        ? markedClauseAdjunct(left, connector, undefined, context)
+        : clauseMother(left, connector, linker === connective ? left.synsem : connector.synsem,
+          "hpsg.cx.utterance.punctuated-linker");
       if (!selected) return undefined;
       const marked = application
         ? { ...linker, sourceRange: { start: linker.sourceRange.start, end: body.pending!.sourceRange.end } }
