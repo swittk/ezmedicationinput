@@ -3123,7 +3123,11 @@ function markedClauseAdjunct(
        right.synsem.valence.prn?.enabled) && left.synsem.cont.instructionRelationMarkers?.[0]?.implicit)
     connectiveSigns.set(marked, left);
   if (programBoundary) connectiveSigns.set(programBoundary, left);
-  if (selected.standaloneAdvice) selectedMarkedAdvice.add(marked);
+  if (selected.standaloneAdvice) {
+    selectedMarkedAdvice.add(marked);
+    const marker = left.synsem.cont.instructionRelationMarkers?.[0];
+    if (marker?.kind === AdviceRelation.Then && !marker.implicit) connectiveSigns.set(marked, left);
+  }
   if (acceptMother && context) rememberSelectedAdjunct(marked, context, acceptMother);
   return marked;
 }
@@ -9394,23 +9398,33 @@ function composeAdjunct(
     const qualified = fixedClockEventAdjunctSynsem(head, adjunct, context.deps);
     if (qualified) targetDaughter = qualified.synsem;
   }
-  // A local procedure and its postposed weekday command may arrive
-  // through an utterance adjunct. Discharge the same source delimiter
-  // as the ordinary head-marker construction on these two Actions.
+  // The adjunct's own marker still has to discharge against the two
+  // actual Actions. A closed governed reference is not the next Action:
+  // its Before/After edge stays on the measured procedure.
   if (!composingProgramBoundary && !inherited && headSide === "left" && head.span.end === adjunct.span.start &&
-      head.synsem.head.method?.procedureHead && head.synsem.head.schedule?.frequency && !head.synsem.head.dose &&
-      head.synsem.valence.instructionActions?.length === 1 &&
-      head.synsem.valence.site?.actionOwner === head.synsem.valence.instructionActions[0] &&
-      actions?.length === 1 && actions[0].predicate.semanticClass === "withhold-administration" &&
       !targetDaughter.cont.instructionRelationMarkers) {
     const markers = connectiveSigns.get(adjunct)?.synsem.cont.instructionRelationMarkers;
-    if (markers?.length === 1 && markers[0].kind === AdviceRelation.Then && markers[0].implicit) {
-      targetDaughter = { ...targetDaughter, cont: { ...targetDaughter.cont, instructionRelationMarkers: markers } };
-      composingProgramBoundary = true;
+    const marker = markers?.length === 1 ? markers[0] : undefined;
+    if (marker?.kind === AdviceRelation.Then) {
+      const { dose, method, schedule } = head.synsem.head;
+      const owners = head.synsem.valence.instructionActions;
+      const binding = dose?.actionBinding;
+      const owner = binding && !dose.defaulted && !dose.unresolvedAmount && selectedActionOrigin(binding.administration ?? binding.frame);
+      const governed = !marker.implicit && owner && selectedMarkedAdvice.has(adjunct) &&
+        head.synsem.cont.instructionRelations?.some(edge => !edge.implicit && edge.from.action &&
+          selectedActionOrigin(edge.from.action) === owner && edge.sourceRange.end <= marker.sourceRange.start &&
+          (edge.kind === AdviceRelation.Before || edge.kind === AdviceRelation.After));
+      const weekday = marker.implicit && method?.procedureHead && schedule?.frequency && !dose &&
+        owners?.length === 1 && head.synsem.valence.site?.actionOwner === owners[0] &&
+        actions?.length === 1 && actions[0].predicate.semanticClass === "withhold-administration";
+      if (governed || weekday) {
+        targetDaughter = { ...targetDaughter, cont: { ...targetDaughter.cont, instructionRelationMarkers: markers } };
+        composingProgramBoundary = true;
+      }
     }
   }
-  // A marked indication still selects the preceding procedure through
-  // its own Manner valence before the enclosing Dose takes scope.
+  // A marked indication selects the actual preceding procedure through
+  // its Manner valence before the enclosing Dose takes scope.
   const delimiter = targetScope && !inherited && headSide === "left" &&
     targetDaughter.valence.prn?.enabled && !targetDaughter.valence.prn.conditional &&
     head.synsem.valence.instructionActions?.length && adjunct.type === "utterance-adjunct-phrase"
