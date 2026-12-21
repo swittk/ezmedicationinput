@@ -24461,6 +24461,7 @@ interface ScalarAdministrationReceivingRead {
   readonly bound?: true;
   /** The original Method is selected, with no Amount provided. */
   readonly unmeasured?: true;
+  readonly unmeasuredAction?: TextRange;
   readonly selectedSiteRange?: TextRange;
   readonly unheadedUnitDose?: boolean;
   readonly codedSite?: boolean;
@@ -24649,6 +24650,7 @@ function scalarAdministrationReceiving(context: HpsgClauseContext, read: ScalarA
     (read.localPrnOnly ? "|local-prn" : "") +
     (read.boundStandaloneNeed ? "|standalone-need" : "") +
     (read.lastDayStart === undefined ? "" : "|last-day:" + read.lastDayStart) +
+    (read.unmeasuredAction ? "|action:" + read.unmeasuredAction.start + ":" + read.unmeasuredAction.end : "") +
     (read.unmeasuredObject ? "|object:" + read.unmeasuredObject.start + ":" + read.unmeasuredObject.end : "") +
     (read.selectedSiteRange ? "|site:" + read.selectedSiteRange.start + ":" + read.selectedSiteRange.end : "") +
     (read.unheadedUnitDose ? "|unit-dose" : "") +
@@ -24996,8 +24998,9 @@ function unmeasuredAdministrationRead(context: HpsgClauseContext, sign: HpsgSign
   const closure = selectedDirectiveClosure(sign), object = closedLiteralActionObject(sign, context, true);
   const course = selectedScalarCourseRange(sign.synsem);
   const nominal = source.selectedMethodNominal ? action?.args[0] : undefined;
-  const manner = action && source.pendingSiteHead && source.pendingSiteHead === selectedActionOrigin(action) &&
-    source.localArgument?.mode === "required" && mannerBeforeSelectedSite(action);
+  const siteHead = action && source.pendingSiteHead && source.pendingSiteHead === selectedActionOrigin(action);
+  const manner = action && siteHead && source.localArgument?.mode === "required" && mannerBeforeSelectedSite(action);
+  const pair = siteHead ? source.pendingSiteTime : undefined;
   if (!method || head.dose || !object && (method.headClass !== "administration" ||
       method.procedureHead && !nominal && !selectedProcedureTime && !manner) ||
       method.requiresPreparation || !action ||
@@ -25025,9 +25028,9 @@ function unmeasuredAdministrationRead(context: HpsgClauseContext, sign: HpsgSign
       if (!range || range.end <= end) continue;
       if (argument === nominal && action.args.length === 2) continue;
       if (manner === argument && context.tokens[sign.span.end]?.sourceStart === range.start) continue;
-      if (range.start < end || requiredSite && (!selectedProcedureTime && !manner || argument.role !== AdviceArgumentRole.Time || requiredSite.end > range.start) || requiredIndication) return;
+      if (range.start < end || requiredSite && (!selectedProcedureTime && !manner && argument !== pair?.time || argument.role !== AdviceArgumentRole.Time || requiredSite.end > range.start) || requiredIndication) return;
       if (argument.role === AdviceArgumentRole.Site && !valence.site && !requiredTime && !requiredCourse &&
-          (range.end === action.span.end || selectedProcedureTime || manner)) requiredSite = range;
+          (range.end === action.span.end || selectedProcedureTime || manner || argument === pair?.site)) requiredSite = range;
       else if (argument.role === AdviceArgumentRole.Time && !requiredTime) requiredTime = range;
       else if (argument.role === AdviceArgumentRole.Condition && !requiredTime && !requiredCourse &&
           range.end === action.span.end) requiredIndication = range;
@@ -25052,7 +25055,7 @@ function unmeasuredAdministrationRead(context: HpsgClauseContext, sign: HpsgSign
       constraints.terminal) return;
   return scalarAdministrationReceiving(context, { kind: "scalar-administration", key: "",
     positionNominal: nominal?.span && requiredTime ? { role: nominal.role, span: nominal.span } : undefined,
-    unmeasured: true, selectedSiteRange: valence.site?.range, unmeasuredObject: object, requiredSite, requiredTime, requiredCourse, requiredIndication, left: l | (constraints.administration ? UtteranceRole.TreatmentIndex : 0), right: r,
+    unmeasured: true, unmeasuredAction: selectedActionOrigin(action).span, selectedSiteRange: valence.site?.range, unmeasuredObject: object, requiredSite, requiredTime, requiredCourse, requiredIndication, left: l | (constraints.administration ? UtteranceRole.TreatmentIndex : 0), right: r,
     constraints, dimensions, guarded: false, indicationEligible: false, directiveClosed: closure.closed,
     timed: independentlyTimed(sign), hasClock: !!head.schedule?.timeOfDay?.length,
     boundCadence: timing?.independentCadence && timing.recurrenceRanges?.length === 1 ? timing.recurrenceRanges[0] : undefined,
@@ -25863,7 +25866,9 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
       }
       if (openTime && required && site && !modifier &&
           (source.selectedProcedureSite === "closed" && source.pendingProcedureAdjunctEnd === openTime.end && source.localTimeIdentity ||
-           source.pendingSiteHead && source.pendingEnd === openTime.end && mannerBeforeSelectedSite(source.pendingSiteHead, required)))
+           source.pendingSiteHead && source.pendingEnd === openTime.end &&
+             (source.pendingSiteTime?.site.span === required && source.pendingSiteTime.time.span === openTime ||
+              mannerBeforeSelectedSite(source.pendingSiteHead, required))))
         // The Site is filled; the same original Method still awaits its Time.
         return scalarAdministrationReceiving(context, { ...prior, selectedSiteRange: site,
           requiredSite: undefined }, start, end);
@@ -34548,6 +34553,18 @@ export function utterancePhraseRule(
         return undefined;
       if (producer === rule.restricted) {
         const following = inputs?.rightCurrent as UtteranceCurrentConstraint | undefined;
+        // The original scope extension closes a bound quantity only with its
+        // selected Action. A single different Action cannot discharge it.
+        if (inputs && inputs.leftCurrent === undefined && following?.stage === "scalar-source" &&
+            following.source.members === 1 && following.receiving?.kind === "scalar-administration" &&
+            following.receiving.directiveClosed && following.receiving.unmeasuredAction) {
+          const left = (inputs.left as UtteranceConstraint).native;
+          const dose = left?.type === "dose-sign" && hasOpenActionDose(left.synsem) && left.synsem.head.dose;
+          const owner = dose && intrinsicPreparationAmount(dose)?.actionBinding?.frame;
+          const recipient = following.receiving.unmeasuredAction;
+          if (owner && selectedActionOrigin(owner).span.end <= recipient.start) return undefined;
+        }
+
         if (inputs && inputs.leftCurrent === undefined &&
             (inputs.left as UtteranceConstraint).nativeConstraints?.closedSignedWarning &&
             following?.stage === "pending-scalars" && following.hasAmountSource && following.measured &&

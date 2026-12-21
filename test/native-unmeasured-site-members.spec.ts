@@ -60,3 +60,37 @@ it("keeps provider site identities on their own actions", () => {
       .toEqual([["Apply", "registered-zone"], ["Wash", "registered-face"]]);
   }
 });
+
+it.each([
+  ["Apply to the wound after use or apply to the scalp before use or apply to the clinic zone at bedtime", "practice-site"],
+  ["ทาแผลหลังใช้ หรือ ทาหนังศีรษะก่อนใช้ หรือ ทาแขนก่อนนอน", "53120007"]
+])("keeps the selected Site then Time on their own undosed alternative: %s", (source, lastCode) => {
+  const parsed = parseSig(source, { siteCodeMap: {
+    "clinic zone": { text: "clinic zone", coding: { system: "urn:clinic", code: "practice-site" } }
+  } });
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const view of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
+    const rows = importCanonicalCourse(JSON.parse(JSON.stringify(view))).stages[0].administrations;
+    expect(rows.map(m => [m.target?.text, m.schedule?.recurrence?.activityTiming?.[0].relation,
+      m.schedule?.recurrence?.anchors, m.amounts?.length ?? 0])).toEqual([
+      ["wound", "after", undefined, 0], ["scalp", "before", undefined, 0],
+      [lastCode === "practice-site" ? "clinic zone" : "arm", undefined, ["HS"], 0]
+    ]);
+    expect(rows[2].target?.coding?.[0].code).toBe(lastCode);
+    expect(rows[0].choice?.groupId).toBeTruthy();
+    expect(rows.every(m => m.choice?.groupId === rows[0].choice?.groupId)).toBe(true);
+    expect(new Set(rows.map(m => m.choice?.branchId)).size).toBe(3);
+  }
+});
+
+it("does not turn a prohibition with the same Site and Time into a positive administration", () => {
+  const parsed = parseSig("Do not apply to the arm at bedtime");
+  for (const view of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
+    const rows = importCanonicalCourse(JSON.parse(JSON.stringify(view))).stages[0].administrations;
+    expect(rows).toHaveLength(1);
+    expect(rows[0].syntax?.instructionGraph?.actions).toContainEqual(expect.objectContaining({ polarity: "negate" }));
+    expect(rows[0].method).toBeUndefined();
+    expect(rows[0].schedule).toBeUndefined();
+    expect(rows[0].amounts?.length ?? 0).toBe(0);
+  }
+});

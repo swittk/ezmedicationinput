@@ -1578,6 +1578,8 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly localTimeIdentity?: string;
   readonly localClockStop?: true;
   readonly pendingSiteHead?: AdviceFrame;
+  /** The original positive, undosed Action selected both outstanding daughters. */
+  readonly pendingSiteTime?: { readonly site: AdviceArgument; readonly time: AdviceArgument };
   readonly amountOwner?: TextRange & {
     readonly siteHead?: AdviceFrame;
     readonly site: boolean; readonly measuredNominal?: true; readonly priorComplement?: true; readonly argument: TextRange;
@@ -2416,15 +2418,16 @@ function boundedRecipientTimingSuffix(context: HpsgClauseContext, at: number, en
   return false;
 }
 
-function pendingMeasuredSite(action: AdviceFrame, end: number, bound: boolean, expectsAmount: boolean,
+function pendingSelectedSite(action: AdviceFrame, end: number, bound: boolean, expectsAmount: boolean,
   target: HpsgInstructionWithholdingDaughter["target"], context: HpsgClauseContext | undefined,
-  methodRange: TextRange | undefined): boolean {
+  methodRange: TextRange | undefined): boolean | NonNullable<ScalarUnificationConstraint["pendingSiteTime"]> {
   const { timeOfDay, when } = target;
   // Exact Clock obligations already use the existing signed grammar.
   // A new local Event can open only on the original affirmative owner.
   let positive: boolean | undefined;
   const affirmative = () => positive ??= !!methodRange && retainsPositiveSiteOwner(context, action, methodRange);
   let amount: TextRange | undefined, site: TextRange | undefined, rawSite = false;
+  let selectedSite: AdviceArgument | undefined, selectedTime: AdviceArgument | undefined;
   let events: Set<string> | undefined, clocks: Set<string> | undefined;
   let timeStart = Infinity, timeEnd = -1;
   for (const argument of action.args) {
@@ -2437,6 +2440,8 @@ function pendingMeasuredSite(action: AdviceFrame, end: number, bound: boolean, e
     } else if (argument.role === AdviceArgumentRole.Site && !site) {
       site = span;
       rawSite = !argument.coding?.code;
+      if (!bound && !expectsAmount && argument.coding?.code && argument.coding.code === target.site?.coding?.code &&
+          argument.coding.system === target.site.coding.system) selectedSite = argument;
     } else if ((isFixedElapsedStartArgument(argument) || expectsAmount && affirmative() &&
         pendingRegisteredWeekday(argument, context)) && span.start >= timeEnd) {
       timeStart = Math.min(timeStart, span.start);
@@ -2446,6 +2451,7 @@ function pendingMeasuredSite(action: AdviceFrame, end: number, bound: boolean, e
         span.start >= timeEnd &&
         (timeOfDay?.length && (clocks ??= new Set(timeOfDay)).has(argument.normalized) ||
           when?.length && (events ??= new Set(when)).has(argument.normalized) && affirmative())) {
+      selectedTime ??= argument;
       // This Time is already selected by the same Action. Keep the
       // complete unresolved extent; do not transfer its value to Site.
       timeStart = Math.min(timeStart, span.start);
@@ -2463,7 +2469,16 @@ function pendingMeasuredSite(action: AdviceFrame, end: number, bound: boolean, e
   // An unmeasured Method can select this same typed anatomical phrase inside
   // a governed Activity; its bare lexical Site alone cannot close the Method.
   const unmeasured = !bound && !expectsAmount;
-  if (unmeasured && (rawSite || action.args.length !== 1 || site.end >= action.span.end)) return false;
+  if (unmeasured) {
+    if (timeEnd >= 0) {
+      // The original Action's Site and named Time remain available even
+      // without an Amount. The selected target agrees on the actual coding;
+      // both local daughters still have to close before this Action can end.
+      if (action.polarity || action.modality || !selectedSite || !selectedTime || selectedTime.span!.start !== timeStart ||
+          selectedTime.span!.end !== timeEnd || timeEnd !== action.span.end || !affirmative()) return false;
+      return { site: selectedSite, time: selectedTime };
+    } else if (rawSite || action.args.length !== 1 || site.end >= action.span.end) return false;
+  }
   const argumentEnd = Math.max(site.end, timeEnd, amount?.end ?? -1);
   if (argumentEnd === action.span.end) return true;
   // The lexical Action's covering extent may include its elapsed start
@@ -2849,9 +2864,15 @@ function siteHeadKey(origin: AdviceFrame): string {
   return "|site-head:" + origin.span.start + ":" + intrinsicActionDirective(origin)!.head.end;
 }
 
-function withPendingSiteHead(value: ScalarUnificationConstraint, origin: AdviceFrame): ScalarUnificationConstraint {
-  const suffix = siteHeadKey(origin);
-  return { ...value, pendingSiteHead: origin, key: value.key + suffix, countFreeKey: value.countFreeKey + suffix };
+function withPendingSiteHead(value: ScalarUnificationConstraint, origin: AdviceFrame,
+  pendingSiteTime?: ScalarUnificationConstraint["pendingSiteTime"]): ScalarUnificationConstraint {
+  let suffix = siteHeadKey(origin);
+  if (pendingSiteTime) {
+    const { site, time } = pendingSiteTime;
+    suffix += "|ordered-site-time:" + site.span!.start + ":" + site.span!.end + ":" +
+      time.span!.start + ":" + time.span!.end + ":" + literalPortKey(site.coding?.system) + literalPortKey(site.coding?.code) + literalPortKey(time.normalized);
+  }
+  return { ...value, pendingSiteHead: origin, ...(pendingSiteTime ? { pendingSiteTime } : {}), key: value.key + suffix, countFreeKey: value.countFreeKey + suffix };
 }
 
 /** Only the current Utterance receiver sees the marked schedule as an
@@ -3100,6 +3121,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   if (pendingLocalArgument === false) return; // The original branch must refine the ambiguous argument before projecting it.
   let requiresEventTail = false;
   let eventMeasure: BoundedEventMeasure | undefined;
+  let pendingSiteTime: ScalarUnificationConstraint["pendingSiteTime"];
   let pendingCourseResult: TextRange | undefined;
   let elapsedDemand: AdviceFrame["args"][number] | undefined;
   let pendingActivity: TextRange | undefined;
@@ -3176,8 +3198,14 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       for (const member of hold.target.members ?? []) {
         if (!member.site) { groupedRecipient = false; break; }
       }
-      if ((hold.target.site || groupedRecipient) && pendingMeasuredSite(action, end, !!head.dose?.actionBinding,
-          !!hold.target.dose, hold.target, context, method.sourceRange)) continue;
+      if (hold.target.site || groupedRecipient) {
+        const selected = pendingSelectedSite(action, end, !!head.dose?.actionBinding, !!hold.target.dose,
+          hold.target, context, method.sourceRange);
+        if (selected) {
+          if (typeof selected !== "boolean") pendingSiteTime = selected;
+          continue;
+        }
+      }
       if (!head.dose && (method.durationValence && !hold.target.dose && !action.args.length ||
           pendingDimensionalArgument(sign, context, action, end, hold.target.dose))) continue;
       if (!guarded && context && binding && !binding.preparation && hold.target.dose &&
@@ -3540,7 +3568,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   }
   if (pendingEnd && action && !head.dose && method && action.args.some(arg => arg.role === AdviceArgumentRole.Site)) {
     const origin = siteAmountHead(action);
-    if (origin) result = withPendingSiteHead(result, origin);
+    if (origin) result = withPendingSiteHead(result, origin, pendingSiteTime);
   }
   // A measured Method can select the same terminal participant as
   // a preparation. Keep the actual binding across intervening Events.
@@ -5916,7 +5944,7 @@ function composeScalarConstraintFields(
   if (suppliesIndependentMeasure && selected.construction.kind === "head-complement" && selected.construction.headSide === "left")
     return awaitingSelectedAmount(result, openAmount);
   if (owner?.pendingSiteHead && pendingEnd && members === 1 && !(traits & SIGN_TRAIT_BITS.dose))
-    result = withPendingSiteHead(result, owner.pendingSiteHead);
+    result = withPendingSiteHead(result, owner.pendingSiteHead, owner.pendingSiteTime);
   if (left.materialAttachment && !right.members && right.schedule && selected.construction.headSide === "left")
     result = withMaterialAttachment(result, left.materialAttachment.role, left.materialAttachment.amount);
   if (owner?.materialValence && pendingEnd === owner.materialValence.end && sourceEnd < owner.materialValence.start)
