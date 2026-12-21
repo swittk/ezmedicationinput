@@ -16,6 +16,7 @@ import { relationHasGrammarFeature, relationHasSemanticClass } from "../relation
 import type { HpsgUnificationContext, NativeUnificationSource } from "./unification";
 import { refineSelectedAction, intrinsicActionDirective, originPosition, selectedEventBindingClosed, selectedActionOwnsMethod, selectedActionOccurrences, publishSelectedActionOccurrences, type SelectedEventChange } from "./action-binding";
 import { coordinationConnectorKind } from "./lexical-classes";
+import { exactSourceTokenIndex } from "./source-ranges";
 import type { HpsgConditionFeature, HpsgInstructionCoordination, HpsgInstructionDirective, HpsgInstructionFeature, HpsgInstructionRelationMarker, HpsgSign, HpsgSynsem } from "./signature";
 
 /** Source positions of a single immutable directive list. Each column
@@ -841,6 +842,17 @@ function guardedReference(value: HpsgSynsem, origin: AdviceFrame): boolean {
     for (const frame of condition.frames) if (selectedActionOrigin(frame) === origin) return true;
   }
   return false;
+}
+
+/** The closed recipient must not be a fragment ending just before an
+ * original overt connector in the same authored list. */
+function followUpEnd(context: HpsgUnificationContext, action: AdviceFrame): boolean {
+  const source = context.sourceTokens;
+  if (!source) return false;
+  const end = exactSourceTokenIndex(source, "ends", action.span.end);
+  if (end < 0) return false;
+  const next = source[end + 1], link = next?.original === "," ? source[end + 2] : next;
+  return !link || coordinationConnectorKind(link.original) === "unknown";
 }
 
 export function isFollowUpAction(to: AdviceFrame): boolean {
@@ -1794,9 +1806,16 @@ export function actionDirectiveDaughters(left: HpsgConditionInput, right: HpsgCo
       // A guarded administration can refer to the medication without
       // identifying a scheduled dose. Only a separately selected final
       // follow-up may leave the prohibition here, never an open list.
-      if (!edge.implicit && facts.get(fromOrigin)?.explicit && (lastOutgoing.get(toOrigin) ?? -1) <= i &&
-          medicationFollowUp(from, to, directive) &&
-          (guardedReference(leftSynsem, fromOrigin) || guardedReference(rightSynsem, fromOrigin))) continue;
+      const before = facts.get(fromOrigin);
+      if (!edge.implicit && before?.explicit && (lastOutgoing.get(toOrigin) ?? -1) <= i &&
+          (medicationFollowUp(from, to, directive) &&
+            (guardedReference(leftSynsem, fromOrigin) || guardedReference(rightSynsem, fromOrigin)) ||
+           // The exact prior Action already closed its own postfix guard.
+           // The adjacent finite recipient keeps its own polarity; a
+           // subordinate or open continuation still belongs to the list.
+           isFollowUpAction(to) && !directive.dependent && !directive.complementRelation &&
+            followUpEnd(context, to) && (hasPostfixGuard(leftSynsem, before, edge.sourceRange.start) ||
+             hasPostfixGuard(rightSynsem, before, edge.sourceRange.start)))) continue;
     }
     // An independently measured administration with its own cadence can
     // follow a complete negative procedure. It is not an elliptical second

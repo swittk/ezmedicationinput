@@ -7076,6 +7076,15 @@ function predicateBoundaryConstraint(sign: HpsgSign): PredicateBoundaryConstrain
     sequence, localDelimiter, scalar };
 }
 
+/** A position or Amount already selected by the original withholding Action.
+ * Keep its open Calendar port; the selected daughter still has to compose. */
+function admissibleFrontedCalendarAction(value: ScalarUnificationConstraint): boolean {
+  return value.members === 1 && value.directiveScope === "target" && !value.schedule && !value.prn &&
+    value.pendingEnd === undefined &&
+    !!(value.positionedWithholdTarget ||
+      value.signedNegative && value.measuredProhibition === ProhibitionSlot.Head);
+}
+
 function calendarState(value: ScalarUnificationConstraint, calendarHold: NonNullable<ScalarUnificationConstraint["calendarHold"]>,
   calendarSequence?: true, calendarNominalStart?: number): ScalarUnificationConstraint {
   const calendarSiteReference = calendarNominalStart === undefined ? undefined : true;
@@ -8373,7 +8382,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             right: (nestedWithholdingTarget(state) ? NativeScopeRole : 0) | scalar | DirectiveMarkerFromLeft | DirectiveMarkerFromRight };
         if (state.treatmentInterruption) return { left: 0, right: state.treatmentInterruption.state === "local" ? RepeatMarker :
           state.treatmentInterruption.state !== "bound" ? ScheduledDirectiveRecipient : 0 };
-        if (state.calendarHold === "fronted") return { left: 0, right: HoldBoundary };
+        if (state.calendarHold === "fronted") return { left: NativeScopeRole, right: HoldBoundary };
         if (state.calendarDay === "delimited") return { left: SignedTimeScopeRole, right: 0 };
         if (state.calendarHold === "targeted") return { left: SignedTimeScopeRole, right: HoldBoundary };
         if (state.calendarHold === "dated") return { left: scalar | ScheduledDirectiveRecipient, right: 0 };
@@ -8430,7 +8439,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             (state.kind === "scalar-unification" && state.postposedLocalProcedureScopeTarget ? NativeScopeRole : 0) | scalar | sparse.left | (state.administrationMeasure === "local" ? LocalMeasureDelimiter : 0) | (state.localProcedureAnchor || receivesTimedProcedureActivity(state) || receivesSignedProcedureActivity(state) ? LocalProcedureActivityRole : 0) | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose || unscheduledRepeatAnchor(state) ? RepeatAnchor : 0) | ((state.members === 1 || !state.members && state.scopeOwner) && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? ScheduledDirectiveRecipient : 0) | (pendingTime || state.procedureCadence === "owner" || state.procedureCadence === "indicated" || state.procedureCadence === "bound" && (state.independentAdvice || state.followUp) || signedAfterRoute ? SignedTimeScopeRole : 0) | signedRoute |
             (plain ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : marked ? DirectiveConjunctRight : 0),
           right: signedClock | (nestedWithholdingTarget(state) ? NativeScopeRole : 0) | (guardedMeasuredAlternative(state) ? DirectiveMarkerFromRight : 0) |
-            (state.signedAlternative === "connector" ? DirectiveMarkerFromLeft : 0) | (state.positionedWithholdTarget && !state.measuredWithholdTarget ? SignedTimeScopeRole : 0) | (markedSafetyOperand(state) || guardedSequel ? SequenceMarker : 0) | (state.sequencedDirective && state.sequencedDirective !== "trailing" ? ScheduledDirectiveRecipient | RepeatModifier : 0) | (markedAdvice ? 32 : 0) | scalar | sparse.right | (closedSignedConsequent(state) || guardedSequel || state.calendarHold === "direct-target" ? ScheduledDirectiveRecipient : 0) | (state.kind === "scalar-unification" && (receivesSharedSignedClock(state) || receivesProhibitionModifier(state) &&
+            (state.signedAlternative === "connector" ? DirectiveMarkerFromLeft : 0) | (state.positionedWithholdTarget && !state.measuredWithholdTarget ||
+              state.kind === "scalar-unification" && admissibleFrontedCalendarAction(state) ? SignedTimeScopeRole : 0) | (markedSafetyOperand(state) || guardedSequel ? SequenceMarker : 0) | (state.sequencedDirective && state.sequencedDirective !== "trailing" ? ScheduledDirectiveRecipient | RepeatModifier : 0) | (markedAdvice ? 32 : 0) | scalar | sparse.right | (closedSignedConsequent(state) || guardedSequel || state.calendarHold === "direct-target" ? ScheduledDirectiveRecipient : 0) | (state.kind === "scalar-unification" && (receivesSharedSignedClock(state) || receivesProhibitionModifier(state) &&
             !((state.measuredProhibition ?? 0) & ProhibitionSlot.Time)) ? SignedTimeScopeRole : 0) | (independentMeasuredRecipient(state) ? MeasuredSuccessor : 0) | (state.administrationMeasure === "local" || boundProcedureAdvice(state) ? LocalMeasureDelimiter : 0) | (state.signedAlternative === "connector" ? SignedAlternativeMarkerRole :
             state.kind === "scalar-unification" && signedAlternativePeer(state) ? SignedAlternativePeerRole : 0) |
             (state.localProcedureActivity === "open" || state.kind === "scalar-unification" && openMeasuredEvent(state)
@@ -9000,7 +9010,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const dated = composeScalarUnificationConstraint(a, b, context.tokens[start].sourceStart, a.pendingEnd);
         return dated?.calendarHold === "dated" ? calendarState(dated, "unmarked") : undefined;
       }
-      if (a.kind === "scalar-unification" && a.calendarHold === "dated" && b.kind === "scope-predicate") {
+      if (a.kind === "scalar-unification" && (a.calendarHold === "dated" || a.calendarHold === "fronted") &&
+          b.kind === "scope-predicate") {
         if (!b.clinical || b.marked) return;
         const guarded = composeScopePredicateConstraint(a, b);
         if (!guarded) return;
@@ -9009,22 +9020,23 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       }
       const calendarBoundary = a.kind === "predicate-boundary" ? a :
         a.kind === "implicit-then-marker" ? a.calendarBoundary : undefined;
+      // Day and its own delimiter are already typed. Preserve the open
+      // Calendar port until the actual Action arrives, irrespective of its
+      // lexical head class or whether it specifies an Amount.
       if (a.kind === "scalar-unification" && a.calendarDay === "governed" && !a.members &&
           b.kind === "predicate-boundary" && b.localDelimiter && b.scalar?.kind === "scalar-unification" &&
-          end < context.limit && framesStartingAt(context, context.tokens[end].sourceStart).some(frame =>
-            frame.predicate.semanticClass === "withhold-administration")) {
+          end < context.limit) {
         const day = composeScalarUnificationConstraint(a, b.scalar, context.tokens[start].sourceStart,
           context.tokens[end - 1].sourceEnd);
         if (day?.type === "head-marker-phrase") return calendarDaySource(day, "delimited");
       }
       if (a.kind === "scalar-unification" && a.calendarDay === "delimited" &&
-          b.kind === "scalar-unification" && b.positionedWithholdTarget && !b.measuredWithholdTarget &&
-          b.members === 1 && b.directiveScope === "target" && !b.schedule && !b.prn && b.pendingEnd === undefined) {
+          b.kind === "scalar-unification" && admissibleFrontedCalendarAction(b)) {
         const schema = selectSchema(a.traits, b.traits, undefined, undefined, false);
         if (schema?.construction.operation !== "unify" || schema.motherType !== "clause-sign") return;
         return calendarState(scalarConstraint(schema, b.traits | SIGN_TRAIT_BITS.adjunct | SIGN_TRAIT_BITS["clinical-adjunct"],
           false, false, false, false, b.clause, 1, a.owned + b.owned, true, end - start, false,
-          undefined, undefined, "target"), "fronted");
+          undefined, undefined, "target", b.signedNegative), "fronted");
       }
       if (calendarBoundary && b.kind === "scalar-unification" &&
           (b.calendarHold === "targeted" || b.calendarHold === "fronted" && a.kind === "implicit-then-marker")) {

@@ -2947,8 +2947,10 @@ export function markedAdjunctRule(
       // scalar projection is necessary when composition adds an owned
       // complement; publishing the bare head again changes native rank inputs.
       const composedProhibition = ((source.measuredProhibition ?? 0) & ~ProhibitionSlot.Head) !== 0;
+      // A Day selected before the signed Action is already composed too.
+      // Its local delimiter does not discharge the outer adjunct marker.
       const signedTarget = source.directiveScope === "target" && source.pendingEnd === undefined &&
-        (positionedWithholdingTime(source) || source.signedNegative && (composedProhibition ||
+        (source.calendarHold === "fronted" || positionedWithholdingTime(source) || source.signedNegative && (composedProhibition ||
           source.signedAlternative === "closed-action" || source.governedActivity?.stage === "selected"));
       if (!guarded && !signedTarget && source.procedureCadence !== "bound") return undefined;
       return query.project(producer, active, body, start, end);
