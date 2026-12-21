@@ -84,7 +84,7 @@ import { selectClauseDurationValence, selectedElapsedStart } from "./duration-va
 import { eventTimingExpressionAt } from "../event-timing-expression";
 import { HpsgGrammar, lexicalSign, HpsgLexicalRule, HpsgNativePhraseRule, HpsgDaughterJoin, HpsgDaughterRelation, HpsgSign, HpsgSynsem, HpsgInstructionManner, HpsgTemporalValence, ProhibitionSlot } from "./signature";
 import { combineSignFeatureStructures, signFeatureStructure, synsemFeatureStructure } from "./feature-structure";
-import { independentActionPayload, durationProcedure, procedureRecurrence, selectsProcedureSiteArgument, independentNominalDirective, independentProcedureNominal, nativeMarkerSource, leadingIndependentActionSource, unificationDaughterPorts, qualifiesDaypartEvent, procedureOwnsScopedHead, selectedAdviceCadenceSource, combineSigns, selectedGovernedMaterialPair, detachedProcedureActivity, incompatibleProcedureSites, generalConstructionDaughter, selectedDirectiveClosure, fixedCoordinationSource, measuredIndicationRelation } from "./unification";
+import { independentActionPayload, durationProcedure, procedureRecurrence, selectsProcedureSiteArgument, independentNominalDirective, independentProcedureNominal, nativeMarkerSource, leadingIndependentActionSource, unificationDaughterPorts, qualifiesDaypartEvent, procedureOwnsScopedHead, selectedAdviceCadenceSource, combineSigns, selectedGovernedMaterialPair, detachedProcedureActivity, incompatibleProcedureSites, generalConstructionDaughter, selectedDirectiveClosure, fixedCoordinationSource, measuredIndicationRelation, selectedCourseEndResult } from "./unification";
 import { selectHpsgConstruction, constructionDaughterJoin, generalEventOperandClosed } from "./constructions";
 import {
   compactIntervalRule,
@@ -23856,6 +23856,25 @@ function adjacentMeasuredAction(sign: HpsgSign): AdviceFrame | undefined {
   return owner;
 }
 
+/** Make the original procedural Result owner available to its adjacent
+ * selected Activity. An Until Result is not the later medication's Time. */
+function ownsAdjacentProcedureResult(left: HpsgSign, right: HpsgSign): boolean {
+  if (left.synsem.head.dose || right.type !== "instruction-sign" && right.type !== "event-complement-phrase") return false;
+  const actions = left.synsem.valence.instructionActions;
+  const action = actions?.length === 1 ? actions[0] : undefined;
+  if (!action || action.force !== AdviceForce.Sequence || action.polarity || action.modality) return false;
+  if (right.type === "instruction-sign") {
+    const marker = right.tokens[0];
+    return !!selectedCourseEndResult(action, { start: marker.sourceStart, end: marker.sourceEnd }, right);
+  }
+  const end = left.tokens[left.tokens.length - 1].sourceEnd;
+  const event = closedInstructionEvent(right), daughter = event?.daughters.length === 1 ? event.daughters[0] : undefined;
+  return !!daughter && (daughter.relation === AdviceRelation.Before || daughter.relation === AdviceRelation.After) &&
+    !!daughter.nominal.actionSynsem?.head.dose && !!daughter.nominal.actionSynsem.head.schedule &&
+    action.span.end === end && action.args.some(arg => arg.role === AdviceArgumentRole.Result &&
+      arg.relation === AdviceRelation.Until && arg.span?.end === end);
+}
+
 /** The published measured nominal is the Method's own original
  * Argument, even when it owns additional product words after the unit. */
 function ownsAdjacentMeasuredNominal(left: HpsgSign, right: HpsgSign): boolean {
@@ -24324,7 +24343,7 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
       if (selectedCourseEventDaughters(context, left, right))
         return registeredNativeDaughter(courseEventReceiver(right), context, left, right, acceptMother);
       if (selectedRepeatDaughter(context, left, right) || ownsAdjacentProcedureIndication(left, right) ||
-          indicatedProcedureSequence(left, right))
+          indicatedProcedureSequence(left, right) || ownsAdjacentProcedureResult(left, right))
         return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
       // The two material receipts select the same original unifier.
       // Unlike the Course case above, neither changes its receiving ports.
