@@ -76,7 +76,7 @@ import { internalPreparationCadence, selectedCadenceTimeArgument } from "./caden
 import { actionValencesEndingAtSource, coveringActionValences, framesStartingAt, prepareInstructionCandidates, selectedActionValenceAt, widerResultValence } from "./procedural-context";
 import { selectedLocalEventInstruction, selectedTimeAction, selectedClauseDose, selectedDurationAcceptsDose, independentApplicationChoice, scheduledWeekday, coordinatedTokensCovered, preparationDayChoice, ownsProcedureIndication, selectedActionAdjunctDaughters, selectLocalActionAdjuncts, intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, sameCoordinatedTime, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedLexicalActionDefinition, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOwnsMethod } from "./action-binding";
 import { unresolvedCoordinatedNominal, selectedOpaqueActionEnd, crossesPendingCalendar, hasOpenInstructionDirective, hasUnresolvedWarningBoundary, isFollowUpAction, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
-import { signedPostfixIndex, selectedActionEnd, unboundConjunctiveClockPositions, sharedSignedClockRecipients, bindFrontedSignedClockPositions, implicitCoordinationRange, selectedInstructionCondition, indicationBeforeOccurrenceLimit, clockPositionChoice, coordinatedClockHead, selectedActionLink, sharedProhibitionAmount, prohibitedCadenceBefore, elapsedRepeatHead, pendingRepeatCadence, repeatCadenceNominal, timedNominalRepeat, fixedRepeatInterval, hasAnchors, hasIndependentAnchors, measuredRepeatBoundary, measuredPrnRepeatCadence, implicitCoordinationDelimiter, indicatedScheduledRepeat, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, selectedRepeatObjectMeasure, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
+import { affirmativeSequenceRepeat, signedPostfixIndex, selectedActionEnd, unboundConjunctiveClockPositions, sharedSignedClockRecipients, bindFrontedSignedClockPositions, implicitCoordinationRange, selectedInstructionCondition, indicationBeforeOccurrenceLimit, clockPositionChoice, coordinatedClockHead, selectedActionLink, sharedProhibitionAmount, prohibitedCadenceBefore, elapsedRepeatHead, pendingRepeatCadence, repeatCadenceNominal, timedNominalRepeat, fixedRepeatInterval, hasAnchors, hasIndependentAnchors, measuredRepeatBoundary, measuredPrnRepeatCadence, implicitCoordinationDelimiter, indicatedScheduledRepeat, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, selectedRepeatObjectMeasure, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { exactSourceTokenIndex } from "./source-ranges";
 import { exactPointSchedule, fitsNumberedWeek, lexicalCompanionTime, hasRecurringSchedule, hasRecurringTiming, unresolvedAuthoredTime } from "./schedule-recurrence";
 import { licensesTrailingEventOffset } from "./event-lexicon";
@@ -34982,6 +34982,28 @@ export function utterancePhraseRule(
         // Only an explicit premise for this original support can prove that
         // the ordinary interface carries no current-query obligation.
         // A required but unproved current interface is null, not absent.
+        const repeat = context.clinicalCache.repeatDaughters, terminalSites = repeat?.terminalSites;
+        if (inputs && inputs.rightCurrent === undefined && terminalSites?.has(end) &&
+            isConstructedUtterance(active)) {
+          const first = inputs.leftCurrent as UtteranceCurrentConstraint | undefined;
+          const next = inputs.right as UtteranceConstraint, pending = next.pending;
+          const mother = active as UtteranceConstraint;
+          if (first?.stage === "scalar-source" && first.source.immediate &&
+              first.receiving?.kind === "scalar-administration" && first.receiving.doseRange &&
+              first.receiving.directiveClosed && !first.receiving.guarded &&
+              mother.members === 2 && !mother.pending && next.members === 1 && pending && !pending.condition &&
+              (pending.kind === "sequence" || pending.kind === "coordination" && pending.implicit)) {
+            const delimiter = exactSourceTokenIndex(context.tokens, "ends", pending.sourceRange.end);
+            const route = repeat?.routes?.get(delimiter + 1);
+            const at = delimiter >= 0 && route && route === terminalSites.get(end)
+              ? context.tokens[delimiter + 1]?.sourceStart : undefined;
+            const candidates = at !== undefined ? framesStartingAt(context, at) : [];
+            // The partial member still owes its own typed recipient;
+            // it cannot already close as a complete second schedule.
+            if (candidates.length && candidates.every(frame => affirmativeSequenceRepeat(frame) && !frame.args.length))
+              return undefined;
+          }
+        }
         if (!inputs || inputs.leftCurrent !== undefined || inputs.rightCurrent !== undefined) return null;
         return active;
       }

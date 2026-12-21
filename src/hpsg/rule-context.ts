@@ -307,8 +307,17 @@ export interface HpsgClauseContext extends HpsgChartContext {
     lexicalPredicateEnd?: Int32Array;
     /** Endpoints of actual Immediate signs and their adjacent sequence links. */
     immediateSuccessors?: Set<number>;
-    /** Original OR markers followed by a complete local procedure right operand. */
-    repeatProcedureAlternatives?: ReadonlySet<number>;
+    /** Source-local receipts for the original Repeat's outstanding daughters. */
+    repeatDaughters?: {
+      /** OR markers followed by their complete local procedure operand. */
+      readonly procedureAlternatives?: ReadonlySet<number>;
+      /** Route of the preceding single lexical Immediate Amount, by Repeat start. */
+      readonly routes?: ReadonlyMap<number, string>;
+      /** Terminal selected Sites, with conflicting routes kept unresolved. */
+      readonly terminalSites?: ReadonlyMap<number, string | false>;
+      /** Independently recurring terminal Time daughters adjacent to a selected Site. */
+      readonly siteCadences?: ReadonlySet<number>;
+    };
     /** Initial Repeat heads and those after PRN or a clause boundary. */
     localRepeatHeads?: Set<number>;
     /** Smallest exact native Amount extent at each original source start. */

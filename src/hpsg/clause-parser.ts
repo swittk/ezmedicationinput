@@ -58,7 +58,7 @@ import { admittedSelectedProcedure, recordSelectedProcedure, selectedLocalSite, 
 import { equalStructuredValues } from "../stable-structure";
 import { hasAdviceArgumentFacts } from "../advice";
 import { acceptsElidedRepeatDose, getMedicationInstructionAction, definitionCanRepresentPrimaryAdministration } from "../instruction-action-terminology";
-import { signedPostfixIndex, elapsedRepeatHead, procedureOperand, unownedRelativeClock, implicitCoordinationDelimiter, independentlyGuardedConjunct, markedRepeatIndication, selectedActivityCondition } from "./action-scope";
+import { affirmativeSequenceRepeat, signedPostfixIndex, elapsedRepeatHead, procedureOperand, unownedRelativeClock, implicitCoordinationDelimiter, independentlyGuardedConjunct, markedRepeatIndication, selectedActivityCondition } from "./action-scope";
 import { visitConditionSyntax } from "./guard-support";
 import { hardConditionDelimiter } from "./condition-source";
 import { crossesPendingCalendar, hasDirectiveGovernor, hasOpenInstructionDirective, hasWithoutComplement } from "./action-directives";
@@ -84,7 +84,7 @@ import { selectClauseDurationValence, selectedElapsedStart } from "./duration-va
 import { eventTimingExpressionAt } from "../event-timing-expression";
 import { HpsgGrammar, lexicalSign, HpsgLexicalRule, HpsgNativePhraseRule, HpsgDaughterJoin, HpsgDaughterRelation, HpsgSign, HpsgSynsem, HpsgInstructionManner, HpsgTemporalValence, ProhibitionSlot } from "./signature";
 import { combineSignFeatureStructures, signFeatureStructure, synsemFeatureStructure } from "./feature-structure";
-import { independentActionPayload, durationProcedure, selectsProcedureSiteArgument, independentNominalDirective, independentProcedureNominal, nativeMarkerSource, leadingIndependentActionSource, unificationDaughterPorts, qualifiesDaypartEvent, procedureOwnsScopedHead, selectedAdviceCadenceSource, combineSigns, selectedGovernedMaterialPair, detachedProcedureActivity, incompatibleProcedureSites, generalConstructionDaughter, selectedDirectiveClosure, fixedCoordinationSource, measuredIndicationRelation } from "./unification";
+import { independentActionPayload, durationProcedure, procedureRecurrence, selectsProcedureSiteArgument, independentNominalDirective, independentProcedureNominal, nativeMarkerSource, leadingIndependentActionSource, unificationDaughterPorts, qualifiesDaypartEvent, procedureOwnsScopedHead, selectedAdviceCadenceSource, combineSigns, selectedGovernedMaterialPair, detachedProcedureActivity, incompatibleProcedureSites, generalConstructionDaughter, selectedDirectiveClosure, fixedCoordinationSource, measuredIndicationRelation } from "./unification";
 import { selectHpsgConstruction, constructionDaughterJoin, generalEventOperandClosed } from "./constructions";
 import {
   compactIntervalRule,
@@ -18577,6 +18577,13 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     let successors: Set<number> | undefined, scopedSuccessors: Set<number> | undefined;
     let repeatEdges: Set<number> | undefined, repeatHeads: Set<number> | undefined;
     let repeatProcedureAlternatives: Set<number> | undefined;
+    const observeRepeat = prepareInstructionCandidates(context).actions.some(({ frame }) => affirmativeSequenceRepeat(frame));
+    let repeatSiteCadences: Set<number> | undefined;
+    let repeatTerminalSites: Map<number, string | false> | undefined;
+    let repeatImmediateRoutes: Map<number, string> | undefined;
+    let repeatAmount: TextRange | undefined, conflictingRepeatAmount = false, indicatedRepeatSource = false;
+    let repeatSourceRoute: string | undefined, conflictingRepeatRoute = false;
+    let repeatSourceMethod = false;
     let alternativeAmountEnds: Set<number> | undefined;
     let amounts: Map<number, number> | undefined;
     let application = false, divided = false, laterMethod = false;
@@ -18676,6 +18683,49 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
           }
         }
         if (sign && lexicalCompanionTime(sign)) postModifier(start, sign.span.end);
+        const repeatSite = observeRepeat && sign?.type === "site-sign" ? sign.synsem.valence.site : undefined;
+        if (repeatSite?.routeHint && repeatSite.coding?.code) {
+          if (successors?.size && sign?.span.end === context.limit) {
+            const sites = repeatTerminalSites ??= new Map();
+            const previous = sites.get(start);
+            sites.set(start, previous === undefined || previous === repeatSite.routeHint ? repeatSite.routeHint : false);
+          }
+          if (!successors?.size) {
+            if (repeatSourceRoute && repeatSourceRoute !== repeatSite.routeHint) conflictingRepeatRoute = true;
+            repeatSourceRoute ??= repeatSite.routeHint;
+          }
+        }
+        if (observeRepeat && !successors?.size && sign) {
+          const method = sign.synsem.head.method;
+          if (!start && sign.type === "method-sign" && method?.headClass === "administration" && !method.procedureHead)
+            repeatSourceMethod = true;
+          if (sign.synsem.valence.prn?.enabled || condition?.predicate || sign.synsem.cont.condition ||
+              sign.synsem.cont.coordinationMarker?.coordination === "disjunction") indicatedRepeatSource = true;
+          if (sign.type === "dose-sign" && sign.synsem.head.dose?.unit && !sign.synsem.head.dose.defaulted) {
+            const ranges = sign.synsem.valence.temporal?.doseRanges;
+            if (ranges?.length === 1) {
+              const range = ranges[0];
+              if (repeatAmount && (repeatAmount.start !== range.start || repeatAmount.end !== range.end))
+                conflictingRepeatAmount = true;
+              repeatAmount ??= range;
+            }
+          }
+        }
+        if (observeRepeat && repeatImmediateRoutes?.size && sign?.type === "schedule-sign" && procedureRecurrence(sign.synsem)) {
+          // A bare Time before an open bound or choice is not a closed
+          // recipient phase. Only its actual terminal boundary can license
+          // the Site-first transfer independently of that outer construction.
+          let closed = sign.span.end === context.limit;
+          if (!closed) for (const boundary of starting(sign.span.end) ?? []) {
+            if (boundary.agendaIndex >= limit) break;
+            const marker = boundary.sign;
+            if (marker && !marker.synsem.cont.coordinationMarker && terminalDelimiter(marker)) {
+              closed = true;
+              break;
+            }
+          }
+          if (closed) (repeatSiteCadences ??= new Set()).add(start);
+        }
         // Register a qualified advice extent only when the actual lexical
         // governor and its own nominal satisfy the original Event equation.
         // Its later companion still needs the measured Action in UNIFY.
@@ -18729,6 +18779,12 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
           }
         }
         if (sign?.synsem.head.schedule?.when?.some(event => event === EventTiming.Immediate)) {
+          // The lexical source can nominate only an unambiguous Amount
+          // and route. Utterance still proves the selected whole phase.
+          if ((!successors?.size || repeatImmediateRoutes?.has(sign.span.end)) &&
+              repeatSourceMethod && repeatAmount && !conflictingRepeatAmount && !indicatedRepeatSource &&
+              repeatSourceRoute && !conflictingRepeatRoute)
+            (repeatImmediateRoutes ??= new Map()).set(sign.span.end, repeatSourceRoute);
           (successors ??= new Set()).add(sign.span.end);
         }
         const need = sign?.type === "prn-sign" ? sign.synsem.valence.prn : condition?.prnReading;
@@ -18743,6 +18799,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
           if (then && (then.implicit || repeatEdges?.has(start))) (repeatEdges ??= new Set()).add(sign.span.end);
           if (then || sign.synsem.cont.coordinationMarker?.coordination === "conjunction") {
             if (successors?.has(start)) successors.add(sign.span.end);
+            const route = repeatImmediateRoutes?.get(start);
+            if (route) repeatImmediateRoutes!.set(sign.span.end, route);
             if (scopedSuccessors?.has(start)) scopedSuccessors.add(sign.span.end);
           }
         }
@@ -18796,7 +18854,12 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     if (successors && scopedSuccessors)
       for (const end of scopedSuccessors) successors.add(end);
     context.clinicalCache.immediateSuccessors = successors;
-    context.clinicalCache.repeatProcedureAlternatives = repeatProcedureAlternatives;
+    context.clinicalCache.repeatDaughters = repeatProcedureAlternatives || repeatImmediateRoutes ? {
+      procedureAlternatives: repeatProcedureAlternatives,
+      routes: repeatImmediateRoutes,
+      terminalSites: repeatTerminalSites,
+      siteCadences: repeatSiteCadences
+    } : undefined;
     context.clinicalCache.localRepeatHeads = repeatHeads;
     const workflows = context.clinicalCache.temporalWorkflows;
     if (!workflows || !canPlanNativeUnification(context.deps)) return;
@@ -23991,6 +24054,36 @@ const COURSE_CONDITION_PORT = {
   }
 };
 
+/** The same original Repeat can owe a local Time or a typed Site. An
+ * Immediate predecessor and the exact right-hand continuation delimit this
+ * receipt; the receiver, not the lexical index, decides clinical ownership. */
+function selectedRepeatDaughter(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign): boolean {
+  const receipt = context.clinicalCache.repeatDaughters;
+  if (!receipt || !context.clinicalCache.immediateSuccessors?.has(left.span.start)) return false;
+  const value = left.synsem, adjacent = right.synsem;
+  const actions = value.valence.instructionActions;
+  if (actions?.length !== 1) return false;
+  const action = actions[0], end = right.span.end;
+  // A selected elapsed Duration does not spend the Time slot. The
+  // original recurrence selector still licenses this precise daughter.
+  if (receipt.procedureAlternatives?.has(end) && adjacent.valence.temporal?.independentCadence &&
+      elapsedRepeatHead(action) && selectedActionRecurrence(value, adjacent, context.options)) return true;
+  const route = receipt.routes?.get(left.span.start);
+  if (!route || !affirmativeSequenceRepeat(action) || value.head.dose || value.head.method) return false;
+  const site = value.valence.site, target = adjacent.valence.site;
+  // Site before Time and Time before Site keep the same authored Action.
+  // Only the original Utterance may fill an omitted Amount.
+  if (site) return site.routeHint === route && site.actionOwner === action && selectsCompleteSite(action, site) &&
+    end === context.limit && !!procedureRecurrence(adjacent);
+  if (target?.routeHint === route && selectsCompleteSite(action, target) &&
+      codingEquivalent(target.coding, action.args[0].coding) && receipt.siteCadences?.has(end)) return true;
+  if (action.args.length) return false;
+  const terminal = receipt.terminalSites;
+  return !!terminal && (terminal.get(end) === route && !!procedureRecurrence(adjacent) ||
+    terminal.get(right.span.start) === route && right.type === "site-sign" && end === context.limit &&
+      target?.routeHint === route && !!target.coding?.code && !!procedureRecurrence(value));
+}
+
 export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
   daughterPorts(context) {
     // Membership in an exterior source domain can distinguish signs
@@ -24124,12 +24217,7 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
         return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
       if (selectedCourseEventDaughters(context, left, right))
         return registeredNativeDaughter(courseEventReceiver(right), context, left, right, acceptMother);
-      // An already selected elapsed Duration does not spend Repeat's Time slot.
-      const repeat = left.synsem.valence.instructionActions;
-      if (context.clinicalCache.repeatProcedureAlternatives?.has(right.span.end) &&
-          context.clinicalCache.immediateSuccessors?.has(left.span.start) &&
-          right.synsem.valence.temporal?.independentCadence && repeat?.length === 1 &&
-          elapsedRepeatHead(repeat[0]) && selectedActionRecurrence(left.synsem, right.synsem, context.options))
+      if (selectedRepeatDaughter(context, left, right))
         return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
       // The two material receipts select the same original unifier.
       // Unlike the Course case above, neither changes its receiving ports.

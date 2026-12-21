@@ -93,6 +93,12 @@ export function prohibitedCadenceBefore(
     action.span.end <= range.start && range.end <= indicationStart);
 }
 
+/** A positive, non-modal Repeat still takes its authored sequence daughters. */
+export function affirmativeSequenceRepeat(frame: AdviceFrame): boolean {
+  return frame.predicate.semanticClass === "repeat" && frame.force === AdviceForce.Sequence &&
+    !frame.polarity && !frame.modality;
+}
+
 /** A complete affirmative Repeat with an elapsed complement. Its
  * direct nominal may be a measured Amount or a procedure Object. */
 export function elapsedRepeatHead(first: AdviceFrame): boolean {
