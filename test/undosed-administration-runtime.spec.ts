@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { calculateTotalUnits, getMedicationInstructionAction, importCanonicalCourse,
+import { calculateTotalUnits, FhirPeriodUnit, getMedicationInstructionAction, importCanonicalCourse,
   nextDueDosesDetailed, parseSig, toFhirR5Dosages, type ParseOptions } from "../src";
 
 const query = { from: "2026-12-01T00:00:00Z", orderedAt: "2026-12-01T00:00:00Z", timeZone: "UTC", limit: 3 };
@@ -26,7 +26,7 @@ it("keeps both independently stated infusion runtime ranges without inventing a 
     const due = nextDueDosesDetailed(course, query);
     expect(due.map(o => o.time)).toEqual(["2026-12-01T00:00:00+00:00"]);
     expect(due[0].administration.amounts?.length ?? 0).toBe(0);
-    expect(() => calculateTotalUnits({ dosage: course, ...query, durationValue: 1, durationUnit: "d" })).toThrow();
+    expect(() => calculateTotalUnits({ dosage: course, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day })).toThrow(/quantity per administration is missing/i);
   }
 });
 

@@ -2419,6 +2419,27 @@ export function closedLiteralActionObject(sign: HpsgSign, context?: HpsgClauseCo
   return object.span;
 }
 
+// Source observations of one live Method recur in several receiving ports.
+// Its selected duration depends only on that original sign and lexical context.
+const unmeasuredRuntimeReads = new WeakMap<HpsgClauseContext, WeakMap<HpsgSign, boolean>>();
+function selectsUnmeasuredRuntime(sign: HpsgSign, context: HpsgClauseContext, pending: AdviceArgument): boolean {
+  const method = sign.synsem.head.method;
+  if (!method?.sourceRange || !pending.span || pending.span.start !== context.tokens[sign.span.end]?.sourceStart ||
+      unmeasuredRuntimeArgument(sign.synsem) !== pending) return false;
+  let reads = unmeasuredRuntimeReads.get(context);
+  const known = reads?.get(sign);
+  if (known !== undefined) return known;
+  const duration = durationNominalAt(context.tokens, sign.span.end, context.limit);
+  const argument = duration?.synsem.valence.temporal?.durations?.[0];
+  const selected = !!duration && !!argument && argument.relation === pending.relation &&
+    argument.sourceRange.start === pending.span.start && argument.sourceRange.end === pending.span.end &&
+    bindAdministrationDuration(duration.synsem.head.schedule, duration.synsem.valence.temporal,
+      { valence: method.durationValence, end: method.sourceRange.end, hasDose: false, asNeeded: false })?.administrationDuration !== undefined;
+  if (!reads) unmeasuredRuntimeReads.set(context, reads = new WeakMap());
+  reads.set(sign, selected);
+  return selected;
+}
+
 /** A dimensional nominal can discharge the Method's selected Amount (its
  * numerator) or Duration (its runtime). The selected term can end before
  * the nominal, as in a rate; Adjacent still owns the actual combination. */
@@ -3774,17 +3795,8 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
         // A positive Method can select an elapsed complement even when
         // its Action has no medication Amount. Test the registered daughter
         // with that Method's actual duration valence, not the latent target.
-        if (!guarded && context && !hold.target.dose && sign.type === "method-sign" && method.sourceRange &&
-            pending.span && pending.span.start === context.tokens[sign.span.end]?.sourceStart &&
-            unmeasuredRuntimeArgument(sign.synsem) === pending) {
-          const duration = durationNominalAt(context.tokens, sign.span.end, context.limit);
-          const argument = duration?.synsem.valence.temporal?.durations?.[0];
-          if (duration && argument && argument.relation === pending.relation && argument.sourceRange.start === pending.span.start &&
-              argument.sourceRange.end === pending.span.end &&
-              bindAdministrationDuration(duration.synsem.head.schedule, duration.synsem.valence.temporal,
-                { valence: method.durationValence, end: method.sourceRange.end, hasDose: false })?.administrationDuration !== undefined)
-            continue;
-        }
+        if (!guarded && context && !hold.target.dose && sign.type === "method-sign" &&
+            pending.role === AdviceArgumentRole.Duration && selectsUnmeasuredRuntime(sign, context, pending)) continue;
         if (guarded || pending.role !== AdviceArgumentRole.Time || hold.target.dose) return;
         const clock = pending.normalized && hold.target.timeOfDay?.length === 1 &&
           hold.target.timeOfDay[0] === pending.normalized;
