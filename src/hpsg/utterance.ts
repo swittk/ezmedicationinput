@@ -1661,6 +1661,13 @@ function frontedPrimaryCondition(synsem: HpsgSynsem, condition: HpsgClosedInstru
   return condition.frames.some(frame => selectedActionOrigin(frame) === owner &&
     condition.targetStart <= frame.span.start && frame.span.end <= condition.targetEnd);
 }
+function localFrontedMeasurement(item: HpsgUtteranceMember): HpsgClosedInstructionCondition | undefined {
+  for (const condition of item.synsem.valence.instructionConditionAntecedents ?? []) {
+    if (condition.clinicalCondition?.kind === "measurement" &&
+        item.sourceRange.start <= condition.sourceStart &&
+        condition.targetEnd <= item.sourceRange.end && frontedPrimaryCondition(item.synsem, condition)) return condition;
+  }
+}
 function frontedConditionScope(scope: HpsgUtteranceAdjunct, item: HpsgUtteranceMember): boolean {
   const predicate = scope.synsem.valence.instructionCondition;
   if (!predicate?.predicate) return false;
@@ -21110,7 +21117,15 @@ function extendCore(
   const prior = value.members[edge - 1];
   const localAmount = headSide === "left" && !value.pending && edge > 0 && !edgeMember.choice && !prior.choice &&
     conditionStart !== undefined && separateMeasuredAmounts(prior, edgeMember) ? doseSource(memberSigns.get(edgeMember)!) : undefined;
-  let ownsTailCondition = false;
+  // A trailing Need on one independently measured and guarded recipient
+  // cannot cross another complete fronted measurement. Retain genuinely
+  // shared guards when two Amounts are under the same source comparison.
+  const needStart = indication?.enabled ? indication.sourceRange?.start : undefined;
+  const earlierMeasurement = headSide === "left" && !value.pending && edge > 0 &&
+    needStart === adjRange.start && separateMeasuredAmounts(prior, edgeMember) ? localFrontedMeasurement(prior) : undefined;
+  const laterMeasurement = earlierMeasurement && localFrontedMeasurement(edgeMember);
+  let ownsTailCondition = !!(needStart !== undefined && earlierMeasurement && laterMeasurement &&
+    earlierMeasurement.targetEnd <= laterMeasurement.sourceStart && laterMeasurement.targetEnd <= needStart);
   if (localAmount && conditionStart !== undefined && localAmount.end <= conditionStart)
     for (const link of linksTo(edge)) {
       if (link.from !== edge - 1 || link.kind !== "sequence" || link.implicit || link.condition) continue;
