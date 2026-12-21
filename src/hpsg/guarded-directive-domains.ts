@@ -1629,6 +1629,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   /** On a daughter: the source-complete original adjunct. On its signed
    * recipient: the local slots already consumed, never a positive PRN. */
   readonly localAdjunctSlots?: ProhibitionSlot;
+  readonly repeatIndication?: "open" | "named";
   /** Registered route of an open signed receiver or its source-complete daughter. */
   readonly signedRouteCode?: RouteCode;
   /** An original governed weekday joined to an individually sourced Clock. */
@@ -4099,8 +4100,13 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       routeSource?.start === firstSource && routeSource.end === lastSource ? ProhibitionSlot.Route : undefined;
     if (slot) {
       if (slot === ProhibitionSlot.Route && route) result = withSignedRoute(result, route.code);
+      const prn = slot === ProhibitionSlot.Need ? valence.prn : undefined;
+      const indication = prn?.authoredNeed && !prn.reasons?.length ? "open" :
+        prn && !prn.authoredNeed && manner && manner.components?.some(part => part.role === "qualifier" && !!part.coding?.code)
+          ? "named" : undefined;
       const suffix = "|local-adjunct:" + slot;
-      result = { ...result, localAdjunctSlots: slot, key: result.key + suffix, countFreeKey: result.countFreeKey + suffix };
+      result = withRepeatIndication({ ...result, localAdjunctSlots: slot,
+        key: result.key + suffix, countFreeKey: result.countFreeKey + suffix }, indication);
     }
   }
   const timing = head.schedule;
@@ -8597,6 +8603,13 @@ function completeModalObjectRepeat(value: ScalarUnificationConstraint | GuardedS
     !(slots & RepeatFields.OpenAmount);
 }
 
+function withRepeatIndication(value: ScalarUnificationConstraint, indication?: ScalarUnificationConstraint["repeatIndication"]):
+  ScalarUnificationConstraint {
+  if (!indication) return value;
+  const suffix = "|repeat-indication:" + indication;
+  return { ...value, key: value.key + suffix, countFreeKey: value.countFreeKey + suffix, repeatIndication: indication };
+}
+
 function repeatState(value: ScalarUnificationConstraint, repeatSlots: number, wholeModalRepeatObject?: true): ScalarUnificationConstraint {
   const key = value.key + "|repeat:" + repeatSlots + (wholeModalRepeatObject ? ":modal-object" : "");
   return { ...value, repeatSlots, wholeModalRepeatObject, key, countFreeKey: key };
@@ -8983,6 +8996,20 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
   // Manner closes it. The registered complement, not this port, selects
   // whether the complete Time belongs to the Repeat or an administration.
   const slots = a.repeatSlots ?? 0;
+  // A closed local interval and its generic Need already belong to the
+  // Repeat. Its separately authored named indication remains on that
+  // Action; it cannot open the antecedent's PRN or introduce an Amount.
+  if ((terminal || rightEnd + 1 === context.limit && afterSentenceBoundary(context, rightEnd + 1)) &&
+      a.kind === "scalar-unification" && !a.scopeOwner && !a.schedule && a.prn &&
+      a.members === 1 && a.repeatIndication === "open" && dependentRepeat(slots) &&
+      (slots & (RepeatFields.Cadence | RepeatFields.Need)) === (RepeatFields.Cadence | RepeatFields.Need) &&
+      b.kind === "scalar-unification" && b.type === "prn-sign" && b.repeatIndication === "named" &&
+      b.localAdjunctSlots === ProhibitionSlot.Need && !b.members && !b.schedule) {
+    const selected = selectSchema(a.traits, b.traits, undefined, undefined, false);
+    if (selected?.construction.operation === "unify")
+      return repeatState(scalarConstraint(selected, a.traits, false, false, true, false,
+        a.clause, 1, a.owned + b.owned, false, a.sourceWidth + b.sourceWidth, false), slots, a.wholeModalRepeatObject);
+  }
   const mannerTime = b.kind === "scalar-unification" && b.type === "clause-sign" && b.schedule && b.prn &&
     !b.members && !b.directiveScope && terminal ? b.repeatModifier ?? 0 : 0;
   const window = !!(mannerTime & RepeatFields.Origin) && !(mannerTime & ~repeatCourseWindow) &&
@@ -9129,9 +9156,10 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
     const bare = RepeatFields.Head | RepeatFields.Antecedent | RepeatFields.Bare | RepeatFields.Cadence;
     const closed = (terminal && slots === bare) || slots === (bare | RepeatFields.Count) ||
       slots === (bare | RepeatFields.Course) || slots === (bare | RepeatFields.PeriodLimit);
-    const result = repeatState(scalarConstraint(selected, a.traits | b.traits, false, false, a.prn, false,
+    const result = withRepeatIndication(repeatState(scalarConstraint(selected, a.traits | b.traits, false, false, a.prn, false,
       a.clause, 1, a.owned + b.owned, false, a.sourceWidth + b.sourceWidth, false),
-      closed ? slots | RepeatFields.ClosedInterval : slots, a.wholeModalRepeatObject);
+      closed ? slots | RepeatFields.ClosedInterval : slots, a.wholeModalRepeatObject),
+      fields === RepeatFields.Cadence ? a.repeatIndication : undefined);
     return independentGuardedElapsed ? guardedScalarDescriptor(result) :
       a.proceduralRepeatObject && fields === RepeatFields.Cadence ? qualifiedProceduralRepeat(result) : result;
   }
@@ -9157,8 +9185,9 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
     return scheduledRepeatState(scalarConstraint("clause-sign", a.traits | b.traits, false, true, false, false,
       a.clause, 1, a.owned + b.owned, true, a.sourceWidth + b.sourceWidth, false), context, rightEnd);
   if (a.repeatSlots && a.repeatSlots & RepeatFields.Head && !(a.repeatSlots & (RepeatFields.Marked | RepeatFields.Need)) && b.type === "prn-sign" && b.prn) {
-    return repeatState(scalarConstraint("clause-sign", a.traits | b.traits, false, false, true, false,
-      a.clause, 1, a.owned + b.owned, false, a.sourceWidth + b.sourceWidth, false), (a.repeatSlots & ~RepeatFields.OpenAmount) | RepeatFields.Need);
+    return withRepeatIndication(repeatState(scalarConstraint("clause-sign", a.traits | b.traits, false, false, true, false,
+      a.clause, 1, a.owned + b.owned, false, a.sourceWidth + b.sourceWidth, false),
+      (a.repeatSlots & ~RepeatFields.OpenAmount) | RepeatFields.Need), b.repeatIndication);
   }
   if (b.repeatSlots && (b.repeatSlots & RepeatFields.Marked || dependentRepeat(b.repeatSlots)) && !a.repeatSlots &&
       (b.repeatSlots & RepeatFields.Unscheduled
