@@ -168,3 +168,27 @@ it("preserves unknown text on the repeat indication", () => {
       .toThrowError(expect.objectContaining({ code: "timing-required" }));
   }
 });
+
+it("keeps explicit signed If and When intervals off the immediate dose", () => {
+  for (const [source, guard, relation, duration] of [
+    ["Take 1 tablet now, do not repeat when needed in 30 minutes", "when", "in", { value: 30, unit: "min" }],
+    ["กิน 1 เม็ดทันที, ห้ามกินซ้ำถ้าจำเป็นหลัง 6 ชั่วโมง", "if", "after", { value: 6, unit: "h" }],
+    ["กิน 1 เม็ดทันที, ห้ามกินซ้ำเมื่อจำเป็นหลัง 6 ชั่วโมง", "when", "after", { value: 6, unit: "h" }]
+  ] as const) for (const view of views(source)) {
+    const members = importCanonicalCourse(view).stages.flatMap(stage => stage.administrations);
+    expect(members).toHaveLength(1);
+    const member = members[0], instruction = member.syntax!.instructionGraph!;
+    expect(member.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(member.delayMinutes).toBeUndefined();
+    expect(member.asNeeded).not.toBe(true);
+    expect(member.unresolvedFollowUpDose).toBeUndefined();
+    expect(instruction.actions).toHaveLength(1);
+    expect(instruction.actions[0]).toMatchObject({ polarity: "negate", relation,
+      args: [expect.objectContaining({ role: "duration", relation, quantity: duration })] });
+    expect(instruction.relations).toEqual([expect.objectContaining({
+      kind: guard, toActionIndex: 0, condition: expect.objectContaining({ conceptId: "needed" })
+    })]);
+    expect(nextDueDoses(view, query)).toEqual(first);
+    expect(calculateTotalUnits({ dosage: view, ...query })).toMatchObject({ totalUnits: 1, unit: "tab" });
+  }
+});

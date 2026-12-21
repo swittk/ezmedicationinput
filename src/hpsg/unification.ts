@@ -5427,8 +5427,11 @@ function selectedActionCalendarDaughters(
     const single = interval && target.valence.instructionActions?.length === 1
       ? target.valence.instructionActions[0] : undefined;
     const timedObject = single && timedNominalRepeat(single) && !single.args.some(isElapsedRepeatReference) && single;
+    const scopedNeed = (recurrence || interval) && targetSign.span.end === calendarSign.span.start
+      ? postposedSignedNeed(target) : undefined;
     const elapsed = !recurrence && !constraints?.length && !adjunct &&
-      targetSign.span.end === calendarSign.span.start && (indicated || timedObject || postposedActionCondition(target, true))
+      targetSign.span.end === calendarSign.span.start && (indicated || timedObject ||
+        scopedNeed && !scopedNeed.action.args.some(isElapsedRepeatReference) || postposedActionCondition(target, true))
       ? selectedActionElapsedComplement(calendarSign, calendar) : undefined;
     // A signed occurrence already carrying a recurrence can take its
     // own calendar restriction. The complete adjacent calendar must
@@ -5678,11 +5681,9 @@ function selectedActionCalendarDaughters(
       independentNominalDirective(target, context.options) || recurrence &&
         (selectedMaterialCadenceOwner(target) || unmeasuredCleansingCadenceOwner(target, context.options)) ||
       course && localCleanse);
-    const scopedNeed = recurrence && targetSign.span.end === calendarSign.span.start
-      ? postposedSignedNeed(target) : undefined;
     // Scope identifies a single signed source even inside a measured
     // wrapper. It is that Action, not the wrapper's dose, taking Time.
-    const signedLocal = scopedNeed?.guard.sourceEnd === last.sourceEnd ? scopedNeed : undefined;
+    const signedLocal = (recurrence || elapsed) && scopedNeed?.guard.sourceEnd === last.sourceEnd ? scopedNeed : undefined;
     const guard = signedLocal?.guard ?? ((point || weekdays && restricted) && pointGuard || (timeRange ? postposedActionCondition(target, !!elapsed, false,
       independent && procedureObjectHead(independent) ? independent : undefined) : undefined));
     if (signedLocal) {
@@ -12003,7 +12004,7 @@ function timedProcedurePoint(frame: AdviceFrame, target: HpsgSynsem): boolean {
 }
 
 function procedureCalendarOperands(left: HpsgSynsem, right: HpsgSynsem): boolean {
-  if (preposedActionPositions(left, right)) return true;
+  if (preposedActionPositions(left, right) || right.valence.relativeInterval && postposedSignedNeed(left)) return true;
   const schedule = right.head.schedule;
   const clock = right.valence.temporal?.clocks?.length;
   const restriction = clock || schedule?.boundsStart || schedule?.boundsEnd || schedule?.calendarEvents?.length ||

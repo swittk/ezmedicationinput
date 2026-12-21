@@ -1567,6 +1567,8 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly pendingMeasuredNeedChoice?: true;
   readonly proceduralRepeatObject?: true;
   readonly proceduralElapsedComplement?: true;
+  /** A closed signed local Need still accepts its own selected elapsed daughter. */
+  readonly signedNeedTime?: true;
   /** A sourced medication limit may have an indication but no selected Amount. */
   readonly unmeasuredLimit?: true;
   /** Original PRN scope closed on this medication limit without an administration Amount. */
@@ -7422,6 +7424,7 @@ export interface ScopePredicateConstraint extends HpsgActiveConstraint {
   readonly localPredicate: boolean;
   readonly conditionalIndication?: true;
   readonly explicitNeed?: true;
+  readonly clinicalNeed?: true;
   /** A coded or composite condition on an Action, distinct from its competing PRN reading. */
   readonly structuredCondition?: "partial" | "complete";
   readonly clinical?: true;
@@ -7481,15 +7484,17 @@ export function scopePredicateConstraint(sign: HpsgSign): ScopePredicateConstrai
   const structuredCondition = clinical && ("operator" in predicate.predicate ||
     "coding" in predicate.predicate && !!predicate.predicate.coding)
     ? completeClinicalFinding(predicate.predicate) ? "complete" : "partial" : undefined;
+  const clinicalNeed = clinical && "conceptId" in predicate.predicate && predicate.predicate.conceptId === "needed";
   const medicationOccurrence = isMedicationOccurrenceCondition(predicate.predicate);
   const occurrenceAdvice = clinical && !executable && medicationOccurrence;
   const localPredicate = sign.tokens[0].sourceStart <= predicate.sourceStart &&
     predicate.sourceStart < sign.tokens[sign.tokens.length - 1].sourceEnd;
   const key = ["scope-predicate", sign.type, traits, sourceWidth, owned, Number(clinical), Number(executable),
-    Number(occurrenceAdvice), Number(medicationOccurrence), Number(localPredicate), Number(!!predicate.prnReading?.conditional), Number(!!predicate.prnReading?.authoredNeed), structuredCondition].join("|");
+    Number(occurrenceAdvice), Number(medicationOccurrence), Number(localPredicate), Number(!!predicate.prnReading?.conditional), Number(!!predicate.prnReading?.authoredNeed), structuredCondition].join("|") + (clinicalNeed ? "|clinical-need" : "");
   return { kind: "scope-predicate", localPredicate, conditionalIndication: predicate.prnReading?.conditional ? true : undefined,
     structuredCondition,
     explicitNeed: predicate.prnReading?.authoredNeed ? true : undefined, clinical: clinical ? true : undefined,
+    clinicalNeed: clinicalNeed ? true : undefined,
     executable: executable ? true : undefined, occurrenceAdvice: occurrenceAdvice ? true : undefined,
     medicationOccurrence: medicationOccurrence ? true : undefined, type: sign.type, traits, sourceWidth, members: 0, features: 0,
     owned, key, countFreeKey: key };
@@ -8368,6 +8373,14 @@ export function composeScopePredicateConstraint(
   if (directive && target.measuredWithholdTarget) {
     const key = original.key + "|measured-withhold-target";
     original = { ...original, key, countFreeKey: key, measuredWithholdTarget: true };
+  }
+  // A selected Need predicate preserves the unmeasured signed head’s local Time port.
+  if (!leftPredicate && predicate.clinicalNeed && predicate.localPredicate && !predicate.marked &&
+      target.displacedClock === "signed-recipient" && target.signedNegative && !target.measuredProhibition && target.members === 1 &&
+      !target.schedule && !target.prn && !(target.traits & SIGN_TRAIT_BITS.dose) && target.pendingEnd === undefined) {
+    const local = retainLocalProcedureScope(retainIndependentAdvice(original, true));
+    const key = local.key + "|signed-need-time:open";
+    return guardedScalarDescriptor({ ...local, signedNeedTime: true, key, countFreeKey: key });
   }
   // Scoping a measured prohibition keeps its signed Amount in either order.
   // The clinical predicate and directive remain the selected daughters.
@@ -10853,7 +10866,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         if (state.kind === "guarded-scalar" && state.localProcedureScope && state.sequencedDirective === "trailing")
           return { left: MeasuredSuccessor, right: 0 };
         if (state.kind === "guarded-scalar" && state.localProcedureScope)
-          return { left: (procedureSequenceHead(state) ? SequenceMarker : 0) | scalar | DirectiveConjunctLeft | DirectiveMarkerFromLeft | (state.procedureCadence ? SignedTimeScopeRole : 0) |
+          return { left: (procedureSequenceHead(state) ? SequenceMarker : 0) | scalar | DirectiveConjunctLeft | DirectiveMarkerFromLeft | (state.procedureCadence || state.signedNeedTime ? SignedTimeScopeRole : 0) |
             (receivesTimedProcedureActivity(state) ? LocalProcedureActivityRole : 0),
             right: (nestedWithholdingTarget(state) ? NativeScopeRole : 0) | scalar | DirectiveMarkerFromLeft | DirectiveMarkerFromRight };
         if (state.treatmentInterruption) return { left: 0, right: state.treatmentInterruption.state === "local" ? RepeatMarker :
@@ -11010,6 +11023,17 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
     classify(context, sign) { return input(context, sign); },
     compose(context, left, right, start, _split, end, packed) {
       const a = left as IndependentActionInput, b = right as IndependentActionInput;
+      if (a.kind === "guarded-scalar" && a.signedNeedTime &&
+          b.kind === "scalar-unification" && b.proceduralElapsedComplement &&
+          !b.members && !b.prn && !b.directiveScope) {
+        const selected = selectSchema(a.traits, b.traits, undefined, undefined, false);
+        if (selected?.construction.operation !== "unify") return;
+        const value = scalarConstraint(selected, a.traits, a.route, false, false, false,
+          a.clause, a.members, a.owned + b.owned, true, end - start, false,
+          undefined, undefined, a.directiveScope, true);
+        const local = retainLocalProcedureScope(retainIndependentAdvice(value, true));
+        return guardedScalarDescriptor(local);
+      }
       if (a.kind === "scalar-unification" && (a.localPreparationMeal?.role === "owner" ||
           a.localPreparationMeal?.role === "vehicle-owner")) {
         // The new source is only the original open owner. A short meal

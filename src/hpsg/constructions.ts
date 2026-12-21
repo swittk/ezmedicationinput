@@ -40,7 +40,7 @@ import { contextualDoseLexicalEnd } from "./rules/core-rules";
 import { medicationAmountAt } from "./quantity-lexicon";
 import { clinicalDurationAt, maximumConstituentAt, isIndependentMaximum, type MaximumPredicateScope } from "./rule-context";
 import { courseDurationUnit, followingCourseDurationHeaderAt } from "./timing-lexicon";
-import { cadenceBoundaryNominalAt, weekdayNominalAt, closedCadenceNominalEnd, durationNominalAt, cycleSchedulesForContext, type CycleSchedule } from "./rules/timing-rules";
+import { cadenceBoundaryNominalAt, weekdayNominalAt, closedCadenceNominalEnd, relativeAdministrationIntervalSign, durationNominalAt, cycleSchedulesForContext, type CycleSchedule } from "./rules/timing-rules";
 import { hasSymptomOnsetPrnAt, indicationMember } from "./rules/prn-rules";
 import { lexicalSign, type HpsgGuardFeature, type HpsgGuardExpression, type HpsgInstructionPredicateSelection, type HpsgSynsem, type HpsgNominatedRule } from "./signature";
 import { combineSignFeatureStructures } from "./feature-structure";
@@ -2818,7 +2818,7 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
   const counted = lexicon.countedAdviceSituation?.(context.state.input.slice(markerEnd));
   if (counted) ends.add(markerEnd + counted.end);
   const previous = context.tokens[start - 1];
-  const signedRecipient = previous && head.relation === AdviceRelation.If &&
+  const signedRecipient = previous && (head.relation === AdviceRelation.If || head.relation === AdviceRelation.When) &&
     coveringFrames(context, previous.sourceStart, previous.sourceEnd).some(frame => {
       const membership = intrinsicActionDirective(frame);
       return frame.span.end === previous.sourceEnd && frame.polarity === AdvicePolarity.Negate &&
@@ -2831,9 +2831,11 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
     // A following registered Time does not make an exact Need opaque.
     // Only the original signed recipient can discharge this exposed choice.
     if (signedRecipient && cursor > start + 1 && token.sourceStart > markerEnd) {
-      const cadence = closedCadenceNominalEnd(context, cursor);
-      if (cadence && (cadence === context.limit ||
-          cadence + 1 === context.limit && /^[.!?]$/u.test(context.tokens[cadence].original))) {
+      const cadence = head.relation === AdviceRelation.If && closedCadenceNominalEnd(context, cursor);
+      const elapsed = !cadence && relativeAdministrationIntervalSign(context, cursor, normalizeTokenLower(token));
+      const continuation = cadence || elapsed && elapsed.span.end;
+      if (continuation && (continuation === context.limit ||
+          continuation + 1 === context.limit && /^[.!?]$/u.test(context.tokens[continuation].original))) {
         const short = intrinsicConditionSign(context, head, context.tokens[cursor - 1].sourceEnd, "known");
         const predicate = short?.synsem.valence.instructionCondition?.predicate;
         if (short && predicate && "conceptId" in predicate && predicate.conceptId === "needed") signs.push(short);
