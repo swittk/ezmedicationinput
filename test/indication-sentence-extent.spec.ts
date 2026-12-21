@@ -12,7 +12,9 @@ for (const [source, locale, reason] of [
     } } });
     expect(p.meta.leftoverText).toBeFalsy();
     for (const wire of [p.meta.canonical.course!, structuredClone(toFhirR5Dosages(p.fhir, p.course)), structuredClone(p.fhirNext)]) {
-      const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+      const { stages } = importCanonicalCourse(wire);
+      expect(stages).toHaveLength(1);
+      const rows = stages[0].administrations;
       expect(rows.map(row => row.amounts?.[0]?.quantity?.value)).toEqual([1, 2]);
       expect(rows[0].asNeeded).toBe(true);
       expect(rows[0].syntax?.prn?.reason).toMatchObject({ triggerPhase: "onset", coding: { code: reason } });
