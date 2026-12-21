@@ -17966,7 +17966,30 @@ function join(
         action.args.some(arg => arg.role === AdviceArgumentRole.Duration || arg.role === AdviceArgumentRole.Time)))) {
     const amount = doseSource(predecessor.synsem), previous = memberSigns.get(predecessor);
     const procedureMeasure = previous && selectedRelation && ownedProcedureMeasure(previous);
-    const localDose = amount && (measuredAdministrationOwner(predecessor.synsem) ||
+    const selectedDose = predecessor.synsem;
+    const doseSite = selectedDose.valence.site, procedureSite = procedureSign.synsem.valence.site;
+    const procedureAction = procedureSign.synsem.valence.instructionActions?.[0];
+    const selectedProcedureSite = procedureSite?.range;
+    // An originally headless Amount has no lexical Action owner to certify.
+    // Its own scheduled anatomical recipient is already complete. A separately
+    // closed Site on the next Action must stay procedure-local.
+    const headlessRecipient = amount && medication?.unit && !medication.defaulted &&
+      !medication.actionBinding && medication.attachmentClass !== "procedure" && !selectedDose.head.method &&
+      !selectedDose.valence.instructionActions?.length && !selectedDose.valence.prn &&
+      !selectedDose.cont.guard && !selectedDose.cont.condition && !selectedDose.cont.clinicalAdjunct &&
+      !connective.implicit && !connective.condition &&
+      (connective.kind === "sequence" || connective.kind === "coordination") &&
+      selectedDose.valence.temporal?.doseRanges?.length === 1 &&
+      amount.start === predecessor.sourceRange.start &&
+      ownsMeasuredCadence(selectedDose, amount, predecessor.sourceRange.end) &&
+      doseSite && !doseSite.actionOwner && hasSiteCode(doseSite) && doseSite.range &&
+      amount.end <= doseSite.range.start && doseSite.range.end <= predecessor.sourceRange.end &&
+      procedureAction && procedureSign.synsem.valence.instructionActions?.length === 1 &&
+      procedureSite?.attachmentClass === "procedure" && procedureSite.actionOwner === procedureAction &&
+      selectedProcedureSite && procedureAction.args.some(argument => argument.role === AdviceArgumentRole.Site &&
+        argument.span?.start === selectedProcedureSite.start && argument.span.end === selectedProcedureSite.end) &&
+      !procedureSign.synsem.head.schedule;
+    const localDose = amount && (measuredAdministrationOwner(selectedDose) || headlessRecipient ||
       procedureMeasure && procedureMeasure.start === amount.start && procedureMeasure.end === amount.end) &&
       predecessor.sourceRange.start <= amount.start && amount.end <= predecessor.sourceRange.end;
     const inheritedCadence = amount && amount.end <= predecessor.sourceRange.start &&
