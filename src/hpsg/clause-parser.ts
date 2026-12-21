@@ -22897,10 +22897,13 @@ function ownsAdjacentAuthoredClock(left: HpsgSign, right: HpsgSign): boolean {
 
 /** An explicit, uncoded accompaniment can be selected by the same
  * administration. Its exact original source remains its identity. */
-function selectedAdviceCompanion(arg: AdviceArgument): boolean {
+function selectedAdviceCompanion(arg: AdviceArgument, owner: AdviceFrame): boolean {
   if (arg.quantity) return false;
-  if (arg.role === AdviceArgumentRole.Object) return !arg.conceptId && arg.relation === AdviceRelation.With;
-  return !!arg.conceptId && (arg.role === AdviceArgumentRole.MealState || arg.role === AdviceArgumentRole.Substance ||
+  // An uncoded medium can be a provisional prefix of a longer governed
+  // nominal. Only a complete lexical head attests its local extent.
+  if (!arg.conceptId) return arg.relation === AdviceRelation.With && arg.span?.end === owner.span.end &&
+    (arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Substance || arg.role === AdviceArgumentRole.Material);
+  return (arg.role === AdviceArgumentRole.MealState || arg.role === AdviceArgumentRole.Substance ||
     arg.role === AdviceArgumentRole.Material) && (arg.relation === AdviceRelation.With || arg.relation === AdviceRelation.Without ||
       arg.relation === AdviceRelation.On || arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After);
 }
@@ -22919,13 +22922,13 @@ function ownsAdjacentAuthoredAdvice(left: HpsgSign, right: HpsgSign): boolean {
       event.daughters[0].nominal.actionSynsem || event.arguments?.length !== 1) return false;
   if (event.owner && selectedActionOccurrences(left.synsem.valence.instructionActions!).current(event.owner) !== owner) return false;
   const arg = event.arguments[0], range = arg.span;
-  if (!range || !selectedAdviceCompanion(arg) ||
+  if (!range || !selectedAdviceCompanion(arg, owner) ||
       range.start < event.source.start || range.end !== event.source.end ||
       left.tokens[left.tokens.length - 1].sourceEnd > event.source.start) return false;
   let own = false, distinct = false;
   for (const original of owner.args) {
     const span = original.span;
-    if (!span || !selectedAdviceCompanion(original)) continue;
+    if (!span || !selectedAdviceCompanion(original, owner)) continue;
     if (original.role === arg.role && original.relation === arg.relation &&
         original.conceptId === arg.conceptId && span.start === range.start && span.end === range.end) own = true;
     else if (span.end <= range.start || range.end <= span.start)

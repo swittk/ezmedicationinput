@@ -71,6 +71,7 @@ it.each([
 
 it.each([
   ["Take 2 tablets on an empty stomach with water 30 minutes before breakfast", "Take with water"],
+  ["Take 2 tablets on an empty stomach with clinic diluent 30 minutes before breakfast", "Take with clinic diluent"],
   ["รับประทาน 2 เม็ด ขณะท้องว่าง พร้อมน้ำ 1 แก้ว ก่อนอาหารเช้า 30 นาที", "Take with น้ำ 1 แก้ว"]
 ])("keeps an earlier accompaniment intact when the following Event owns its own measure: %s", (source, water) => {
   for (const result of rows(source)) {
@@ -82,9 +83,10 @@ it.each([
   }
 });
 
-it("does not schedule a time embedded inside a caller's complete material name", () => {
-  const source = "Take 2 tablets on an empty stomach with water 30 minutes before breakfast";
-  const options = { instructionConceptMap: { "water 30 minutes before breakfast": {
+it.each(["water", "clinic diluent"])("does not schedule a time embedded inside a caller's complete material name: %s", medium => {
+  const term = medium + " 30 minutes before breakfast";
+  const source = "Take 2 tablets on an empty stomach with " + term;
+  const options = { instructionConceptMap: { [term]: {
     role: AdviceArgumentRole.Material, code: "clinic-medium", display: "Clinic medium"
   } } };
   const parsed = parseSig(source, options);
