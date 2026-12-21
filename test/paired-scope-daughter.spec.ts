@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calculateTotalUnits, formatSig, importCanonicalCourse, parseSig } from "../src";
+import { calculateTotalUnits, formatSig, importCanonicalCourse, parseSig, toFhirR5Dosages } from "../src";
 import { parseClauseSign } from "../src/parser";
 
 describe("paired site dose scope", () => {
@@ -77,6 +77,28 @@ describe("paired site dose scope", () => {
     const gel = parseSig("ทาบริเวณเข่าข้างละ 1 ปั๊ม ให้ครบทั้งสองข้าง วันละ 2 ครั้ง แล้วหยุด");
     const actions = gel.meta.canonical.course!.stages[0].administrations[0].syntax!.instructionGraph!.actions;
     expect(actions.map(action => action.predicate.lemma)).toEqual(["stop"]);
+  });
+
+  it.each([
+    "ทาบริเวณเข่าข้างละ 1 ปั๊ม ให้ครบทั้งสองข้าง วันละ 2 ครั้ง แล้วหยุด.",
+    "ทาบริเวณเข่าข้างละ 1 ปั๊ม ให้ครบทั้งสองข้าง วันละ 2 ครั้ง. หยุด.",
+    "Take 1 tablet twice daily then stop."
+  ])("retains a terminal Stop without introducing a treatment duration: %s", source => {
+    const parsed = parseSig(source);
+    for (const view of [parsed.meta.canonical.course!,
+      structuredClone(toFhirR5Dosages(parsed.fhir, parsed.course)), structuredClone(parsed.fhirNext)]) {
+      const [stage] = importCanonicalCourse(view).stages;
+      expect(stage.administrations).toHaveLength(1);
+      const [row] = stage.administrations;
+      expect(row.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      expect(row.schedule?.course).toBeUndefined();
+      const graph = row.syntax?.instructionGraph;
+      expect(graph?.actions.map(action => action.predicate.semanticClass)).toEqual(["stop"]);
+      expect(graph?.actions[0].args).toEqual([]);
+      expect(graph?.relations?.find(relation => relation.kind === "then"))
+        .toMatchObject({ administrationSource: true, toActionIndex: 0 });
+      expect(row.syntax?.leftovers).toEqual([]);
+    }
   });
 
   it("retains a genuine Give and refuses to distribute a unilateral dose", () => {

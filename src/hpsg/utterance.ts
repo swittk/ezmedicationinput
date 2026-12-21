@@ -27952,6 +27952,18 @@ function markedCalendarSource(source: ScalarUnificationConstraint | GuardedScala
 }
 
 /** Transport the actual Then and its selected directive, not just a matching abstract key. */
+function selectedMeasuredCessation(active: HpsgActiveConstraint | undefined,
+  left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint) {
+  const source = active as ScalarUnificationConstraint | undefined;
+  if (source?.kind === "scalar-unification" && source.type === "procedure-sequence-phrase" &&
+      source.scopeOwner && source.terminalCessation && left.stage === "scalar-source" &&
+      left.receiving?.kind === "scalar-administration" && left.receiving.bound &&
+      right.stage === "scalar-source" &&
+      (right.source.sequencedDirective === "explicit" || right.source.sequencedDirective === "terminal-cessation") &&
+      right.source.terminalCessation === source.terminalCessation)
+    return { source, receiving: left.receiving };
+}
+
 function sequencedDirectiveSource(active: HpsgActiveConstraint | undefined,
   left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint) {
   const source = scalarProcedureSource(active);
@@ -27975,6 +27987,11 @@ function sequencedDirectiveSource(active: HpsgActiveConstraint | undefined,
     return right.stage === "scalar-source" && (right.source.selectedMediumCadence || right.source.authoredProcedureWindow) &&
       (left.stage === "sequence-marker" || left.stage === "implicit-then-marker" || left.stage === "implicit-delimiter") ? source : undefined;
   if (!source?.sequencedDirective || source.sequencedDirective === "trailing" || right.stage !== "scalar-source") return;
+  if (source.sequencedDirective === "terminal-cessation" &&
+      source.terminalCessation && right.source.terminalCessation === source.terminalCessation) {
+    const marker = (left.stage === "sequence-marker" || left.stage === "implicit-then-marker") && left.pending;
+    if (marker && marker.sourceRange.end <= source.terminalCessation.start) return source;
+  }
   if (source.sequencedDirective !== "explicit")
     return (left.stage === "implicit-then-marker" || left.stage === "implicit-delimiter" || left.stage === "sequence-marker") &&
       guardedSequenceAdvice(right.source) ? source : undefined;
@@ -34319,6 +34336,8 @@ export function utteranceCurrentQuery(
       const marked = markedPreparationReceiving(context, active, left, right, start, split);
       if (marked && left.stage === "scalar-source")
         return scalarSourceQuery(left.source, left.memberFields, marked);
+      const cessation = selectedMeasuredCessation(active, left, right);
+      if (cessation) return scalarSourceQuery(cessation.source, 0, cessation.receiving);
       const repeatPeer = sequencedDirectiveSource(active, left, right) ?? markedRepeatPeerSource(active, left, right);
       if (repeatPeer) return scalarSourceQuery(repeatPeer, 0);
       const program = measuredRepeatObservation(active) ?? procedureProgramObservation(active) ?? procedureMaterialObservation(active);
@@ -34578,6 +34597,8 @@ export function utteranceCurrentQuery(
       }
       const marked = producer === independentActions && markedPreparationReceiving(context, active, left, right, start, split);
       if (marked && left.stage === "scalar-source") return { ...left, receiving: marked };
+      const cessation = producer === independentActions && selectedMeasuredCessation(active, left, right);
+      if (cessation) return { stage: "scalar-source", ...cessation, memberRead: { fields: 0 } };
       const repeatPeer = producer === independentActions && (sequencedDirectiveSource(active, left, right) ?? markedRepeatPeerSource(active, left, right));
       if (repeatPeer) return { stage: "scalar-source", source: repeatPeer, memberRead: { fields: 0 } };
       const program = producer === independentActions ? measuredRepeatObservation(active) ?? procedureProgramObservation(active) ?? procedureMaterialObservation(active) : undefined;

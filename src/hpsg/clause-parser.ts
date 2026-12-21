@@ -69,7 +69,7 @@ import { occurrenceCountLabels } from "../locale-realization";
 import { DURATION_LEAD_TOKENS, OCCURRENCE_COUNT_WORDS } from "./lexical-classes";
 import { FREQUENCY_TIMES_WORDS } from "./timing-lexicon";
 import { opaqueWorkflowArgument, selectsCompleteSite, selectedRelativeClockChoice, publishSelectedActionOccurrences, refineSelectedAction, typedMeasuredSiteArgument, selectedMeasuredAmountNominal, selectedMaterialEvent, measuredWithAccompanimentDose, selectedCalendarArgument as boundTimeArgument } from "./action-binding";
-import { mealCounselAction, independentApplicationChoice, selectedActionLocalDuration, registerIntrinsicActionDirective, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, sourceHasActionOrigin, sourceEventRangeMatches, sourceEventEndsAt, selectedActionOwnsMethod, unannotatedCoordinatedArgument } from "./action-binding";
+import { mealCounselAction, independentApplicationChoice, selectedActionLocalDuration, registerIntrinsicActionDirective, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, sourceHasActionOrigin, sourceEventRangeMatches, sourceEventEndsAt, registerPairedMeasuredNominal, isSelectedPairedMeasuredNominal, selectedActionOwnsMethod, unannotatedCoordinatedArgument } from "./action-binding";
 import { selectedDoseArgumentBinding } from "./rules/core-rules";
 import { selectHpsgClauseDefaults } from "./defaults";
 import { medicationConditionLexicalFeatures } from "../medication-condition";
@@ -273,6 +273,8 @@ function splitDistributionAction(context: HpsgClauseContext, action: AdviceFrame
   return nominal || !action.args.length && action.span.end === marker.tokens[0].sourceEnd;
 }
 
+const selectedPairedDoseHeads = new WeakSet<HpsgSign>();
+
 /** A lexical distribution suffix closes a paired Site and its adjacent
  * discrete Amount. Keep every constituent as a daughter, including the
  * source marker. A separate directive is never converted into a modifier. */
@@ -323,6 +325,7 @@ function pairedDoseNominals(
         if (!nominal) continue;
         const qualified = combineSigns(nominal, modifier, context.deps, "hpsg.cx.dose.paired-distribution");
         if (qualified) {
+          registerPairedMeasuredNominal(qualified);
           (result ??= signs.slice()).push(qualified);
           (context.clinicalCache.distributionMarkers ??= new Map()).set(modifier.span.start, modifier);
         }
@@ -25281,7 +25284,8 @@ function ownsAdjacentProcedureResult(left: HpsgSign, right: HpsgSign): boolean {
 /** The published measured nominal is the Method's own original
  * Argument, even when it owns additional product words after the unit. */
 function ownsAdjacentMeasuredNominal(left: HpsgSign, right: HpsgSign): boolean {
-  if (left.type !== "method-sign" || right.type !== "head-complement-phrase") return false;
+  if (left.type !== "method-sign" ||
+      right.type !== "head-complement-phrase" && !isSelectedPairedMeasuredNominal(right)) return false;
   const method = left.synsem.head.method, action = left.synsem.valence.instructionActions?.[0];
   const binding = right.synsem.head.dose?.actionBinding, witnessed = selectedMeasuredAmountNominal(right);
   return !!method && !!action && !action.polarity && !action.modality && !!binding && !!witnessed &&
@@ -25805,7 +25809,12 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
     // coordinated times, then one meal or event adjunct after them.
     seed(context, left, right, acceptMother): HpsgSign | undefined {
       if (left.span.end !== right.span.start) return;
-      if (ownsAdjacentMeasuredNominal(left, right) || ownsMeasuredWorkflowTail(left, right) ||
+      if (ownsAdjacentMeasuredNominal(left, right)) {
+        const selected = registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
+        if (selected && isSelectedPairedMeasuredNominal(right)) selectedPairedDoseHeads.add(selected);
+        return selected;
+      }
+      if (ownsMeasuredWorkflowTail(left, right) ||
           adjacentPreparedUseDaughters(context, left, right) || adjacentPreparationMaterialDaughters(left, right))
         return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
       if (selectedCourseEventDaughters(context, left, right))
@@ -25890,11 +25899,14 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
         left.synsem.head.method?.headClass === "administration" && left.synsem.head.method.applicationVerb &&
         !left.synsem.head.dose && (right.type === "schedule-sign" || right.type === "event-complement-phrase" ||
           right.type === "site-sign" || right.type === "head-marker-phrase" || right.type === "instruction-sign");
-      // The distributed dose can still take an independent Action or
-      // its own terminal schedule after the target has joined the head.
+      // The distributed dose can still take an independent Action or its
+      // own terminal schedule. A final delimiter does not spend that
+      // schedule slot on the selected paired nominal.
       const closesDistribution = left.span.start === 0 && !!left.synsem.head.dose &&
         left.synsem.valence.site?.distributive &&
-        (right.type === "instruction-sign" || right.span.end === context.limit &&
+        (right.type === "instruction-sign" || (right.span.end === context.limit ||
+          selectedPairedDoseHeads.has(left) && right.span.end + 1 === context.limit &&
+            isSentenceBoundaryChar(context.state.input, context.tokens[right.span.end].sourceStart)) &&
           (right.type === "schedule-sign" || right.type === "event-complement-phrase"));
       // The opening administration verb and the organ written onto it without
       // a space ("หยอดตา", "พ่นจมูก") are one head, which then takes its Amount.

@@ -3523,6 +3523,14 @@ export function nominalContainsSelectedAmount(nominal: AdviceArgument, amount: A
     equalStructuredValues(nominal.quantity, amount.quantity);
 }
 
+const pairedMeasuredNominals = new WeakSet<HpsgSign>();
+export function registerPairedMeasuredNominal(sign: HpsgSign): void {
+  pairedMeasuredNominals.add(sign);
+}
+export function isSelectedPairedMeasuredNominal(sign: HpsgSign): boolean {
+  return pairedMeasuredNominals.has(sign);
+}
+
 /** Keep the actual Amount and Method extents on their original measured nominal. */
 export function selectedMeasuredAmountNominal(sign: HpsgSign):
   { extent: TextRange; headEnd: number } | undefined {
@@ -3535,6 +3543,8 @@ export function selectedMeasuredAmountNominal(sign: HpsgSign):
   const head = intrinsicActionDirective(binding.frame)?.head;
   if (!head || head.end > start) return;
   const extent = nominal?.span;
+  if (pairedMeasuredNominals.has(sign) && head.end === start && start < span.start && span.end < end)
+    return { extent: { start, end }, headEnd: head.end };
   if (sign.type === "head-complement-phrase" && extent && nominal?.quantity &&
       extent.start === start && extent.end === end && extent.start <= span.start && span.end <= extent.end &&
       binding.frame.args.indexOf(nominal) >= 0 && equalStructuredValues(nominal.quantity, amount.quantity))

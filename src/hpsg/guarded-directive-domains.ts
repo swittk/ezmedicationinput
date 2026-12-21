@@ -1610,7 +1610,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly boundedRecurrence?: true;
   /** Direction of the registered sequence marker on the selected Amount-free Action. */
   readonly locatedMeasuredMedium?: TextRange;
-  readonly sequencedDirective?: "explicit" | "guarded" | "guarded-coordination" | "leading-procedure" | "trailing";
+  readonly sequencedDirective?: "explicit" | "terminal-cessation" | "guarded" | "guarded-coordination" | "leading-procedure" | "trailing";
   readonly selectedMediumCadence?: true;
   readonly authoredProcedureWindow?: true;
   /** Source of the original independently coded qualitative Amount, never a procedure's measured medium. */
@@ -1745,6 +1745,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly precedingProcedure?: true;
   readonly measuredClinicalScope?: true;
   readonly declaredSafetyScope?: true;
+  readonly terminalCessation?: TextRange;
   readonly directiveCoordination?: "ancillary" | "marked-ancillary" | "marked-target" | "coordinated";
   readonly kind: "scalar-unification";
   readonly type: HpsgSign["type"];
@@ -5635,6 +5636,8 @@ function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions, conte
   const value = withDirectiveCoordination(source, "ancillary");
   const original = retainDeclaredSafetyScope(retainIndependentAdvice(retainRegisteredFollowUp(value, followUp), independent),
     safety);
+  if (safety && sequence && frame.predicate.semanticClass === "stop" && !frame.args.length)
+    return withTerminalCessation(original, frame.span);
   if (relativeProcedure) {
     const key = original.key + "|owned-relative-procedure-activity";
     return { ...original, ownsProcedureActivities: true, localProcedureActivity: "bound", key, countFreeKey: key };
@@ -7653,6 +7656,11 @@ export function guardedSequenceAdvice(value: ScalarUnificationConstraint | Guard
   return value.kind === "guarded-scalar" && (value.followUp || value.declaredSafetyScope) === true &&
     value.members > 0 && !value.positionedWithholdTarget && !value.prn && !value.schedule &&
     !value.signedNegative && !(value.traits & SIGN_TRAIT_BITS.dose);
+}
+
+function withTerminalCessation(value: ScalarUnificationConstraint, range: TextRange): ScalarUnificationConstraint {
+  const key = value.key + "|terminal-cessation:" + range.start + ":" + range.end;
+  return { ...value, key, countFreeKey: key, terminalCessation: range };
 }
 
 function markedSafetyOperand(value: ScalarUnificationConstraint | GuardedScalarConstraint): boolean {
@@ -10308,9 +10316,14 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         ? b.qualitativeDoseInstruction : undefined;
       const localWindow = b.kind === "scalar-unification" && b.authoredProcedureWindow &&
         measureDelimiter?.implicit && !measureDelimiter.coordinates && afterSentenceBoundary(context, _split);
+      const cessationLink = measureDelimiter?.relation === AdviceRelation.Then &&
+        (b.kind === "scalar-unification" || b.kind === "guarded-scalar") && b.terminalCessation &&
+        (!measureDelimiter.implicit || !measureDelimiter.coordinates && afterSentenceBoundary(context, _split)) &&
+        measureDelimiter.sourceEnd <= b.terminalCessation.start ? b.terminalCessation : undefined;
       const existingSequence = measureDelimiter?.relation === AdviceRelation.Then &&
         (b.kind === "scalar-unification" || b.kind === "guarded-scalar") &&
-        (!measureDelimiter.implicit && markedSafetyOperand(b) || b.selectedMediumCadence || localWindow || guardedSequenceAdvice(b));
+        (cessationLink || !measureDelimiter.implicit && markedSafetyOperand(b) ||
+          b.selectedMediumCadence || localWindow || guardedSequenceAdvice(b));
       if (measureDelimiter?.relation === AdviceRelation.Then &&
           (b.kind === "scalar-unification" || b.kind === "guarded-scalar") && (qualitative || existingSequence)) {
         const mark = selectSchema(measureDelimiter.traits, b.traits);
@@ -10320,13 +10333,16 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         // Keep the marker's registered operation: coordinating two complete
         // Actions is not the same construction as a procedural sequence.
         const sequencedDirective: NonNullable<ScalarUnificationConstraint["sequencedDirective"]> =
-          (b.selectedMediumCadence || localWindow) ? "leading-procedure" : !guardedSequenceAdvice(b) ? "explicit" : measureDelimiter.coordinates ? "guarded-coordination" : "guarded";
+          cessationLink ? measureDelimiter.implicit ? "terminal-cessation" : "explicit" :
+            (b.selectedMediumCadence || localWindow) ? "leading-procedure" :
+            !guardedSequenceAdvice(b) ? "explicit" : measureDelimiter.coordinates ? "guarded-coordination" : "guarded";
         const key = body.key + (existingSequence ? "|sequenced-directive:" + sequencedDirective : "");
         // A local Rinse selects its own medium and cadence; the standalone
         // qualitative instruction selects an Amount with no measure. Carry
         // each actual daughter's evidence, not a priority between them.
         const result = existingSequence ? { ...body, sequencedDirective, key, countFreeKey: key } : body;
-        return retainRegisteredFollowUp(qualitative ? withQualitativeDoseInstruction(result, qualitative) : result, !!b.followUp);
+        return retainRegisteredFollowUp(cessationLink ? withTerminalCessation(result, cessationLink) :
+          qualitative ? withQualitativeDoseInstruction(result, qualitative) : result, !!b.followUp);
       }
       const qualifiedConjunct = b.kind === "scalar-unification" && markedQualitativeConjunct(b);
       const qualitativePeer = b.kind === "scalar-unification" && (qualifiedConjunct || markedQualitativeSequence(b));
@@ -10350,7 +10366,14 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           a.calendarHold === "dated" && signedConjunct(a));
         if (calendar && b.kind === "scalar-unification" && coordinated)
           return composeDirectiveCoordination(a, withDirectiveCoordination(b, "marked-ancillary"));
-        if (calendar || interval || (guarded || b.sequencedDirective === "leading-procedure") && independentMeasuredRecipient(a) ||
+        // A bare Stop marks advice on the completed measured regimen; it
+        // supplies neither a finite Course nor a treatment pause.
+        const cessation = !coordinated && (b.sequencedDirective === "explicit" || b.sequencedDirective === "terminal-cessation") &&
+          b.terminalCessation?.end === context.tokens[end - 1].sourceEnd &&
+          (end === context.limit || end + 1 === context.limit && afterSentenceBoundary(context, end + 1)) &&
+          independentMeasuredRecipient(a) && a.schedule && !a.signedNegative ? b.terminalCessation : undefined;
+        if (calendar || interval || cessation ||
+            (guarded || b.sequencedDirective === "leading-procedure") && independentMeasuredRecipient(a) ||
             (a.boundedRecurrence || standing) && boundedRecurrenceBody(a)) {
           const schema = selectSchema(a.traits, coordinated ? b.traits | SIGN_TRAIT_BITS["marked-action"] : b.traits);
           if (schema?.construction.kind !== (coordinated ? "coordination" : "procedure-sequence") ||
@@ -10364,7 +10387,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           // marker. The guarded follow-up has no new dose or Site.
           if (!interval && !calendar && guarded && b.followUp && a.traits & SIGN_TRAIT_BITS.site)
             return measuredProcedureStep(phrase, "follow-up");
-          return interval ? repeatState(phrase, interval) : phrase;
+          return interval ? repeatState(phrase, interval) :
+            cessation ? withTerminalCessation(phrase, cessation) : phrase;
         }
       }
       // A cadence on the measured successor of Immediate belongs to the
