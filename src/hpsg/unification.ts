@@ -4427,6 +4427,23 @@ function procedureObjectHead(frame: AdviceFrame): boolean {
           object.conceptId !== "product" && !repeatMedicationReference(object));
 }
 
+/** The amount-free cleanser supplies a local recurrence port only. This
+ * is not eligibility for general nominal, Site, guard or sequence ingress. */
+export function unmeasuredCleansingCadenceOwner(value: HpsgSynsem, options?: ParseOptions, bound = false): AdviceFrame | undefined {
+  const { head, valence } = value, frame = valence.instructionActions?.[0];
+  const directive = valence.instructionDirectives?.[0];
+  if (!frame || valence.instructionActions?.length !== 1 || valence.instructionDirectives?.length !== 1 ||
+      valence.site || valence.prn || head.method || head.dose || head.schedule || head.route ||
+      directive?.frame !== frame || directive.dependent || directive.activityForm === "nonfinite" ||
+      frame.predicate.semanticClass !== "cleanse" || frame.force !== AdviceForce.Sequence ||
+      frame.polarity || frame.modality) return;
+  if (bound ? frame.args.length !== 1 || !isCadenceArgument(frame.args[0]) ||
+      frame.args[0].span?.end !== frame.span.end : frame.args.length !== 0 || directive.head.end !== frame.span.end) return;
+  const definition = frameActionDefinition(frame, options);
+  if (definition?.procedural && !definition.primaryAdministrationHead && !definition.administrationMethod &&
+      procedureWithoutSelectedDose(frame, definition)) return frame;
+}
+
 // A head that also accepts an Amount stays open while bare. A dose
 // or administration license still requires the independent owner proof.
 export function independentProcedureNominal(frame: AdviceFrame, options?: ParseOptions, withTime = false): boolean {
@@ -4820,6 +4837,7 @@ export function localMaterialCadenceAction(value: HpsgSynsem, action: AdviceFram
 function selectsActionCadence(value: HpsgSynsem, options?: ParseOptions): boolean {
   return Boolean(value.valence.instructionActions?.some(modalRepeat) || postposedActionCondition(value) ||
     nominalRepeatTarget(value) || independentNominalDirective(value, options) || selectedMaterialCadenceOwner(value) ||
+    unmeasuredCleansingCadenceOwner(value, options) ||
     value.valence.instructionWithholding?.some(member => !member.requiresNegation ||
       member.frame.polarity === AdvicePolarity.Negate) ||
     value.valence.instructionDirectives?.some(d => d.explicit && !d.dependent && prohibitiveHead(d.frame)));
@@ -5340,7 +5358,10 @@ function selectedActionCalendarDaughters(
     const explicit = !owner && duration && targetSign.span.end === calendarSign.span.start &&
       target.valence.instructionActions?.length === 1 ? target.valence.instructionActions[0] : undefined;
     const explicitAmount = explicit?.args.find(arg => arg.role === AdviceArgumentRole.Amount)?.quantity;
-    const courseOwner = owner ?? (explicit && explicitAmount && explicit.span.end === last.sourceEnd &&
+    const localCleanse = duration && targetSign.span.end === calendarSign.span.start &&
+      unmeasuredCleansingCadenceOwner(target, context.options, true);
+    const courseOwner = owner ?? (localCleanse && localCleanse.span.end === last.sourceEnd ? localCleanse : undefined) ??
+      (explicit && explicitAmount && explicit.span.end === last.sourceEnd &&
       explicit.polarity === AdvicePolarity.Negate && !explicit.modality && explicit.args.some(isCadenceArgument) &&
       target.valence.instructionDirectives?.some(d => d.frame === explicit && d.explicit && !d.dependent) &&
       target.valence.instructionWithholding?.some(w => w.frame === explicit && !w.requiresNegation &&
@@ -5570,7 +5591,9 @@ function selectedActionCalendarDaughters(
       nominal && localRepeatNominal(nominal, targetSign, context) && nominal;
     const independent = timeRange && !member && (localObject ||
       point && restricted && procedureObjectHead(restricted) && restricted ||
-      independentNominalDirective(target, context.options) || recurrence && selectedMaterialCadenceOwner(target));
+      independentNominalDirective(target, context.options) || recurrence &&
+        (selectedMaterialCadenceOwner(target) || unmeasuredCleansingCadenceOwner(target, context.options)) ||
+      course && localCleanse);
     const guard = (point || weekdays && restricted) && pointGuard || (timeRange ? postposedActionCondition(target, !!elapsed, false,
       independent && procedureObjectHead(independent) ? independent : undefined) : undefined);
     if (restricted) {

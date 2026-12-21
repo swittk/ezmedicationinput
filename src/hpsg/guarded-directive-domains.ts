@@ -39,7 +39,7 @@ import { directPreparationNominal, directAvoidanceNominal, selectedMaterialEvent
 
 
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction, selectedOpaqueActionEnd, selectedSignedActionContinuations } from "./action-directives";
-import { avoidanceObject, nominalRepeatTarget, administrationMeasure, localAdministrationMeasureDelimiter, unboundAdministrationFlow, groundedProcedureSite, elapsedSiteProcedure, independentNominalDirective, standaloneProcedureCount, procedureDurationRange, procedureRecurrence, signedEventTime, governedCalendarArguments, measuredPendingWindow, selectsHoldCalendar, commandRole, BoundaryRole, selectedMaterialCadenceOwner, durationProcedure, selectedDirectiveClosure, unheadedAdviceAction, scopedModalAdvice, permissiveSafetyAdvice, selectedAdviceCadenceSource, localUnboundAdviceCadence, mergeCoordinationMarker, type NativeUnificationSource } from "./unification";
+import { avoidanceObject, nominalRepeatTarget, unmeasuredCleansingCadenceOwner, administrationMeasure, localAdministrationMeasureDelimiter, unboundAdministrationFlow, groundedProcedureSite, elapsedSiteProcedure, independentNominalDirective, standaloneProcedureCount, procedureDurationRange, procedureRecurrence, signedEventTime, governedCalendarArguments, measuredPendingWindow, selectsHoldCalendar, commandRole, BoundaryRole, selectedMaterialCadenceOwner, durationProcedure, selectedDirectiveClosure, unheadedAdviceAction, scopedModalAdvice, permissiveSafetyAdvice, selectedAdviceCadenceSource, localUnboundAdviceCadence, mergeCoordinationMarker, type NativeUnificationSource } from "./unification";
 import { resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { argumentEventTiming, frameActionDefinition, terminalDirectionalClock } from "../instruction-graph-ownership";
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
@@ -5382,8 +5382,10 @@ function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions, conte
     measure?.role === AdviceArgumentRole.Duration && measure.quantity && measure.span &&
     event?.role === AdviceArgumentRole.Activity && event.span && measure.span.end <= event.span.start &&
     event.span.end === frame.span.end && (event.relation === AdviceRelation.Before || event.relation === AdviceRelation.After);
+  const localCleanse = sequence && context && sign.span.end < context.limit &&
+    closedCadenceNominalEnd(context, sign.span.end) !== undefined ? unmeasuredCleansingCadenceOwner(sign.synsem, options) : undefined;
   const independent = !!lexicalWarning || !!(sequence && !followUp &&
-    (relativeProcedure || locatedMeasuredMedium || localProcedure || localClockWindow || definition?.argumentParserConfig?.medicationConditionEffect ||
+    (relativeProcedure || locatedMeasuredMedium || localProcedure || localClockWindow || localCleanse || definition?.argumentParserConfig?.medicationConditionEffect ||
       // A measured Duration keeps a material procedure in its sequence
       // so that it can still receive the next authored Action.
       selectedMaterialAdvice(sign.synsem, frame, options) &&
@@ -5442,7 +5444,7 @@ function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions, conte
     const closed = procedureCadenceState(advice, "bound", LocalProcedureCalendar.Clock);
     return retainAuthoredProcedureWindow(closed);
   }
-  const owner = localProcedure ?? independentNominalDirective(sign.synsem, options);
+  const owner = localProcedure ?? localCleanse ?? independentNominalDirective(sign.synsem, options);
   if (!owner) {
     // The registered instruction selected a qualitative Amount, not a
     // separate measurable dose. The coded independent row belongs to this
