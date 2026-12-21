@@ -1328,20 +1328,122 @@ function ownsPreparedTiming(time: HpsgSign, reading: HpsgSynsem): boolean {
 
 type ProcedurePartners = ReturnType<typeof orderedRightOperands<HpsgClauseContext>>;
 
+/** The prepared recipient must select its whole original Clock constituent
+ * before the transfer can discharge its Course. Reuse the registered
+ * conjunction rather than interpreting its lexical markers as new actions. */
+function selectedPreparedClockList(context: HpsgClauseContext, starts: Inventory,
+  consumer: AdviceFrame, start: number, end: number, getPlan: () => ProcedurePartners) {
+  if (consumer.span.end !== context.tokens[end - 1].sourceEnd) return;
+  let course: AdviceFrame["args"][number] | undefined;
+  const remaining = new Map<number, AdviceFrame["args"][number]>();
+  for (const arg of consumer.args) {
+    if (arg.role === AdviceArgumentRole.Duration) {
+      if (course || arg.span?.end !== consumer.span.end) return;
+      course = arg;
+      continue;
+    }
+    if (arg.role !== AdviceArgumentRole.Time || !arg.span || !arg.normalized ||
+        remaining.has(arg.span.start)) return;
+    remaining.set(arg.span.start, arg);
+  }
+  if (!course || remaining.size < 2) return;
+  const immediate = sole(starts[start], s => s.type === "schedule-sign" &&
+    s.synsem.head.schedule?.when?.length === 1 && s.synsem.head.schedule.when[0] === EventTiming.Immediate);
+  if (immediate) start = immediate.span.end;
+  const clock = (at: number) => sole(starts[at], s => {
+    const schedule = s.synsem.head.schedule, clocks = s.synsem.valence.temporal?.clocks;
+    return s.type === "schedule-sign" && !!schedule?.timeOfDay?.length && clocks?.length === 1 &&
+      clocks[0].values === schedule.timeOfDay && clocks[0].arguments?.length === schedule.timeOfDay.length &&
+      onlyProcedureSourceFields(schedule, ["timeOfDay", "sourceRanges"]) && s.span.end < end;
+  });
+  const links = new Map<number, { end: number; implicit?: boolean }>();
+  const consume = (point: HpsgSign) => {
+    let previous: number | undefined;
+    const args = point.synsem.valence.temporal!.clocks![0].arguments!;
+    for (const arg of args) {
+      if (!arg.span) return false;
+      const owner = remaining.get(arg.span.start);
+      if (!owner || owner.normalized !== arg.normalized || owner.span!.end !== arg.span.end) return false;
+      if (previous !== undefined) {
+        const from = exactSourceTokenIndex(context.tokens, "ends", previous);
+        const to = exactSourceTokenIndex(context.tokens, "starts", arg.span.start);
+        // A lexical multi-Clock operand has already consumed the
+        // inter-argument separator. Only that complete implicit alias
+        // is subsumed; an independently authored link never is.
+        if (from >= point.span.start && from + 1 < to && to < point.span.end)
+          links.set(from + 1, { end: to, implicit: true });
+      }
+      previous = arg.span.end;
+      remaining.delete(arg.span.start);
+    }
+    return true;
+  };
+  const first = clock(start);
+  if (!first || !consume(first)) return;
+  const operands = [first], coordinators: HpsgSign[] = [];
+  let stop = first.span.end;
+  while (stop < end) {
+    const link = sole(starts[stop], s => s.type === "connector-sign" &&
+      s.synsem.cont.coordinationMarker?.coordination === "conjunction" &&
+      !!s.synsem.cont.coordinationMarker.sourceRange && !s.synsem.cont.instructionRelationMarkers?.length);
+    if (!link) break;
+    const next = clock(link.span.end);
+    if (!next || !consume(next)) return;
+    coordinators.push(link);
+    operands.push(next);
+    for (let i = link.span.start; i < link.span.end; i++) links.set(i, { end: link.span.end });
+    stop = next.span.end;
+  }
+  if (!links.size) return;
+  // The only non-clock Time is the authored Immediate, if any. The
+  // regular qualifier path below checks its actual use on the recipient.
+  if (remaining.size > 1) return;
+  for (const arg of remaining.values()) {
+    const at = exactSourceTokenIndex(context.tokens, "starts", arg.span!.start);
+    if (!starts[at]?.some(({sign}) => sign?.synsem.head.schedule?.when?.length === 1 &&
+        sign.synsem.head.schedule.when[0] === EventTiming.Immediate &&
+        sign.tokens[sign.tokens.length - 1].sourceEnd === arg.span!.end)) return;
+  }
+  const expected: string[] = [], ranges: NonNullable<NonNullable<HpsgSynsem["head"]["schedule"]>["sourceRanges"]> = [];
+  for (const point of operands) {
+    const time = point.synsem.head.schedule!;
+    if (!time.sourceRanges?.length) return;
+    for (const clock of time.timeOfDay!) expected.push(clock);
+    for (const range of time.sourceRanges) ranges.push(range);
+  }
+  const { combine } = getPlan();
+  // Pure absolute Clock operands only concatenate their time and
+  // source sequences under conjunction. Their boundaries are fixed by
+  // the original Clock daughters, not by independent Action ranking.
+  const sign = joinIndependentOperands(operands, (left, next, right) => {
+    const link = coordinators[next - 1], marked = combine(link, right);
+    return marked && combine(left, marked);
+  });
+  const actual = sign?.synsem.head.schedule;
+  if (!sign || sign.span.start !== start || sign.span.end !== stop ||
+      sign.consumedTokenIndices.length !== stop - start || sign.synsem.cont.utterance ||
+      !actual?.sourceRanges?.length || !onlyProcedureSourceFields(actual, ["timeOfDay", "sourceRanges", "attachmentClass"]) ||
+      !equalStructuredValues(actual.timeOfDay, expected)) return;
+  const selected = new Map(actual.sourceRanges.map(range => [range.start, range.end]));
+  if (ranges.length !== selected.size || ranges.some(range => selected.get(range.start) !== range.end)) return;
+  return { sign, links };
+}
+
 function appendPreparedQualifiers(context: HpsgClauseContext, plan: ProcedurePartners, starts: Inventory,
   local: HpsgSign, end: number, times: HpsgSign[], need: HpsgSign | undefined,
-  qualifiedConsumer?: AdviceFrame): HpsgSign | undefined {
+  qualifiedConsumer?: AdviceFrame, clockList?: HpsgSign): HpsgSign | undefined {
   while (local.span.end < end) {
     let best: HpsgSign | undefined, selected: HpsgSign | undefined, selectedTime = false;
     // postposedNeed has already required the unique lexical indication.
     // Only it and actual schedule daughters can extend the prepared head.
-    const right = plan(local, starts[local.span.end]);
+    const clocks = clockList?.span.start === local.span.end ? clockList : undefined;
+    const right = clocks ? [{ sign: clocks }] : plan(local, starts[local.span.end]);
     const displacement = local.synsem.head.dose?.actionBinding?.administration &&
       selectedLeadingEventDisplacement(context, starts, local.span.end, end);
     const candidates = displacement ? [...right, { sign: displacement }] : right;
     for (const { sign } of candidates) {
       const schedule = sign.synsem.head.schedule;
-      const time = !!(preparedTimeOperand(sign) && schedule?.sourceRanges?.length &&
+      const time = !!((sign === clocks || preparedTimeOperand(sign)) && schedule?.sourceRanges?.length &&
         !schedule.timingReference && !schedule.eventAlternatives?.length);
       const qualifier = qualifiedConsumer && !time && sign !== need && selectedIngestionQualifier(sign, qualifiedConsumer);
       if (sign.span.end > end || sign !== need && !time && !qualifier) continue;
@@ -2871,6 +2973,9 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
     if (paths && paths.length > 1) return;
     const selectedRoute = route?.synsem.head.route ?? head.synsem.head.route;
     const suffixStart = route?.span.end ?? head.span.end;
+    const getQualifiers = () => qualifiers ??= orderedRightOperands(adjacent, context, "port");
+    const clocks = !route && !measured && !localManner && !priorClock
+      ? selectedPreparedClockList(context, starts, consumer, suffixStart, at, getQualifiers) : undefined;
     let need: HpsgSign | undefined;
     let localClockLinks: Map<number, number> | undefined;
     for (let pos = leading; pos < at; pos++) for (const {sign} of starts[pos] ?? []) {
@@ -2894,11 +2999,14 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
             (localClockLinks ??= new Map()).set(link.start, link.end);
         }
       }
-      const coordinator = cont.coordinationMarker;
+      const coordinator = cont.coordinationMarker, selectedClockLink = clocks?.links.get(pos);
+      const selectedImplicitClockLink = selectedClockLink?.implicit && implicitCoordinationDelimiter(sign);
       if (sign.type === "connector-sign" && coordinator?.coordination === "conjunction" &&
-          coordinator.sourceRange && localClockLinks?.get(coordinator.sourceRange.start) === coordinator.sourceRange.end &&
+          coordinator.sourceRange && (localClockLinks?.get(coordinator.sourceRange.start) === coordinator.sourceRange.end ||
+            selectedClockLink?.end === sign.span.end && (!selectedClockLink.implicit || selectedImplicitClockLink)) &&
           onlyProcedureSourceFields(local, []) && onlyProcedureSourceFields(valence, []) &&
-          onlyProcedureSourceFields(cont, ["coordinationMarker"])) continue;
+          onlyProcedureSourceFields(cont, selectedImplicitClockLink ? ["coordinationMarker", "instructionRelationMarkers"] :
+            ["coordinationMarker"])) continue;
       const marker = edge.synsem.cont.instructionRelationMarkers?.[0];
       const nested = cont.instructionRelationMarkers?.[0];
       if (marker && nested && sign.type === "connector-sign" && cont.instructionRelationMarkers?.length === 1 &&
@@ -2956,7 +3064,7 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
         for (const arg of f.args) if (arg.span && (arg.span.start < f.span.start || arg.span.end > f.span.end)) return;
       }
     }
-    const plan = qualifiers ??= orderedRightOperands(adjacent, context, "port");
+    const plan = getQualifiers();
     const recipient = measured ? plan.combine(head, measured) : head;
     if (!recipient) return;
     const pending = plan.combine(preparation, edge);
@@ -2993,14 +3101,14 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
       const base = route ? plan.combine(sign, route) : sign;
       if (!base) continue;
       const times: HpsgSign[] = [];
-      if (!retains(appendPreparedQualifiers(context, plan, starts, base, at, times, need), times)) return;
+      if (!retains(appendPreparedQualifiers(context, plan, starts, base, at, times, need, undefined, clocks?.sign), times)) return;
     }
     // An open consuming Method may need to discharge its own Time and
     // Course daughters before either registered marked transfer can bind.
     if ((localManner || !boundHead && !linkedHead) && !measured && !route && !need) {
       const times: HpsgSign[] = [];
       const local = appendPreparedQualifiers(context, plan, starts, recipient, at, times, undefined,
-        localManner ? consumer : undefined);
+        localManner ? consumer : undefined, clocks?.sign);
       if (local && (times.length || localManner) && (!localManner || selectedDirectiveClosure(local).closed)) {
         const marked = plan.combine(edge, local);
         if (!retains(pending && plan.combine(pending, local), times) ||
