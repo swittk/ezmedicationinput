@@ -297,16 +297,19 @@ export function medicationAmountAt(
 
 const unconsumedClockTokens = new Set<number>();
 
-/** A range marker after a measured Clock can instead lead the next
- * Amount. The right measure must already have its own governed Clock;
- * an interval endpoint never supplies this evidence. Return the start
- * of the first selected Time so its Action can close before the marker. */
+/** A range marker after a measured Clock can instead lead the next Amount.
+ * A conjunction can follow the original exact unresolved point. In either
+ * case the right measure must have its own governed Clock, not an interval
+ * endpoint. Return the first Time's start so it closes before the marker. */
 export function clockSeparatedMeasuredTimeStart(
-  context: QuantityLexicalContext, marker: number, firstAmountEnd?: number
+  context: QuantityLexicalContext, marker: number, firstAmountEnd?: number, unresolvedLeft?: TextRange
 ): number | undefined {
   const { tokens, limit = tokens.length } = context;
-  if (marker + 3 >= limit || !quantityTokenAvailable(context, marker) ||
-      !RANGE_CONNECTORS.has(normalizeTokenLower(tokens[marker]))) return;
+  if (marker + 3 >= limit || !quantityTokenAvailable(context, marker)) return;
+  const connector = normalizeTokenLower(tokens[marker]);
+  const unresolved = unresolvedLeft?.end === marker && unresolvedLeft.start === firstAmountEnd;
+  if (!RANGE_CONNECTORS.has(connector) &&
+      !(unresolved && coordinationConnectorKind(connector) === "conjunction")) return;
   const right = marker + 1;
   const measure = medicationAmountAt(context, right);
   const scalar = measure ? undefined : plainClinicalNumberAt(context, right);
@@ -314,6 +317,7 @@ export function clockSeparatedMeasuredTimeStart(
   if (clockLead === undefined || clockLead + 1 >= limit || !quantityTokenAvailable(context, clockLead) ||
       !CLOCK_LEAD_TOKENS.has(normalizeTokenLower(tokens[clockLead])) ||
       !parseClockAt(tokens, clockLead + 1, limit, context.state?.consumed)) return;
+  if (unresolved) return firstAmountEnd;
   const clockStart = clockOperandStartBefore(tokens, marker, context.state?.consumed ?? unconsumedClockTokens);
   if (clockStart === undefined) return;
   let timeStart = clockStart;

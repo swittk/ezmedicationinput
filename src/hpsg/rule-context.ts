@@ -59,7 +59,7 @@ import {
   MAXIMUM_PERIOD_MODIFIERS, OBSERVATION_PERIOD_LEAD, OBSERVATION_PERIOD_MODIFIERS, INSTRUCTION_QUANTITY_UNIT_LABELS,
   OCCURRENCE_CAP_PERIOD_PHRASES,
   OBSERVATION_EPISODE_WORDS, OCCURRENCE_COUNT_WORDS,
-  parseClockAt,
+  parseClockAt, CLOCK_LEAD_TOKENS,
   RELATIVE_TIME_END_LEADS,
   MEAL_RELATION_BY_TOKEN,
   MEAL_TIMING_BY_RELATION,
@@ -485,10 +485,27 @@ export function precedingMethodDurationAt(
 
 export function registeredSiteSpan(context: HpsgClauseContext, first: Token, end: number): boolean {
   const options = context.options;
+  return !!(options?.siteCodeMap || options?.instructionConceptMap) &&
+    registeredSiteText(context.state.input.slice(first.sourceStart, context.tokens[end - 1].sourceEnd), options);
+}
+
+function registeredSiteText(text: string, options?: ParseOptions): boolean {
   if (!options?.siteCodeMap && !options?.instructionConceptMap) return false;
-  const text = context.state.input.slice(first.sourceStart, context.tokens[end - 1].sourceEnd);
   return !!lookupBodySiteDefinition(options.siteCodeMap, normalizeBodySiteKey(text)) ||
     resolveMedicationInstructionConcept(text, options)?.role === AdviceArgumentRole.Site;
+}
+
+/** A complete governed field can name an unresolved point, never a Clock
+ * value. Both lexical time and Action arguments observe this same extent. */
+export function unresolvedGovernedClockPoint(context: QuantityLexicalContext, start: number, source: string) {
+  const { tokens, limit = tokens.length, options } = context;
+  const lead = tokens[start], field = tokens[start + 1];
+  if (!lead || !CLOCK_LEAD_TOKENS.has(normalizeTokenLower(lead)) || !clockFieldToken(field) ||
+      parseClockAt(tokens, start + 1, limit, context.state?.consumed)) return;
+  const end = start + 2 + (tokens[start + 2]?.clockSuffixLength ?? 0);
+  if (end > limit || registeredSiteText(source.slice(field.sourceStart, tokens[end - 1].sourceEnd), options)) return;
+  for (let i = start; i < end; i++) if (!quantityTokenAvailable(context, i)) return;
+  return { start, end };
 }
 
 /** A field sequence under a clock governor. The clock parser alone

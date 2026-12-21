@@ -51,7 +51,7 @@ import {
   compoundDoseUnitAt, directDoseUnitAfter, compoundDoseUnitsForHead,
   doseNumberValue,
   doseUnitIndexAfter,
-  parseClockToken,
+  parseClockToken, unresolvedGovernedClockPoint,
   nextDayOnsetAt,
   isPunctuation,
   plainClinicalNumberAt,
@@ -1302,6 +1302,9 @@ function timeArgumentsFromParts(
     }
   }
   if (markedClock && relation === AdviceRelation.On) {
+    const unresolved = unresolvedGovernedClockPoint({ tokens: parts, limit: singleEnd, options }, start - 1, input);
+    if (unresolved?.end === singleEnd)
+      return [authoredClockArgument(parts, unresolved.start, unresolved.end, input, offset)];
     const window = clockRangeAt(parts, start, endExclusive);
     if (window && (!options?.instructionConceptMap ||
         !resolveMedicationInstructionConcept(canonicalTokenRange(parts, start, window.end), options))) {
@@ -9683,6 +9686,7 @@ export function instructionActionLexicalCandidates(
     let checkedSiteBoundary = false;
     let measuredSiteCoordinator: number | undefined;
     let checkedMeasuredTimeBoundary = false;
+    let firstUnresolvedPoint: TextRange | false | undefined;
     let measuredTimeBeforeEllipsis: ReturnType<typeof buildActionFrame>;
     let atomicMeasuredTimeEnd: number | false | undefined;
     let coordinatedTimeEnd: number | undefined;
@@ -10311,8 +10315,12 @@ export function instructionActionLexicalCandidates(
           !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate) {
         const marker = key(parts[index]);
         const context = { tokens: parts, options, limit: end };
-        let selectedPoint = CONNECTORS.has(marker) &&
-          clockSeparatedMeasuredTimeStart(context, index, primaryAmount.end) !== undefined;
+        let selectedPoint = false;
+        if (CONNECTORS.has(marker)) {
+          firstUnresolvedPoint ??= unresolvedGovernedClockPoint(context, primaryAmount.end, sourceText) ?? false;
+          selectedPoint = clockSeparatedMeasuredTimeStart(context, index, primaryAmount.end,
+            firstUnresolvedPoint || undefined) !== undefined;
+        }
         if (!selectedPoint && (!definition.argumentParser || definition.argumentParser === "default") &&
             timedQuantitySeparator(marker)) {
           const elapsed = clinicalDurationAt(context, index + 1, true);

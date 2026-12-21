@@ -144,8 +144,7 @@ import {
   maximumOccurrenceAt,
   exactCountCardinalValue,
   isAmPmLower,
-  clockFieldToken,
-  registeredSiteSpan,
+  unresolvedGovernedClockPoint,
   isClockLikeLower,
   isPunctuation,
   lexicalRule,
@@ -3849,11 +3848,9 @@ function clockWindowSign(tokens: Token[], left: { value: string; tokens: Token[]
 /** A complete but invalid temporal expression has a syntactic owner.
  * Its time stays unresolved so the adjacent dose cannot donate a clock. */
 function unresolvedClockSign(context: HpsgClauseContext, start: number): HpsgSign | undefined {
-  const field = context.tokens[start + 1];
-  if (!clockFieldToken(field)) return;
-  const end = start + 2 + (context.tokens[start + 2]?.clockSuffixLength ?? 0);
-  const tokens = tokensAvailable(context, start, end - start);
-  if (!tokens || registeredSiteSpan(context, field, end)) return;
+  const owned = unresolvedGovernedClockPoint(context, start, context.state.input);
+  if (!owned) return;
+  const tokens = context.tokens.slice(start, owned.end);
   return lexicalSign({
     type: "schedule-sign", rule: "hpsg.lex.schedule.unresolvedClock", tokens,
     synsem: {

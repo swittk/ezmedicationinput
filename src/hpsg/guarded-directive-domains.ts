@@ -109,7 +109,7 @@ import { dependentRepeatLimit, isCadenceArgument, isIndicatedRepeatEvent, isRepe
 import { affirmativeSequenceRepeat, elapsedRepeatHead, modalObjectRepeat, proceduralRepeatObject, selectedRepeatObjectMeasure, repeatCadenceNominal, selectedActionEnd, completeIndicationManner, markedRepeatIndication, scopeSelectedSite, selectedDestinationSite, unmeasuredRepeat } from "./action-scope";
 import { ownedClinicalSourceRanges, sourceLength } from "./chart";
 import { selectedDirectiveDomains } from "./directive-domains";
-import { activityEventNominalAt, type HpsgClauseContext } from "./rule-context";
+import { activityEventNominalAt, unresolvedGovernedClockPoint, type HpsgClauseContext } from "./rule-context";
 import type { HpsgMotherAcceptance, HpsgActiveConstraint, HpsgInstructionFeature, HpsgInstructionWithholdingDaughter, HpsgRestrictedProduction, HpsgSign, HpsgSynsem } from "./signature";
 
 type Daughters = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
@@ -1452,6 +1452,12 @@ function localDeclaredArgumentAt(owner: AdviceFrame, start: number): AdviceFrame
   return index.get(start);
 }
 
+function withLocalUnresolvedPoint(source: ScalarUnificationConstraint,
+  role: NonNullable<ScalarUnificationConstraint["localUnresolvedPoint"]>["role"], range: TextRange): ScalarUnificationConstraint {
+  const suffix = "|unresolved-local-point:" + role + ":" + range.start + ":" + range.end;
+  return { ...source, key: source.key + suffix, countFreeKey: source.countFreeKey + suffix,
+    localUnresolvedPoint: { role, source: range } };
+}
 function withLocalArgumentPort(source: ScalarUnificationConstraint, port: LocalArgumentPort): ScalarUnificationConstraint {
   const key = source.key + "|local-argument:" + port.mode + ":" + port.role + ":" +
     port.owner.start + ":" + port.owner.end + ":" + port.argument.start + ":" + port.argument.end +
@@ -1582,6 +1588,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly frontedDoseDelimiter?: true;
   /** A complete registered clock interval, including an explicitly unresolved one. */
   readonly clockIntervalOperand?: true;
+  readonly localUnresolvedPoint?: { role: "required" | "operand"; source: TextRange };
   /** The original disjunctive Time is either waiting for its other Clock or closed. */
   readonly clockChoiceOperand?: "open" | "closed";
   readonly clockArgumentGroup?: true;
@@ -3338,6 +3345,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   let pendingCourseResult: TextRange | undefined;
   let elapsedDemand: AdviceFrame["args"][number] | undefined;
   let pendingActivity: TextRange | undefined;
+  let requiredUnresolvedPoint: TextRange | undefined;
   let selectedMethodTime: { identity: string; end: number } | undefined;
   // The installed lexical reader retains the positive owner's latent target.
   // A completed target needs no source completion and cannot select a clinical
@@ -3628,6 +3636,16 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       const range = hold.clockWindowRange;
       const unresolvedWindow = pending.authoredPhrase && range && hold.target.hasUnconsumedSource &&
         pending.span?.start === range.start && pending.span.end === range.end;
+      if (!guarded && context && binding && !binding.preparation && head.dose && !action.polarity && !action.modality &&
+          pending.role === AdviceArgumentRole.Time && pending.authoredPhrase && !pending.normalized && pending.span?.end === action.span.end &&
+          selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(action)) {
+        const point = unresolvedGovernedClockPoint(context, sign.span.end, context.state.input);
+        if (point && context.tokens[point.start].sourceStart === pending.span.start &&
+            context.tokens[point.end - 1].sourceEnd === pending.span.end) {
+          requiredUnresolvedPoint = pending.span;
+          continue withholding;
+        }
+      }
       if (head.dose) {
         if (!head.dose.actionBinding || pending.role !== AdviceArgumentRole.Time ||
             !hold.target.when?.length && !hold.target.timeOfDay?.length &&
@@ -3824,6 +3842,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   if (point) result = clockSourceRole(result, point);
   else if (sign.type === "connector-sign" && cont.coordinationMarker && !cont.coordinationMarker.implicit &&
       !head.method && !head.dose && !head.schedule && !action) result = clockSourceRole(result, "link");
+  if (requiredUnresolvedPoint) return withLocalUnresolvedPoint(result, "required", requiredUnresolvedPoint);
   if (requiresEventTail) return withEventTail(result, "required");
   if (!action && !site && !head.dose && !head.route && !valence.prn && !cont.coordinationMarker &&
       fullUnownedEventTail(sign, context)) result = withEventTail(result, "whole");
@@ -3987,6 +4006,10 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       intervalSource.end === sign.tokens[sign.tokens.length - 1].sourceEnd) {
     const suffix = "|clock-interval";
     result = { ...result, clockIntervalOperand: true, key: result.key + suffix, countFreeKey: result.countFreeKey + suffix };
+    const pendingPoint = context && timing?.unresolvedClock &&
+      unresolvedGovernedClockPoint(context, sign.span.start, context.state.input);
+    if (pendingPoint?.end === sign.span.end) result = withLocalUnresolvedPoint(result, "operand", intervalSource);
+
   }
   if (timing?.eventAlternatives && !result.members) {
     const choice = closedClockChoiceOperand(sign.synsem.head.schedule);
@@ -6113,6 +6136,10 @@ function composeScalarConstraintFields(
     return right.selectedProcedureSite === "closed" && right.siteBoundary
       ? procedureSiteScalar(bound, "closed", right.siteBoundary) : bound;
   }
+  if (left.localUnresolvedPoint?.role === "required" &&
+      (right.localUnresolvedPoint?.role !== "operand" ||
+       left.localUnresolvedPoint.source.start !== right.localUnresolvedPoint.source.start ||
+       left.localUnresolvedPoint.source.end !== right.localUnresolvedPoint.source.end)) return;
   if (right.procedurePeriod === "open") return;
   const timedProcedure = receivesTimedProcedureActivity(left);
   const signedProcedure = receivesSignedProcedureActivity(left);

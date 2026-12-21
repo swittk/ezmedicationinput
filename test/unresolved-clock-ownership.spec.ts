@@ -35,6 +35,18 @@ describe("Local clocks on measured administrations", () => {
     }
   });
 
+  it.each([
+    ["Take 1 tablet at 08:30:60 and 2 tablets at 21:00", "at 08:30:60"],
+    ["รับประทาน 1 เม็ด เวลา ๘:๓๐:๑๒๓ นาฬิกา และ 2 เม็ด เวลา 21:00", "เวลา ๘:๓๐:๑๒๓ นาฬิกา"]
+  ])("keeps the complete unknown clock text only on its original dose: %s", (source, unresolved) => {
+    for (const order of orders(source)) {
+      const course = importCanonicalCourse(order), [first, second] = course.stages[0].administrations;
+      expect(course.instruction).toBe(source);
+      expect(first.syntax?.additionalInstructions?.map(note => note.text)).toEqual([unresolved]);
+      expect(second.syntax?.additionalInstructions?.map(note => note.text) ?? []).not.toContain(unresolved);
+    }
+  });
+
   it("keeps a valid earlier clock with the first tablet", () => {
     for (const order of orders("รับประทาน 1 เม็ด เวลา 08:00 และ 2 เม็ด เวลา ๘:๓๐:๑๒๓ นาฬิกา")) {
       const members = importCanonicalCourse(order).stages[0].administrations;
