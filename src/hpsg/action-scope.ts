@@ -2173,7 +2173,7 @@ function daughterHasPrecedingRecurrence(
 /** A use of the prepared product is the preparation's own complement.
  * An external activity (such as dialysis) remains a schedule anchor. The
  * same material daughter must close immediately before the use relation. */
-function preparedMaterialUse(owner: AdviceFrame, event: HpsgEventSelection): boolean {
+export function preparedMaterialUse(owner: AdviceFrame, event: HpsgEventSelection): boolean {
   const args = event.timing?.arguments;
   if (event.inheritedAdministration || event.daughters.length !== 1 || !args || args.length !== 1 ||
       args[0].relation !== AdviceRelation.Before || args[0].role !== AdviceArgumentRole.Activity ||

@@ -362,10 +362,16 @@ export function closedIndependentProcedure(sign: HpsgSign, independent?: HpsgCla
   }
   // A quantity and its own material can be one selected lexical complement.
   // The next actual Activity is separate and closes on that same finite head.
-  if (!head.dose && activity && !material && selectedQualifiedMaterialEnd(frame) === selectedActionOrigin(frame).span.end &&
+  if (activity && !material && selectedQualifiedMaterialEnd(frame) === selectedActionOrigin(frame).span.end &&
       valence.instructionDirectives?.length === 1 && valence.instructionDirectives[0].frame === frame &&
       !valence.instructionDirectives[0].dependent && valence.instructionDirectives[0].activityForm !== "nonfinite" &&
-      !valence.instructionReferences?.length && !sign.synsem.nonlocal?.scopeRequirements?.length) return true;
+      !valence.instructionReferences?.length && !sign.synsem.nonlocal?.scopeRequirements?.length) {
+    material = true;
+    const theme = localAmount?.argument;
+    if (head.dose?.attachmentClass === "procedure" && localAmount?.preparation === "theme" &&
+        !localAmount.administration && localAmount.frame === frame && theme?.role === AdviceArgumentRole.Theme &&
+        arguments_.has(theme) && theme.quantity?.value === head.dose.value && theme.quantity?.unit === head.dose.unit) return true;
+  }
   if (!head.dose && activity && material) return true;
   // A selected local Site can close the same independent procedure as
   // material. Both arguments must belong to this exact finite Action.

@@ -42,7 +42,7 @@ import { equalSynsemMeaning, NativePortIndex, rankedInterfaceWitnesses, sourceDa
 import { closedOwnerIncidence, earlierSequenceLink, sharesDisjointScope, signedBranchScopeFrontier, signedDependencyPrefixDomain, signedPrefixSpanFrontier, soleSequenceLink } from "./signed-dependency-domain";
 import { memberSigns, selectedUtteranceClauseSigns, type HpsgUtteranceMember } from "./utterance-model";
 import { closedMeasuredCondition, measuredPhaseDomains } from "./measured-phase-sequence";
-import { clinicalMemberInputs, localMeasuredActivity, clinicalDaughterDomains, coordinatedDaughterDomains, measuredConsequent, selectedSiteDaughter } from "./clinical-daughter-domains";
+import { clinicalMemberInputs, localMeasuredActivity, localPreparedMaterialActivity, clinicalDaughterDomains, coordinatedDaughterDomains, measuredConsequent, selectedSiteDaughter } from "./clinical-daughter-domains";
 import { signedMemberFactors, selectedActivityDuration, recordInternalAlternativeCourse, conjunctEvent, type ActivityPair, type SignedArgumentSpan } from "./signed-member-factors";
 import { factorNativeOperands, completeClosedNativeProduct, joinIndependentOperands, joinLinkedOperands, type ClosedNativeScope } from "./closed-native-product";
 import { independentNestedProcedureEvent } from "./operand-closure";
@@ -18140,6 +18140,22 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       start = cut?.span.end ?? end;
     }
   }
+  // A measured preparation can supply another command, even across a stop.
+  // Nominate this product only when every original hard-delimited operand
+  // has independently selected its own Amount, Material and use complement.
+  // All other series keep their existing receiving possibilities.
+  let preparedScopes: Map<number, HpsgSign> | undefined;
+  if (!coordinate) {
+    let from = 0;
+    for (let i = 0; i <= cuts.length; i++) {
+      const marker = cuts[i], to = marker?.span.start ?? terminal?.span.start ?? context.limit;
+      const proof = (!marker || terminalDelimiter(marker)) && from < to &&
+        localPreparedMaterialActivity(context, starts, from, to, UNIFY_ADJACENT);
+      if (!proof) { preparedScopes = undefined; break; }
+      (preparedScopes ??= new Map()).set(from, proof);
+      from = marker?.span.end ?? to;
+    }
+  }
   let start = 0, hasProduct = false, hasSigned = false;
   let reservedSigned = false, hasGuardedSigned = false;
 
@@ -18211,7 +18227,8 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       ? witnessedLocalIndicatedRepeat(context, starts, start, end) : undefined;
     const opaque = measuredGoverned.get(context)?.get(start);
     const localMeasure = repeat?.proof ?? (opaque?.span.end === end ? opaque : !coordinate && !signed && !adjustment && !positionChoice && !measuredChoice
-      ? localMeasuredActivity(context, starts, start, end, UNIFY_ADJACENT) ?? closedFrontedTime(context, starts, start, end) : undefined);
+      ? localMeasuredActivity(context, starts, start, end, UNIFY_ADJACENT) ?? closedFrontedTime(context, starts, start, end) ??
+        preparedScopes?.get(start) : undefined);
     const timeChoice: LocalChoiceWitness | undefined = positionChoice ?? measuredChoice;
     if (measuredChoice) {
       // The native OR has already composed its complete authored terms
@@ -18648,6 +18665,9 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     const adjustment = adjustments.get(sign.span.start);
     if (adjustment && sign.span.end === ends[sign.span.start] && (!utterance || !realizesAdjustmentGround(utterance, adjustment.phases, adjustment.warnings))) return false;
     if (!utterance) {
+      const prepared = preparedScopes?.get(sign.span.start);
+      if (prepared?.span.end === sign.span.end && equalSynsemMeaning(prepared.synsem, sign.synsem) &&
+          selectedDirectiveClosure(sign).closed) return true;
       const proof = attachedAdviceProofs.get(sign.span.start);
       if (proof && proof.span.end === sign.span.end && equalSynsemMeaning(proof.synsem, sign.synsem) &&
           selectedDirectiveClosure(sign).closed) return true;
@@ -18807,6 +18827,13 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     admitsStaged(start: number, end: number) { return !local || withinLocalOperand(start, end) && nested?.admits(start, end) !== false; },
     owns(sign: HpsgSign) {
       const value = sign.synsem.cont.utterance;
+      if (preparedScopes) {
+        if (!value || value.members.length !== scopes.length) return false;
+        for (let i = 0; i < scopes.length; i++) {
+          const proof = preparedScopes.get(scopes[i].start), member = value.members[i];
+          if (!proof || !equalSynsemMeaning(proof.synsem, member.synsem)) return false;
+        }
+      }
       if (adjustedPhases.size && (!value || !realizesAdjustmentGround(value, adjustedPhases, localWarnings))) return false;
       if (closedGuardGroups.size && (!value || !retainsGuardedGroups(value))) return false;
       if (!hasSigned) return closed(sign);

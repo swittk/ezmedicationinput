@@ -21,7 +21,7 @@ import { exactSourceTokenIndex } from "./source-ranges";
 import { unmeasuredRuntimeArgument, bindAdministrationDuration, civilPhaseIntervalDaughter, selectedElapsedStart, fixedElapsedStartUnit, intrinsicElapsedPoint, elapsedPointSelects, type NativeElapsedPoint } from "./duration-valence";
 import { actionValencesEndingAtHead, actionValencesEndingAtSource, coveringActionValences, framesStartingAt, selectedActionValenceAt, soleActionArgumentOwner, actionArgumentsAt } from "./procedural-context";
 import { frontedEventAtComma, frontedEventAcceptsOwner, qualifiedMealAlternative, closedAdviceAmount, ownsLocalActionDose, conditionTargetToken, hardConditionDelimiter, implicitCoordinationDelimiter, unlocatedCleansingAction, unboundConjunctiveClockPositions, unownedMeasuredClockBound, directRepeatNominal, measuredRepeatBinding, completeClinicalFinding, positionedRepeatCadence, repeatEventPosition, repeatClockPosition } from "./action-scope";
-import { measuredModalRepeat, modalRepeat, modalRepeatNominal, isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, isMedicationOccurrenceCondition } from "../instruction-concept-terminology";
+import { isPreparedProductUse, measuredModalRepeat, modalRepeat, modalRepeatNominal, isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, isMedicationOccurrenceCondition } from "../instruction-concept-terminology";
 import { equalStructuredValues } from "../stable-structure";
 import { directiveSurfaceLicensed, actionDirectiveLicenseAt, actionMatchAt, selectedConsequentPrefixAt } from "../instruction-action-parser";
 import { ACTION_SEQUENCE_MARKERS, relationHasGrammarFeature, resolveActionRelationSurface } from "../relation-terminology";
@@ -4571,7 +4571,7 @@ function localProcedureActivity(sign: HpsgSign, context?: HpsgClauseContext): Sc
     framesStartingAt(context, argument.span.start).some(frame => frame.args.some(arg =>
       arg.span && arg.span.end > event.source.end && !!arg.quantity));
   const preparationActivity = argument?.role === AdviceArgumentRole.Activity && argument.relation === AdviceRelation.Before &&
-    (argument.conceptId === "medication-administration" || argument.conceptId === "drinking-activity")
+    isPreparedProductUse(argument) && !openNominal
     ? "operand" as const : undefined;
   const postposedMedicationAdvice = arguments_?.some(value => value.role === AdviceArgumentRole.Activity &&
     value.relation === AdviceRelation.After && value.conceptId === "medication-administration")

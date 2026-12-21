@@ -1,11 +1,11 @@
-import { selectedActionOrigin } from "../action-origin";
+import { selectedActionOrigin, selectedQualifiedMaterialEnd } from "../action-origin";
 import { registeredNativeDaughter, sameRegisteredDaughterProduction, type HpsgProductionIdentity } from "./daughter-relation";
 import { evidenceLength } from "./evidence-history";
 import { foldPhaseRow, SourceCursor, nativeSourceMeaning } from "./source-history";
 import { fillLateralSite, retainsScheduleContribution } from "./unification";
 import type { IndependentActionSource, NativeProcedureSequenceSource, NativeUnificationSource } from "./unification";
 import { indicationSelectsConsequent, withholdingBounds } from "./guarded-directive-domains";
-import { coordinatedClockHead } from "./action-scope";
+import { coordinatedClockHead, preparedMaterialUse } from "./action-scope";
 import { coordinatedTime, selectedEventPart, sole, terminalInstruction } from "./procedure-sequence-domains";
 import { displacedTime } from "./calendar-position-domains";
 import { orderedRightOperands } from "./selected-operands";
@@ -2926,6 +2926,41 @@ function measuredActivityRoot(context: HpsgClauseContext, unify: HpsgPhraseRule<
   if (!amount || amount.preparation || selectedActionOrigin(amount.frame) !== owner ||
       !realized || !equalStructuredValues(realized, schedule)) return;
   return sign;
+}
+
+/** The preparation must already own both the physical Amount and the lexical
+ * material. Its original use Event must still select that exact material on
+ * the completed Action; a separate measured Apply is not such an Event. */
+export function localPreparedMaterialActivity(context: HpsgClauseContext, starts: Daughters,
+  start: number, end: number, unify: HpsgPhraseRule<HpsgClauseContext>) {
+  let material: HpsgSign | undefined;
+  for (const { sign } of starts[start] ?? []) {
+    const dose = sign?.synsem.head.dose, binding = dose?.actionBinding;
+    const owner = sign?.synsem.valence.instructionActions?.[0];
+    if (!sign || sign.warnings?.length || !dose?.unit || dose.defaulted || dose.unresolvedAmount ||
+        !binding?.preparation || binding.administration || !owner || binding.frame !== owner ||
+        owner.force !== AdviceForce.Sequence || owner.polarity || owner.modality ||
+        sign.synsem.head.schedule || sign.synsem.valence.prn || sign.synsem.valence.instructionCondition ||
+        sign.synsem.valence.instructionReferences?.length || sign.synsem.nonlocal?.scopeRequirements?.length ||
+        sign.synsem.valence.instructionActions?.length !== 1 || owner.args.indexOf(binding.argument) < 0 ||
+        sign.span.end >= end || selectedQualifiedMaterialEnd(owner) !== owner.span.end ||
+        owner.span.end !== context.tokens[sign.span.end - 1].sourceEnd) continue;
+    for (const { sign: after } of starts[sign.span.end] ?? []) {
+      const event = after?.synsem.cont.eventSelections?.[0];
+      if (!after || after.span.end !== end || !event || after.synsem.cont.eventSelections?.length !== 1 ||
+          !preparedMaterialUse(owner, event)) continue;
+      const joined = registeredNativeDaughter(unify, context, sign, after);
+      if (!joined || joined.warnings?.length || !realizesAmount(dose, joined.synsem.head.dose) ||
+          joined.consumedTokenIndices.length !== end - start || joined.synsem.valence.instructionActions?.length !== 1) continue;
+      const actual = joined.synsem.valence.instructionActions[0];
+      if (selectedActionOrigin(actual) !== selectedActionOrigin(owner) ||
+          actual.span.end !== context.tokens[end - 1].sourceEnd ||
+          actual.args.indexOf(event.timing!.arguments![0]) < 0) continue;
+      if (material && !equalStructuredValues(material.synsem, joined.synsem)) return;
+      material = joined;
+    }
+  }
+  return material;
 }
 
 /** Ask the standalone measurement proof for the same constituent at an

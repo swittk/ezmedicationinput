@@ -40,3 +40,42 @@ it("leaves the measured independent application out of the material qualifier", 
     expect(mix?.args.map(arg => arg.conceptId)).toEqual(["water", "small_amount"]);
   }
 });
+
+const halfTablet = "Dissolve half a tablet in a small amount of warm water before use";
+const packet = "Mix one packet with a small amount of water before use";
+it.each([[halfTablet, packet], [packet, halfTablet]])(
+  "keeps the dose, preparation quantity and separate local uses in their source order: %s. %s", (first, second) => {
+    const p = parseSig(first + ". " + second + ".");
+    expect(p.meta.leftoverText).toBeFalsy();
+    for (const current of [p.meta.canonical.course!, p.fhirNext, toFhirR5Dosages(p.fhirNext)]) {
+      const members = readMembers(current);
+      expect(members).toHaveLength(2);
+      for (let i = 0; i < members.length; i++) {
+        const m = members[i], tablet = (i ? second : first) === halfTablet;
+        const actions = m.syntax!.instructionGraph!.actions;
+        expect(actions).toHaveLength(1);
+        expect(actions[0].predicate.lemma).toBe(tablet ? "dissolve" : "mix");
+        expect(actions[0].args[0].text).toBe(tablet ? "half a tablet" : "one packet");
+        expect(actions[0].args[1].text).toBe(tablet ? "warm water" : "water");
+        expect(actions[0].args[2].conceptId).toBe("small_amount");
+        expect(actions[0].args[actions[0].args.length - 1]).toMatchObject({ role: "activity", relation: "before", conceptId: "use" });
+        if (tablet) expect(m.amounts?.[0].quantity).toMatchObject({ value: 0.5, unit: "tab" });
+        else expect(m.amounts ?? []).toHaveLength(0);
+        expect(m.schedule).toBeUndefined();
+      }
+    }
+  });
+
+it("keeps a following measured bedtime application independent of the preceding packet and its use", () => {
+  const p = parseSig(packet + ". Apply 1 g at bedtime.");
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const current of [p.meta.canonical.course!, p.fhirNext, toFhirR5Dosages(p.fhirNext)]) {
+    const members = readMembers(current);
+    expect(members).toHaveLength(2);
+    expect(members[0].amounts ?? []).toHaveLength(0);
+    expect(members[0].schedule).toBeUndefined();
+    expect(members[0].syntax!.instructionGraph!.actions[0].args[3]).toMatchObject({ role: "activity", relation: "before", conceptId: "use" });
+    expect(members[1].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "g" });
+    expect(members[1].schedule?.recurrence?.anchors).toEqual(["HS"]);
+  }
+});
