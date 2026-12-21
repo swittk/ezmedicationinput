@@ -6259,6 +6259,25 @@ export function bindSelectedActionEvents(
       bound.predicate.semanticClass === "activity" && bound.args[0]?.role === AdviceArgumentRole.Object &&
       bound.args.indexOf(point) >= 0 && selectedLocalEventInstruction(boundReading) &&
       !event.instruction?.coding && !event.instruction?.i18n;
+    // An opaque material workflow can be retained as the primary
+    // Action's exact authored Time. Omit only its provisional uncoded
+    // row; both the selected argument and the bound Event retain source.
+    const workflow = point && !bound.polarity && !bound.modality && opaqueWorkflowArgument(boundReading) &&
+      point.span?.start === event.source.start && point.span.end === event.source.end &&
+      bound.args.indexOf(point) >= 0 && event.instruction?.attachment === "administration" &&
+      !event.instruction.coding && !event.instruction.i18n && !event.instruction.frames?.length &&
+      selectedAmounts?.some(({ dose }) => {
+        const binding = dose.actionBinding;
+        return !!binding?.nominal && !binding.preparation && dose.attachmentClass !== "procedure" &&
+          nominalContainsSelectedAmount(binding.nominal, binding.argument) &&
+          selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(bound);
+      });
+    if (workflow) {
+      rows = removeSelectedInstruction(rows, event.instruction);
+      const completed = completeBoundEvent(bound, boundReading, false, undefined, context);
+      selectedEvents = replaceSelectedEvent(selectedEvents, reading, { ...completed, instruction: undefined }, changes);
+      continue;
+    }
     if (localTime || localPoint || boundMaterialComplement(bound, reading)) {
       if (event.instruction) rows = removeSelectedInstruction(rows, event.instruction);
       const completed = completeBoundEvent(bound, boundReading, false, undefined, context);

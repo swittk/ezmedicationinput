@@ -22907,15 +22907,39 @@ function adjacentMeasuredAction(sign: HpsgSign): AdviceFrame | undefined {
   return owner;
 }
 
+/** The published measured nominal is the Method's own original
+ * Argument, even when it owns additional product words after the unit. */
+function ownsAdjacentMeasuredNominal(left: HpsgSign, right: HpsgSign): boolean {
+  if (left.type !== "method-sign" || right.type !== "head-complement-phrase") return false;
+  const method = left.synsem.head.method, action = left.synsem.valence.instructionActions?.[0];
+  const binding = right.synsem.head.dose?.actionBinding, witnessed = selectedMeasuredAmountNominal(right);
+  return !!method && !!action && !action.polarity && !action.modality && !!binding && !!witnessed &&
+    witnessed.headEnd === method.sourceRange?.end && selectedActionOwnsMethod(action, method) &&
+    selectedActionOrigin(binding.frame) === selectedActionOrigin(action);
+}
+
 /** The existing opaque workflow Event remains on its actual measured
  * Action when the following anatomy or schedule arrives. The seed only
  * offers the original pair; the native producer decides that attachment. */
 function ownsMeasuredWorkflowTail(left: HpsgSign, right: HpsgSign): boolean {
-  const owner = adjacentMeasuredAction(left);
-  if (!owner || !left.synsem.head.method || !selectedDirectiveClosure(left).closed) return false;
   const source = left.synsem, next = right.synsem;
+  const direct = right.type === "event-complement-phrase" &&
+    procedureEventInputConstraint(right)?.kind === "procedure-event";
+  if (left.type === "schedule-sign" && source.head.schedule?.frequency && direct) {
+    // This actual cadence and Event can be carried together. Neither
+    // supplies an Amount before a measured Method selects the original pair.
+    return true;
+  }
+  const owner = adjacentMeasuredAction(left);
+  if (!owner || !source.head.method || !selectedDirectiveClosure(left).closed) return false;
   const events = source.cont.eventSelections;
-  if (!events?.length) return procedureEventInputConstraint(right)?.kind === "procedure-event";
+  if (!events?.length) {
+    const event = next.cont.eventSelections?.[0];
+    return direct || right.type === "clause-sign" && !!next.head.schedule?.frequency &&
+      !next.valence.instructionActions?.length && !next.head.dose &&
+      next.cont.eventSelections?.length === 1 && !!event && !event.owner &&
+      event.end === right.span.end && opaqueWorkflowArgument(event);
+  }
   if (next.head.dose || next.valence.instructionActions?.length || next.cont.coordinationMarker ||
       next.valence.prn || !(next.valence.site || next.head.schedule)) return false;
   for (const event of events) {
@@ -23237,7 +23261,7 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
     // coordinated times, then one meal or event adjunct after them.
     seed(context, left, right, acceptMother): HpsgSign | undefined {
       if (left.span.end !== right.span.start) return;
-      if (ownsMeasuredWorkflowTail(left, right))
+      if (ownsAdjacentMeasuredNominal(left, right) || ownsMeasuredWorkflowTail(left, right))
         return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
       if (selectedCourseEventDaughters(context, left, right))
         return registeredNativeDaughter(courseEventReceiver(right), context, left, right, acceptMother);
