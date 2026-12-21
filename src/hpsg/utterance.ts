@@ -18980,7 +18980,7 @@ function postposedAdjunctHasLocalTiming(
     if (other && other.branchId !== prior.choice.branchId &&
         (prior.synsem.head.schedule?.sourceRanges?.some(r => r.end <= range.start) ||
           !prior.synsem.head.schedule && prior.synsem.valence.temporal?.doseRanges?.some(r => r.end <= range.start)) &&
-        adjacent.synsem.head.schedule?.sourceRanges?.some(r => range.end <= r.start && r.end <= localPrn.start))
+        adjacent.synsem.head.schedule?.sourceRanges?.some(r => localNeedBetween(range, r, localPrn)))
       return true;
   }
   const timed = earlier?.enabled && earlier.sourceRange && (hasAnchors(adjunct.synsem.head.schedule) ||
@@ -27062,11 +27062,18 @@ interface UtterancePendingTimeCurrent {
   readonly anatomicalCalendar?: TextRange;
 }
 
+/** A source between two independent selections cannot cross either owner. */
+function localNeedBetween(before: TextRange, middle: TextRange, after: TextRange): boolean {
+  return before.end <= middle.start && middle.end <= after.start;
+}
+
 /** Source dependencies of an utterance-owned temporal alternative. */
 interface UtteranceBoundTimeChoice {
   readonly stage: "bound-time-choice";
   readonly dose: TextRange;
   readonly firstTime: TextRange;
+  readonly firstNeed?: TextRange;
+  readonly lastNeed?: TextRange;
   readonly events: TextRange;
   readonly link: TextRange;
   readonly course?: TextRange;
@@ -27081,7 +27088,8 @@ function boundTimeChoiceQuery(value: UtteranceBoundTimeChoice): UtteranceBoundTi
     value.events.start, value.events.end, value.link.start, value.link.end,
     value.course?.start, value.course?.end, value.memberCount,
     value.outerPending?.kind, value.outerPending?.sourceRange.start, value.outerPending?.sourceRange.end
-  ].join(":") };
+  ].join(":") + (value.firstNeed ? ":need:" + value.firstNeed.start + ":" + value.firstNeed.end : "") +
+    (value.lastNeed ? ":last-need:" + value.lastNeed.start + ":" + value.lastNeed.end : "") };
 }
 
 /** The pending Time is headless, with no recipient, calendar, cadence,
@@ -27090,8 +27098,18 @@ function boundTimeChoiceQuery(value: UtteranceBoundTimeChoice): UtteranceBoundTi
  * conjunct. The temporal conjunction remains in its ordinary unifier. */
 function boundTimeJoin(antecedent: ScalarReceivingRead | undefined, successor: ScalarReceivingRead | undefined,
   connector: ScalarCoordinationReceivingRead["marker"] | undefined): UtteranceBoundTimeChoice | null | undefined {
+  // A position with its own postposed need still supplies its measured
+  // head to the selected disjunction. A fronted guard, an unbound amount,
+  // or a need outside that original position does not prove this receipt.
+  const firstPosition = antecedent?.kind === "scalar-administration" ? antecedent.clockRange ?? antecedent.ownedEventRange : undefined;
+  const localNeed = firstPosition && antecedent?.kind === "scalar-administration" && antecedent.directiveClosed &&
+    antecedent.guarded && antecedent.dimensions === (ScalarModifierDimension.Time | ScalarModifierDimension.Prn) &&
+    !antecedent.incoming && !antecedent.outgoing && antecedent.doseRange && antecedent.doseRange.end <= firstPosition.start &&
+    connector?.sourceRange && !connector.implicit && antecedent.boundPrn &&
+    localNeedBetween(firstPosition, antecedent.boundPrn, connector.sourceRange)
+    ? antecedent.boundPrn : undefined;
   if (connector?.coordination === "disjunction" && antecedent?.kind === "scalar-administration" &&
-      antecedent.bound && (!antecedent.guarded || antecedent.boundStandaloneNeed) &&
+      antecedent.bound && (!antecedent.guarded || antecedent.boundStandaloneNeed || localNeed) &&
       antecedent.doseRange && !antecedent.eventChoiceRange &&
       successor?.kind === "scalar-modifier" && !successor.coordinationMarker && !successor.route &&
       !successor.procedureSchedule) {
@@ -27103,14 +27121,15 @@ function boundTimeJoin(antecedent: ScalarReceivingRead | undefined, successor: S
       ? successor.timeFrontier?.clock ?? successor.timeFrontier?.eventChoice ?? successor.timeFrontier?.event ?? successor.timeFrontier?.activity
       : permissionChoiceRange(successor);
     const course = successor.selectedCourseRange;
-    if (first && next && (!(successor.dimensions & ScalarModifierDimension.Course) || course && next.end <= course.start)) {
+    if (first && next && (!localNeed || timing && successor.dimensions === ScalarModifierDimension.Time) &&
+        (!(successor.dimensions & ScalarModifierDimension.Course) || course && next.end <= course.start)) {
       // These are native authored schedule options, not additional
       // administrations. A bare Cadence or indication contributes its
       // selected actual source, and a Course remains native payload.
       const binding = nativeCombinationStrategies.scheduledPositionRelation.run(first, next, connector);
       if (binding?.kind === "choose")
         return { stage: "bound-time-choice", dose: antecedent.doseRange, firstTime: first,
-          events: next, link: binding.range, course };
+          events: next, link: binding.range, course, firstNeed: localNeed };
     }
   }
   if (antecedent?.kind !== "scalar-administration" || !antecedent.bound || antecedent.guarded ||
@@ -32506,6 +32525,14 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
   }
   if (left.stage === "bound-time-choice" && equalStructuredValues(left.outerPending, state.pending)) {
     const members = left.memberCount ?? 2;
+    if (!state.pending && state.members === 2 && !left.memberCount && left.firstNeed && !left.lastNeed && !left.course &&
+        right.stage === "scope-predicate" && right.source.conditionalIndication && !right.source.marked &&
+        right.receiving.indicationRange?.start === context.tokens[split].sourceStart &&
+        right.receiving.indicationRange.end === context.tokens[end - 1].sourceEnd &&
+        localNeedBetween(left.firstNeed, left.events, right.receiving.indicationRange))
+      // Preserve the actual last-branch indication edge. The registered
+      // utterance production, not the current projection, chooses its scope.
+      return boundTimeChoiceQuery({ ...left, lastNeed: right.receiving.indicationRange }) as P;
     if (!state.pending && state.members === members && right.stage === "implicit-delimiter" && end === context.limit)
       return left;
     const following = secondGroup?.pending;

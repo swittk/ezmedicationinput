@@ -298,6 +298,23 @@ it.each([
   }
 });
 
+it("keeps each clinic-coded indication on its own clock alternative", () => {
+  const coding = (code: string) => ({ system: "urn:clinic:findings", code });
+  const options = { symptomMap: {
+    Corvia: { text: "Corvia", coding: coding("A") },
+    Alvex: { text: "Alvex", coding: coding("B") }
+  } };
+  for (const input of views("Take 2 tablets at 07:10 if Corvia or 17:40 if Alvex", options)) {
+    const rows = importCanonicalCourse(input).stages[0].administrations;
+    expect(rows.map(row => [row.amounts?.[0].quantity?.value, row.schedule?.recurrence?.clocks,
+      row.asNeeded, row.syntax?.prn?.reason?.coding])).toEqual([
+      [2, ["07:10:00"], true, coding("A")], [2, ["17:40:00"], true, coding("B")]
+    ]);
+    expect(rows[1].choice?.groupId).toBe(rows[0].choice?.groupId);
+    expect(rows[1].choice?.branchId).not.toBe(rows[0].choice?.branchId);
+  }
+});
+
 it("retains a day condition and an explicitly selected indication within a predicate", () => {
   const source = "กิน 1 เม็ด วันจันทร์ เมื่อมีไข้หรือวันศุกร์";
   const symptomMap = { วันศุกร์: { text: "วันศุกร์", coding: { system: "urn:test", code: "fri" } } };
