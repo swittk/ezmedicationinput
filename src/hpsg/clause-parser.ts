@@ -22992,7 +22992,18 @@ function ownsAdjacentAuthoredClock(left: HpsgSign, right: HpsgSign): boolean {
       right.consumedTokenIndices.length !== right.span.end - right.span.start) return false;
   const owner = adjacentMeasuredAction(left), range = schedule.sourceRanges[0];
   if (!owner || range.start !== right.tokens[0]?.sourceStart ||
-      range.end !== right.tokens[right.tokens.length - 1]?.sourceEnd || owner.span.end <= range.end) return false;
+      range.end !== right.tokens[right.tokens.length - 1]?.sourceEnd || owner.span.end < range.end) return false;
+  // Closing the original procedural Clock makes its Action available to
+  // the authored successor. The unifier owns the Time's procedure scope;
+  // this only delivers its exact selected lexical daughter early enough.
+  if (owner.span.end === range.end) {
+    const clocks = right.synsem.valence.temporal?.clocks, clock = clocks?.length === 1 ? clocks[0] : undefined;
+    const cited = clock?.arguments?.length === 1 ? clock.arguments[0].span : undefined;
+    if (!clock || !cited || clock.relation !== AdviceRelation.Before && clock.relation !== AdviceRelation.After ||
+        !left.synsem.head.schedule?.frequency || !selectedActionLocalDuration(owner)) return false;
+    return owner.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.relation === clock.relation &&
+      arg.normalized === values[0] && arg.span?.start === cited.start && arg.span.end === cited.end);
+  }
   let clock = false, advice = false;
   for (const argument of owner.args) {
     const source = argument.span;
