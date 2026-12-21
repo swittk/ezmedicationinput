@@ -43,7 +43,7 @@ export function measuredSequenceRelation(): HpsgDaughterRelation {
     // No endpoint outside these token edges may replace the Amount.
     const edge = before ? end : start;
     const at = marker ? before ? marker.sourceRange.start : marker.sourceRange.end : edge;
-    const endpoint = nativeBoundaryEndpoint(sign, at, before);
+    const endpoint = selectedBoundaryEndpoint(sign, at, before);
     if (endpoint && ownsAdministrationAmount(sign, materializeNativeEndpoint(endpoint)))
       return marker ? Role.MarkedAmount : Role.Amount;
   }
@@ -540,9 +540,15 @@ function nativeEndpointsEqual(left: NativeRelationEndpoint, right: NativeRelatio
     : !("span" in left) && !("span" in right) && left.start === right.start && left.end === right.end;
 }
 
-function materializeNativeEndpoint(value: NativeRelationEndpoint): HpsgInstructionRelationEndpoint {
-  return "span" in value ? { action: value, sourceRange: selectedActionOrigin(value).span }
+function materializeNativeEndpoint(value: NativeRelationEndpoint,
+  records?: Map<NativeRelationEndpoint, HpsgInstructionRelationEndpoint>): HpsgInstructionRelationEndpoint {
+  const prior = records?.get(value);
+  if (prior) return prior;
+  const endpoint: HpsgInstructionRelationEndpoint = "span" in value
+    ? { action: value, sourceRange: selectedActionOrigin(value).span }
     : { sourceRange: value, administration: true };
+  records?.set(value, endpoint);
+  return endpoint;
 }
 
 /** Original constructor for one already selected boundary edge. Callers
@@ -569,7 +575,7 @@ function actionCoversRange(sign: HpsgConditionInput, range: TextRange): boolean 
 
 /** Select the existing endpoint fact in the original Action/Method/Amount
  * order. The discarded list of endpoint records is never constructed. */
-function nativeBoundaryEndpoint(sign: HpsgConditionInput, boundary: number, before: boolean): NativeRelationEndpoint | undefined {
+function selectedBoundaryEndpoint(sign: HpsgConditionInput, boundary: number, before: boolean): NativeRelationEndpoint | undefined {
   let selected: NativeRelationEndpoint | undefined;
   let selectedBoundary = before ? -Infinity : Infinity;
   const actions = sign.synsem.valence.instructionActions;
@@ -747,8 +753,8 @@ export function prepareInstructionRelationView(
   let edge: HpsgInstructionRelation | undefined;
   if (markers) for (let index = 0; index < markers.length; index++) {
     const marker = markers[index];
-    const from = nativeBoundaryEndpoint(left, marker.sourceRange.start, true);
-    const to = nativeBoundaryEndpoint(right, marker.sourceRange.end, false);
+    const from = selectedBoundaryEndpoint(left, marker.sourceRange.start, true);
+    const to = selectedBoundaryEndpoint(right, marker.sourceRange.end, false);
     if (!from || !to || nativeEndpointsEqual(from, to)) continue;
     if (removedMarker >= 0) return undefined;
     removedMarker = index;
@@ -870,23 +876,22 @@ export function composeInstructionRelations(
     return next;
   };
   const remaining: HpsgInstructionRelationMarker[] = [];
-  let leftEvents: HpsgInstructionRelationEndpoint[] | undefined;
-  let rightEvents: HpsgInstructionRelationEndpoint[] | undefined;
-  for (const marker of inherited.instructionRelationMarkers ?? []) {
+  const markers = inherited.instructionRelationMarkers ?? [];
+  // Several authored markers can select the same endpoint fact. The
+  // later coupled-valence check compares those actual endpoint records.
+  let leftEvents: Map<NativeRelationEndpoint, HpsgInstructionRelationEndpoint> | undefined;
+  let rightEvents: Map<NativeRelationEndpoint, HpsgInstructionRelationEndpoint> | undefined;
+  for (const marker of markers) {
     // A cover across an unresolved gap cannot manufacture the missing daughter.
     if (left.span.end < right.span.start) continue;
     if (left.span.end !== right.span.start) { remaining.push(marker); continue; }
-    leftEvents ??= endpoints(left);
-    rightEvents ??= endpoints(right);
-    let from: HpsgInstructionRelationEndpoint | undefined;
-    let to: HpsgInstructionRelationEndpoint | undefined;
-    for (const event of leftEvents)
-      if (event.sourceRange.end <= marker.sourceRange.start &&
-          (!from || from.sourceRange.end < event.sourceRange.end)) from = event;
-    for (const event of rightEvents)
-      if (marker.sourceRange.end <= event.sourceRange.start &&
-          (!to || event.sourceRange.start < to.sourceRange.start)) to = event;
-    if (!from || !to || sameEndpoint(from, to)) { remaining.push(marker); continue; }
+    const fromSource = selectedBoundaryEndpoint(left, marker.sourceRange.start, true);
+    const toSource = selectedBoundaryEndpoint(right, marker.sourceRange.end, false);
+    if (!fromSource || !toSource || nativeEndpointsEqual(fromSource, toSource)) {
+      remaining.push(marker); continue;
+    }
+    if (markers.length > 1 && !leftEvents) { leftEvents = new Map(); rightEvents = new Map(); }
+    const from = materializeNativeEndpoint(fromSource, leftEvents), to = materializeNativeEndpoint(toSource, rightEvents);
     // A complete predicate at this comma and the following overt positive
     // directive form a conditional consequent. Do not instead close a sequence
     // that leaves the same predicate attached to the preceding action.
