@@ -17,7 +17,7 @@ import { plainClinicalNumberAt } from "./quantity-lexicon";
 import { exactSourceTokenIndex } from "./source-ranges";
 import { civilPhaseIntervalDaughter, selectedElapsedStart, fixedElapsedStartUnit, intrinsicElapsedPoint, elapsedPointSelects, type NativeElapsedPoint } from "./duration-valence";
 import { actionValencesEndingAtHead, actionValencesEndingAtSource, coveringActionValences, framesStartingAt, selectedActionValenceAt, soleActionArgumentOwner, actionArgumentsAt } from "./procedural-context";
-import { frontedEventAtComma, frontedEventAcceptsOwner, qualifiedMealAlternative, closedAdviceAmount, ownsLocalActionDose, conditionTargetToken, hardConditionDelimiter, implicitCoordinationDelimiter, unboundConjunctiveClockPositions, unownedMeasuredClockBound, directRepeatNominal } from "./action-scope";
+import { frontedEventAtComma, frontedEventAcceptsOwner, qualifiedMealAlternative, closedAdviceAmount, ownsLocalActionDose, conditionTargetToken, hardConditionDelimiter, implicitCoordinationDelimiter, unlocatedCleansingAction, unboundConjunctiveClockPositions, unownedMeasuredClockBound, directRepeatNominal } from "./action-scope";
 import { measuredModalRepeat, modalRepeat, modalRepeatNominal, isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, isMedicationOccurrenceCondition } from "../instruction-concept-terminology";
 import { equalStructuredValues } from "../stable-structure";
 import { directiveSurfaceLicensed, actionDirectiveLicenseAt, actionMatchAt, selectedConsequentPrefixAt } from "../instruction-action-parser";
@@ -1654,7 +1654,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly siteSuppliesRoute?: true;
   readonly selectedProcedureSite?: "pending" | "closed";
   readonly scheduledLocalSite?: true;
-  readonly localSiteCoordination?: "closed" | "marked-conjunct" | "marked-successor";
+  readonly localSiteCoordination?: "closed" | "marked-conjunct" | "marked-program-conjunct" | "marked-successor";
   /** Each member independently closed its local procedural Activity. The
    * conjunction's marker does not reopen any of those internal arguments. */
   readonly ownsProcedureActivities?: true;
@@ -5535,6 +5535,16 @@ function finiteSiteConjunct(value: ScalarUnificationConstraint): boolean {
     value.pendingProcedureAdjunctEnd === undefined && value.members === 1 && !value.schedule && !value.prn &&
     !value.directiveScope && !(value.traits & SIGN_TRAIT_BITS.dose);
 }
+/** The sparse Site-only producer has neither Method nor Event columns.
+ * A qualified original Site remains eligible through its scalar receiver. */
+function siteOnlySequenceReceipt(context: HpsgClauseContext, value: ScalarUnificationConstraint,
+  start: number, end: number): ProcedureSequenceConstraint | undefined {
+  if (!finiteSiteConjunct(value) || value.route || value.siteSuppliesRoute ||
+      (value.traits & SIGN_TRAIT_BITS["administration-head"]) ||
+      value.localProcedureActivity || value.materialValence) return;
+  return procedureSequenceConstraintForSite(context, value.siteBoundary!, value.type, start, end, value.owned);
+}
+
 function independentPositiveConjunct(term: ScalarUnificationConstraint): boolean {
   return !term.directiveScope && !term.signedNegative && !(term.traits & SIGN_TRAIT_BITS.dose) &&
     (!!term.ownsProcedureActivities || !!term.independentAdvice &&
@@ -7584,10 +7594,23 @@ function unlocatedCleansingSequence(value: ProcedureSequenceInputConstraint | un
  * ongoing unlocated cleansing constituent can use this particular receiving
  * port; the existing native construction determines treatment inheritance. */
 function composeLocalSiteCoordination(a: IndependentActionInput, b: IndependentActionInput): ScalarUnificationConstraint | undefined {
-  if (a.kind !== "scalar-unification") return;
   const sequence = sequenceInput(b);
-  if (a.localSiteCoordination === "marked-conjunct") {
-    if (!unlocatedCleansingSequence(sequence)) return;
+  // The original marker can select an already closed located program
+  // just as it selects its first Action. The packed program keeps its
+  // authored relations; the marker does not turn them into conjunctions.
+  if (a.kind === "procedure-sequence" && a.members > 1 && a.ownerClosedSite && a.beginsWithSite &&
+      completedProcedureScope(a) && b.kind === "conjunction-marker") {
+    const schema = selectSchema(a.traits, b.scalar?.traits ?? (SIGN_TRAIT_BITS.any | SIGN_TRAIT_BITS.marker));
+    if (schema?.construction.kind !== "head-marker" || schema.construction.headSide !== "left") return;
+    return localSiteCoordination(scalarConstraint(schema, a.traits | SIGN_TRAIT_BITS.marked,
+      false, false, false, false, undefined, a.members, a.owned + b.owned,
+      true, a.spanEnd - a.spanStart + b.sourceWidth, false), "marked-program-conjunct");
+  }
+  if (a.kind !== "scalar-unification") return;
+  if (a.localSiteCoordination === "marked-conjunct" || a.localSiteCoordination === "marked-program-conjunct") {
+    if (sequence?.kind !== "procedure-sequence" ||
+        !((a.localSiteCoordination === "marked-program-conjunct" && sequence.members === 1 &&
+           completedProcedureScope(sequence)) || unlocatedCleansingSequence(sequence))) return;
     const schema = selectSchema(a.traits | SIGN_TRAIT_BITS["marked-action"], sequence.traits, undefined, undefined, false);
     if (schema?.construction.operation !== "coordinate-actions") return;
     return localSiteCoordination(scalarConstraint(schema, (a.traits | sequence.traits) & ~SIGN_TRAIT_BITS.marked,
@@ -8563,6 +8586,12 @@ export function closedProcedureActionObservation(sign: HpsgSign, argumentShape: 
       if (argument.role === AdviceArgumentRole.Result && resultTarget &&
           resultTarget.end <= argument.span.start && argument.normalized && !argument.relation &&
           !argument.medicationReferenceI18n && !argument.administrationSiteReference && !argument.quantity) continue;
+      // This closed Manner completes the already declared, unlocated
+      // cleansing continuation of a selected Site. A preparation's Manner
+      // belongs to its original measured-advice or prepared-use receiver.
+      if (action.args.length === 1 && argument.role === AdviceArgumentRole.Manner &&
+          unlocatedCleansingAction(action) && !argument.quantity && !argument.relation && (argument.conceptId || argument.coding?.code) &&
+          argument.span.start >= directive.head.end && argument.span.end === action.span.end) continue;
       if (argument.role === AdviceArgumentRole.Container || argument.role === AdviceArgumentRole.Site)
         resultTarget = argument.span;
       if (argument.role !== AdviceArgumentRole.Container && argument.role !== AdviceArgumentRole.Site &&
@@ -8703,9 +8732,9 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         (value.eventTail === "whole" || value.localProcedureActivity === "open") &&
         sign.synsem.cont.eventSelections?.length === 1 && fullUnownedEventTail(sign, context))
       return withRepeatModifier(value, RepeatFields.Event);
-    if (value?.kind === "scalar-unification" && !value.siteSuppliesRoute && value.selectedProcedureSite === "closed" && value.pendingProcedureAdjunctEnd === undefined && value.siteBoundary) {
-      return { ...value, procedureSequence: procedureSequenceConstraintForSite(context, value.siteBoundary, value.type,
-        sign.span.start, sign.span.end, value.owned) };
+    if (value?.kind === "scalar-unification") {
+      const sequence = siteOnlySequenceReceipt(context, value, sign.span.start, sign.span.end);
+      if (sequence) return { ...value, procedureSequence: sequence };
     }
     if (value?.kind === "implicit-then-marker") {
       const sequence = procedureSequenceMarkerConstraint(sign);
@@ -8783,7 +8812,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             (state.localPreparationActivity ? LocalProcedureActivityRole : 0) |
             (state.localNeed || completedProcedureScope(state) ? NativeScopeRole : 0) | 32,
           right: sparse.right | (state.localNeed || completedProcedureScope(state) ? NativeScopeRole : 0) |
-            (unlocatedCleansingSequence(state) ? LocalSiteCoordinationRole : 0) };
+            (unlocatedCleansingSequence(state) || completedProcedureScope(state) ? LocalSiteCoordinationRole : 0) };
       if (state.kind === "procedure-sequence" && completedProcedureScope(state))
         return { left: sparse.left, right: sparse.right | NativeScopeRole };
       if (state.kind === "procedure-sequence" || state.kind === "procedure-sequence-marker") return sparse;
@@ -9886,11 +9915,10 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             return original;
           }
         }
-        // The zero-row sequence leaf has no Route port. Keep the routed Site
-        // on its actual Action for the native scope construction.
-        if (result?.kind === "scalar-unification" && !result.siteSuppliesRoute && result.selectedProcedureSite === "closed" && result.pendingProcedureAdjunctEnd === undefined && result.siteBoundary)
-          return { ...result, procedureSequence: procedureSequenceConstraintForSite(context, result.siteBoundary, result.type,
-            start, end, result.owned) };
+        if (result?.kind === "scalar-unification") {
+          const sequence = siteOnlySequenceReceipt(context, result, start, end);
+          if (sequence) return { ...result, procedureSequence: sequence };
+        }
         return result;
       }
       if (a.kind === "implicit-then-marker" && b.kind === "independent-actions")

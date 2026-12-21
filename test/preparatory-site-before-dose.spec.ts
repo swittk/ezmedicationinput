@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import {
   calculateTotalUnits, FhirPeriodUnit, getInstructionActionLocaleAdapter, importCanonicalCourse,
-  nextDueDoses, parseSig, registerInstructionActionLocaleAdapter
+  nextDueDoses, parseSig, registerInstructionActionLocaleAdapter, toFhirR5Dosages
 } from "../src";
 
 it.each([
@@ -77,5 +77,40 @@ it("keeps hand preparation outside the eye-drop dose with a registered site prov
     }
   } finally {
     registerInstructionActionLocaleAdapter(adapter);
+  }
+});
+
+it.each([
+  ["ล้างมือและทำให้แห้งให้ทั่ว; หยอดตาซ้าย 1 หยด ทุกเช้า", "left eye", "ให้ทั่ว", "769407000", undefined],
+  ["Wash hands and dry wardwise; instill 1 drop into the right eye each morning for 7 days",
+    "right eye", "wardwise", "wardwise", { instructionConceptMap: {
+      wardwise: { code: "wardwise", display: "Wardwise", role: "manner" }
+    } }]
+] as const)("keeps the original Manner on the preparation in %s", (text, target, manner, code, options) => {
+  const parsed = parseSig(text, options), r6 = JSON.parse(JSON.stringify(parsed.fhirNext));
+  for (const input of [parsed.meta.canonical.course!, parsed.fhir, r6, toFhirR5Dosages(r6)]) {
+    const stages = importCanonicalCourse(JSON.parse(JSON.stringify(input))).stages;
+    const rows = stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(1);
+    const [dose] = rows;
+    expect(dose.method?.text).toBe("Instill");
+    expect(dose.target?.text).toBe(target);
+    expect(dose.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "drop" });
+    const procedures = dose.syntax?.instructionGraph?.actions;
+    expect(procedures?.map(action => action.predicate.lemma)).toEqual(["wash", "dry"]);
+    expect(procedures?.[1].args).toMatchObject([{ role: "manner", text: manner, coding: { code } }]);
+  }
+});
+
+it("keeps a preceding timed Site from becoming an untimed preparation operand", () => {
+  const source = "Wash hands every morning, dry thoroughly and remove contact lenses; instill 2 drops into each eye at bedtime";
+  const parsed = parseSig(source), r6 = JSON.parse(JSON.stringify(parsed.fhirNext));
+  for (const input of [parsed.meta.canonical.course!, parsed.fhir, r6, toFhirR5Dosages(r6)]) {
+    const stages = importCanonicalCourse(JSON.parse(JSON.stringify(input))).stages;
+    const measured = stages.flatMap(stage => stage.administrations).filter(member => member.amounts?.length);
+    expect(measured).toHaveLength(1);
+    expect(measured[0].target?.text).toBe("both eyes");
+    expect(measured[0].amounts?.[0].quantity).toMatchObject({ value: 2, unit: "drop" });
+    expect(measured[0].schedule?.recurrence?.anchors).toEqual(["HS"]);
   }
 });
