@@ -104,8 +104,8 @@ function pendingMethodPredicate(context: HpsgClauseContext | undefined, end: num
   return context.tokens[lo]?.sourceEnd === end && !!intrinsicConditionMarkerAt(context, lo + 1);
 }
 
-import { dependentRepeatLimit, isCadenceArgument, isIndicatedRepeatEvent, isRepeatOccurrence, isRepeatTime, repeatCourse } from "./cadence-argument";
-import { affirmativeSequenceRepeat, elapsedRepeatHead, selectedRepeatObjectMeasure, repeatCadenceNominal, selectedActionEnd, completeIndicationManner, markedRepeatIndication, scopeSelectedSite, selectedDestinationSite, unmeasuredRepeat } from "./action-scope";
+import { dependentRepeatLimit, isCadenceArgument, isIndicatedRepeatEvent, isRepeatOccurrence, isRepeatTime, modalRepeatCadence, repeatCourse } from "./cadence-argument";
+import { affirmativeSequenceRepeat, elapsedRepeatHead, modalObjectRepeat, selectedRepeatObjectMeasure, repeatCadenceNominal, selectedActionEnd, completeIndicationManner, markedRepeatIndication, scopeSelectedSite, selectedDestinationSite, unmeasuredRepeat } from "./action-scope";
 import { ownedClinicalSourceRanges, sourceLength } from "./chart";
 import { selectedDirectiveDomains } from "./directive-domains";
 import { activityEventNominalAt, type HpsgClauseContext } from "./rule-context";
@@ -1637,6 +1637,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly elapsedClosed?: true;
   readonly procedurePeriod?: "open" | "bound";
   readonly repeatSlots?: number;
+  readonly wholeModalRepeatObject?: true;
   readonly courseResult?: TextRange;
   readonly pendingSignedResult?: TextRange;
   readonly pendingCourseResult?: TextRange;
@@ -8078,7 +8079,7 @@ function immediateSource(value: ScalarUnificationConstraint): ScalarUnificationC
 }
 
 // These roles index only original UNIFY incidences. The marker closes
-// an Action, and only a measured Immediate can consume that marked Action.
+// an Action; the selected medication source can consume it without owning its timing.
 export const RepeatMarker = 1 << 20, RepeatAnchor = 1 << 21, RepeatModifier = 1 << 22;
 export const enum RepeatFields {
   Head = 1, Marked = 2, Need = 4, Attached = 8, OpenAmount = 16,
@@ -8140,9 +8141,19 @@ function dependentRepeat(slots: number): boolean {
     !(slots & (RepeatFields.OpenAmount | RepeatFields.Marked));
 }
 
-function repeatState(value: ScalarUnificationConstraint, repeatSlots: number): ScalarUnificationConstraint {
-  const key = value.key + "|repeat:" + repeatSlots;
-  return { ...value, repeatSlots, key, countFreeKey: key };
+function modalStandingRecipient(a: ScalarUnificationConstraint | GuardedScalarConstraint): boolean {
+  return a.schedule && !a.immediate && !!(a.traits & SIGN_TRAIT_BITS.dose) &&
+    a.pendingStart === undefined && a.pendingEnd === undefined && a.members === 1 && !a.directiveScope && !a.signedNegative && !a.preparationBinding;
+}
+
+function completeModalObjectRepeat(value: ScalarUnificationConstraint | GuardedScalarConstraint, slots: number): boolean {
+  return !!value.wholeModalRepeatObject && !!(slots & RepeatFields.ModalCadence) && !!(slots & (RepeatFields.Cadence | RepeatFields.Elapsed)) &&
+    !(slots & RepeatFields.OpenAmount);
+}
+
+function repeatState(value: ScalarUnificationConstraint, repeatSlots: number, wholeModalRepeatObject?: true): ScalarUnificationConstraint {
+  const key = value.key + "|repeat:" + repeatSlots + (wholeModalRepeatObject ? ":modal-object" : "");
+  return { ...value, repeatSlots, wholeModalRepeatObject, key, countFreeKey: key };
 }
 
 function closedElapsedRepeat(action: AdviceFrame, end: number): boolean {
@@ -8180,7 +8191,10 @@ function repeatActionSource(sign: HpsgSign, context: HpsgClauseContext): ScalarU
   const adjacent = context.clinicalCache.immediateSuccessors?.has(sign.span.start);
   const modal = adjacent && modalRepeat(action);
   const modalNominal = modal && modalRepeatNominal(action);
-  const modalObject = modal && action.args.length === 1 && selectedRepeatObjectMeasure(action);
+  const modalObject = modalObjectRepeat(action);
+  const nominalOpensModal = modalObject && action.args.length === 1;
+  const modalTime = modalObject ? modalRepeatCadence(action) : undefined;
+  const completeModal = modalObject && (!!modalTime || !!action.args[1] && isElapsedRepeatReference(action.args[1]));
   // A provider may bind the modal Amount as its Dose. Only that
   // same selected argument can remain local to the Repeat here.
   if (head.dose && (!modalNominal || head.dose.actionBinding?.frame !== action ||
@@ -8268,7 +8282,8 @@ function repeatActionSource(sign: HpsgSign, context: HpsgClauseContext): ScalarU
     cont.clauseKind, 1, owned, false, sign.tokens.length, false), RepeatFields.Head |
       (adjacent ? countedRepeatComplement(action) : 0) |
       (timedNominal ? RepeatFields.Event | (action.args.some(repeatCourse) ? RepeatFields.Course : 0) : 0) |
-      (modal && !action.args.length || modalObject ? RepeatFields.ModalCadence : 0) |
+      (modal && !action.args.length || nominalOpensModal || completeModal ? RepeatFields.ModalCadence : 0) |
+      (modalTime ? RepeatFields.Cadence : 0) |
       (open && !modalNominal && !modalObject ? RepeatFields.OpenAmount : 0) |
       (numeric || measured ? RepeatFields.ScalarNominal : 0) | (selectedObject ? RepeatFields.SelectedObject : 0) |
       (span && open && !numeric && !measured && action.args[0].role === AdviceArgumentRole.Object
@@ -8280,7 +8295,7 @@ function repeatActionSource(sign: HpsgSign, context: HpsgClauseContext): ScalarU
           !action.args.length && unmeasuredRepeat(action)) ? RepeatFields.FollowingChoice : 0) |
       (adjacent || unscheduled ? RepeatFields.Antecedent : 0) | (unscheduled ? RepeatFields.Unscheduled : 0) |
       (measured ? RepeatFields.MeasuredObject : 0) | (elapsed ? RepeatFields.Elapsed : selectedTime ? RepeatFields.ScopedTime : 0) |
-      (!action.args.length && unmeasuredRepeat(action) ? RepeatFields.Bare : 0));
+      (!action.args.length && unmeasuredRepeat(action) ? RepeatFields.Bare : 0), modalObject ? true : undefined);
 }
 
 function exactRepeatScalar(context: HpsgClauseContext, span: TextRange): boolean {
@@ -8399,6 +8414,13 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
   const sequence = a.kind === "procedure-sequence-marker" ? a : a.kind === "implicit-then-marker" &&
     b.repeatSlots && (b.repeatSlots & RepeatFields.Need ||
       b.repeatSlots & RepeatFields.OpenNominal && b.repeatSlots & RepeatFields.Cadence) ? a.sequence : undefined;
+  // Do not close a prefix of an authored choice or a later directive.
+  // Their original outlet must keep its own marked operation.
+  const markedModalObject = terminal && b.repeatSlots && completeModalObjectRepeat(b, b.repeatSlots) &&
+    b.repeatSlots & RepeatFields.Marked;
+  if (!terminal && b.wholeModalRepeatObject && b.repeatSlots && !(b.repeatSlots & RepeatFields.Antecedent) &&
+      (a.kind === "predicate-boundary" || a.kind === "procedure-sequence-marker" || a.kind === "implicit-then-marker"))
+    return;
   if (b.repeatSlots && b.repeatSlots & RepeatFields.Head &&
       !(b.repeatSlots & RepeatFields.Marked) && (!(b.repeatSlots & RepeatFields.OpenAmount) ||
         a.kind === "predicate-boundary" && b.repeatSlots & RepeatFields.SelectedObject)) {
@@ -8407,7 +8429,7 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
         ? sequence.spanEnd - sequence.spanStart : undefined;
     if (width !== undefined) return repeatState(scalarConstraint("head-marker-phrase", b.traits | SIGN_TRAIT_BITS.marked,
       false, false, b.prn, false, b.clause, b.members, a.owned + b.owned, false, width + b.sourceWidth, false),
-      b.repeatSlots | RepeatFields.Marked | (sequence ? RepeatFields.Sequence : 0));
+      b.repeatSlots | RepeatFields.Marked | (sequence ? RepeatFields.Sequence : 0), b.wholeModalRepeatObject);
   }
   if (a.kind !== "scalar-unification" && a.kind !== "guarded-scalar") return;
   if (a.elapsedDemand) {
@@ -8466,7 +8488,11 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
   const postCadenceElapsed = a.repeatSlots === (measuredRepeatAntecedent | RepeatFields.Cadence) &&
     b.kind === "scalar-unification" && (b.frontedElapsed || b.elapsedPoint) &&
     context.clinicalCache.repeatDaughters?.procedureAlternatives?.has(rightEnd);
-  const fields = b.repeatModifier ?? (postCadenceElapsed ? RepeatFields.Elapsed : choice ? RepeatFields.Cadence : RepeatFields.Timing);
+  const modalCadence = terminal && !!a.wholeModalRepeatObject &&
+    b.procedureCadence === "operand" && b.schedule && !b.members && !b.prn && !b.directiveScope;
+  const fields = b.repeatModifier ?? (modalCadence ? RepeatFields.Cadence |
+    ((b.localCalendarSlots ?? 0) & LocalProcedureCalendar.Course ? RepeatFields.Course : 0) :
+      postCadenceElapsed ? RepeatFields.Elapsed : choice ? RepeatFields.Cadence : RepeatFields.Timing);
   const compoundElapsed = fields === repeatCadenceAndOffset && a.repeatSlots === measuredRepeatAntecedent &&
     b.type === "clause-sign" && !b.members && !b.prn && !b.directiveScope;
   // A limit and cadence together close the repeat. Do not admit a
@@ -8504,16 +8530,17 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
   const localNominalCadence = (a.repeatSlots === (RepeatFields.Head | RepeatFields.OpenAmount |
     RepeatFields.MeasuredObject | RepeatFields.ScalarNominal)) &&
     fields === RepeatFields.Cadence && b.type === "schedule-sign";
-  if (a.repeatSlots && (repeatRecipient(a.repeatSlots, a.traits) || initial || localNominalCadence || choice && fields === RepeatFields.Cadence) &&
+  if (a.repeatSlots && (repeatRecipient(a.repeatSlots, a.traits) || initial || localNominalCadence || modalCadence || choice && fields === RepeatFields.Cadence) &&
       (choice || nominalModifier || bareMeasuredEvent || pendingMeasuredEvent || a.repeatSlots & RepeatFields.Event &&
         (fields === RepeatFields.Cadence || fields === (RepeatFields.Cadence | RepeatFields.Course)) ||
         a.repeatSlots & RepeatFields.ModalCadence && (fields === RepeatFields.Cadence ||
+          modalCadence && fields === (RepeatFields.Cadence | RepeatFields.Course) ||
           a.repeatSlots & RepeatFields.Cadence && fields === RepeatFields.Count) ||
         a.repeatSlots & (RepeatFields.MeasuredObject | RepeatFields.Need | RepeatFields.ScalarNominal) ||
         a.repeatSlots & RepeatFields.Bare && bareModifier ||
         a.repeatSlots & RepeatFields.Elapsed && (fields === RepeatFields.Count || fields === RepeatFields.PeriodLimit)) &&
       !(a.repeatSlots & (RepeatFields.Marked | fields)) &&
-      (completeEvent || b.schedule && (b.type === "schedule-sign" || compoundElapsed ||
+      (completeEvent || b.schedule && (b.type === "schedule-sign" || compoundElapsed || modalCadence && b.type === "clause-sign" ||
         bareModifier && !!b.repeatModifier && !b.members && !b.directiveScope && !b.prn &&
           (b.type === "head-marker-phrase" || b.type === "clause-sign") ||
         nominalModifier && b.type === "clause-sign" &&
@@ -8531,7 +8558,7 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
       slots === (bare | RepeatFields.Course) || slots === (bare | RepeatFields.PeriodLimit);
     return repeatState(scalarConstraint(selected, a.traits | b.traits, false, false, a.prn, false,
       a.clause, 1, a.owned + b.owned, false, a.sourceWidth + b.sourceWidth, false),
-      closed ? slots | RepeatFields.ClosedInterval : slots);
+      closed ? slots | RepeatFields.ClosedInterval : slots, a.wholeModalRepeatObject);
   }
   if (a.repeatSlots === RepeatFields.SelectAmount && b.kind === "scalar-unification" &&
       a.repeatNominal && b.repeatNominal && a.repeatNominal.start === b.repeatNominal.start &&
@@ -8556,7 +8583,8 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
       (b.repeatSlots & RepeatFields.Unscheduled
         ? unscheduledRepeatAnchor(a) && (a.prn ? b.repeatSlots & (RepeatFields.Cadence | RepeatFields.Elapsed) :
           b.repeatSlots & RepeatFields.Sequence && b.repeatSlots & RepeatFields.Need && b.repeatSlots & RepeatFields.Cadence)
-        : a.immediate && a.traits & SIGN_TRAIT_BITS.dose && a.pendingEnd === undefined && a.members <= 1)) {
+        : a.immediate && a.traits & SIGN_TRAIT_BITS.dose && a.pendingEnd === undefined && a.members <= 1 ||
+          markedModalObject && modalStandingRecipient(a))) {
     const sequence = !(b.repeatSlots & RepeatFields.Marked) || !!(b.repeatSlots & RepeatFields.Sequence);
     const coordinate = !!a.members && !sequence;
     const markedLeft = a.markedImmediate && !(b.repeatSlots & RepeatFields.Marked);
@@ -8566,7 +8594,7 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
     if ((coordinate || markedLeft) &&
         schema?.construction.operation !== "coordinate-actions") return;
     return repeatState(scalarConstraint(schema ?? "clause-sign",
-      a.traits | b.traits, a.route, !!a.immediate || a.prn && !!(b.repeatSlots & RepeatFields.Cadence), a.prn, false,
+      a.traits | b.traits, a.route, !!a.immediate || !!markedModalObject && a.schedule || a.prn && !!(b.repeatSlots & RepeatFields.Cadence), a.prn, false,
       a.clause, a.members + b.members, a.owned + b.owned, true, a.sourceWidth + b.sourceWidth, false), RepeatFields.Attached | (b.repeatSlots & RepeatFields.Peer) | (sequence ? RepeatFields.Sequence : 0));
   }
 }
@@ -9145,7 +9173,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       left: slots === RepeatFields.SelectAmount || slots === standaloneElapsedNominal || slots === RepeatFields.Measured || slots & RepeatFields.Head && !(slots & RepeatFields.Marked)
             ? RepeatModifier | DirectiveConjunctLeft : 0,
       right: !(slots & RepeatFields.Head) ? 0 : slots & RepeatFields.Marked
-            ? RepeatAnchor : RepeatMarker | (closedWarningSequel(state) ? ScheduledDirectiveRecipient : 0) | (elapsedRepeatPeer(state) ? DirectiveMarkerFromRight : 0) |
+            ? RepeatAnchor | (completeModalObjectRepeat(state, slots) ? ScheduledDirectiveRecipient : 0)
+            : RepeatMarker | (closedWarningSequel(state) ? ScheduledDirectiveRecipient : 0) | (elapsedRepeatPeer(state) ? DirectiveMarkerFromRight : 0) |
               (dependentRepeat(slots) ? RepeatAnchor : 0) |
               (state.kind === "scalar-unification" && repeatPredicateReceiver(slots, true, state.traits) ? RepeatPredicateRole : 0)
     };

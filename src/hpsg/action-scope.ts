@@ -717,6 +717,14 @@ export function selectedRepeatObjectMeasure(action: AdviceFrame): TextRange | un
   if (object && measure && object.start <= measure.start && measure.end <= object.end) return measure;
 }
 
+/** A whole registered nominal, including a non-drug Object, retains its
+ * optional Time. A contained measurement identifies no new administration. */
+export function modalObjectRepeat(action: AdviceFrame): boolean {
+  const noun = action.args[0];
+  return modalRepeat(action) && !!noun?.span && repeatObject(noun) && !noun.relation &&
+    (!!noun.coding?.code || !!selectedRepeatObjectMeasure(action));
+}
+
 /** Only a complete lexical counsel Object can discharge the apparent
  * medication reference. A word inside an unknown product is insufficient. */
 function timedCounselObject(action: AdviceFrame, sign: HpsgSign): boolean {

@@ -58,7 +58,7 @@ import { admittedSelectedProcedure, recordSelectedProcedure, selectedLocalSite, 
 import { equalStructuredValues } from "../stable-structure";
 import { hasAdviceArgumentFacts } from "../advice";
 import { acceptsElidedRepeatDose, getMedicationInstructionAction, definitionCanRepresentPrimaryAdministration } from "../instruction-action-terminology";
-import { affirmativeSequenceRepeat, signedPostfixIndex, elapsedRepeatHead, procedureOperand, unownedRelativeClock, implicitCoordinationDelimiter, independentlyGuardedConjunct, markedRepeatIndication, selectedActivityCondition } from "./action-scope";
+import { modalObjectRepeat, affirmativeSequenceRepeat, signedPostfixIndex, elapsedRepeatHead, procedureOperand, unownedRelativeClock, implicitCoordinationDelimiter, independentlyGuardedConjunct, markedRepeatIndication, selectedActivityCondition } from "./action-scope";
 import { visitConditionSyntax } from "./guard-support";
 import { hardConditionDelimiter } from "./condition-source";
 import { crossesPendingCalendar, hasDirectiveGovernor, hasOpenInstructionDirective, hasWithoutComplement } from "./action-directives";
@@ -18995,7 +18995,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
           (repeatEdges ??= new Set()).add(sign.span.end);
           if (sign.type === "prn-sign" && successors?.has(start)) successors.add(sign.span.end);
         }
-        if (frame?.predicate.semanticClass === "repeat" && (!start && !frame.args.length || repeatEdges?.has(start)))
+        if (frame?.predicate.semanticClass === "repeat" &&
+            (!start && (!frame.args.length || frame.args.length === 1 && modalObjectRepeat(frame)) || repeatEdges?.has(start)))
           (repeatHeads ??= new Set()).add(start);
         if (sign?.type === "connector-sign") {
           const then = sign.synsem.cont.instructionRelationMarkers?.find(marker => marker.kind === AdviceRelation.Then);
