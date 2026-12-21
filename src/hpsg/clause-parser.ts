@@ -22895,6 +22895,16 @@ function ownsAdjacentAuthoredClock(left: HpsgSign, right: HpsgSign): boolean {
   return clock && advice;
 }
 
+/** An explicit, uncoded accompaniment can be selected by the same
+ * administration. Its exact original source remains its identity. */
+function selectedAdviceCompanion(arg: AdviceArgument): boolean {
+  if (arg.quantity) return false;
+  if (arg.role === AdviceArgumentRole.Object) return !arg.conceptId && arg.relation === AdviceRelation.With;
+  return !!arg.conceptId && (arg.role === AdviceArgumentRole.MealState || arg.role === AdviceArgumentRole.Substance ||
+    arg.role === AdviceArgumentRole.Material) && (arg.relation === AdviceRelation.With || arg.relation === AdviceRelation.Without ||
+      arg.relation === AdviceRelation.On || arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After);
+}
+
 /** A completed native complement can discharge the actual outstanding
  * local advice argument of this bound Amount. This checks selected
  * daughter identity, not lexical distance from the Amount's token. */
@@ -22909,25 +22919,16 @@ function ownsAdjacentAuthoredAdvice(left: HpsgSign, right: HpsgSign): boolean {
       event.daughters[0].nominal.actionSynsem || event.arguments?.length !== 1) return false;
   if (event.owner && selectedActionOccurrences(left.synsem.valence.instructionActions!).current(event.owner) !== owner) return false;
   const arg = event.arguments[0], range = arg.span;
-  if (!range || !arg.conceptId || arg.quantity ||
-      (arg.role !== AdviceArgumentRole.MealState && arg.role !== AdviceArgumentRole.Substance &&
-        arg.role !== AdviceArgumentRole.Material) ||
-      (arg.relation !== AdviceRelation.With && arg.relation !== AdviceRelation.Without &&
-        arg.relation !== AdviceRelation.On && arg.relation !== AdviceRelation.Before &&
-        arg.relation !== AdviceRelation.After) ||
+  if (!range || !selectedAdviceCompanion(arg) ||
       range.start < event.source.start || range.end !== event.source.end ||
       left.tokens[left.tokens.length - 1].sourceEnd > event.source.start) return false;
   let own = false, distinct = false;
   for (const original of owner.args) {
     const span = original.span;
-    if (!span || !original.conceptId || original.quantity) continue;
+    if (!span || !selectedAdviceCompanion(original)) continue;
     if (original.role === arg.role && original.relation === arg.relation &&
         original.conceptId === arg.conceptId && span.start === range.start && span.end === range.end) own = true;
-    else if ((original.role === AdviceArgumentRole.MealState || original.role === AdviceArgumentRole.Substance ||
-        original.role === AdviceArgumentRole.Material) &&
-        (original.relation === AdviceRelation.With || original.relation === AdviceRelation.Without ||
-         original.relation === AdviceRelation.On || original.relation === AdviceRelation.Before ||
-         original.relation === AdviceRelation.After) && (span.end <= range.start || range.end <= span.start))
+    else if (span.end <= range.start || range.end <= span.start)
       distinct = true;
   }
   // A second original advice argument establishes a compound obligation.

@@ -1942,7 +1942,11 @@ export function scalarMealStateAdvice(synsem: HpsgSynsem,
         (arg.role === AdviceArgumentRole.MealState || arg.role === AdviceArgumentRole.Substance && context &&
           !alternateNegativeMealNominal(context, event.daughters[0].nominal)) &&
         !!arg.conceptId && arg.relation === AdviceRelation.Without && !!context) ||
-      arg.relation === AdviceRelation.On && !(arg.span && event.source.start < arg.span.start) ||
+      // The registered lexical nominal may select its own relation; an
+      // independently authored preposition is not required in that case.
+      arg.relation === AdviceRelation.On && !(arg.span && (event.source.start < arg.span.start ||
+        event.daughters[0].nominalRelation === arg.relation && event.daughters[0].nominal.argument?.relation === arg.relation &&
+        arg.span.start === event.source.start && arg.span.end === event.source.end)) ||
       arg.role !== AdviceArgumentRole.MealState &&
         !followsDoseAmount(context, event.source.start, arg.relation === AdviceRelation.With && !!arg.conceptId) ||
       // An unregistered phrase may be a preparation's own destination.
