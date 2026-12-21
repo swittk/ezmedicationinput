@@ -54,7 +54,7 @@ import { directPurposeAt, pendingRepeatIndication, prnAt } from "./rules/prn-rul
 import { bareWithholdingAction, generalEventOperandClosed, intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, isGuardMeasurementEndpoint, registeredGuardOwnsScalarLink, SIGN_TRAIT_BITS } from "./constructions";
 import type { HpsgDurationComplement, HpsgActiveConstraint, HpsgCurrentDaughterQuery, HpsgDaughterProjectionInputs, HpsgSourceBoundProof, HpsgNativeRankSource, HpsgDaughterDeduction, HpsgDaughterPorts, HpsgRestrictedProduction } from "./signature";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
-import { fillLateralSite, scopedModalAdvice, independentModalAdviceAction, selectedScopedAdviceCadence, scopeInstructionCondition, BoundaryRole, deferredMeasuredWindow, sameScalarTargetDose, statedWindowClocks, warningRepeatAdjuncts } from "./unification";
+import { localMaterialCadenceAction, procedureRecurrence, fillLateralSite, scopedModalAdvice, independentModalAdviceAction, selectedScopedAdviceCadence, scopeInstructionCondition, BoundaryRole, deferredMeasuredWindow, sameScalarTargetDose, statedWindowClocks, warningRepeatAdjuncts } from "./unification";
 import { repeatAccompaniment, cadenceTimeArgument, isCadenceArgument, isLocalRepeatEvent, modalRepeatCadence } from "./cadence-argument";
 import { measuredModalRepeat, isDirectElapsedRepeat, isElapsedRepeatReference } from "../instruction-concept-terminology";
 import { readDefaultSymptomDefinition } from "../symptom-terminology";
@@ -19887,6 +19887,19 @@ function extend(
   phrase: HpsgSign, adjunct: HpsgSign, headSide: "left" | "right", context: HpsgClauseContext,
   scope: typeof composeAdjunct, acceptance?: HpsgMotherAcceptance
 ): HpsgUtterance | undefined {
+  // A completed medication member may already include a separate procedure.
+  // Its original Event, not the medication's open schedule or the last array
+  // entry, identifies which Action a following lexical recurrence can refine.
+  const member = headSide === "left" && phrase.synsem.cont.utterance?.members.length === 1 &&
+    phrase.synsem.cont.utterance.members[0].synsem;
+  if (member && !member.head.schedule && member.cont.eventSelections?.length === 1 &&
+      adjunct.type === "schedule-sign" && procedureRecurrence(adjunct.synsem)) {
+    const owner = member.cont.eventSelections[0].owner, dose = member.head.dose?.actionBinding?.argument.span;
+    const medication = dose && unguardedMeasuredOwner(member);
+    if (owner && dose && medication && medication !== selectedActionOrigin(owner) && dose.end <= owner.span.start &&
+        owner.span.end === phrase.tokens[phrase.tokens.length - 1].sourceEnd &&
+        (member.valence.instructionActions?.indexOf(owner) ?? -1) >= 0 && localMaterialCadenceAction(member, owner)) return;
+  }
   if (headSide === "left" && acceptance && phrase.synsem.cont.utterance &&
       redundantSelectedAdjunct(adjunct, context, acceptance)) return undefined;
   const factor = headSide === "left" && scope === composeSharedAdjunct && acceptance &&
@@ -27413,6 +27426,11 @@ function markedCalendarSource(source: ScalarUnificationConstraint | GuardedScala
 function sequencedDirectiveSource(active: HpsgActiveConstraint | undefined,
   left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint) {
   const source = scalarProcedureSource(active);
+  if (source?.sequencedDirective === "trailing" && left.stage === "scalar-source" && left.source.selectedMediumCadence &&
+      (right.stage === "implicit-then-marker" || right.stage === "implicit-delimiter")) return source;
+  if (source?.sequencedDirective === "leading-procedure")
+    return right.stage === "scalar-source" && right.source.selectedMediumCadence &&
+      (left.stage === "sequence-marker" || left.stage === "implicit-then-marker" || left.stage === "implicit-delimiter") ? source : undefined;
   if (!source?.sequencedDirective || source.sequencedDirective === "trailing" || right.stage !== "scalar-source") return;
   if (source.sequencedDirective !== "explicit")
     return (left.stage === "implicit-then-marker" || left.stage === "implicit-delimiter" || left.stage === "sequence-marker") &&

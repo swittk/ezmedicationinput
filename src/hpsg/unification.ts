@@ -91,7 +91,7 @@ import {
   HpsgSynsem
 } from "./signature";
 import { combineSignFeatureStructures, deferSelectedSynsem } from "./feature-structure";
-import { procedureWithoutSelectedDose, refineSelectedAction, selectedCalendarArgument, selectedDoseObjectEnd } from "./action-binding";
+import { selectedLexicalActionDefinition, selectedMaterialEvent, procedureWithoutSelectedDose, refineSelectedAction, selectedCalendarArgument, selectedDoseObjectEnd } from "./action-binding";
 import { selectHpsgConstruction, selectNativeActionConstruction, selectSchema } from "./constructions";
 import type { IndependentActionConstraint, MarkedIndependentActionConstraint, PreparedTransferConstraint, ProcedureEventInputConstraint, ScalarUnificationConstraint, ScopePredicateConstraint, GuardedScalarConstraint } from "./guarded-directive-domains";
 import { eventOffsetQuantityAt, licensesTrailingEventOffset, qualifiesDaypartEvent } from "./event-lexicon";
@@ -4782,9 +4782,37 @@ function prohibitiveHead(action: AdviceFrame): boolean {
   return action.polarity === AdvicePolarity.Negate || avoidanceObject(action);
 }
 
+/** A complete, unmeasured procedure can own both its governed medium and
+ * a separate recurrence. The medium, the selected Event and the lexical
+ * valence must agree; a measured preparation or medication is not this case. */
+export function selectedMaterialCadenceOwner(value: HpsgSynsem, bound = false): AdviceFrame | undefined {
+  const { head, valence, cont } = value, action = valence.instructionActions?.[0];
+  if (valence.instructionActions?.length !== 1 || !action || head.dose || head.method || head.route || head.schedule ||
+      valence.site || valence.prn || valence.instructionCondition || valence.instructionConditionAntecedents?.length ||
+      cont.guard || cont.condition || cont.utterance || cont.clinicalAdjunct || cont.coordinationMarker) return;
+  return localMaterialCadenceAction(value, action, bound);
+}
+
+/** A sequence may already contain both a measured administration and this
+ * separate original Action. The second Act's governed medium does not make
+ * the first Act the recipient of an immediately following recurrence. */
+export function localMaterialCadenceAction(value: HpsgSynsem, action: AdviceFrame, bound = false): AdviceFrame | undefined {
+  const { cont, valence } = value, cadence = bound ? action.args[1] : undefined;
+  if (action.force !== AdviceForce.Sequence || action.polarity || action.modality ||
+      action.args.length !== (bound ? 2 : 1) || cont.eventSelections?.length !== 1 || valence.instructions?.length !== 1) return;
+  const event = selectedMaterialEvent(cont.eventSelections[0], action);
+  const medium = action.args[0], definition = selectedLexicalActionDefinition(action);
+  if (event && event.instruction === valence.instructions[0] && !medium.quantity &&
+      !medium.medicationReferenceI18n && !medium.administrationSiteReference && medium.span &&
+      (bound ? cadence?.span && isCadenceArgument(cadence) && medium.span.end <= cadence.span.start &&
+        cadence.span.end === action.span.end : medium.span.end === action.span.end) &&
+      definition?.procedural && !definition.primaryAdministrationHead && !definition.administrationMethod &&
+      procedureWithoutSelectedDose(action, definition) && selectedProcedureHead(value, action, cadence)) return action;
+}
+
 function selectsActionCadence(value: HpsgSynsem, options?: ParseOptions): boolean {
   return Boolean(value.valence.instructionActions?.some(modalRepeat) || postposedActionCondition(value) ||
-    nominalRepeatTarget(value) || independentNominalDirective(value, options) ||
+    nominalRepeatTarget(value) || independentNominalDirective(value, options) || selectedMaterialCadenceOwner(value) ||
     value.valence.instructionWithholding?.some(member => !member.requiresNegation ||
       member.frame.polarity === AdvicePolarity.Negate) ||
     value.valence.instructionDirectives?.some(d => d.explicit && !d.dependent && prohibitiveHead(d.frame)));
@@ -5525,7 +5553,7 @@ function selectedActionCalendarDaughters(
       nominal && localRepeatNominal(nominal, targetSign, context) && nominal;
     const independent = timeRange && !member && (localObject ||
       point && restricted && procedureObjectHead(restricted) && restricted ||
-      independentNominalDirective(target, context.options));
+      independentNominalDirective(target, context.options) || recurrence && selectedMaterialCadenceOwner(target));
     const guard = (point || weekdays && restricted) && pointGuard || (timeRange ? postposedActionCondition(target, !!elapsed, false,
       independent && procedureObjectHead(independent) ? independent : undefined) : undefined);
     if (restricted) {
@@ -12289,14 +12317,14 @@ function completeGuardedAdministrationTarget(left: HpsgConditionInput, right: Hp
 /** A local Event is another view of the selected procedure's arguments.
  * Require the actual argument identities, including every part of a
  * compound complement, before closing the procedure's temporal valence. */
-function selectedProcedureHead(prior: HpsgSynsem, frame: AdviceFrame): TextRange | undefined {
+function selectedProcedureHead(prior: HpsgSynsem, frame: AdviceFrame, ownedCadence?: AdviceFrame["args"][number]): TextRange | undefined {
   const args = frame.args;
   const directive = prior.valence.instructionDirectives?.find(d => !d.dependent && !d.activityForm && d.frame === frame);
   if (!directive || unmeasuredRepeat(frame) || prior.valence.instructionReferences?.length ||
       !(directive.head.end === frame.span.end || args.some(arg => arg.span?.end === frame.span.end)) ||
       args.some(arg => !arg.span || frame.span.start > arg.span.start || frame.span.end < arg.span.end ||
         arg.role === AdviceArgumentRole.Amount ||
-        isCadenceArgument(arg) && (prior.head.schedule || durationProcedure(prior) !== frame) ||
+        arg !== ownedCadence && isCadenceArgument(arg) && (prior.head.schedule || durationProcedure(prior) !== frame) ||
         arg.role === AdviceArgumentRole.Duration && selectedActionLocalDuration(frame) !== arg &&
           !(arg.quantity && arg.relation)) ||
       prior.cont.eventSelections?.some(event => event.representation !== "instruction" || event.owner !== frame ||

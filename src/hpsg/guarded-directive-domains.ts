@@ -32,11 +32,11 @@ import { procedureMethodInputConstraint, composeProcedureMethodConstraint, pendi
   type ProcedureMethodInputConstraint, type ProcedureAtomConstraint } from "./procedure-method-domains";
 import { independentActionTechnique, composeIndependentActionTechnique, type IndependentActionTechnique } from "./administration-technique";
 import { EventTiming, AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceArgument, type AdviceFrame, type BodySiteSpatialRelation, type FhirCoding, type ParseOptions, type RouteCode, type TextRange } from "../types";
-import { mealCounselAction, standaloneWarningArguments, closedProcedureTimeFrame, selectedLexicalActionDefinition, nominalContainsSelectedAmount, selectedActionDoseArgument, ownsProcedureIndication, selectedArgumentHeads, selectedMaterialAdvice, inheritedOrderedEvents, selectedActionOccurrences, selectedActionOwnsMethod, lexicalMethodAmountOwner, selectedActionAttachment, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, selectsCompleteSite, typedMeasuredSiteArgument } from "./action-binding";
+import { selectedMaterialEvent, mealCounselAction, standaloneWarningArguments, closedProcedureTimeFrame, selectedLexicalActionDefinition, nominalContainsSelectedAmount, selectedActionDoseArgument, ownsProcedureIndication, selectedArgumentHeads, selectedMaterialAdvice, inheritedOrderedEvents, selectedActionOccurrences, selectedActionOwnsMethod, lexicalMethodAmountOwner, selectedActionAttachment, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, selectsCompleteSite, typedMeasuredSiteArgument } from "./action-binding";
 
 
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction, selectedOpaqueActionEnd, selectedSignedActionContinuations } from "./action-directives";
-import { nominalRepeatTarget, administrationMeasure, localAdministrationMeasureDelimiter, unboundAdministrationFlow, groundedProcedureSite, elapsedSiteProcedure, independentNominalDirective, standaloneProcedureCount, procedureDurationRange, procedureRecurrence, signedEventTime, governedCalendarArguments, measuredPendingWindow, selectsHoldCalendar, commandRole, BoundaryRole, durationProcedure, selectedDirectiveClosure, unheadedAdviceAction, scopedModalAdvice, permissiveSafetyAdvice, selectedAdviceCadenceSource, localUnboundAdviceCadence, type NativeUnificationSource } from "./unification";
+import { nominalRepeatTarget, administrationMeasure, localAdministrationMeasureDelimiter, unboundAdministrationFlow, groundedProcedureSite, elapsedSiteProcedure, independentNominalDirective, standaloneProcedureCount, procedureDurationRange, procedureRecurrence, signedEventTime, governedCalendarArguments, measuredPendingWindow, selectsHoldCalendar, commandRole, BoundaryRole, selectedMaterialCadenceOwner, durationProcedure, selectedDirectiveClosure, unheadedAdviceAction, scopedModalAdvice, permissiveSafetyAdvice, selectedAdviceCadenceSource, localUnboundAdviceCadence, type NativeUnificationSource } from "./unification";
 import { resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { argumentEventTiming, frameActionDefinition, terminalDirectionalClock } from "../instruction-graph-ownership";
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
@@ -1554,7 +1554,8 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly courseQualifier?: true;
   readonly boundedRecurrence?: true;
   /** Direction of the registered sequence marker on the selected Amount-free Action. */
-  readonly sequencedDirective?: "explicit" | "guarded" | "guarded-coordination" | "trailing";
+  readonly sequencedDirective?: "explicit" | "guarded" | "guarded-coordination" | "leading-procedure" | "trailing";
+  readonly selectedMediumCadence?: true;
   readonly administrationMeasure?: "local" | "marked" | "trailing-marker" | "unheaded-amount";
   readonly positionedTime?: true;
   /** A complete registered clock interval, including an explicitly unresolved one. */
@@ -2069,23 +2070,6 @@ function scalarOwnedAccompaniment(synsem: HpsgSynsem, owner: AdviceFrame | undef
         (arg.role !== AdviceArgumentRole.Substance && arg.role !== AdviceArgumentRole.MealState &&
           arg.role !== AdviceArgumentRole.Material)) return;
   }
-  return event;
-}
-
-/** A selected companion is already an argument of the measured Action.
- * Its local row is evidence, not another Action or medication occurrence. */
-function attachedMaterialEvent(synsem: HpsgSynsem, owner: AdviceFrame | undefined): HpsgEventSelection | undefined {
-  const event = scalarAdviceEvent(synsem.cont.eventSelections);
-  if (!owner || event?.owner !== owner || event.kind !== "complement" || event.representation !== "instruction" ||
-      event.daughters.length !== 1 || event.arguments?.length !== 1 || event.timing || event.condition ||
-      event.instruction?.attachment !== "administration" || event.instruction.frames?.length !== 1) return;
-  const arg = event.arguments[0], constituent = event.daughters[0];
-  if (!arg.span || arg.span.end !== event.source.end || arg.span.start < event.source.start ||
-      (arg.role !== AdviceArgumentRole.Material && arg.role !== AdviceArgumentRole.Substance) ||
-      arg.relation !== AdviceRelation.With || constituent.relation !== arg.relation || constituent.nominal.action ||
-      constituent.nominal.actionSynsem || constituent.quantity || constituent.unresolved ||
-      owner.args.indexOf(arg) < 0 || event.instruction.frames[0].args.length !== 1 ||
-      event.instruction.frames[0].args[0] !== arg) return;
   return event;
 }
 
@@ -3575,7 +3559,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
     } else if (value.dose !== head.dose) return;
   }
   const authoredTime = scalarAuthoredEvent(sign.synsem, context);
-  const materialEvent = localPreparation ? attachedMaterialEvent(sign.synsem, action) : undefined;
+  const materialEvent = localPreparation ? selectedMaterialEvent(scalarAdviceEvent(sign.synsem.cont.eventSelections), action) : undefined;
   const authoredAdvice = authoredTime ?? scalarOwnedAccompaniment(sign.synsem, action) ?? materialEvent;
   const selectedAdvice = authoredAdvice ? undefined : scalarSelectedAdviceSet(sign.synsem, action);
   if (!scalarScheduleEvents(sign.synsem, action, authoredAdvice, selectedAdvice)) return;
@@ -6742,6 +6726,11 @@ function localCalendarOperand(value: ScalarUnificationConstraint): LocalProcedur
   return value.calendarDay === "governed" ? LocalProcedureCalendar.Day :
     value.displacedClock === "point" && value.positionedTime ? LocalProcedureCalendar.Clock : 0;
 }
+function withSelectedMediumCadence(value: ScalarUnificationConstraint): ScalarUnificationConstraint {
+  const key = value.key + "|selected-medium-cadence";
+  return { ...value, selectedMediumCadence: true, key, countFreeKey: key };
+}
+
 function procedureCadenceState(value: ScalarUnificationConstraint,
   procedureCadence: NonNullable<ScalarUnificationConstraint["procedureCadence"]>, slots = 0): ScalarUnificationConstraint {
   const suffix = "|procedure-cadence:" + procedureCadence + (slots ? ":" + slots : "");
@@ -7479,8 +7468,9 @@ export function selectedMaterialActivityAnchor(sign: HpsgSign): ScalarUnificatio
   const anchor = { ...value, localProcedureAnchor: true as const, key, countFreeKey: key };
   // The original, fully closed Action is already eligible as an independent
   // operand. Its local Activity port is additional, not exclusive.
-  return closedIndependentProcedure(sign)
+  const local = closedIndependentProcedure(sign)
     ? retainIndependentAdvice(withDirectiveCoordination(anchor, "ancillary"), true) : anchor;
+  return selectedMaterialCadenceOwner(sign.synsem) ? procedureCadenceState(local, "owner") : local;
 }
 
 export function independentActionConstraint(sign: HpsgSign, options?: ParseOptions): IndependentActionConstraint | undefined {
@@ -7980,6 +7970,14 @@ function independentActionInput(sign: HpsgSign, options: ParseOptions | undefine
   if (source) return source;
   const anchor = selectedMaterialActivityAnchor(sign);
   if (anchor) return anchor;
+  const local = selectedMaterialCadenceOwner(sign.synsem, true);
+  if (local && local.span.start === sign.tokens[0]?.sourceStart &&
+      local.span.end === sign.tokens[sign.tokens.length - 1]?.sourceEnd && selectedDirectiveClosure(sign).closed) {
+    const owned = scalarSourceOwned(sign);
+    if (owned !== undefined) return withSelectedMediumCadence(procedureCadenceState(retainIndependentAdvice(
+      withDirectiveCoordination(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
+        sign.synsem.cont.clauseKind, 1, owned, true, sign.tokens.length, false), "ancillary"), true), "bound"));
+  }
   const marker = implicitThenConstraint(sign);
   if (marker) return marker;
   const marked = markedIndependentActionConstraint(sign);
@@ -8490,7 +8488,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         if (state.signedAlternative === "list-connector") return { left: SignedAlternativePeerRole, right: 0 };
         if (state.signedAlternative === "right-marked") return { left: 0, right: SignedAlternativeMarkerRole };
         if (state.localProcedureAnchor && !state.localProcedureActivity) return {
-          left: LocalProcedureActivityRole | (state.independentAdvice ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : 0),
+          left: LocalProcedureActivityRole | (state.procedureCadence === "owner" ? SignedTimeScopeRole : 0) | (state.independentAdvice ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : 0),
           right: (receiving?.scopeTarget ? 64 : 0) | (state.independentAdvice ? DirectiveMarkerFromRight | DirectiveConjunctRight : 0) };
         if (state.kind === "scalar-unification" && state.localArgument?.activity) {
           if (state.localArgument.mode === "attached") return { left: LocalProcedureActivityRole, right: 0 };
@@ -8571,7 +8569,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             (plain ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : marked ? DirectiveConjunctRight : 0),
           right: signedClock | (nestedWithholdingTarget(state) ? NativeScopeRole : 0) | (guardedMeasuredAlternative(state) ? DirectiveMarkerFromRight : 0) |
             (state.signedAlternative === "connector" ? DirectiveMarkerFromLeft : 0) | (state.positionedWithholdTarget && !state.measuredWithholdTarget ||
-              state.kind === "scalar-unification" && admissibleFrontedCalendarAction(state) ? SignedTimeScopeRole : 0) | (markedSafetyOperand(state) || guardedSequel ? SequenceMarker : 0) | (state.sequencedDirective && state.sequencedDirective !== "trailing" ? ScheduledDirectiveRecipient | RepeatModifier : 0) | (markedAdvice ? 32 : 0) | scalar | sparse.right | (closedSignedConsequent(state) || guardedSequel || state.calendarHold === "direct-target" ? ScheduledDirectiveRecipient : 0) | (state.kind === "scalar-unification" && (receivesSharedSignedClock(state) || receivesProhibitionModifier(state) &&
+              state.kind === "scalar-unification" && admissibleFrontedCalendarAction(state) ? SignedTimeScopeRole : 0) | (state.selectedMediumCadence || markedSafetyOperand(state) || guardedSequel ? SequenceMarker : 0) | (state.sequencedDirective && state.sequencedDirective !== "trailing" ? ScheduledDirectiveRecipient | RepeatModifier : 0) | (markedAdvice ? 32 : 0) | scalar | sparse.right | (closedSignedConsequent(state) || guardedSequel || state.calendarHold === "direct-target" ? ScheduledDirectiveRecipient : 0) | (state.kind === "scalar-unification" && (receivesSharedSignedClock(state) || receivesProhibitionModifier(state) &&
             !((state.measuredProhibition ?? 0) & ProhibitionSlot.Time)) ? SignedTimeScopeRole : 0) | (independentMeasuredRecipient(state) ? MeasuredSuccessor : 0) | (state.administrationMeasure === "local" || boundProcedureAdvice(state) ? LocalMeasureDelimiter : 0) | (state.signedAlternative === "connector" ? SignedAlternativeMarkerRole :
             state.kind === "scalar-unification" && signedAlternativePeer(state) ? SignedAlternativePeerRole : 0) |
             (state.localProcedureActivity === "open" || state.kind === "scalar-unification" && openMeasuredEvent(state)
@@ -8720,9 +8718,11 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           false, false, false, false, receiver.clause, 1, receiver.owned + b.owned, false,
           receiver.sourceWidth + b.sourceWidth, false), "ancillary");
         const advice = retainRegisteredFollowUp(retainIndependentAdvice(local, !!receiver.independentAdvice), !!receiver.followUp);
-        const result = procedureCadenceState(advice,
+        const bound = procedureCadenceState(advice,
           position ? receiver.procedureCadence! : b.procedureCadence === "manner" ? "indicated" : "bound",
           (receiver.localCalendarSlots ?? 0) | (position || 0));
+        const result = receiver.localProcedureAnchor && receiver.procedureCadence === "owner" &&
+          b.procedureCadence === "operand" && !b.localCalendarSlots ? withSelectedMediumCadence(bound) : bound;
         if (receiver.kind === "guarded-scalar") return guardedScalarDescriptor(retainLocalProcedureScope(result));
         const seq = a.kind === "procedure-sequence" ? a : receiver.procedureSequence;
         // A point clock is discharged into the Action. A selected day can
@@ -8828,7 +8828,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
 
       if (measureDelimiter?.relation === AdviceRelation.Then &&
           (b.kind === "scalar-unification" || b.kind === "guarded-scalar") &&
-          (!measureDelimiter.implicit && markedSafetyOperand(b) ||
+          (!measureDelimiter.implicit && markedSafetyOperand(b) || b.selectedMediumCadence ||
             guardedSequenceAdvice(b))) {
         const mark = selectSchema(measureDelimiter.traits, b.traits);
         if (mark?.construction.kind !== "head-marker" || mark.construction.headSide !== "right") return;
@@ -8837,7 +8837,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         // Keep the marker's registered operation: coordinating two complete
         // Actions is not the same construction as a procedural sequence.
         const sequencedDirective: NonNullable<ScalarUnificationConstraint["sequencedDirective"]> =
-          !guardedSequenceAdvice(b) ? "explicit" : measureDelimiter.coordinates ? "guarded-coordination" : "guarded";
+          b.selectedMediumCadence ? "leading-procedure" : !guardedSequenceAdvice(b) ? "explicit" : measureDelimiter.coordinates ? "guarded-coordination" : "guarded";
         const key = body.key + "|sequenced-directive:" + sequencedDirective;
         return retainRegisteredFollowUp({ ...body, sequencedDirective, key, countFreeKey: key }, !!b.followUp);
       }
@@ -8861,7 +8861,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           a.calendarHold === "dated" && signedConjunct(a));
         if (calendar && b.kind === "scalar-unification" && coordinated)
           return composeDirectiveCoordination(a, withDirectiveCoordination(b, "marked-ancillary"));
-        if (calendar || interval || guarded && independentMeasuredRecipient(a) ||
+        if (calendar || interval || (guarded || b.sequencedDirective === "leading-procedure") && independentMeasuredRecipient(a) ||
             (a.boundedRecurrence || standing) && boundedRecurrenceBody(a)) {
           const schema = selectSchema(a.traits, coordinated ? b.traits | SIGN_TRAIT_BITS["marked-action"] : b.traits);
           if (schema?.construction.kind !== (coordinated ? "coordination" : "procedure-sequence") ||
@@ -8987,8 +8987,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       const leftSequence = sequenceInput(a), rightSequence = sequenceInput(b);
       const appointment = (a.kind === "scalar-unification" || a.kind === "guarded-scalar") &&
         (timedFollowUp(a) || a.sequencedDirective === "trailing") ? a : undefined;
-      if (rightSequence?.kind === "procedure-sequence-marker" && !rightSequence.implicit &&
-          rightSequence.relation === AdviceRelation.Then && procedureSequenceHead(a)) {
+      if (rightSequence?.kind === "procedure-sequence-marker" &&
+          rightSequence.relation === AdviceRelation.Then && procedureSequenceHead(a) && (!rightSequence.implicit || a.selectedMediumCadence)) {
         const schema = selectSchema(a.traits, rightSequence.traits);
         if (schema?.construction.kind !== "head-marker" || schema.construction.headSide !== "left") return;
         const marked = scalarConstraint(schema, a.traits | SIGN_TRAIT_BITS.marked, false, false, false, false,

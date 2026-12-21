@@ -88,6 +88,22 @@ export function closedProcedureTimeFrame(action: AdviceFrame, options?: ParseOpt
   return localTime || duration && def.argumentParser === "object-duration" && action.args[0].role === AdviceArgumentRole.Object;
 }
 
+/** A selected companion is already an argument of the same Action.
+ * Its local row is evidence, not another Action or medication occurrence. */
+export function selectedMaterialEvent(event: HpsgEventSelection | undefined, owner: AdviceFrame | undefined): HpsgEventSelection | undefined {
+  if (!owner || event?.owner !== owner || event.kind !== "complement" || event.representation !== "instruction" ||
+      event.daughters.length !== 1 || event.arguments?.length !== 1 || event.timing || event.condition ||
+      event.instruction?.attachment !== "administration" || event.instruction.frames?.length !== 1) return;
+  const arg = event.arguments[0], constituent = event.daughters[0];
+  if (!arg.span || arg.span.end !== event.source.end || arg.span.start < event.source.start ||
+      (arg.role !== AdviceArgumentRole.Material && arg.role !== AdviceArgumentRole.Substance) ||
+      arg.relation !== AdviceRelation.With || constituent.relation !== arg.relation || constituent.nominal.action ||
+      constituent.nominal.actionSynsem || constituent.quantity || constituent.unresolved ||
+      owner.args.indexOf(arg) < 0 || event.instruction.frames[0].args.length !== 1 ||
+      event.instruction.frames[0].args[0] !== arg) return;
+  return event;
+}
+
 /** A complete selected participant belongs to its own Action, not to the
  * medication's Amount. A selected local Time qualifies the same material
  * Action; time alone, an open nominal or a reference is not this proof. */
