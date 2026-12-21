@@ -1,5 +1,6 @@
 import { closedTimedReviewOnlyOperand } from "./operand-closure";
 import { AUTHORED_PROHIBITION_RULE, administrationStyleNominalEnd } from "./rules/instruction-rules";
+import { explicitRouteEnd } from "./rules/core-rules";
 import { AUTHORED_QUALIFIED_MATERIAL_RULE } from "./instruction-occurrences";
 import { isSentenceBoundaryChar } from "../lexer/surface";
 import { coordinatedRightSiteTokens, selectedAnchoredSites, independentSite, timedSiteNominal } from "./rules/site-rules";
@@ -5064,7 +5065,8 @@ function explicitProhibitionSource(sign: HpsgSign, context: HpsgClauseContext | 
   // The original construction still chooses and closes the actual peer.
   if (!observed) for (const peer of framesStartingAt(context!, peerStart!)) {
     if (peer.span.start === peerStart && ((operator === "disjunction" ||
-        intrinsicActionDirective(peer)?.dependent || context!.clinicalCache.scopedSignedRoots?.has(sign.span.start)) &&
+        intrinsicActionDirective(peer)?.dependent || context!.clinicalCache.scopedSignedRoots?.has(sign.span.start) ||
+        operator === "conjunction" && measuredProcedureWarning(action) && hasSignedLocalRoute(context!, peer)) &&
         acceptsInheritedNegation(peer, true) ||
         // A delimited conjunct already has an outer recipient (including
         // a fronted Clock). Its two explicit warnings coordinate there.
@@ -5165,6 +5167,23 @@ function explicitNegativeGovernor(frame: AdviceFrame): boolean {
   return frame.polarity === AdvicePolarity.Negate && intrinsicActionDirective(frame)?.explicit === true;
 }
 
+function measuredProcedureWarning(frame: AdviceFrame | undefined): boolean {
+  return !!frame && explicitNegativeGovernor(frame) && frame.force === AdviceForce.Warning &&
+    frame.predicate.semanticClass !== "administration" && frame.predicate.semanticClass !== "withhold-administration" &&
+    frame.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity && arg.span);
+}
+
+/** A lexical peer with no selected dose can retain its authored Route
+ * inside the already signed program. Ask the actual Route lexicon for
+ * the same source/code the original signed Method will require. */
+function hasSignedLocalRoute(context: HpsgClauseContext, frame: AdviceFrame): boolean {
+  const head = intrinsicActionDirective(frame), route = frameActionDefinition(frame, context.options)?.verbRouteHint;
+  if (!route || !head || head.head.start !== frame.span.start || head.head.end !== frame.span.end ||
+      frame.args.length || !acceptsInheritedNegation(frame, true)) return false;
+  const end = exactSourceTokenIndex(context.tokens, "ends", head.head.end);
+  return end >= 0 && explicitRouteEnd(context, end + 1, false, route) !== undefined;
+}
+
 /** A peer is selected by the original negative governor and coordinator. */
 function signedPeerAdmission(sign: HpsgSign, frame: AdviceFrame, context?: HpsgClauseContext) {
   const prior = context?.tokens[sign.span.start - 1];
@@ -5172,9 +5191,14 @@ function signedPeerAdmission(sign: HpsgSign, frame: AdviceFrame, context?: HpsgC
   const certified = list?.peers.has(selectedActionOrigin(frame));
   const operator = prior && coordinationConnectorKind(normalizeTokenLower(prior));
   const optional = !!context?.clinicalCache.compatibleSignedIncoming?.has(sign.span.start);
-  const ordinary = operator === "disjunction" || operator === "conjunction" && intrinsicActionDirective(frame)?.dependent;
-  if (!context || !certified && !ordinary && !optional) return;
+  if (!context) return;
   const previous = context.tokens[sign.span.start - 2];
+  const measuredRoute = operator === "conjunction" && previous &&
+    actionValencesEndingAtSource(context, previous.sourceEnd).some(({ frame }) => measuredProcedureWarning(frame)) &&
+    hasSignedLocalRoute(context, frame);
+  const ordinary = operator === "disjunction" || operator === "conjunction" &&
+    (intrinsicActionDirective(frame)?.dependent || measuredRoute);
+  if (!certified && !ordinary && !optional) return;
   const directlyGoverned = previous && actionValencesEndingAtSource(context, previous.sourceEnd).some(({ frame }) =>
     explicitNegativeGovernor(frame));
   const ordinaryAdmission = ordinary && (directlyGoverned || context.clinicalCache.signedCoordinationIncoming?.has(sign.span.start));
