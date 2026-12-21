@@ -154,6 +154,22 @@ it.each([
   }
 });
 
+it.each([" then stop.", ". Stop."])("keeps the measured PRN Repeat unresolved through terminal Stop %s", tail => {
+  for (const dosage of views(nowThen + "repeat 2 tablets every 6 hours for 2 days PRN" + tail)) {
+    const [stage] = importCanonicalCourse(dosage).stages;
+    expect(stage.administrations).toHaveLength(1);
+    const [row] = stage.administrations;
+    expect(row.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    const graph = row.syntax!.instructionGraph!;
+    expect(graph.actions.map(action => action.predicate.semanticClass)).toEqual(["repeat", "stop"]);
+    expect(graph.actions[0].args[0]).toMatchObject({ role: "amount", text: "2 tablets" });
+    expect(row.schedule?.recurrence?.anchors).toEqual(["IMD"]);
+    expect(row.asNeeded).toBeFalsy();
+    expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+    expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+  }
+});
+
 it("keeps the range and interval on a registered procedure with no independent dose", () => {
   const retake = { code: "again", display: "Retake", semanticClass: "repeat", procedural: true,
     realizer: "relation-duration" as const, acceptsAmount: false, definesDose: false };
