@@ -5516,6 +5516,20 @@ function awaitingSelectedAmount(source: ScalarUnificationConstraint, amount?: Te
 function composeScalarConstraintFields(
   left: ScalarConstraintFields, right: ScalarConstraintFields, sourceStart: number, sourceEnd: number, independentlyLicensed = false
 ): ScalarUnificationConstraint | undefined {
+  // A closed, unmeasured handling Action can follow the measured Action.
+  // The selected WITHOUT daughters stay local; they do not consume a dose,
+  // and the registered adjacent schema retains the first Action's cadence.
+  if (right.governedActivity?.stage === "selected" && right.members === 1 && right.scopeOwner &&
+      right.localArgument?.mode === "attached" && right.localArgument.role === AdviceArgumentRole.Manner &&
+      !(right.traits & SIGN_TRAIT_BITS.dose) && !right.schedule && !right.prn && !right.directiveScope &&
+      left.members === 1 && left.scopeOwner && (left.traits & SIGN_TRAIT_BITS.dose) &&
+      !left.signedNegative && !left.directiveScope && !left.preparationBinding &&
+      left.pendingEnd === undefined && left.pendingStart === undefined) {
+    const schema = selectSchema(left.traits, right.traits, undefined, undefined, false);
+    if (schema?.construction.kind === "procedure-sequence" && schema.construction.operation === "unify")
+      return scalarConstraint(schema, left.traits, left.route, left.schedule, left.prn, left.cycle, left.clause,
+        2, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false);
+  }
   // A bare cadence cannot supply the left Action of marked advice.
   // Its actual measured head still receives the cadence first.
   if (left.type === "schedule-sign" && right.directiveCoordination === "marked-ancillary" &&
