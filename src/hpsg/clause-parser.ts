@@ -64,7 +64,7 @@ import { hasOpenInstructionRelation, measuredSequenceRelation } from "./instruct
 import { occurrenceCountLabels } from "../locale-realization";
 import { DURATION_LEAD_TOKENS, OCCURRENCE_COUNT_WORDS } from "./lexical-classes";
 import { FREQUENCY_TIMES_WORDS } from "./timing-lexicon";
-import { selectsCompleteSite, selectedRelativeClockChoice, publishSelectedActionOccurrences, refineSelectedAction, typedMeasuredSiteArgument, selectedMeasuredAmountNominal, selectedCalendarArgument as boundTimeArgument } from "./action-binding";
+import { opaqueWorkflowArgument, selectsCompleteSite, selectedRelativeClockChoice, publishSelectedActionOccurrences, refineSelectedAction, typedMeasuredSiteArgument, selectedMeasuredAmountNominal, selectedCalendarArgument as boundTimeArgument } from "./action-binding";
 import { independentApplicationChoice, selectedActionLocalDuration, registerIntrinsicActionDirective, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, sourceHasActionOrigin, sourceEventRangeMatches, sourceEventEndsAt, selectedActionOwnsMethod, unannotatedCoordinatedArgument } from "./action-binding";
 import { selectedDoseArgumentBinding } from "./rules/core-rules";
 import { selectHpsgClauseDefaults } from "./defaults";
@@ -22907,6 +22907,25 @@ function adjacentMeasuredAction(sign: HpsgSign): AdviceFrame | undefined {
   return owner;
 }
 
+/** The existing opaque workflow Event remains on its actual measured
+ * Action when the following anatomy or schedule arrives. The seed only
+ * offers the original pair; the native producer decides that attachment. */
+function ownsMeasuredWorkflowTail(left: HpsgSign, right: HpsgSign): boolean {
+  const owner = adjacentMeasuredAction(left);
+  if (!owner || !left.synsem.head.method || !selectedDirectiveClosure(left).closed) return false;
+  const source = left.synsem, next = right.synsem;
+  const events = source.cont.eventSelections;
+  if (!events?.length) return procedureEventInputConstraint(right)?.kind === "procedure-event";
+  if (next.head.dose || next.valence.instructionActions?.length || next.cont.coordinationMarker ||
+      next.valence.prn || !(next.valence.site || next.head.schedule)) return false;
+  for (const event of events) {
+    if (!event.owner || selectedActionOrigin(event.owner) !== selectedActionOrigin(owner) ||
+        !opaqueWorkflowArgument(event) || event.source.end > right.tokens[0].sourceStart) continue;
+    return true;
+  }
+  return false;
+}
+
 /** Publish the actual head with its intervening complement so the
  * elapsed-complement rule can receive its own Duration nominal. */
 function ownsAdjacentElapsedComplement(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign): boolean {
@@ -23218,6 +23237,8 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
     // coordinated times, then one meal or event adjunct after them.
     seed(context, left, right, acceptMother): HpsgSign | undefined {
       if (left.span.end !== right.span.start) return;
+      if (ownsMeasuredWorkflowTail(left, right))
+        return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
       if (selectedCourseEventDaughters(context, left, right))
         return registeredNativeDaughter(courseEventReceiver(right), context, left, right, acceptMother);
       if (selectedGovernedMaterialPair(left, right, context.deps))
