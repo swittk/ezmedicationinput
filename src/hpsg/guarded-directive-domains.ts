@@ -9112,6 +9112,15 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
       fronted ? receiver.traits : predicate.traits, undefined, undefined, true);
     if (selected?.construction.operation !== "scope" ||
         selected.construction.headSide !== (fronted ? "right" : "left")) return;
+    const needEvent = !fronted && predicate.explicitNeed && predicate.conditionalIndication && !predicate.clinical &&
+      !predicate.marked && context.deps.measuredRepeatNeedPosition?.get(end);
+    if (needEvent && start !== undefined &&
+        context.tokens[start].sourceStart === needEvent.repeatStart)
+      return guardedScalarDescriptor(withMeasuredRepeatEvent(repeatState(
+        scalarConstraint(selected, receiver.traits | SIGN_TRAIT_BITS.adjunct | SIGN_TRAIT_BITS.dose,
+          false, false, true, false, receiver.clause, 1, receiver.owned + predicate.owned, true,
+          receiver.sourceWidth + predicate.sourceWidth, false),
+        RepeatFields.Head | RepeatFields.Antecedent | RepeatFields.Need), needEvent.event, "terminal"));
     return guardedScalarDescriptor(repeatState(scalarConstraint(selected, receiver.traits | SIGN_TRAIT_BITS.adjunct,
       false, false, false, false, receiver.clause, 1, receiver.owned + predicate.owned, false, receiver.sourceWidth + predicate.sourceWidth, false),
       (receiver.repeatSlots & ~RepeatFields.OpenAmount) | RepeatFields.Need));
@@ -9290,6 +9299,17 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
     !!fields && !(fields & ~(RepeatFields.Cadence | RepeatFields.Course | RepeatFields.Day | RepeatFields.Origin | RepeatFields.Event));
   const completeEvent = b.repeatModifier === RepeatFields.Event && !b.members &&
     (b.eventTail === "whole" || b.localProcedureActivity === "open");
+  // This actual suffix closes the measured guard already admitted above.
+  // It does not make a dependent Repeat's preceding Event executable.
+  const needEvent = a.kind === "guarded-scalar" && a.measuredRepeatEvent?.continuation === "terminal" &&
+    a.measuredRepeatEvent.range.end === end &&
+    context.tokens[rightEnd - b.sourceWidth]?.sourceStart === a.measuredRepeatEvent.range.start;
+  if (needEvent && completeEvent) {
+    const selected = selectSchema(a.traits, b.traits, undefined, undefined, false);
+    if (selected?.construction.operation === "unify")
+      return scheduledRepeatState(scalarConstraint(selected, a.traits | b.traits, false, true, true, false,
+        a.clause, 1, a.owned + b.owned, true, a.sourceWidth + b.sourceWidth, false), context, rightEnd);
+  }
   const measuredEvent = completeEvent && b.measuredRepeatEvent?.range.end === end && b.measuredRepeatEvent.continuation;
   const bareMeasuredEvent = measuredEvent === "indication" && a.repeatSlots !== undefined &&
     (a.repeatSlots & (RepeatFields.Bare | RepeatFields.Antecedent)) === (RepeatFields.Bare | RepeatFields.Antecedent);

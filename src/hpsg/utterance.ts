@@ -1147,7 +1147,19 @@ function independentDailyRepeatPosition(sign: HpsgSign): boolean {
  * entirely by the administration. Keep coded Objects and bound
  * provider Amounts on their own instruction graph. */
 function realizedRepeat(sign: HpsgSign, action: AdviceFrame, context: HpsgClauseContext): AdviceFrame | undefined {
-  if (sign.synsem.head.dose?.actionBinding || hasAdviceArgumentFacts(action.args[0])) return;
+  const { head, valence, cont } = sign.synsem;
+  const binding = head.dose?.actionBinding;
+  if (binding || hasAdviceArgumentFacts(action.args[0])) {
+    // The positional Need selected this stock amount only to decide the
+    // scope of its own Event. Once ordered, that same Action is fully
+    // realized in Dose + Need + Event and must not be rendered again.
+    const need = valence.prn?.sourceRange, selected = need && context.deps.measuredRepeatNeedPosition?.get(need.end);
+    const event = cont.eventSelections?.length === 1 && cont.eventSelections[0];
+    if (!selected || binding?.frame !== action || binding.argument !== action.args[0] || binding.administration ||
+        action.span.start !== selected.repeatStart || !need || action.span.end > need.start || !event ||
+        event.representation !== "schedule" || event.owner !== action ||
+        event.source.start !== selected.event.start || event.source.end !== selected.event.end) return;
+  }
   const definition = context.options?.instructionActionMap && frameActionDefinition(action, context.options);
   if (definition && (definition.acceptsAmount === false || definition.definesDose ||
       definition.argumentParserConfig?.directObjectRole || definition.argumentParserConfig?.directObjectCategory)) return;

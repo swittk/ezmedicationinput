@@ -110,6 +110,10 @@ export interface HpsgUnificationContext {
     readonly byEnd: ReadonlyMap<number, { readonly unit: string; readonly repeatStart: number }>;
     readonly starts: ReadonlySet<number>;
   };
+  /** A terminal named Event completes the original measured Need's own Repeat. */
+  measuredRepeatNeedPosition?: ReadonlyMap<number, {
+    readonly unit: string; readonly repeatStart: number; readonly event: TextRange; readonly amount: HpsgSign;
+  }>;
 }
 
 /** Finalization reads actual meaning/source and the original proof only when a lexical construction selects it. */
@@ -3707,33 +3711,41 @@ export function scopeInstructionCondition(
         condition.targetStart < frame.span.start && temporal?.eventAnchors?.some(anchor =>
           anchor.event === EventTiming.Immediate && anchor.sourceRange.end <= frame.span.start)) return undefined;
   }
-  // A separately measured Repeat can own a plain Need in an actual
-  // measured-dose choice. The original predicate and wholly authored
-  // lexical Amount must select this same complete interval.
+  // A separately measured Repeat can own plain Need when its original
+  // Dose has a selected continuation: its interval before a measured
+  // choice, or its own following named Event. A Need after the Event
+  // still guards that Repeat as an Action.
   const guard = predicateDaughter?.predicate;
-  const measuredNeedSource = context.measuredRepeatNeedChoice?.byEnd.get(condition.sourceEnd);
+  const positionNeed = context.measuredRepeatNeedPosition?.get(condition.sourceEnd);
+  const measuredNeedSource = positionNeed ?? context.measuredRepeatNeedChoice?.byEnd.get(condition.sourceEnd);
+  const positionalAmount = positionNeed?.amount;
+  const selectedNeedDose = positionalAmount?.synsem.head.dose ?? target.head.dose;
   let measuredNeedTarget: TextRange | undefined;
   if (predicateDaughter?.prnReading?.authoredNeed && !predicateDaughter.clinicalGuard &&
       guard && "conceptId" in guard && guard.conceptId === "needed" &&
       measuredNeedSource && condition.frames.length === 1 &&
-      condition.targetEnd <= condition.sourceStart && fixedRepeatInterval(target) &&
-      !target.head.method && !target.head.dose?.actionBinding && target.head.dose?.unit === measuredNeedSource.unit &&
-      target.head.dose.attachmentClass !== "procedure" && !target.head.dose.occurrenceMaximum &&
+      condition.targetEnd <= condition.sourceStart && (positionNeed || fixedRepeatInterval(target)) &&
+      !target.head.method && !selectedNeedDose?.actionBinding && selectedNeedDose?.unit === measuredNeedSource.unit &&
+      selectedNeedDose.attachmentClass !== "procedure" && !selectedNeedDose.occurrenceMaximum &&
       !target.head.schedule?.occurrenceCap && !target.head.schedule?.maxDosePerPeriod?.length &&
       !target.head.schedule?.maxDosePerAdministration?.length) {
-    const action = condition.frames[0], dose = target.head.dose;
+    const action = condition.frames[0], dose = selectedNeedDose;
     const definition = frameActionDefinition(action, context.options);
-    const ranges = target.valence.temporal?.doseRanges, recurrence = target.valence.temporal?.recurrenceRanges;
+    const ranges = (positionalAmount ?? targetSign).synsem.valence.temporal?.doseRanges;
+    const recurrence = target.valence.temporal?.recurrenceRanges;
     const nominal = action.args[0]?.span;
     if (action.predicate.semanticClass === "repeat" && action.force === AdviceForce.Sequence &&
         definition?.definesDose !== false && !action.polarity && !action.modality && action.span.start === condition.targetStart &&
-        action.span.start === measuredNeedSource.repeatStart && nominal && ranges?.length === 1 && recurrence?.length === 1 &&
+        action.span.start === measuredNeedSource.repeatStart && nominal && ranges?.length === 1 &&
         nominal.start === ranges[0].start && nominal.end === ranges[0].end &&
-        nominal.end <= recurrence[0].start && recurrence[0].end === condition.targetEnd) {
+        (positionNeed ? nominal.end === condition.targetEnd && action.span.end === nominal.end &&
+          !target.head.schedule && !target.valence.prn && !predicateDaughter.alternative :
+          recurrence?.length === 1 && nominal.end <= recurrence[0].start && recurrence[0].end === condition.targetEnd)) {
       const measured = directRepeatAmount(action, targetSign, context);
       if (measured) {
         target = publishSelectedActionOccurrences({ ...target, head: { ...target.head,
-          dose: { ...dose, actionBinding: { frame: measured, argument: measured.args[0] } } } },
+          dose: { ...dose, actionBinding: { frame: measured, argument: measured.args[0] } } },
+          valence: positionalAmount ? { ...target.valence, temporal: { ...target.valence.temporal, doseRanges: ranges } } : target.valence },
           target.head.method, [measured]);
         condition = { ...condition, frames: [measured] };
         measuredNeedTarget = nominal;

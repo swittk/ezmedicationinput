@@ -59,7 +59,7 @@ import { admittedSelectedProcedure, recordSelectedProcedure, selectedLocalSite, 
 import { equalStructuredValues } from "../stable-structure";
 import { hasAdviceArgumentFacts } from "../advice";
 import { acceptsElidedRepeatDose, getMedicationInstructionAction, definitionCanRepresentPrimaryAdministration } from "../instruction-action-terminology";
-import { modalObjectRepeat, affirmativeSequenceRepeat, signedPostfixIndex, elapsedRepeatHead, directRepeatNominal, selectedRepeatObjectMeasure, timedNominalRepeat, proceduralRepeatObject, procedureOperand, unownedRelativeClock, implicitCoordinationDelimiter, independentlyGuardedConjunct, markedRepeatIndication, selectedActivityCondition, unboundConjunctiveClockPositions } from "./action-scope";
+import { repeatEventPosition, modalObjectRepeat, affirmativeSequenceRepeat, signedPostfixIndex, elapsedRepeatHead, directRepeatNominal, selectedRepeatObjectMeasure, timedNominalRepeat, proceduralRepeatObject, procedureOperand, unownedRelativeClock, implicitCoordinationDelimiter, independentlyGuardedConjunct, markedRepeatIndication, selectedActivityCondition, unboundConjunctiveClockPositions } from "./action-scope";
 import { visitConditionSyntax } from "./guard-support";
 import { hardConditionDelimiter } from "./condition-source";
 import { crossesPendingCalendar, hasDirectiveGovernor, hasOpenInstructionDirective, hasWithoutComplement } from "./action-directives";
@@ -20039,6 +20039,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     const explicitMeasuredPeerEnds = new Map<number, PeerCoverage>();
     let measuredSitePeerEnds: Map<number, PeerCoverage> | undefined;
     type RepeatNeedPrefix = { readonly unit: string; readonly repeatStart: number };
+    let measuredRepeatNeedPosition: Map<number, RepeatNeedPrefix & { event: TextRange; amount: HpsgSign }> | undefined;
+    let measuredRepeatNeedNominal: TextRange | false | undefined;
     let measuredRepeatNeedPeerEnds: Map<number, RepeatNeedPrefix> | undefined;
     let measuredRepeatNeedStarts: Set<number> | undefined;
     let measuredRepeatNeedPrefix: RepeatNeedPrefix | false | undefined;
@@ -20073,11 +20075,41 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
               if (selected && (selected.unit !== unit || selected.repeatStart !== action.span.start))
                 return measuredRepeatNeedPrefix = false;
               selected ??= { unit, repeatStart: action.span.start };
+              const positionalLink = link.synsem.cont.coordinationMarker?.implicit ||
+                link.synsem.cont.instructionRelationMarkers?.some(marker => marker.kind === AdviceRelation.Then);
+              const nominal = positionalLink && directRepeatNominal(action)?.span;
+              if (nominal) {
+                if (measuredRepeatNeedNominal === undefined) measuredRepeatNeedNominal = nominal;
+                else if (measuredRepeatNeedNominal && (nominal.start !== measuredRepeatNeedNominal.start ||
+                    nominal.end !== measuredRepeatNeedNominal.end)) measuredRepeatNeedNominal = false;
+              }
             }
           }
         }
       }
       return measuredRepeatNeedPrefix = selected ?? false;
+    }
+    // A named daily position can be realized by an already selected Event
+    // nominal, including a locale's fixed relation form. An offset/Meal
+    // or competing actual timing cannot finish this measured Need.
+    function terminalNeedEvent(at: number): TextRange | undefined {
+      let chosen: HpsgSign["synsem"]["cont"]["eventSelections"];
+      for (const { sign: point, agendaIndex } of starting(at) ?? []) {
+        if (agendaIndex >= limit) break;
+        if (point?.type !== "event-complement-phrase" ||
+            !(point.span.end === context.limit || point.span.end + 1 === context.limit &&
+              starting(point.span.end)?.some(({ sign, agendaIndex }) => agendaIndex < limit && sign && terminalDelimiter(sign))) ||
+            point.warnings?.length || point.synsem.cont.eventSelections?.length !== 1) continue;
+        const selected = point.synsem.cont.eventSelections[0], position = repeatEventPosition(selected);
+        if (selected.representation !== "schedule" || selected.owner || selected.condition ||
+            !(position === "position" || position === "related-position" &&
+              selected.timing?.schedule.when?.[0] === selected.daughters[0].nominal.event?.timing)) continue;
+        const prior = chosen?.[0];
+        if (prior && (prior.source.start !== selected.source.start || prior.source.end !== selected.source.end ||
+            prior.timing?.schedule.when?.[0] !== selected.timing?.schedule.when?.[0])) return;
+        chosen = point.synsem.cont.eventSelections;
+      }
+      return chosen?.[0].source;
     }
     function explicitMeasuredPeerAfter(pointEnd: number, withTerminalDelimiter = false): PeerCoverage {
       const memo = withTerminalDelimiter ? (measuredSitePeerEnds ??= new Map()) : explicitMeasuredPeerEnds;
@@ -20431,12 +20463,31 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         const need = sign?.type === "prn-sign" ? sign.synsem.valence.prn : condition?.prnReading;
         if (sign && need?.authoredNeed && condition?.predicate && "conceptId" in condition.predicate &&
             condition.predicate.conceptId === "needed" && !condition.clinicalGuard &&
-            condition.sourceEnd === sign.tokens[sign.tokens.length - 1].sourceEnd &&
-            explicitMeasuredPeerAfter(sign.span.end) === PeerCoverage.TypedTime) {
-          const prefix = measuredNeedPrefix();
-          if (prefix) {
-            (measuredRepeatNeedPeerEnds ??= new Map()).set(condition.sourceEnd, prefix);
-            (measuredRepeatNeedStarts ??= new Set()).add(sign.span.start);
+            condition.sourceEnd === sign.tokens[sign.tokens.length - 1].sourceEnd) {
+          if (explicitMeasuredPeerAfter(sign.span.end) === PeerCoverage.TypedTime) {
+            const prefix = measuredNeedPrefix();
+            if (prefix) {
+              (measuredRepeatNeedPeerEnds ??= new Map()).set(condition.sourceEnd, prefix);
+              (measuredRepeatNeedStarts ??= new Set()).add(sign.span.start);
+            }
+          }
+          const event = terminalNeedEvent(sign.span.end);
+          const prefix = event && measuredNeedPrefix();
+          const nominal = prefix && measuredRepeatNeedNominal;
+          if (event && prefix && nominal && nominal.end <= condition.sourceStart) {
+            const at = exactSourceTokenIndex(context.tokens, "starts", nominal.start);
+            let amount: HpsgSign | undefined;
+            for (const { sign: candidate, agendaIndex } of starting(at) ?? []) {
+              if (agendaIndex >= limit) break;
+              const dose = candidate?.synsem.head.dose;
+              if (candidate?.type !== "dose-sign" || candidate.span.end !== sign.span.start ||
+                  candidate.warnings?.length || !dose || dose.unit !== prefix.unit || dose.actionBinding ||
+                  dose.value === undefined || dose.defaulted || dose.unresolvedAmount || dose.occurrenceMaximum) continue;
+              if (amount) { amount = undefined; break; }
+              amount = candidate;
+            }
+            if (amount)
+              (measuredRepeatNeedPosition ??= new Map()).set(condition.sourceEnd, { ...prefix, event, amount });
           }
         }
         const explicitNeedPredicate = condition?.predicate && "conceptId" in condition.predicate &&
@@ -20543,6 +20594,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     context.clinicalCache.immediateSuccessors = successors;
     context.deps.measuredRepeatNeedChoice = measuredRepeatNeedPeerEnds && measuredRepeatNeedStarts
       ? { byEnd: measuredRepeatNeedPeerEnds, starts: measuredRepeatNeedStarts } : undefined;
+    context.deps.measuredRepeatNeedPosition = measuredRepeatNeedPosition;
     let closedSignedFiniteStart: number | undefined;
     if (repeatHeads) {
       signed: for (const { sign: warning, agendaIndex } of starting(0) ?? []) {
