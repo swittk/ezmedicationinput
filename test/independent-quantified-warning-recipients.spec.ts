@@ -19,7 +19,7 @@ it.each([[english, thai, 2, 1], [thai, english, 1, 2]] as const)(
     for (const wire of [parsed.meta.canonical.course, toFhirR5Dosages(parsed.fhir, parsed.course), parsed.fhirNext]) {
       const fresh = JSON.parse(JSON.stringify(wire));
       const rows = administrations(importCanonicalCourse(fresh));
-      expect(rows.map(row => row.amounts?.[0].quantity.value)).toEqual([a, b]);
+      expect(rows.map(row => row.amounts?.[0]?.quantity?.value)).toEqual([a, b]);
       for (const row of rows) {
         expect(row.predicate).toMatchObject({ kind: "measurement", name: "sbp", operation: "gt", value: 160 });
         const graph = row.syntax?.instructionGraph;
