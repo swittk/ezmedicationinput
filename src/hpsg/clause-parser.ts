@@ -86,7 +86,7 @@ import { selectClauseDurationValence, elapsedComplement, ownedUnmeasuredRuntime,
 import { eventTimingExpressionAt } from "../event-timing-expression";
 import { HpsgGrammar, lexicalSign, HpsgLexicalRule, HpsgNativePhraseRule, HpsgDaughterJoin, HpsgDaughterRelation, HpsgSign, HpsgSynsem, HpsgInstructionManner, HpsgTemporalValence, ProhibitionSlot } from "./signature";
 import { combineSignFeatureStructures, signFeatureStructure, synsemFeatureStructure } from "./feature-structure";
-import { independentActionPayload, retainsPreposedAdministrationClock, durationProcedure, procedureRecurrence, selectsProcedureSiteArgument, independentNominalDirective, independentProcedureNominal, nativeMarkerSource, leadingIndependentActionSource, unificationDaughterPorts, qualifiesDaypartEvent, procedureOwnsScopedHead, selectedAdviceCadenceSource, combineSigns, selectedGovernedMaterialPair, detachedProcedureActivity, incompatibleProcedureSites, generalConstructionDaughter, selectedDirectiveClosure, fixedCoordinationSource, measuredIndicationRelation, selectedCourseEndResult } from "./unification";
+import { measuredPendingWindow, independentActionPayload, retainsPreposedAdministrationClock, durationProcedure, procedureRecurrence, selectsProcedureSiteArgument, independentNominalDirective, independentProcedureNominal, nativeMarkerSource, leadingIndependentActionSource, unificationDaughterPorts, qualifiesDaypartEvent, procedureOwnsScopedHead, selectedAdviceCadenceSource, combineSigns, selectedGovernedMaterialPair, detachedProcedureActivity, incompatibleProcedureSites, generalConstructionDaughter, selectedDirectiveClosure, fixedCoordinationSource, measuredIndicationRelation, selectedCourseEndResult } from "./unification";
 import { selectHpsgConstruction, constructionDaughterJoin, generalEventOperandClosed } from "./constructions";
 import {
   compactIntervalRule,
@@ -17631,13 +17631,41 @@ function witnessedCourseEvent(context: HpsgClauseContext, starts: LexicalBoundar
 }
 
 type WithholdingTargetSource = NonNullable<HpsgSynsem["valence"]["instructionWithholding"]>[number];
-type MeasuredRestrictionEntrance = { guard: HpsgSign; delimiter?: HpsgSign; warning: HpsgSign;
-  owner: AdviceFrame; hold: WithholdingTargetSource };
+type MeasuredRestrictionEntrance = ({ guard: HpsgSign; delimiter?: HpsgSign } | { standing: HpsgSign }) & {
+  warning: HpsgSign; owner: AdviceFrame; hold: WithholdingTargetSource };
+function terminalTimeOwner(sign?: HpsgSign): AdviceFrame | undefined {
+  const actions = sign?.synsem.valence.instructionActions, frame = actions?.[0];
+  if (actions?.length === 1 && frame && !frame.polarity && !frame.modality && !sign?.warnings?.length &&
+      sign?.synsem.head.method?.headClass === "administration" &&
+      frame.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.span?.end === frame.span.end)) return frame;
+}
+
 /** One original signed Action nominates its own quantified target. Nothing
  * after an unrelated fronted condition needs a sentence or run scan. */
-function measuredRestrictionEntrances(starts: LexicalBoundaries, at: number) {
+function measuredRestrictionEntrances(context: HpsgClauseContext, starts: LexicalBoundaries, at: number) {
   const openings: MeasuredRestrictionEntrance[] = [];
   for (const { sign: guard } of starts[at] ?? []) {
+    // The original affirmative Action can already own an Amount and a
+    // positioned Time. Its own endpoint, not a word or punctuation, locates
+    // the possible warning; an unfinished or distinct source cannot close it.
+    const frame = guard?.type === "method-sign" && terminalTimeOwner(guard);
+    if (frame && guard) {
+      const after = exactSourceTokenIndex(context.tokens, "ends", frame.span.end) + 1;
+      if (after >= guard.span.end) for (const { sign: warning } of starts[after] ?? []) {
+        const hold = warning?.synsem.valence.instructionWithholding;
+        const acts = warning?.synsem.valence.instructionActions;
+        if (warning?.type !== "instruction-sign" || warning.warnings?.length || acts?.length !== 1 || hold?.length !== 1 ||
+            !measuredPendingWindow(hold[0]) || !selectedDirectiveClosure(warning).closed ||
+            selectedActionOrigin(hold[0].frame) !== selectedActionOrigin(acts[0]) ||
+            acts[0].span.start !== context.tokens[after].sourceStart ||
+            acts[0].span.end !== context.tokens[warning.span.end - 1].sourceEnd) continue;
+        for (const { sign: amount } of starts[guard.span.end] ?? []) {
+          if (!amount || amount.span.end > after) continue;
+          const standing = witnessedSentenceAmount(context, guard, amount, selectedActionOrigin(frame), false);
+          if (standing) openings.push({ standing, warning, owner: acts[0], hold: hold[0] });
+        }
+      }
+    }
     if (guard?.type !== "medication-guard-phrase" || !guard.synsem.valence.instructionCondition?.predicate) continue;
     const delimiter = sole(starts[guard.span.end], implicitCoordinationDelimiter);
     for (const { sign: warning } of starts[delimiter?.span.end ?? guard.span.end] ?? []) {
@@ -17657,7 +17685,23 @@ function visitMeasuredRestrictionScope(context: HpsgClauseContext, starts: Lexic
   openings: readonly MeasuredRestrictionEntrance[], end: number,
   adjacent: ReturnType<typeof orderedRightOperands<HpsgClauseContext>>,
   offer: (sign: HpsgSign, hold?: WithholdingTargetSource) => void): void {
-  for (const { guard, delimiter, warning, owner, hold } of openings) {
+  for (const opening of openings) {
+    const { warning, owner, hold } = opening;
+    if ("standing" in opening) {
+      if (warning.span.end !== end) continue;
+      const host = completeLocalSchedule(context, starts, opening.standing, warning.span.start);
+      const binding = host?.synsem.head.dose?.actionBinding;
+      if (!host || !binding || !host.synsem.head.schedule?.timeOfDay?.length || binding !== opening.standing.synsem.head.dose?.actionBinding) continue;
+      const body = adjacent.combine(host, warning);
+      const actual = body?.synsem.valence.instructionActions, targets = body?.synsem.valence.instructionWithholding;
+      if (body?.span.end === end && body.consumedTokenIndices.length === end - host.span.start &&
+          body.synsem.head.dose?.actionBinding === binding && actual?.length === 2 &&
+          selectedActionOrigin(actual[0]) === selectedActionOrigin(binding.administration ?? binding.frame) &&
+          selectedActionOrigin(actual[1]) === selectedActionOrigin(owner) && targets && targets.indexOf(hold) >= 0 &&
+          !registeredNativeDaughter(UTTERANCE_RULE, context, host, warning)) offer(body, hold);
+      continue;
+    }
+    const { guard, delimiter } = opening;
     const predicate = delimiter ? adjacent.combine(guard, delimiter) : guard;
     if (!predicate) continue;
     const propose = (body: HpsgSign) => {
@@ -17718,9 +17762,29 @@ function visitMeasuredRestrictionScope(context: HpsgClauseContext, starts: Lexic
 
 function measuredRestrictionScopes(context: HpsgClauseContext, starts: LexicalBoundaries,
   offer: (sign: HpsgSign) => void): HpsgSign | undefined {
-  const first = measuredRestrictionEntrances(starts, 0);
-  if (!first.length) return;
+  const first = measuredRestrictionEntrances(context, starts, 0);
+  // A separately clocked prescription can precede the first restriction.
+  // Its own terminal Time must adjoin a genuine intervening delimiter before
+  // looking for independently measured warning entrants on later members.
+  if (!first.length && !starts[0]?.some(({ sign }) => {
+    const f = sign?.type === "method-sign" && terminalTimeOwner(sign);
+    if (!f) return false;
+    const next = exactSourceTokenIndex(context.tokens, "ends", f.span.end) + 1;
+    return next > 0 && next + 1 < context.limit && starts[next]?.some(({ sign: sep }) => sep && terminalDelimiter(sep)) === true;
+  })) return;
   const marks = authoredSentenceDelimiters(context, starts, true, true) ?? [];
+  let entrances: Map<number, MeasuredRestrictionEntrance[]> | undefined;
+  if (!first.length) {
+    entrances = new Map();
+    let hasSelectedWindow = false;
+    for (const mark of marks) if (mark.span.end < context.limit) {
+      const next = measuredRestrictionEntrances(context, starts, mark.span.end);
+      entrances.set(mark.span.end, next);
+      if (next.some(entry => "standing" in entry)) hasSelectedWindow = true;
+    }
+    if (!hasSelectedWindow) return;
+  }
+  const windows = !!entrances || first.some(entry => "standing" in entry);
   const adjacent = orderedRightOperands(UNIFY_ADJACENT, context, "port");
   const groups: HpsgSign[] = [];
   let start = 0, i = 0, grounded = true;
@@ -17730,12 +17794,26 @@ function measuredRestrictionScopes(context: HpsgClauseContext, starts: LexicalBo
     const mark = marks[i], end = mark?.span.start ?? context.limit;
     let local: HpsgSign | undefined, conflict = false;
     let selected: WithholdingTargetSource | undefined;
-    visitMeasuredRestrictionScope(context, starts, start ? measuredRestrictionEntrances(starts, start) : first, end, adjacent, (sign, hold) => {
+    const entries = !start ? first : entrances?.get(start) ?? measuredRestrictionEntrances(context, starts, start);
+    visitMeasuredRestrictionScope(context, starts, entries, end, adjacent, (sign, hold) => {
       if (local && (selected !== hold || !equalSynsemMeaning(local.synsem, sign.synsem))) conflict = true;
       else if (!local || sign.score > local.score) { local = sign; selected = hold; }
     });
+    let plain = false;
+    if (!local && !entries.length && windows) {
+      // Keeping the other prescription unchanged is itself a positive proof.
+      const projection = measuredConsequent(context, starts, start, UNIFY_ADJACENT, UTTERANCE_RULE, end);
+      const positive = projection?.end === end && !projection.delimiter ? projection.assemble() : undefined;
+      const frame = terminalTimeOwner(positive), binding = positive?.synsem.head.dose?.actionBinding;
+      if (positive && frame &&
+          binding && !binding.preparation && selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(frame) &&
+          positive.synsem.head.schedule?.timeOfDay?.length && frame.span.start === context.tokens[start].sourceStart &&
+          frame.span.end === context.tokens[end - 1].sourceEnd) {
+        local = positive; plain = true;
+      }
+    }
     if (!local || conflict || local.span.start !== start || local.span.end !== end) return;
-    if (!selected || !groundedSentenceRegion(context, starts, start, end, true, true, true, true,
+    if (!selected && !plain || !groundedSentenceRegion(context, starts, start, end, true, true, true, true,
       undefined, undefined, undefined, undefined, undefined, undefined, undefined,
       { sign: local, receives: selectedLocalConnectives(local), boundHold: selected })) grounded = false;
     groups.push(local);
@@ -17750,27 +17828,40 @@ function measuredRestrictionScopes(context: HpsgClauseContext, starts: LexicalBo
   if (!result) return;
   if (grounded && (groups.length > 1 || finalDelimiter)) {
     const course = result.synsem.cont.utterance;
-    if (course?.members.length !== groups.length || course.links.length !== groups.length - 1 || course.adjuncts?.length !== groups.length || course.pending) grounded = false;
-    else for (let j = 0; j < groups.length; j++) {
+    if (course?.members.length !== groups.length || course.links.length !== groups.length - 1 || course.pending) grounded = false;
+    let seenScopes = 0;
+    if (grounded && course) for (let j = 0; j < groups.length; j++) {
       // The terminal delimiter is an original daughter of the last
       // administration, and extends that member's authored source interval.
       const bounded = finalDelimiter && j + 1 === groups.length
         ? registeredNativeDaughter(UTTERANCE_RULE, context, groups[j], terminal) : groups[j];
       const isolated = bounded && completeLocalUtterance(bounded, context)?.synsem.cont.utterance;
-      const local = isolated?.members[0], member = course.members[j];
-      const enclosed = isolated?.adjuncts?.[0], scope = course.adjuncts[j];
-      // Source-final allocation can differ from its open prefix. Compare
-      // the original closure twice, never a guessed unit/clock equivalence.
-      if (!local || !enclosed || isolated?.adjuncts?.length !== 1 || enclosed.from !== 0 || enclosed.to !== 0 ||
-          scope.from !== j || scope.to !== j || !equalStructuredValues({ ...scope, from: 0, to: 0 }, enclosed) ||
-          !equalSynsemMeaning(member.synsem, local.synsem) || !equalStructuredValues(member.sourceRange, local.sourceRange)) grounded = false;
+      const member = course.members[j], enclosed = isolated?.adjuncts?.[0], scope = course.adjuncts?.[seenScopes];
+      const scalar = !groups[j].synsem.cont.utterance;
+      if (scalar) {
+        // The warning in this scalar is already attached to its original
+        // measured Action. An exterior Utterance can neither move it to a
+        // different member nor turn it into a shared adjunct.
+        const original = groups[j], last = bounded?.tokens[bounded.tokens.length - 1];
+        if (!bounded || scope?.from === j || enclosed || !equalSynsemMeaning(member.synsem, original.synsem) ||
+            member.synsem.head.dose?.actionBinding !== original.synsem.head.dose?.actionBinding ||
+            member.synsem.valence.instructionWithholding !== original.synsem.valence.instructionWithholding ||
+            member.sourceRange.start !== original.tokens[0].sourceStart || member.sourceRange.end !== last?.sourceEnd) grounded = false;
+      } else {
+        const local = isolated?.members[0];
+        if (!local || !enclosed || !scope || isolated?.adjuncts?.length !== 1 || enclosed.from !== 0 || enclosed.to !== 0 ||
+            scope.from !== j || scope.to !== j || !equalStructuredValues({ ...scope, from: 0, to: 0 }, enclosed) ||
+            !equalSynsemMeaning(member.synsem, local.synsem) || !equalStructuredValues(member.sourceRange, local.sourceRange)) grounded = false;
+      }
       const edge = course.links[j - 1], mark = marks[j - 1];
       if (j && (edge.kind !== "independent" || !edge.implicit || edge.from !== j - 1 || edge.to !== j ||
           edge.sourceRange.start !== mark.tokens[0].sourceStart || edge.sourceRange.end !== mark.tokens[mark.tokens.length - 1].sourceEnd)) grounded = false;
+      if (enclosed) seenScopes++;
     }
+    if (seenScopes !== (course?.adjuncts?.length ?? 0)) grounded = false;
   }
   if (grounded) return result;
-  offer(result);
+  if (!windows) offer(result);
 }
 
 /** Enumerate the original local scope daughters through the registered
