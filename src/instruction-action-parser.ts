@@ -1,3 +1,4 @@
+import { selectedSymptomOnset } from "./hpsg/symptom-onset-lexicon";
 import { isSelectedProductPurpose, selectProductPurpose } from "./action-origin";
 import { argumentPresentation, type ArgumentPresentation, type PresentationArgument } from "./hpsg/argument-presentation";
 import {
@@ -11938,8 +11939,22 @@ export function instructionActionLexicalCandidates(
     if ((negativeAlternativeStarts || positive) && opaqueObject?.role === AdviceArgumentRole.Object &&
         !hasAdviceArgumentFacts(positive && opaqueObject.relation
           ? { ...opaqueObject, relation: undefined } : opaqueObject)) {
+      const offerShortHead = (boundary: number) => {
+        if (boundary >= end) return;
+        const alternative = buildActionFrame(parts, start, boundary, argumentStart, sourceText, 0, 0,
+          options, prefix, undefined, undefined, elapsed, match);
+        if (alternative) candidates.push(alternative);
+      };
       let alternatives = negativeAlternativeStarts;
       if (positive) {
+        // Keep the complete opaque nominal as a rival. Its unspecialized
+        // locative Object need not consume an independently selected exact
+        // symptom-onset phrase following the original measured Amount.
+        if (opaqueObject.relation && !wholeNominal && opaqueObject.span?.end === parts[end - 1].sourceEnd) {
+          const onset = selectedSymptomOnset(parts, primaryAmount.end, end, sourceText, options);
+          if (onset && onset.tokens[onset.tokens.length - 1] === parts[end - 1] &&
+              onset.reasonTokens[0].sourceStart === opaqueObject.span.start) offerShortHead(primaryAmount.end);
+        }
         const cue = medicationConditionLexicalFeatures(options?.locale ?? inferMedicationLocale(sourceText))
           .boundaries.alternative;
         // Search only this actual argument, starting after its complete Amount.
@@ -11956,12 +11971,7 @@ export function instructionActionLexicalCandidates(
           }
         }
       }
-      for (const boundary of alternatives ?? []) {
-        if (boundary >= end) continue;
-        const alternative = buildActionFrame(parts, start, boundary, argumentStart, sourceText, 0, 0,
-          options, prefix, undefined, undefined, elapsed, match);
-        if (alternative) candidates.push(alternative);
-      }
+      for (const boundary of alternatives ?? []) offerShortHead(boundary);
     }
     const directObjectCategory = definition.argumentParserConfig?.directObjectCategory;
     let directObjectCoordinations: HpsgInstructionDirective["directObjectCoordinations"];

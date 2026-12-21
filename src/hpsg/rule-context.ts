@@ -2,7 +2,7 @@ import { mapIntervalUnit } from "../timing-period";
 import type { HpsgChartContext } from "./chart";
 import type { NativeUnificationSource } from "./unification";
 import type { HpsgMotherAcceptance } from "./signature";
-import { clinicalDurationNumber, clinicalDurationAt, clinicalDurationRangeAfter, elapsedDurationInUnit, type ClinicalDurationMatch } from "./lexical-classes";
+import { isPunctuation, clinicalDurationNumber, clinicalDurationAt, clinicalDurationRangeAfter, elapsedDurationInUnit, type ClinicalDurationMatch } from "./lexical-classes";
 import { selectedActionValenceAt } from "./procedural-context";
 import { intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, type IntrinsicConditionMarker } from "./constructions";
 import {
@@ -412,9 +412,8 @@ export function sourceRangeOverlapsContextDate(
   return lo < dates.length && dates[lo].start < end;
 }
 
-export function isPunctuation(lower: string): boolean {
-  return !lower || /^[;:(),.]+$/.test(lower) || lower === "!" || lower === "?";
-}
+export { isPunctuation } from "./lexical-classes";
+
 
 /** Registered, immediate treatment origin following a temporal quantity. */
 export function immediateTreatmentOriginAt(context: QuantityLexicalContext, start: number): boolean {

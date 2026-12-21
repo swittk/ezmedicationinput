@@ -1,3 +1,4 @@
+import { selectedSymptomOnset, symptomOnsetLead } from "../symptom-onset-lexicon";
 import { mapIntervalUnit } from "../../timing-period";
 import { conditionInputToken, type HpsgConditionInput } from "../condition-input";
 import { isRepeatTime } from "../cadence-argument";
@@ -79,8 +80,6 @@ import {
   SYMPTOM_ADJUSTMENT_CONNECTORS,
   SYMPTOM_ADJUSTMENT_LEADS,
   SYMPTOM_ADJUSTMENT_PATIENT_INSTRUCTION_LEADS,
-  SYMPTOM_ONSET_PREFIX_PATTERNS,
-  SYMPTOM_ONSET_SUFFIX_PATTERNS,
   coordinationConnectorKind, isPerDoseMarker, parseClockAt
 } from "../lexical-classes";
 import { isMedicationAdministrationMethod } from "../method-lexicon";
@@ -1001,68 +1000,9 @@ export function tokenBelongsToContextualPrnReasonLead(
   return false;
 }
 
-function onsetPatternMatches(context: HpsgClauseContext, start: number, parts: readonly string[]): Token[] | undefined {
-  const tokens = tokensAvailable(context, start, parts.length);
-  if (!tokens) return undefined;
-  return tokens.every((token, offset) => normalizeTokenLower(token) === parts[offset]) ? tokens : undefined;
-}
-
-function knownSymptomSpan(
-  context: HpsgClauseContext,
-  start: number,
-  endLimit: number
-): { tokens: Token[]; text: string } | undefined {
-  for (let end = Math.min(endLimit, start + 6); end > start; end -= 1) {
-    // The terminology's loose surface match ignores trailing punctuation.
-    // Its independent token still belongs to the authored sentence or linker.
-    const last = normalizeTokenLower(context.tokens[end - 1]);
-    if (isPunctuation(last) || PRN_REASON_COORDINATORS.has(last)) continue;
-    const tokens = context.tokens.slice(start, end);
-    if (!tokens.length || tokens.some((token) => context.state.consumed.has(token.index))) continue;
-    const range = rangeFromTokens(tokens);
-    if (!range) continue;
-    const text = context.state.input.slice(range.start, range.end).replace(/\s+/g, " ").trim();
-    if (!text) continue;
-    if (resolveSymptomDefinition(text, context.options?.prnReasonMap, context.options?.symptomMap)) {
-      return { tokens, text };
-    }
-  }
-  return undefined;
-}
-
-const SYMPTOM_ONSET_FIRST_TOKENS = new Set(
-  SYMPTOM_ONSET_PREFIX_PATTERNS.map((parts) => parts[0]).filter(Boolean)
-);
-
-function symptomOnsetMatch(
-  context: HpsgClauseContext,
-  start: number
-): { tokens: Token[]; reasonTokens: Token[]; reasonText: string } | undefined {
-  const first = context.tokens[start];
-  if (!first || context.state.consumed.has(first.index)) return undefined;
-  const firstKey = first.canonical ?? first.lower;
-  if (!SYMPTOM_ONSET_FIRST_TOKENS.has(firstKey) || previousTokensEndNegatedDirectivePrefix(context, start)) return undefined;
-  for (const prefix of SYMPTOM_ONSET_PREFIX_PATTERNS) {
-    const lead = onsetPatternMatches(context, start, prefix);
-    if (!lead) continue;
-    const reasonStart = start + prefix.length;
-    const reason = knownSymptomSpan(context, reasonStart, context.limit);
-    if (reason) return { tokens: [...lead, ...reason.tokens], reasonTokens: reason.tokens, reasonText: reason.text };
-  }
-  for (const pattern of SYMPTOM_ONSET_SUFFIX_PATTERNS) {
-    const lead = onsetPatternMatches(context, start, pattern.lead);
-    if (!lead) continue;
-    const reasonStart = start + pattern.lead.length;
-    for (let suffixStart = reasonStart + 1; suffixStart < Math.min(context.limit, reasonStart + 7); suffixStart += 1) {
-      const suffix = onsetPatternMatches(context, suffixStart, pattern.suffix);
-      if (!suffix) continue;
-      const reason = knownSymptomSpan(context, reasonStart, suffixStart);
-      if (reason && reason.tokens.length === suffixStart - reasonStart) {
-        return { tokens: [...lead, ...reason.tokens, ...suffix], reasonTokens: reason.tokens, reasonText: reason.text };
-      }
-    }
-  }
-  return undefined;
+function symptomOnsetMatch(context: HpsgClauseContext, start: number) {
+  if (!symptomOnsetLead(context.tokens[start]) || previousTokensEndNegatedDirectivePrefix(context, start)) return;
+  return selectedSymptomOnset(context.tokens, start, context.limit, context.state.input, context.options, context.state.consumed);
 }
 
 export function hasSymptomOnsetPrnAt(context: HpsgClauseContext, start: number, through?: Token): boolean {

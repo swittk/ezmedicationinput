@@ -1289,6 +1289,10 @@ export function doseComparatorNumberAt(
 // Lexical spelling changes create new tokens; consumed instances are immutable.
 const normalizedTokenLowerCache = new WeakMap<LexToken, string>();
 
+export function isPunctuation(lower: string): boolean {
+  return !lower || /^[;:(),.]+$/.test(lower) || lower === "!" || lower === "?";
+}
+
 export function normalizeTokenLower(token: LexToken): string {
   const cached = normalizedTokenLowerCache.get(token);
   if (cached !== undefined) return cached;
