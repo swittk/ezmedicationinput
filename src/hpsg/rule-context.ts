@@ -307,6 +307,8 @@ export interface HpsgClauseContext extends HpsgChartContext {
     lexicalPredicateEnd?: Int32Array;
     /** Endpoints of actual Immediate signs and their adjacent sequence links. */
     immediateSuccessors?: Set<number>;
+    /** Original OR markers followed by a complete local procedure right operand. */
+    repeatProcedureAlternatives?: ReadonlySet<number>;
     /** Initial Repeat heads and those after PRN or a clause boundary. */
     localRepeatHeads?: Set<number>;
     /** Smallest exact native Amount extent at each original source start. */

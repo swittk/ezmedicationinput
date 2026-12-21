@@ -4872,6 +4872,17 @@ export function procedureDurationRange(value: HpsgSynsem): TextRange | undefined
     ? durations[0].sourceRange : undefined;
 }
 
+/** The registered action and the complete temporal daughter agree on
+ * this procedure recurrence. Both the chart seed and final unifier use
+ * the same selected argument and course, without inferring a recipient. */
+export function selectedActionRecurrence(target: HpsgSynsem, calendar: HpsgSynsem,
+  options?: ParseOptions
+): TextRange | undefined {
+  if (calendar.cont.coordinationMarker || calendar.cont.instructionRelationMarkers?.length ||
+      calendar.cont.eventSelections?.length || !selectsActionCadence(target, options)) return;
+  return procedureRecurrence(calendar, procedureDurationRange(calendar));
+}
+
 /** An independent recurrence and its optional course must account
  * for the entire temporal constituent before a procedure can take it. */
 export function procedureRecurrence(
@@ -5284,9 +5295,8 @@ function selectedActionCalendarDaughters(
       target.valence.instructionActions[0].polarity === AdvicePolarity.Negate &&
       internalPreparationCadence(target.valence.instructionActions[0], slot.sourceRange));
     const recurrence = !weekdays && !adjunct && !constraints?.length &&
-      (internal || targetSign.span.end === calendarSign.span.start) && selectsActionCadence(target, context.options) &&
-      !calendar.cont.coordinationMarker && !calendar.cont.instructionRelationMarkers?.length &&
-      !calendar.cont.eventSelections?.length ? procedureRecurrence(calendar, duration) : undefined;
+      (internal || targetSign.span.end === calendarSign.span.start)
+      ? selectedActionRecurrence(target, calendar, context.options) : undefined;
     // An actual After/In interval is a separate Time complement of the
     // guarded action. Its lexical measure excludes the governor. Do not
     // consume an anchored course or a composite medication schedule.

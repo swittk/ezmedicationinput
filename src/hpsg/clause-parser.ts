@@ -18,7 +18,7 @@ import { complementaryAdministrationFlow, procedureSequencePayload, type Procedu
   procedureMethodPayload, procedureEventPayload, nativePreparedTransferSource, markedPreparedTransferSource,
   preparedAdministrationSource, materializePreparedTransferSource, materializeNativeConditionScope,
   nativeScalarSource, composeNativeScalarSource, composeNativeCoordinatedIndication, composeNativeConditionScope, materializeNativeScalarSource,
-  independentModalAdviceAction, unheadedAdviceAction, permissiveSafetyAdvice,
+  independentModalAdviceAction, unheadedAdviceAction, permissiveSafetyAdvice, selectedActionRecurrence,
   type ProcedureMethodInputSource, type BoundProcedureMethodSource, type ProcedureEventInputSource, type BoundProcedureEventSource } from "./unification";
 import { ownsAdministrationNote, scalarMealStateAdvice, procedureEventInputConstraint, type IndependentActionConstraint,
   type PreparedTransferConstraint, type ProcedureEventInputConstraint,
@@ -58,7 +58,7 @@ import { admittedSelectedProcedure, recordSelectedProcedure, selectedLocalSite, 
 import { equalStructuredValues } from "../stable-structure";
 import { hasAdviceArgumentFacts } from "../advice";
 import { acceptsElidedRepeatDose, getMedicationInstructionAction, definitionCanRepresentPrimaryAdministration } from "../instruction-action-terminology";
-import { signedPostfixIndex, unownedRelativeClock, implicitCoordinationDelimiter, independentlyGuardedConjunct, markedRepeatIndication, selectedActivityCondition } from "./action-scope";
+import { signedPostfixIndex, elapsedRepeatHead, procedureOperand, unownedRelativeClock, implicitCoordinationDelimiter, independentlyGuardedConjunct, markedRepeatIndication, selectedActivityCondition } from "./action-scope";
 import { visitConditionSyntax } from "./guard-support";
 import { hardConditionDelimiter } from "./condition-source";
 import { crossesPendingCalendar, hasDirectiveGovernor, hasOpenInstructionDirective, hasWithoutComplement } from "./action-directives";
@@ -18366,6 +18366,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     let protectedEnd: Int32Array | undefined, through = 0;
     let successors: Set<number> | undefined, scopedSuccessors: Set<number> | undefined;
     let repeatEdges: Set<number> | undefined, repeatHeads: Set<number> | undefined;
+    let repeatProcedureAlternatives: Set<number> | undefined;
     let alternativeAmountEnds: Set<number> | undefined;
     let amounts: Map<number, number> | undefined;
     let application = false, divided = false, laterMethod = false;
@@ -18423,6 +18424,40 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         }
         if (sign?.type === "connector-sign" && sign.span.end < context.limit) {
           if (terminalDelimiter(sign)) divided = true;
+          const choice = sign.synsem.cont.coordinationMarker;
+          if (successors?.size && choice?.coordination === "disjunction" && !choice.implicit &&
+              !repeatProcedureAlternatives?.has(start)) {
+            for (const peer of starting(sign.span.end) ?? []) {
+              if (peer.agendaIndex >= limit) break;
+              const operand = peer.sign, s = operand?.synsem;
+              const actions = s?.valence.instructionActions;
+              if (!operand || !s || actions?.length !== 1) continue;
+              const action = actions[0];
+              let complete = operand.span.end === context.limit &&
+                closedProcedure(context, operand, true) && procedureOperand(s, action);
+              // A lexical Method and its selected direct anatomical nominal
+              // can occupy distinct chart slots until their original join.
+              if (!complete && operand.type === "method-sign" && s.head.method?.procedureHead &&
+                  action.span.end === context.tokens[context.limit - 1].sourceEnd &&
+                  selectedActionOwnsMethod(action, s.head.method)) {
+                for (const site of starting(operand.span.end) ?? []) {
+                  if (site.agendaIndex >= limit) break;
+                  const nominal = site.sign, target = nominal?.synsem.valence.site;
+                  if (nominal?.span.end !== context.limit || !target || !selectsProcedureSiteArgument(action, target)) continue;
+                  const closure = registeredNativeDaughter(UNIFY_ADJACENT, context, operand, nominal);
+                  if (closure && closedProcedure(context, closure, true) &&
+                      procedureOperand(closure.synsem, closure.synsem.valence.instructionActions![0])) {
+                    complete = true;
+                    break;
+                  }
+                }
+              }
+              if (complete) {
+                (repeatProcedureAlternatives ??= new Set()).add(start);
+                break;
+              }
+            }
+          }
           if (sign.synsem.cont.instructionRelationMarkers?.some(link => link.kind === AdviceRelation.Then))
             application = false;
           if (application && sign.synsem.cont.coordinationMarker) {
@@ -18551,6 +18586,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     if (successors && scopedSuccessors)
       for (const end of scopedSuccessors) successors.add(end);
     context.clinicalCache.immediateSuccessors = successors;
+    context.clinicalCache.repeatProcedureAlternatives = repeatProcedureAlternatives;
     context.clinicalCache.localRepeatHeads = repeatHeads;
     const workflows = context.clinicalCache.temporalWorkflows;
     if (!workflows || !canPlanNativeUnification(context.deps)) return;
@@ -23863,6 +23899,13 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
         return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
       if (selectedCourseEventDaughters(context, left, right))
         return registeredNativeDaughter(courseEventReceiver(right), context, left, right, acceptMother);
+      // An already selected elapsed Duration does not spend Repeat's Time slot.
+      const repeat = left.synsem.valence.instructionActions;
+      if (context.clinicalCache.repeatProcedureAlternatives?.has(right.span.end) &&
+          context.clinicalCache.immediateSuccessors?.has(left.span.start) &&
+          right.synsem.valence.temporal?.independentCadence && repeat?.length === 1 &&
+          elapsedRepeatHead(repeat[0]) && selectedActionRecurrence(left.synsem, right.synsem, context.options))
+        return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
       // The two material receipts select the same original unifier.
       // Unlike the Course case above, neither changes its receiving ports.
       if (selectedGovernedMaterialPair(left, right, context.deps) || occlusiveTechniqueOperands(left, right, occlusiveSources.get(context)))
