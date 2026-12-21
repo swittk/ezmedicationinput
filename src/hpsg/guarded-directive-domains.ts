@@ -8816,10 +8816,12 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
     if (marker) return markAncillaryPeer(marker, b);
   }
   if (b.kind !== "scalar-unification" && b.kind !== "guarded-scalar") return;
-  // A bare Repeat may take cadence before its indication. Keep that
-  // intermediate phrase open until the indication binds the cadence.
+  // Keep an intermediate bare cadence open for its indication. The
+  // other closed case already owns its elapsed point and genuine peer.
+  const ownedBareChoice = RepeatFields.Bare | RepeatFields.Cadence | RepeatFields.Elapsed | RepeatFields.Peer;
   if (b.repeatSlots && b.repeatSlots & RepeatFields.Bare && b.repeatSlots & RepeatFields.Cadence &&
-      !(b.repeatSlots & (RepeatFields.Need | RepeatFields.Unscheduled))) return;
+      !(b.repeatSlots & (RepeatFields.Need | RepeatFields.Unscheduled)) &&
+      (!terminal || (b.repeatSlots & ownedBareChoice) !== ownedBareChoice)) return;
   const sequence = a.kind === "procedure-sequence-marker" ? a : a.kind === "implicit-then-marker" &&
     b.repeatSlots && (b.repeatSlots & RepeatFields.Need ||
       b.repeatSlots & RepeatFields.OpenNominal && b.repeatSlots & RepeatFields.Cadence) ? a.sequence : undefined;
@@ -8896,9 +8898,14 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
        context.clinicalCache.conditionLookahead?.get(rightEnd)?.some(guard => repeatChoiceLink(context, guard.span.end))));
   // The original OR can take the same cadence and relative Time either
   // as successive daughters or as their registered scalar constituent.
-  const postCadenceElapsed = a.repeatSlots === (measuredRepeatAntecedent | RepeatFields.Cadence) &&
-    b.kind === "scalar-unification" && (b.frontedElapsed || b.elapsedPoint) &&
-    context.clinicalCache.repeatDaughters?.procedureAlternatives?.has(rightEnd);
+  const localAlternative = context.clinicalCache.repeatDaughters?.procedureAlternatives?.has(rightEnd);
+  const nominalCadence = RepeatFields.Head | RepeatFields.Antecedent | RepeatFields.SelectedObject | RepeatFields.Cadence;
+  const bareAntecedent = RepeatFields.Head | RepeatFields.Antecedent | RepeatFields.Bare;
+  const localProcedureObject = (slots & ~RepeatFields.OpenNominal) === nominalCadence;
+  const localBare = localAlternative && (slots & ~RepeatFields.Cadence) === bareAntecedent;
+  const postCadenceElapsed = (slots === (measuredRepeatAntecedent | RepeatFields.Cadence) || localProcedureObject ||
+    localBare && !!(slots & RepeatFields.Cadence)) &&
+    b.kind === "scalar-unification" && (b.frontedElapsed || b.elapsedPoint) && localAlternative;
   const modalCadence = terminal && !!a.wholeModalRepeatObject &&
     b.procedureCadence === "operand" && b.schedule && !b.members && !b.prn && !b.directiveScope;
   if (a.proceduralRepeatObject && b.proceduralElapsedComplement &&
@@ -8912,7 +8919,8 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
   const fields = b.repeatModifier ?? (modalCadence ? RepeatFields.Cadence |
     ((b.localCalendarSlots ?? 0) & LocalProcedureCalendar.Course ? RepeatFields.Course : 0) :
       postCadenceElapsed ? RepeatFields.Elapsed : choice ? RepeatFields.Cadence : RepeatFields.Timing);
-  const compoundElapsed = fields === repeatCadenceAndOffset && a.repeatSlots === measuredRepeatAntecedent &&
+  const compoundElapsed = fields === repeatCadenceAndOffset &&
+    (slots === measuredRepeatAntecedent || localBare && !(slots & RepeatFields.Cadence)) &&
     b.type === "clause-sign" && !b.members && !b.prn && !b.directiveScope;
   // A limit and cadence together close the repeat. Do not admit a
   // partial schedule ahead of an unbound continuation.
@@ -8952,7 +8960,8 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
         start !== undefined && context.clinicalCache.repeatDaughters?.closedSignedFiniteStart === start &&
         (terminal || rightEnd + 1 === context.limit && afterSentenceBoundary(context, rightEnd + 1)));
   if (a.repeatSlots && (repeatRecipient(a.repeatSlots, a.traits) || initial || localNominalCadence || modalCadence || choice && fields === RepeatFields.Cadence) &&
-      (choice || nominalModifier || bareMeasuredEvent || pendingMeasuredEvent || a.repeatSlots & RepeatFields.Event &&
+      (choice || (localBare || localProcedureObject) && postCadenceElapsed || localBare && compoundElapsed ||
+        nominalModifier || bareMeasuredEvent || pendingMeasuredEvent || a.repeatSlots & RepeatFields.Event &&
         (fields === RepeatFields.Cadence || fields === (RepeatFields.Cadence | RepeatFields.Course)) ||
         a.repeatSlots & RepeatFields.ModalCadence && (fields === RepeatFields.Cadence ||
           modalCadence && fields === (RepeatFields.Cadence | RepeatFields.Course) ||
