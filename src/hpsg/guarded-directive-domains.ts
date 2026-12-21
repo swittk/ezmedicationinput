@@ -8326,7 +8326,7 @@ function completeProcedureOccurrence(sign: HpsgSign): boolean {
  * obligations and producing roles. No row, Event or semantic head is supplied. */
 export function closedProcedureActionObservation(sign: HpsgSign, argumentShape: "duration" | "empty" | "closed-arguments" | "selected-step",
   context?: HpsgClauseContext, localNominal?: AdviceFrame):
-  Pick<ProcedureActionConstraint, "features" | "owned" | "technique"> | undefined {
+  (Pick<ProcedureActionConstraint, "features" | "owned" | "technique"> & { countedDevice?: true }) | undefined {
   const { valence: v, cont: c } = sign.synsem;
   if ((sign.type !== "instruction-sign" && !(localNominal && sign.type === "clause-sign")) || !completeProcedureOccurrence(sign) ||
       !onlyProcedureFields(v, ["instructionActions", "instructionDirectives"]) ||
@@ -8409,7 +8409,7 @@ export function closedProcedureActionObservation(sign: HpsgSign, argumentShape: 
   // toward clinical source rank (for example a preparation vessel). Keep
   // their exact original score rather than treating the Action hull as rank.
   if (argumentShape !== "closed-arguments" && argumentShape !== "selected-step" && owned !== sourceLength([action.span], sign.tokens)) return;
-  return { features: 2, owned, technique };
+  return { features: 2, owned, technique, countedDevice: counted ? true : undefined };
 }
 
 /** The existing Action/opaque-Event declaration still requires a nonempty
@@ -8509,6 +8509,19 @@ function independentActivityAnchor(context: HpsgClauseContext, start: number, sp
 // MUST_REMOVE_BEFORE_033_MERGE: Principal/Semantic own completing the
 // native Action/Event source induction for this sufficient interface. The
 // technique contradiction49199 is corrected by the shared native operation.
+/** A local counted device preparation already contributes its sequence
+ * role. Expose the procedure's existing temporal adjunct port separately,
+ * so its own Activity cannot become a dose or replace another Action. */
+function countedDeviceActivityAnchor(context: HpsgClauseContext, sign: HpsgSign): ScalarUnificationConstraint | undefined {
+  if (sign.synsem.valence.instructionActions?.[0]?.predicate.semanticClass !== "prepare_device") return;
+  const original = closedProcedureActionObservation(sign, "closed-arguments", context);
+  if (!original?.countedDevice) return;
+  const value = scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
+    sign.synsem.cont.clauseKind, 1, original.owned, true, sign.tokens.length, false);
+  const key = value.key + "|counted-device-activity-anchor";
+  return { ...value, localProcedureAnchor: true, key, countFreeKey: key };
+}
+
 export function independentActionProduction(): HpsgRestrictedProduction<HpsgClauseContext> {
   const input = (context: HpsgClauseContext, sign: HpsgSign): IndependentActionInput | undefined => {
     let value = independentActionInput(sign, context.options, context) ?? procedureMethodInputConstraint(context, sign) ??
@@ -8552,9 +8565,11 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       }
       const sequence = procedureSequenceConstraint(context, sign);
       if (!sequence) return repeatActionSource(sign, context) ?? selectedProcedureStep(context, sign);
-      const local = sequence.members === 1 && !sequence.markerSide && !sequence.events &&
-        independentNominalOperand(sign, context.options, context, true);
-      if (!local || local.procedureCadence !== "owner") return sequence;
+      const singleton = sequence.members === 1 && !sequence.markerSide && !sequence.events;
+      const activity = singleton && countedDeviceActivityAnchor(context, sign);
+      const nominal = singleton && !activity && independentNominalOperand(sign, context.options, context, true);
+      const local = activity || nominal && nominal.procedureCadence === "owner" && nominal;
+      if (!local) return sequence;
       const key = sequence.key + "|" + local.key;
       return { ...sequence, localNeed: local, key, countFreeKey: key };
     }
