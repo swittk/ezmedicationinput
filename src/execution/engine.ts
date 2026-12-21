@@ -3673,7 +3673,7 @@ function resolveAdministrationWindow(
       endExclusive = earlierDate(endExclusive, fence);
       if (!completionEnd || fence <= completionEnd) {
         completionEnd = fence;
-        datedCompletion = false;
+        datedCompletion = Boolean(administration.schedule?.explicitEvents?.length);
         if (completion.point) completionPoint = completion.end;
       }
     }

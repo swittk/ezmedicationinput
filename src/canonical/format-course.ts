@@ -552,7 +552,7 @@ function boundaryEventText(
     if (separateReference) return separateReference + " (" + whole + ")";
     const selected = localizedValue(boundary.contextCode?.i18n, locale) ??
       getPrimitiveTranslation(selectedCoding?._display, locale) ?? localizedValue(selectedCoding?.i18n, locale);
-    return selected && context && context !== whole ? context + " (" + whole + ")" : whole;
+    return selected && context && !wordingIncludesLabel(whole, context) ? context + " (" + whole + ")" : whole;
   }
   return position ?? event;
 }

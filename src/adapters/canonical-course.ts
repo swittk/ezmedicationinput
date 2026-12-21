@@ -2616,7 +2616,10 @@ function administrationToWire(
     }
     if (projected) output[field] = projected;
   }
-  if (!a.schedule && a.provisionalSchedule) isolateProvisionalTiming(output as FhirDosage | FhirR6Dosage);
+  if (!a.schedule && a.provisionalSchedule) {
+    if (output.timing && !Object.keys(output.timing).length) delete output.timing;
+    isolateProvisionalTiming(output as FhirDosage | FhirR6Dosage);
+  }
   if (agreedSourceFields)
     agreedSourceFields.push({ url: "projectionFingerprint", valueString:
       retainedSourceProjectionFingerprint(a.provenance!.data) ?? dosageClinicalProjectionFingerprint(output as FhirR6Dosage) });

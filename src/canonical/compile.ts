@@ -736,10 +736,11 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
       (endpoint as (CanonicalMeasure & { _unit?: FhirR6PrimitiveElement }) | undefined)?._unit, locale);
     const unitIdentity = getDoseQuantityUnit(endpoint) ||
       getDoseQuantityUnit(value.range.high?.value !== undefined ? value.range.high : value.range.low) || undefined;
+    const suppliedUnit = distinctLabels ? undefined : endpoint?.unit;
     result.dose={range:{low:value.range.low?.value,high:value.range.high?.value},
-      unit: translatedUnit?.trim() ? translatedUnit : unitIdentity ??
+      unit: translatedUnit?.trim() ? translatedUnit : suppliedUnit ?? unitIdentity ??
         firstTranslationContent((endpoint as (CanonicalMeasure & { _unit?: FhirR6PrimitiveElement }) | undefined)?._unit)};
-    if (distinctLabels || translatedUnit?.trim()) result.dose.unitIdentity = unitIdentity;
+    if (distinctLabels || translatedUnit?.trim() || (suppliedUnit && suppliedUnit !== unitIdentity)) result.dose.unitIdentity = unitIdentity;
   }else result.dose=undefined;
   if (result.dose && a.doseAllocation !== undefined) result.dose.allocation = a.doseAllocation;
   if(a.schedule){

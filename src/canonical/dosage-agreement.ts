@@ -967,9 +967,16 @@ function sameMeasuredAnchor(left: AdviceArgument, right: AdviceArgument, state?:
         const target = normalizeLabel(to.text);
         return Object.keys(from.i18n).some(key => normalizeLabel(from.i18n![key]) === target);
       };
+      const restatedLead = (text: string) => {
+        if (bareClock(text)) return true;
+        if (!left.relation || left.relation !== right.relation || !left.quantity || !right.quantity) return false;
+        const windows = suppliedClockWindows(text);
+        if (!windows || windows.length !== 1 || windows[0].and?.length) return false;
+        return windows[0].relation === left.relation && comparisonClock(windows[0].time) === a;
+      };
       if (normalizeLabel(left.text) !== normalizeLabel(right.text) &&
           !translatedMatch(left, right) && !translatedMatch(right, left) &&
-          (!bareClock(left.text) || !bareClock(right.text))) {
+          (!restatedLead(left.text) || !restatedLead(right.text))) {
         return !!state && uncertain(state, path, left.text, right.text, "uncompared-modifier");
       }
     }
@@ -1290,8 +1297,12 @@ export function administrationDifference(
     anchoredLength: (a, b) => equivalent(a, b, (x, y) => sameDuration(x.quantity, y.quantity, state, comparisonPath(state, path, "anchoredLength.quantity")) &&
         sameDurationRange(x.range, y.range, state, comparisonPath(state, path, "anchoredLength.range")))
   }, state) ?? timingDifference(left.schedule ?? {}, right.schedule ?? {}, comparisonPath(state, path, "schedule"), state) ??
-    timingDifference(left.provisionalSchedule ?? {}, right.provisionalSchedule ?? {},
-      comparisonPath(state, path, "provisionalSchedule"), state);
+    (Boolean(left.provisionalSchedule) !== Boolean(right.provisionalSchedule)
+      ? differenceAt(state, comparisonPath(state, path, "provisionalSchedule"),
+          state && !state.diagnostics ? undefined : left.provisionalSchedule,
+          state && !state.diagnostics ? undefined : right.provisionalSchedule)
+      : timingDifference(left.provisionalSchedule ?? {}, right.provisionalSchedule ?? {},
+          comparisonPath(state, path, "provisionalSchedule"), state));
   if (difference) return difference;
   const restrictions = (a: CanonicalAdministration) => a.syntax?.site?.restrictions?.map(({ relation, predicate }) =>
     ({ relation, form: predicate.form, lemma: predicate.lemma, focus: predicate.focusText ?? predicate.text }));

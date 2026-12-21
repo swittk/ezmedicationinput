@@ -1243,7 +1243,7 @@ function needsNativeR5Preview(dosage: EzDosage, options?: FormatOptions): boolea
       durationRange?.high?.value !== undefined && !getQuantityDurationUnit(durationRange.high)) return true;
   const missingSite = !dosage.site?.text && !dosage.site?.coding?.some(coding => coding.code);
   const siteReference = dosage.siteReference;
-  if (missingSite && siteReference &&
+  if (siteReference &&
       siteReferenceWording(siteReference, resolveSigWordingLocale(options?.locale, options?.i18n))) return true;
   if (dosage.modifierExtension?.some(extension => extension.url === PARALLEL_COMPONENT_PHASE_ORIGIN_URL ||
       extension.url === DOSAGE_DETAILS_R5_URL &&

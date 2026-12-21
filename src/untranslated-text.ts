@@ -674,6 +674,11 @@ function untranslatedSpatialTarget(
       missingCompanionWording(spatial.targetConcept?._text, locale));
   // Use the same selected target and primitive precedence as the preview.
   // A symptom translation does not cover a separately appended location.
+  const placementSource = spatial.targetText ?? spatial.targetConcept?.text;
+  const retainedPlacement = placementSource && spatial.targetCoding
+    ? qualifiedBodySiteDisplay(spatial.targetCoding, placementSource) : undefined;
+  if (retainedPlacement && untranslatedWording({ text: retainedPlacement }, locale, "site", undefined, sourceLocale))
+    return true;
   if (resolveBodySiteSpatialTargetText(spatial, locale) !== target ||
       target === spatial.targetText && suppliedTranslation(locale, spatial.targetTextSource?._valueString) ||
       target === spatial.targetConcept?.text && suppliedTranslation(locale, spatial.targetConcept._text)) return false;

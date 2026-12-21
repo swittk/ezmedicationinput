@@ -5135,8 +5135,15 @@ export function realizeClauseInstructions(
       const text = render(instruction);
       if (text) whole += (whole ? " " : "") + text;
     }
+    let fallbackPatient: string | undefined;
+    if (clause.patientInstructionI18n) {
+      for (const key of Object.keys(clause.patientInstructionI18n)) {
+        const candidate = clause.patientInstructionI18n[key];
+        if (candidate?.trim()) { fallbackPatient = candidate; break; }
+      }
+    }
     return { whole: whole || undefined,
-      patient: localizedValue(clause.patientInstructionI18n, locale) ?? clause.patientInstruction };
+      patient: localizedValue(clause.patientInstructionI18n, locale) ?? clause.patientInstruction ?? fallbackPatient };
   }
   const source = clause.instructionGraph.sourceText.toLowerCase();
   const context: ClauseInstructionContext = {

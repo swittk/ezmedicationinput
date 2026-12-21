@@ -989,8 +989,14 @@ function framesShareMaterialReferent(
         frame.span.start < explicitFrame.span.end ||
         frame.span.end > impliedFrame.span.start) return false;
     const other = materialReferent(frame);
-    return Boolean(other && !registeredMedicationMaterialReference(other, locale) &&
+    if (other) return Boolean(!registeredMedicationMaterialReference(other, locale) &&
       (other.role === AdviceArgumentRole.Site || referentIdentity(other, locale) !== key));
+    const amountUnit = frame.args.find(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity?.unit);
+    const unitText = amountUnit?.quantity?.unit;
+    if (!unitText) return false;
+    const unitConcept = resolveMedicationInstructionConcept(unitText, { locale: locale ?? inferMedicationLocale(unitText) });
+    return Boolean(unitConcept && isMedicationDosageFormConcept(unitConcept.code) &&
+      referentIdentity({ ...amountUnit!, text: unitText }, locale) !== key);
   });
 }
 
