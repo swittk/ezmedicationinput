@@ -95,6 +95,8 @@ export interface SignedArgumentSpan {
   readonly event?: HpsgSign;
   /** The unmodified lexical Event when its verbal daughter selects an elapsed measure. */
   readonly lexicalEvent?: HpsgSign;
+  /** An authored duration after the local Event, before the next distinct alternative. */
+  readonly localDuration?: HpsgSign;
 }
 
 type Obligation = SignedMemberDependency | SignedArgumentSpan;
@@ -288,6 +290,14 @@ export function selectedActivityDuration(starts: readonly (readonly { sign?: Hps
   if (owner) return { owner, duration, method: multiple ? undefined : method };
 }
 
+/** Register the signed course for the known independent alternative.
+ * A consumer can test the exact original owner and source without
+ * depending on which native entrance first closed that branch. */
+export function recordInternalAlternativeCourse(context: HpsgClauseContext, owner: AdviceFrame, source: TextRange) {
+  (context.clinicalCache.internalAlternativeCourses ??= new Map())
+    .set(source.start, { owner, end: source.end });
+}
+
 /** Only consecutive, separately headed arguments enter the join. A gap,
  * an elided governor or a shared argument leaves its incident edge open.
  * A conflict names the unmet obligation, never a permanent exclusion. */
@@ -478,9 +488,7 @@ export function signedMemberFactors(context: HpsgClauseContext,
         !next.antecedent && !open(next) && next.time) {
       const bound = courseAt(end);
       if (bound && bound.span.end === next.marker.span.start) {
-        const source = bound.synsem.valence.temporal!.durations![0].sourceRange;
-        (context.clinicalCache.internalAlternativeCourses ??= new Map())
-          .set(source.start, { owner, end: source.end });
+        recordInternalAlternativeCourse(context, owner, bound.synsem.valence.temporal!.durations![0].sourceRange);
         course = bound;
         end = bound.span.end;
       }
