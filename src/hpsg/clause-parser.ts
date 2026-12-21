@@ -13697,6 +13697,15 @@ function closedLocalProcedurePrefix(context: HpsgClauseContext, starts: LexicalB
     };
     for (const { sign: argument } of starts[lexical.span.end] ?? []) {
       if (!argument || argument.span.end > end) continue;
+      const receiver = lexical.delimitedActivityRecipient;
+      if (receiver?.frame === action && receiver.end === argument.tokens[argument.tokens.length - 1].sourceEnd) {
+        const event = argument.synsem.cont.eventSelections?.[0];
+        if (event && !event.owner && event.daughters.length === 1 && event.daughters[0].nominal.kind === "activity") {
+          const local = registeredNativeDaughter(UNIFY_ADJACENT, context, lexical, argument);
+          if (local?.synsem.cont.eventSelections?.some(e => e.daughters === event.daughters && e.owner &&
+              selectedActionOrigin(e.owner) === selectedActionOrigin(action)) && !remember(local)) return;
+        }
+      }
       const temporal = scalar?.kind === "scalar-unification" && scalar.bareModalAdvice &&
         argument.synsem.valence.temporal?.independentCadence && argument.span.end < end
         ? scalarScopeConstraint(argument, context.options, context) : undefined;

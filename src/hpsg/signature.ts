@@ -1006,6 +1006,8 @@ export interface HpsgSign {
   prohibitedAlternative?: AdviceFrame;
   /** Exact lexical extent of a closed, unsigned non-executable administration adjunct. */
   administrationNote?: TextRange;
+  /** The lexical recipient consumed a separator for its registered Activity daughter. */
+  delimitedActivityRecipient?: { readonly frame: AdviceFrame; readonly end: number };
   selectedScheduleDaughters?: readonly HpsgSelectedScheduleDaughter[];
   consumedTokenIndices: number[];
   siteTokenIndices?: number[];

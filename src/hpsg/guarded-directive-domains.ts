@@ -6740,7 +6740,7 @@ function composeScalarConstraintFields(
       localProcedureAnchor: left.localProcedureAnchor || (localConsumption ? true : undefined) };
     // The original finite directive has now received its own Site and Activity.
     // It can be coordinated as an Action without reinterpreting its Activity as another step.
-    if (timedProcedure && !left.localProcedureScope && left.directiveCoordination === "ancillary")
+    if ((timedProcedure || left.localProcedureAnchor && left.pendingProcedureAdjunctEnd === sourceEnd && ownsProcedureActivities) && !left.localProcedureScope && left.directiveCoordination === "ancillary")
       return retainIndependentAdvice(withDirectiveCoordination({ ...bound, ownsProcedureActivities: true }, "ancillary"), true);
     return ownsProcedureActivities ? { ...bound, ownsProcedureActivities: true } : bound;
   }
@@ -7750,6 +7750,18 @@ function originalProcedureRecipient(sign: HpsgSign, context?: HpsgClauseContext)
 export function scalarScopeConstraint(sign: HpsgSign, options?: ParseOptions, context?: HpsgClauseContext): ScalarScopeConstraint | undefined {
   const scope = scopePredicateConstraint(sign) ?? guardedScalarConstraint(sign, context);
   if (scope) return scope;
+  const recipient = sign.delimitedActivityRecipient;
+  if (recipient && sign.synsem.valence.instructionActions?.[0] === recipient.frame &&
+      !sign.construction && !sign.synsem.head.dose && !sign.synsem.head.schedule) {
+    const owned = scalarSourceOwned(sign);
+    if (owned !== undefined) {
+      const scalar = scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
+        sign.synsem.cont.clauseKind, 1, owned, true, sign.tokens.length, false);
+      const key = scalar.key + "|delimited-procedure-activity";
+      const procedure = withDirectiveCoordination({ ...scalar, localProcedureAnchor: true, key, countFreeKey: key }, "ancillary");
+      return procedureAdjunctExtent(procedure, recipient.end);
+    }
+  }
   const list = selectedSignedActionContinuations(context?.deps);
   const marker = sign.synsem.cont.coordinationMarker;
   const raw = sign.synsem.valence.instructionActions?.[0];

@@ -22035,6 +22035,31 @@ export function closedScopedInstruction(sign: HpsgSign): boolean {
   return received.size === actions.length;
 }
 
+/** A procedural conjunction can carry the rendering of its local Events
+ * without opening a medication schedule. Check each timing against the
+ * actual Event, argument and occurrence before closing that conjunction. */
+function onlyProcedureActivityEvents(sign: HpsgSign): boolean {
+  const { head, valence, cont } = sign.synsem, schedule = head.schedule;
+  const events = cont.eventSelections, frames = valence.instructionActions;
+  if (!schedule || schedule.attachmentClass !== "procedure" ||
+      !onlyDefinedFields(schedule, ["attachmentClass", "activityTiming", "sourceRanges"]) ||
+      !events?.length || !frames || events.length !== frames.length ||
+      !schedule.activityTiming?.length || schedule.sourceRanges?.length !== events.length) return false;
+  const selected = new Set<typeof schedule.activityTiming[number]>();
+  for (let i = 0; i < events.length; i++) {
+    const e = events[i], owner = e.owner, arg = e.arguments?.[0], at = e.timing?.schedule.activityTiming;
+    if (owner !== frames[i] || e.representation !== "instruction" || e.daughters.length !== 1 ||
+        e.daughters[0].nominal.kind !== "activity" || !arg || arg.role !== AdviceArgumentRole.Activity ||
+        owner.args.indexOf(arg) < 0 || !at || at.length !== 1 ||
+        e.source.start !== schedule.sourceRanges[i].start || e.source.end !== schedule.sourceRanges[i].end) return false;
+    selected.add(at[0]);
+  }
+  // Rendering may deduplicate equal descriptors; each retained one must
+  // still be an actual selected daughter's value, not a free Event.
+  for (const timing of schedule.activityTiming) if (!selected.has(timing)) return false;
+  return true;
+}
+
 /** A procedure can own a measured quantity without prescribing it.
  * An implicit utterance boundary closes that sign with its daughter
  * bindings intact. It does not introduce an administration or a link. */
@@ -22044,7 +22069,7 @@ function closedTerminalInstruction(sign: HpsgSign): boolean {
       sign.synsem.cont.clinicalAdjunct?.withholding && closedScopedInstruction(sign)) return true;
   const { head, valence } = sign.synsem;
   if (sign.type === "procedure-sequence-phrase" && sign.construction?.kind === "procedure-sequence" &&
-      !head.method && !head.dose && !head.schedule && valence.instructionActions?.length &&
+      !head.method && !head.dose && (!head.schedule || onlyProcedureActivityEvents(sign)) && valence.instructionActions?.length &&
       closed(sign) && selectedDirectiveClosure(sign).closed) {
     const site = valence.site;
     if (!site || site.attachmentClass === "procedure" && site.actionOwner && !site.administrationOwner &&

@@ -1934,14 +1934,17 @@ function matchProceduralActionAt(
       // A punctuation-delimited, registered Activity remains a separate
       // Event daughter. Admit the comma with the preparation head so the
       // governor can select its nominal without crossing an open gap.
+      let linkedActivityEnd: number | undefined;
       if (frame.predicate.semanticClass === "prepare" && tokens.length) {
         const separator = tokens[tokens.length - 1].index + 1;
         if (separator + 2 < context.limit && !context.state.consumed.has(separator) &&
             normalizeTokenLower(context.tokens[separator]) === "," &&
             relationHasSemanticClass(resolveActionRelationSurface(normalizeTokenLower(context.tokens[separator + 1])), "temporal")) {
           const activity = activityEventNominalAt(context, separator + 2);
-          if (activity && (activity.end === context.limit || isInstructionSeparator(context, activity.end)))
+          if (activity && (activity.end === context.limit || isInstructionSeparator(context, activity.end))) {
             tokens = tokens.concat(context.tokens[separator]);
+            linkedActivityEnd = activity.end;
+          }
         }
       }
       const text = context.state.input.slice(directiveRange.start, directiveRange.end).trim();
@@ -2149,6 +2152,9 @@ function matchProceduralActionAt(
           evidence: [...sign.evidence, { rule: "hpsg.cx.treatmentPause", tokenIndices: tokens.map(token => token.index) }]
         };
       }
+      if (linkedActivityEnd !== undefined && frame.force === AdviceForce.Sequence && !frame.polarity && !frame.modality &&
+          directiveFrames.length === 1 && directiveFrames[0] === frame)
+        sign.delimitedActivityRecipient = { frame, end: context.tokens[linkedActivityEnd - 1].sourceEnd };
       for (const head of completeLexicalGovernedArgument(context, sign)) {
         const selected = completeReferencePrn(context, head);
         if (selected) signs.push(...selected);
