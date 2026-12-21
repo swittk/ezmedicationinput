@@ -2859,16 +2859,22 @@ function conditionRelationContent(
   if (!predicate || predicate.alternative || !condition || condition.sourceStart !== predicate.sourceStart)
     return undefined;
   const fronted = condition.sourceEnd <= condition.targetStart;
-  // An implicit coordination between a withholding head and its postfix
-  // predicate has a second, sequential view. Discharge only this very marker
-  // when the selected predicate and target have closed together.
+  // The comma before a postposed predicate is internal to its selected
+  // target. Its other (sequential) reading cannot start a new instruction.
   const paired = conditionSign.synsem.cont.coordinationMarker;
-  if (!fronted && (!paired?.implicit || !paired.sourceRange ||
-      paired.sourceRange.start < condition.targetEnd || paired.sourceRange.end > condition.sourceStart ||
-      !pendingConditionalTarget(mother) && !(predicate.prnReading?.conditional && mother.valence.prn?.enabled &&
-        mother.valence.instructionConditionAntecedents?.some(daughter => daughter.prnReading === predicate.prnReading &&
+  if (!fronted) {
+    if (!paired?.implicit || !paired.sourceRange || paired.sourceRange.start < condition.targetEnd ||
+        paired.sourceRange.end > condition.sourceStart) return undefined;
+    if (!pendingConditionalTarget(mother)) {
+      const followUp = measuredReferenceFollowUpTarget(mother, condition.frames);
+      if (!mother.valence.instructionConditionAntecedents?.some(daughter =>
           daughter.sourceStart === condition.sourceStart && daughter.targetStart === condition.targetStart &&
-          daughter.targetEnd === condition.targetEnd)))) return undefined;
+          daughter.targetEnd === condition.targetEnd && (followUp && daughter.predicate === predicate.predicate &&
+            daughter.sourceEnd === condition.sourceEnd ||
+            predicate.prnReading?.conditional && mother.valence.prn?.enabled && daughter.prnReading === predicate.prnReading)))
+        return undefined;
+    }
+  }
   const candidate = conditionSign.synsem.cont.instructionRelationMarkers?.find(marker =>
     marker.implicit && marker.kind === AdviceRelation.Then && (fronted
       ? marker.sourceRange.start === predicate.sourceEnd && marker.sourceRange.end === condition.sourceEnd
