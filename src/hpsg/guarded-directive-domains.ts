@@ -1559,6 +1559,8 @@ function fullUnownedEventTail(sign: HpsgSign, context?: HpsgClauseContext): bool
 }
 
 export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
+  /** The original warning's procedural Repeat order, not an affirmative antecedent. */
+  readonly signedBareRepeat?: "marked" | "cadence-open" | "closed";
   /** The plain target can receive a new marker; a leading one still needs its left operand. */
   readonly scopeCoordination?: "target" | "leading";
   /** The scheduled Repeat reaches the exact pending Need of a measured choice. */
@@ -8462,6 +8464,11 @@ function markedWarningCount(value: IndependentActionInput): boolean {
     fields === (localBareWarningRepeat() | RepeatFields.Count | mark);
 }
 
+function signedBareRepeatState(value: ScalarUnificationConstraint, signedBareRepeat: NonNullable<ScalarUnificationConstraint["signedBareRepeat"]>): ScalarUnificationConstraint {
+  const key = value.key + "|signed-bare-repeat:" + signedBareRepeat;
+  return { ...value, signedBareRepeat, key, countFreeKey: key };
+}
+
 function closedWarningSequel(value: IndependentActionInput):
   value is ScalarUnificationConstraint & { type: "clause-sign" | "head-marker-phrase"; members: 1 } {
   if (value.kind !== "scalar-unification" || value.members !== 1 ||
@@ -8471,7 +8478,7 @@ function closedWarningSequel(value: IndependentActionInput):
   return value.type === "clause-sign" && !(value.traits & SIGN_TRAIT_BITS.marked) &&
     (value.repeatSlots === localMeasuredRepeat() || value.repeatSlots === localMeasuredRepeatCount() ||
       value.repeatSlots === localBareWarningRepeat()) ||
-    !!(value.traits & SIGN_TRAIT_BITS.marked) && markedWarningCount(value);
+    !!(value.traits & SIGN_TRAIT_BITS.marked) && (markedWarningCount(value) || value.signedBareRepeat === "marked");
 }
 
 /** The registered short predicate stays on its selected prohibition.
@@ -8491,7 +8498,8 @@ function composeClosedSignedSequence(first: IndependentActionInput, second: Inde
   if (selected?.construction.kind !== "procedure-sequence" || selected.construction.operation !== "unify") return;
   const scope = scalarConstraint(selected, left.traits, false, false, false, false, left.clause,
     left.members + right.members, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false);
-  return guardedScalarDescriptor(retainLocalProcedureScope(retainIndependentAdvice(scope, true)));
+  const retained = retainLocalProcedureScope(retainIndependentAdvice(scope, true));
+  return guardedScalarDescriptor(right.signedBareRepeat === "marked" ? signedBareRepeatState(retained, "cadence-open") : retained);
 }
 
 export function closedSignedSequenceRoles(active?: HpsgActiveConstraint) {
@@ -9350,8 +9358,11 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
   if (b.repeatSlots && b.repeatSlots & RepeatFields.Bare && b.repeatSlots & RepeatFields.Cadence &&
       !(b.repeatSlots & (RepeatFields.Need | RepeatFields.Unscheduled)) &&
       (!terminal || (b.repeatSlots & ownedBareChoice) !== ownedBareChoice)) return;
+  const closedSignedEarly = a.kind === "implicit-then-marker" && a.sequence?.implicit &&
+    context.clinicalCache.repeatDaughters?.closedSignedEarlyRepeatStart === a.sequence.spanEnd &&
+    b.repeatSlots === (RepeatFields.Head | RepeatFields.Bare | RepeatFields.Antecedent | RepeatFields.Unscheduled);
   const sequence = a.kind === "procedure-sequence-marker" ? a : a.kind === "implicit-then-marker" &&
-    b.repeatSlots && (b.repeatSlots & RepeatFields.Need ||
+    b.repeatSlots && (closedSignedEarly || b.repeatSlots & RepeatFields.Need ||
       b.repeatSlots & RepeatFields.OpenNominal && b.repeatSlots & RepeatFields.Cadence) ? a.sequence : undefined;
   // Do not close a prefix of an authored choice or a later directive.
   // Their original outlet must keep its own marked operation.
@@ -9371,7 +9382,8 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
       const marked = repeatState(scalarConstraint("head-marker-phrase", b.traits | SIGN_TRAIT_BITS.marked,
         false, false, b.prn, false, b.clause, b.members, a.owned + b.owned, false, width + b.sourceWidth, false),
         b.repeatSlots | RepeatFields.Marked | (sequence ? RepeatFields.Sequence : 0), b.wholeModalRepeatObject);
-      return b.localRepeatCourseEnd ? withLocalRepeatCourse(marked, b.localRepeatCourseEnd) : marked;
+      const receipt = b.localRepeatCourseEnd ? withLocalRepeatCourse(marked, b.localRepeatCourseEnd) : marked;
+      return closedSignedEarly ? signedBareRepeatState(receipt, "marked") : receipt;
     }
   }
   if (a.kind !== "scalar-unification" && a.kind !== "guarded-scalar") return;
@@ -10910,15 +10922,23 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           (a.kind === "conjunction-marker" || a.kind === "predicate-boundary" ||
            a.kind === "scope-predicate" ||
            a.kind === "scalar-unification" && a.immediate)) return repeatJoin(a, b.scalar, context, end);
-      // Only the terminally closed local body can detach its exact
-      // recurrence from a possible following Count, Course or qualifier.
+      const terminalSignedSequel = end === context.limit || end + 1 === context.limit && afterSentenceBoundary(context, end + 1);
       const bareWarningRepeat = b.kind === "scalar-unification" && b.repeatSlots === localBareWarningRepeat();
-      // A bare Repeat has no authored Amount. An interior warning is
-      // not proof that an earlier positive medication is absent.
-      if ((!(markedWarningCount(b) || bareWarningRepeat) || !start) &&
-          (end === context.limit || end + 1 === context.limit && afterSentenceBoundary(context, end + 1))) {
+      // The just-marked local Repeat still owns its original cadence.
+      // An interior warning does not prove a bare Repeat has no external dose.
+      if ((!start && b.kind === "scalar-unification" && b.signedBareRepeat === "marked") ||
+          ((!(markedWarningCount(b) || bareWarningRepeat) || !start) && terminalSignedSequel)) {
         const signedSequence = composeClosedSignedSequence(a, b);
         if (signedSequence) return signedSequence;
+      }
+      if (a.kind === "guarded-scalar" && a.signedBareRepeat === "cadence-open" && terminalSignedSequel &&
+          b.kind === "scalar-unification" && b.procedureCadence === "operand" && !b.members && !b.prn && !b.directiveScope &&
+          (!b.localCalendarSlots || b.localCalendarSlots === LocalProcedureCalendar.Course)) {
+        const schema = selectSchema(a.traits, b.traits, undefined, undefined, false);
+        if (schema?.construction.operation !== "unify" || schema.motherType !== "clause-sign") return;
+        const local = scalarConstraint(schema, a.traits, false, false, false, false,
+          a.clause, a.members, a.owned + b.owned, a.scopeOwner, a.sourceWidth + b.sourceWidth, false);
+        return guardedScalarDescriptor(signedBareRepeatState(retainLocalProcedureScope(retainIndependentAdvice(local, true)), "closed"));
       }
       if ((a.kind === "scalar-unification" || a.kind === "guarded-scalar") && (a.repeatSlots || a.elapsedDemand) ||
           (b.kind === "scalar-unification" || b.kind === "guarded-scalar") && b.repeatSlots) {

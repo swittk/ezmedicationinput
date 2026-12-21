@@ -21179,7 +21179,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     context.deps.measuredRepeatNeedChoice = measuredRepeatNeedPeerEnds && measuredRepeatNeedStarts
       ? { byEnd: measuredRepeatNeedPeerEnds, starts: measuredRepeatNeedStarts } : undefined;
     context.deps.measuredRepeatNeedPosition = measuredRepeatNeedPosition;
-    let closedSignedFiniteStart: number | undefined;
+    let closedSignedFiniteStart: number | undefined, closedSignedEarlyRepeatStart: number | undefined;
     if (repeatHeads) {
       signed: for (const { sign: warning, agendaIndex } of starting(0) ?? []) {
         if (agendaIndex >= limit) break;
@@ -21189,9 +21189,14 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
           if (!guard?.synsem.valence.instructionCondition?.predicate) continue;
           for (const { sign: marker, agendaIndex: markerOrder } of starting(guard.span.end) ?? []) {
             if (markerOrder >= limit) break;
-            if (marker?.type !== "connector-sign" || !repeatHeads.has(marker.span.end) ||
-                !marker.synsem.cont.instructionRelationMarkers?.some(link => link.kind === AdviceRelation.Then && !link.implicit)) continue;
-            if (closedSignedFiniteStart === marker.span.end) break;
+            if (marker?.type !== "connector-sign" || !repeatHeads.has(marker.span.end)) continue;
+            const links = marker.synsem.cont.instructionRelationMarkers;
+            const writtenThen = links?.some(link => link.kind === AdviceRelation.Then && !link.implicit);
+            const hard = !writtenThen && links?.length === 1 && links[0].kind === AdviceRelation.Then &&
+              !!links[0].implicit && marker.tokens.length === 1 &&
+              (isSentenceBoundaryChar(context.state.input, marker.tokens[0].sourceStart) || marker.tokens[0].original === ";");
+            if (!writtenThen && !hard) continue;
+            if ((hard ? closedSignedEarlyRepeatStart : closedSignedFiniteStart) === marker.span.end) break;
             // The same original scope ports must close on these two
             // exact daughters. An earlier affirmative clause cannot
             // open this terminal local-Repeat-only demand.
@@ -21201,19 +21206,27 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
             if (!target || !predicate || !original || !closedSignedFiniteRepeatOpening(original.compose(
               context, target, predicate, warning.span.start, guard.span.start, guard.span.end))) continue;
             if (!registeredNativeDaughter(UNIFY_ADJACENT, context, warning, guard)) continue;
-            if (closedSignedFiniteStart !== undefined && closedSignedFiniteStart !== marker.span.end) {
-              closedSignedFiniteStart = undefined;
-              break signed;
+            if (hard) {
+              if (closedSignedEarlyRepeatStart !== undefined) {
+                closedSignedEarlyRepeatStart = undefined;
+                break signed;
+              }
+              closedSignedEarlyRepeatStart = marker.span.end;
+            } else {
+              if (closedSignedFiniteStart !== undefined) {
+                closedSignedFiniteStart = undefined;
+                break signed;
+              }
+              closedSignedFiniteStart = marker.span.end;
             }
-            closedSignedFiniteStart = marker.span.end;
             break;
           }
         }
       }
     }
     context.clinicalCache.repeatDaughters = repeatProcedureAlternatives || repeatImmediateRoutes || explicitElapsedNominals ||
-        repeatTerminalReferenceElapsed?.size || closedSignedFiniteStart !== undefined ? {
-      closedSignedFiniteStart,
+        repeatTerminalReferenceElapsed?.size || closedSignedFiniteStart !== undefined || closedSignedEarlyRepeatStart !== undefined ? {
+      closedSignedFiniteStart, closedSignedEarlyRepeatStart,
       procedureAlternatives: repeatProcedureAlternatives,
       elapsedAlternativeStarts,
       explicitElapsedNominals,

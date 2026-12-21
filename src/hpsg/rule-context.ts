@@ -314,6 +314,8 @@ export interface HpsgClauseContext extends HpsgChartContext {
     repeatDaughters?: {
       /** Original terminal Repeat recipient of the complete signed opening. */
       readonly closedSignedFiniteStart?: number;
+      /** Bare lexical Repeat selected immediately after the completed warning’s own hard delimiter. */
+      readonly closedSignedEarlyRepeatStart?: number;
       /** OR markers followed by their complete local procedure operand. */
       readonly procedureAlternatives?: ReadonlySet<number>;
       /** Typed relative-Time daughters ending at a complete procedural OR. */
