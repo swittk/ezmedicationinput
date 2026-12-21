@@ -1,5 +1,5 @@
 import { selectedSymptomOnset } from "./hpsg/symptom-onset-lexicon";
-import { isSelectedProductPurpose, selectProductPurpose, selectAuthoredClockWindow } from "./action-origin";
+import { selectQualifiedMaterial, isSelectedProductPurpose, selectProductPurpose, selectAuthoredClockWindow } from "./action-origin";
 import { argumentPresentation, type ArgumentPresentation, type PresentationArgument } from "./hpsg/argument-presentation";
 import {
   clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, mapIntervalUnit
@@ -6035,9 +6035,11 @@ function mixSubstanceArguments(c: ActionArgumentParseContext): ParsedActionArgum
       primary.quantity = substance?.quantity;
       primary.span = substance?.span ?? primary.span;
       primary.relation = substance?.relation;
-      pushArgument(args, primary);
-    } else pushArgument(args, substance);
-  } else pushArgument(args, substance);
+      substance = primary;
+    }
+  }
+  if (secondary && substance && (prefix || completeSuffix)) selectQualifiedMaterial(secondary, substance);
+  pushArgument(args, substance);
 
   pushArgument(args, secondary);
   pushArgument(args, finalManner);

@@ -14,6 +14,20 @@ export interface BoundAction {
 }
 export const bindings = new WeakMap<AdviceFrame, BoundAction>();
 
+// The lexical material operation selects an actual quantity and nominal
+// in either authored order. It is not a medication Amount port.
+const qualifiedMaterialNominals = new WeakMap<AdviceArgument, AdviceArgument>();
+export function selectQualifiedMaterial(quantity: AdviceArgument, nominal: AdviceArgument): void {
+  qualifiedMaterialNominals.set(quantity, nominal);
+}
+export function selectedQualifiedMaterialEnd(frame: AdviceFrame): number | undefined {
+  for (const quantity of frame.args) {
+    const nominal = qualifiedMaterialNominals.get(quantity);
+    if (nominal?.span && quantity.span && frame.args.indexOf(nominal) >= 0)
+      return Math.max(nominal.span.end, quantity.span.end);
+  }
+}
+
 // A product qualifier can have exactly the same words as an independent
 // Time or Action. Only the original argument selected by the grammar owns it.
 const productPurposes = new WeakSet<AdviceArgument>();

@@ -14,7 +14,7 @@ import { LexKind } from "../lexer/token-types";
 import { ProhibitionSlot } from "./signature";
 import { initialConditionTarget, medicationLimit, conditionCanCloseMarker, plainScopeTarget } from "./condition-source";
 import { literalPortKey } from "./port-key";
-import { isSelectedAuthoredClockWindow, isSelectedProductPurpose, selectedActionOrigin } from "../action-origin";
+import { selectedQualifiedMaterialEnd, isSelectedAuthoredClockWindow, isSelectedProductPurpose, selectedActionOrigin } from "../action-origin";
 import { isClockTimeArgument, isWeekdayTimeArgument, ownsProcedureDisplacement } from "../action-complements";
 import { plainClinicalNumberAt } from "./quantity-lexicon";
 import { exactSourceTokenIndex } from "./source-ranges";
@@ -1594,6 +1594,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly postposedMedicationAdvice?: "activity" | "duration" | "bound";
   readonly briefPhysicalRetention?: true;
   readonly preparationActivity?: "owner" | "operand";
+  readonly lexicalMaterialActivity?: "owner" | "open-nominal";
   readonly measuredRelativeActivity?: true;
   readonly localProcedureScopeTarget?: true;
   /** The already bound cadence refines a target to its left. */
@@ -4251,7 +4252,7 @@ function siteRelativeScalar(sign: HpsgSign): ScalarUnificationConstraint | undef
     undefined, 0, owned, true, sign.tokens.length, false);
 }
 
-function localProcedureActivity(sign: HpsgSign): ScalarUnificationConstraint | undefined {
+function localProcedureActivity(sign: HpsgSign, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
   const { head, valence, cont, nonlocal } = sign.synsem, event = cont.eventSelections?.[0];
   if (!event || sign.type !== "event-complement-phrase" && sign.type !== "event-coordination-phrase" ||
       !onlyProcedureFields(head, ["schedule"]) || !onlyProcedureFields(valence, ["instructions", "temporal"]) ||
@@ -4308,6 +4309,11 @@ function localProcedureActivity(sign: HpsgSign): ScalarUnificationConstraint | u
     0, owned, true, sign.tokens.length, false);
   const arguments_ = event.daughters.length === 1 ? event.arguments : undefined;
   const argument = arguments_?.length === 1 ? arguments_[0] : undefined;
+  // A registered activity noun can also start a longer measured Action.
+  // Keep that Action open rather than donating only its head to a material.
+  const openNominal = context && argument?.span && argument.role === AdviceArgumentRole.Activity &&
+    framesStartingAt(context, argument.span.start).some(frame => frame.args.some(arg =>
+      arg.span && arg.span.end > event.source.end && !!arg.quantity));
   const preparationActivity = argument?.role === AdviceArgumentRole.Activity && argument.relation === AdviceRelation.Before &&
     (argument.conceptId === "medication-administration" || argument.conceptId === "drinking-activity")
     ? "operand" as const : undefined;
@@ -4315,9 +4321,9 @@ function localProcedureActivity(sign: HpsgSign): ScalarUnificationConstraint | u
     value.relation === AdviceRelation.After && value.conceptId === "medication-administration")
     ? "activity" as const : undefined;
   const key = scalar.key + "|local-procedure-activity:" + event.daughters.length +
-    (preparationActivity ? ":consumption" : "") + (postposedMedicationAdvice ? ":medication-reference" : "");
+    (openNominal ? ":open-material-nominal" : "") + (preparationActivity ? ":consumption" : "") + (postposedMedicationAdvice ? ":medication-reference" : "");
   const activity = { ...scalar, key, countFreeKey: key, localProcedureActivity: "open" as const,
-    preparationActivity, postposedMedicationAdvice };
+    preparationActivity, postposedMedicationAdvice, lexicalMaterialActivity: openNominal ? "open-nominal" as const : undefined };
   // One Event can be both procedure-local and a reference to another
   // source Action. Receiving the first role must not hide the second.
   return nominal.actionSynsem ? nestedAdministrationOperand(sign, activity) ?? activity : activity;
@@ -4433,7 +4439,7 @@ export function scalarUnificationConstraint(sign: HpsgSign, context?: HpsgClause
   const interruption = sign.synsem.cont.clinicalAdjunct?.treatmentPause && localTreatmentInterruption(sign, context);
   let result = interruption ?? measuredCalendarTarget(sign, context) ?? readScalarConstraint(sign, false, context) ??
     activityDayOperand(sign) ?? siteRelativeScalar(sign) ?? withholdingScopeTarget(sign) ??
-    authoredRelativeDirectiveTime(sign) ?? governedActivityOperand(sign) ?? localProcedureActivity(sign) ?? selectedProcedureSiteConstraint(sign, context) ?? courseResultConstraint(sign);
+    authoredRelativeDirectiveTime(sign) ?? governedActivityOperand(sign) ?? localProcedureActivity(sign, context) ?? selectedProcedureSiteConstraint(sign, context) ?? courseResultConstraint(sign);
   const marker = sign.synsem.cont.coordinationMarker;
   // A marked schedule alone still needs its recipient. It does not
   // supply the leading marker of a medication condition target.
@@ -6260,6 +6266,7 @@ function composeScalarConstraintFields(
   const timedProcedure = receivesTimedProcedureActivity(left);
   const signedProcedure = receivesSignedProcedureActivity(left);
   const nominalWarning = left.localNominalWarning;
+  if (left.lexicalMaterialActivity === "owner" && right.lexicalMaterialActivity === "open-nominal") return;
   // An Event's temporal reading can supply exactly the Time already selected
   // by the procedure. The original unifier assigns it to the Action, not a dose.
   const selectedTimeEvent = left.selectedProcedureSite !== "pending" && left.members === 1 && left.pendingProcedureAdjunctEnd === sourceEnd &&
@@ -8273,24 +8280,31 @@ function closedActionEventRow(action: AdviceFrame, event: HpsgEventSelection,
 export function selectedMaterialActivityAnchor(sign: HpsgSign): ScalarUnificationConstraint | undefined {
   const { head, valence, cont, nonlocal } = sign.synsem;
   const owner = valence.instructionActions?.[0], event = cont.eventSelections?.[0];
-  if (!owner || !event || event.owner !== owner || event.arguments?.length !== 1 ||
-      event.representation !== "instruction" || event.timing || event.condition ||
-      valence.instructionActions?.length !== 1 || cont.eventSelections?.length !== 1 ||
+  if (!owner || valence.instructionActions?.length !== 1 ||
       head.dose || head.schedule || valence.site || valence.prn || valence.instructionCondition ||
       cont.coordinationMarker || cont.instructionRelationMarkers?.length || nonlocal?.scopeRequirements?.length ||
       owner.force !== AdviceForce.Sequence || owner.polarity || owner.modality ||
       selectedActionAttachment(owner, undefined, head.method) !== "procedure" ||
       !selectedDirectiveClosure(sign).closed) return;
-  const arg = event.arguments[0], high = sign.tokens[sign.tokens.length - 1]?.sourceEnd;
-  if (!arg.span || arg.span.end !== high || owner.span.end !== high ||
-      (arg.role !== AdviceArgumentRole.Substance && arg.role !== AdviceArgumentRole.Material) ||
-      arg.relation !== AdviceRelation.With || owner.args.length !== 1 || owner.args[0] !== arg) return;
+  const high = sign.tokens[sign.tokens.length - 1]?.sourceEnd;
+  if (owner.span.end !== high) return;
+  if (event) {
+    const arg = event.arguments?.[0];
+    if (event.owner !== owner || event.arguments?.length !== 1 || cont.eventSelections?.length !== 1 ||
+        event.representation !== "instruction" || event.timing || event.condition ||
+        !arg?.span || arg.span.end !== high ||
+        (arg.role !== AdviceArgumentRole.Substance && arg.role !== AdviceArgumentRole.Material) ||
+        arg.relation !== AdviceRelation.With || owner.args.length !== 1 || owner.args[0] !== arg) return;
+  } else {
+    if (sign.type !== "instruction-sign" || sign.construction || owner.span.start !== sign.tokens[0]?.sourceStart) return;
+    if (selectedQualifiedMaterialEnd(owner) !== high) return;
+  }
   const owned = scalarSourceOwned(sign);
   if (owned === undefined) return;
   const value = scalarConstraint(sign.type, signTraits(sign), false, false, false, false, cont.clauseKind,
     1, owned, true, sign.tokens.length, false);
-  const key = value.key + "|procedure-anchor";
-  const anchor = { ...value, localProcedureAnchor: true as const, key, countFreeKey: key };
+  const key = value.key + (event ? "|procedure-anchor" : "|lexical-material-anchor");
+  const anchor = { ...value, localProcedureAnchor: true as const, lexicalMaterialActivity: event ? undefined : "owner" as const, key, countFreeKey: key };
   // The original, fully closed Action is already eligible as an independent
   // operand. Its local Activity port is additional, not exclusive.
   const local = closedIndependentProcedure(sign)

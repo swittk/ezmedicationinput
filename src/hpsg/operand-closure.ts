@@ -1,4 +1,4 @@
-import { selectedActionOrigin } from "../action-origin";
+import { selectedQualifiedMaterialEnd, selectedActionOrigin } from "../action-origin";
 import { argumentContainsAmountOccurrence } from "../instruction-graph-ownership";
 import { resolveAdviceRelationSurface } from "../relation-terminology";
 import { normalizeTokenLower } from "./lexical-classes";
@@ -329,6 +329,12 @@ export function closedIndependentProcedure(sign: HpsgSign, independent?: HpsgCla
       }
     }
   }
+  // A quantity and its own material can be one selected lexical complement.
+  // The next actual Activity is separate and closes on that same finite head.
+  if (!head.dose && activity && !material && selectedQualifiedMaterialEnd(frame) === selectedActionOrigin(frame).span.end &&
+      valence.instructionDirectives?.length === 1 && valence.instructionDirectives[0].frame === frame &&
+      !valence.instructionDirectives[0].dependent && valence.instructionDirectives[0].activityForm !== "nonfinite" &&
+      !valence.instructionReferences?.length && !sign.synsem.nonlocal?.scopeRequirements?.length) return true;
   if (!head.dose && activity && material) return true;
   // A selected local Site can close the same independent procedure as
   // material. Both arguments must belong to this exact finite Action.
