@@ -692,8 +692,14 @@ export function composeCalendarPositions(context: HpsgClauseContext, starts: Dau
     } else root = local;
     if (member.link) start = member.link.span.end;
   }
-  if (root && positions.final) {
-    const punctuation = starts[positions.final]?.find(({ sign }) => sign?.span.end === context.limit &&
+  // First retain the authored ordered positions of this one projecting
+  // administration. Its selected Need can then scope that complete group
+  // by the same utterance rule as any other immediately adjacent adjunct.
+  if (root && positions.indication) root = combineUtterance(root, positions.indication);
+  const final = positions.indication && positions.indication.span.end < context.limit
+    ? positions.indication.span.end : positions.final;
+  if (root && final) {
+    const punctuation = starts[final]?.find(({ sign }) => sign?.span.end === context.limit &&
       sign.synsem.cont.instructionRelationMarkers?.[0]?.implicit)?.sign;
     root = punctuation && combineUtterance(root, punctuation);
   }

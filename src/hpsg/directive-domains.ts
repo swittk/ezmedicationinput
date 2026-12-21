@@ -2246,7 +2246,8 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
       !!semantic && !!event.owns(semantic);
   };
   return {
-    preparedCalendar: prepared && calendar && deferred && !leading && !prefix && !calendar.extension &&
+    preparedCalendar: prepared && calendar && deferred && !leading && !prefix &&
+      (!calendar.extension || !!calendar.indication && !calendar.duration) &&
       !calendar.shared && !selected.some(m => m.conjunction || m.choice || m.cadence || m.indication || m.following)
       ? { calendar, selected } : undefined,
     guardedPreparation: guardedPreparation && prefix && !terminal && !calendar &&

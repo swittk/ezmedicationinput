@@ -2590,10 +2590,10 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
     const times = initial.consumer.args;
     if (times.length >= 2 && times.every(a => a.role === AdviceArgumentRole.Time && !!a.span)) {
       const positions = calendarPositions(context, starts, initial.head.span.end, {
-        requireDisjoint: true, allowExtension: false, administration: true, sharedGovernor: true,
+        requireDisjoint: true, allowExtension: true, administration: true, sharedGovernor: true,
         preparedTimes: times.map(a => a.span!), terminalBoundary: true
       });
-      if (positions && !positions.shared) {
+      if (positions && !positions.shared && (!positions.extension || positions.indication && !positions.duration)) {
         const plan = orderedRightOperands(adjacent, context, "ordinal");
         const marked = plan.combine(initial.preparation, initial.edge);
         const local = marked && plan.combine(marked, initial.head);
@@ -2602,7 +2602,7 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
           composeCalendarPositions(context, starts, local, positions, actual, adjacent, EVENT_CONSTITUENT_PHRASE_RULE, utterance);
         if (calendar && calendar.synsem.cont.utterance?.members.every(x => ownsPreparedProcedure(x.synsem, {
           start: 0, end: context.limit, binding: initial.binding, preparer: initial.preparer, consumer: initial.consumer,
-          edge: initial.edge, route: initial.head.synsem.head.route, times: []
+          edge: initial.edge, route: initial.head.synsem.head.route, times: [], need: positions.indication
         }))) return calendar;
       }
     }

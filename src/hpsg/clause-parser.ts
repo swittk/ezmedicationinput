@@ -51,6 +51,7 @@ import { referencedContinuationProduct } from "./reference-continuation";
 import { SignedTimeScopeRole, RepeatMarker, RepeatAnchor, RepeatModifier, positionedRepeatAmountUnit, guardedDirectiveDomains, postposedConditionDomains, independentActionConstraint, markedIndependentActionConstraint, implicitThenConstraint, scalarScopeConstraint, signedLocalAdjunctOperand, completeExplicitProhibition, closedSignedSequenceRoles, type MarkedIndependentActionConstraint, independentActionProduction } from "./guarded-directive-domains";
 import { completeSelectedActivityCover, directiveDomains, measuredProcedurePair, selectedDirectiveDomains, selectedSiteRepeat } from "./directive-domains";
 import { displacedTime, calendarPositions, calendarPositionAt, positionTimeAt, calendarPositionDomains, calendarPositionRoot, composeCalendarPositions } from "./calendar-position-domains";
+import { ownsSealedIndication } from "./sealed-indication";
 import { conditionalDirectives } from "./conditional-directives";
 import type { CanonicalInstructionCondition, FhirDayOfWeek, PrnReasonLookupRequest } from "../types";
 import { fixedScheduleFrequency, ScheduleConstituents } from "./schedule-constituents";
@@ -9358,7 +9359,8 @@ function preparedCalendarRoot(context: HpsgClauseContext, starts: LexicalBoundar
     const s = member.synsem;
     if (s.valence.instructionActions?.length !== selected.length ||
         s.head.dose?.actionBinding?.argument !== amount.actionBinding.argument ||
-        !equalStructuredValues(s.valence.site?.range, receiver.synsem.valence.site.range)) return;
+        !equalStructuredValues(s.valence.site?.range, receiver.synsem.valence.site.range) ||
+        !ownsSealedIndication(calendar.indication, s)) return;
   }
   return result;
 }
