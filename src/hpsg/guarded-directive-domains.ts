@@ -8874,6 +8874,19 @@ function repeatChoiceLink(context: HpsgClauseContext, at: number): boolean {
   return at < context.limit && coordinationConnectorKind(normalizeTokenLower(context.tokens[at])) === "disjunction";
 }
 
+function localRepeatClock(context: HpsgClauseContext, start: number): { end: number; identity: string } | undefined {
+  let selected: { end: number; identity: string } | undefined;
+  for (const clock of governedClocksAt(context, start)) {
+    if (clock.span.start !== start || clock.warnings?.length) continue;
+    const positions = unboundConjunctiveClockPositions(clock.synsem);
+    if (positions?.length !== 1 || !positions[0].arguments || !pendingRepeatIndication(context, clock.span.end)) continue;
+    const identity = timeArgumentIdentity(positions[0].arguments, 0, positions[0].values);
+    if (!identity || selected && (selected.end !== clock.span.end || selected.identity !== identity)) return undefined;
+    selected = { end: clock.span.end, identity };
+  }
+  return selected;
+}
+
 function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, context: HpsgClauseContext, rightEnd: number, start?: number): ScalarUnificationConstraint | GuardedScalarConstraint | undefined {
   const end = context.tokens[rightEnd - 1].sourceEnd, terminal = rightEnd === context.limit;
   const fronted = a.kind === "scope-predicate";
@@ -9050,7 +9063,16 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
     !(slots & (indicatedRepeatTiming | RepeatFields.Unscheduled | RepeatFields.Need)) &&
     (fields & (RepeatFields.Cadence | RepeatFields.Origin)) === (RepeatFields.Cadence | RepeatFields.Origin) &&
     !(fields & ~indicatedRepeatTiming) && pendingRepeatIndication(context, rightEnd);
-  const nominalModifier = (!!(slots & RepeatFields.OpenNominal) || bareLocalWindow) &&
+  // With no selected nominal the original authored cadence is already
+  // on this Repeat. Preserve its local onset while an exact Clock daughter
+  // still precedes its indication. A raw clock cannot establish a new dose.
+  const bareCadence = RepeatFields.Head | RepeatFields.Antecedent | RepeatFields.Bare | RepeatFields.Cadence;
+  const bareOrigin = slots === bareCadence && fields === RepeatFields.Origin && localRepeatClock(context, rightEnd);
+  const selectedClock = slots === (bareCadence | RepeatFields.Origin) && fields === RepeatFields.Event &&
+    b.kind === "scalar-unification" && b.displacedClock === "point" && localRepeatClock(context, rightEnd - b.sourceWidth);
+  const bareClock = selectedClock && b.kind === "scalar-unification" &&
+    selectedClock.end === rightEnd && selectedClock.identity === b.localTimeIdentity;
+  const nominalModifier = (!!(slots & RepeatFields.OpenNominal) || bareLocalWindow || bareOrigin || bareClock) &&
     !!fields && !(fields & ~(RepeatFields.Cadence | RepeatFields.Course | RepeatFields.Day | RepeatFields.Origin | RepeatFields.Event));
   const completeEvent = b.repeatModifier === RepeatFields.Event && !b.members &&
     (b.eventTail === "whole" || b.localProcedureActivity === "open");
