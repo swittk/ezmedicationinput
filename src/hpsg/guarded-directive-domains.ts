@@ -7876,13 +7876,16 @@ export function closedSignedFiniteRepeatOpening(source: HpsgActiveConstraint | u
   return !!source && closedPostposedProhibition(source as IndependentActionInput);
 }
 
-const localMeasuredRepeat = RepeatFields.Head | RepeatFields.MeasuredObject |
-  RepeatFields.ScalarNominal | RepeatFields.Cadence;
-const localMeasuredRepeatCount = localMeasuredRepeat | RepeatFields.Count;
+function localMeasuredRepeat(): number {
+  return RepeatFields.Head | RepeatFields.MeasuredObject | RepeatFields.ScalarNominal | RepeatFields.Cadence;
+}
+function localMeasuredRepeatCount(): number {
+  return localMeasuredRepeat() | RepeatFields.Count;
+}
 
 function markedWarningCount(value: IndependentActionInput): boolean {
   return value.kind === "scalar-unification" && value.type === "head-marker-phrase" &&
-    value.repeatSlots === (localMeasuredRepeatCount | RepeatFields.Marked | RepeatFields.Sequence);
+    value.repeatSlots === (localMeasuredRepeatCount() | RepeatFields.Marked | RepeatFields.Sequence);
 }
 
 function closedWarningSequel(value: IndependentActionInput):
@@ -7892,7 +7895,7 @@ function closedWarningSequel(value: IndependentActionInput):
       value.pendingStart !== undefined || value.pendingEnd !== undefined ||
       value.traits & SIGN_TRAIT_BITS.dose || value.directiveScope || value.signedNegative) return false;
   return value.type === "clause-sign" && !(value.traits & SIGN_TRAIT_BITS.marked) &&
-    (value.repeatSlots === localMeasuredRepeat || value.repeatSlots === localMeasuredRepeatCount) ||
+    (value.repeatSlots === localMeasuredRepeat() || value.repeatSlots === localMeasuredRepeatCount()) ||
     !!(value.traits & SIGN_TRAIT_BITS.marked) && markedWarningCount(value);
 }
 
@@ -8628,7 +8631,7 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
         a.kind === "predicate-boundary" && b.repeatSlots & RepeatFields.SelectedObject)) {
     const width = a.kind === "predicate-boundary" || a.kind === "conjunction-marker" && b.repeatSlots & RepeatFields.Antecedent
       ? a.sourceWidth : sequence?.relation === AdviceRelation.Then && (b.repeatSlots & RepeatFields.Antecedent ||
-          !sequence.implicit && b.repeatSlots === localMeasuredRepeatCount && closedWarningSequel(b))
+          !sequence.implicit && b.repeatSlots === localMeasuredRepeatCount() && closedWarningSequel(b))
         ? sequence.spanEnd - sequence.spanStart : undefined;
     if (width !== undefined) return repeatState(scalarConstraint("head-marker-phrase", b.traits | SIGN_TRAIT_BITS.marked,
       false, false, b.prn, false, b.clause, b.members, a.owned + b.owned, false, width + b.sourceWidth, false),
@@ -8733,7 +8736,7 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
   // still an alternative, and an affirmative predecessor keeps its port.
   const localNominalCadence = b.type === "schedule-sign" &&
     (a.repeatSlots === (RepeatFields.Head | RepeatFields.OpenAmount | RepeatFields.MeasuredObject | RepeatFields.ScalarNominal) &&
-      fields === RepeatFields.Cadence || a.repeatSlots === localMeasuredRepeat && fields === RepeatFields.Count &&
+      fields === RepeatFields.Cadence || a.repeatSlots === localMeasuredRepeat() && fields === RepeatFields.Count &&
         start !== undefined && context.clinicalCache.repeatDaughters?.closedSignedFiniteStart === start &&
         (terminal || rightEnd + 1 === context.limit && afterSentenceBoundary(context, rightEnd + 1)));
   if (a.repeatSlots && (repeatRecipient(a.repeatSlots, a.traits) || initial || localNominalCadence || modalCadence || choice && fields === RepeatFields.Cadence) &&
