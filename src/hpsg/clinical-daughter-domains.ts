@@ -1278,16 +1278,23 @@ function sameLocalCondition(modifier: HpsgSign, actual: HpsgSynsem): boolean {
 function clockChoiceNeed(starts: Daughters, members: readonly Administration[], at: number, limit: number) {
   const last = members[members.length - 1], donor = last.antecedent;
   if (!donor || at >= limit || !donor.owner || !donor.daughters.some(d => d.synsem.valence.site?.coding?.code)) return;
-  const need = sole(starts[at], sign => !!sign.synsem.valence.instructionCondition?.prnReading);
+  // Read either registered postfix Need, rather than its language's
+  // surface connector. Only the original Utterance scope may assign it.
+  const need = sole(starts[at], sign => {
+    const condition = sign.synsem.valence.instructionCondition, prn = sign.synsem.valence.prn;
+    if (condition) return !!condition.prnReading?.conditional && !condition.clinicalGuard &&
+      !!condition.predicate && condition.relation === AdviceRelation.When && !condition.alternative;
+    return sign.type === "prn-sign" && !!prn?.enabled && !prn.conditional && !!prn.authoredNeed;
+  });
   const condition = need?.synsem.valence.instructionCondition;
-  if (!need || need.span.end !== limit || !condition?.prnReading?.conditional || condition.clinicalGuard ||
-      !condition.predicate || condition.relation !== AdviceRelation.When || condition.alternative ||
-      condition.sourceStart !== need.tokens[0].sourceStart ||
-      condition.sourceEnd !== need.tokens[need.tokens.length - 1].sourceEnd) return;
+  const range = condition?.prnReading?.sourceRange ?? need?.synsem.valence.prn?.sourceRange;
+  if (!need || !range || !atClauseEnd(starts, need.span.end, limit) ||
+      range.start !== need.tokens[0].sourceStart || range.end !== need.tokens[need.tokens.length - 1].sourceEnd)
+    return;
   for (const { sign } of starts[at] ?? []) {
     if (!sign || sign.warnings?.length || sign.synsem.nonlocal?.scopeRequirements?.length) return;
-    if (sign.type === "connector-sign" && !sign.synsem.cont.coordinationMarker) continue;
-    if (sign.type !== "medication-guard-phrase" || sign.span.end !== limit ||
+    if (sign === need || sign.type === "connector-sign" && !sign.synsem.cont.coordinationMarker) continue;
+    if (!condition || sign.type !== "medication-guard-phrase" || sign.span.end !== need.span.end ||
         sign.synsem.valence.instructionCondition?.relation !== condition.relation) return;
   }
   let found = false;
@@ -2292,7 +2299,7 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
   if ((dated || members.some(m => m.postposed)) && (!independent || !atClauseEnd(starts, at, limit))) return;
   if (!partition && ((phases || relation === "adjacent" && !unify) && at < limit && !fronted && !independent || members[members.length - 1].groupBound)) return;
   // Keep every bracketing when links vary inside one coordination.
-  const clockNeed = markedAmount && sharedAmount && !begin ? clockChoiceNeed(starts, members, at, limit) : undefined;
+  const clockNeed = sharedAmount && !begin ? clockChoiceNeed(starts, members, at, limit) : undefined;
   if (markedAmount && !clockNeed) return;
   if (partition && !clockNeed && members.some((m, i) => m.antecedent || openArgument(m) ||
       m.link === "alternative" && members[i + 1]?.link === "coordination" ||
@@ -4895,12 +4902,19 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
           if (!root) return;
           if (i + 1 < members.length) continue;
           const need = lexical.clockNeed;
-          const scoped = registeredNativeDaughter(utterance, context, root, need);
+          let scoped = registeredNativeDaughter(utterance, context, root, need);
+          if (scoped && scoped.span.end < limit) {
+            const terminal = sole(starts[scoped.span.end], s => s.span.end === limit && terminalDelimiter(s));
+            scoped = terminal && registeredNativeDaughter(utterance, context, scoped, terminal);
+          }
           const body = scoped?.synsem.cont.utterance;
           if (!scoped || scoped.consumedTokenIndices.length !== limit || !body || body.pending ||
               body.members.length !== members.length) return;
           const donor = final.antecedent;
           if (!donor) return;
+          const alternatives = new Set<string>();
+          const choice = body.members[members.indexOf(donor)]?.choice;
+          if (!choice) return;
           for (let k = 0; k < members.length; k++) {
             const source = members[k], actual = body.members[k].synsem;
             const dose = (source.antecedent ?? source).daughters.find(d => d.synsem.head.dose)?.synsem.head.dose;
@@ -4909,9 +4923,12 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
                 !equalStructuredValues(actual.head.schedule?.timeOfDay, when)) return;
             const range = actual.valence.prn?.sourceRange;
             if (source === donor || source.antecedent === donor) {
-              if (range?.start !== tokens[end].sourceStart || range.end !== tokens[limit - 1].sourceEnd ||
-                  !body.members[k].choice) return;
-            } else if (donor.link === "adjacent" && (range || body.members[k].choice)) return;
+              const branch = body.members[k].choice;
+              if (range?.start !== tokens[end].sourceStart || range.end !== tokens[need.span.end - 1].sourceEnd ||
+                  !branch || branch.groupId !== choice.groupId || alternatives.has(branch.branchId)) return;
+              alternatives.add(branch.branchId);
+            } else if ((donor.link === "adjacent" || donor.link === "independent") &&
+                (range || body.members[k].choice)) return;
           }
           return scoped;
         }
