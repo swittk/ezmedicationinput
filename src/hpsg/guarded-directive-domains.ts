@@ -8672,6 +8672,13 @@ function repeatActionSource(sign: HpsgSign, context: HpsgClauseContext): ScalarU
   // separate medication Amount, even when an inner span is a measure.
   const selectedObject = !!span && !numeric && !measured && span.end === end &&
     action.args[0].role === AdviceArgumentRole.Object && directRepeatNominal(action) === action.args[0];
+  // A selected Course does not fill the recurrence port of a bare
+  // Repeat when an exact following recurrence still precedes a real OR.
+  const alternatives = context.clinicalCache.repeatDaughters?.procedureAlternatives;
+  const remainingCadence = adjacent && alternatives && affirmativeSequenceRepeat(action) && action.args.length === 1 &&
+    repeatCourse(action.args[0]) && action.args[0].span?.end === end &&
+    closedCadenceNominalEnd(context, sign.span.end);
+  const courseOnly = remainingCadence && alternatives!.has(remainingCadence);
   const result = repeatState(scalarConstraint(sign.type, signTraits(sign), false, false, !!valence.prn, false,
     cont.clauseKind, 1, owned, false, sign.tokens.length, false), RepeatFields.Head |
       (adjacent ? countedRepeatComplement(action) : 0) |
@@ -8689,7 +8696,8 @@ function repeatActionSource(sign: HpsgSign, context: HpsgClauseContext): ScalarU
           !action.args.length && unmeasuredRepeat(action)) ? RepeatFields.FollowingChoice : 0) |
       (adjacent || unscheduled ? RepeatFields.Antecedent : 0) | (unscheduled ? RepeatFields.Unscheduled : 0) |
       (measured ? RepeatFields.MeasuredObject : 0) | (elapsed ? RepeatFields.Elapsed : selectedTime ? RepeatFields.ScopedTime : 0) |
-      (!action.args.length && unmeasuredRepeat(action) ? RepeatFields.Bare : 0), modalObject ? true : undefined);
+      (courseOnly ? RepeatFields.Bare | RepeatFields.Course :
+        !action.args.length && unmeasuredRepeat(action) ? RepeatFields.Bare : 0), modalObject ? true : undefined);
   return adjacent && selectedObject && proceduralRepeatObject(sign.synsem, action, context) ? qualifiedProceduralRepeat(result) : result;
 }
 
