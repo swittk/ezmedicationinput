@@ -68,3 +68,40 @@ it.each([
     expect(result.map(row => [row.doseAndRate?.[0].doseQuantity?.value, row.additionalInstruction?.map(item => item.text)]))
       .toEqual([[2, ["Take on an empty stomach"]], [1, [water]]]);
 });
+
+it.each([
+  ["Take 2 tablets on an empty stomach with water 30 minutes before breakfast", "Take with water"],
+  ["รับประทาน 2 เม็ด ขณะท้องว่าง พร้อมน้ำ 1 แก้ว ก่อนอาหารเช้า 30 นาที", "Take with น้ำ 1 แก้ว"]
+])("keeps an earlier accompaniment intact when the following Event owns its own measure: %s", (source, water) => {
+  for (const result of rows(source)) {
+    expect(result).toHaveLength(1);
+    expect(result[0].doseAndRate?.[0].doseQuantity?.value).toBe(2);
+    expect(result[0].timing?.repeat).toMatchObject({ when: ["ACM"], offset: 30 });
+    expect(result[0].timing?.repeat?.boundsDuration).toBeUndefined();
+    expect(result[0].additionalInstruction).toMatchObject([{ coding: [{ code: "717154004" }] }, { text: water }]);
+  }
+});
+
+it("does not schedule a time embedded inside a caller's complete material name", () => {
+  const source = "Take 2 tablets on an empty stomach with water 30 minutes before breakfast";
+  const options = { instructionConceptMap: { "water 30 minutes before breakfast": {
+    role: AdviceArgumentRole.Material, code: "clinic-medium", display: "Clinic medium"
+  } } };
+  const parsed = parseSig(source, options);
+  for (const input of [parsed.meta.canonical.course!, structuredClone(toFhirR5Dosages(parsed.fhir, parsed.course)),
+    structuredClone(parsed.fhirNext)]) {
+    const row = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0];
+    expect(row.additionalInstruction?.map(item => item.text)).toContain("Take with Clinic medium");
+    expect(row.timing?.repeat?.offset).toBeUndefined();
+    expect(row.timing?.repeat?.when).toBeUndefined();
+  }
+});
+
+it("does not execute a negated dose when an offset follows the water", () => {
+  const source = "Do not take 2 tablets on an empty stomach with water 30 minutes before breakfast";
+  for (const result of rows(source)) {
+    expect(result[0].doseAndRate).toBeUndefined();
+    expect(result[0].timing?.repeat?.offset).toBeUndefined();
+    expect(result[0].additionalInstruction?.map(item => item.text)).toEqual([source]);
+  }
+});

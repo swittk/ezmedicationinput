@@ -9247,6 +9247,21 @@ function preparedOffsetAt(
   return !resolveMedicationInstructionConcept(sourceFor(parts, mediumStart, measure.next, input), options);
 }
 
+/** The original governed Time and its own registered displacement form
+ * one complete independent Event; a non-temporal nominal does not. */
+function completeMeasuredTimeAt(parts: Lexeme[], start: number, end: number, input: string, options?: ParseOptions): boolean {
+  const context = { tokens: parts, options, limit: end };
+  const leading = eventOffsetQuantityAt(context, start), governor = leading?.next ?? start;
+  if (governor + 1 >= end) return false;
+  const relation = actionArgumentRelation(key(parts[governor]));
+  if (relation !== AdviceRelation.Before && relation !== AdviceRelation.After) return false;
+  const time = governedTimeOperand(parts, governor, end, input, options);
+  if (!time?.event) return false;
+  if (leading) return time.end === end;
+  const trailing = time.end < end ? eventOffsetQuantityAt(context, time.end) : undefined;
+  return trailing?.next === end && licensesTrailingEventOffset(trailing);
+}
+
 
 const ALL_ACTION_TOKENS_AVAILABLE: ReadonlySet<number> = new Set();
 
@@ -10186,6 +10201,28 @@ export function instructionActionLexicalCandidates(
           preparedOffsetAt(parts, accompanimentRelationStart! + 1, index, end, sourceText, options))) {
         end = negativeObject && accompanimentRelationStart === primaryAmount!.end ? primaryAmount!.end : index - 1;
         break;
+      }
+      // A complete positive Action can close on its own governed nominal
+      // before an independent measured Event, in either quantity order.
+      if (primaryAmount?.unit && accompanimentRelationStart !== undefined &&
+          index > accompanimentRelationStart + 1 && !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate &&
+          completeMeasuredTimeAt(parts, index, end, sourceText, options) &&
+          registeredArgumentEnd(parts, index, end, sourceText, options) === index &&
+          registeredArgumentEnd(parts, accompanimentRelationStart + 1, end, sourceText, options, undefined, index) <= index) {
+        const local = buildActionFrame(parts, start, index, argumentStart, sourceText, 0, 0,
+          options, prefix, measuredReference, undefined, elapsed, match, routeEndAt);
+        if (local) {
+          const from = parts[accompanimentRelationStart + 1].sourceStart, through = parts[index - 1].sourceEnd;
+          for (const arg of local.frame.args) {
+            if (arg.relation !== AdviceRelation.With || arg.span?.start !== from || arg.span.end !== through ||
+                (arg.role !== AdviceArgumentRole.Substance && arg.role !== AdviceArgumentRole.Material && arg.role !== AdviceArgumentRole.Object))
+              continue;
+            completedValence = local;
+            end = index;
+            break;
+          }
+          if (completedValence === local) break;
+        }
       }
       // Keep the complete nominal alongside a shorter accompaniment
       // before an independently timed Amount. The same lexical head
