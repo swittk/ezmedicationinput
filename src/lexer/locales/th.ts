@@ -42,7 +42,7 @@ import { LexKind, LexToken } from "../token-types";
 import { intlMedicationWordSegmenter, registerMedicationSurfaceSegmenter, type MedicationSurfaceSegment } from "../surface-segmenter";
 import { declaredDoseUnitAt, DOSE_COMPARATOR_PREFIXES, DOSE_FRACTION_WORDS, DOSE_NUMBER_WORDS, FREQUENCY_NUMBER_WORDS_DATA,
   doseComparatorNumberAt, parseClockAt,
-  ACTION_SEQUENCE_MARKERS, ACTION_COORDINATION_CONNECTORS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA,
+  DIRECTIVES_BY_FIRST, ACTION_SEQUENCE_MARKERS, ACTION_COORDINATION_CONNECTORS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA,
   RANGE_CONNECTORS, INSTRUCTION_DURATION_UNITS, DAYPART_INTERVAL_TOKENS, CLOCK_LEAD_TOKENS } from "../../hpsg/lexical-classes";
 
 
@@ -117,6 +117,8 @@ function phraseSegments(parts: readonly string[]): MedicationSurfaceSegment[] {
   });
 }
 
+const ATTACHED_THAI_NUMERAL = /^([ก-๏]+)([0-9๐-๙]+(?:\.[0-9๐-๙]+)?)$/u;
+
 /** A complete known phrase or a unique cover of registered words can
  * supply the lexical cuts that a general word breaker omits. */
 function lexicalThaiSegmenter(): (text: string, run?: string, offset?: number) => MedicationSurfaceSegment[] {
@@ -167,7 +169,7 @@ function lexicalThaiSegmenter(): (text: string, run?: string, offset?: number) =
   for (const spelling of phrases.keys()) words.delete(spelling);
   let maxLength = 0;
   for (const word of words) maxLength = Math.max(maxLength, word.length);
-  return (text, run, offset = 0) => {
+  function splitWords(text: string, run?: string, offset = 0): MedicationSurfaceSegment[] {
     const exact = calendarMarkerParts.get(text) ?? phrases.get(text);
     if (exact) return phraseSegments(exact);
     const whole = [{ segment: text, index: 0 }];
@@ -200,7 +202,11 @@ function lexicalThaiSegmenter(): (text: string, run?: string, offset?: number) =
     // a noun. Look for a governing lexical item, a list of event times,
     // or the rest of a phrase which began in the preceding segment.
     if (first && (getMedicationInstructionAction(first) || resolveActionRelationSurface(first) ||
-        DOSE_UNIT_CANONICALS.has(first) || ACTION_COORDINATION_CONNECTORS.has(first)) ||
+        DOSE_UNIT_CANONICALS.has(first) || ACTION_COORDINATION_CONNECTORS.has(first) ||
+        ACTION_SEQUENCE_MARKERS.has(first) || DIRECTIVES_BY_FIRST.get(first)?.some(entry => entry.parts.length === 1)) ||
+        !first && LOCALE_PHRASES_BY_FIRST_WORD.get(head)?.some(phrase =>
+          getMedicationInstructionAction(phrase.canonical) &&
+          phrase.parts.every((word, i) => result[i]?.segment === word)) ||
         manipulationWords.has(head) && result.every((part, index) => !index ||
           getMedicationInstructionAction(canonicalLocaleLexeme(part.segment) ?? part.segment)
             ?.activityAliases?.some(alias => alias === part.segment)) ||
@@ -215,6 +221,17 @@ function lexicalThaiSegmenter(): (text: string, run?: string, offset?: number) =
       if (offset >= prefix.length && run.slice(offset - prefix.length, offset) === prefix) return result;
     }
     return whole;
+  }
+
+  return (text, run, offset) => {
+    // A grouped word can end in digits (หยอดตาซ้าย1). Resolve the
+    // words alone, leaving the numeral on the final word until its
+    // unit is known to the quantity reader.
+    const attached = ATTACHED_THAI_NUMERAL.exec(text);
+    if (!attached || words.has(attached[1])) return splitWords(text, run, offset);
+    const parts = splitWords(attached[1], run ?? text, offset);
+    parts[parts.length - 1].segment += attached[2];
+    return parts;
   };
 }
 
@@ -1101,7 +1118,7 @@ function completeThaiNumericEndpoint(
 function splitAttachedThaiNumeral(tokens: LexToken[], index: number, input: string): boolean {
   const token = tokens[index];
   if (token?.kind !== LexKind.Word) return false;
-  const parts = /^([ก-๏]+)([0-9๐-๙]+(?:\.[0-9๐-๙]+)?)$/u.exec(token.original);
+  const parts = ATTACHED_THAI_NUMERAL.exec(token.original);
   if (!parts || !registeredThaiTerm(tokens, index, input, parts[1])) return false;
   const cut = token.sourceStart + parts[1].length;
   tokens.splice(index, 1, fragmentToken(token, input, token.sourceStart, cut),

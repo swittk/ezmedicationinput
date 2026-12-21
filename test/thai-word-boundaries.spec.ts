@@ -100,6 +100,69 @@ it("keeps unknown words intact when their fragments lack a lexical governor", ()
   }
 });
 
+it("leaves trailing digits attached to the final word until a unit is available", () => {
+  for (const segment of [thaiWordSegmenter(), thaiWordSegmenter(text => [{ segment: text, index: 0 }])]) {
+    expect(Array.from(segment("หยอดตาซ้าย๑"))).toEqual([
+      { segment: "หยอด", index: 0 }, { segment: "ตาซ้าย๑", index: 4 }
+    ]);
+    expect(Array.from(segment("ล้างมือ30"))).toEqual([
+      { segment: "ล้าง", index: 0 }, { segment: "มือ30", index: 4 }
+    ]);
+    for (const word of ["น้ำยา5", "น้ำตา5", "ยาซอร์บิกซ์5", "หยอดตากลมๆ5"]) {
+      expect(Array.from(segment(word))).toEqual([{ segment: word, index: 0 }]);
+    }
+  }
+});
+
+it.each([
+  ["หยอดตาขวา๑ หยด ก่อนนอน", "right eye", 1, { anchors: ["HS"] }],
+  ["หยอดตาซ้าย1 หยด วันละ2 ครั้ง", "left eye", 1, { frequency: 2, period: 1, periodUnit: "d" }],
+  ["หยอดตาข้างละ1 หยด วันละ2 ครั้ง", "both eyes", 1, { frequency: 2, period: 1, periodUnit: "d" }],
+  ["หยอดหูขวา3 หยด ก่อนนอน", "right ear", 3, { anchors: ["HS"] }]
+] as const)("preserves the grouped organ, dose and cadence in %s", (source, site, value, recurrence) => {
+  for (const input of views(parseWithWords(source, []))) {
+    const course = importCanonicalCourse(input);
+    expect(course.instruction).toBe(source);
+    expect(course.stages[0].administrations).toMatchObject([{ method: { text: "Instill" }, target: { text: site },
+      amounts: [{ quantity: { unit: "drop", value } }], schedule: { recurrence } }]);
+  }
+});
+
+it.each([
+  ["รับประทานครั้งละ๑ ๑/๒ เม็ด วันละ๒ ครั้ง", 1.5],
+  ["ให้รับประทานครั้งละ1 เม็ด วันละ2 ครั้ง", 1]
+] as const)("recognizes the complete grouped medication verb in %s", (source, value) => {
+  for (const input of views(parseWithWords(source, []))) {
+    expect(importCanonicalCourse(input).stages[0].administrations).toMatchObject([{ method: { text: "Take" },
+      amounts: [{ quantity: { value, unit: "tab" } }], schedule: { recurrence: { frequency: 2, period: 1, periodUnit: "d" } } }]);
+    expect(calculateTotalUnits({ ...query, dosage: input })).toMatchObject({ totalUnits: 14 * value, unit: "tab" });
+  }
+});
+
+it("retains the procedure and the following grouped medication separately", () => {
+  for (const input of views(parseWithWords("รอ5 นาที แล้วหยอดตาซ้าย1 หยด", []))) {
+    const members = [];
+    for (const stage of importCanonicalCourse(input).stages) members.push(...stage.administrations);
+    expect(members).toMatchObject([
+      { syntax: { instructionGraph: { actions: [{ predicate: { lemma: "wait" },
+        args: [{ role: "duration", quantity: { value: 5, unit: "min" } }] }] } } },
+      { method: { text: "Instill" }, target: { text: "left eye" }, amounts: [{ quantity: { value: 1, unit: "drop" } }] }
+    ]);
+  }
+});
+
+it("keeps a grouped Measure verb and the exact decimal source", () => {
+  const source = "ตวงยา๑.๕ มล.";
+  for (const input of views(parseWithWords(source, []))) {
+    const member = importCanonicalCourse(input).stages[0].administrations[0];
+    const amount = member.syntax?.instructionGraph?.actions[0];
+    expect(amount?.predicate.lemma).toBe("measure");
+    expect(amount?.args.find(arg => arg.role === "amount")).toMatchObject({
+      text: "๑.๕ มล", quantity: { value: 1.5, unit: "mL" }, span: { start: 5, end: 11 }
+    });
+  }
+});
+
 it("preserves both daily amounts when a platform joins a unit with a daypart", () => {
   const parsed = parseWithWords("กินครึ่งเม็ดเช้า 1 เม็ดเย็น", ["กิน ครึ่ง เม็ด เช้า", "เม็ดเย็น"]);
   expect(parsed.meta.leftoverText).toBeFalsy();
