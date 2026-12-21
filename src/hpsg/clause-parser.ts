@@ -15133,24 +15133,115 @@ function closedHandlingMethod(context: HpsgClauseContext, starts: LexicalBoundar
   return result;
 }
 
+/** A selected finite, unmeasured, original Object and its own Time. A
+ * preliminary lexical head can name the same frame without filling it. */
+function selectedTimedDirective(sign: HpsgSign, context: HpsgClauseContext) {
+  const { head, valence } = sign.synsem, frame = valence.instructionActions?.[0];
+  const directive = valence.instructionDirectives?.[0], row = valence.instructions?.[0];
+  if (!frame || valence.instructionActions?.length !== 1 || valence.instructionDirectives?.length !== 1 ||
+      directive?.frame !== frame || directive.requiredPolarity || directive.activityForm === "nonfinite" || directive.dependent ||
+      valence.instructionCondition || valence.instructionReferences?.length || valence.instructionConditionAntecedents?.length ||
+      head.dose || head.method || head.schedule || valence.prn || frame.polarity || frame.modality ||
+      frame.force !== AdviceForce.Sequence || frame.span.start !== sign.tokens[0]?.sourceStart ||
+      frame.span.end !== sign.tokens[sign.tokens.length - 1]?.sourceEnd || !selectedDirectiveClosure(sign).closed) return;
+  let object: TextRange | undefined, time: TextRange | undefined;
+  if (frame.args.length !== 2) return;
+  for (const arg of frame.args) {
+    if (arg.role === AdviceArgumentRole.Object && !arg.quantity) object = arg.span;
+    else if (arg.role === AdviceArgumentRole.Time) time = arg.span;
+  }
+  if (!object || !time || object.start < directive.head.end || time.start < object.end || time.end !== frame.span.end) return;
+  if (valence.instructions?.length === 1 && row?.attachment === "independent" &&
+      row.frames?.length === 1 && row.frames[0] === frame) return frame;
+  if (!valence.instructions?.length && directive.head.start === frame.span.start && sourceClosedProcedure(sign, context))
+    return frame;
+}
+
+/** A clause-level predicate can own both selected timed Actions. Its target
+ * must be the actual finite sequence; an unrelated word also licensing a
+ * medication Method does not supply a second dose. */
+function offerScopedTimedSequence(context: HpsgClauseContext, starts: LexicalBoundaries, offer: (sign: HpsgSign) => void): HpsgSign | undefined {
+  const heads = (at: number) => {
+    const values: HpsgSign[] = [];
+    for (const { sign: guard } of starts[at] ?? []) {
+      if (guard?.type !== "medication-guard-phrase" || !guard.synsem.valence.instructionCondition?.predicate ||
+          guard.synsem.valence.instructionCondition.alternative) continue;
+      const separator = sole(starts[guard.span.end], implicitCoordinationDelimiter);
+      const first = separator?.span.end ?? guard.span.end;
+      if (!starts[first]?.some(({ sign }) => sign && selectedTimedDirective(sign, context) &&
+          alignedSequenceLink(starts, sign.span.end))) continue;
+      const lead = separator ? registeredNativeDaughter(UNIFY_ADJACENT, context, guard, separator) : guard;
+      if (lead) values.push(lead);
+    }
+    return values;
+  };
+  const first = heads(0);
+  if (!first.length) return;
+  const marks = authoredSentenceDelimiters(context, starts, true, true) ?? [], operands: HpsgSign[] = [];
+  let at = 0, grounded = true;
+  for (let i = 0; at < context.limit; i++) {
+    const mark = marks[i], end = mark?.span.start ?? context.limit;
+    let selected: HpsgSign | undefined, conflict = false;
+    for (const lead of at ? heads(at) : first) {
+      offerClosedProcedureSequence(context, starts, sign => {
+        if (selected && !equalSynsemMeaning(sign.synsem, selected.synsem)) conflict = true;
+        else if (!selected || sign.score > selected.score) selected = sign;
+      }, lead, end);
+    }
+    if (!selected || conflict) return;
+    if (marks.length && !groundedSentenceRegion(context, starts, at, end, true, true, true, true,
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+      { sign: selected, receives: selectedLocalConnectives(selected) })) grounded = false;
+    operands.push(selected);
+    if (!mark || mark.span.end === context.limit) break;
+    at = mark.span.end;
+  }
+  let result = operands.length === 1 ? operands[0] :
+    joinIndependentOperands(operands.slice(), (a, j, b) => joinMeasuredChoice(context, a, marks[j - 1], b));
+  const terminal = marks[marks.length - 1];
+  if (result && terminal?.span.end === context.limit) result = registeredNativeDaughter(UTTERANCE_RULE, context, result, terminal);
+  if (!result) return;
+  const course = result.synsem.cont.utterance;
+  if (grounded && marks.length && course?.members.length === operands.length &&
+      !course.pending && !course.adjuncts?.length && course.links.length === operands.length - 1) {
+    for (let j = 0; j < operands.length; j++) {
+      const leaf = operands[j], member = course.members[j];
+      const end = j + 1 === operands.length && terminal?.span.end === context.limit ? terminal : leaf;
+      if (!equalSynsemMeaning(member.synsem, leaf.synsem) ||
+          member.sourceRange.start !== leaf.tokens[0].sourceStart ||
+          member.sourceRange.end !== end.tokens[end.tokens.length - 1].sourceEnd) grounded = false;
+      if (j) {
+        const edge = course.links[j - 1], mark = marks[j - 1];
+        if (edge.kind !== "independent" || !edge.implicit || edge.from !== j - 1 || edge.to !== j ||
+            edge.sourceRange.start !== mark.tokens[0].sourceStart ||
+            edge.sourceRange.end !== mark.tokens[mark.tokens.length - 1].sourceEnd) grounded = false;
+      }
+    }
+    if (grounded) return result;
+  }
+  offer(result);
+}
+
 /** A closed procedure can link to another closed directive even when neither
  * supplies a medication. Offer the original marked procedure sequence; its
  * other syntax and any competing attachments remain ordinary chart readings. */
 function offerClosedProcedureSequence(context: HpsgClauseContext, starts: LexicalBoundaries,
-  offer: (sign: HpsgSign) => void) {
-  const { limit } = context;
+  offer: (sign: HpsgSign) => void, predicate?: HpsgSign, limit = context.limit) {
+  const origin = predicate?.span.end ?? 0;
   const marks: (HpsgSign | undefined)[] = [], leaves: HpsgSign[] = [], owners: AdviceFrame[] = [];
-  let from = 0, last: HpsgSign | undefined, measured: HpsgSign | undefined;
+  let from = origin, last: HpsgSign | undefined, measured: HpsgSign | undefined;
   while (from < limit) {
     let selected: HpsgSign | undefined, pendingManner = false;
     const withoutLink = leaves.length > 0 && marks[marks.length - 1] === undefined;
     for (const { sign } of starts[from] ?? []) {
-      if (!sign || sign.synsem.head.schedule) continue;
+      if (!sign || sign.span.end > limit || sign.synsem.head.schedule) continue;
       // A locally measured material is not a free administration Amount:
       // its selected Event and its finite procedure own the same occurrence.
       const localAmount = sign.synsem.head.dose && closedIndependentProcedure(sign, context);
       if (sign.synsem.head.dose && !localAmount) continue;
       const command = independentHandlingCommand(context, sign);
+      const nominalTime = predicate && selectedTimedDirective(sign, context);
+      if (predicate && !nominalTime) continue;
       const localSigned = withoutLink && completeExplicitProhibition(sign) !== undefined;
       // Even without a marker, the next complete signed directive owns its
       // own polarity and is not a complement of this closed handling Method.
@@ -15163,14 +15254,14 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
         }
       if (sign.span.end !== limit && !alignedSequenceLink(starts, sign.span.end) && !followedBySigned &&
           !(command && intrinsicActionDirective(command)?.terminalMethodManner) ||
-          !(command || localAmount || localSigned || sourceClosedProcedure(sign, context) || independentWarningAdvice(sign))) continue;
+          !(nominalTime || command || localAmount || localSigned || sourceClosedProcedure(sign, context) || independentWarningAdvice(sign))) continue;
       const source = command ? closedHandlingMethod(context, starts, sign, command) : sign;
       if (!source) continue;
       if (selected && (selected.span.end !== source.span.end || !equalSynsemMeaning(selected.synsem, source.synsem))) return;
       selected = source;
       pendingManner = !!(followedBySigned || command && intrinsicActionDirective(command)?.terminalMethodManner);
     }
-    selected ??= closedLocalProcedurePrefix(context, starts, from, limit);
+    if (!predicate) selected ??= closedLocalProcedurePrefix(context, starts, from, limit);
     if (!selected || selected.span.end <= from || selected.consumedTokenIndices.length !== selected.span.end - from) return;
     if (selected.synsem.head.dose) {
       if (measured) return;
@@ -15180,6 +15271,7 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
     owners.push(selected.synsem.valence.instructionActions![0]);
     if (selected.span.end === limit) break;
     const edge = alignedSequenceLink(starts, selected.span.end);
+    if (predicate && (!edge || edge.synsem.cont.instructionRelationMarkers?.[0]?.implicit)) return;
     if (!edge) {
       if (!pendingManner) return;
       marks.push(undefined);
@@ -15229,8 +15321,8 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
       return pending && registeredNativeDaughter(UTTERANCE_RULE, context, left, pending);
     });
   } else root = local(leaves, 0);
-  if (!root || root.span.start !== 0 || root.span.end !== (last?.span.start ?? limit) ||
-      root.consumedTokenIndices.length !== root.span.end || !selectedDirectiveClosure(root).closed) return;
+  if (!root || root.span.start !== origin || root.span.end !== (last?.span.start ?? limit) ||
+      root.consumedTokenIndices.length !== root.span.end - origin || !selectedDirectiveClosure(root).closed) return;
   let current = 0;
   for (const member of root.synsem.cont.utterance?.members ?? [root]) {
     const frames = member.synsem.valence.instructionActions;
@@ -15242,6 +15334,16 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
     }
   }
   if (current !== owners.length || measured && root.synsem.head.dose?.actionBinding !== measured.synsem.head.dose?.actionBinding) return;
+  if (predicate) {
+    if (root.synsem.cont.utterance || root.synsem.head.dose || root.synsem.head.schedule || measured) return;
+    root = registeredNativeDaughter(UNIFY_ADJACENT, context, predicate, root);
+    const guards = root?.synsem.valence.instructionConditionAntecedents, guard = guards?.[0];
+    if (!root || guards?.length !== 1 || !guard || guard.predicate !== predicate.synsem.valence.instructionCondition?.predicate ||
+        guard.frames?.length !== owners.length || guard.targetStart !== owners[0].span.start ||
+        guard.targetEnd !== owners[owners.length - 1].span.end) return;
+    for (let i = 0; i < owners.length; i++)
+      if (selectedActionOrigin(guard.frames[i]) !== selectedActionOrigin(owners[i])) return;
+  }
   if (last) root = registeredNativeDaughter(UTTERANCE_RULE, context, root, last);
   if (root) offer(root);
 }
@@ -19024,6 +19126,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       const pair = guardedElapsedSuccessor(context, starts);
       if (pair) return pair;
       offerClosedProcedureSequence(context, starts, offer);
+      const scopedProcedures = offerScopedTimedSequence(context, starts, offer);
+      if (scopedProcedures) return scopedProcedures;
       const warnings = measuredWarningDomains(context, starts, grammar, offer);
       if (warnings) return warnings;
       const mixedDirective = closedMixedDirectiveSequence(context, starts);
