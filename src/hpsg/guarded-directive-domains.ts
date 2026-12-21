@@ -4271,6 +4271,12 @@ function interruptedCourse(value: ScalarUnificationConstraint, state: NonNullabl
   return { ...value, treatmentInterruption: { state, range }, key, countFreeKey: key };
 }
 
+/** Identity of the Amount the original Method still owes, inside its selected Action. */
+export function ownsOpenMeasuredAmount(head: { readonly openAmount?: TextRange; readonly pendingEnd?: number },
+  argument: TextRange, ownerEnd: number): boolean {
+  return head.openAmount?.start === argument.start && head.openAmount.end === argument.end && head.pendingEnd === ownerEnd;
+}
+
 export function scalarUnificationConstraint(sign: HpsgSign, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
   // Only a bare operator has no other selected arguments. A governed Amount
   // or named replacement target must use its own declared daughter ports.
@@ -6308,8 +6314,7 @@ function composeScalarConstraintFields(
       amountOwner.siteHead.span.start !== left.pendingSiteHead.span.start &&
       !selectedArgumentHeads([left.pendingSiteHead])(amountOwner.siteHead)) return;
   const completesMeasuredOwner = openAmount && (amountOwner?.measuredNominal || amountOwner?.indicatedAmount) && !amountOwner.site && !amountOwner.priorComplement &&
-    openAmount.start === amountOwner.argument.start && openAmount.end === amountOwner.argument.end &&
-    left.pendingEnd === amountOwner.end;
+    ownsOpenMeasuredAmount(left, amountOwner.argument, amountOwner.end);
   if (amountOwner?.indicatedAmount && !completesMeasuredOwner) return;
   if (amountOwner && (left.members !== 1 ||
       !(left.traits & SIGN_TRAIT_BITS["administration-head"]) || sourceStart !== amountOwner.start ||

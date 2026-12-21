@@ -25,7 +25,7 @@ import type { ProcedureAtomConstraint, ProcedureMethodConstraint } from "./proce
 import { completedProcedureScope, type ProcedureSequenceConstraint, type ProcedureSequenceMarkerConstraint } from "./procedure-sequence-domains";
 import type { IndependentActionSource, NativeUnificationSource } from "./unification";
 import { orderedRightOperands } from "./selected-operands";
-import { closedAuthoredAdministrationAdjunct, closedAuthoredQualifiedMaterial, boundProcedureAdvice, mannerBeforeSelectedSite, inheritsLocalProcedureScope, independentScopeOperand, timedFollowUp, procedureSequenceHead, hasSelectedQualifiedProduct, markedScheduleObservation, RepeatFields, guardedSequenceAdvice, directCourseResultRange, closedLiteralActionObject, closedInstructionEvent, closedProcedureActionObservation, selectedProcedureStep, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, measuredFollowUpAction, materialActivityAnchor, selectedMaterialActivityAnchor, measuredPreparationRecipient, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, type PreparedUnificationInput, scalarActivityTime, scalarAuthoredEventTime, scalarAuthoredEvent, scalarScopeConstraint, localScalarActionBinding, ownsPredicateNumericOperand, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, localCalendarExclusion } from "./guarded-directive-domains";
+import { ownsOpenMeasuredAmount, closedAuthoredAdministrationAdjunct, closedAuthoredQualifiedMaterial, boundProcedureAdvice, mannerBeforeSelectedSite, inheritsLocalProcedureScope, independentScopeOperand, timedFollowUp, procedureSequenceHead, hasSelectedQualifiedProduct, markedScheduleObservation, RepeatFields, guardedSequenceAdvice, directCourseResultRange, closedLiteralActionObject, closedInstructionEvent, closedProcedureActionObservation, selectedProcedureStep, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, measuredFollowUpAction, materialActivityAnchor, selectedMaterialActivityAnchor, measuredPreparationRecipient, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, type PreparedUnificationInput, scalarActivityTime, scalarAuthoredEventTime, scalarAuthoredEvent, scalarScopeConstraint, localScalarActionBinding, ownsPredicateNumericOperand, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, localCalendarExclusion } from "./guarded-directive-domains";
 import { JoinedVector, SourceCursor, sourceLast, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } from "./evidence-history";
@@ -28124,11 +28124,12 @@ interface DetachedAmountObservation extends HpsgActiveConstraint {
   readonly ownerRange?: TextRange;
   readonly measuredNominal?: TextRange;
   readonly methodHeadEnd?: number;
+  readonly indicatedAmount?: true;
   readonly priorComplementEnd?: number;
   readonly precedingSite?: TextRange;
 }
 
-function detachedAmountObservation(sign: HpsgSign, context?: HpsgClauseContext): DetachedAmountObservation | undefined {
+function detachedAmountObservation(sign: HpsgSign, context?: HpsgClauseContext, indicatedAmount?: true): DetachedAmountObservation | undefined {
   const { head, valence, cont, nonlocal } = sign.synsem;
   const dose = head.dose, binding = dose?.actionBinding, range = binding?.argument.span;
   if (!dose || !binding || !range || binding.argument.role !== AdviceArgumentRole.Amount) return;
@@ -28174,14 +28175,14 @@ function detachedAmountObservation(sign: HpsgSign, context?: HpsgClauseContext):
   const precedingSite = measuredNominal || objectEnd !== undefined ? undefined : measuredSiteBefore(owner, range);
   const priorComplementEnd = objectEnd ?? (measuredNominal || precedingSite ? undefined :
     coveredDoseComplementEnd(owner, binding.argument, context?.tokens[sign.span.start - 1]?.sourceEnd));
-  return { stage: "detached-amount", doseRange: range, literalAmount: value, priorComplementEnd, precedingSite,
+  return { stage: "detached-amount", doseRange: range, literalAmount: value, priorComplementEnd, precedingSite, indicatedAmount,
     interval: intervalKey && interval?.low !== undefined && interval.high !== undefined
       ? { low: interval.low, high: interval.high } : undefined, ownerRange, measuredNominal, methodHeadEnd,
     key: "utterance-detached-amount:" + range.start + ":" + range.end + ":" + (intervalKey ?? comparisonKey ?? preparationKey ?? value) +
       ":" + ownerRange.start + ":" + ownerRange.end + (measuredNominal ?
         ":nominal:" + observed.start + ":" + observed.end + ":" + methodHeadEnd :
         priorComplementEnd !== undefined ? ":complement:" + priorComplementEnd : "") +
-      (precedingSite ? ":site:" + precedingSite.start + ":" + precedingSite.end : "") };
+      (precedingSite ? ":site:" + precedingSite.start + ":" + precedingSite.end : "") + (indicatedAmount ? ":indicated" : "") };
 }
 
 /** The native Event retains its independently selected positions. Its
@@ -28734,6 +28735,10 @@ function boundSelectedAmount(context: HpsgClauseContext, source: ScalarUnificati
       ? left.pendingEnd !== owner.end
       : left.type !== "method-sign" || context.tokens[split - 1]?.sourceEnd !== amount.methodHeadEnd ||
         left.pendingEnd !== undefined && left.pendingEnd !== owner.end) return;
+  } else if (amount.indicatedAmount) {
+    // The Amount binds before its distinct indication. Preserve the original
+    // Method's outstanding endpoint until that same Action's adjunct arrives.
+    if (!ownsOpenMeasuredAmount(left, range, owner.end)) return;
   } else if (left.traits & SIGN_TRAIT_BITS.site) {
     const marker = context.tokens[split - 1], site = amount.precedingSite;
     const measuredLink = site && source.traits & SIGN_TRAIT_BITS.site && marker &&
@@ -28766,7 +28771,7 @@ function boundSelectedAmount(context: HpsgClauseContext, source: ScalarUnificati
  * Action's semantic class. An administration Method therefore keeps its head
  * scope and application field through the original temporal selections. Other
  * Method classes need their actual argument-changing source equation. */
-function currentScalarSource(sign: HpsgSign, context?: HpsgClauseContext): UtteranceScalarSourceCurrent | UtteranceScopePredicateCurrent | null {
+function currentScalarSource(sign: HpsgSign, context?: HpsgClauseContext): UtteranceScalarSourceCurrent | UtteranceScopePredicateCurrent | DetachedAmountObservation | null {
   const preparation = sign.synsem.head.dose?.actionBinding?.preparation &&
     !sign.synsem.head.dose.actionBinding.administration && preparedTransferConstraint(sign);
   const markedSource = markedScheduleObservation(sign, context);
@@ -28775,6 +28780,8 @@ function currentScalarSource(sign: HpsgSign, context?: HpsgClauseContext): Utter
     (scalarScopeConstraint(sign, context?.options, context) ??
       (!independentActionConstraint(sign) ? selectedMaterialActivityAnchor(sign) : undefined));
   if (source?.kind === "scope-predicate") return { stage: "scope-predicate", source, receiving: scalarScopeReceivingRead(sign) };
+  if (source?.kind === "scalar-unification" && source.amountOwner?.indicatedAmount)
+    return detachedAmountObservation(sign, context, true) ?? null;
   // The registered ordered preparation/use has two Actions but only one
   // closed Amount. Keep its ordinary administration receipt available to
   // an exterior phase link without supplying a schedule for that Amount.
