@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseClauseSign } from "../src/parser";
-import { calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, parseSig, projectCanonicalCourse } from "../src/index";
+import { calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, parseSig, projectCanonicalCourse, toFhirR5Dosages } from "../src/index";
 
 describe("selected HPSG administration techniques", () => {
   it.each([
@@ -69,6 +69,32 @@ describe("selected HPSG administration techniques", () => {
         .toMatchObject({ value: 10, unit: "mL" });
       expect(nextDueDoses(input, { from: start, orderedAt: start, timeZone: "UTC", limit: 2 }))
         .toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+    }
+  });
+
+  it.each([
+    ["Swish 10 mL at 08:00 and hold for 30 seconds then swallow", "hold", "swallow", "SWISHSWAL", "2027-01-02T08:00:00+00:00"],
+    ["Swish 10 mL BID then wait 30 seconds then spit out", "wait", "spit", "SWISHSPIT", "2027-01-01T20:00:00+00:00"]
+  ])("keeps the complete technique and independent authored timing across fresh views: %s", (source, middle, terminal, route, secondDue) => {
+    const parsed = parseSig(source);
+    const clone = <T,>(input: T): T => JSON.parse(JSON.stringify(input));
+    const r6 = clone(parsed.fhirNext);
+    const start = "2027-01-01T00:00:00Z";
+    for (const input of [clone(parsed.meta.canonical.course!), clone(toFhirR5Dosages(parsed.fhir, parsed.course)),
+      r6, clone(toFhirR5Dosages(r6))]) {
+      const course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const actual = members[0];
+      expect(actual.amounts?.[0]?.quantity).toMatchObject({ value: 10, unit: "mL" });
+      const graph = actual.syntax!.instructionGraph!;
+      expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["swish", middle, terminal]);
+      expect(graph.actions[1].args).toContainEqual(expect.objectContaining({ role: "duration", quantity: { value: 30, unit: "s" } }));
+      expect(graph.relations).toContainEqual(expect.objectContaining({ kind: "then", fromActionIndex: 1, toActionIndex: 2 }));
+      expect(projectCanonicalCourse(course).fhir[0].route?.coding?.some(c => c.code === route)).toBe(true);
+      expect(nextDueDoses(input, { from: start, orderedAt: start, timeZone: "UTC", limit: 2,
+        frequencyDefaults: { byCode: { BID: ["08:00", "20:00"] } } }))
+        .toEqual(["2027-01-01T08:00:00+00:00", secondDue]);
     }
   });
 

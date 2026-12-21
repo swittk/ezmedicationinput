@@ -523,11 +523,46 @@ function selectedMeasuredRinseTechnique(context: HpsgClauseContext, starts: Inve
   const owner = binding && selectedActionOrigin(binding.frame);
   if (!source || measure?.unit !== "mL" || !owner || !binding || binding.administration ||
       owner.polarity || owner.modality || owner.predicate.lemma !== "swish" ||
-      // An already authored Clock/Course has its own receiving domain.
-      // The raw technique equation alone cannot certify its schedule.
-      source.synsem.head.schedule || owner.args.length !== 1 || owner.args[0] !== binding.argument) return;
+      !owner.args.some(argument => argument === binding.argument)) return;
   const plan = orderedRightOperands(adjacent, context, "port");
   let local = source;
+  // The original lexical preparation may cover the Clock as an
+  // Action Time without selecting an executable schedule. Complete the
+  // actual Amount and timing daughter first, then demand the same clock
+  // through each original physical-part/terminal equation.
+  if (owner.args.length !== 1 || starts[source.span.end]?.some(({ sign }) => sign?.type === "schedule-sign")) {
+    const nominalHead = sole(starts[0], sign => sign.type === "instruction-sign" &&
+      !sign.synsem.head.dose && !sign.synsem.head.schedule &&
+      sign.synsem.valence.instructionActions?.length === 1 &&
+      selectedActionOrigin(sign.synsem.valence.instructionActions[0]) === owner);
+    const amount = nominalHead && sole(starts[nominalHead.span.end], sign => {
+      const span = binding.argument.span;
+      return sign.type === "dose-sign" && !!span && sign.synsem.head.dose?.unit === measure.unit &&
+        sign.tokens[0].sourceStart === span.start && sign.tokens[sign.tokens.length - 1].sourceEnd === span.end;
+    });
+    const measured = amount && plan.combine(nominalHead!, amount);
+    if (!amount || !measured || measured.synsem.head.dose?.actionBinding?.argument !== binding.argument) return;
+    const timing = sole(starts[measured.span.end], sign => {
+      const { head, valence, cont } = sign.synsem, schedule = head.schedule, temporal = valence.temporal;
+      if (sign.type !== "schedule-sign" || !schedule || !temporal || schedule.duration ||
+          schedule.when?.length || schedule.dayOfWeek?.length || schedule.eventAlternatives?.length ||
+          schedule.timingReference || cont.coordinationMarker || valence.prn || valence.instructionCondition ||
+          schedule.sourceRanges?.length !== 1 || schedule.sourceRanges[0].start !== sign.tokens[0].sourceStart ||
+          schedule.sourceRanges[0].end !== sign.tokens[sign.tokens.length - 1].sourceEnd) return false;
+      if (owner.args.length === 1) return !schedule.timeOfDay?.length &&
+        !!temporal.independentCadence && !!schedule.frequency && !!schedule.periodUnit;
+      if (owner.args.length !== 2 || schedule.frequency || schedule.timeOfDay?.length !== 1 ||
+          temporal.clocks?.length !== 1 || temporal.clocks[0].arguments?.length !== 1) return false;
+      const authored = owner.args[0] === binding.argument ? owner.args[1] : owner.args[0];
+      return authored.role === AdviceArgumentRole.Time && !!authored.span &&
+        equalStructuredValues(authored.span, temporal.clocks[0].arguments[0].span);
+    });
+    const scheduled = timing && plan.combine(measured, timing);
+    if (!timing || !scheduled || !ownsPreparedTiming(timing, scheduled.synsem) ||
+        scheduled.synsem.head.dose?.actionBinding?.argument !== binding.argument) return;
+    local = scheduled;
+  } else if (source.synsem.head.schedule) return;
+  const retainedSchedule = local.synsem.head.schedule;
   while (local.span.end < context.limit) {
     const edge = sole(starts[local.span.end], sign => {
       const link = utteranceLink(sign);
@@ -551,6 +586,7 @@ function selectedMeasuredRinseTechnique(context: HpsgClauseContext, starts: Inve
     const technique = next?.synsem.cont.administrationTechnique, action = step?.synsem.valence.instructionActions?.[0];
     const actual = next?.synsem.head.dose?.actionBinding;
     if (!next || !technique || !action || actual?.argument !== binding.argument ||
+        !equalStructuredValues(next.synsem.head.schedule, retainedSchedule) ||
         selectedActionOrigin(technique.head) !== owner ||
         next.synsem.valence.instructionActions?.length !== local.synsem.valence.instructionActions!.length + 1) return;
     if (terminalRinseAction(action)) {
