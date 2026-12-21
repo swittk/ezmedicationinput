@@ -1650,6 +1650,9 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly localAdjunctSlots?: ProhibitionSlot;
   readonly repeatIndication?: "open" | "named";
   readonly localRepeatCourseEnd?: number;
+  /** Ends the selected Site+cadence Repeat before an independently authored peer. */
+  readonly localSiteRepeatEnd?: number;
+  readonly independentSignedPeer?: true;
   /** Registered route of an open signed receiver or its source-complete daughter. */
   readonly signedRouteCode?: RouteCode;
   /** An original governed weekday joined to an individually sourced Clock. */
@@ -5690,6 +5693,13 @@ function selectedProhibitionPeer(sign: HpsgSign, context?: HpsgClauseContext): S
   return { ...selected, key, countFreeKey: key, pendingSignedResult: pendingResult };
 }
 
+function independentBareSignedAction(frame: AdviceFrame): boolean {
+  const semantic = frame.predicate.semanticClass;
+  return frame.polarity === AdvicePolarity.Negate && !frame.args.length &&
+    explicitIndependentDirective(frame) && semantic !== "administration" &&
+    semantic !== "withhold-administration" && semantic !== "repeat" && semantic !== "stop";
+}
+
 function signedExplicitPeer(sign: HpsgSign, context: HpsgClauseContext | undefined,
   scalar?: ScalarUnificationConstraint): ScalarUnificationConstraint | undefined {
   const { head, valence, cont, nonlocal } = sign.synsem;
@@ -5712,9 +5722,10 @@ function signedExplicitPeer(sign: HpsgSign, context: HpsgClauseContext | undefin
   if (frame.polarity === AdvicePolarity.Negate) {
     const owned = completeExplicitProhibition(sign);
     if (owned === undefined) return;
-    return signedAlternativeScope(scalarConstraint(sign.type, signTraits(sign), false, false,
+    const peer = signedAlternativeScope(scalarConstraint(sign.type, signTraits(sign), false, false,
       false, false, cont.clauseKind, 1, owned, false, sign.tokens.length, false, undefined, undefined,
       "target", true), "explicit-peer");
+    return operator === "disjunction" && independentBareSignedAction(frame) ? withIndependentSignedPeer(peer) : peer;
   }
   if (!onlyProcedureFields(head, ["method", "route"]) || head.method && head.method.headClass !== "procedure" ||
       !onlyProcedureFields(valence, ["instructionActions", "instructionDirectives", "instructions"]) ||
@@ -6001,6 +6012,11 @@ function retainRegisteredFollowUp<T extends ScalarUnificationConstraint>(value: 
   if (!followUp || value.followUp) return value;
   const key = value.key + "|registered-follow-up";
   return { ...value, followUp: true, key, countFreeKey: key };
+}
+
+function withIndependentSignedPeer(value: ScalarUnificationConstraint): ScalarUnificationConstraint {
+  const suffix = "|independent-signed-peer";
+  return { ...value, key: value.key + suffix, countFreeKey: value.countFreeKey + suffix, independentSignedPeer: true };
 }
 
 function withDirectiveCoordination(value: ScalarUnificationConstraint,
@@ -6318,7 +6334,8 @@ function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentA
     const marked = retainOriginalCoordinationMarker(
       withDirectiveCoordination(result, signedConjunct(source) ? "marked-target" : "marked-ancillary", operator),
       cue?.kind !== "scope-predicate" ? cue?.originalCoordinationMarker : undefined);
-    const located = source.qualitativeDoseInstruction ? withQualitativeDoseInstruction(marked, source.qualitativeDoseInstruction) : marked;
+    const located = source.qualitativeDoseInstruction ? withQualitativeDoseInstruction(marked, source.qualitativeDoseInstruction) :
+      source.kind === "scalar-unification" && source.independentSignedPeer && operator === "disjunction" ? withIndependentSignedPeer(marked) : marked;
     const positioned = withPositionedWithhold(located, !!source.positionedWithholdTarget);
     const scoped = retainRegisteredFollowUp(source.positionedWithholdAlias ? positionedWithholdAlias(positioned) : positioned, !!source.followUp);
     const advice = retainDeclaredSafetyScope(retainIndependentAdvice(scoped, !!source.independentAdvice), !!source.declaredSafetyScope);
@@ -9177,17 +9194,30 @@ function withRepeatIndication(value: ScalarUnificationConstraint, indication?: S
   return { ...value, key: value.key + suffix, countFreeKey: value.countFreeKey + suffix, repeatIndication: indication };
 }
 
-/** An authored local Repeat Course stays with the already attached Action,
- * not a new medication member. The two original action owners are retained. */
-function attachedIndicatedCourse(source: ScalarUnificationConstraint | GuardedScalarConstraint): number | undefined {
+/** Both terminal continuations use the same closed local Repeat. */
+function attachedLocalRepeat(source: ScalarUnificationConstraint | GuardedScalarConstraint): number | undefined {
   const slots = source.repeatSlots;
   if (slots && slots & RepeatFields.Attached && !(slots & RepeatFields.Peer) &&
-      source.members === 2 && source.scopeOwner && source.localRepeatCourseEnd !== undefined) return slots;
+      source.members === 2 && source.scopeOwner) return slots;
+}
+
+/** A local Course stays with the attached Action, not a new dose. */
+function attachedIndicatedCourse(source: ScalarUnificationConstraint | GuardedScalarConstraint): number | undefined {
+  return source.localRepeatCourseEnd !== undefined ? attachedLocalRepeat(source) : undefined;
 }
 
 function withLocalRepeatCourse(value: ScalarUnificationConstraint, end: number): ScalarUnificationConstraint {
   const key = value.key + "|local-repeat-course:" + end;
   return { ...value, localRepeatCourseEnd: end, key, countFreeKey: key };
+}
+
+function withLocalSiteRepeat(value: ScalarUnificationConstraint, end: number): ScalarUnificationConstraint {
+  const suffix = "|local-site-repeat:" + end;
+  return { ...value, localSiteRepeatEnd: end, key: value.key + suffix, countFreeKey: value.countFreeKey + suffix };
+}
+
+function attachedSiteRepeat(source: ScalarUnificationConstraint | GuardedScalarConstraint): boolean {
+  return source.localSiteRepeatEnd !== undefined && !!attachedLocalRepeat(source);
 }
 
 function repeatState(value: ScalarUnificationConstraint, repeatSlots: number, wholeModalRepeatObject?: true): ScalarUnificationConstraint {
@@ -9411,6 +9441,10 @@ function repeatActionSource(sign: HpsgSign, context: HpsgClauseContext): ScalarU
       (measured ? RepeatFields.MeasuredObject : 0) | (elapsed ? RepeatFields.Elapsed : selectedTime ? RepeatFields.ScopedTime : 0) |
       (courseOnly ? RepeatFields.Bare | RepeatFields.Course :
         !action.args.length && unmeasuredRepeat(action) ? RepeatFields.Bare : 0), modalObject ? true : undefined);
+  if (adjacent && affirmativeSequenceRepeat(action) && !head.dose && !valence.prn &&
+      action.args.length === 2 && action.args[0].role === AdviceArgumentRole.Site && action.args[0].coding?.code &&
+      isCadenceArgument(action.args[1]) && terminalIndependentSignedRepeatPeer(context, sign.span.end))
+    return withLocalSiteRepeat(result, end);
   // The original procedure may stand opposite the Immediate, without
   // inheriting its medication Amount across the disjunction.
   if (adjacent && affirmativeSequenceRepeat(action) && !head.dose) {
@@ -9505,6 +9539,24 @@ function repeatChoiceLink(context: HpsgClauseContext, at: number): boolean {
   return at < context.limit && coordinationConnectorKind(normalizeTokenLower(context.tokens[at])) === "disjunction";
 }
 
+const signedRepeatPeerBoundaries = new WeakMap<HpsgClauseContext, Map<number, boolean>>();
+
+function terminalIndependentSignedRepeatPeer(context: HpsgClauseContext, at: number): boolean {
+  if (at + 1 >= context.limit || !repeatChoiceLink(context, at)) return false;
+  let boundaries = signedRepeatPeerBoundaries.get(context);
+  if (!boundaries) signedRepeatPeerBoundaries.set(context, boundaries = new Map());
+  const known = boundaries.get(at);
+  if (known !== undefined) return known;
+  // This is only an incidence bound from the original signed-peer
+  // authority. The join still consumes the real marker and complete peer.
+  const terminal = afterSentenceBoundary(context, context.limit) ? context.limit - 1 : context.limit;
+  const end = context.tokens[terminal - 1].sourceEnd;
+  const found = framesStartingAt(context, context.tokens[at + 1].sourceStart).some(frame =>
+    frame.span.end === end && independentBareSignedAction(frame));
+  boundaries.set(at, found);
+  return found;
+}
+
 function localRepeatClock(context: HpsgClauseContext, start: number): { end: number; identity: string } | undefined {
   let selected: { end: number; identity: string } | undefined;
   for (const clock of governedClocksAt(context, start)) {
@@ -9526,7 +9578,8 @@ function terminalRepeatCount(context: HpsgClauseContext, at: number): boolean {
   return !!cap && !cap.period && cap.headStart + cap.tokens.length === context.limit;
 }
 
-function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, context: HpsgClauseContext, rightEnd: number, start?: number): ScalarUnificationConstraint | GuardedScalarConstraint | undefined {
+function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, context: HpsgClauseContext, rightEnd: number,
+  start?: number, split?: number): ScalarUnificationConstraint | GuardedScalarConstraint | undefined {
   const end = context.tokens[rightEnd - 1].sourceEnd, terminal = rightEnd === context.limit;
   const fronted = a.kind === "scope-predicate";
   const predicate = fronted ? a : b;
@@ -9608,8 +9661,9 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
       const marked = repeatState(scalarConstraint("head-marker-phrase", b.traits | SIGN_TRAIT_BITS.marked,
         false, false, b.prn, false, b.clause, b.members, a.owned + b.owned, false, width + b.sourceWidth, false),
         b.repeatSlots | RepeatFields.Marked | (sequence ? RepeatFields.Sequence : 0), b.wholeModalRepeatObject);
-      const receipt = b.localRepeatCourseEnd ? withLocalRepeatCourse(marked, b.localRepeatCourseEnd) : marked;
-      return closedSignedEarly ? signedBareRepeatState(receipt, "marked") : receipt;
+      const receipt = b.localRepeatCourseEnd !== undefined ? withLocalRepeatCourse(marked, b.localRepeatCourseEnd) : marked;
+      if (closedSignedEarly) return signedBareRepeatState(receipt, "marked");
+      return b.localSiteRepeatEnd !== undefined ? withLocalSiteRepeat(receipt, b.localSiteRepeatEnd) : receipt;
     }
   }
   if (a.kind !== "scalar-unification" && a.kind !== "guarded-scalar") return;
@@ -9626,6 +9680,21 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
     return { ...course, elapsedClosed: true, key, countFreeKey: key };
   }
   if (a.repeatSlots && a.repeatSlots & RepeatFields.Peer) return;
+  // The completed Repeat keeps the Immediate above the authored OR.
+  // Its signed peer cannot become the Repeat's dose or borrow its Site.
+  if (a.repeatSlots && attachedSiteRepeat(a) && split !== undefined &&
+      a.localSiteRepeatEnd === context.tokens[split - 1].sourceEnd &&
+      b.kind === "scalar-unification" && b.independentSignedPeer &&
+      b.originalCoordinationMarker?.sourceRange?.start === context.tokens[split].sourceStart &&
+      b.directiveCoordination === "marked-target" && b.pendingActionOperator === "disjunction" &&
+      b.members === 1 && b.signedNegative && !b.positionedWithholdTarget && !b.followUp &&
+      (terminal || rightEnd + 1 === context.limit && afterSentenceBoundary(context, rightEnd + 1))) {
+    const schema = selectSchema(a.traits, b.traits | SIGN_TRAIT_BITS["marked-action"], undefined, undefined, false);
+    if (schema?.construction.operation !== "coordinate-actions") return;
+    return repeatState(scalarConstraint(schema, (a.traits | b.traits) & ~SIGN_TRAIT_BITS.marked,
+      a.route, a.schedule, a.prn, a.cycle, a.clause, a.members + b.members,
+      a.owned + b.owned, true, a.sourceWidth + b.sourceWidth, false), a.repeatSlots | RepeatFields.Peer);
+  }
   // Preserve the original composite temporal daughter when its own
   // Manner closes it. The registered complement, not this port, selects
   // whether the complete Time belongs to the Repeat or an administration.
@@ -9858,8 +9927,9 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
       a.traits | b.traits, a.route, !!a.immediate || !!markedModalObject && a.schedule || a.prn && !!(b.repeatSlots & RepeatFields.Cadence), a.prn, false,
       a.clause, a.members + b.members, a.owned + b.owned, true, a.sourceWidth + b.sourceWidth, false),
       RepeatFields.Attached | (b.repeatSlots & RepeatFields.Peer) | (sequence ? RepeatFields.Sequence : 0));
-    return a.immediate && b.repeatSlots & RepeatFields.Need && b.localRepeatCourseEnd
+    const local = a.immediate && b.repeatSlots & RepeatFields.Need && b.localRepeatCourseEnd !== undefined
       ? withLocalRepeatCourse(attached, b.localRepeatCourseEnd) : attached;
+    return a.immediate && b.localSiteRepeatEnd !== undefined ? withLocalSiteRepeat(local, b.localSiteRepeatEnd) : local;
   }
 }
 
@@ -10587,9 +10657,10 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
   };
   function repeatRoles(state: ScalarUnificationConstraint | GuardedScalarConstraint, slots: number) {
     return {
-      left: attachedIndicatedCourse(state) ? ScheduledDirectiveRecipient : state.pendingMeasuredNeedChoice ? RepeatModifier :
+      left: (attachedIndicatedCourse(state) ? ScheduledDirectiveRecipient : 0) |
+        (attachedSiteRepeat(state) ? DirectiveConjunctLeft : 0) || (state.pendingMeasuredNeedChoice ? RepeatModifier :
         slots === RepeatFields.SelectAmount || slots === standaloneElapsedNominal || slots === RepeatFields.Measured ||
-        slots & RepeatFields.Head && !(slots & RepeatFields.Marked) ? RepeatModifier | DirectiveConjunctLeft : 0,
+        slots & RepeatFields.Head && !(slots & RepeatFields.Marked) ? RepeatModifier | DirectiveConjunctLeft : 0),
       right: !(slots & RepeatFields.Head) ? 0 : slots & RepeatFields.Marked
             ? RepeatAnchor | (completeModalObjectRepeat(state, slots) || closedWarningSequel(state) ? ScheduledDirectiveRecipient : 0)
             : RepeatMarker | (closedWarningSequel(state) ? ScheduledDirectiveRecipient : 0) | (elapsedRepeatPeer(state) ? DirectiveMarkerFromRight : 0) |
@@ -11367,7 +11438,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             a.repeatNominal.end === b.repeatNominal.end &&
             !b.members && b.schedule && !b.prn && !b.directiveScope)
           return composeScalarUnificationConstraint(a, b, context.tokens[start].sourceStart, context.tokens[end - 1].sourceEnd);
-        return repeatJoin(a, b, context, end, start);
+        return repeatJoin(a, b, context, end, start, _split);
       }
       if (a.kind === "scope-predicate" && a.clinical && a.marked && b.kind === "procedure-action") {
         const target = scalarConstraint("instruction-sign", b.scopeTraits, false, false, false, false,
