@@ -730,6 +730,15 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
       addEdge(partition, node.edges[partition.through]);
     return partition;
   }
+  // Rows and groups publish append-only postings. Until every member
+  // names this original edge there is no paired tuple, hence no cursor
+  // or child dependency to retain. The missing member's own subscription
+  // queues the edge again on publication, starting with the full first cut.
+  function hasSourceArms(fact: QueryJointFact, edge: ConstraintEdge): boolean {
+    for (const group of fact.groups) if (!group.edges.has(edge)) return false;
+    for (const row of fact.rows) if (!row.arms.has(edge)) return false;
+    return true;
+  }
   /** Each new arm tuple is visited once. The first newly appended axis
    * separates disjoint delta rectangles; earlier axes use their old extent.
    * Retrying a changed child conjunction is owned by its exact paired record. */
@@ -742,7 +751,7 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
     }
     const arms: ConstraintQueryArm[][] = [], before: number[] = [], ends: number[] = [];
     for (let i = 0; i < rows.length; i++) {
-      const values = rows[i].arms.get(edge) ?? [];
+      const values = rows[i].arms.get(edge)!;
       arms.push(values); before.push(through[i] ?? 0); ends.push(values.length);
       through[i] = values.length;
     }
@@ -960,11 +969,9 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
       // result. A new arm does not revisit the previous arm-product prefix.
       for (const edge of fact!.pending) {
         fact!.pending.delete(edge); stats.jointEdgeVisits++;
-        let included = true;
-        for (const group of groups) if (!group.edges.has(edge)) { included = false; break; }
-        if (!included) continue;
         let state = fact!.edges.get(edge);
         if (!state) {
+          if (!hasSourceArms(fact!, edge)) continue;
           state = { through: [], pending: new Set(), pairs: new Map() };
           fact!.edges.set(edge, state);
         }
@@ -1062,7 +1069,7 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
   }
   function readDomain(slot: QueryDomainSlot): ConstraintQueryDomain {
     if (!slot.dirty) return slot.current!;
-    const rows = slot.fact.rows, node = slot.fact.node, modes = slot.fact.modes, groups = slot.fact.groups;
+    const rows = slot.fact.rows, node = slot.fact.node, modes = slot.fact.modes;
     const revision = slot.revision + 1;
     let changed = !slot.current;
     // One original source index is admitted once. Snapshots capture only
@@ -1091,11 +1098,9 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
     }
     for (const edge of slot.pending) {
       slot.pending.delete(edge); stats.domainEdgeVisits++;
-      let included = true;
-      for (const group of groups) if (!group.edges.has(edge)) { included = false; break; }
-      if (!included) continue;
       let bucket = slot.buckets.get(edge);
       if (!bucket) {
+        if (!hasSourceArms(slot.fact, edge)) continue;
         bucket = { through: [], pending: new Set(), pairs: new Map(), entries: [], cuts: [], eligible: false };
         slot.buckets.set(edge, bucket);
       }

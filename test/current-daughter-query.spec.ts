@@ -184,6 +184,30 @@ it("excludes a disjoint unknown branch before propagating an unsupported query",
     expect(q.relation.accepts(result.rows[0], proof)).toBe(proof.left!.leafChoice === 0);
 });
 
+it("starts the first correlated cut only when the same edge has every row", () => {
+  const f = fixture(), even = view(true).relation, high = view();
+  high.query.classify = value => ({ key: String(Number(value.sign!.synsem.head.dose!.value) >> 1) });
+  const zero = f.leaf(1, [0]), end = f.leaf(2, [0]);
+  const child = f.join(f.leaf(0, [0]), zero), parent = f.join(child, end);
+  const other = f.join(f.join(f.leaf(0, [3]), zero), end).edges[0];
+  other.mother = parent; parent.edges.push(other);
+  const rows = [even.rows(parent).keys.get("0")!, high.relation.rows(parent).keys.get("1")!];
+  const delta = vi.spyOn(nativeCombinationStrategies.correlatedArmDelta, "run");
+  try {
+    expect(even.intersects(rows)).toBe(false);
+    const empty = even.domain(rows);
+    expect(delta).not.toHaveBeenCalled();
+    const added = f.join(f.leaf(0, [2]), zero).edges[0];
+    added.mother = child; child.edges.push(added);
+    even.sourceEdge(child); high.relation.sourceEdge(child);
+    expect(even.intersects(rows)).toBe(true);
+    const current = even.domain(rows);
+    expect(Array.from(current.originalEdges())).toEqual([parent.edges[0]]);
+    expect(Array.from(empty.originalEdges())).toEqual([]);
+    expect(Array.from(current.daughters(parent.edges[0]))).toHaveLength(1);
+  } finally { delta.mockRestore(); }
+});
+
 it("reopens an empty cross-query intersection on its actual new joint support", () => {
   const f = fixture(), zero = f.leaf(1, [0]);
   const source = f.join(f.leaf(0, [0]), zero);
