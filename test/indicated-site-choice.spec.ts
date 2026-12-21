@@ -68,3 +68,20 @@ it("leaves a single trailing indication available to the whole choice", () => {
     expect(members.map(m => [m.target?.text, !!m.asNeeded])).toEqual([["wound", true], ["scalp", true]]);
   }
 });
+
+it.each([
+  ["Apply to the wound after use if needed", "wound", "after"],
+  ["Apply to the scalp before use as needed", "scalp", "before"]
+] as const)("selects the actual temporal Activity and separate local Need in %s", (source, site, relation) => {
+  const parsed = parseSig(source, { locale: "en" });
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+    const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+    expect(members).toHaveLength(1);
+    const member = members[0];
+    expect(member.target?.text).toBe(site);
+    expect(member.amounts ?? []).toEqual([]);
+    expect(member.asNeeded).toBe(true);
+    expect(member.schedule?.recurrence?.activityTiming).toMatchObject([{ relation, activity: { text: "use" } }]);
+  }
+});

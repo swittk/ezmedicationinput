@@ -10226,6 +10226,93 @@ function localActivity(starts: LexicalBoundaries, start: number) {
   if (value?.nominal.temporalActivity && value.event.timing && !value.event.owner) return value;
 }
 
+/** An authored Need closes the same Site and directional Activity
+ * already selected by this application, before an external OR can act. */
+function localSiteActivityNeed(context: HpsgClauseContext, starts: LexicalBoundaries, at: number) {
+  const method = sole(starts[at], s => s.type === "method-sign" && !!s.synsem.head.method?.applicationVerb);
+  const authored = method?.synsem.valence.instructionActions?.[0];
+  const target = authored?.args.find(arg => arg.role === AdviceArgumentRole.Site)?.span;
+  const site = method && target && sole(starts[method.span.end], s => {
+    const value = s.synsem.valence.site;
+    return s.type === "site-sign" && !!value?.range && value.range.start >= target.start &&
+      value.range.end === target.end && !value.coordination && !value.restrictions?.length &&
+      !value.actionOwner && !s.synsem.head.schedule;
+  });
+  const activity = site && localActivity(starts, site.span.end);
+  const event = activity?.event;
+  if (!method || !site || !activity || !event || event.daughters.length !== 1 ||
+      event.daughters[0].nominal.actionSynsem || event.alternativeDaughters ||
+      !(event.daughters[0].relation === AdviceRelation.Before || event.daughters[0].relation === AdviceRelation.After)) return;
+  const owner = method.synsem.valence.instructionActions?.[0];
+  if (!owner || owner.polarity || owner.modality || !selectedActionOwnsMethod(owner, method.synsem.head.method!)) return;
+  const original = (left: HpsgSign, right: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, left, right);
+  const located = original(method, site), positioned = located && original(located, activity.phrase);
+  if (!positioned || !positioned.synsem.head.schedule?.activityTiming?.length || positioned.synsem.head.dose ||
+      positioned.synsem.valence.prn || positioned.synsem.valence.site?.range !== located?.synsem.valence.site?.range) return;
+  const onset = positioned.span.end;
+  let result: HpsgSign | undefined;
+  for (const { sign } of starts[onset] ?? []) {
+    if (!sign || sign.type !== "prn-sign" && sign.type !== "medication-guard-phrase") continue;
+    const edge = sole(starts[sign.span.end], s => s.span.end === context.limit && terminalDelimiter(s) ||
+      s.type === "connector-sign" && s.synsem.cont.coordinationMarker?.coordination === "disjunction" &&
+      !s.synsem.cont.coordinationMarker.implicit && !!starts[s.span.end]?.some(({sign: leaf}) => leaf?.type === "method-sign"));
+    if (sign.span.end !== context.limit && !edge) continue;
+    const selected = original(positioned, sign), sem = selected?.synsem;
+    const prn = sem?.valence.prn, frame = sem?.valence.instructionActions?.[0];
+    if (!selected || !sem || !frame || sem.valence.instructionActions?.length !== 1 ||
+        !prn?.enabled || prn.sourceRange?.start !== context.tokens[onset].sourceStart ||
+        prn.sourceRange.end !== context.tokens[sign.span.end - 1].sourceEnd ||
+        selectedActionOrigin(frame) !== selectedActionOrigin(owner) || sem.head.dose ||
+        sem.valence.site?.range !== positioned.synsem.valence.site?.range ||
+        !equalStructuredValues(sem.head.schedule, positioned.synsem.head.schedule) ||
+        selected.consumedTokenIndices.length !== sign.span.end - at) continue;
+    if (result && !equalSynsemMeaning(result.synsem, selected.synsem)) return;
+    result = selected;
+  }
+  return result;
+}
+
+function independentlyIndicatedSites(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const branches: HpsgSign[] = [], marks: HpsgSign[] = [];
+  let end = 0, terminal: HpsgSign | undefined;
+  while (end < context.limit) {
+    const local = localSiteActivityNeed(context, starts, end);
+    if (!local) return;
+    branches.push(local);
+    end = local.span.end;
+    if (end === context.limit) break;
+    terminal = sole(starts[end], s => s.span.end === context.limit && terminalDelimiter(s));
+    if (terminal) break;
+    const marker = sole(starts[end], s => s.type === "connector-sign" &&
+      s.synsem.cont.coordinationMarker?.coordination === "disjunction" && !s.synsem.cont.coordinationMarker.implicit);
+    if (!marker) return;
+    marks.push(marker);
+    end = marker.span.end;
+  }
+  if (!branches.length || branches.length !== marks.length + 1) return;
+  const join = (a: HpsgSign, b: HpsgSign) => registeredNativeDaughter(UTTERANCE_RULE, context, a, b);
+  const body = branches.length === 1 ? branches[0] : joinIndependentOperands(branches.slice(), (a, at, b) => {
+    const marked = join(marks[at - 1], b);
+    return marked && join(a, marked);
+  });
+  const full = body && terminal ? join(body, terminal) : body;
+  const members = full?.synsem.cont.utterance?.members;
+  if (!full || full.span.start !== 0 || full.span.end !== context.limit ||
+      full.consumedTokenIndices.length !== context.limit) return;
+  if (branches.length === 1 && !members) return full;
+  const group = members?.[0]?.choice?.groupId;
+  if (!group || members?.length !== branches.length ||
+      new Set(members.map(member => member.choice?.branchId)).size !== branches.length) return;
+  for (let i = 0; i < branches.length; i++) {
+    const kept = members[i], original = branches[i].synsem;
+    if (kept.choice?.groupId !== group || kept.synsem.head.dose ||
+        !equalStructuredValues(kept.synsem.valence.site, original.valence.site) ||
+        !equalStructuredValues(kept.synsem.valence.prn, original.valence.prn) ||
+        !equalStructuredValues(kept.synsem.head.schedule, original.head.schedule)) return;
+  }
+  return full;
+}
+
 function separateOvertArgumentOwners(context: HpsgClauseContext, starts: LexicalBoundaries,
   joint?: "choice" | "additive", nativeScopeConsumption = false) {
   const inventory = prepareInstructionCandidates(context).actions;
@@ -21902,6 +21989,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (scopedAdvice) offer(scopedAdvice);
       const recommendations = measuredRegimenRecommendations(context, starts);
       if (recommendations) return recommendations;
+      const indicatedSites = independentlyIndicatedSites(context, starts);
+      if (indicatedSites) return indicatedSites;
       const application = closedMannerApplication(context, starts);
       if (application) return application;
       const localGuard = offerScopedPositionConjuncts(context, starts, offer);
