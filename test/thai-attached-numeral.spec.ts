@@ -20,6 +20,8 @@ it.each([
   ["รอ๕ นาที", "wait", "๕ นาที", { value: 5, unit: "min" }],
   ["รอ5นาที", "wait", "5นาที", { value: 5, unit: "min" }],
   ["Wait 5 minutes", "wait", "5 minutes", { value: 5, unit: "min" }],
+  ["รอ๕ถึง๑๐ นาที", "wait", "๕ถึง๑๐ นาที", { range: { low: 5, high: 10 }, unit: "min" }],
+  ["Wait 5 to 10 minutes", "wait", "5 to 10 minutes", { range: { low: 5, high: 10 }, unit: "min" }],
   ["รอ5-10 นาที", "wait", "5-10 นาที", { range: { low: 5, high: 10 }, unit: "min" }],
   ["ทิ้งไว้5 นาที", "leave", "5 นาที", { value: 5, unit: "min" }],
   ["Leave for 5 minutes", "leave", "5 minutes", { value: 5, unit: "min" }],
@@ -92,6 +94,10 @@ it("keeps the whole measured volume on Measure", () => {
 });
 
 it.each([
+  ["รับประทาน1/2ถึง2 เม็ด ก่อนนอน", 0.5, 2],
+  ["รับประทาน1 1/2 ถึง2 เม็ด ก่อนนอน", 1.5, 2],
+  ["รับประทาน๑ถึง๒ ๑/๒ เม็ด ก่อนนอน", 1, 2.5],
+  ["รับประทาน๑/๒ถึง๓/๔ เม็ด ก่อนนอน", 0.5, 0.75],
   ["รับประทาน๑/๒-๑ เม็ด ก่อนนอน", 0.5, 1],
   ["รับประทาน1/2 ถึง 3/4 เม็ด ก่อนนอน", 0.5, 0.75],
   ["รับประทาน1-1 1/2 เม็ด ก่อนนอน", 1, 1.5],
@@ -358,3 +364,33 @@ it.each(["น้ำเกลือ0.9%", "น้ำเกลือ 0.9%"])("keep
     expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
   }
 });
+
+it.each([
+  "หยอดตาซ้าย1ถึง2 หยด ทุก6ถึง8 ชั่วโมง นาน5ถึง7 วัน",
+  "Instill 1 to 2 drops in the left eye every 6 to 8 hours for 5 to 7 days",
+])("retains each range with its original unit in %s", source => {
+  for (const { members } of readings(source)) {
+    expect(members).toMatchObject([{
+      method: { text: "Instill" }, target: { text: "left eye" },
+      amounts: [{ range: { low: { value: 1, unit: "drop" }, high: { value: 2, unit: "drop" } } }],
+      schedule: { recurrence: { period: 6, periodMax: 8, periodUnit: "h",
+        courseLengthRange: { low: { value: 5 }, high: { value: 7 } } } }
+    }]);
+    const bounds = members[0].schedule?.recurrence?.courseLengthRange;
+    expect(bounds?.low?.code ?? bounds?.low?.unit).toBe("d");
+    expect(bounds?.high?.code ?? bounds?.high?.unit).toBe("d");
+  }
+});
+
+it.each(["รุ่น1ถึง2 เม็ด", "รอ5ถึง10 หมายเลข", "รอถึง5 นาที"])(
+  "does not create a measured range from %s", source => {
+    const tokens = lexInput(source);
+    expect(tokens.some(t => t.original === "ถึง")).toBe(false);
+    const parsed = parseSig(source);
+    for (const stage of parsed.meta.canonical.course!.stages) for (const a of stage.administrations) {
+      expect(a.amounts?.some(v => v.range)).not.toBe(true);
+      for (const action of a.syntax?.instructionGraph?.actions ?? [])
+        expect(action.args.some(arg => arg.quantity?.range)).toBe(false);
+    }
+  }
+);

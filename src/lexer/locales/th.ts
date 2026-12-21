@@ -435,6 +435,34 @@ function thaiSlashStartBefore(tokens: readonly LexToken[], end: number): number 
   return undefined;
 }
 
+// A Thai range word can share a token with either or both numbers.
+// Keep the original head attached until the existing endpoint reader
+// verifies it. A bare relation (จนถึง5) is not a numeric boundary.
+const thaiRangeWords = Array.from(RANGE_CONNECTORS).filter(word => /^[ก-๏]+$/u.test(word));
+
+function separateThaiRangeWord(tokens: LexToken[], index: number, input: string): number {
+  const token = tokens[index];
+  if (token?.kind !== LexKind.Word) return 0;
+  for (const connector of thaiRangeWords) {
+    const at = token.original.indexOf(connector);
+    if (at < 0 || token.original === connector) continue;
+    const start = token.sourceStart + at, end = start + connector.length;
+    const left = at ? fragmentToken(token, input, token.sourceStart, start) : tokens[index - 1];
+    const right = end < token.sourceEnd ? fragmentToken(token, input, end, token.sourceEnd) : tokens[index + 1];
+    if (!left || right?.kind !== LexKind.Number) continue;
+    if (left.kind !== LexKind.Number) {
+      const attached = ATTACHED_THAI_NUMERAL.exec(left.original);
+      if (!attached || !registeredThaiTerm(tokens, at ? index : index - 1, input, attached[1])) continue;
+    }
+    const pieces = [fragmentToken(token, input, start, end)];
+    if (at) pieces.unshift(left);
+    if (end < token.sourceEnd) pieces.push(right);
+    tokens.splice(index, 1, ...pieces);
+    return pieces.length - 1;
+  }
+  return 0;
+}
+
 /** Fold only the newly emitted numeric daughters. A fraction waits for its
  * clinical unit, so date-shaped slash runs keep their source boundaries. */
 function appendThaiQuantityToken(result: LexToken[], token: LexToken, input: string): void {
@@ -479,23 +507,39 @@ function appendThaiQuantityToken(result: LexToken[], token: LexToken, input: str
     return;
   }
   else {
-    const directStart = thaiSlashStartBefore(result, end - 1);
-    const upper = directStart ?? end - 2;
+    const slash = thaiSlashStartBefore(result, end - 1);
+    // A fused lower denominator + connector + upper number is not a final
+    // fraction. Expose the range first; each endpoint then owns its slash.
+    const directStart = slash !== undefined && result[end - 2]?.kind === LexKind.Word &&
+      thaiRangeWords.some(word => result[end - 2].original.includes(word)) ? undefined : slash;
+    let upper = directStart ?? end - 2;
     const fraction = directStart !== undefined || result[upper]?.fractionNumeral;
     // Only a preceding cardinal makes the final fraction part of a mixed
     // endpoint. An immediately preceding connector belongs to the range.
-    const rangeIndex = fraction && result[upper - 1]?.kind === LexKind.Number ? upper - 2 : upper - 1;
+    let rangeIndex = fraction && result[upper - 1]?.kind === LexKind.Number ? upper - 2 : upper - 1;
     const range = result[rangeIndex];
-    const hasRange = range && RANGE_CONNECTORS.has(range.canonical ?? range.lower);
+    let hasRange = range && RANGE_CONNECTORS.has(range.canonical ?? range.lower);
     if (!fraction && !hasRange) {
       const word = result[upper];
-      if (word?.kind !== LexKind.Word || !/[0-9๐-๙]$/u.test(word.original)) return;
+      if (word?.kind === LexKind.Number) {
+        if (range?.kind !== LexKind.Word || !thaiRangeWords.some(c => range.original.endsWith(c))) return;
+      } else if (word?.kind !== LexKind.Word || !/[0-9๐-๙]$/u.test(word.original)) return;
     }
     const unit = normalizeUnit(token.canonical ?? token.lower) ?? canonicalLocaleLexeme(token.lower) ?? token.lower;
     if (!isClinicalNumericUnit(unit)) return;
+    let unitIndex = end - 1;
+    if (!hasRange) {
+      const added = separateThaiRangeWord(result, upper, input) || separateThaiRangeWord(result, rangeIndex, input);
+      if (added) {
+        unitIndex += added;
+        upper += added;
+        rangeIndex = fraction && result[upper - 1]?.kind === LexKind.Number ? upper - 2 : upper - 1;
+        hasRange = true;
+      }
+    }
     // Complete the right endpoint first so the connector's index stays valid.
     const doseUnit = DOSE_UNIT_CANONICALS.has(unit.toLowerCase());
-    if (!hasRange || fraction) completeThaiNumericEndpoint(result, upper, end - 1, input, doseUnit);
+    if (!hasRange || fraction) completeThaiNumericEndpoint(result, upper, unitIndex, input, doseUnit);
     if (hasRange && result[rangeIndex + 1]?.kind === LexKind.Number) {
       const lower = thaiSlashStartBefore(result, rangeIndex);
       if (lower === undefined || doseUnit)
