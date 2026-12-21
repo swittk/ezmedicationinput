@@ -14839,6 +14839,30 @@ function groundedMeasuredLimit(context: HpsgClauseContext, starts: LexicalBounda
   return terminal && result ? registeredNativeDaughter(UTTERANCE_RULE, context, result, terminal) : result;
 }
 
+/** The non-executable bound remains one original instruction. Close it
+ * over the preceding actual dose (and only that dose's local schedule). */
+function measuredWithUnresolvedCeiling(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number) {
+  const limits = context.clinicalCache.unresolvedQuantityCeilings;
+  if (!limits) return;
+  const terminal = end === context.limit && sole(starts[end - 1], s => s.span.end === end && terminalDelimiter(s));
+  const through = terminal ? terminal.span.start : end, note = limits.get(through);
+  if (!note || note.span.start <= start + 2 ||
+      !starts[note.span.start]?.some(e => e.sign === note)) return;
+  const frame = independentSuccessor(starts, start), dose = frame && selectedMeasure(starts, start, frame);
+  const method = starts[start]?.[0].sign, amount = dose?.synsem.head.dose?.actionBinding?.argument;
+  const marker = sole(starts[note.span.start - 1], s => s.type === "connector-sign" && s.span.end === note.span.start &&
+    s.synsem.cont.coordinationMarker?.coordination === "conjunction");
+  if (!frame || !dose || !method || !amount || !marker || dose.span.end > marker.span.start) return;
+  const measured = registeredNativeDaughter(UNIFY_ADJACENT, context, method, dose);
+  const host = measured && completeLocalSchedule(context, starts, measured, marker.span.start, true);
+  const marked = host && registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, marker, note);
+  const result = host && marked && registeredNativeDaughter(UNIFY_ADJACENT, context, host, marked);
+  if (!result || result.synsem.head.dose?.actionBinding?.argument !== amount || result.synsem.cont.utterance ||
+      result.synsem.valence.instructions?.length !== 1 || result.synsem.valence.instructions[0] !== note.synsem.valence.instructions?.[0] ||
+      result.consumedTokenIndices.length !== through - start || !groundedSentenceRegion(context, starts, start, through, true, true, true, false)) return;
+  return terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, result, terminal) : result;
+}
+
 /** Complete all independently grounded operands through their own
  * native rules; do not use a partial local proof to narrow the chart. */
 function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBoundaries) {
@@ -14869,6 +14893,7 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
     const end = stops[i] ?? limit;
     let local = measuredPhaseDomains({ ...context, limit: end }, starts, UTTERANCE_RULE, UNIFY_ADJACENT, start)?.product;
     if (!local && boundaries && !context.clinicalCache.explicitPhaseSequence) local = groundedMeasuredLimit(context, starts, start, end);
+    if (!local && boundaries) local = measuredWithUnresolvedCeiling(context, starts, start, end);
     if (!local && boundaries && notes?.size === boundaries.length + 1 && !context.clinicalCache.explicitPhaseSequence) {
       const note = notes.get(start);
       if (note?.span.end === end) local = note;
@@ -19559,6 +19584,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     // One fully witnessed calendar position per clause participates in the
     // original coordination before provisional partial Time spans compete.
     if (native && !partial && canPlanNativeUnification(context.deps)) {
+      const bound = measuredWithUnresolvedCeiling(context, starts, 0, context.limit);
+      if (bound) return bound;
       if (context.clinicalCache.hasSiteEllipsis) {
         const exclusion = closedSiteExclusion(context, starts);
         if (exclusion) return exclusion;

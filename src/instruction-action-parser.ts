@@ -35,7 +35,7 @@ import { inferRouteFromContext } from "./context";
 import { additionalDoseCoordinationAt, explicitDoseLexicalEnd, hasGovernedRouteAt, phaseAdjustmentAt } from "./hpsg/rules/core-rules";
 import { clockSeparatedMeasuredTimeStart, hasPrecedingMedicationAmount, incompleteClockRangeAt } from "./hpsg/quantity-lexicon";
 import { onsetArgument, cadenceTimeArgument, dependentRepeatLimit, isCadenceArgument, isRepeatOccurrence, isIndicatedRepeatEvent, isLocalRepeatEvent, repeatAccompaniment, repeatCourse } from "./hpsg/cadence-argument";
-import { maximumRangeAt, calendarDateSchedule, ordinalPeriodStageHeaderAt, treatmentRelativePeriodStartAt, coordinatedWeekdayTimeAt, cadenceBoundaryNominalAt, cadenceNominalEnd, closedCadenceNominalEnd, countFrequencyNominalAt, markedCountNominalAt, authoredOccurrenceMaximumAt, singleOccurrencePhraseAt, independentActivityMaximumAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, weeklyWeekdayFromSurface, weekdayNominalAt, closedWeekdayAdjunct, weekdayNominalPrefixAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt, elapsedQualifierClockEnd, timedQuantitySeparator } from "./hpsg/rules/timing-rules";
+import { maximumForQuantityEnd, maximumRangeAt, calendarDateSchedule, ordinalPeriodStageHeaderAt, treatmentRelativePeriodStartAt, coordinatedWeekdayTimeAt, cadenceBoundaryNominalAt, cadenceNominalEnd, closedCadenceNominalEnd, countFrequencyNominalAt, markedCountNominalAt, authoredOccurrenceMaximumAt, singleOccurrencePhraseAt, independentActivityMaximumAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, weeklyWeekdayFromSurface, weekdayNominalAt, closedWeekdayAdjunct, weekdayNominalPrefixAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt, elapsedQualifierClockEnd, timedQuantitySeparator } from "./hpsg/rules/timing-rules";
 import { governedWeekdayComplementEnd } from "./hpsg/timing-lexicon";
 import { licensesTrailingEventOffset } from "./hpsg/event-lexicon";
 import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, WORD_FREQUENCIES } from "./maps";
@@ -10987,7 +10987,16 @@ export function instructionActionLexicalCandidates(
       if (primary && primaryAmount?.unit && index > primaryAmount.end &&
           !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate &&
           parts[index - 1].original === "," && MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(key(parts[index]))) {
-        const limit = maximumConstituentAt({ tokens: parts, options, limit: end }, index);
+        const context = { tokens: parts, options, limit: end };
+        const maximum = maximumCountLeadAt(context, index), limit = maximumConstituentAt(context, index, maximum);
+        if (!limit && maximum && !prefix && maximumForQuantityEnd(context, maximum) === end) {
+          const stop = index - 1, local = stop > primaryAmount.end && closedMeasuredTimePrefix(stop, stop);
+          if (stop === primaryAmount.end || local) {
+            if (local) completedValence = local;
+            end = stop;
+            break;
+          }
+        }
         if (limit && (limit.kind !== "quantity" || !limit.rateDenominator) &&
             limit.tokens[limit.tokens.length - 1].sourceEnd === parts[end - 1].sourceEnd) {
           const stop = index - 1;

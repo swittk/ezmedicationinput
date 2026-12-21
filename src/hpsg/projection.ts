@@ -1288,6 +1288,14 @@ export function projectHpsgSignToState(
   // Leave the unresolved date editable, with its source position
   // intact, just like any other unresolvable clinical qualification.
   if (schedule?.unresolvedCalendar) unresolvedClinicalRanges.push(schedule.unresolvedCalendar);
+  // Syntactically recognizing the whole governed constraint is not
+  // clinical resolution. Keep the original unresolved argument editable.
+  for (const row of sign.synsem.valence.instructions ?? []) {
+    if (!row.textualMaximum || row.attachment !== "administration") continue;
+    for (const item of row.evidence ?? []) if (item.clinicalKind === "unresolved")
+      for (const source of item.spans) unresolvedClinicalRanges.push(source);
+  }
+
   if (sign.warnings?.length) {
     for (const diagnostic of sign.warnings) {
       const warning = typeof diagnostic === "string" ? diagnostic : presentation.renderUnresolvedCycle(diagnostic.reason);

@@ -362,6 +362,8 @@ export interface HpsgClauseContext extends HpsgChartContext {
     /** Only the daughters of a complete lexical range maximum exclude
      * overlapping cadence, date-list and duration fallbacks. */
     maximumRangeTokenIndices?: Set<number>;
+    /** Original non-executable quantity constraints by their completed end. Null denotes competing starts. */
+    unresolvedQuantityCeilings?: Map<number, HpsgSign | null>;
     periodSeries?: { starts: Set<number>; local?: boolean; kind?: "independent" | "measured";
       completePhases?: { open: Int32Array; close: Int32Array } };
     /** A recognized per-time expression still owns its numeral when no rate

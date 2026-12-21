@@ -2298,11 +2298,33 @@ function executableOccurrencePeriod(period: AuthoredOccurrencePeriod) {
     ? period : undefined;
 }
 
+/** FOR on a maximum is not a licensed period denominator. Its original
+ * quantity and elapsed modifier are one authored bound, not a second dose. */
+export function maximumForQuantityEnd(context: QuantityLexicalContext, head: NonNullable<ReturnType<typeof maximumCountLeadAt>>) {
+  if (head.comparative || head.headStart && maximumCountLeadAt(context, head.headStart - 1)?.headStart !== head.headStart) return;
+  const at = maximumCountValueIndex(context, head), q = medicationAmountAt(context, at);
+  if (!q?.unit || q.range || q.end >= (context.limit ?? context.tokens.length) ||
+      resolveActionRelationSurface(normalizeTokenLower(context.tokens[q.end]), ["temporal"]) !== AdviceRelation.For) return;
+  const dur = durationNominalAt(context.tokens, q.end, context.limit);
+  const source = dur?.synsem.valence.temporal?.durations?.[0];
+  return source?.relation === AdviceRelation.For ? dur?.span.end : undefined;
+}
+
 /** A maximum head selects its quantity and duration in the chart. */
 export function maximumBoundHeadRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.maximum-bound-head", (context, start) => {
     const maximum = maximumCountLeadAt(context, start);
     if (!maximum || maximum.headStart !== start) return [];
+    const end = maximumForQuantityEnd(context, maximum);
+    if (end !== undefined) {
+      const matched = context.tokens.slice(start, end);
+      const owned = context.clinicalCache.quantityTokenIndices ??= new Set<number>();
+      for (const member of matched) owned.add(member.index);
+      const selected = authoredMaximumConstraint(context, matched, false, { scope: "dosage", valueAsText: "quantity" }, true);
+      const sources = context.clinicalCache.unresolvedQuantityCeilings ??= new Map(), prior = sources.get(end);
+      sources.set(end, prior === undefined || prior && prior.span.start === start ? selected : null);
+      return [selected];
+    }
     const ranged = maximumRangeAt(context, maximum, opaqueNominalWord);
     if (ranged) {
       const matched = ranged.tokens;
@@ -2340,22 +2362,24 @@ export function maximumBoundHeadRule(): HpsgLexicalRule<HpsgClauseContext> {
 
 function authoredMaximumConstraint(
   context: HpsgClauseContext, tokens: Token[], rateConstraint = false,
-  maximum?: CanonicalAdditionalInstructionExpr["unresolvedMaximum" | "textualMaximum"]
+  maximum?: CanonicalAdditionalInstructionExpr["unresolvedMaximum" | "textualMaximum"], unresolvedQuantity = false
 ): HpsgSign {
-  const unresolvedRange = maximum && "valueAsText" in maximum;
-  const rule = unresolvedRange ? "hpsg.lex.instruction.maximumRange" :
+  const textual = maximum && "valueAsText" in maximum;
+  const rule = unresolvedQuantity ? "hpsg.lex.instruction.maximumForQuantity" : textual ? "hpsg.lex.instruction.maximumRange" :
     rateConstraint ? "hpsg.lex.instruction.rateConstraint" : "hpsg.lex.instruction.maximumPerDaypart";
   const sourceRange = { start: tokens[0].sourceStart, end: tokens[tokens.length - 1].sourceEnd };
   const text = context.state.input.slice(sourceRange.start, sourceRange.end);
   return lexicalSign({
     type: "instruction-sign", rule,
-    ...(unresolvedRange ? { consumedTokenIndices: [] } : {}),
+    ...(textual && !unresolvedQuantity ? { consumedTokenIndices: [] } : {}),
     tokens, synsem: {
       // The authored constraint modifies its administration even when no
       // executable numeric limit is licensed.
       head: { schedule: { attachmentClass: "administration", sourceRanges: [sourceRange] } },
       valence: { instructions: [{ text, attachment: "administration",
-        ...(unresolvedRange ? { textualMaximum: maximum, evidence: [{ rule, spans: [{ ...sourceRange, text }] }] } :
+        ...(textual ? { textualMaximum: maximum, evidence: [{
+          rule, ...(unresolvedQuantity ? { clinicalKind: "unresolved" as const } : {}), spans: [{ ...sourceRange, text }]
+        }] } :
           maximum ? { unresolvedMaximum: maximum } : {}) }] },
       cont: { clauseKind: "administration" }
     }, score: 35 + tokens.length
