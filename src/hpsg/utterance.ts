@@ -13785,8 +13785,8 @@ function closeProcedureIndication(member: HpsgUtteranceMember, context: HpsgClau
       s.valence.instructionConditionAntecedents?.length || s.cont.scopedAdministrations?.length || s.cont.guard ||
       range.end !== member.sourceRange.end || schedule.sourceRanges?.length !== 1 ||
       schedule.sourceRanges[0].start !== recurrence.start || schedule.sourceRanges[0].end !== recurrence.end ||
-      Object.keys(schedule).some(key => key !== "sourceRanges" && key !== "attachmentClass" &&
-        !CADENCE.some(field => field === key))) return member;
+      Object.keys(schedule).some(key => schedule[key as keyof typeof schedule] !== undefined &&
+        key !== "sourceRanges" && key !== "attachmentClass" && !CADENCE.some(field => field === key))) return member;
   const target = actions?.[actions.length - 1];
   if (!target || target === amountOwner || target.span.end > recurrence.start || recurrence.end > range.start ||
       context.deps.sourceText(target.span.end, recurrence.start).trim() ||
@@ -13814,6 +13814,14 @@ function closeProcedureIndication(member: HpsgUtteranceMember, context: HpsgClau
   closedProcedureIndications.set(member, result);
   context.clinicalCache.procedureIndication = true;
   return result;
+}
+
+/** Close the same registered procedural indication on an already
+ * realized single local program that needs no exterior Utterance. */
+export function selectedLocalProcedureIndication(sign: HpsgSign, context: HpsgClauseContext): HpsgSign | undefined {
+  if (sign.synsem.cont.utterance) return;
+  const local = member(sign), selected = closeProcedureIndication(local, context);
+  if (selected !== local) return memberSigns.get(selected);
 }
 
 /** A separately measured interval can fill one branch of a dose

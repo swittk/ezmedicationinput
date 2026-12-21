@@ -4191,9 +4191,33 @@ function selectedFinalSiteCadence(context: HpsgClauseContext, starts: LexicalBou
       marker.synsem.cont.instructionRelationMarkers?.[0].implicit) return;
   const final = selectedDirectiveDomains(context, starts, end, true)?.final;
   const cadence = final?.cadence;
-  if (final && cadence && final.start === marker.span.end && final.end === end &&
-      final.origin.predicate.semanticClass === "cleanse")
-    return selectedSiteCadenceBody(context, starts, final, cadence);
+  if (final && cadence && final.start === marker.span.end && final.origin.predicate.semanticClass === "cleanse") {
+    if (final.end === end) return selectedSiteCadenceBody(context, starts, final, cadence);
+    // The original Need can also close at the document boundary.
+    const indication = !final.indication && final.end === cadence.span.end &&
+      sole(starts[final.end], sign => sign.span.end === end && completeIndication(sign));
+    if (indication) return selectedSiteCadenceBody(context, starts, { ...final, indication }, cadence);
+    return;
+  }
+  // The lexical Method may not have selected its Site yet. The same
+  // original Site reducer below must bind it before the adjacent cadence.
+  const start = marker.span.end;
+  const method = sole(starts[start], s => s.type === "method-sign" && !!s.synsem.head.method?.procedureHead);
+  const frame = method?.synsem.valence.instructionActions?.[0];
+  if (!method || frame?.predicate.semanticClass !== "cleanse" ||
+      frame.polarity || frame.modality || frame.force !== AdviceForce.Sequence) return;
+  const origin = selectedActionOrigin(frame);
+  let proof: HpsgSign | undefined;
+  for (let at = method.span.end + 1; at < end; at++) for (const { sign } of starts[at] ?? []) {
+    if (sign?.type !== "schedule-sign" || sign.span.end >= end || !completeCadence(sign, starts, true)) continue;
+    const indication = sole(starts[sign.span.end], need => need.span.end === end && completeIndication(need));
+    if (!indication) continue;
+    const selected = selectedSiteCadenceBody(context, starts, { start, origin, indication }, sign);
+    if (!selected) continue;
+    if (proof && !equalSynsemMeaning(proof.synsem, selected.synsem)) return;
+    proof = selected;
+  }
+  return proof;
 }
 
 /** Keep the actual transfer, both selected procedure owners and the

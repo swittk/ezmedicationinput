@@ -17,7 +17,7 @@ import { getMedicationInstructionAction, resolveMedicationInstructionAction } fr
 import { ownsSealedIndication } from "./sealed-indication";
 import { selectedEventInterval } from "./directive-domains";
 import { implicitCoordinationDelimiter, unlocatedCleansingAction } from "./action-scope";
-import { coordinatedActionSign, selectedTimeDaughter, markedAdjunctRule, independentlyTimedAction, postposedNeed, terminalDelimiter, utteranceLink } from "./utterance";
+import { coordinatedActionSign, selectedTimeDaughter, markedAdjunctRule, independentlyTimedAction, postposedNeed, terminalDelimiter, utteranceLink, selectedLocalProcedureIndication } from "./utterance";
 import { completeClosedNativeProduct, joinIndependentOperands, joinLinkedOperands } from "./closed-native-product";
 import { equalSynsemMeaning } from "./native-relation-admission";
 import { equalStructuredValues } from "../stable-structure";
@@ -2915,11 +2915,12 @@ function explicitlyLocatedPreparedApplication(context: HpsgClauseContext, starts
     const nextLink = marker(sign.span.end);
     // A terminal delimiter cannot introduce another preparation step.
     if (!nextLink || nextLink.span.end >= stop) break;
-    if (!support.length && !lead && link.synsem.cont.instructionRelationMarkers![0].implicit &&
+    if (!support.length && (!lead || lead.synsem.valence.instructionActions![0].predicate.semanticClass === "prepare") &&
+        link.synsem.cont.instructionRelationMarkers![0].implicit &&
         !nextLink.synsem.cont.instructionRelationMarkers![0].implicit &&
         starts[link.span.end]?.some(({ sign: head }) => head?.type === "method-sign" && !!head.synsem.head.method?.applicationVerb)) {
       const body = cadencedAt?.(nextLink, stop);
-      if (body?.span.end === stop) {
+      if (body?.span.end === stop && (!lead || !!body.synsem.valence.prn?.enabled)) {
         sequel = { link: nextLink, body };
         stop = sign.span.end;
         break;
@@ -2960,7 +2961,7 @@ function explicitlyLocatedPreparedApplication(context: HpsgClauseContext, starts
     }
     const marked = plan.combine(edge, use);
     let root = marked && plan.combine(left, marked);
-    if (!root && !support.length && !lead && edge.synsem.cont.instructionRelationMarkers![0].implicit &&
+    if (!root && !support.length && (!lead || sequel) && edge.synsem.cont.instructionRelationMarkers![0].implicit &&
         original.args.some(argument => argument.role === AdviceArgumentRole.Destination && !!argument.span)) {
       const join = orderedRightOperands(utterance, context, "port").combine;
       const pending = join(edge, use);
@@ -3029,7 +3030,21 @@ function explicitlyLocatedPreparedApplication(context: HpsgClauseContext, starts
       !!amount.administration && amount.argument === prepArgument && selectedActionOrigin(amount.administration) === consumer;
   }
   if (!owns(root.synsem)) return;
-  if (sequel) return joinPreparedSiteCadence(context, root, owns, sequel.link, sequel.body, closing, utterance);
+  if (sequel) {
+    if (sequel.body.synsem.valence.prn?.enabled) {
+      const marked = plan.combine(sequel.link, sequel.body);
+      const joined = marked && plan.combine(root, marked);
+      const local = joined && selectedLocalProcedureIndication(joined, context);
+      const original = root.synsem.head.dose?.actionBinding, bound = local?.synsem.head.dose?.actionBinding;
+      if (local && original?.argument === bound?.argument && original?.administration === bound?.administration) {
+        const join = orderedRightOperands(utterance, context, "port").combine;
+        const complete = closing ? join(local, closing) : local;
+        if (complete && closedRoot(complete, context.limit) && !complete.warnings?.length) return complete;
+      }
+    }
+    if (!lead) return joinPreparedSiteCadence(context, root, owns, sequel.link, sequel.body, closing, utterance);
+    return;
+  }
   if (signedChoice && hold && events) {
     const result = applyPreparedWeekdayHold(context, root, hold, utterance);
     const u = result?.synsem.cont.utterance, branches = new Set<string>();
