@@ -16873,10 +16873,16 @@ function retainedProcedureSequence(context: HpsgClauseContext, starts: LexicalBo
   if (time) {
     const timing = sole(starts[next], sign => {
       const selected = sign.synsem.cont.eventSelections?.[0], expected = argumentEventTiming(time);
-      return !!expected && !!time.span && selected?.representation === "schedule" && !selected.owner &&
-        !selected.coordination && selected.timing?.schedule.when?.length === 1 &&
-        selected.timing.schedule.when[0] === expected && selected.source.end === action.span.end &&
-        selected.timing.arguments.length === 1 && equalStructuredValues(selected.timing.arguments[0].span, time.span);
+      if (!expected || !time.span || sign.synsem.head.schedule?.when?.length !== 1 ||
+          sign.synsem.head.schedule.when[0] !== expected || sign.tokens[sign.tokens.length - 1].sourceEnd !== action.span.end) return false;
+      if (selected) return selected.representation === "schedule" && !selected.owner &&
+        !selected.coordination && selected.timing?.arguments.length === 1 &&
+        equalStructuredValues(selected.timing.arguments[0].span, time.span);
+      // Bare lexical positions and governed Event phrases expose the
+      // same exact authored nominal through their respective producers.
+      const anchors = sign.synsem.valence.temporal?.eventAnchors, bare = anchors?.[0];
+      return sign.type === "schedule-sign" && anchors?.length === 1 && !!bare?.bare && !time.relation &&
+        bare.event === expected && equalStructuredValues(bare.sourceRange, time.span);
     });
     if (!timing) return;
     located = adjacent(located, timing);
@@ -16898,7 +16904,7 @@ function retainedProcedureSequence(context: HpsgClauseContext, starts: LexicalBo
       !selectedDirectiveClosure(located).closed) return;
 
   const therapy = located.synsem.head, target = located.synsem.valence.site;
-  const clauses = [located], links: HpsgSign[] = [];
+  const clauses = [located], links: (HpsgSign | undefined)[] = [];
   let retained = false, successor: { edge: HpsgSign; sign: HpsgSign } | undefined;
   const localRetention = (sign: HpsgSign) => {
     const frame = durationProcedure(sign.synsem);
@@ -16911,10 +16917,13 @@ function retainedProcedureSequence(context: HpsgClauseContext, starts: LexicalBo
     const edge = sole(starts[next], sign => sign.type === "connector-sign" &&
       (sign.synsem.cont.instructionRelationMarkers?.[0]?.kind === AdviceRelation.Then ||
        sign.synsem.cont.coordinationMarker?.coordination === "conjunction" && !sign.synsem.cont.coordinationMarker.implicit));
-    if (!edge || edge.span.end >= end || retained && terminalDelimiter(edge) &&
-        isSentenceBoundaryChar(context.state.input, edge.tokens[0].sourceStart)) return;
-    const start = edge.span.end;
-    if (retained && edge.synsem.cont.instructionRelationMarkers?.[0]?.kind === AdviceRelation.Then &&
+    if (edge && (edge.span.end >= end || retained && terminalDelimiter(edge) &&
+        isSentenceBoundaryChar(context.state.input, edge.tokens[0].sourceStart))) return;
+    // Bare adjacency is an original UNIFY only for the complete physical
+    // Duration of this treatment, not an inferred sequencing marker.
+    if (!edge && (retained || clauses.length !== 1)) return;
+    const start = edge?.span.end ?? next;
+    if (retained && edge?.synsem.cont.instructionRelationMarkers?.[0]?.kind === AdviceRelation.Then &&
         !edge.synsem.cont.instructionRelationMarkers[0].implicit) {
       const method = sole(starts[start], sign => sign.type === "method-sign" && !!sign.synsem.head.method);
       const owner = method?.synsem.valence.instructionActions?.[0];
@@ -16936,7 +16945,7 @@ function retainedProcedureSequence(context: HpsgClauseContext, starts: LexicalBo
         !sign.synsem.head.method && !sign.synsem.head.dose && !sign.synsem.head.schedule && !frame.modality &&
         frame.span.start === tokens[start].sourceStart && frame.span.end === tokens[sign.span.end - 1].sourceEnd &&
         (retained ? sign.span.end === end && aftercare(frame, sign) :
-          localRetention(sign) === frame || !frame.args.length && !frame.polarity &&
+          localRetention(sign) === frame || !!edge && !frame.args.length && !frame.polarity &&
           frame.predicate.semanticClass === "prepare" && !!frameActionDefinition(frame, context.options)?.procedural) &&
         selectedDirectiveClosure(sign).closed;
     });
@@ -16945,14 +16954,18 @@ function retainedProcedureSequence(context: HpsgClauseContext, starts: LexicalBo
     if (!step || !frame || step.synsem.head.method || step.synsem.head.dose || step.synsem.head.schedule ||
         step.consumedTokenIndices.length !== step.span.end - start ||
         retained && (step.span.end !== end || !aftercare(frame, step))) return;
-    if (localRetention(step) === frame) retained = true;
+    const closure = localRetention(step) === frame;
+    if (!edge && !closure) return;
+    if (closure) retained = true;
     clauses.push(step);
     links.push(edge);
     next = step.span.end;
   }
   if (!retained || next !== end) return;
-  let root = joinIndependentOperands(clauses.slice(), (left, index, right) =>
-    joinMarkedProcedure(context, left, links[index - 1], right));
+  let root = joinIndependentOperands(clauses.slice(), (left, index, right) => {
+    const link = links[index - 1];
+    return link ? joinMarkedProcedure(context, left, link, right) : adjacent(left, right);
+  });
   const actions = root?.synsem.valence.instructionActions;
   if (!root || actions?.length !== clauses.length || !equalStructuredValues(root.synsem.head, therapy) ||
       !equalStructuredValues(root.synsem.valence.site, target) ||
