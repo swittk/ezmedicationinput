@@ -13746,11 +13746,25 @@ function realizesAdjustmentGround(value: HpsgUtterance, phases: Map<number, Hpsg
   return bound.size === warnings.size;
 }
 
-/** Direct and introduced Amounts must finish the same selected Method.
- * The lexical Amount's binding remains the authority on exact ownership. */
+/** Observe the same original dose-bearing Event for admission and local proof. */
+function selectedMeasuredWithDaughters(left: HpsgSign, right: HpsgSign) {
+  const method = left.synsem.head.method, owners = left.synsem.valence.instructionActions;
+  const selected = right.synsem.cont.eventSelections, material = selected?.[0];
+  if (left.type !== "method-sign" || !method?.procedureHead || method.headClass !== "administration" ||
+      method.doseReference || left.synsem.head.dose || owners?.length !== 1 ||
+      owners[0].polarity || owners[0].modality || !selectedActionOwnsMethod(owners[0], method) ||
+      right.type !== "event-complement-phrase" || selected?.length !== 1 || !material ||
+      material.owner || right.synsem.head.dose || right.synsem.head.schedule ||
+      material.start !== right.span.start || material.end !== right.span.end) return;
+  return measuredWithAccompanimentDose(owners[0], material);
+}
+
+/** Direct Amounts and a selected measured With Event finish the same Method.
+ * Keep the original lexical binding and its exact selected owner in either case. */
 function witnessedSentenceAmount(context: HpsgClauseContext, method: HpsgSign,
   amount: HpsgSign, owner: AdviceFrame, procedure: boolean): HpsgSign | undefined {
-  const dose = amount.synsem.head.dose, binding = dose?.actionBinding;
+  const dose = amount.synsem.head.dose ?? (procedure ? undefined : selectedMeasuredWithDaughters(method, amount));
+  const binding = dose?.actionBinding;
   if (!dose?.unit || dose.defaulted || dose.unresolvedAmount || dose.attachmentClass === "procedure" || !binding ||
       (procedure ? binding.preparation !== "amount" || binding.administration : binding.preparation) ||
       selectedActionOrigin(binding.administration ?? binding.frame) !== owner) return;
@@ -24756,16 +24770,7 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
       // Unlike the Course case above, neither changes its receiving ports.
       if (selectedGovernedMaterialPair(left, right, context.deps) || occlusiveTechniqueOperands(left, right, occlusiveSources.get(context)))
         return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
-      const procedureMethod = left.synsem.head.method;
-      const measuredMaterial = right.synsem.cont.eventSelections?.[0];
-      const own = left.synsem.valence.instructionActions;
-      if (left.type === "method-sign" && procedureMethod?.procedureHead && procedureMethod.headClass === "administration" &&
-          !procedureMethod.doseReference && !left.synsem.head.dose &&
-          own?.length === 1 && !own[0].polarity && !own[0].modality && selectedActionOwnsMethod(own[0], procedureMethod) &&
-          right.type === "event-complement-phrase" && right.synsem.cont.eventSelections?.length === 1 &&
-          measuredMaterial && !measuredMaterial.owner && !right.synsem.head.dose && !right.synsem.head.schedule &&
-          measuredMaterial.start === right.span.start && measuredMaterial.end === right.span.end &&
-          measuredWithAccompanimentDose(own[0], measuredMaterial))
+      if (selectedMeasuredWithDaughters(left, right))
         return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
       const courseLink = left.type === "connector-sign" && left.synsem.cont.instructionRelationMarkers?.[0];
       if (courseLink && courseLink.implicit && courseLink.kind === AdviceRelation.Then && selectedDetachedCourse(right, context))
