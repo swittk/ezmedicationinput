@@ -1562,16 +1562,13 @@ function displacesBareTail(dosed: HpsgSign, tail: HpsgSign): boolean {
       !source.valence.instructionActions?.length && source.head.schedule?.attachmentClass === "procedure" &&
       clocks?.length && clocks.every(unownedRelativeClock)) return true;
   if (!dose?.unit || dose.value === undefined && !dose.range || dose.actionBinding) return false;
-  const { head, valence, cont } = tail.synsem;
-  // A longer procedural phrase carries no medication field either. It cannot
-  // displace a dose that already owns its own recurrence.
-  if (measuredRecurrence(dosed) && !head.dose && (!head.schedule || head.schedule.attachmentClass === "procedure") && !head.route && !valence.site &&
-      !valence.prn && !cont.utterance && !cont.condition && !cont.guard &&
-      head.method?.headClass !== "administration" &&
-      !valence.instructionActions?.some(action => action.polarity || action.modality ||
-        action.force === AdviceForce.Warning || action.force === AdviceForce.Caution)) return true;
-  if (head.dose || head.schedule || head.route || head.method || valence.site || valence.prn ||
-      valence.temporal || cont.utterance || cont.condition || cont.guard || cont.clinicalAdjunct) return false;
+  const { head, valence, cont } = source;
+  if (head.dose || head.route || valence.site || valence.prn || cont.utterance || cont.condition || cont.guard) return false;
+  // A dose with its own recurrence also outranks a longer procedure
+  // whose timing belongs to that procedure alone.
+  if ((head.schedule || head.method || valence.temporal || cont.clinicalAdjunct) &&
+      (!measuredRecurrence(dosed) || head.method?.headClass === "administration" ||
+       head.schedule && head.schedule.attachmentClass !== "procedure")) return false;
   // A source-bearing restriction is not a bare, independent instruction.
   // It can own a Time or warning that must reach the selected medication.
   for (const action of valence.instructionActions ?? []) {
