@@ -7516,24 +7516,36 @@ function needPredicate(guard: HpsgInstructionConditionDaughter, parallel = false
     p.text === need.reasonText && (parallel || !!p.coding);
 }
 
-/** A conditional need can close the Action first. Its own antecedent
- * remains on that same frame when the measurement selects the result. */
+/** Independently selected measurement and local Need may close the
+ * same Action in either attachment order. A consequent introducer
+ * belongs to the larger measurement target, not the lexical Action. */
+function measuredLocalNeedPair(s: HpsgSynsem) {
+  const guards = s.valence.instructionConditionAntecedents;
+  const source = s.valence.prn?.sourceRange;
+  if (!source || guards?.length !== 2 || !localNeed(s.valence.prn, source)) return;
+  const local = guards[0].prnReading ? guards[0] : guards[1];
+  const front = local === guards[0] ? guards[1] : guards[0];
+  if (front.clinicalCondition?.kind !== "measurement" || !local.prnReading?.conditional ||
+      local.alternative || local.clinicalGuard || !selectedConditionPredicateSign(local) ||
+      !localNeed(local.prnReading, source) || !needPredicate(local) || local.sourceStart !== source.start ||
+      local.sourceEnd !== source.end || local.targetEnd > local.sourceStart ||
+      local.frames.length !== 1 || front.frames.length !== 1 || local.frames[0] !== front.frames[0]) return;
+  const frame = local.frames[0];
+  if (frame.span.end !== local.targetEnd) return;
+  const innerNeed = front.targetEnd === source.end &&
+    (front.targetStart === local.targetStart ||
+     front.targetStart < local.targetStart && local.targetStart === frame.span.start);
+  const outerNeed = local.targetStart === front.sourceStart &&
+    front.targetEnd === local.targetEnd && front.targetEnd <= source.start;
+  if (innerNeed || outerNeed) return { front, end: source.end, frameEnd: frame.span.end,
+    sameConsequent: innerNeed && front.targetStart === local.targetStart };
+}
+
 function primaryMeasuredAntecedent(s: HpsgSynsem) {
   const guards = s.valence.instructionConditionAntecedents;
-  if (!guards?.length) return;
-  if (guards.length === 1) return guards[0];
-  const source = s.valence.prn?.sourceRange;
-  if (source && guards.length === 2 && localNeed(s.valence.prn, source)) {
-    const local = guards[0].prnReading ? guards[0] : guards[1];
-    const front = local === guards[0] ? guards[1] : guards[0];
-    if (front.clinicalCondition?.kind === "measurement" && local.prnReading?.conditional &&
-        !local.alternative && !local.clinicalGuard && selectedConditionPredicateSign(local) &&
-        localNeed(local.prnReading, source) && needPredicate(local) && local.sourceStart === source.start &&
-        local.sourceEnd === source.end && front.targetEnd === source.end &&
-        front.targetStart === local.targetStart && local.targetEnd <= local.sourceStart &&
-        local.frames.length === 1 && front.frames.length === 1 && local.frames[0] === front.frames[0] &&
-        local.frames[0].span.end === local.targetEnd) return front;
-  }
+  if (guards?.length === 1) return guards[0];
+  const pair = measuredLocalNeedPair(s);
+  return pair?.sameConsequent ? pair.front : undefined;
 }
 
 /** A fronted measurement or indication can license an adjacent measured command
@@ -7543,10 +7555,20 @@ const measuredConsequentIntroducers = new WeakMap<HpsgClauseContext, ReadonlyMap
 
 function frontedMeasuredCommand(sign: HpsgSign, amount: TextRange,
   shared?: HpsgClosedInstructionCondition, localEnd?: number,
-  introducers?: ReadonlyMap<AdviceFrame, TextRange>): boolean {
+  introducers?: ReadonlyMap<AdviceFrame, TextRange>, leadingLocalNeed = false): boolean {
   const s = sign.synsem, { head, valence, cont } = s;
-  const guard = primaryMeasuredAntecedent(s), binding = head.dose?.actionBinding;
-  const need = valence.prn?.sourceRange;
+  const guards = valence.instructionConditionAntecedents;
+  const pair = guards?.length === 2 ? measuredLocalNeedPair(s) : undefined;
+  const binding = head.dose?.actionBinding, need = valence.prn?.sourceRange;
+  let needPair = pair?.sameConsequent ? pair : undefined;
+  if (!needPair && pair && need && leadingLocalNeed) {
+    // Close the original left recipient before opening the next
+    // fronted measurement. A remote Need cannot license this boundary.
+    const at = exactSourceTokenIndex(sign.tokens, "ends", pair.frameEnd);
+    if (at >= 0 && sign.tokens[at + 1]?.sourceStart === need.start) needPair = pair;
+  }
+  const guard = needPair?.front ?? (guards?.length === 1 ? guards[0] : undefined);
+  const commandEnd = needPair?.end ?? guard?.targetEnd;
   const indication = guard?.clinicalCondition?.kind === "state" && guard.clinicalCondition.expected &&
     measuredIndication(s) === guard;
   if (indication) {
@@ -7556,7 +7578,7 @@ function frontedMeasuredCommand(sign: HpsgSign, amount: TextRange,
         guard.prnReading.lookupRequest !== valence.prn?.lookupRequest || !valence.prn?.reasonText ||
         valence.prn.reasons?.length !== 1 || cont.clinicalAdjunct) return false;
   } else if (valence.prn && (!need || shared || localEnd !== undefined || !localNeed(valence.prn, need) ||
-      need.end !== guard?.targetEnd || need.start < amount.end)) return false;
+      need.end !== commandEnd || need.start < amount.end)) return false;
   if (!guard || guard.frames.length !== 1 ||
       !indication && (guard.clinicalCondition?.kind !== "measurement" || !frontedPrimaryCondition(s, guard) ||
         cont.clinicalAdjunct?.condition !== guard.clinicalCondition) ||
@@ -7564,7 +7586,7 @@ function frontedMeasuredCommand(sign: HpsgSign, amount: TextRange,
       (shared ? guard.predicate !== shared.predicate || guard.sourceStart !== shared.sourceStart ||
         guard.sourceEnd !== shared.sourceEnd || guard.targetStart !== sourceRange(sign).start
         : guard.sourceStart !== sourceRange(sign).start) ||
-      guard.targetEnd !== sourceRange(sign).end || !cont.scopeClosed ||
+      commandEnd !== sourceRange(sign).end || !cont.scopeClosed ||
       !binding || binding.preparation || binding.administration || !binding.argument.quantity ||
       valence.instructionActions?.length !== 1 || head.method?.headClass !== "administration") return false;
   const action = valence.instructionActions[0];
@@ -8484,10 +8506,13 @@ function indicatedBareAmount(sign: HpsgSign): boolean {
   return indicatedBareAmountRange(selected, doseSource(sign), sourceRange(sign), !!selected);
 }
 
-function frontedCommandOperand(sign: HpsgSign): true | undefined {
+function frontedCommandOperand(sign: HpsgSign, context: HpsgClauseContext): true | undefined {
   if (sign.synsem.cont.clinicalAdjunct?.condition?.kind !== "measurement" && !sign.synsem.valence.prn?.conditional) return;
   const amount = doseSource(sign);
-  return amount && frontedMeasuredCommand(sign, amount) ? true : undefined;
+  // This extra left port begins a new original guarded command. It does
+  // not make an overt list link re-open the preceding Need.
+  const leading = !!sign.synsem.valence.prn?.conditional && !!intrinsicConditionMarkerAt(context, sign.span.end);
+  return amount && frontedMeasuredCommand(sign, amount, undefined, undefined, undefined, leading) ? true : undefined;
 }
 
 /** The same lexical licenses admit a possible juxtaposition in
@@ -8782,7 +8807,7 @@ function juxtaposed(left: HpsgSign, right: HpsgSign, context: HpsgClauseContext)
   // Each predicate has already closed over its own dose. Its position
   // relative to that dose is independent of the other conjunct.
   const introducers = measuredConsequentIntroducers.get(context);
-  const pairedFronted = frontedMeasuredCommand(first, from, undefined, undefined, introducers) &&
+  const pairedFronted = frontedMeasuredCommand(first, from, undefined, undefined, introducers, true) &&
     frontedMeasuredCommand(second, to, undefined, undefined, introducers);
   const guarded = measuredGuardOwnsDose(second, to);
   const parallel = guarded && measuredGuardOwnsDose(first, from) ||
@@ -34795,7 +34820,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       selectedCalendarTarget: selectedCalendar ? "sequence" : undefined,
       postposedMaterialAdjunct: closedMaterialProcedure(sign) || undefined,
       durationBoundRate: durationBoundRateOwner(sign)?.span,
-      frontedCommand: frontedCommandOperand(sign),
+      frontedCommand: frontedCommandOperand(sign, context),
       juxtaposition: juxtapositionOperand(sign) ||
         !!context.clinicalCache.displacedEventGaps?.has(sign.span.start) && eventFragment(sign), connective,
       terminalBody: isAdministration || terminalDelimiterOperand(sign) || closedLiteralInstructionOperand(sign),
