@@ -77,7 +77,7 @@ import { inferMedicationLocale } from "../locale-detection";
 import { closedRoot, completesProceduralIndication, parseHpsgChart, type HpsgLexicalClosure } from "./chart";
 import { canPlanNativeUnification } from "./native-unification-context";
 import { directiveDaughterRelation } from "./directive-relation";
-import { argumentEventTiming, codingEquivalent, frameActionDefinition } from "../instruction-graph-ownership";
+import { argumentEventTiming, codingEquivalent, frameActionDefinition, isSupplementalHydrationInstruction } from "../instruction-graph-ownership";
 import { eventOffsetQuantityAt, mealRelationFromToken } from "./event-lexicon";
 import { resolveAdviceRelationSurface } from "../relation-terminology";
 import { positionedCadence, admittedActivity, witnessedLocalEventTail, isCalendarGovernor, openEventDisplacement, needsLeftEventGovernor, eventConstituentLexicalRule, eventConstituentPhraseRule, lexicalEventComplement, lexicalSubstanceClosure } from "./event-constituents";
@@ -14185,7 +14185,7 @@ function groundedSentenceRegion(
   adjustment?: LocalAdjustmentGround,
   positionChoice?: LocalPositionChoiceWitness,
   observeTime?: (time: LocalTimeWitness) => void,
-  complete?: { sign?: HpsgSign; boundHold?: WithholdingTargetSource; resolvedTime?: TextRange; resolvedWeekdays?: TextRange; resolvedPhase?: HpsgSign; receives?: ReturnType<typeof selectedLocalConnectives>; alternative?: LocalAlternativeReceipt; publish?(sign: HpsgSign): void; attachedAdvice?(sign: HpsgSign): void }
+  complete?: { sign?: HpsgSign; disconnectedMaterial?: ReadonlySet<HpsgSign>; boundHold?: WithholdingTargetSource; resolvedTime?: TextRange; resolvedWeekdays?: TextRange; resolvedPhase?: HpsgSign; receives?: ReturnType<typeof selectedLocalConnectives>; alternative?: LocalAlternativeReceipt; publish?(sign: HpsgSign): void; attachedAdvice?(sign: HpsgSign): void }
 ): boolean {
   const { tokens } = context;
   if (start >= end) return false;
@@ -14453,6 +14453,7 @@ function groundedSentenceRegion(
       const localTime = resolvedTime && witnessedLocal && timing?.timingReference === "previous" &&
         timing.sourceRanges?.length === 1 && timing.sourceRanges[0].start === resolvedTime.start &&
         timing.sourceRanges[0].end === resolvedTime.end;
+      if (sign.span.end > end && complete?.disconnectedMaterial?.has(sign)) continue;
       if (sign.span.end > end || reference && !containedReference || timing?.timingReference && !localComplement && !localTime ||
           valence.instructionReferences?.length || nonlocal?.scopeRequirements?.length ||
           cont.regimenAdjustment && !adjustment?.operands.has(sign) ||
@@ -15095,6 +15096,116 @@ function groundedMeasuredAlternatives(context: HpsgClauseContext, starts: Lexica
     }
   };
   return product;
+}
+
+/** The Action owns a measured hydration nominal; the separate measured
+ * administration owns its cadence. No following schedule or medication
+ * quantity may be read as an argument of this local material. */
+function attachedHydration(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number): HpsgSign | undefined {
+  const action = independentSuccessor(starts, start), measure = action && selectedMeasure(starts, start, action);
+  const head = starts[start]?.[0]?.sign, binding = measure?.synsem.head.dose?.actionBinding;
+  if (!action || !head || !measure || !binding || measure.span.end >= end || isSupplementalHydrationInstruction(action, true)) return;
+  let result: HpsgSign | undefined;
+  for (const { sign: cadence } of starts[measure.span.end] ?? []) {
+    if (!cadence?.synsem.valence.temporal?.independentCadence || cadence.span.end >= end) continue;
+    for (const { sign: material } of starts[cadence.span.end] ?? []) {
+      if (!material || material.type !== "instruction-sign" || material.span.end !== end ||
+          material.synsem.head.method || material.synsem.head.dose || material.synsem.head.schedule ||
+          material.synsem.valence.prn || material.synsem.cont.guard || !selectedDirectiveClosure(material).closed) continue;
+      const hydration = material.synsem.valence.instructionActions?.[0], quantity = hydration?.args.find(a => a.role === AdviceArgumentRole.Amount);
+      if (!hydration || hydration.args.length !== 2 || material.synsem.valence.instructionActions?.length !== 1 ||
+          hydration.force !== AdviceForce.Sequence || hydration.polarity || hydration.modality || !quantity?.quantity?.unit ||
+          hydration.span.start !== material.tokens[0].sourceStart || hydration.span.end !== material.tokens[material.tokens.length - 1].sourceEnd ||
+          !isSupplementalHydrationInstruction(hydration, true)) continue;
+      const measured = registeredNativeDaughter(UNIFY_ADJACENT, context, head, measure);
+      const host = measured && registeredNativeDaughter(UNIFY_ADJACENT, context, measured, cadence);
+      if (!host) continue;
+      const joined = registeredNativeDaughter(UNIFY_ADJACENT, context, host, material);
+      if (!joined || joined.warnings?.length || joined.synsem.cont.utterance || joined.consumedTokenIndices.length !== end - start ||
+          joined.synsem.head.dose !== host.synsem.head.dose || joined.synsem.head.dose?.actionBinding?.argument !== binding.argument ||
+          !equalStructuredValues(joined.synsem.head.schedule, host.synsem.head.schedule) ||
+          joined.synsem.valence.instructionActions?.length !== 2 || !joined.synsem.valence.instructionActions.some(a =>
+            selectedActionOrigin(a) === selectedActionOrigin(hydration) && a.args.indexOf(quantity) >= 0)) continue;
+      if (result && !equalSynsemMeaning(result.synsem, joined.synsem)) return;
+      result = joined;
+    }
+  }
+  return result;
+}
+
+/** A partial attached-water proof must not displace a subsequent
+ * independently dosed medicine. Close and retain every original member. */
+function measuredHydrationProgram(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const frames = prepareInstructionCandidates(context).actions;
+  if (!frames.some(({ frame }) => frame.args.length === 2 && isSupplementalHydrationInstruction(frame, true) &&
+      frame.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity))) return;
+  const last = sole(starts[context.limit - 1], sign => sign.span.end === context.limit && terminalDelimiter(sign));
+  const marks = authoredSentenceDelimiters(context, starts, false, true) ?? [];
+  const groups: HpsgSign[] = [];
+  let start = 0, observed = false;
+  let reach: Uint8Array | undefined;
+  for (let i = 0; i <= marks.length; i++) {
+    const end = marks[i]?.span.start ?? last?.span.start ?? context.limit;
+    const scoped = { ...context, limit: end };
+    const hydration = attachedHydration(context, starts, start, end);
+    let member = hydration;
+    if (!member && marks.length) {
+      // Only a separately headed, explicitly measured medicine is a
+      // simple peer. An elliptical dose or an independent advice program
+      // keeps its existing receivers and cannot be sealed by this read.
+      if (!selectedMeasuredAction(starts, start)) return;
+      const other = measuredConsequent(scoped, starts, start, UNIFY_ADJACENT, UTTERANCE_RULE, end);
+      member = other?.end === end && !other.delimiter ? other.assemble() :
+        measuredPhaseDomains(scoped, starts, UTTERANCE_RULE, UNIFY_ADJACENT, start)?.product;
+    }
+    if (!member || member.span.end !== end || member.span.start !== start ||
+        member.consumedTokenIndices.length !== end - start || member.warnings?.length || !member.synsem.head.dose?.actionBinding) return;
+    groups.push(member); observed ||= !!hydration;
+    const marker = marks[i] ?? last;
+    let excluded: Set<HpsgSign> | undefined;
+    if (hydration && marker) {
+      const fluid = hydration.synsem.valence.instructionActions?.[1];
+      const amount = fluid?.args.find(arg => arg.role === AdviceArgumentRole.Amount);
+      const source = amount?.span;
+      if (source && source.end === context.tokens[end - 1].sourceEnd) {
+        const at = exactSourceTokenIndex(context.tokens, "starts", source.start);
+        for (const { sign: wider } of starts[at] ?? []) {
+          const q = wider?.synsem.head.dose;
+          if (!wider || wider.type !== "dose-sign" || wider.span.end !== marker.span.end || !q ||
+              q.actionBinding || q.value !== amount.quantity?.value || q.unit !== amount.quantity?.unit) continue;
+          // A unit can include the period. Keep that alternative whenever
+          // an original lexical path reaches the independent Amount entrance.
+          // Inside an indivisible nominal only the owning material spans it.
+          if (!reach) {
+            reach = new Uint8Array(context.limit + 1); reach[0] = 1;
+            for (let j = 0; j < context.limit; j++) if (reach[j])
+              for (const { sign } of starts[j] ?? []) if (sign) reach[sign.span.end] = 1;
+          }
+          if (!reach[at]) (excluded ??= new Set()).add(wider);
+        }
+      }
+    }
+    if (!groundedSentenceRegion(context, starts, start, end, true, true, true, true,
+        undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+        { sign: member, disconnectedMaterial: excluded })) return;
+    start = marks[i]?.span.end ?? end;
+  }
+  if (!observed) return;
+  let root = joinIndependentOperands(groups.slice(), (left, i, right) => {
+    const pending = registeredNativeDaughter(UTTERANCE_RULE, context, marks[i - 1], right);
+    return pending && registeredNativeDaughter(UTTERANCE_RULE, context, left, pending);
+  });
+  if (last && root) root = registeredNativeDaughter(UTTERANCE_RULE, context, root, last);
+  if (!root || root.span.start !== 0 || root.span.end !== context.limit || root.consumedTokenIndices.length !== context.limit) return;
+  const actual = root.synsem.cont.utterance?.members;
+  if (groups.length > 1 && actual?.length !== groups.length) return;
+  for (let i = 0; i < groups.length; i++) {
+    const got = actual?.[i]?.synsem ?? root.synsem;
+    const original = groups[i].synsem;
+    if (got.head.dose !== original.head.dose || !equalStructuredValues(got.head.schedule, original.head.schedule) ||
+        !equalStructuredValues(got.valence.instructionActions, original.valence.instructionActions)) return;
+  }
+  return root;
 }
 
 /** Complete all independently grounded operands through their own
@@ -20032,6 +20143,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     // One fully witnessed calendar position per clause participates in the
     // original coordination before provisional partial Time spans compete.
     if (native && !partial && canPlanNativeUnification(context.deps)) {
+      const hydrated = measuredHydrationProgram(context, starts);
+      if (hydrated) return hydrated;
       const bound = measuredWithUnresolvedCeiling(context, starts, 0, context.limit);
       if (bound) return bound;
       if (context.clinicalCache.hasSiteEllipsis) {
