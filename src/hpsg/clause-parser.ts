@@ -153,7 +153,7 @@ import { displacedEventConflict,
   completeLocalUtterance, indicatedAdministrationHead, postposedLimitObservation, closedScopedInstruction, terminalInstructionBody, independentInstructionOperand, regimenAdjustmentObservation, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner, refinesClosedScheduleEvidence,
   independentWarningAdvice, sourceClosedProcedure, independentWarnings, independentlyTimedAction, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
   sharedRecipientPosition, coordinatedPreparation, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardedMemberDomains, admittedMeasuredMembers, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
-  beginsIndependentDirective, closedSignedSentenceMember, groundedSignedSentences, signedSentenceQualifier, certifyAuthoredText, postposedAuthoredText, authoredTextEndingAt, implicitSequenceDelimiter,
+  beginsIndependentDirective, closedSignedSentenceMember, frontedWarningRecipient, groundedSignedSentences, signedSentenceQualifier, certifyAuthoredText, postposedAuthoredText, authoredTextEndingAt, implicitSequenceDelimiter,
   selectedDetachedCourse, selectedCourseEventDaughters, markedCourseEventOperand, selectedCourseConditionDaughters, positionedCourseOperand, coursePositionOwner, scopedAdviceAttachment,
 } from "./utterance";
 
@@ -16412,12 +16412,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
         const signed = scopes[index].signed;
         if (!signed || !("frontedTime" in signed) || scopes[index + 1].signed) return;
         const next = right.synsem;
-        const dose = (next.cont.utterance?.members[0].synsem ?? next).head.dose;
-        const binding = dose?.actionBinding, owner = binding?.administration ?? binding?.frame;
-        // Close the original warning/recipient relation before
-        // composing its surrounding independent sentence links.
-        if (owner && !owner.polarity && !owner.modality && !binding?.preparation &&
-            dose?.unit && !dose.defaulted && !dose.unresolvedAmount) return "fronted";
+        if (frontedWarningRecipient(next.cont.utterance?.members[0].synsem ?? next)) return "fronted";
       };
       const linked = !scopedLinks ? undefined :
         (winners: HpsgSign[], attach: Parameters<typeof joinLinkedOperands>[2]) =>

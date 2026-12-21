@@ -10727,8 +10727,7 @@ function sharedWeekdayPosition(
   const { members, pending } = value;
   if (!edge || pending && (pending.kind !== "independent" || !pending.implicit || pending.condition) ||
       adjunct.valence.instructionActions?.length !== 1) return undefined;
-  let from = 0;
-  for (const link of value.links) if (link.kind === "independent") from = link.to;
+  const from = independentDomainStart(value);
   if (from >= edge) return undefined;
   const clock = !!target.timeOfDay?.length;
   const days = target.excludedWeekdays, positions: readonly string[] | undefined = clock ? target.timeOfDay : target.when;
@@ -14126,9 +14125,19 @@ function scopeAlternativeMember(
     clinicalAdjunct: { ...adjunct, localRanges: item.synsem.cont.clinicalAdjunct?.localRanges ?? [] } } } : selected.synsem;
   return changedMember(item, synsem, selected);
 }
-function alternateDomainEnd(value: HpsgUtterance): number {
-  const boundary = value.links.find(link => link.kind === "sequence" || link.kind === "independent");
-  return boundary?.from ?? value.members.length - 1;
+/** A later coordination can change the outer kind without reopening a
+ * completed independent domain. Shared scopes and OR see the same links. */
+function independentDomainStart(value: HpsgUtterance, pairedSite = false): number {
+  for (let i = value.links.length - 1; i >= 0; i--) {
+    const edge = value.links[i];
+    if (edge.kind === "independent" && !(pairedSite && edge.implicit)) return edge.to;
+  }
+  return 0;
+}
+function scopeDomainEnd(value: HpsgUtterance, stopAtSequence: boolean): number {
+  for (const edge of value.links)
+    if (edge.kind === "independent" || stopAtSequence && edge.kind === "sequence") return edge.from;
+  return value.members.length - 1;
 }
 function ownsAntecedent(item: HpsgUtteranceMember, condition: HpsgInstructionConditionDaughter): boolean {
   const antecedent = condition.antecedent;
@@ -17875,7 +17884,8 @@ function join(
     const dates = !condition && !continuedAlternative && !link.implicit && !link.phaseBoundary &&
       dateAlternativeDomain(branchMembers, rightMembers, connective.sourceRange, context);
     let first = dates ? dates.first : !condition && !continuedAlternative && !link.implicit && !link.phaseBoundary &&
-      followsImmediate(a, rightMembers[0]) ? predecessorIndex : 0;
+      followsImmediate(a, rightMembers[0]) ? predecessorIndex :
+        condition || continuedAlternative ? 0 : independentDomainStart(a);
     // An alternative selecting just the current administration's Time
     // is not an OR of the whole preceding prescribed sequence.
     if (!dates && !condition && !continuedAlternative && !link.implicit && !link.phaseBoundary &&
@@ -17924,7 +17934,7 @@ function join(
       if (!concurrentWithholding)
         branchMembers[index] = makeBranchMember(member, flattenLeft, groupId, leftBranch);
     }
-    const end = condition ? alternateDomainEnd(b) : dates ? dates.last : b.members.length - 1;
+    const end = dates ? dates.last : scopeDomainEnd(b, !!condition);
     const flattenRight = b.kind === "alternative";
     for (let index = 0; index <= end; index++) {
       if (!concurrentWithholding)
@@ -17964,11 +17974,16 @@ function join(
   if (a.adjuncts) {
     const incidence = independent ? scopeIncidence(a) : undefined;
     let firstBIndepFrom: number | undefined;
-    for (let i = 0; i < b.links.length; i++) {
-      if (b.links[i].kind === "independent") { firstBIndepFrom = b.links[i].from; break; }
-    }
     for (let i = 0; i < a.adjuncts.length; i++) {
       const scope = a.adjuncts[i];
+      // This marked Clock may close on a preceding dose at utterance end.
+      // Once its own measured successor is present, the same dependency
+      // as the closed sentence product requires the fronted attachment.
+      if (independent && scope.to === predecessorIndex && frontedClockBoundary(scope.synsem) &&
+          frontedWarningRecipient(successor.synsem)) {
+        const amount = predecessor.synsem.head.dose?.actionBinding?.argument.span;
+        if (amount && amount.end <= scope.sourceRange.start) return;
+      }
       if (incidence && dischargedSchedulePort(scope, a, incidence, left.span.start === 0, true))
         continue;
       const predicate = scope.synsem.valence.instructionCondition, antecedent = condition?.antecedent;
@@ -18003,7 +18018,7 @@ function join(
         : connective.kind !== "independent" && !closesAntecedent);
       let end = scope.to;
       if (continues && scope.to === a.members.length - 1) {
-        const position = scope.alternativeGroup ? alternateDomainEnd(b) : firstBIndepFrom ?? b.members.length - 1;
+        const position = scope.alternativeGroup ? scopeDomainEnd(b, true) : (firstBIndepFrom ??= scopeDomainEnd(b, false));
         end = offset + (ends?.[position] ?? position);
       }
       const selected = extendSelectedScope(members, links, scope, scope.from, end, context);
@@ -18064,10 +18079,7 @@ function join(
         } else {
           start = 0;
         }
-        for (let j = 0; j < a.links.length; j++) {
-          const edge = a.links[j];
-          if (edge.kind === "independent" && !(pairedSite && edge.implicit) && edge.to > start) start = edge.to;
-        }
+        start = Math.max(start, independentDomainStart(a, !!pairedSite));
       }
       // Independent statements do not extend an adjunct's scope. A preceding
       // measured administration can still disprove a tentative assignment of
@@ -18925,6 +18937,23 @@ function frontedTimeOnDirective(sign: HpsgSign, owner: AdviceFrame): boolean {
   for (const arg of owner.args) if (arg.role === AdviceArgumentRole.Time && arg.span &&
       owner.span.start <= arg.span.start && arg.span.end <= head.start) return true;
   return false;
+}
+
+/** An original implicit Then may already belong to a marked warning.
+ * Only its actual shared Clock and signed heads establish this scope. */
+function frontedClockBoundary(synsem: HpsgSynsem) {
+  const boundary = synsem.cont.clinicalAdjunct?.programBoundary;
+  if (boundary?.implicit && boundary.kind === AdviceRelation.Then && frontedSignedClockArguments(synsem))
+    return boundary;
+}
+
+/** The independent sentence linker and ordinary join must observe the
+ * same positive measured recipient immediately after a fronted warning. */
+export function frontedWarningRecipient(synsem: HpsgSynsem): boolean {
+  const dose = synsem.head.dose, binding = dose?.actionBinding;
+  const owner = binding?.administration ?? binding?.frame;
+  return !!owner && !owner.polarity && !owner.modality && !binding?.preparation &&
+    !!dose?.unit && !dose.defaulted && !dose.unresolvedAmount;
 }
 
 /** The same authored Time daughters cover each member of the selected
@@ -27154,7 +27183,8 @@ function baseMarkedDirectiveObservation(sign: HpsgSign): MarkedDirectiveObservat
   // A shared prohibition may retain its Method and final Action's local
   // Amount. Neither is a positive administration in the preceding clause.
   const owners = valence.instructionActions;
-  if (!cont.scopeClosed && owners?.length && sharedProhibition(sign) &&
+  if (!cont.scopeClosed && owners?.length &&
+      (sharedProhibition(sign) || frontedClockBoundary(sign.synsem)) &&
       (!head.dose || localSignedMeasure(sign.synsem) === owners[owners.length - 1]))
     return markedDirectiveBound(2 * sign.tokens.length + 4, undefined, true);
   if (head.dose) return;
@@ -34448,9 +34478,18 @@ export function utterancePhraseRule(
       }
     }
     if (juxtaposed(left, right, context)) {
+      // A marked warning carries the original independent relation.
+      // An empty adjacency here would extend either warning over the other.
+      const start = sourceRange(right).start;
+      let boundary: HpsgInstructionRelationMarker | undefined;
+      for (const scope of right.synsem.cont.utterance?.adjuncts ?? []) {
+        if (scope.from || scope.sourceRange.start !== start) continue;
+        boundary = frontedClockBoundary(scope.synsem);
+        if (boundary) break;
+      }
       const value = join(left, right, {
-        kind: separateNeedRecipient(left, right, context) ? "independent" : "coordination", implicit: true,
-        sourceRange: { start: sourceRange(left).end, end: sourceRange(right).start } }, context);
+        kind: boundary || separateNeedRecipient(left, right, context) ? "independent" : "coordination", implicit: true,
+        sourceRange: boundary?.sourceRange ?? { start: sourceRange(left).end, end: start } }, context);
       const selected = value && composeUtteranceDaughters(value, context,
         left.span.start === 0 && right.span.end === context.limit);
       return selected && makeMother(left, right, selected, context, this.id, acceptMother);
