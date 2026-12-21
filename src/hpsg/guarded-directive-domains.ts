@@ -9182,9 +9182,15 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       }
       // A cadence on the measured successor of Immediate belongs to the
       // prepared transfer. A standalone Repeat selects its own schedule.
+      // A complete marked OR peer selects the retained elapsed Repeat
+      // view of that same Amount. An interior peer can still own further
+      // coordinated Actions; it cannot close this choice while open.
       if (a.kind === "prepared-transfer" && a.scalar?.kind === "scalar-unification" && a.scalar.repeatSlots &&
           (b.kind === "scope-predicate" || b.kind === "scalar-unification" &&
             (b.repeatModifier === RepeatFields.Count || b.repeatModifier === RepeatFields.PeriodLimit ||
+             end === context.limit && b.directiveCoordination === "marked-ancillary" &&
+               b.repeatAlternative && b.members === 1 && elapsedRepeatPeer(a.scalar) &&
+               dependentRepeat(a.scalar.repeatSlots) ||
              b.schedule && b.type === "schedule-sign" && !!(a.scalar.repeatSlots & RepeatFields.MeasuredObject) &&
                !(a.scalar.repeatSlots & RepeatFields.Antecedent && b.repeatModifier === RepeatFields.Cadence)))) {
         return repeatJoin(a.scalar, b, context, end);
