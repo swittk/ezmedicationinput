@@ -1288,6 +1288,14 @@ Run the Vitest test suite:
 npm test
 ```
 
+To try source precompilation without changing the normal test command:
+
+```bash
+npm run test:precompiled -- test/daughter-role-incidence.spec.ts
+```
+
+Pass Vitest paths and flags after the first `--`. This command keeps per-file isolation and Vitest's normal module loading and mocks; it does not use `--no-isolate`. If a source file changes during the run, restart it to rebuild the precompiled source.
+
 ## License
 
 MIT

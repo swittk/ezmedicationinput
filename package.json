@@ -20,6 +20,7 @@
     "test:native-combinations": "node --test build/check-native-combination-registry.test.mjs",
     "build": "npm run check:native-combinations && tsup && tsc -p tsconfig.types.json && node build/declaration-imports.mjs",
     "test": "vitest run --dir test",
+    "test:precompiled": "vitest run --dir test --config build/vitest-precompile.config.mjs",
     "bench:torture": "npm run build && node bench/real-world-torture.mjs",
     "bench:r6-regression": "npm run build && node bench/compare-r6.mjs",
     "bench:adversarial": "npm run build && node bench/adversarial.mjs",
