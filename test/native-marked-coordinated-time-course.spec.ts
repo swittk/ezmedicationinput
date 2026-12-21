@@ -12,7 +12,7 @@ function views(p: ReturnType<typeof parseSig>) {
 
 describe("the marked treatment course and its coordinated meal positions", () => {
   it.each([
-    [th + " x3d", 6], [th + " *4d", 8], [th + " x2wk", 28],
+    [th + " x3d", 6], [th + " *4d", 8], [th + " x2wk", 28], [th + " 3 วัน", 6],
     ["Take 1 tablet after breakfast and dinner x3d", 6], [th, 56]
   ] as const)("preserves the actual treatment extent: %s", (source, units) => {
     const p = parseSig(source);
@@ -22,6 +22,13 @@ describe("the marked treatment course and its coordinated meal positions", () =>
       expect(calculateTotalUnits({ ...q, dosage: dose }).totalUnits).toBe(units);
     }
     expect(p.fhir[0].timing?.repeat?.when).toEqual(["PCM", "PCV"]);
+  });
+  it("retains a real relative offset rather than making it a course length", () => {
+    const p = parseSig("Take 1 tablet after breakfast and dinner 30 minutes");
+    for (const rows of [p.fhir, toFhirR5Dosages(fresh(p.fhirNext))]) {
+      expect(rows[0].timing?.repeat).toMatchObject({ when: ["PCM", "PCV"], offset: 30 });
+      expect(rows[0].timing?.repeat?.boundsDuration).toBeUndefined();
+    }
   });
   it("does not make conditionally authorized administrations mandatory", () => {
     const p = parseSig("ถ้าเวียนศีรษะ " + th + " x3d");

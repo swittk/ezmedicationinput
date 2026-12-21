@@ -7276,15 +7276,33 @@ function buildActionFrame(
     ? parseQuantityArgument(parts, amountStart, semanticEnd, input, offset, options, amountEnd)
     : undefined;
 
-  // A measured head can select a coordinated Event followed by a separate
-  // marked Course. The Course is not part of the final Event nominal.
+  // A measured head can select a coordinated Event and a separate Course.
+  // A marked Course is explicit; an unmarked measure remains on the Event
+  // unless the registered offset grammar rules it out and the Course accepts it.
   if (amount?.quantity?.unit && !modality && polarity !== AdvicePolarity.Negate &&
       directObjectValence && definitionCanRepresentPrimaryAdministration(definition) &&
       !relationTimes && !laterComplements && relationTargetEnd === semanticEnd &&
       (relation === AdviceRelation.Before || relation === AdviceRelation.After) &&
       relIndex + 2 < semanticEnd) {
-    const split = semanticEnd - 1, start = relIndex + 1;
-    const bound = markedCompactCourse(key(parts[split]));
+    const start = relIndex + 1;
+    let split = semanticEnd - 1;
+    let bound = markedCompactCourse(key(parts[split]));
+    if (!bound && duration?.quantity && duration.quantity.value !== undefined &&
+        !duration.quantity.comparator && !duration.quantity.range) {
+      const at = terminalDurationStart(duration, parts, semanticEnd, offset);
+      const displacement = at !== undefined && at > start
+        ? eventOffsetQuantityAt({ tokens: parts, options, limit: semanticEnd }, at) : undefined;
+      if (at !== undefined && displacement?.next === semanticEnd && !displacement.ranged &&
+          !licensesTrailingEventOffset(displacement)) {
+        const course = durationNominalAt(parts, at, semanticEnd);
+        const schedule = course?.synsem.head.schedule;
+        if (course?.span.end === semanticEnd && schedule?.duration === duration.quantity.value &&
+            schedule.durationUnit && schedule.durationUnit === duration.quantity.unit) {
+          split = at;
+          bound = { value: schedule.duration, unit: schedule.durationUnit };
+        }
+      }
+    }
     if (bound?.unit && Number.isFinite(bound.value) && bound.value > 0 &&
         registeredArgumentEnd(parts, start, semanticEnd, input, options, undefined, split) <= split &&
         registeredArgumentEnd(parts, split, semanticEnd, input, options) === split) {
