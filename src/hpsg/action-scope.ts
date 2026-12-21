@@ -1,7 +1,7 @@
 import { preserveSelectedActionOrigin, selectedActionOrigin } from "../action-origin";
 import { nativeCombinationStrategies } from "./native-combination-registry";
 import type { HpsgUnificationContext, NativeUnificationSource } from "./unification";
-import { JoinedCoverage, JoinedVector, SourceCursor, foldPhaseRow, nativeSourceMeaning, sourceLast, type PhaseList } from "./source-history";
+import { JoinedCoverage, JoinedVector, SourceCursor, foldPhaseRow, nativeSourceMeaning, sourceLast, type PhaseList, type SourceToken } from "./source-history";
 import type { ProcedureSequenceSource } from "./procedure-sequence-source";
 import { completeConditionInput, conditionInputCoverage, conditionInputToken, type HpsgConditionInput } from "./condition-input";
 import { initialConditionTarget, medicationLimit, conditionCanCloseMarker, markerPrecedesPredicate, coversConditionTarget, conditionSourceCanSeparate, conditionTargetToken, hardConditionDelimiter, nonlocalConditionTarget, selectedFinalArgumentPeriod } from "./condition-source";
@@ -216,6 +216,21 @@ export function measuredPrnRepeatCadence(s: HpsgSynsem, first: AdviceFrame, end:
     guard.sourceStart === indication.start && guard.sourceEnd === indication.end) ||
     !!s.valence.prn?.instructionArguments?.some(arg => arg.role === AdviceArgumentRole.Manner &&
       arg.span?.start === indication.start && arg.span.end === indication.end);
+}
+
+/** Original fronted Event whose local comma may separate it from a measured
+ * recipient. The marker construction still validates the delimiter's roles. */
+export function frontedEventAtComma(s: HpsgSynsem, edge: SourceToken | undefined) {
+  if (edge?.original !== "," || s.head.method || s.head.dose || s.valence.instructionActions?.length) return;
+  const anchors = s.valence.temporal?.eventAnchors, when = s.head.schedule?.when;
+  const events = s.cont.eventSelections;
+  if (anchors?.length === 1 && when?.length === 1 && anchors[0].event === when[0] &&
+      events?.length === 1 && events[0].representation === "schedule" && anchors[0].sourceRange.end <= edge.sourceStart)
+    return anchors[0];
+}
+
+export function frontedEventAcceptsOwner(anchor: NonNullable<ReturnType<typeof frontedEventAtComma>>, frame: AdviceFrame) {
+  return !anchor.owner || selectedActionOrigin(anchor.owner) === selectedActionOrigin(frame);
 }
 
 /** The two implicit delimiter views must come from the same daughter.

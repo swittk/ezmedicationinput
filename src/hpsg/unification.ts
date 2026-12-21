@@ -45,7 +45,7 @@ import { selectedUnitPeriod } from "./quantity-lexicon";
 import { LexKind } from "../lexer/token-types";
 import { measuredModalRepeat, repeatMedicationReference, repeatObject, hasNeedRecipient, isDirectElapsedRepeat, isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, modalRepeat, selectsRepeatDose } from "../instruction-concept-terminology";
 import { selectedSignedActionContinuations, scopeDirectiveHead, selectedDirectiveEdge, selectedDirectiveCoordination, requiresSharedNegativeCoordination, guardedFollowUp, guardedPrnConjunct, isFollowUpAction, timedAdministrationAfterActivity, hasPostfixGuard, mayLinkImplicitDirectives, completeDirectiveArguments, selectedAdviceCodingFrames, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
-import { signedPostfixIndex, indicationBeforeOccurrenceLimit, bareEventTime, selectedActionLink, sharedProhibitionAmount, prohibitedCadenceBefore, elapsedRepeatHead, pendingRepeatCadence, directRepeatNominal, nominalRepeat, repeatCadenceNominal, timedNominalRepeat, measuredRepeatBoundary, measuredPrnRepeatCadence, implicitCoordinationDelimiter, markedRepeatIndication, indicatedScheduledRepeat, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, predicateSelectsRepeat, postposedRepeatIndication, unmeasuredRepeat, measuredRepeat, selectedInstructionCondition, selectedGuardedSequence, selectedOpaqueConditionTarget, conditionTargetIsAdministration, measuredReferenceFollowUpTarget, amountIsPredicateScopedAdvice, boundProcedureLink, procedureAdministrationConjunction, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope, isSafetyScopeTarget } from "./action-scope";
+import { frontedEventAtComma, frontedEventAcceptsOwner, signedPostfixIndex, indicationBeforeOccurrenceLimit, bareEventTime, selectedActionLink, sharedProhibitionAmount, prohibitedCadenceBefore, elapsedRepeatHead, pendingRepeatCadence, directRepeatNominal, nominalRepeat, repeatCadenceNominal, timedNominalRepeat, measuredRepeatBoundary, measuredPrnRepeatCadence, implicitCoordinationDelimiter, markedRepeatIndication, indicatedScheduledRepeat, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, predicateSelectsRepeat, postposedRepeatIndication, unmeasuredRepeat, measuredRepeat, selectedInstructionCondition, selectedGuardedSequence, selectedOpaqueConditionTarget, conditionTargetIsAdministration, measuredReferenceFollowUpTarget, amountIsPredicateScopedAdvice, boundProcedureLink, procedureAdministrationConjunction, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope, isSafetyScopeTarget } from "./action-scope";
 import { guardedRepeatTime, endsInImmediateDoseGuard, ownsAdministrationAmount, ownsSelectedAmount, composeInstructionRelations, withSelectedInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, selectTerminalTimeArgument, sharedRelativeClockComplements, completeIndicationManner, relativeClockOptions, bindSelectedRelativeClockDaughters, sharedSignedClockRecipients, bindFrontedSignedClockPositions, unboundClockPositions, clockPositionChoice, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, scopedActivityTiming, selectedActivityCondition, scopeSelectedSite, provisionalDestinationSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
 import { timedAccompaniment, type HpsgEventSelection } from "./event-constituents";
@@ -11475,20 +11475,14 @@ export function preselectInstructionConditionDaughters<L extends HpsgConditionIn
     }
     // A complete temporal Event can use a comma to mark its measured
     // recipient. The same comma must not also advertise a later Then.
-    const anchors = left.synsem.valence.temporal?.eventAnchors;
     const binding = right.synsem.head.dose?.actionBinding;
     if (binding && !binding.preparation && right.synsem.head.method?.headClass === "administration" &&
-        !left.synsem.head.method && !left.synsem.head.dose && !left.synsem.valence.instructionActions?.length &&
-        anchors?.length === 1 && left.synsem.head.schedule?.when?.length === 1 &&
-        anchors[0].event === left.synsem.head.schedule.when[0] && left.synsem.cont.eventSelections?.length === 1 &&
-        left.synsem.cont.eventSelections[0].representation === "schedule" && marker?.implicit &&
-        marker.coordination === "conjunction" && marker.sourceRange) {
+        marker?.implicit && marker.coordination === "conjunction" && marker.sourceRange) {
       const range = marker.sourceRange, edge = conditionInputToken(left.tokens, left.tokens.length - 1);
+      const anchor = frontedEventAtComma(left.synsem, edge);
       const owner = selectedActionOrigin(binding.administration ?? binding.frame);
-      if (edge?.original === "," && edge.sourceStart === range.start && edge.sourceEnd === range.end &&
-          anchors[0].sourceRange.end <= range.start && range.end <= owner.span.start &&
-          selectedActionOwnsMethod(owner, right.synsem.head.method) &&
-          (!anchors[0].owner || selectedActionOrigin(anchors[0].owner) === owner) &&
+      if (anchor && edge?.sourceStart === range.start && edge.sourceEnd === range.end && range.end <= owner.span.start &&
+          selectedActionOwnsMethod(owner, right.synsem.head.method) && frontedEventAcceptsOwner(anchor, owner) &&
           left.synsem.cont.instructionRelationMarkers?.some(m => m.implicit && m.kind === AdviceRelation.Then &&
             m.sourceRange.start === range.start && m.sourceRange.end === range.end)) {
         const cont = left.synsem.cont;

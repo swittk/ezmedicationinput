@@ -16,7 +16,7 @@ import { plainClinicalNumberAt } from "./quantity-lexicon";
 import { exactSourceTokenIndex } from "./source-ranges";
 import { civilPhaseIntervalDaughter, selectedElapsedStart, fixedElapsedStartUnit, intrinsicElapsedPoint, elapsedPointSelects, type NativeElapsedPoint } from "./duration-valence";
 import { actionValencesEndingAtHead, actionValencesEndingAtSource, coveringActionValences, framesStartingAt, selectedActionValenceAt, soleActionArgumentOwner, actionArgumentsAt } from "./procedural-context";
-import { qualifiedMealAlternative, closedAdviceAmount, ownsLocalActionDose, conditionTargetToken, hardConditionDelimiter, implicitCoordinationDelimiter, unboundConjunctiveClockPositions, unownedMeasuredClockBound, directRepeatNominal } from "./action-scope";
+import { frontedEventAtComma, frontedEventAcceptsOwner, qualifiedMealAlternative, closedAdviceAmount, ownsLocalActionDose, conditionTargetToken, hardConditionDelimiter, implicitCoordinationDelimiter, unboundConjunctiveClockPositions, unownedMeasuredClockBound, directRepeatNominal } from "./action-scope";
 import { measuredModalRepeat, modalRepeat, modalRepeatNominal, isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, isMedicationOccurrenceCondition } from "../instruction-concept-terminology";
 import { equalStructuredValues } from "../stable-structure";
 import { directiveSurfaceLicensed, actionDirectiveLicenseAt, actionMatchAt, selectedConsequentPrefixAt } from "../instruction-action-parser";
@@ -1561,6 +1561,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly qualitativeDoseInstruction?: AdviceFrame["span"];
   readonly administrationMeasure?: "local" | "marked" | "trailing-marker" | "unheaded-amount";
   readonly positionedTime?: true;
+  readonly frontedDoseDelimiter?: true;
   /** A complete registered clock interval, including an explicitly unresolved one. */
   readonly clockIntervalOperand?: true;
   /** The original disjunctive Time is either waiting for its other Clock or closed. */
@@ -3850,6 +3851,20 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       result = withLocalTimeIdentity(result, identity);
       if (clock.sourceRange.end === lastSource && terminalClockStop(sign.tokens, clock.sourceRange))
         result = { ...result, localClockStop: true, key: result.key + "|clock-stop", countFreeKey: result.countFreeKey + "|clock-stop" };
+    }
+  }
+  if (context && result.positionedTime && sign.type === "event-complement-phrase") {
+    const anchor = frontedEventAtComma(sign.synsem, context.tokens[sign.span.end]);
+    const next = context.tokens[sign.span.end + 1];
+    // The implicit marker can precede a measured recipient. It cannot by
+    // itself turn an Event already inside another command into a new clause.
+    if (anchor && next) {
+      for (const frame of framesStartingAt(context, next.sourceStart)) {
+        if (!selectedActionDoseArgument(frame) || frame.polarity || frame.modality || !frontedEventAcceptsOwner(anchor, frame)) continue;
+        const key = result.key + "|fronted-dose-delimiter";
+        result = { ...result, frontedDoseDelimiter: true, key, countFreeKey: key };
+        break;
+      }
     }
   }
   if (calendarExclusion) return calendarExclusionSource(result, !!cont.clinicalAdjunct?.excludedPosition);
@@ -8669,8 +8684,12 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         // An unheaded typed Schedule can be the original head of a local
         // marker construction. The consequent still selects the marked adjunct.
         const temporalHead = state.kind === "scalar-unification" && state.schedule && !state.members &&
-          !state.directiveScope && (state.type === "schedule-sign" || state.type === "event-complement-phrase" && state.positionedTime) &&
+          !state.directiveScope && state.type === "schedule-sign" &&
           !(state.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS["administration-head"] | SIGN_TRAIT_BITS.marked));
+        // The fronted Event has a local delimiter port, not a free-standing
+        // predicate or an overt coordinator that can select another Amount.
+        const eventDelimiter = state.kind === "scalar-unification" && state.frontedDoseDelimiter && !state.members &&
+          !state.directiveScope && !(state.traits & SIGN_TRAIT_BITS.marked);
         const appointment = state.sequencedDirective === "trailing" ? MeasuredSuccessor : timedFollowUp(state) ? MeasuredSuccessor |
           (state.traits & SIGN_TRAIT_BITS.marked ? 0 : SequenceMarker) : procedureSequenceHead(state) ? SequenceMarker : 0;
         // A marked independent Action admits a scalar host on its left;
@@ -8680,7 +8699,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           markedQualitativeSequence(state) || markedQualitativeConjunct(state) ? MeasuredSuccessor :
           state.traits & SIGN_TRAIT_BITS.marked ? 0 : LocalMeasureDelimiter;
         return { left: signedClock | (guardedCalendarRecipient(state) ? DirectiveConjunctLeft : 0) | (measuredCalendarRecipient(state) ? ScheduledDirectiveRecipient | SequenceMarker : 0) |
-            (state.measuredProcedureStep === "activity" || independentMeasuredRecipient(state) ? MeasuredSuccessor : 0) | (state.signedAlternative === "connector" ? DirectiveMarkerFromRight : 0) | (temporalHead || state.calendarDay === "governed" ? PredicateBoundaryRole : 0) | (state.materialValence ? 128 : 0) | onsite | appointment | indicatedLead | (state.displacedClock === "argument" ? PredicateBoundaryRole : state.displacedClock === "point" ? PredicateBoundaryRole | SignedTimeScopeRole : 0) |
+            (state.measuredProcedureStep === "activity" || independentMeasuredRecipient(state) ? MeasuredSuccessor : 0) | (state.signedAlternative === "connector" ? DirectiveMarkerFromRight : 0) | (temporalHead || state.calendarDay === "governed" ? PredicateBoundaryRole : 0) | (eventDelimiter ? LocalMeasureDelimiter : 0) | (state.materialValence ? 128 : 0) | onsite | appointment | indicatedLead | (state.displacedClock === "argument" ? PredicateBoundaryRole : state.displacedClock === "point" ? PredicateBoundaryRole | SignedTimeScopeRole : 0) |
             (receiving?.preparedNeedTarget ? PreparedNeedRole : 0) |
             (state.kind === "scalar-unification" ? signedMarkerRoles(state) : 0) |
             (independentScopeOperand(state) ? DirectiveConjunctLeft : 0) |
