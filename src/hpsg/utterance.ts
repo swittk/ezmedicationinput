@@ -13770,7 +13770,15 @@ function composeUtteranceDaughters(
       let scoped: HpsgUtteranceMember[] | undefined;
       for (let i = 0; i < value.members.length; i++) {
         const member = value.members[i], selected = completeUtteranceMember(member, context, projection);
-        if (selected !== member) (scoped ??= value.members.slice())[i] = selected;
+        // The complete first original member has no prior affirmative
+        // recipient outside its own warning. Later members do not have
+        // that proof just because their local signed contents match.
+        const meaning = selected.synsem, dose = meaning.head.dose;
+        const local = !i && !member.choice && !member.allowance && dose && !dose.actionBinding &&
+          meaning.head.schedule && meaning.valence.temporal?.constraints?.length === 1
+          ? warningRepeatAdjuncts(meaning, context.deps.sourceText, true) : meaning;
+        if (local !== selected.synsem) (scoped ??= value.members.slice())[i] = changedMember(selected, local);
+        else if (selected !== member) (scoped ??= value.members.slice())[i] = selected;
       }
       if (scoped) value = { ...value, members: scoped };
     }

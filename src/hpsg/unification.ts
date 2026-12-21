@@ -12822,11 +12822,29 @@ function sharedWarningAdjuncts(
     valence: { ...selected.valence, prn: undefined, temporal: schedule ? retained : temporal } };
 }
 
+/** The original direct Object and a provisional, unbound medication
+ * Amount can cover exactly the same authored source. A completed warning
+ * with no external affirmative antecedent cannot donate that Amount. */
+function unboundWarningRepeatObject(value: HpsgSynsem, warning: AdviceFrame, repeat: AdviceFrame): AdviceArgument | undefined {
+  const { dose, method } = value.head, { prn, temporal, instructionConditionAntecedents: guards } = value.valence;
+  if (prn || method || !dose?.unit || dose.value === undefined || dose.actionBinding || dose.attachmentClass ||
+      dose.defaulted || dose.unresolvedAmount || temporal?.doseRanges?.length !== 1 ||
+      repeat.args.length !== 1 || !warning.args.some(arg => arg.role === AdviceArgumentRole.Amount && !!arg.quantity?.unit))
+    return;
+  const source = temporal.doseRanges[0], object = directRepeatNominal(repeat);
+  if (object?.role !== AdviceArgumentRole.Object || object.span?.end !== repeat.span.end ||
+      source.start !== object.span.start || source.end !== object.span.end) return;
+  if (guards?.some(guard => !guard.alternative && guard.frames.length === 1 && !!guard.predicate &&
+      selectedActionOrigin(guard.frames[0]) === selectedActionOrigin(warning) &&
+      guard.targetStart === warning.span.start && guard.targetEnd === warning.span.end &&
+      warning.span.end <= guard.sourceStart && guard.sourceEnd <= repeat.span.start)) return object;
+}
+
 /** A Repeat after prohibitions alone cannot inherit a positive medication.
  * Its own complete, adjacent Time or Manner remains local. This obligation
  * holds when a following independent directive has already combined. */
 export function warningRepeatAdjuncts(
-  value: HpsgSynsem, source?: (start: number, end: number) => string
+  value: HpsgSynsem, source?: (start: number, end: number) => string, noExternalRepeatAntecedent = false
 ): HpsgSynsem {
   const { instructionActions: actions, temporal, prn } = value.valence;
   const { schedule, method, dose } = value.head;
@@ -12851,10 +12869,13 @@ export function warningRepeatAdjuncts(
       !isCadenceArgument(owner.args[0]) || owner.args[0].span?.start !== existing.start ||
       owner.args[0].span.end !== existing.end)) return value;
 
+  const measuredNominal = noExternalRepeatAntecedent && !existing && countDaughter
+    ? unboundWarningRepeatObject(value, actions[i - 1], owner) : undefined;
   const args: AdviceArgument[] = [];
   // A bound can close with the cadence or after that cadence has
   // already selected its owner. No independent dose or clock is consumed.
-  const local = schedule && !dose && !method && (existing || !owner.args.length) ? temporal : undefined;
+  const local = schedule && !method && (!dose && (existing || !owner.args.length) || measuredNominal)
+    ? measuredNominal ? { ...temporal, doseRanges: undefined } : temporal : undefined;
   const limit = attached ?? (local ? countDaughter : undefined);
   if (local && schedule) {
     const bound = local.durations?.length === 1 ? local.durations[0] : undefined;
@@ -12912,22 +12933,22 @@ export function warningRepeatAdjuncts(
   const covered = manner && indication && owner.args[0]?.role === AdviceArgumentRole.Condition &&
     owner.args[0].span?.start === indication.start && owner.span.end === indication.end &&
     owner.args.every(a => !!a.span && indication.start <= a.span.start && a.span.end <= indication.end);
-  if (owner.args.length && !covered && !existing) return value;
-  let end = existing?.end ?? directive.head.end;
+  if (owner.args.length && !covered && !existing && !measuredNominal) return value;
+  let end = measuredNominal?.span?.end ?? existing?.end ?? directive.head.end;
   for (const arg of args) {
     if (!arg.span || end > arg.span.start || source(end, arg.span.start).trim()) return value;
     end = arg.span.end;
   }
   if (actions[i + 1] && end > actions[i + 1].span.start ||
       method && (!method.sourceRange || method.sourceRange.start < end) ||
-      dose && (dose.actionBinding?.argument.span?.start ?? -1) < end) return value;
+      dose && !measuredNominal && (dose.actionBinding?.argument.span?.start ?? -1) < end) return value;
   const head = covered || attached ? preserveSelectedActionOrigin(owner, { ...owner,
     args: attached ? owner.args.slice(0, -1) : [],
     span: { start: owner.span.start, end: existing?.end ?? directive.head.end } }) : owner;
   const completed = selectLocalActionAdjuncts(head, args, end, source, manner ? prn : undefined);
   const selected = publishSelectedActionOccurrences(value, method, actions.map(a => a === owner ? completed : a));
   const complementSource = { start: existing?.start ?? args[0].span!.start, end };
-  return { ...selected, head: local ? { ...selected.head, schedule: undefined } : selected.head,
+  return { ...selected, head: local ? { ...selected.head, schedule: undefined, dose: measuredNominal ? undefined : selected.head.dose } : selected.head,
     valence: { ...selected.valence, temporal: limit ?
       { ...(attached ? temporal : undefined), constraints: [{ ...limit, argument: occurrence,
         owner: completed, selectedScope: "procedure" }] } : local ? undefined : temporal,
