@@ -1,3 +1,4 @@
+import { AUTHORED_PROHIBITION_RULE } from "./rules/instruction-rules";
 import { isSentenceBoundaryChar } from "../lexer/surface";
 import { coordinatedRightSiteTokens, selectedAnchoredSites, independentSite, timedSiteNominal } from "./rules/site-rules";
 import { emptyNegativeWithholding } from "./withholding-source";
@@ -1518,8 +1519,8 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly unmeasuredLimit?: true;
   /** Original PRN scope closed on this medication limit without an administration Amount. */
   readonly independentLimit?: true;
-  readonly closedInstructionAdjunct?: "event" | "purpose" | "note";
-  readonly attachedInstructionAdjunct?: "event" | "purpose" | "note";
+  readonly closedInstructionAdjunct?: "event" | "purpose" | "note" | "prohibition";
+  readonly attachedInstructionAdjunct?: "event" | "purpose" | "note" | "prohibition";
   readonly eventTail?: EventTail;
   readonly nestedAdministration?: {
     readonly selectedManner?: true;
@@ -5987,11 +5988,20 @@ function composeScalarConstraintFields(
   // A complete administration note can be internal to the same measured
   // Action. Its original right boundary remains pending until a later
   // daughter discharges it; the note cannot satisfy another selected slot.
-  if (left.closedInstructionAdjunct || right.closedInstructionAdjunct &&
+  const frontedProhibition = left.closedInstructionAdjunct === "prohibition";
+  const prohibition = frontedProhibition || right.closedInstructionAdjunct === "prohibition";
+  const recipient = frontedProhibition ? right : left;
+  if (prohibition && (recipient.members !== 1 || recipient.signedNegative ||
+      recipient.pendingStart !== undefined || recipient.pendingEnd !== undefined ||
+      !(recipient.scopeOwner || recipient.scopeCoordination === "target" && recipient.schedule) ||
+      !(recipient.traits & SIGN_TRAIT_BITS.dose) || !(recipient.traits & SIGN_TRAIT_BITS["administration-head"]) ||
+      selected.construction.kind !== "head-adjunct" ||
+      selected.construction.headSide !== (frontedProhibition ? "right" : "left"))) return;
+  if (!prohibition && (left.closedInstructionAdjunct || right.closedInstructionAdjunct &&
       (left.members !== 1 || !left.scopeOwner || left.signedNegative || left.pendingStart !== undefined ||
         (left.pendingEnd !== undefined && !(right.closedInstructionAdjunct === "note" && left.pendingEnd >= sourceEnd &&
           !left.materialValence && !left.localArgument && !left.pendingSiteHead)) || !(left.traits & SIGN_TRAIT_BITS.dose) ||
-        selected.construction.kind !== "head-adjunct" || selected.construction.headSide !== "left")) return;
+        selected.construction.kind !== "head-adjunct" || selected.construction.headSide !== "left"))) return;
   const supplied = right.localArgument?.mode === "operand" ? right.localArgument : undefined;
   const required = left.localArgument?.mode === "required" || supplied && left.localArgument?.mode === "available"
     ? left.localArgument : undefined;
@@ -6144,8 +6154,8 @@ function composeScalarConstraintFields(
         result = withEventTail(result, "right-of-conjunction");
     }
   }
-  if (right.closedInstructionAdjunct) {
-    const attached = right.closedInstructionAdjunct;
+  if (frontedProhibition || right.closedInstructionAdjunct) {
+    const attached = frontedProhibition ? "prohibition" : right.closedInstructionAdjunct!;
     const key = result.key + "|attached-instruction-adjunct:" + attached;
     return { ...result, attachedInstructionAdjunct: attached, key, countFreeKey: key };
   }
@@ -6396,12 +6406,29 @@ export function ownsAdministrationNote(sign: HpsgSign, context?: HpsgClauseConte
   return !!sign.administrationNote && (context?.clinicalCache.noteOwnerEnd?.[sign.span.start] ?? 0) < sign.span.end;
 }
 
+/** The selected opaque administration row is an adjunct, not a second
+ * administration. Its actual authored span is the entire dependency. */
+export function closedAuthoredAdministrationAdjunct(sign: HpsgSign): TextRange | undefined {
+  if (!sign.tokens.length || sign.consumedTokenIndices.length !== sign.span.end - sign.span.start) return;
+  const {head, valence, cont, nonlocal} = sign.synsem, rows = valence.instructions;
+  if (rows?.length !== 1 || rows[0].attachment !== "administration" || rows[0].frames?.length ||
+      !onlyProcedureFields(head, []) || !onlyProcedureFields(valence, ["instructions"]) ||
+      !onlyProcedureFields(cont, ["clauseKind"]) || nonlocal && !onlyProcedureFields(nonlocal, []) ||
+      rows[0].evidence?.length !== 1 || rows[0].evidence[0].rule !== AUTHORED_PROHIBITION_RULE ||
+      rows[0].evidence[0].spans?.length !== 1) return;
+  const span = rows[0].evidence[0].spans[0], offset = sign.construction?.kind === "head-marker" &&
+    sign.construction.leftType === "connector-sign" ? 1 : 0;
+  if (span.start === sign.tokens[offset]?.sourceStart &&
+      span.end === sign.tokens[sign.tokens.length - 1].sourceEnd) return span;
+}
+
 function closedInstructionOperand(sign: HpsgSign, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
   // The original lexical production owns the whole administration adjunct.
   // It is either a selected purpose or an explicitly uncoded wording row.
   const row = sign.synsem.valence.instructions?.[0], span = row?.evidence?.[0]?.spans?.[0];
   const selected = ownsAdministrationNote(sign, context) ? "note" :
-    evidenceAt(sign, 0)?.rule === MEDICATION_PURPOSE_RULE ? "purpose" : undefined;
+    evidenceAt(sign, 0)?.rule === MEDICATION_PURPOSE_RULE ? "purpose" :
+    closedAuthoredAdministrationAdjunct(sign) ? "prohibition" : undefined;
   if (selected && sign.type === "instruction-sign" && row && span && !row.frames?.length &&
       sign.synsem.valence.instructions?.length === 1 && row.attachment === "administration" &&
       span.start === sign.tokens[0].sourceStart && span.end === sign.tokens[sign.tokens.length - 1].sourceEnd) {
@@ -8492,6 +8519,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       if (state.kind === "scalar-unification" || state.kind === "guarded-scalar") {
         if (state.kind === "guarded-scalar" && state.localProcedureScope && state.sequencedDirective === "explicit")
           return { left: 0, right: DirectiveConjunctLeft };
+        if (state.closedInstructionAdjunct === "prohibition")
+          return { left: scalar | (state.type === "instruction-sign" ? LocalMeasureDelimiter : 0), right: scalar };
         if (state.pendingSignedResult) return { left: 32, right: 0 };
         if (state.governedActivity?.stage === "operand") return { left: 0, right: GovernedActivityRole };
         if (state.signedAlternative === "governor") return { left: signedMarkerRoles(state) | LocalProcedureActivityRole,
@@ -8748,6 +8777,16 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         value.kind === "procedure-sequence-marker" ? value :
           value.kind === "implicit-then-marker" || value.kind === "predicate-boundary" ? value.sequence : undefined;
       const measureDelimiter = measureBoundary(a), trailingMeasureDelimiter = measureBoundary(b);
+      if (a.kind === "scalar-unification" && a.type === "instruction-sign" &&
+          a.closedInstructionAdjunct === "prohibition" && trailingMeasureDelimiter?.implicit &&
+          !trailingMeasureDelimiter.coordinates && trailingMeasureDelimiter.relation === AdviceRelation.Then) {
+        const mark = selectSchema(a.traits, trailingMeasureDelimiter.traits);
+        if (mark?.construction.kind !== "head-marker" || mark.construction.headSide !== "left") return;
+        const held = scalarConstraint(mark, a.traits | SIGN_TRAIT_BITS.marked, false, false, false, false,
+          a.clause, 0, a.owned + trailingMeasureDelimiter.owned, false, end - start, false);
+        const key = held.key + "|marked-authored-prohibition";
+        return { ...held, closedInstructionAdjunct: "prohibition" as const, key, countFreeKey: key };
+      }
       // A following delimiter keeps the measure pending until its actual
       // Amount arrives. A Method alone does not discharge that boundary.
       if (b.kind === "scalar-unification" && b.administrationMeasure === "trailing-marker") return;

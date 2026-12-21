@@ -18,7 +18,6 @@ import { isSentenceBoundaryChar } from "../lexer/surface";
 import { convertQuantityValue } from "../utils/units";
 import { closedCadenceNominalEnd, closedWeekdayAdjunct, prefixOfSelectedTreatmentIndex, selectedClockChoiceRange } from "./rules/timing-rules";
 import { nativeCombinationStrategies } from "./native-combination-registry";
-import { AUTHORED_PROHIBITION_RULE } from "./rules/instruction-rules";
 import { daughterRoleMask, registeredNativeDaughter } from "./daughter-relation";
 import { hardConditionDelimiter } from "./condition-source";
 import { ProhibitionSlot, type HpsgInstructionRelationMarker } from "./signature";
@@ -26,7 +25,7 @@ import type { ProcedureAtomConstraint, ProcedureMethodConstraint } from "./proce
 import { completedProcedureScope, type ProcedureSequenceConstraint, type ProcedureSequenceMarkerConstraint } from "./procedure-sequence-domains";
 import type { IndependentActionSource, NativeUnificationSource } from "./unification";
 import { orderedRightOperands } from "./selected-operands";
-import { boundProcedureAdvice, mannerBeforeSelectedSite, inheritsLocalProcedureScope, independentScopeOperand, timedFollowUp, procedureSequenceHead, hasSelectedQualifiedProduct, markedScheduleObservation, RepeatFields, guardedSequenceAdvice, directCourseResultRange, closedLiteralActionObject, closedInstructionEvent, closedProcedureActionObservation, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, measuredFollowUpAction, materialActivityAnchor, selectedMaterialActivityAnchor, measuredPreparationRecipient, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, type PreparedUnificationInput, scalarActivityTime, scalarAuthoredEventTime, scalarAuthoredEvent, scalarScopeConstraint, localScalarActionBinding, ownsPredicateNumericOperand, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, localCalendarExclusion } from "./guarded-directive-domains";
+import { closedAuthoredAdministrationAdjunct, boundProcedureAdvice, mannerBeforeSelectedSite, inheritsLocalProcedureScope, independentScopeOperand, timedFollowUp, procedureSequenceHead, hasSelectedQualifiedProduct, markedScheduleObservation, RepeatFields, guardedSequenceAdvice, directCourseResultRange, closedLiteralActionObject, closedInstructionEvent, closedProcedureActionObservation, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, measuredFollowUpAction, materialActivityAnchor, selectedMaterialActivityAnchor, measuredPreparationRecipient, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, type PreparedUnificationInput, scalarActivityTime, scalarAuthoredEventTime, scalarAuthoredEvent, scalarScopeConstraint, localScalarActionBinding, ownsPredicateNumericOperand, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, localCalendarExclusion } from "./guarded-directive-domains";
 import { JoinedVector, SourceCursor, sourceLast, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } from "./evidence-history";
@@ -27248,6 +27247,7 @@ interface UtteranceScopePredicateCurrent {
 interface InstructionTextObservation extends HpsgActiveConstraint {
   readonly independentAuthoredScope?: true;
   readonly stage: "instruction-text";
+  readonly authoredProhibition?: true;
   readonly featureBound: number;
   readonly courseEnd?: TextRange;
   readonly courseEndPrefix?: TextRange;
@@ -27562,22 +27562,6 @@ interface MarkedDirectiveObservation extends HpsgActiveConstraint {
   readonly signedTarget?: true;
   readonly authoredScope?: TextRange;
   readonly anatomicalCalendar?: TextRange;
-}
-
-/** The selected opaque administration row is an adjunct, not a second
- * administration. Its actual authored span is the entire dependency. */
-function closedAuthoredAdministrationAdjunct(sign: HpsgSign): TextRange | undefined {
-  if (!sign.tokens.length || sign.consumedTokenIndices.length !== sign.span.end - sign.span.start) return;
-  const {head, valence, cont, nonlocal} = sign.synsem, rows = valence.instructions;
-  if (rows?.length !== 1 || rows[0].attachment !== "administration" || rows[0].frames?.length ||
-      !onlyDefinedFields(head, []) || !onlyDefinedFields(valence, ["instructions"]) ||
-      !onlyDefinedFields(cont, ["clauseKind"]) || !onlyDefinedFields(nonlocal, []) ||
-      rows[0].evidence?.length !== 1 || rows[0].evidence[0].rule !== AUTHORED_PROHIBITION_RULE ||
-      rows[0].evidence[0].spans?.length !== 1) return;
-  const span = rows[0].evidence[0].spans[0], offset = sign.construction?.kind === "head-marker" &&
-    sign.construction.leftType === "connector-sign" ? 1 : 0;
-  if (span.start === sign.tokens[offset]?.sourceStart &&
-      span.end === sign.tokens[sign.tokens.length - 1].sourceEnd) return span;
 }
 
 /** A caution cannot borrow the dose's Site or Time. A Site already
@@ -28349,6 +28333,22 @@ function closedInstructionReceiving(context: HpsgClauseContext,
   if (!source?.attachedInstructionAdjunct) return;
   const owner = left.stage === "bound-amount-owner" ? left.read :
     left.stage === "scalar-source" && left.receiving?.kind === "scalar-administration" ? left.receiving : undefined;
+  if (source.attachedInstructionAdjunct === "prohibition") {
+    const fronted = left.stage === "instruction-text" && left.authoredProhibition;
+    const text = fronted ? left : right;
+    const measured = fronted
+      ? right.stage === "bound-amount-owner" ? right.read :
+        right.stage === "scalar-source" && right.receiving?.kind === "scalar-administration" ? right.receiving : undefined
+      : owner;
+    if (measured?.bound && measured.doseRange && measured.directiveClosed && !measured.requiredSite && !measured.requiredTime &&
+        !measured.openDirectiveEnd && text.stage === "instruction-text" && text.authoredProhibition && text.textEvidence &&
+        (fronted ? text.textEvidence.start === context.tokens[start].sourceStart &&
+          text.textEvidence.end <= context.tokens[split - 1].sourceEnd :
+          text.textEvidence.start === context.tokens[split].sourceStart &&
+          text.textEvidence.end === context.tokens[end - 1].sourceEnd))
+      return scalarAdministrationReceiving(context, measured, start, end);
+    return;
+  }
   if (source.attachedInstructionAdjunct === "note") {
     // This mother only attaches the completed text to its left head. No
     // administration receiving port can be created by the note itself.
@@ -33254,6 +33254,9 @@ export function utteranceCurrentQuery(
         const authored = markedDirectiveObservation(sign);
         if (authored) return authored;
       }
+      const authoredProhibition = sign.type === "instruction-sign" && closedAuthoredAdministrationAdjunct(sign);
+      if (authoredProhibition) return { stage: "instruction-text", featureBound: 1, authoredProhibition: true,
+        textEvidence: authoredProhibition, key: "authored-prohibition:" + authoredProhibition.start + ":" + authoredProhibition.end };
       const separatedText = separatedInstructionText(sign);
       if (separatedText) {
         const independentAuthoredScope = postposedAuthoredText(sign, context) ? true : undefined;
@@ -33628,6 +33631,9 @@ export function utteranceCurrentQuery(
       if (scalar?.localSiteCoordination || scalar?.precedingProcedure && right.stage === "scalar-source" && right.source.precedingProcedure)
         return { stage: "scalar-source" as const, key: scalar.key, source: scalar, memberRead: { fields: scalarProcedureFields(scalar, 0) } };
 
+      if (scalar?.closedInstructionAdjunct === "prohibition" && scalar.type === "head-marker-phrase" &&
+          left.stage === "instruction-text" && left.authoredProhibition &&
+          (right.stage === "implicit-delimiter" || right.stage === "implicit-then-marker")) return left;
       const closed = closedInstructionReceiving(context, scalar, left, right, start, split, end);
       const complement = closed !== undefined ? closed : adjustmentComplementReceiving(context, scalar, left, right, start, split, end);
       if (complement !== undefined && scalar) return scalarSourceQuery(scalar, scalarProcedureFields(scalar, 0), complement ?? undefined);
@@ -33885,6 +33891,9 @@ export function utteranceCurrentQuery(
       const nested = producer === independentActions && selectedProcedureAdministration(context, active, left, right, split, end);
       if (nested) return { stage: "scalar-source", source: nested, memberRead: { fields: scalarProcedureFields(nested, 0) } };
 
+      if (scalar?.closedInstructionAdjunct === "prohibition" && scalar.type === "head-marker-phrase" &&
+          left.stage === "instruction-text" && left.authoredProhibition &&
+          (right.stage === "implicit-delimiter" || right.stage === "implicit-then-marker")) return left;
       const closed = closedInstructionReceiving(context, scalar, left, right, start, split, end);
       const complement = closed !== undefined ? closed : adjustmentComplementReceiving(context, scalar, left, right, start, split, end);
       if (complement !== undefined && scalar) return { stage: "scalar-source", source: scalar, receiving: complement ?? undefined,
@@ -33966,6 +33975,12 @@ export function utteranceCurrentQuery(
       const query = queryInput as UtteranceCurrentConstraint;
       if (producer === independentActions && (awaitingSignedCoordinator(active) || awaitingMeasureOwner(active))) return undefined;
 
+      if (producer === independentActions && query.stage === "instruction-text" && query.authoredProhibition &&
+          scalarProcedureSource(active)?.type === "head-marker-phrase" &&
+          scalarProcedureSource(active)?.closedInstructionAdjunct === "prohibition")
+        // A trailing delimiter stays on the opaque row until the
+        // original scalar attachment selects its measured owner.
+        return undefined;
       if (producer === independentActions && query.stage === "instruction-text" &&
           query.courseEnd && scalarProcedureSource(active)?.courseResult)
         // A lexical stopping result has no independent Utterance role.
