@@ -1993,6 +1993,27 @@ function followsDoseAmount(context: HpsgClauseContext | undefined, start: number
   return ends.throughTime.has(previous);
 }
 
+/** A registered companion can follow the original measured Method's
+ * completed Site and Manner. Its cover is that same Action, not a prior
+ * arbitrary Amount anywhere before an intersecting Event. */
+function measuredSiteMannerBeforeEvent(context: HpsgClauseContext | undefined, source: TextRange): boolean {
+  if (!context) return false;
+  const at = exactSourceTokenIndex(context.tokens, "starts", source.start);
+  const previous = context.tokens[at - 1]?.sourceEnd;
+  if (previous === undefined) return false;
+  let owner: AdviceFrame | undefined;
+  for (const { frame, dose, attachmentClass } of coveringActionValences(context, source.start, source.end)) {
+    const binding = dose?.actionBinding;
+    if (attachmentClass !== "administration" || !binding || binding.preparation ||
+        frame.span.end !== source.end || selectedActionOrigin(binding.administration ?? binding.frame) !== selectedActionOrigin(frame)) continue;
+    const selected = measuredSiteManner(frame, binding.argument);
+    if (!selected || Math.max(selected.site.span.end, selected.manner.span.end) !== previous) continue;
+    if (owner && selectedActionOrigin(owner) !== selectedActionOrigin(frame)) return false;
+    owner = frame;
+  }
+  return !!owner;
+}
+
 /** The single selected advice row may coexist with actual schedule events. */
 function scalarAdviceEvent(events: readonly HpsgEventSelection[] | undefined): HpsgEventSelection | undefined {
   let result: HpsgEventSelection | undefined;
@@ -2048,7 +2069,9 @@ export function scalarMealStateAdvice(synsem: HpsgSynsem,
         event.daughters[0].nominalRelation === arg.relation && event.daughters[0].nominal.argument?.relation === arg.relation &&
         arg.span.start === event.source.start && arg.span.end === event.source.end)) ||
       arg.role !== AdviceArgumentRole.MealState &&
-        !followsDoseAmount(context, event.source.start, arg.relation === AdviceRelation.With && !!arg.conceptId) ||
+        !followsDoseAmount(context, event.source.start, arg.relation === AdviceRelation.With && !!arg.conceptId) &&
+        !(arg.relation === AdviceRelation.With && arg.role === AdviceArgumentRole.Substance && arg.conceptId && !arg.quantity &&
+          measuredSiteMannerBeforeEvent(context, event.source)) ||
       // An unregistered phrase may be a preparation's own destination.
       arg.role === AdviceArgumentRole.Object && !(context && framesStartingAt(context, 0)
         .every(frame => frame.predicate.semanticClass === "administration"))) return;
