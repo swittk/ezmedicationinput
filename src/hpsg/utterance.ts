@@ -29,7 +29,7 @@ import { closedSignedSequencePair, ownsOpenMeasuredAmount, ownsPriorAmountComple
 import { JoinedVector, SourceCursor, sourceLast, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } from "./evidence-history";
-import { mealCounselAction, sameMedicationMeal, permissiveAction, closedProcedureTimeFrame, selectedMaterialAdvice, standaloneWarningArguments, localSignedMeasure, applicationSupportDaughters, inheritedOrderedEvents, selectedSiteOwnerView, appendIndependentSiteOwnerViews, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, typedMeasuredSiteArgument, retainsExplicitProcedureNominalRoute, type SelectedSiteOwnerView } from "./action-binding";
+import { mealCounselAction, sameMedicationMeal, permissiveAction, closedProcedureTimeFrame, selectedActionDoseArgument, directPreparationNominal, selectedMaterialAdvice, standaloneWarningArguments, localSignedMeasure, applicationSupportDaughters, inheritedOrderedEvents, selectedSiteOwnerView, appendIndependentSiteOwnerViews, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, typedMeasuredSiteArgument, retainsExplicitProcedureNominalRoute, type SelectedSiteOwnerView } from "./action-binding";
 import { selectedMaterialNominal } from "./nominal-coordination";
 import { medicationLimit } from "./condition-source";
 import { signedAdministrationClocks } from "./signed-clock-support";
@@ -331,6 +331,9 @@ function independentDirectiveSentence(sign: HpsgSign, context: HpsgClauseContext
 
 function leadingProcedureOperand(sign: HpsgSign, link: HpsgUtterance["pending"], context: HpsgClauseContext): boolean {
   if (!link || link.condition) return false;
+  if (link.kind === "independent" && link.implicit &&
+      isSentenceBoundaryChar(context.state.input, link.sourceRange.start) &&
+      ownedPreparationClock(sign.synsem) && closedLocalProcedureBody(sign, context)) return true;
   if (closedLiteralInstructionOperand(sign) || link.kind === "independent" && link.implicit &&
       (independentDirectiveSentence(sign, context) || closedIndependentScopedAdvice(sign) || indicatedLimit(sign) ||
        isSentenceBoundaryChar(context.state.input, link.sourceRange.start) && signedSentenceOperand(sign, context))) return true;
@@ -549,7 +552,8 @@ function measuredObjectDuration(action: AdviceFrame): boolean {
 function closedLocalProcedureBody(sign: HpsgSign, context: HpsgClauseContext): boolean {
   sign = terminalInstructionBodies.get(sign) ?? sign;
   const { head, valence, cont, nonlocal } = sign.synsem, frames = valence.instructionActions;
-  if (frames?.length !== 1 || head.method || head.dose || head.schedule || valence.site ||
+  const clock = !!head.schedule && ownedPreparationClock(sign.synsem);
+  if (!frames?.length || head.method || head.dose || head.schedule && !clock || valence.site ||
       valence.prn || valence.instructionCondition || valence.instructionConditionAntecedents?.length ||
       valence.instructionReferences?.length || nonlocal?.scopeRequirements?.length || cont.utterance ||
       cont.clinicalAdjunct || cont.condition || cont.guard || sign.warnings?.length ||
@@ -560,6 +564,21 @@ function closedLocalProcedureBody(sign: HpsgSign, context: HpsgClauseContext): b
   // cannot be promoted as independent advice while that scope is open.
   if (sign.span.end < context.limit && intrinsicConditionMarkerAt(context, sign.span.end)) return false;
   const action = frames[0];
+  if (frames.length !== 1) {
+    const links = cont.instructionRelations;
+    if (!clock || sign.construction?.kind !== "procedure-sequence" || links?.length !== frames.length - 1 ||
+        action.span.start !== sign.tokens[0].sourceStart ||
+        frames[frames.length - 1].span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd) return false;
+    for (let i = 0; i < frames.length; i++) {
+      const frame = frames[i], edge = i && links[i - 1];
+      if (!selectedLexicalActionDefinition(frame)?.procedural || frame.polarity || frame.modality ||
+          frame.force !== AdviceForce.Sequence || selectedActionDoseArgument(frame)) return false;
+      if (edge && (edge.kind !== AdviceRelation.Then || edge.implicit || edge.from.action !== frames[i - 1] ||
+          edge.to.action !== frame || frames[i - 1].span.end > edge.sourceRange.start ||
+          edge.sourceRange.end > frame.span.start)) return false;
+    }
+    return true;
+  }
   return action.span.start === sign.tokens[0]?.sourceStart &&
     action.span.end === sign.tokens[sign.tokens.length - 1]?.sourceEnd &&
     closedProcedureTimeFrame(action, context.options);
@@ -10150,6 +10169,19 @@ function selectedProcedureClock(s: HpsgSynsem, action: AdviceFrame, time: string
     (!directional || clocks[0].relation === AdviceRelation.Before || clocks[0].relation === AdviceRelation.After);
 }
 
+/** A finite procedure owns its selected, source-complete point. Neither
+ * its material nor another Action can receive that point as a dose time. */
+export function ownedPreparationClock(s: HpsgSynsem): boolean {
+  const clock = s.valence.temporal?.clocks?.[0], action = clock?.owner, time = clock?.values[0];
+  if (!action || !time || !s.valence.instructionActions?.some(frame => frame === action) ||
+      !directPreparationNominal(action, action.args[0]) || !selectedProcedureClock(s, action, time)) return false;
+  const selected = action.args[1], argument = clock.arguments?.[0];
+  return action.args.length === 2 && selected.role === AdviceArgumentRole.Time && selected.normalized === time &&
+    selected.span?.end === action.span.end && clock.sourceRange.end === action.span.end &&
+    clock.sourceRange.start <= selected.span.start && clock.arguments?.length === 1 &&
+    argument?.span?.start === selected.span.start && argument.span.end === selected.span.end &&
+    argument.role === selected.role && argument.relation === selected.relation && argument.normalized === time;
+}
 /** A complete withholding clause can select its adjacent administration without
  * punctuation. The current Action must own the whole selected source envelope. */
 function unmarkedCalendarAdjunct(sign: HpsgSign): boolean {
@@ -17914,7 +17946,7 @@ function join(
     (scheduledNominalAction(procedureOperand) || independentDirectiveSentence(procedureOperand, context));
   const closedProcedure = independentAction || !connective.condition &&
     (connective.kind === "independent" && connective.implicit &&
-      closedIndependentProcedure(procedureOperand) ||
+      (closedIndependentProcedure(procedureOperand) || localTimedAdvice && ownedPreparationClock(successor.synsem)) ||
      connective.kind === "coordination" && !connective.implicit && coordinatedDurationProcedure(procedureOperand, context.options));
   const timedLocalProcedure = procedureInPhase && !connective.implicit &&
     successor.synsem.valence.instructionActions?.length === 1 &&
@@ -22094,8 +22126,10 @@ function closedTerminalInstruction(sign: HpsgSign): boolean {
       closedLocalSiteQualifier(sign) || closedIndependentScopedAdvice(sign) ||
       sign.synsem.cont.clinicalAdjunct?.withholding && closedScopedInstruction(sign)) return true;
   const { head, valence } = sign.synsem;
+  const timed = !head.method && !head.dose && ownedPreparationClock(sign.synsem);
+  if (timed && valence.instructionActions?.length === 1 && closed(sign) && selectedDirectiveClosure(sign).closed) return true;
   if (sign.type === "procedure-sequence-phrase" && sign.construction?.kind === "procedure-sequence" &&
-      !head.method && !head.dose && (!head.schedule || onlyProcedureActivityEvents(sign)) && valence.instructionActions?.length &&
+      !head.method && !head.dose && (!head.schedule || onlyProcedureActivityEvents(sign) || timed) && valence.instructionActions?.length &&
       closed(sign) && selectedDirectiveClosure(sign).closed) {
     const site = valence.site;
     if (!site || site.attachmentClass === "procedure" && site.actionOwner && !site.administrationOwner &&
@@ -22446,7 +22480,8 @@ function frontedSlots(sign: HpsgSign, guarded: boolean, context: HpsgClauseConte
     slots |= UtteranceRole.BeforeIndependent;
   // A saturated predicate belongs to its original procedural consequent.
   // A new sentence cannot inherit that predicate as a medication indication.
-  if (independentDirectiveSentence(sign, context)) slots |= UtteranceRole.BeforeIndependent;
+  if (independentDirectiveSentence(sign, context) ||
+      ownedPreparationClock(sign.synsem) && closedLocalProcedureBody(sign, context)) slots |= UtteranceRole.BeforeIndependent;
   if (guarded || independentPreparationWarning(sign)) slots |= UtteranceRole.BeforeConjunction;
   if (completedSequenceWarning(sign, context)) slots |= UtteranceRole.BeforeSequence;
   if (frontedPendingCalendar(sign))

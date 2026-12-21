@@ -156,7 +156,7 @@ import { type AdviceArgument, AdviceArgumentRole, AdviceForce, type AdviceFrame,
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
 import { indexedAdministrationPair, independentlyPositionedMeasuredPair, continuedMeasureSource, localWeekdayReference, displacedEventConflict, closedPositionNeeds,
   completeLocalUtterance, indicatedAdministrationHead, postposedLimitObservation, closedScopedInstruction, terminalInstructionBody, independentInstructionOperand, regimenAdjustmentObservation, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner, refinesClosedScheduleEvidence,
-  independentWarningAdvice, sourceClosedProcedure, independentWarnings, independentWarningRecipient, selectedTimeDaughter, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
+  independentWarningAdvice, ownedPreparationClock, sourceClosedProcedure, independentWarnings, independentWarningRecipient, selectedTimeDaughter, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
   sharedRecipientPosition, coordinatedPreparation, governedMannerOccurrence, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardReadings, guardedMemberDomains, admittedMeasuredMembers, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
   beginsIndependentDirective, beginsMeasuredConjunct, closedSignedSentenceMember, frontedWarningRecipient, groundedSignedSentences, localTerminalAlternative, signedSentenceQualifier, certifyAuthoredText, postposedAuthoredText, separatedInstructionText, authoredTextEndingAt, implicitSequenceDelimiter,
   selectedDetachedCourse, selectedCourseEventDaughters, markedCourseEventOperand, selectedCourseConditionDaughters, positionedCourseOperand, coursePositionOwner, scopedAdviceAttachment,
@@ -16212,6 +16212,18 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
   const origin = predicate?.span.end ?? 0;
   const marks: (HpsgSign | undefined)[] = [], leaves: HpsgSign[] = [], owners: AdviceFrame[] = [];
   let from = origin, last: HpsgSign | undefined, measured: HpsgSign | undefined;
+  const clocked = new Map<number, HpsgSign>();
+  function selectsFollowingClock(sign: HpsgSign): boolean {
+    const edge = alignedSequenceLink(starts, sign.span.end);
+    if (predicate || sign.synsem.head.dose || !edge || edge.span.end >= limit || !closedIndependentProcedure(sign, context)) return false;
+    let right = clocked.get(edge.span.end);
+    if (!right) {
+      right = closedLocalProcedurePrefix(context, starts, edge.span.end, limit);
+      if (!right || !ownedPreparationClock(right.synsem)) return false;
+      clocked.set(edge.span.end, right);
+    }
+    return true;
+  }
   while (from < limit) {
     let selected: HpsgSign | undefined, pendingManner = false;
     const withoutLink = leaves.length > 0 && marks[marks.length - 1] === undefined;
@@ -16236,14 +16248,14 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
         }
       if (sign.span.end !== limit && !alignedSequenceLink(starts, sign.span.end) && !followedBySigned &&
           !(command && intrinsicActionDirective(command)?.terminalMethodManner) ||
-          !(nominalTime || command || localAmount || localSigned || sourceClosedProcedure(sign, context) || independentWarningAdvice(sign))) continue;
+          !(nominalTime || command || localAmount || localSigned || sourceClosedProcedure(sign, context) || independentWarningAdvice(sign) || selectsFollowingClock(sign))) continue;
       const source = command ? closedHandlingMethod(context, starts, sign, command) : sign;
       if (!source) continue;
       if (selected && (selected.span.end !== source.span.end || !equalSynsemMeaning(selected.synsem, source.synsem))) return;
       selected = source;
       pendingManner = !!(followedBySigned || command && intrinsicActionDirective(command)?.terminalMethodManner);
     }
-    if (!predicate) selected ??= closedLocalProcedurePrefix(context, starts, from, limit);
+    if (!predicate) selected ??= clocked.get(from) ?? closedLocalProcedurePrefix(context, starts, from, limit);
     if (!selected || selected.span.end <= from || selected.consumedTokenIndices.length !== selected.span.end - from) return;
     if (selected.synsem.head.dose) {
       if (measured) return;
@@ -16252,7 +16264,12 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
     leaves.push(selected);
     owners.push(selected.synsem.valence.instructionActions![0]);
     if (selected.span.end === limit) break;
-    const edge = alignedSequenceLink(starts, selected.span.end);
+    const edge = alignedSequenceLink(starts, selected.span.end) ||
+      // A neighboring complete Action may also be posted as a marked
+      // adjunct. Offer the actual independent marker without removing that
+      // other reading; this source is not a cut of either chart.
+      (!predicate && ownedPreparationClock(selected.synsem) ? uniqueLocalCandidate(starts, limit, selected.span.end, mark =>
+        terminalDelimiter(mark) && isSentenceBoundaryChar(context.state.input, mark.tokens[0].sourceStart)) : undefined);
     if (predicate && (!edge || edge.synsem.cont.instructionRelationMarkers?.[0]?.implicit)) return;
     if (!edge) {
       if (!pendingManner) return;
@@ -16278,7 +16295,7 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
   // An actual Method retaining a coded medication Object remains the head
   // of its sentence. A separate such sentence takes the registered Utterance
   // delimiter, not an action-level Then selecting another medication's Method.
-  if (leaves.some(sign => sign.synsem.head.method?.headClass === "administration" &&
+  if (leaves.some(sign => ownedPreparationClock(sign.synsem) || sign.synsem.head.method?.headClass === "administration" &&
       sign.synsem.valence.instructionManners?.length)) {
     const groups: HpsgSign[] = [], separators: HpsgSign[] = [];
     let start = 0;
@@ -16296,8 +16313,8 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
     if (!final) return;
     groups.push(final);
     root = joinIndependentOperands(groups, (left, index, right) => {
-      if (!(left.synsem.head.method || left.synsem.cont.utterance) ||
-          !(right.synsem.head.method || right.synsem.cont.utterance))
+      if (!(left.synsem.head.method || left.synsem.cont.utterance || ownedPreparationClock(left.synsem)) ||
+          !(right.synsem.head.method || right.synsem.cont.utterance || ownedPreparationClock(right.synsem)))
         return joinMarkedProcedure(context, left, separators[index - 1], right);
       const pending = registeredNativeDaughter(UTTERANCE_RULE, context, separators[index - 1], right);
       return pending && registeredNativeDaughter(UTTERANCE_RULE, context, left, pending);
@@ -16331,6 +16348,14 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
 }
 
 function joinMarkedProcedure(context: HpsgClauseContext, left: HpsgSign, link: HpsgSign, right: HpsgSign) {
+  // An independently selected, completed procedure point after an authored
+  // sentence boundary has its own Utterance link, not an action-level Then.
+  if (terminalDelimiter(link) && isSentenceBoundaryChar(context.state.input, link.tokens[0].sourceStart) &&
+      ownedPreparationClock(right.synsem) && sourceClosedProcedure(right, context) &&
+      closedIndependentProcedure(left, context)) {
+    const pending = registeredNativeDaughter(UTTERANCE_RULE, context, link, right);
+    return pending && registeredNativeDaughter(UTTERANCE_RULE, context, left, pending);
+  }
   const marked = registeredNativeDaughter(UNIFY_ADJACENT, context, link, right);
   return marked && registeredNativeDaughter(UNIFY_ADJACENT, context, left, marked);
 }
