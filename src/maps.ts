@@ -1886,7 +1886,8 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       }
     },
     {
-      names: ["vulva", "vulval", "vulvar", "vulval area", "vulvar area", "vulval region", "vulvar region"],
+      names: ["vulva", "vulval", "vulvar", "vulval area", "vulvar area", "vulval region", "vulvar region",
+        "อวัยวะเพศหญิงภายนอก", "บริเวณอวัยวะเพศหญิงภายนอก"],
       definition: {
         coding: { code: "45292006", display: "Vulval structure" },
         text: "vulva",
