@@ -33850,11 +33850,19 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     const frontedPendingRight = frontedSlots(sign, guarded, context) |
       (measuredWarning || closedIndependentScopedAdvice(sign) ? UtteranceRole.BeforeIndependent : 0);
     const postposedText = postposedAuthoredText(sign, context);
+    // The original scoped adjunct may already have consumed its link.
+    // Its published boundary still carries the same selected recipient.
+    const boundary = s.cont.clinicalAdjunct?.programBoundary;
+    const selectedCalendar = sign.type === "utterance-adjunct-phrase" && s.cont.clinicalAdjunct?.conditionTarget?.clockWindow &&
+      boundary?.implicit && boundary.kind === AdviceRelation.Then &&
+      boundary.sourceRange.start === sign.tokens[0].sourceStart && boundary.sourceRange.end === sign.tokens[0].sourceEnd &&
+      hasSelectedCalendarRecipient(sign);
     const nativeConstraints: NativeUtteranceConstraints = {
       detachedCourse: selectedDetachedCourse(sign, context),
       dependentManner: dependentUtteranceManner(sign, context) ? true : undefined,
       administration: isAdministration, postposedText: postposedText ? true : undefined,
       independentInstructionHost: !isAdministration && independentInstructionBody(sign, context) ? true : undefined,
+      selectedCalendarTarget: selectedCalendar ? "sequence" : undefined,
       postposedMaterialAdjunct: closedMaterialProcedure(sign) || undefined,
       durationBoundRate: durationBoundRateOwner(sign)?.span,
       frontedCommand: frontedCommandOperand(sign),

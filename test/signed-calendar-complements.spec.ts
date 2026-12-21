@@ -437,6 +437,31 @@ it("keeps each measured weekday paired with its own complete interval", () => {
   }
 });
 
+it("continues through each independently selected weekday window regardless of warning order", () => {
+  const restrictions = [
+    { day: "mon", start: "08:00:00", end: "10:00:00", text: "Do not take 1 tablet on Mondays between 8 am and 10 am." },
+    { day: "tue", start: "18:00:00", end: "20:00:00", text: "Do not take 1 tablet between 6 pm and 8 pm on Tuesdays." },
+    { day: "wed", start: "08:00:00", end: "10:00:00", text: "Do not take 1 tablet on Wednesdays between 8 am and 10 am." },
+    { day: "thu", start: "18:00:00", end: "20:00:00", text: "Do not take 1 tablet between 6 pm and 8 pm on Thursdays." }
+  ];
+  for (const ordering of [restrictions, [...restrictions].reverse()]) {
+    const p = parseSig("Take 1 tablet twice daily. " + ordering.map(r => r.text).join(" "));
+    expect(p.meta.leftoverText).toBeUndefined();
+    for (const input of views(p).map(input => JSON.parse(JSON.stringify(input)) as Input)) {
+      const [row] = importCanonicalCourse(input).stages[0].administrations;
+      expect(row.conditionTarget?.members).toEqual(ordering.map(({ day, start, end }) =>
+        expect.objectContaining({
+          dose: { value: 1, unit: "tab" }, excludedWeekdays: [day],
+          clockWindow: { start, end, endInclusive: true }
+        })));
+      expect(row.schedule?.recurrence?.frequency).toBe(2);
+      expect(row.schedule?.recurrence?.clockWindow).toBeUndefined();
+      expect(nextDueDoses(input, query)).toEqual(["2027-01-04T20:00:00+00:00", daily[1]]);
+      expect(calculateTotalUnits({ ...query, ...week, dosage: input }).totalUnits).toBe(10);
+    }
+  }
+});
+
 it("requests the signed condition only inside both its selected weekday and interval", () => {
   const source = "Take 1 tablet daily. No alcohol or taking 1 tablet daily between 8 am and 8 pm on Mondays if dizzy.";
   for (const input of views(parseSig(source))) {
