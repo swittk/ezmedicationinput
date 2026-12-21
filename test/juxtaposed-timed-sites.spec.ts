@@ -141,3 +141,22 @@ it("retains a fronted event when the following measured action has no time of it
   expect(due.map(d => [d.time.slice(11, 16), d.administration.amounts?.[0]?.quantity?.value]))
     .toEqual([["07:15", 2], ["19:30", 1]]);
 });
+
+it.each([
+  ["Apply to the clinic zone at 08:00 apply to the clinic patch at 18:00.",
+    ["practice-A", "practice-B"], ["08:00:00", "18:00:00"]],
+  ["ทาที่แขนซ้ายเวลา 08:00 ทาที่แขนขวาเวลา 18:00.",
+    ["53120007:272741003=7771000", "53120007:272741003=24028007"], ["08:00:00", "18:00:00"]]
+] as const)("retains every distinct selected site with only its own time: %s", (source, targets, times) => {
+  const p = parseSig(source, { siteCodeMap: {
+    "clinic zone": { text: "clinic zone", coding: { system: "urn:clinic", code: "practice-A" } },
+    "clinic patch": { text: "clinic patch", coding: { system: "urn:clinic", code: "practice-B" } }
+  } });
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const data of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhirNext)]) {
+    const rows = importCanonicalCourse(JSON.parse(JSON.stringify(data))).stages[0].administrations;
+    expect(rows.map(r => r.target?.coding?.[0].code)).toEqual(targets);
+    expect(rows.map(r => r.schedule?.recurrence?.clocks)).toEqual(times.map(t => [t]));
+    expect(rows.every(r => !r.amounts?.length)).toBe(true);
+  }
+});

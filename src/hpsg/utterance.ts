@@ -7895,6 +7895,16 @@ function timedSiteNominal(site: NonNullable<HpsgSynsem["valence"]["site"]>): str
       (site.coding?.code || !entry.coding && !site.coding)) return entry.text;
 }
 
+/** A nominal can establish an independent recipient only on its actual
+ * anatomical reading. Use the same typed daughter before and after packing. */
+function independentSite(site: NonNullable<HpsgSynsem["valence"]["site"]>): boolean {
+  return !!(site.range && (site.coding?.code || timedSiteNominal(site)) && !site.coordination &&
+    !site.lateralComplement && !site.locationOnly && site.attachmentClass !== "procedure");
+}
+function independentTimeArgument(arg: AdviceArgument, headEnd: number): boolean {
+  return arg.role === AdviceArgumentRole.Time && !!arg.span && arg.span.start >= headEnd;
+}
+
 /** A complete administration can select either its own measured
  * Amount or an identified Site together with its own Time. A shared Method, a nominal
  * Site or a Time borrowed from an adjacent command is insufficient. */
@@ -7910,8 +7920,7 @@ function independentlyTimedRecipient(sign: HpsgSign): boolean {
   const { head: verb, frame } = selected.heads[0];
   const end = sign.tokens[sign.tokens.length - 1].sourceEnd;
   if (site) {
-    if (!site.coding?.code && !timedSiteNominal(site) || !site.range || site.coordination || site.lateralComplement ||
-        site.locationOnly || site.attachmentClass === "procedure" ||
+    if (!independentSite(site) || !site.range ||
         site.range.start < verb.end || site.range.end > end) return false;
   } else {
     const range = binding?.argument.span;
@@ -7937,7 +7946,7 @@ function independentlyTimedRecipient(sign: HpsgSign): boolean {
           arg.span.start <= target.start && arg.span.end === end)) return true;
   }
   if (independentlyTimed(sign) &&
-      frame.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.span && arg.span.start >= verb.end))
+      frame.args.some(arg => independentTimeArgument(arg, verb.end)))
     return true;
   // A bound Activity can time an administration without a recurrence
   // or an additional Time argument. Keep its Site and Event on that head.
@@ -24462,6 +24471,8 @@ interface ScalarAdministrationReceivingRead {
   /** The original Method is selected, with no Amount provided. */
   readonly unmeasured?: true;
   readonly unmeasuredAction?: TextRange;
+  /** The actual signed Site closed; its own independently timed argument must still arrive. */
+  readonly independentSiteTime?: TextRange;
   readonly selectedSiteRange?: TextRange;
   readonly unheadedUnitDose?: boolean;
   readonly codedSite?: boolean;
@@ -24547,6 +24558,7 @@ interface ScalarRecipientReceivingRead {
   readonly siteRange?: TextRange;
   readonly codedSite?: boolean;
   readonly siteSource?: TextRange;
+  readonly independentSite?: true;
   readonly clockRange?: TextRange;
   readonly selectedCadenceRange?: ScalarCadenceRange;
   readonly selectedPrnRange?: TextRange;
@@ -24650,6 +24662,7 @@ function scalarAdministrationReceiving(context: HpsgClauseContext, read: ScalarA
     (read.localPrnOnly ? "|local-prn" : "") +
     (read.boundStandaloneNeed ? "|standalone-need" : "") +
     (read.lastDayStart === undefined ? "" : "|last-day:" + read.lastDayStart) +
+    (read.independentSiteTime ? "|recipient-time:" + read.independentSiteTime.start + ":" + read.independentSiteTime.end : "") +
     (read.unmeasuredAction ? "|action:" + read.unmeasuredAction.start + ":" + read.unmeasuredAction.end : "") +
     (read.unmeasuredObject ? "|object:" + read.unmeasuredObject.start + ":" + read.unmeasuredObject.end : "") +
     (read.selectedSiteRange ? "|site:" + read.selectedSiteRange.start + ":" + read.selectedSiteRange.end : "") +
@@ -24911,7 +24924,7 @@ function scalarRecipientReceivingRead(context: HpsgClauseContext, sign: HpsgSign
   return scalarRecipientReceiving({ kind: "scalar-recipient", key: "", timed: independentlyTimed(sign),
     dimensions: scalarModifierDimensions(sign), eventRange, coordinationMarker: marker,
     siteSource: valence.site.lookupRequest?.isProbe ? sourceRange(sign) : undefined, siteRange: valence.site.range,
-    codedSite: !!valence.site.coding?.code,
+    codedSite: !!valence.site.coding?.code, independentSite: independentSite(valence.site) || undefined,
     clockRange, hasClock: !!head.schedule?.timeOfDay?.length, selectedCadenceRange: cadence,
     selectedPrnRange: valence.prn?.enabled && !valence.prn.conditional ? valence.prn.sourceRange : undefined,
     selectedCourseRange: course, dosePeriodMaxRange, doseAdminMaxRange,
@@ -24926,7 +24939,7 @@ function scalarRecipientReceiving(read: ScalarRecipientReceivingRead): ScalarRec
       Number(read.route) + ":" + weekdayPositionKey(read.position) + ":" +
       (read.eventRange?.start ?? "") + ":" + (read.eventRange?.end ?? "") + ":" +
       (read.siteRange?.start ?? "") + ":" + (read.siteRange?.end ?? "") + ":" + Number(!!read.codedSite) + ":" +
-      (read.siteSource?.start ?? "") + ":" + (read.siteSource?.end ?? "") + ":" +
+      (read.independentSite ? "independent-site:" : "") + (read.siteSource?.start ?? "") + ":" + (read.siteSource?.end ?? "") + ":" +
       (read.clockRange?.start ?? "") + ":" + (read.clockRange?.end ?? "") + ":" +
       (read.selectedCadenceRange?.start ?? "") + ":" + (read.selectedCadenceRange?.end ?? "") + ":" +
       positionCadenceKey(positionCadenceSource(read)) +
@@ -25871,7 +25884,10 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
               mannerBeforeSelectedSite(source.pendingSiteHead, required))))
         // The Site is filled; the same original Method still awaits its Time.
         return scalarAdministrationReceiving(context, { ...prior, selectedSiteRange: site,
-          requiredSite: undefined }, start, end);
+          independentSiteTime: recipient?.independentSite && source.pendingSiteTime &&
+            !context.tokens[start].parenthesis && !prior.guarded && !prior.unmeasuredObject &&
+            source.pendingSiteTime.time.span === openTime && independentTimeArgument(source.pendingSiteTime.time, site.end)
+            ? openTime : undefined, requiredSite: undefined }, start, end);
       if (openTime) {
         const times = modifier?.timeFrontier;
         const choice = times?.eventChoice;
@@ -25936,12 +25952,14 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
       const body = scalarAdministrationReceiving(context, { ...prior,
         left: literalOwner ? UtteranceRole.Pending | UtteranceRole.Terminal : leftRole,
         right: literalOwner ? acceptsMarker : rightRole,
-        selectedSiteRange: site, requiredSite: undefined, requiredTime: undefined, requiredCourse: stillOpenCourse,
+        selectedSiteRange: site, requiredSite: undefined, requiredTime: undefined, requiredCourse: stillOpenCourse, independentSiteTime: undefined,
         directiveClosed: !stillOpenCourse, boundCourse: selectedCourse ?? prior.boundCourse,
         dimensions: prior.dimensions | local.dimensions, boundCadence: cadence, ownedEventRange: eventRange, clockRange,
         hasClock: prior.hasClock || !!local.hasClock, timed: prior.timed || !!modifier?.timed,
         constraints: { administration: !literalOwner, closedLiteralInstruction: literalOwner ? true : undefined,
-          juxtaposition: Boolean(site && cadence && site.end <= cadence.start),
+          juxtaposition: Boolean(site && cadence && site.end <= cadence.start ||
+            prior.independentSiteTime && prior.independentSiteTime === openTime && !stillOpenCourse &&
+            !nextLink && modifier?.timed && (clock || event)),
           acceptsMarker, adjunct: false, terminal: false, terminalBody: true, frontedPendingRight: 0 } }, start, end);
       return link && !joined ? markedBoundModifier(body, link, start) : body;
     }
