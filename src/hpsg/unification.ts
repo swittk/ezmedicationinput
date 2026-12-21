@@ -1694,6 +1694,13 @@ function bindDailyPositions(
     // two are punctuated. Only a bare daily interval yields to their count.
     const options = choiceAnchorCount(schedule.eventAlternatives);
     if (!options || !positions) return mother;
+    if (schedule.timeOfDay?.length && !schedule.when?.length &&
+        mother.cont.coordinationMarker?.coordination !== "conjunction" &&
+        schedule.eventAlternatives.every(option =>
+          option.when?.length && option.when.every(event =>
+            event === EventTiming.Meal || event === EventTiming["Before Meal"] || event === EventTiming["After Meal"]))) {
+      return mother;
+    }
     let daily = false;
     for (const daughter of [left, right]) for (const item of daughter.evidence) {
       const fields = item.scheduleFields;

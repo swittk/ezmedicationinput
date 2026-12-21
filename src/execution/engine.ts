@@ -4647,8 +4647,10 @@ function* treatmentStepWindows(
         let resumedFromVisit: AcceptedStageCompletion | undefined;
         for (let visit = firstVisit; visit < nextStageIndex; visit++) {
           let visitCompletion: AcceptedStageCompletion | undefined;
+          let yieldedVisits = 0;
           for (const yielded of independentAppointments(course, step, visit, anchor, timeZone, sourceClock, options,
               deferFiniteCompletion, capContext, cycleEnd, detail, replacementEnd)) {
+            yieldedVisits += 1;
             const visitAccepted = yield yielded;
             const member = yielded.window.administrations[0];
             const visitEnd = visitAccepted?.end ?? member?.completionEnd;
@@ -4663,10 +4665,14 @@ function* treatmentStepWindows(
               };
             }
           }
-          if (visitCompletion && visit + 1 < stopBeforeStage &&
+          const expectedVisits = course.stages[visit].administrations.length === 1
+            ? (course.stages[visit].administrations[0].schedule?.explicitEvents?.length ?? 0) : 0;
+          if (visitCompletion && expectedVisits > 0 && yieldedVisits === expectedVisits &&
+              visit + 1 < stopBeforeStage &&
               isPreviousPhaseAnchor(course.stages[visit + 1].start?.anchor)) {
             resumedFromVisit = visitCompletion;
             index = visit;
+            nextStageIndex = visit + 1;
             break;
           }
         }
