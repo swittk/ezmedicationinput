@@ -27,7 +27,7 @@ import { directiveSurfaceLicensed, actionDirectiveLicenseAt, actionMatchAt, sele
 import { ACTION_SEQUENCE_MARKERS, relationHasGrammarFeature, resolveActionRelationSurface } from "../relation-terminology";
 import { acceptsElidedRepeatDose, briefPhysicalRetentionDuration } from "../instruction-action-terminology";
 import { evidenceAt } from "./evidence-history";
-import { conditionalDirectiveBoundaryAt, bareConditionOperand, intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, registeredGuardOwnsScalarLink, scalarCrossesMeasuredGuard, signTraits, selectSchema, SIGN_TRAIT_BITS, type HpsgConstructionSelection } from "./constructions";
+import { conditionalDirectiveBoundaryAt, precedingConditionHead, bareConditionOperand, intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, registeredGuardOwnsScalarLink, scalarCrossesMeasuredGuard, signTraits, selectSchema, SIGN_TRAIT_BITS, type HpsgConstructionSelection } from "./constructions";
 import { nativeSourceMeaning, foldPhaseRow } from "./source-history";
 import { CLOSED_PROCEDURE_TRAITS, preparedRecipientDomains, sealOrderedPrefix, refineLocalSequenceMember, procedureSequenceConstraint, procedureSequenceConstraintFromAtom,
   procedureSequenceMarkerConstraint, composeProcedureSequenceConstraint, completedProcedureScope, inertThenSiteArity, spansSitePair,
@@ -48,8 +48,8 @@ import { instructionOccurrenceSpan } from "./instruction-occurrences";
 import { unownedQuantifiedDirectionalEvent, alternateNegativeMealNominal, eventComplementCandidatesAt, eventConstituentLexicalRule, lexicalEventComplement, type HpsgEventSelection } from "./event-constituents";
 import { eventExpressionPartsAt, eventOffsetQuantityAt, licensesTrailingEventOffset, mealRelationFromToken, relatedEventTimingExpression } from "./event-lexicon";
 import { terminalClockStop, parseClockToken, coordinationConnectorKind, EVENT_OFFSET_UNRESOLVED_CONNECTORS, normalizeTokenLower, pairedDoseSiteMarker } from "./lexical-classes";
-import { closesCoordinatedIndication, measuredRepeatEventContinuation, pendingRepeatIndication, prnNominalOwnsOpaqueRange, prnAt, MEDICATION_PURPOSE_RULE } from "./rules/prn-rules";
-import { hasIndependentEventTime, authoredOccurrenceMaximumAt, closedCadenceNominalEnd, closedClockChoiceOperand, cadenceBoundaryNominalAt, durationNominalAt, pendingOccurrenceExtent, boundedAuthoredActivity, relativeAdministrationIntervalSign, timeOfDayRule, weekdayNominalAt, closedWeekdayPositionTail } from "./rules/timing-rules";
+import { closesCoordinatedIndication, measuredRepeatEventContinuation, pendingRepeatIndication, prnNominalOwnsOpaqueRange, prnNominalOwnsUnresolvedToken, prnAt, MEDICATION_PURPOSE_RULE } from "./rules/prn-rules";
+import { hasIndependentEventTime, hasCadenceOrLimit, authoredOccurrenceMaximumAt, closedCadenceNominalEnd, closedClockChoiceOperand, cadenceBoundaryNominalAt, durationNominalAt, pendingOccurrenceExtent, boundedAuthoredActivity, relativeAdministrationIntervalSign, timeOfDayRule, weekdayNominalAt, closedWeekdayPositionTail } from "./rules/timing-rules";
 
 const trailingEventMeasures = new WeakMap<HpsgClauseContext, Map<number, number>>();
 /** The published Time may preserve the Event nominal but omit its displacement.
@@ -5619,7 +5619,21 @@ function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions, conte
   const frame = valence.instructionActions?.[0], directive = valence.instructionDirectives?.[0];
   const definition = frame && frameActionDefinition(frame, options);
   const sequence = frame?.force === AdviceForce.Sequence && frame.predicate.semanticClass !== "administration";
-  const followUp = sequence && isFollowUpAction(frame);
+  // A selected local indication can precede a separate guarded instruction.
+  // Only the closed dependent source is advice; its own recurrence, limit
+  // and any not-yet-consumed original daughter remain with Repeat.
+  const impliedActivity = definition?.argumentParserConfig?.implicitMatchedConcept;
+  const terminalRepeat = sequence && frame.predicate.semanticClass === "repeat" && !frame.args.length && context &&
+    sign.span.end > sign.span.start && frame.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
+    (sign.span.end === context.tokens.length || afterSentenceBoundary(context, sign.span.end + 1)) &&
+    !hasCadenceOrLimit(context, sign.span.end) && selectedDirectiveClosure(sign).closed;
+  const guard = terminalRepeat ? precedingConditionHead(context!, sign.span.start) : -1;
+  const treatmentFollowUp = sequence && (guard > 0 && prnNominalOwnsUnresolvedToken(context!, guard - 1) ||
+    frame.predicate.semanticClass === "stop" && directive?.safetyScopeTarget && impliedActivity &&
+      frame.args.length === 1 && frame.args[0].role === AdviceArgumentRole.Activity &&
+      frame.args[0].conceptId === impliedActivity);
+  const followUp = sequence && (isFollowUpAction(frame) ||
+    !!treatmentFollowUp && !!context && conditionalDirectiveBoundaryAt(context, sign.span.start));
   // An undosed procedure can select this closed window even when the same
   // lexical definition also offers a different measured administration.
   const localClockWindow = sequence && !followUp && frame.args.length === 1 &&
@@ -10491,16 +10505,23 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       }
       const qualifiedConjunct = b.kind === "scalar-unification" && markedQualitativeConjunct(b);
       const qualitativePeer = b.kind === "scalar-unification" && (qualifiedConjunct || markedQualitativeSequence(b));
-      if (a.kind === "scalar-unification" && (b.kind === "scalar-unification" && (qualitativePeer || b.sequencedDirective && b.sequencedDirective !== "trailing") ||
-          b.kind === "guarded-scalar" && guardedSequenceAdvice(b))) {
+      // A locally selected clinical indication can also close the earlier
+      // measured Action. The sequel's independent predicate stays on its
+      // original advice rather than adding another indication to that dose.
+      const independentlyIndicated = a.kind === "guarded-scalar" && !!a.prn && !a.measuredClinicalScope &&
+        !a.signedNegative && independentMeasuredRecipient(a);
+      if ((a.kind === "scalar-unification" && b.kind === "scalar-unification" &&
+          (qualitativePeer || b.sequencedDirective && b.sequencedDirective !== "trailing")) ||
+          (a.kind === "scalar-unification" || independentlyIndicated) &&
+          b.kind === "guarded-scalar" && guardedSequenceAdvice(b)) {
         // A course endpoint still needs its dose. It cannot host a sequenced
         // instruction before that measured recipient has selected it.
         if (a.directCourseResult && !a.members) return;
-        const slots = a.repeatSlots;
+        const slots = a.kind === "scalar-unification" ? a.repeatSlots : undefined;
         const counted = slots && b.sequencedDirective === "explicit" &&
           dependentRepeat(slots) && slots & RepeatFields.Count && !(slots & RepeatFields.Peer) &&
           (!(slots & RepeatFields.Cadence) || slots & RepeatFields.Need);
-        const indicatedSlots = attachedIndicatedCourse(a);
+        const indicatedSlots = a.kind === "scalar-unification" ? attachedIndicatedCourse(a) : undefined;
         const indicatedCessation = indicatedSlots && a.localRepeatCourseEnd === context.tokens[_split - 1].sourceEnd &&
           b.terminalCessation?.end === context.tokens[end - 1].sourceEnd &&
           (end === context.limit || end + 1 === context.limit && afterSentenceBoundary(context, end + 1))
@@ -10512,19 +10533,19 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const standing = (guarded && a.schedule || qualitativePeer) && !a.directiveScope;
         // The signed calendar remains on its own Action. Only the
         // registered Follow-up carries the separate local predicate.
-        const calendar = b.followUp && (measuredCalendarRecipient(a) ||
+        const calendar = a.kind === "scalar-unification" && b.followUp && (measuredCalendarRecipient(a) ||
           a.calendarHold === "dated" && signedConjunct(a));
-        if (calendar && b.kind === "scalar-unification" && coordinated)
+        if (calendar && a.kind === "scalar-unification" && b.kind === "scalar-unification" && coordinated)
           return composeDirectiveCoordination(a, withDirectiveCoordination(b, "marked-ancillary"));
         // A bare Stop marks advice on the completed measured regimen; it
         // supplies neither a finite Course nor a treatment pause.
-        const cessation = !coordinated && (b.sequencedDirective === "explicit" || b.sequencedDirective === "terminal-cessation") &&
+        const cessation = a.kind === "scalar-unification" && !coordinated && (b.sequencedDirective === "explicit" || b.sequencedDirective === "terminal-cessation") &&
           b.terminalCessation?.end === context.tokens[end - 1].sourceEnd &&
           (end === context.limit || end + 1 === context.limit && afterSentenceBoundary(context, end + 1)) &&
           independentMeasuredRecipient(a) && a.schedule && !a.signedNegative ? b.terminalCessation : undefined;
         if (calendar || interval || cessation || indicatedCessation ||
             (guarded || b.sequencedDirective === "leading-procedure") && independentMeasuredRecipient(a) ||
-            (a.boundedRecurrence || standing) && boundedRecurrenceBody(a)) {
+            a.kind === "scalar-unification" && (a.boundedRecurrence || standing) && boundedRecurrenceBody(a)) {
           const schema = selectSchema(a.traits, coordinated ? b.traits | SIGN_TRAIT_BITS["marked-action"] : b.traits);
           if (schema?.construction.kind !== (coordinated ? "coordination" : "procedure-sequence") ||
               schema.construction.operation !== (coordinated ? "coordinate-actions" : "unify")) return;
