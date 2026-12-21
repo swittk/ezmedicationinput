@@ -554,6 +554,27 @@ describe("Repeat after a prohibition without an affirmative dose", () => {
   });
 });
 
+describe("A final delimiter after an inherited bare Repeat", () => {
+  it.each([
+    "Take 1 tablet now then repeat every 6 hours",
+    "Take 1 tablet now, repeat every 6 hours",
+    "กิน 1 เม็ดทันที แล้วกินซ้ำทุก 6 ชั่วโมง"
+  ])("keeps the original immediate dose and its repeat with either terminal form in %s", source => {
+    for (const suffix of ["", "."]) {
+      const parsed = parseSig(source + suffix);
+      expect(parsed.meta.leftoverText).toBeUndefined();
+      for (const dosage of [...views(parsed), structuredClone(toFhirR5Dosages(parsed.fhirNext))]) {
+        const { stages } = importCanonicalCourse(dosage);
+        expect(stages.flatMap(stage => stage.administrations).map(a => a.amounts?.[0]?.quantity))
+          .toMatchObject([{ value: 1, unit: "tab" }, { value: 1, unit: "tab" }]);
+        expect(nextDueDoses(dosage, query)).toEqual(["2027-01-04T00:00:00+00:00", "2027-01-04T06:00:00+00:00"]);
+        expect(calculateTotalUnits({ dosage, ...query, ...week }))
+          .toMatchObject({ totalUnits: 28, unit: "tab", quantityKind: "scheduled" });
+      }
+    }
+  });
+});
+
 describe("Procedural nominal under Repeat", () => {
   it("keeps the rinse and its own interval after a prohibition", () => {
     const parsed = parseSig("Do not take 1 tablet. Repeat the rinse every 6 hours.");

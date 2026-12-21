@@ -9630,7 +9630,10 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
       !!(a.repeatSlots & (RepeatFields.OpenNominal | RepeatFields.ScalarNominal | RepeatFields.MeasuredObject) || pendingMeasuredEvent);
     const slots = (a.repeatSlots & ~(closedCadence || closedNominalEvent ? RepeatFields.OpenAmount : 0)) | fields;
     const bare = RepeatFields.Head | RepeatFields.Antecedent | RepeatFields.Bare | RepeatFields.Cadence;
-    const closed = (terminal && slots === bare) || slots === (bare | RepeatFields.Count) ||
+    // A separately offered final delimiter is outside the selected
+    // interval. It cannot keep the actual bare Repeat's cadence open.
+    const atSourceEnd = terminal || rightEnd + 1 === context.limit && afterSentenceBoundary(context, rightEnd + 1);
+    const closed = (atSourceEnd && slots === bare) || slots === (bare | RepeatFields.Count) ||
       slots === (bare | RepeatFields.Course) || slots === (bare | RepeatFields.PeriodLimit);
     const result = withRepeatIndication(repeatState(scalarConstraint(selected, a.traits | b.traits, false, false, a.prn, false,
       a.clause, 1, a.owned + b.owned, false, a.sourceWidth + b.sourceWidth, false),
