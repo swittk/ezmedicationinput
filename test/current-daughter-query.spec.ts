@@ -889,3 +889,23 @@ it("keeps a query requiring the absent primary interface unknown", () => {
   expect(q.relation.selected(domain.rows[0], f.proofs(parent)[0])).toBeNull();
   expect(q.transfers()).toBe(0);
 });
+
+it("keeps the original split, missing interface and exact failed equation distinct", () => {
+  const f = fixture(), q = view();
+  const a = f.leaf(0, [0]), b = f.leaf(1, [0]), c = f.leaf(2, [0]);
+  const left = f.join(a, b), right = f.join(b, c);
+  const calls: [number, string | undefined][] = [];
+  q.query.compose = (_producer, active, _left, _right, start, split, end) => {
+    if (end - start < 3) return { key: "0" };
+    calls.push([split, active?.key]);
+    if (!active) return null;
+    return active.key ? { key: String(split) } : undefined;
+  };
+  const parent = f.join(a, right);
+  parent.edges.push({ left, right: c, mother: parent, active: parent.active });
+  for (const active of [undefined, { key: "" }, { key: "" }])
+    parent.edges.push({ left: a, right, mother: parent, active });
+  const rows = q.relation.rows(parent);
+  expect(rows.rows.map(row => row.active?.key)).toEqual(["1", "2", undefined]);
+  expect(calls).toEqual([[1, "source"], [2, "source"], [1, undefined], [1, ""]]);
+});

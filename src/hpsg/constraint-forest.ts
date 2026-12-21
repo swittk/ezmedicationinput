@@ -551,7 +551,7 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
   const partitions = new WeakMap<ConstraintNode, QueryPartition>();
   const native = new WeakMap<HpsgSign, { current: object; active: HpsgActiveConstraint } | null>();
   const terms = new Map<string, Map<string, StructuralTerm>>();
-  const deductions = new WeakMap<object, Map<string,
+  const deductions = new WeakMap<object, Map<string | undefined,
     WeakMap<StructuralTerm, WeakMap<StructuralTerm, StructuralTerm | false | null>>>>();
   const pending: (QueryEdgeState | QueryJointFact)[] = [];
   let through = 0;
@@ -633,8 +633,10 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
     const producer = descriptor(edge.mother!);
     let source = deductions.get(producer);
     if (!source) deductions.set(producer, source = new Map());
-    const key = edge.left.start + ":" + edge.left.end + ":" + edge.right.end +
-      ":" + (active ? "1:" + active.key : "0");
+    // term() interns each daughter by its exact original span and active
+    // key, including when observing a selected proof. The ordered pair
+    // already fixes start, split and end. Keep absent production I distinct.
+    const key = active?.key;
     let pairs = source.get(key);
     if (!pairs) source.set(key, pairs = new WeakMap());
     let rights = pairs.get(left);
@@ -4128,6 +4130,9 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       return active;
     }
     interface ReceiverProjection {
+      // The view owns this projection for one source node and receiver.
+      // Share only its pure interface, never the support behind a join.
+      term?: StructuralTerm;
       readonly active: HpsgActiveConstraint | undefined | null;
       readonly query?: ConstraintQueryRow;
       readonly source?: ConstraintSourceHandle;
@@ -5074,8 +5079,8 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         return;
       }
       // Only the pure relation on the same two daughter terms is stable.
-      const leftTerm = direct ? projectedTerm(left, a) : undefined;
-      const rightTerm = direct ? projectedTerm(right, b) : undefined;
+      const leftTerm = direct ? leftRow.term ??= projectedTerm(left, a) : undefined;
+      const rightTerm = direct ? rightRow.term ??= projectedTerm(right, b) : undefined;
       const row = leftTerm ? leftTerm.joins ?? (leftTerm.joins = new WeakMap()) : undefined;
       let term = row?.get(rightTerm!);
       if (term === false) return;
