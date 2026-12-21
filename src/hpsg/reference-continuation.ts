@@ -318,7 +318,7 @@ function offerNeighboringScope(context: HpsgClauseContext, starts: Inventory,
     const actions = whole?.synsem.valence.instructionActions;
     if (!whole || whole.span.end !== end || !locallyClosed(whole) || !headDoseMatches(whole.synsem, root.synsem) ||
         actions?.length !== 3 || !sameAction(actions[0], prior[0]) || !sameAction(actions[1], prior[1]) ||
-        !sameAction(actions[2], advice) || !whole.synsem.valence.instructionConditionAntecedents?.includes(guard)) return;
+        !sameAction(actions[2], advice) || (whole.synsem.valence.instructionConditionAntecedents?.indexOf(guard) ?? -1) < 0) return;
     const complete = attachTerminalDelimiter(context, starts, plan, product, whole);
     if (complete) offer(complete);
   }
@@ -411,7 +411,7 @@ export function referencedContinuationProduct(
               const scoped = plan.combine(marked, selected);
               if (!scoped || !locallyClosed(scoped) || !continuedRelation(scoped, first, selected, connector) ||
                   !headDoseMatches(scoped.synsem, first.synsem) ||
-                  !scoped.synsem.valence.instructionConditionAntecedents?.includes(guard)) continue;
+                  (scoped.synsem.valence.instructionConditionAntecedents?.indexOf(guard) ?? -1) < 0) continue;
               const complete = attachTerminalDelimiter(context, starts, plan, product, scoped);
               if (complete) offer(complete);
             }
