@@ -21,7 +21,7 @@ import { completeClosedNativeProduct, joinIndependentOperands, joinLinkedOperand
 import { equalSynsemMeaning } from "./native-relation-admission";
 import { equalStructuredValues } from "../stable-structure";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, type AdviceFrame } from "../types";
-import { selectedMeasuredComplement, selectedTimeAction, selectActionArguments, publishSelectedActionOccurrences, unannotatedCoordinatedArgument, directIngestionObject, intrinsicActionDirective, selectedActionOwnsMethod, selectedPreparedUseImmediateArgument } from "./action-binding";
+import { selectedMeasuredComplement, selectedTimeAction, selectActionArguments, publishSelectedActionOccurrences, unannotatedCoordinatedArgument, directIngestionObject, intrinsicActionDirective, selectedActionOwnsMethod, selectedPreparedUseImmediateArgument, selectedReciprocalPreparation, selectedSiteOwnerView } from "./action-binding";
 import { prepareInstructionCandidates } from "./procedural-context";
 import { selectedDirectiveClosure } from "./unification";
 import { frameActionDefinition } from "../instruction-graph-ownership";
@@ -1325,9 +1325,24 @@ function appendPreparedQualifiers(context: HpsgClauseContext, plan: ProcedurePar
   return local;
 }
 
-function selectedPreparation(starts: Inventory, leading: number) {
-  return sole(starts[leading], sign => !!sign.synsem.head.dose?.actionBinding?.preparation &&
-    sign.synsem.valence.instructionActions?.length === 1);
+/** Amount-only and complete lexical views can expose the same frame.
+ * An undischarged view is not a second preparation when the exact
+ * original Amount and Action both close on their actual daughter. */
+function selectedPreparation(starts: Inventory, leading: number): HpsgSign | undefined {
+  let first: HpsgSign | undefined, original: PreparationBinding | undefined;
+  let closed: HpsgSign | undefined, multiple = false;
+  for (const { sign } of starts[leading] ?? []) {
+    const binding = sign?.synsem.head.dose?.actionBinding;
+    if (!sign || !binding?.preparation || sign.synsem.valence.instructionActions?.length !== 1) continue;
+    if (original && (selectedActionOrigin(binding.frame) !== selectedActionOrigin(original.frame) ||
+        binding.argument !== original.argument)) return;
+    if (first) multiple = true;
+    else { first = sign; original = binding; }
+    if (!selectedDirectiveClosure(sign).closed) continue;
+    if (closed) return;
+    closed = sign;
+  }
+  return closed ?? (multiple ? undefined : first);
 }
 
 function selectedPreparedMethod(starts: Inventory, at: number) {
@@ -2241,6 +2256,113 @@ function adjacentTimedPreparedUse(context: HpsgClauseContext, starts: Inventory,
       root.synsem.cont.utterance) return;
   const receipt = { start: 0, end: context.limit, preparer, consumer, binding, route: use.synsem.head.route, times };
   if (ownsPreparedProcedure(root.synsem, receipt)) return root;
+}
+
+/** The complete local application takes its own Site and authored Time.
+ * A closed support Action does not become the preparer's or the
+ * application's site. The original reciprocal preparation equation
+ * decides whether it can intervene between the selected endpoints. */
+export function preparedApplicationProduct(context: HpsgClauseContext, starts: Inventory,
+  adjacent: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>,
+  measuredAt: (start: number, end: number) => { end: number; assemble(): HpsgSign | undefined } | undefined) {
+  const closing = sole(starts[context.limit - 1], terminalDelimiter), stop = closing?.span.start ?? context.limit;
+  const step = (at: number) => sole(starts[at], sign => {
+    const { head, valence: v, cont, nonlocal } = sign.synsem, frame = v.instructionActions?.[0];
+    return sign.type === "instruction-sign" && !!frame && v.instructionActions?.length === 1 &&
+      frame.force === AdviceForce.Sequence && !frame.polarity && !frame.modality &&
+      !head.dose && !head.method && !head.schedule && !v.instructionCondition && !v.instructionReferences?.length &&
+      !v.prn && !cont.instructionRelationMarkers?.length && !cont.coordinationMarker &&
+      !nonlocal?.scopeRequirements?.length && !sign.warnings?.length && selectedDirectiveClosure(sign).closed &&
+      frame.span.start === sign.tokens[0].sourceStart && frame.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd;
+  });
+  const marker = (at: number) => sole(starts[at], sign => sign.type === "connector-sign" &&
+    sign.synsem.cont.instructionRelationMarkers?.length === 1 &&
+    sign.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then && !sign.warnings?.length);
+  let preparation = selectedPreparation(starts, 0);
+  const lead = preparation ? undefined : step(0), leadLink = lead && marker(lead.span.end);
+  if (leadLink) preparation = selectedPreparation(starts, leadLink.span.end);
+  const binding = preparation?.synsem.head.dose?.actionBinding;
+  if (!preparation || !binding || binding.administration || !selectedDirectiveClosure(preparation).closed) return;
+  const original = selectedActionOrigin(binding.frame), prepArgument = binding.argument;
+  const plan = orderedRightOperands(adjacent, context, "port");
+  let link = marker(preparation.span.end);
+  const support: { action: AdviceFrame; sign: HpsgSign; link: HpsgSign }[] = [];
+  while (link && link.span.end < stop) {
+    const sign = step(link.span.end);
+    if (!sign) break;
+    const nextLink = marker(sign.span.end);
+    if (!nextLink) break;
+    support.push({ action: selectedActionOrigin(sign.synsem.valence.instructionActions![0]), sign, link });
+    link = nextLink;
+  }
+  if (!link || link.span.end >= stop) return;
+  const start = link.span.end;
+  const method = sole(starts[start], sign => sign.type === "method-sign" && !!sign.synsem.head.method?.applicationVerb);
+  const authored = method?.synsem.valence.instructionActions?.[0];
+  if (!method || !authored) return;
+  const consumer = selectedActionOrigin(authored);
+  if (consumer.polarity || consumer.modality || consumer.force !== AdviceForce.Sequence) return;
+  const ownAmount = consumer.args.find(arg => arg.role === AdviceArgumentRole.Amount);
+  const measured = ownAmount && measuredAt(start, stop);
+  const site = ownAmount ? undefined : sole(starts[method.span.end], sign => !!sign.synsem.valence.site?.range);
+  const useHead = site ? plan.combine(method, site) : undefined;
+  const times: HpsgSign[] = [];
+  const use = measured?.end === stop ? measured.assemble() :
+    useHead ? appendPreparedQualifiers(context, plan, starts, useHead, stop, times, undefined) : undefined;
+  if (!use || use.span.end !== stop || use.synsem.cont.utterance) return;
+  const useEvidence = use, useMeaning = useEvidence.synsem;
+  const locus = selectedSiteOwnerView(useMeaning.valence);
+  if (!locus.site || !locus.tail || !locus.ownerAtTail || selectedActionOrigin(locus.tail) !== consumer) return;
+  for (const { action } of support)
+    if (!selectedReciprocalPreparation(action, locus.tail, locus.site, useMeaning.head.dose)) return;
+  // Only now can an intervening procedure carry a preparation. Use its
+  // actual registered links instead of treating a signed support as a Dose.
+  let left = preparation;
+  for (const member of support) {
+    const marked = plan.combine(member.link, member.sign);
+    const result = marked && plan.combine(left, marked);
+    const transported = result?.synsem.head.dose?.actionBinding;
+    if (!result || transported?.argument !== binding.argument || transported.administration) return;
+    left = result;
+  }
+  const marked = plan.combine(link, use);
+  let root = marked && plan.combine(left, marked);
+  if (!root) return;
+  if (lead && leadLink) {
+    const head = plan.combine(lead, leadLink);
+    const tail = plan.combine(leadLink, root);
+    root = (head && plan.combine(head, root)) ?? (tail && plan.combine(lead, tail));
+  }
+  if (!root || root.span.start !== 0 || root.span.end !== stop || root.consumedTokenIndices.length !== stop ||
+      root.synsem.cont.utterance || root.warnings?.length || root.synsem.nonlocal?.scopeRequirements?.length) return;
+  const leadOwner = lead && selectedActionOrigin(lead.synsem.valence.instructionActions![0]);
+  const recipientDose = ownAmount ? useMeaning.head.dose : preparation.synsem.head.dose;
+  const authoredSite = locus.site;
+  function owns(value: HpsgSynsem) {
+    const dose = value.head.dose, amount = dose?.actionBinding, actual = selectedSiteOwnerView(value.valence);
+    const actions = value.valence.instructionActions;
+    if (!dose || !amount || !recipientDose || !actual.ownerAtTail || !actions ||
+        !equalStructuredValues(actual.site?.range, authoredSite.range) ||
+        !equalStructuredValues(actual.site?.coding, authoredSite.coding) ||
+        dose.value !== recipientDose.value || dose.unit !== recipientDose.unit ||
+        (useMeaning.head.schedule ? !ownsPreparedTiming(useEvidence, value) : !!value.head.schedule) ||
+        actions.length !== support.length + (leadOwner ? 3 : 2)) return false;
+    let pos = 0;
+    if (leadOwner && selectedActionOrigin(actions[pos++]) !== leadOwner) return false;
+    const prep = actions[pos++];
+    if (selectedActionOrigin(prep) !== original || prep.args.indexOf(prepArgument) < 0) return false;
+    for (const { action } of support) if (selectedActionOrigin(actions[pos++]) !== action) return false;
+    if (selectedActionOrigin(actions[pos]) !== consumer) return false;
+    return ownAmount ? !amount.preparation && selectedActionOrigin(amount.frame) === consumer &&
+      amount.argument === useMeaning.head.dose?.actionBinding?.argument :
+      !!amount.administration && amount.argument === prepArgument && selectedActionOrigin(amount.administration) === consumer;
+  }
+  if (!owns(root.synsem)) return;
+  if (!closing) return root;
+  const finished = orderedRightOperands(utterance, context, "port").combine(root, closing);
+  const members = finished?.synsem.cont.utterance;
+  if (finished && closedRoot(finished, context.limit) && (!members || !members.pending && members.members.length === 1) &&
+      owns(members?.members[0].synsem ?? finished.synsem)) return finished;
 }
 
 export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inventory,
