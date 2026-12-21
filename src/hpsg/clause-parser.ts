@@ -19,7 +19,7 @@ import { complementaryAdministrationFlow, procedureSequencePayload, type Procedu
   type ProcedureMethodInputSource, type BoundProcedureMethodSource, type ProcedureEventInputSource, type BoundProcedureEventSource } from "./unification";
 import { ownsAdministrationNote, scalarMealStateAdvice, procedureEventInputConstraint, type IndependentActionConstraint,
   type PreparedTransferConstraint, type ProcedureEventInputConstraint,
-  type ImplicitThenConstraint, type PredicateBoundaryConstraint, type PreparedConjunctionConstraint, type ScalarUnificationConstraint, type ScalarScopeConstraint, selectedEventTimeIdentity, timeArgumentIdentity, hasSelectedQualifiedProduct, qualifiedMaterialManner, selectedLocalArgumentOperand, closedInstructionEvent, scalarScopeReceivingRoles, scalarUnificationConstraint, scopePredicateConstraint, scopedLocalCoverage } from "./guarded-directive-domains";
+  type ImplicitThenConstraint, type PredicateBoundaryConstraint, type PreparedConjunctionConstraint, type ScalarUnificationConstraint, type ScalarScopeConstraint, positionedWithholdRenderingWitness, selectedEventTimeIdentity, timeArgumentIdentity, hasSelectedQualifiedProduct, qualifiedMaterialManner, selectedLocalArgumentOperand, closedInstructionEvent, scalarScopeReceivingRoles, scalarUnificationConstraint, scopePredicateConstraint, scopedLocalCoverage } from "./guarded-directive-domains";
 import type { HpsgMotherAcceptance, HpsgNativePayload, HpsgDaughterPorts, HpsgPhraseRule } from "./signature";
 import { evidenceLength, evidenceAt } from "./evidence-history";
 import { canonicalSource, foldPhaseRow, JoinedVector, nativeSourceIdentity, nativeSourceMeaning, sourceFirst, sourceLast, SourceCursor, type PhaseList, type SourceVector } from "./source-history";
@@ -17949,6 +17949,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     let finalAmountStart: number | undefined;
     let signedEnds: Set<number> | undefined, signedIncoming: Set<number> | undefined;
     let scopedSignedRoots: Set<number> | undefined;
+    let positionedWithholdRenderings: Map<number, HpsgSign[]> | undefined;
     let compatibleEnds: Set<number> | undefined, compatibleIncoming: Set<number> | undefined;
     let sourceEnds: Map<number, number> | undefined;
     for (let start = 0; start < context.limit; start++) {
@@ -17975,6 +17976,12 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
             if (agendaIndex >= limit) break;
             if (delimiter?.type === "connector-sign" && implicitCoordinationDelimiter(delimiter)) roots.add(delimiter.span.end);
           }
+        }
+        if (sign?.synsem.valence.instructionWithholding?.length && positionedWithholdRenderingWitness(sign)) {
+          const map = positionedWithholdRenderings ??= new Map<number, HpsgSign[]>();
+          const row = map.get(start);
+          if (row) row.push(sign);
+          else map.set(start, [sign]);
         }
         // An opaque tail wholly inside a lexical schedule, event or
         // connective cannot also close an independent administration note.
@@ -18110,6 +18117,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     context.clinicalCache.signedCoordinationIncoming = signedIncoming;
     context.clinicalCache.compatibleSignedIncoming = compatibleIncoming;
     context.clinicalCache.scopedSignedRoots = scopedSignedRoots;
+    context.clinicalCache.positionedWithholdRenderings = positionedWithholdRenderings;
     context.clinicalCache.lastLexicalAmountStart = finalAmountStart;
     context.clinicalCache.singleApplication = application && !divided && (!applicationMarkers || !laterMethod)
       ? applicationMarkers ?? true : undefined;

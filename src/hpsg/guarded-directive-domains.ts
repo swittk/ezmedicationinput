@@ -1620,6 +1620,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   /** Intrinsic Hold owns a named measured target without syntactic negation. */
   readonly measuredWithholdTarget?: true;
   readonly positionedWithholdTarget?: true;
+  readonly positionedWithholdAlias?: true;
   readonly pendingWithholdClock?: true;
   readonly unboundWithholdTarget?: true;
   readonly activityDay?: "operand" | "selected";
@@ -5271,6 +5272,45 @@ function prohibitedModifier(left: ScalarConstraintFields, right: ScalarConstrain
 
 /** Carry the existence of a selected Position, never a target allocation.
  * The original condition and recipient stay on the native value edges. */
+/** This literal rendering belongs to the actual selected withholding
+ * Action. Keep it on the new scoped route so an unmatched target remains
+ * visible as well as having its exact original owner and scope. */
+function positionedWithholdRendering(sign: HpsgSign): boolean {
+  const action = sign.synsem.valence.instructionActions?.[0], rows = sign.synsem.valence.instructions;
+  return !!action && rows?.length === 1 && rows[0].frames?.length === 1 &&
+    onlyProcedureFields(rows[0], ["text", "frames"]) && rows[0].text === action.sourceText &&
+    selectedActionOrigin(rows[0].frames[0]) === selectedActionOrigin(action);
+}
+
+export function positionedWithholdRenderingWitness(sign: HpsgSign): boolean {
+  return positionedWithholdRendering(sign) && !!withholdingScopeTarget(sign)?.positionedWithholdTarget;
+}
+
+function alternatePositionedWithholdProof(sign: HpsgSign, witness: HpsgSign): boolean {
+  const authored = sign.synsem.valence.instructionActions?.[0], original = witness.synsem.valence.instructionActions?.[0];
+  if (!authored || !original || selectedActionOrigin(authored) !== selectedActionOrigin(original) ||
+      witness.span.start !== sign.span.start || witness.span.end !== sign.span.end ||
+      !equalStructuredValues(witness.consumedTokenIndices, sign.consumedTokenIndices) ||
+      !equalStructuredValues(witness.synsem.head, sign.synsem.head) ||
+      !equalStructuredValues(witness.synsem.cont, sign.synsem.cont) ||
+      !equalStructuredValues(witness.synsem.nonlocal, sign.synsem.nonlocal) ||
+      !equalStructuredValues(witness.warnings, sign.warnings)) return false;
+  // The original Action and every other owned value are unchanged. Only
+  // its own literal rendering is added; an independently authored row
+  // could change the receipt and cannot be shared by this proof.
+  for (const field of Object.keys(sign.synsem.valence) as (keyof typeof sign.synsem.valence)[])
+    if (field !== "instructions" && !equalStructuredValues(sign.synsem.valence[field], witness.synsem.valence[field])) return false;
+  for (const field of Object.keys(witness.synsem.valence) as (keyof typeof witness.synsem.valence)[])
+    if (field !== "instructions" && !equalStructuredValues(sign.synsem.valence[field], witness.synsem.valence[field])) return false;
+  return true;
+}
+
+function positionedWithholdAlias(value: ScalarUnificationConstraint): ScalarUnificationConstraint {
+  if (value.positionedWithholdAlias) return value;
+  const key = value.key + "|withhold-rendering-alias";
+  return { ...value, positionedWithholdAlias: true, key, countFreeKey: key };
+}
+
 function withPositionedWithhold<T extends ScalarUnificationConstraint>(value: T, positioned: boolean): T {
   if (!positioned || value.positionedWithholdTarget) return value;
   const key = value.key + "|positioned-withhold";
@@ -5327,7 +5367,7 @@ function guardedMeasuredAlternative(value: IndependentActionInput): value is Gua
     !value.schedule && !value.prn && !value.cycle && value.pendingStart === undefined && value.pendingEnd === undefined;
 }
 
-function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentActionInput):
+function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentActionInput, frontedScope = false):
   ScalarUnificationConstraint | GuardedScalarConstraint | undefined {
   const markerFirst = actionOperator(a), markerLast = actionOperator(b);
   const first = a.kind === "scalar-unification" ? a : undefined;
@@ -5357,7 +5397,8 @@ function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentA
       return guardedScalarDescriptor(withDirectiveCoordination({ ...result, measuredProhibition: source.measuredProhibition },
         "marked-target", operator));
     const marked = withDirectiveCoordination(result, signedConjunct(source) ? "marked-target" : "marked-ancillary", operator);
-    const scoped = retainRegisteredFollowUp(withPositionedWithhold(marked, !!source.positionedWithholdTarget), !!source.followUp);
+    const positioned = withPositionedWithhold(marked, !!source.positionedWithholdTarget);
+    const scoped = retainRegisteredFollowUp(source.positionedWithholdAlias ? positionedWithholdAlias(positioned) : positioned, !!source.followUp);
     const advice = retainDeclaredSafetyScope(retainIndependentAdvice(scoped, !!source.independentAdvice), !!source.declaredSafetyScope);
     return transportedProcedureActivity(advice, source, undefined, !!markerLast);
   }
@@ -5378,7 +5419,16 @@ function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentA
   // A local Activity can precede an administration across a trailing
   // marker. Only finite procedure owners can also form a procedure list.
   if (!procedureToAdmin && marked.localProcedureActivity === "bound" && !marked.ownsProcedureActivities) return;
-  if (!independent && !procedureToAdmin &&
+  // An overt AND also joins two selected withholding targets of this
+  // actual fronted native predicate. A later constituent with no recipient
+  // cannot start an equivalent independent sub-run. Append only
+  // the one authored marked Action to the completed left prefix: regrouping
+  // it on the right repeats the same endpoints and clinical source ranges.
+  // A fresh guard, disjunction, or open selector cannot use this receipt.
+  const peerWithholding = frontedScope && marked === second && marked.members === 1 && marked.directiveCoordination === "marked-target" &&
+    marked.pendingActionOperator === "conjunction" && marked.positionedWithholdTarget &&
+    plain.positionedWithholdTarget && signedConjunct(plain) && !marked.positionedWithholdAlias && !plain.positionedWithholdAlias;
+  if (!independent && !procedureToAdmin && !peerWithholding &&
       (marked.directiveCoordination === "marked-target" ? plain.directiveCoordination !== "ancillary" : !signedConjunct(plain))) return;
   const traits = (value: ScalarUnificationConstraint) => value.traits |
     (value === marked ? SIGN_TRAIT_BITS["marked-action"] : 0);
@@ -6520,7 +6570,10 @@ export function scalarScopeConstraint(sign: HpsgSign, options?: ParseOptions, co
     const leading = explicitProhibitionSource(sign, context);
     if (leading) return leading;
   }
-  const scalar = scalarUnificationConstraint(sign, context);
+  let scalar = scalarUnificationConstraint(sign, context);
+  if (scalar?.positionedWithholdTarget && !sign.synsem.valence.instructions?.length &&
+      context?.clinicalCache.positionedWithholdRenderings?.get(sign.span.start)?.some(witness =>
+        alternatePositionedWithholdProof(sign, witness))) scalar = positionedWithholdAlias(scalar);
   if (scalar) {
     if (!scalar.members && sign.type === "schedule-sign" && standaloneProcedureCount(sign.synsem))
       return procedureCadenceState(scalar, "count");
@@ -9142,7 +9195,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       // open on the disjoint daughter. Specific signed composition ran above.
       if (actionOperator(a) && b.kind === "scalar-unification" && b.directiveCoordination === "marked-ancillary" ||
           actionOperator(b) && a.kind === "scalar-unification" && a.directiveCoordination === "marked-ancillary") return;
-      const coordination = composeDirectiveCoordination(a, b);
+      const coordination = composeDirectiveCoordination(a, b, context.clinicalCache.scopedSignedRoots?.has(start));
       if (coordination) return coordination;
       const leftScalar = scalarInput(a), rightScalar = scalarInput(b);
 

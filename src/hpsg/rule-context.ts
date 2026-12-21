@@ -321,6 +321,7 @@ export interface HpsgClauseContext extends HpsgChartContext {
     /** Open signed-compilation candidates; not a proof against independent scope. */
     compatibleSignedIncoming?: ReadonlySet<number>;
     scopedSignedRoots?: ReadonlySet<number>;
+    positionedWithholdRenderings?: ReadonlyMap<number, readonly HpsgSign[]>;
     /** Largest original source start in the native lexical Amount index. */
     lastLexicalAmountStart?: number;
     /** One opening Method; when coordinated, every marker must belong to its selected Event. */
