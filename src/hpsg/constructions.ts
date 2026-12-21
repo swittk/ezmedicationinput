@@ -2536,7 +2536,11 @@ function intrinsicConditionSign(
   if (!tokens.length || end <= markerEnd) return undefined;
   // The separator before the selected Maximum is not part of the
   // predicate. Preserve subtoken endings already inside the last member.
-  const sourceEnd = followingMaximum ? Math.min(end, tokens[tokens.length - 1].sourceEnd) : end;
+  const last = tokens[tokens.length - 1], closed = last.closingParenthesis;
+  // A marker inside this balanced group cannot own its closing bracket.
+  // Retain a bracket that belongs to the predicate's own nested content.
+  const sourceEnd = followingMaximum || closed && first.sourceStart >= closed.start
+    ? Math.min(end, last.sourceEnd) : end;
   // All extents of this one lexical onset select the same overt
   // marker daughter. Only its actual predicate varies.
   if (!head.sign || head.sign.tokens.length > tokens.length ||

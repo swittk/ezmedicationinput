@@ -1574,6 +1574,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly closedInstructionAdjunct?: "event" | "purpose" | "note" | "prohibition" | DetachedInstructionRole;
   readonly closedAdministrationStyle?: true;
   readonly attachedInstructionAdjunct?: ScalarUnificationConstraint["closedInstructionAdjunct"];
+  readonly measuredNoteOwner?: TextRange;
   readonly eventTail?: EventTail;
   readonly nestedAdministration?: {
     readonly selectedManner?: true;
@@ -7063,6 +7064,12 @@ function composeScalarConstraintFields(
   // A complete administration note can be internal to the same measured
   // Action. Its original right boundary remains pending until a later
   // daughter discharges it; the note cannot satisfy another selected slot.
+  // A bare authored unit Amount also accepts its measured wording. With
+  // no Action head the registered construction is scalar UNIFY, not a
+  // headed adjunct. The note itself is never a route, Amount or Time.
+  const literalNote = right.measuredNoteOwner?.start === sourceStart && !left.members && left.scopeOwner &&
+    left.type === "dose-sign" && !!(left.traits & SIGN_TRAIT_BITS.dose) && !left.signedNegative &&
+    selected.construction.kind === "generic" && selected.construction.operation === "unify";
   const frontedProhibition = left.closedInstructionAdjunct === "prohibition";
   const prohibition = frontedProhibition || right.closedInstructionAdjunct === "prohibition";
   const recipient = frontedProhibition ? right : left;
@@ -7072,7 +7079,7 @@ function composeScalarConstraintFields(
       !(recipient.traits & SIGN_TRAIT_BITS.dose) || !(recipient.traits & SIGN_TRAIT_BITS["administration-head"]) ||
       selected.construction.kind !== "head-adjunct" ||
       selected.construction.headSide !== (frontedProhibition ? "right" : "left"))) return;
-  if (!prohibition && (left.closedInstructionAdjunct || right.closedInstructionAdjunct &&
+  if (!prohibition && (left.closedInstructionAdjunct || !literalNote && right.closedInstructionAdjunct &&
       (left.members !== 1 || !left.scopeOwner || left.signedNegative || left.pendingStart !== undefined ||
         (left.pendingEnd !== undefined && !(right.closedInstructionAdjunct === "note" && left.pendingEnd >= sourceEnd &&
           !left.materialValence && !left.localArgument && !left.pendingSiteHead)) || !(left.traits & SIGN_TRAIT_BITS.dose) ||
@@ -7606,8 +7613,10 @@ function closedInstructionOperand(sign: HpsgSign, context?: HpsgClauseContext): 
       sign.synsem.cont.clauseKind, 0, owned, true, sign.tokens.length, false);
     const style = selected === "note" && context?.options?.instructionActionMap &&
       !!context.clinicalCache.immediateSuccessors && administrationStyleNominalEnd(context, sign.span.start) === sign.span.end;
-    const key = body.key + "|closed-instruction-adjunct:" + selected + (style ? "|closed-style" : "");
-    return { ...body, closedInstructionAdjunct: selected, closedAdministrationStyle: style || undefined, key, countFreeKey: key };
+    const measuredNoteOwner = sign.measuredNoteOwner;
+    const key = body.key + "|closed-instruction-adjunct:" + selected + (style ? "|closed-style" : "") +
+      (measuredNoteOwner ? ":amount:" + measuredNoteOwner.start + ":" + measuredNoteOwner.end : "");
+    return { ...body, closedInstructionAdjunct: selected, measuredNoteOwner, closedAdministrationStyle: style || undefined, key, countFreeKey: key };
   }
   const event = closedInstructionEvent(sign);
   if (!event) return;

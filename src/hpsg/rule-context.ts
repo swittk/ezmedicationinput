@@ -308,6 +308,10 @@ export interface HpsgClauseContext extends HpsgChartContext {
     conditionLookahead?: Map<number, HpsgSign[]>;
     /** Typed lexical constituents that cover a candidate uncoded note. */
     noteOwnerEnd?: Int32Array;
+    hasMeasuredWording?: true;
+    /** Only a closed parenthesis can restate its previous amount and time.
+     * Read the exact original lexical daughters, never their spellings. */
+    restatedLexicalDaughter?(range: TextRange, type: "dose-sign" | "schedule-sign"): HpsgSign | undefined;
     /** Shared interior of the registered predicate alternatives starting at each lexical head. */
     lexicalPredicateEnd?: Int32Array;
     /** Endpoints of actual Immediate signs and their adjacent sequence links. */

@@ -1553,6 +1553,7 @@ export function lexInput(input: string, options?: ParseOptions): LexToken[] {
             output[output.length - 1].sourceEnd === surfaces[index - 1].end) {
           first.parenthesis = { start: first.sourceStart, end: surfaces[index - 1].end,
             previousEnd: surfaces[open.surface - 1]?.end };
+          output[output.length - 1].closingParenthesis = first.parenthesis;
         }
       } else if ([",", ";", ".", "!", "?"].indexOf(current.original) >= 0) {
         output.push(buildToken(current.original, [current], input));

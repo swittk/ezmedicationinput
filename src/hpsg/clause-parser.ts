@@ -14452,6 +14452,25 @@ function groundedSentenceRegion(
       }
     }
   }
+  // A literal counted dose can own its routine cadence without a verb.
+  // Use its registered closure only to start the ordinary independent-
+  // sentence proof. Every local and crossing competitor is checked below.
+  if (!anchored && !measuredNominal && proveSplitHead && requireIndependentSupport && context.clinicalCache.hasMeasuredWording) {
+    const amount = sole(starts[start], s => s.type === "dose-sign" && !!s.synsem.head.dose?.unit &&
+      !s.synsem.head.dose.defaulted && !s.synsem.head.dose.actionBinding && !s.synsem.head.dose.unresolvedAmount);
+    if (amount && amount.span.end < end) {
+      const route = sole(starts[amount.span.end], s => s.type === "route-sign" && !!s.synsem.head.route?.code);
+      const head = route ? registeredNativeDaughter(UNIFY_ADJACENT, context, amount, route) : amount;
+      const cadence = head && sole(starts[head.span.end], s => s.type === "schedule-sign" &&
+        s.span.end <= end && !!s.synsem.head.schedule?.frequency && !s.synsem.head.schedule.duration);
+      const local = head && cadence && registeredNativeDaughter(UNIFY_ADJACENT, context, head, cadence);
+      if (local && local.synsem.head.dose === amount.synsem.head.dose && local.synsem.head.schedule?.frequency &&
+          !local.synsem.valence.prn && !local.synsem.valence.site && !local.synsem.cont.guard && !local.warnings?.length) {
+        anchored = true;
+        witnessed = local.span.end;
+      }
+    }
+  }
   if (!anchored && !measuredNominal) return false;
   function useAttached(): boolean {
     if (!complete?.attachedAdvice || !locallyMeasured || competingMeasure) return false;
@@ -14907,11 +14926,11 @@ function groundedSentenceRegion(
           ? measuredCoordinationNote(context, starts, locallyMeasured, sign) : undefined;
         if (note) observeOperand!(note);
         if (tail === end || note && terminal) witnessed = tail;
-        else if (observeLocalProduct) {
+        else if (observeLocalProduct || sign.measuredNoteOwner && sign.measuredNoteOwner.start >= sourceStart) {
           const note = scalarScopeConstraint(sign, context.options, context);
           if (note?.kind === "scalar-unification" && note.closedInstructionAdjunct === "note") {
             witnessed = sign.span.end;
-            observeLocalProduct("scalar");
+            observeLocalProduct?.("scalar");
           }
         }
       }
@@ -21309,6 +21328,25 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     let compatibleEnds: Set<number> | undefined, compatibleIncoming: Set<number> | undefined;
     let sourceEnds: Map<number, number> | undefined;
     for (let start = 0; start < context.limit; start++) {
+      if (context.tokens[start].parenthesis && !context.clinicalCache.restatedLexicalDaughter) {
+        context.clinicalCache.restatedLexicalDaughter = (range, type) => {
+          const at = exactSourceTokenIndex(context.tokens, "starts", range.start);
+          if (at < 0) return;
+          let selected: HpsgSign | undefined;
+          for (const entry of starting(at) ?? []) {
+            if (entry.agendaIndex >= limit) break;
+            const sign = entry.sign;
+            if (!sign || (type === "dose-sign" ? sign.type !== type :
+                sign.type !== "schedule-sign" && sign.type !== "event-complement-phrase") ||
+                sign.tokens[sign.tokens.length - 1].sourceEnd !== range.end) continue;
+            const field = type === "dose-sign" ? "dose" : "schedule";
+            if (!sign.synsem.head[field]) continue;
+            if (selected && !equalStructuredValues(selected.synsem.head[field], sign.synsem.head[field])) return;
+            selected = sign;
+          }
+          return selected;
+        };
+      }
       if (application && start) {
         const token = context.tokens[start], previous = context.tokens[start - 1];
         for (let i = previous.sourceEnd; i < token.sourceStart; i++) {
@@ -27753,6 +27791,7 @@ export function parseHpsgClause(context: HpsgClauseContext): HpsgSign | undefine
   }, lexicalClosure, true);
   // The admission callback closes over this chart. Its witnesses have no
   // lifetime in projection or a later chart on the same lexical context.
+  if (context.clinicalCache.restatedLexicalDaughter) context.clinicalCache.restatedLexicalDaughter = undefined;
   if (context.clinicalCache.measuredEntrance !== undefined) context.clinicalCache.measuredEntrance = undefined;
   if (context.clinicalCache.indicationSuccessor) context.clinicalCache.indicationSuccessor = undefined;
   if (context.clinicalCache.coveredTransfer) context.clinicalCache.coveredTransfer = undefined;

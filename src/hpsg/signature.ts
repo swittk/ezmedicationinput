@@ -1008,6 +1008,8 @@ export interface HpsgSign {
   administrationNote?: TextRange;
   /** The lexical recipient consumed a separator for its registered Activity daughter. */
   delimitedActivityRecipient?: { readonly frame: AdviceFrame; readonly end: number };
+  /** Selected original counted Amount which licensed this timed wording. */
+  measuredNoteOwner?: TextRange;
   selectedScheduleDaughters?: readonly HpsgSelectedScheduleDaughter[];
   consumedTokenIndices: number[];
   siteTokenIndices?: number[];

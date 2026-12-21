@@ -10,7 +10,7 @@ import { directActionNominalSign, phaseAdjustmentAt } from "./core-rules";
 import { ingredientUnitPeriod } from "./product-strength";
 import { hasOpenInstructionDirective } from "../action-directives";
 import { intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, otherwiseConditionMarkerAt } from "../constructions";
-import { precedingMedicationAmountEnd, quantityTokenAvailable, plainClinicalNumberAt, doseUnitIndexAfter, dottedDoseUnitAt } from "../quantity-lexicon";
+import { adjacentMedicationAmountStart, precedingMedicationAmountEnd, quantityTokenAvailable, plainClinicalNumberAt, doseUnitIndexAfter, dottedDoseUnitAt } from "../quantity-lexicon";
 import { completeNominalCadence, eventComplementCandidatesAt, eventConstituentLexicalRule, opaqueNominalWord, unownedQuantifiedDirectionalEvent } from "../event-constituents";
 import { isMedicationDosageFormConcept } from "../../instruction-concept-terminology";
 import { postposedLimitWeekday, selectedWithholdingDaughter, terminalWithholdingClock } from "./condition-rules";
@@ -3778,6 +3778,8 @@ function matchLicensedInstructionBody(
     }
     const opaqueBody = unresolvedSeparatedBody || !firstBodyAction && !selectedFrame && !bodyRelation &&
       FREE_TEXT_DIRECTIVE_STARTS.has(firstBodyLower);
+    const measuredWording = opaqueBody && !unresolvedSeparatedBody && !consumed.length
+      ? adjacentMedicationAmountStart(context, bodyStart) : undefined;
     // An independently licensed opaque body is not an argument of an
     // outside provisional Action. Only the non-opaque nominal path can inherit
     // that candidate's complement boundary; the opaque body keeps its own
@@ -3805,6 +3807,11 @@ function matchLicensedInstructionBody(
     for (; cursor < context.limit; cursor += 1) {
       const token = context.tokens[cursor];
       if (cursor > bodyStart && otherwiseConditionMarkerAt(context, cursor)) break;
+      // A complete governed Event after an authored measured direction
+      // begins at its governor, not inside its registered nominal.
+      if (measuredWording !== undefined && bodyTokens.length && startsEventTimingPhrase(context, cursor) &&
+          eventComplementCandidatesAt(context, cursor).some(candidate =>
+            candidate.synsem.cont.eventSelections?.some(event => event.representation === "schedule" && event.timing?.anchors?.length))) break;
       if (!token || context.state.consumed.has(token.index) ||
           selectedComplementEnd !== undefined && token.sourceEnd > selectedComplementEnd) {
         break;
@@ -4210,12 +4217,18 @@ function matchLicensedInstructionBody(
     });
     // Only the selected unframed, unsigned adjunct owns this note. A residual
     // conjunct, open guard, negative command or temporal nominal is not one.
-    if ((selectedFraction || unresolvedTail && opaqueBody && !consumed.length) && !opaqueNegative && !disjunct &&
+    const timedDoseNote = measuredWording !== undefined && cursor < context.limit &&
+      (isScheduleLead(context, cursor) || startsEventTimingPhrase(context, cursor));
+    if ((selectedFraction || (unresolvedTail || timedDoseNote) && opaqueBody && !consumed.length) && !opaqueNegative && !disjunct &&
         !opaqueCoordinated && !owned && !selectedFrame && !bodyRelation && !hasStructuredInstruction &&
         instructions.length === 1 && instructions[0].attachment === "administration" &&
         !instructions[0].frames?.length) {
       if (consumed.length) administrationNote(head);
       else head.administrationNote = range;
+      if (timedDoseNote && measuredWording !== undefined) {
+        head.measuredNoteOwner = { start: context.tokens[measuredWording].sourceStart, end: context.tokens[bodyStart - 1].sourceEnd };
+        context.clinicalCache.hasMeasuredWording = true;
+      }
     }
     if (disjunct && !hasStructuredInstruction) head.prohibitedAlternative = disjunct;
     // A separately licensed modal head has the same actual tail valence as
@@ -4226,7 +4239,10 @@ function matchLicensedInstructionBody(
     if (opaqueNominalEnd !== undefined && !hasStructuredInstruction) {
       const tokens = bodyTokens.concat(context.tokens.slice(cursor, opaqueNominalEnd));
       const nominal = opaqueSourceInstruction(context, tokens, consumed);
-      if (head.administrationNote) nominal.administrationNote = rangeFromTokens(tokens)!;
+      if (head.administrationNote) {
+        nominal.administrationNote = rangeFromTokens(tokens)!;
+        nominal.measuredNoteOwner = head.measuredNoteOwner;
+      }
       readings.push(nominal);
     }
     return readings;

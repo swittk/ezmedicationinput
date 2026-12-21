@@ -31,6 +31,8 @@ export interface LexToken {
   /** Paired parenthesis on the first enclosed token. The boundaries
    * identify its complete content and the preceding surface constituent. */
   parenthesis?: { start: number; end: number; previousEnd?: number };
+  /** The same balanced group, on its last enclosed token. */
+  closingParenthesis?: LexToken["parenthesis"];
   /** Provider-owned clock suffix extent, starting at this token and retaining all source tokens. */
   clockSuffixLength?: number;
   /** Provider-owned extent of a detached anatomical suffix after a dose. */

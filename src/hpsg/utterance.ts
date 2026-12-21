@@ -7444,19 +7444,24 @@ function selectIndexedPredecessor(prior: HpsgUtteranceMember, next: HpsgUtteranc
 /** The same selected Amount opens the parenthesis and its own Time
  * closes it. An independent Action, target, indication or different
  * schedule still licenses a separate administration. */
-function qualifiedRestatement(first: HpsgSign, second: HpsgSign, amount: TextRange, end: number): boolean {
+function qualifiedRestatement(first: HpsgSign, second: HpsgSign, amount: TextRange, end: number,
+  precedingPrn?: HpsgSynsem["valence"]["prn"]): boolean {
   const next = second.synsem, notes = next.valence.instructions;
   const time = next.head.schedule?.sourceRanges?.[0];
   if (!time || time.end !== end || amount.end > time.start || !hasAnchors(next.head.schedule) ||
       notes?.length !== 1 || !notes[0].text || notes[0].coding || notes[0].frames?.length ||
       notes[0].unresolvedMaximum || next.head.method || next.head.route || next.valence.site ||
-      next.valence.prn || next.cont.condition || next.cont.guard || next.cont.clinicalAdjunct ||
-      next.valence.instructionActions?.length || next.head.dose?.actionBinding ||
-      !sameFields(first.synsem.head.dose, next.head.dose, AMOUNT_SOURCE)) return false;
+      next.valence.prn !== precedingPrn || next.cont.condition || next.cont.guard || next.cont.clinicalAdjunct ||
+      next.valence.instructionActions?.length || next.head.dose?.actionBinding) return false;
   const outerCourse = !hasScheduleKeys(first.synsem.head.schedule, COURSE) &&
     next.valence.temporal?.durations?.some(d => d.kind === "duration" && d.sourceRange.start > end);
-  return sameFields(first.synsem.head.schedule, next.head.schedule,
-    outerCourse ? TIMING_OUTSIDE_COURSE : TIMING_SOURCE);
+  return sameRestatedAmountTime(first.synsem.head.dose, next.head.dose, first.synsem.head.schedule, next.head.schedule, outerCourse);
+}
+
+function sameRestatedAmountTime(first: HpsgSynsem["head"]["dose"], next: HpsgSynsem["head"]["dose"],
+  when: HpsgScheduleFeature | undefined, restated: HpsgScheduleFeature | undefined, outerCourse = false) {
+  return !!first && !!next && !!when && !!restated && sameFields(first, next, AMOUNT_SOURCE) &&
+    sameFields(when, restated, outerCourse ? TIMING_OUTSIDE_COURSE : TIMING_SOURCE);
 }
 
 /** A second measured directive can state its own need predicate or
@@ -8946,6 +8951,17 @@ function juxtaposed(left: HpsgSign, right: HpsgSign, context: HpsgClauseContext)
   const group = second.tokens[0].parenthesis;
   if (group && group.previousEnd === sourceRange(first).end && group.start === to.start &&
       qualifiedRestatement(first, second, to, group.end)) return false;
+  // A PRN immediately outside the parenthesis belongs to that same
+  // prior medication. The alternate bracketing cannot use this PRN
+  // as a fresh dose head when the actual group restates Amount and Time.
+  const pending = group ? undefined : second.synsem.valence.prn;
+  if (pending?.enabled && pending.sourceRange?.start === sourceRange(second).start && !first.synsem.valence.prn &&
+      pending.sourceRange.end < to.start && second.synsem.valence.instructions?.length === 1) {
+    const begin = exactSourceTokenIndex(context.tokens, "starts", to.start);
+    const body = context.tokens[begin]?.parenthesis;
+    if (body && body.previousEnd === pending.sourceRange.end && body.start === to.start &&
+        qualifiedRestatement(first, second, to, body.end, pending)) return false;
+  }
   // An onset between two independently timed, measured commands
   // opens the second phase. A bound with its own duration can still
   // close the preceding course. Only the unmarked join is at issue.
@@ -25309,6 +25325,8 @@ interface ScalarAdministrationReceivingRead {
   readonly independentSiteTime?: TextRange;
   readonly selectedSiteRange?: TextRange;
   readonly unheadedUnitDose?: boolean;
+  /** The original complete unsigned wording received by this bare Amount. */
+  readonly amountNote?: TextRange;
   readonly codedSite?: boolean;
   readonly unmeasuredObject?: TextRange;
   readonly requiredSite?: TextRange;
@@ -25502,6 +25520,7 @@ function scalarAdministrationReceiving(context: HpsgClauseContext, read: ScalarA
     (read.selectedSiteRange ? "|site:" + read.selectedSiteRange.start + ":" + read.selectedSiteRange.end : "") +
     (read.medicationSite ? "|medication-site" : "") +
     (read.unheadedUnitDose ? "|unit-dose" : "") +
+    (read.amountNote ? "|amount-note:" + read.amountNote.start + ":" + read.amountNote.end : "") +
     (read.codedSite ? "|coded-site" : "") +
     (read.positionNominal ? "|position-nominal:" + read.positionNominal.role + ":" + read.positionNominal.span.start + ":" + read.positionNominal.span.end : "") +
     (read.requiredSite ? "|open-site:" + read.requiredSite.start + ":" + read.requiredSite.end : "") +
@@ -28045,6 +28064,7 @@ interface InstructionTextObservation extends HpsgActiveConstraint {
   readonly courseLink?: TextRange;
   readonly separatedText?: TextRange;
   readonly textEvidence?: TextRange;
+  readonly measuredNoteOwner?: TextRange;
   readonly authoredInstruction?: TextRange;
 }
 interface OpenAlternativePair extends HpsgActiveConstraint {
@@ -29246,6 +29266,23 @@ function closedInstructionReceiving(context: HpsgClauseContext,
         return completedPreparationReceiving(context, source, amount, undefined, start, end, read);
     }
   }
+  // The scalar constructor coalesced a parenthesized restatement. Its
+  // receiving port is that of the original PRN Amount, not a third dose.
+  // Retain competing different amounts, anchors and independent heads.
+  const group = context.tokens[split]?.parenthesis;
+  if (group && left.stage === "scalar-source" && right.stage === "scalar-source" && source?.kind === left.source.kind &&
+      left.source.prn && !right.source.prn && !right.source.route && !right.source.members) {
+    const a = scalarAmountRead(left), b = scalarAmountRead(right), at = context.clinicalCache.restatedLexicalDaughter;
+    if (at && a?.unheadedUnitDose && b?.unheadedUnitDose && !a.bound && !b.bound && a.doseRange && b.doseRange &&
+        group.start === b.doseRange.start && group.previousEnd === context.tokens[split - 1].sourceEnd &&
+        a.ownedEventRange && a.ownedEventRange.end <= group.previousEnd &&
+        b.ownedEventRange && b.ownedEventRange.end === group.end &&
+        b.amountNote && b.doseRange.end <= b.amountNote.start && b.amountNote.end <= b.ownedEventRange.start &&
+        a.dimensions === (ScalarModifierDimension.Prn | ScalarModifierDimension.Time) && b.dimensions === ScalarModifierDimension.Time &&
+        sameRestatedAmountTime(at(a.doseRange, "dose-sign")?.synsem.head.dose, at(b.doseRange, "dose-sign")?.synsem.head.dose,
+          at(a.ownedEventRange, "schedule-sign")?.synsem.head.schedule, at(b.ownedEventRange, "schedule-sign")?.synsem.head.schedule))
+      return scalarAdministrationReceiving(context, a, start, end);
+  }
   if (!source?.attachedInstructionAdjunct) return;
   const owner = left.stage === "bound-amount-owner" ? left.read :
     left.stage === "scalar-source" && left.receiving?.kind === "scalar-administration" ? left.receiving : undefined;
@@ -29279,11 +29316,22 @@ function closedInstructionReceiving(context: HpsgClauseContext,
     if (left.stage === "scalar-source" && !left.receiving && right.stage === "instruction-text" &&
         right.textEvidence?.start === context.tokens[split].sourceStart &&
         right.textEvidence.end === context.tokens[end - 1].sourceEnd) return null;
+    // The original unheaded Amount remains an unheaded Amount after
+    // receiving its note. Keep its source so a matching Time can close it.
+    const literal = scalarAmountRead(left);
+    const noteOwner = right.stage === "instruction-text" && right.measuredNoteOwner;
+    const wording = right.stage === "instruction-text" ? right.textEvidence : undefined;
+    if (noteOwner && literal?.unheadedUnitDose && literal.doseRange?.start === noteOwner.start &&
+        literal.doseRange.end === noteOwner.end && !literal.bound && !literal.guarded && !literal.incoming && !literal.outgoing &&
+        noteOwner.start === context.tokens[start].sourceStart && noteOwner.end === context.tokens[split - 1].sourceEnd &&
+        wording?.start === context.tokens[split].sourceStart && wording.end === context.tokens[end - 1].sourceEnd)
+      return scalarAdministrationReceiving(context, { ...literal, amountNote: wording }, start, end);
     const measured = owner ?? (left.stage === "scalar-source" && left.receiving?.kind === "marked-bound-modifier" &&
       left.receiving.marker.coordination === "conjunction" ? left.receiving.body : undefined);
     // The original unifier selected this complete administration-owned
     // note. It changes wording, not the measured head's executable slots.
     if (measured?.bound && measured.doseRange && !measured.requiredSite && !measured.requiredTime &&
+        (!noteOwner || measured.doseRange.start === noteOwner.start && measured.doseRange.end === noteOwner.end) &&
         right.stage === "instruction-text" && right.textEvidence?.start === context.tokens[split].sourceStart &&
         right.textEvidence.end === context.tokens[end - 1].sourceEnd &&
         (measured.openDirectiveEnd === undefined || measured.openDirectiveEnd === right.textEvidence.end && source.pendingEnd === undefined))
@@ -34369,8 +34417,8 @@ export function utteranceCurrentQuery(
           const evidence = note ?? (range && range.start === first.sourceStart &&
             range.end <= sign.tokens[sign.tokens.length - 1].sourceEnd ? range : undefined);
           return { stage: "instruction-text", key: evidence
-            ? "instruction-text:1:" + evidence.start + ":" + evidence.end : "instruction-text:1",
-            featureBound: 1, textEvidence: evidence };
+            ? "instruction-text:1:" + evidence.start + ":" + evidence.end + (sign.measuredNoteOwner ? ":amount:" + sign.measuredNoteOwner.start + ":" + sign.measuredNoteOwner.end : "") : "instruction-text:1",
+            featureBound: 1, textEvidence: evidence, measuredNoteOwner: sign.measuredNoteOwner };
         }
       }
       if (valence.instructionActions?.[0]?.predicate.semanticClass === "repeat") {
