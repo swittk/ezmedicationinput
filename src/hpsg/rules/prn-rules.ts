@@ -1013,9 +1013,10 @@ function knownSymptomSpan(
   endLimit: number
 ): { tokens: Token[]; text: string } | undefined {
   for (let end = Math.min(endLimit, start + 6); end > start; end -= 1) {
-    // Reason coordination separates atoms. Loose terminology matching may
-    // ignore a final separator, but that token still belongs to the linker.
-    if (PRN_REASON_COORDINATORS.has(normalizeTokenLower(context.tokens[end - 1]))) continue;
+    // The terminology's loose surface match ignores trailing punctuation.
+    // Its independent token still belongs to the authored sentence or linker.
+    const last = normalizeTokenLower(context.tokens[end - 1]);
+    if (isPunctuation(last) || PRN_REASON_COORDINATORS.has(last)) continue;
     const tokens = context.tokens.slice(start, end);
     if (!tokens.length || tokens.some((token) => context.state.consumed.has(token.index))) continue;
     const range = rangeFromTokens(tokens);
