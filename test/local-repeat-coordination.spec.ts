@@ -490,6 +490,32 @@ it.each([
     }
   });
 
+it.each([
+  ["and", "wash hands", "wash"],
+  ["then", "call the clinic", "call"]
+] as const)("keeps a provider's elapsed recurring Repeat unresolved before %s / %s", (join, peer, action) => {
+  const source = "1 tablet now " + join + " retake 2 tablets after 6 hours every 8 hours or " + peer;
+  for (const input of views(source, registered)) {
+    const stages = importCanonicalCourse(input).stages;
+    expect(stages.map(stage => stage.administrations.length)).toEqual([1]);
+    const row = stages[0].administrations[0], graph = row.syntax!.instructionGraph!;
+    expect(row.unresolvedFollowUpDose).toBe(true);
+    expect(row.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(graph.actions.map(frame => frame.predicate.lemma)).toEqual(["retry", action]);
+    expect(graph.actions[0].args).toMatchObject([
+      { role: "amount", quantity: { value: 2, unit: "tab" } },
+      { role: "duration", relation: "after", quantity: { value: 6, unit: "h" } },
+      { role: "time", coding: { code: "Q8H" } }
+    ]);
+    expect(graph.connectorSpans).toContainEqual(expect.objectContaining({
+      coordination: "disjunction", actionEndpoints: { leftActionIndex: 0, rightActionIndex: 1 }
+    }));
+    expect(nextDueDoses(input, query)).toEqual([immediate]);
+    expect(() => calculateTotalUnits({ dosage: input, ...duration }))
+      .toThrowError(expect.objectContaining({ code: "timing-required" }));
+  }
+});
+
 it("keeps an explicit scheduled sequence without a competing procedure executable", () => {
   for (const input of views("1 tablet now then repeat 2 tablets every 6 hours")) {
     expect(nextDueDoses(input, query)).toEqual([

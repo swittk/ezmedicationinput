@@ -7954,6 +7954,15 @@ function elapsedRepeatPeer(value: ScalarUnificationConstraint | GuardedScalarCon
     !(slots & (RepeatFields.Attached | RepeatFields.Marked | RepeatFields.OpenAmount | RepeatFields.Peer));
 }
 
+/** A lexical elapsed successor can retain its independent Time port
+ * while the already observed complete procedural OR still awaits it. */
+function elapsedRepeatChoiceCadence(source: ScalarUnificationConstraint | GuardedScalarConstraint,
+  cadence: ScalarUnificationConstraint | GuardedScalarConstraint, context: HpsgClauseContext, end: number): boolean {
+  return !!source.repeatSlots && dependentRepeat(source.repeatSlots) && elapsedRepeatPeer(source) &&
+    cadence.type === "schedule-sign" && cadence.repeatModifier === RepeatFields.Cadence &&
+    context.clinicalCache.repeatDaughters?.procedureAlternatives?.has(end) === true;
+}
+
 function repeatChoiceLink(context: HpsgClauseContext, at: number): boolean {
   return at < context.limit && coordinationConnectorKind(normalizeTokenLower(context.tokens[at])) === "disjunction";
 }
@@ -8031,7 +8040,8 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
   // owns the argument values and all alternative attachment orders.
   // A leading procedural Repeat can take its own cadence before OR
   // without borrowing an immediate antecedent from the other branch.
-  const choice = !!a.repeatSlots && !!(a.repeatSlots & (RepeatFields.LeadingChoice | RepeatFields.FollowingChoice)) &&
+  const choice = elapsedRepeatChoiceCadence(a, b, context, rightEnd) ||
+    !!a.repeatSlots && !!(a.repeatSlots & (RepeatFields.LeadingChoice | RepeatFields.FollowingChoice)) &&
     b.procedureCadence === "operand" &&
     (a.repeatSlots & RepeatFields.FollowingChoice ? a.repeatSlots & RepeatFields.Need || pendingRepeatIndication(context, rightEnd) :
      !terminal && (!(a.repeatSlots & RepeatFields.Bare) && repeatChoiceLink(context, rightEnd) ||
@@ -9243,6 +9253,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       if (a.kind === "prepared-transfer" && a.scalar?.kind === "scalar-unification" && a.scalar.repeatSlots &&
           (b.kind === "scope-predicate" || b.kind === "scalar-unification" &&
             (b.repeatModifier === RepeatFields.Count || b.repeatModifier === RepeatFields.PeriodLimit ||
+             elapsedRepeatChoiceCadence(a.scalar, b, context, end) ||
              end === context.limit && b.directiveCoordination === "marked-ancillary" &&
                b.repeatAlternative && b.members === 1 && elapsedRepeatPeer(a.scalar) &&
                dependentRepeat(a.scalar.repeatSlots) ||

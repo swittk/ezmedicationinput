@@ -8225,6 +8225,54 @@ function localEventMeasure(
   return false;
 }
 
+/** On a complete procedural OR, a provider-defined Amount and an elapsed
+ * reference belong to Repeat, not to the preceding Immediate. Preserve
+ * its independently authored cadence on that same Action as well. */
+function dependentRepeatChoiceCadence(left: HpsgSynsem, right: HpsgSynsem,
+  context: HpsgUnificationContext): HpsgSynsem | undefined {
+  if (!left.head.dose?.unit || left.head.dose.defaulted || left.head.schedule?.when?.[0] !== EventTiming.Immediate ||
+      !context.sourceText || right.valence.prn || right.valence.instructionConditionAntecedents?.length ||
+      right.cont.scopedAdministrations?.length) return;
+  const binding = right.head.dose?.actionBinding, actions = right.valence.instructionActions;
+  if (!binding || binding.administration || actions?.length !== 2) return;
+  const repeat = timedRepeatWithProcedure(right, false, left);
+  if (!repeat || selectedActionOrigin(repeat) !== selectedActionOrigin(binding.frame) ||
+      !isDirectElapsedRepeat(repeat)) return;
+  const link = selectedActionLink(left, repeat, actions[1]);
+  if (link?.coordination !== "disjunction" || link.implicit) return;
+  const schedule = right.head.schedule, temporal = right.valence.temporal;
+  const ranges = schedule?.sourceRanges, durations = temporal?.durations, doseRanges = temporal?.doseRanges;
+  const cadence = temporal?.recurrenceRanges?.length === 1 && temporal.recurrenceRanges[0];
+  const elapsed = durations?.length === 1 && durations[0], amount = doseRanges?.length === 1 && doseRanges[0];
+  const interval = schedule?.relativeAdministrationInterval, argument = repeat.args[1], relative = right.valence.relativeInterval;
+  if (!schedule || !cadence || !elapsed || !amount || !interval || !argument?.span || !argument.quantity ||
+      !binding.argument.span ||
+      relative && (relative.relation !== elapsed.relation || relative.sourceRange.start !== elapsed.sourceRange.start ||
+        relative.sourceRange.end !== elapsed.sourceRange.end) ||
+      binding.argument.span.start !== amount.start || binding.argument.span.end !== amount.end ||
+      elapsed.kind !== "relative-interval" || elapsed.selectedScope || elapsed.phaseOrigin || elapsed.treatmentOrigin ||
+      elapsed.relation !== argument.relation || elapsed.sourceRange.start >= argument.span.start ||
+      elapsed.sourceRange.end !== argument.span.end || interval.value !== argument.quantity.value || interval.unit !== argument.quantity.unit ||
+      ranges?.length !== 2 || ranges[0].start !== elapsed.sourceRange.start || ranges[0].end !== elapsed.sourceRange.end ||
+      ranges[1].start !== cadence.start || ranges[1].end !== cadence.end ||
+      repeat.span.end > cadence.start || cadence.end > link.sourceRange.start) return;
+  // The elapsed and Amount constituents above already have their
+  // original owner. The remaining Time slot is a pure recurrence.
+  const calendar = { ...right,
+    head: { ...right.head, schedule: { ...schedule, sourceRanges: [cadence], attachmentClass: undefined,
+      relativeAdministrationInterval: undefined, administrationOffsetMinutes: undefined } },
+    valence: { ...right.valence, temporal: { ...temporal, durations: undefined, doseRanges: undefined } } };
+  const range = procedureRecurrence(calendar);
+  if (!range) return;
+  const time = selectedCalendarArgument(context, repeat, selectedCadenceTimeArgument(calendar, range, repeat.args,
+    context.sourceText(range.start, range.end)));
+  const timed = selectLocalActionAdjuncts(repeat, [time], range.end, context.sourceText, undefined);
+  const selected = publishSelectedActionOccurrences(right, right.head.method, [timed, actions[1]]);
+  return { ...selected, head: { ...selected.head, schedule: undefined },
+    valence: { ...selected.valence, relativeInterval: undefined, temporal: { ...temporal, recurrenceRanges: undefined,
+      countCadences: undefined, independentCadence: undefined, independentFrequency: undefined, dailyFrequencyDefault: undefined } } };
+}
+
 export function unifySynsem(
   left: HpsgSynsem,
   right: HpsgSynsem,
@@ -8249,6 +8297,8 @@ export function unifySynsem(
     instructionWithholding = pre.instructionWithholding;
     instructionReferences = pre.instructionReferences;
   }
+  if (left.head.schedule?.when?.[0] === EventTiming.Immediate && right.head.schedule?.period)
+    right = dependentRepeatChoiceCadence(left, right, context) ?? right;
   const leftActions = left.valence.instructionActions, rightActions = right.valence.instructionActions;
   const factor = leftActions?.length && rightActions?.length && canPlanNativeUnification(context)
     ? orderedActionFactor(context, leftActions, rightActions) : undefined;
