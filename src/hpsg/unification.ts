@@ -45,7 +45,7 @@ import { selectedUnitPeriod } from "./quantity-lexicon";
 import { LexKind } from "../lexer/token-types";
 import { measuredModalRepeat, repeatMedicationReference, repeatObject, hasNeedRecipient, isDirectElapsedRepeat, isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, modalRepeat, selectsRepeatDose } from "../instruction-concept-terminology";
 import { selectedSignedActionContinuations, scopeDirectiveHead, selectedDirectiveEdge, selectedDirectiveCoordination, requiresSharedNegativeCoordination, guardedFollowUp, guardedPrnConjunct, isFollowUpAction, timedAdministrationAfterActivity, hasPostfixGuard, mayLinkImplicitDirectives, completeDirectiveArguments, selectedAdviceCodingFrames, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
-import { frontedEventAtComma, frontedEventAcceptsOwner, signedPostfixIndex, indicationBeforeOccurrenceLimit, bareEventTime, selectedActionLink, sharedProhibitionAmount, prohibitedCadenceBefore, elapsedRepeatHead, pendingRepeatCadence, fixedRepeatInterval, directRepeatNominal, nominalRepeat, repeatCadenceNominal, timedNominalRepeat, measuredRepeatBoundary, measuredPrnRepeatCadence, implicitCoordinationDelimiter, markedRepeatIndication, indicatedScheduledRepeat, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, predicateSelectsRepeat, postposedRepeatIndication, unmeasuredRepeat, measuredRepeat, selectedInstructionCondition, selectedGuardedSequence, selectedOpaqueConditionTarget, conditionTargetIsAdministration, measuredReferenceFollowUpTarget, amountIsPredicateScopedAdvice, boundProcedureLink, procedureAdministrationConjunction, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope, isSafetyScopeTarget } from "./action-scope";
+import { affirmativeSequenceRepeat, frontedEventAtComma, frontedEventAcceptsOwner, signedPostfixIndex, indicationBeforeOccurrenceLimit, bareEventTime, selectedActionLink, sharedProhibitionAmount, prohibitedCadenceBefore, elapsedRepeatHead, pendingRepeatCadence, fixedRepeatInterval, directRepeatNominal, nominalRepeat, repeatCadenceNominal, timedNominalRepeat, measuredRepeatBoundary, measuredPrnRepeatCadence, implicitCoordinationDelimiter, markedRepeatIndication, indicatedScheduledRepeat, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, predicateSelectsRepeat, postposedRepeatIndication, unmeasuredRepeat, measuredRepeat, selectedInstructionCondition, selectedGuardedSequence, selectedOpaqueConditionTarget, conditionTargetIsAdministration, measuredReferenceFollowUpTarget, amountIsPredicateScopedAdvice, boundProcedureLink, procedureAdministrationConjunction, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope, isSafetyScopeTarget } from "./action-scope";
 import { guardedRepeatTime, endsInImmediateDoseGuard, ownsAdministrationAmount, ownsSelectedAmount, composeInstructionRelations, withSelectedInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, selectTerminalTimeArgument, sharedRelativeClockComplements, completeIndicationManner, relativeClockOptions, bindSelectedRelativeClockDaughters, sharedSignedClockRecipients, bindFrontedSignedClockPositions, unboundClockPositions, clockPositionChoice, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, scopedActivityTiming, selectedActivityCondition, scopeSelectedSite, provisionalDestinationSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
 import { timedAccompaniment, type HpsgEventSelection } from "./event-constituents";
@@ -3043,8 +3043,7 @@ function repeatWindow(target: HpsgSynsem, frame: AdviceFrame) {
   // One authored indexed turn (such as "for the second week") supplies
   // the origin and the bounded Duration in a single selected daughter.
   // Unlike a separate onset and course, it spends only one source range.
-  const numbered = relative && course?.treatmentOrigin && schedule.duration === 1 &&
-    selectedBoundedProcedureCourse(target) === course.sourceRange &&
+  const numbered = relative && course && selectedIndexedProcedureDuration(target) === course.sourceRange &&
     course.sourceRange.start === ranges[index]?.start && course.sourceRange.end === ranges[index]?.end;
   if (course?.treatmentOrigin && !numbered ||
       ranges.length !== index + (course && !numbered ? 2 : 1) + (clocks?.length ?? 0)) return;
@@ -4959,6 +4958,34 @@ function selectedBoundedProcedureCourse(calendar: HpsgSynsem): TextRange | undef
       (schedule.treatmentStartOffsetDays === 0 || bound.treatmentOrigin) &&
       schedule.phaseStartReference === "treatment-day-start" && schedule.duration && schedule.durationUnit)
     return bound.sourceRange;
+}
+
+/** The registered Duration itself owns the index on a bounded single unit. */
+export function selectedIndexedProcedureDuration(calendar: HpsgSynsem): TextRange | undefined {
+  return calendar.valence.temporal?.durations?.[0]?.treatmentOrigin && calendar.head.schedule?.duration === 1
+    ? selectedBoundedProcedureCourse(calendar) : undefined;
+}
+
+/** An actual local cadence and Need still enclose one original indexed
+ * Duration if its proposed mother puts that range on an earlier Immediate. */
+function displacedIndexedRepeatDuration(value: HpsgSynsem, context: HpsgUnificationContext): boolean {
+  const schedule = value.head.schedule, binding = value.head.dose?.actionBinding;
+  if (!binding || binding.preparation || schedule?.when?.length !== 1 ||
+      schedule.when[0] !== EventTiming.Immediate || !context.sourceText) return false;
+  const duration = selectedIndexedProcedureDuration(value);
+  if (!duration) return false;
+  const primary = binding.administration ?? binding.frame;
+  for (const action of value.valence.instructionActions ?? []) {
+    if (!affirmativeSequenceRepeat(action) || action.span.start < primary.span.end) continue;
+    const time = selectedPrnRepeatTime(action);
+    if (!time?.span || !isCadenceArgument(time) || time.span.end > duration.start ||
+        context.sourceText(time.span.end, duration.start).trim()) continue;
+    const manner = action.args[action.args.length - 1];
+    if (manner.role === AdviceArgumentRole.Manner && manner.span?.end === action.span.end &&
+        duration.end <= manner.span.start && !context.sourceText(duration.end, manner.span.start).trim() &&
+        !action.args.some(arg => arg.role === AdviceArgumentRole.Duration)) return true;
+  }
+  return false;
 }
 
 function boundedProcedureCourse(calendar: HpsgSynsem): boolean {
@@ -13771,7 +13798,7 @@ export function finalizeCombinedSynsem(
     } else synsem = warningRepeatAdjuncts(current, context.sourceText);
     relationView = undefined;
   }
-  if (synsem.head.schedule && context.sourceTokens &&
+  if (displacedIndexedRepeatDuration(synsem, context) || synsem.head.schedule && context.sourceTokens &&
       displacedActivitySchedule(synsem, context.sourceTokens)) return undefined;
   const retained = synsem.valence.instructionActions;
   // A count local to a Repeat Object cannot be a second, unbound

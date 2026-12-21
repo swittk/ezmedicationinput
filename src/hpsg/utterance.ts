@@ -24810,8 +24810,11 @@ function projectIndependentActions(context: HpsgClauseContext, input: HpsgActive
   if ((scalar.kind === "scalar-unification" || scalar.kind === "guarded-scalar") && (scalar.repeatSlots || scalar.elapsedClosed)) {
     const administration = !!(scalar.traits & SIGN_TRAIT_BITS.dose);
     const juxtaposition = selectedSuccessorTime(scalar);
-    const marker = (juxtaposition ? 8 : 0) | (followingRepeatChoice(scalar) ? 2 : 0);
     const closedMeasuredMember = attachedMeasuredMember(scalar) || measuredRepeatBeforeChoice(scalar);
+    // The original measured Immediate already closed its local indexed
+    // Repeat. An actual independent link can now order that one regimen.
+    const marker = (juxtaposition ? 8 : 0) | (followingRepeatChoice(scalar) ? 2 : 0) |
+      (closedMeasuredMember && scalar.repeatOrdinalDuration ? UtteranceRole.ImplicitIndependent : 0);
     const choice = leadingRepeatChoice(scalar);
     return { key: "foreign-repeat:" + scalar.key, members: 1, rankMode: 12, actionCount: scalar.members,
       ownCore: scalar.owned, ownFull: scalar.owned, featureBound: scalar.features, hasExternalRange: false,

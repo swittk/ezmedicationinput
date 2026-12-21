@@ -585,3 +585,34 @@ it.each([
     expect(en).not.toContain("at the same time");
   }
 });
+
+it.each([
+  ["Take 1 tablet now, repeat 2 tablets twice daily for the second week PRN",
+    "Take 2 tablets now, repeat 3 tablets twice daily for week 3 PRN",
+    ["for the second week", "for week 3"]],
+  ["กิน 1 เม็ดทันที, กินซ้ำ 2 เม็ด วันละ 2 ครั้ง เฉพาะสัปดาห์ที่ 2 PRN",
+    "กิน 2 เม็ดทันที, กินซ้ำ 3 เม็ด วันละ 2 ครั้ง เฉพาะสัปดาห์ที่ 3 PRN",
+    ["เฉพาะสัปดาห์ที่ 2", "เฉพาะสัปดาห์ที่ 3"]]
+] as const)("keeps authored indexed PRN local through a separate immediate regimen: %s", (first, second, periods) => {
+  const window = { ...query, durationValue: 21, limit: 24 };
+  for (const ending of ["", "."]) for (const dosage of views(first + ". " + second + ending)) {
+    const members = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+    expect(members.map(row => row.amounts?.[0].quantity?.value)).toEqual([1, 2]);
+    for (const [index, row] of members.entries()) {
+      expect(row.asNeeded).toBeFalsy();
+      expect(row.unresolvedFollowUpDose).toBe(true);
+      expect(row.schedule?.recurrence?.anchors).toEqual(["IMD"]);
+      expect(row.schedule?.recurrence?.courseLength).toBeUndefined();
+      const args = row.syntax?.instructionGraph?.actions[0]?.args;
+      expect(args?.slice(-3)).toMatchObject([
+        { role: "time", coding: { code: "BID" } },
+        { role: "duration", text: periods[index], relation: "for", quantity: { value: 1, unit: "wk" } },
+        { role: "manner", text: "PRN" }
+      ]);
+    }
+    expect(nextDueDosesDetailed(dosage, window).map(d => [d.time, d.asNeeded]))
+      .toEqual([["2027-01-01T00:00:00+00:00", false], ["2027-01-01T00:00:00+00:00", false]]);
+    expect(() => calculateTotalUnits({ ...window, dosage }))
+      .toThrowError(expect.objectContaining({ code: "timing-required" }));
+  }
+});

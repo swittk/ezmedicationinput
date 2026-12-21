@@ -41,7 +41,7 @@ import { directPreparationNominal, directAvoidanceNominal, selectedBoundedAvoida
 
 
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction, selectedOpaqueActionEnd, selectedSignedActionContinuations } from "./action-directives";
-import { avoidanceObject, nominalRepeatTarget, unmeasuredCleansingCadenceOwner, administrationMeasure, localAdministrationMeasureDelimiter, unboundAdministrationFlow, groundedProcedureSite, elapsedSiteProcedure, independentNominalDirective, standaloneProcedureCount, procedureDurationRange, procedureRecurrence, selectedActionElapsedComplement, signedEventTime, governedCalendarArguments, measuredPendingWindow, incompleteWithholdingWindow, selectsHoldCalendar, commandRole, BoundaryRole, selectedMaterialCadenceOwner, durationProcedure, selectedDirectiveClosure, unheadedAdviceAction, scopedModalAdvice, permissiveSafetyAdvice, selectedAdviceCadenceSource, localUnboundAdviceCadence, mergeCoordinationMarker, type NativeUnificationSource } from "./unification";
+import { avoidanceObject, nominalRepeatTarget, unmeasuredCleansingCadenceOwner, administrationMeasure, localAdministrationMeasureDelimiter, unboundAdministrationFlow, groundedProcedureSite, elapsedSiteProcedure, independentNominalDirective, standaloneProcedureCount, procedureDurationRange, procedureRecurrence, selectedActionElapsedComplement, selectedIndexedProcedureDuration, signedEventTime, governedCalendarArguments, measuredPendingWindow, incompleteWithholdingWindow, selectsHoldCalendar, commandRole, BoundaryRole, selectedMaterialCadenceOwner, durationProcedure, selectedDirectiveClosure, unheadedAdviceAction, scopedModalAdvice, permissiveSafetyAdvice, selectedAdviceCadenceSource, localUnboundAdviceCadence, mergeCoordinationMarker, type NativeUnificationSource } from "./unification";
 import { resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { argumentEventTiming, frameActionDefinition, terminalDirectionalClock } from "../instruction-graph-ownership";
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
@@ -1710,6 +1710,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly markedImmediate?: true;
   readonly repeatAlternative?: true;
   readonly repeatModifier?: number;
+  readonly repeatOrdinalDuration?: TextRange;
   /** Actual selected quantified Event can exactly close a Repeat's remaining Time. */
   /** A whole unmeasured conventional advice Action with its own postfix predicate. */
   readonly closedPostposedAdvice?: true;
@@ -4461,6 +4462,9 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       (schedule.occurrenceCap ? RepeatFields.PeriodLimit : 0);
     if (repeatModifier) {
       const source = withRepeatModifier(timed, repeatModifier);
+      const ordinal = repeatModifier === repeatCourseWindow && selectedIndexedProcedureDuration(sign.synsem);
+      if (ordinal && ordinal.start === sign.tokens[0].sourceStart && ordinal.end === lastSource)
+        return withRepeatOrdinalDuration(source, ordinal);
       if (repeatModifier === RepeatFields.Cadence && dailyPositionAntecedent(context) !== undefined &&
           procedureRecurrence(sign.synsem)) {
         const cadence = positionedRepeatCadence(schedule);
@@ -9175,6 +9179,11 @@ function withRepeatNominal(value: ScalarUnificationConstraint, nominal: TextRang
   return { ...value, key, countFreeKey: key, repeatNominal: nominal };
 }
 
+function withRepeatOrdinalDuration(value: ScalarUnificationConstraint, repeatOrdinalDuration: TextRange): ScalarUnificationConstraint {
+  const key = value.key + "|repeat-ordinal:" + repeatOrdinalDuration.start + ":" + repeatOrdinalDuration.end;
+  return { ...value, repeatOrdinalDuration, key, countFreeKey: key };
+}
+
 function withRepeatModifier(value: ScalarUnificationConstraint, repeatModifier: number): ScalarUnificationConstraint {
   const key = value.key + "|modifier:" + repeatModifier;
   return { ...value, repeatModifier, key, countFreeKey: key };
@@ -9840,8 +9849,10 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
       return repeatState(scalarConstraint(selected, a.traits, false, false, true, false,
         a.clause, 1, a.owned + b.owned, false, a.sourceWidth + b.sourceWidth, false), slots, a.wholeModalRepeatObject);
   }
+  const localOrdinal = b.kind === "scalar-unification" && b.repeatOrdinalDuration &&
+    b.repeatModifier === repeatCourseWindow && afterSentenceBoundary(context, rightEnd + 1);
   const mannerTime = b.kind === "scalar-unification" && b.type === "clause-sign" && b.schedule && b.prn &&
-    !b.members && !b.directiveScope && (terminal || b.repeatModifier === RepeatFields.Cadence &&
+    !b.members && !b.directiveScope && (terminal || localOrdinal || b.repeatModifier === RepeatFields.Cadence &&
       slots === (RepeatFields.Head | RepeatFields.Bare | RepeatFields.FollowingChoice) &&
       terminalRepeatCount(context, rightEnd)) ? b.repeatModifier ?? 0 : 0;
   const window = !!(mannerTime & RepeatFields.Origin) && !(mannerTime & ~repeatCourseWindow) &&
@@ -9853,9 +9864,13 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
   if ((window || bareTiming) && !(slots & (repeatCourseWindow | RepeatFields.Need | RepeatFields.Marked))) {
     const schema = selectSchema(a.traits, b.traits, undefined, undefined, true);
     if (schema?.construction.operation !== "unify") return;
-    return repeatState(scalarConstraint(schema, a.traits, false, false, true, false,
+    const bound = repeatState(scalarConstraint(schema, a.traits, false, false, true, false,
       a.clause, 1, a.owned + b.owned, false, a.sourceWidth + b.sourceWidth, false),
       slots | mannerTime | RepeatFields.Need);
+    // Interior stopped programs already enter the Utterance through
+    // their delimiter. Only a final unmarked member needs this receipt.
+    return terminal && window && b.repeatOrdinalDuration
+      ? withRepeatOrdinalDuration(bound, b.repeatOrdinalDuration) : bound;
   }
   if (a.repeatSlots && b.kind === "scalar-unification" &&
       b.directiveCoordination === "marked-ancillary" && b.members === 1 &&
@@ -10056,7 +10071,9 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
       RepeatFields.Attached | (b.repeatSlots & RepeatFields.Peer) | (sequence ? RepeatFields.Sequence : 0));
     const local = a.immediate && b.repeatSlots & RepeatFields.Need && b.localRepeatCourseEnd !== undefined
       ? withLocalRepeatCourse(attached, b.localRepeatCourseEnd) : attached;
-    return a.immediate && b.localSiteRepeatEnd !== undefined ? withLocalSiteRepeat(local, b.localSiteRepeatEnd) : local;
+    const indexed = start && a.immediate && b.repeatOrdinalDuration && b.repeatSlots & RepeatFields.Need
+      ? withRepeatOrdinalDuration(local, b.repeatOrdinalDuration) : local;
+    return a.immediate && b.localSiteRepeatEnd !== undefined ? withLocalSiteRepeat(indexed, b.localSiteRepeatEnd) : indexed;
   }
 }
 
@@ -12133,9 +12150,14 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
               return withRepeatModifier(result, parts);
           }
           if (aWindow && !(aWindow & ~indicatedRepeatTiming) && !leftScalar.prn &&
-              result.prn && rightScalar.procedureCadence === "manner" &&
-              (end === context.limit || aWindow === RepeatFields.Cadence && terminalRepeatCount(context, end)))
-            return withRepeatModifier(result, aWindow);
+              result.prn && rightScalar.procedureCadence === "manner") {
+            const ordinal = leftScalar.repeatOrdinalDuration;
+            if (ordinal && ordinal.end === context.tokens[_split - 1].sourceEnd &&
+                (end === context.limit || afterSentenceBoundary(context, end + 1)))
+              return withRepeatOrdinalDuration(withRepeatModifier(result, aWindow), ordinal);
+            if (end === context.limit || aWindow === RepeatFields.Cadence && terminalRepeatCount(context, end))
+              return withRepeatModifier(result, aWindow);
+          }
         }
         if (result?.kind === "scalar-unification" && result.type === "clause-sign" && !result.members &&
             !result.prn && !result.cycle && leftScalar.kind === "scalar-unification" && rightScalar.kind === "scalar-unification") {
