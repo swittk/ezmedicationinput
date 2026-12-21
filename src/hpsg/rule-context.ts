@@ -326,6 +326,8 @@ export interface HpsgClauseContext extends HpsgChartContext {
       readonly terminalSites?: ReadonlyMap<number, string | false>;
       /** Independently recurring terminal Time daughters adjacent to a selected Site. */
       readonly siteCadences?: ReadonlySet<number>;
+      readonly siteChoiceEnds?: ReadonlySet<number>;
+      readonly siteChoiceStarts?: ReadonlySet<number>;
     };
     /** Initial Repeat heads and those after PRN or a clause boundary. */
     localRepeatHeads?: Set<number>;

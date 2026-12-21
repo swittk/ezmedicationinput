@@ -25,7 +25,7 @@ import type { ProcedureAtomConstraint, ProcedureMethodConstraint } from "./proce
 import { completedProcedureScope, type ProcedureSequenceConstraint, type ProcedureSequenceMarkerConstraint } from "./procedure-sequence-domains";
 import type { IndependentActionSource, NativeUnificationSource } from "./unification";
 import { orderedRightOperands } from "./selected-operands";
-import { closedSignedSequencePair, ownsOpenMeasuredAmount, ownsPriorAmountComplement, closedAuthoredAdministrationAdjunct, detachedInstructionSource, isDetachedInstructionRole, type DetachedInstructionRole, ownsAdministrationNote, boundProcedureAdvice, mannerBeforeSelectedSite, inheritsLocalProcedureScope, independentScopeOperand, timedFollowUp, procedureSequenceHead, hasSelectedQualifiedProduct, markedScheduleObservation, RepeatFields, guardedSequenceAdvice, directCourseResultRange, closedLiteralActionObject, closedInstructionEvent, closedProcedureActionObservation, selectedProcedureStep, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, measuredFollowUpAction, materialActivityAnchor, selectedMaterialActivityAnchor, measuredPreparationRecipient, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, type PreparedUnificationInput, scalarActivityTime, scalarAuthoredEventTime, scalarAuthoredEvent, scalarScopeConstraint, localScalarActionBinding, ownsPredicateNumericOperand, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, localCalendarExclusion } from "./guarded-directive-domains";
+import { closedSignedSequencePair, ownsOpenMeasuredAmount, ownsPriorAmountComplement, closedAuthoredAdministrationAdjunct, detachedInstructionSource, isDetachedInstructionRole, type DetachedInstructionRole, ownsAdministrationNote, boundProcedureAdvice, mannerBeforeSelectedSite, inheritsLocalProcedureScope, independentScopeOperand, timedFollowUp, procedureSequenceHead, hasSelectedQualifiedProduct, markedScheduleObservation, RepeatFields, guardedSequenceAdvice, directCourseResultRange, closedLiteralActionObject, closedInstructionEvent, closedProcedureActionObservation, selectedProcedureStep, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, measuredFollowUpAction, materialActivityAnchor, selectedMaterialActivityAnchor, siteRepeatChoiceObservation, measuredPreparationRecipient, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, type PreparedUnificationInput, scalarActivityTime, scalarAuthoredEventTime, scalarAuthoredEvent, scalarScopeConstraint, localScalarActionBinding, ownsPredicateNumericOperand, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, localCalendarExclusion } from "./guarded-directive-domains";
 import { JoinedVector, SourceCursor, sourceLast, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } from "./evidence-history";
@@ -24874,6 +24874,7 @@ interface UtterancePendingCurrent {
  * still needs a nominal donor. Never classify it as a bare scalar Amount. */
 interface MeasuredSiteObligation extends HpsgActiveConstraint {
   readonly stage: "measured-site-obligation";
+  readonly pendingRepeat?: true;
 }
 
 interface UtteranceAmountCurrent {
@@ -33822,6 +33823,19 @@ export function utteranceCurrentQuery(
   return {
     operation: procedureMemberInputs,
     native(sign) {
+      const repeat = context.clinicalCache.repeatDaughters;
+      const route = repeat?.routes?.get(sign.span.start);
+      if (route && repeat?.siteChoiceStarts?.has(sign.span.end) &&
+          repeat.terminalSites?.get(sign.span.end) === route && boundedRepeatFragment(sign))
+        // Only the original Repeat receiver can consume this selected Site.
+        // A pending anatomical branch is not another complete member.
+        return { stage: "measured-site-obligation", pendingRepeat: true,
+          key: "repeat-site-obligation:" + sign.span.start + ":" + sign.span.end };
+      if (repeat?.siteChoiceEnds?.has(sign.span.end) && recipientRepeatFragment(sign)) {
+        const source = siteRepeatChoiceObservation(sign);
+        const current = source && measuredRepeatObservation(source);
+        if (current) return current;
+      }
       const course = selectedDetachedCourse(sign, context);
       if (course) return { stage: "detached-course", course, key: "detached-course:" + course.start + ":" + course.end };
       const site = sign.synsem.valence.site;
@@ -34115,6 +34129,9 @@ export function utteranceCurrentQuery(
     },
     compose(producer, active, leftInput, rightInput, start, split, end) {
       const left = leftInput as UtteranceCurrentConstraint, right = rightInput as UtteranceCurrentConstraint;
+      if (producer === utteranceProduction &&
+          (left.stage === "measured-site-obligation" && left.pendingRepeat ||
+           right.stage === "measured-site-obligation" && right.pendingRepeat)) return undefined;
       const nested = producer === independentActions && selectedProcedureAdministration(context, active, left, right, split, end);
       if (nested) return scalarSourceQuery(nested, scalarProcedureFields(nested, 0));
 
@@ -34434,6 +34451,9 @@ export function utteranceCurrentQuery(
         right.source.site ? right.memberFields : left.memberFields);
     },
     transfer(producer, active, left, right, start, split, end) {
+      if (producer === utteranceProduction &&
+          (left.stage === "measured-site-obligation" && left.pendingRepeat ||
+           right.stage === "measured-site-obligation" && right.pendingRepeat)) return undefined;
 
 
 

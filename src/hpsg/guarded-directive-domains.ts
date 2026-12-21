@@ -8672,6 +8672,15 @@ function withMeasuredRepeatEvent(value: ScalarUnificationConstraint, range: Text
   return { ...value, measuredRepeatEvent: { range, continuation }, key, countFreeKey: key };
 }
 
+/** The caller has verified the original timed anatomical recipient. */
+export function siteRepeatChoiceObservation(sign: HpsgSign): ScalarUnificationConstraint | undefined {
+  const owned = scalarSourceOwned(sign);
+  if (owned === undefined) return;
+  return repeatState(scalarConstraint(sign.type, signTraits(sign), false, true, false, false,
+    sign.synsem.cont.clauseKind, 1, owned, false, sign.tokens.length, false),
+    RepeatFields.Head | RepeatFields.Bare | RepeatFields.Antecedent | RepeatFields.Cadence | RepeatFields.ClosedInterval);
+}
+
 function qualifiedProceduralRepeat(state: ScalarUnificationConstraint): ScalarUnificationConstraint {
   const key = state.key + "|procedure-repeat-object";
   return { ...state, proceduralRepeatObject: true, key, countFreeKey: key };

@@ -19924,6 +19924,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     let explicitElapsedNominals: Map<number, { nominal: TextRange; pointEnd: number } | false> | undefined;
     const enum PeerCoverage { None, Authored, TypedTime }
     const explicitMeasuredPeerEnds = new Map<number, PeerCoverage>();
+    let measuredSitePeerEnds: Map<number, PeerCoverage> | undefined;
     type RepeatNeedPrefix = { readonly unit: string; readonly repeatStart: number };
     let measuredRepeatNeedPeerEnds: Map<number, RepeatNeedPrefix> | undefined;
     let measuredRepeatNeedStarts: Set<number> | undefined;
@@ -19965,8 +19966,9 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       }
       return measuredRepeatNeedPrefix = selected ?? false;
     }
-    function explicitMeasuredPeerAfter(pointEnd: number): PeerCoverage {
-      const seen = explicitMeasuredPeerEnds.get(pointEnd);
+    function explicitMeasuredPeerAfter(pointEnd: number, withTerminalDelimiter = false): PeerCoverage {
+      const memo = withTerminalDelimiter ? (measuredSitePeerEnds ??= new Map()) : explicitMeasuredPeerEnds;
+      const seen = memo.get(pointEnd);
       if (seen !== undefined) return seen;
       for (const { sign, agendaIndex } of starting(pointEnd) ?? []) {
         if (agendaIndex >= limit) break;
@@ -19980,7 +19982,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
             if (amountIndex >= limit) break;
             if (amount?.type !== "dose-sign") continue;
             const selected = lexicalMeasuredRepeatHost(context, method, amount);
-            if (!selected || selected.end !== context.limit || selected.frame.force !== AdviceForce.Sequence) continue;
+            if (!selected || selected.end !== context.limit && (!withTerminalDelimiter || !terminalRepeat(selected.end)) ||
+                selected.frame.force !== AdviceForce.Sequence) continue;
             // An Action frame may include opaque suffix words. Only an
             // actual selected Time can close this independent OR peer.
             const typedTime = starting(amount.span.end)?.some(({ sign: point, agendaIndex }) =>
@@ -19988,12 +19991,12 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
               point.span.end === selected.end &&
               (!!point.synsem.head.schedule?.when?.length || !!point.synsem.head.schedule?.timeOfDay?.length));
             const proof = typedTime ? PeerCoverage.TypedTime : PeerCoverage.Authored;
-            explicitMeasuredPeerEnds.set(pointEnd, proof);
+            memo.set(pointEnd, proof);
             return proof;
           }
         }
       }
-      explicitMeasuredPeerEnds.set(pointEnd, PeerCoverage.None);
+      memo.set(pointEnd, PeerCoverage.None);
       return PeerCoverage.None;
     }
     let repeatEdges: Set<number> | undefined, repeatHeads: Set<number> | undefined;
@@ -20033,6 +20036,13 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       return false;
     }
     let repeatSiteCadences: Set<number> | undefined;
+    let repeatSiteChoiceEnds: Set<number> | undefined;
+    let repeatSiteChoiceStarts: Set<number> | undefined;
+    function repeatSiteChoiceAfter(end: number): boolean {
+      if (!repeatImmediateRoutes?.size || explicitMeasuredPeerAfter(end, true) !== PeerCoverage.TypedTime) return false;
+      (repeatSiteChoiceEnds ??= new Set()).add(end);
+      return true;
+    }
     let repeatTerminalSites: Map<number, string | false> | undefined;
     let repeatImmediateRoutes: Map<number, string> | undefined;
     let repeatAmount: TextRange | undefined, conflictingRepeatAmount = false, indicatedRepeatSource = false;
@@ -20150,7 +20160,9 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         if (sign && lexicalCompanionTime(sign)) postModifier(start, sign.span.end);
         const repeatSite = observeRepeat && sign?.type === "site-sign" ? sign.synsem.valence.site : undefined;
         if (repeatSite?.routeHint && repeatSite.coding?.code) {
-          if (successors?.size && sign?.span.end === context.limit) {
+          const siteChoice = successors?.size && sign && repeatSiteChoiceAfter(sign.span.end);
+          if (siteChoice) (repeatSiteChoiceStarts ??= new Set()).add(start);
+          if (successors?.size && sign && (sign.span.end === context.limit || siteChoice)) {
             const sites = repeatTerminalSites ??= new Map();
             const previous = sites.get(start);
             sites.set(start, previous === undefined || previous === repeatSite.routeHint ? repeatSite.routeHint : false);
@@ -20180,7 +20192,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
           // A bare Time before an open bound or choice is not a closed
           // recipient phase. Only its actual terminal boundary can license
           // the Site-first transfer independently of that outer construction.
-          let closed = sign.span.end === context.limit;
+          let closed = sign.span.end === context.limit || repeatSiteChoiceAfter(sign.span.end);
           if (!closed) for (const boundary of starting(sign.span.end) ?? []) {
             if (boundary.agendaIndex >= limit) break;
             const marker = boundary.sign;
@@ -20414,7 +20426,9 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       explicitElapsedNominals,
       routes: repeatImmediateRoutes,
       terminalSites: repeatTerminalSites,
-      siteCadences: repeatSiteCadences
+      siteCadences: repeatSiteCadences,
+      siteChoiceEnds: repeatSiteChoiceEnds,
+      siteChoiceStarts: repeatSiteChoiceStarts
     } : undefined;
     context.clinicalCache.localRepeatHeads = repeatHeads;
     context.clinicalCache.localProceduralRepeatNeeds = localProceduralRepeatNeeds;
@@ -25756,14 +25770,15 @@ function selectedRepeatDaughter(context: HpsgClauseContext, left: HpsgSign, righ
   const site = value.valence.site, target = adjacent.valence.site;
   // Site before Time and Time before Site keep the same authored Action.
   // Only the original Utterance may fill an omitted Amount.
+  const closesLocalSite = end === context.limit || receipt.siteChoiceEnds?.has(end) === true;
   if (site) return site.routeHint === route && site.actionOwner === action && selectsCompleteSite(action, site) &&
-    end === context.limit && !!procedureRecurrence(adjacent);
+    closesLocalSite && !!procedureRecurrence(adjacent);
   if (target?.routeHint === route && selectsCompleteSite(action, target) &&
       codingEquivalent(target.coding, action.args[0].coding) && receipt.siteCadences?.has(end)) return true;
   if (action.args.length) return false;
   const terminal = receipt.terminalSites;
   return !!terminal && (terminal.get(end) === route && !!procedureRecurrence(adjacent) ||
-    terminal.get(right.span.start) === route && right.type === "site-sign" && end === context.limit &&
+    terminal.get(right.span.start) === route && right.type === "site-sign" && closesLocalSite &&
       target?.routeHint === route && !!target.coding?.code && !!procedureRecurrence(value));
 }
 
