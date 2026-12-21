@@ -15732,8 +15732,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   if (!hasSigned && !hasProduct || reservedSigned && !hasGuardedSigned) return;
   let groundedObjects: Set<AdviceFrame> | undefined;
   let precedingClosedWarning = false, attachedWarnings = false;
-  for (let i = 0; i < scopes.length; i++) {
-    const scope = scopes[i];
+  for (const scope of scopes) {
     const signed = scope.signed;
     if (signed && (signed.closed && signed.timing === "cadence" || signed.separators.length > 0)) {
       precedingClosedWarning = true;
@@ -15743,10 +15742,10 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     // A preceding closed group or local warning with its own cadence anchors a
     // following warning. Neither supplies a medication recipient.
     if (!localEvents.size && !precedingClosedWarning) {
-      // An unpositioned warning has no independent receiving port here.
-      // Keep its marked attachment local until the actual preceding
-      // administration proves its own cadence in the registered join.
-      if (!scopes[i - 1]?.timedDose || scope.guarded || signed.closed.synsem.valence.instructionWithholding?.length) return;
+      // Consecutive unpositioned warnings belong to one local interval.
+      // It must start with a dose. The scope check below requires each
+      // subsequent nondependent member to supply its own cadence.
+      if (!scopes[0].timedDose || scope.guarded || signed.closed.synsem.valence.instructionWithholding?.length) return;
       attachedWarnings = true;
       dependentStarts.add(scope.start);
       continue;

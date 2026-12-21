@@ -17355,7 +17355,12 @@ function join(
           attached.synsem.head.schedule === predecessor.synsem.head.schedule &&
           attached.synsem.cont.clinicalAdjunct?.condition === (applies ? hold?.condition : predecessor.synsem.cont.clinicalAdjunct?.condition)) {
         const members = a.members.slice();
-        members[members.length - 1] = changedMember(predecessor, attached.synsem, attached);
+        // An entire local warning group extends this member through its
+        // last attached Action, just as each separate marked adjunct does.
+        const local = b.members.length === 1 && b.adjuncts?.length && independentWarnings(successor.synsem, true)
+          ? { ...predecessor, sourceRange: { start: predecessor.sourceRange.start, end: successor.sourceRange.end } }
+          : predecessor;
+        members[members.length - 1] = changedMember(local, attached.synsem, attached);
         return { ...a, members };
       }
     }
