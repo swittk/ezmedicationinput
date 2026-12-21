@@ -50,7 +50,7 @@ import { getSiteMeaningCandidates, getTimingAbbreviationMeaning } from "../lexer
 import { mealPatternRelation, refineMealPatternMember } from "./meal-pattern";
 import { completeLexicalRows, ownedClinicalSourceRanges, sourceLength, uniqueIndependentMaximum } from "./chart";
 import { directPurposeAt, pendingRepeatIndication, prnAt } from "./rules/prn-rules";
-import { bareWithholdingAction, generalEventOperandClosed, intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, isGuardMeasurementEndpoint, registeredGuardOwnsScalarLink, SIGN_TRAIT_BITS } from "./constructions";
+import { bareWithholdingAction, generalEventOperandClosed, intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, isGuardMeasurementEndpoint, precedingConditionHead, registeredGuardOwnsScalarLink, SIGN_TRAIT_BITS } from "./constructions";
 import type { HpsgDurationComplement, HpsgActiveConstraint, HpsgCurrentDaughterQuery, HpsgDaughterProjectionInputs, HpsgSourceBoundProof, HpsgNativeRankSource, HpsgDaughterDeduction, HpsgDaughterPorts, HpsgRestrictedProduction } from "./signature";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
 import { avoidanceObject, localMaterialCadenceAction, procedureRecurrence, fillLateralSite, scopedModalAdvice, independentModalAdviceAction, selectedScopedAdviceCadence, scopeInstructionCondition, BoundaryRole, deferredMeasuredWindow, sameScalarTargetDose, statedWindowClocks, warningRepeatAdjuncts } from "./unification";
@@ -30892,6 +30892,41 @@ function crossesSelectedActionQualifier(context: HpsgClauseContext,
   return false;
 }
 
+/** An OR after a complete authored Need can separate two independently
+ * measured commands. The competing long predicate is not, by itself,
+ * evidence that this exact original alternative tail is unavailable. */
+function closesMeasuredNeedBeforeChoice(context: HpsgClauseContext, start: number,
+  right: UtteranceScalarSourceCurrent | UtteranceScalarSourceQuery): boolean {
+  const receiver = right.receiving;
+  if (receiver?.kind !== "scalar-administration" || !receiver.guarded || !receiver.bound ||
+      !receiver.directiveClosed || !receiver.constraints.frontedCommand || !receiver.doseRange) return false;
+  const needStart = precedingConditionHead(context, start);
+  if (needStart < 1) return false;
+  const need = prnAt(context, needStart).find(leaf => {
+    const reading = leaf.synsem.valence.prn, source = reading?.sourceRange;
+    return leaf.span.end === start && reading?.conditional && !reading.reasonText && source &&
+      reading.authoredNeed?.end === source.end && source.end === context.tokens[start - 1].sourceEnd &&
+      localNeed(reading, source);
+  });
+  if (!need) return false;
+  const front = precedingConditionHead(context, needStart);
+  if (front < 0) return false;
+  const prior = intrinsicConditionCandidatesAt(context, front);
+  for (const owner of actionValencesEndingAtSource(context, context.tokens[needStart - 1].sourceEnd)) {
+    const { frame, dose } = owner, amount = dose?.actionBinding;
+    if (owner.attachmentClass !== "administration" || frame.polarity || frame.modality ||
+        !amount || amount.frame !== frame || amount.preparation || amount.administration ||
+        amount.argument.role !== AdviceArgumentRole.Amount || !amount.argument.quantity ||
+        amount.argument.span?.end !== frame.span.end) continue;
+    if (prior.some(leaf => {
+      const guard = leaf.synsem.valence.instructionCondition;
+      return guard?.clinicalGuard && guard.clinicalCondition?.kind === "measurement" &&
+        guard.sourceEnd <= frame.span.start;
+    })) return true;
+  }
+  return false;
+}
+
 function absorbedMeasurementTail(context: HpsgClauseContext,
   left: UtteranceCurrent | UtteranceCurrentConstraint,
   right: UtteranceCurrent | UtteranceCurrentConstraint, start: number, split: number): boolean {
@@ -34053,7 +34088,8 @@ export function utteranceCurrentQuery(
         if (signedGovernorUsesAlternativeScope(context, start, split, left, right)) return undefined;
         if (innerOtherwiseCannotBindSequence(left, right) || absorbedMeasurementTail(context, left, right, start, split) ||
             left.stage === "alternative-marker" && right.stage === "scalar-source" &&
-            right.source.measuredClinicalScope && registeredGuardOwnsScalarLink(context, start, split)) return undefined;
+            right.source.measuredClinicalScope && registeredGuardOwnsScalarLink(context, start, split) &&
+            !closesMeasuredNeedBeforeChoice(context, start, right)) return undefined;
         if (consumesPartialPhaseOrigin(context, left, right, split, end)) return undefined;
         const directive = transportDirectiveReceipt(context, independentActions, active, left, right, start, split, end);
         if (directive) return directive.stage === "positioned-measured-tail" ? timeAttachmentQuery(directive) : directive;
@@ -34348,7 +34384,8 @@ export function utteranceCurrentQuery(
         if (signedGovernorUsesAlternativeScope(context, start, split, left, right)) return undefined;
         if (innerOtherwiseCannotBindSequence(left, right) || absorbedMeasurementTail(context, left, right, start, split) ||
             left.stage === "alternative-marker" && right.stage === "scalar-source" &&
-            right.source.measuredClinicalScope && registeredGuardOwnsScalarLink(context, start, split)) return undefined;
+            right.source.measuredClinicalScope && registeredGuardOwnsScalarLink(context, start, split) &&
+            !closesMeasuredNeedBeforeChoice(context, start, right)) return undefined;
         if (consumesPartialPhaseOrigin(context, left, right, split, end)) return undefined;
         const directive = transportDirectiveReceipt(context, independentActions, active, left, right, start, split, end);
         if (directive) return directive;
