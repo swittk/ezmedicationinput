@@ -24246,8 +24246,7 @@ function awaitingMeasureOwner(input: HpsgActiveConstraint): boolean {
 
 function projectIndependentActions(context: HpsgClauseContext, input: HpsgActiveConstraint, start: number): UtteranceConstraint | null {
   const scalar = input as ScalarUnificationConstraint | GuardedScalarConstraint;
-  if (scalar.kind === "scalar-unification" && scalar.scheduledWithAdvice)
-    return measuredAdministrationObservation(scalar, "foreign-scheduled-advice:");
+  if (scalar.kind === "scalar-unification" && scalar.scheduledWithAdvice) return timedAdviceReceiving(scalar);
   if ((scalar.kind === "scalar-unification" || scalar.kind === "guarded-scalar") && (scalar.repeatSlots || scalar.elapsedClosed)) {
     const administration = !!(scalar.traits & SIGN_TRAIT_BITS.dose);
     const marker = selectedSuccessorTime(scalar) ? 8 : followingRepeatChoice(scalar) ? 2 : 0;
@@ -26856,6 +26855,17 @@ function measuredAdministrationObservation(
       right: 8 | UtteranceRole.Warning } };
 }
 
+/** Both reader paths consume the same original advice/Time operation.
+ * A headless modifier cannot obtain the roles of a measured recipient. */
+function timedAdviceReceiving(source: ScalarUnificationConstraint): UtteranceConstraint {
+  if (source.scheduledWithAdvice === "administration") return measuredAdministrationObservation(source, "foreign-scheduled-advice:");
+  return { key: "foreign-timed-advice:" + source.key, members: 1, rankMode: 12,
+    actionCount: source.members, ownCore: source.owned, ownFull: source.owned, featureBound: source.features, hasExternalRange: false,
+    nativeConstraints: { administration: false, juxtaposition: false, terminalBody: false,
+      adjunct: true, terminal: false, acceptsMarker: 0, frontedPendingRight: 0 },
+    nativeRoles: { left: UtteranceRole.BeforePhrase, right: UtteranceRole.AfterPhrase } };
+}
+
 const closedDirectivePorts = daughterRoleMask<ScalarUnificationConstraint | GuardedScalarConstraint>(
   UtteranceRole.BeforePhrase | UtteranceRole.BeforeIndependent,
   [UtteranceRole.BeforeImplicitCoordination, source => source.directiveScope === "target"],
@@ -26884,6 +26894,7 @@ function projectScalarReceiving(context: HpsgClauseContext, source: ScalarUnific
       adjunct: false, terminal: false, independentLimit: true, acceptsMarker: UtteranceRole.ImplicitIndependent, frontedPendingRight: UtteranceRole.BeforeIndependent },
     nativeRoles: { left: UtteranceRole.BeforeIndependent, right: UtteranceRole.ImplicitIndependent } };
   if (source.repeatSlots || source.elapsedClosed) return projectIndependentActions(context, source, start);
+  if (source.kind === "scalar-unification" && source.scheduledWithAdvice) return timedAdviceReceiving(source);
   if ((source.precedingProcedure || timedFollowUp(source) || source.sequencedDirective === "trailing") && source.type === "head-marker-phrase")
     return { key: "foreign-marked-procedure-administration:" + source.key, members: 1, rankMode: 12,
       actionCount: source.members, featureBound: source.features, ownCore: source.owned, ownFull: source.owned,
@@ -33105,8 +33116,9 @@ function selectedProcedureAdministration(context: HpsgClauseContext, active: Hps
   const source = active as ScalarUnificationConstraint | GuardedScalarConstraint | undefined;
   // The scheduled-with-advice producer already proved the attached
   // Action. Its bound administration still owns the receiving port.
-  if (source?.kind === "scalar-unification" && source.scheduledWithAdvice && left.stage === "scalar-source" &&
-      left.receiving?.kind === "scalar-administration" && left.receiving.bound) return source;
+  if (source?.kind === "scalar-unification" && left.stage === "scalar-source" &&
+      (source.scheduledWithAdvice === "administration" && left.receiving?.kind === "scalar-administration" && left.receiving.bound ||
+       source.scheduledWithAdvice === "modifier" && left.receiving?.kind === "scalar-modifier")) return source;
   if (source?.kind === "scalar-unification" && source.selectedProcedureSite === "closed" &&
       source.materialValence && !source.materialValence.amount && left.stage === "recipient" &&
       right.stage === "scalar-source" && right.receiving?.kind === "scalar-recipient") {

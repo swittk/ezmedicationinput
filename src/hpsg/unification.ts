@@ -1538,7 +1538,7 @@ export function fixedCoordinationSource(sign: HpsgSign | NativeUnificationSource
   return range.start;
 }
 
-function mergeCoordinationMarker(
+export function mergeCoordinationMarker(
   left: HpsgSynsem["cont"]["coordinationMarker"],
   right: HpsgSynsem["cont"]["coordinationMarker"]
 ): HpsgSynsem["cont"]["coordinationMarker"] | undefined {

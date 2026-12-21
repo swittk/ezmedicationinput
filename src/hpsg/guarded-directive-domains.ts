@@ -38,7 +38,7 @@ import { directAvoidanceNominal, selectedMaterialEvent, mealCounselAction, stand
 
 
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction, selectedOpaqueActionEnd, selectedSignedActionContinuations } from "./action-directives";
-import { nominalRepeatTarget, administrationMeasure, localAdministrationMeasureDelimiter, unboundAdministrationFlow, groundedProcedureSite, elapsedSiteProcedure, independentNominalDirective, standaloneProcedureCount, procedureDurationRange, procedureRecurrence, signedEventTime, governedCalendarArguments, measuredPendingWindow, selectsHoldCalendar, commandRole, BoundaryRole, selectedMaterialCadenceOwner, durationProcedure, selectedDirectiveClosure, unheadedAdviceAction, scopedModalAdvice, permissiveSafetyAdvice, selectedAdviceCadenceSource, localUnboundAdviceCadence, type NativeUnificationSource } from "./unification";
+import { nominalRepeatTarget, administrationMeasure, localAdministrationMeasureDelimiter, unboundAdministrationFlow, groundedProcedureSite, elapsedSiteProcedure, independentNominalDirective, standaloneProcedureCount, procedureDurationRange, procedureRecurrence, signedEventTime, governedCalendarArguments, measuredPendingWindow, selectsHoldCalendar, commandRole, BoundaryRole, selectedMaterialCadenceOwner, durationProcedure, selectedDirectiveClosure, unheadedAdviceAction, scopedModalAdvice, permissiveSafetyAdvice, selectedAdviceCadenceSource, localUnboundAdviceCadence, mergeCoordinationMarker, type NativeUnificationSource } from "./unification";
 import { resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { argumentEventTiming, frameActionDefinition, terminalDirectionalClock } from "../instruction-graph-ownership";
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
@@ -1543,6 +1543,8 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly materialValence?: MaterialValencePort & { readonly amount?: TextRange };
   readonly materialAttachment?: { readonly role: AdviceArgumentRole; readonly amount: TextRange };
   readonly pendingActionOperator?: ActionOperator;
+  /** The registered source still owes this exact authored coordinator. */
+  readonly originalCoordinationMarker?: HpsgSynsem["cont"]["coordinationMarker"];
   readonly signedAlternative?: "governor" | "connector" | "list-connector" | "marked" | "right-marked" | "action" | "peer" | "explicit-peer" | "closed-action";
   readonly boundedEventMeasure?: BoundedEventMeasure;
   readonly localProcedureActivity?: "open" | "bound" | "marked";
@@ -1661,8 +1663,9 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   /** One measured owner with a local Activity can receive a closed step
    * or its final located application. An operand supplies no Dose. */
   readonly measuredProcedureStep?: "activity" | "site" | "operand" | "follow-up";
-  /** A closed scheduled recipient with a single independent Action. */
-  readonly scheduledWithAdvice?: true;
+  /** The selected Time and independent advice retain their original
+   * host role; local Actions do not themselves create another Amount. */
+  readonly scheduledWithAdvice?: "administration" | "modifier";
   readonly localSiteGovernor?: { readonly relation: AdviceRelation; readonly system?: string; readonly code: string };
   readonly siteBoundary?: ProcedureSequenceBoundary;
   readonly procedureSequence?: ProcedureSequenceConstraint;
@@ -4229,7 +4232,19 @@ export function scalarUnificationConstraint(sign: HpsgSign, context?: HpsgClause
   const value = result && marker && !marker.implicit && marker.sourceRange &&
     (result.type === "connector-sign" || !!(result.traits & SIGN_TRAIT_BITS.site))
     ? withSiteCoordinator(result, marker.coordination) : result;
-  return eventConjunctionSource(sign, value);
+  const source = eventConjunctionSource(sign, value);
+  // The original Action operator introduces this pending marker. A
+  // positioned Clock or Event has its own coordinator interpretation;
+  // don't add an advice-host dependency to that temporal row.
+  return source?.type === "connector-sign" ? retainOriginalCoordinationMarker(source, marker) : source;
+}
+
+function retainOriginalCoordinationMarker(value: ScalarUnificationConstraint,
+  marker: HpsgSynsem["cont"]["coordinationMarker"]): ScalarUnificationConstraint {
+  if (!marker?.sourceRange || value.originalCoordinationMarker === marker) return value;
+  const key = value.key + "|coordinator:" + marker.coordination + ":" + Number(!!marker.implicit) + ":" +
+    marker.sourceRange.start + ":" + marker.sourceRange.end;
+  return { ...value, originalCoordinationMarker: marker, key, countFreeKey: key };
 }
 
 /** Only the original coordinator may bridge two complete Event daughters. */
@@ -5589,7 +5604,10 @@ function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentA
     if (source.kind === "guarded-scalar")
       return guardedScalarDescriptor(withDirectiveCoordination({ ...result, measuredProhibition: source.measuredProhibition },
         "marked-target", operator));
-    const marked = withDirectiveCoordination(result, signedConjunct(source) ? "marked-target" : "marked-ancillary", operator);
+    const cue = actionOperatorSign(marker);
+    const marked = retainOriginalCoordinationMarker(
+      withDirectiveCoordination(result, signedConjunct(source) ? "marked-target" : "marked-ancillary", operator),
+      cue?.kind !== "scope-predicate" ? cue?.originalCoordinationMarker : undefined);
     const located = source.qualitativeDoseInstruction ? withQualitativeDoseInstruction(marked, source.qualitativeDoseInstruction) : marked;
     const positioned = withPositionedWithhold(located, !!source.positionedWithholdTarget);
     const scoped = retainRegisteredFollowUp(source.positionedWithholdAlias ? positionedWithholdAlias(positioned) : positioned, !!source.followUp);
@@ -5664,9 +5682,16 @@ function measuredProcedureStep(value: ScalarUnificationConstraint, step: NonNull
   return { ...value, measuredProcedureStep: step, key, countFreeKey: key };
 }
 
-function scheduledWithAdvice(result: ScalarUnificationConstraint): ScalarUnificationConstraint {
-  const key = result.key + "|scheduled-with-advice";
-  return { ...result, scheduledWithAdvice: true, key, countFreeKey: key };
+function scheduledWithAdvice(result: ScalarUnificationConstraint,
+  role: NonNullable<ScalarUnificationConstraint["scheduledWithAdvice"]> = "administration"): ScalarUnificationConstraint {
+  const key = result.key + (role === "administration" ? "|scheduled-with-advice" : "|timed-modifier-with-advice");
+  return { ...result, scheduledWithAdvice: role, key, countFreeKey: key };
+}
+
+function closedPositiveAdvice(value: ScalarConstraintFields): boolean {
+  return !!value.independentAdvice && !value.scopeOwner && !value.directiveScope && !value.signedNegative &&
+    !value.preparationBinding && !value.schedule && !value.prn && !value.cycle &&
+    value.pendingEnd === undefined && value.pendingStart === undefined && !(value.traits & SIGN_TRAIT_BITS.dose);
 }
 
 export function boundProcedureAdvice(value: ScalarConstraintFields): boolean {
@@ -5709,13 +5734,15 @@ function measuredActionWithIndependentAdvice(a: IndependentActionInput, b: Indep
       }
     }
   }
+  // The same fully owned positive advice can contain one selected Action
+  // or a closed local conjunction. Its Action count is not a Dose count.
+  const localAdvice = b.kind === "scalar-unification" && closedPositiveAdvice(b);
   // A closed follow-up already owns its arguments. An elapsed interval does
   // not need to occupy a calendar slot to remain on that Action.
   if (independentMeasuredRecipient(a) && b.kind === "scalar-unification" &&
       (b.independentAdvice || b.followUp) && (b.members === 1 && b.directiveCoordination === "ancillary" ||
         b.directiveCoordination === "marked-ancillary" && b.pendingActionOperator !== "disjunction" &&
-          (b.members === 1 || !b.scopeOwner && !b.directiveScope && !b.signedNegative &&
-            !(b.traits & SIGN_TRAIT_BITS.dose)) ||
+          (b.members === 1 || localAdvice) ||
         b.directiveCoordination === "coordinated" && signedConjunct(b) && !b.measuredProhibition &&
           !b.schedule && !b.positionedWithholdTarget && !b.preparationBinding)) {
     const marked = b.directiveCoordination === "marked-ancillary", schema = selectSchema(a.traits,
@@ -5730,10 +5757,7 @@ function measuredActionWithIndependentAdvice(a: IndependentActionInput, b: Indep
       if (boundProcedureAdvice(b) &&
           a.schedule && !a.prn && !a.cycle && !(a.traits & SIGN_TRAIT_BITS.site))
         return measuredProcedureStep(result, "activity");
-      if (b.independentAdvice && b.members === 1 && !b.scopeOwner && !b.directiveScope &&
-          !b.signedNegative && !b.preparationBinding && !b.schedule && !b.prn && !b.cycle &&
-          b.pendingEnd === undefined && b.pendingStart === undefined && !(b.traits & SIGN_TRAIT_BITS.dose) &&
-          a.schedule && !a.prn && !a.cycle && !a.signedNegative) {
+      if (localAdvice && a.schedule && !a.prn && !a.cycle && !a.signedNegative) {
         return scheduledWithAdvice(result);
       }
       return result;
@@ -6294,6 +6318,19 @@ function composeScalarConstraintFields(
   let result = scalarConstraint(selected, traits, left.route || right.route, left.schedule || right.schedule,
     left.prn || right.prn, left.cycle || right.cycle, left.clause ?? right.clause, members, left.owned + right.owned,
     scopeOwner, sourceWidth, owner?.preparationBinding ?? false, pendingStart, pendingEnd);
+  // Time and positive advice retain the marker the original ordinary
+  // operation left outstanding. Consume exactly the same coordinator
+  // merge as concrete unification, including on further Time refinement.
+  if (!left.members && !left.prn && !left.route && !left.cycle && (left.schedule || left.originalCoordinationMarker) &&
+      !(left.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS["administration-head"])) &&
+      (right.scheduledWithAdvice === "modifier" || selected.construction.kind === "head-adjunct" &&
+        left.schedule && left.positionedTime && right.directiveCoordination === "marked-ancillary" &&
+        right.pendingActionOperator === "conjunction" && closedPositiveAdvice(right))) {
+    const leftMarker = left.originalCoordinationMarker, rightMarker = right.originalCoordinationMarker;
+    const marker = mergeCoordinationMarker(leftMarker, rightMarker);
+    if (!marker && leftMarker && rightMarker) return;
+    result = retainOriginalCoordinationMarker(scheduledWithAdvice(result, "modifier"), marker);
+  }
   if (suppliesIndependentMeasure && selected.construction.kind === "head-complement" && selected.construction.headSide === "left")
     return awaitingSelectedAmount(result, openAmount);
   if (owner?.pendingSiteHead && pendingEnd && members === 1 && !(traits & SIGN_TRAIT_BITS.dose))
