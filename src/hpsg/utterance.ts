@@ -54,7 +54,7 @@ import { directPurposeAt, pendingRepeatIndication, prnAt } from "./rules/prn-rul
 import { bareWithholdingAction, generalEventOperandClosed, intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, isGuardMeasurementEndpoint, registeredGuardOwnsScalarLink, SIGN_TRAIT_BITS } from "./constructions";
 import type { HpsgDurationComplement, HpsgActiveConstraint, HpsgCurrentDaughterQuery, HpsgDaughterProjectionInputs, HpsgSourceBoundProof, HpsgNativeRankSource, HpsgDaughterDeduction, HpsgDaughterPorts, HpsgRestrictedProduction } from "./signature";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
-import { fillLateralSite, scopedModalAdvice, selectedScopedAdviceCadence, scopeInstructionCondition, BoundaryRole, deferredMeasuredWindow, sameScalarTargetDose, statedWindowClocks, warningRepeatAdjuncts } from "./unification";
+import { fillLateralSite, scopedModalAdvice, independentModalAdviceAction, selectedScopedAdviceCadence, scopeInstructionCondition, BoundaryRole, deferredMeasuredWindow, sameScalarTargetDose, statedWindowClocks, warningRepeatAdjuncts } from "./unification";
 import { repeatAccompaniment, cadenceTimeArgument, isCadenceArgument, isLocalRepeatEvent, modalRepeatCadence } from "./cadence-argument";
 import { measuredModalRepeat, isDirectElapsedRepeat, isElapsedRepeatReference } from "../instruction-concept-terminology";
 import { readDefaultSymptomDefinition } from "../symptom-terminology";
@@ -597,6 +597,25 @@ function closedMaterialProcedure(sign: HpsgSign): boolean {
   return boundedMaterialActivity(sign) || !head.dose && !!head.method?.procedureHead && valence.instructionDirectives?.length === 1 &&
     valence.instructionDirectives[0].activityForm !== "nonfinite" && closedIndependentProcedure(sign);
 }
+/** The original finite recommendation selects its own addressed
+ * Action; it supplies neither an administration nor a Time ellipsis. */
+function closedRecommendation(sign: HpsgSign): boolean {
+  sign = terminalInstructionBody(sign);
+  const { head, valence, cont } = sign.synsem, action = independentModalAdviceAction(sign.synsem);
+  const directive = valence.instructionDirectives?.[0];
+  return !!action && action.modality === AdviceModality.Should && isFollowUpAction(action) &&
+    !!directive?.explicit && directive.frame === action && !directive.dependent && !directive.complementRelation &&
+    !head.schedule && !valence.instructionCondition && !valence.instructionConditionAntecedents?.length &&
+    !cont.guard && !cont.condition && action.span.start === sign.tokens[0].sourceStart &&
+    action.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd && closed(sign) && selectedDirectiveClosure(sign).closed;
+}
+
+function authoredRecommendationBoundary(link: NonNullable<HpsgUtterance["pending"]>): boolean {
+  const marker = connectiveSigns.get(link);
+  return !!marker && !link.condition && (link.kind === "sequence" && !link.implicit ||
+    link.kind === "independent" && !!link.implicit && !implicitCoordinationDelimiter(marker));
+}
+
 export function independentInstructionOperand(sign: HpsgSign, context: HpsgClauseContext): boolean {
   // Terminal punctuation can close the source extent without becoming a
   // new clinical daughter. The original body still owns an unchanged SYNSEM.
@@ -16506,6 +16525,14 @@ function guardedInstruction(sign: HpsgSign, independent?: HpsgClauseContext): bo
   return independent.tokens[end - 1]?.sourceEnd === previousEnd;
 }
 
+/** This receiving source is an undosed, unscheduled advice occurrence,
+ * not an entire guarded program or a preceding timed instruction. */
+function guardedRecommendationPredecessor(sign: HpsgSign, context: HpsgClauseContext): boolean {
+  const { head, valence } = sign.synsem;
+  return !head.schedule && valence.instructionActions?.length === 1 &&
+    valence.instructionConditionAntecedents?.length === 1 && guardedInstruction(sign, context);
+}
+
 function separatelyGuarded(left: HpsgSign, body: HpsgUtterance): boolean {
   const edge = body.pending;
   if (edge?.kind !== "coordination" || edge.implicit || edge.condition ||
@@ -16697,6 +16724,29 @@ function join(
   const rightValue = utterance(right);
   let prior = sequenceExtension(leftValue, context)?.target ?? leftValue.members[leftValue.members.length - 1];
   const next = rightValue.members[0];
+  // A guarded, undosed instruction and its separately addressed
+  // recommendation share one advice graph, not a second administration.
+  if (authoredRecommendationBoundary(connective) && leftValue.members.length === 1 &&
+      rightValue.members.length === 1 && !leftValue.adjuncts?.length && !rightValue.adjuncts?.length &&
+      !prior.choice && !next.choice && !prior.allowance && !next.allowance && guardedRecommendationPredecessor(left, context)) {
+    const head = memberSigns.get(prior)!, recipient = memberSigns.get(next)!;
+    if (closedRecommendation(recipient)) {
+      const marker = connective.kind === "sequence"
+        ? connectiveSigns.get(connective)?.synsem.cont.instructionRelationMarkers?.[0] : undefined;
+      const from = prior.synsem.valence.instructionActions?.[0], to = next.synsem.valence.instructionActions?.[0];
+      const link = marker && from && to && !marker.implicit && marker.kind === AdviceRelation.Then &&
+        prior.sourceRange.end <= marker.sourceRange.start && marker.sourceRange.end <= next.sourceRange.start
+        ? selectedInstructionBoundaryRelation(marker, from, to) : undefined;
+      if (connective.kind === "sequence" && !link) return;
+      const joined = composeSharedAdjunct(memberWithSynsem(head, prior.synsem), recipient, context);
+      if (!joined) return;
+      const { cont } = joined.synsem;
+      const synsem = link ? { ...joined.synsem, cont: { ...cont,
+        instructionRelations: [...(cont.instructionRelations ?? []), link] } } : joined.synsem;
+      const member = { ...prior, sourceRange: { start: prior.sourceRange.start, end: next.sourceRange.end } };
+      return { ...leftValue, members: [changedMember(member, synsem, joined)] };
+    }
+  }
   if (prior.choice && connective.kind === "independent" && connective.implicit && !connective.condition &&
       rightValue.members.length === 1 && !rightValue.adjuncts?.length && timedSupport(next.synsem)) {
     const shared = sharedApplicationSchedule(leftValue, next, context);
@@ -22276,6 +22326,7 @@ function utteranceRightRoles(context: HpsgClauseContext, sign: HpsgSign, marked:
     return recipient | delimiter | UtteranceRole.AfterPhrase | UtteranceRole.Following;
   if (openTemporalGovernor(sign)) return recipient | delimiter;
   let roles = acceptedUtteranceLinks(sign, false, context) | recipient | delimiter |
+    (closedRecommendation(sign) ? UtteranceRole.ImplicitIndependent | UtteranceRole.SequenceMarker : 0) |
     (selectedLeadingProcedureLink(sign, context.options) ? UtteranceRole.Pending : 0);
   if (context.clinicalCache.displacedEventGaps?.has(sign.span.start) && eventFragment(sign))
     roles |= UtteranceRole.Juxtaposition;
@@ -22338,6 +22389,7 @@ function utteranceDaughterRelation(context: HpsgClauseContext): HpsgDaughterJoin
         if (closedLiteralInstructionOperand(sign)) roles |= UtteranceRole.Pending | UtteranceRole.Terminal;
         if (scheduledPreparationPredecessor(sign)) roles |= UtteranceRole.Pending;
         if (weekdayProcedure(sign) || independentInstructionBody(sign, context) || closedLocalSiteQualifier(sign)) roles |= UtteranceRole.Following;
+        if (guardedRecommendationPredecessor(sign, context)) roles |= UtteranceRole.BeforeIndependent | UtteranceRole.BeforeSequence;
         if (frontedMeasuredWarning(sign, context) || indicatedLimit(sign) || closedIndependentScopedAdvice(sign))
           roles |= UtteranceRole.BeforeIndependent;
         if (frontedCalendarWarning(sign)) roles |= UtteranceRole.Warning;
@@ -22394,6 +22446,7 @@ function utteranceRoles(input: HpsgActiveConstraint): { left: number; right: num
     left |= UtteranceRole.Pending;
   }
   if (n.administration || weekdayProcedure(a) || n.independentInstructionHost) left |= UtteranceRole.Following;
+  if (n.scopedRecommendationPredecessor) left |= UtteranceRole.BeforeIndependent | UtteranceRole.BeforeSequence;
   if (n.adjunct) {
     if (!n.postposedText) left |= UtteranceRole.BeforePhrase | n.frontedPendingRight;
     if (a.synsem.valence.instructionWithholding?.length) left |= UtteranceRole.Warning;
@@ -22404,6 +22457,8 @@ function utteranceRoles(input: HpsgActiveConstraint): { left: number; right: num
 }
 
 interface NativeUtteranceConstraints {
+  readonly recommendationBody?: true;
+  readonly scopedRecommendationPredecessor?: true;
   detachedCourse?: TextRange;
   readonly frontedCommand?: true;
   readonly closedSignedWarning?: true;
@@ -22562,6 +22617,7 @@ export const positionAgreement = {
   }
 };
 interface UtteranceConstraint extends HpsgActiveConstraint {
+  readonly markedRecommendation?: true;
   readonly attachedCourse?: TextRange;
   /** Selected projected Route can constrain an adjacent Amount incidence. */
   readonly detachedRoute?: true;
@@ -26676,12 +26732,15 @@ function projectScalarReceiving(context: HpsgClauseContext, source: ScalarUnific
     // It is available as advice on the actual adjacent recipient, not
     // an independent administration nor a scalar donor.
     const clause = source.localProcedureScope ? UtteranceRole.BeforeConjunction : 0;
+    const predecessor = source.localProcedureScope && source.members === 1 && !source.schedule && !source.prn ? true : undefined;
     return { key: "foreign-guarded-advice:" + source.key, members: 1, rankMode: 12,
       actionCount: source.members, featureBound: source.features, ownCore: source.owned, ownFull: source.owned,
       hasExternalRange: false,
       nativeConstraints: { administration: false, juxtaposition: false, terminalBody: true,
-        adjunct: true, terminal: false, acceptsMarker: 0, frontedPendingRight: clause },
-      nativeRoles: { left: UtteranceRole.BeforePhrase | UtteranceRole.Terminal | clause,
+        adjunct: true, terminal: false, acceptsMarker: 0, frontedPendingRight: clause,
+        scopedRecommendationPredecessor: predecessor },
+      nativeRoles: { left: UtteranceRole.BeforePhrase | UtteranceRole.Terminal | clause |
+          (predecessor ? UtteranceRole.BeforeIndependent | UtteranceRole.BeforeSequence : 0),
         right: UtteranceRole.AfterPhrase | UtteranceRole.Following } };
   }
   if (!source.directiveScope && (source.sequencedDirective || source.directiveCoordination && source.signedAlternative !== "closed-action")) {
@@ -32624,7 +32683,11 @@ function closedProcedureScopeReceipt(
         (right.stage === "terminal-directive-observation" ||
          right.stage === "procedure-program-observation" && source.members === right.source.members && completedProcedureScope(right.source) ||
          left.source.localPredicate && right.stage === "scalar-source" && independentProcedureCoordination(right.source) === "closed") ||
-       source.procedureCadence && left.stage === "terminal-directive-observation" && right.stage === "scope-predicate")) return source;
+       right.stage === "scope-predicate" &&
+        (left.stage === "procedure-program-observation" && source.members === left.source.members && completedProcedureScope(left.source) ||
+         left.stage === "terminal-directive-observation" &&
+          (source.procedureCadence || left.positiveProcedure && source.members === 1 &&
+           source.type === "conditional-instruction-phrase" && right.source.structuredCondition)))) return source;
 }
 
 /** A selected procedure followed by a measured Action, or selecting a
@@ -33996,6 +34059,8 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       dependentManner: dependentUtteranceManner(sign, context) ? true : undefined,
       administration: isAdministration, postposedText: postposedText ? true : undefined,
       independentInstructionHost: !isAdministration && independentInstructionBody(sign, context) ? true : undefined,
+      recommendationBody: closedRecommendation(sign) ? true : undefined,
+      scopedRecommendationPredecessor: guardedRecommendationPredecessor(sign, context) ? true : undefined,
       selectedCalendarTarget: selectedCalendar ? "sequence" : undefined,
       postposedMaterialAdjunct: closedMaterialProcedure(sign) || undefined,
       durationBoundRate: durationBoundRateOwner(sign)?.span,
@@ -34144,6 +34209,11 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     if (linker)
       return make(linker, linker === connective ? left.identity : right.pendingIdentity, right.members, right.rankMode, undefined,
         right.literalDoseRun, Boolean(right.hasLiteralClock), undefined, right.pendingDirectiveAlternative);
+    if (connective && bc?.recommendationBody && authoredRecommendationBoundary(connective)) {
+      const value = make(connective, left.identity, right.members, right.rankMode);
+      return { ...value, markedRecommendation: true, key: value.key + ":authored-recommendation",
+        countFreeKey: value.countFreeKey && value.countFreeKey + ":authored-recommendation" };
+    }
     if (connective && (bc ? Boolean(bc.acceptsMarker & markerDomain(connective)) : !right.pending))
       return make(connective, left.identity, right.members, right.rankMode, undefined,
         right.literalDoseRun, Boolean(right.hasLiteralClock),
@@ -34159,8 +34229,11 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     const localProcedure = ac?.closedLocalProcedure && right.pending && !right.pending.condition &&
       (right.pending.kind === "independent" && right.pending.implicit || right.pending.kind === "sequence" ||
        ac.scheduledLocalSite && (right.pending.kind === "coordination" || right.pending.kind === "alternative" && !right.pending.implicit));
+    const scopedRecommendation = right.markedRecommendation && ac?.scopedRecommendationPredecessor &&
+      right.pending && authoredRecommendationBoundary(right.pending);
     if (rightComposed && right.pending &&
-        (leftAdministration || selectedPositionTail || localProcedure || ac?.independentLimit && right.pending.kind === "independent" && right.pending.implicit && !right.pending.condition || ac?.leadingRepeatChoice && pendingSlots(right.pending) === UtteranceRole.LeadingChoice ||
+        (leftAdministration || selectedPositionTail || localProcedure || scopedRecommendation ||
+          ac?.independentLimit && right.pending.kind === "independent" && right.pending.implicit && !right.pending.condition || ac?.leadingRepeatChoice && pendingSlots(right.pending) === UtteranceRole.LeadingChoice ||
           ac?.closedLiteralInstruction && !right.pending.condition ||
           a && (selectsScheduledPreparation(a, right.pending) || leadingProcedureOperand(a, right.pending, context) ||
             right.pending.kind === "sequence" && !right.pending.condition && bareProcedurePredecessor(a)))) {
@@ -34173,7 +34246,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       const separateScopes = left.selectedCalendarScope && right.selectedCalendarScope && !left.pending &&
         right.pending.kind === "independent" && right.pending.implicit && !right.pending.condition &&
         right.pending.sourceRange.start === context.tokens[_split].sourceStart;
-      return make(undefined, undefined, right.pendingDirectiveAlternative ? left.members : left.members + right.members,
+      return make(undefined, undefined, right.pendingDirectiveAlternative || scopedRecommendation ? left.members : left.members + right.members,
         left.rankMode !== undefined && right.rankMode !== undefined ? Math.max(left.rankMode, right.rankMode) as 4 | 5 | 6 | 7 | 8 | 9 | 12 : undefined,
         undefined, right.pending.kind === "coordination" ? joinedLiteralDoseRun(left, right) : undefined,
         Boolean(left.hasLiteralClock || right.hasLiteralClock), right.position, undefined, separateScopes ? true : undefined);
@@ -34706,8 +34779,9 @@ export function utterancePhraseRule(
       return makeMother(left, right, { ...body, pending: marked }, context, this.id, acceptMother);
     }
     // The marker selects the actual Action. It cannot supply a Dose.
-    const independentInstruction = connective?.implicit && connective.kind === "independent" &&
-      !connective.condition && independentInstructionOperand(right, context);
+    const independentInstruction = connective && (connective.implicit && connective.kind === "independent" &&
+      !connective.condition && independentInstructionOperand(right, context) ||
+      authoredRecommendationBoundary(connective) && closedRecommendation(right));
     if (connective && (independentInstruction || !connective.condition && scheduledNominalAction(right) || administration(right) || eventFragment(right) || timedRecipientFragment(right) || recipientRepeatFragment(right) || boundedRepeatFragment(right) ||
         (connective.kind === "coordination" || connective.kind === "sequence") && nextDayFragment(right) ||
         connective.kind === "coordination" && (lateralSiteFragment(right) || pendingCalendarAmount(right) ||
@@ -34769,7 +34843,9 @@ export function utterancePhraseRule(
     const predecessor = selectsScheduledPreparation(left, pending)
       ? memberWithSynsem(left, { ...left.synsem, cont: { ...left.synsem.cont, coordinationMarker: undefined } }) : left;
     if (pending && (administration(predecessor) || leadingProcedureOperand(left, pending, context) ||
-        pendingBody && closedMaterialProcedure(pendingBody))) {
+        pendingBody && closedMaterialProcedure(pendingBody) ||
+        firstMember && authoredRecommendationBoundary(pending) &&
+          closedRecommendation(memberSigns.get(firstMember)!) && guardedRecommendationPredecessor(left, context))) {
       const grounded = groundedGuardJoin(left, right, context);
       if (grounded) return makeMother(left, right, grounded, context, this.id, acceptMother, true);
       if (pending.implicit && pending.kind === "independent" && !pending.condition &&

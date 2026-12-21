@@ -5180,6 +5180,15 @@ function scopedProcedureJoin(a: IndependentActionInput, b: IndependentActionInpu
       independentScopeOperand(a)) {
     return closedScopedProcedurePair(a, b);
   }
+  // A completed unmeasured procedure may precede another Action's own
+  // closed guard. Both original contributions remain on one advice graph.
+  if (a.kind === "procedure-sequence" && a.members === 1 && completedProcedureScope(a) &&
+      b.kind === "guarded-scalar" && b.members === 1 && b.localProcedureScope && b.followUp &&
+      !b.scopedProcedureLink && !b.outgoingScopedProcedureLink && guardedSequenceAdvice(b)) {
+    const prior = scalarConstraint(a.type, a.traits, false, false, false, false, "administration",
+      a.members, a.owned, true, a.spanEnd - a.spanStart, false);
+    return closedScopedProcedurePair(prior, b);
+  }
   // Adjacent, independently saturated predicates retain their own targets in
   // scopedAdministrations. The inner Site is not a free Site of the exterior
   // procedure. The registered schema selects the join, not the lexical family.
@@ -6522,6 +6531,10 @@ function originalProcedureRecipient(sign: HpsgSign, context?: HpsgClauseContext)
   // use their own receiving operations below.
   const lexicalAdvice = headAction && headAction.span.end === endSource && selectedDirectiveClosure(sign).closed;
   const bareAdvice = lexicalAdvice && !headAction.args.length;
+  const selectedDirective = valence.instructionDirectives?.[0];
+  const lexicalFollowUp = lexicalAdvice && isFollowUpAction(headAction) && selectedDirective?.explicit &&
+    selectedDirective.frame === headAction && !selectedDirective.dependent && !selectedDirective.complementRelation &&
+    sign.span.start > 0 && conditionalDirectiveBoundaryAt(context, sign.span.start - 1);
   const ownSafetyAdvice = lexicalAdvice && (guardedRepeat || permissiveSafetyAdvice(headAction)) && closedOperand(sign) &&
     !valence.instructionWithholding?.length && !valence.instructionReferences?.length &&
     !selectedActionDoseArgument(headAction);
@@ -6532,7 +6545,8 @@ function originalProcedureRecipient(sign: HpsgSign, context?: HpsgClauseContext)
   const localEvent = modal && cont.eventSelections?.length === 1 && cont.eventSelections[0];
   const closedAdvice = modal && localEvent && localEvent.owner === modal && localEvent.representation === "instruction" &&
     localEvent.source.end === endSource && modal.span.end === endSource && selectedDirectiveClosure(sign).closed;
-  if (!adviceCadence && !bareAdvice && !ownSafetyAdvice && !pendingTime && !closedAdvice && !unmeasuredProcedureRecipient(sign, context)) return;
+  if (!adviceCadence && !bareAdvice && !lexicalFollowUp && !ownSafetyAdvice && !pendingTime && !closedAdvice &&
+      !unmeasuredProcedureRecipient(sign, context)) return;
   // Offer the predicate recipient only at an actual condition boundary.
   // An unguarded Action keeps its original coordination and Activity ports.
   const { start, end } = sign.span;
@@ -6560,7 +6574,7 @@ function originalProcedureRecipient(sign: HpsgSign, context?: HpsgClauseContext)
     return procedureAdjunctExtent(withLocalTimeIdentity(state, pendingTime), headAction.span.end);
   const recipient = bareAdvice && !ownSafetyAdvice ? state
     : localProcedureRecipient(state, !!adviceCadence && cadence.range.end >= cadence.action.span.end);
-  if (!bareAdvice) return recipient;
+  if (!bareAdvice) return retainRegisteredFollowUp(recipient, !!lexicalFollowUp);
   // The same saturated bare Action can close this scope directly or
   // take the original cadence refinement before closing it.
   const key = recipient.key + "|bare-modal-advice";
@@ -6991,7 +7005,8 @@ export function composeScopePredicateConstraint(
   if (nominalNeed) return guardedScalarDescriptor(retainLocalProcedureScope(
     procedureCadenceState(retainRegisteredFollowUp(retainIndependentAdvice(scoped, !!target.independentAdvice), !!target.followUp),
       target.procedureCadence!, target.localCalendarSlots)));
-  if (procedure) return guardedScalarDescriptor(retainLocalProcedureScope(retainIndependentAdvice(scoped, true)));
+  if (procedure) return guardedScalarDescriptor(retainLocalProcedureScope(
+    retainRegisteredFollowUp(retainIndependentAdvice(scoped, true), !!target.followUp)));
   const received = retainRegisteredFollowUp(scoped, !!target.followUp);
   // A fronted follow-up already exposes its original recipient/demand.
   // Only the newly closed postfix body needs the exposed local linker.
@@ -8429,7 +8444,10 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         return state.markerSide === "leading" ? { left: sparse.left, right: sparse.right | MeasuredSuccessor } :
           { left: sparse.left | (state.localNeed ? SignedTimeScopeRole | NativeScopeRole | LocalProcedureActivityRole : 0) | MeasuredSuccessor, right: sparse.right | (state.localNeed ? NativeScopeRole : 0) };
       if (state.kind === "procedure-sequence" && state.members === 1 && !state.markerSide && !state.events)
-        return { left: sparse.left | (state.localNeed ? SignedTimeScopeRole | NativeScopeRole | LocalProcedureActivityRole : 0) | 32, right: sparse.right | (state.localNeed || completedProcedureScope(state) ? NativeScopeRole : 0) | (unlocatedCleansingSequence(state) ? LocalSiteCoordinationRole : 0) };
+        return { left: sparse.left | (state.localNeed ? SignedTimeScopeRole | LocalProcedureActivityRole : 0) |
+            (state.localNeed || completedProcedureScope(state) ? NativeScopeRole : 0) | 32,
+          right: sparse.right | (state.localNeed || completedProcedureScope(state) ? NativeScopeRole : 0) |
+            (unlocatedCleansingSequence(state) ? LocalSiteCoordinationRole : 0) };
       if (state.kind === "procedure-sequence" && completedProcedureScope(state))
         return { left: sparse.left, right: sparse.right | NativeScopeRole };
       if (state.kind === "procedure-sequence" || state.kind === "procedure-sequence-marker") return sparse;
@@ -8659,6 +8677,14 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       // interface. Use the latter only for an actual selected Need or Time.
       if (a.kind === "procedure-sequence" && a.localNeed && b.kind === "scope-predicate")
         return composeScopePredicateConstraint(a.localNeed, b);
+      // The same fully selected Procedure that receives a fronted
+      // predicate retains its own authored postfix condition.
+      if (a.kind === "procedure-sequence" && completedProcedureScope(a) && b.kind === "scope-predicate" &&
+          b.clinical && b.localPredicate && b.structuredCondition && !b.marked && !b.leadingDelimiter) {
+        const target = withSequenceMember(scalarConstraint(a.type, a.traits, false, false, false, false, "administration",
+          a.members, a.owned, true, a.spanEnd - a.spanStart, false), a);
+        return composeScopePredicateConstraint(target, b);
+      }
       if (a.kind === "scope-predicate" && b.kind === "procedure-sequence" && completedProcedureScope(b)) {
         const target = withSequenceMember(scalarConstraint(b.type, b.traits, false, false, false, false, "administration",
           b.members, b.owned, true, b.spanEnd - b.spanStart, false), b);
