@@ -19,7 +19,7 @@ import { plainClinicalNumberAt } from "./quantity-lexicon";
 import { exactSourceTokenIndex } from "./source-ranges";
 import { civilPhaseIntervalDaughter, selectedElapsedStart, fixedElapsedStartUnit, intrinsicElapsedPoint, elapsedPointSelects, type NativeElapsedPoint } from "./duration-valence";
 import { actionValencesEndingAtHead, actionValencesEndingAtSource, coveringActionValences, framesStartingAt, selectedActionValenceAt, soleActionArgumentOwner, actionArgumentsAt } from "./procedural-context";
-import { frontedEventAtComma, frontedEventAcceptsOwner, qualifiedMealAlternative, closedAdviceAmount, ownsLocalActionDose, conditionTargetToken, hardConditionDelimiter, implicitCoordinationDelimiter, unlocatedCleansingAction, unboundConjunctiveClockPositions, unownedMeasuredClockBound, directRepeatNominal, measuredRepeatBinding, positionedRepeatCadence, repeatEventPosition, repeatClockPosition } from "./action-scope";
+import { frontedEventAtComma, frontedEventAcceptsOwner, qualifiedMealAlternative, closedAdviceAmount, ownsLocalActionDose, conditionTargetToken, hardConditionDelimiter, implicitCoordinationDelimiter, unlocatedCleansingAction, unboundConjunctiveClockPositions, unownedMeasuredClockBound, directRepeatNominal, measuredRepeatBinding, completeClinicalFinding, positionedRepeatCadence, repeatEventPosition, repeatClockPosition } from "./action-scope";
 import { measuredModalRepeat, modalRepeat, modalRepeatNominal, isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, isMedicationOccurrenceCondition } from "../instruction-concept-terminology";
 import { equalStructuredValues } from "../stable-structure";
 import { directiveSurfaceLicensed, actionDirectiveLicenseAt, actionMatchAt, selectedConsequentPrefixAt } from "../instruction-action-parser";
@@ -6824,7 +6824,7 @@ export interface ScopePredicateConstraint extends HpsgActiveConstraint {
   readonly conditionalIndication?: true;
   readonly explicitNeed?: true;
   /** A coded or composite condition on an Action, distinct from its competing PRN reading. */
-  readonly structuredCondition?: true;
+  readonly structuredCondition?: "partial" | "complete";
   readonly clinical?: true;
   /** The existing lexical guard declares an executable clinical predicate. */
   readonly executable?: true;
@@ -6879,15 +6879,16 @@ export function scopePredicateConstraint(sign: HpsgSign): ScopePredicateConstrai
   if (owned === undefined) return;
   const traits = signTraits(sign), sourceWidth = sign.tokens.length;
   const structuredCondition = clinical && ("operator" in predicate.predicate ||
-    "coding" in predicate.predicate && !!predicate.predicate.coding);
+    "coding" in predicate.predicate && !!predicate.predicate.coding)
+    ? completeClinicalFinding(predicate.predicate) ? "complete" : "partial" : undefined;
   const medicationOccurrence = isMedicationOccurrenceCondition(predicate.predicate);
   const occurrenceAdvice = clinical && !executable && medicationOccurrence;
   const localPredicate = sign.tokens[0].sourceStart <= predicate.sourceStart &&
     predicate.sourceStart < sign.tokens[sign.tokens.length - 1].sourceEnd;
   const key = ["scope-predicate", sign.type, traits, sourceWidth, owned, Number(clinical), Number(executable),
-    Number(occurrenceAdvice), Number(medicationOccurrence), Number(localPredicate), Number(!!predicate.prnReading?.conditional), Number(!!predicate.prnReading?.authoredNeed), Number(structuredCondition)].join("|");
+    Number(occurrenceAdvice), Number(medicationOccurrence), Number(localPredicate), Number(!!predicate.prnReading?.conditional), Number(!!predicate.prnReading?.authoredNeed), structuredCondition].join("|");
   return { kind: "scope-predicate", localPredicate, conditionalIndication: predicate.prnReading?.conditional ? true : undefined,
-    structuredCondition: structuredCondition ? true : undefined,
+    structuredCondition,
     explicitNeed: predicate.prnReading?.authoredNeed ? true : undefined, clinical: clinical ? true : undefined,
     executable: executable ? true : undefined, occurrenceAdvice: occurrenceAdvice ? true : undefined,
     medicationOccurrence: medicationOccurrence ? true : undefined, type: sign.type, traits, sourceWidth, members: 0, features: 0,
@@ -7562,7 +7563,7 @@ export function composeScopePredicateConstraint(
   const target = left.kind === "scope-predicate" ? right : left;
   if (predicate.kind !== "scope-predicate" || target.kind === "scope-predicate" ||
       predicate.indicationCoordination === "marked" ||
-      predicate.leadingDelimiter && (leftPredicate || !target.unmeasuredLimit && (!target.members || !(target.traits & SIGN_TRAIT_BITS.dose)) ||
+      predicate.leadingDelimiter && (predicate.clinical || leftPredicate || !target.unmeasuredLimit && (!target.members || !(target.traits & SIGN_TRAIT_BITS.dose)) ||
         target.directiveScope || target.signedNegative)) return;
   const roles = scalarScopeReceivingRoles(target);
   const postposedProcedure = !leftPredicate && target.kind === "scalar-unification" && target.postposedLocalProcedureScopeTarget;
@@ -8723,7 +8724,11 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
         false, true, true, false, receiver.clause, 1, receiver.owned + predicate.owned, true,
         receiver.sourceWidth + predicate.sourceWidth, false), RepeatFields.Scheduled | RepeatFields.Need | RepeatFields.FollowingChoice));
   }
+  // The original Scope can select a complete measured elapsed Repeat
+  // behind a comma. That marked predicate has no general scalar target.
   if (predicate.kind === "scope-predicate" && receiver.kind === "scalar-unification" && receiver.repeatSlots &&
+      (!(predicate.leadingDelimiter && predicate.clinical) || !fronted &&
+        !!(receiver.repeatSlots & RepeatFields.Elapsed) && dependentRepeat(receiver.repeatSlots)) &&
       (repeatPredicateReceiver(receiver.repeatSlots, fronted, receiver.traits) ||
        !fronted && !(receiver.repeatSlots & (RepeatFields.Need | RepeatFields.Marked)) &&
          (receiver.repeatSlots & RepeatFields.FollowingChoice ||
@@ -9596,8 +9601,10 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         (receiving?.scopePredicate || receiving?.scopeTarget || receiving?.timedNeedTarget ? NativeScopeRole : 0);
       if (state.kind === "scope-predicate") {
         if (state.indicationCoordination === "marked") return { left: 0, right: scalar };
+        if (state.leadingDelimiter && state.clinical) return { left: 0, right: RepeatModifier };
         return { left: scalar | RepeatPredicateRole | (!state.marked ? PredicateBoundaryRole : 0),
           right: state.leadingDelimiter ? scalar | RepeatModifier : state.marked ? 0 : scalar | RepeatModifier |
+            (state.structuredCondition === "complete" && state.localPredicate ? PredicateBoundaryRole : 0) |
             (!state.clinical ? PredicateBoundaryRole | PreparedNeedRole |
               (!state.indicationCoordination ? DirectiveMarkerFromRight : 0) : 0) };
       }
@@ -10366,8 +10373,12 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           return { ...base, preparedContinuation: "joined" as const, key, countFreeKey: key };
         }
       }
+      // A coded local finding has the same authored comma inlet as an
+      // indication. Its marked form is reserved for the measured Repeat
+      // receiver above; an opaque tail cannot swallow an independent head.
       if (a.kind === "predicate-boundary" && b.kind === "scope-predicate" && !b.marked &&
-          !b.clinical && a.localDelimiter && !hasSelectedConsequent(context, end)) {
+          (!b.clinical || b.structuredCondition === "complete" && b.localPredicate) &&
+          a.localDelimiter && !hasSelectedConsequent(context, end)) {
         const selected = selectSchema(a.traits, b.traits, undefined, undefined, false);
         if (selected?.construction.kind !== "head-marker" || selected.construction.headSide !== "right") return;
         const traits = b.traits | SIGN_TRAIT_BITS.marked, owned = a.owned + b.owned;

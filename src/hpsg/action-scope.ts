@@ -3126,12 +3126,11 @@ export function permitsIndicationCadence(frame: AdviceFrame): boolean {
   return frame.predicate.semanticClass === "repeat" || frame.polarity === AdvicePolarity.Negate;
 }
 
-/** A clock abbreviation can precede a complete clinical finding.
- * Each leaf of a coordinated finding needs its own lexical evidence. */
-function completeClockFinding(finding: NonNullable<HpsgConditionFeature["predicate"]>): boolean {
+/** Each leaf of a complete registered finding needs its own typed evidence. */
+export function completeClinicalFinding(finding: NonNullable<HpsgConditionFeature["predicate"]>): boolean {
   if (!("operator" in finding)) return !!finding.measurement || hasAdviceArgumentFacts(finding);
   if (finding.operands.length < (finding.operator === "not" ? 1 : 2)) return false;
-  for (const operand of finding.operands) if (!completeClockFinding(operand)) return false;
+  for (const operand of finding.operands) if (!completeClinicalFinding(operand)) return false;
   return true;
 }
 
@@ -3256,7 +3255,7 @@ export function selectedInstructionCondition(
   const beforeAction = period && sourceTokens && following &&
     coordinationConnectorKind(normalizeTokenLower(following)) === "conjunction" &&
     boundary + 1 < sourceTokens.length && actionMatchAt(sourceTokens, boundary + 1, options);
-  const closedFinding = (terminalPeriod || beforeAction) && finding && (completeClockFinding(finding) ||
+  const closedFinding = (terminalPeriod || beforeAction) && finding && (completeClinicalFinding(finding) ||
     daughter.clinicalCondition && sourceTokens &&
     uncodedClockState(sourceTokens, conditionSign.span.start + 1, boundary, options));
   // A selected directional Time can be internal to the Action.
