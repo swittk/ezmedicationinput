@@ -2922,7 +2922,8 @@ function groundedSignedObject(synsem: HpsgSynsem, context: HpsgClauseContext): b
 
 function signedSentenceOperand(sign: HpsgSign, context: HpsgClauseContext): boolean {
   if (closedScopedSignedAction(sign, context)) return true;
-  return (!!sign.synsem.valence.instructionCoordinations?.length || groundedSignedObject(sign.synsem, context)) &&
+  return (!!sign.synsem.valence.instructionCoordinations?.length || groundedSignedObject(sign.synsem, context) ||
+    groundedSignedSentences.get(context)?.get(sign.span.start)?.independentScope?.(sign) === true) &&
     !sign.synsem.cont.utterance && !sign.synsem.cont.clinicalAdjunct &&
     closedSignedSentenceMember(sign.synsem, sourceRange(sign), context) &&
     closed(sign) && selectedDirectiveClosure(sign).closed;

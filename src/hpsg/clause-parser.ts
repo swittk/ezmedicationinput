@@ -16730,12 +16730,28 @@ function qualifiedIndependentActivity(sign: HpsgSign, context: HpsgClauseContext
     definition.acceptsAmount && definition.definesDose ? frame : undefined;
 }
 
+/** A visible local Amount belongs to an authored explicit prohibition,
+ * not a standalone medication, a deferred target or a shared signed arm. */
+function selectedMeasuredProhibition(sign: HpsgSign | undefined): AdviceFrame | undefined {
+  const actions = sign?.synsem.valence.instructionActions, action = actions?.[0];
+  const directives = sign?.synsem.valence.instructionDirectives, directive = directives?.[0];
+  if (!sign || actions?.length !== 1 || !action || directives?.length !== 1 || directive?.frame !== action ||
+      !directive.explicit || directive.dependent || directive.complementRelation ||
+      action.predicate.semanticClass !== "administration" || action.polarity !== AdvicePolarity.Negate ||
+      action.modality || sign.synsem.head.dose || sign.synsem.head.schedule ||
+      action.span.start !== sign.tokens[0]?.sourceStart ||
+      action.span.end !== sign.tokens[sign.tokens.length - 1]?.sourceEnd ||
+      !action.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity?.unit &&
+        arg.span?.end === action.span.end)) return;
+  return action;
+}
+
 /** An independent directive can select its lexical cadence through the
  * same native recipient as a measured Method, without opening a medication
  * schedule. Keep the complete source and actual selected Action. */
 function closedIndependentDirective(context: HpsgClauseContext, starts: LexicalBoundaries,
   start: number, end: number, signedPlan?: () => ReturnType<typeof orderedRightOperands<HpsgClauseContext>>,
-  immediatePredecessor?: HpsgSign): HpsgSign | undefined {
+  immediatePredecessor?: HpsgSign, signedMeasuredCadence = false): HpsgSign | undefined {
   let result: HpsgSign | undefined;
   const signed = !!signedPlan;
   let plan: ReturnType<typeof orderedRightOperands<HpsgClauseContext>> | undefined;
@@ -16773,7 +16789,8 @@ function closedIndependentDirective(context: HpsgClauseContext, starts: LexicalB
         }
       }
       const source = scalarScopeConstraint(sign, context.options, context);
-      if (source?.kind !== "scalar-unification" || source.displacedClock !== "signed-recipient") continue;
+      if ((source?.kind !== "scalar-unification" || source.displacedClock !== "signed-recipient") &&
+          (!signedMeasuredCadence || !selectedMeasuredProhibition(sign))) continue;
     } else {
       const nominal = immediatePredecessor && qualifiedIndependentActivity(sign, context) === action;
       if (!nominal) {
@@ -18557,7 +18574,7 @@ function witnessedSignedDateSentence(context: HpsgClauseContext, starts: Lexical
  * original packed Work must return every signed owner, Amount and link. */
 function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number,
   plan: () => ReturnType<typeof orderedRightOperands<HpsgClauseContext>>, boundary?: HpsgSign,
-  scope: "unpositioned" | "attached" = "unpositioned", guard?: HpsgSign) {
+  scope: "unpositioned" | "attached" = "unpositioned", guard?: HpsgSign, signedMeasuredCadence = false) {
   // Reuse the actual independently closed delimiter selected for the
   // product. An unselected sequence marker is not such a boundary.
   if (boundary?.span.end !== start && !beginsIndependentDirective(context, start)) return;
@@ -18565,7 +18582,7 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
   const members: AdviceFrame[] = [], separators: Link[] = [];
   const owners = new Set<AdviceFrame>(), links = new Set<Link>();
   const single = () => {
-    const closed = closedIndependentDirective(context, starts, start, end, plan);
+    const closed = closedIndependentDirective(context, starts, start, end, plan, undefined, signedMeasuredCadence);
     if (!closed) return;
     const owner = selectedActionOrigin(closed.synsem.valence.instructionActions![0]);
     return { members: [owner], separators, polarity: AdvicePolarity.Negate, owners: new Set([owner]), links, closed, timing: "cadence", tail: undefined } as const;
@@ -19884,6 +19901,19 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   }
   let start = 0, hasProduct = false, hasSigned = false;
   let reservedSigned = false, hasGuardedSigned = false;
+  const separatelyGuardedWarnings = new Map<number, HpsgSign>();
+  // Only request this pure signed product once every real sentence
+  // boundary starts with another explicit measured warning. A mixed
+  // medication program keeps its established scoped-association path.
+  let possibleSignedProgram = !coordinate && cuts.length > 0 &&
+    !!starts[0]?.some(({ sign }) => selectedMeasuredProhibition(sign));
+  if (possibleSignedProgram) for (const mark of cuts) {
+    if (!terminalDelimiter(mark) || !isSentenceBoundaryChar(context.state.input, mark.tokens[0].sourceStart) ||
+        !starts[mark.span.end]?.some(({ sign }) => selectedMeasuredProhibition(sign))) {
+      possibleSignedProgram = false;
+      break;
+    }
+  }
 
   for (let i = 0; i <= cuts.length; i++) {
     const cut = cuts[i], end = cut?.span.start ?? terminal?.span.start ?? context.limit;
@@ -19910,13 +19940,31 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     const boundary = coordinate ? undefined : cuts[i - 1];
     const scopedGroup = !coordinate ? licensedLocalScopeProduct(context, starts, start, end, localSignedPlan) : undefined;
     const bare = !scopedGroup ? localSignedSentence(context, starts, start, end, localSignedPlan, boundary,
-      boundary && scopes[0]?.timedDose ? "attached" : "unpositioned") : undefined;
+      boundary && scopes[0]?.timedDose ? "attached" : "unpositioned", undefined, separatelyGuardedWarnings.size > 0) : undefined;
     const source = !scopedGroup && !bare && !coordinate
       ? guardedSentenceSource(starts, start, end, (from, to, marker, guard) => {
         const signed = localSignedSentence(context, starts, from, to, localSignedPlan, marker, "unpositioned", guard);
-        // A guarded medication reference still selects a prior administration.
-        // It cannot certify a self-contained warning sentence.
+        // A guarded medication reference may still select a real prior
+        // administration. Only a complete original measured prohibition with
+        // its adjacent postposed predicate can enter the all-signed product.
+        let measured: { signed: LocalSignedScope; selected: HpsgSign } | undefined;
+        if (!signed && possibleSignedProgram && guard.span.start === to) {
+          const sign = sole(starts[from], source => source.span.end === to && !!selectedMeasuredProhibition(source));
+          const action = selectedMeasuredProhibition(sign);
+          const selected = sign && action && localSignedPlan().combine(sign, guard);
+          const scope = selected?.synsem.valence.instructionConditionAntecedents;
+          if (sign && action && selected && closedScopedInstruction(selected) && !selected.synsem.head.dose &&
+              !selected.synsem.head.schedule && selected.span.start === start && selected.span.end === end &&
+              scope?.length === 1 && scope[0].frames.length === 1 &&
+              selectedActionOrigin(scope[0].frames[0]) === selectedActionOrigin(action)) {
+            const owner = selectedActionOrigin(action);
+            measured = { signed: { members: [owner], separators: [], polarity: AdvicePolarity.Negate,
+              owners: new Set([owner]), links: new Set(), closed: sign, timing: "unpositioned", tail: undefined },
+              selected };
+          }
+        }
         if (signed?.members.some(frame => frame.predicate.semanticClass === "administration")) return;
+        if (measured) return { ...measured, modal: undefined };
         let modal: HpsgSign[] | undefined;
         for (const { sign } of starts[from] ?? []) {
           if (!sign || sign.span.end !== to || sign.warnings?.length) continue;
@@ -19933,6 +19981,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       const { body, guard, delimiter, from, to } = source;
       const scoped = body.modal && guardedIndependentModalSource(context, guard, body.modal, delimiter);
       if (body.signed && !scoped) guarded = { signed: body.signed, guard, delimiter, from, to };
+      if ("selected" in body && body.selected) separatelyGuardedWarnings.set(start, body.selected);
       if (!body.signed && scoped) {
         modalScope = scoped;
         const condition = guard.synsem.valence.instructionCondition!;
@@ -20029,7 +20078,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     if (positionedProof) positionedProofs.set(start, positionedProof);
     if (scopedGroup) closedGuardGroups.set(start, scopedGroup);
     scopes.push({ start, end, link: cut, signed, guarded, timedDose: timedDose && !coordinated && !signed,
-      proof: bare?.closed ?? modalScope ?? measuredChoice?.proof ?? localMeasure ?? positionedProof });
+      proof: separatelyGuardedWarnings.get(start) ?? bare?.closed ?? modalScope ?? measuredChoice?.proof ?? localMeasure ?? positionedProof });
     ends.fill(end, start, end);
     if (cut) ends[cut.span.start] = cut.span.end;
     start = cut?.span.end ?? end;
@@ -20038,12 +20087,15 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   // signed directive. Only certify this new product when *every* local root
   // needed and supplied its own original uniquely attached reading.
   if (attachedAdviceProofs.size && attachedAdviceProofs.size !== scopes.length) return;
-  if (!hasSigned && !hasProduct || reservedSigned && !hasGuardedSigned) return;
+  if (!hasSigned && !hasProduct || reservedSigned && !hasGuardedSigned ||
+      separatelyGuardedWarnings.size && scopes.some(scope => !scope.signed ||
+        scope.link && !terminalDelimiter(scope.link))) return;
   let groundedObjects: Set<AdviceFrame> | undefined;
   let precedingClosedWarning = false, attachedWarnings = false;
   for (const scope of scopes) {
     const signed = scope.signed;
-    if (signed && (signed.closed && signed.timing === "cadence" || signed.separators.length > 0)) {
+    if (signed && (separatelyGuardedWarnings.has(scope.start) ||
+        signed.closed && signed.timing === "cadence" || signed.separators.length > 0)) {
       precedingClosedWarning = true;
       continue;
     }
@@ -20104,6 +20156,8 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     if (guarded) {
       const guard = valence.instructionConditionAntecedents?.[0];
       if (!guard || !closedScopedInstruction(sign) || !sameGuard(guard, guarded)) return false;
+      const selected = separatelyGuardedWarnings.get(sign.span.start);
+      if (selected) return equalSynsemMeaning(sign.synsem, selected.synsem);
       if (scope.closed) return actions?.length === 1 && selectedActionOrigin(actions[0]) === scope.members[0] &&
         actions[0].polarity === AdvicePolarity.Negate && !actions[0].modality &&
         equalStructuredValues(actions[0].args, scope.closed.synsem.valence.instructionActions![0].args);
@@ -20123,7 +20177,8 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   // A run of single instruction adjuncts keeps its established
   // signed adjacency recipient; it does not need this group interface.
   const independentSignedRun =
-    signedScopes.size === scopes.length && scopes.some(scope => (scope.signed?.separators.length ?? 0) > 0);
+    signedScopes.size === scopes.length &&
+      (separatelyGuardedWarnings.size > 0 || scopes.some(scope => (scope.signed?.separators.length ?? 0) > 0));
   const independentlyScoped = closedGuardGroups.size > 0;
   function closesSignedDateOwner(local: HpsgSign, warning: NonNullable<HpsgSynsem["valence"]["instructionWithholding"]>[number]): boolean {
     const { head, valence } = local.synsem;
@@ -20138,7 +20193,8 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     const group = closedGuardGroups.get(scope.start);
     if (!group && (!scope.signed || !independentSignedRun)) continue;
     const original = scope.signed;
-    const cadenced = independentSignedRun && original?.members.some(frame => frame !== selectedActionOrigin(frame));
+    const cadenced = independentSignedRun && (original?.members.some(frame => frame !== selectedActionOrigin(frame)) ||
+      separatelyGuardedWarnings.size > 0 && original?.closed && original.timing === "cadence");
     // The full Date proof certifies independent reception in an all-signed
     // product. The ordinary chart's concrete mother remains the source;
     // posting the certificate as another body would compete with that mother.
