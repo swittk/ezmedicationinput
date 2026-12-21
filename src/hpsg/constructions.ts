@@ -2813,9 +2813,28 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
   const cycles = marker.lexical?.intervalEligibility ? cycleSchedulesForContext(context) : undefined;
   const counted = lexicon.countedAdviceSituation?.(context.state.input.slice(markerEnd));
   if (counted) ends.add(markerEnd + counted.end);
+  const previous = context.tokens[start - 1];
+  const signedRecipient = previous && head.relation === AdviceRelation.If &&
+    coveringFrames(context, previous.sourceStart, previous.sourceEnd).some(frame => {
+      const membership = intrinsicActionDirective(frame);
+      return frame.span.end === previous.sourceEnd && frame.polarity === AdvicePolarity.Negate &&
+        frame.force === AdviceForce.Warning && !frame.modality &&
+        membership?.explicit && !membership.dependent && !membership.complementRelation;
+    });
   for (let cursor = start + 1; cursor < context.limit; cursor++) {
     const token = context.tokens[cursor];
     if (token.sourceStart < markerEnd) continue;
+    // A following registered Time does not make an exact Need opaque.
+    // Only the original signed recipient can discharge this exposed choice.
+    if (signedRecipient && cursor > start + 1 && token.sourceStart > markerEnd) {
+      const cadence = closedCadenceNominalEnd(context, cursor);
+      if (cadence && (cadence === context.limit ||
+          cadence + 1 === context.limit && /^[.!?]$/u.test(context.tokens[cadence].original))) {
+        const short = intrinsicConditionSign(context, head, context.tokens[cursor - 1].sourceEnd, "known");
+        const predicate = short?.synsem.valence.instructionCondition?.predicate;
+        if (short && predicate && "conceptId" in predicate && predicate.conceptId === "needed") signs.push(short);
+      }
+    }
     // A registered state followed by a complete Clock and finite Course
     // can be the predicate of a timed measured Action. An opaque state
     // candidate cannot attest to that attachment; keep the native daughters

@@ -4729,6 +4729,29 @@ function selectedGuardedAdjunct(target: HpsgSynsem): HpsgSynsem {
   return target;
 }
 
+/** A closed signed continuation retains its own Need and Action even
+ * when an independent measured prescription is already in the wrapper. */
+function postposedSignedNeed(target: HpsgSynsem): { guard: HpsgClosedInstructionCondition; action: AdviceFrame } | undefined {
+  const guards = target.valence.instructionConditionAntecedents, scopes = target.cont.scopedAdministrations;
+  const actions = target.valence.instructionActions;
+  if (!actions?.length || !target.cont.scopeClosed || guards?.length !== 1 || scopes?.length !== 1 ||
+      scopes[0].head.dose || scopes[0].head.schedule) return;
+  const guard = guards[0], scope = scopes[0].condition, predicate = guard.predicate;
+  const action = actions[actions.length - 1];
+  if (guard.alternative || guard.frames.length !== 1 || scope.frames.length !== 1 ||
+      guard.targetStart !== action.span.start || guard.targetEnd !== action.span.end ||
+      action.span.end > guard.sourceStart || guard.sourceStart >= guard.sourceEnd ||
+      (scope.targetStart !== guard.targetStart || scope.targetEnd !== guard.targetEnd ||
+       scope.sourceStart !== guard.sourceStart || scope.sourceEnd !== guard.sourceEnd) ||
+      !predicate || !("conceptId" in predicate) || predicate.conceptId !== "needed" ||
+      action.polarity !== AdvicePolarity.Negate || action.force !== AdviceForce.Warning || action.modality ||
+      !target.valence.instructionDirectives?.some(d => d.frame === action && d.explicit && !d.dependent && !d.complementRelation))
+    return;
+  const origin = selectedActionOrigin(action);
+  if (selectedActionOrigin(guard.frames[0]) === origin && selectedActionOrigin(scope.frames[0]) === origin)
+    return { guard, action };
+}
+
 /** A postposed predicate closes locally on this very directive.
  * Its right edge can then take an independent recurrence without
  * assigning it to the preceding administered dose. */
@@ -5643,9 +5666,17 @@ function selectedActionCalendarDaughters(
       independentNominalDirective(target, context.options) || recurrence &&
         (selectedMaterialCadenceOwner(target) || unmeasuredCleansingCadenceOwner(target, context.options)) ||
       course && localCleanse);
-    const guard = (point || weekdays && restricted) && pointGuard || (timeRange ? postposedActionCondition(target, !!elapsed, false,
-      independent && procedureObjectHead(independent) ? independent : undefined) : undefined);
-    if (restricted) {
+    const scopedNeed = recurrence && targetSign.span.end === calendarSign.span.start
+      ? postposedSignedNeed(target) : undefined;
+    // Scope identifies a single signed source even inside a measured
+    // wrapper. It is that Action, not the wrapper's dose, taking Time.
+    const signedLocal = scopedNeed?.guard.sourceEnd === last.sourceEnd ? scopedNeed : undefined;
+    const guard = signedLocal?.guard ?? ((point || weekdays && restricted) && pointGuard || (timeRange ? postposedActionCondition(target, !!elapsed, false,
+      independent && procedureObjectHead(independent) ? independent : undefined) : undefined));
+    if (signedLocal) {
+      if (member && selectedActionOrigin(member.frame) !== selectedActionOrigin(signedLocal.action)) return undefined;
+      action = signedLocal.action;
+    } else if (restricted) {
       if (member && selectedActionOrigin(member.frame)!== selectedActionOrigin(restricted)) return undefined;
       action = restricted;
     } else if (member) {
@@ -5709,7 +5740,7 @@ function selectedActionCalendarDaughters(
     }
     const tokens = conditionTokenFilter(calendarSign.tokens, token => !/^[,;.!?:]$/u.test(token.original));
     if (!tokens.length) return undefined;
-    const localHead = !!restricted || actions.length === 1 && conditionTokenEvery(targetSign.tokens, token => /^[,;.!?:]$/u.test(token.original) ||
+    const localHead = !!signedLocal || !!restricted || actions.length === 1 && conditionTokenEvery(targetSign.tokens, token => /^[,;.!?:]$/u.test(token.original) ||
       action.span.start <= token.sourceStart && token.sourceEnd <= action.span.end ||
       guard && guard.sourceStart <= token.sourceStart && token.sourceEnd <= guard.sourceEnd);
     if (timeRange) {
