@@ -315,6 +315,39 @@ it("keeps each clinic-coded indication on its own clock alternative", () => {
   }
 });
 
+it.each([
+  ["Take 1 tablet at 8 am if dizzy or 9 am if fever. Take 2 tablets at 3 pm if fever or 4 pm if dizzy",
+    ["08:00:00", "09:00:00", "15:00:00", "16:00:00"], ["dizziness", "fever", "fever", "dizziness"]],
+  ["กิน 1 เม็ด เวลา 8:00 ถ้าปวด หรือ 9:00 เมื่อมีไข้. กิน 2 เม็ด เวลา 13:00 เมื่อมีไข้ หรือ 14:00 ถ้าปวด",
+    ["08:00:00", "09:00:00", "13:00:00", "14:00:00"], ["ปวด", "มีไข้", "มีไข้", "ปวด"]]
+] as const)("closes separately indicated clock choices at each measured sentence in %s", (source, clocks, needs) => {
+  for (const dosage of views(source)) {
+    const stages = importCanonicalCourse(dosage).stages;
+    const rows: typeof stages[number]["administrations"] = [];
+    for (const stage of stages) for (const row of stage.administrations) rows.push(row);
+    expect(rows.map(row => row.amounts?.[0].quantity?.value)).toEqual([1, 1, 2, 2]);
+    expect(rows.map(row => row.schedule?.recurrence?.clocks?.[0])).toEqual(clocks);
+    expect(rows.map(row => row.asNeeded && row.syntax?.prn?.reason?.text)).toEqual(needs);
+    const groups = rows.map(row => row.choice?.groupId);
+    expect(groups[0]).toBeDefined();
+    expect(groups[2]).toBeDefined();
+    expect(groups).toEqual([groups[0], groups[0], groups[2], groups[2]]);
+    expect(groups[0]).not.toBe(groups[2]);
+  }
+});
+
+it("does not steal a standing dose into the preceding indicated clock choice", () => {
+  for (const dosage of views("Take 1 tablet at 8 am if dizzy or 9 am if fever. Take 2 tablets at 3 pm daily")) {
+    const stages = importCanonicalCourse(dosage).stages;
+    const rows: typeof stages[number]["administrations"] = [];
+    for (const stage of stages) for (const row of stage.administrations) rows.push(row);
+    expect(rows.map(row => !!row.asNeeded)).toEqual([true, true, false]);
+    expect(rows[2].choice).toBeUndefined();
+    expect(rows[2].amounts?.[0].quantity?.value).toBe(2);
+    expect(rows[2].schedule?.recurrence?.clocks).toEqual(["15:00:00"]);
+  }
+});
+
 it("retains a day condition and an explicitly selected indication within a predicate", () => {
   const source = "กิน 1 เม็ด วันจันทร์ เมื่อมีไข้หรือวันศุกร์";
   const symptomMap = { วันศุกร์: { text: "วันศุกร์", coding: { system: "urn:test", code: "fri" } } };

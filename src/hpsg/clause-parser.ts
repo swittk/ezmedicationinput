@@ -153,7 +153,7 @@ import { emptyNegativeWithholding, WithholdingSources } from "./withholding-sour
 import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
 import { type AdviceArgument, AdviceArgumentRole, AdviceForce, type AdviceFrame, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, type TextRange } from "../types";
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
-import { displacedEventConflict,
+import { displacedEventConflict, closedPositionNeeds,
   completeLocalUtterance, indicatedAdministrationHead, postposedLimitObservation, closedScopedInstruction, terminalInstructionBody, independentInstructionOperand, regimenAdjustmentObservation, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner, refinesClosedScheduleEvidence,
   independentWarningAdvice, sourceClosedProcedure, independentWarnings, independentWarningRecipient, selectedTimeDaughter, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
   sharedRecipientPosition, coordinatedPreparation, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardedMemberDomains, admittedMeasuredMembers, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
@@ -16649,6 +16649,36 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       if (value.members[i].choice && !branches.has(i)) return false;
     return true;
   }
+  let needChoiceScopes: Map<number, Scope> | undefined;
+  function ownsPositionNeedScopes(value: HpsgUtterance): boolean {
+    if (value.pending || value.adjuncts?.length || value.members.length < 2 || value.members.length % 2 ||
+        value.links.length !== value.members.length - 1) return false;
+    // These are existing independently nominated source intervals, not
+    // new sentence cuts. The complete native members witness the formerly
+    // unexposed alternative even when no single lexical Time spans both.
+    if (!needChoiceScopes) {
+      needChoiceScopes = new Map();
+      for (const scope of scopes) if (localConditions.get(scope.start)?.firstEnd.size === 2)
+        needChoiceScopes.set(context.tokens[scope.start].sourceStart, scope);
+    }
+    let prior: Scope | undefined;
+    for (let i = 0; i < value.members.length; i += 2) {
+      const first = value.members[i], last = value.members[i + 1], edge = value.links[i];
+      const scope = needChoiceScopes.get(first.sourceRange.start);
+      if (!scope || context.tokens[scope.end - 1].sourceEnd !== last.sourceRange.end ||
+          edge.from !== i || edge.to !== i + 1 || !closedPositionNeeds(first, last, edge)) return false;
+      if (prior) {
+        const separator = prior.link, link = value.links[i - 1];
+        if (!separator || !terminalDelimiter(separator) || separator.span.end !== scope.start ||
+            !isSentenceBoundaryChar(context.state.input, separator.tokens[0].sourceStart) ||
+            link.kind !== "independent" || link.condition || link.from !== i - 1 || link.to !== i ||
+            link.sourceRange.start !== separator.tokens[0].sourceStart ||
+            link.sourceRange.end !== separator.tokens[separator.tokens.length - 1].sourceEnd) return false;
+      }
+      prior = scope;
+    }
+    return true;
+  }
   let local = true;
   const closed = (sign: HpsgSign, localScope = false) => {
     const sourceStart = sign.tokens[0].sourceStart;
@@ -16767,7 +16797,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     }
     const timeChoice = localScope ? timeChoices.get(sourceStart) : undefined;
     if ((timeChoice || !localScope && timeChoices.size) && !retainsTimeChoices(utterance, timeChoice)) return false;
-    let retainedEvents = 0;
+    let retainedEvents = 0, positionNeeds: boolean | undefined;
     for (const member of utterance.members) {
       const originalScope = memberSigns.get(member), group = originalScope && closedGuardGroups.get(originalScope.span.start);
       const required = localEvents.get(member.sourceRange.start);
@@ -16777,7 +16807,8 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
         retainedEvents++;
       }
       if (member.synsem.nonlocal?.scopeRequirements?.length ||
-          member.choice && !coordinate && !timeChoice && (localScope || !timeChoices.size)) return false;
+          member.choice && !coordinate && !timeChoice && (localScope || !timeChoices.size) &&
+          !(positionNeeds ??= ownsPositionNeedScopes(utterance))) return false;
       const dose = member.synsem.head.dose;
       if (required && ("identity" in required.witness || !dose) || dose?.unit && !dose.defaulted && !dose.unresolvedAmount) continue;
       if (!member.synsem.valence.instructionReferences?.length &&

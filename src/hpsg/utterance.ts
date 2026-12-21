@@ -27067,6 +27067,33 @@ function localNeedBetween(before: TextRange, middle: TextRange, after: TextRange
   return before.end <= middle.start && middle.end <= after.start;
 }
 
+/** Read a completed original choice. Both positions must still carry the
+ * same selected Amount and each postposed need must close on its own Time. */
+export function closedPositionNeeds(first: HpsgUtteranceMember, last: HpsgUtteranceMember,
+  link: HpsgUtteranceLink): boolean {
+  const left = first.synsem, right = last.synsem, measured = left.head.dose?.actionBinding;
+  if (link.kind !== "alternative" || link.implicit || link.condition || !first.choice || !last.choice ||
+      first.authored === false || last.authored === false || first.daughters || last.daughters ||
+      first.allowance || last.allowance || first.phase !== last.phase ||
+      first.choice.groupId !== last.choice.groupId || first.choice.branchId === last.choice.branchId ||
+      left.head.method?.headClass !== "administration" || left.head.method !== right.head.method ||
+      !measured || measured.frame.polarity || measured.frame.modality || !measured.argument.span ||
+      right.head.dose?.actionBinding?.argument !== measured.argument) return false;
+  function position(member: HpsgUtteranceMember) {
+    const s = member.synsem, need = s.valence.prn, scope = s.valence.instructionConditionAntecedents;
+    const time = s.head.schedule?.sourceRanges;
+    if (time?.length !== 1 || !need?.enabled || !need.sourceRange ||
+        scope?.length !== 1 || !scope[0].prnReading?.conditional ||
+        !equalStructuredValues(scope[0].prnReading.sourceRange, need.sourceRange) ||
+        scope[0].targetStart !== first.sourceRange.start || scope[0].targetEnd !== time[0].end ||
+        need.sourceRange.end !== member.sourceRange.end || time[0].end > need.sourceRange.start) return;
+    return time[0];
+  }
+  const a = position(first), b = position(last);
+  return !!a && !!b && measured.argument.span.end <= a.start && localNeedBetween(a, left.valence.prn!.sourceRange!, link.sourceRange) &&
+    localNeedBetween(link.sourceRange, b, right.valence.prn!.sourceRange!);
+}
+
 /** Source dependencies of an utterance-owned temporal alternative. */
 interface UtteranceBoundTimeChoice {
   readonly stage: "bound-time-choice";
