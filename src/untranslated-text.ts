@@ -677,7 +677,10 @@ function untranslatedSpatialTarget(
   const placementSource = spatial.targetText ?? spatial.targetConcept?.text;
   const retainedPlacement = placementSource && spatial.targetCoding
     ? qualifiedBodySiteDisplay(spatial.targetCoding, placementSource) : undefined;
-  if (retainedPlacement && untranslatedWording({ text: retainedPlacement }, locale, "site", undefined, sourceLocale))
+  const translatedPlacement = retainedPlacement && spatial.targetCoding
+    ? suppliedTranslation(locale, (spatial.targetCoding as FhirCoding)._display) : undefined;
+  if (retainedPlacement && !translatedPlacement &&
+      untranslatedWording({ text: retainedPlacement }, locale, "site", undefined, sourceLocale))
     return true;
   if (resolveBodySiteSpatialTargetText(spatial, locale) !== target ||
       target === spatial.targetText && suppliedTranslation(locale, spatial.targetTextSource?._valueString) ||

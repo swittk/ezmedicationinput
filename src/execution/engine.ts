@@ -4595,6 +4595,7 @@ function* treatmentStepWindows(
     }
     const repetitions = positiveInteger(stage.count) ?? 1;
     let repetitionContext: TreatmentStepRepetition = { course, anchor, clock: sourceClock, civil: false };
+    let resumedIndex: number | undefined;
     for (let repetition = 0; repetition < repetitions; repetition++) {
       const boundFiniteCompletion = Boolean((stage.end || repetitionContext.window) &&
         (forwardCompletionDependencies ??= hasForwardCompletionDependencies(course)));
@@ -4665,7 +4666,7 @@ function* treatmentStepWindows(
           if (visitCompletion && visit + 1 < stopBeforeStage &&
               isPreviousPhaseAnchor(course.stages[visit + 1].start?.anchor)) {
             resumedFromVisit = visitCompletion;
-            index = visit;
+            resumedIndex = visit;
             break;
           }
         }
@@ -4698,7 +4699,7 @@ function* treatmentStepWindows(
     }
     // Advance only after that empty execution window has resolved; retained
     // model stages and their provenance remain untouched.
-    index = nextStageIndex - 1;
+    index = resumedIndex ?? nextStageIndex - 1;
   }
 }
 

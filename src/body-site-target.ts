@@ -837,7 +837,12 @@ export function resolveBodySiteSpatialTargetText(
       ? getPrimitiveTranslation(relation.targetTextSource?._valueString, locale) : undefined) ??
       ((selectedConcept || (placedTarget && targetText === conceptText))
         ? getPrimitiveTranslation(relation.targetConcept?._text, locale) : undefined);
-    if (translated !== undefined) return placedTarget ? placedBodySite(relation.targetCoding!, translated, targetPlacement) : translated;
+    const translatedPlacement = targetPlacement !== undefined
+      ? getPrimitiveTranslation((relation.targetCoding as FhirCoding | undefined)?._display, locale)
+      : undefined;
+    if (translated !== undefined) return placedTarget
+      ? placedBodySite(relation.targetCoding!, translated, translatedPlacement ?? targetPlacement)
+      : translated;
   }
   if (locale && resolved !== undefined && targetText === undefined && conceptText === undefined) {
     const selectedCoding = resolved === relation.targetCoding?.display ? relation.targetCoding

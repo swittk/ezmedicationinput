@@ -1214,13 +1214,17 @@ function sameInstructionCondition(left: CanonicalInstructionCondition, right: Ca
   if ("operator" in left || "operator" in right) {
     if (!("operator" in left) || !("operator" in right) || left.operator !== right.operator ||
         left.operands.length !== right.operands.length) return false;
+    const ignoreUnknown = state?.policy.unknownContent === "ignore";
     const compareLabels = (left.sourceExtensions?.length || right.sourceExtensions?.length) &&
-      state?.policy.unknownContent !== "ignore";
-    if (left.text !== right.text || compareLabels) {
+      !ignoreUnknown;
+    if (!ignoreUnknown && (left.text !== right.text || compareLabels)) {
       const a = retainedCompoundWording(left, primaryLocale);
       const b = retainedCompoundWording(right, otherLocale);
       if (a !== b && (!a || !b || compoundWordingTranslation(left, otherLocale || inferMedicationLocale(b)) !== b &&
-          compoundWordingTranslation(right, primaryLocale || inferMedicationLocale(a)) !== a)) return false;
+          compoundWordingTranslation(right, primaryLocale || inferMedicationLocale(a)) !== a)) {
+        if (!state || state.policy.unknownContent === "exact") return false;
+        uncertain(state, path, a, b, "uncompared-modifier");
+      }
       // The whole phrase can qualify the operands even when the two source
       // labels coincide. Compare only translations of the current wording.
       if (compareLabels) {
