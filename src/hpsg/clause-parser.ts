@@ -21508,6 +21508,17 @@ function closedActionCoordinationMembership(context: HpsgClauseContext, starts: 
   const members: AdviceFrame[] = [], separators: ClosedActionMembership["separators"] = [];
   let polarity: ClosedActionMembership["polarity"];
   let selectedDurations: HpsgSign[] = [];
+  const selectedImmediateArguments: AdviceArgument[] = [];
+  function sameImmediateArgument(a: AdviceArgument, b: AdviceArgument): boolean {
+    return a.role === b.role && a.conceptId === b.conceptId && a.span?.start === b.span?.start &&
+      a.span?.end === b.span?.end && a.relation === b.relation;
+  }
+  function localImmediateAliases(owner: AdviceFrame): boolean {
+    for (const alias of selectedImmediateArguments)
+      if (!owner.args.some(argument => sameImmediateArgument(argument, alias))) return false;
+    selectedImmediateArguments.length = 0;
+    return true;
+  }
   let continuationOnly: true | undefined;
   const selectedAmounts: HpsgSign[] = [];
   function amountAliases(owner: AdviceFrame): boolean {
@@ -21581,7 +21592,9 @@ function closedActionCoordinationMembership(context: HpsgClauseContext, starts: 
           head.complementRelation || head.frame !== frame || frame.modality && !(pair && first && head.explicit) ||
           frame.span.start !== tokens[start].sourceStart || (!tail && endOfMember !== frame.span.end) ||
           !frame.args.some(arg => !!arg.span && arg.span.end === frame.span.end) &&
-            !(signedList && !frame.args.length && head.head.end === frame.span.end &&
+            !(signedList && frame.args.every(arg => arg.span && arg.span.end <= head.head.start &&
+                selectedImmediateArguments.some(alias => sameImmediateArgument(arg, alias))) &&
+              head.head.end === frame.span.end &&
               (first && frame.polarity === AdvicePolarity.Negate || !first && polarity)) ||
           (first && head.explicit ? frame.polarity !== AdvicePolarity.Negate :
             head.explicit || frame.polarity)) continue;
@@ -21631,6 +21644,13 @@ function closedActionCoordinationMembership(context: HpsgClauseContext, starts: 
       const { valence: v, head: h, cont: c, nonlocal } = sign.synsem;
       const isLocalDurationAlias = origin !== 0 && selectedDurationAlias(sign);
       if (isLocalDurationAlias) selectedDurations.push(sign);
+      const localImmediate = signedList && selectedImmediateAlias(sign);
+      if (localImmediate) {
+        // Keep the independent schedule reading live. Signed continuation
+        // can use this range only once its exact Action argument owns it.
+        continuationOnly = true;
+        selectedImmediateArguments.push(localImmediate);
+      }
       const localBinding = h.dose?.actionBinding;
       const literalDoseAlias = sign.type === "dose-sign" && !localBinding && !!h.dose?.unit && !h.dose.defaulted &&
         !h.dose.unresolvedAmount && v.temporal?.doseRanges?.length === 1 &&
@@ -21641,7 +21661,7 @@ function closedActionCoordinationMembership(context: HpsgClauseContext, starts: 
         continuationOnly = true;
         selectedAmounts.push(sign);
       } else if (h.dose) return undefined;
-      if (h.schedule && !isLocalDurationAlias || v.instructionCondition || v.prn ||
+      if (h.schedule && !isLocalDurationAlias && !localImmediate || v.instructionCondition || v.prn ||
           v.instructionReferences?.length || v.temporal?.independentCadence ||
           c.guard || c.clinicalAdjunct || nonlocal?.scopeRequirements?.length ||
           sign.selectedScheduleDaughters?.length) return undefined;
@@ -21657,7 +21677,7 @@ function closedActionCoordinationMembership(context: HpsgClauseContext, starts: 
     }
     if (separator) {
       const owner = certifiedMember(memberStart, i, members.length === 0);
-      if (!owner || !localDurationAliases(owner, i) || !amountAliases(owner)) return;
+      if (!owner || !localDurationAliases(owner, i) || !localImmediateAliases(owner) || !amountAliases(owner)) return;
       members.push(owner);
       separators.push(separator.synsem.cont.coordinationMarker!);
       memberStart = separator.span.end;
@@ -21676,7 +21696,7 @@ function closedActionCoordinationMembership(context: HpsgClauseContext, starts: 
       continuationOnly = sharedPair = true;
     } else if (signedList && !uniform && !opaqueEnd || members.length < 2 && !opaqueEnd ||
         members[0].modality) return;
-    if (!localDurationAliases(last, end) ||
+    if (!localDurationAliases(last, end) || !localImmediateAliases(last) ||
         !amountAliases(last)) return;
     return { members: members.concat(last), separators, polarity, entry: scopeEnd, scope, opaqueEnd, continuationOnly, sharedPair };
   }
@@ -21721,6 +21741,37 @@ function selectedDurationAlias(sign: HpsgSign): boolean {
     onlyPresentFields(valence, ["temporal"]) && !!temporal && onlyPresentFields(temporal, ["durations"]) &&
     temporal.durations?.length === 1 && cont.clauseKind === "administration" &&
     onlyPresentFields(cont, ["clauseKind"]);
+}
+
+/** The lexical Immediate receipt can be the selected Action's own Time
+ * argument; it does not supply a schedule to this signed sequence. */
+function selectedImmediateAlias(sign: HpsgSign): AdviceArgument | undefined {
+  if (sign.type !== "schedule-sign" && sign.type !== "head-adjunct-phrase") return;
+  const { head, valence, cont } = sign.synsem;
+  const schedule = head.schedule, anchor = valence.temporal?.eventAnchors?.[0], range = anchor?.sourceRange;
+  const argument = anchor?.lexicalArgument;
+  if (schedule?.when?.length !== 1 || schedule.when[0] !== EventTiming.Immediate ||
+      schedule.sourceRanges?.length !== 1 || !range ||
+      schedule.sourceRanges[0].start !== range.start || schedule.sourceRanges[0].end !== range.end ||
+      valence.temporal?.eventAnchors?.length !== 1 || anchor.event !== EventTiming.Immediate ||
+      argument?.role !== AdviceArgumentRole.Time || argument.conceptId !== "immediacy" ||
+      argument.span?.start !== range.start || argument.span.end !== range.end ||
+      range.start !== sign.tokens[0].sourceStart ||
+      !onlyPresentFields(head, ["method", "route", "schedule"]) || !onlyPresentFields(schedule, ["when", "sourceRanges"]) ||
+      !onlyPresentFields(valence.temporal, ["eventAnchors"]) ||
+      cont.clauseKind !== "administration" || !onlyPresentFields(cont, ["clauseKind"])) return;
+  const end = sign.tokens[sign.tokens.length - 1].sourceEnd;
+  if (sign.type === "schedule-sign" && range.end === end && !anchor.owner &&
+      onlyPresentFields(head, ["schedule"]) && onlyPresentFields(valence, ["temporal"])) return argument;
+  // A provisional Action can carry the same anchor before its Object
+  // closes. This alias is still just the selected preposed Time.
+  const owner = anchor.owner;
+  const directive = owner && intrinsicActionDirective(selectedActionOrigin(owner));
+  if (sign.type === "head-adjunct-phrase" && owner && directive && owner.span.start === range.start && end <= owner.span.end &&
+      range.end <= directive.head.start && directive.head.end === end &&
+      owner.args.some(arg => arg.role === argument.role && arg.conceptId === argument.conceptId &&
+        arg.span?.start === range.start && arg.span.end === range.end) &&
+      onlyPresentFields(valence, ["temporal", "instructionActions", "instructionDirectives", "instructionWithholding"])) return argument;
 }
 
 function onlyPresentFields<T extends object>(value: T, fields: readonly (keyof T)[]): boolean {
