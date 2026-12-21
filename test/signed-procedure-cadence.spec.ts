@@ -112,3 +112,53 @@ it("still supplies the separate daily tablet before and after a timed warning", 
       .toMatchObject({ totalUnits: 7, unit: "tab", quantityKind: "scheduled" });
   }
 });
+
+it("does not schedule either of two separate complete signed warnings in English or Thai", () => {
+  const sources = [
+    "Do not press patch on skin 9 seconds twice daily or take 1 tablet daily. " +
+      "Do not press patch on skin 10 seconds twice daily or take 2 tablets daily.",
+    "ห้ามกดแผ่นแปะบนผิวหนัง 9 วินาที วันละสองครั้ง หรือรับประทาน 1 เม็ด วันละครั้ง. " +
+      "ห้ามกดแผ่นแปะบนผิวหนัง 10 วินาที วันละสองครั้ง หรือรับประทาน 2 เม็ด วันละครั้ง."
+  ];
+  for (const source of sources) {
+    const parsed = parseSig(source);
+    expect(parsed.meta.leftoverText).toBeUndefined();
+    for (const input of views(parsed)) {
+      const stages = importCanonicalCourse(input).stages;
+      const graphs: NonNullable<ReturnType<typeof onlyWarnings>>[] = [];
+      for (const stage of stages) for (const member of stage.administrations) {
+        expect(member.schedule).toBeUndefined();
+        expect(member.amounts ?? []).toHaveLength(0);
+        if (member.syntax?.instructionGraph) graphs.push(member.syntax.instructionGraph);
+      }
+      expect(graphs).toHaveLength(2);
+      for (let i = 0; i < graphs.length; i++) {
+        const [pressure, tablet] = graphs[i].actions;
+        expect(graphs[i].actions).toHaveLength(2);
+        expect(pressure).toMatchObject({ predicate: { lemma: "press" }, polarity: "negate" });
+        expect(pressure.args.find(arg => arg.role === "duration")?.quantity).toMatchObject({ value: 9 + i, unit: "s" });
+        expect(pressure.args.find(arg => arg.role === "time")?.coding?.code).toBe("BID");
+        expect(tablet).toMatchObject({ predicate: { lemma: "take" }, polarity: "negate", args: [
+          { role: "amount", quantity: { value: i + 1, unit: "tab" } }, { role: "time", coding: { code: "QD" } }
+        ] });
+      }
+      expect(nextDueDoses(input, query)).toEqual([]);
+      expect(() => calculateTotalUnits({ dosage: input, ...query, ...week })).toThrow();
+    }
+  }
+});
+
+it("keeps a real separately authored amount executable beside the local cadenced warning", () => {
+  const source = "Take 3 capsules at 8 am. Do not press patch on skin 9 seconds twice daily or take 1 tablet daily.";
+  const parsed = parseSig(source);
+  expect(parsed.meta.leftoverText).toBeUndefined();
+  for (const input of views(parsed)) {
+    expect(nextDueDoses(input, query)).toEqual(daily);
+    expect(calculateTotalUnits({ dosage: input, ...query, ...week })).toMatchObject({ totalUnits: 21, unit: "cap" });
+    const members = importCanonicalCourse(input).stages[0].administrations;
+    expect(members).toHaveLength(1);
+    expect(members[0].syntax?.instructionGraph?.actions).toMatchObject([
+      { predicate: { lemma: "press" }, polarity: "negate" }, { predicate: { lemma: "take" }, polarity: "negate" }
+    ]);
+  }
+});

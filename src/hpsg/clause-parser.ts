@@ -17016,6 +17016,13 @@ function signedSentenceTail(context: HpsgClauseContext, starts: LexicalBoundarie
   return proof;
 }
 
+/** The original exposed disjunction can offer a following signed peer. */
+function authoredSignedCadenceMarker(sign?: HpsgSign): sign is HpsgSign {
+  const marker = sign?.synsem.cont.coordinationMarker;
+  return sign?.type === "connector-sign" && marker?.coordination === "disjunction" &&
+    !marker.implicit && !!marker.sourceRange;
+}
+
 /** Observe the actual registered Action/coordinator incidence at this
  * independent boundary. It proposes local demand, not an interpretation:
  * original packed Work must return every signed owner, Amount and link. */
@@ -17124,6 +17131,34 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
     while (cursor < end && context.tokens[cursor].sourceEnd < owner.span.end) cursor++;
     if (cursor === end || context.tokens[cursor].sourceEnd !== owner.span.end) return;
     if (++cursor === end) break;
+    // The same signed owner can select a complete local cadence before the
+    // original signed OR. Its lexical head's bare end is no longer the
+    // marker boundary; require that real registered local argument first.
+    let timed: AdviceFrame | undefined, through: number | undefined;
+    for (const { sign: head } of starts[at] ?? []) {
+      const base = head?.synsem.valence.instructionActions?.[0];
+      if (!head || head.span.end !== cursor || !base || selectedActionOrigin(base) !== owner ||
+          !signedClockArgumentOwner(head)) continue;
+      const adjacent = plan();
+      for (const { sign: cadence } of adjacent(head, starts[cursor])) {
+        if (!cadence || cadence.span.end >= end || !signedLocalCadenceSource(context, cadence) ||
+            !starts[cadence.span.end]?.some(({ sign: marker }) =>
+              authoredSignedCadenceMarker(marker))) continue;
+        const bound = adjacent.combine(head, cadence);
+        const selected = bound?.synsem.valence.instructionActions;
+        const frame = selected?.[0], spanEnd = context.tokens[cadence.span.end - 1].sourceEnd;
+        if (!bound || selected?.length !== 1 || !frame || selectedActionOrigin(frame) !== owner ||
+            bound.synsem.head.schedule || frame.polarity !== AdvicePolarity.Negate || frame.span.end !== spanEnd ||
+            !selectedDirectiveClosure(bound).closed || !frame.args.some(arg => isCadenceArgument(arg) &&
+              arg.span?.start === context.tokens[cursor].sourceStart && arg.span.end === spanEnd)) continue;
+        if (timed && (through !== cadence.span.end || !equalStructuredValues(timed.args, frame.args))) return;
+        timed = frame; through = cadence.span.end;
+      }
+    }
+    if (timed && through !== undefined) {
+      members[members.length - 1] = timed;
+      cursor = through;
+    }
     let after: number | undefined, link: Link | undefined;
     for (const { sign } of starts[cursor] ?? []) {
       const marker = sign?.synsem.cont.coordinationMarker;
@@ -18354,7 +18389,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       guardedScopes.set(scope.start, scope.guarded);
       guardedSources.set(scope.guarded.guard.synsem.valence.instructionCondition!.sourceStart, scope.guarded);
     }
-    for (const owner of scope.signed.members) signedOwners.add(owner);
+    for (const owner of scope.signed.owners) signedOwners.add(owner);
   }
   function sameGuard(guard: NonNullable<HpsgSynsem["valence"]["instructionConditionAntecedents"]>[number],
     required: GuardedSignedScope): boolean {
@@ -18402,8 +18437,12 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   if (signedRun) for (const scope of scopes) {
     const group = closedGuardGroups.get(scope.start);
     if (!group && (!scope.signed || !independentSignedRun)) continue;
+    const original = scope.signed;
+    const cadenced = independentSignedRun && original?.members.some(frame => frame !== selectedActionOrigin(frame));
     signedRun.set(scope.start, { end: context.tokens[scope.end - 1].sourceEnd, guard: scope.guarded,
-      independentScope: group && (sign => ownsScopedGroup(sign, group.proof)) });
+      independentScope: group ? sign => ownsScopedGroup(sign, group.proof) : cadenced ? sign =>
+        sign.span.start === scope.start && sign.span.end === scope.end && !sign.synsem.head.dose &&
+        !sign.synsem.head.schedule && localSigned(sign, original!) : undefined });
   }
   // Grouped advice can be attached to an actual dose or retained as an
   // independent member. Either registered operation must keep every
@@ -21441,9 +21480,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
                   if (cadence?.type !== "schedule-sign") continue;
                   for (const offer of starting(cadence.span.end) ?? []) {
                     if (offer.agendaIndex >= limit) break;
-                    const next = offer.sign, marker = next?.synsem.cont.coordinationMarker;
-                    if (next?.type !== "connector-sign" || marker?.coordination !== "disjunction" ||
-                        marker.implicit || !marker.sourceRange || !signedLocalCadenceSource(context, cadence)) continue;
+                    const next = offer.sign;
+                    if (!authoredSignedCadenceMarker(next) || !signedLocalCadenceSource(context, cadence)) continue;
                     const links = signedCadenceLinks ??= { governors: new Map(), incoming: new Set() };
                     let origins = links.governors.get(cadence.span.end);
                     if (!origins) links.governors.set(cadence.span.end, origins = new Set());
@@ -25657,6 +25695,7 @@ function ownsSignedMembers(actions: readonly AdviceFrame[],
         edge.sourceRange.start !== anchor.sourceRange!.start || edge.sourceRange.end !== anchor.sourceRange!.end ||
         selectedActionOrigin(left) !== selectedActionOrigin(frame) ||
         selectedActionOrigin(right) !== selectedActionOrigin(next) ||
+        frame !== selectedActionOrigin(frame) && !equalStructuredValues(left.args, frame.args) ||
         left.span.start !== (!i && fronted ? fronted.start : frame.span.start) || left.span.end !== frame.span.end ||
         right.span.start !== next.span.start || right.span.end !== (i + 1 === edges.length && tail ? tail.extent.end : next.span.end) ||
         selectedActionOrigin(edge.left) !== selectedActionOrigin(left) ||
