@@ -8963,6 +8963,8 @@ export interface InstructionActionProgram {
   governedElapsedNominals?: Map<AdviceFrame, AdviceArgument>;
   /** Short Result reading to its co-generated whole Action in frames. */
   widerResults?: Map<AdviceFrame, number>;
+  /** Competing original product-purpose reading of this measured lexical head. */
+  measuredPurposeReadings?: Map<AdviceFrame, number>;
 }
 
 function isUnregisteredGovernedActivity(
@@ -9335,7 +9337,7 @@ export function instructionActionLexicalCandidates(
   routeEndAt?: RouteEndAt, dateSpans?: readonly MedicationDateListMatch[],
   conditionalBoundaryAt?: (index: number) => boolean,
   calendarCycleStarts?: ReadonlySet<number>
-): Pick<InstructionActionProgram, "frames" | "interleavedCadences" | "governedElapsedNominals" | "widerResults"> {
+): Pick<InstructionActionProgram, "frames" | "interleavedCadences" | "governedElapsedNominals" | "widerResults" | "measuredPurposeReadings"> {
   type Head = { start: number; actionStart: number; argumentStart: number;
     prefix: ReturnType<typeof prefixedActionAt>; match: NonNullable<ReturnType<typeof actionMatchAt>> };
   const heads = new Array<Head | undefined>(parts.length);
@@ -9366,6 +9368,7 @@ export function instructionActionLexicalCandidates(
   let interleavedCadences: InstructionActionProgram["interleavedCadences"];
   let governedElapsedNominals: InstructionActionProgram["governedElapsedNominals"];
   let widerResults: InstructionActionProgram["widerResults"];
+  let measuredPurposeReadings: InstructionActionProgram["measuredPurposeReadings"];
   let dates: Map<number, MedicationDateListMatch> | undefined;
   let rawStops: Int32Array | undefined, dateStops: Int32Array | undefined, calendarStops: Int32Array | undefined;
   let sequenceStops: Uint8Array | undefined;
@@ -12335,6 +12338,8 @@ export function instructionActionLexicalCandidates(
           : frame === built.frame && unresolvedCoordinationTail ? { unresolvedCoordinationTail } : {}),
         ...(accompanimentAmounts ? { accompanimentAmounts } : {})
       });
+      if (frame === measuredProductNominal?.frame && built.frame.span.end < frame.span.end)
+        (measuredPurposeReadings ??= new Map()).set(built.frame, frames.length);
       if (shorterResult && frame === built.frame) (widerResults ??= new Map()).set(shorterResult, frames.length);
       frames.push(frame);
       // A bare verb in the complement of WITH may instead be part of its
@@ -12353,5 +12358,5 @@ export function instructionActionLexicalCandidates(
         (interleavedCadences ??= new Map()).set(frame, elapsed.cadence);
     }
   }
-  return { frames, interleavedCadences, governedElapsedNominals, widerResults };
+  return { frames, interleavedCadences, governedElapsedNominals, widerResults, measuredPurposeReadings };
 }

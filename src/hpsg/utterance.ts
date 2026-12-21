@@ -29175,8 +29175,18 @@ function closedInstructionReceiving(context: HpsgClauseContext,
       !left.receiving.guarded && !left.receiving.requiredSite) {
     // The admitted equation has matched both the original Action and its
     // exact local argument. Realizing its wording introduces no dose time.
-    return scalarAdministrationReceiving(context, { ...left.receiving, openDirectiveEnd: source.pendingEnd,
+    const read = scalarAdministrationReceiving(context, { ...left.receiving, openDirectiveEnd: source.pendingEnd,
       directiveClosed: source.pendingEnd === undefined }, start, end);
+    // This Object port is the original selected product purpose. Like
+    // terminalAdministrationInstruction it closes this measured recipient,
+    // not an administration Time. The ordinary binary join still checks
+    // the next recipient's actual Amount, unit and independent Site.
+    if (attached.role === AdviceArgumentRole.Object && attached.owner.end === attached.argument.end &&
+        attached.argument.end === context.tokens[end - 1].sourceEnd && read.directiveClosed &&
+        read.doseRange?.end === context.tokens[split - 1].sourceEnd)
+      return { ...read, key: read.key + ":selected-purpose",
+        constraints: { ...read.constraints, juxtaposition: true } };
+    return read;
   }
   if (source?.materialAttachment && left.stage === "scalar-source" && left.source.materialValence &&
       right.stage === "instruction-text") return measuredMaterialReceiving(context, source, start, end);

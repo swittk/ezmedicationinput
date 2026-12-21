@@ -14,7 +14,7 @@ import { nativeSourceMeaning } from "../source-history";
 import type { NativeUnificationSource } from "../unification";
 import type { HpsgSynsem } from "../signature";
 import { getUniqueAdviceRelationByGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface, resolveActionRelationSurfaceByGrammarFeature } from "../../relation-terminology";
-import { coveringActionValences, measuredConsequentPrefix, licensesAdministrationSite, actionValencesEndingAtHead, selectedActionValenceAt, widerResultValence } from "../procedural-context";
+import { coveringActionValences, measuredConsequentPrefix, measuredPurposeValence, licensesAdministrationSite, actionValencesEndingAtHead, selectedActionValenceAt, widerResultValence } from "../procedural-context";
 import { intrinsicActionDirective, selectActionArguments, selectedActionDoseArgument, selectedDoseObjectEnd } from "../action-binding";
 import type { ActionValenceSelection } from "../action-valence";
 import {
@@ -505,6 +505,8 @@ export function methodLexicalRule(directive?: ActionValenceSelection): HpsgLexic
     if (!directive && initialValence?.dose) {
       const wider = widerResultValence(context, initialValence.frame);
       if (wider) valences.push(wider);
+      const purpose = measuredPurposeValence(context, initialValence.frame);
+      if (purpose && purpose !== wider) valences.push(purpose);
     }
     // A short known nominal may retain an unresolved coordinated tail. It is
     // one lexical reading, not authority to hide a complete reading of this

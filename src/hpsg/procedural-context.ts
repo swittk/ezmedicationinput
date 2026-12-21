@@ -412,6 +412,13 @@ export function widerResultValence(context: HpsgClauseContext, frame: AdviceFram
   if (index !== undefined) return actionValenceCandidates(context).selection.actions[index];
 }
 
+/** Keep the co-generated product purpose as a Method alternative, not as
+ * another Result or an independent Timing on the previous medication. */
+export function measuredPurposeValence(context: HpsgClauseContext, frame: AdviceFrame) {
+  const index = getInstructionActionCandidates(context).measuredPurposeReadings?.get(frame);
+  if (index !== undefined) return actionValenceCandidates(context).selection.actions[index];
+}
+
 /** An affirmative prefix between a registered predicate and its own
  * measured Action introduces the consequent. It does not open a phase. */
 export function measuredConsequentPrefix(context: HpsgClauseContext, start: number): boolean {
