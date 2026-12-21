@@ -81,7 +81,7 @@ import { argumentEventTiming, codingEquivalent, frameActionDefinition } from "..
 import { eventOffsetQuantityAt, mealRelationFromToken } from "./event-lexicon";
 import { resolveAdviceRelationSurface } from "../relation-terminology";
 import { positionedCadence, admittedActivity, witnessedLocalEventTail, isCalendarGovernor, openEventDisplacement, needsLeftEventGovernor, eventConstituentLexicalRule, eventConstituentPhraseRule, lexicalEventComplement, lexicalSubstanceClosure } from "./event-constituents";
-import { selectClauseDurationValence, selectedElapsedStart, intrinsicElapsedPoint } from "./duration-valence";
+import { selectClauseDurationValence, elapsedComplement, selectedElapsedStart, intrinsicElapsedPoint } from "./duration-valence";
 import { eventTimingExpressionAt } from "../event-timing-expression";
 import { HpsgGrammar, lexicalSign, HpsgLexicalRule, HpsgNativePhraseRule, HpsgDaughterJoin, HpsgDaughterRelation, HpsgSign, HpsgSynsem, HpsgInstructionManner, HpsgTemporalValence, ProhibitionSlot } from "./signature";
 import { combineSignFeatureStructures, signFeatureStructure, synsemFeatureStructure } from "./feature-structure";
@@ -13498,7 +13498,7 @@ type IndependentSentenceTrial = { usedBoundAdvice?: true; exteriorPhase?: true }
 function groundedSentenceBoundaries(
   context: HpsgClauseContext, starts: LexicalBoundaries, proveSplitHead: boolean | IndependentSentenceTrial, requireIndependentSupport = false,
   selectedMarks?: readonly HpsgSign[], retainPhaseDependencies = false,
-  observeNote?: (actual: HpsgSign) => void
+  observeOperand?: (actual: HpsgSign) => void
 ): number[] | undefined {
   const { limit } = context;
   const marks = selectedMarks ?? authoredSentenceDelimiters(context, starts, false, requireIndependentSupport);
@@ -13508,7 +13508,7 @@ function groundedSentenceBoundaries(
   for (let k = 0; k <= boundaries.length; k++) {
     const start = k ? marks[k - 1].span.end : 0, end = boundaries[k] ?? limit;
     if (!groundedSentenceRegion(context, starts, start, end, proveSplitHead, requireIndependentSupport,
-        !!selectedMarks, retainPhaseDependencies, observeNote)) return;
+        !!selectedMarks, retainPhaseDependencies, observeOperand)) return;
   }
   if (typeof proveSplitHead === "object" && proveSplitHead.usedBoundAdvice && proveSplitHead.exteriorPhase) return;
   return boundaries;
@@ -14115,7 +14115,7 @@ function completeLocalSchedule(context: HpsgClauseContext, starts: LexicalBounda
 function groundedSentenceRegion(
   context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number,
   proveSplitHead: boolean | IndependentSentenceTrial, requireIndependentSupport: boolean,
-  allowSelectedLocalInstruction: boolean, retainPhaseDependencies: boolean, observeNote?: (actual: HpsgSign) => void,
+  allowSelectedLocalInstruction: boolean, retainPhaseDependencies: boolean, observeOperand?: (actual: HpsgSign) => void,
   observeLocalProduct?: (kind: "scalar" | "timed-dose" | "coordination" | "administration-event" | NonNullable<HpsgSynsem["cont"]["coordinationMarker"]>, event?: LocalAdministrationEventWitness) => void,
   signed?: ReturnType<typeof localSignedSentence>,
   observeCondition?: (start: number, end: number, marker: number, predicate?: CanonicalInstructionCondition) => void,
@@ -14710,16 +14710,44 @@ function groundedSentenceRegion(
       if (localDay && localConjunction) localDayConjunction = true;
       const introduction = measuredNominal && i === measuredNominal.end && i === witnessed &&
         sign.span.end === measuredNominal.amount && isPerDoseMarker(normalizeTokenLower(tokens[i]));
+      // The original lexical Duration can close a medication course without
+      // becoming a physical Object or an infusion runtime. A sentence cut also
+      // needs the unique original medication/Amount and a complete local join.
+      if (observeOperand && locallyMeasured?.span.end === i && !competingMeasure &&
+          valence.temporal?.durations?.length === 1 && timing?.duration !== undefined) {
+        const duration = valence.temporal.durations[0], tail = sign.span.end;
+        const terminal = tail + 1 === end && end === context.limit &&
+          starts[tail]?.some(({ sign: edge }) => edge?.span.end === end && terminalDelimiter(edge));
+        if ((tail === end || terminal) && elapsedComplement(duration) && !duration.selectedScope &&
+            !duration.timingReference && !duration.phaseOrigin && !duration.treatmentOrigin && !duration.followsCourse &&
+            duration.sourceRange.start === tokens[i].sourceStart && duration.sourceRange.end === tokens[tail - 1].sourceEnd) {
+          const owner = independentSuccessor(starts, start), amount = owner && selectedMeasure(starts, start, owner);
+          const bound = locallyMeasured.synsem.head.dose?.actionBinding?.argument;
+          if (bound && amount?.synsem.head.dose?.actionBinding?.argument === bound &&
+              owner?.args.length === 1 && owner.args[0] === bound && selectedDirectiveClosure(locallyMeasured).closed &&
+              !registeredNativeDaughter(UTTERANCE_RULE, context, locallyMeasured, sign)) {
+            const joined = completeLocalSchedule(context, starts, locallyMeasured, tail);
+            if (joined?.synsem.head.dose?.actionBinding?.argument === bound &&
+                joined.synsem.valence.temporal?.durations?.[0] === duration &&
+                joined.synsem.head.schedule?.duration === timing.duration &&
+                joined.synsem.head.schedule.administrationDuration === undefined && !joined.synsem.cont.utterance &&
+                selectedDirectiveClosure(joined).closed) {
+              observeOperand(joined);
+              witnessed = tail;
+            }
+          }
+        }
+      }
       // A registered, complete administration note certifies its own extent,
       // not the entire sentence. For an interior note the product still has
       // to prove the following daughters and return the closed original head.
       if (i === witnessed && ownsAdministrationNote(sign, context)) {
         const tail = sign.span.end;
-        const terminal = observeNote && tail + 1 === end && end === context.limit &&
+        const terminal = observeOperand && tail + 1 === end && end === context.limit &&
           starts[tail]?.some(({ sign: edge }) => edge?.span.end === end && terminalDelimiter(edge));
-        const note = observeNote && (tail === end || terminal) && locallyMeasured && !competingMeasure
+        const note = observeOperand && (tail === end || terminal) && locallyMeasured && !competingMeasure
           ? measuredCoordinationNote(context, starts, locallyMeasured, sign) : undefined;
-        if (note) observeNote!(note);
+        if (note) observeOperand!(note);
         if (tail === end || note && terminal) witnessed = tail;
         else if (observeLocalProduct) {
           const note = scalarScopeConstraint(sign, context.options, context);
@@ -14866,12 +14894,12 @@ function measuredWithUnresolvedCeiling(context: HpsgClauseContext, starts: Lexic
 /** Complete all independently grounded operands through their own
  * native rules; do not use a partial local proof to narrow the chart. */
 function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBoundaries) {
-  let notes: Map<number, HpsgSign | null> | undefined;
+  let operands: Map<number, HpsgSign | null> | undefined;
   const boundaries = groundedSentenceBoundaries(context, starts, true, !context.clinicalCache.explicitPhaseSequence,
     undefined, false, actual => {
-      const previous = (notes ??= new Map()).get(actual.span.start);
-      if (previous === undefined || previous && equalSynsemMeaning(previous.synsem, actual.synsem)) notes.set(actual.span.start, actual);
-      else notes.set(actual.span.start, null);
+      const previous = (operands ??= new Map()).get(actual.span.start);
+      if (previous === undefined || previous && equalSynsemMeaning(previous.synsem, actual.synsem)) operands.set(actual.span.start, actual);
+      else operands.set(actual.span.start, null);
     });
   // A PreviousTime can be local to a fully resolved two-phase program.
   // The actual resolution must point back to this program's own first
@@ -14894,12 +14922,12 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
     let local = measuredPhaseDomains({ ...context, limit: end }, starts, UTTERANCE_RULE, UNIFY_ADJACENT, start)?.product;
     if (!local && boundaries && !context.clinicalCache.explicitPhaseSequence) local = groundedMeasuredLimit(context, starts, start, end);
     if (!local && boundaries) local = measuredWithUnresolvedCeiling(context, starts, start, end);
-    if (!local && boundaries && notes?.size === boundaries.length + 1 && !context.clinicalCache.explicitPhaseSequence) {
-      const note = notes.get(start);
-      if (note?.span.end === end) local = note;
-      else if (note?.span.end === end - 1 && end === limit) {
+    if (!local && boundaries && operands?.size === boundaries.length + 1 && !context.clinicalCache.explicitPhaseSequence) {
+      const operand = operands.get(start);
+      if (operand?.span.end === end) local = operand;
+      else if (operand?.span.end === end - 1 && end === limit) {
         const edge = sole(starts[end - 1], candidate => terminalDelimiter(candidate) && candidate.span.end === end);
-        if (edge) local = registeredNativeDaughter(UTTERANCE_RULE, context, note, edge);
+        if (edge) local = registeredNativeDaughter(UTTERANCE_RULE, context, operand, edge);
       }
     }
     if (!local && calendar) {

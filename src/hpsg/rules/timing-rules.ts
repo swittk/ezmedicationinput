@@ -3040,6 +3040,12 @@ export function courseTotalAmountAt(context: QuantityLexicalContext, at: number)
   return false;
 }
 
+/** The registered elapsed governor selects this same complete duration NP
+ * whether it qualifies an occurrence or its medication course. */
+export function elapsedDurationNominalAt(tokens: readonly Token[], start: number, limit: number, lower: string) {
+  return INFUSION_DURATION_LEADS.get(lower)?.unheaded ? durationNominalAt(tokens, start + 1, limit) : undefined;
+}
+
 export function durationNominalAt(
   tokens: readonly Token[],
   start: number,
@@ -3450,8 +3456,7 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
     // An elapsed head can select its complete duration daughter before an
     // omitted administration method is supplied by the regimen construction.
     // Its relation is retained here, never recovered from earlier tokens later.
-    const elapsedNominal = INFUSION_DURATION_LEADS.get(lower)?.unheaded
-      ? durationNominalAt(context.tokens, start + 1, context.limit) : undefined;
+    const elapsedNominal = elapsedDurationNominalAt(context.tokens, start, context.limit, lower);
     const elapsedComplement = elapsedNominal && lexicalSign({
       type: "schedule-sign", rule: "hpsg.cx.schedule.elapsed-duration-complement",
       tokens: [token, ...elapsedNominal.tokens],

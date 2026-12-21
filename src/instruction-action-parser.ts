@@ -35,7 +35,7 @@ import { inferRouteFromContext } from "./context";
 import { additionalDoseCoordinationAt, explicitDoseLexicalEnd, hasGovernedRouteAt, phaseAdjustmentAt } from "./hpsg/rules/core-rules";
 import { clockSeparatedMeasuredTimeStart, hasPrecedingMedicationAmount, incompleteClockRangeAt } from "./hpsg/quantity-lexicon";
 import { onsetArgument, cadenceTimeArgument, dependentRepeatLimit, isCadenceArgument, isRepeatOccurrence, isIndicatedRepeatEvent, isLocalRepeatEvent, repeatAccompaniment, repeatCourse } from "./hpsg/cadence-argument";
-import { maximumForQuantityEnd, maximumRangeAt, calendarDateSchedule, ordinalPeriodStageHeaderAt, treatmentRelativePeriodStartAt, coordinatedWeekdayTimeAt, cadenceBoundaryNominalAt, cadenceNominalEnd, closedCadenceNominalEnd, countFrequencyNominalAt, markedCountNominalAt, authoredOccurrenceMaximumAt, singleOccurrencePhraseAt, independentActivityMaximumAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, weeklyWeekdayFromSurface, weekdayNominalAt, closedWeekdayAdjunct, weekdayNominalPrefixAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt, elapsedQualifierClockEnd, timedQuantitySeparator } from "./hpsg/rules/timing-rules";
+import { maximumForQuantityEnd, elapsedDurationNominalAt, maximumRangeAt, calendarDateSchedule, ordinalPeriodStageHeaderAt, treatmentRelativePeriodStartAt, coordinatedWeekdayTimeAt, cadenceBoundaryNominalAt, cadenceNominalEnd, closedCadenceNominalEnd, countFrequencyNominalAt, markedCountNominalAt, authoredOccurrenceMaximumAt, singleOccurrencePhraseAt, independentActivityMaximumAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, weeklyWeekdayFromSurface, weekdayNominalAt, closedWeekdayAdjunct, weekdayNominalPrefixAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt, elapsedQualifierClockEnd, timedQuantitySeparator } from "./hpsg/rules/timing-rules";
 import { governedWeekdayComplementEnd } from "./hpsg/timing-lexicon";
 import { licensesTrailingEventOffset } from "./hpsg/event-lexicon";
 import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, WORD_FREQUENCIES } from "./maps";
@@ -165,7 +165,7 @@ import {
   resolveMedicationInstructionSequenceAction,
   resolveMedicationInstructionSeparableAction,
   hasMedicationInstructionSeparableActionLead,
-  actionPhraseSpan, definitionCanRepresentPrimaryAdministration
+  actionPhraseSpan, licensesAdministrationDuration, definitionCanRepresentPrimaryAdministration
 } from "./instruction-action-terminology";
 import {
   AdviceArgument,
@@ -11804,6 +11804,29 @@ export function instructionActionLexicalCandidates(
     let built = completedValence ?? buildActionFrame(parts, start, end, argumentStart, sourceText, 0, 0,
       options, prefix, measuredReference, undefined, elapsed, match, routeEndAt,
       definition.argumentParser === "object-amount-material" ? preparationCadence : elapsed?.cadence);
+    // A governed complete Duration is not an opaque physical Object.
+    // Without the selected head's occurrence-duration license the same
+    // temporal daughter can still qualify its actual medication as a Course.
+    if (built && !completedValence && primaryAmount?.unit && !prefix && primaryAmount.end + 1 < end &&
+        built.frame.args.length === 2) {
+      const at = primaryAmount.end, [first, second] = built.frame.args;
+      const amount = first.role === AdviceArgumentRole.Amount ? first : second, object = amount === first ? second : first;
+      const governor = key(parts[at]), course = amount.role === AdviceArgumentRole.Amount && amount.quantity &&
+        amount.span?.end === parts[at - 1].sourceEnd && unresolvedObjectArgument(object) && !object.components?.length &&
+        object.span?.start === parts[at + 1].sourceStart && object.span.end === parts[end - 1].sourceEnd
+        ? elapsedDurationNominalAt(parts, at, end, governor) : undefined;
+      if (object.relation && course?.span.end === end && resolveActionRelationSurface(governor, ["temporal"]) === object.relation &&
+          !licensesAdministrationDuration(definition, governor, course.synsem.head.schedule?.durationUnit) &&
+          !completeConcept(at + 1, end) && !completeConcept(at, end)) {
+        const measured = buildActionFrame(parts, start, at, argumentStart, sourceText, 0, 0, options,
+          undefined, measuredReference, undefined, undefined, match, routeEndAt);
+        if (measured?.frame.args.length === 1 && measured.frame.args[0].role === AdviceArgumentRole.Amount &&
+            measured.frame.args[0].span?.end === parts[at - 1].sourceEnd) {
+          built = measured;
+          end = at;
+        }
+      }
+    }
     if (indicatedAmount && !completedValence && indicatedAmount.end < end &&
         !built?.frame.args.some(arg => arg.role !== AdviceArgumentRole.Amount &&
           hasAdviceArgumentFacts(arg.role === AdviceArgumentRole.Time ? { ...arg, relation: undefined } : arg))) {
