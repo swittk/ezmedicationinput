@@ -290,15 +290,18 @@ export function consumedCount(sign: HpsgSign): number {
 
 // Ascending index vectors contain distinct token ordinals. The two
 // endpoints and cardinality therefore prove there are no holes.
+export function coversInterval(indices: readonly number[], start: number, end: number): boolean {
+  if (indices.length !== end - start) return false;
+  if (indices.length <= 1) return !indices.length || indices[0] === start;
+  return indices[0] === start && indices[indices.length - 1] === end - 1 && ascendingCoverage(indices);
+}
+
 export function completeCoverage(sign: HpsgSign | NativeUnificationSource): boolean {
   const coverage = "producing" in sign ? sign.coverage :
     motherSources.get(sign)?.coverage ?? sign.consumedTokenIndices;
   if (coverage instanceof JoinedCoverage) return coverage.ascending && coverage.first === sign.span.start &&
     coverage.last + 1 === sign.span.end && coverage.length === sign.span.end - sign.span.start;
-  const { start, end } = sign.span, indices = coverage;
-  if (indices.length !== end - start) return false;
-  for (let i = 0; i < indices.length; i++) if (indices[i] !== start + i) return false;
-  return true;
+  return coversInterval(coverage, sign.span.start, sign.span.end);
 }
 
 // A plan has one lexical inventory. Certify actual token identity

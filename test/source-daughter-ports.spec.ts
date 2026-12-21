@@ -166,3 +166,16 @@ it("rechecks changed shared values in a fresh native parse hash", () => {
   synsem.head.dose!.value = 2;
   expect(new NativeRelationAdmissionHash().hash(value)).not.toBe(previous);
 });
+
+it("keeps consumed coverage distinct from a full lexical schedule witness", () => {
+  const tokens = tokenize("at 08:00 and 20:00");
+  const term = lexicalSign({ type: "schedule-sign", rule: "test.clock", tokens,
+    synsem: { head: { schedule: { timeOfDay: ["08:00:00", "20:00:00"] } }, valence: {}, cont: {} } });
+  const packing = new NativePacking(), ports = sourceDaughterPorts(tokens, () => 0, () => 4);
+  expect(packing.signSource(term)).toBe(0);
+  for (const indices of [[0, 1, 1, 3], [0, 2, 1, 3]]) {
+    const other = { ...term, consumedTokenIndices: indices };
+    expect(packing.signSource(other)).not.toBe(0);
+    expect(ports.right(other)).not.toBe(ports.right(term));
+  }
+});

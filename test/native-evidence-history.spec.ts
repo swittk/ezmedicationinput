@@ -177,3 +177,34 @@ it("observes an evidence array shared by distinct completed signs once", () => {
   expect(evidenceHistory(sign).read()).toBe(fresh);
   expect(evidenceHistory(sign).read()).not.toBe(proof);
 });
+
+it("indexes overlapping timing intervals without rebuilding each ordinal", () => {
+  class Visits extends TimingEvidenceIndex {
+    count = 0;
+    protected token(index: number) {
+      this.count++;
+      return super.token(index);
+    }
+  }
+  const index = new Visits(), base = leaf("base");
+  function clocks(...rows: number[][]) {
+    return index.read({ ...base, evidence: rows.map(tokenIndices =>
+      ({ rule: "clock", scheduleFields: ["timeOfDay"], tokenIndices })) }).clock!;
+  }
+  const ordinals = Array.from({ length: 64 }, (_, i) => i + 3);
+  for (let i = 0; i < ordinals.length; i++) {
+    const set = clocks(ordinals.slice(i));
+    expect(set.has(ordinals[i] - 1)).toBe(false);
+    expect(set.has(ordinals[i])).toBe(true);
+    expect(set.has(66)).toBe(true);
+  }
+  expect(index.count).toBeLessThanOrEqual(ordinals.length);
+
+  const all = clocks(ordinals);
+  const split = [ordinals.slice(0, 28), ordinals.slice(29)];
+  expect(clocks(...split).has(31)).toBe(false);
+  expect(clocks(...split, [31])).toBe(all);
+  expect(clocks(ordinals.slice(19), ordinals.slice(0, 35))).toBe(all);
+  expect(clocks([3, 5, 5, 6]).has(4)).toBe(false);
+  expect(clocks([3, 5, 4, 6])).toBe(clocks([3, 4, 5, 6]));
+});

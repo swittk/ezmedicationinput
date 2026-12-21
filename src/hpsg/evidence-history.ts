@@ -1,6 +1,6 @@
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
 import type { HpsgEvidence, HpsgSign } from "./signature";
-import { materialize, nativeSourceMeaning } from "./source-history";
+import { coversInterval, materialize, nativeSourceMeaning } from "./source-history";
 import type { NativeUnificationSource } from "./unification";
 import type { JoinedCoverage, SourceVector } from "./source-history";
 
@@ -197,15 +197,17 @@ export function evidenceAt(sign: HpsgSign | EvidenceSource, index: number): Hpsg
 // Adjunct equations observe membership, not derivation order. A compressed
 // binary trie uses the smallest aligned power-of-two interval containing
 // its ordinals. Thus equal sets have the same ordered children regardless
-// of proof order or bracketing. A singleton needs no intermediate nodes.
+// of proof order or bracketing. A consecutive run is a single leaf,
+// expanded at the same aligned split only when a sparse union needs it.
 class TokenSet {
   constructor(readonly id: number, readonly start: number, readonly width: number,
-    readonly left?: TokenSet, readonly right?: TokenSet) {}
+    readonly left?: TokenSet, readonly right?: TokenSet,
+    readonly first = start, readonly last = start) {}
 
   has(index: number): boolean {
     let node: TokenSet = this;
     while (node.left) node = index < node.start + node.width / 2 ? node.left : node.right!;
-    return index === node.start;
+    return index === node.first || index > node.first && index <= node.last && Number.isInteger(index);
   }
 }
 
@@ -370,7 +372,24 @@ abstract class ProofTokenIndex<T extends object> extends ProofIndex<T> {
   private readonly pairs = new Map<TokenSet, Map<TokenSet, TokenSet>>();
   private next = 1;
 
+  private runs?: Map<number, Map<number, TokenSet>>;
+
+  private run(first: number, last: number): TokenSet {
+    if (first === last) return this.token(first);
+    let ends = this.runs?.get(first);
+    if (!ends) (this.runs ??= new Map()).set(first, ends = new Map());
+    let node = ends.get(last);
+    if (!node) {
+      let width = 2;
+      while (Math.floor(first / width) !== Math.floor(last / width)) width *= 2;
+      node = new TokenSet(this.next++, Math.floor(first / width) * width, width, undefined, undefined, first, last);
+      ends.set(last, node);
+    }
+    return node;
+  }
+
   private join(left: TokenSet, right: TokenSet, start: number, width: number): TokenSet {
+    if (!left.left && !right.left && left.last + 1 === right.first) return this.run(left.first, right.last);
     let children = this.pairs.get(left);
     if (!children) this.pairs.set(left, children = new Map());
     let node = children.get(right);
@@ -383,10 +402,12 @@ abstract class ProofTokenIndex<T extends object> extends ProofIndex<T> {
   protected union(a?: TokenSet, b?: TokenSet): TokenSet | undefined {
     if (!a || a === b) return b;
     if (!b) return a;
+    if (!a.left && !b.left && a.first <= b.last + 1 && b.first <= a.last + 1)
+      return this.run(Math.min(a.first, b.first), Math.max(a.last, b.last));
     if (a.width < b.width || a.width === b.width && a.id > b.id) { const t = a; a = b; b = t; }
     // Only overlapping branches can expand more than one source path.
     // Reuse their exact union across all contributing proof parents.
-    if (!b.left || b.start < a.start || b.start >= a.start + a.width) return this.mergeTokens(a, b);
+    if (b.width === 1 || b.start < a.start || b.start >= a.start + a.width) return this.mergeTokens(a, b);
     let row = this.unions?.get(a);
     if (!row) (this.unions ??= new WeakMap()).set(a, row = new WeakMap());
     const prior = row.get(b);
@@ -400,11 +421,14 @@ abstract class ProofTokenIndex<T extends object> extends ProofIndex<T> {
     // Aligned intervals either nest or are disjoint. Only shared
     // intervals require descent. Reuse every unaffected subtree.
     if (b.start >= a.start && b.start < a.start + a.width) {
+      const middle = a.start + a.width / 2;
+      const left = a.left ?? this.run(a.first, middle - 1), right = a.right ?? this.run(middle, a.last);
       if (a.width === b.width)
-        return this.join(this.union(a.left, b.left)!, this.union(a.right, b.right)!, a.start, a.width);
-      return b.start < a.start + a.width / 2
-        ? this.join(this.union(a.left, b)!, a.right!, a.start, a.width)
-        : this.join(a.left!, this.union(a.right, b)!, a.start, a.width);
+        return this.join(this.union(left, b.left ?? this.run(b.first, middle - 1))!,
+          this.union(right, b.right ?? this.run(middle, b.last))!, a.start, a.width);
+      return b.start < middle
+        ? this.join(this.union(left, b)!, right, a.start, a.width)
+        : this.join(left, this.union(right, b)!, a.start, a.width);
     }
     const first = a.start < b.start ? a : b, last = first === a ? b : a;
     let width = a.width * 2;
@@ -423,8 +447,13 @@ abstract class ProofTokenIndex<T extends object> extends ProofIndex<T> {
     if (indices.length === 1) return this.token(indices[0]);
     const prior = this.lists?.get(indices);
     if (prior) return prior;
-    let result = this.token(indices[0]);
-    for (let i = 1; i < indices.length; i++) result = this.union(result, this.token(indices[i]))!;
+    const first = indices[0], last = indices[indices.length - 1];
+    let result: TokenSet;
+    if (coversInterval(indices, first, last + 1)) result = this.run(first, last);
+    else {
+      result = this.token(first);
+      for (let i = 1; i < indices.length; i++) result = this.union(result, this.token(indices[i]))!;
+    }
     (this.lists ??= new WeakMap()).set(indices, result);
     return result;
   }

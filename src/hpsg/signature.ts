@@ -7,6 +7,7 @@ import { ActionArgumentIndex, intrinsicActionDirective } from "./action-binding"
 import { isFirstAdministrationReference } from "../instruction-concept-terminology";
 import type { HpsgSigSegment } from "./segmenter";
 import type { HpsgEventSyntax, HpsgEventSelection } from "./event-constituents";
+import { recordAscendingCoverage } from "./source-history";
 import { hasRecurringSchedule } from "./schedule-recurrence";
 import type { CanonicalEvidence, CanonicalSigClause, CanonicalScheduleExpr, ParseOptions } from "../types";
 import type { MedicationDateListMatch } from "../date-interpretation";
@@ -1420,6 +1421,7 @@ export function lexicalSign(args: {
   scheduleFields?: CanonicalScheduleSemanticField[];
 }): HpsgSign {
   const tokenIndices: number[] = [];
+  let consecutive = true;
   let start = Infinity;
   let last = -Infinity;
   const scheduleContribution = args.synsem.head.schedule;
@@ -1436,6 +1438,7 @@ export function lexicalSign(args: {
   for (const token of args.tokens) {
     const index = token.index;
     if (!Number.isFinite(index)) continue;
+    if (tokenIndices.length && index !== last + 1) consecutive = false;
     tokenIndices.push(index);
     if (index < start) start = index;
     if (index > last) last = index;
@@ -1447,6 +1450,11 @@ export function lexicalSign(args: {
   if (!tokenIndices.length) {
     throw new Error("Cannot build lexical sign for " + args.rule + " without token indices.");
   }
+  // Publish only the indices this lexical proof actually contributed.
+  // Selected coverage may differ, even for a complete schedule.
+  if (scheduleContribution && tokenIndices.length > 1 && consecutive && start >= 0 &&
+      Number.isSafeInteger(start) && Number.isSafeInteger(last) && !Object.is(start, -0))
+    recordAscendingCoverage(tokenIndices);
   if (needsSource) {
     const sourceRange = { start: sourceStart, end: sourceEnd };
     if (methodSource) methodSource.sourceRange = sourceRange;

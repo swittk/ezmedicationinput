@@ -1,5 +1,5 @@
 import { argumentPresentation, type PresentationArgument } from "./argument-presentation";
-import { nativeSourceMeaning as actualMeaning, canonicalSource, completeCoverage, phasePrefixes, foldPhaseRow, phaseSequences, SourceCursor, JoinedVector, type PhaseList, type SourceVector } from "./source-history";
+import { nativeSourceMeaning as actualMeaning, canonicalSource, completeCoverage, coversInterval, phasePrefixes, foldPhaseRow, phaseSequences, SourceCursor, JoinedVector, type PhaseList, type SourceVector } from "./source-history";
 import { ArgumentEvidenceIndex, evidenceLength } from "./evidence-history";
 import { ObligationAgenda } from "./obligation-agenda";
 import type { HpsgDaughterPorts, HpsgMotherSource, HpsgMotherTraits, HpsgSign } from "./signature";
@@ -3796,15 +3796,9 @@ export class NativePacking extends NativeRelationAdmissionHash {
     const [slots, owned] = selectedSourceSlots(source);
     const tokens = "producing" in source ? source.coverage : source.consumedTokenIndices;
     if (owned === undefined && slots === undefined) {
-      let contiguous: boolean;
-      if ("producing" in source) {
-        contiguous = source.span.start === start && source.span.end === end && completeCoverage(source);
-      } else {
-        const indices = source.consumedTokenIndices;
-        let i = 0;
-        if (indices.length === end - start) while (i < indices.length && indices[i] === start + i) i++;
-        contiguous = indices.length === end - start && i === indices.length;
-      }
+      const contiguous = "producing" in source
+        ? source.span.start === start && source.span.end === end && completeCoverage(source)
+        : coversInterval(source.consumedTokenIndices, start, end);
       if (contiguous) {
         this.sources.set(source, { start, end, key: 0 });
         return 0;
@@ -3935,8 +3929,7 @@ export function sourceDaughterPort(
   return (sign: HpsgSign) => {
     const { start, end } = sign.span;
     const consumed = sign.consumedTokenIndices;
-    let consecutive = consumed.length === end - start;
-    for (let i = 0; consecutive && i < consumed.length; i++) consecutive = consumed[i] === start + i;
+    const consecutive = coversInterval(consumed, start, end);
     const ports: NativeObservedPort[] = [observe(sign), { kind: "value", value: [
       sign.type, start, end, sign.fs.type, !!sign.fs.features.SYNSEM,
       consecutive ? undefined : consumed, sign.tokens.length,
