@@ -45,7 +45,7 @@ import { inferMedicationLocale, withMedicationSourceI18n } from "../../locale-de
 import { getMedicationLexerLocalePack } from "../../lexer/locale";
 import { sourceTextCoversFrameMeaning } from "../../instruction-graph-ownership";
 import { joinLocalizedTokens } from "../../locale-realization";
-import { coveringFrames, framesStartingAt, actionCandidatePositions, getInstructionActionCandidates, getProceduralFrames, actionArgumentSpan, localProcedureDurationSpan } from "../procedural-context";
+import { coveringFrames, framesStartingAt, actionCandidatePositions, getInstructionActionCandidates, getProceduralFrames, actionArgumentSpan } from "../procedural-context";
 import { LexKind } from "../../lexer/token-types";
 import { tokenBoundaryAtOrAfter } from "../../lexer/lex";
 import { getRouteMeaning } from "../../lexer/meaning";
@@ -399,7 +399,7 @@ function proceduralFrames(context: HpsgClauseContext): AdviceFrame[] {
 }
 
 const orderedActionTokens = new WeakMap<readonly Token[], boolean>();
-function frameTokens(context: HpsgClauseContext, frame: AdviceFrame): Token[] {
+function frameTokens(context: HpsgClauseContext, frame: Pick<AdviceFrame, "span">): Token[] {
   const tokens = context.tokens, { start, end } = frame.span;
   let ordered = orderedActionTokens.get(tokens);
   if (ordered === undefined) {
@@ -1373,25 +1373,20 @@ function matchProceduralActionAt(
   frameStart: number,
   startToken: Token,
   candidates: ReturnType<typeof getInstructionActionCandidates>,
-  durationOwner: ReturnType<typeof selectedActionValenceAt>
+  durationOwner: ReturnType<typeof selectedActionValenceAt>,
+  duration: AdviceArgument | undefined, resultArgument: AdviceArgument | undefined
 ): HpsgSign[] {
     const signs: HpsgSign[] = [];
     const selectedFrames = candidates.frames;
-    const durationRange = durationOwner && (localProcedureDurationSpan(durationOwner.frame, durationOwner.definition) ??
-      durationOwner.frame.args.find(argument => argument.role === AdviceArgumentRole.Duration &&
-        argument.span?.start === startToken.sourceStart)?.span);
-    if (durationRange?.start === startToken.sourceStart) {
-      const members = context.tokens.filter(token => durationRange.start <= token.sourceStart &&
-        token.sourceEnd <= durationRange.end);
+    const durationRange = duration?.span;
+    if (durationOwner && durationRange?.start === startToken.sourceStart) {
+      const members = frameTokens(context, { span: durationRange });
       if (members.length && members[members.length - 1].sourceEnd === durationRange.end &&
           members.every(token => !context.state.consumed.has(token.index))) {
-        const owner = durationOwner!.frame;
-        const selectedDuration = owner.args.find(argument => argument.role === AdviceArgumentRole.Duration &&
-          argument.quantity && argument.span?.start === durationRange.start &&
-          argument.span.end === durationRange.end);
+        const owner = durationOwner.frame;
         // A complete quantified Duration is a nominal daughter. It cannot
         // assert its supplier's Action without that actual selected head.
-        const nominal = candidates.governedElapsedNominals?.get(owner) ?? selectedDuration;
+        const nominal = candidates.governedElapsedNominals?.get(owner) ?? (duration?.quantity ? duration : undefined);
         if (nominal?.span?.start === durationRange.start && nominal.span.end === durationRange.end) {
           signs.push(lexicalSign({ type: "procedure-duration-sign", rule: "hpsg.lex.action.elapsedNominal",
             lexicalCategory: "instruction", tokens: members,
@@ -1399,15 +1394,11 @@ function matchProceduralActionAt(
         } else {
           signs.push(lexicalSign({ type: "instruction-sign", rule: "hpsg.lex.action.durationComplement",
             lexicalCategory: "instruction", tokens: members,
-            synsem: { head: {}, valence: { instructionActions: [durationOwner!.frame] },
+            synsem: { head: {}, valence: { instructionActions: [owner] },
               cont: { clauseKind: "administration" } }, score: 12 + members.length }));
         }
       }
     }
-    const resultArgument = durationOwner?.frame.args.find(argument => argument.role === AdviceArgumentRole.Result &&
-      argument.span && argument.relation &&
-      resolveAdviceRelationSurface(normalizeTokenLower(startToken)) === argument.relation &&
-      context.tokens[frameStart + 1]?.sourceStart === argument.span.start);
     if (resultArgument?.span && durationOwner) {
       const owners = [durationOwner];
       const wider = widerResultValence(context, durationOwner.frame);
@@ -2170,14 +2161,14 @@ function proceduralActionDaughtersAt(context: HpsgClauseContext, start: number):
   const candidates = getInstructionActionCandidates(context);
   const selectedFrames = candidates.frames;
   const durationOwner = selectedActionValenceAt(context, startToken.sourceStart, startToken.sourceEnd);
-  const durationRange = durationOwner && (localProcedureDurationSpan(durationOwner.frame, durationOwner.definition) ??
+  const duration = durationOwner && (durationOwner.localDuration ??
     durationOwner.frame.args.find(argument => argument.role === AdviceArgumentRole.Duration &&
-      argument.span?.start === startToken.sourceStart)?.span);
-  const hasResultAtStart = Boolean(durationOwner?.frame.args.some(argument =>
+      argument.span?.start === startToken.sourceStart));
+  const resultArgument = durationOwner?.frame.args.find(argument =>
     argument.role === AdviceArgumentRole.Result && argument.span && argument.relation &&
     context.tokens[frameStart + 1]?.sourceStart === argument.span.start &&
-    resolveAdviceRelationSurface(normalizeTokenLower(startToken)) === argument.relation));
-  if (durationRange?.start !== startToken.sourceStart && !hasResultAtStart) {
+    resolveAdviceRelationSurface(normalizeTokenLower(startToken)) === argument.relation);
+  if (duration?.span?.start !== startToken.sourceStart && !resultArgument) {
     const startLower = normalizeTokenLower(startToken);
     const subjectLead = ACTION_DIRECTIVE_SUBJECTS.has(startLower);
     let hasEligibleAtStart = false;
@@ -2207,7 +2198,7 @@ function proceduralActionDaughtersAt(context: HpsgClauseContext, start: number):
     }
     if (!hasEligibleAtStart) return [];
   }
-  return matchProceduralActionAt(context, start, frameStart, startToken, candidates, durationOwner);
+  return matchProceduralActionAt(context, start, frameStart, startToken, candidates, durationOwner, duration, resultArgument);
 }
 
 function workflowInstructionAt(

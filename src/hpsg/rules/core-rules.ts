@@ -14,7 +14,7 @@ import { nativeSourceMeaning } from "../source-history";
 import type { NativeUnificationSource } from "../unification";
 import type { HpsgSynsem } from "../signature";
 import { getUniqueAdviceRelationByGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface, resolveActionRelationSurfaceByGrammarFeature } from "../../relation-terminology";
-import { measuredConsequentPrefix, licensesAdministrationSite, actionValencesEndingAtHead, selectedActionValenceAt, widerResultValence } from "../procedural-context";
+import { coveringActionValences, measuredConsequentPrefix, licensesAdministrationSite, actionValencesEndingAtHead, selectedActionValenceAt, widerResultValence } from "../procedural-context";
 import { intrinsicActionDirective, selectActionArguments, selectedActionDoseArgument, selectedDoseObjectEnd } from "../action-binding";
 import type { ActionValenceSelection } from "../action-valence";
 import {
@@ -2796,6 +2796,15 @@ export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       coordination === "unknown" && CONNECTORS.has(lower) && measuredConsequentPrefix(context, start);
     const relation = eventRelation ?? (sequence || punctuation || consequent
       ? getUniqueAdviceRelationByGrammarFeature("defaultSequenceRelation") : undefined);
+    // The conjunction between a selected Duration's endpoints belongs
+    // to the nominal. Retain every independent connector reading when
+    // the lexical owners disagree or the marker also supplies a relation.
+    if (ordinary && coordination === "conjunction" && !relation && !phrases.length &&
+        !sequenceTokens && tokens.length === 1 && !boundaryPunctuation) {
+      const owners = coveringActionValences(context, token.sourceStart, token.sourceEnd);
+      if (owners.length && owners.every(({ localDuration: duration }) => duration?.quantity?.range &&
+          duration.span && duration.span.start < token.sourceStart && token.sourceEnd < duration.span.end)) return [];
+    }
     const synsem = emptySynsem();
     if (coordination !== "unknown") synsem.cont.coordinationMarker = { coordination,
       sourceRange: { start: token.sourceStart, end: tokens[tokens.length - 1].sourceEnd },

@@ -4924,7 +4924,7 @@ function composeSignedAlternative(a: IndependentActionInput, b: IndependentActio
 
 /** A relative activity may select a product or site. Keep an activity
  * with its own material link on the Action/Method/Material production. */
-function adjoiningWaitActivity(context: HpsgClauseContext | undefined, end: number): boolean {
+function adjoiningProcedureActivity(context: HpsgClauseContext | undefined, end: number): boolean {
   const words = context?.clinicalCache.eventDaughters?.words;
   if (!words) return false;
   for (const link of words[end] ?? []) {
@@ -4954,15 +4954,17 @@ function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions, conte
   // withholding valence. Ordinary procedure Actions keep their existing port.
   const lexicalWarning = frame?.force === AdviceForce.Warning && !frame.args.length &&
     frame.predicate.semanticClass === "procedure" && frameActionDefinition(frame, options)?.procedural;
-  // Keep an overtly sequenced object and the relative Event of a
-  // measured Wait on their original procedure ports. A following local
-  // Time or activity can instead select the independent Wait.
+  // A Duration nominal can take local Time or Activity. Before an
+  // overt sequence it can also complete the preceding administration.
+  // The actual recipient and link are selected by the utterance.
   const cache = context?.clinicalCache;
+  const duration = sequence && frame.args.length === 1 && durationProcedure(sign.synsem) === frame;
   const localProcedure = sequence && (frame.predicate.semanticClass === "prepare" &&
       (!frame.args.length || !cache?.explicitPhaseSequence && frame.args.some(arg =>
         arg.role === AdviceArgumentRole.Container && (arg.conceptId || arg.coding?.code))) ||
-    !sign.span.start && frame.predicate.semanticClass === "wait" &&
-      (cache?.lexicalCompanionTimeEnds?.has(sign.span.end) || adjoiningWaitActivity(context, sign.span.end)))
+    duration && (sign.span.start === 0
+      ? cache?.lexicalCompanionTimeEnds?.has(sign.span.end) || adjoiningProcedureActivity(context, sign.span.end)
+      : cache?.beforeOvertSequence?.has(frame.span.end)))
     ? independentNominalDirective(sign.synsem, options) : undefined;
   const independent = !!lexicalWarning || !!(sequence && !followUp &&
     (localProcedure || frameActionDefinition(frame, options)?.argumentParserConfig?.medicationConditionEffect ||
@@ -5002,7 +5004,10 @@ function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions, conte
   if (!owner) return advice;
   let slots = 0;
   if (followUp) for (const arg of owner.args) slots |= localCalendarArgument(arg);
-  return procedureCadenceState(advice, "owner", slots);
+  const scalar = procedureCadenceState(advice, "owner", slots);
+  // Retain the same Action's ordered procedure reading, if declared.
+  const ordered = duration && localProcedure && sign.span.start && context && procedureSequenceConstraint(context, sign);
+  return ordered ? withSequenceMember(scalar, ordered) : scalar;
 }
 
 /** This port is a lexical Directive declaration, not an inferred effect of
@@ -8754,7 +8759,15 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       }
       if (leftSequence && rightSequence) {
         const sequence = composeProcedureSequenceConstraint(context, leftSequence, rightSequence, packed);
-        if (sequence) return sequence;
+        if (sequence) {
+          // An implicit delimiter can expose both ports of one nominal.
+          // Keep the original coordination on the very same ordered step.
+          if (a.kind === "predicate-boundary" && b.kind === "scalar-unification" && b.procedureCadence === "owner") {
+            const marked = composeDirectiveCoordination(a, b);
+            if (marked?.kind === "scalar-unification") return withSequenceMember(marked, sequence);
+          }
+          return sequence;
+        }
         if (a.kind !== "implicit-then-marker" && a.kind !== "predicate-boundary" && b.kind !== "predicate-boundary") return;
       }
       if (a.kind === "prepared-transfer" &&

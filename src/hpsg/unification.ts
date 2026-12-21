@@ -4427,13 +4427,15 @@ export function independentProcedureNominal(frame: AdviceFrame, options?: ParseO
   if (frame.force !== AdviceForce.Sequence || frame.modality || frame.polarity) return false;
   // The same ownership applies to a procedural Object with a
   // licensed local Duration. It cannot donate part of its cadence.
-  const timed = frame.args[0]?.role === AdviceArgumentRole.Object && selectedActionLocalDuration(frame);
-  // A Wait selects its duration directly. A separate recurrence still
-  // belongs to that action, even without an intervening object.
-  const wait = frame.predicate.semanticClass === "wait" && frame.args[0]?.role === AdviceArgumentRole.Duration &&
-    !!frame.args[0].quantity && !!frame.args[0].span &&
+  const first = frame.args[0];
+  const duration = first?.role === AdviceArgumentRole.Object || first?.role === AdviceArgumentRole.Duration
+    ? selectedActionLocalDuration(frame) : undefined;
+  const timed = first?.role === AdviceArgumentRole.Object && duration;
+  // A duration-activity head selects its Duration directly. Mixed units
+  // can occupy that same argument without a common numeric quantity.
+  const elapsed = duration && first === duration &&
     frame.args.every((arg, index) => index === 0 || withTime && isCadenceArgument(arg));
-  const direct = wait || procedureObjectHead(frame) &&
+  const direct = elapsed || procedureObjectHead(frame) &&
     frame.args.every(arg => arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Manner ||
       arg.role === AdviceArgumentRole.Amount || arg.role === AdviceArgumentRole.Duration &&
         arg.relation === AdviceRelation.For && arg.quantity ||
@@ -4441,6 +4443,7 @@ export function independentProcedureNominal(frame: AdviceFrame, options?: ParseO
   if ((direct || timed && frame.args.indexOf(timed) >= 0) && (withTime || !frame.args.some(isCadenceArgument))) {
     const definition = frameActionDefinition(frame, options);
     return !!definition?.procedural && !definition.primaryAdministrationHead && !definition.administrationMethod &&
+      (!elapsed || definition.argumentParser === "duration-activity") &&
       // A procedure can license Amounts without defining a Dose.
       // Only a head that actually parses Amounts can also establish
       // their absence when its definition allows a Dose.

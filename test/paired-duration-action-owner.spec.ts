@@ -111,3 +111,28 @@ describe("selected Action owns the whole paired Duration", () => {
     expect(JSON.stringify(parsed)).toBe(parsedBefore);
   });
 });
+
+it.each([
+  ["between 10 and 15 minutes", { range: { low: 10, high: 15 }, unit: "min" }],
+  ["between 30 seconds and 1 minute", undefined]
+] as const)("keeps the provider's %s intact and coordinates the following Action", (text, quantity) => {
+  const source = `settlex ${text} before use and drink water.`;
+  const parsed = parseSig(source, { instructionActionMap: { settlex: {
+    code: "settlex", display: "Settle", procedural: true, semanticClass: "position",
+    argumentParser: "duration-activity", realizer: "duration-activity"
+  } } });
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+    JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+    const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+    const actions = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
+    expect(actions.map(action => action.predicate.lemma)).toEqual(["settlex", "drink"]);
+    expect(actions[0].args).toMatchObject([
+      { role: "duration", text, span: { start: 8, end: 8 + text.length } },
+      { role: "activity", text: "use", relation: "before" }
+    ]);
+    expect(actions[0].args[0].quantity).toEqual(quantity);
+    expect(actions[1].args).toMatchObject([{ role: "substance", text: "water" }]);
+    expect(members.flatMap(member => member.amounts ?? [])).toHaveLength(0);
+  }
+});

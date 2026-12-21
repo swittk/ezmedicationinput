@@ -32299,6 +32299,10 @@ function selectedProcedureAdministration(context: HpsgClauseContext, active: Hps
   left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint,
   split: number, end: number): ScalarUnificationConstraint | GuardedScalarConstraint | undefined {
   const source = active as ScalarUnificationConstraint | GuardedScalarConstraint | undefined;
+  // The scheduled-with-advice producer already proved the attached
+  // Action. Its bound administration still owns the receiving port.
+  if (source?.kind === "scalar-unification" && source.scheduledWithAdvice && left.stage === "scalar-source" &&
+      left.receiving?.kind === "scalar-administration" && left.receiving.bound) return source;
   if (source?.kind === "scalar-unification" && source.selectedProcedureSite === "closed" &&
       source.materialValence && !source.materialValence.amount && left.stage === "recipient" &&
       right.stage === "scalar-source" && right.receiving?.kind === "scalar-recipient") {

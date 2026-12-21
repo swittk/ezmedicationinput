@@ -17,6 +17,8 @@ export interface ActionValenceSelection {
   attachmentClass: HpsgAttachmentClass;
   /** A declared Amount license; only a selected head and its daughter discharge it. */
   dose?: HpsgDoseFeature;
+  /** Exact intrinsic Duration argument of this procedural head. */
+  localDuration?: AdviceArgument;
   complements: readonly ActionComplementSelection[];
 }
 

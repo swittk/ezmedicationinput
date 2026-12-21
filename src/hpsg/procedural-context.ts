@@ -115,7 +115,7 @@ function frameHasQuantifiedAmount(frame: AdviceFrame): boolean {
 
 /** The primary procedure's duration stays with its action. Methods with
  * registered administration runtime keep the independent timing owner. */
-export function localProcedureDurationSpan(
+function localProcedureDuration(
   frame: AdviceFrame, definition: ReturnType<typeof frameActionDefinition>
 ) {
   if (!definition?.procedural || definition.administrationDurationIntroducers?.length ||
@@ -128,7 +128,8 @@ export function localProcedureDurationSpan(
   const objectHead = definition.argumentParserConfig?.directObjectDuration &&
     frame.args.some(argument => argument.role === AdviceArgumentRole.Object);
   if (!quantifiedHead && !siteHead && !durationHead && !objectHead) return undefined;
-  return frame.args.find(argument => argument.role === AdviceArgumentRole.Duration)?.span;
+  const duration = frame.args.find(argument => argument.role === AdviceArgumentRole.Duration);
+  return duration?.span ? duration : undefined;
 }
 
 /** Only a selected measured Time can make a dose reference dependent. */
@@ -234,6 +235,7 @@ function actionValenceCandidates(context: HpsgClauseContext): ActionValenceState
       return { argument, span, attachmentClass };
     });
     return { frame, definition, ...attachment, complements,
+      localDuration: localProcedureDuration(frame, definition),
       dose: actionDoseValence(frame, definition) };
   });
   const state: ActionValenceState = { registered: false,
@@ -252,9 +254,8 @@ export function prepareInstructionCandidates(context: HpsgClauseContext): Action
     // even if its method can also head a standalone medication course.
     const dependent = action.dose?.attachmentClass === "procedure" && !action.dose.actionBinding?.preparation &&
       hasMeasuredFirstAdministrationReference(action.frame);
-    const localDuration = dependent || action.definition?.procedural && localProcedureDurationSpan(action.frame, action.definition)
-      ? action.frame.args.find(argument => argument.role === AdviceArgumentRole.Duration)
-      : undefined;
+    const localDuration = dependent ? action.frame.args.find(argument => argument.role === AdviceArgumentRole.Duration)
+      : action.localDuration;
     // A procedure with a direct nominal and a registered Method can be
     // projected through either lexical head. The actual argument identifies
     // the common obligation, even when the Method is consumed first.
