@@ -36172,7 +36172,7 @@ function routeBeforeIndependentLink(starts: GuardLexicon, start: number, code?: 
 /** A registered state can introduce either a procedure condition or the
  * indication of a measured administration. Keep both signed predicates
  * until the actual consequent discharges its valence. */
-function guardReadings(starts: GuardLexicon, at: number, measured = false): HpsgSign[] | undefined {
+export function guardReadings(starts: GuardLexicon, at: number, measured = false): HpsgSign[] | undefined {
   const entries = starts[at];
   if (!entries || !entries.length || entries[0].sign?.type !== "medication-guard-phrase") return;
   const readings: HpsgSign[] = [];

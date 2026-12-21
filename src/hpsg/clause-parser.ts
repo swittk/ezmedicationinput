@@ -157,7 +157,7 @@ import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/a
 import { continuedMeasureSource, localWeekdayReference, displacedEventConflict, closedPositionNeeds,
   completeLocalUtterance, indicatedAdministrationHead, postposedLimitObservation, closedScopedInstruction, terminalInstructionBody, independentInstructionOperand, regimenAdjustmentObservation, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner, refinesClosedScheduleEvidence,
   independentWarningAdvice, sourceClosedProcedure, independentWarnings, independentWarningRecipient, selectedTimeDaughter, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
-  sharedRecipientPosition, coordinatedPreparation, governedMannerOccurrence, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardedMemberDomains, admittedMeasuredMembers, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
+  sharedRecipientPosition, coordinatedPreparation, governedMannerOccurrence, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardReadings, guardedMemberDomains, admittedMeasuredMembers, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
   beginsIndependentDirective, beginsMeasuredConjunct, closedSignedSentenceMember, frontedWarningRecipient, groundedSignedSentences, signedSentenceQualifier, certifyAuthoredText, postposedAuthoredText, authoredTextEndingAt, implicitSequenceDelimiter,
   selectedDetachedCourse, selectedCourseEventDaughters, markedCourseEventOperand, selectedCourseConditionDaughters, positionedCourseOperand, coursePositionOwner, scopedAdviceAttachment,
 } from "./utterance";
@@ -18424,6 +18424,189 @@ function measuredAlternativeWitnesses(context: HpsgClauseContext, starts: Lexica
   return { operands, marks, branches, stops, mixed: !!conjunctions };
 }
 
+/** A fronted comparison or indication can select an entire measured
+ * coordination. Feed the original predicate the original linked group;
+ * never copy its condition onto a neighboring row. */
+function offerSharedMeasuredIndication(context: HpsgClauseContext, starts: LexicalBoundaries,
+  offer: (sign: HpsgSign) => void) {
+  const guardsAt = (at: number) => {
+    const guards: HpsgSign[] = [];
+    for (const { sign } of starts[at] ?? []) {
+      const g = sign?.synsem.valence.instructionCondition;
+      if (sign?.type === "medication-guard-phrase" && g?.predicate && !g.alternative && g.relation === AdviceRelation.If &&
+          (g.prnReading?.reasonText || g.clinicalGuard && g.clinicalCondition?.kind === "measurement")) guards.push(sign);
+    }
+    return guards;
+  };
+  const first = guardsAt(0);
+  if (!first.length) return;
+  const marks = authoredSentenceDelimiters(context, starts, true, true) ?? [];
+  const scopes: HpsgSign[] = [], edges: (HpsgSign | undefined)[] = [];
+  let guards = first, start = 0, m = 0, grounded = true;
+  while (start < context.limit) {
+    const mark = marks[m];
+    let end = mark?.span.start ?? context.limit, next: HpsgSign[] | undefined;
+    for (let i = guards[0].span.end; i < end; i++) {
+      const local = guardsAt(i);
+      if (local.length) {
+        // Juxtaposition accepts independently measured comparisons. An
+        // unmarked symptom can instead qualify the preceding Action.
+        if (!local.every(sign => sign.synsem.valence.instructionCondition?.clinicalGuard) ||
+            !guards.every(sign => sign.synsem.valence.instructionCondition?.clinicalGuard)) return;
+        end = i; next = local; break;
+      }
+    }
+    let picked: HpsgSign | undefined;
+    const readings = guardReadings(starts, start, true);
+    if (!readings?.length) grounded = false;
+    for (const guard of readings ?? guards) {
+      const g = guard.synsem.valence.instructionCondition!;
+      let scoped = guard;
+      for (const { sign: marker } of starts[guard.span.end] ?? []) {
+        if (marker?.type !== "connector-sign") continue;
+        const formed = registeredNativeDaughter(UNIFY_ADJACENT, context, guard, marker);
+        if (!formed?.synsem.valence.instructionCondition) continue;
+        if (scoped !== guard && !equalSynsemMeaning(scoped.synsem, formed.synsem)) return;
+        scoped = formed;
+      }
+      if (!scoped || scoped.span.end >= end) continue;
+      const group = measuredGroup(scoped.span.end, end, !!g.clinicalGuard);
+      if (!group) continue;
+      const result = registeredNativeDaughter(UTTERANCE_RULE, context, scoped, group);
+      const body = result?.synsem.cont.utterance;
+      if (!result) continue;
+      if (body?.pending || !body?.members.length || body.members.some(member => {
+        const targets = member.synsem.valence.instructionConditionAntecedents;
+        return targets?.length !== 1 || targets[0].predicate !== g.predicate;
+      })) { grounded = false; continue; }
+      if (picked && !equalSynsemMeaning(result.synsem, picked.synsem)) return;
+      picked = result;
+    }
+    if (!picked) return;
+    const local = picked.synsem.cont.utterance;
+    if (!local || local.members.length < 2 || local.adjuncts?.length !== 1 ||
+        local.adjuncts[0].from !== 0 || local.adjuncts[0].to !== local.members.length - 1 ||
+        !groundedSentenceRegion(context, starts, start, end, true, true, true, true,
+          undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+          { sign: picked, receives: selectedLocalConnectives(picked) })) grounded = false;
+    scopes.push(picked);
+    if (next) { edges.push(undefined); start = end; guards = next; continue; }
+    if (!mark || mark.span.end === context.limit) break;
+    edges.push(mark); start = mark.span.end; m++;
+    guards = guardsAt(start);
+    if (!guards.length) return;
+  }
+  let result: HpsgSign | undefined;
+  if (edges.some(edge => !edge)) {
+    if (edges.some(edge => edge)) return;
+    // The original unmarked receiver takes one closed fronted comparison
+    // on the left and its actual scoped suffix on the right. Two already
+    // combined prefixes have no such receiving port.
+    result = scopes[scopes.length - 1];
+    for (let i = scopes.length - 2; result && i >= 0; i--)
+      result = registeredNativeDaughter(UTTERANCE_RULE, context, scopes[i], result);
+  } else result = joinIndependentOperands(scopes.slice(), (a, j, b) =>
+    joinMeasuredChoice(context, a, edges[j - 1]!, b));
+  const last = marks[marks.length - 1];
+  if (result && last?.span.end === context.limit)
+    result = registeredNativeDaughter(UTTERANCE_RULE, context, result, last);
+  if (!result || result.span.end !== context.limit) return;
+  // An already closed grammatical group is unchanged by an independent
+  // exterior only if all its selected members, adjuncts, source intervals
+  // and own links still agree, modulo the exterior's ordinal and phase.
+  const full = result.synsem.cont.utterance;
+  if (grounded && full && !full.pending && full.adjuncts?.length === scopes.length &&
+      full.links.length + 1 === full.members.length) {
+    let at = 0, phase = 0;
+    for (let i = 0; i < scopes.length && grounded; i++) {
+      const bounded = last?.span.end === context.limit && i + 1 === scopes.length
+        ? registeredNativeDaughter(UTTERANCE_RULE, context, scopes[i], last) : scopes[i];
+      const local = bounded && completeLocalUtterance(bounded, context)?.synsem.cont.utterance;
+      const scope = full.adjuncts[i], portion = local?.adjuncts?.[0];
+      if (!local || !portion || local.pending || local.adjuncts?.length !== 1 ||
+          scope.from !== at || scope.to !== at + local.members.length - 1 ||
+          !equalStructuredValues({ ...scope, from: 0, to: local.members.length - 1 }, portion)) {
+        grounded = false; break;
+      }
+      if (i) {
+        const edge = full.links[at - 1], mark = edges[i - 1];
+        const lo = mark?.tokens[0].sourceStart ?? scopes[i - 1].tokens[scopes[i - 1].tokens.length - 1].sourceEnd;
+        const hi = mark?.tokens[mark.tokens.length - 1].sourceEnd ?? scopes[i].tokens[0].sourceStart;
+        if (!edge || edge.from !== at - 1 || edge.to !== at || !edge.implicit ||
+            edge.kind !== (mark ? "independent" : "coordination") || edge.condition || edge.replacedPosition ||
+            edge.cadenceDonor !== undefined || edge.sourceRange.start !== lo || edge.sourceRange.end !== hi) {
+          grounded = false; break;
+        }
+        if (edge.phaseBoundary) phase++;
+      }
+      for (let k = 0; k < local.members.length; k++, at++) {
+        const isolated = local.members[k], member = full.members[at];
+        if (!member || member.phase !== phase + isolated.phase ||
+            !equalSynsemMeaning(member.synsem, isolated.synsem) ||
+            !equalStructuredValues({ ...member, synsem: undefined, phase: isolated.phase }, { ...isolated, synsem: undefined })) {
+          grounded = false; break;
+        }
+        if (!k) continue;
+        const edge = full.links[at - 1], native = local.links[k - 1];
+        if (!edge || edge.from !== at - 1 || edge.to !== at ||
+            !equalStructuredValues({ ...edge, from: native.from, to: native.to }, native)) {
+          grounded = false; break;
+        }
+      }
+    }
+    if (grounded && at === full.members.length) return result;
+  }
+  offer(result);
+
+  function measuredGroup(from: number, end: number, comparison: boolean) {
+    const explicit = measuredAlternativeWitnesses(context, starts, from, end, 0, true);
+    if (explicit?.operands.length && explicit.operands.length === explicit.marks.length + 1 &&
+        explicit.marks.every(m => m.synsem.cont.coordinationMarker?.coordination === explicit.marks[0].synsem.cont.coordinationMarker?.coordination)) {
+      if (explicit.marks.length || comparison) return joinIndependentOperands(explicit.operands,
+        (a, j, b) => joinMeasuredChoice(context, a, explicit.marks[j - 1], b));
+    }
+    // The original series production may attach the elided Method to
+    // each independently timed Amount. Only a real source-selected Event
+    // and native Method/Amount equation can supply the local operands.
+
+    const terms: HpsgSign[] = [], links: HpsgSign[] = [];
+    let cursor = from;
+    while (cursor < end) {
+      const method = sole(starts[cursor], sign => sign.type === "method-sign" &&
+        sign.synsem.head.method?.headClass === "administration");
+      const owner = method?.synsem.valence.instructionActions?.[0];
+      if (method && (!owner || method.synsem.valence.instructionActions?.length !== 1 ||
+          owner.modality || owner.polarity || method.synsem.head.method?.doseReference)) return;
+      if (!method && (cursor === from || !comparison)) return;
+      let base: HpsgSign | undefined;
+      for (const { sign: amount } of starts[method?.span.end ?? cursor] ?? []) {
+        if (amount?.type !== "dose-sign" || !amount.synsem.head.dose?.unit ||
+            !!amount.synsem.head.dose.actionBinding !== !!method || amount.span.end > end) continue;
+        const binding = amount.synsem.head.dose.actionBinding;
+        if (binding && (binding.preparation || !owner ||
+            selectedActionOrigin(binding.administration ?? binding.frame) !== selectedActionOrigin(owner))) continue;
+        const attached = method ? registeredNativeDaughter(UNIFY_ADJACENT, context, method, amount) : amount;
+        if (!attached || attached.warnings?.length) continue;
+        if (base && !equalSynsemMeaning(base.synsem, attached.synsem)) return;
+        base = attached;
+      }
+      if (!base) return;
+      const event = base.span.end < end && starts[base.span.end] && scalarEventAt(starts, base.span.end, true, true);
+      const term = event ? registeredNativeDaughter(UNIFY_ADJACENT, context, base, event) : base;
+      if (!term || term.warnings?.length || term.span.end > end || !event && !method) return;
+      terms.push(term); cursor = term.span.end;
+      if (cursor === end) break;
+      const edge = sole(starts[cursor], sign => sign.type === "connector-sign" &&
+        !sign.synsem.cont.coordinationMarker?.implicit && !!sign.synsem.cont.coordinationMarker);
+      if (!edge || links.length && edge.synsem.cont.coordinationMarker?.coordination !==
+          links[0].synsem.cont.coordinationMarker?.coordination) return;
+      links.push(edge); cursor = edge.span.end;
+    }
+    if (terms.length !== links.length + 1) return;
+    return joinIndependentOperands(terms, (a, j, b) => joinMeasuredChoice(context, a, links[j - 1], b));
+  }
+}
+
 function joinMeasuredChoice(context: HpsgClauseContext, left: HpsgSign, edge: HpsgSign, right: HpsgSign) {
   const pending = registeredNativeDaughter(UTTERANCE_RULE, context, edge, right);
   return pending && registeredNativeDaughter(UTTERANCE_RULE, context, left, pending);
@@ -19179,6 +19362,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (recommendations) return recommendations;
       const application = closedMannerApplication(context, starts);
       if (application) return application;
+      const sharedGuard = offerSharedMeasuredIndication(context, starts, offer);
+      if (sharedGuard) return sharedGuard;
       const pair = guardedElapsedSuccessor(context, starts);
       if (pair) return pair;
       offerClosedProcedureSequence(context, starts, offer);
