@@ -9269,6 +9269,13 @@ export function instructionActionLexicalCandidates(
   let dates: Map<number, MedicationDateListMatch> | undefined;
   let rawStops: Int32Array | undefined, dateStops: Int32Array | undefined;
   let sequenceStops: Uint8Array | undefined;
+  // A comma followed by a measured dose and its own cadence lists another
+  // administration. An earlier instruction cannot take it as an argument.
+  function measuredCadenceListedAt(index: number): boolean {
+    if (parts[index].original !== ",") return false;
+    const end = explicitDoseLexicalEnd(parts, index + 1, options);
+    return end !== undefined && end < parts.length && !!cadenceBoundaryNominalAt({ tokens: parts, options }, end);
+  }
   function argumentStops(withDates: boolean): Int32Array {
     const previous = withDates ? dateStops : rawStops;
     if (previous) return previous;
@@ -9278,7 +9285,7 @@ export function instructionActionLexicalCandidates(
     if (!sequenceStops) {
       sequenceStops = new Uint8Array(parts.length);
       for (let i = 0; i < parts.length; i++)
-        if (sequenceConnectorEnd(parts, i) !== undefined) sequenceStops[i] = 1;
+        if (sequenceConnectorEnd(parts, i) !== undefined || measuredCadenceListedAt(i)) sequenceStops[i] = 1;
     }
     let next = parts.length;
     boundaries[next] = next;
