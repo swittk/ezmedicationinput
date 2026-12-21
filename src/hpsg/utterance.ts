@@ -78,7 +78,7 @@ import { selectedLocalEventInstruction, selectedTimeAction, selectedClauseDose, 
 import { unresolvedCoordinatedNominal, selectedOpaqueActionEnd, crossesPendingCalendar, hasOpenInstructionDirective, hasUnresolvedWarningBoundary, isFollowUpAction, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
 import { affirmativeSequenceRepeat, signedPostfixIndex, selectedActionEnd, unboundConjunctiveClockPositions, sharedSignedClockRecipients, bindFrontedSignedClockPositions, implicitCoordinationRange, selectedInstructionCondition, indicationBeforeOccurrenceLimit, clockPositionChoice, coordinatedClockHead, selectedActionLink, sharedProhibitionAmount, prohibitedCadenceBefore, elapsedRepeatHead, pendingRepeatCadence, repeatCadenceNominal, timedNominalRepeat, fixedRepeatInterval, hasAnchors, hasIndependentAnchors, measuredRepeatBoundary, measuredPrnRepeatCadence, implicitCoordinationDelimiter, indicatedScheduledRepeat, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, selectedRepeatObjectMeasure, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { exactSourceTokenIndex } from "./source-ranges";
-import { exactPointSchedule, fitsNumberedWeek, lexicalCompanionTime, hasRecurringSchedule, hasRecurringTiming, unresolvedAuthoredTime } from "./schedule-recurrence";
+import { exactPointSchedule, fitsNumberedWeek, lexicalCompanionTime, hasRecurringSchedule, hasRecurringTiming, selectedOccurrenceBoundRange, unresolvedAuthoredTime } from "./schedule-recurrence";
 import { licensesTrailingEventOffset } from "./event-lexicon";
 import { EVENT_CONSTITUENT_PHRASE_RULE, measuredClockOf, lexicalEventComplement, openEventDisplacement, eventMeasureArgument, timedAccompaniment, sharedDaypartMeal, isCalendarGovernor, selectedRegimenEventNominal, type HpsgEventSelection } from "./event-constituents";
 import { selectedInstructionBoundaryRelation, guardedRepeatTime, endsInImmediateDoseGuard, composeInstructionRelations, hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
@@ -25262,28 +25262,6 @@ function scalarRecipientReceiving(read: ScalarRecipientReceivingRead): ScalarRec
       (read.coordinationMarker ? ":" + scalarCoordinationReceiving(read.coordinationMarker).key : ""),
     right: UtteranceRole.AfterPhrase | acceptsMarker,
     constraints: { ...read.constraints, acceptsMarker } };
-}
-
-/** An occurrence constraint is its own original medication-wide feature.
- * Its cap cannot provide a cadence or satisfy a local procedure limit. */
-function selectedOccurrenceBoundRange(synsem: HpsgSynsem, scope: "medication" | "generic" = "medication"): TextRange | undefined {
-  const cap = synsem.head.schedule?.occurrenceCap, maximum = synsem.head.schedule?.countMax;
-  const constraints = synsem.valence.temporal?.constraints;
-  if ((!cap && maximum === undefined) || !constraints) return;
-  let selected: TextRange | undefined;
-  for (const constraint of constraints) {
-    const value = constraint.value.occurrenceCap, countMax = constraint.value.countMax;
-    if (!value && countMax === undefined) continue;
-    if (selected || constraint.occurrenceScope !== scope || scope === "generic" &&
-        (constraint.owner || constraint.selectedScope || constraint.argument?.role !== AdviceArgumentRole.Time ||
-         !constraint.argument.authoredPhrase || constraint.argument.span?.start !== constraint.sourceRange.start ||
-         constraint.argument.span.end !== constraint.sourceRange.end) ||
-        (value ? !cap || maximum !== undefined || countMax !== undefined || value.max !== cap.max ||
-          value.period !== cap.period || value.periodUnit !== cap.periodUnit :
-          cap || maximum === undefined || maximum !== countMax)) return;
-    selected = constraint.sourceRange;
-  }
-  return selected;
 }
 
 /** One independently authored course, not a displacement, a phase

@@ -39,7 +39,7 @@ import { closedClockChoiceOperand, countFrequencyNominalAt } from "./rules/timin
 import type { AdviceArgument, ParseOptions } from "../types";
 import { composeAdministrationTechnique, composeIndependentActionTechnique, composeIndependentActionTechniquePayload, procedureSequenceLeafTechnique, type IndependentActionTechnique } from "./administration-technique";
 import { selectCalendarRestriction } from "./calendar-restriction";
-import { hasRecurringTiming, ordinalWeekdaySelectorDefault } from "./schedule-recurrence";
+import { hasRecurringTiming, ordinalWeekdaySelectorDefault, selectedOccurrenceBoundRange } from "./schedule-recurrence";
 import { getTimingAbbreviationMeaning } from "../lexer/meaning";
 import { selectedUnitPeriod } from "./quantity-lexicon";
 import { LexKind } from "../lexer/token-types";
@@ -11126,10 +11126,23 @@ function completeSelectedProcedureCoordination(
         (guard.relation === AdviceRelation.If || guard.relation === AdviceRelation.When))) && !dose.defaulted &&
       dose.attachmentClass !== "procedure" && ranges?.length === 1 && synsem.head.dose === dose &&
       frame.polarity !== AdvicePolarity.Negate && ranges[0].end <= boundary.start &&
-      boundary.end <= frame.span.start &&
-      (coordinated ? actions![1].span.end : Math.max(frame.span.end, guard?.sourceEnd ?? 0)) ===
-        conditionInputToken(right.tokens, right.tokens.length - 1)?.sourceEnd)
-    return { ...synsem, cont: { ...synsem.cont, coordinationMarker: undefined } };
+      boundary.end <= frame.span.start) {
+    const terminalEnd = conditionInputToken(right.tokens, right.tokens.length - 1)?.sourceEnd;
+    const localEnd = coordinated ? actions![1].span.end : Math.max(frame.span.end, guard?.sourceEnd ?? 0);
+    if (localEnd === terminalEnd) return dischargeCoordinationMarker(synsem);
+    // A separately selected total can close the same conjunction after
+    // the elapsed Action or its guard. Neither a new cadence nor an
+    // unfinished later procedure can discharge its pending connector.
+    if (!coordinated && !b.valence.temporal?.independentCadence && elapsedRepeatHead(frame) &&
+        b.head.schedule?.countMax !== undefined && synsem.head.schedule?.countMax === b.head.schedule.countMax) {
+      const counted = selectedOccurrenceBoundRange(b);
+      const selectedCount = counted && selectedOccurrenceBoundRange(synsem);
+      if (counted && selectedCount && counted.start === selectedCount.start && counted.end === selectedCount.end &&
+          localEnd <= counted.start && counted.end === terminalEnd &&
+          !conditionTokenSome(right.tokens, token => localEnd <= token.sourceStart && token.sourceEnd <= counted.start))
+        return dischargeCoordinationMarker(synsem);
+    }
+  }
   const pause = b.cont.clinicalAdjunct?.treatmentPause;
   if (anonymous && marker!.implicit && administration === left &&
       !dose.defaulted && dose.attachmentClass !== "procedure" && ranges?.length === 1 &&

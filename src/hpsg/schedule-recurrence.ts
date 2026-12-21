@@ -1,5 +1,5 @@
 import { AdviceArgumentRole, FhirPeriodUnit, type TextRange } from "../types";
-import type { HpsgSign, HpsgScheduleConstraintDaughter, HpsgScheduleFeature, HpsgTemporalValence } from "./signature";
+import type { HpsgSign, HpsgScheduleConstraintDaughter, HpsgScheduleFeature, HpsgSynsem, HpsgTemporalValence } from "./signature";
 
 // Every modeled fact other than a bare clock point and its source/scope
 // changes what executing a point would mean. Unknown provider annotations
@@ -125,4 +125,26 @@ export function lexicalCompanionTime(sign: HpsgSign): boolean {
   for (const selection of cont.eventSelections ?? [])
     if (selection.representation !== "schedule" || !selection.timing || selection.condition) return false;
   return true;
+}
+
+/** An occurrence constraint is its own original medication-wide feature.
+ * Its cap cannot provide a cadence or satisfy a local procedure limit. */
+export function selectedOccurrenceBoundRange(synsem: HpsgSynsem, scope: "medication" | "generic" = "medication"): TextRange | undefined {
+  const cap = synsem.head.schedule?.occurrenceCap, maximum = synsem.head.schedule?.countMax;
+  const constraints = synsem.valence.temporal?.constraints;
+  if ((!cap && maximum === undefined) || !constraints) return;
+  let selected: TextRange | undefined;
+  for (const constraint of constraints) {
+    const value = constraint.value.occurrenceCap, countMax = constraint.value.countMax;
+    if (!value && countMax === undefined) continue;
+    if (selected || constraint.occurrenceScope !== scope || scope === "generic" &&
+        (constraint.owner || constraint.selectedScope || constraint.argument?.role !== AdviceArgumentRole.Time ||
+         !constraint.argument.authoredPhrase || constraint.argument.span?.start !== constraint.sourceRange.start ||
+         constraint.argument.span.end !== constraint.sourceRange.end) ||
+        (value ? !cap || maximum !== undefined || countMax !== undefined || value.max !== cap.max ||
+          value.period !== cap.period || value.periodUnit !== cap.periodUnit :
+          cap || maximum === undefined || maximum !== countMax)) return;
+    selected = constraint.sourceRange;
+  }
+  return selected;
 }
