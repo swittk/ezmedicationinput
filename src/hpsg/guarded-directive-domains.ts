@@ -1575,6 +1575,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly closedAdministrationStyle?: true;
   readonly attachedInstructionAdjunct?: ScalarUnificationConstraint["closedInstructionAdjunct"];
   readonly measuredNoteOwner?: TextRange;
+  readonly requiredMeasuredNote?: { readonly amount: TextRange; readonly note: TextRange };
   readonly eventTail?: EventTail;
   readonly nestedAdministration?: {
     readonly selectedManner?: true;
@@ -1679,7 +1680,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
     readonly positions?: { readonly source: TextRange; readonly identity: string } };
   readonly amountOwner?: TextRange & {
     readonly siteHead?: AdviceFrame;
-    readonly site: boolean; readonly measuredNominal?: true; readonly indicatedAmount?: true; readonly priorComplement?: true; readonly argument: TextRange;
+    readonly site: boolean; readonly measuredNominal?: true; readonly qualifiedWording?: TextRange; readonly indicatedAmount?: true; readonly priorComplement?: true; readonly argument: TextRange;
   };
   readonly expectsOwnAmount?: true;
   readonly measuredRepeatMethod?: true;
@@ -2788,9 +2789,10 @@ function weekdayExclusionSource(source: ScalarUnificationConstraint, weekdayExcl
 // lexical reading retains provenance only; it supplies no exclusion value.
 function withAmountOwner(source: ScalarUnificationConstraint,
   owner: NonNullable<ScalarUnificationConstraint["amountOwner"]>): ScalarUnificationConstraint {
-  const { start, end, site, siteHead, argument, measuredNominal, indicatedAmount, priorComplement } = owner;
+  const { start, end, site, siteHead, argument, measuredNominal, indicatedAmount, qualifiedWording, priorComplement } = owner;
   const key = source.key + "|amount-owner:" + start + ":" + end + ":" + Number(site) +
     ((measuredNominal || indicatedAmount) ? ":" + argument.start + ":" + argument.end + (indicatedAmount ? ":indicated-amount" : ":measured-nominal") : priorComplement ? ":prior-complement" : "") +
+    (qualifiedWording ? ":qualified-wording:" + argument.start + ":" + argument.end + ":" + qualifiedWording.start + ":" + qualifiedWording.end : "") +
     (siteHead ? siteHeadKey(siteHead) : "");
   return { ...source, key, countFreeKey: key, amountOwner: owner };
 }
@@ -3592,7 +3594,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
     actions[0].args.indexOf(binding.argument) >= 0 && binding.argument.role === AdviceArgumentRole.Amount &&
     binding.argument.span && binding.argument.span.end <= sign.tokens[sign.tokens.length - 1].sourceEnd &&
     valence.instructionAmounts?.length === 1 && !valence.instructionCoordinations?.length;
-  let openAmount: TextRange | undefined;
+  let openAmount: TextRange | undefined, requiredNote: ScalarUnificationConstraint["requiredMeasuredNote"];
   const openMethod = method && !localObject && !prepared && !binding && !mannerPort;
   const explicitMethodRoute = openMethod ? explicitProcedureNominalRoute(sign, context) : undefined;
   const nominal = openMethod && (explicitMethodRoute || selectedMethodNominal(sign, context));
@@ -3692,6 +3694,16 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
           openAmount = reasonAmount.span;
           expectsOwnAmount = true;
         }
+        continue;
+      }
+      const qualified = !guarded && method.headClass === "administration" && !valence.site && !head.schedule &&
+        !valence.prn && hold.target.dose && context?.clinicalCache.measuredWordingArguments ? selectedActionDoseArgument(action) : undefined;
+      const wording = qualified && context?.clinicalCache.measuredWordingArguments?.get(qualified);
+      if (qualified?.span && wording && hold.requiresNegation && !method.procedureHead && !action.polarity &&
+          (binding?.argument === qualified && !binding.preparation && qualified.span.end === end ||
+           !head.dose && sign.type === "method-sign" && qualified.span.start >= end)) {
+        if (!head.dose) { openAmount = qualified.span; expectsOwnAmount = true; }
+        else requiredNote = { amount: qualified.span, note: wording };
         continue;
       }
       const soleAmount = context?.clinicalCache.measuredAmountNominals && action.args.length === 1 ? action.args[0] : undefined;
@@ -4020,14 +4032,15 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
     // A measured nominal can follow its own intervening flow. A Site
     // already selects the Amount through the Site-bearing head instead.
     const selectedIndication = !site && !priorComplement && !measuredNominal && measuredPurposeArgument(context, frame) === amount;
+    const wording = !site && !priorComplement && !measuredNominal ? context?.clinicalCache.measuredWordingArguments?.get(amount) ?? undefined : undefined;
     if (measuredNominal ? boundary === undefined || measuredNominal.headEnd > boundary ||
         site && measuredNominal.headEnd !== boundary :
-        site || priorComplement ? frame.span.end < span.end : !selectedIndication && frame.span.end !== boundary) return;
+        site || priorComplement ? frame.span.end < span.end : !selectedIndication && !wording && frame.span.end !== boundary) return;
     const scalar = scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
       cont.clauseKind, 0, owned, false, sign.tokens.length, false);
     const siteHead = site ? siteAmountHead(frame) : undefined;
     return withAmountOwner(scalar, { ...frame.span, site, siteHead, argument: span,
-      measuredNominal: measuredNominal ? true : undefined, indicatedAmount: selectedIndication ? true : undefined, priorComplement: priorComplement ? true : undefined });
+      measuredNominal: measuredNominal ? true : undefined, qualifiedWording: wording, indicatedAmount: selectedIndication ? true : undefined, priorComplement: priorComplement ? true : undefined });
   }
   if (binding && (!action || binding.preparation && !prepared && !localPreparation ||
       selectedActionOrigin(binding.administration ?? binding.frame) !== selectedActionOrigin(action))) return;
@@ -4188,6 +4201,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
     const key = result.key + "|method-nominal";
     result = { ...result, selectedMethodNominal: true, key, countFreeKey: key };
   }
+  if (requiredNote) return awaitMeasuredNote(result, requiredNote.amount, requiredNote.note);
   if (expectsOwnAmount) {
     const amount = awaitingSelectedAmount(result, openAmount);
     if (!openAmount && repeatedMethod) {
@@ -6604,6 +6618,11 @@ function signedLocalAdjunctsOpen(value: ScalarConstraintFields): number {
   return slots & ~selected;
 }
 
+function awaitMeasuredNote(source: ScalarUnificationConstraint, amount: TextRange, note: TextRange) {
+  const key = source.key + "|measured-wording:" + amount.start + ":" + amount.end + ":" + note.start + ":" + note.end;
+  return { ...source, key, countFreeKey: key, requiredMeasuredNote: { amount, note } };
+}
+
 function awaitingSelectedAmount(source: ScalarUnificationConstraint, amount?: TextRange): ScalarUnificationConstraint {
   const key = source.key + "|expects-own-amount" + (amount ? ":" + amount.start + ":" + amount.end : "");
   return { ...source, expectsOwnAmount: true, openAmount: amount, key, countFreeKey: key };
@@ -6681,6 +6700,10 @@ function composeScalarConstraintFields(
   if (left.immediate && right.elapsedClosed || right.immediate && left.elapsedClosed) return;
   // The provisional lexical Method may close its original Amount port,
   // but cannot license a schedule, marker or unrelated recipient alone.
+  const requiredNote = left.requiredMeasuredNote;
+  if (right.requiredMeasuredNote || requiredNote && (right.closedInstructionAdjunct !== "note" ||
+      right.measuredNoteOwner?.start !== requiredNote.amount.start || right.measuredNoteOwner.end !== requiredNote.amount.end ||
+      requiredNote.note.end !== sourceEnd)) return;
   const openAmount = left.openAmount;
   const suppliesIndependentMeasure = !!openAmount && !left.schedule && !(left.traits & SIGN_TRAIT_BITS.dose) &&
     right.administrationMeasure === "local" && !!(right.traits & SIGN_TRAIT_BITS.dose) && sourceEnd <= openAmount.start;
@@ -7023,9 +7046,9 @@ function composeScalarConstraintFields(
   if (amountOwner?.siteHead && left.pendingSiteHead &&
       amountOwner.siteHead.span.start !== left.pendingSiteHead.span.start &&
       !selectedArgumentHeads([left.pendingSiteHead])(amountOwner.siteHead)) return;
-  const completesMeasuredOwner = openAmount && (amountOwner?.measuredNominal || amountOwner?.indicatedAmount) && !amountOwner.site && !amountOwner.priorComplement &&
+  const completesMeasuredOwner = openAmount && (amountOwner?.measuredNominal || amountOwner?.indicatedAmount || amountOwner?.qualifiedWording) && !amountOwner.site && !amountOwner.priorComplement &&
     ownsOpenMeasuredAmount(left, amountOwner.argument, amountOwner.end);
-  if (amountOwner?.indicatedAmount && !completesMeasuredOwner) return;
+  if ((amountOwner?.indicatedAmount || amountOwner?.qualifiedWording) && !completesMeasuredOwner) return;
   if (amountOwner && (left.members !== 1 ||
       !(left.traits & SIGN_TRAIT_BITS["administration-head"]) || sourceStart !== amountOwner.start ||
       !completesMeasuredOwner && (left.traits & SIGN_TRAIT_BITS.dose ||
@@ -7081,7 +7104,7 @@ function composeScalarConstraintFields(
       selected.construction.headSide !== (frontedProhibition ? "right" : "left"))) return;
   if (!prohibition && (left.closedInstructionAdjunct || !literalNote && right.closedInstructionAdjunct &&
       (left.members !== 1 || !left.scopeOwner || left.signedNegative || left.pendingStart !== undefined ||
-        (left.pendingEnd !== undefined && !(right.closedInstructionAdjunct === "note" && left.pendingEnd >= sourceEnd &&
+        (left.pendingEnd !== undefined && !(right.closedInstructionAdjunct === "note" && (left.pendingEnd >= sourceEnd || requiredNote) &&
           !left.materialValence && !left.localArgument && !left.pendingSiteHead)) || !(left.traits & SIGN_TRAIT_BITS.dose) ||
         !(ownRepeatManner && selected.construction.kind === "generic" && selected.construction.operation === "unify") &&
           (selected.construction.kind !== "head-adjunct" || selected.construction.headSide !== "left")))) return;
@@ -7209,6 +7232,8 @@ function composeScalarConstraintFields(
     if (!marker && leftMarker && rightMarker) return;
     result = retainOriginalCoordinationMarker(scheduledWithAdvice(result, "modifier"), marker);
   }
+  if (amountOwner?.qualifiedWording && completesMeasuredOwner)
+    return awaitMeasuredNote(result, amountOwner.argument, amountOwner.qualifiedWording);
   if (suppliesIndependentMeasure && selected.construction.kind === "head-complement" && selected.construction.headSide === "left")
     return awaitingSelectedAmount(result, openAmount);
   if (!members && selected.construction.kind === "head-marker" && selected.construction.headSide === "right" &&

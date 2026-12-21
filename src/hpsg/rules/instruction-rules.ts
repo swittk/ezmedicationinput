@@ -1,6 +1,6 @@
 import { AUTHORED_QUALIFIED_MATERIAL_RULE } from "../instruction-occurrences";
 import { retainSiteNominalWording } from "../argument-presentation";
-import { selectNativeAdditionalInstruction } from "../instruction-wording";
+import { measuredWordingTargets, selectNativeAdditionalInstruction } from "../instruction-wording";
 import { isSelectedProductPurpose, preserveSelectedActionOrigin, selectedActionOrigin } from "../../action-origin";
 import { mapIntervalUnit } from "../../timing-period";
 import { recurringEventLabels } from "../../locale-realization";
@@ -16,7 +16,7 @@ import { isMedicationDosageFormConcept } from "../../instruction-concept-termino
 import { postposedLimitWeekday, selectedWithholdingDaughter, terminalWithholdingClock } from "./condition-rules";
 import { isFirstAdministrationReference } from "../../instruction-concept-terminology";
 import { isInstructionSeparator, registeredStyleAtSpan } from "./advice-nominal-rules";
-import { selectedProcedureAmount, selectedActionOccurrences, selectedWarningSite, bindSelectedActionEvents, selectActionArguments, extendLocalDuration, selectedActionOwnsMethod, selectedActionDoseArgument, registerIntrinsicActionDirective, intrinsicActionDirective, publishSelectedActionOccurrences } from "../action-binding";
+import { measuredWordingObject, selectedProcedureAmount, selectedActionOccurrences, selectedWarningSite, bindSelectedActionEvents, selectActionArguments, extendLocalDuration, selectedActionOwnsMethod, selectedActionDoseArgument, registerIntrinsicActionDirective, intrinsicActionDirective, publishSelectedActionOccurrences } from "../action-binding";
 import { observedOwners, sourceDaughterPort } from "../native-relation-admission";
 import { unificationDaughterPorts, combineSigns, directRepeatAmount, unifySynsem, positiveModalAdvice } from "../unification";
 import { completeWithholdingSign } from "../withholding-source";
@@ -4227,6 +4227,18 @@ function matchLicensedInstructionBody(
       else head.administrationNote = range;
       if (timedDoseNote && measuredWording !== undefined) {
         head.measuredNoteOwner = { start: context.tokens[measuredWording].sourceStart, end: context.tokens[bodyStart - 1].sourceEnd };
+        for (const arg of actionArgumentsAt(context, head.measuredNoteOwner.start)) {
+          if (arg.role !== AdviceArgumentRole.Amount) continue;
+          const frame = soleActionArgumentOwner(context, arg);
+          const object = frame && measuredWordingObject(frame, arg, instructions[0], head.measuredNoteOwner, (a, b) => context.state.input.slice(a, b));
+          if (!frame || !object || selectedActionDoseArgument(frame) !== arg) continue;
+          const selected = selectActionArguments(frame, [object]);
+          const withholding = selectedWithholdingDaughter(context, selected, true);
+          if (!withholding?.requiresNegation || withholding.target.dose !== arg.quantity) continue;
+          let targets = measuredWordingTargets.get(instructions[0]);
+          if (!targets) measuredWordingTargets.set(instructions[0], targets = new WeakMap());
+          targets.set(selectedActionOrigin(frame), { amount: arg, withholding });
+        }
         context.clinicalCache.hasMeasuredWording = true;
       }
     }

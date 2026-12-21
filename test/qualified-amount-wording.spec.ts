@@ -56,3 +56,31 @@ it("keeps the two medication owners in each complete sentence, including a diffe
     ]);
   }
 });
+
+it.each([
+  [base, "take 2 tablets", "at bedtime"],
+  [th + " เมื่อจำเป็น ก่อนนอน", "กิน 2 เม็ด", "ก่อนนอน"],
+  [base, "take 2 tabs", "at wardbell"]
+])("keeps an explicitly headed amount independent even with matching bedtime and wording: %s (%s … %s)",
+  (preceding, action, time) => {
+    const parsed = parseSig(preceding + " (" + action + " " + note + " " + time + ")", options);
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+      const { administrations } = importCanonicalCourse(JSON.parse(JSON.stringify(input))).stages[0];
+      expect(administrations.map(m => [m.amounts?.[0].quantity?.value, m.amounts?.[0].quantity?.unit, !!m.asNeeded,
+        m.additionalInstructions?.map(i => i.text) ?? []])).toEqual([
+        [1, "tab", false, []], [2, "tab", true, []], [2, "tab", false, [note]]
+      ]);
+      expect(administrations[0].schedule?.recurrence?.frequency).toBe(2);
+      for (const m of administrations.slice(1)) expect(m.schedule?.recurrence?.anchors).toEqual(["HS"]);
+    }
+  });
+
+it("does not interpret a prohibited headed amount as a third positive dose", () => {
+  const parsed = parseSig(base + " (do not take 2 tablets " + note + " at bedtime)");
+  for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const rows = importCanonicalCourse(JSON.parse(JSON.stringify(input))).stages[0].administrations;
+    expect(rows.map(m => [m.amounts?.[0].quantity?.value, !!m.asNeeded])).toEqual([[1, false], [2, true]]);
+  }
+  expect(parsed.longText).toMatch(/do not take 2 tablets/i);
+});

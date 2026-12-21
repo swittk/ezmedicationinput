@@ -70,6 +70,7 @@ import { DURATION_LEAD_TOKENS, OCCURRENCE_COUNT_WORDS, previousTimeConcept } fro
 import { FREQUENCY_TIMES_WORDS } from "./timing-lexicon";
 import { selectedSiteOwnerView, opaqueWorkflowArgument, selectsCompleteSite, selectedRelativeClockChoice, publishSelectedActionOccurrences, refineSelectedAction, typedMeasuredSiteArgument, selectedMeasuredAmountNominal, selectedMaterialEvent, measuredWithAccompanimentDose, selectedCalendarArgument as boundTimeArgument } from "./action-binding";
 import { mealCounselAction, independentApplicationChoice, selectedActionLocalDuration, registerIntrinsicActionDirective, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, sourceHasActionOrigin, sourceEventRangeMatches, sourceEventEndsAt, registerPairedMeasuredNominal, isSelectedPairedMeasuredNominal, selectedActionOwnsMethod, unannotatedCoordinatedArgument } from "./action-binding";
+import { measuredWordingTargets } from "./instruction-wording";
 import { selectedDoseArgumentBinding } from "./rules/core-rules";
 import { selectHpsgClauseDefaults } from "./defaults";
 import { medicationConditionLexicalFeatures } from "../medication-condition";
@@ -21677,6 +21678,19 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
             sign.span.end < context.limit)
           (scopedSuccessors ??= new Set()).add(sign.span.end);
         const amount = sign?.synsem.head.dose;
+        if (sign?.measuredNoteOwner && sign.synsem.valence.instructions?.length === 1) {
+          for (const peer of starting(exactSourceTokenIndex(context.tokens, "starts", sign.measuredNoteOwner.start)) ?? []) {
+            if (peer.agendaIndex >= limit) break;
+            const dose = peer.sign, binding = dose?.synsem.head.dose?.actionBinding;
+            if (dose?.type !== "dose-sign" || dose.span.end !== start || !binding || binding.preparation || binding.administration ||
+                !sign.administrationNote ||
+                !measuredWordingTargets.get(sign.synsem.valence.instructions[0])?.has(selectedActionOrigin(binding.frame))) continue;
+            const rows = context.clinicalCache.measuredWordingArguments ??= new WeakMap();
+            const prior = rows.get(binding.argument), note = sign.administrationNote;
+            if (prior === undefined) rows.set(binding.argument, note);
+            else if (prior && (prior.start !== note.start || prior.end !== note.end)) rows.set(binding.argument, null);
+          }
+        }
         if (sign?.type === "head-marker-phrase" && selectedMeasuredAmountNominal(sign))
           (context.clinicalCache.measuredAmountNominals ??= new WeakSet()).add(amount!.actionBinding!.argument);
         if (sign && !sign.synsem.head.method && amount &&

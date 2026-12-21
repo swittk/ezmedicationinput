@@ -11,7 +11,7 @@ import { NativePortIndex, type NativeObservedPort } from "./native-relation-admi
 import { equalStructuredValues } from "../stable-structure";
 import { buildTranslationPrimitiveElement } from "../fhir-translations";
 import { introducedAmountRange, selectedUnitPeriod } from "./quantity-lexicon";
-import { selectNativeAdditionalInstruction } from "./instruction-wording";
+import { measuredWordingTargets, selectNativeAdditionalInstruction } from "./instruction-wording";
 import { hasRegisteredReferenceWording } from "../advice-locale-adapter";
 import { getMedicationInstructionConcept, isReciprocalManner, repeatObject, isElapsedRepeatReference, isMedicationDosageFormConcept } from "../instruction-concept-terminology";
 import { composedAdviceCodingDefinition, composedCodedAdviceActions, hasAdviceArgumentFacts,
@@ -3009,6 +3009,21 @@ export function selectOwnedRouteMethod(synsem: HpsgSynsem): HpsgSynsem {
     site: { ...site, attachmentClass: "administration" } } };
 }
 
+/** A selected unsigned note and its original counted Amount cover this
+ * provisional Object. A product, coded word or uncovered token is not text. */
+export function measuredWordingObject(frame: AdviceFrame, amount: AdviceArgument,
+  row: CanonicalAdditionalInstructionExpr, owner: TextRange, sourceText: (start: number, end: number) => string) {
+  const range = row.evidence?.[0]?.spans?.[0], span = amount.span;
+  if (!range || !span || frame.args.length !== 2 || !amount.quantity?.unit ||
+      amount.role !== AdviceArgumentRole.Amount || span.start !== owner.start || span.end !== owner.end ||
+      range.start < span.end || sourceText(span.end, range.start).trim() || frame.modality || frame.polarity ||
+      frame.force !== AdviceForce.Sequence || frame.args.indexOf(amount) < 0) return;
+  const object = frame.args[0] === amount ? frame.args[1] : frame.args[0], extent = object.span;
+  return object.role === AdviceArgumentRole.Object && !hasAdviceArgumentFacts(object) && !object.quantity &&
+    unannotatedCoordinatedArgument(object) && !object.relation && extent?.start === span.start &&
+    extent.end > range.start && extent.end <= range.end && extent.end === frame.span.end ? object : undefined;
+}
+
 /** Actual administration daughters exhaust a provisional direct nominal. Unknown
  * or qualified content remains an argument; only source gaps that are whitespace
  * may connect the selected Amount, Route and explicit PRN occurrences. */
@@ -3043,6 +3058,20 @@ export function completeSelectedAdministrationNominal(
       selected[i] = frame;
       return publishSelectedAdministrationAction({ ...synsem, valence: { ...synsem.valence,
         site: { ...site, actionOwner: frame, attachmentClass: "administration" } } }, method, frame, selected);
+    }
+  }
+  if (sourceText && source && amount && binding && !binding.preparation && method?.headClass === "administration" &&
+      actions?.length === 1 && selectedActionOwnsMethod(actions[0], method) && synsem.valence.instructions?.length === 1) {
+    const row = synsem.valence.instructions[0];
+    const template = measuredWordingTargets.get(row)?.get(selectedActionOrigin(actions[0]));
+    const object = template?.amount === amount && measuredWordingObject(actions[0], amount, row, source, sourceText);
+    if (object) {
+      const frame = selectActionArguments(actions[0], [object]);
+      const withholding = mapSelectedCarriers(synsem.valence.instructionWithholding, prior =>
+        prior.requiresNegation && selectedActionOrigin(prior.frame) === selectedActionOrigin(actions[0]) ?
+          { ...template.withholding, targetComplete: prior.targetComplete } : prior);
+      return publishSelectedAdministrationAction({ ...synsem, valence: { ...synsem.valence, instructionWithholding: withholding } },
+        method, frame, [frame]);
     }
   }
   // A provisional measured Object can be exactly the selected Amount

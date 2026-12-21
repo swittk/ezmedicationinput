@@ -309,6 +309,8 @@ export interface HpsgClauseContext extends HpsgChartContext {
     /** Typed lexical constituents that cover a candidate uncoded note. */
     noteOwnerEnd?: Int32Array;
     hasMeasuredWording?: true;
+    /** Source-selected Amounts whose provisional Object is exhausted by their own complete wording. */
+    measuredWordingArguments?: WeakMap<AdviceArgument, TextRange | null>;
     /** Only a closed parenthesis can restate its previous amount and time.
      * Read the exact original lexical daughters, never their spellings. */
     restatedLexicalDaughter?(range: TextRange, type: "dose-sign" | "schedule-sign"): HpsgSign | undefined;

@@ -29334,7 +29334,11 @@ function closedInstructionReceiving(context: HpsgClauseContext,
         (!noteOwner || measured.doseRange.start === noteOwner.start && measured.doseRange.end === noteOwner.end) &&
         right.stage === "instruction-text" && right.textEvidence?.start === context.tokens[split].sourceStart &&
         right.textEvidence.end === context.tokens[end - 1].sourceEnd &&
-        (measured.openDirectiveEnd === undefined || measured.openDirectiveEnd === right.textEvidence.end && source.pendingEnd === undefined))
+        (measured.openDirectiveEnd === undefined || source.pendingEnd === undefined &&
+          (measured.openDirectiveEnd === right.textEvidence.end || !!noteOwner && left.stage === "scalar-source" &&
+            left.source.requiredMeasuredNote?.note.start === right.textEvidence.start &&
+            left.source.requiredMeasuredNote.note.end === right.textEvidence.end &&
+            right.textEvidence.start < measured.openDirectiveEnd && measured.openDirectiveEnd < right.textEvidence.end)))
       return scalarAdministrationReceiving(context, measured.openDirectiveEnd ?
         { ...measured, openDirectiveEnd: undefined, directiveClosed: true } : measured, start, end);
     return;
@@ -29437,6 +29441,13 @@ function boundSelectedAmount(context: HpsgClauseContext, source: ScalarUnificati
   } else if (amount.priorComplementEnd !== undefined) {
     if (!ownsPriorAmountComplement(left, owner.end) ||
         context.tokens[split - 1]?.sourceEnd !== amount.priorComplementEnd) return;
+  } else if (source.requiredMeasuredNote) {
+    // The original Amount already belongs to this Method. Its provisional
+    // nominal ends inside the separately selected wording, not at the head.
+    const selected = source.requiredMeasuredNote;
+    if (left.type !== "method-sign" || !left.expectsOwnAmount || left.openAmount?.start !== range.start ||
+        left.openAmount.end !== range.end || selected.amount.start !== range.start || selected.amount.end !== range.end ||
+        left.pendingEnd !== owner.end || selected.note.start >= owner.end || owner.end > selected.note.end) return;
   } else if (left.type !== "method-sign" || left.pendingEnd !== undefined ||
       context.tokens[split - 1]?.sourceEnd !== owner.end) return;
   const openDirectiveEnd = source.pendingEnd;
