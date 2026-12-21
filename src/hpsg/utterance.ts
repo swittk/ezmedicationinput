@@ -24576,6 +24576,16 @@ function awaitingMeasureOwner(input: HpsgActiveConstraint): boolean {
 
 function projectIndependentActions(context: HpsgClauseContext, input: HpsgActiveConstraint, start: number): UtteranceConstraint | null {
   const scalar = input as ScalarUnificationConstraint | GuardedScalarConstraint;
+  if (scalar.kind === "scalar-unification" && scalar.lateralSite) {
+    if (!scalar.lateralSite.measured) return null;
+    const acceptsMarker = UtteranceRole.ConjunctionMarker;
+    return { key: "foreign-lateral-member:" + scalar.key, members: 1, rankMode: 12,
+      actionCount: 0, ownCore: scalar.owned, ownFull: scalar.owned, featureBound: scalar.features,
+      hasExternalRange: false,
+      nativeConstraints: { administration: false, juxtaposition: false, terminalBody: false,
+        adjunct: false, terminal: false, acceptsMarker, frontedPendingRight: 0 },
+      nativeRoles: { left: 0, right: acceptsMarker } };
+  }
   if (scalar.kind === "scalar-unification" && scalar.scheduledWithAdvice) return timedAdviceReceiving(scalar);
   if ((scalar.kind === "scalar-unification" || scalar.kind === "guarded-scalar") && (scalar.repeatSlots || scalar.elapsedClosed)) {
     const administration = !!(scalar.traits & SIGN_TRAIT_BITS.dose);
@@ -24917,6 +24927,16 @@ interface UtterancePendingCurrent {
 interface MeasuredSiteObligation extends HpsgActiveConstraint {
   readonly stage: "measured-site-obligation";
   readonly pendingRepeat?: true;
+}
+
+function measuredSiteObligation(source: TextRange, side: string): MeasuredSiteObligation {
+  return { stage: "measured-site-obligation", key: "measured-site:" + source.start + ":" + source.end + ":" + side };
+}
+
+function currentMeasuredSite(active: HpsgActiveConstraint | undefined): MeasuredSiteObligation | undefined {
+  const scalar = scalarProcedureSource(active);
+  const site = scalar?.kind === "scalar-unification" ? scalar.lateralSite : undefined;
+  return site?.measured ? measuredSiteObligation(site.source, site.side) : undefined;
 }
 
 interface UtteranceAmountCurrent {
@@ -33919,8 +33939,8 @@ export function utteranceCurrentQuery(
       const course = selectedDetachedCourse(sign, context);
       if (course) return { stage: "detached-course", course, key: "detached-course:" + course.start + ":" + course.end };
       const site = sign.synsem.valence.site;
-      if (site?.lateralComplementRequired && site.range && lateralSiteFragment(sign))
-        return { stage: "measured-site-obligation", key: "measured-site:" + site.range.start + ":" + site.range.end + ":" + site.lateralComplement };
+      if (site?.lateralComplementRequired && site.lateralComplement && site.range && lateralSiteFragment(sign))
+        return measuredSiteObligation(site.range, site.lateralComplement);
       if (coordinatedDurationProcedure(sign, context.options)) {
         const action = sign.synsem.valence.instructionActions![0].span;
         return { stage: "closed-procedural-conjunct", action,
@@ -34213,6 +34233,8 @@ export function utteranceCurrentQuery(
       if (producer === utteranceProduction &&
           (left.stage === "measured-site-obligation" && left.pendingRepeat ||
            right.stage === "measured-site-obligation" && right.pendingRepeat)) return undefined;
+      const lateral = producer === independentActions && currentMeasuredSite(active);
+      if (lateral) return lateral;
       const nested = producer === independentActions && selectedProcedureAdministration(context, active, left, right, split, end);
       if (nested) return scalarSourceQuery(nested, scalarProcedureFields(nested, 0));
 
@@ -34719,6 +34741,8 @@ export function utteranceCurrentQuery(
       if (producer === independentActions && cannotCollapseLocalNeedChoice(left, right)) return undefined;
       const scalar = producer === independentActions
         ? scalarProcedureSource(active) ?? selectedMarkedAdjunctSource(active, left, right) ?? markedDirectivePeerSource(active, left, right) ?? guardedStandaloneNeedSource(active, left, right) : undefined;
+      const lateral = producer === independentActions && currentMeasuredSite(active);
+      if (lateral) return lateral;
       const nested = producer === independentActions && selectedProcedureAdministration(context, active, left, right, split, end);
       if (nested) return { stage: "scalar-source", source: nested, memberRead: { fields: scalarProcedureFields(nested, 0) } };
 
@@ -34808,6 +34832,10 @@ export function utteranceCurrentQuery(
       const query = queryInput as UtteranceCurrentConstraint;
       if (producer === independentActions && (awaitingSignedCoordinator(active) || awaitingMeasureOwner(active) ||
           awaitingBriefRetentionRecipient(active))) return undefined;
+
+      if (producer === independentActions && query.stage === "measured-site-obligation" &&
+          currentMeasuredSite(active)?.key === query.key)
+        return projectIndependentActions(context, active, start);
 
       if (producer === independentActions && query.stage === "terminal-directive-observation" &&
           query.completedWarningMarker?.end === context.tokens[end - 1].sourceEnd)

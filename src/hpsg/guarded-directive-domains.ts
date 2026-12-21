@@ -1724,6 +1724,9 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly measuredProhibition?: ProhibitionSlot;
   readonly relativeTime?: true;
   readonly lexicalSiteTarget?: string;
+  /** An authored side still requires its anatomical head from the original
+   * coordination. This local operand carries only its own explicit Amount. */
+  readonly lateralSite?: { readonly source: TextRange; readonly side: string; readonly measured: boolean };
   readonly siteSuppliesRoute?: true;
   readonly selectedProcedureSite?: "pending" | "closed";
   readonly scheduledLocalSite?: true;
@@ -4484,6 +4487,35 @@ export function ownsOpenMeasuredAmount(head: { readonly openAmount?: TextRange; 
   return head.openAmount?.start === argument.start && head.openAmount.end === argument.end && head.pendingEnd === ownerEnd;
 }
 
+function retainLateralSite(value: ScalarUnificationConstraint, lateralSite: NonNullable<ScalarUnificationConstraint["lateralSite"]>): ScalarUnificationConstraint {
+  const key = value.key + "|lateral-site:" + lateralSite.source.start + ":" + lateralSite.source.end + ":" +
+    lateralSite.side + ":" + Number(lateralSite.measured);
+  return { ...value, lateralSite, key, countFreeKey: key };
+}
+
+function lateralSiteOperand(sign: HpsgSign): ScalarUnificationConstraint | undefined {
+  const { head, valence, cont, nonlocal } = sign.synsem;
+  const site = valence.site;
+  if (!site?.lateralComplementRequired || !site.lateralComplement || !site.range ||
+      site.coding || site.coordination || site.actionOwner || site.administrationOwner ||
+      site.spatialRelation || site.restrictions?.length || site.attachmentClass === "procedure" ||
+      sign.warnings?.length || nonlocal && !onlyProcedureFields(nonlocal, []) ||
+      !onlyProcedureFields(cont, ["clauseKind", "eventSyntax", "eventSelections"]) ||
+      !onlyProcedureFields(head, ["dose", "schedule"]) || !onlyProcedureFields(valence, ["site", "temporal"])) return;
+  const dose = head.dose;
+  if (dose ? dose.defaulted || dose.attachmentClass === "procedure" || dose.actionBinding ||
+      dose.value === undefined && !dose.range && !dose.clinicalQuantity ||
+      valence.temporal?.doseRanges?.length !== 1 || valence.temporal.doseRanges[0].start < site.range.end :
+      sign.type !== "site-sign" || !!head.schedule) return;
+  const owned = scalarSourceOwned(sign);
+  if (owned === undefined || site.range.start !== sign.tokens[0]?.sourceStart ||
+      site.range.end > sign.tokens[sign.tokens.length - 1].sourceEnd) return;
+  return retainLateralSite(scalarConstraint(sign.type, signTraits(sign), false, !!head.schedule, false, false,
+    cont.clauseKind, 0, owned, false, sign.tokens.length, false), {
+      source: site.range, side: site.lateralComplement, measured: !!dose
+    });
+}
+
 export function scalarUnificationConstraint(sign: HpsgSign, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
   // Only a bare operator has no other selected arguments. A governed Amount
   // or named replacement target must use its own declared daughter ports.
@@ -4500,7 +4532,8 @@ export function scalarUnificationConstraint(sign: HpsgSign, context?: HpsgClause
   const interruption = sign.synsem.cont.clinicalAdjunct?.treatmentPause && localTreatmentInterruption(sign, context);
   let result = interruption ?? measuredCalendarTarget(sign, context) ?? readScalarConstraint(sign, false, context) ??
     activityDayOperand(sign) ?? siteRelativeScalar(sign) ?? withholdingScopeTarget(sign) ??
-    authoredRelativeDirectiveTime(sign) ?? governedActivityOperand(sign) ?? localProcedureActivity(sign, context) ?? selectedProcedureSiteConstraint(sign, context) ?? courseResultConstraint(sign);
+    authoredRelativeDirectiveTime(sign) ?? governedActivityOperand(sign) ?? localProcedureActivity(sign, context) ??
+    selectedProcedureSiteConstraint(sign, context) ?? courseResultConstraint(sign) ?? lateralSiteOperand(sign);
   const marker = sign.synsem.cont.coordinationMarker;
   // A marked schedule alone still needs its recipient. It does not
   // supply the leading marker of a medication condition target.
@@ -6261,6 +6294,25 @@ export function ownsPriorAmountComplement(source: Pick<ScalarConstraintFields, "
 function composeScalarConstraintFields(
   left: ScalarConstraintFields, right: ScalarConstraintFields, sourceStart: number, sourceEnd: number, independentlyLicensed = false
 ): ScalarUnificationConstraint | undefined {
+  // The open preposed Site selects an independently authored Measure.
+  // Once selected, only its own local Time can continue this operand.
+  if (right.lateralSite) return;
+  if (left.lateralSite) {
+    if (right.members || !right.scopeOwner || right.directiveScope || right.route || right.prn ||
+        right.pendingStart !== undefined || right.pendingEnd !== undefined ||
+        right.traits & (SIGN_TRAIT_BITS.site | SIGN_TRAIT_BITS["administration-head"] |
+          SIGN_TRAIT_BITS.marker | SIGN_TRAIT_BITS.marked)) return;
+    const measured = !!(right.traits & SIGN_TRAIT_BITS.dose);
+    if (left.lateralSite.measured ? measured || !right.schedule : !measured) return;
+    const selected = selectSchema(left.traits, right.traits, undefined, undefined, false);
+    if (!selected || selected.construction.operation !== "unify" ||
+        selected.construction.kind !== "generic" && selected.construction.kind !== "head-adjunct") return;
+    const traits = left.traits | right.traits;
+    const base = scalarConstraint(selected, traits & ~(SIGN_TRAIT_BITS["site-head"] | SIGN_TRAIT_BITS["site-location"]),
+      false, left.schedule || right.schedule, false, left.cycle || right.cycle, left.clause ?? right.clause,
+      0, left.owned + right.owned, false, left.sourceWidth + right.sourceWidth, false);
+    return retainLateralSite(base, { ...left.lateralSite, measured: true });
+  }
   // A closed, unmeasured handling Action can follow the measured Action.
   // The selected WITHOUT daughters stay local; they do not consume a dose,
   // and the registered adjacent schema retains the first Action's cadence.
