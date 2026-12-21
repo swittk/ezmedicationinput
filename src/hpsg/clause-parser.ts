@@ -17473,7 +17473,8 @@ function groundedProcedureProducts(context: HpsgClauseContext, starts: LexicalBo
 
 /** Nominate the original typed Time after the last signed Action. The
  * local product still has to consume it on that actual Action occurrence. */
-type SignedSentenceTail = { extent: TextRange; time: TextRange; course?: TextRange; event?: undefined } |
+type SignedSentenceQualifier = { sign: HpsgSign; range: TextRange; role: AdviceArgumentRole.Time | AdviceArgumentRole.Duration };
+type SignedSentenceTail = { extent: TextRange; time: TextRange; timeSign: HpsgSign; ending?: SignedSentenceQualifier; event?: undefined } |
   { extent: TextRange; event: readonly AdviceFrame["args"][number][] };
 
 function signedSentenceTail(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number): SignedSentenceTail | undefined {
@@ -17493,20 +17494,26 @@ function signedSentenceTail(context: HpsgClauseContext, starts: LexicalBoundarie
       continue;
     }
     if (signedLocalAdjunctOperand(time) !== ProhibitionSlot.Time) continue;
-    let course: TextRange | undefined;
+    let ending: SignedSentenceQualifier | undefined;
     if (sign.span.end < end) {
       for (const { sign: bound } of starts[sign.span.end] ?? []) {
         if (bound?.span.end !== end) continue;
         const selected = scalarScopeConstraint(bound, context.options, context);
-        if (selected?.kind === "scalar-unification" && signedLocalAdjunctOperand(selected) === ProhibitionSlot.Course) {
-          course = range(sign.span.end, end);
-          break;
-        }
+        if (selected?.kind !== "scalar-unification") continue;
+        // A Date is the original scheduled boundary, not a duration and
+        // not another medication. The completed Action must own its actual
+        // Time argument before the sentence product can seal this range.
+        const role = selected.authoredDateBoundary ? AdviceArgumentRole.Time :
+          signedLocalAdjunctOperand(selected) === ProhibitionSlot.Course ? AdviceArgumentRole.Duration : undefined;
+        if (!role) continue;
+        if (ending && (ending.role !== role || !equalSynsemMeaning(ending.sign.synsem, bound.synsem))) return;
+        ending ??= { sign: bound, role, range: range(sign.span.end, end) };
       }
-      if (!course) continue;
+      if (!ending) continue;
     }
-    if (proof && (proof.event || proof.time.end !== extent.end || proof.course?.start !== course?.start)) return;
-    proof ??= { extent: course ? { start: extent.start, end: course.end } : extent, time: extent, course };
+    if (proof && (proof.event || proof.time.end !== extent.end || proof.ending?.range.start !== ending?.range.start ||
+        proof.ending?.role !== ending?.role || !equalSynsemMeaning(proof.timeSign.synsem, sign.synsem))) return;
+    proof ??= { extent: ending ? { start: extent.start, end: ending.range.end } : extent, time: extent, timeSign: sign, ending };
   }
   return proof;
 }
@@ -17516,6 +17523,62 @@ function authoredSignedCadenceMarker(sign?: HpsgSign): sign is HpsgSign {
   const marker = sign?.synsem.cont.coordinationMarker;
   return sign?.type === "connector-sign" && marker?.coordination === "disjunction" &&
     !marker.implicit && !!marker.sourceRange;
+}
+
+/** A Date may stop advertising an exterior phase only after the
+ * same original Action/link/qualifier arguments are already closed locally. */
+function witnessedSignedDateSentence(context: HpsgClauseContext, starts: LexicalBoundaries,
+  start: number, end: number, proof: Pick<ClosedActionMembership, "members" | "separators" | "polarity">,
+  tail: SignedSentenceTail, selected: ReturnType<typeof orderedRightOperands<HpsgClauseContext>>):
+  { sign: HpsgSign; date: HpsgSign } | undefined {
+  if (tail.event || tail.ending?.role !== AdviceArgumentRole.Time) return;
+  const { timeSign, ending } = tail;
+  let at = start, closed: HpsgSign | undefined;
+  for (let i = 0; i < proof.members.length; i++) {
+    const origin = proof.members[i];
+    const matched: { sign?: HpsgSign } = {};
+    const terminal = i + 1 === proof.members.length;
+    function accept(sign: HpsgSign) {
+      // Finish the exact measured peer's own cadence first. Its original
+      // coordinator can then share that argument; a bare Amount is still open.
+      const local = terminal ? selected.combine(sign, timeSign) : sign;
+      const result = local && (closed ? selected.combine(closed, local) : local);
+      if (!result) return true;
+      if (matched.sign && !equalSynsemMeaning(matched.sign.synsem, result.synsem)) return false;
+      if (!matched.sign || matched.sign.score < result.score) matched.sign = result;
+      return true;
+    }
+    for (const { sign } of starts[at] ?? []) {
+      const frame = sign?.synsem.valence.instructionActions?.[0];
+      if (!sign || !frame || sign.synsem.valence.instructionActions?.length !== 1 || selectedActionOrigin(frame) !== origin) continue;
+      const last = sign.tokens[sign.tokens.length - 1].sourceEnd;
+      if (last === origin.span.end && !accept(sign)) return;
+      if (last >= origin.span.end || !sign.synsem.head.method) continue;
+      for (const { sign: amount } of starts[sign.span.end] ?? []) {
+        if (!amount || !amount.synsem.head.dose || amount.tokens[amount.tokens.length - 1].sourceEnd !== origin.span.end) continue;
+        const measured = witnessedSentenceAmount(context, sign, amount, origin, false);
+        if (measured && !accept(measured)) return;
+      }
+    }
+    closed = matched.sign;
+    if (!closed) return;
+    at = closed.span.end;
+    const separator = proof.separators[i];
+    if (!separator) continue;
+    const marker = uniqueLocalCandidate(starts, end, at, sign => sign.synsem.cont.coordinationMarker === separator);
+    if (!marker) return;
+    closed = selected.combine(closed, marker);
+    if (!closed) return;
+    at = marker.span.end;
+  }
+  const dated = closed && selected.combine(closed, ending.sign);
+  const valence = dated?.synsem.valence, actions = valence?.instructionActions, links = valence?.instructionCoordinations;
+  if (!dated || dated.span.start !== start || dated.span.end !== end ||
+      dated.consumedTokenIndices.length !== end - start || dated.warnings?.length ||
+      dated.synsem.head.dose || dated.synsem.head.schedule || dated.synsem.nonlocal?.scopeRequirements?.length ||
+      actions?.length !== proof.members.length || links?.length !== proof.separators.length ||
+      !selectedDirectiveClosure(dated).closed || !ownsSignedMembers(actions, links, proof, tail)) return;
+  return { sign: dated, date: ending.sign };
 }
 
 /** Observe the actual registered Action/coordinator incidence at this
@@ -17669,8 +17732,11 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
     if (!link || after === undefined || after >= end) {
       if (members.length === 1) return single();
       const tail = signedSentenceTail(context, starts, cursor, end);
-      return tail && { members, separators, polarity: AdvicePolarity.Negate, owners, links, tail,
-        closed: undefined } as const;
+      if (!tail) return;
+      const proof = { members, separators, polarity: AdvicePolarity.Negate, owners, links } as const;
+      const localDate = scope === "unpositioned" && !guard && !pointHead && !tail.event && tail.ending?.role === AdviceArgumentRole.Time
+        ? witnessedSignedDateSentence(context, starts, start, end, proof, tail, plan()) : undefined;
+      return { ...proof, tail, localDate, closed: undefined } as const;
     }
     separators.push(link);
     at = after;
@@ -18836,6 +18902,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       }
     }
     const signed = bare ?? guarded?.signed;
+    const localDate = bare && "localDate" in bare ? bare.localDate : undefined;
     const adjustment = !signed && context.clinicalCache.explicitPhaseSequence
       ? adjustmentSentenceGround(context, starts, start, end) : undefined;
     if (adjustment) adjustments.set(start, adjustment);
@@ -18889,6 +18956,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     }, signed, (from, to, marker, predicate) => observeLocalCondition(start, from, to, marker, predicate),
     adjustment, positionChoice, coordinate ? undefined : time => { selectedTime = time; },
       localMeasure ? { sign: localMeasure, resolvedPhase: repeat?.phase, receives: selectedLocalConnectives(localMeasure) } :
+        localDate ? { sign: localDate.sign, resolvedPhase: localDate.date } :
         coordinate ? undefined : { publish(sign) { positionedProof = sign; },
           attachedAdvice(sign) { attachedAdviceProofs.set(start, sign); } })) {
       // A sibling's guarded scope can still receive this original signed
@@ -19018,6 +19086,13 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   const independentSignedRun =
     signedScopes.size === scopes.length && scopes.some(scope => (scope.signed?.separators.length ?? 0) > 0);
   const independentlyScoped = closedGuardGroups.size > 0;
+  function closesSignedDateOwner(local: HpsgSign, warning: NonNullable<HpsgSynsem["valence"]["instructionWithholding"]>[number]): boolean {
+    const { head, valence } = local.synsem;
+    if (head.dose || head.schedule || !valence.instructionActions) return false;
+    const frame = selectedActionOccurrences(valence.instructionActions).current(warning.frame);
+    return !!frame && frame.polarity === AdvicePolarity.Negate && !!frame.args.find(arg =>
+      arg.role === AdviceArgumentRole.Amount && equalStructuredValues(arg.quantity, warning.target.dose));
+  }
   const signedRun = independentSignedRun || independentlyScoped
     ? new Map<number, { end: number; guard?: { from: number; to: number }; independentScope?: (sign: HpsgSign) => boolean }>() : undefined;
   if (signedRun) for (const scope of scopes) {
@@ -19025,10 +19100,22 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     if (!group && (!scope.signed || !independentSignedRun)) continue;
     const original = scope.signed;
     const cadenced = independentSignedRun && original?.members.some(frame => frame !== selectedActionOrigin(frame));
+    // The full Date proof certifies independent reception in an all-signed
+    // product. The ordinary chart's concrete mother remains the source;
+    // posting the certificate as another body would compete with that mother.
+    const datedSource = original && "localDate" in original ? original.localDate : undefined;
+    const localDate = independentSignedRun && !scope.guarded && !!original?.tail &&
+      !original.tail.event && original.tail.ending?.role === AdviceArgumentRole.Time ? datedSource?.sign : undefined;
+    const provedWarning = localDate?.synsem.valence.instructionWithholding;
+    const closedWarning = provedWarning?.length === 1 && provedWarning[0];
+    const certifiedDate = localDate && closedWarning && closedWarning.adviceOnly && closedWarning.requiresNegation &&
+      !!closedWarning.target.dose?.unit && !closedWarning.target.hasUnconsumedSource &&
+      closesSignedDateOwner(localDate, closedWarning) ? localDate : undefined;
     signedRun.set(scope.start, { end: context.tokens[scope.end - 1].sourceEnd, guard: scope.guarded,
-      independentScope: group ? sign => ownsScopedGroup(sign, group.proof) : cadenced ? sign =>
+      independentScope: group ? sign => ownsScopedGroup(sign, group.proof) : original && (cadenced || certifiedDate) ? sign =>
         sign.span.start === scope.start && sign.span.end === scope.end && !sign.synsem.head.dose &&
-        !sign.synsem.head.schedule && localSigned(sign, original!) : undefined });
+        !sign.synsem.head.schedule && localSigned(sign, original) &&
+        (!certifiedDate || equalSynsemMeaning(sign.synsem, certifiedDate.synsem)) : undefined });
   }
   // Grouped advice can be attached to an actual dose or retained as an
   // independent member. Either registered operation must keep every
@@ -26336,17 +26423,17 @@ function ownsSignedMembers(actions: readonly AdviceFrame[],
       }
       return index === tail.event.length;
     }
-    let time = false, course = !tail.course;
+    let time = false, complete = !tail.ending;
     for (const argument of owner.args) {
       const span = argument.span;
       if (!span || span.end <= tail.time.start) continue;
       if (!time && argument.role === AdviceArgumentRole.Time &&
           span.start === tail.time.start && span.end === tail.time.end) time = true;
-      else if (time && !course && argument.role === AdviceArgumentRole.Duration &&
-          span.start === tail.course!.start && span.end === tail.course!.end) course = true;
+      else if (time && !complete && argument.role === tail.ending!.role &&
+          span.start === tail.ending!.range.start && span.end === tail.ending!.range.end) complete = true;
       else return false;
     }
-    if (!time || !course) return false;
+    if (!time || !complete) return false;
   }
   return true;
 }

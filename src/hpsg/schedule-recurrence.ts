@@ -148,3 +148,42 @@ export function selectedOccurrenceBoundRange(synsem: HpsgSynsem, scope: "medicat
   }
   return selected;
 }
+
+/** A temporal nominal may carry its own bounded course. Both source
+ * ranges must match the selected daughters, in their authored order. */
+export function completeProcedureTimeRanges(
+  ranges: readonly TextRange[] | undefined, duration?: TextRange
+): ranges is readonly TextRange[] {
+  return ranges?.length === (duration ? 2 : 1) &&
+    (!duration || ranges[0].end <= duration.start &&
+      ranges[1].start === duration.start && ranges[1].end === duration.end);
+}
+
+/** Only the actual selected date nominal can supply its authored range.
+ * Its optional ordered duration or clock remains a distinct operand.
+ * An explicit date coordinator belongs to this nominal when both selected
+ * event daughters flank it, not to a free-standing positive dose choice. */
+export function selectedProcedureDate(
+  calendar: HpsgSynsem, schedule: HpsgScheduleFeature, duration?: TextRange, clock?: TextRange
+): TextRange | undefined {
+  const temporal = calendar.valence.temporal, events = schedule.calendarEvents;
+  const ranges = schedule.sourceRanges, marker = calendar.cont.coordinationMarker;
+  if (!ranges?.length || !(schedule.boundsStart || schedule.boundsEnd || events?.length) ||
+      !Object.keys(schedule).every(key => schedule[key as keyof HpsgScheduleFeature] === undefined ||
+        key === "sourceRanges" || key === "boundsStart" || key === "boundsEnd" || key === "calendarEvents" ||
+        key === "attachmentClass" || clock && key === "timeOfDay" ||
+        duration && (key === "duration" || key === "durationMax" || key === "durationUnit")) ||
+      temporal && !Object.keys(temporal).every(key => temporal[key as keyof typeof temporal] === undefined ||
+        duration && key === "durations" || clock && key === "clocks" ||
+        key === "recurrenceRanges" && events?.length && temporal.recurrenceRanges?.length === 1 &&
+          temporal.recurrenceRanges[0].start === ranges[0].start && temporal.recurrenceRanges[0].end === ranges[0].end))
+    return undefined;
+  const nominal = clock ? ranges.filter(range => range.start !== clock.start || range.end !== clock.end) : ranges;
+  if (!marker && completeProcedureTimeRanges(nominal, duration)) return nominal[0];
+  if (nominal.length !== 2 || duration || clock || nominal[0].end > nominal[1].start) return undefined;
+  const link = marker?.sourceRange;
+  if (marker ? marker.implicit || !link || events?.length !== 2 ||
+        nominal[0].end > link.start || link.end > nominal[1].start :
+      !schedule.boundsStart || !schedule.boundsEnd || events?.length) return undefined;
+  return { start: nominal[0].start, end: nominal[1].end };
+}

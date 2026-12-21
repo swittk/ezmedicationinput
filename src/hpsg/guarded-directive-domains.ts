@@ -8,7 +8,7 @@ import { coordinatedRightSiteTokens, selectedAnchoredSites, independentSite, tim
 import { emptyNegativeWithholding } from "./withholding-source";
 import { unmeasuredProcedureRecipient, closedIndependentProcedure, closedOperand } from "./operand-closure";
 import { getDoseQuantityUnit } from "../maps";
-import { unresolvedAuthoredTime, selectedOccurrenceBoundRange } from "./schedule-recurrence";
+import { unresolvedAuthoredTime, selectedOccurrenceBoundRange, selectedProcedureDate } from "./schedule-recurrence";
 import { tokenBoundaryAtOrAfter } from "../lexer/lex";
 import { LexKind } from "../lexer/token-types";
 import { ProhibitionSlot } from "./signature";
@@ -1631,6 +1631,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   /** A resolved weekday-only restriction can carry its own local comma. */
   readonly weekdayExclusion?: "bare" | "marked";
   readonly courseQualifier?: true;
+  readonly authoredDateBoundary?: true;
   readonly boundedRecurrence?: true;
   /** Direction of the registered sequence marker on the selected Amount-free Action. */
   readonly locatedMeasuredMedium?: TextRange;
@@ -4414,6 +4415,15 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
     result = { ...result, key, countFreeKey: key, courseQualifier: true };
   }
 
+  if (!head.method && !head.dose && !site && !valence.prn && !action && timing &&
+      (timing.boundsStart || timing.boundsEnd) && !timing.calendarEvents?.length) {
+    const bound = selectedProcedureDate(sign.synsem, timing);
+    if (bound?.start === firstSource && bound.end === lastSource) {
+      const key = result.key + "|authored-date-boundary";
+      result = { ...result, key, countFreeKey: key, authoredDateBoundary: true };
+    }
+  }
+
   const link = cont.coordinationMarker;
   if (sign.type === "connector-sign" && link?.coordination === "disjunction" &&
       !link.implicit && link.sourceRange) {
@@ -7022,6 +7032,16 @@ function composeScalarConstraintFields(
       const closed = signedAlternativeScope({ ...scoped, measuredProhibition: ProhibitionSlot.Head | ProhibitionSlot.Time, nextMeasuredQualifier,
         key: scoped.key + suffix, countFreeKey: scoped.countFreeKey + suffix }, "closed-action");
       return groupClock ? withDirectiveCoordination(closed, "coordinated") : closed;
+    }
+    if (first && left.directiveCoordination === "coordinated" && right.authoredDateBoundary) {
+      const schema = selectSchema(left.traits, right.traits, undefined, undefined, false);
+      if (schema?.construction.operation !== "unify") return;
+      const scoped = scalarConstraint(schema, left.traits, false, false, false, false, left.clause,
+        left.members, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false,
+        undefined, undefined, "target", true);
+      const key = scoped.key + "|measured-prohibition:date";
+      return signedAlternativeScope(withDirectiveCoordination({ ...scoped, measuredProhibition: ProhibitionSlot.Head | ProhibitionSlot.Time,
+        key, countFreeKey: key }, "coordinated"), "closed-action");
     }
   }
   if (receivesProhibitionModifier(left) && !right.members && !right.route && !right.cycle) {
