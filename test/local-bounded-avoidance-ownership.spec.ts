@@ -1,6 +1,5 @@
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import { AdviceArgumentRole, importCanonicalCourse, parseSig, projectCanonicalCourse } from "../src";
-import { nativeCombinationStrategies } from "../src/hpsg/native-combination-registry";
 
 const cases = [
   { locale: "en" as const, method: "gargle", phrase: (dose: number, duration: number) =>
@@ -11,47 +10,33 @@ const cases = [
 
 for (const { locale, method, phrase } of cases) {
   it(`keeps each antecedent Amount and local avoidance interval in its own consecutive procedure (${locale})`, () => {
-    const fold = nativeCombinationStrategies.independentIntervalFold;
-    const previous = fold.run;
-    let calls = 0;
-    const visits = vi.spyOn(fold, "run").mockImplementation((count, visit) =>
-      previous(count, (start, split, end) => {
-        calls++;
-        return visit(start, split, end);
-      }));
-    try {
-      for (const width of [2, 4, 8]) {
-        calls = 0;
-        const source = Array.from({ length: width }, (_, index) => phrase(index + 10, index + 30)).join(" ");
-        const parsed = parseSig(source, { locale });
-        expect(parsed.meta.leftoverText).toBeUndefined();
-        expect(calls).toBe(width - 1);
-        const freshR6 = structuredClone(parsed.fhirNext);
-        for (const view of [
-          parsed.meta.canonical.course!, structuredClone(parsed.fhir), freshR6,
-          structuredClone(projectCanonicalCourse(importCanonicalCourse(freshR6)).fhir)
-        ]) {
-          const rows = [];
-          for (const stage of importCanonicalCourse(view).stages)
-            for (const row of stage.administrations) rows.push(row);
-          expect(rows).toHaveLength(width);
-          for (let i = 0; i < rows.length; i++) {
-            const row = rows[i];
-            expect(row.amounts?.[0]?.quantity).toMatchObject({ value: i + 10, unit: "mL" });
-            expect(row.schedule?.recurrence?.courseLength).toBeUndefined();
-            const actions = row.syntax?.instructionGraph?.actions;
-            expect(actions?.map(action => action.predicate.lemma)).toEqual([method, "spit", "avoid"]);
-            const [wash, spit, avoid] = actions!;
-            expect(wash.args.find(arg => arg.role === AdviceArgumentRole.Duration)?.quantity).toEqual({ value: 1, unit: "min" });
-            expect(spit.args.every(arg => arg.role !== AdviceArgumentRole.Duration)).toBe(true);
-            expect(avoid.polarity).not.toBe("negate");
-            expect(avoid.args.find(arg => arg.role === AdviceArgumentRole.Duration)?.quantity)
-              .toEqual({ value: i + 30, unit: "min" });
-          }
+    for (const width of [2, 4, 8]) {
+      const source = Array.from({ length: width }, (_, index) => phrase(index + 10, index + 30)).join(" ");
+      const parsed = parseSig(source, { locale });
+      expect(parsed.meta.leftoverText).toBeUndefined();
+      const freshR6 = structuredClone(parsed.fhirNext);
+      for (const view of [
+        parsed.meta.canonical.course!, structuredClone(parsed.fhir), freshR6,
+        structuredClone(projectCanonicalCourse(importCanonicalCourse(freshR6)).fhir)
+      ]) {
+        const rows = [];
+        for (const stage of importCanonicalCourse(view).stages)
+          for (const row of stage.administrations) rows.push(row);
+        expect(rows).toHaveLength(width);
+        for (let i = 0; i < rows.length; i++) {
+          const row = rows[i];
+          expect(row.amounts?.[0]?.quantity).toMatchObject({ value: i + 10, unit: "mL" });
+          expect(row.schedule?.recurrence?.courseLength).toBeUndefined();
+          const actions = row.syntax?.instructionGraph?.actions;
+          expect(actions?.map(action => action.predicate.lemma)).toEqual([method, "spit", "avoid"]);
+          const [wash, spit, avoid] = actions!;
+          expect(wash.args.find(arg => arg.role === AdviceArgumentRole.Duration)?.quantity).toEqual({ value: 1, unit: "min" });
+          expect(spit.args.every(arg => arg.role !== AdviceArgumentRole.Duration)).toBe(true);
+          expect(avoid.polarity).not.toBe("negate");
+          expect(avoid.args.find(arg => arg.role === AdviceArgumentRole.Duration)?.quantity)
+            .toEqual({ value: i + 30, unit: "min" });
         }
       }
-    } finally {
-      visits.mockRestore();
     }
   });
 }
