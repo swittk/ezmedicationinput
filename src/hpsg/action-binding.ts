@@ -90,14 +90,16 @@ export function closedProcedureTimeFrame(action: AdviceFrame, options?: ParseOpt
 
 /** A selected companion is already an argument of the same Action.
  * Its local row is evidence, not another Action or medication occurrence. */
-export function selectedMaterialEvent(event: HpsgEventSelection | undefined, owner: AdviceFrame | undefined): HpsgEventSelection | undefined {
+export function selectedMaterialEvent(event: HpsgEventSelection | undefined, owner: AdviceFrame | undefined,
+  acceptsExclusion = false): HpsgEventSelection | undefined {
   if (!owner || event?.owner !== owner || event.kind !== "complement" || event.representation !== "instruction" ||
       event.daughters.length !== 1 || event.arguments?.length !== 1 || event.timing || event.condition ||
       event.instruction?.attachment !== "administration" || event.instruction.frames?.length !== 1) return;
   const arg = event.arguments[0], constituent = event.daughters[0];
   if (!arg.span || arg.span.end !== event.source.end || arg.span.start < event.source.start ||
       (arg.role !== AdviceArgumentRole.Material && arg.role !== AdviceArgumentRole.Substance) ||
-      arg.relation !== AdviceRelation.With || constituent.relation !== arg.relation || constituent.nominal.action ||
+      (arg.relation !== AdviceRelation.With && !(acceptsExclusion && arg.relation === AdviceRelation.Without)) ||
+      constituent.relation !== arg.relation || constituent.nominal.action ||
       constituent.nominal.actionSynsem || constituent.quantity || constituent.unresolved ||
       owner.args.indexOf(arg) < 0 || event.instruction.frames[0].args.length !== 1 ||
       event.instruction.frames[0].args[0] !== arg) return;

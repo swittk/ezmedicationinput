@@ -2694,8 +2694,8 @@ export function measuredFollowUpAction(sign: HpsgSign): AdviceFrame | undefined 
   const dose = head.dose, actions = valence.instructionActions, directives = valence.instructionDirectives;
   const amounts = valence.instructionAmounts, references = valence.instructionReferences, binding = dose?.actionBinding;
   if (!dose || dose.attachmentClass !== "procedure" || head.method || head.route || head.schedule ||
-      !onlyProcedureFields(valence, ["instructionActions", "instructionDirectives", "instructionAmounts", "instructionReferences"]) ||
-      !onlyProcedureFields(cont, ["clauseKind"]) || nonlocal && !onlyProcedureFields(nonlocal, []) ||
+      !onlyProcedureFields(valence, ["instructionActions", "instructionDirectives", "instructionAmounts", "instructionReferences", "instructions"]) ||
+      !onlyProcedureFields(cont, ["clauseKind", "eventSelections"]) || nonlocal && !onlyProcedureFields(nonlocal, []) ||
       actions?.length !== 1 || directives?.length !== 1 || amounts?.length !== 1 || references?.length !== 1 ||
       amounts[0].dose !== dose || !binding?.argument) return;
   const action = actions[0], reference = references[0];
@@ -2707,6 +2707,14 @@ export function measuredFollowUpAction(sign: HpsgSign): AdviceFrame | undefined 
       selectedActionOrigin(reference.frame) !== selectedActionOrigin(action) ||
       reference.argument.quantity === undefined || !isFirstAdministrationReference(reference.argument) ||
       action.args.indexOf(reference.argument) < 0) return;
+  // An instruction Event is local only when its row and arguments are the
+  // ones selected on this original referenced Action, not a neighboring dose.
+  const events = cont.eventSelections, rows = valence.instructions;
+  if (events?.length || rows?.length) {
+    if (events?.length !== 1 || rows?.length !== 1) return;
+    const event = events[0];
+    if (event.instruction !== rows[0] || !selectedMaterialEvent(event, action, true)) return;
+  }
   return action;
 }
 
@@ -3664,7 +3672,8 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
     } else if (value.dose !== head.dose) return;
   }
   const authoredTime = scalarAuthoredEvent(sign.synsem, context);
-  const materialEvent = localPreparation ? selectedMaterialEvent(scalarAdviceEvent(sign.synsem.cont.eventSelections), action) : undefined;
+  const materialEvent = measuredFollowUp ? cont.eventSelections?.[0] :
+    localPreparation ? selectedMaterialEvent(scalarAdviceEvent(cont.eventSelections), action) : undefined;
   const authoredAdvice = authoredTime ?? scalarOwnedAccompaniment(sign.synsem, action) ?? materialEvent;
   const selectedAdvice = authoredAdvice ? undefined : scalarSelectedAdviceSet(sign.synsem, action);
   if (!scalarScheduleEvents(sign.synsem, action, authoredAdvice, selectedAdvice)) return;
