@@ -6,7 +6,7 @@ import { getQuantityComparator } from "../src/fhir-quantity-operator";
 import { getPrimitiveTranslation, buildTranslationPrimitiveElement } from "../src/fhir-translations";
 import { type ParseOptions } from "../src/types";
 import { describe, expect, it } from "vitest";
-import { formatSig, nextDueDosesDetailed, calculateTotalUnits, evaluateMedicationCondition } from "../src/index";
+import { formatSig, nextDueDoses, nextDueDosesDetailed, calculateTotalUnits, evaluateMedicationCondition } from "../src/index";
 import { getPrimitiveTranslations } from "../src/fhir-translations";
 import { parseSig } from "./helpers/r5-parser";
 import { FhirDayOfWeek, FhirPeriodUnit, RouteCode, type FhirDosage } from "../src/types";
@@ -1408,6 +1408,14 @@ describe("Thai selected action directive ownership", () => {
             expect(th.match(/ทุก 5 นาที/g)).toHaveLength(1);
             expect(th).toContain("ไม่เกิน 3 ครั้ง");
             expect(th).toContain("ถ้ายังเจ็บให้อมซ้ำ");
+            // A larger due query must still stop at the authored three-dose ceiling.
+            const capFrom = "2026-10-21T01:00:00Z";
+            const capQuery = { from: capFrom, orderedAt: capFrom, timeZone: "UTC",
+              limit: 5, durationValue: 1, durationUnit: FhirPeriodUnit.Day };
+            expect(nextDueDoses(input, capQuery)).toEqual([
+              "2026-10-21T01:00:00+00:00", "2026-10-21T01:05:00+00:00", "2026-10-21T01:10:00+00:00"
+            ]);
+            expect(calculateTotalUnits({ dosage: input, ...capQuery }).totalUnits).toBe(3);
           }
         }
       }
