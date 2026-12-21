@@ -58,7 +58,7 @@ import { fixedScheduleFrequency, ScheduleConstituents } from "./schedule-constit
 import { admittedSelectedProcedure, recordSelectedProcedure, selectedLocalSite, hasProcedureSpan, procedureRun, deferProcedurePair, resolveProcedurePairs } from "./procedure-spans";
 import { equalStructuredValues } from "../stable-structure";
 import { hasAdviceArgumentFacts } from "../advice";
-import { acceptsElidedRepeatDose, getMedicationInstructionAction, definitionCanRepresentPrimaryAdministration } from "../instruction-action-terminology";
+import { acceptsElidedRepeatDose, getMedicationInstructionAction, definitionCanRepresentPrimaryAdministration, medicationInstructionActionTypedWithholdingTarget } from "../instruction-action-terminology";
 import { repeatEventPosition, modalObjectRepeat, affirmativeSequenceRepeat, signedPostfixIndex, elapsedRepeatHead, directRepeatNominal, selectedRepeatObjectMeasure, timedNominalRepeat, proceduralRepeatObject, procedureOperand, unownedRelativeClock, implicitCoordinationDelimiter, independentlyGuardedConjunct, markedRepeatIndication, selectedActivityCondition, unboundConjunctiveClockPositions } from "./action-scope";
 import { visitConditionSyntax } from "./guard-support";
 import { hardConditionDelimiter } from "./condition-source";
@@ -15821,6 +15821,76 @@ function measuredTimeAdjunct(context: HpsgClauseContext, starts: LexicalBoundari
   return { member, range };
 }
 
+/** A local directive may be sequenced between two independently measured
+ * courses without interrupting either. Offer both ordinary bracketings; a
+ * true medication pause or an open target still has its own receivers. */
+function offerInterveningDirective(context: HpsgClauseContext, starts: LexicalBoundaries, offer: (sign: HpsgSign) => void) {
+  if (!context.clinicalCache.explicitPhaseSequence) return;
+  const amountAt = (at: number) => sole(starts[at], s => {
+    const q = s.synsem.head.dose;
+    return s.type === "dose-sign" && !!q?.unit && q.value !== undefined && !q.defaulted &&
+      !q.actionBinding && !q.range && !q.clinicalQuantity && !q.comparator && !q.unresolvedAmount &&
+      q.attachmentClass !== "procedure";
+  });
+  const firstAmount = amountAt(0);
+  if (!firstAmount) return;
+  let first: HpsgSign | undefined;
+  for (let i = firstAmount.span.end; i < context.limit; ++i) {
+    const edge = alignedSequenceLink(starts, i);
+    if (edge && !edge.synsem.cont.instructionRelationMarkers![0].implicit) { first = edge; break; }
+  }
+  if (!first) return;
+  const course = (amount: HpsgSign, end: number) => {
+    const local = completeLocalSchedule(context, starts, amount, end, true), s = local?.synsem;
+    if (s && s.head.dose === amount.synsem.head.dose && s.head.schedule?.timeOfDay?.length &&
+        s.head.schedule.duration && !s.head.method && !s.valence.instructionActions?.length &&
+        !s.valence.prn && !s.cont.guard && !s.nonlocal?.scopeRequirements?.length) return local;
+  };
+  for (const { sign: middle } of starts[first.span.end] ?? []) {
+    if (!middle || !selectsFinalArgument(middle) || !selectedDirectiveClosure(middle).closed ||
+        middle.synsem.valence.instructionActions?.length !== 1 || middle.synsem.valence.instructionWithholding?.length ||
+        middle.synsem.cont.clinicalAdjunct?.treatmentPause || middle.synsem.valence.instructionCondition) continue;
+    const frame = middle.synsem.valence.instructionActions[0], args = frame.args;
+    const definition = frameActionDefinition(frame, context.options);
+    if (frame.modality || definition?.argumentParserConfig?.medicationConditionEffect !== "withhold" ||
+        !args.some(a => a.role === AdviceArgumentRole.Duration && !!a.quantity && a.span?.end === frame.span.end)) continue;
+    const physical = !frame.polarity && frame.force === AdviceForce.Sequence &&
+      args.some(arg => arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Theme) &&
+      medicationInstructionActionTypedWithholdingTarget(definition, args) === false;
+    const negative = frame.force === AdviceForce.Warning && frame.polarity === AdvicePolarity.Negate && args.length === 1;
+    if (!physical && !negative) continue;
+    const second = alignedSequenceLink(starts, middle.span.end);
+    if (!second || second.synsem.cont.instructionRelationMarkers![0].implicit) continue;
+    const nextAmount = amountAt(second.span.end);
+    const a = course(firstAmount, first.span.start), b = nextAmount && course(nextAmount, context.limit);
+    if (!a || !b) continue;
+    const adjacent = (l: HpsgSign, r?: HpsgSign) => r && registeredNativeDaughter(UNIFY_ADJACENT, context, l, r);
+    const utterance = (l?: HpsgSign, r?: HpsgSign) => l && r && registeredNativeDaughter(UTTERANCE_RULE, context, l, r);
+    const certify = (root: HpsgSign | undefined, side: number, local: HpsgSign, external: HpsgSign) => {
+      const body = root?.synsem.cont.utterance, members = body?.members, link = body?.links[0];
+      if (!root || root.consumedTokenIndices.length !== context.limit || root.warnings?.length || body?.pending ||
+          members?.length !== 2 || body!.links.length !== 1 || !link?.phaseBoundary || link.implicit ||
+          link.kind !== "sequence" || link.from !== 0 || link.to !== 1 ||
+          link.sourceRange.start !== external.tokens[0].sourceStart ||
+          link.sourceRange.end !== external.tokens[external.tokens.length - 1].sourceEnd) return;
+      for (let i = 0; i < members.length; i++) {
+        const m = members[i].synsem, prior = (i === 0 ? a : b).synsem;
+        if (m.head.dose !== prior.head.dose || !equalStructuredValues(m.head.schedule, prior.head.schedule) ||
+            m.cont.clinicalAdjunct?.treatmentPause || (m.valence.instructionActions?.length ?? 0) !== (i === side ? 1 : 0)) return;
+      }
+      const scope = members[side].synsem, edge = scope.cont.instructionRelations?.[0];
+      if (scope.cont.instructionRelations?.length !== 1 || edge?.kind !== AdviceRelation.Then || edge.implicit ||
+          edge.sourceRange.start !== local.tokens[0].sourceStart || edge.sourceRange.end !== local.tokens[local.tokens.length - 1].sourceEnd ||
+          !(side === 0 ? edge.from : edge.to).administration) return;
+      const owner = (side === 0 ? edge.to : edge.from).action;
+      if (owner && selectedActionOrigin(owner) === selectedActionOrigin(frame) &&
+          selectedActionOrigin(scope.valence.instructionActions![0]) === selectedActionOrigin(frame)) offer(root);
+    };
+    certify(utterance(adjacent(a, adjacent(first, middle)), utterance(second, b)), 0, first, second);
+    certify(utterance(a, utterance(first, adjacent(middle, adjacent(second, b)))), 1, second, first);
+  }
+}
+
 /** A local measured adjunct is not another medicine. Preserve every original
  * member, its own Amount and its own schedule before factoring the product. */
 function measuredAdjunctProgram(context: HpsgClauseContext, starts: LexicalBoundaries) {
@@ -22079,6 +22149,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     // One fully witnessed calendar position per clause participates in the
     // original coordination before provisional partial Time spans compete.
     if (native && !partial && canPlanNativeUnification(context.deps)) {
+      offerInterveningDirective(context, starts, offer);
       const measuredAdjuncts = measuredAdjunctProgram(context, starts);
       if (measuredAdjuncts) return measuredAdjuncts;
       const bound = measuredWithUnresolvedCeiling(context, starts, 0, context.limit);
