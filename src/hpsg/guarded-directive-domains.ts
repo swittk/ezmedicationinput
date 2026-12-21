@@ -47,7 +47,7 @@ import { argumentEventTiming, frameActionDefinition, terminalDirectionalClock } 
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
 import { unownedQuantifiedDirectionalEvent, alternateNegativeMealNominal, eventComplementCandidatesAt, eventConstituentLexicalRule, lexicalEventComplement, type HpsgEventSelection } from "./event-constituents";
 import { eventExpressionPartsAt, eventOffsetQuantityAt, licensesTrailingEventOffset, mealRelationFromToken, relatedEventTimingExpression } from "./event-lexicon";
-import { terminalClockStop, parseClockToken, coordinationConnectorKind, EVENT_OFFSET_UNRESOLVED_CONNECTORS, normalizeTokenLower, pairedDoseSiteMarker } from "./lexical-classes";
+import { MEAL_TIMING_BY_RELATION, terminalClockStop, parseClockToken, coordinationConnectorKind, EVENT_OFFSET_UNRESOLVED_CONNECTORS, normalizeTokenLower, pairedDoseSiteMarker } from "./lexical-classes";
 import { closesCoordinatedIndication, measuredRepeatEventContinuation, pendingRepeatIndication, prnNominalOwnsOpaqueRange, prnNominalOwnsUnresolvedToken, prnAt, MEDICATION_PURPOSE_RULE } from "./rules/prn-rules";
 import { hasIndependentEventTime, hasCadenceOrLimit, authoredOccurrenceMaximumAt, closedCadenceNominalEnd, closedClockChoiceOperand, cadenceBoundaryNominalAt, durationNominalAt, pendingOccurrenceExtent, boundedAuthoredActivity, relativeAdministrationIntervalSign, timeOfDayRule, weekdayNominalAt, closedWeekdayPositionTail } from "./rules/timing-rules";
 
@@ -1600,6 +1600,12 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly signedAlternative?: "governor" | "connector" | "list-connector" | "marked" | "right-marked" | "action" | "peer" | "explicit-peer" | "closed-action";
   readonly boundedEventMeasure?: BoundedEventMeasure;
   readonly localProcedureActivity?: "open" | "bound" | "marked";
+  readonly localPreparationMeal?: {
+    role: "owner" | "operand" | "vehicle-owner" | "vehicle-operand";
+    identity: string;
+    vehicle?: { identity: string; end: number };
+    eventOnly?: true;
+  };
   readonly frontedLocalActivity?: true;
   readonly localMaterialNeed?: "open" | "closed";
   readonly postposedMedicationAdvice?: "activity" | "duration" | "bound";
@@ -9727,8 +9733,116 @@ function localPreparationActivityOwner(sign: HpsgSign, context: HpsgClauseContex
   return { ...scalar, preparationActivity: "owner", key, countFreeKey: key };
 }
 
+/** The lexical frame can name its Time before its actual Event closes.
+ * The prefix still owns only the Object, not those future Time tokens. */
+function localPreparationMealOwner(sign: HpsgSign, options?: ParseOptions): ScalarUnificationConstraint | undefined {
+  if (sign.type !== "instruction-sign" && sign.type !== "head-complement-phrase") return;
+  const { head, valence, cont } = sign.synsem, action = valence.instructionActions?.[0];
+  if (valence.instructionActions?.length !== 1 || action?.predicate.semanticClass !== "prepare" || action.args.length < 2) return;
+  const directive = intrinsicActionDirective(action), object = action.args[0];
+  const def = frameActionDefinition(action, options), edge = sign.tokens[sign.tokens.length - 1]?.sourceEnd;
+  if (!directive || !def?.procedural || def.argumentParser !== "object-amount-material" || def.definesDose ||
+      def.primaryAdministrationHead || def.administrationMethod ||
+      action.force !== AdviceForce.Sequence || action.polarity || action.modality || directive.dependent ||
+      directive.activityForm === "nonfinite" || head.dose || head.method || head.schedule ||
+      valence.prn || valence.site || valence.instructionCondition || cont.guard || cont.condition ||
+      cont.coordinationMarker || cont.eventSelections?.length || object?.role !== AdviceArgumentRole.Object ||
+      !object.span || object.quantity || object.relation || object.span.end !== edge ||
+      sign.tokens[0]?.sourceStart !== action.span.start || action.span.end <= object.span.end) return;
+  const meals = MEAL_TIMING_BY_RELATION.get("with");
+  let identity = "", end = object.span.end;
+  let vehicle: { identity: string; end: number } | undefined;
+  for (let i = 1; i < action.args.length; i++) {
+    const arg = action.args[i], event = argumentEventTiming(arg), range = arg.span;
+    if (identity && i === action.args.length - 1 && range && end < range.start) {
+      const material = preparationVehicleIdentity(arg);
+      if (material) {
+        vehicle = { identity: material, end: range.end };
+        break;
+      }
+    }
+    if (arg.role !== AdviceArgumentRole.Time || arg.relation !== AdviceRelation.With || arg.quantity ||
+        !range || range.start < end || !event || !meals?.has(event)) return;
+    identity += range.start + "/" + range.end + "/" + event + ";";
+    end = range.end;
+  }
+  if (!identity || (vehicle?.end ?? end) !== action.span.end) return;
+  const owned = scalarSourceOwned(sign);
+  if (owned === undefined) return;
+  return localPreparationMealPort(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
+    cont.clauseKind, 1, owned, true, sign.tokens.length, false, undefined, end), "owner", identity, vehicle);
+}
+
+function localPreparationMealPort(value: ScalarUnificationConstraint,
+  role: NonNullable<ScalarUnificationConstraint["localPreparationMeal"]>["role"], identity: string,
+  vehicle?: { identity: string; end: number }): ScalarUnificationConstraint {
+  const key = value.key + "|local-preparation-meal:" + role + ":" + identity +
+    (vehicle ? "|vehicle:" + vehicle.identity : "");
+  return { ...value, key, countFreeKey: key, localPreparationMeal: { role, identity, vehicle } };
+}
+
+/** Match the declared selected Material, not an adjacent text guess. */
+function preparationVehicleIdentity(argument: AdviceArgument): string | undefined {
+  const span = argument.span;
+  if (!span || argument.role !== AdviceArgumentRole.Material || argument.relation !== AdviceRelation.In ||
+      argument.quantity || !argument.normalized) return;
+  return span.start + "/" + span.end + "/" + literalPortKey(argument.normalized);
+}
+
+function localPreparationVehicleOperand(sign: HpsgSign, value?: ScalarUnificationConstraint): ScalarUnificationConstraint | undefined {
+  if (sign.type !== "event-complement-phrase" ||
+      sign.synsem.cont.eventSelections?.[0]?.arguments?.[0]?.relation !== AdviceRelation.In) return;
+  const event = closedInstructionEvent(sign), argument = event?.arguments?.[0];
+  if (!event || !argument || event.daughters.length !== 1 || event.arguments?.length !== 1 ||
+      event.daughters[0].argumentRelation !== AdviceRelation.In || event.daughters[0].quantity ||
+      event.daughters[0].nominal.action || event.daughters[0].nominal.actionSynsem ||
+      argument.span?.end !== event.source.end) return;
+  const identity = preparationVehicleIdentity(argument);
+  if (!identity) return;
+  const operand = value ?? scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
+    sign.synsem.cont.clauseKind, 0, scalarSourceOwned(sign)!, true, sign.tokens.length, false);
+  const local = localPreparationMealPort(operand, "vehicle-operand", identity);
+  if (value) return local;
+  const key = local.key + "|event-only";
+  return { ...local, key, countFreeKey: key,
+    localPreparationMeal: { ...local.localPreparationMeal!, eventOnly: true } };
+}
+
+/** Only the complete With-Meal Event exposes this receipt, never a
+ * partial meal word or a longer Material such as breakfast cereal. */
+function localPreparationMealOperand(sign: HpsgSign, context: HpsgClauseContext | undefined,
+  value: ScalarUnificationConstraint): ScalarUnificationConstraint {
+  const { head, valence, cont } = sign.synsem, event = cont.eventSelections?.[0];
+  if (!context || !head.schedule || value.members || !event || cont.eventSelections?.length !== 1) return value;
+  const args = event.timing?.arguments, meals = MEAL_TIMING_BY_RELATION.get("with");
+  if (!meals ||
+      cont.eventSyntax?.kind !== "phrase" || cont.eventSyntax.selection !== event ||
+      event.representation !== "schedule" || event.owner || event.administration || event.inheritedAdministration ||
+      event.condition || event.initialActivity || valence.prn || head.dose || head.method ||
+      !onlyProcedureFields(head.schedule, ["when", "eventAlternatives", "sourceRanges"]) ||
+      event.source.start !== sign.tokens[0]?.sourceStart || event.source.end !== sign.tokens[sign.tokens.length - 1]?.sourceEnd ||
+      args?.length !== 1 || args[0].role !== AdviceArgumentRole.Time || args[0].relation !== AdviceRelation.With ||
+      args[0].quantity || args[0].span?.end !== event.source.end ||
+      (event.kind === "complement" ? event.daughters.length !== 1 :
+        event.kind !== "coordination" || event.coordination !== "disjunction" || event.daughters.length < 2)) return value;
+  let identity = "";
+  for (const daughter of event.daughters) {
+    const nominal = daughter.nominal, timing = nominal.event?.timing;
+    if (daughter.relation !== AdviceRelation.With || daughter.quantity || daughter.unresolved || daughter.recurring ||
+        nominal.action || nominal.actionSynsem || nominal.kind !== "event" || !timing || !meals.has(timing)) return value;
+    const first = context.tokens[nominal.start], last = context.tokens[nominal.end - 1];
+    if (!first || !last || first.sourceStart < event.source.start || last.sourceEnd > event.source.end) return value;
+    identity += first.sourceStart + "/" + last.sourceEnd + "/" + timing + ";";
+  }
+  return localPreparationMealPort(value, "operand", identity);
+}
+
 function independentActionInput(sign: HpsgSign, options: ParseOptions | undefined, context?: HpsgClauseContext): IndependentActionInput | undefined {
-  const observed = scalarScopeConstraint(sign, options, context);
+  const pendingMeal = localPreparationMealOwner(sign, options);
+  if (pendingMeal) return pendingMeal;
+  const raw = scalarScopeConstraint(sign, options, context);
+  const vehicle = !raw || raw.kind === "scalar-unification" ? localPreparationVehicleOperand(sign, raw) : undefined;
+  const observed = vehicle ?? (raw?.kind === "scalar-unification" ? localPreparationMealOperand(sign, context, raw) : raw);
   const localPreparation = (!observed || observed.kind === "scalar-unification")
     ? localPreparationActivityOwner(sign, context, observed) : undefined;
   const scalar = localPreparation ?? observed;
@@ -10324,6 +10438,11 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       const state = active as IndependentActionInput;
       if (state.kind === "scalar-unification" && state.localMaterialNeed === "closed")
         return { left: 0, right: 0 };
+      if (state.kind === "scalar-unification" && (state.localPreparationMeal?.role === "owner" ||
+          state.localPreparationMeal?.role === "vehicle-owner"))
+        return { left: LocalProcedureActivityRole, right: 0 };
+      if (state.kind === "scalar-unification" && state.localPreparationMeal?.eventOnly)
+        return { left: 0, right: LocalProcedureActivityRole };
       if (state.kind === "scalar-unification" && state.measuredProcedureStep === "operand")
         return { left: 0, right: MeasuredSuccessor };
       const sparse = sequenceRoles(sequenceInput(state));
@@ -10486,8 +10605,9 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             !((state.measuredProhibition ?? 0) & ProhibitionSlot.Time)) ? SignedTimeScopeRole : 0) | (independentMeasuredRecipient(state) || locatedBareMeasuredRecipient(state) ? MeasuredSuccessor : 0) | (state.administrationMeasure === "local" || boundProcedureAdvice(state) ||
             state.briefPhysicalRetention && state.type === "instruction-sign" ? LocalMeasureDelimiter : 0) | (state.signedAlternative === "connector" ? SignedAlternativeMarkerRole :
             state.kind === "scalar-unification" && signedAlternativePeer(state) ? SignedAlternativePeerRole : 0) |
-            (state.localProcedureActivity === "open" || state.kind === "scalar-unification" && openMeasuredEvent(state)
-              ? LocalProcedureActivityRole : 0) | (state.selectedProcedureSite === "closed" ? DirectiveMarkerFromRight : 0) | (state.type === "prn-sign" || state.type === "dose-sign" || state.type === "schedule-sign" || state.repeatModifier || state.repeatNominal ? RepeatModifier : 0) | (plain ? DirectiveMarkerFromRight | DirectiveConjunctRight : marked ? DirectiveConjunctLeft :
+            (state.localProcedureActivity === "open" || state.kind === "scalar-unification" &&
+              (openMeasuredEvent(state) || state.localPreparationMeal?.role === "operand" ||
+                state.localPreparationMeal?.role === "vehicle-operand") ? LocalProcedureActivityRole : 0) | (state.selectedProcedureSite === "closed" ? DirectiveMarkerFromRight : 0) | (state.type === "prn-sign" || state.type === "dose-sign" || state.type === "schedule-sign" || state.repeatModifier || state.repeatNominal ? RepeatModifier : 0) | (plain ? DirectiveMarkerFromRight | DirectiveConjunctRight : marked ? DirectiveConjunctLeft :
               state.kind === "scalar-unification" && (positiveAdministrationRecipient(state) || finiteSiteConjunct(state)) ? DirectiveConjunctRight : 0) |
             (!state.members && state.localAdjunctSlots === ProhibitionSlot.Route ? SignedRouteRole : 0) |
             (!state.members && (state.relativeTime || state.prn && state.type === "prn-sign" || state.schedule &&
@@ -10565,6 +10685,25 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
     classify(context, sign) { return input(context, sign); },
     compose(context, left, right, start, _split, end, packed) {
       const a = left as IndependentActionInput, b = right as IndependentActionInput;
+      if (a.kind === "scalar-unification" && (a.localPreparationMeal?.role === "owner" ||
+          a.localPreparationMeal?.role === "vehicle-owner")) {
+        // The new source is only the original open owner. A short meal
+        // cannot complete a longer choice; neither can a foreign vehicle.
+        const operand = a.localPreparationMeal.role === "owner" ? "operand" : "vehicle-operand";
+        if (b.kind !== "scalar-unification" || b.localPreparationMeal?.role !== operand ||
+            a.localPreparationMeal.identity !== b.localPreparationMeal.identity ||
+            a.pendingEnd !== context.tokens[end - 1].sourceEnd) return;
+        const schema = selectSchema(a.traits, b.traits, undefined, undefined, false);
+        if (schema?.construction.operation !== "unify" || schema.construction.kind !== "head-adjunct" ||
+            schema.construction.headSide !== "left") return;
+        const vehicle = a.localPreparationMeal.vehicle;
+        const bound = scalarConstraint(schema, a.traits, false, false, false, false,
+          a.clause, 1, a.owned + b.owned, true, end - start, false, undefined, vehicle?.end);
+        if (vehicle) return localPreparationMealPort(bound, "vehicle-owner", vehicle.identity);
+        const key = bound.key + "|closed-local-preparation-meal";
+        return { ...bound, key, countFreeKey: key, localProcedureActivity: "bound", ownsProcedureActivities: true };
+      }
+      if (b.kind === "scalar-unification" && b.localPreparationMeal?.eventOnly) return;
       // The actual right-hand advice owns this Activity; no clinical
       // schedule or new medication is created by the fronted constituent.
       if (a.kind === "scalar-unification" && a.frontedLocalActivity && b.kind === "scalar-unification" &&
