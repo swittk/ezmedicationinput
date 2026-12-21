@@ -2547,18 +2547,18 @@ function governedClocksAt(context: HpsgClauseContext, at: number) {
 /** The original Method may already select Amount and absolute Clock
  * before a locally governed Site. The Site is a separate construction:
  * keep the Action's full extent open until that actual daughter closes. */
-function pendingSiteAfterMeasuredClock(context: HpsgClauseContext, sign: HpsgSign,
-  action: AdviceFrame, methodRange: TextRange, target: HpsgInstructionWithholdingDaughter["target"]): boolean {
+export function* selectedMeasuredClockSite(context: HpsgClauseContext, sign: HpsgSign,
+  action: AdviceFrame, methodRange: TextRange, target: HpsgInstructionWithholdingDaughter["target"]) {
   if (action.polarity || action.modality || action.args.length !== 2 || target.hasUnconsumedSource ||
-      target.site || !target.dose || target.timeOfDay?.length !== 1) return false;
+      target.site || !target.dose || target.timeOfDay?.length !== 1) return;
   const amount = selectedActionDoseArgument(action);
   const clock = action.args[0] === amount ? action.args[1] : action.args[0];
   if (!amount?.span || amount.quantity !== target.dose || !clock.span ||
       !isClockTimeArgument(clock) || clock.normalized !== target.timeOfDay[0] ||
       amount.span.start < methodRange.end || amount.span.end > clock.span.start || clock.span.end >= action.span.end ||
-      !retainsPositiveSiteOwner(context, action, methodRange)) return false;
+      !retainsPositiveSiteOwner(context, action, methodRange)) return;
   const from = exactSourceTokenIndex(context.tokens, "ends", methodRange.end) + 1;
-  if (!from || context.tokens[from]?.sourceStart !== amount.span.start) return false;
+  if (!from || context.tokens[from]?.sourceStart !== amount.span.start) return;
   const after = exactSourceTokenIndex(context.tokens, "ends", amount.span.end) + 1;
   const high = sign.tokens[sign.tokens.length - 1].sourceEnd;
   for (const point of governedClocksAt(context, after)) {
@@ -2569,15 +2569,17 @@ function pendingSiteAfterMeasuredClock(context: HpsgClauseContext, sign: HpsgSig
       const site = daughter.synsem.valence.site;
       const end = daughter.tokens[daughter.tokens.length - 1].sourceEnd;
       if (!site?.locativeGovernor || !independentSite(site) || end > action.span.end) continue;
-      if (end === action.span.end) return true;
+      if (end === action.span.end) { yield { point, daughter, relative: undefined }; continue; }
       for (const marker of selectedAnchoredSites(context, daughter.span.end)) {
         if (marker.type !== "site-relative-marker-sign") continue;
-        if (selectedAnchoredSites(context, marker.span.end).some(predicate => predicate.type === "site-predicate-sign" &&
-            predicate.tokens[predicate.tokens.length - 1].sourceEnd === action.span.end)) return true;
+        for (const predicate of selectedAnchoredSites(context, marker.span.end))
+          if (predicate.type === "site-predicate-sign" &&
+              predicate.tokens[predicate.tokens.length - 1].sourceEnd === action.span.end)
+            yield { point, daughter, relative: [marker, predicate] as const };
       }
     }
   }
-  return false;
+  return;
 }
 
 /** Only a complete registered Time and its optional finite Course can
@@ -3698,7 +3700,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
         continue;
       }
       if (!guarded && context && method.sourceRange && !valence.site &&
-          pendingSiteAfterMeasuredClock(context, sign, action, method.sourceRange, hold.target)) continue;
+          !selectedMeasuredClockSite(context, sign, action, method.sourceRange, hold.target).next().done) continue;
       const expectsPendingTime = !!(hold.target.when?.length || hold.target.timeOfDay?.length ||
         hold.target.clockRanges?.length) || !!hold.target.dose && action.args.some(argument =>
         argument.span && argument.span.end > end && pendingRegisteredWeekday(argument, context));

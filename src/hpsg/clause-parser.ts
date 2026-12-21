@@ -22,7 +22,7 @@ import { complementaryAdministrationFlow, procedureSequencePayload, type Procedu
   type ProcedureMethodInputSource, type BoundProcedureMethodSource, type ProcedureEventInputSource, type BoundProcedureEventSource } from "./unification";
 import { detachedInstructionSource, ownsAdministrationNote, scalarMealStateAdvice, procedureEventInputConstraint, type IndependentActionConstraint,
   type PreparedTransferConstraint, type ProcedureEventInputConstraint,
-  type ImplicitThenConstraint, type PredicateBoundaryConstraint, type PreparedConjunctionConstraint, type ScalarUnificationConstraint, type ScalarScopeConstraint, boundProcedureAdvice, positionedWithholdRenderingWitness, selectedEventTimeIdentity, timeArgumentIdentity, hasSelectedQualifiedProduct, governedOpaqueArgument, qualifiedMaterialManner, selectedLocalArgumentOperand, closedInstructionEvent, scalarScopeReceivingRoles, scalarUnificationConstraint, scopePredicateConstraint, scopedLocalCoverage, closedSignedFiniteRepeatOpening } from "./guarded-directive-domains";
+  type ImplicitThenConstraint, type PredicateBoundaryConstraint, type PreparedConjunctionConstraint, type ScalarUnificationConstraint, type ScalarScopeConstraint, boundProcedureAdvice, positionedWithholdRenderingWitness, selectedEventTimeIdentity, timeArgumentIdentity, hasSelectedQualifiedProduct, governedOpaqueArgument, qualifiedMaterialManner, selectedLocalArgumentOperand, closedInstructionEvent, scalarScopeReceivingRoles, scalarUnificationConstraint, scopePredicateConstraint, scopedLocalCoverage, closedSignedFiniteRepeatOpening, selectedMeasuredClockSite } from "./guarded-directive-domains";
 import type { HpsgMotherAcceptance, HpsgNativePayload, HpsgDaughterPorts, HpsgPhraseRule } from "./signature";
 import { evidenceLength, evidenceAt } from "./evidence-history";
 import { canonicalSource, foldPhaseRow, JoinedVector, nativeSourceIdentity, nativeSourceMeaning, sourceFirst, sourceLast, SourceCursor, type PhaseList, type SourceVector } from "./source-history";
@@ -14038,6 +14038,44 @@ function witnessedSentenceAmount(context: HpsgClauseContext, method: HpsgSign,
       (!procedure || measured.synsem.head.method.headClass === "administration")) return measured;
 }
 
+/** The bounded ingress and the ordinary independent-sentence fold retain
+ * the same original typed Clock/Site source. Closing requires actual
+ * registered daughters, an unchanged Amount owner, and one meaning. */
+function measuredClockSiteSentence(context: HpsgClauseContext, starts: LexicalBoundaries, measured: HpsgSign, end: number) {
+  const { head, valence } = measured.synsem;
+  const binding = head.dose?.actionBinding, method = head.method?.sourceRange;
+  const action = binding?.administration ?? binding?.frame;
+  const targets = valence.instructionWithholding;
+  if (!action || !method || !binding || binding.preparation || head.schedule || valence.site ||
+      targets?.length !== 1 || selectedActionOrigin(targets[0].frame) !== selectedActionOrigin(action)) return;
+  const terminal = end === context.limit && sole(starts[end - 1], terminalDelimiter);
+  const stop = terminal ? terminal.span.start : end;
+  if (action.span.end !== context.tokens[stop - 1]?.sourceEnd) return;
+  let selected: HpsgSign | undefined;
+  for (const { point, daughter, relative } of selectedMeasuredClockSite(context, measured, action, method, targets[0].target)) {
+    const timed = registeredNativeDaughter(UNIFY_ADJACENT, context, measured, point);
+    const clock = timed?.synsem.valence.temporal?.clocks?.[0];
+    if (!timed || !clock?.owner || selectedActionOrigin(clock.owner) !== selectedActionOrigin(action) ||
+        timed.synsem.head.dose?.actionBinding?.argument !== binding.argument) continue;
+    const restrict = relative && registeredNativeDaughter(UNIFY_ADJACENT, context, relative[0], relative[1]);
+    const site = relative ? restrict && registeredNativeDaughter(UNIFY_ADJACENT, context, daughter, restrict) : daughter;
+    const joined = site && registeredNativeDaughter(UNIFY_ADJACENT, context, timed, site);
+    if (!joined || joined.span.end !== stop || joined.consumedTokenIndices.length !== stop - measured.span.start ||
+        joined.synsem.head.dose?.actionBinding?.argument !== binding.argument ||
+        joined.synsem.valence.temporal?.clocks?.[0] !== clock ||
+        !equalStructuredValues(joined.synsem.valence.site?.range, site?.synsem.valence.site?.range) ||
+        !equalStructuredValues(joined.synsem.valence.site?.coding, site?.synsem.valence.site?.coding) ||
+        !equalStructuredValues(joined.synsem.valence.site?.restrictions, site?.synsem.valence.site?.restrictions) ||
+        joined.synsem.valence.instructionActions?.length !== 1 ||
+        selectedActionOrigin(joined.synsem.valence.instructionActions[0]) !== selectedActionOrigin(action) ||
+        joined.warnings?.length || joined.synsem.nonlocal?.scopeRequirements?.length ||
+        !selectedDirectiveClosure(joined).closed) continue;
+    if (selected && !equalSynsemMeaning(selected.synsem, joined.synsem)) return;
+    if (!selected || selected.score < joined.score) selected = joined;
+  }
+  return selected;
+}
+
 /** An overt coordinator already selected inside one complete native member
  * cannot simultaneously create a second receiving port outside that member.
  * Retain its original typed terminal and source, not its spelling. */
@@ -14332,6 +14370,13 @@ function groundedSentenceRegion(
       }
     }
     if (anchored) break;
+  }
+  if (observeOperand && locallyMeasured && !competingMeasure) {
+    const local = measuredClockSiteSentence(context, starts, locallyMeasured, end);
+    if (local) {
+      observeOperand(local);
+      witnessed = end;
+    }
   }
   if (!anchored && observeTime) {
     let selected: LocalTimeWitness | undefined, timeEnd = end;

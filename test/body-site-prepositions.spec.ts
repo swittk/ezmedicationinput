@@ -147,6 +147,28 @@ describe("body-site preposition grammar", () => {
     }
   });
 
+  it("keeps two independently measured and timed restricted sites on their own sentences", () => {
+    const source = "Apply 1 mL at 08:00 to left arm where irritated. Apply 2 mL at 20:00 to right thigh where tender.";
+    const parsed = parseClinical(source);
+    expect(parsed.meta.leftoverText).toBeUndefined();
+    const r5 = JSON.parse(JSON.stringify(parsed.fhir)), r6 = JSON.parse(JSON.stringify(parsed.fhirNext));
+    const regenerated = JSON.parse(JSON.stringify(toFhirR5Dosages(r5, parsed.course)));
+    for (const input of [JSON.parse(JSON.stringify(parsed.meta.canonical.course)), r5, r6, regenerated]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members.map(member => [member.amounts?.[0]?.quantity?.value, member.target?.text,
+        member.schedule?.recurrence?.clocks])).toStrictEqual([
+        [1, "left arm", ["08:00:00"]], [2, "right thigh", ["20:00:00"]]
+      ]);
+      const start = "2027-01-04T00:00:00Z";
+      expect(nextDueDoses(input, { orderedAt: start, from: start, timeZone: "UTC", limit: 2 }))
+        .toEqual(["2027-01-04T08:00:00+00:00", "2027-01-04T20:00:00+00:00"]);
+    }
+    for (const [first, second] of [r5, regenerated]) {
+      expect(formatSig(first, "long")).toContain("where irritated");
+      expect(formatSig(second, "long")).toContain("where tender");
+    }
+  });
+
   it("retains an unknown predicate as typed raw content on a custom coded site", () => {
     const parsed = parseSig("apply 1 mL to treatment zone where tender", {
       siteCodeMap: {
