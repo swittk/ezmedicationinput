@@ -1548,7 +1548,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly signedAlternative?: "governor" | "connector" | "list-connector" | "marked" | "right-marked" | "action" | "peer" | "explicit-peer" | "closed-action";
   readonly boundedEventMeasure?: BoundedEventMeasure;
   readonly localProcedureActivity?: "open" | "bound" | "marked";
-  readonly medicationWarningActivity?: "operand" | "bound";
+  readonly postposedMedicationAdvice?: "activity" | "duration" | "bound";
   readonly briefPhysicalRetention?: true;
   readonly preparationActivity?: "owner" | "operand";
   readonly measuredRelativeActivity?: true;
@@ -4097,13 +4097,13 @@ function localProcedureActivity(sign: HpsgSign): ScalarUnificationConstraint | u
   const preparationActivity = argument?.role === AdviceArgumentRole.Activity && argument.relation === AdviceRelation.Before &&
     (argument.conceptId === "medication-administration" || argument.conceptId === "drinking-activity")
     ? "operand" as const : undefined;
-  const medicationWarningActivity = arguments_?.some(value => value.role === AdviceArgumentRole.Activity &&
+  const postposedMedicationAdvice = arguments_?.some(value => value.role === AdviceArgumentRole.Activity &&
     value.relation === AdviceRelation.After && value.conceptId === "medication-administration")
-    ? "operand" as const : undefined;
+    ? "activity" as const : undefined;
   const key = scalar.key + "|local-procedure-activity:" + event.daughters.length +
-    (preparationActivity ? ":consumption" : "") + (medicationWarningActivity ? ":medication-reference" : "");
+    (preparationActivity ? ":consumption" : "") + (postposedMedicationAdvice ? ":medication-reference" : "");
   const activity = { ...scalar, key, countFreeKey: key, localProcedureActivity: "open" as const,
-    preparationActivity, medicationWarningActivity };
+    preparationActivity, postposedMedicationAdvice };
   // One Event can be both procedure-local and a reference to another
   // source Action. Receiving the first role must not hide the second.
   return nominal.actionSynsem ? nestedAdministrationOperand(sign, activity) ?? activity : activity;
@@ -5053,7 +5053,14 @@ function selectedProhibitionPeer(sign: HpsgSign, context?: HpsgClauseContext): S
     // Being an admissible finite peer does not erase the same original Action's
     // ordinary independent receipt; the selected directive decides its scope.
     const ancillary = admission.optional && ancillaryDirectiveOperand(sign, context?.options, context);
-    return ancillary ? signedAlternativeScope(withSignedRoute(ancillary, selected.signedRouteCode), admission.role) : selected;
+    const peer = ancillary ? signedAlternativeScope(withSignedRoute(ancillary, selected.signedRouteCode), admission.role) : selected;
+    const duration = selectedFrame.args[selectedFrame.args.length - 1];
+    if (duration?.role !== AdviceArgumentRole.Duration || duration.relation !== AdviceRelation.For ||
+        !duration.quantity || !duration.span || duration.span.start < selectedFrame.span.start ||
+        duration.span.end !== end || selectedFrame.args.some(arg => arg.role === AdviceArgumentRole.Time ||
+          arg.role === AdviceArgumentRole.Condition || arg.role === AdviceArgumentRole.Amount)) return peer;
+    const key = peer.key + "|signed-local-duration";
+    return { ...peer, postposedMedicationAdvice: "duration", key, countFreeKey: key };
   }
   const key = selected.key + "|pending-signed-result:" + pendingResult.start + ":" + pendingResult.end;
   return { ...selected, key, countFreeKey: key, pendingSignedResult: pendingResult };
@@ -5135,7 +5142,10 @@ function composeSignedAlternative(a: IndependentActionInput, b: IndependentActio
     const marked = scalarConstraint(mark, b.traits | SIGN_TRAIT_BITS.marked,
       false, false, false, false, b.clause, b.members, a.owned + b.owned, true,
       a.sourceWidth + b.sourceWidth, false);
-    return signedAlternativeScope(withSignedRoute(marked, b.signedRouteCode), "right-marked");
+    const selected = signedAlternativeScope(withSignedRoute(marked, b.signedRouteCode), "right-marked");
+    if (b.postposedMedicationAdvice !== "duration") return selected;
+    const key = selected.key + "|signed-local-duration";
+    return { ...selected, postposedMedicationAdvice: "duration", key, countFreeKey: key };
   }
   const leftGovernor = signedAlternativeGovernor(a);
   const rightMarked = leftGovernor && b.signedAlternative === "right-marked";
@@ -5167,6 +5177,10 @@ function composeSignedAlternative(a: IndependentActionInput, b: IndependentActio
   if (b.localMeasuredAdviceTarget) {
     const key = result.key + "|measured-prohibition:bare";
     return { ...result, key, countFreeKey: key, measuredProhibition: ProhibitionSlot.Head };
+  }
+  if (b.postposedMedicationAdvice === "duration") {
+    const key = result.key + "|bound-medication-warning";
+    return { ...result, postposedMedicationAdvice: "bound", key, countFreeKey: key };
   }
   return result;
 }
@@ -5918,9 +5932,9 @@ function composeScalarConstraintFields(
     if (signedProcedure) {
       const signed = left.signedAlternative ? signedAlternativeScope(result, left.signedAlternative) : result;
       const original = left.directiveCoordination ? withDirectiveCoordination(signed, left.directiveCoordination) : signed;
-      if (right.medicationWarningActivity !== "operand") return original;
+      if (right.postposedMedicationAdvice !== "activity") return original;
       const key = original.key + "|bound-medication-warning";
-      return { ...original, medicationWarningActivity: "bound", key, countFreeKey: key };
+      return { ...original, postposedMedicationAdvice: "bound", key, countFreeKey: key };
     }
     // A Method's original Event is a schedule, not an ancillary Activity.
     if (scheduled) {
@@ -8994,7 +9008,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             (activityGovernor ? GovernedActivityRole : 0) |
             (state.kind === "scalar-unification" && state.postposedLocalProcedureScopeTarget ? NativeScopeRole : 0) | scalar | sparse.left | (state.administrationMeasure === "local" ? LocalMeasureDelimiter : 0) | (state.localProcedureAnchor || state.preparationActivity === "owner" || receivesTimedProcedureActivity(state) || receivesSignedProcedureActivity(state) ? LocalProcedureActivityRole : 0) | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose || unscheduledRepeatAnchor(state) ? RepeatAnchor : 0) | ((state.members === 1 || !state.members && state.scopeOwner) && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? ScheduledDirectiveRecipient : 0) | (pendingTime || state.procedureCadence === "owner" || state.procedureCadence === "indicated" || state.procedureCadence === "bound" && (state.independentAdvice || state.followUp) || signedAfterRoute ? SignedTimeScopeRole : 0) | signedRoute |
             (plain ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : marked ? DirectiveConjunctRight : 0),
-          right: qualitativePort | signedClock | (state.medicationWarningActivity === "bound" ? 32 : 0) | (nestedWithholdingTarget(state) ? NativeScopeRole : 0) | (guardedMeasuredAlternative(state) ? DirectiveMarkerFromRight : 0) |
+          right: qualitativePort | signedClock | (state.postposedMedicationAdvice === "bound" ? 32 : 0) | (nestedWithholdingTarget(state) ? NativeScopeRole : 0) | (guardedMeasuredAlternative(state) ? DirectiveMarkerFromRight : 0) |
             (state.signedAlternative === "connector" ? DirectiveMarkerFromLeft : 0) | (state.positionedWithholdTarget && !state.measuredWithholdTarget ||
               state.kind === "scalar-unification" && admissibleFrontedCalendarAction(state) ? SignedTimeScopeRole : 0) | (state.selectedMediumCadence || markedSafetyOperand(state) || guardedSequel ? SequenceMarker : 0) | (state.sequencedDirective && state.sequencedDirective !== "trailing" ? ScheduledDirectiveRecipient | RepeatModifier : 0) | (markedAdvice ? 32 : 0) | scalar | sparse.right | (closedSignedConsequent(state) || guardedSequel || state.calendarHold === "direct-target" ? ScheduledDirectiveRecipient : 0) | (state.kind === "scalar-unification" && (receivesSharedSignedClock(state) || receivesProhibitionModifier(state) &&
             !((state.measuredProhibition ?? 0) & ProhibitionSlot.Time)) ? SignedTimeScopeRole : 0) | (independentMeasuredRecipient(state) || locatedBareMeasuredRecipient(state) ? MeasuredSuccessor : 0) | (state.administrationMeasure === "local" || boundProcedureAdvice(state) ||
@@ -9123,7 +9137,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       // The closed Activity remains on the signed Action after the
       // adjacent owner is selected. Reuse the original binary unifier.
       if (!start && end === context.limit && a.kind === "scalar-unification" && b.kind === "scalar-unification" &&
-          b.medicationWarningActivity === "bound" && a.members === 1 && a.scopeOwner && a.schedule &&
+          b.postposedMedicationAdvice === "bound" && a.members === 1 && a.scopeOwner && a.schedule &&
           !a.signedNegative && !a.directiveScope && !a.prn && !a.preparationBinding &&
           a.pendingEnd === undefined && a.pendingStart === undefined &&
           !!(a.traits & SIGN_TRAIT_BITS.dose) && !!(a.traits & SIGN_TRAIT_BITS["administration-head"])) {
