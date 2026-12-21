@@ -99,9 +99,9 @@ it("repeated prohibited advice reaches the registered querySupportWake caller wi
   const parsed = run.result;
   expect(parsed.meta.leftoverText).toBeUndefined();
   expect(parsed.meta.canonical.clauses).toHaveLength(4);
-  expect(run.calls.querySupportWake).toBeGreaterThan(0);
-  expect(run.attempts.querySupportWake).toBeGreaterThan(0);
-  expect(run.retained.querySupportWake).toBe(run.attempts.querySupportWake);
+  // Closed postposed warnings now fold with each timed dose.
+  expect(run.attempts.independentIntervalFold).toBeGreaterThan(0);
+  expect(run.retained.independentIntervalFold).toBe(run.attempts.independentIntervalFold);
   const forms = [
     parsed.meta.canonical.course!,
     JSON.parse(JSON.stringify(parsed.fhir)),
@@ -112,12 +112,44 @@ it("repeated prohibited advice reaches the registered querySupportWake caller wi
     const course = importCanonicalCourse(form);
     expect(course.stages).toHaveLength(1);
     expect(course.stages[0].administrations).toHaveLength(4);
-    for (const administration of course.stages[0].administrations)
+    for (const administration of course.stages[0].administrations) {
       expect(administration.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
-    const negated = course.stages.flatMap(stage => stage.administrations
-      .flatMap(administration => administration.syntax?.instructionGraph?.actions ?? []))
-      .filter(action => action.polarity === "negate")
-      .map(action => action.predicate.lemma);
-    expect(negated).toEqual(["drive", "drive", "drive", "drive"]);
+      expect(administration.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(administration.syntax?.instructionGraph?.actions).toMatchObject([
+        { predicate: { lemma: "drive" }, polarity: "negate" }
+      ]);
+    }
+  }
+
+  // A fronted warning keeps scope open and requires the real receiver and wake callbacks.
+  const open = strategyAttempts(() => parseSig(
+    "Do not drive. Take 1 tablet twice daily. Do not drink alcohol. Take 2 tablets daily. Do not chew."
+  ));
+  expect(open.result.meta.leftoverText).toBeUndefined();
+  expect(open.attempts.receiverRoleDelta).toBeGreaterThan(0);
+  expect(open.calls.querySupportWake).toBeGreaterThan(0);
+  expect(open.attempts.querySupportWake).toBeGreaterThan(0);
+  expect(open.retained.querySupportWake).toBe(open.attempts.querySupportWake);
+  const result = open.result;
+  for (const form of [
+    result.meta.canonical.course!,
+    JSON.parse(JSON.stringify(result.fhir)),
+    JSON.parse(JSON.stringify(result.fhirNext)),
+    JSON.parse(JSON.stringify(toFhirR5Dosages(result.fhir, result.course)))
+  ]) {
+    const course = importCanonicalCourse(form);
+    expect(course.stages).toHaveLength(1);
+    const rows = course.stages[0].administrations;
+    expect(rows).toHaveLength(2);
+    for (const [index, value, frequency, warnings] of [
+      [0, 1, 2, ["drive", "drink"]], [1, 2, 1, ["chew"]]
+    ] as const) {
+      const row = rows[index];
+      expect(row.amounts?.[0]?.quantity).toMatchObject({ value, unit: "tab" });
+      expect(row.schedule?.recurrence).toMatchObject({ frequency, period: 1, periodUnit: "d" });
+      expect(row.syntax?.instructionGraph?.actions).toMatchObject(
+        warnings.map(lemma => ({ predicate: { lemma }, polarity: "negate" }))
+      );
+    }
   }
 });

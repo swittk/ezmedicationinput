@@ -56,6 +56,7 @@ it("reaches every native-parse strategy declared by the registry with no leftove
   const fixtures = [
     "Take 1 tablet in the morning or in the evening.",
     "Take 2 tablets daily for 3 days, then 1 tablet daily for 3 days.",
+    "Do not drive. Take 1 tablet twice daily. Do not drink alcohol. Take 2 tablets daily. Do not chew.",
     Array.from({ length: 4 }, () => "Take 1 tablet daily. Do not drive.").join(" ")
   ];
   for (const input of fixtures) {
