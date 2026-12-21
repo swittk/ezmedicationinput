@@ -160,6 +160,25 @@ export function selectedMaterialAdvice(source: HpsgSynsem, action: AdviceFrame, 
       break;
     }
   }
+  // The finite ingestion directive may have selected a complete but
+  // uncoded Object. Its independently emitted advice row and locally
+  // selected Time still belong to that Action, not the neighboring dose.
+  if (owned && action.force === AdviceForce.Sequence && !action.polarity && !action.modality &&
+      action.predicate.semanticClass === "ingest" && action.args.length === 2 &&
+      !source.head.dose && !source.head.method && !source.head.schedule &&
+      source.valence.instructionDirectives?.length === 1) {
+    const directive = source.valence.instructionDirectives[0];
+    const [object, time] = action.args;
+    if (directive.frame === action && intrinsicActionDirective(action)?.frame === action &&
+        directive.activityForm !== "nonfinite" &&
+        !directive.dependent && !directive.complementRelation &&
+        object.role === AdviceArgumentRole.Object && object.span && object.span.start > action.span.start &&
+        !hasAdviceArgumentFacts(object) && !object.medicationReferenceI18n &&
+        !object.administrationSiteReference && !registeredMedicationMaterialReference(object) &&
+        !selectedActionDoseArgument(action) &&
+        time.role === AdviceArgumentRole.Time && time.span && object.span.end <= time.span.start &&
+        time.span.end === action.span.end && (argumentEventTiming(time) || isClockTimeArgument(time))) return true;
+  }
   // An independent lexical Action's direct material cannot select the
   // medication. Its typed local arguments retain the scope already assigned
   // by that same Action; the receiver need not reimplement their grammar.
