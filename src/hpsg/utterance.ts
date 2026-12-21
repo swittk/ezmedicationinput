@@ -4306,7 +4306,7 @@ function closeUtteranceDependencies(
   if (value.adjuncts?.length) {
     value = closeIncompatibleEventTargets(value);
     value = closeUnresolvedClockTargets(value);
-    value = closeIncompatibleNominalTargets(value);
+    value = closeIncompatibleNominalTargets(value, completeSource ? context : undefined);
   }
   if (completeSource && context.clinicalCache.openCalendar)
     value = closeOpenCalendar(value, context.clinicalCache.openCalendar);
@@ -11082,9 +11082,14 @@ function incompatibleNominalTarget(
   return complete && schedule.timeOfDay.every(clock => !targetSelectsClock(target, clock));
 }
 
+function distinctCountedForms(first: string | undefined, second: string | undefined): boolean {
+  const a = getDoseUnitSemantics(first), b = getDoseUnitSemantics(second);
+  return a?.kind === "counted_presentation" && b?.kind === "counted_presentation" && a.unit !== b.unit;
+}
+
 /** A complete domain can close an inapplicable nominal reference without
  * allocating a share, discarding its warning, or changing an already bound guard. */
-function closeIncompatibleNominalTargets(value: HpsgUtterance): HpsgUtterance {
+function closeIncompatibleNominalTargets(value: HpsgUtterance, wholeSource?: HpsgClauseContext): HpsgUtterance {
   if (value.pending) return value;
   // A selector changes the requested clock domain, never the signed
   // evidence of an original member in this closure.
@@ -11092,6 +11097,36 @@ function closeIncompatibleNominalTargets(value: HpsgUtterance): HpsgUtterance {
   let members: HpsgUtteranceMember[] | undefined;
   for (const scope of value.adjuncts ?? []) {
     const clinical = pendingConditionalTarget(scope.synsem), target = clinical?.conditionTarget;
+    // An incomplete clock is still a real warning, but its original
+    // signed Amount cannot belong to a demonstrably different sole
+    // prescription. A prefix is not a closed recipient domain: a later
+    // measured Action may be its true target. Keep those cases unresolved.
+    if (wholeSource && !wholeSource.inheritedAdministration && !wholeSource.inheritedSite && clinical && target?.dose && target.incompleteClockWindow && target.allocationUnresolved &&
+        !target.members && !target.site && !target.quantifier && !target.durationBounded && !target.hasUnconsumedSource &&
+        !target.condition && !target.excludedWeekdays && !target.excludedDates && target.sourceActionRanges?.length === 1 &&
+        !scope.alternativeGroup && !scope.boundaryPending && value.members.length === 1 && scope.from === 0 && scope.to === 0) {
+      const item = value.members[0], { head, cont } = item.synsem, dose = head.dose, prior = cont.clinicalAdjunct;
+      const scopes = scope.synsem.cont.scopedAdministrations, condition = scopes?.[0]?.condition, held = condition?.boundWithholdingActions;
+      const frame = held?.length === 1 && held[0], range = target.sourceActionRanges[0];
+      if (item.sourceRange.start === wholeSource.state.tokens[0].sourceStart &&
+          item.sourceRange.end === wholeSource.state.tokens[wholeSource.state.tokens.length - 1].sourceEnd &&
+          !item.choice && !item.daughters?.length && !item.allowance && dose?.actionBinding && dose.attachmentClass !== "procedure" &&
+          !dose.actionBinding.preparation && !dose.defaulted && !dose.range && !dose.comparator && !dose.clinicalQuantity &&
+          dose.divisionCount === undefined && head.method && selectedActionOwnsMethod(dose.actionBinding.frame, head.method) &&
+          scopes?.length === 1 && condition?.predicateDaughter && condition.frames.length === 1 && frame &&
+          frame.polarity === AdvicePolarity.Negate && !frame.modality && selectedActionOrigin(frame) === selectedActionOrigin(condition.frames[0]) &&
+          frame.span.start === range.start && frame.span.end === range.end && frame.span.end <= condition.sourceStart &&
+          frame.args.some(a => a.role === AdviceArgumentRole.Amount && a.quantity === target.dose) && prior?.conditionTarget?.condition &&
+          equalStructuredValues(prior.conditionTarget, { ...target, condition: clinical.condition })) {
+        const same = sameScalarTargetDose(target.dose, dose);
+        if (same === false || same === undefined && target.dose.value !== undefined && !target.dose.range && !target.dose.comparator &&
+            !target.dose.defaulted && distinctCountedForms(target.dose.unit, dose.unit)) {
+          members ??= value.members.slice();
+          members[0] = changedMember(item, { ...item.synsem, cont: { ...cont, clinicalAdjunct: { ...prior, conditionTarget: undefined } } });
+        }
+      }
+      continue;
+    }
     const siteDay = guardedAnatomicalWeekday(scope.synsem);
     if (!clinical || !target || scope.alternativeGroup || scope.boundaryPending ||
         target.quantifier || target.hasUnconsumedSource || target.durationBounded ||
@@ -21346,9 +21381,7 @@ function extendCore(
       if (priorCalendar && match === false) incompatible = true;
       else if (match === undefined && target.dose.value !== undefined && !target.dose.comparator &&
           !target.dose.range && !target.dose.defaulted && !head.dose.comparator) {
-        const a = getDoseUnitSemantics(target.dose.unit), b = getDoseUnitSemantics(head.dose.unit);
-        if (a?.kind === "counted_presentation" && b?.kind === "counted_presentation" &&
-            a.unit !== b.unit) incompatible = true;
+        if (distinctCountedForms(target.dose.unit, head.dose.unit)) incompatible = true;
       }
     }
   }
