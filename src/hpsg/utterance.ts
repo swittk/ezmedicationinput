@@ -9281,6 +9281,24 @@ function composeAdjunct(
 
   let targetDaughter = conditional
     ? conditionalTargetDaughter(adjunct.synsem, eventTargets ?? [], unresolved, incompatible, inherited) : adjunct.synsem;
+  const anatomical = conditional ? undefined : anatomicalCalendarTargets(adjunct);
+  // A complete authored predicate still owns the shorter dated warning.
+  if (headSide === "left" && anatomical && intrinsicConditionCandidatesAt(context, adjunct.span.end).some(sign => {
+    const guard = sign.synsem.valence.instructionCondition;
+    return guard?.predicate && guard.clinicalCondition && !guard.alternative && !guard.prnReading &&
+      (guard.relation === AdviceRelation.If || guard.relation === AdviceRelation.Unless);
+  })) return;
+  const selectedAnatomical = anatomical ? filterMatchingAnatomicalTargets(anatomical, head.synsem) : undefined;
+  if (anatomical?.length && !selectedAnatomical?.length) {
+    // The adjacent member may own the authored warning but not its effect.
+    // Keep the original Action/source on the scope, without copying the
+    // local Weekday onto a Site that its selected target did not match.
+    const clinical = targetDaughter.cont.clinicalAdjunct!;
+    targetDaughter = { ...targetDaughter, cont: { ...targetDaughter.cont, clinicalAdjunct: {
+      ...clinical, conditionTarget: undefined, excludedWeekdays: undefined, excludedDates: undefined
+    } } };
+  }
+
   if (headSide === "left" && !inherited && adjunct.type === "utterance-adjunct-phrase" && localMannerAdvice(adjunct)) {
     const method = head.synsem.head.method, dose = head.synsem.head.dose;
     const recipientRoute = head.synsem.head.route?.code ?? method?.defaultRoute;
@@ -9472,7 +9490,18 @@ function composeAdjunct(
       }
     }
     const prevClinical = selected.synsem.cont.clinicalAdjunct!;
-    const clinical = Object.assign({}, prevClinical, {
+    const selectedWeekday = guardedAnatomicalWeekday(adjunct.synsem);
+    const boundSiteWeekday = selectedWeekday && unresolved && eventTargets?.length === 1 &&
+      eventTargets[0].sourceActionRanges === selectedWeekday.sourceActionRanges &&
+      exactAnatomicalWeekdayRecipient(selectedWeekday, head.synsem) &&
+      !head.synsem.cont.clinicalAdjunct?.conditionTarget;
+    // This measured member itself already carries the exact selected Site.
+    // Its original warning retains that Site; only occurrence selection
+    // by weekday and the clinical predicate remain on the member.
+    const clinical = boundSiteWeekday ? { ...prevClinical, conditionTarget: {
+      excludedWeekdays: selectedWeekday.excludedWeekdays, sourceActionRanges: selectedWeekday.sourceActionRanges,
+      condition: conditional.condition, allocationUnresolved: true as const
+    } } : Object.assign({}, prevClinical, {
       condition: targetConditions(prevClinical.condition, executable ? conditional.condition : undefined),
       calendarDayCondition: targetConditions(prevClinical.calendarDayCondition,
         executable ? conditional.calendarDayCondition : undefined)
@@ -9485,7 +9514,7 @@ function composeAdjunct(
         features: Object.assign({}, selected.fs.features, { SYNSEM: synsemFeatureStructure(synsem) })
       }) });
   }
-  const targets = eventTargets ?? filterMatchingAnatomicalTargets(anatomicalCalendarTargets(adjunct), head.synsem);
+  const targets = eventTargets ?? selectedAnatomical;
   return selectCalendarTargets(selected, targets, head.synsem.cont.clinicalAdjunct?.conditionTarget);
 }
 /** Scope a selected calendar value without copying its authored Action. The
@@ -9748,6 +9777,9 @@ export function selectsAnatomicalSite(target: CanonicalSiteExpr, member: HpsgAdm
 /** Only a complete selected anatomical calendar adjunct can refine a recipient.
  * Other nominal qualifiers keep their existing, unresolved binding owner. */
 function anatomicalCalendarTargets(sign: HpsgSign): readonly SelectedCalendarTarget[] | undefined {
+  // The exterior clinical predicate qualifies the target even while the
+  // selected anatomical argument has no condition of its own.
+  if (pendingConditionalTarget(sign.synsem)) return undefined;
   const target = sign.synsem.cont.clinicalAdjunct?.conditionTarget;
   if (!target) return undefined;
   const targets = target.members ?? [target];
@@ -9770,6 +9802,34 @@ function pairedConditionalSite(sign: HpsgSign): SelectedCalendarTarget | undefin
   return target?.site?.administrationTargetCount === 2 && !target.quantifier &&
     completeAnatomicalTarget(target) ? target : undefined;
 }
+/** A bare anatomical selector, with a dated Scope that still owns its
+ * original withholding Action, leaves only the weekday on the chosen member. */
+function guardedAnatomicalWeekday(adjunct: HpsgSynsem): SelectedCalendarTarget | undefined {
+  const pending = pendingConditionalTarget(adjunct), target = pending?.conditionTarget;
+  const scopes = adjunct.cont.scopedAdministrations;
+  if (!target?.site?.coding?.code || !target.excludedWeekdays?.length || target.excludedDates || !completeAnatomicalTarget(target) ||
+      target.dose || target.quantifier || target.clockWindow || target.clockLimit || target.incompleteClockWindow ||
+      target.site.administrationTargetCount !== undefined && target.site.administrationTargetCount !== 1 ||
+      pending?.withholding?.frames.length !== 1 || target.sourceActionRanges?.length !== 1 ||
+      scopes?.length !== 1 || scopes[0].condition.boundWithholdingActions?.length !== 1 ||
+      scopes[0].condition.frames.length !== 1 || adjunct.valence.instructionActions?.length !== 1) return;
+  const frame = pending.withholding.frames[0], origin = selectedActionOrigin(frame);
+  const range = target.sourceActionRanges[0];
+  return range.start === frame.span.start && range.end === frame.span.end &&
+    selectedActionOrigin(scopes[0].condition.boundWithholdingActions[0]) === origin &&
+    selectedActionOrigin(adjunct.valence.instructionActions[0]) === origin ? target : undefined;
+}
+
+function exactAnatomicalWeekdayRecipient(target: SelectedCalendarTarget, recipient: HpsgSynsem): boolean {
+  const site = recipient.valence.site, dose = recipient.head.dose;
+  return !!site?.coding?.code && !!site.range && !site.coordination && !!dose && !!doseSource(recipient) &&
+    !dose.defaulted && !dose.range && !dose.comparator && dose.attachmentClass !== "procedure" &&
+    recipient.head.schedule !== undefined && (!site.administrationTargetCount || site.administrationTargetCount === 1) &&
+    target.site?.coding?.code === site.coding.code && target.site.coding.system === site.coding.system &&
+    (!target.site.spatialRelation || target.site.spatialRelation === site.spatialRelation) &&
+    (!target.site.restrictions?.length || equalStructuredValues(target.site.restrictions, site.restrictions));
+}
+
 function anatomicalCalendarTargetMatches(target: SelectedCalendarTarget, recipient: HpsgSynsem): boolean {
   const site = recipient.valence.site, dose = recipient.head.dose;
   if (!site || !selectsAnatomicalSite(target.site!, site)) return false;
@@ -9934,7 +9994,7 @@ function selectedProcedureClock(s: HpsgSynsem, action: AdviceFrame, time: string
 /** A complete withholding clause can select its adjacent administration without
  * punctuation. The current Action must own the whole selected source envelope. */
 function unmarkedCalendarAdjunct(sign: HpsgSign): boolean {
-  const s = sign.synsem, targets = eventCalendarTargets(sign), clinical = s.cont.clinicalAdjunct;
+  const s = sign.synsem, targets = eventCalendarTargets(sign) ?? anatomicalCalendarTargets(sign), clinical = s.cont.clinicalAdjunct;
   if (!closed(sign) || s.cont.utterance || s.head.dose && !sharedProhibitionAmount(s) ||
       s.valence.prn || s.cont.guard || s.cont.condition || clinical?.condition ||
       clinical?.calendarDayCondition || clinical?.unresolved) return false;
@@ -10825,17 +10885,18 @@ function closeIncompatibleNominalTargets(value: HpsgUtterance): HpsgUtterance {
   let members: HpsgUtteranceMember[] | undefined;
   for (const scope of value.adjuncts ?? []) {
     const clinical = pendingConditionalTarget(scope.synsem), target = clinical?.conditionTarget;
+    const siteDay = guardedAnatomicalWeekday(scope.synsem);
     if (!clinical || !target || scope.alternativeGroup || scope.boundaryPending ||
         target.quantifier || target.hasUnconsumedSource || target.durationBounded ||
         target.allocationUnresolved || target.condition || target.excludedDates?.length ||
-        target.excludedWeekdays?.length && !target.clockLimit && !measuredWeekdayPoint(target) || target.offset !== undefined ||
+        target.excludedWeekdays?.length && siteDay !== target && !target.clockLimit && !measuredWeekdayPoint(target) || target.offset !== undefined ||
         target.offsetMin !== undefined || target.offsetMax !== undefined ||
         target.members && (target.dose || target.site || target.timeOfDay?.length || !completeTargetDayparts(target)))
       continue;
     const targets = target.members ?? [target];
     if (!targets.length) continue;
     const sources = WithholdingSources.nominal(clinical.withholding!.frames);
-    if (!targets.every(selected => completeNominalTarget(selected, target, sources))) continue;
+    if (!targets.every(selected => selected === siteDay || completeNominalTarget(selected, target, sources))) continue;
     let complete = true;
     for (const selected of targets) {
       let bound = false;
@@ -16881,6 +16942,23 @@ function join(
         parallelMeasuredMethods(prior.synsem, next.synsem)) &&
       separateMeasuredAmounts(prior, next) && simpleNamedPosition(pendingTarget) &&
       earlierNamedPosition(leftValue, rightValue, pendingTarget)) return undefined;
+  // A right fragment may already carry a guarded anatomical warning.
+  // Let the complete earlier Site domain select it instead of the edge.
+  if (pendingTarget?.allocationUnresolved && pendingTarget.condition &&
+      occurrence && administered && !connective.condition &&
+      (connective.kind === "coordination" || connective.kind === "independent" && connective.implicit &&
+        parallelMeasuredMethods(prior.synsem, next.synsem)) &&
+      separateMeasuredAmounts(prior, next) && rightValue.adjuncts?.length) {
+    const scope = rightValue.adjuncts[rightValue.adjuncts.length - 1];
+    const selected = guardedAnatomicalWeekday(scope.synsem);
+    if (selected && !scope.boundaryPending && !scope.alternativeGroup &&
+        equalStructuredValues(selected.sourceActionRanges, pendingTarget.sourceActionRanges) &&
+        [leftValue, rightValue].every(value => value.links.every(link => !link.condition &&
+          (link.kind === "coordination" || link.kind === "independent" && link.implicit))) &&
+        leftValue.members.some(member => !member.choice && !member.allowance &&
+          exactAnatomicalWeekdayRecipient(selected, member.synsem))) return undefined;
+  }
+
   // A measured complement of a shared prohibition does not open
   // another treatment phase across punctuation. Attach the complete
   // weekday warning to the administration as a calendar adjunct.
@@ -19994,6 +20072,11 @@ function extendCore(
     ((adjunct.type === "utterance-adjunct-phrase" || pendingConditionalTarget(adjunct.synsem) || calendarAdjunct || closedAlternativeAdvice(adjunct) || headSide === "left" && postposedAuthoredText(adjunct, context)) &&
       (administration(phrase) || markedInstructionWarning(adjunct) && independentInstructionBody(phrase, context, adjunct)) ? utterance(phrase) : undefined);
   if (!value || adjunct.synsem.cont.utterance || marker(adjunct) || administration(adjunct)) return undefined;
+  const guardedSiteDay = guardedAnatomicalWeekday(adjunct.synsem);
+  // A pending OR fragment has not received the other authored branch.
+  // Do not assign its unresolved Site to the one available recipient.
+  if (guardedSiteDay && value.pending?.kind === "alternative") return;
+
   // An independent instruction may be retained as advice on the previous
   // member. Its following cadence cannot jump backwards over that authored head.
   if (headSide === "left" && defersScheduleAtBoundary(adjunct, false)) {
@@ -20570,6 +20653,31 @@ function extendCore(
     deferredPosition = true;
   }
   const position = conditionalTargets?.length === 1 ? conditionalTargets[0] : undefined;
+  // Scope stays in the original warning. Identify its exact Site among
+  // these recipient daughters before narrowing the remaining Day predicate.
+  const siteWeekday = headSide === "left" && !value.pending && measuredOwner === undefined &&
+    allocationOwner === undefined && guardedSiteDay;
+  if (siteWeekday && position === siteWeekday &&
+      (choice ? !choice.nested && value.links.every(link => !link.condition && link.kind === "alternative") &&
+        value.members.every(row => !!row.choice && row.choice.groupId === choice.groupId && !row.choice.nested)
+        : value.links.every(link => !link.condition && (link.kind === "coordination" ||
+          link.kind === "independent" && link.implicit)))) {
+    let first: number | undefined;
+    for (let i = domainStart; i <= domainEnd; i++) {
+      const row = value.members[i];
+      if (row.phase !== phase || row.allowance || !exactAnatomicalWeekdayRecipient(siteWeekday, row.synsem)) continue;
+      if (first === undefined) first = i;
+      else (branchPositions ??= new Set([first])).add(i);
+    }
+    if (first !== undefined) {
+      // The warning names the entire Site, not one of its Clock positions.
+      // Several complete occurrences at that exact Site all retain the Day.
+      if (!branchPositions) measuredOwner = first;
+      deferredPosition = true;
+    }
+  }
+  if (choice && guardedSiteDay && measuredOwner === undefined && !branchPositions) return;
+
   // The weekday belongs to the guard, not the daily recipient. Bind its
   // exact measured Clock to the selected occurrence before applying the Day
   // predicate; an adjacent sibling with the same Amount is not its owner.

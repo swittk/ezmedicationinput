@@ -9140,6 +9140,16 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             a.pendingEnd === context.tokens[end - 1].sourceEnd &&
             framesStartingAt(context, context.tokens[end + 1].sourceStart).some(isFollowUpAction))
           return composeScalarUnificationConstraint(a, b, context.tokens[start].sourceStart, a.pendingEnd);
+        // A selected anatomical target closes on its own actual Day
+        // daughter. It stays in the Utterance recipient path, never the
+        // scalar scheduled recipient (which cannot select a Site sibling).
+        if (a.calendarSiteReference && b.kind === "scalar-unification" &&
+            (b.calendarDay === "governed" || b.calendarDay === "nominal") && b.schedule && !b.members &&
+            a.pendingEnd === context.tokens[end - 1].sourceEnd) {
+          const dated = composeScalarUnificationConstraint(a, b, context.tokens[start].sourceStart, a.pendingEnd);
+          return dated?.calendarHold === "dated"
+            ? calendarState(dated, "unmarked", undefined, a.calendarNominalStart) : undefined;
+        }
         // A positioned Calendar has already selected both the Day and
         // the Time. Only a bare weekday tail still needs nominal closure.
         if (!start || end !== context.limit && !(end + 1 === context.limit && afterSentenceBoundary(context, end + 1)) ||

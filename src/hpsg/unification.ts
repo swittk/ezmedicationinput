@@ -10465,8 +10465,10 @@ export function selectsHoldCalendar(sign: HpsgConditionInput): boolean {
   // A complete medication Object may itself own a registered Site
   // modifier. Its selected anatomical reference need not be a separate
   // locative argument or invent an Amount before admitting its Time.
+  const directSite = object?.role === AdviceArgumentRole.Site && !!object.coding?.code &&
+    object.coding.system === target.site?.coding?.system && object.coding.code === target.site?.coding?.code;
   const nominalSite = !amount && !!target.site?.coding?.code && Object.keys(target).length === 1 &&
-    action.args.length === 2 && object.role === AdviceArgumentRole.Object && object.span?.end === end;
+    action.args.length === 2 && (object.role === AdviceArgumentRole.Object || directSite) && object.span?.end === end;
   const dottedMeasured = !!measured && object?.role === AdviceArgumentRole.Object &&
     object.span !== undefined && selectedUnitPeriod(sign, amount!.unit, object.span.end, end);
   if (sign.type !== "head-complement-phrase" && !((reference || nominalSite || dottedMeasured) && sign.type === "instruction-sign") ||
@@ -10476,7 +10478,7 @@ export function selectsHoldCalendar(sign: HpsgConditionInput): boolean {
       selectedActionOrigin(hold.frame) !== selectedActionOrigin(action) ||
       action.args.length !== (localSite ? 3 : 2)) return false;
   const calendar = localSite ? action.args[2] : local;
-  return object.role === AdviceArgumentRole.Object && (localSite
+  return (object.role === AdviceArgumentRole.Object || nominalSite && directSite) && (localSite
     ? object.span !== undefined && object.span.end <= local.span!.start
     : object.span?.end === end || dottedMeasured) &&
     calendar.role === AdviceArgumentRole.Time &&
