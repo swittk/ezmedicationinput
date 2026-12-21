@@ -13787,6 +13787,7 @@ function groundedSentenceRegion(
   }
   let measuredEvents: ReturnType<typeof orderedRightOperands<HpsgClauseContext>> | undefined;
   let measuredProcedure = false, directionalEnd = -1;
+  let routedEnd: number | undefined;
   const witnessedLocal = complete?.sign?.span.start === start && complete.sign.span.end === end &&
     complete.sign.consumedTokenIndices.length === end - start;
   let anchored = !!signed || witnessedLocal, covered = start, witnessed = signed?.closed || witnessedLocal ? end : start,
@@ -14019,9 +14020,9 @@ function groundedSentenceRegion(
       if (requireIndependentSupport && i <= witnessed && (timing?.dayOfWeek?.length || localDayPredicate)) localDay = true;
       covered = Math.max(covered, sign.span.end);
       if (!requireIndependentSupport) continue;
-      // A cadence or a selected Time immediately following the measured
-      // Action can nominate it. The complete recipient must own that Time.
-      if (observeLocalProduct && locallyMeasured?.span.end === i && sign.span.end === end &&
+      // The measured Action can take its own Route before the Time.
+      // A nomination still needs the complete local reading.
+      if (observeLocalProduct && (locallyMeasured?.span.end === i || routedEnd === i) && sign.span.end === end &&
           (valence.temporal?.independentCadence || timing && selectedTimeDaughter(starts, sign)))
         observeLocalProduct("timed-dose");
       // An independent constituent is evidence only for its actual source.
@@ -14320,6 +14321,9 @@ function groundedSentenceRegion(
       }
       const route = sign.type === "route-sign" && head.route?.code && !head.route.productFormKey && head.route.sourceRange;
       const explicitRoute = route && route.start === tokens[i].sourceStart && route.end === tokens[sign.span.end - 1].sourceEnd;
+      // Competing route boundaries cannot nominate a unique Time.
+      if (explicitRoute && locallyMeasured?.span.end === i)
+        routedEnd = routedEnd === undefined || routedEnd === sign.span.end ? sign.span.end : -1;
       const signedEvent = signed?.tail?.event && signed.tail.event === cont.eventSelections?.[0]?.arguments;
       // The native adjunct already proved that this wording belongs to the preceding
       // administration. Offer the same local product as for an interior note;
@@ -16431,7 +16435,23 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
           !sign.synsem.head.schedule?.timingReference && selectedDirectiveClosure(sign).closed, candidates => {
         const initial = candidates[0]?.span;
         if (attachedWarnings) {
-          const best = unique(candidates);
+          let best = unique(candidates);
+          if (!best && initial && candidates.every(c => c.synsem.head.route?.sourceRanges?.length)) {
+            // A Route and a Time may attach in either order to the same
+            // measured Action. Rank the actual proofs, then require that
+            // reading to beat every distinct local meaning independently.
+            const reading = rank(candidates, initial.end, undefined, initial.start);
+            const binding = reading?.synsem.head.dose?.actionBinding;
+            if (!reading || !binding) return;
+            const owner = selectedActionOrigin(binding.frame), length = evidenceLength(reading);
+            const contenders = candidates.filter(other => {
+              const peer = other.synsem.head.dose?.actionBinding;
+              return other === reading || other.score !== reading.score || evidenceLength(other) !== length ||
+                !peer || peer.argument !== binding.argument || selectedActionOrigin(peer.frame) !== owner ||
+                !equalSynsemMeaning(reading.synsem, other.synsem);
+            });
+            if (contenders.length < candidates.length && unique(contenders) === reading) best = reading;
+          }
           return best && (signedScopes.has(best.span.start) || independentWarningRecipient(best))
             ? best : undefined;
         }

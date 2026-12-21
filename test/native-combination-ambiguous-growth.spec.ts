@@ -697,3 +697,42 @@ it("closes each timed dose with its own negative advice before joining independe
   }
   expect(run(parts, { instructionActionMap })).toEqual(custom);
 }, 30000);
+
+it("shares tied Route and Time proofs without moving a prohibition to another dose", () => {
+  const daily = { dose: "Take 1 tablet by mouth daily", amount: 1, frequency: 1, warning: "Do not drive", lemma: "drive" };
+  const morning = { ...daily, dose: "Take 2 tablets PO every morning", amount: 2, frequency: undefined,
+    warning: "Do not drink alcohol", lemma: "drink", anchors: [EventTiming.Morning] };
+  type Group = Omit<typeof daily, "frequency"> & { frequency?: number; anchors?: EventTiming[] };
+  const run = (groups: Group[], locale: "en" | "th") => {
+    const source = groups.map(g => g.dose + ". " + g.warning + ".").join(" ");
+    const work = observeStrategyWork(() => parseSig(source, { locale }));
+    const parsed = work.result;
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    expect(work.attempted.independentIntervalFold).toBe(2 * groups.length - 1);
+    for (const form of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+      const course = importCanonicalCourse(JSON.parse(JSON.stringify(form)));
+      expect(course.stages).toHaveLength(1);
+      const rows = course.stages[0].administrations;
+      expect(rows).toHaveLength(groups.length);
+      let from = 0;
+      for (const [i, g] of groups.entries()) {
+        const start = source.indexOf(g.warning, from), end = start + g.warning.length;
+        from = end;
+        expect(rows[i].amounts).toMatchObject([{ quantity: { value: g.amount, unit: "tab" } }]);
+        expect(rows[i].route?.coding?.[0]?.code).toBe("26643006");
+        const { provenance: _, ...actual } = rows[i].schedule!.recurrence!;
+        expect(actual).toEqual({ frequency: g.frequency, period: 1, periodUnit: "d", anchors: g.anchors });
+        expect(rows[i].syntax?.instructionGraph?.actions).toMatchObject([
+          { predicate: { lemma: g.lemma }, polarity: "negate", span: { start, end } }
+        ]);
+      }
+    }
+    return work.totalAttempted;
+  };
+  const single = run([daily], "en");
+  for (const count of [2, 3, 4, 8]) expect(run(Array(count).fill(daily), "en")).toBeLessThanOrEqual(count * single);
+  run([daily, morning, daily], "en");
+  const thai = { ...daily, dose: "รับประทาน 1 เม็ด ทางปาก วันละครั้ง", warning: "ห้ามขับรถ" };
+  run([thai, { ...thai, dose: "รับประทาน 2 เม็ด ทางปาก วันละ 2 ครั้ง", amount: 2, frequency: 2,
+    warning: "ห้ามดื่มสุรา", lemma: "drink" }, thai], "th");
+}, 30000);
