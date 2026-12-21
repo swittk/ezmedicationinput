@@ -20417,6 +20417,21 @@ function extendCore(
   scope: typeof composeAdjunct
 ): HpsgUtterance | undefined {
   if (!closedScopeNominal(adjunct)) return;
+  // The preceding sentence's headless Time cannot supply the
+  // administration of this independently guarded Repeat.
+  if (headSide === "right" && adjunct.synsem.head.schedule && !adjunct.synsem.head.dose &&
+      !adjunct.synsem.head.method && !adjunct.synsem.valence.instructionActions?.length &&
+      isSentenceBoundaryChar(context.state.input, phrase.tokens[0].sourceStart)) {
+    const synsem = phrase.synsem;
+    const scoped = synsem.valence.instructionConditionAntecedents;
+    const action = synsem.valence.instructionActions?.length === 1 && synsem.valence.instructionActions[0];
+    const condition = scoped?.length === 1 && scoped[0];
+    if (!synsem.head.dose && !synsem.head.schedule && !synsem.head.method &&
+        action && !action.args.length && affirmativeSequenceRepeat(action) && condition &&
+        condition.frames.length === 1 && selectedActionOrigin(condition.frames[0]) === selectedActionOrigin(action) &&
+        condition.targetStart === action.span.start && condition.targetEnd === action.span.end &&
+        condition.targetEnd <= condition.sourceStart) return undefined;
+  }
   const markedCalendar = headSide === "left" && markedRecipientCalendar(adjunct);
   const calendarAdjunct = headSide === "left" ? markedCalendar || unmarkedCalendarAdjunct(adjunct) : frontedCalendarWarning(adjunct);
   if (markedCalendar) {
@@ -33626,7 +33641,9 @@ function closedProcedureScopeReceipt(
     const target = left.stage === "scope-predicate" ? right : right.stage === "scope-predicate" ? left : undefined;
     // The native scope selected this original Action. Its alternate query view
     // can observe the very same daughter as an independent, amount-free member.
-    if (target?.stage === "scalar-source" && target.source.localProcedureScopeTarget ||
+    if (target?.stage === "scalar-source" && (target.source.localProcedureScopeTarget ||
+          target.source.kind === "scalar-unification" && target.source.postposedLocalProcedureScopeTarget &&
+            right.stage === "scope-predicate" && right.source.clinical && right.source.localPredicate && !right.source.marked) ||
         target?.stage === "independent-source" && target.source.members === 1 &&
           target.source.amountFree && !target.source.incoming && !target.source.terminal) return source;
   }
@@ -33642,7 +33659,7 @@ function closedProcedureScopeReceipt(
        right.stage === "scope-predicate" &&
         (left.stage === "procedure-program-observation" && source.members === left.source.members && completedProcedureScope(left.source) ||
          left.stage === "terminal-directive-observation" &&
-          (source.procedureCadence || left.positiveProcedure && source.members === 1 &&
+          (source.procedureCadence || (left.positiveProcedure || source.closedPostposedAdvice) && source.members === 1 &&
            source.type === "conditional-instruction-phrase" && right.source.structuredCondition)))) return source;
 }
 

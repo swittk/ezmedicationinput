@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatSig, importCanonicalCourse, parseSig, toFhirR5Dosages } from "../src";
+import { formatSig, importCanonicalCourse, nextDueDosesDetailed, parseSig, toFhirR5Dosages } from "../src";
 
 describe("separately authored directives with identical conditions", () => {
   it.each([
@@ -99,4 +99,19 @@ it("keeps a separately supplied translation on its selected occurrence", () => {
   expect(th.split("คำเตือนพิเศษ")).toHaveLength(2);
   expect(th.split("ถ้าปวดตา")).toHaveLength(3);
   expect(th.split("ถ้าจำเป็น")).toHaveLength(3);
+});
+
+
+it("does not schedule the earlier unresolved cadence on a separately authored guarded Repeat", () => {
+  const p = parseSig("Take 1 tablet daily. Repeat if pain persists every 6 hours. Repeat if dizziness persists.");
+  const from = "2027-01-01T00:00:00Z";
+  for (const view of [p.meta.canonical.course!, toFhirR5Dosages(p.fhir, p.course), p.fhirNext]) {
+    const due = nextDueDosesDetailed(structuredClone(view), { from, orderedAt: from, timeZone: "UTC", limit: 3 });
+    for (const hit of due) {
+      // An independently resolved standing dose may be recovered later.
+      // An unheaded interval may never create a new six-hour dose.
+      expect(hit.administration.amounts?.[0].quantity?.value).toBe(1);
+      expect(hit.administration.schedule?.recurrence?.periodUnit).toBe("d");
+    }
+  }
 });

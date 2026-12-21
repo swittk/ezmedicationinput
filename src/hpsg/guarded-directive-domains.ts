@@ -1682,6 +1682,8 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly repeatAlternative?: true;
   readonly repeatModifier?: number;
   /** Actual selected quantified Event can exactly close a Repeat's remaining Time. */
+  /** A whole unmeasured conventional advice Action with its own postfix predicate. */
+  readonly closedPostposedAdvice?: true;
   readonly measuredRepeatEvent?: {
     range: TextRange;
     continuation: NonNullable<ReturnType<typeof measuredRepeatEventContinuation>>;
@@ -7861,6 +7863,7 @@ export function composeScopePredicateConstraint(
   const roles = scalarScopeReceivingRoles(target);
   const postposedProcedure = !leftPredicate && target.kind === "scalar-unification" && target.postposedLocalProcedureScopeTarget;
   const nestedDirective = leftPredicate && nestedWithholdingTarget(target);
+
   // The preparation does not acquire generalized guard scope. Only the
   // following nonclinical indication can qualify its closed recipient.
   if (target.unmeasuredLimit && !predicate.conditionalIndication) return;
@@ -7961,9 +7964,22 @@ export function composeScopePredicateConstraint(
   if (nominalNeed) return guardedScalarDescriptor(retainLocalProcedureScope(
     procedureCadenceState(retainRegisteredFollowUp(retainIndependentAdvice(scoped, !!target.independentAdvice), !!target.followUp),
       target.procedureCadence!, target.localCalendarSlots)));
-  if (procedure) return guardedScalarDescriptor(retainLocalProcedureScope(
-    retainRegisteredFollowUp(retainIndependentAdvice(scoped, true), !!target.followUp)));
-  const received = retainRegisteredFollowUp(scoped, !!target.followUp);
+  if (procedure) {
+    const selected = retainRegisteredFollowUp(retainIndependentAdvice(scoped, true), !!target.followUp);
+    const local = postposedProcedure && predicate.clinical && predicate.localPredicate &&
+      !!predicate.structuredCondition && !predicate.marked && !predicate.leadingDelimiter &&
+      target.members === 1 && !(target.traits & SIGN_TRAIT_BITS.dose) && !target.signedNegative &&
+      !target.schedule && !target.prn && !target.route && !target.preparationBinding;
+    return guardedScalarDescriptor(retainLocalProcedureScope(local ? withClosedPostposedAdvice(selected) : selected));
+  }
+  let received = retainRegisteredFollowUp(scoped, !!target.followUp);
+  if (!leftPredicate && predicate.clinical && predicate.localPredicate && !!predicate.structuredCondition &&
+      !predicate.marked && !predicate.leadingDelimiter && (safety || target.followUp) && !target.signedNegative &&
+      target.members === 1 && !(target.traits & SIGN_TRAIT_BITS.dose) && !target.preparationBinding &&
+      !target.directiveScope && !target.schedule && !target.prn && !target.route && !target.cycle &&
+      target.pendingStart === undefined && target.pendingEnd === undefined) {
+    received = withClosedPostposedAdvice(received);
+  }
   // A fronted follow-up already exposes its original recipient/demand.
   // Only the newly closed postfix body needs the exposed local linker.
   if (!leftPredicate && (localFollowUp || directive && !!target.signedNegative && !!predicate.localPredicate) &&
@@ -7974,6 +7990,10 @@ export function composeScopePredicateConstraint(
     (!!target.independentAdvice || !!safety)), !!safety));
 }
 
+function withClosedPostposedAdvice(value: ScalarUnificationConstraint): ScalarUnificationConstraint {
+  const key = value.key + "|closed-postposed-advice";
+  return { ...value, key, countFreeKey: key, closedPostposedAdvice: true };
+}
 function retainLocalProcedureScope(value: ScalarUnificationConstraint): ScalarUnificationConstraint {
   const key = value.key + "|scoped-local-procedure";
   return { ...value, key, countFreeKey: key, localProcedureScope: true };
@@ -8910,6 +8930,19 @@ function repeatActionSource(sign: HpsgSign, context: HpsgClauseContext): ScalarU
   }
   // A closed elapsed point can select an occurrence ceiling. The
   // ceiling cannot independently license a cadence or second Amount.
+  // A new authored sentence with a closed clinical predicate can
+  // retain an undosed Repeat as advice. It has no cadence/Amount port.
+  if (!adjacent && !action.args.length && affirmativeSequenceRepeat(action) && !valence.prn &&
+      afterSentenceBoundary(context, sign.span.start) &&
+      intrinsicConditionCandidatesAt(context, sign.span.end).some(guard => {
+        const condition = guard.synsem.valence.instructionCondition;
+        const predicate = condition?.predicate;
+        return (guard.span.end === context.limit || afterSentenceBoundary(context, guard.span.end + 1)) &&
+          !condition?.prnReading && condition?.clinicalCondition?.kind === "state" &&
+          !!predicate && "coding" in predicate && !!predicate.coding?.code;
+      }))
+    return localProcedureRecipient(scalarConstraint(sign.type, signTraits(sign), false, false,
+      false, false, cont.clauseKind, 1, owned, false, sign.tokens.length, false), true);
   const elapsed = !valence.prn && closedElapsedRepeat(action, end);
   // A complete local event or an elapsed procedure Object can receive
   // its predicate without acquiring a medication occurrence limit.
@@ -10156,6 +10189,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             (receiving?.preparedNeedTarget ? PreparedNeedRole : 0) |
             (state.kind === "scalar-unification" ? signedMarkerRoles(state) : 0) |
             (independentScopeOperand(state) ? DirectiveConjunctLeft : 0) |
+            (state.kind === "guarded-scalar" && state.closedPostposedAdvice ? ScheduledDirectiveRecipient : 0) |
             (activityGovernor ? GovernedActivityRole : 0) |
             (state.kind === "scalar-unification" && state.postposedLocalProcedureScopeTarget ? NativeScopeRole : 0) | scalar | sparse.left | (state.administrationMeasure === "local" ? LocalMeasureDelimiter : 0) | (state.localProcedureAnchor || state.preparationActivity === "owner" || receivesTimedProcedureActivity(state) || receivesSignedProcedureActivity(state) || state.localNominalWarning ? LocalProcedureActivityRole : 0) | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose || unscheduledRepeatAnchor(state) ? RepeatAnchor : 0) | ((state.members === 1 || !state.members && state.scopeOwner) && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? ScheduledDirectiveRecipient : 0) | (pendingTime || state.procedureCadence === "owner" || state.procedureCadence === "indicated" || state.procedureCadence === "bound" && (state.independentAdvice || state.followUp) || signedAfterRoute ? SignedTimeScopeRole : 0) | signedRoute |
             (plain ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : marked ? DirectiveConjunctRight : 0),
@@ -10551,10 +10585,17 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         // A local Rinse selects its own medium and cadence; the standalone
         // qualitative instruction selects an Amount with no measure. Carry
         // each actual daughter's evidence, not a priority between them.
-        const result = existingSequence ? { ...body, sequencedDirective, key, countFreeKey: key } : body;
+        let result = existingSequence ? { ...body, sequencedDirective, key, countFreeKey: key } : body;
+        if (b.closedPostposedAdvice && sequencedDirective === "guarded" && measureDelimiter.implicit &&
+            afterSentenceBoundary(context, _split)) result = withClosedPostposedAdvice(result);
         return retainRegisteredFollowUp(cessationLink ? withTerminalCessation(result, cessationLink) :
           qualitative ? withQualitativeDoseInstruction(result, qualitative) : result, !!b.followUp);
       }
+      // The delimiter has already selected the second independently
+      // guarded advice occurrence. Neither scope belongs to its peer.
+      if (start === 0 && a.kind === "guarded-scalar" && a.closedPostposedAdvice && b.kind === "scalar-unification" &&
+          b.sequencedDirective === "guarded" && b.closedPostposedAdvice)
+        return closedScopedProcedurePair(a, b);
       const qualifiedConjunct = b.kind === "scalar-unification" && markedQualitativeConjunct(b);
       const qualitativePeer = b.kind === "scalar-unification" && (qualifiedConjunct || markedQualitativeSequence(b));
       // A locally selected clinical indication can also close the earlier
