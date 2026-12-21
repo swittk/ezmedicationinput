@@ -215,6 +215,8 @@ export interface HpsgClauseContext extends HpsgChartContext {
     closedProcedureCover?: boolean;
     /** Original warning owners supplied only to their measured-Event fold. */
     groundedSignedObjects?: ReadonlySet<AdviceFrame>;
+    /** Starts of closed warnings in the current measured recipient fold. */
+    dependentWarningStarts?: ReadonlySet<number>;
     /** Bare Site daughters already discharged by their unique full Action. */
     localProcedureSites?: Set<HpsgSign>;
     /** A measured preparation still needs its own Destination as a Site. */

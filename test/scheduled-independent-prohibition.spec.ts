@@ -46,3 +46,17 @@ it("keeps a conditional follow-up after the warning with the one prescribed dose
     { kind: "if", toActionIndex: 1, condition: { text: "dizzy" } }
   ]);
 });
+
+it("preserves separate negative advice groups when there is no medication recipient", () => {
+  const parsed = parseSig("Do not drive. Do not drink alcohol. Do not crush. Do not chew.");
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  const rows = parsed.meta.canonical.course!.stages.flatMap(stage => stage.administrations);
+  expect(rows).toHaveLength(2);
+  for (const [i, verbs] of [["drive", "drink"], ["crush", "chew"]].entries()) {
+    expect(rows[i].amounts).toBeUndefined();
+    expect(rows[i].schedule).toBeUndefined();
+    expect(rows[i].syntax?.instructionGraph?.actions).toMatchObject(
+      verbs.map(lemma => ({ predicate: { lemma }, polarity: "negate" }))
+    );
+  }
+});

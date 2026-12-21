@@ -614,7 +614,8 @@ it.each([
 
 it("closes each timed dose with its own negative advice before joining independent sentences", () => {
   const drive = getMedicationInstructionAction("drive")!;
-  const driving = { text: "Do not drive", lemma: "drive" };
+  type Warning = { text: string; lemma: string; hours?: number };
+  const driving: Warning = { text: "Do not drive", lemma: "drive" };
   const alcohol = { text: "Do not drink alcohol", lemma: "drink" };
   const ordinary = { dose: "Take 1 tablet daily", warnings: [driving], amount: 1, frequency: 1 };
   const twice = { dose: "Take 2 tablets twice daily", warnings: [alcohol], amount: 2, frequency: 2 };
@@ -637,10 +638,12 @@ it("closes each timed dose with its own negative advice before joining independe
       for (const [i, { amount, frequency, warnings }] of parts.entries()) {
         expect(rows[i].amounts).toMatchObject([{ quantity: { value: amount, unit: "tab" } }]);
         expect(rows[i].schedule?.recurrence).toMatchObject({ frequency, period: 1, periodUnit: "d" });
-        expect(rows[i].syntax?.instructionGraph?.actions).toMatchObject(warnings.map(({ text, lemma }) => {
+        expect(rows[i].syntax?.instructionGraph?.actions).toMatchObject(warnings.map(({ text, lemma, hours }) => {
           const start = source.indexOf(text, from), end = start + text.length;
           from = end;
-          return { predicate: { lemma }, polarity: "negate", span: { start, end } };
+          const duration = hours && { role: "duration", relation: "for", quantity: { value: hours, unit: "h" } };
+          return { predicate: { lemma }, polarity: "negate", span: { start, end },
+            ...(duration ? { args: [duration] } : {}) };
         }));
       }
     }
@@ -651,10 +654,14 @@ it("closes each timed dose with its own negative advice before joining independe
     return observed.attempted;
   };
   const both = { ...ordinary, warnings: [driving, alcohol] };
+  const timed = { ...ordinary, warnings: [{ ...driving, text: "Do not drive for 8 hours", hours: 8 }] };
   for (const count of [1, 2, 3, 4, 8]) {
     run(Array(count).fill(ordinary));
     run(Array(count).fill(both));
+    run(Array(count).fill(timed));
   }
+  run([timed, { ...twice, warnings: [{ ...driving, text: "Do not drive for 4 hours", hours: 4 }] }, timed]);
+  run([{ ...ordinary, warnings: Array.from({ length: 8 }, () => [driving, alcohol]).flat() }]);
   run([ordinary, twice, ordinary]);
   run([both, { ...twice, warnings: [{ text: "Do not crush", lemma: "crush" },
     { text: "Do not chew", lemma: "chew" }, alcohol] }, ordinary]);
@@ -662,6 +669,8 @@ it("closes each timed dose with its own negative advice before joining independe
   const thai = { ...ordinary, dose: "รับประทาน 1 เม็ด วันละครั้ง", warnings: [thaiDrive] };
   const thaiTwice = { ...twice, dose: "รับประทาน 2 เม็ด วันละ 2 ครั้ง", warnings: [thaiDrive] };
   run([thai, thaiTwice], { locale: "th" });
+  const timedThai = { ...thai, warnings: [{ ...thaiDrive, text: "ห้ามขับรถเป็นเวลา 8 ชั่วโมง", hours: 8 }] };
+  run([timedThai, thaiTwice, timedThai], { locale: "th" });
   run([thai, { ...thaiTwice, warnings: [thaiDrive, { text: "ห้ามดื่มสุรา", lemma: "drink" }] }, thai],
     { locale: "th" });
 

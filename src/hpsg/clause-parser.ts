@@ -14855,7 +14855,8 @@ function signedSentenceTail(context: HpsgClauseContext, starts: LexicalBoundarie
  * independent boundary. It proposes local demand, not an interpretation:
  * original packed Work must return every signed owner, Amount and link. */
 function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number,
-  plan: () => ReturnType<typeof orderedRightOperands<HpsgClauseContext>>, boundary?: HpsgSign, guard?: HpsgSign) {
+  plan: () => ReturnType<typeof orderedRightOperands<HpsgClauseContext>>, boundary?: HpsgSign,
+  scope: "unpositioned" | "attached" = "unpositioned", guard?: HpsgSign) {
   // Reuse the actual independently closed delimiter selected for the
   // product. An unselected sequence marker is not such a boundary.
   if (boundary?.span.end !== start && !beginsIndependentDirective(context, start)) return;
@@ -14914,7 +14915,7 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
         !closedSignedSentenceMember(sign.synsem, span, context, boundary)) continue;
     const action = sign.synsem.valence.instructionActions[0], time = action.args[action.args.length - 1];
     const cadence = !!time?.authoredPhrase && isCadenceArgument(time) && time.span?.end === action.span.end;
-    if (!cadence && !independentWarnings(sign.synsem, true)) continue;
+    if (!cadence && !independentWarnings(sign.synsem, scope)) continue;
     if (lexical && !equalStructuredValues(lexical.synsem, sign.synsem)) return;
     if (!lexical || lexical.score < sign.score) {
       lexical = sign;
@@ -15622,10 +15623,11 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     }
     const boundary = coordinate ? undefined : cuts[i - 1];
     const scopedGroup = !coordinate ? licensedLocalScopeProduct(context, starts, start, end, localSignedPlan) : undefined;
-    const bare = !scopedGroup ? localSignedSentence(context, starts, start, end, localSignedPlan, boundary) : undefined;
+    const bare = !scopedGroup ? localSignedSentence(context, starts, start, end, localSignedPlan, boundary,
+      boundary && scopes[0]?.timedDose ? "attached" : "unpositioned") : undefined;
     const source = !scopedGroup && !bare && !coordinate
       ? guardedSentenceSource(starts, start, end, (from, to, marker, guard) => {
-        const signed = localSignedSentence(context, starts, from, to, localSignedPlan, marker, guard);
+        const signed = localSignedSentence(context, starts, from, to, localSignedPlan, marker, "unpositioned", guard);
         // A guarded medication reference still selects a prior administration.
         // It cannot certify a self-contained warning sentence.
         if (signed?.members.some(frame => frame.predicate.semanticClass === "administration")) return;
@@ -16331,17 +16333,22 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
           ? MARKED_ADJUNCT_RULE : UTTERANCE_RULE;
         let made: HpsgSign | undefined;
         const prior = groundedSignedSentences.get(context);
-        if (!groundedObjects && !signedRun && !prior) made = registeredNativeDaughter(relation, context, left, right);
+        const dependents = attachedWarnings && right.synsem.cont.utterance?.pending && dependentStarts.has(left.span.start)
+          ? dependentStarts : undefined;
+        if (!groundedObjects && !signedRun && !prior && !dependents) made = registeredNativeDaughter(relation, context, left, right);
         else {
           // The actual sentence operands certify the receiving port only
           // during this registered application, never for another join.
           const cache = context.clinicalCache, priorObjects = cache.groundedSignedObjects;
+          const priorDependents = cache.dependentWarningStarts;
+          cache.dependentWarningStarts = dependents;
           cache.groundedSignedObjects = groundedObjects;
           if (signedRun) groundedSignedSentences.set(context, signedRun);
           else groundedSignedSentences.delete(context);
           try {
             made = registeredNativeDaughter(relation, context, left, right);
           } finally {
+            cache.dependentWarningStarts = priorDependents;
             cache.groundedSignedObjects = priorObjects;
             if (prior) groundedSignedSentences.set(context, prior);
             else if (signedRun) groundedSignedSentences.delete(context);

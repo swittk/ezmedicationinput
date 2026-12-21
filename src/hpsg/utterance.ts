@@ -2745,7 +2745,7 @@ function groundedSignedObject(synsem: HpsgSynsem, context: HpsgClauseContext): b
   const owners = context.clinicalCache.groundedSignedObjects;
   const actions = synsem.valence.instructionActions;
   return !!owners && actions?.length === 1 && owners.has(selectedActionOrigin(actions[0])) &&
-    independentWarnings(synsem, true);
+    independentWarnings(synsem, "unpositioned");
 }
 
 function signedSentenceOperand(sign: HpsgSign, context: HpsgClauseContext): boolean {
@@ -17338,10 +17338,14 @@ function join(
     successor.synsem.valence.instructionActions?.length === 1 &&
     successor.synsem.valence.instructionActions[0].predicate.semanticClass === "observe" &&
     successor.synsem.valence.instructionActions[0].args.some(isCadenceArgument);
-  // The closed guard already licenses its warning Action. Transfer that
-  // selected adjunct to the actual preceding course instead of trying to
-  // inherit its Dose as an elliptical Event or create a later dose phase.
-  if (connector && medication && predecessor === a.members[a.members.length - 1] &&
+  // Two warning subtrees in one measured interval must remain one
+  // attachable member. A standalone run has no such recipient.
+  const dependents = context.clinicalCache.dependentWarningStarts;
+  const linkedWarnings = dependents && connector && a.members.length === 1 && b.members.length === 1 &&
+    dependents.has(left.span.start) && dependents.has(connector.span.end);
+  // Keep the selected warning on its host without inheriting a Dose as
+  // an elliptical Event or introducing another dose phase.
+  if (connector && (medication || linkedWarnings) && predecessor === a.members[a.members.length - 1] &&
       !predecessor.choice && !successor.choice && independentClosedWarningBody(connector, right, context)) {
     const previous = memberSigns.get(predecessor), warning = memberSigns.get(successor);
     if (previous && warning) {
@@ -17351,8 +17355,8 @@ function join(
       // Pass that target into ordinary scope composition with its warning.
       const hold = pendingConditionalTarget(successor.synsem);
       const target = hold?.conditionTarget;
-      const applies = a.members.length === 1 && target?.dose && !target.members && !target.durationBounded && !predecessor.synsem.cont.clinicalAdjunct?.condition &&
-        sameScalarTargetDose(target.dose, medication) === true && eventCalendarTargetMatches(target, predecessor, false, successor.synsem);
+      const applies = medication && a.members.length === 1 && target?.dose && !target.members && !target.durationBounded &&
+        !predecessor.synsem.cont.clinicalAdjunct?.condition && sameScalarTargetDose(target.dose, medication) === true && eventCalendarTargetMatches(target, predecessor, false, successor.synsem);
       const attached = marked && composeSharedAdjunct(base, marked, context, "left", applies ? [target] : undefined);
       if (attached && closed(attached) && attached.synsem.head.dose === medication &&
           attached.synsem.head.schedule === predecessor.synsem.head.schedule &&
@@ -17360,7 +17364,7 @@ function join(
         const members = a.members.slice();
         // An entire local warning group extends this member through its
         // last attached Action, just as each separate marked adjunct does.
-        const local = b.members.length === 1 && b.adjuncts?.length && independentWarnings(successor.synsem, true)
+        const local = b.members.length === 1 && b.adjuncts?.length && independentWarnings(successor.synsem, "attached")
           ? { ...predecessor, sourceRange: { start: predecessor.sourceRange.start, end: successor.sourceRange.end } }
           : predecessor;
         members[members.length - 1] = changedMember(local, attached.synsem, attached);
@@ -21482,18 +21486,23 @@ function pendingSlots(link: NonNullable<HpsgUtterance["pending"]>): number {
   return UtteranceRole.BeforeCalendar | (link.kind === "coordination" ? UtteranceRole.BeforeConjunction :
     link.implicit ? 0 : UtteranceRole.BeforeSequence);
 }
-/** Only complete negative instructions with no measured argument can
- * share an implicit delimiter. An independent unpositioned sentence must
- * also have no authored scope for a receiving Action. */
-export function independentWarnings({ head, valence, cont }: HpsgSynsem, unpositioned = false): boolean {
+/** Complete negative instructions may share an implicit delimiter. A
+ * standalone warning cannot supply scope to another Action. Only a warning
+ * with a measured recipient can keep its own final elapsed Duration here. */
+export function independentWarnings({ head, valence, cont }: HpsgSynsem, scope?: "unpositioned" | "attached"): boolean {
   const actions = valence.instructionActions;
   if (head.method || head.dose || head.schedule || valence.site || valence.prn ||
       cont.guard || cont.condition || valence.instructionCondition || !actions?.length) return false;
   for (const action of actions) {
     if (action.force !== AdviceForce.Warning || action.polarity !== AdvicePolarity.Negate || action.modality) return false;
-    for (const arg of action.args)
-      if (arg.quantity || unpositioned && (arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Duration ||
+    for (const arg of action.args) {
+      // A final elapsed Duration selected by the negative Action measures
+      // that warning alone. It cannot supply an Amount or time the dose.
+      if (scope === "attached" && arg.role === AdviceArgumentRole.Duration && arg.relation === AdviceRelation.For &&
+          arg.span?.end === action.span.end && arg.span.start >= action.span.start) continue;
+      if (arg.quantity || scope && (arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Duration ||
           arg.role === AdviceArgumentRole.Condition || arg.role === AdviceArgumentRole.Amount)) return false;
+    }
   }
   return true;
 }
