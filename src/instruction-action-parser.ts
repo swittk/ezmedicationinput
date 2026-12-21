@@ -9282,7 +9282,13 @@ export function instructionActionLexicalCandidates(
         if (/\d/u.test(parts[i].original)) return false;
     }
     const end = explicitDoseLexicalEnd(parts, start, options);
-    return end !== undefined && end < parts.length && !!cadenceBoundaryNominalAt({ tokens: parts, options }, end);
+    if (end === undefined || end >= parts.length) return false;
+    if (cadenceBoundaryNominalAt({ tokens: parts, options }, end) || isExplicitPrnClauseLead(parts, end)) return true;
+    // A dose may name its event before or instead of a cadence.
+    let event = end;
+    while (event < end + 2 && event < parts.length - 1 &&
+        (actionArgumentRelation(key(parts[event])) || INSTRUCTION_NOMINAL_ARTICLES.has(key(parts[event])))) event++;
+    return EVENT_TIMING_TOKENS[key(parts[event])] !== undefined;
   }
   function argumentStops(withDates: boolean): Int32Array {
     const previous = withDates ? dateStops : rawStops;

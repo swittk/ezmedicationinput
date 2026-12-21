@@ -14,6 +14,12 @@ describe("a comma-listed measured cadence after an instruction", () => {
   it.each([
     "1 tab bid, do not chew, 2 tab daily",
     "1 tab bid, do not chew, and 2 tab daily",
+    "1 tab bid, do not chew, 2 tab at bedtime",
+    "1 tab bid, do not drive, 2 tab in the morning",
+    "1 tab bid, do not chew, 2 tab hs",
+    "1 tab bid, do not chew, 2 tab after meals",
+    "1 tab bid, do not chew, 2 tab prn pain",
+    "1 tab bid, do not chew and 2 tab at bedtime daily",
     "1 tab bid, do not drive, or 2 tab daily",
     "1 tab bid, do not drive and 2 tab daily",
     "1 tab bid, do not drive, 2 tab daily",
