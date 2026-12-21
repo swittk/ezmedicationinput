@@ -1740,10 +1740,22 @@ function scalarPreparationRecipient(synsem: HpsgSynsem): AdviceFrame | undefined
     if (selectedActionOrigin(directives[index].frame) !== selectedActionOrigin(actions[index]) ||
         actions[index].force !== AdviceForce.Sequence || actions[index].polarity || actions[index].modality) return;
   const links = synsem.valence.instructionCoordinations;
-  if (links?.length !== 1 || links[0].implicit || links[0].coordination !== "conjunction" ||
-      selectedActionOrigin(links[0].left) !== selectedActionOrigin(actions[0]) ||
-      selectedActionOrigin(links[0].right) !== selectedActionOrigin(actions[1])) return;
-  return actions[1];
+  if (links?.length === 1 && !links[0].implicit && links[0].coordination === "conjunction" &&
+      selectedActionOrigin(links[0].left) === selectedActionOrigin(actions[0]) &&
+      selectedActionOrigin(links[0].right) === selectedActionOrigin(actions[1])) return actions[1];
+  if (links?.length || synsem.head.schedule || actions[1].args.length) return;
+  // A closed bare use receives its own prepared Amount through the
+  // selected ordered link. Neither its Actions nor the link are a cadence.
+  const relations = synsem.cont.instructionRelations;
+  const relation = relations?.length === 1 && relations[0];
+  if (relation && relation.kind === AdviceRelation.Then && relation.sourceRange &&
+      relation.from.action && relation.to.action &&
+      selectedActionOrigin(relation.from.action) === selectedActionOrigin(actions[0]) &&
+      selectedActionOrigin(relation.to.action) === selectedActionOrigin(actions[1]) &&
+      relation.from.sourceRange?.end === actions[0].span.end &&
+      relation.to.sourceRange?.start === actions[1].span.start &&
+      actions[0].span.end <= relation.sourceRange.start && relation.sourceRange.end <= actions[1].span.start)
+    return actions[1];
 }
 
 /** A measured, registered Activity supplies a Time argument, not an
@@ -3120,6 +3132,9 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   const measureDelimiter = !guarded && sign.type === "head-marker-phrase" &&
     (localAdministrationMeasureDelimiter(sign, true) ? "trailing-marker" :
       localAdministrationMeasureDelimiter(sign, false) ? "marked" : undefined);
+  const binding = localScalarActionBinding(sign);
+  const prepared = binding?.preparation ? scalarPreparationRecipient(sign.synsem) : undefined;
+  const orderedPreparation = !!prepared && sign.type === "procedure-sequence-phrase" && !valence.instructionCoordinations?.length;
   const owned = scalarSourceOwned(sign, true);
   if (owned === undefined ||
       !onlyProcedureFields(head, ["method", "route", "dose", "schedule"]) ||
@@ -3128,7 +3143,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       : ["site", "prn", "temporal", "instructionActions", "instructionDirectives", "instructionAmounts", "instructionWithholding", "instructionCoordinations", "instructions", ...(presentation ? ["patientInstruction"] : []), ...(unmeasuredManner || measuredManner ? ["instructionManners"] : []), ...(hasFrontedPhase || selectedElapsedStart(sign.synsem, "scalar") ? ["relativeInterval"] : []), ...(measuredFollowUp ? ["instructionReferences"] : [])]) ||
       !onlyProcedureFields(cont, guarded
         ? ["clauseKind", "coordinationMarker", "eventSyntax", "eventSelections", "scopeClosed", ...(clinical ? ["clinicalAdjunct"] : [])]
-        : ["clauseKind", "coordinationMarker", "eventSyntax", "eventSelections", ...(measureDelimiter ? ["instructionRelationMarkers"] : []), ...(calendarExclusion ? ["clinicalAdjunct"] : [])]) ||
+        : ["clauseKind", "coordinationMarker", "eventSyntax", "eventSelections", ...(measureDelimiter ? ["instructionRelationMarkers"] : []), ...(orderedPreparation ? ["instructionRelations"] : []), ...(calendarExclusion ? ["clinicalAdjunct"] : [])]) ||
       nonlocal && !onlyProcedureFields(nonlocal, []) ||
       head.dose?.attachmentClass === "procedure" && !measuredFollowUp || head.route?.attachmentClass === "procedure" && !objectRoute ||
       head.schedule?.attachmentClass === "procedure" && !unownedActivity && !measuredClockBounds ||
@@ -3143,8 +3158,6 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
         : !guard.prnReading?.enabled || guard.clinicalGuard)) return;
   }
   const method = head.method, actions = valence.instructionActions, directives = valence.instructionDirectives;
-  const binding = localScalarActionBinding(sign);
-  const prepared = binding?.preparation ? scalarPreparationRecipient(sign.synsem) : undefined;
   // selectedMethodScopePair promotes the procedural Method when its own
   // Action selects the Amount. Keep that original Method on the same
   // local owner through independent cadence and directional clocks.

@@ -22,7 +22,7 @@ import { completeWithholdingSign } from "../withholding-source";
 import { isCadenceArgument, isLocalRepeatEvent } from "../cadence-argument";
 import { exactSourceTokenIndex } from "../source-ranges";
 import { countedProcedureObject, durationArgumentAt, nativeDeclaredMaterial, negativeLocativeAt, preposedActionDaughters, referenceClockNominal, repeatPositionTail } from "../../instruction-action-parser";
-import { actionArgumentsAt, soleActionArgumentOwner, selectedActionDose, selectedActionValenceAt, widerResultValence } from "../procedural-context";
+import { actionArgumentsAt, soleActionArgumentOwner, selectedActionDose, selectedActionValenceAt, terminalPreparedUse, widerResultValence } from "../procedural-context";
 import { MEDICATION_PURPOSE_RULE, medicationPurposeEnd, prnAt, prnNominalOwnsUnresolvedToken } from "./prn-rules";
 import { directArticleSite, selectedAnchoredSites, bareSiteHasSign, siteModifierHasSign, siteRelativeHasSign, siteLexicalRule } from "./site-rules";
 import { isAccompanimentClauseBoundary, isExplicitPrnClauseLead } from "../../event-timing-expression";
@@ -3042,6 +3042,10 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       // separate lexical owners. An independent advice row beginning at the
       // marker would claim it without carrying the sequence relationship.
       const measured = next && selectedActionValenceAt(context, next.sourceStart, next.sourceEnd);
+      // The exact terminal bare Method can be the selected consumer of
+      // its preceding prepared Amount. Keep the explicit sequence marker
+      // separate rather than fold both daughters into unsupported prose.
+      if (terminalPreparedUse(context, start, cursor + 1)) return [];
       if (next && measured && measured.frame.span.start === next.sourceStart &&
           measured.dose?.attachmentClass === "administration" && measured.dose.actionBinding) return [];
       if (nextAction?.procedural || selected && frameActionDefinition(selected, context.options)?.procedural) {

@@ -28273,6 +28273,14 @@ function currentScalarSource(sign: HpsgSign, context?: HpsgClauseContext): Utter
     (scalarScopeConstraint(sign, context?.options, context) ??
       (!independentActionConstraint(sign) ? selectedMaterialActivityAnchor(sign) : undefined));
   if (source?.kind === "scope-predicate") return { stage: "scope-predicate", source, receiving: scalarScopeReceivingRead(sign) };
+  // The registered ordered preparation/use has two Actions but only one
+  // closed Amount. Keep its ordinary administration receipt available to
+  // an exterior phase link without supplying a schedule for that Amount.
+  if (context && source?.kind === "scalar-unification" && source.preparationBinding &&
+      source.members === 2 && source.type === "procedure-sequence-phrase" && !source.schedule) {
+    const receiving = scalarAdministrationRead(context, sign, false, true);
+    if (receiving) return { stage: "scalar-source", source, receiving, memberRead: procedureMemberRead(sign.synsem) };
+  }
   const scalar = scalarProcedureSource(source);
   if (scalar && context) {
     const material = measuredMaterialReceiving(context, scalar, sign.span.start, sign.span.end);

@@ -121,7 +121,7 @@ import {
   conditionLexicalRule, crossesGuardedAction,
   selectedWithholdingDaughter, completeWithholdingCalendar, postposedLimitWeekday
 } from "./rules/condition-rules";
-import { actionValencesEndingAtHead, framesStartingAt, prepareInstructionCandidates } from "./procedural-context";
+import { actionValencesEndingAtHead, framesStartingAt, prepareInstructionCandidates, terminalPreparedUse } from "./procedural-context";
 import { bareSiteLexicalRule, siteLexicalRule } from "./rules/site-rules";
 import {
   connectorLexicalRule,
@@ -22989,6 +22989,33 @@ function ownsMeasuredWorkflowTail(left: HpsgSign, right: HpsgSign): boolean {
   return false;
 }
 
+/** The original sequence link can bind a complete prepared Amount to
+ * its own bare consuming Method. Neither seed opens a timed administration. */
+function adjacentPreparedUseDaughters(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign): boolean {
+  const { head, cont } = left.synsem, binding = head.dose?.actionBinding;
+  if (!binding?.preparation || binding.administration || head.method || head.schedule) return false;
+  const following = right.type === "connector-sign" ? right : left;
+  const links = following.synsem.cont.instructionRelationMarkers;
+  const link = links?.length === 1 && links[0];
+  if (!link || link.implicit || link.kind !== AdviceRelation.Then ||
+      link.sourceRange.start < binding.frame.span.end ||
+      link.sourceRange.end !== following.tokens[following.tokens.length - 1].sourceEnd) return false;
+  const linkStart = following === right ? right.span.start : exactSourceTokenIndex(context.tokens, "starts", link.sourceRange.start);
+  const proof = terminalPreparedUse(context, linkStart, following === right ? right.span.end : right.span.start);
+  if (!proof || proof.preparation !== selectedActionOrigin(binding.frame)) return false;
+  if (following === right)
+    return link.sourceRange.start === right.tokens[0].sourceStart && !cont.coordinationMarker &&
+      !cont.instructionRelationMarkers?.length && binding.frame.span.end === left.tokens[left.tokens.length - 1].sourceEnd;
+  if (left.type !== "head-marker-phrase" || left.construction?.headSide !== "left" || right.type !== "method-sign") return false;
+  const { head: recipient, valence, cont: rightContent } = right.synsem;
+  const method = recipient.method, actions = valence.instructionActions;
+  const action = actions?.length === 1 && actions[0];
+  return !!action && !!method?.sourceRange && method.headClass === "administration" && !recipient.dose && !recipient.schedule &&
+    !rightContent.instructionRelationMarkers?.length && !rightContent.coordinationMarker && !action.args.length &&
+    action.span.start === right.tokens[0].sourceStart && action.span.end === right.tokens[right.tokens.length - 1].sourceEnd &&
+    selectedActionOrigin(action) === proof.recipient && selectedActionOwnsMethod(action, method);
+}
+
 /** Publish the actual head with its intervening complement so the
  * elapsed-complement rule can receive its own Duration nominal. */
 function ownsAdjacentElapsedComplement(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign): boolean {
@@ -23311,7 +23338,7 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
     // coordinated times, then one meal or event adjunct after them.
     seed(context, left, right, acceptMother): HpsgSign | undefined {
       if (left.span.end !== right.span.start) return;
-      if (ownsAdjacentMeasuredNominal(left, right) || ownsMeasuredWorkflowTail(left, right))
+      if (ownsAdjacentMeasuredNominal(left, right) || ownsMeasuredWorkflowTail(left, right) || adjacentPreparedUseDaughters(context, left, right))
         return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
       if (selectedCourseEventDaughters(context, left, right))
         return registeredNativeDaughter(courseEventReceiver(right), context, left, right, acceptMother);

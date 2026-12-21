@@ -1,3 +1,4 @@
+import { selectedActionOrigin } from "../action-origin";
 import { isClockTimeArgument } from "../action-complements";
 import { boundedRepeatActivity, dependentRepeatLimit } from "./cadence-argument";
 import { intrinsicActionDirective, registerActionLexicalValence } from "./action-binding";
@@ -20,6 +21,8 @@ import { clinicalDurationAt, isPunctuation, normalizeTokenLower, parseClockToken
 import { precedingMedicationAmountEnd } from "./quantity-lexicon";
 import { precedingConditionHead, conditionalDirectiveBoundaryAt, guardHasMeasurement, hasFrontedInstructionCondition, sharedNegativeActionGroupStart } from "./constructions";
 import { LexKind } from "../lexer/token-types";
+import { isSentenceBoundaryChar } from "../lexer/surface";
+import { exactSourceTokenIndex } from "./source-ranges";
 import { INSTRUCTION_LEADING_SEPARATORS, LIST_SEPARATORS, FREQUENCY_SIMPLE_WORDS_DATA, MEAL_TIMING_BY_RELATION, MAXIMUM_COUNT_LEAD_FIRST_TOKENS, coordinationConnectorKind } from "./lexical-classes";
 import { explicitDoseLexicalEnd, contextualDoseLexicalEnd, explicitRouteEnd } from "./rules/core-rules";
 import { cadenceNominalEnd, weekdayNominalAt, isScheduleLead, cycleSchedulesForContext } from "./rules/timing-rules";
@@ -291,6 +294,40 @@ export function actionValencesEndingAtSource(context: HpsgClauseContext, end: nu
     }
   }
   return index.get(end) ?? [];
+}
+
+/** A final bare Method and a uniquely authored adjacent prepared Amount
+ * expose the existing local transfer. This supplies no timing or scope. */
+export function terminalPreparedUse(context: HpsgClauseContext, linkStart: number,
+  recipientStart: number): { preparation: AdviceFrame; recipient: AdviceFrame } | undefined {
+  const beforeLink = context.tokens[linkStart - 1], first = context.tokens[recipientStart];
+  if (!beforeLink || !first || linkStart >= recipientStart || recipientStart >= context.limit) return;
+  let recipient: AdviceFrame | undefined;
+  for (const selected of coveringActionValences(context, first.sourceStart, first.sourceEnd)) {
+    const frame = selected.frame;
+    if (frame.span.start !== first.sourceStart) continue;
+    if (selected.attachmentClass !== "administration" || !selected.definition?.administrationMethod?.code ||
+        frame.force !== AdviceForce.Sequence || frame.polarity || frame.modality || frame.args.length || selected.dose) return;
+    const end = exactSourceTokenIndex(context.tokens, "ends", frame.span.end) + 1;
+    const boundary = context.tokens[end];
+    if (end <= recipientStart || end > context.limit || end < context.limit &&
+        (!boundary || !isSentenceBoundaryChar(context.state.input, boundary.sourceStart))) return;
+    const origin = selectedActionOrigin(frame);
+    if (recipient && recipient !== origin) return;
+    recipient = origin;
+  }
+  if (!recipient) return;
+  let preparation: AdviceFrame | undefined;
+  for (const source of actionValencesEndingAtSource(context, beforeLink.sourceEnd)) {
+    const amount = source.dose?.actionBinding, frame = source.frame;
+    if (!amount?.preparation || amount.administration || !amount.argument.quantity ||
+        selectedActionOrigin(amount.frame) !== selectedActionOrigin(frame) ||
+        frame.force !== AdviceForce.Sequence || frame.polarity || frame.modality) return;
+    const origin = selectedActionOrigin(frame);
+    if (preparation && preparation !== origin) return;
+    preparation = origin;
+  }
+  return preparation && { preparation, recipient };
 }
 
 /** A shorter lexical reading can share a head end with a compound.
