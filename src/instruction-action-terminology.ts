@@ -8,6 +8,7 @@ import { isMedicationDosageFormConcept } from "./instruction-concept-terminology
 import {
   AdviceArgument,
   AdviceArgumentRole,
+  AdviceRelation,
   AdviceFrame,
   CanonicalMethodExpr,
   FhirCoding,
@@ -53,6 +54,21 @@ export function isMedicationWithholdingHeadCandidate(
     negated && (definition.primaryAdministrationHead || definition.definesDose && definition.administrationMethod)));
 }
 
+/** A condition-capable physical retention head may instead select
+ * a brief local maneuver. A sole seconds Duration has no medication
+ * target. Longer or targeted holds use their original scope rules. */
+export function briefPhysicalRetentionDuration(
+  definition: MedicationInstructionActionDefinition,
+  args: readonly AdviceArgument[]
+): AdviceArgument | undefined {
+  if (definition.semanticClass !== "retain" || definition.argumentParser !== "object-duration" ||
+      definition.argumentParserConfig?.medicationConditionEffect !== "withhold" || args.length !== 1) return;
+  const duration = args[0], quantity = duration.quantity;
+  if (duration.role === AdviceArgumentRole.Duration && duration.span &&
+      (!duration.relation || duration.relation === AdviceRelation.For) && quantity?.unit === FhirPeriodUnit.Second &&
+      typeof quantity.value === "number" && quantity.value > 0 && !quantity.range && !quantity.comparator) return duration;
+}
+
 /** The selected nominal owns the medication/physical distinction. Unknown
  * qualifiers still require the condition grammar's source proof; a complete
  * physical noun cannot become a dose merely because its name is also a unit. */
@@ -62,7 +78,7 @@ export function medicationInstructionActionTypedWithholdingTarget(
   prohibitedAdministration = false
 ): boolean | undefined {
   const effect = prohibitedAdministration ? "withhold" : definition.argumentParserConfig?.medicationConditionEffect;
-  if (!effect) return false;
+  if (!effect || !prohibitedAdministration && briefPhysicalRetentionDuration(definition, args)) return false;
   let medication = false;
   for (const argument of args) {
     if (!argument.relation && argument.role === AdviceArgumentRole.Amount && argument.quantity &&

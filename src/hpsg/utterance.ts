@@ -28147,6 +28147,14 @@ function measuredProcedureHead(source: ScalarUnificationConstraint | GuardedScal
     source.pendingStart === undefined && source.pendingEnd === undefined;
 }
 
+/** The marked physical maneuver is still the right operand of
+ * its original adjacent Action join, not a free Utterance member. */
+function awaitingBriefRetentionRecipient(active: HpsgActiveConstraint): boolean {
+  const source = active as ScalarUnificationConstraint;
+  return source.kind === "scalar-unification" && source.type === "head-marker-phrase" &&
+    source.briefPhysicalRetention === true;
+}
+
 function scalarProcedureSource(active: HpsgActiveConstraint | undefined): ScalarUnificationConstraint | GuardedScalarConstraint | undefined {
   const source = active as ScalarUnificationConstraint | GuardedScalarConstraint | undefined;
   if (source && (source.kind === "scalar-unification" || source.kind === "guarded-scalar") &&
@@ -34042,7 +34050,8 @@ export function utteranceCurrentQuery(
     },
     project(producer, active, queryInput, start, end, premises) {
       const query = queryInput as UtteranceCurrentConstraint;
-      if (producer === independentActions && (awaitingSignedCoordinator(active) || awaitingMeasureOwner(active))) return undefined;
+      if (producer === independentActions && (awaitingSignedCoordinator(active) || awaitingMeasureOwner(active) ||
+          awaitingBriefRetentionRecipient(active))) return undefined;
 
       if (producer === independentActions && query.stage === "instruction-text" && query.authoredQualifiedMaterial &&
           scalarProcedureSource(active)?.type === "head-marker-phrase" &&
@@ -34926,7 +34935,8 @@ export function utterancePhraseRule(
         return registeredNativeDaughter(rule, context, left, right, acceptMother);
     },
     project(context, producer, active, start, end, inputs?: HpsgDaughterProjectionInputs) {
-      if (producer === independentActions && (awaitingSignedCoordinator(active) || awaitingMeasureOwner(active))) return undefined;
+      if (producer === independentActions && (awaitingSignedCoordinator(active) || awaitingMeasureOwner(active) ||
+          awaitingBriefRetentionRecipient(active))) return undefined;
       const scalar = active as ScalarUnificationConstraint | GuardedScalarConstraint;
       if (producer === independentActions && (scalar.kind === "scalar-unification" || scalar.kind === "guarded-scalar") &&
           measuredPreparationRecipient(scalar) && (scalar.traits & SIGN_TRAIT_BITS.site)) {

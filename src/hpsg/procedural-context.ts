@@ -3,7 +3,7 @@ import { isClockTimeArgument } from "../action-complements";
 import { boundedRepeatActivity, dependentRepeatLimit } from "./cadence-argument";
 import { intrinsicActionDirective, registerActionLexicalValence } from "./action-binding";
 import { ActionPositions, mostSpecificAction, type ActionValenceSelection, type HpsgAttachmentClass, type InstructionValenceSelection } from "./action-valence";
-import { definitionCanRepresentPrimaryAdministration } from "../instruction-action-terminology";
+import { briefPhysicalRetentionDuration, definitionCanRepresentPrimaryAdministration } from "../instruction-action-terminology";
 import { classifyArgument } from "../advice";
 import { isExplicitPrnClauseLead } from "../event-timing-expression";
 import { selectedConsequentPrefixAt, instructionActionLexicalCandidates, actionFrameHasExplicitDirective, actionMatchAt, actionFrameHasEmbeddedModal } from "../instruction-action-parser";
@@ -128,6 +128,8 @@ function localProcedureDuration(
 ) {
   if (!definition?.procedural || definition.administrationDurationIntroducers?.length ||
       frame.polarity === AdvicePolarity.Negate || frame.modality) return undefined;
+  const retention = briefPhysicalRetentionDuration(definition, frame.args);
+  if (retention) return retention;
   const quantifiedHead = definition.argumentParser === "amount-duration" && frameHasQuantifiedAmount(frame);
   const siteHead = (definition.argumentParser === "site-relation" ||
     definition.argumentParser === undefined && definition.semanticClass === "cleanse") &&

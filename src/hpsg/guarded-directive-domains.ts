@@ -22,7 +22,7 @@ import { measuredModalRepeat, modalRepeat, modalRepeatNominal, isElapsedRepeatRe
 import { equalStructuredValues } from "../stable-structure";
 import { directiveSurfaceLicensed, actionDirectiveLicenseAt, actionMatchAt, selectedConsequentPrefixAt } from "../instruction-action-parser";
 import { ACTION_SEQUENCE_MARKERS, relationHasGrammarFeature, resolveActionRelationSurface } from "../relation-terminology";
-import { acceptsElidedRepeatDose } from "../instruction-action-terminology";
+import { acceptsElidedRepeatDose, briefPhysicalRetentionDuration } from "../instruction-action-terminology";
 import { evidenceAt } from "./evidence-history";
 import { conditionalDirectiveBoundaryAt, bareConditionOperand, intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, registeredGuardOwnsScalarLink, scalarCrossesMeasuredGuard, signTraits, selectSchema, SIGN_TRAIT_BITS, type HpsgConstructionSelection } from "./constructions";
 import { nativeSourceMeaning, foldPhaseRow } from "./source-history";
@@ -34,7 +34,7 @@ import { procedureMethodInputConstraint, composeProcedureMethodConstraint, pendi
   type ProcedureMethodInputConstraint, type ProcedureAtomConstraint } from "./procedure-method-domains";
 import { independentActionTechnique, composeIndependentActionTechnique, type IndependentActionTechnique } from "./administration-technique";
 import { EventTiming, AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceArgument, type AdviceFrame, type BodySiteSpatialRelation, type FhirCoding, type ParseOptions, type RouteCode, type TextRange } from "../types";
-import { directAvoidanceNominal, selectedMaterialEvent, mealCounselAction, standaloneWarningArguments, closedProcedureTimeFrame, selectedLexicalActionDefinition, nominalContainsSelectedAmount, selectedActionDoseArgument, ownsProcedureIndication, selectedArgumentHeads, selectedMaterialAdvice, inheritedOrderedEvents, selectedActionOccurrences, selectedActionOwnsMethod, lexicalMethodAmountOwner, selectedActionAttachment, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, selectsCompleteSite, typedMeasuredSiteArgument } from "./action-binding";
+import { directAvoidanceNominal, selectedMaterialEvent, mealCounselAction, standaloneWarningArguments, closedProcedureTimeFrame, selectedLexicalActionDefinition, nominalContainsSelectedAmount, selectedActionDoseArgument, ownsProcedureIndication, selectedArgumentHeads, selectedMaterialAdvice, inheritedOrderedEvents, selectedActionOccurrences, selectedActionOwnsMethod, lexicalMethodAmountOwner, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, selectsCompleteSite, typedMeasuredSiteArgument } from "./action-binding";
 
 
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction, selectedOpaqueActionEnd, selectedSignedActionContinuations } from "./action-directives";
@@ -1543,6 +1543,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly signedAlternative?: "governor" | "connector" | "list-connector" | "marked" | "right-marked" | "action" | "peer" | "explicit-peer" | "closed-action";
   readonly boundedEventMeasure?: BoundedEventMeasure;
   readonly localProcedureActivity?: "open" | "bound" | "marked";
+  readonly briefPhysicalRetention?: true;
   readonly measuredRelativeActivity?: true;
   readonly localProcedureScopeTarget?: true;
   /** The already bound cadence refines a target to its left. */
@@ -5172,6 +5173,12 @@ function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions, conte
     safety);
   // Both the original scalar source and its current reader need the
   // same nominal and the same already occupied calendar positions.
+  const definition = frameActionDefinition(frame, options);
+  const briefRetention = definition && briefPhysicalRetentionDuration(definition, frame.args);
+  if (briefRetention && briefRetention === selectedActionLocalDuration(frame)) {
+    const key = advice.key + "|brief-physical-retention";
+    return { ...advice, briefPhysicalRetention: true, key, countFreeKey: key };
+  }
   const owner = localProcedure ?? independentNominalDirective(sign.synsem, options);
   if (!owner) {
     // The registered instruction selected a qualitative Amount, not a
@@ -8743,7 +8750,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           right: qualitativePort | signedClock | (nestedWithholdingTarget(state) ? NativeScopeRole : 0) | (guardedMeasuredAlternative(state) ? DirectiveMarkerFromRight : 0) |
             (state.signedAlternative === "connector" ? DirectiveMarkerFromLeft : 0) | (state.positionedWithholdTarget && !state.measuredWithholdTarget ||
               state.kind === "scalar-unification" && admissibleFrontedCalendarAction(state) ? SignedTimeScopeRole : 0) | (state.selectedMediumCadence || markedSafetyOperand(state) || guardedSequel ? SequenceMarker : 0) | (state.sequencedDirective && state.sequencedDirective !== "trailing" ? ScheduledDirectiveRecipient | RepeatModifier : 0) | (markedAdvice ? 32 : 0) | scalar | sparse.right | (closedSignedConsequent(state) || guardedSequel || state.calendarHold === "direct-target" ? ScheduledDirectiveRecipient : 0) | (state.kind === "scalar-unification" && (receivesSharedSignedClock(state) || receivesProhibitionModifier(state) &&
-            !((state.measuredProhibition ?? 0) & ProhibitionSlot.Time)) ? SignedTimeScopeRole : 0) | (independentMeasuredRecipient(state) ? MeasuredSuccessor : 0) | (state.administrationMeasure === "local" || boundProcedureAdvice(state) ? LocalMeasureDelimiter : 0) | (state.signedAlternative === "connector" ? SignedAlternativeMarkerRole :
+            !((state.measuredProhibition ?? 0) & ProhibitionSlot.Time)) ? SignedTimeScopeRole : 0) | (independentMeasuredRecipient(state) ? MeasuredSuccessor : 0) | (state.administrationMeasure === "local" || boundProcedureAdvice(state) ||
+            state.briefPhysicalRetention && state.type === "instruction-sign" ? LocalMeasureDelimiter : 0) | (state.signedAlternative === "connector" ? SignedAlternativeMarkerRole :
             state.kind === "scalar-unification" && signedAlternativePeer(state) ? SignedAlternativePeerRole : 0) |
             (state.localProcedureActivity === "open" || state.kind === "scalar-unification" && openMeasuredEvent(state)
               ? LocalProcedureActivityRole : 0) | (state.selectedProcedureSite === "closed" ? DirectiveMarkerFromRight : 0) | (state.type === "prn-sign" || state.type === "dose-sign" || state.type === "schedule-sign" || state.repeatModifier || state.repeatNominal ? RepeatModifier : 0) | (plain ? DirectiveMarkerFromRight | DirectiveConjunctRight : marked ? DirectiveConjunctLeft :
@@ -8963,11 +8971,20 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           a.route, a.schedule, a.prn, a.cycle, a.clause, 0, a.owned, false, end - start, false), "trailing-marker");
       }
       if (a.kind === "implicit-then-marker" && measureDelimiter?.implicit && measureDelimiter.relation === AdviceRelation.Then &&
-          b.kind === "scalar-unification" && boundProcedureAdvice(b) && !(b.traits & SIGN_TRAIT_BITS.marked)) {
+          b.kind === "scalar-unification" && (boundProcedureAdvice(b) ||
+            b.briefPhysicalRetention && !measureDelimiter.coordinates) && !(b.traits & SIGN_TRAIT_BITS.marked)) {
         const schema = selectSchema(measureDelimiter.traits, b.traits, undefined, undefined, false);
         if (schema?.construction.kind === "head-marker" && schema.construction.headSide === "right") {
           const source = scalarConstraint(schema, b.traits | SIGN_TRAIT_BITS.marked, false, false, false, false,
-            b.clause, 1, b.owned + measureDelimiter.owned, true, end - start, false);
+            b.clause, 1, b.owned + measureDelimiter.owned, !b.briefPhysicalRetention, end - start, false);
+          if (b.briefPhysicalRetention) {
+            // The actual separator marks this closed procedure, not a dose
+            // target or a transferred Activity. Keep the same ancillary port.
+            const key = source.key + "|marked-brief-physical-retention";
+            return retainIndependentAdvice(withDirectiveCoordination({
+              ...source, briefPhysicalRetention: true, key, countFreeKey: key
+            }, "ancillary"), true);
+          }
           const key = source.key + "|marked-procedure-activity";
           return retainIndependentAdvice(withDirectiveCoordination({ ...source, key, countFreeKey: key,
             ownsProcedureActivities: true, localProcedureActivity: "bound" }, "ancillary"), true);
