@@ -5,7 +5,7 @@ import { hasOpenActionDose } from "./action-binding";
 import { hasOpenInstructionDirective } from "./action-directives";
 import { hasOpenInstructionRelation } from "./instruction-relations";
 import { orderedRightOperands } from "./selected-operands";
-import { selectedDirectiveClosure } from "./unification";
+import { selectedConditionPredicateSign, selectedDirectiveClosure } from "./unification";
 import { terminalDelimiter, utteranceLink } from "./utterance";
 import type { HpsgClauseContext } from "./rule-context";
 import type { HpsgPhraseRule, HpsgSign, HpsgSynsem } from "./signature";
@@ -302,7 +302,7 @@ function attachTrailingDirective(
  * adjacent operations keep the original signs, links and ownership. */
 export function referencedContinuationProduct(
   context: HpsgClauseContext, starts: Inventory, adjacent: HpsgPhraseRule<HpsgClauseContext>,
-  utterance: HpsgPhraseRule<HpsgClauseContext>
+  utterance: HpsgPhraseRule<HpsgClauseContext>, offer: (sign: HpsgSign) => void
 ): HpsgSign | undefined {
   if (!context.tokens.length) return undefined;
   const plan = orderedRightOperands(adjacent, context, "ordinal");
@@ -333,6 +333,28 @@ export function referencedContinuationProduct(
             const marked = plan.combine(first, connector);
             if (!marked || marked.type !== "head-marker-phrase" ||
                 marked.span.start !== 0 || marked.span.end !== connector.span.end) continue;
+            // The scoped Action still receives the same actual sequence and primary
+            // Amount. A clinical predicate can also license a PRN reading: offer
+            // each original complete root to the ordinary chart, never pick one.
+            for (const { sign: predicate } of plan(followUp, starts[followUp.span.end])) {
+              const local = predicate.synsem.valence.instructionCondition;
+              if (!local?.predicate || local.alternative || local.sourceStart < sourceRangeOf(followUp).end ||
+                  predicate.span.end < context.limit && !starts[predicate.span.end]?.some(({ sign }) =>
+                    sign?.span.end === context.limit && terminalDelimiter(sign))) continue;
+              const selected = plan.combine(followUp, predicate);
+              const guard = selected?.synsem.valence.instructionConditionAntecedents?.[0];
+              const owner = followUp.synsem.valence.instructionActions![0];
+              if (!selected || !guard || selected.synsem.valence.instructionConditionAntecedents!.length !== 1 ||
+                  selectedConditionPredicateSign(guard) !== predicate || guard.frames.length !== 1 ||
+                  !sameAction(guard.frames[0], owner) || guard.targetStart !== owner.span.start ||
+                  guard.targetEnd !== owner.span.end || guard.sourceEnd !== sourceRangeOf(predicate).end) continue;
+              const scoped = plan.combine(marked, selected);
+              if (!scoped || !locallyClosed(scoped) || !continuedRelation(scoped, first, selected, connector) ||
+                  !headDoseMatches(scoped.synsem, first.synsem) ||
+                  !scoped.synsem.valence.instructionConditionAntecedents?.includes(guard)) continue;
+              const complete = attachTerminalDelimiter(context, starts, plan, product, scoped);
+              if (complete) offer(complete);
+            }
             const root = plan.combine(marked, followUp);
             if (!root || root.span.start !== 0 || root.span.end !== followUp.span.end ||
                 !locallyClosed(root) || !continuedRelation(root, first, followUp, connector)) continue;

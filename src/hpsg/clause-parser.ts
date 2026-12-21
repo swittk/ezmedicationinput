@@ -18461,7 +18461,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     if (partial) return;
     if (measured) return measured;
     if (canPlanNativeUnification(context.deps)) {
-      const referenced = native && referencedContinuationProduct(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE);
+      const referenced = native && referencedContinuationProduct(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE, offer);
       if (referenced) return referenced;
       const restricted = context.clinicalCache.explicitPhaseSequence && procedureRestriction(context, starts);
       if (restricted) return restricted;
