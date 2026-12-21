@@ -6838,7 +6838,9 @@ function closedInstructionOperand(sign: HpsgSign, context?: HpsgClauseContext): 
     closedAuthoredQualifiedMaterial(sign) ? "qualified-material" : undefined;
   if (selected && sign.type === "instruction-sign" && row && span && !row.frames?.length &&
       sign.synsem.valence.instructions?.length === 1 && row.attachment === "administration" &&
-      span.start === sign.tokens[0].sourceStart && span.end === sign.tokens[sign.tokens.length - 1].sourceEnd) {
+      (span.start === sign.tokens[0].sourceStart || selected === "note" &&
+        sign.administrationNote?.start === sign.tokens[0].sourceStart && span.start === sign.tokens[1]?.sourceStart) &&
+      span.end === sign.tokens[sign.tokens.length - 1].sourceEnd) {
     const owned = scalarSourceOwned(sign);
     if (owned === undefined) return;
     const body = scalarConstraint(sign.type, signTraits(sign), false, false, false, false,

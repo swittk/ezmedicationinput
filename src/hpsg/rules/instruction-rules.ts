@@ -2870,7 +2870,12 @@ function coordinatedElapsedAdjuncts(context: HpsgClauseContext, link: number): H
   const owner = selectedActionValenceAt(context, amount.sourceStart, amount.sourceEnd);
   if (owner?.attachmentClass === "procedure") return;
 
-  const source = (end: number) => opaqueSourceInstruction(context, context.tokens.slice(start, end), [context.tokens[link]]);
+  const source = (end: number) => {
+    const tokens = context.tokens.slice(start, end);
+    const note = opaqueSourceInstruction(context, tokens, [context.tokens[link]]);
+    note.administrationNote = rangeFromTokens(note.tokens);
+    return note;
+  };
   const tail = elapsed.end < context.limit ? normalizeTokenLower(context.tokens[elapsed.end]) : "";
   const relation = resolveActionRelationSurface(tail, ["temporal"]);
   const directional = relation === AdviceRelation.Before || relation === AdviceRelation.After;

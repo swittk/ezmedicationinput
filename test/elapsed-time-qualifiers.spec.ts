@@ -111,3 +111,19 @@ it("keeps independently grounded doses and relative times across authored senten
     for (const date of due) expect(date).toMatch(/T(?:10|20):00:00/u);
   }
 });
+
+it.each([
+  ["Take 1 zunit at 08:00 and half an hour before 20:00.", [1], [["08:00:00"]]],
+  ["Take 1 zunit at 08:00 and 0.5 zunit at 20:00.", [1, 0.5], [["08:00:00"], ["20:00:00"]]]
+] as const)("keeps the measured and elapsed readings distinct on fresh wires for %s", (source, quantities, clocks) => {
+  const parsed = parseSig(source, { unitMap: { zunit: "tab" } });
+  const wire = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  for (const input of [parsed.meta.canonical.course!, wire(parsed.fhir), wire(parsed.fhirNext),
+    wire(toFhirR5Dosages(parsed.fhir, parsed.course))]) {
+    const rows = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => row.amounts?.[0]?.quantity?.value)).toEqual(quantities);
+    expect(rows.map(row => row.schedule?.recurrence?.clocks)).toEqual(clocks);
+    if (quantities.length === 1) expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+      .toMatch(/half an hour before 20:00/iu);
+  }
+});
