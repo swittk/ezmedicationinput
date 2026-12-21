@@ -1533,6 +1533,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
     readonly schedule: boolean;
   };
   readonly governedActivity?: { readonly stage: "operand" | "selected"; readonly actions: number };
+  readonly measuredHandlingAdvice?: true;
   readonly localArgument?: LocalArgumentPort;
   readonly materialValence?: MaterialValencePort & { readonly amount?: TextRange };
   readonly materialAttachment?: { readonly role: AdviceArgumentRole; readonly amount: TextRange };
@@ -5526,9 +5527,12 @@ function composeScalarConstraintFields(
       !left.signedNegative && !left.directiveScope && !left.preparationBinding &&
       left.pendingEnd === undefined && left.pendingStart === undefined) {
     const schema = selectSchema(left.traits, right.traits, undefined, undefined, false);
-    if (schema?.construction.kind === "procedure-sequence" && schema.construction.operation === "unify")
-      return scalarConstraint(schema, left.traits, left.route, left.schedule, left.prn, left.cycle, left.clause,
+    if (schema?.construction.kind === "procedure-sequence" && schema.construction.operation === "unify") {
+      const value = scalarConstraint(schema, left.traits, left.route, left.schedule, left.prn, left.cycle, left.clause,
         2, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false);
+      const key = value.key + "|measured-handling-advice";
+      return { ...value, measuredHandlingAdvice: true, key, countFreeKey: key };
+    }
   }
   // A bare cadence cannot supply the left Action of marked advice.
   // Its actual measured head still receives the cadence first.

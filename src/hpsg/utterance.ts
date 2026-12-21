@@ -25547,6 +25547,14 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     const course = frontedCourseReceiving(context, left, right, start, end);
     if (course) return course;
   }
+  // The closed handling keeps its local negative Actions on the original
+  // source. It does not consume the measured recipient's Utterance port
+  // for a subsequent independent directive.
+  if (source.kind === "scalar-unification" && source.measuredHandlingAdvice &&
+      left?.kind === "scalar-administration" && left.bound && left.doseRange && left.directiveClosed &&
+      !left.guarded && !left.incoming && !left.outgoing && !right &&
+      left.doseRange.end <= context.tokens[split].sourceStart)
+    return scalarAdministrationReceiving(context, left, start, end);
   if (source.displacedClock === "selected" && right?.kind === "scalar-administration" && right.bound && right.doseRange)
     // Native unification verified this displaced argument belongs to the selected
     // body, not its schedule. The original measured receiver can still take Then.
