@@ -516,6 +516,7 @@ interface QueryJointPair {
   readonly invalidate: () => void;
 }
 interface QueryJointEdge {
+  unsplit?: QueryJointPair;
   readonly through: number[];
   readonly pending: Set<QueryJointPair>;
   readonly pairs: Map<QueryJointFact, Map<QueryJointFact, QueryJointPair>>;
@@ -763,13 +764,14 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
   // merely because the current semantic view is empty.
   function childFacts(left: readonly ConstraintQueryRow[], right: readonly ConstraintQueryRow[],
     edge: ConstraintEdge, modes: readonly QueryMode[],
-    visit: (left: QueryJointFact, right: QueryJointFact) => boolean): boolean {
+    visit: (left: QueryJointFact, right: QueryJointFact, split: boolean) => boolean): boolean {
     const leftModes: QueryMode[] = [], rightModes: QueryMode[] = [];
+    let split = false;
     function choose(at: number): boolean {
       if (at === modes.length) {
         return visit(
           joint(left, edge.left, undefined, { modes: leftModes, sources: edge.leftSource ? [edge.leftSource] : undefined }),
-          joint(right, edge.right, undefined, { modes: rightModes, sources: edge.rightSource ? [edge.rightSource] : undefined }));
+          joint(right, edge.right, undefined, { modes: rightModes, sources: edge.rightSource ? [edge.rightSource] : undefined }), split);
       }
       const mode = modes[at];
       const seeded = edge.leftQuery?.query.operation === mode.operation ||
@@ -781,6 +783,7 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
         leftModes.pop(); rightModes.pop();
         return found;
       }
+      split = true;
       leftModes.push(mode);
       const found = choose(at + 1);
       leftModes.pop();
@@ -976,7 +979,7 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
         }
         if (newArmTuples(state.through, values, edge, (left, right) => {
           stats.jointArms++; stats.jointArmVisits += values.length;
-          return childFacts(left, right, edge, modes, (a, b) => {
+          return childFacts(left, right, edge, modes, (a, b, split) => {
             let rights = state!.pairs.get(a);
             if (!rights) state!.pairs.set(a, rights = new Map());
             let pair = rights.get(b);
@@ -986,6 +989,7 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
               state!.pending.add(pair!); fact!.invalidate(edge);
             } };
             rights.set(b, pair);
+            if (!split) state!.unsplit = pair;
             return possiblePair(pair);
           });
         })) return true;
@@ -1119,19 +1123,28 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
       for (const entry of bucket.pending) {
         bucket.pending.delete(entry); stats.domainArmVisits++; revise(entry);
       }
-      newArmTuples(bucket.through, rows, edge, (left, right) => {
+      function project(a: QueryJointFact, b: QueryJointFact) {
+        let rights = bucket!.pairs.get(a);
+        if (!rights) bucket!.pairs.set(a, rights = new Map());
+        let entry = rights.get(b);
+        if (entry) return false;
+        entry = { left: a, right: b, versions: [], eligible: false, invalidate: () => {
+          bucket!.pending.add(entry!); slot.invalidate(edge);
+        } };
+        rights.set(b, entry); revise(entry);
+        return false;
+      }
+      // Existence can stop at its first witness. Its child facts cover the
+      // entire first cut only with one arm per row and no structural split.
+      // Re-read both live supports and keep the cut for later arm deltas.
+      const known = !bucket.through.length && slot.fact.edges.get(edge)?.unsplit;
+      if (known && rows.every(row => row.arms.get(edge)?.length === 1)) {
+        for (let i = 0; i < (rows.length || 1); i++) bucket.through.push(1);
         stats.domainArmVisits++;
-        return childFacts(left, right, edge, modes, (a, b) => {
-          let rights = bucket!.pairs.get(a);
-          if (!rights) bucket!.pairs.set(a, rights = new Map());
-          let entry = rights.get(b);
-          if (entry) return false;
-          entry = { left: a, right: b, versions: [], eligible: false, invalidate: () => {
-            bucket!.pending.add(entry!); slot.invalidate(edge);
-          } };
-          rights.set(b, entry); revise(entry);
-          return false;
-        });
+        project(known.left, known.right);
+      } else newArmTuples(bucket.through, rows, edge, (left, right) => {
+        stats.domainArmVisits++;
+        return childFacts(left, right, edge, modes, project);
       });
       if (revised) {
         bucket.cuts.push({ revision, length: bucket.entries.length }); changed = true;

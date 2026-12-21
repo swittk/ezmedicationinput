@@ -1,4 +1,5 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import { nativeCombinationStrategies } from "../src/hpsg/native-combination-registry";
 import { tokenize } from "../src/parser";
 import { lexicalSign, type HpsgSign, type HpsgCurrentDaughterQuery } from "../src/hpsg/signature";
 import { constraintCurrentQuery, type ConstraintNode, type ConstraintEdge, type ConstraintProducer, type ConstraintQueryChange } from "../src/hpsg/constraint-forest";
@@ -430,6 +431,37 @@ it("preserves plain support when the required current view is empty", () => {
   expect(selectedChoices(Array.from(required.daughters(marked))[0].left)).toEqual([0]);
   expect(Array.from(plain.daughters(marked))).toHaveLength(0);
   expect(Array.from(required.daughters(plainEdge))).toHaveLength(0);
+});
+
+it("projects proven singleton arms once and admits only newly matched pairs on growth", () => {
+  const f = fixture(), q = view(true).relation;
+  const a = f.join(f.leaf(0, [0]), f.leaf(1, [0])), b = f.join(f.leaf(2, [0]), f.leaf(3, [0]));
+  const parent = f.join(a, b), edge = parent.edges[0];
+  const equal = q.rows(parent).keys.get("0")!;
+  expect(q.intersects([equal], "plain")).toBe(true);
+  const delta = vi.spyOn(nativeCombinationStrategies.correlatedArmDelta, "run");
+  const project = () => q.domain([equal], "plain");
+  let initial: ReturnType<typeof project>;
+  try {
+    initial = project();
+    expect(delta).not.toHaveBeenCalled();
+  } finally { delta.mockRestore(); }
+  function addOdd(node: ConstraintNode) {
+    const extra = f.join(f.leaf(node.start, [1]), f.leaf(node.start + 1, [0])).edges[0];
+    extra.mother = node; node.edges.push(extra);
+    q.sourceEdge(node);
+  }
+  function pairs(domain: ReturnType<typeof project>) {
+    return Array.from(domain.daughters(edge), arm => [
+      Array.from(arm.left.originalEdges(), original => a.edges.indexOf(original)),
+      Array.from(arm.right.originalEdges(), original => b.edges.indexOf(original))
+    ]);
+  }
+  addOdd(a);
+  expect(pairs(project())).toEqual([[[0], [0]]]);
+  addOdd(b);
+  expect(pairs(project())).toEqual([[[0], [0]], [[1], [1]]]);
+  expect(pairs(initial)).toEqual([[[0], [0]]]);
 });
 
 it("partitions obligations over both original daughters without independent masks", () => {

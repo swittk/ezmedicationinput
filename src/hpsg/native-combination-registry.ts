@@ -55,15 +55,15 @@ function eachArmDelta(before: readonly number[], through: readonly number[],
   if (!through.length) return false;
   for (const limit of through) if (!limit) return false;
   for (let pivot = 0; pivot < through.length; pivot++) {
+    // Every earlier axis must supply an old arm. Once its cut is
+    // empty, all later pivots have an empty rectangle as well.
+    if (pivot && before[pivot - 1] === 0) break;
     if (before[pivot] === through[pivot]) continue;
     const at: number[] = [], limit: number[] = [];
-    let empty = false;
     for (let i = 0; i < through.length; i++) {
       at.push(i === pivot ? before[i] : 0);
       limit.push(i < pivot ? before[i] : through[i]);
-      if (at[i] === limit[i]) empty = true;
     }
-    if (empty) continue;
     for (;;) {
       if (visit(at)) return true;
       let axis = at.length - 1;
