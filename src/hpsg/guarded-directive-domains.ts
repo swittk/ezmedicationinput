@@ -1,3 +1,4 @@
+import { closedTimedReviewOnlyOperand } from "./operand-closure";
 import { AUTHORED_PROHIBITION_RULE, administrationStyleNominalEnd } from "./rules/instruction-rules";
 import { AUTHORED_QUALIFIED_MATERIAL_RULE } from "./instruction-occurrences";
 import { isSentenceBoundaryChar } from "../lexer/surface";
@@ -7168,14 +7169,26 @@ export function scalarScopeConstraint(sign: HpsgSign, options?: ParseOptions, co
     const peer = selectedProhibitionPeer(sign, context);
     if (peer?.signedAlternative)
       return signedAlternativeScope(withSignedRoute(scalar, peer.signedRouteCode), peer.signedAlternative);
-    return raw?.polarity === AdvicePolarity.Negate && signedClockArgumentOwner(sign, scalar) || scalar;
+    return raw?.polarity === AdvicePolarity.Negate && signedClockArgumentOwner(sign, scalar) ||
+      timedReviewOnlyOperand(sign, context, scalar) || scalar;
   }
   return signedExplicitPeer(sign, context) ?? explicitProhibitionSource(sign, context) ??
-    selectedProhibitionPeer(sign, context) ??
+    selectedProhibitionPeer(sign, context) ?? timedReviewOnlyOperand(sign, context) ??
     ancillaryDirectiveOperand(sign, options, context) ?? selectedLocalArgumentOperand(sign) ??
     selectedLocalActivityOperand(sign, context) ?? selectedProductPurposeOperand(sign, context) ?? nestedAdministrationOperand(sign) ?? closedInstructionOperand(sign, context) ??
     signedClockArgumentOwner(sign) ?? independentNominalOperand(sign, options, context) ??
     selectedObjectClockRecipient(sign, options) ?? originalProcedureRecipient(sign, context);
+}
+
+/** Carry a closed local Time on the same unresolved product occurrence.
+ * Its own head has no actual Amount, medication schedule or known Route. */
+function timedReviewOnlyOperand(sign: HpsgSign, context?: HpsgClauseContext, scalar?: ScalarUnificationConstraint): ScalarUnificationConstraint | undefined {
+  if (!closedTimedReviewOnlyOperand(sign, context)) return;
+  const owned = scalarSourceOwned(sign);
+  if (owned === undefined) return;
+  const source = scalar ?? scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
+    sign.synsem.cont.clauseKind, 1, owned, false, sign.tokens.length, false);
+  return retainIndependentAdvice(withDirectiveCoordination(source, "ancillary"), true);
 }
 
 /** A procedure owning a selected nominal has two different latent complements:

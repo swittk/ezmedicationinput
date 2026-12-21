@@ -1,7 +1,7 @@
 import { parseClockParts } from "../civil-clock";
 import { HPSG_TYPE_SYSTEM } from "./type-system";
 import { literalPortKey } from "./port-key";
-import { closedOperand as closed, closedIndependentProcedure, closedLocalSiteQualifier, closedScope, closedScopeMarker, closedValence, closedWithholding } from "./operand-closure";
+import { closedOperand as closed, closedIndependentProcedure, closedLocalSiteQualifier, closedTimedReviewOnlyOperand, closedScope, closedScopeMarker, closedValence, closedWithholding } from "./operand-closure";
 import { retainSiteNominalWording } from "./argument-presentation";
 import {
   preserveSelectedActionOrigin, selectedActionOrigin, selectedActionPredecessor
@@ -2471,7 +2471,8 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
   const coordination = slot !== AdjunctSlot.Independent;
   if (!coordination && indicatedLimit(right)) return;
   if (adjacent && right.type !== "utterance-adjunct-phrase" &&
-      (implicit && closedRecipientAdvice(right, 0, slot, context) ||
+      (slot === AdjunctSlot.ImplicitSequence && closedTimedReviewOnlyOperand(right, context) ||
+        implicit && closedRecipientAdvice(right, 0, slot, context) ||
         slot === AdjunctSlot.Conjunction && finiteMaterialInstruction(right)))
     return { type: "utterance-adjunct-phrase", rule: "hpsg.cx.utterance.administration-instruction-adjunct",
       standaloneAdvice: true };

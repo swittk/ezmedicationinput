@@ -8,10 +8,39 @@ import { hasAdviceArgumentFacts } from "../advice";
 import { AdviceForce, AdviceArgumentRole, AdviceRelation, type AdviceFrame } from "../types";
 import { selectedActionAttachment, selectedLexicalActionDefinition, selectedActionOwnsMethod, hasOpenActionDose, ownsProcedureIndication, ownsProcedureSite, selectedRelativeClockChoice } from "./action-binding";
 import { hasOpenInstructionDirective } from "./action-directives";
+import { reviewOnlyTimedMedication } from "./action-scope";
 import { hasOpenInstructionRelation } from "./instruction-relations";
 import type { HpsgSign, HpsgSynsem, HpsgInstructionRelationMarker } from "./signature";
 import { nativeSourceMeaning } from "./source-history";
+import { exactSourceTokenIndex } from "./source-ranges";
 import { measuredIndication, pendingConditionalTarget, selectedDirectiveClosure, type NativeUnificationSource } from "./unification";
+
+/** A finite amount-free follow-up retains its own typed product and Time.
+ * This is an attached review instruction, not a second executable regimen. */
+export function closedTimedReviewOnlyOperand(sign: HpsgSign, context?: HpsgClauseContext): AdviceFrame | undefined {
+  // This is a receiving port of the original immediate successor equation,
+  // not a generic reclassification of any syntactically similar advice.
+  if (!context?.clinicalCache.immediateSuccessors?.has(sign.span.start)) return;
+  const { head, valence, cont } = sign.synsem;
+  const frame = valence.instructionActions?.[0], directive = valence.instructionDirectives?.[0];
+  if (!frame || !directive || directive.frame !== frame || directive.dependent || directive.activityForm === "nonfinite" ||
+      head.dose || head.schedule || head.route || valence.prn || valence.site || valence.instructionCondition ||
+      valence.instructionActions?.length !== 1 || valence.instructionDirectives?.length !== 1 ||
+      cont.utterance || cont.guard || cont.clinicalAdjunct) return;
+  const time = reviewOnlyTimedMedication(frame), nominal = frame.args[0];
+  for (let index = 2; index < frame.args.length; index++)
+    if (frame.args[index].role !== AdviceArgumentRole.Duration) return;
+  const start = sign.tokens[0].sourceStart, end = sign.tokens[sign.tokens.length - 1].sourceEnd;
+  if (!time?.span || !nominal?.span || nominal.span.end > time.span.start ||
+      frame.span.start !== start || frame.span.end !== end || !selectedDirectiveClosure(sign).closed) return;
+  // Another original lexical daughter can discharge this apparent Object
+  // as Route instead. Its exact range preserves stock and caller aliases.
+  const at = exactSourceTokenIndex(context.tokens, "starts", nominal.span.start);
+  for (const route of context.clinicalCache.routeLookahead?.get(at) ?? [])
+    if (route.synsem.head.route?.code && !route.warnings?.length &&
+        route.tokens[route.tokens.length - 1]?.sourceEnd === nominal.span.end) return;
+  return frame;
+}
 
 export function closedWithholding(sign: HpsgSign | NativeUnificationSource): boolean {
   const s = nativeSourceMeaning(sign);

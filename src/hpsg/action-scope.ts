@@ -763,6 +763,15 @@ function timedCounselObject(action: AdviceFrame, sign: HpsgSign): boolean {
     objects.has(normalizeTokenLower(token)));
 }
 
+/** This finite administration visibly names an unidentified Object and its
+ * own Time. A preceding Amount cannot discharge this source's quantity. */
+export function reviewOnlyTimedMedication(action: AdviceFrame): AdviceArgument | undefined {
+  if (action.predicate.semanticClass === "administration" && action.force === AdviceForce.Sequence &&
+      action.polarity !== AdvicePolarity.Negate && action.args[0]?.role === AdviceArgumentRole.Object &&
+      action.args[1]?.role === AdviceArgumentRole.Time && !hasAdviceArgumentFacts(action.args[0]))
+    return action.args[1];
+}
+
 /** Repeat can select an earlier measured administration without restating
  * its Amount. A direct reference on a single member remains open.
  * Never copy the Dose into the action's argument list or schedule. */
@@ -781,15 +790,13 @@ export function selectedReviewOnlyFollowUp(
     // A meal adjunct on a medication reference and resumption at the
     // usual regimen time after withholding do not select a new product.
     // Keep the quantity open for an actual unknown object, even if modal.
-    if (action.predicate.semanticClass === "administration" && action.force === AdviceForce.Sequence &&
-        action.polarity !== AdvicePolarity.Negate && action.args[0]?.role === AdviceArgumentRole.Object &&
-        action.args[1]?.role === AdviceArgumentRole.Time && !hasAdviceArgumentFacts(action.args[0])) {
+    const reviewTime = reviewOnlyTimedMedication(action);
+    if (reviewTime) {
       const prior = binding?.argument.span ?? synsem.valence.temporal?.doseRanges?.[0];
       if (!prior || prior.end > action.span.start) continue;
       if (timedCounselObject(action, sign)) continue;
-      const time = action.args[1];
-      if (time.relation === AdviceRelation.With && registeredMedicationMaterialReference(action.args[0])) continue;
-      if (time.conceptId === "usual-regimen-time" && actions.some(previous =>
+      if (reviewTime.relation === AdviceRelation.With && registeredMedicationMaterialReference(action.args[0])) continue;
+      if (reviewTime.conceptId === "usual-regimen-time" && actions.some(previous =>
           previous.predicate.semanticClass === "withhold-administration" &&
           selectedActionLink(synsem, previous, action)?.coordination === "conjunction")) continue;
       return true;
