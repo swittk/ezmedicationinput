@@ -2901,6 +2901,21 @@ function selectedMethodNominal(sign: HpsgSign, context?: HpsgClauseContext): boo
   return first >= 0 && context.tokens[first].sourceEnd < time.span.end;
 }
 
+/** The Action binding a measured scalar owns on this sign. A clause sign
+ * composed without its governing Method retains the lexical binding that
+ * lets the Method and Amount unify; that external binding is not a local
+ * observation once the clause already carries its own Time or Event. */
+export function localScalarActionBinding(sign: HpsgSign) {
+  const binding = sign.synsem.head.dose?.actionBinding;
+  if (!binding) return undefined;
+  const { head, valence, cont } = sign.synsem;
+  if (valence.instructionActions?.length || valence.instructionDirectives?.length ||
+      valence.instructionWithholding?.length || valence.instructionConditionAntecedents?.length ||
+      valence.instructionCoordinations?.length) return binding;
+  if (binding.frame.span.start >= sign.tokens[0].sourceStart) return binding;
+  return !head.schedule && !cont.eventSelections?.length ? binding : undefined;
+}
+
 function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgClauseContext,
   markedSchedule = false): ScalarUnificationConstraint | undefined {
   if (ownsPredicateNumericOperand(sign, context)) return;
@@ -3043,7 +3058,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
         : !guard.prnReading?.enabled || guard.clinicalGuard)) return;
   }
   const method = head.method, actions = valence.instructionActions, directives = valence.instructionDirectives;
-  const binding = head.dose?.actionBinding;
+  const binding = localScalarActionBinding(sign);
   const prepared = binding?.preparation ? scalarPreparationRecipient(sign.synsem) : undefined;
   // selectedMethodScopePair promotes the procedural Method when its own
   // Action selects the Amount. Keep that original Method on the same

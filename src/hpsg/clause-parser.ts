@@ -23085,11 +23085,17 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
       // Amount has its own source; it cannot veto the completed Time
       // of this Amount. An adjacent displacement is not yet complete.
       const selected = right.synsem.cont.eventSelections?.[0];
-      let localGroup = right.type === "event-coordination-phrase" &&
+      // A complete event-complement phrase is a local Time group of its own;
+      // a later amount cannot veto that completed Time either.
+      const localEventTime = right.type === "event-complement-phrase" &&
+        right.synsem.cont.eventSelections?.length === 1 && selected?.representation === "schedule" &&
+        !selected.coordination && selected.source.start === right.tokens[0]?.sourceStart &&
+        selected.source.end === right.tokens[right.tokens.length - 1]?.sourceEnd;
+      let localGroup = localEventTime || right.type === "event-coordination-phrase" &&
         right.synsem.cont.eventSelections?.length === 1 &&
         selected?.coordination === "conjunction" && selected.representation === "schedule" &&
         selected.start === right.span.start && selected.end === right.span.end;
-      if (localGroup && selected) for (const daughter of selected.daughters) {
+      if (right.type === "event-coordination-phrase" && localGroup && selected) for (const daughter of selected.daughters) {
         if (!daughter.nominal.event || !daughter.relation || daughter.unresolved) { localGroup = false; break; }
       }
       // A selected accompaniment supplies advice, not a schedule or
