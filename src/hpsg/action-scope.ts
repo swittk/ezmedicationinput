@@ -2971,17 +2971,24 @@ export function selectedOpaqueConditionTarget(target: HpsgConditionInput) {
   return instruction;
 }
 
+export function measuredRepeatMethod(owner: AdviceFrame, method: HpsgMethodFeature, options?: ParseOptions): boolean {
+  return method.headClass === "administration" && owner.force === AdviceForce.Sequence &&
+    owner.polarity !== AdvicePolarity.Negate && selectedActionOwnsMethod(owner, method) &&
+    isRepeatedAdministrationAction(frameActionDefinition(owner, options));
+}
+
+export function singleMeasuredEventDaughter(event: HpsgEventSelection): boolean {
+  return !!event.timing && !event.condition && event.daughters.length === 1 &&
+    !!event.daughters[0].quantity && !event.daughters[0].recurring;
+}
+
 /** A registered Repeat selects its own measured Event. The same action
  * occurrence has to govern the Method and the actual Event daughter. */
 export function measuredRepeat(s: HpsgSynsem, options?: ParseOptions): AdviceFrame | undefined {
   const events = s.cont.eventSelections, method = s.head.method;
-  if (events?.length !== 1 || !method || method.headClass !== "administration") return undefined;
+  if (events?.length !== 1 || !method) return;
   const event = events[0], owner = event.owner;
-  if (!owner || owner.force !== AdviceForce.Sequence || owner.polarity === AdvicePolarity.Negate ||
-      !event.timing || event.condition || event.daughters.length !== 1 || !event.daughters[0].quantity ||
-      event.daughters[0].recurring || !selectedActionOwnsMethod(owner, method) ||
-      !isRepeatedAdministrationAction(frameActionDefinition(owner, options))) return undefined;
-  return owner;
+  return owner && measuredRepeatMethod(owner, method, options) && singleMeasuredEventDaughter(event) ? owner : undefined;
 }
 
 type GuardScopes = NonNullable<HpsgSynsem["cont"]["scopedAdministrations"]>;

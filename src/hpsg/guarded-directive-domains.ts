@@ -108,7 +108,7 @@ function pendingMethodPredicate(context: HpsgClauseContext | undefined, end: num
 }
 
 import { dependentRepeatLimit, isCadenceArgument, isIndicatedRepeatEvent, isRepeatOccurrence, isRepeatTime, modalRepeatCadence, repeatCourse } from "./cadence-argument";
-import { affirmativeSequenceRepeat, elapsedRepeatHead, modalObjectRepeat, proceduralRepeatObject, selectedRepeatObjectMeasure, repeatCadenceNominal, selectedActionEnd, completeIndicationManner, markedRepeatIndication, scopeSelectedSite, selectedDestinationSite, unmeasuredRepeat } from "./action-scope";
+import { affirmativeSequenceRepeat, elapsedRepeatHead, modalObjectRepeat, proceduralRepeatObject, selectedRepeatObjectMeasure, repeatCadenceNominal, selectedActionEnd, measuredRepeatMethod, singleMeasuredEventDaughter, completeIndicationManner, markedRepeatIndication, scopeSelectedSite, selectedDestinationSite, unmeasuredRepeat } from "./action-scope";
 import { ownedClinicalSourceRanges, sourceLength } from "./chart";
 import { selectedDirectiveDomains } from "./directive-domains";
 import { activityEventNominalAt, unresolvedGovernedClockPoint, type HpsgClauseContext } from "./rule-context";
@@ -1657,6 +1657,9 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
     readonly site: boolean; readonly measuredNominal?: true; readonly indicatedAmount?: true; readonly priorComplement?: true; readonly argument: TextRange;
   };
   readonly expectsOwnAmount?: true;
+  readonly measuredRepeatMethod?: true;
+  readonly singleMeasuredActivity?: true;
+  readonly selectedUnmeasuredEvent?: true;
   readonly openAmount?: TextRange;
   readonly selectedMethodNominal?: true;
   readonly explicitProcedureNominalRoute?: ExplicitProcedureNominalRoute;
@@ -3413,8 +3416,11 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   const explicitMethodRoute = openMethod ? explicitProcedureNominalRoute(sign, context) : undefined;
   const nominal = openMethod && (explicitMethodRoute || selectedMethodNominal(sign, context));
   let expectsOwnAmount = openMethod && method.procedureHead && !nominal;
+  const repeatedMethod = !guarded && openMethod && actions?.length === 1 && !actions[0].modality &&
+    measuredRepeatMethod(actions[0], method, context?.options) &&
+    actions[0].args.every(argument => argument.role !== AdviceArgumentRole.Amount);
   if (method && !localObject && (method.headClass !== "administration" ||
-      expectsOwnAmount && !lexicalMethodAmountOwner(sign, method, actions, context?.options))) return;
+      expectsOwnAmount && !repeatedMethod && !lexicalMethodAmountOwner(sign, method, actions, context?.options))) return;
   let action: AdviceFrame | undefined;
   if (prepared) action = prepared;
   else if (localPreparation) action = binding!.frame;
@@ -3947,7 +3953,14 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   if (requiredUnresolvedPoint) return withLocalUnresolvedPoint(result, "required", requiredUnresolvedPoint);
   if (requiresEventTail) return withEventTail(result, "required");
   if (!action && !site && !head.dose && !head.route && !valence.prn && !cont.coordinationMarker &&
-      fullUnownedEventTail(sign, context)) result = withEventTail(result, "whole");
+      fullUnownedEventTail(sign, context)) {
+    result = withEventTail(result, "whole");
+    const activity = scalarActivityTime(sign.synsem);
+    if (activity && singleMeasuredEventDaughter(activity)) {
+      const key = result.key + "|single-measured-activity";
+      result = { ...result, key, countFreeKey: key, singleMeasuredActivity: true };
+    }
+  }
   if (selectedMethodTime)
     return procedureAdjunctExtent(withLocalTimeIdentity(result, selectedMethodTime.identity), selectedMethodTime.end);
   if (mannerPort) return withLocalArgumentPort(result, mannerPort);
@@ -3979,7 +3992,12 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
     result = { ...result, selectedMethodNominal: true, key, countFreeKey: key };
   }
   if (expectsOwnAmount) {
-    return awaitingSelectedAmount(result, openAmount);
+    const amount = awaitingSelectedAmount(result, openAmount);
+    if (!openAmount && repeatedMethod) {
+      const key = amount.key + "|measured-repeat-head";
+      return { ...amount, key, countFreeKey: key, measuredRepeatMethod: true };
+    }
+    return amount;
   }
   if (elapsedDemand) return withElapsedDemand(result, elapsedDemand);
   if (eventMeasure) result = withBoundedEventMeasure(result, eventMeasure);
@@ -6253,7 +6271,11 @@ function composeScalarConstraintFields(
   const openAmount = left.openAmount;
   const suppliesIndependentMeasure = !!openAmount && !left.schedule && !(left.traits & SIGN_TRAIT_BITS.dose) &&
     right.administrationMeasure === "local" && !!(right.traits & SIGN_TRAIT_BITS.dose) && sourceEnd <= openAmount.start;
-  if (right.expectsOwnAmount || left.expectsOwnAmount && !right.amountOwner && !suppliesIndependentMeasure) return;
+  // The registered repeat Method may first close its own Event. The
+  // enclosing original coordinator alone can supply an omitted Amount.
+  const repeatEvent = left.measuredRepeatMethod && right.singleMeasuredActivity &&
+    (left.pendingEnd === undefined || left.pendingEnd === sourceEnd);
+  if (right.expectsOwnAmount || left.expectsOwnAmount && !right.amountOwner && !suppliesIndependentMeasure && !repeatEvent) return;
   // The lexical type also realizes dosing-by-symptom adjuncts. Only a
   // registered regimen operator selects a replacement Dose or cadence.
   if (right.type === "adjustment-sign" && right.traits & SIGN_TRAIT_BITS["regimen-adjustment-head"]) return;
@@ -6776,6 +6798,13 @@ function composeScalarConstraintFields(
   // A following unmarked modifier of the same single owner cannot supply it.
   // Do not propagate it through coordination, scope or a second owner.
   const { kind, headSide } = selected.construction;
+  if (kind === "head-adjunct" && headSide === "left" && right.singleMeasuredActivity &&
+      left.members === 1 && left.scopeOwner && !left.schedule && !left.prn && !left.signedNegative &&
+      !left.preparationBinding && !left.directiveScope && left.traits & SIGN_TRAIT_BITS["administration-head"] &&
+      !(left.traits & SIGN_TRAIT_BITS.dose) && pendingEnd === undefined && pendingStart === undefined) {
+    const key = result.key + "|selected-unmeasured-event";
+    result = { ...result, key, countFreeKey: key, selectedUnmeasuredEvent: true };
+  }
   const retainsScope = headSide === "left" && (kind === "head-complement" || kind === "head-adjunct" || kind === "head-marker") &&
     left.members === 1 && !left.prn && !left.preparationBinding && !right.members && !right.prn && !right.scopeCoordination &&
     !(right.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS["administration-head"]));

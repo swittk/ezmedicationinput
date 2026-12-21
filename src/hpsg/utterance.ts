@@ -25523,6 +25523,7 @@ function selectedScalarCourseRange(synsem: HpsgSynsem): TextRange | undefined {
  * This observation preserves the selected positive Action; it supplies no Dose. */
 function unmeasuredAdministrationRead(context: HpsgClauseContext, sign: HpsgSign, source: ScalarUnificationConstraint): ScalarAdministrationReceivingRead | undefined {
   const selectedProcedureTime = !!source.localTimeIdentity && source.pendingProcedureAdjunctEnd !== undefined;
+  const repeatEvent = !!source.measuredRepeatMethod;
   const { head, valence, cont } = sign.synsem;
   const method = head.method, action = valence.instructionActions?.[0];
   const closure = selectedDirectiveClosure(sign), object = closedLiteralActionObject(sign, context, true);
@@ -25535,7 +25536,7 @@ function unmeasuredAdministrationRead(context: HpsgClauseContext, sign: HpsgSign
   const manner = action && siteHead && source.localArgument?.mode === "required" && mannerBeforeSelectedSite(action);
   const pair = siteHead ? source.pendingSiteTime : undefined;
   if (!method || head.dose || !object && (method.headClass !== "administration" ||
-      method.procedureHead && !nominal && !selectedProcedureTime && !manner) ||
+      method.procedureHead && !nominal && !selectedProcedureTime && !manner && !repeatEvent) ||
       method.requiresPreparation || !action ||
       !selectedActionOwnsMethod(action, method) || closure.heads.length !== 1 ||
       action.polarity || action.modality && !selectedProcedureTime || valence.instructionActions?.length !== 1 ||
@@ -25554,7 +25555,11 @@ function unmeasuredAdministrationRead(context: HpsgClauseContext, sign: HpsgSign
   const dimensions = scalarModifierDimensions(sign);
   let requiredSite: TextRange | undefined, requiredTime: TextRange | undefined, requiredCourse: TextRange | undefined;
   let requiredIndication: TextRange | undefined;
-  if (!closure.closed) {
+  if (!closure.closed && repeatEvent && source.pendingEnd !== undefined) {
+    const next = context.tokens[sign.span.end];
+    if (!next || next.sourceStart >= source.pendingEnd) return;
+    requiredTime = { start: next.sourceStart, end: source.pendingEnd };
+  } else if (!closure.closed) {
     const end = sign.tokens[sign.tokens.length - 1].sourceEnd;
     for (const argument of action.args) {
       const range = argument.span;
@@ -26112,6 +26117,24 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     // Native unification verified this displaced argument belongs to the selected
     // body, not its schedule. The original measured receiver can still take Then.
     return scalarAdministrationReceiving(context, right, start, end);
+  // The method already selected this exact Event through the original
+  // local equation. Neither this view nor its coordinate marker lends a dose.
+  if (source.kind === "scalar-unification" && source.selectedUnmeasuredEvent &&
+      (!left || left.kind === "scalar-administration" && left.unmeasured &&
+        !left.incoming && !left.outgoing && !left.requiredSite) &&
+      right?.kind === "scalar-modifier" && !right.coordinationMarker) {
+    const range = { start: context.tokens[split].sourceStart, end: context.tokens[end - 1].sourceEnd };
+    if (left && (left.requiredTime
+      ? left.requiredTime.start !== range.start || left.requiredTime.end !== range.end : !left.directiveClosed)) return;
+    return scalarAdministrationReceiving(context, {
+      ...(left ?? { kind: "scalar-administration" as const, key: "", unmeasured: true,
+        guarded: false, indicationEligible: false, hasClock: false }),
+      requiredTime: undefined, directiveClosed: true, hasEventSelection: true, ownedEventRange: range,
+      dimensions: (left?.dimensions ?? 0) | right.dimensions, timed: true,
+      left: administrationLeftRoles | UtteranceRole.TreatmentIndex, right: administrationRightRoles,
+      constraints: { administration: true, juxtaposition: false, terminalBody: true, acceptsMarker: UtteranceRole.AnyMarker,
+        adjunct: false, terminal: false, frontedPendingRight: 0 } }, start, end);
+  }
   // A successfully bound native relative-Activity equation closes its own Event
   // on the selected dose or coordinated Site; it does not introduce a second administration.
   if (source.measuredRelativeActivity && left?.kind === "scalar-administration" &&
