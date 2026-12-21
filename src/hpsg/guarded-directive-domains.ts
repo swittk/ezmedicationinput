@@ -7518,6 +7518,19 @@ function independentMeasuredRecipient(value: IndependentActionInput): value is S
     !!(value.traits & SIGN_TRAIT_BITS.dose) && !!(value.traits & SIGN_TRAIT_BITS["administration-head"]);
 }
 
+/** This already complete, independently located medication has no authored
+ * Method to contribute a frame count. The explicit sequence receiver
+ * needs the selected measured operand, not a nonzero Action count. */
+function locatedBareMeasuredRecipient(value: IndependentActionInput): value is ScalarUnificationConstraint {
+  return value.kind === "scalar-unification" && value.type === "clause-sign" &&
+    value.scopeOwner && !value.members && !value.preparationBinding && value.route && value.schedule &&
+    !value.prn && !value.cycle && !value.signedNegative && !value.directiveScope &&
+    value.pendingStart === undefined && value.pendingEnd === undefined &&
+    !(value.traits & (SIGN_TRAIT_BITS["administration-head"] | SIGN_TRAIT_BITS.marked)) &&
+    (value.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS.site)) ===
+      (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS.site);
+}
+
 function localSiteCoordination(value: ScalarUnificationConstraint, phase: NonNullable<ScalarUnificationConstraint["localSiteCoordination"]>) {
   const key = value.key + "|local-site-coordination:" + phase;
   return { ...value, key, countFreeKey: key, localSiteCoordination: phase };
@@ -8854,7 +8867,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           right: qualitativePort | signedClock | (nestedWithholdingTarget(state) ? NativeScopeRole : 0) | (guardedMeasuredAlternative(state) ? DirectiveMarkerFromRight : 0) |
             (state.signedAlternative === "connector" ? DirectiveMarkerFromLeft : 0) | (state.positionedWithholdTarget && !state.measuredWithholdTarget ||
               state.kind === "scalar-unification" && admissibleFrontedCalendarAction(state) ? SignedTimeScopeRole : 0) | (state.selectedMediumCadence || markedSafetyOperand(state) || guardedSequel ? SequenceMarker : 0) | (state.sequencedDirective && state.sequencedDirective !== "trailing" ? ScheduledDirectiveRecipient | RepeatModifier : 0) | (markedAdvice ? 32 : 0) | scalar | sparse.right | (closedSignedConsequent(state) || guardedSequel || state.calendarHold === "direct-target" ? ScheduledDirectiveRecipient : 0) | (state.kind === "scalar-unification" && (receivesSharedSignedClock(state) || receivesProhibitionModifier(state) &&
-            !((state.measuredProhibition ?? 0) & ProhibitionSlot.Time)) ? SignedTimeScopeRole : 0) | (independentMeasuredRecipient(state) ? MeasuredSuccessor : 0) | (state.administrationMeasure === "local" || boundProcedureAdvice(state) ||
+            !((state.measuredProhibition ?? 0) & ProhibitionSlot.Time)) ? SignedTimeScopeRole : 0) | (independentMeasuredRecipient(state) || locatedBareMeasuredRecipient(state) ? MeasuredSuccessor : 0) | (state.administrationMeasure === "local" || boundProcedureAdvice(state) ||
             state.briefPhysicalRetention && state.type === "instruction-sign" ? LocalMeasureDelimiter : 0) | (state.signedAlternative === "connector" ? SignedAlternativeMarkerRole :
             state.kind === "scalar-unification" && signedAlternativePeer(state) ? SignedAlternativePeerRole : 0) |
             (state.localProcedureActivity === "open" || state.kind === "scalar-unification" && openMeasuredEvent(state)
@@ -9402,14 +9415,19 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         measured.pendingStart === undefined && measured.pendingEnd === undefined &&
         (measured.traits & SIGN_TRAIT_BITS.dose) !== 0 && (measured.traits & SIGN_TRAIT_BITS["administration-head"]) !== 0
         ? measured : undefined;
-      const selectedRecipient = independentMeasuredRecipient(measured) ? measured : scopedMeasured;
+      // A methodless measured clause is the original generic Unify
+      // daughter, not a lighter version of the overt Method construction.
+      const bare = first && marker && !marker.implicit && !marker.coordinates &&
+        locatedBareMeasuredRecipient(measured);
+      const selectedRecipient = independentMeasuredRecipient(measured) || bare ? measured : scopedMeasured;
       if (proceduralPeer && selectedRecipient) {
         const measured = selectedRecipient;
         const procedureTraits = proceduralPeer.traits | (marker?.coordinates ? SIGN_TRAIT_BITS["marked-action"] : 0);
         const original = selectSchema(first ? procedureTraits : measured.traits, first ? measured.traits : procedureTraits,
           undefined, undefined, false);
         if (original && (marker?.coordinates ? original.construction.operation === "coordinate-actions" :
-            original.construction.kind === "procedure-sequence" && original.construction.operation === "unify")) {
+            (original.construction.kind === "procedure-sequence" || bare && original.construction.kind === "generic") &&
+            original.construction.operation === "unify")) {
           const traits = proceduralPeer.kind === "procedure-sequence" && proceduralPeer.ownerClosedSite
             ? measured.traits | SIGN_TRAIT_BITS.site | SIGN_TRAIT_BITS.complement : measured.traits;
           const result = scalarConstraint(original, traits, measured.route, measured.schedule, measured.prn, measured.cycle,
