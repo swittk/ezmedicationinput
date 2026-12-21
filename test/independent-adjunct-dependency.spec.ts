@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { importCanonicalCourse, parseSig } from "../src";
+import { importCanonicalCourse, parseSig, toFhirR5Dosages } from "../src";
 
 function read(source: string, locale: "en" | "th") {
   const result = parseSig(source, { locale });
@@ -30,6 +30,28 @@ it("does not discard a real shared cadence or its different selected times", () 
     ]);
   }
 });
+
+it.each([
+  ["Take 1 tablet at 7 am and 2 tablets at 8 pm every day.", [1, ["20:00:00"], 1, "d"], 1],
+  ["Take 1 tablet at 7 am and 2 tablets twice daily.", [2, undefined, 1, "d"], undefined],
+  ["Take 1 tablet at 7 am. Take 2 tablets at 8 pm every day.", [1, ["20:00:00"], 1, "d"], undefined]
+] as const)("distributes only the selected trailing cadence across coordinated times: %s",
+  (source, later, earlier) => {
+    const result = parseSig(source, { locale: "en" });
+    expect(result.meta.leftoverText).toBeFalsy();
+    const forms = [result.meta.canonical.course!, result.fhir, result.fhirNext,
+      toFhirR5Dosages(result.fhir, result.course)];
+    for (const form of forms) {
+      const rows = importCanonicalCourse(JSON.parse(JSON.stringify(form)))
+        .stages.flatMap(stage => stage.administrations);
+      expect(rows.map(row => row.amounts?.[0]?.quantity?.value)).toEqual([1, 2]);
+      const [first, second] = rows.map(row => row.schedule?.recurrence);
+      expect([first?.frequency, first?.clocks, first?.period, first?.periodUnit]).toEqual([
+        earlier, ["07:00:00"], earlier, earlier ? "d" : undefined
+      ]);
+      expect([second?.frequency, second?.clocks, second?.period, second?.periodUnit]).toEqual(later);
+    }
+  });
 
 it("does not share an independently authored evening with the earlier Thai morning dose", () => {
   for (const members of read("กินยา 1 เม็ด เช้าทุกวัน. กินยา 2 เม็ด เย็นทุกวัน.", "th"))

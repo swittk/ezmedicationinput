@@ -4903,6 +4903,32 @@ function sharedCadenceHead(left: HpsgUtteranceMember, right: HpsgUtteranceMember
 function keepsLocalAnchor(member: HpsgUtteranceMember, donor: HpsgUtteranceMember): boolean {
   return hasAnchors(member.synsem.head.schedule) && separateMeasuredAmounts(member, donor);
 }
+/** An authored Time stays local but does not consume a following default
+ * daily cadence. A selected administration position must precede the same
+ * independent recurrence inside the right member, rather than supplying it.
+ * The existing closing dependency, not the presence of a Clock, shares it. */
+function sharesTrailingDailyCadence(member: HpsgUtteranceMember): boolean {
+  const { head, valence } = member.synsem, temporal = valence.temporal;
+  const recurrence = temporal?.recurrenceRanges;
+  const schedule = head.schedule;
+  if (!temporal?.dailyFrequencyDefault || recurrence?.length !== 1 ||
+      schedule?.frequency !== 1 || schedule.frequencyMax !== undefined ||
+      schedule.period !== 1 || schedule.periodMax !== undefined ||
+      schedule.periodUnit !== FhirPeriodUnit.Day || schedule.attachmentClass === "procedure") return false;
+  const cadence = recurrence[0], range = member.sourceRange;
+  if (cadence.start < range.start || cadence.end > range.end) return false;
+  for (const clock of temporal.clocks ?? []) {
+    if (clock.selectedScope === "administration" &&
+        range.start <= clock.sourceRange.start && clock.sourceRange.end <= cadence.start &&
+        clock.values.some(value => (schedule.timeOfDay?.indexOf(value) ?? -1) >= 0)) return true;
+  }
+  for (const anchor of temporal.eventAnchors ?? []) {
+    if (anchor.selectedScope === "administration" &&
+        range.start <= anchor.sourceRange.start && anchor.sourceRange.end <= cadence.start &&
+        (schedule.when?.indexOf(anchor.event) ?? -1) >= 0) return true;
+  }
+  return false;
+}
 /** Unresolved source inside this cadence clause leaves its shared domain open.
  * A selected independent administration boundary closes the earlier domain. */
 function cadenceDomainClosed(member: HpsgUtteranceMember): boolean {
@@ -5024,7 +5050,9 @@ function closeCoordinationCadence(value: HpsgUtterance, context: HpsgClauseConte
     const donor = members[scope.to];
     for (let index = scope.to - 1; index >= scope.from; index--) {
       if (hasScheduleKeys(members[index].synsem.head.schedule, CADENCE) ||
-          keepsLocalAnchor(members[index], donor)) continue;
+          keepsLocalAnchor(members[index], donor) &&
+            (!adjunct.synsem.valence.temporal?.dailyFrequencyDefault ||
+              hasAnchors(adjunct.synsem.head.schedule) || !sharesTrailingDailyCadence(donor))) continue;
       const licenses = byTarget.get(index)?.filter(link =>
         scope.from <= link.cadenceDonor! && link.cadenceDonor! <= scope.to);
       if (!licenses?.length || members[index].phase !== donor.phase || !sharedCadenceHead(members[index], donor)) continue;
@@ -5047,7 +5075,7 @@ function closeCoordinationCadence(value: HpsgUtterance, context: HpsgClauseConte
     // completed right conjunct; each member's authored Time and Course stay local.
     const course = shareSchedule(target, donor, COURSE, context,
       Object.assign({}, proof, { rule: "hpsg.cx.coordination.trailing-shared-course-duration" }));
-    members[link.from] = keepsLocalAnchor(target, donor)
+    members[link.from] = keepsLocalAnchor(target, donor) && !sharesTrailingDailyCadence(donor)
       ? course : shareSchedule(course, donor, CADENCE, context, proof);
   }
   const links = value.links.map(link => link.cadenceDonor === undefined ||
