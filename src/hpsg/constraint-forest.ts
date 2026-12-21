@@ -1343,7 +1343,8 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
     interface RevisionState extends SupportMemo<number> {
       dirty: boolean;
       through: number;
-      pending: Set<QueryDomainEntry>;
+      pending?: Set<QueryDomainEntry>;
+      waiting?: Set<() => void>;
       observation: ConstraintProofSupport;
     }
     interface Reader {
@@ -1354,8 +1355,7 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
     let reader = proofReaders.get(access) as Reader | undefined;
     if (reader) return reader;
     const states = new WeakMap<QueryDomainSlot, WeakMap<P, RevisionState>>();
-    const attempts = new WeakMap<QueryDomainEntry, WeakMap<P, SupportMemo<number>>>();
-    const retainedStates = new Set<RevisionState>(), retainedAttempts = new Set<SupportMemo<number>>();
+    const retainedStates = new Set<RevisionState>();
     let active = true;
     let observations = new WeakMap<P, StructuralTerm | null | false>();
     function observe(proof: P): StructuralTerm | null | false {
@@ -1398,7 +1398,7 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
       if (state) return state;
       stats.sourceProofStates++;
       const own: RevisionState = { value: false, readers: new Set(), stop: [], dirty: true,
-        through: 0, pending: new Set(),
+        through: 0,
         invalidate() {
           if (own.value !== false || own.dirty) return;
           stats.sourceProofWakeups++;
@@ -1445,6 +1445,30 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
       }
       return own;
     }
+    // Each paired entry belongs to exactly one original slot and edge.
+    // Its proof position is visited by this state's forward cursor once,
+    // then only on a missing child waking. No second proof cache is needed.
+    function waitForPair(state: RevisionState, entry: QueryDomainEntry, a: RevisionState, b: RevisionState) {
+      const waiting = state.waiting ??= new Set();
+      function cancel() {
+        if (!waiting.delete(cancel)) return false;
+        a.readers.delete(changed); b.readers.delete(changed);
+        return true;
+      }
+      function changed() {
+        if (!cancel()) return;
+        (state.pending ??= new Set()).add(entry);
+        state.invalidate();
+      }
+      waiting.add(cancel);
+      if (a.value === false) a.readers.add(changed);
+      if (b.value === false) b.readers.add(changed);
+    }
+    function finish(state: RevisionState, position: number) {
+      supported(state, position);
+      if (state.waiting) for (const cancel of state.waiting) cancel();
+      retainedStates.delete(state);
+    }
     function advance(slot: QueryDomainSlot, proof: P, state: RevisionState): void {
       if (state.value !== false) return;
       // Refresh only the original source's already indexed pending entries.
@@ -1458,7 +1482,7 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
       const index = access.nativeIndex(proof);
       if (index !== undefined) {
         const position = slot.nativePositions.get(index);
-        if (position !== undefined) supported(state, position);
+        if (position !== undefined) finish(state, position);
         return;
       }
       const edge = access.edge(proof), left = access.left(proof), right = access.right(proof);
@@ -1466,43 +1490,37 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
       const bucket = slot.buckets.get(edge);
       if (!bucket) return;
       let first = Infinity;
-      for (const entry of state.pending) {
+      if (state.pending) for (const entry of state.pending) {
         state.pending.delete(entry);
+        if (entry.versions[0].position < first) inspect(entry);
+      }
+      // First publications append in increasing position order. An older
+      // entry can win on a later revision, but no subsequent entry can
+      // precede its own first publication.
+      while (state.through < bucket.entries.length) {
+        const entry = bucket.entries[state.through++];
+        if (entry.versions[0].position >= first) break;
         inspect(entry);
       }
-      while (state.through < bucket.entries.length) inspect(bucket.entries[state.through++]);
-      if (first !== Infinity) supported(state, first);
+      if (first !== Infinity) finish(state, first);
       function inspect(entry: QueryDomainEntry) {
-        let entries = attempts.get(entry);
-        if (!entries) attempts.set(entry, entries = new WeakMap());
-        let attempt = entries.get(proof);
-        if (!attempt) {
-          stats.sourceProofPairs++;
-          attempt = supportMemo(entries, proof);
-          retainedAttempts.add(attempt);
-          const a = stateFor(entry.leftSlot!, left!), b = stateFor(entry.rightSlot!, right!);
-          advance(entry.leftSlot!, left!, a);
-          advance(entry.rightSlot!, right!, b);
-          depend(attempt, a); depend(attempt, b);
-          if (a.value !== false && b.value !== false) {
-            const versions = entry.versions;
-            let low = 0, high = versions.length;
-            while (low < high) {
-              stats.sourceProofVersionVisits++;
-              const mid = Math.floor((low + high) / 2), pair = versions[mid].current;
-              if (pair.left.revision >= a.value && pair.right.revision >= b.value) high = mid;
-              else low = mid + 1;
-            }
-            if (low < versions.length) supported(attempt, versions[low].position);
-          }
-          if (attempt.value === false) {
-            const current = attempt;
-            const changed = () => { state.pending.add(entry); state.invalidate(); };
-            current.readers.add(changed);
-            state.stop.push(() => current.readers.delete(changed));
-          }
+        stats.sourceProofPairs++;
+        const a = stateFor(entry.leftSlot!, left!), b = stateFor(entry.rightSlot!, right!);
+        advance(entry.leftSlot!, left!, a);
+        advance(entry.rightSlot!, right!, b);
+        if (a.value === false || b.value === false) {
+          waitForPair(state, entry, a, b);
+          return;
         }
-        if (attempt.value !== false) first = Math.min(first, attempt.value);
+        const versions = entry.versions;
+        let low = 0, high = versions.length;
+        while (low < high) {
+          stats.sourceProofVersionVisits++;
+          const mid = Math.floor((low + high) / 2), pair = versions[mid].current;
+          if (pair.left.revision >= a.value && pair.right.revision >= b.value) high = mid;
+          else low = mid + 1;
+        }
+        if (low < versions.length) first = Math.min(first, versions[low].position);
       }
     }
     reader = {
@@ -1513,13 +1531,10 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
         active = false;
         for (const state of retainedStates) {
           for (const stop of state.stop) stop();
-          state.stop.length = 0; state.readers.clear(); state.pending.clear();
+          if (state.waiting) for (const cancel of state.waiting) cancel();
+          state.stop.length = 0; state.readers.clear(); state.pending?.clear();
         }
-        for (const attempt of retainedAttempts) {
-          for (const stop of attempt.stop) stop();
-          attempt.stop.length = 0; attempt.readers.clear();
-        }
-        retainedStates.clear(); retainedAttempts.clear();
+        retainedStates.clear();
         observations = new WeakMap();
         proofReaders.delete(access);
       }

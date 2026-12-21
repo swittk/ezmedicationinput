@@ -773,6 +773,9 @@ it("requires both proof children in the same original paired support version", (
     expect(revision !== undefined && revision <= cut.revision).toBe(equal);
     if (revision !== undefined) supported++;
   }
+  // The first supported diagonal precedes the other entry's first
+  // publication. Both mismatches and the second diagonal still need it.
+  expect(q.relation.stats.sourceProofPairs).toBe(7);
   expect(supported).toBe(2);
 });
 
@@ -811,6 +814,38 @@ for (const width of [1, 2, 4, 8, 16, 32]) {
     }
   });
 }
+
+it("rearms a proof still missing the opposite child after its first wake", () => {
+  const f = fixture(), q = view();
+  function side(start: number) {
+    const tail = f.leaf(start + 1, [0]), node = f.join(f.leaf(start, [0]), tail);
+    const later = f.join(f.leaf(start, [1]), tail).edges[0];
+    later.mother = node; node.edges.push(later);
+    const group = q.relation.group(q.relation.source(node), "proof-wake");
+    group.include(node.edges[0]);
+    return { node, group, later };
+  }
+  const left = side(0), right = side(2), parent = f.join(left.node, right.node);
+  parent.edges[0].leftSource = left.group;
+  parent.edges[0].rightSource = right.group;
+  const source = q.relation.source(parent), first = source.snapshot();
+  const proof = f.proofs(parent).find(p => p.left!.edge === left.later && p.right!.edge === right.later)!;
+  const support = first.proofSupport(proof, originalProofAccess);
+  let wakes = 0;
+  const changed = () => wakes++;
+  expect(support.revision).toBeUndefined();
+  support.onChange(changed);
+  left.group.include(left.later);
+  const partial = source.snapshot();
+  expect(wakes).toBe(1);
+  expect(support.revision).toBeUndefined();
+  support.onChange(changed);
+  right.group.include(right.later);
+  const complete = source.snapshot();
+  expect(wakes).toBe(2);
+  expect(support.revision).toBe(complete.revision);
+  expect(complete.revision).toBeGreaterThan(partial.revision);
+});
 
 it("releases missing-proof listeners when their original Work epoch ends", () => {
   const f = fixture(), q = view(), child = f.join(f.leaf(0, [0]), f.leaf(1, [0]));
