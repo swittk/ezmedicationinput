@@ -81,7 +81,7 @@ import { argumentEventTiming, codingEquivalent, frameActionDefinition } from "..
 import { eventOffsetQuantityAt, mealRelationFromToken } from "./event-lexicon";
 import { resolveAdviceRelationSurface } from "../relation-terminology";
 import { positionedCadence, admittedActivity, witnessedLocalEventTail, isCalendarGovernor, openEventDisplacement, needsLeftEventGovernor, eventConstituentLexicalRule, eventConstituentPhraseRule, lexicalEventComplement, lexicalSubstanceClosure } from "./event-constituents";
-import { selectClauseDurationValence, elapsedComplement, selectedElapsedStart, intrinsicElapsedPoint } from "./duration-valence";
+import { selectClauseDurationValence, elapsedComplement, ownedUnmeasuredRuntime, unmeasuredRuntimeArgument, selectedElapsedStart, intrinsicElapsedPoint } from "./duration-valence";
 import { eventTimingExpressionAt } from "../event-timing-expression";
 import { HpsgGrammar, lexicalSign, HpsgLexicalRule, HpsgNativePhraseRule, HpsgDaughterJoin, HpsgDaughterRelation, HpsgSign, HpsgSynsem, HpsgInstructionManner, HpsgTemporalValence, ProhibitionSlot } from "./signature";
 import { combineSignFeatureStructures, signFeatureStructure, synsemFeatureStructure } from "./feature-structure";
@@ -14285,6 +14285,20 @@ function groundedSentenceRegion(
       observeLocalProduct?.("scalar");
     }
   }
+  if (!anchored && observeLocalProduct && requireIndependentSupport && proveSplitHead) {
+    const method = starts[start]?.length === 1 ? starts[start]![0].sign : undefined;
+    const argument = method && unmeasuredRuntimeArgument(method.synsem);
+    if (method?.type === "method-sign" && argument?.span?.end === sourceEnd &&
+        method.synsem.valence.instructionActions![0].span.start === sourceStart) {
+      const local = completeLocalSchedule(context, starts, method, end);
+      if (local && ownedUnmeasuredRuntime(local.synsem) && selectedDirectiveClosure(local).closed) {
+        anchored = true;
+        witnessed = end;
+        observeLocalProduct("scalar");
+        complete?.publish?.(local);
+      }
+    }
+  }
   const closedPrefix = !anchored && proveSplitHead && requireIndependentSupport && observeLocalProduct
     ? closedLocalProcedurePrefix(context, starts, start, end) : undefined;
   if (closedPrefix) { anchored = true; witnessed = closedPrefix.span.end; }
@@ -17806,7 +17820,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
         // The registered Method and its selected Amount close this measured
         // operand. The same affirmative modality remains on its Action.
         if (measuredDose) return selectedActionOrigin(owner) === selectedActionOrigin(frame);
-        return !frame.modality && (!!head.method.procedureHead && binding?.preparation === "amount" &&
+        return !frame.modality && (!!ownedUnmeasuredRuntime(sign.synsem) || !!head.method.procedureHead && binding?.preparation === "amount" &&
             !binding.administration && binding.frame === frame && !!valence.temporal?.independentCadence &&
             !!head.dose?.unit && !head.dose.defaulted && !head.dose.unresolvedAmount ||
           !head.dose && (hasSelectedQualifiedProduct(sign.synsem) || indicatedAdministrationHead(head, valence)));
@@ -17884,6 +17898,9 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       if (original && claims && (independentInstructionOperand(original, context) ||
           closedScopedInstruction(original) &&
           closesLocalConditions(original, claims, member.sourceRange.start, member.sourceRange.end))) continue;
+      const runtime = !dose && ownedUnmeasuredRuntime(member.synsem);
+      if (runtime && original && original.synsem.head.method === member.synsem.head.method &&
+          ownedUnmeasuredRuntime(original.synsem) === runtime && selectedDirectiveClosure(original).closed) continue;
       if (!original || dose || !(hasSelectedQualifiedProduct(member.synsem) ||
           indicatedAdministrationHead(member.synsem.head, member.synsem.valence)) ||
           !selectedDirectiveClosure(original).closed) return false;

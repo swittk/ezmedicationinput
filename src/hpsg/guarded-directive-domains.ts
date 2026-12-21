@@ -18,7 +18,7 @@ import { selectedQualifiedMaterialEnd, isSelectedAuthoredClockWindow, isSelected
 import { isClockTimeArgument, isWeekdayTimeArgument, ownsProcedureDisplacement } from "../action-complements";
 import { plainClinicalNumberAt } from "./quantity-lexicon";
 import { exactSourceTokenIndex } from "./source-ranges";
-import { civilPhaseIntervalDaughter, selectedElapsedStart, fixedElapsedStartUnit, intrinsicElapsedPoint, elapsedPointSelects, type NativeElapsedPoint } from "./duration-valence";
+import { unmeasuredRuntimeArgument, bindAdministrationDuration, civilPhaseIntervalDaughter, selectedElapsedStart, fixedElapsedStartUnit, intrinsicElapsedPoint, elapsedPointSelects, type NativeElapsedPoint } from "./duration-valence";
 import { actionValencesEndingAtHead, actionValencesEndingAtSource, coveringActionValences, framesStartingAt, selectedActionValenceAt, soleActionArgumentOwner, actionArgumentsAt } from "./procedural-context";
 import { frontedEventAtComma, frontedEventAcceptsOwner, qualifiedMealAlternative, closedAdviceAmount, ownsLocalActionDose, conditionTargetToken, hardConditionDelimiter, implicitCoordinationDelimiter, unlocatedCleansingAction, unboundConjunctiveClockPositions, unownedMeasuredClockBound, directRepeatNominal, measuredRepeatBinding, completeClinicalFinding, positionedRepeatCadence, repeatEventPosition, repeatClockPosition } from "./action-scope";
 import { measuredModalRepeat, modalRepeat, modalRepeatNominal, isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, isMedicationOccurrenceCondition } from "../instruction-concept-terminology";
@@ -3771,6 +3771,20 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
         if (!guarded && pending.role === AdviceArgumentRole.Amount && !pending.relation &&
             pending.quantity && (pending.quantity === hold.target.dose ||
             pending === selectedAmount && equalStructuredValues(pending.quantity, hold.target.dose))) continue;
+        // A positive Method can select an elapsed complement even when
+        // its Action has no medication Amount. Test the registered daughter
+        // with that Method's actual duration valence, not the latent target.
+        if (!guarded && context && !hold.target.dose && sign.type === "method-sign" && method.sourceRange &&
+            pending.span && pending.span.start === context.tokens[sign.span.end]?.sourceStart &&
+            unmeasuredRuntimeArgument(sign.synsem) === pending) {
+          const duration = durationNominalAt(context.tokens, sign.span.end, context.limit);
+          const argument = duration?.synsem.valence.temporal?.durations?.[0];
+          if (duration && argument && argument.relation === pending.relation && argument.sourceRange.start === pending.span.start &&
+              argument.sourceRange.end === pending.span.end &&
+              bindAdministrationDuration(duration.synsem.head.schedule, duration.synsem.valence.temporal,
+                { valence: method.durationValence, end: method.sourceRange.end, hasDose: false })?.administrationDuration !== undefined)
+            continue;
+        }
         if (guarded || pending.role !== AdviceArgumentRole.Time || hold.target.dose) return;
         const clock = pending.normalized && hold.target.timeOfDay?.length === 1 &&
           hold.target.timeOfDay[0] === pending.normalized;

@@ -1,4 +1,4 @@
-import { AdviceRelation, EventTiming, FhirPeriodUnit, type AdviceArgument, type TextRange } from "../types";
+import { AdviceArgumentRole, AdviceRelation, EventTiming, FhirPeriodUnit, type AdviceArgument, type TextRange } from "../types";
 import type { HpsgEventSelection } from "./event-constituents";
 import { licensesAdministrationDuration } from "../instruction-action-terminology";
 import { INFUSION_DURATION_LEADS } from "./lexical-classes";
@@ -10,6 +10,25 @@ import type {
   HpsgAdministrationDurationValence, HpsgDurationComplement, HpsgScheduleFeature,
   HpsgSign, HpsgSynsem, HpsgTemporalValence
 } from "./signature";
+
+/** The only argument on this selected positive medication is its elapsed
+ * time, not a quantity to administer or a duration shared with another head. */
+export function unmeasuredRuntimeArgument({ head, valence, cont }: HpsgSynsem) {
+  const method = head.method, action = valence.instructionActions?.[0], arg = action?.args[0];
+  if (!head.dose && method?.headClass === "administration" && method.durationValence &&
+      !method.doseReference && !method.requiresPreparation && !cont.utterance &&
+      valence.instructionActions?.length === 1 && action && !action.modality && !action.polarity &&
+      action.args.length === 1 && selectedActionOwnsMethod(action, method) &&
+      arg?.role === AdviceArgumentRole.Duration && arg.span?.end === action.span.end) return arg;
+}
+
+export function ownedUnmeasuredRuntime(s: HpsgSynsem) {
+  if (!s.head.schedule?.administrationDurationUnit || s.valence.temporal?.durations?.length !== 1) return;
+  const arg = unmeasuredRuntimeArgument(s), runtime = s.valence.temporal.durations[0];
+  if (arg?.span && runtime.selectedScope === "administration" && runtime.kind === "duration" &&
+      runtime.relation === arg.relation && runtime.sourceRange.start === arg.span.start && runtime.sourceRange.end === arg.span.end)
+    return runtime;
+}
 
 /** The elapsed daughter has the original relation, measure, and endpoint.
  * A course, civil offset, or unresolved duration cannot supply this port. */
