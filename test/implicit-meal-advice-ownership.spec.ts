@@ -26,8 +26,7 @@ it("keeps a replacement provider's selected meal concept, not the contained stoc
   for (const result of rows("Take 2 tablets on an empty stomach with water", options)) {
     expect(result[0].doseAndRate?.[0].doseQuantity?.value).toBe(2);
     expect(result[0].additionalInstruction?.map(item => item.text)).toEqual(["Take on Clinic meal", "Take with water"]);
-    expect(result[0].additionalInstruction?.flatMap(item => item.coding ?? [])
-      .some(c => c.code === "717154004")).toBe(false);
+    expect(result[0].additionalInstruction?.some(item => item.coding?.some(c => c.code === "717154004"))).toBe(false);
   }
 });
 
