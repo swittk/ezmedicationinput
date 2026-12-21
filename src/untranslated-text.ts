@@ -212,7 +212,12 @@ function untranslatedUnit(unit: string | undefined, locale: string,
         authoredLabel.toLowerCase() !== canonical.toLowerCase())
       return isMetricDoseUnitAbbreviation(authoredLabel) ||
         baseLanguageTag(locale) === "en" && isEnglishMetricUnitName(authoredLabel);
-    if (factorLabel?.long.trim() || factorLabel?.short.trim() || baseLanguageTag(locale) === "en") return true;
+    if (factorLabel?.long.trim() || factorLabel?.short.trim()) return true;
+    if (baseLanguageTag(locale) === "en" && (authoredLabel === code ||
+        authoredLabel.toLowerCase() === canonical.toLowerCase() ||
+        isMetricDoseUnitAbbreviation(authoredLabel) ||
+        isEnglishMetricUnitName(authoredLabel) ||
+        englishDoseUnitPlural(authoredLabel.toLowerCase()) !== undefined)) return true;
     const kind = getDoseUnitKind(canonical);
     return canonical === code || (kind === "metric" || kind === "biologic_unit") &&
       !HOUSEHOLD_VOLUME_UNITS.some(household => household === canonical);
@@ -267,7 +272,12 @@ function untranslatedVerbatimUnitLabel(text: string, locale: string): boolean {
   // A registered whole infusion rate need not be a standalone UCUM dose.
   if (baseLanguageTag(locale) === "en" && getDoseUnitKind(text) === "infusion_rate") return false;
   const coded = getStandardDoseUnitCoding(text, (canonical, code, authoredLabel) => {
-    if (baseLanguageTag(locale) === "en" || authoredLabel === code) return true;
+    if (authoredLabel === code) return true;
+    if (baseLanguageTag(locale) === "en" && (
+        authoredLabel.toLowerCase() === canonical.toLowerCase() ||
+        isMetricDoseUnitAbbreviation(authoredLabel) ||
+        isEnglishMetricUnitName(authoredLabel) ||
+        englishDoseUnitPlural(authoredLabel.toLowerCase()) !== undefined)) return true;
     const kind = getDoseUnitKind(canonical);
     return (authoredLabel.toLowerCase() === canonical.toLowerCase() || isMetricDoseUnitAbbreviation(authoredLabel)) &&
       (kind === "metric" || kind === "biologic_unit") &&
