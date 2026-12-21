@@ -16047,6 +16047,109 @@ function preservesIndependentScalarMembers(context: HpsgClauseContext, result: H
   return false;
 }
 
+/** A complete procedure and an independently sourced wording row can both
+ * attach to one measured administration. Retain the registered joins;
+ * the opaque row supplies neither a procedure argument nor a schedule. */
+function procedureWithAuthoredTail(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number) {
+  let result: HpsgSign | undefined, different = false;
+  const origin = independentSuccessor(starts, start);
+  const amount = origin && selectedMeasure(starts, start, origin);
+  if (!amount) return;
+  const method = starts[start]![0].sign!;
+  let at = amount.span.end;
+  while (at < end && !alignedSequenceLink(starts, at)) {
+    const cadence = sole(starts[at], sign => !!sign.synsem.valence.temporal?.independentCadence);
+    if (!cadence) return;
+    at = cadence.span.end;
+  }
+  const first = alignedSequenceLink(starts, at);
+  if (!first || !implicitSequenceDelimiter(first)) return;
+  let measured: HpsgSign | undefined;
+  const visit = (proc: HpsgSign) => {
+    const frame = proc.synsem.valence.instructionActions?.[0];
+    if (!frame || proc.warnings?.length || proc.synsem.head.dose ||
+        proc.synsem.head.schedule && proc.synsem.head.schedule.attachmentClass !== "procedure" ||
+        !selectedDirectiveClosure(proc).closed || frame.span.end !== proc.tokens[proc.tokens.length - 1].sourceEnd ||
+        proc.synsem.valence.instructionActions!.length !== 1 || frame.polarity || frame.modality) return;
+    for (const { sign: text } of starts[proc.span.end] ?? []) {
+      if (!text || text.span.end !== end || !separatedInstructionText(text)) continue;
+      const row = text.synsem.valence.instructions![0];
+      // The lexical wording begins where no typed head can take it. A
+      // registered procedure, condition or separately timed dose retains
+      // its entry point, including one inside a longer opaque span.
+      for (let i = text.span.start + 1; i < text.span.end; i++) for (const { sign } of starts[i] ?? []) {
+        if (!sign || sign === text) continue;
+        const { head, valence, cont } = sign.synsem;
+        if (head.method || head.dose || head.schedule || valence.instructionActions?.length ||
+            valence.instructionCondition || valence.prn || cont.guard || cont.utterance ||
+            cont.instructionRelationMarkers?.some(edge => !edge.implicit) ||
+            i === text.span.start + 1 && (valence.site || cont.eventSyntax && cont.eventSyntax.kind !== "modifier")) return;
+      }
+      const lexical = measured ? undefined : registeredNativeDaughter(UNIFY_ADJACENT, context, method, amount);
+      measured ??= lexical && completeLocalSchedule(context, starts, lexical, at);
+      if (!measured?.synsem.head.schedule || !measured.synsem.head.dose?.actionBinding) return;
+      const marked = registeredNativeDaughter(UNIFY_ADJACENT, context, first, proc);
+      const selected = marked && registeredNativeDaughter(UNIFY_ADJACENT, context, measured, marked);
+      const whole = selected && registeredNativeDaughter(UNIFY_ADJACENT, context, selected, text);
+      if (!whole || whole.warnings?.length || whole.consumedTokenIndices.length !== end - start ||
+          whole.synsem.valence.instructionActions?.length !== 2 || whole.synsem.head.dose !== measured.synsem.head.dose ||
+          !equalStructuredValues(whole.synsem.head.schedule, measured.synsem.head.schedule) ||
+          !whole.synsem.valence.instructionActions.some(action => selectedActionOrigin(action) === selectedActionOrigin(frame) &&
+            equalStructuredValues(action.args, frame.args)) ||
+          !whole.synsem.valence.instructions?.some(instruction => instruction === row)) continue;
+      if (result && !equalSynsemMeaning(result.synsem, whole.synsem)) different = true;
+      else if (!result || result.score < whole.score) result = whole;
+    }
+  };
+  for (const { sign: proc } of starts[first.span.end] ?? []) {
+    if (!proc || proc.type !== "instruction-sign" || proc.warnings?.length) continue;
+    const action = proc.synsem.valence.instructionActions?.[0];
+    if (!action || action.predicate.semanticClass !== "prepare" || action.args.length !== 1 ||
+        !action.args[0].conceptId || action.args[0].role !== AdviceArgumentRole.Manner &&
+        action.args[0].role !== AdviceArgumentRole.Container || action.args[0].span?.end !== action.span.end) continue;
+    visit(proc);
+    for (const { sign: event } of starts[proc.span.end] ?? []) {
+      const selection = event?.synsem.cont.eventSelections?.[0];
+      if (!event || event.synsem.cont.eventSyntax?.kind !== "phrase" || !selection || selection.owner ||
+          selection.daughters.length !== 1 || selection.daughters[0].nominal.kind !== "activity") continue;
+      const attached = registeredNativeDaughter(UNIFY_ADJACENT, context, proc, event);
+      if (attached && attached.synsem.cont.eventSelections?.some(selection =>
+          selection.owner && selectedActionOrigin(selection.owner) === selectedActionOrigin(action))) visit(attached);
+    }
+  }
+  return different ? undefined : result;
+}
+
+function offerProcedureWithAuthoredTail(context: HpsgClauseContext, starts: LexicalBoundaries,
+  offer: (sign: HpsgSign) => void) {
+  if (!starts[0]?.[0]?.sign?.synsem.head.method || !prepareInstructionCandidates(context).actions.some(({frame}) =>
+      frame.predicate.semanticClass === "prepare")) return;
+  const marks = authoredSentenceDelimiters(context, starts, true, true) ?? [];
+  const operands: HpsgSign[] = [];
+  let from = 0, authored = false;
+  function member(end: number): boolean {
+    let sign = procedureWithAuthoredTail(context, starts, from, end);
+    if (sign) authored = true;
+    else if (marks.length && selectedMeasuredAction(starts, from)) {
+      const local = measuredConsequent({ ...context, limit: end }, starts, from, UNIFY_ADJACENT, UTTERANCE_RULE, end);
+      if (local?.end === end && !local.delimiter) sign = local.assemble();
+    }
+    if (!sign || sign.warnings?.length || !sign.synsem.head.dose?.actionBinding ||
+        sign.span.start !== from || sign.span.end !== end || sign.consumedTokenIndices.length !== end - from) return false;
+    operands.push(sign);
+    return true;
+  }
+  for (const edge of marks) {
+    if (!member(edge.span.start)) return;
+    from = edge.span.end;
+  }
+  if (from < context.limit && !member(context.limit) || !authored) return;
+  let root = joinIndependentOperands(operands.slice(), (a, i, b) => joinMeasuredChoice(context, a, marks[i - 1], b));
+  const last = marks[marks.length - 1];
+  if (root && last?.span.end === context.limit) root = registeredNativeDaughter(UTTERANCE_RULE, context, root, last);
+  if (root && (operands.length === 1 || preservesIndependentScalarMembers(context, root, operands, marks))) offer(root);
+}
+
 /** A closed procedure can link to another closed directive even when neither
  * supplies a medication. Offer the original marked procedure sequence; its
  * other syntax and any competing attachments remain ordinary chart readings. */
@@ -20435,6 +20538,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (sharedGuard) return sharedGuard;
       const pair = guardedElapsedSuccessor(context, starts);
       if (pair) return pair;
+      offerProcedureWithAuthoredTail(context, starts, offer);
       offerClosedProcedureSequence(context, starts, offer);
       const scopedProcedures = offerScopedTimedSequence(context, starts, offer);
       if (scopedProcedures) return scopedProcedures;
