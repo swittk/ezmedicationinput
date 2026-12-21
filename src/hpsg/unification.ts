@@ -11245,6 +11245,41 @@ function blockedByPreposedGuardBoundary(left: HpsgConditionInput, right: HpsgCon
   }
   const actions = synsem.valence.instructionActions;
   if (!actions?.length) return false;
+  // A referenced amount, the predicate and a separate contact directive have
+  // different owners. At their original boundary a restrictive guard stays
+  // with that amount; a plain symptom predicate can introduce the contact.
+  // An authored sentence boundary or explicit THEN is neither of those joins.
+  const references = left.synsem.valence.instructionReferences, reference = references?.[0];
+  if (reference && references!.length === 1 && isMeasuredFollowUpAdministration(reference.frame) &&
+      reference.frame.args.indexOf(reference.argument) >= 0 &&
+      left.synsem.cont.instructionRelations?.some(edge => edge.kind === AdviceRelation.Then &&
+        edge.to.action && selectedActionOrigin(edge.to.action) === selectedActionOrigin(reference.frame))) {
+    const at = conditionInputToken(left.tokens, left.tokens.length - 1)?.sourceEnd;
+    const first = conditionInputToken(right.tokens, 0), advice = right.synsem.valence.instructionActions?.[0];
+    if (advice && right.synsem.valence.instructionActions!.length === 1 && isFollowUpAction(advice) &&
+        !right.synsem.head.dose && !right.synsem.head.schedule && !advice.polarity && !advice.modality) {
+      if (at === reference.frame.span.end) {
+        for (const guard of right.synsem.valence.instructionConditionAntecedents ?? []) {
+          if (guard.restrictive && guard.clinicalGuard && !guard.alternative && guard.predicate &&
+              guard.sourceStart === first?.sourceStart && guard.sourceEnd <= guard.targetStart &&
+              guard.frames.length === 1 && selectedActionOrigin(guard.frames[0]) === selectedActionOrigin(advice)) return true;
+        }
+      }
+      const link = right.synsem.cont.coordinationMarker;
+      if (first?.kind === LexKind.Separator && first.original === "," && link?.implicit &&
+          first.sourceStart === at && link.sourceRange?.start === at && link.sourceRange.end === first.sourceEnd &&
+          right.synsem.cont.instructionRelationMarkers?.some(relation => relation.kind === AdviceRelation.Then &&
+            relation.implicit && relation.sourceRange.start === at && relation.sourceRange.end === first.sourceEnd)) {
+        for (const guard of left.synsem.valence.instructionConditionAntecedents ?? []) {
+          if (guard.relation === AdviceRelation.If && !guard.alternative && !guard.clinicalGuard && !guard.restrictive &&
+              guard.predicate && selectedConditionPredicateSign(guard) && guard.sourceEnd === at &&
+              guard.targetEnd === reference.frame.span.end && guard.targetEnd <= guard.sourceStart &&
+              guard.frames.length === 1 && selectedActionOrigin(guard.frames[0]) === selectedActionOrigin(reference.frame))
+            return true;
+        }
+      }
+    }
+  }
   let occurrences: ReturnType<typeof selectedActionOccurrences> | undefined;
   for (const antecedent of antecedents) {
     // On a timed Repeat, a closed need immediately before Then

@@ -1,8 +1,9 @@
 import { selectedActionOrigin } from "../action-origin";
 import { isFirstAdministrationReference, isMeasuredFollowUpAdministration } from "../instruction-concept-terminology";
 import { AdviceForce, type AdviceFrame } from "../types";
+import { hardConditionDelimiter } from "./condition-source";
 import { hasOpenActionDose } from "./action-binding";
-import { hasOpenInstructionDirective } from "./action-directives";
+import { hasOpenInstructionDirective, isFollowUpAction } from "./action-directives";
 import { hasOpenInstructionRelation } from "./instruction-relations";
 import { orderedRightOperands } from "./selected-operands";
 import { selectedConditionPredicateSign, selectedDirectiveClosure } from "./unification";
@@ -296,13 +297,72 @@ function attachTrailingDirective(
   return undefined;
 }
 
+type LocalScopeVisitor = (starts: Inventory, start: number, limit: number,
+  plan: () => ReturnType<typeof orderedRightOperands<HpsgClauseContext>>, propose: (sign?: HpsgSign) => void) => void;
+
+/** Both scopes can be grammatical at an intervening predicate. Submit complete
+ * source-owned readings to the existing selector, not a preferred attachment. */
+function offerNeighboringScope(context: HpsgClauseContext, starts: Inventory,
+  plan: ReturnType<typeof orderedRightOperands<HpsgClauseContext>>, product: ReturnType<typeof orderedRightOperands<HpsgClauseContext>>,
+  root: HpsgSign, marked: HpsgSign, followUp: HpsgSign, visit: LocalScopeVisitor, offer: (sign: HpsgSign) => void) {
+  const from = followUp.span.end;
+  const separated = hardConditionDelimiter(context.tokens[from]) &&
+    starts[from]?.some(({ sign }) => sign && sign.span.end === from + 1 && terminalDelimiter(sign));
+  const at = separated ? from + 1 : from;
+  if (!starts[at]?.some(({ sign }) => !!sign?.synsem.valence.instructionCondition?.predicate)) return;
+  const last = starts[context.limit - 1]?.find(({ sign }) => sign?.span.end === context.limit && terminalDelimiter(sign))?.sign;
+  const end = last?.span.start ?? context.limit;
+  const prior = root.synsem.valence.instructionActions!;
+  if (prior.length !== 2) return;
+  function receive(whole: HpsgSign | undefined, advice: AdviceFrame, guard: NonNullable<HpsgSynsem["valence"]["instructionConditionAntecedents"]>[number]) {
+    const actions = whole?.synsem.valence.instructionActions;
+    if (!whole || whole.span.end !== end || !locallyClosed(whole) || !headDoseMatches(whole.synsem, root.synsem) ||
+        actions?.length !== 3 || !sameAction(actions[0], prior[0]) || !sameAction(actions[1], prior[1]) ||
+        !sameAction(actions[2], advice) || !whole.synsem.valence.instructionConditionAntecedents?.includes(guard)) return;
+    const complete = attachTerminalDelimiter(context, starts, plan, product, whole);
+    if (complete) offer(complete);
+  }
+  visit(starts, at, end, () => plan, target => {
+    const guard = target?.synsem.valence.instructionConditionAntecedents?.[0], action = target?.synsem.valence.instructionActions?.[0];
+    if (!target || target.span.end !== end || !guard || !action || !isFollowUpAction(action) || target.synsem.valence.instructionActions!.length !== 1 ||
+        guard.frames.length !== 1 || !sameAction(guard.frames[0], action) || !selectedConditionPredicateSign(guard) ||
+        guard.sourceStart !== sourceRangeOf(target).start || guard.sourceEnd > action.span.start ||
+        guard.targetStart !== action.span.start || guard.targetEnd !== action.span.end || target.synsem.head.dose) return;
+    if (!separated) receive(plan.combine(root, target), action, guard);
+    else for (const { sign: boundary } of plan(target, starts[from], true)) {
+      if (boundary.span.end !== at || !terminalDelimiter(boundary)) continue;
+      const marked = plan.combine(boundary, target);
+      if (marked) receive(plan.combine(root, marked), action, guard);
+    }
+  });
+  if (separated) return; // An exterior sentence cannot move its predicate onto the preceding dose.
+  for (const { sign: predicate } of plan(followUp, starts[from])) {
+    if (!predicate.synsem.valence.instructionCondition?.predicate || predicate.span.end >= end) continue;
+    for (const { sign: link } of starts[predicate.span.end] ?? []) {
+      if (!link || link.type !== "connector-sign" || !terminalDelimiter(link) || link.span.end >= end) continue;
+      for (const { sign: advice } of plan(link, starts[link.span.end])) {
+        const action = advice.synsem.valence.instructionActions?.[0];
+        if (!action || !isFollowUpAction(action) || advice.span.end !== end || advice.synsem.valence.instructionActions!.length !== 1 ||
+            advice.synsem.head.dose || advice.synsem.head.schedule || action.span.start !== sourceRangeOf(advice).start ||
+            action.span.end !== sourceRangeOf(advice).end) continue;
+        const tail = plan.combine(link, advice), selected = plan.combine(followUp, predicate);
+        const guard = selected?.synsem.valence.instructionConditionAntecedents?.[0];
+        if (!tail || !selected || !guard || selectedConditionPredicateSign(guard) !== predicate ||
+            guard.frames.length !== 1 || !sameAction(guard.frames[0], prior[1]) || guard.targetEnd > guard.sourceStart) continue;
+        const scoped = plan.combine(marked, selected);
+        if (scoped) receive(plan.combine(scoped, tail), action, guard);
+      }
+    }
+  }
+}
+
 /** Build the bounded referenced-continuation root: a closed primary
  * measured administration, its sequence connector and one referenced
  * measured follow-up with any local trailing modifiers. Both native
  * adjacent operations keep the original signs, links and ownership. */
 export function referencedContinuationProduct(
   context: HpsgClauseContext, starts: Inventory, adjacent: HpsgPhraseRule<HpsgClauseContext>,
-  utterance: HpsgPhraseRule<HpsgClauseContext>, offer: (sign: HpsgSign) => void
+  utterance: HpsgPhraseRule<HpsgClauseContext>, offer: (sign: HpsgSign) => void, visit: LocalScopeVisitor
 ): HpsgSign | undefined {
   if (!context.tokens.length) return undefined;
   const plan = orderedRightOperands(adjacent, context, "ordinal");
@@ -362,6 +422,7 @@ export function referencedContinuationProduct(
             if (!primary || !sameAction(primary.frame, first.synsem.valence.instructionActions![0]) ||
                 !headDoseMatches(root.synsem, first.synsem)) continue;
             if (root.span.end === context.limit) return root;
+            offerNeighboringScope(context, starts, plan, product, root, marked, followUp, visit, offer);
             const continued = continuationUtterance(context, starts, plan, product, root);
             if (continued) return continued;
             const directive = attachTrailingDirective(context, starts, plan, product, root);
