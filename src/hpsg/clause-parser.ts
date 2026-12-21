@@ -13062,7 +13062,8 @@ function closedCalendarCoverage(context: HpsgClauseContext, starts: LexicalBound
  * separator is not itself proof that a selected dependent cannot cross. */
 function authoredSentenceDelimiters(context: HpsgClauseContext, starts: LexicalBoundaries,
   includeTerminal = false, keepClosedDependents = false,
-  includeClosedSequence: boolean | ((previous: HpsgSign | undefined, link: HpsgSign, measured?: AdviceFrame) => boolean) = false
+  includeClosedSequence: boolean | ((previous: HpsgSign | undefined, link: HpsgSign, measured?: AdviceFrame) => boolean) = false,
+  localProcedureLinks?: Set<HpsgSign>
 ): HpsgSign[] | undefined {
   const { limit, tokens } = context, marks: HpsgSign[] = [];
   const stop = includeTerminal ? limit : limit - 1;
@@ -13094,6 +13095,16 @@ function authoredSentenceDelimiters(context: HpsgClauseContext, starts: LexicalB
     }
     const sentence = isSentenceBoundaryChar(context.state.input, token.sourceStart);
     const row = starts[i];
+    if (localProcedureLinks && sentence && row?.length === 1) {
+      // A punctuation token can start the only registered overt sequence
+      // sign here; it is not a separate implicit sentence boundary.
+      // The caller must consume this very sign inside the proved local body.
+      const link = alignedSequenceLink(starts, i);
+      if (link && link.span.end > i + 1 && !link.synsem.cont.instructionRelationMarkers![0].implicit) {
+        localProcedureLinks.add(link);
+        continue;
+      }
+    }
     if (typeof includeClosedSequence === "function") {
       const sequence = alignedSequenceLink(starts, i);
       if (sequence && sequence.span.end > i + 1 && sequence.span.end < limit &&
@@ -15458,7 +15469,8 @@ function closedMixedDirectiveSequence(context: HpsgClauseContext, starts: Lexica
  * A measured preparation may contribute Material and elapsed Duration;
  * those do not become a foreign receiving administration at a sentence edge. */
 function groundedProcedureProducts(context: HpsgClauseContext, starts: LexicalBoundaries): HpsgSign | undefined {
-  const { tokens, limit } = context, cuts = authoredSentenceDelimiters(context, starts, true);
+  const localLinks = new Set<HpsgSign>();
+  const { tokens, limit } = context, cuts = authoredSentenceDelimiters(context, starts, true, false, false, localLinks);
   if (!cuts || cuts.length === 1 && cuts[0].span.end === limit) return;
   const parts: HpsgSign[] = [];
   let start = 0, terminal: HpsgSign | undefined;
@@ -15499,6 +15511,16 @@ function groundedProcedureProducts(context: HpsgClauseContext, starts: LexicalBo
       if (!body) body = part;
       else {
         if (!pending) return;
+        if (localLinks.has(pending)) {
+          // Only an actual, independently closed measured material can own
+          // this combined link to the next finite non-administration nominal.
+          // Other Action/Time and phase readings must compete in the chart.
+          const next = selectedFiniteRecommendation(part, context);
+          if (!body.synsem.head.dose?.actionBinding?.preparation || !closedIndependentProcedure(body, context) ||
+              !next || frameActionDefinition(next, context.options)?.primaryAdministrationHead ||
+              next.args.some(arg => arg.medicationReferenceI18n || arg.administrationSiteReference)) return;
+          localLinks.delete(pending);
+        }
         const linked = registeredNativeDaughter(UNIFY_ADJACENT, context, body, pending);
         body = linked && registeredNativeDaughter(UNIFY_ADJACENT, context, linked, part);
         if (!body) return;
@@ -15526,7 +15548,7 @@ function groundedProcedureProducts(context: HpsgClauseContext, starts: LexicalBo
     parts.push(body);
     start = edge?.span.end ?? limit;
   }
-  if (parts.length < 2) return;
+  if (parts.length < 2 || localLinks.size) return;
   const combined = joinIndependentOperands(parts, (left, i, right) => {
     const marked = registeredNativeDaughter(UTTERANCE_RULE, context, cuts[i - 1], right);
     return marked && registeredNativeDaughter(UTTERANCE_RULE, context, left, marked);

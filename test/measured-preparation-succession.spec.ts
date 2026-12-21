@@ -42,3 +42,15 @@ it("does not turn the selected warm material into an independent command or its 
     expect(rows.flatMap(m => m.syntax?.instructionGraph?.actions ?? []).some(a => a.predicate.lemma === "warm")).toBe(false);
   }
 });
+
+it("keeps the whole sequence marker inside each measured procedure when an independent sentence follows", () => {
+  const text = "บ้วนปากด้วยน้ำ 15 มล. แล้วอุ่นขวด. บ้วนปากด้วยน้ำ 10 มล. แล้วอุ่นขวด.";
+  const p = parseSig(text);
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const input of [p.meta.canonical.course!, p.fhir, p.fhirNext]) {
+    const rows = importCanonicalCourse(JSON.parse(JSON.stringify(input))).stages.flatMap(s => s.administrations);
+    expect(rows.map(m => [m.amounts?.[0]?.quantity?.value, m.syntax?.instructionGraph?.actions.map(a => a.predicate.lemma),
+      m.syntax?.instructionGraph?.relations?.map(r => [r.kind, !!r.implicit])]))
+      .toEqual([[15, ["rinse_mouth", "warm"], [["then", false]]], [10, ["rinse_mouth", "warm"], [["then", false]]]]);
+  }
+});
