@@ -13,7 +13,8 @@ function expectReadings(source: string, readings: readonly Reading[]) {
   expect(parsed.meta.leftoverText).toBeUndefined();
   const fresh = <T>(v: T): T => JSON.parse(JSON.stringify(v));
   for (const view of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
-    const course = importCanonicalCourse(view), members = course.stages.flatMap(stage => stage.administrations);
+    const course = importCanonicalCourse(view), members: typeof course.stages[0]["administrations"] = [];
+    for (const stage of course.stages) for (const member of stage.administrations) members.push(member);
     expect(course.instruction).toBe(source);
     expect(members).toHaveLength(readings.length);
     for (let i = 0; i < readings.length; i++) {
