@@ -22356,7 +22356,7 @@ function authoredScheduleRange(head: HpsgSynsem["head"]): TextRange | undefined 
 
 /** A lexical authored text row already carrying its selected separator
  * has no Amount or timing port. Retain its exact independently bound span. */
-function separatedInstructionText(sign: HpsgSign): TextRange | undefined {
+export function separatedInstructionText(sign: HpsgSign): TextRange | undefined {
   if (sign.tokens.length < 2) return;
   const { head, valence, cont, nonlocal } = sign.synsem;
   const row = valence.instructions?.length === 1 && valence.instructions[0];

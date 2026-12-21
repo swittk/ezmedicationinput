@@ -158,7 +158,7 @@ import { continuedMeasureSource, localWeekdayReference, displacedEventConflict, 
   completeLocalUtterance, indicatedAdministrationHead, postposedLimitObservation, closedScopedInstruction, terminalInstructionBody, independentInstructionOperand, regimenAdjustmentObservation, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner, refinesClosedScheduleEvidence,
   independentWarningAdvice, sourceClosedProcedure, independentWarnings, independentWarningRecipient, selectedTimeDaughter, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
   sharedRecipientPosition, coordinatedPreparation, governedMannerOccurrence, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardReadings, guardedMemberDomains, admittedMeasuredMembers, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
-  beginsIndependentDirective, beginsMeasuredConjunct, closedSignedSentenceMember, frontedWarningRecipient, groundedSignedSentences, signedSentenceQualifier, certifyAuthoredText, postposedAuthoredText, authoredTextEndingAt, implicitSequenceDelimiter,
+  beginsIndependentDirective, beginsMeasuredConjunct, closedSignedSentenceMember, frontedWarningRecipient, groundedSignedSentences, signedSentenceQualifier, certifyAuthoredText, postposedAuthoredText, separatedInstructionText, authoredTextEndingAt, implicitSequenceDelimiter,
   selectedDetachedCourse, selectedCourseEventDaughters, markedCourseEventOperand, selectedCourseConditionDaughters, positionedCourseOperand, coursePositionOwner, scopedAdviceAttachment,
 } from "./utterance";
 
@@ -19034,6 +19034,89 @@ function observeOcclusiveSources(context: HpsgClauseContext, starts: LexicalBoun
   } });
 }
 
+/** The enabled lexical meal vector is already an original, source-indexed
+ * utterance. Its members are not independently floating doses or clocks.
+ * Ask the registered scope rule to realize each selected right daughter. */
+function qualifiedMealVector(context: HpsgClauseContext, starts: LexicalBoundaries, offer: (s: HpsgSign) => void) {
+  const leading = sole(starts[0], sign => !!sign.synsem.cont.utterance?.mealPattern);
+  if (!leading || leading.warnings?.length) return;
+  const links: HpsgSign[] = [], members: HpsgSign[] = [];
+  const { limit } = context;
+  for (let at = leading.span.end; at < limit; at++) {
+    const link = alignedSequenceLink(starts, at) ?? sole(starts[at], terminalDelimiter);
+    if (link) { links.push(link); at = link.span.end - 1; }
+  }
+  let start = 0, grounded = links.length > 0;
+  for (let i = 0; start < limit; i++) {
+    const link = links[i], end = link?.span.start ?? limit;
+    const operand = i ? sole(starts[start], sign => !!sign.synsem.cont.utterance?.mealPattern ||
+      sign.type === "dose-sign" && !!sign.synsem.head.dose?.unit) : leading;
+    if (!operand || operand.span.end > end) return;
+    const selected = completeLocalSchedule(context, starts, operand, end, true);
+    if (!selected) return;
+    const source = operand.synsem.cont.utterance?.mealPattern;
+    if (source ? selected.synsem.cont.utterance?.mealPattern?.slots !== source.slots :
+        selected.synsem.head.dose !== operand.synsem.head.dose) return;
+    // A second competing head or genuine text outside this local operand
+    // must still be allowed to take its own scope in the ordinary chart.
+    if (!source || link && !terminalDelimiter(link)) grounded = false;
+    if (grounded && !groundedSentenceRegion(context, starts, start, end, true, true, true, true,
+        undefined, undefined, undefined, undefined, undefined, undefined, undefined, { sign: selected })) grounded = false;
+    if (grounded && i && !alignedSequenceLink(starts, links[i - 1].span.start)) {
+      const mark = links[i - 1];
+      for (const { sign } of starts[mark.span.start] ?? []) {
+        if (sign === mark) continue;
+        // A separator-prefixed literal can repeat the enabled numeric Amount
+        // and its selected Route. Match its entire declared extent to the
+        // original operands, not to its spelling. Other notes remain open.
+        const r = sign?.type === "instruction-sign" && !sign.synsem.head.schedule && separatedInstructionText(sign);
+        if (!source || !sign || !r || r.start !== source.sourceRange.start ||
+            sign.span.end < operand.span.end || sign.span.end > end) { grounded = false; break; }
+        if (sign.span.end > operand.span.end) {
+          const routeStart = context.tokens[operand.span.end].sourceStart;
+          const rows = selected.synsem.cont.utterance!.members;
+          for (const member of rows) {
+            const route = member.synsem.head.route;
+            if (!route?.code || route.sourceRange?.start !== routeStart || route.sourceRange.end !== r.end) grounded = false;
+          }
+        }
+      }
+    }
+    members.push(selected);
+    if (!link) break;
+    start = link.span.end;
+  }
+  // Only the original overt sequence links join phases. Independent
+  // sentence separators must not turn one course into the next.
+  let root = members.length === 1 ? members[0] : joinLinkedOperands(members,
+    j => links[j].synsem.cont.instructionRelationMarkers?.[0].implicit ? undefined : "sequence",
+    (left, j, right) => joinMeasuredChoice(context, left, links[j - 1], right));
+  // Product closure is legal only if the actual joined root kept each
+  // local member unchanged and each intervening original independent edge.
+  const body = root?.synsem.cont.utterance;
+  if (grounded && body && members.length > 1) {
+    let k = 0;
+    for (let i = 0; i < members.length; i++) {
+      if (i) {
+        const edge = body.links[k - 1], source = links[i - 1].synsem.cont.instructionRelationMarkers?.[0].sourceRange;
+        if (edge?.kind !== "independent" || !edge.implicit || edge.from !== k - 1 || edge.to !== k ||
+            !source || edge.sourceRange.start !== source.start || edge.sourceRange.end !== source.end) grounded = false;
+      }
+      for (const local of members[i].synsem.cont.utterance!.members) {
+        const actual = body.members[k++];
+        if (actual?.synsem !== local.synsem || actual.sourceRange.start !== local.sourceRange.start ||
+            actual.sourceRange.end !== local.sourceRange.end) grounded = false;
+      }
+    }
+    if (k !== body.members.length) grounded = false;
+  } else grounded = false;
+  const last = links[links.length - 1];
+  if (root && last?.span.end === limit) root = registeredNativeDaughter(UTTERANCE_RULE, context, root, last);
+  if (root?.span.end !== limit) return;
+  if (grounded) return root;
+  offer(root);
+}
+
 const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   observeLexicalInventory(context, starts) {
     context.clinicalCache.frontedDirectiveAt = undefined;
@@ -19428,6 +19511,10 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     // reading. Offer that reading before choosing which deductions to stage.
     const recipients = native && !partial ? selectedRecipientProduct(context, starts, grammar, offer) : undefined;
     const frontedCourse = native && !partial ? selectedFrontedCourse(context, starts) : undefined;
+    if (native && !partial && context.options?.enableMealDashSyntax) {
+      const vector = qualifiedMealVector(context, starts, offer);
+      if (vector) return vector;
+    }
     // One fully witnessed calendar position per clause participates in the
     // original coordination before provisional partial Time spans compete.
     if (native && !partial && canPlanNativeUnification(context.deps)) {
