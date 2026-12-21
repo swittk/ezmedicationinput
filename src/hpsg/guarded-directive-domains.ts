@@ -1593,6 +1593,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   /** Orthogonal local Time facet still selectable on this measured prohibition. */
   readonly nextMeasuredQualifier?: "weekday" | "interval";
   readonly displacedClock?: "point" | "argument" | "link" | "open-point" | "open-argument" | "prefixed-argument" | "delimited" | "delimited-point" | "signed-recipient" | "signed-argument" | "selected";
+  readonly clockRecipientScope?: "administration";
   readonly localProcedureAnchor?: true;
   readonly preparedContinuation?: "marked" | "joined";
   readonly pendingProcedureDuration?: AdviceArgument;
@@ -10387,17 +10388,31 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         if (receivesProhibitionModifier(b) || a.displacedClock === "delimited-point" && (b.displacedClock === "signed-recipient" || receivesSharedSignedClock(b)))
           return prohibitedModifier(a, b, b, ProhibitionSlot.Time);
         if (a.displacedClock === "delimited-point" || b.directiveScope || !(b.traits & SIGN_TRAIT_BITS["administration-head"])) return;
+        // Genuine OR must be distributed by its original Utterance receiver.
+        if (a.clockRecipientScope && (a.clockChoiceOperand === "closed" ||
+            !(b.traits & SIGN_TRAIT_BITS.dose) || b.preparationBinding)) return;
       }
       if (a.kind === "scalar-unification" && (a.displacedClock === "argument" || a.displacedClock === "point") && b.kind === "predicate-boundary") {
         const next = end < context.limit && context.tokens[end];
         if (!b.localDelimiter || b.scalar?.kind !== "scalar-unification" || !next) return;
         const targets = framesStartingAt(context, next.sourceStart);
-        if (!targets.length || a.displacedClock === "point" &&
-            !targets.some(frame => frame.polarity === AdvicePolarity.Negate)) return;
+        const signed = a.displacedClock === "point" && targets.some(frame => frame.polarity === AdvicePolarity.Negate);
+        // A closed absolute point (or typed group of points) can use the
+        // same original delimiter before a separately authored Amount.
+        const measured = a.displacedClock === "point" && a.positionedTime &&
+          targets.some(frame => !frame.polarity && !frame.modality && !!selectedActionDoseArgument(frame));
+        if (!targets.length || a.displacedClock === "point" && !signed && !measured) return;
         const closed = composeScalarUnificationConstraint(a, b.scalar, context.tokens[start].sourceStart,
           context.tokens[end - 1].sourceEnd);
         if (closed?.type !== "head-marker-phrase") return;
-        return clockSourceRole(closed, a.displacedClock === "point" ? "delimited-point" : "delimited");
+        let value = clockSourceRole(closed, a.displacedClock === "point" && signed ? "delimited-point" : "delimited");
+        if (measured && !signed) {
+          const suffix = "|administration-clock";
+          value = { ...value, clockRecipientScope: "administration", key: value.key + suffix, countFreeKey: value.countFreeKey + suffix };
+        }
+        if (a.clockChoiceOperand !== "closed") return value;
+        const suffix = "|clock-choice:closed";
+        return { ...value, clockChoiceOperand: "closed", key: value.key + suffix, countFreeKey: value.countFreeKey + suffix };
       }
 
       if (a.kind === "predicate-boundary" && a.localDelimiter && a.scalar?.kind === "scalar-unification" &&
@@ -10573,7 +10588,11 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
              (rightScalar.traits & SIGN_TRAIT_BITS.dose) && (rightScalar.traits & SIGN_TRAIT_BITS["administration-head"]) &&
              !rightScalar.directiveScope && !rightScalar.preparationBinding && !rightScalar.signedAlternative &&
              result.type === "head-adjunct-phrase")) {
-          return clockSourceRole(result, "selected");
+          const selected = clockSourceRole(result, "selected");
+          if (!leftScalar.clockRecipientScope) return selected;
+          const suffix = "|administration-clock";
+          return { ...selected, clockRecipientScope: leftScalar.clockRecipientScope,
+            key: selected.key + suffix, countFreeKey: selected.countFreeKey + suffix };
         }
         if (result?.kind === "scalar-unification" && leftScalar.kind === "scalar-unification" && rightScalar.kind === "scalar-unification" &&
             leftScalar.displacedClock && rightScalar.displacedClock) {

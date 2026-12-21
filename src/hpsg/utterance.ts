@@ -22952,6 +22952,7 @@ export const positionAgreement = {
 };
 interface UtteranceConstraint extends HpsgActiveConstraint {
   readonly markedRecommendation?: true;
+  readonly frontedClockChoice?: true;
   readonly attachedCourse?: TextRange;
   /** Selected projected Route can constrain an adjacent Amount incidence. */
   readonly detachedRoute?: true;
@@ -26977,6 +26978,13 @@ function independentProcedureCoordination(source: ScalarUnificationConstraint | 
 
 function projectScalarReceiving(context: HpsgClauseContext, source: ScalarUnificationConstraint | GuardedScalarConstraint,
   read: ScalarReceivingRead | undefined, start: number): UtteranceConstraint | null {
+  if (source.kind === "scalar-unification" && source.clockRecipientScope === "administration" &&
+      source.clockChoiceOperand === "closed" && source.displacedClock === "delimited")
+    return { key: "foreign-fronted-clock-choice:" + source.key, members: 0, frontedClockChoice: true,
+      ownFull: source.owned, ownCore: source.owned, hasExternalRange: false,
+      nativeConstraints: { administration: false, juxtaposition: false, terminalBody: false,
+        adjunct: false, terminal: false, acceptsMarker: 0, frontedPendingRight: 0 },
+      nativeRoles: { left: UtteranceRole.ClockRecipient, right: 0 } };
   if (source.independentLimit) return { key: "foreign-indicated-limit:" + source.key, members: 1, rankMode: 12,
     ownCore: source.owned, ownFull: source.owned, featureBound: source.features, hasExternalRange: false,
     nativeConstraints: { administration: false, juxtaposition: false, terminalBody: false,
@@ -34774,7 +34782,8 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       }
     }
     if (a && b && (preparationDayChoice(a.synsem) && markedConsumer(b) ||
-        clockRecipient(b.synsem) && clockPositionChoice(a.synsem)))
+        clockRecipient(b.synsem) && clockPositionChoice(a.synsem)) ||
+        left.frontedClockChoice && !!(utteranceRoles(right).right & UtteranceRole.ClockRecipient))
       return make(undefined, undefined, 2, undefined);
     if (bc?.terminal && end === context.limit && (leftComposed || ac?.terminalBody)) {
       const value = make(left.pending, left.pendingIdentity, left.members, left.rankMode, undefined,
@@ -35235,7 +35244,8 @@ export function utterancePhraseRule(
         left: closedDirectivePorts.possible | UtteranceRole.BeforeIndependent | UtteranceRole.BeforeImplicitCoordination |
           UtteranceRole.Pending | UtteranceRole.Juxtaposition | UtteranceRole.Terminal | UtteranceRole.Following |
           UtteranceRole.TreatmentIndex | UtteranceRole.Warning | UtteranceRole.BeforeSequence | UtteranceRole.BeforeCalendar |
-          (state && leadingRepeatChoice(state as ScalarUnificationConstraint) ? UtteranceRole.LeadingChoice : 0) |
+          ((state as ScalarUnificationConstraint | undefined)?.clockChoiceOperand === "closed" ? UtteranceRole.ClockRecipient : 0) |
+        (state && leadingRepeatChoice(state as ScalarUnificationConstraint) ? UtteranceRole.LeadingChoice : 0) |
           ((state as ScalarUnificationConstraint | undefined)?.scheduledLocalSite ? UtteranceRole.BeforeConjunction | UtteranceRole.LeadingChoice : 0),
         right: administrationTimePorts.possible | UtteranceRole.AfterPhrase | UtteranceRole.Following | UtteranceRole.ImplicitIndependent | 4 | 8 | 1 | 2 | UtteranceRole.Juxtaposition |
           UtteranceRole.Warning

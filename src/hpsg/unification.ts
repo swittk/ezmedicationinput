@@ -14513,6 +14513,12 @@ export function composeNativeScalarSource<TProducing extends NativeScalarResultC
     const clocks = leftInput.synsem.valence.temporal?.clocks, bound = semantic.valence.temporal?.clocks;
     const body = rightInput.synsem.valence.instructionActions;
     if (!clocks?.length || !bound?.length || body?.length !== 1) return;
+    const administrative = producing.kind === "scalar-unification" && producing.clockRecipientScope === "administration";
+    const binding = rightInput.synsem.head.dose?.actionBinding;
+    const selectedBinding = semantic.head.dose?.actionBinding;
+    if (administrative && (!binding || binding.preparation || selectedBinding?.argument !== binding.argument ||
+        !semantic.head.method || !selectedActionOwnsMethod(body[0], semantic.head.method) ||
+        selectedActionOrigin(binding.administration ?? binding.frame) !== selectedActionOrigin(body[0]))) return;
     const edge = leftSource.lastToken;
     const sameBoundary = (range?: TextRange) => range?.start === edge.sourceStart && range.end === edge.sourceEnd;
     if (sameBoundary(semantic.cont.coordinationMarker?.sourceRange) ||
@@ -14526,7 +14532,9 @@ export function composeNativeScalarSource<TProducing extends NativeScalarResultC
       const point = clocks[index].arguments?.[0];
       if (!point) return;
       if (clock.arguments?.[0] !== point) continue;
-      if (clock.selectedScope !== "procedure" || !clock.owner || selectedActionOrigin(clock.owner) !== owner) return;
+      if (administrative ? clock.selectedScope !== "administration" ||
+          !!clock.owner && selectedActionOrigin(clock.owner) !== owner :
+          clock.selectedScope !== "procedure" || !clock.owner || selectedActionOrigin(clock.owner) !== owner) return;
       if (++index === clocks.length) break;
     }
     if (index !== clocks.length) return;

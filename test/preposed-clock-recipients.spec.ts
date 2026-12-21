@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   AdviceArgumentRole, AdvicePolarity, FhirPeriodUnit, calculateTotalUnits, importCanonicalCourse,
-  nextDueDoses, nextDueDosesDetailed, parseSig, toFhirR5Dosages
+  nextDueDoses, nextDueDosesDetailed, parseSig, toFhirR5Dosages, getMedicationInstructionAction
 } from "../src";
 
 function orders(source: string) {
@@ -42,6 +42,31 @@ describe("preposed exact clocks and their recipients", () => {
         ]);
         expect(calculateTotalUnits({ ...selected, dosage: order })).toMatchObject({ totalUnits: 2 * amount, unit });
       }
+    }
+  });
+
+  it("lets a registered custom Method select one of its authored clock branches", () => {
+    const parsed = parseSig("At 8 am or 8 pm, rill 5 mL for 30 seconds.", {
+      instructionActionMap: { rill: { ...getMedicationInstructionAction("gargle")!,
+        code: "clinic-rill", display: "Rill", aliases: ["rill"] } }
+    });
+    for (const order of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext,
+      toFhirR5Dosages(parsed.fhir, parsed.course)].map(value => JSON.parse(JSON.stringify(value)))) {
+      const rows = importCanonicalCourse(order).stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(2);
+      expect(rows.map(row => row.schedule?.recurrence?.clocks)).toEqual(clock.map(value => [value]));
+      const group = rows[0].choice?.groupId;
+      expect(group).toBeDefined();
+      expect(rows[1].choice?.groupId).toBe(group);
+      expect(rows[1].choice?.branchId).not.toBe(rows[0].choice?.branchId);
+      for (const row of rows) {
+        expect(row.amounts?.[0].quantity).toMatchObject({ value: 5, unit: "mL" });
+        const action = row.syntax?.instructionGraph?.actions.find(frame => frame.predicate.lemma === "clinic-rill");
+        expect(action?.args.find(arg => arg.role === AdviceArgumentRole.Duration)?.quantity)
+          .toMatchObject({ value: 30, unit: "s" });
+      }
+      expect(() => nextDueDoses(order, query))
+        .toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
     }
   });
 
