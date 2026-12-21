@@ -1,4 +1,4 @@
-import { AUTHORED_PROHIBITION_RULE } from "./rules/instruction-rules";
+import { AUTHORED_PROHIBITION_RULE, administrationStyleNominalEnd } from "./rules/instruction-rules";
 import { AUTHORED_QUALIFIED_MATERIAL_RULE } from "./instruction-occurrences";
 import { isSentenceBoundaryChar } from "../lexer/surface";
 import { coordinatedRightSiteTokens, selectedAnchoredSites, independentSite, timedSiteNominal } from "./rules/site-rules";
@@ -17,7 +17,7 @@ import { plainClinicalNumberAt } from "./quantity-lexicon";
 import { exactSourceTokenIndex } from "./source-ranges";
 import { civilPhaseIntervalDaughter, selectedElapsedStart, fixedElapsedStartUnit, intrinsicElapsedPoint, elapsedPointSelects, type NativeElapsedPoint } from "./duration-valence";
 import { actionValencesEndingAtHead, actionValencesEndingAtSource, coveringActionValences, framesStartingAt, selectedActionValenceAt, soleActionArgumentOwner, actionArgumentsAt } from "./procedural-context";
-import { frontedEventAtComma, frontedEventAcceptsOwner, qualifiedMealAlternative, closedAdviceAmount, ownsLocalActionDose, conditionTargetToken, hardConditionDelimiter, implicitCoordinationDelimiter, unlocatedCleansingAction, unboundConjunctiveClockPositions, unownedMeasuredClockBound, directRepeatNominal } from "./action-scope";
+import { frontedEventAtComma, frontedEventAcceptsOwner, qualifiedMealAlternative, closedAdviceAmount, ownsLocalActionDose, conditionTargetToken, hardConditionDelimiter, implicitCoordinationDelimiter, unlocatedCleansingAction, unboundConjunctiveClockPositions, unownedMeasuredClockBound, directRepeatNominal, measuredRepeatBinding } from "./action-scope";
 import { measuredModalRepeat, modalRepeat, modalRepeatNominal, isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, isMedicationOccurrenceCondition } from "../instruction-concept-terminology";
 import { equalStructuredValues } from "../stable-structure";
 import { directiveSurfaceLicensed, actionDirectiveLicenseAt, actionMatchAt, selectedConsequentPrefixAt } from "../instruction-action-parser";
@@ -1523,6 +1523,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   /** Original PRN scope closed on this medication limit without an administration Amount. */
   readonly independentLimit?: true;
   readonly closedInstructionAdjunct?: "event" | "purpose" | "note" | "prohibition" | "qualified-material";
+  readonly closedAdministrationStyle?: true;
   readonly attachedInstructionAdjunct?: ScalarUnificationConstraint["closedInstructionAdjunct"];
   readonly eventTail?: EventTail;
   readonly nestedAdministration?: {
@@ -1634,6 +1635,9 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly pendingRepeatEvent?: true;
   /** Original nominal selected by a governor or supplied by a measured, scheduled daughter. */
   readonly repeatNominal?: TextRange;
+  /** An actual provider-bound Amount and its original pending lexical extent. */
+  readonly providerRepeatPosition?: { readonly end: number; readonly selected?: true };
+  readonly competingRepeatPosition?: true;
   readonly elapsedPoint?: NativeElapsedPoint;
   readonly frontedElapsed?: NativeElapsedPoint;
   readonly elapsedDemand?: AdviceFrame["args"][number];
@@ -3982,6 +3986,9 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   }
   if (timing && (timing.timeOfDay?.length || timing.when?.length || timing.clockWindow || timing.eventWindow ||
       timing.calendarEvents?.length || timing.eventAlternatives?.length)) result = positionedCalendarSource(result);
+  if (!result.members && context?.options?.instructionActionMap && context.clinicalCache.immediateSuccessors &&
+      (timing?.eventAlternatives?.length ||
+      event?.coordination === "disjunction")) result = competingRepeatPosition(result);
   if (!action && !site && !head.method && !head.dose && timing?.timeOfDay?.length && valence.temporal?.clocks?.length === 1) {
     const clock = valence.temporal.clocks[0];
     const identity = clock.arguments && timeArgumentIdentity(clock.arguments, 0, clock.values);
@@ -6179,8 +6186,13 @@ function composeScalarConstraintFields(
     nominalDestination.owner.start === sourceStart && nominalDestination.owner.end === sourceEnd &&
     equalStructuredValues(headDestination.owner, nominalDestination.owner) &&
     equalStructuredValues(headDestination.amount, nominalDestination.amount);
+  // A provider's Repeat Amount uses the same lexical binding carrier
+  // as preparation. Its selected local note belongs to that same dose,
+  // not to a preparation, recipient, or independently timed procedure.
+  const ownRepeatManner = !!left.providerRepeatPosition?.selected &&
+    right.closedAdministrationStyle && sourceEnd < left.providerRepeatPosition.end;
   if (preparation && (!(preparation.schedule || preparation.prn || preparation.lexicalSiteTarget ||
-      ownPreparedDestination || preparation.closedInstructionAdjunct === "event") || preparation.route || preparation.members ||
+      ownPreparedDestination || ownRepeatManner || preparation.closedInstructionAdjunct === "event") || preparation.route || preparation.members ||
       preparation.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS.marker |
         (ownPreparedDestination ? 0 : SIGN_TRAIT_BITS.marked)))) return;
   const localClock = left.selectedProcedureSite === "closed" && left.pendingProcedureAdjunctEnd === sourceEnd &&
@@ -6400,7 +6412,8 @@ function composeScalarConstraintFields(
       (left.members !== 1 || !left.scopeOwner || left.signedNegative || left.pendingStart !== undefined ||
         (left.pendingEnd !== undefined && !(right.closedInstructionAdjunct === "note" && left.pendingEnd >= sourceEnd &&
           !left.materialValence && !left.localArgument && !left.pendingSiteHead)) || !(left.traits & SIGN_TRAIT_BITS.dose) ||
-        selected.construction.kind !== "head-adjunct" || selected.construction.headSide !== "left"))) return;
+        !(ownRepeatManner && selected.construction.kind === "generic" && selected.construction.operation === "unify") &&
+          (selected.construction.kind !== "head-adjunct" || selected.construction.headSide !== "left")))) return;
   const supplied = right.localArgument?.mode === "operand" ? right.localArgument : undefined;
   const required = left.localArgument?.mode === "required" || supplied && left.localArgument?.mode === "available"
     ? left.localArgument : undefined;
@@ -6862,8 +6875,10 @@ function closedInstructionOperand(sign: HpsgSign, context?: HpsgClauseContext): 
     if (owned === undefined) return;
     const body = scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
       sign.synsem.cont.clauseKind, 0, owned, true, sign.tokens.length, false);
-    const key = body.key + "|closed-instruction-adjunct:" + selected;
-    return { ...body, closedInstructionAdjunct: selected, key, countFreeKey: key };
+    const style = selected === "note" && context?.options?.instructionActionMap &&
+      !!context.clinicalCache.immediateSuccessors && administrationStyleNominalEnd(context, sign.span.start) === sign.span.end;
+    const key = body.key + "|closed-instruction-adjunct:" + selected + (style ? "|closed-style" : "");
+    return { ...body, closedInstructionAdjunct: selected, closedAdministrationStyle: style || undefined, key, countFreeKey: key };
   }
   const event = closedInstructionEvent(sign);
   if (!event) return;
@@ -8111,6 +8126,16 @@ function withRepeatModifier(value: ScalarUnificationConstraint, repeatModifier: 
   return { ...value, repeatModifier, key, countFreeKey: key };
 }
 
+function providerRepeatPosition(value: ScalarUnificationConstraint, end: number, selected?: true): ScalarUnificationConstraint {
+  const key = value.key + "|provider-repeat-position:" + end + ":" + Number(!!selected);
+  return { ...value, providerRepeatPosition: { end, selected }, key, countFreeKey: key };
+}
+
+function competingRepeatPosition(value: ScalarUnificationConstraint): ScalarUnificationConstraint {
+  const key = value.key + "|competing-repeat-position";
+  return { ...value, competingRepeatPosition: true, key, countFreeKey: key };
+}
+
 function immediateSource(value: ScalarUnificationConstraint): ScalarUnificationConstraint {
   const key = value.key + "|immediate";
   return { ...value, immediate: true, key, countFreeKey: key };
@@ -9162,6 +9187,15 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
   const input = (context: HpsgClauseContext, sign: HpsgSign): IndependentActionInput | undefined => {
     let value = independentActionInput(sign, context.options, context) ?? procedureMethodInputConstraint(context, sign) ??
       signedMeasuredCalendarOperand(sign) ?? mannerBeforeActivity(sign, context);
+    if (value?.kind === "scalar-unification" && value.members === 1 && value.pendingEnd !== undefined &&
+        context.options?.instructionActionMap && context.clinicalCache.immediateSuccessors?.has(sign.span.start)) {
+      const binding = measuredRepeatBinding(sign.synsem), arg = binding?.argument;
+      const end = sign.tokens[sign.tokens.length - 1].sourceEnd;
+      if (binding && !binding.frame.modality && frameActionDefinition(binding.frame, context.options)?.definesDose &&
+          arg?.role === AdviceArgumentRole.Amount && arg.span?.end === end &&
+          context.clinicalCache.lexicalAmountEnd?.get(arg.span.start) === end && end < value.pendingEnd)
+        value = providerRepeatPosition(value, value.pendingEnd);
+    }
     // An unowned Event can also fill a recurrence adjunct when its original
     // producer is a procedure Activity. Preserve that independent port.
     if (value?.kind === "scalar-unification" && context.clinicalCache.immediateSuccessors &&
@@ -10316,6 +10350,26 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           leftScalar.kind === "scope-predicate" && (witnessedFrontedTarget(context, start, _split, end) ||
             !initial && rightScalar.kind !== "scope-predicate" && rightScalar.followUp &&
             directiveSurfaceLicensed(context.tokens, start)));
+        if (result?.kind === "scalar-unification" && !result.members && result.schedule &&
+            leftScalar.kind !== "scope-predicate" && rightScalar.kind !== "scope-predicate" &&
+            (leftScalar.competingRepeatPosition || rightScalar.competingRepeatPosition))
+          return competingRepeatPosition(result);
+        if (result?.kind === "scalar-unification" && result.members === 1 && result.schedule &&
+            (result.positionedTime || result.attachedInstructionAdjunct === "note") &&
+            !result.directiveScope && !result.cycle && leftScalar.kind === "scalar-unification" &&
+            rightScalar.kind === "scalar-unification" && !rightScalar.members && !rightScalar.competingRepeatPosition &&
+            leftScalar.providerRepeatPosition) {
+          const source = leftScalar.providerRepeatPosition;
+          const boundary = context.tokens[end - 1].sourceEnd;
+          const ready = source.selected || rightScalar.positionedTime;
+          const retainsManner = source.selected && rightScalar.closedAdministrationStyle && result.attachedInstructionAdjunct === "note";
+          if (ready && boundary <= source.end && (rightScalar.schedule || rightScalar.type === "prn-sign" || retainsManner)) {
+            if (result.prn && boundary === source.end && result.pendingEnd === undefined)
+              return repeatState(result, RepeatFields.Scheduled);
+            if (!result.prn) return providerRepeatPosition(retainsManner && !result.positionedTime
+              ? positionedCalendarSource(result) : result, source.end, true);
+          }
+        }
         if (result?.kind === "scalar-unification" && result.type === "clause-sign" && result.schedule && !result.members &&
             !result.cycle && leftScalar.kind === "scalar-unification" && rightScalar.kind === "scalar-unification") {
           const aWindow = leftScalar.repeatModifier, bWindow = rightScalar.repeatModifier;

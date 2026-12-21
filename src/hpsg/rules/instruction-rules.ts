@@ -2662,7 +2662,7 @@ function selectInstructionRows(
 }
 
 /** A complete registered style owns its nominal before coarse Object fallback. */
-function administrationStyleNominalEnd(context: HpsgClauseContext, start: number): number | undefined {
+export function administrationStyleNominalEnd(context: HpsgClauseContext, start: number): number | undefined {
   const first = context.tokens[start];
   if (!first) return undefined;
   const spanLimit = Math.max(
