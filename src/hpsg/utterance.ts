@@ -35006,6 +35006,11 @@ export function utterancePhraseRule(
       if (producer === independentActions && (awaitingSignedCoordinator(active) || awaitingMeasureOwner(active) ||
           awaitingBriefRetentionRecipient(active))) return undefined;
       const scalar = active as ScalarUnificationConstraint | GuardedScalarConstraint;
+      if (producer === independentActions && scalar.kind === "scalar-unification" &&
+          scalar.sequencedDirective === "trailing" && scalar.locatedMeasuredMedium)
+        // The original native equation already selected its actual Before.
+        // It does not also supply an Utterance-level Then.
+        return projectScalarReceiving(context, scalar, undefined, start);
       if (producer === independentActions && (scalar.kind === "scalar-unification" || scalar.kind === "guarded-scalar") &&
           measuredPreparationRecipient(scalar) && (scalar.traits & SIGN_TRAIT_BITS.site)) {
         if (scalar.pendingStart !== undefined || scalar.pendingEnd !== undefined) return undefined;

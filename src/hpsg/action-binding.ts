@@ -104,10 +104,38 @@ export function selectedMaterialEvent(event: HpsgEventSelection | undefined, own
   return event;
 }
 
+/** A closed independent Site row may select a separately measured With
+ * participant. The typed medium and optional intrinsic elapsed argument are
+ * local procedure arguments, not an authored medication Amount or cadence. */
+export function selectedLocatedMaterialProcedure(source: HpsgSynsem, action: AdviceFrame): AdviceArgument | undefined {
+  const rows = source.valence.instructions, row = rows?.[0];
+  const [site, medium, elapsed] = action.args;
+  const origin = intrinsicActionDirective(action)?.frame;
+  if (!row || row.attachment !== "independent" || row.frames?.length !== 1 || row.frames[0] !== action ||
+      source.head.method || source.head.dose || source.head.schedule || action.force !== AdviceForce.Sequence ||
+      action.polarity || action.modality || action.args.length !== (elapsed ? 3 : 2) ||
+      !site?.span || site.span.start < action.span.start || site.role !== AdviceArgumentRole.Site || site.relation ||
+      site.medicationReferenceI18n || site.administrationSiteReference || selectedActionDoseArgument(action) ||
+      !medium?.span || !medium.quantity || !selectedMaterialNominal(medium) ||
+      medium.relation !== AdviceRelation.With || site.span.end > medium.span.start ||
+      medium.medicationReferenceI18n || medium.administrationSiteReference ||
+      !origin || selectedActionOrigin(origin) !== selectedActionOrigin(action) ||
+      selectedActionAttachment(action, undefined, undefined, medium) !== "procedure") return;
+  if (elapsed ? !elapsed.span || elapsed.span.start < medium.span.end || elapsed.span.end !== action.span.end ||
+      elapsed !== selectedActionLocalDuration(action) : medium.span.end !== action.span.end) return;
+  const events = source.cont.eventSelections;
+  if (events?.length) {
+    const event = events.length === 1 && selectedMaterialEvent(events[0], action);
+    if (!event || event.arguments?.[0] !== medium || rows?.length !== 2 || rows[1] !== event.instruction) return;
+  } else if (rows?.length !== 1) return;
+  return medium;
+}
+
 /** A complete selected participant belongs to its own Action, not to the
  * medication's Amount. A selected local Time qualifies the same material
  * Action; time alone, an open nominal or a reference is not this proof. */
 export function selectedMaterialAdvice(source: HpsgSynsem, action: AdviceFrame, options?: ParseOptions): boolean {
+  if (selectedLocatedMaterialProcedure(source, action)) return true;
   let owned = false;
   for (const row of source.valence.instructions ?? []) {
     if (row.attachment === "independent" && row.frames?.length === 1 && row.frames[0] === action) {

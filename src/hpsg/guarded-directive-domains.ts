@@ -34,7 +34,7 @@ import { procedureMethodInputConstraint, composeProcedureMethodConstraint, pendi
   type ProcedureMethodInputConstraint, type ProcedureAtomConstraint } from "./procedure-method-domains";
 import { independentActionTechnique, composeIndependentActionTechnique, type IndependentActionTechnique } from "./administration-technique";
 import { EventTiming, AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceArgument, type AdviceFrame, type BodySiteSpatialRelation, type FhirCoding, type ParseOptions, type RouteCode, type TextRange } from "../types";
-import { directAvoidanceNominal, selectedMaterialEvent, mealCounselAction, standaloneWarningArguments, closedProcedureTimeFrame, selectedLexicalActionDefinition, nominalContainsSelectedAmount, selectedActionDoseArgument, ownsProcedureIndication, selectedArgumentHeads, selectedMaterialAdvice, inheritedOrderedEvents, selectedActionOccurrences, selectedActionOwnsMethod, lexicalMethodAmountOwner, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, selectsCompleteSite, typedMeasuredSiteArgument } from "./action-binding";
+import { directAvoidanceNominal, selectedMaterialEvent, mealCounselAction, standaloneWarningArguments, closedProcedureTimeFrame, selectedLexicalActionDefinition, nominalContainsSelectedAmount, selectedActionDoseArgument, ownsProcedureIndication, selectedArgumentHeads, selectedMaterialAdvice, selectedLocatedMaterialProcedure, inheritedOrderedEvents, selectedActionOccurrences, selectedActionOwnsMethod, lexicalMethodAmountOwner, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, selectsCompleteSite, typedMeasuredSiteArgument } from "./action-binding";
 
 
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction, selectedOpaqueActionEnd, selectedSignedActionContinuations } from "./action-directives";
@@ -1557,6 +1557,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly courseQualifier?: true;
   readonly boundedRecurrence?: true;
   /** Direction of the registered sequence marker on the selected Amount-free Action. */
+  readonly locatedMeasuredMedium?: TextRange;
   readonly sequencedDirective?: "explicit" | "guarded" | "guarded-coordination" | "leading-procedure" | "trailing";
   readonly selectedMediumCadence?: true;
   /** Source of the original independently coded qualitative Amount, never a procedure's measured medium. */
@@ -5171,8 +5172,9 @@ function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions, conte
       ? cache?.lexicalCompanionTimeEnds?.has(sign.span.end) || adjoiningProcedureActivity(context, sign.span.end)
       : cache?.beforeOvertSequence?.has(frame.span.end)))
     ? independentNominalDirective(sign.synsem, options) : undefined;
+  const locatedMeasuredMedium = sequence && selectedLocatedMaterialProcedure(sign.synsem, frame);
   const independent = !!lexicalWarning || !!(sequence && !followUp &&
-    (localProcedure || frameActionDefinition(frame, options)?.argumentParserConfig?.medicationConditionEffect ||
+    (locatedMeasuredMedium || localProcedure || frameActionDefinition(frame, options)?.argumentParserConfig?.medicationConditionEffect ||
       // A measured Duration keeps a material procedure in its sequence
       // so that it can still receive the next authored Action.
       selectedMaterialAdvice(sign.synsem, frame, options) &&
@@ -5185,12 +5187,14 @@ function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions, conte
     frame.predicate.semanticClass !== "administration" && frame.predicate.semanticClass !== "withhold-administration" &&
     (selectedNominal || standaloneWarningArguments(frame)));
   const safety = warning || !!(sequence && !followUp && directive?.safetyScopeTarget);
-  if ((sign.type !== "instruction-sign" && !(sign.type === "head-complement-phrase" && (independent || followUp || safety))) ||
+  if ((sign.type !== "instruction-sign" && !(sign.type === "head-complement-phrase" && (independent || followUp || safety)) &&
+       !(locatedMeasuredMedium && sign.type === "head-adjunct-phrase")) ||
       !frame || !directive || frame.force !== AdviceForce.Instruction && !independent && !followUp && !safety || frame.polarity || frame.modality ||
       valence.instructionActions?.length !== 1 || valence.instructionDirectives?.length !== 1 ||
       directive.frame !== frame || !onlyProcedureFields(head, []) ||
       !onlyProcedureFields(valence, ["instructionActions", "instructionDirectives", "instructions"]) ||
-      !onlyProcedureFields(cont, ["clauseKind"]) || nonlocal && !onlyProcedureFields(nonlocal, [])) return;
+      !onlyProcedureFields(cont, locatedMeasuredMedium ? ["clauseKind", "eventSelections"] : ["clauseKind"]) ||
+      nonlocal && !onlyProcedureFields(nonlocal, [])) return;
   const owned = scalarSourceOwned(sign);
   if (owned === undefined || !selectedDirectiveClosure(sign).closed ||
       frame.span.start !== sign.tokens[0].sourceStart || frame.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
@@ -5205,8 +5209,12 @@ function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions, conte
     return { ...operand, key, countFreeKey: key, localProcedureScopeTarget: true, warningPredicateTarget: true };
   }
   const value = withDirectiveCoordination(source, "ancillary");
-  const advice = retainDeclaredSafetyScope(retainIndependentAdvice(retainRegisteredFollowUp(value, followUp), independent),
+  const original = retainDeclaredSafetyScope(retainIndependentAdvice(retainRegisteredFollowUp(value, followUp), independent),
     safety);
+  const medium = locatedMeasuredMedium ? locatedMeasuredMedium.span : undefined;
+  const advice = medium ? { ...original, locatedMeasuredMedium: medium,
+    key: original.key + "|located-measured-medium:" + medium.start + ":" + medium.end,
+    countFreeKey: original.countFreeKey + "|located-measured-medium:" + medium.start + ":" + medium.end } : original;
   // Both the original scalar source and its current reader need the
   // same nominal and the same already occupied calendar positions.
   const definition = frameActionDefinition(frame, options);
@@ -9281,15 +9289,19 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       const leftSequence = sequenceInput(a), rightSequence = sequenceInput(b);
       const appointment = (a.kind === "scalar-unification" || a.kind === "guarded-scalar") &&
         (timedFollowUp(a) || a.sequencedDirective === "trailing") ? a : undefined;
-      if (rightSequence?.kind === "procedure-sequence-marker" &&
-          rightSequence.relation === AdviceRelation.Then && procedureSequenceHead(a) && (!rightSequence.implicit || a.selectedMediumCadence)) {
+      if (rightSequence?.kind === "procedure-sequence-marker" && procedureSequenceHead(a) &&
+          (rightSequence.relation === AdviceRelation.Then && (!rightSequence.implicit || a.selectedMediumCadence) ||
+           rightSequence.relation === AdviceRelation.Before && !rightSequence.implicit && a.kind === "scalar-unification" &&
+           a.locatedMeasuredMedium && a.locatedMeasuredMedium.end <= rightSequence.sourceStart)) {
         const schema = selectSchema(a.traits, rightSequence.traits);
         if (schema?.construction.kind !== "head-marker" || schema.construction.headSide !== "left") return;
         const marked = scalarConstraint(schema, a.traits | SIGN_TRAIT_BITS.marked, false, false, false, false,
           a.clause, a.members, a.owned + rightSequence.owned, false, end - start, false);
         const retained = a.kind === "guarded-scalar" ? guardedScalarDescriptor(retainLocalProcedureScope(marked)) : marked;
-        const key = retained.key + "|sequenced-directive:trailing";
-        return { ...retained, sequencedDirective: "trailing", key, countFreeKey: key };
+        const before = rightSequence.relation === AdviceRelation.Before ? a.locatedMeasuredMedium : undefined;
+        const key = retained.key + "|sequenced-directive:trailing" +
+          (before ? "|located-measured-medium-before:" + before.start + ":" + before.end : "");
+        return { ...retained, sequencedDirective: "trailing", locatedMeasuredMedium: before, key, countFreeKey: key };
       }
       if (appointment && rightSequence?.kind === "procedure-sequence-marker" && rightSequence.implicit &&
           rightSequence.relation === AdviceRelation.Then && !(appointment.traits & SIGN_TRAIT_BITS.marked)) {
