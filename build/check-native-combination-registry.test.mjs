@@ -210,6 +210,26 @@ test("missing growth metadata and stale coverage entries fail the build gate", (
     coverageViolations.join("\n"));
 });
 
+test("every registered strategy declares native-parse or direct-unit-only coverage", () => {
+  const grammarPath = resolve("src/hpsg/native-combination-registry.ts");
+  const original = readFileSync(grammarPath, "utf8");
+  const missing = original.replace('    coverage: "native-parse",\n', "");
+  assert.notEqual(missing, original);
+  const missingViolations = nativeCombinationGrowthCoverageViolations(
+    nativeCombinationAuditProgram(new Map([[grammarPath, missing]])));
+  assert.ok(missingViolations.includes(
+    "native combination strategy scheduledPositionRelation must declare coverage as native-parse or direct-unit-only"),
+    missingViolations.join("\n"));
+
+  const invalid = original.replace('coverage: "native-parse"', 'coverage: "sometimes"');
+  assert.notEqual(invalid, original);
+  const invalidViolations = nativeCombinationGrowthCoverageViolations(
+    nativeCombinationAuditProgram(new Map([[grammarPath, invalid]])));
+  assert.ok(invalidViolations.includes(
+    "native combination strategy scheduledPositionRelation has invalid coverage: sometimes"),
+    invalidViolations.join("\n"));
+});
+
 test("name-only growth coverage fails when its executable case is missing, skipped, focused or unobserved", () => {
   const program = nativeCombinationAuditProgram();
   const specPath = resolve("test/native-combination-growth.spec.ts");

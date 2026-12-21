@@ -21,7 +21,13 @@ interface AppendCut {
   readonly newRight: number;
 }
 
+/** "native-parse": a real parser invocation reaches the registered production
+ * caller, so the growth suite must observe it. "direct-unit-only": exercised
+ * by the direct strategy contract; no current staged forest production
+ * selects this branch (see declaredReceiverDelta). */
+type StrategyCoverage = "native-parse" | "direct-unit-only";
 interface StrategyDeclaration {
+  readonly coverage: StrategyCoverage;
   readonly partners: string;
   readonly distinction: string;
   readonly sharing: string;
@@ -101,24 +107,28 @@ function scheduledPositionRelation(before: TextRange, after: TextRange, link?: A
 
 export const nativeCombinationStrategies = {
   scheduledPositionRelation: declareStrategy({
+    coverage: "native-parse",
     partners: "Original typed scheduled positions on the two sides of an authored connector.",
     distinction: "Conjunctive positions stay together; disjunction selects exactly one operand.",
     sharing: "The same ordered source witness is used by native receipt and materialization.",
     growth: "One range comparison per original connector, independent of downstream alternatives."
   }, scheduledPositionRelation),
   correlatedArmDelta: declareStrategy({
+    coverage: "native-parse",
     partners: "Original arms of the same source edge and current receiving conjunction.",
     distinction: "All jointly required child supports and their observation modes.",
     sharing: "Disjoint arm tuples and exact paired child facts; revisits are source-driven.",
     growth: "Potentially a product of correlated alternatives. No general linear bound is asserted for this strategy."
   }, eachArmDelta),
   independentIntervalFold: declareStrategy({
+    coverage: "native-parse",
     partners: "Certified adjacent closed intervals and their original registered linker.",
     distinction: "Only associative independent groups participate; mixed native links keep original scope.",
     sharing: "One linked result per internal edge, in balanced interval order.",
     growth: "At most n-1 combinations for n certified independent intervals, excluding caller validation."
   }, independentIntervals),
   receiverRoleDelta: declareStrategy({
+    coverage: "native-parse",
     partners: "Overlap of the producing rule's declared directed receiver roles.",
     distinction: "All admitted interfaces and original proof identities.",
     sharing: "Append-only role postings; one publication per compatible ordered pair.",
@@ -128,6 +138,7 @@ export const nativeCombinationStrategies = {
       (i, j) => visit(receiverProof, i, j));
   }),
   singletonReceiverDelta: declareStrategy({
+    coverage: "native-parse",
     partners: "A receiver with only one possible input on at least one axis.",
     distinction: "The receiving rule still validates its source pair and roles.",
     sharing: "Disjoint append rectangles preserve original delivery order.",
@@ -138,6 +149,7 @@ export const nativeCombinationStrategies = {
     eachDelta(cut, (i, j) => visit(receiverProof, i, j));
   }),
   declaredReceiverDelta: declareStrategy({
+    coverage: "direct-unit-only",
     partners: "The original explicitly enumerating receiving projection, without a declared role equality.",
     distinction: "Every native interface and unknown support obligation.",
     sharing: "Each new ordered input pair once; the original receiver handles support.",
@@ -145,18 +157,21 @@ export const nativeCombinationStrategies = {
   }, (cut: AppendCut, visit: ReceiverVisitor): void =>
     eachDelta(cut, (i, j) => visit(receiverProof, i, j))),
   observedReceiverPair: declareStrategy({
+    coverage: "native-parse",
     partners: "The one original static pair licensed by the receiving rule.",
     distinction: "Actual native source identities and their declared join.",
     sharing: "One stable pair receipt; no enumeration at this operation.",
     growth: "One composition."
   }, (visit: (proof: NativePairProof<"receiver">) => void): void => visit(receiverProof)),
   querySupportWake: declareStrategy({
+    coverage: "native-parse",
     partners: "One original-side row waiting for its exact unary source witness.",
     distinction: "The original row, obligation and source identity.",
     sharing: "Support is published once on the original side, before it meets any partner.",
     growth: "At most one readiness delivery per original-side row."
   }, (visit: (proof: NativePairProof<"query">) => void): void => visit(queryProof)),
   querySourceDelta: declareStrategy({
+    coverage: "native-parse",
     partners: "Original edge restricted individually by its exact upstream source ports.",
     distinction: "Each distinct compatible query row and correlated support fact.",
     sharing: "Unary source obligations are reused; deferred exact pairs retain their original facts.",

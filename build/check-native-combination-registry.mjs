@@ -219,6 +219,44 @@ export function nativeCombinationStrategyInventory(program) {
   };
 }
 
+/** Every strategy declares whether a real parse reaches its production
+ * caller or only its direct unit contract. Missing and nonliteral values
+ * stay enumerable so the growth gate can flag them before a silent gap.
+ * This reads only the declaration table and leaves caller mapping to the
+ * inventory above. */
+function nativeCombinationCoverageDeclarations(program) {
+  const source = program.getSourceFile(registry);
+  if (!source) throw new TypeError("Missing native combination registry source");
+  const declarations = new Map();
+  function visit(node) {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) &&
+        node.name.text === "nativeCombinationStrategies" && node.initializer) {
+      const table = unwrapInventoryExpression(node.initializer);
+      if (!ts.isObjectLiteralExpression(table)) return;
+      for (const property of table.properties) {
+        if (!ts.isPropertyAssignment(property)) continue;
+        const name = propertyNameText(property.name);
+        if (!name) continue;
+        const initializer = unwrapInventoryExpression(property.initializer);
+        if (!ts.isCallExpression(initializer) || !ts.isIdentifier(initializer.expression) ||
+            initializer.expression.text !== "declareStrategy") continue;
+        declarations.set(name, null);
+        const declaration = initializer.arguments[0] &&
+          unwrapInventoryExpression(initializer.arguments[0]);
+        if (!declaration || !ts.isObjectLiteralExpression(declaration)) continue;
+        for (const field of declaration.properties) {
+          if (!ts.isPropertyAssignment(field) || propertyNameText(field.name) !== "coverage") continue;
+          const value = unwrapInventoryExpression(field.initializer);
+          declarations.set(name, ts.isStringLiteralLike(value) ? value.text : undefined);
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+  return declarations;
+}
+
 function growthLastFunction(call) {
   for (let index = call.arguments.length - 1; index >= 0; index--) {
     const argument = unwrapInventoryExpression(call.arguments[index]);
@@ -365,6 +403,18 @@ function growthHelperFacts(sourceFile, registered) {
 export function nativeCombinationGrowthCoverageViolations(program, growthSourceText) {
   const inventory = nativeCombinationStrategyInventory(program);
   const violations = [...inventory.violations];
+  const coverageDeclarations = nativeCombinationCoverageDeclarations(program);
+  for (const name of inventory.names) {
+    const coverage = coverageDeclarations.get(name);
+    if (!coverageDeclarations.has(name) || coverage === null) {
+      violations.push("native combination strategy " + name +
+        " must declare coverage as native-parse or direct-unit-only");
+      continue;
+    }
+    if (coverage !== "native-parse" && coverage !== "direct-unit-only")
+      violations.push("native combination strategy " + name + " has invalid coverage: " +
+        (coverage === undefined ? "non-string" : coverage));
+  }
   const text = growthSourceText ?? ts.sys.readFile(growthSpec);
   if (!text) {
     violations.push("missing native combination growth spec: test/native-combination-growth.spec.ts");
