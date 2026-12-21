@@ -7790,9 +7790,48 @@ function dischargeNominatedSchedules(context: HpsgClauseContext, starts: Lexical
   return { action, end, open, local, binding };
 }
 
+/** The unheaded recipient still begins at its actual typed Amount.
+ * A lexical Repeat has its own Action before the number and is not this head. */
+function nominatedBareMeasured(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, stop: number) {
+  const amount = sole(starts[start], sign => {
+    const dose = sign.synsem.head.dose;
+    return sign.type === "dose-sign" && !!dose?.unit && dose.value !== undefined &&
+      !dose.defaulted && !dose.actionBinding && !dose.range && !dose.clinicalQuantity &&
+      !dose.comparator && !dose.unresolvedAmount && dose.attachmentClass !== "procedure";
+  });
+  if (!amount || starts[start]?.some(({ sign }) => sign?.synsem.valence.instructionActions?.length)) return;
+  const route = sole(starts[amount.span.end], sign => sign.type === "route-sign" && !!sign.synsem.head.route?.sourceRange);
+  const body = route ? registeredNativeDaughter(UNIFY_ADJACENT, context, amount, route) : amount;
+  if (!body) return;
+  const cadence = sole(starts[body.span.end], sign => selectedScheduleOperand(sign) &&
+    !!sign.synsem.valence.temporal?.independentCadence && sign.span.end === stop);
+  if (!cadence) return;
+  const selected = registeredNativeDaughter(UNIFY_ADJACENT, context, body, cadence);
+  if (selected && selected.synsem.head.dose === amount.synsem.head.dose && !selected.synsem.head.method &&
+      !selected.synsem.valence.instructionActions?.length) return selected;
+}
+
 function nominatedActionDomain(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const source = sole(starts[0], s => !!s.selectedScheduleDaughters?.length && !!s.synsem.head.dose?.actionBinding);
-  const selected = dischargeNominatedSchedules(context, starts, source);
+  let selected = dischargeNominatedSchedules(context, starts, source);
+  if (!source) {
+    // A selected recurrence just outside the original prepared Action
+    // can close it in the same way before a separately measured successor.
+    const prep = sole(starts[0], sign => {
+      const amount = sign.synsem.head.dose?.actionBinding;
+      return !!amount?.preparation && !amount.administration && !sign.synsem.head.schedule &&
+        selectedDirectiveClosure(sign).closed && sign.synsem.valence.instructionActions?.length === 1;
+    });
+    const binding = prep?.synsem.head.dose?.actionBinding;
+    const time = prep && sole(starts[prep.span.end], sign => selectedScheduleOperand(sign) &&
+      !!sign.synsem.valence.temporal?.independentCadence);
+    const marker = time && sole(starts[time.span.end], sign => sign.type === "connector-sign" &&
+      sign.synsem.cont.instructionRelationMarkers?.length === 1 &&
+      sign.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then &&
+      !sign.synsem.cont.instructionRelationMarkers[0].implicit);
+    if (prep && binding && time && marker)
+      selected = { action: selectedActionOrigin(binding.frame), end: prep.span.end, open: [], local: prep, binding };
+  }
   if (!selected) return;
   const { action, end, open, binding } = selected;
   let local = selected.local;
@@ -7828,11 +7867,25 @@ function nominatedActionDomain(context: HpsgClauseContext, starts: LexicalBounda
     const tail = sole(starts[context.limit - 1], terminalDelimiter);
     const stop = tail?.span.start ?? context.limit;
     const reading = measuredConsequent(context, starts, edge.span.end, UNIFY_ADJACENT, UTTERANCE_RULE, stop);
-    recipient = reading?.end === stop ? reading.assemble() : undefined;
-    if (!recipient?.synsem.head.dose?.actionBinding || recipient.synsem.cont.utterance ||
+    const markers = edge.synsem.cont.instructionRelationMarkers;
+    const written = markers?.length === 1 && markers[0].kind === AdviceRelation.Then && !markers[0].implicit;
+    recipient = reading?.end === stop ? reading.assemble() : written
+      ? nominatedBareMeasured(context, starts, edge.span.end, stop) : undefined;
+    if (!recipient?.synsem.head.dose || recipient.synsem.cont.utterance ||
         recipient.span.start !== edge.span.end || recipient.warnings?.length) return;
-    const marked = registeredNativeDaughter(UTTERANCE_RULE, context, edge, recipient);
-    const attached = marked && registeredNativeDaughter(UTTERANCE_RULE, context, local, marked);
+    const original = recipient.synsem.head.dose.actionBinding;
+    if (!original && (!written || recipient.synsem.head.method || recipient.synsem.valence.instructionActions?.length)) return;
+    const marked = original && registeredNativeDaughter(UTTERANCE_RULE, context, edge, recipient);
+    let attached = marked && registeredNativeDaughter(UTTERANCE_RULE, context, local, marked);
+    if (!attached && written && local.synsem.head.schedule &&
+        (!original || !original.preparation && !original.frame.polarity && !original.frame.modality) &&
+        recipient.synsem.valence.temporal?.independentCadence) {
+      // The original adjacent transfer also takes a closed independently
+      // measured recipient. Its Amount replaces the preparer's head, not
+      // the preparer's Action, material or authored recurrence.
+      const localRecipient = registeredNativeDaughter(UNIFY_ADJACENT, context, edge, recipient);
+      attached = localRecipient && registeredNativeDaughter(UNIFY_ADJACENT, context, local, localRecipient);
+    }
     const root = attached && tail ? registeredNativeDaughter(UTTERANCE_RULE, context, attached, tail) : attached;
     if (!root) return;
     result = root;
@@ -7849,6 +7902,7 @@ function nominatedActionDomain(context: HpsgClauseContext, starts: LexicalBounda
   if (end < stopTime && !owner.args.some(arg => arg.role === AdviceArgumentRole.Time &&
       arg.span?.start === context.tokens[end].sourceStart && arg.span.end === context.tokens[stopTime - 1].sourceEnd)) return;
   if (recipient && (value.head.dose?.actionBinding?.argument !== recipient.synsem.head.dose?.actionBinding?.argument ||
+      !recipient.synsem.head.dose?.actionBinding && value.head.dose !== recipient.synsem.head.dose ||
       !equalStructuredValues(value.head.schedule, recipient.synsem.head.schedule))) return;
   return result;
 }
