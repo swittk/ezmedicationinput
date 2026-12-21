@@ -1563,11 +1563,12 @@ function displacesBareTail(dosed: HpsgSign, tail: HpsgSign): boolean {
       clocks?.length && clocks.every(unownedRelativeClock)) return true;
   if (!dose?.unit || dose.value === undefined && !dose.range || dose.actionBinding) return false;
   const { head, valence, cont } = source;
-  if (head.dose || head.route || valence.site || valence.prn || cont.utterance || cont.condition || cont.guard) return false;
+  if (head.dose || head.route || valence.prn || cont.utterance || cont.condition || cont.guard) return false;
   // A dose with its own recurrence also outranks a longer procedure
-  // whose timing belongs to that procedure alone.
-  if ((head.schedule || head.method || valence.temporal || cont.clinicalAdjunct) &&
+  // whose site and timing belong to that procedure alone.
+  if ((head.schedule || head.method || valence.site || valence.temporal || cont.clinicalAdjunct) &&
       (!measuredRecurrence(dosed) || head.method?.headClass === "administration" ||
+       valence.site && valence.site.attachmentClass !== "procedure" ||
        head.schedule && head.schedule.attachmentClass !== "procedure")) return false;
   // A source-bearing restriction is not a bare, independent instruction.
   // It can own a Time or warning that must reach the selected medication.
