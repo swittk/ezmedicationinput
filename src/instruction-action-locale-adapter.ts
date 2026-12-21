@@ -12,7 +12,7 @@ import { getPrimitiveTranslation } from "./fhir-translations";
 import { ACTION_DIRECTIVE_PREFIXES, ALTERNATE_INTERVAL_QUANTITIES, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA, LIST_SEPARATORS, coordinationConnectorKind, weeklyWeekdayFromSurface,
   eventRelativeTimeAt, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
 import { quantityOnlyInstructionArgument, selectedActionSiteRelation } from "./action-complements";
-import { applyBodySiteNominalModifiersEnglish } from "./body-site-nominal";
+import { applyBodySiteNominalModifiersEnglish, pluralizeBodySiteText } from "./body-site-nominal";
 import type { BodySiteFeatureStructure } from "./body-site-grammar";
 import { getMedicationInstructionAction, medicationInstructionActionLocaleRealizerConfig } from "./instruction-action-terminology";
 import { BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N, BODY_SITE_ATTRIBUTIVE_MODIFIERS,
@@ -2358,29 +2358,6 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
     default: return undefined;
   }
 }
-
-const BODY_SITE_PLURALS: Record<string, string> = {
-  foot: "feet",
-  goosefoot: "goosefeet",
-  index: "indices",
-  tooth: "teeth"
-};
-
-function pluralizeBodySiteText(text: string): string {
-  const normalized = text.trim();
-  const irregular = BODY_SITE_PLURALS[normalized];
-  if (irregular) {
-    return irregular;
-  }
-  if (/[^aeiou]y$/i.test(normalized)) {
-    return `${normalized.slice(0, -1)}ies`;
-  }
-  if (/(s|x|z|ch|sh)$/i.test(normalized)) {
-    return `${normalized}es`;
-  }
-  return `${normalized}s`;
-}
-
 
 function renderNominalObject(features: Extract<BodySiteFeatureStructure, { kind: "nominal" }>): string {
   return features.article === "bare" || /^(?:the|both|bilateral)\s+/i.test(features.text)
