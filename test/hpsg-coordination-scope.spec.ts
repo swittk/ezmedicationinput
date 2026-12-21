@@ -4299,6 +4299,33 @@ describe("registered route and anchored site ownership", () => {
       expect(row.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "drop" });
     }
     expect(parsed.fhirNext.renderedInstruction).toBe(source);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(toDosageDetails([parsed.fhir])))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const rows = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].method?.text).toBe("Instill");
+      expect(rows[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "drop" });
+      expect(rows[0].target?.coding?.[0].code).toBe("1290031003");
+      expect(rows[0].route?.coding?.[0].code).toBe(RouteCode["Ophthalmic route"]);
+      expect(rows[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+    }
+  });
+
+  it.each(["OPH", "CLINICEYE"])("retains the separately authored %s without inventing a recurrence", alias => {
+    const source = `Instill 1 drop in the left eye ${alias}.`;
+    const parsed = parsePublicSig(source, { routeMap: { cliniceye: RouteCode["Ophthalmic route"] } });
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const rows = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "drop" });
+      expect(rows[0].target?.coding?.[0].code).toBe("1290031003");
+      expect(rows[0].route?.coding?.[0].code).toBe(RouteCode["Ophthalmic route"]);
+      expect(rows[0].schedule?.recurrence).toBeUndefined();
+    }
   });
 });
 

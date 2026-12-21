@@ -11377,6 +11377,28 @@ export function instructionActionLexicalCandidates(
       // when a preparation supplies its Dose. For a more specific Method,
       // only a matching Route can close the head before its indication.
       const directRoute = undosed && index === argumentStart;
+      // A complete measured anatomical Site does not absorb a following
+      // compatible explicit Route into an unresolved Object. A whole
+      // registered Site (including a caller's name) keeps precedence.
+      if (primaryAmount?.unit && primaryAmount.end + 1 < index && !wholeNominal &&
+          !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate &&
+          (hasRouteMeaning(parts[index]) || options?.routeMap?.[key(parts[index])])) {
+        const governor = key(parts[primaryAmount.end]);
+        const relation = resolveActionRelationSurface(governor);
+        const siteStart = primaryAmount.end + 1;
+        const site = (relation && relationHasSemanticClass(relation, "locative") ||
+          BODY_SITE_LOCATIVE_RELATION_ALIASES.has(governor))
+          ? resolveInstructionSite(sourceFor(parts, siteStart, index, sourceText), options, true) : undefined;
+        const hint = site?.definition?.routeHint;
+        const route = hint && routeEndAt?.(index, false, hint);
+        if (site?.coding && route !== undefined && route <= end &&
+            !completeConcept(siteStart, route) &&
+            !resolveInstructionSite(sourceFor(parts, siteStart, route, sourceText), options, true)?.coding &&
+            (route === end || cadenceBoundaryNominalAt({ tokens: parts, options, limit: end }, route))) {
+          end = primaryAmount.end;
+          break;
+        }
+      }
       const required = directRoute && definition.argumentParserConfig?.implicitMatchedConcept !== "medication-administration"
         ? definition.methodRouteOverride ?? definition.verbRouteHint : undefined;
       if ((measured?.unit && measured.end === index || participantMeasureEnd === index || nominalBeforeRoute || directRoute) &&
