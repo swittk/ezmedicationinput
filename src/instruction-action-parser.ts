@@ -10332,7 +10332,7 @@ export function instructionActionLexicalCandidates(
             // Retain the wider native alternatives without rescanning the prefix.
             if (localCourseCut?.end === index && connective === "conjunction") {
               reachedMeasuredMemberBoundary = true;
-              measuredTimeBeforeEllipsis = closedMeasuredTimePrefix(index, localCourseCut.start);
+              measuredTimeBeforeEllipsis = closedMeasuredTimePrefix(index, localCourseCut.start, false, localCourseCut);
             } else {
               if (!sharedClockMember && connective === "conjunction")
                 sharedClockMember = { stop: index, amountEnd: next.end };
@@ -11956,14 +11956,15 @@ export function instructionActionLexicalCandidates(
         candidates.push(alternative);
       }
     }
-    function closedMeasuredTimePrefix(boundary: number, timeBoundary: number, sharedCourse = false) {
+    function closedMeasuredTimePrefix(boundary: number, timeBoundary: number, sharedCourse = false,
+      selectedCourse?: { start: number; end: number }) {
       if (!primaryAmount?.unit) return;
       const local = buildActionFrame(parts, start, boundary, argumentStart, sourceText,
         0, 0, options, prefix, measuredReference, undefined, elapsed, match, routeEndAt);
       const amountEnd = parts[primaryAmount.end - 1].sourceEnd;
       const timeEnd = parts[timeBoundary - 1].sourceEnd;
       if (local?.frame.span.end !== parts[boundary - 1].sourceEnd) return;
-      let measured = false, closedTime = false;
+      let measured = false, closedTime = false, closedSite = false, closedCourse = false;
       let firstTimeEnd: number | undefined, independentlySelectedTimeList = false;
       // The full chart already has separate ports for selected Time choices.
       // A lexical Time extent is not proof that a choice inside it closed:
@@ -11971,6 +11972,13 @@ export function instructionActionLexicalCandidates(
       for (const arg of local.frame.args) {
         if (arg.role === AdviceArgumentRole.Amount && arg.quantity?.unit === primaryAmount.unit &&
             arg.span?.end === amountEnd) measured = true;
+        if (selectedCourse && arg.span) {
+          if (arg.role === AdviceArgumentRole.Site && arg.coding?.code && arg.span.end <= parts[selectedCourse.start].sourceStart)
+            closedSite = true;
+          else if (arg.role === AdviceArgumentRole.Duration && arg.quantity?.unit &&
+              arg.span.start === parts[selectedCourse.start].sourceStart && arg.span.end === parts[selectedCourse.end - 1].sourceEnd)
+            closedCourse = true;
+        }
         if (arg.role !== AdviceArgumentRole.Time || !arg.span || arg.span.end > timeEnd) continue;
         if (firstTimeEnd === undefined) firstTimeEnd = arg.span.end;
         else if (firstTimeEnd !== arg.span.end) independentlySelectedTimeList = true;
@@ -11991,7 +11999,11 @@ export function instructionActionLexicalCandidates(
       // One Time already has the ordinary measured-member port. Publish
       // an additional shared-Course reading only when the first member owns
       // sibling Time daughters that otherwise disappear into its wider source.
-      return measured && closedTime && (!sharedCourse || independentlySelectedTimeList) ? local : undefined;
+      // A real local Site + Course can close the same measured Method
+      // without a clock. Keep the original longer reading; the native
+      // coordination still decides whether the later cadence is shared.
+      return measured && (closedTime && (!sharedCourse || independentlySelectedTimeList) || closedSite && closedCourse)
+        ? local : undefined;
     }
     // The extra lexical reading has a concrete receiving Course requirement.
     // A bare pair can already use the original native Amount and Time roles.
