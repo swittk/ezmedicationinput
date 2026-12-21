@@ -9429,7 +9429,19 @@ function repeatActionSource(sign: HpsgSign, context: HpsgClauseContext): ScalarU
   const adjacent = immediate?.has(sign.span.start);
   const modal = adjacent && modalRepeat(action);
   const modalNominal = modal && modalRepeatNominal(action);
-  const modalObject = modalObjectRepeat(action);
+  const object = action.args.length === 1 && action.args[0];
+  const range = object && object.span;
+  // The finished modal clause selected a real Object, not a second
+  // Amount. A provider's explicit denial wins over a matching dose form.
+  const closedModalObject = modalRepeat(action) && !head.dose && object &&
+    object.role === AdviceArgumentRole.Object && !object.relation && range &&
+    range.end === action.span.end && action.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
+    (sign.span.end === context.limit || hardConditionDelimiter(context.tokens[sign.span.end])) &&
+    (selectedLexicalActionDefinition(action)?.acceptsAmount === false ||
+      !selectedRepeatObjectMeasure(action) &&
+      context.clinicalCache.lexicalAmountEnd?.get(range.start) !== range.end &&
+      !context.clinicalCache.lexicalAmountAlternativeEnds?.has(range.end));
+  const modalObject = !!closedModalObject || modalObjectRepeat(action);
   const nominalOpensModal = modalObject && action.args.length === 1;
   const modalTime = modalObject ? modalRepeatCadence(action) : undefined;
   const completeModal = modalObject && (!!modalTime || !!action.args[1] && isElapsedRepeatReference(action.args[1]));
