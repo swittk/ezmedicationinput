@@ -4856,6 +4856,12 @@ function sharedCadenceHead(left: HpsgUtteranceMember, right: HpsgUtteranceMember
   }
   return equalStructuredValues(left.synsem.head.method, right.synsem.head.method);
 }
+/** A coordinated member with its own cadence or anchor keeps that timing
+ * local. A donor cadence or trailing anchor reaches only timing-bare peers;
+ * the direct adjunct recipient still takes its own timing. */
+function ownsCoordinationTiming(schedule: HpsgScheduleFeature | undefined): boolean {
+  return hasAnchors(schedule) || hasScheduleKeys(schedule, CADENCE);
+}
 /** Unresolved source inside this cadence clause leaves its shared domain open.
  * A selected independent administration boundary closes the earlier domain. */
 function cadenceDomainClosed(member: HpsgUtteranceMember): boolean {
@@ -4976,7 +4982,7 @@ function closeCoordinationCadence(value: HpsgUtterance, context: HpsgClauseConte
     });
     const donor = members[scope.to];
     for (let index = scope.to - 1; index >= scope.from; index--) {
-      if (hasScheduleKeys(members[index].synsem.head.schedule, CADENCE)) continue;
+      if (ownsCoordinationTiming(members[index].synsem.head.schedule)) continue;
       const licenses = byTarget.get(index)?.filter(link =>
         scope.from <= link.cadenceDonor! && link.cadenceDonor! <= scope.to);
       if (!licenses?.length || members[index].phase !== donor.phase || !sharedCadenceHead(members[index], donor)) continue;
@@ -4999,7 +5005,8 @@ function closeCoordinationCadence(value: HpsgUtterance, context: HpsgClauseConte
     // completed right conjunct; each member's authored Time and Course stay local.
     const course = shareSchedule(target, donor, COURSE, context,
       Object.assign({}, proof, { rule: "hpsg.cx.coordination.trailing-shared-course-duration" }));
-    members[link.from] = shareSchedule(course, donor, CADENCE, context, proof);
+    members[link.from] = ownsCoordinationTiming(target.synsem.head.schedule)
+      ? course : shareSchedule(course, donor, CADENCE, context, proof);
   }
   const links = value.links.map(link => link.cadenceDonor === undefined ||
     !cadenceDomainClosed(members[link.cadenceDonor]) ? link : movedLink(link, link.from, link.to, null));
@@ -18515,12 +18522,13 @@ function sharedPositionCalendar(sign: HpsgSign, value: HpsgUtterance, phase: num
   return true;
 }
 
-function sharedAdjunct(sign: HpsgSign, phrase: HpsgUtterance, phase: number): boolean {
+function sharedAdjunct(sign: HpsgSign, phrase: HpsgUtterance, phase: number, recipient?: HpsgUtteranceMember): boolean {
   const s = sign.synsem;
   if (s.head.schedule?.timingReference === "previous-weekday-complement") return false;
   if (scheduleAdjunct(sign) || s.valence.temporal?.clocks?.some(clock => clock.selectedScope === "administration"))
     return !hasAnchors(s.head.schedule) ||
-    phrase.members.every(item => item.phase !== phase || !hasAnchors(item.synsem.head.schedule)) ||
+    phrase.members.every(item => item.phase !== phase || item === recipient ||
+      !ownsCoordinationTiming(item.synsem.head.schedule)) ||
     extendsSharedEventChoice(sign, phrase, phase) || sharedPositionCalendar(sign, phrase, phase);
   return Boolean(s.valence.instructionCondition?.predicate) || negativeAdjunct(sign) || independentWarningAdvice(sign) || closed(sign) && !s.head.method && !s.head.dose && Boolean(s.valence.prn) || closed(sign) &&
     Boolean(s.cont.clinicalAdjunct || s.cont.scopedAdministrations?.length) && !s.head.dose && !s.head.method;
@@ -19175,7 +19183,7 @@ function applyExtendPreparedCourse(
     const l = value.links[i];
     if (l.from === edge - 1 && l.to === edge) { link = l; break; }
   }
-  if (!link || link.phaseBoundary || !sharedAdjunct(adjunct, value, last.phase)) return { value, preparedCourse: false };
+  if (!link || link.phaseBoundary || !sharedAdjunct(adjunct, value, last.phase, last)) return { value, preparedCourse: false };
   const completedCourseEdge = composeSharedAdjunct(memberSigns.get(last)!, adjunct, context, headSide);
   if (!completedCourseEdge || !closed(completedCourseEdge)) return undefined;
   const adjRange = sourceRange(adjunct);
@@ -20140,7 +20148,7 @@ function extendCore(
   const localAdvice = headSide === "left" && (selectedCalendar || selectedMarkedAdvice.has(adjunct) || localMannerAdvice(adjunct) || locallyOwnedScopedAdvice(adjunct) ||
     closedRecipientAdvice(adjunct, adjunct.construction?.kind === "head-marker" ? 1 : 0, AdjunctSlot.Independent, context));
   const distribute = !localAdvice && (earlier !== undefined || preparation || markedCalendar && anatomical || !!continuation || patternHead || patternRoute || Boolean(mealRelation) ||
-    !boundedPosition && !localCourse && (course || !localEvent && !distinctEvent && !localProgram && sharedAdjunct(adjunct, value, phase)));
+    !boundedPosition && !localCourse && (course || !localEvent && !distinctEvent && !localProgram && sharedAdjunct(adjunct, value, phase, edgeMember)));
   // The pending conjunct retains its actual Clock while the shared head and
   // any later cadence are still outside this daughter.
   const deferredSchedule = headSide === "left" && distribute && defersScheduleAtBoundary(adjunct, value.pending?.kind === "coordination");
