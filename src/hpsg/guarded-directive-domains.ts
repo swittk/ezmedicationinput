@@ -8525,8 +8525,15 @@ function repeatActionSource(sign: HpsgSign, context: HpsgClauseContext): ScalarU
     !elapsedRepeatHead(action) && nominalRepeatTarget(sign.synsem) === action;
   // After Immediate, the predicate can belong to Repeat itself.
   // A separate measured clause still needs its own PRN to inherit time.
-  const unscheduled = sign.span.start && !adjacent && context.clinicalCache.localRepeatHeads?.has(sign.span.start) &&
-    (!action.args.length || elapsed && action.args.length === 1) && unmeasuredRepeat(action);
+  const localHead = sign.span.start && !adjacent && context.clinicalCache.localRepeatHeads?.has(sign.span.start);
+  const nominal = localHead && context.clinicalCache.localProceduralRepeatNeeds?.has(sign.span.start) &&
+    elapsed && !head.dose && action.args.length === 2 ? directRepeatNominal(action) : undefined;
+  const namedProcedure = nominal?.span && (nominal.role === AdviceArgumentRole.Object ||
+    nominal.role === AdviceArgumentRole.Activity && !!nominal.conceptId) &&
+    context.clinicalCache.lexicalAmountEnd?.get(nominal.span.start) !== nominal.span.end &&
+    !context.clinicalCache.lexicalAmountAlternativeEnds?.has(nominal.span.end) && !selectedRepeatObjectMeasure(action);
+  const unscheduled = localHead &&
+    ((!action.args.length || elapsed && action.args.length === 1) && unmeasuredRepeat(action) || namedProcedure);
   const span = open && action.args[0].span;
   const measured = span && context.clinicalCache.lexicalAmountEnd?.get(span.start) === span.end;
   // An open Object is not necessarily a count. Only the exact registered

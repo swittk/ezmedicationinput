@@ -58,7 +58,7 @@ import { admittedSelectedProcedure, recordSelectedProcedure, selectedLocalSite, 
 import { equalStructuredValues } from "../stable-structure";
 import { hasAdviceArgumentFacts } from "../advice";
 import { acceptsElidedRepeatDose, getMedicationInstructionAction, definitionCanRepresentPrimaryAdministration } from "../instruction-action-terminology";
-import { modalObjectRepeat, affirmativeSequenceRepeat, signedPostfixIndex, elapsedRepeatHead, timedNominalRepeat, proceduralRepeatObject, procedureOperand, unownedRelativeClock, implicitCoordinationDelimiter, independentlyGuardedConjunct, markedRepeatIndication, selectedActivityCondition, unboundConjunctiveClockPositions } from "./action-scope";
+import { modalObjectRepeat, affirmativeSequenceRepeat, signedPostfixIndex, elapsedRepeatHead, directRepeatNominal, selectedRepeatObjectMeasure, timedNominalRepeat, proceduralRepeatObject, procedureOperand, unownedRelativeClock, implicitCoordinationDelimiter, independentlyGuardedConjunct, markedRepeatIndication, selectedActivityCondition, unboundConjunctiveClockPositions } from "./action-scope";
 import { visitConditionSyntax } from "./guard-support";
 import { hardConditionDelimiter } from "./condition-source";
 import { crossesPendingCalendar, hasDirectiveGovernor, hasOpenInstructionDirective, hasWithoutComplement } from "./action-directives";
@@ -19104,10 +19104,41 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       return PeerCoverage.None;
     }
     let repeatEdges: Set<number> | undefined, repeatHeads: Set<number> | undefined;
+    let positiveProcedureEnds: Set<number> | undefined, signedProcedureEnds: Set<number> | undefined;
+    let localProceduralRepeatNeeds: Set<number> | undefined;
     let repeatProcedureAlternatives: Set<number> | undefined;
     let elapsedBeforeChoice: Map<number, Set<number>> | undefined;
     let elapsedAlternativeStarts: Set<number> | undefined;
-    const observeRepeat = prepareInstructionCandidates(context).actions.some(({ frame }) => affirmativeSequenceRepeat(frame));
+    const repeatActions = prepareInstructionCandidates(context).actions;
+    const observeRepeat = repeatActions.some(({ frame }) => affirmativeSequenceRepeat(frame));
+    let firstSignedProcedure = Infinity;
+    if (observeRepeat) for (const { frame, definition } of repeatActions)
+      if (definition?.procedural && (frame.polarity || frame.modality))
+        firstSignedProcedure = Math.min(firstSignedProcedure, frame.span.start);
+    const terminalRepeat = (end: number) => end === context.limit || starting(end)?.some(({ sign, agendaIndex }) =>
+      agendaIndex < limit && !!sign && sign.span.end === context.limit && terminalDelimiter(sign));
+    function closedProceduralRepeatTail(at: number): boolean {
+      for (const {sign, agendaIndex} of starting(at) ?? []) {
+        if (agendaIndex >= limit) break;
+        const action = sign?.synsem.valence.instructionActions?.[0];
+        if (!sign || !action || sign.warnings?.length || sign.synsem.head.dose ||
+            !affirmativeSequenceRepeat(action) || action.span.start !== sign.tokens[0].sourceStart ||
+            action.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd) continue;
+        // A bare Repeat's cadence is a separate typed daughter. No
+        // amount, count or additional branch can close this local scope.
+        if (!action.args.length && starting(sign.span.end)?.some(({ sign: time, agendaIndex: order }) =>
+          order < limit && time?.type === "schedule-sign" && terminalRepeat(time.span.end) &&
+          !!procedureRecurrence(time.synsem))) return true;
+        if (action.args.length !== 2 || !terminalRepeat(sign.span.end) ||
+            !elapsedRepeatHead(action) || selectedRepeatObjectMeasure(action)) continue;
+        const object = directRepeatNominal(action);
+        const range = object?.span && tokenSpanForSource(context, object.span);
+        if (object && range && (object.role === AdviceArgumentRole.Object || object.role === AdviceArgumentRole.Activity) &&
+            !starting(range.start)?.some(({ sign: dose, agendaIndex: order }) =>
+              order < limit && dose?.type === "dose-sign" && dose.span.end === range.end)) return true;
+      }
+      return false;
+    }
     let repeatSiteCadences: Set<number> | undefined;
     let repeatTerminalSites: Map<number, string | false> | undefined;
     let repeatImmediateRoutes: Map<number, string> | undefined;
@@ -19328,6 +19359,14 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
             (repeatImmediateRoutes ??= new Map()).set(sign.span.end, repeatSourceRoute);
           (successors ??= new Set()).add(sign.span.end);
         }
+        if (observeRepeat && sign && frame && frame.predicate.semanticClass !== "repeat" &&
+            frame.span.start === sign.tokens[0].sourceStart &&
+            frame.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
+            frameActionDefinition(frame, context.options)?.procedural) {
+          if (frame.polarity || frame.modality) (signedProcedureEnds ??= new Set()).add(sign.span.end);
+          else if (closedProcedure(context, sign, true) && procedureOperand(sign.synsem, frame))
+            (positiveProcedureEnds ??= new Set()).add(sign.span.end);
+        }
         const need = sign?.type === "prn-sign" ? sign.synsem.valence.prn : condition?.prnReading;
         if (sign && need?.authoredNeed && condition?.predicate && "conceptId" in condition.predicate &&
             condition.predicate.conceptId === "needed" && !condition.clinicalGuard &&
@@ -19339,7 +19378,22 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
             (measuredRepeatNeedStarts ??= new Set()).add(sign.span.start);
           }
         }
-        if (sign && need?.enabled && sign.span.end < context.limit) {
+        const explicitNeedPredicate = condition?.predicate && "conceptId" in condition.predicate &&
+          condition.predicate.conceptId === "needed" && condition.clinicalCondition?.kind === "state" &&
+          condition.clinicalCondition.expected && !condition.alternative &&
+          (condition.relation === AdviceRelation.If || condition.relation === AdviceRelation.When);
+        // The selected closed procedure lies before the actual delimiter.
+        // Its optional Repeat never acquires the earlier medication Amount.
+        const proceduralNeed = sign && explicitNeedPredicate && !condition.clinicalGuard &&
+          condition.sourceStart < firstSignedProcedure &&
+          positiveProcedureEnds?.has(start - 1) && !signedProcedureEnds?.has(start - 1) &&
+          starting(start - 1)?.some(({ sign: edge, agendaIndex }) => agendaIndex < limit &&
+            edge?.type === "connector-sign" && edge.span.end === start &&
+            (implicitSequenceDelimiter(edge) || implicitCoordinationDelimiter(edge))) &&
+          closedProceduralRepeatTail(sign.span.end);
+        if (sign && proceduralNeed && sign.span.end < context.limit)
+          (localProceduralRepeatNeeds ??= new Set()).add(sign.span.end);
+        if (sign && (need?.enabled || proceduralNeed) && sign.span.end < context.limit) {
           (repeatEdges ??= new Set()).add(sign.span.end);
           if (sign.type === "prn-sign" && successors?.has(start)) successors.add(sign.span.end);
         }
@@ -19470,6 +19524,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       siteCadences: repeatSiteCadences
     } : undefined;
     context.clinicalCache.localRepeatHeads = repeatHeads;
+    context.clinicalCache.localProceduralRepeatNeeds = localProceduralRepeatNeeds;
     const workflows = context.clinicalCache.temporalWorkflows;
     if (!workflows || !canPlanNativeUnification(context.deps)) return;
     // A pending Site reading can later check the exact Action SYNSEM.
