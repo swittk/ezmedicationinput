@@ -233,17 +233,24 @@ export function thaiWordSegmenter(platform?: (text: string) => Iterable<Medicati
     let changed = false;
     let pending: MedicationSurfaceSegment | undefined;
     for (const part of original) {
-      // A platform word may contain a conditional marker and only
-      // the beginning of its finding. Restore a complete lexical cover
-      // across that cut, including an optional preceding weekday.
       if (pending && lexical && pending.index + pending.segment.length === part.index) {
         const joined = lexical(pending.segment + part.segment);
         const marker = joined.length - 2;
-        if ((marker === 0 || marker === 1 &&
+        const last = joined[marker + 1];
+        const crossed = last.index < pending.segment.length;
+        // The platform may join a conditional marker to part of its
+        // finding, optionally after a weekday.
+        const conditional = crossed && (marker === 0 || marker === 1 &&
             DAY_OF_WEEK_TOKENS[canonicalLocaleLexeme(joined[0].segment) ?? joined[0].segment]) &&
-            joined[marker + 1].index < pending.segment.length &&
-            relationHasGrammarFeature(resolveActionRelationSurface(joined[marker].segment), "conditionalTail") &&
-            KNOWN_THAI_DOMAIN_TERMS.has(joined[marker + 1].segment)) {
+          relationHasGrammarFeature(resolveActionRelationSurface(joined[marker].segment), "conditionalTail") &&
+          KNOWN_THAI_DOMAIN_TERMS.has(last.segment);
+        // ICU can leave the first letter of a count on the product
+        // (ยาค|รั้ง|ละ1). Require the complete registered phrase at that cut.
+        const start = pending.index + last.index;
+        const afterProduct = crossed && marker === 0 && canonicalLocaleLexeme(joined[0].segment) === "product" &&
+          LOCALE_PHRASES_BY_FIRST_WORD.get(last.segment)?.some(phrase =>
+            phrase.parts.length > 1 && text.startsWith(phrase.parts.join(""), start));
+        if (conditional || afterProduct) {
           parts.pop();
           for (const piece of joined) parts.push({ segment: piece.segment, index: pending.index + piece.index });
           changed = true;

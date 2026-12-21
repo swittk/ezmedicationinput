@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { calculateTotalUnits, FhirPeriodUnit, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
 import { lexInput } from "../src/lexer/lex";
+import { thaiWordSegmenter } from "../src/lexer/locales/th";
 
 function readings(source: string) {
   const parsed = parseSig(source);
@@ -145,5 +146,58 @@ it("requires a recognized term and unit around a trailing numeral", () => {
     const tokens = lexInput(source, { locale: "th" });
     expect(tokens.some(token => /[ก-๙][57]$/u.test(token.original))).toBe(true);
     expect(tokens.some(token => token.value === 5 || token.value === 7)).toBe(false);
+  }
+});
+
+it("recovers a phrase after the product only when the complete phrase is present", () => {
+  function segment(words: string[]) {
+    let index = 0;
+    const split = thaiWordSegmenter(() => words.map(segment => {
+      const part = { segment, index };
+      index += segment.length;
+      return part;
+    }));
+    return Array.from(split(words.join("")));
+  }
+  expect(segment(["กิน", "ยาค", "รั้ง", "ละ1"])).toEqual(segment(["กิน", "ยา", "ครั้ง", "ละ1"]));
+  expect(segment(["ยาค", "รั้ง", "ถัด", "ไป"]).map(p => p.segment)).toEqual(["ยาค", "รั้ง", "ถัด", "ไป"]);
+  expect(lexInput("กินยาครั้งเดียว 1 เม็ด").map(t => t.canonical)).toEqual(["take", "once", undefined, "tab"]);
+});
+
+it("retains separate source spans for the product, per-dose marker and attached fraction", () => {
+  const tokens = lexInput("รับประทานยาครั้งละ1/2 เม็ด");
+  expect(tokens.slice(0, 3)).toMatchObject([
+    { canonical: "take", sourceText: "รับประทานยา", sourceStart: 0, sourceEnd: 11 },
+    { canonical: "per-dose", sourceText: "ครั้งละ", sourceStart: 11, sourceEnd: 18 },
+    { value: 0.5, sourceText: "1/2", sourceStart: 18, sourceEnd: 21 }
+  ]);
+});
+
+it.each([
+  "รับประทานยาครั้งละ1/2 เม็ด วันละ 2 ครั้ง",
+  "รับประทานยาครั้งละ๑/๒ เม็ด วันละ ๒ ครั้ง",
+  "รับประทานยา ครั้งละ1/2 เม็ด วันละ 2 ครั้ง",
+  "Take 1/2 tablet twice daily"
+])("keeps the half-tablet dose separate from the daily count in %s", source => {
+  const from = "2027-01-04T00:00:00Z";
+  for (const { input, members } of readings(source)) {
+    expect(members).toMatchObject([{ method: { text: "Take" }, route: { text: "by mouth" },
+      amounts: [{ quantity: { value: 0.5, unit: "tab" } }],
+      schedule: { recurrence: { frequency: 2, period: 1, periodUnit: "d" } } }]);
+    expect(calculateTotalUnits({ dosage: input, orderedAt: from, from, timeZone: "UTC",
+      durationValue: 2, durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: 2, unit: "tab" });
+  }
+});
+
+it.each([
+  ["กินยาครั้งละ1 เม็ด วันละ2 ครั้ง เช้าเย็น หลังอาหาร", "Take", 1, "tab", { frequency: 2, anchors: ["PCM", "PCV"] }],
+  ["รับประทานยาครั้งละ1 1/2 เม็ด ก่อนนอน", "Take", 1.5, "tab", { anchors: ["HS"] }],
+  ["พ่นยาครั้งละ2 พัฟ วันละ 2 ครั้ง", "Spray", 2, "puff", { frequency: 2, period: 1, periodUnit: "d" }],
+  ["หยอดยาครั้งละ1 หยด ตาซ้าย ก่อนนอน", "Instill", 1, "drop", { anchors: ["HS"] }]
+] as const)("retains the per-dose amount and timing in %s", (source, method, value, unit, recurrence) => {
+  for (const { members } of readings(source)) {
+    expect(members).toMatchObject([{ method: { text: method }, amounts: [{ quantity: { value, unit } }],
+      schedule: { recurrence } }]);
+    if (method === "Instill") expect(members[0].target?.text).toBe("left eye");
   }
 });
