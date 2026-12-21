@@ -15,7 +15,7 @@ import { ProhibitionSlot } from "./signature";
 import { initialConditionTarget, medicationLimit, conditionCanCloseMarker, plainScopeTarget } from "./condition-source";
 import { literalPortKey } from "./port-key";
 import { selectedQualifiedMaterialEnd, isSelectedAuthoredClockWindow, isSelectedProductPurpose, selectedActionOrigin } from "../action-origin";
-import { isClockTimeArgument, isWeekdayTimeArgument, ownsProcedureDisplacement } from "../action-complements";
+import { isClockTimeArgument, isWeekdayTimeArgument, measuredParticipantRole, ownsProcedureDisplacement } from "../action-complements";
 import { plainClinicalNumberAt } from "./quantity-lexicon";
 import { exactSourceTokenIndex } from "./source-ranges";
 import { unmeasuredRuntimeArgument, bindAdministrationDuration, civilPhaseIntervalDaughter, selectedElapsedStart, fixedElapsedStartUnit, intrinsicElapsedPoint, elapsedPointSelects, type NativeElapsedPoint } from "./duration-valence";
@@ -3152,7 +3152,11 @@ export function qualifiedMaterialManner(sign: HpsgSign, context?: HpsgClauseCont
  * Both arguments belong to the same original Action. */
 export function mannerBeforeSelectedSite(owner: AdviceFrame, site?: TextRange): AdviceArgument | undefined {
   if (owner.args.length !== 2 && owner.args.length !== 3) return;
-  const [first, second, time] = owner.args;
+  const initial = owner.args[0], product = measuredParticipantRole(initial.role) && !initial.relation && !initial.quantity;
+  if (product && (owner.args.length !== 3 || !initial.span ||
+      owner.args[1].role !== AdviceArgumentRole.Manner || !owner.args[1].span ||
+      initial.span.end > owner.args[1].span.start)) return;
+  const first = owner.args[product ? 1 : 0], second = owner.args[product ? 2 : 1], time = product ? undefined : owner.args[2];
   const manner = first.role === AdviceArgumentRole.Manner ? first : second;
   const recipient = manner === first ? second : first;
   if (manner.role !== AdviceArgumentRole.Manner || !manner.span ||
@@ -3236,8 +3240,11 @@ function unmeasuredMethodMannerPort(sign: HpsgSign, context?: HpsgClauseContext)
   if (named && openProduct)
     return { mode: "available", role: arg.role, owner: frame.span, argument: span, followingProductActivity,
       afterProduct: { range: first.span!, concept: first.conceptId! } };
+  const nominal = sign.selectedNominalDaughter;
+  const previous = sign.tokens[sign.tokens.length - 1].sourceEnd;
   if (context?.tokens[sign.span.end]?.sourceStart === span.start &&
-      (named ? first.span!.end : method.sourceRange.end) === sign.tokens[sign.tokens.length - 1].sourceEnd)
+      ((named ? first.span!.end : method.sourceRange.end) === previous ||
+        nominal && nominal === first && nominal.span?.end === previous))
     return { mode: "required", role: arg.role, owner: frame.span, argument: span, governedObject, followingProductActivity };
   const rows = valence.instructionManners;
   if (rows?.length === 1 && rows[0].argument === arg &&
@@ -3779,7 +3786,9 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       let pendingMealState = false;
       for (let i = 0; i < action.args.length; i++) {
         const argument = action.args[i], span = argument.span;
-        if (!span || span.end <= end || argument === pendingLocalArgument) continue;
+        if (!span || span.end <= end || argument === pendingLocalArgument ||
+            sign.selectedNominalDaughter && mannerPort?.mode === "required" &&
+            mannerPort.argument === span && mannerPort.role === argument.role) continue;
         // The original nominal daughter discharges the product and its
         // contained Amount together. Do not count them as two requirements.
         if (selectedAmount && span.start >= end && nominalContainsSelectedAmount(argument, selectedAmount)) continue;

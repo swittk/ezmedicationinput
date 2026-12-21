@@ -996,6 +996,8 @@ export interface HpsgSign {
   fs: HpsgFeatureNode;
   /** Immediate phrase-construction provenance for non-lexical signs. */
   construction?: HpsgConstruction;
+  /** The original direct-nominal construction has already consumed this argument. */
+  selectedNominalDaughter?: AdviceArgument;
   /** Clause-local start of an exact schedule daughter selected by this sign. */
   ownedScheduleDaughterStart?: number;
   /** During postposed condition attachment, a clock choice owns

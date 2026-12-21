@@ -1,5 +1,6 @@
 import { tokenBoundaryAtOrAfter } from "../../lexer/lex";
 import { clinicalQuantityAt } from "./clinical-quantity-rules";
+import { measuredParticipantRole } from "../../action-complements";
 import { preserveSelectedActionOrigin, selectedActionOrigin } from "../../action-origin";
 import { mapIntervalUnit } from "../../timing-period";
 import { courseTotalAmountAt } from "./timing-rules";
@@ -702,8 +703,7 @@ export function directActionNominalSign(
     ? actionValence?.complements.find(complement => {
       const argument = complement.argument;
       return !argument.relation && complement.span && (argument === procedureAmount || !argument.quantity &&
-        (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme ||
-          argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Material ||
+        (measuredParticipantRole(argument.role) ||
           argument.role === AdviceArgumentRole.Container ||
           // A simple Site reference is the head’s own nominal, not a new anatomical target.
           argument.role === AdviceArgumentRole.Site && argument.administrationSiteReference && !argument.components?.length ||
@@ -756,7 +756,7 @@ export function directActionNominalSign(
         directive.frame === selectedAction ? { ...directive, frame } : directive) } };
   }
   const fs = combineSignFeatureStructures(sign.fs, noun.fs, "head-complement-phrase", "left", synsem);
-  return fs ? { ...sign, type: "head-complement-phrase", synsem, fs,
+  return fs ? { ...sign, type: "head-complement-phrase", synsem, fs, selectedNominalDaughter: material ?? nominal.argument,
     tokens: [...sign.tokens, ...noun.tokens], span: { start: sign.span.start, end: noun.span.end },
     consumedTokenIndices: [...sign.consumedTokenIndices, ...noun.consumedTokenIndices],
     evidence: [...sign.evidence, ...noun.evidence], score: sign.score + noun.score,
