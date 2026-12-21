@@ -11082,6 +11082,28 @@ function completeSelectedProcedureCoordination(
 ): HpsgSynsem {
   const marker = synsem.cont.coordinationMarker, boundary = marker?.sourceRange;
   if (!boundary || marker!.coordination !== "conjunction") return synsem;
+  // A closed guard and a different procedure may both remain on the
+  // dependent Repeat's own authored operand. Its earlier comma is not
+  // an open second execution edge once both of those daughters close.
+  const selectedPair = synsem.valence.instructionActions;
+  const scoped = synsem.cont.scopedAdministrations;
+  const prior = left.synsem.head.dose;
+  const doseEdge = conditionInputToken(left.tokens, left.tokens.length - 1);
+  if (marker!.implicit && selectedPair?.length === 2 && scoped?.length === 1 &&
+      prior?.unit && !prior.defaulted && prior === synsem.head.dose &&
+      left.synsem.head.schedule?.when?.[0] === EventTiming.Immediate &&
+      (doseEdge?.sourceEnd === boundary.start || doseEdge?.original === "," &&
+        doseEdge.sourceStart === boundary.start && doseEdge.sourceEnd === boundary.end)) {
+    const [repeat, peer] = selectedPair, guard = scoped[0].condition;
+    const link = selectedActionLink(synsem, repeat, peer) ?? selectedActionLink(left.synsem, repeat, peer) ??
+      selectedActionLink(right.synsem, repeat, peer);
+    if (isDirectElapsedRepeat(repeat) && !repeat.modality && boundary.end <= repeat.span.start &&
+        predicateSelectsRepeat(repeat, guard) && link && !link.implicit &&
+        Math.max(repeat.span.end, guard.sourceEnd) <= link.sourceRange.start &&
+        link.sourceRange.end <= peer.span.start && procedureOperand(synsem, peer) &&
+        peer.span.end === conditionInputToken(right.tokens, right.tokens.length - 1)?.sourceEnd)
+      return dischargeCoordinationMarker(synsem);
+  }
   // A complete affirmative Action with its selected Event can close
   // an overt conjunction with an otherwise unresolved instruction.
   if (!marker!.implicit && right.type === "instruction-sign" && left.synsem.cont.coordinationMarker &&
