@@ -2454,25 +2454,40 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
     if (boundHead) heads.push({ sign: boundHead });
     if (linkedHead) heads.push({ sign: linkedHead });
     const options = route ? plan(route, heads, true) : plan.representatives(heads, true);
-    let witness: PreparedProcedureReceipt | undefined;
-    let selected: HpsgSign | undefined;
+    const selection: { current?: { sign: HpsgSign; receipt: PreparedProcedureReceipt } } = {};
+    function retains(option: HpsgSign | undefined, times: HpsgSign[]) {
+      const sem = option?.synsem;
+      if (!option || !sem || option.span.start !== leading || option.span.end !== at ||
+          option.consumedTokenIndices.length !== at - leading || sem.cont.utterance ||
+          sem.nonlocal?.scopeRequirements?.length) return true;
+      const receipt = { start: leading, end: at, preparer, consumer, binding, edge, measured, route: selectedRoute, times, need };
+      if (!ownsPreparedProcedure(sem, receipt)) return true;
+      const prior = selection.current;
+      if (prior && !equalSynsemMeaning(prior.sign.synsem, sem)) return false;
+      if (!prior || option.score > prior.sign.score) selection.current = { sign: option, receipt };
+      return true;
+    }
     for (const { sign } of options) {
       const base = route ? plan.combine(sign, route) : sign;
       if (!base) continue;
       const times: HpsgSign[] = [];
-      const option = appendPreparedQualifiers(plan, starts, base, at, times, need);
-      const receipt = { start: leading, end: at, preparer, consumer, binding, edge, measured, route: selectedRoute, times, need };
-      const sem = option?.synsem;
-      if (!option || !sem || option.span.start !== leading || option.span.end !== at ||
-          option.consumedTokenIndices.length !== at - leading || sem.cont.utterance || sem.nonlocal?.scopeRequirements?.length) continue;
-      if (!ownsPreparedProcedure(sem, receipt)) continue;
-      if (selected && !equalSynsemMeaning(selected.synsem, sem)) return;
-      if (!selected || option.score > selected.score) { selected = option; witness = receipt; }
+      if (!retains(appendPreparedQualifiers(plan, starts, base, at, times, need), times)) return;
     }
-    if (!selected || !witness) return;
-    const receipt = witness;
-    return { root: selected, measured: receipt.measured,
-      owns: (value: HpsgSynsem) => ownsPreparedProcedure(value, receipt) };
+    // An open consuming Method may need to discharge its own Time and
+    // Course daughters before either registered marked transfer can bind.
+    if (!boundHead && !linkedHead && !measured && !route && !need) {
+      const times: HpsgSign[] = [];
+      const local = appendPreparedQualifiers(plan, starts, recipient, at, times, undefined);
+      if (local && times.length) {
+        const marked = plan.combine(edge, local);
+        if (!retains(pending && plan.combine(pending, local), times) ||
+            !retains(marked && plan.combine(preparation, marked), times)) return;
+      }
+    }
+    const selected = selection.current;
+    if (!selected) return;
+    return { root: selected.sign, measured: selected.receipt.measured,
+      owns: (value: HpsgSynsem) => ownsPreparedProcedure(value, selected.receipt) };
   }
   if (!hasTransfer || operands.length < 2 || links.length + 1 !== operands.length) return;
   const combineUtterance = orderedRightOperands(utterance, context, "ordinal").combine;
