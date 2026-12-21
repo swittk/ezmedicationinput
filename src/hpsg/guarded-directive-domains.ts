@@ -2535,6 +2535,9 @@ function pendingSelectedSite(action: AdviceFrame, end: number, bound: boolean, e
   }
   if (timeEnd < 0) return false;
   if (!affirmative()) return false;
+  // A complete occurrence bound can extend the authored covering range
+  // without changing the local Site or the last selected Time argument.
+  if (expectsAmount && pendingOccurrenceExtent(context, at, action.span.end)) return true;
   // A selected Event may leave a course suffix outside its argument.
   // Retain this exact outstanding headed duration on the same Action;
   // the original timing and course daughters must still discharge it.
@@ -2641,6 +2644,12 @@ function completePendingWeekdaySuffix(context: HpsgClauseContext, start: number,
   if (before < 0 || last <= before) return false;
   return closedWeekdayPositionTail(context, before + 1, last + 1);
 }
+
+function trailingOccurrenceAfterTime(context: HpsgClauseContext, timeEnd: number, actionEnd: number): boolean {
+  const at = exactSourceTokenIndex(context.tokens, "ends", timeEnd);
+  return at >= 0 && pendingOccurrenceExtent(context, at + 1, actionEnd);
+}
+
 
 /** Do not register a free-standing elapsed offer where the local
  * lexical owner actually asks for a cadence or a compound procedure. */
@@ -3403,7 +3412,8 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
           // The scalar state remains open until native composition owns it.
           if (local?.representation === "schedule" && local.source.end === end && local.owner &&
               selectedActionOrigin(local.owner) === selectedActionOrigin(action) ||
-              completePendingWeekdaySuffix(context, pending.span.end, action.span.end)) continue;
+              completePendingWeekdaySuffix(context, pending.span.end, action.span.end) ||
+              trailingOccurrenceAfterTime(context, pending.span.end, action.span.end)) continue;
         }
         return;
       }
