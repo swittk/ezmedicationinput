@@ -7865,6 +7865,7 @@ export const enum RepeatFields {
 
 const measuredRepeatAntecedent = RepeatFields.Head | RepeatFields.Antecedent | RepeatFields.MeasuredObject;
 const repeatCadenceAndOffset = RepeatFields.Cadence | RepeatFields.Elapsed;
+const repeatCourseWindow = RepeatFields.Origin | RepeatFields.Course;
 
 /** Independent occurrence limits and courses refine an actual cadence.
  * Neither one alone supplies an interval or completes a measured successor. */
@@ -8141,6 +8142,20 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
     return { ...course, elapsedClosed: true, key, countFreeKey: key };
   }
   if (a.repeatSlots && a.repeatSlots & RepeatFields.Peer) return;
+  // The original calendar+Manner daughter can close a timed nominal
+  // Repeat as one window; neither calendar operand moves to the antecedent.
+  if (a.repeatSlots && (a.repeatSlots & (RepeatFields.Cadence | RepeatFields.Antecedent)) ===
+      (RepeatFields.Cadence | RepeatFields.Antecedent) &&
+      !(a.repeatSlots & (repeatCourseWindow | RepeatFields.Need | RepeatFields.Marked)) &&
+      a.repeatSlots & (RepeatFields.ScalarNominal | RepeatFields.OpenNominal) &&
+      b.kind === "scalar-unification" && b.type === "clause-sign" && b.schedule && b.prn &&
+      !b.members && !b.directiveScope && b.repeatModifier === repeatCourseWindow && terminal) {
+    const schema = selectSchema(a.traits, b.traits, undefined, undefined, true);
+    if (schema?.construction.operation !== "unify") return;
+    return repeatState(scalarConstraint(schema, a.traits, false, false, true, false,
+      a.clause, 1, a.owned + b.owned, false, a.sourceWidth + b.sourceWidth, false),
+      a.repeatSlots | repeatCourseWindow | RepeatFields.Need);
+  }
   if (a.repeatSlots && b.kind === "scalar-unification" &&
       b.directiveCoordination === "marked-ancillary" && b.members === 1 &&
       (dependentRepeat(a.repeatSlots) || b.repeatAlternative && a.repeatSlots & RepeatFields.FollowingChoice &&
@@ -9893,6 +9908,16 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           leftScalar.kind === "scope-predicate" && (witnessedFrontedTarget(context, start, _split, end) ||
             !initial && rightScalar.kind !== "scope-predicate" && rightScalar.followUp &&
             directiveSurfaceLicensed(context.tokens, start)));
+        if (result?.kind === "scalar-unification" && result.type === "clause-sign" && result.schedule && !result.members &&
+            !result.cycle && leftScalar.kind === "scalar-unification" && rightScalar.kind === "scalar-unification") {
+          const aWindow = leftScalar.repeatModifier, bWindow = rightScalar.repeatModifier;
+          if (aWindow && bWindow && !(aWindow & bWindow) && (aWindow | bWindow) === repeatCourseWindow &&
+              (end === context.limit && result.prn || !result.prn && pendingRepeatIndication(context, end)))
+            return withRepeatModifier(result, repeatCourseWindow);
+          if (aWindow && !(aWindow & ~repeatCourseWindow) && !leftScalar.prn && end === context.limit &&
+              result.prn && rightScalar.procedureCadence === "manner")
+            return withRepeatModifier(result, aWindow);
+        }
         if (result?.kind === "scalar-unification" && result.type === "clause-sign" && !result.members &&
             !result.prn && !result.cycle && leftScalar.kind === "scalar-unification" && rightScalar.kind === "scalar-unification") {
           if (context.clinicalCache.repeatDaughters?.procedureAlternatives?.has(end) &&
