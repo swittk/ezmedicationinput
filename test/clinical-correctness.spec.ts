@@ -8010,17 +8010,18 @@ describe("typed procedural quantities beside medication events", () => {
   });
 
   it.each([
-    ["ล้างมือด้วยน้ำ 5 มล. เป็นเวลา 20 วินาที ก่อนหยอดตาขวา 1 หยด วันละ 2 ครั้ง", "11713004", undefined],
-    ["Wash hands with 5 mL wardfluid for 20 seconds before instilling 1 drop OD BID", "wardfluid", {
+    ["ล้างมือด้วยน้ำ 5 มล. เป็นเวลา 20 วินาที ก่อนหยอดตาขวา 1 หยด วันละ 2 ครั้ง", "right eye", "11713004", undefined],
+    ["Wash hands with 5 mL wardfluid for 20 seconds before instilling 1 drop OD BID", "right eye", "wardfluid", {
       instructionConceptMap: { wardfluid: { code: "wardfluid", display: "Ward fluid", role: "substance" } }
-    }]
-  ] as const)("keeps a located procedure's quantified medium and elapsed time in %s", (text, code, options) => {
+    }],
+    ["Wash hands with 5 mL water for 20 seconds before 1 drop OS BID", "left eye", "11713004", undefined]
+  ] as const)("keeps a located procedure's quantified medium and elapsed time in %s", (text, target, code, options) => {
     const parsed = parseBatch(text, options), r6 = JSON.parse(JSON.stringify(parsed.fhirNext));
     for (const input of [parsed.meta.canonical.course!, parsed.fhir, r6, toFhirR5Dosages(r6)]) {
       const rows = importCanonicalCourse(JSON.parse(JSON.stringify(input))).stages.flatMap(stage => stage.administrations);
       expect(rows).toHaveLength(1);
       const [dose] = rows;
-      expect(dose.target?.text).toBe("right eye");
+      expect(dose.target?.text).toBe(target);
       expect(dose.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "drop" });
       expect(dose.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
       const wash = dose.syntax?.instructionGraph?.actions.find(action => action.predicate.lemma === "wash");
