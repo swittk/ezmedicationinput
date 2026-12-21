@@ -28396,9 +28396,20 @@ function currentBoundAmountOwner(context: HpsgClauseContext, sign: HpsgSign): Ut
        !!read.ownedEventRange && cont.eventSelections?.length === 1 &&
         selectedActionOrigin(cont.eventSelections[0].owner ?? actions[0]) === selectedActionOrigin(actions[0]) ||
        timer === read.boundCadence && actions[0].span.end <= timer.start);
+    // Closing the registered directive checks its actual arguments,
+    // not the full lexical frame envelope. A measured local Course can
+    // close this member after its Clock even while that envelope spans
+    // later independent Amounts.
+    const course = read?.boundCourse;
+    const localCourse = read?.doseRange && read.clockRange && course?.end === end &&
+      read.doseRange.end <= read.clockRange.start && read.clockRange.end <= course.start &&
+      read.directiveClosed && !read.openDirectiveEnd && !read.requiredTime && !read.requiredSite &&
+      !read.eventChoiceRange ? selectedDirectiveClosure(sign) : undefined;
+    const ownCourseClosure = localCourse?.heads.length === 1 &&
+      selectedActionOrigin(localCourse.heads[0].frame) === selectedActionOrigin(actions[0]);
     // The clock is complete even when its selected Time extends into a
     // following day qualifier. Keep that open end on the same Action.
-    if ((actions[0].span.end === end || exactLocalTime) && read?.doseRange &&
+    if ((actions[0].span.end === end || exactLocalTime || ownCourseClosure) && read?.doseRange &&
         (read.directiveClosed && !read.openDirectiveEnd || exactLocalTime && !!read.clockRange && read.openDirectiveEnd !== undefined &&
           read.openDirectiveEnd === actions[0].span.end) &&
         !read.incoming && !read.outgoing && !read.guarded)
