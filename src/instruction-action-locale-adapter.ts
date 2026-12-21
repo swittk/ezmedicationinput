@@ -2084,8 +2084,12 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
       const relation = relationHasGrammarFeature(c.frame.relation, "activityFallback")
         ? localizeAdviceRelation(c.frame.relation, c.locale) : undefined;
       const initial = c.selectedManner && c.frame.args[0] === c.selectedManner;
+      const offset = !c.duration && c.selectedActivity?.quantity &&
+        (c.frame.relation === AdviceRelation.Before || c.frame.relation === AdviceRelation.After) &&
+        c.selectedActivity.relation === c.frame.relation
+        ? translatedQuantity(c.selectedActivity.quantity, c.locale) : undefined;
       const base = `${c.label}${initial && c.manner ? ` ${c.manner}` : ""}${direct ? ` ${direct}` : ""}${c.amount ? ` ${c.amount}` : ""}${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""}${renderEnglishAccompaniment(c)}`;
-      const body = relation && relationTarget ? `${base} ${relation} ${relationTarget}` : base;
+      const body = relation && relationTarget ? `${base}${offset ? ` ${offset}` : ""} ${relation} ${relationTarget}` : base;
       const time = realizeTimeArgument(c);
       const qualified = c.manner && !initial ? `${body} ${c.manner}` : body;
       return time ? `${qualified} ${time}` : qualified;
@@ -2296,8 +2300,12 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
       const relation = relationHasGrammarFeature(c.frame.relation, "activityFallback")
         ? localizeAdviceRelation(c.frame.relation, c.locale) : undefined;
       const initial = c.selectedManner && c.frame.args[0] === c.selectedManner;
+      const offset = !c.duration && c.selectedActivity?.quantity &&
+        (c.frame.relation === AdviceRelation.Before || c.frame.relation === AdviceRelation.After) &&
+        c.selectedActivity.relation === c.frame.relation
+        ? translatedQuantity(c.selectedActivity.quantity, c.locale) : undefined;
       const base = `${c.label}${initial ? thaiAsciiSeparated(c.manner) : ""}${thaiAsciiSeparated(direct)}${c.amount ? ` ${c.amount}` : ""}${c.duration ? ` ${realizeDurationArgument(c, "นาน ")}` : ""}${renderThaiAccompaniment(c)}`;
-      const body = relation && relationTarget ? `${base}${relation}${relationTarget}` : base;
+      const body = relation && relationTarget ? `${base}${offset ? ` ${offset}` : ""}${relation}${relationTarget}` : base;
       const time = realizeTimeArgument(c);
       const qualified = c.manner && !initial ? `${body} ${c.manner}` : body;
       return time ? `${qualified}${time}` : qualified;

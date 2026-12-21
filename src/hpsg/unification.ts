@@ -8127,8 +8127,24 @@ export function selectedPositionCadence(
   selections: HpsgSynsem["cont"]["eventSelections"]
 ): HpsgScheduleFeature {
   if (schedule.frequencyMax !== undefined || schedule.periodMax !== undefined ||
-      schedule.eventAlternatives?.length || schedule.activityTiming?.length || schedule.clockWindow ||
+      schedule.activityTiming?.length || schedule.clockWindow ||
       schedule.eventWindow) return schedule;
+  if (schedule.eventAlternatives?.length) {
+    if (schedule.when?.length || schedule.timeOfDay?.length ||
+        !dailyCountFromPositions(schedule, temporal) ||
+        temporal.recurrenceRanges?.length !== 1) return schedule;
+    let sharedCount: number | undefined;
+    for (const alt of schedule.eventAlternatives) {
+      if (!alt.when?.length || alt.when.length < 2) return schedule;
+      const count = namedDailyEventCount(alt.when);
+      if (!count || count < 2) return schedule;
+      if (sharedCount === undefined) sharedCount = count;
+      else if (sharedCount !== count) return schedule;
+    }
+    if (sharedCount !== undefined && sharedCount !== schedule.frequency)
+      return dividedFrequency(schedule, sharedCount);
+    return schedule;
+  }
   const clocks = schedule.timeOfDay, events = schedule.when;
   if (!clocks?.length) {
     // A single coordinated Event phrase supplies its own positions. Its
@@ -8251,7 +8267,7 @@ function buildUnifiedSynsem(
   }
   if (schedule?.frequency !== undefined && temporal &&
       (schedule.timeOfDay?.length ? schedule.timeOfDay.length > 1 || schedule.when?.length :
-        schedule.when && schedule.when.length > 1))
+        schedule.when && schedule.when.length > 1 || Boolean(schedule.eventAlternatives?.length)))
     schedule = selectedDailyCadence(schedule, temporal, eventSelections);
   const instructionSupports = adjunct?.instructionSupports;
   const instructionDirectives = mergeInstructionDirectives(left.valence.instructionDirectives, right.valence.instructionDirectives);

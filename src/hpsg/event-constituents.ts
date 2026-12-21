@@ -2501,19 +2501,35 @@ function combineEventNonHeadNominal(
       return eventMother(context, left, "event-head-phrase", {
         kind: "head", heads: [...l.heads, ...r.daughter.heads], coordination: r.coordination
       });
+    const headEllipsis = r.kind === "phrase" ? r.selection.daughters[0]?.nominal.event?.nominalEllipsis : undefined;
+    const ellipsedTiming = (daughter: HpsgEventComplement, index: number) =>
+      index > 0 && daughter.nominal.event && headEllipsis ? headEllipsis[daughter.nominal.event.timing] : undefined;
     if (l.kind === "head" && (l.coordination === "disjunction" && l.heads.length > 1 ||
         l.coordination === "conjunction" && l.heads.length === 2 && l.heads.every(h => h.quantity)) &&
         r.kind === "phrase" && r.selection.kind === "coordination" &&
         r.selection.coordination === "conjunction" &&
-        r.selection.daughters.every(daughter => daughter.bare && !daughter.relation && !daughter.quantity &&
-          (daughter.nominal.event || daughter.nominal.kind === "qualified-meal") &&
-          l.heads.every(head => acceptsNominal(head, daughter.nominal)))) {
+        r.selection.daughters.every((daughter, index) => {
+          if (!daughter.bare || daughter.relation || daughter.quantity ||
+              !(daughter.nominal.event || daughter.nominal.kind === "qualified-meal")) return false;
+          const ellipsis = ellipsedTiming(daughter, index);
+          return l.heads.every(head => ellipsis && head.relation && head.relation !== "without"
+            ? Boolean(mealTimingForRelation(head.relation, ellipsis))
+            : acceptsNominal(head, daughter.nominal));
+        })) {
       // The selected nominal list belongs to each directional head.
       // Only a disjunction introduces alternative administrations.
-      const groups = l.heads.map(head => r.selection.daughters.map(daughter => ({
-        ...head, end: daughter.end, nominal: governedEventNominal(context, daughter.nominal, head.relation),
-        connector: daughter.connector
-      })));
+      const groups = l.heads.map(head => r.selection.daughters.map((daughter, index) => {
+        const ellipsis = ellipsedTiming(daughter, index);
+        const nominal = ellipsis && head.relation && head.relation !== "without"
+          ? inheritEllipsis(daughter.nominal, headEllipsis)
+          : daughter.nominal;
+        return {
+          ...head, end: daughter.end, nominal: governedEventNominal(context, nominal, head.relation),
+          ...(ellipsis && head.relation && head.relation !== "without"
+            ? { timing: mealTimingForRelation(head.relation, ellipsis) } : {}),
+          connector: daughter.connector
+        };
+      }));
       const daughters: HpsgEventComplement[] = [];
       for (const group of groups) daughters.push(...group);
       const selected = selection(context, left.span.start, right.span.end, daughters,

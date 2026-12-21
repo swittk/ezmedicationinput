@@ -1365,9 +1365,22 @@ function excludedDoseNominal(
   const selectedClock = named ?? (headFirst ? pointClockAt(point) : undefined);
   if (selectedClock) {
     if (suffix && selectedClock.tokens.indexOf(suffix) >= 0) nominal.push(suffix);
-    const count = (headFirst ? point : clockStart + 1) + selectedClock.tokens.length;
+    let count = (headFirst ? point : clockStart + 1) + selectedClock.tokens.length;
     if (!headFirst && !doseHead(words[count - 1])) return;
-    return own(count, { when: [], timeOfDay: count === nominal.length ? selectedClock.value : undefined });
+    let coordinated = false;
+    if (headFirst) {
+      while (count < nominal.length) {
+        const connector = words[count];
+        if (!LIST_SEPARATORS.has(connector) && coordinationConnectorKind(connector) === "unknown") break;
+        const nextStart = count + 1 + (CLOCK_LEAD_TOKENS.has(words[count + 1]) ? 1 : 0);
+        const nextClock = pointClockAt(nextStart);
+        if (!nextClock) break;
+        if (suffix && nextClock.tokens.indexOf(suffix) >= 0) nominal.push(suffix);
+        count = nextStart + nextClock.tokens.length;
+        coordinated = true;
+      }
+    }
+    return own(count, { when: [], timeOfDay: !coordinated && count === nominal.length ? selectedClock.value : undefined });
   } else {
     const selected: MedicationDoseSlotEventSelection = {};
     const count = medicationDoseSlotNominalEnd(words, context.options, true, selected);
@@ -1391,8 +1404,18 @@ function excludedDoseNominal(
  */
 export function calendarExclusionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.clinical.calendar-exclusion", (context, start) => {
-    const lead = context.tokens[start];
+    const commaToken = context.tokens[start];
+    const comma = Boolean(commaToken && commaToken.kind === LexKind.Separator &&
+      commaToken.original === "," && !context.state.consumed.has(commaToken.index));
+    const leadIndex = comma ? start + 1 : start;
+    const lead = context.tokens[leadIndex];
     if (!lead || context.state.consumed.has(lead.index)) return [];
+    const withComma = (sign: ReturnType<typeof clinicalAdjunctSign>) => {
+      if (!comma) return sign;
+      const tokens = [commaToken, ...sign.tokens];
+      const consumedTokenIndices = [commaToken.index, ...sign.consumedTokenIndices];
+      return { ...sign, tokens, consumedTokenIndices, span: { start, end: sign.span.end } };
+    };
     const lexicon = medicationConditionLexicalFeatures(context.options?.locale).calendar;
     // An anchored provider cue can span words without searching for a later
     // exclusion at each token. Reuse the selected span in the payload reader.
@@ -1452,23 +1475,23 @@ export function calendarExclusionLexicalRule(): HpsgLexicalRule<HpsgClauseContex
       const slot = excludedDoseNominal(context, lead.sourceStart, cue?.end ?? lead.sourceEnd,
         durationBoundary ?? clauseEnd, durationBoundary !== undefined,
         durationBoundary === undefined ? clauseBoundary : undefined);
-      if (slot) return [slot];
+      if (slot) return [withComma(slot)];
       // This registered lexical operand already has one producer. An
       // unresolved exclusion must not publish a second occurrence of it
       // or compete with its valid Calendar predicate.
-      if (registeredActivityDayNominalAt(context, start)) return [];
+      if (registeredActivityDayNominalAt(context, leadIndex)) return [];
       // An actual conditional complement owns a resolved exception.
       // Keep genuine calendar alternatives, not a second unresolved
       // interpretation of that same complete lexical relation.
-      if (intrinsicConditionMarkerAt(context, start)?.lexical?.exclusionComplement &&
-          intrinsicConditionCandidatesAt(context, start).some(sign => sign.synsem.valence.instructionCondition?.clinicalGuard)) return [];
+      if (intrinsicConditionMarkerAt(context, leadIndex)?.lexical?.exclusionComplement &&
+          intrinsicConditionCandidatesAt(context, leadIndex).some(sign => sign.synsem.valence.instructionCondition?.clinicalGuard)) return [];
       const range = {
         start: lead.sourceStart,
         end: scopeEnd
       };
       const tokens = overlappingAvailableTokens(context, range.start, range.end);
       if (!tokens.length) return [];
-      return [clinicalAdjunctSign(
+      return [withComma(clinicalAdjunctSign(
         "hpsg.lex.clinical.calendar-exclusion.unresolved",
         context,
         tokens,
@@ -1481,12 +1504,12 @@ export function calendarExclusionLexicalRule(): HpsgLexicalRule<HpsgClauseContex
             ranges: [range]
           }]
         }
-      )];
+      ))];
     }
-    if (!tokenContainsOffset(context, start, exclusion.start)) return [];
+    if (!tokenContainsOffset(context, leadIndex, exclusion.start)) return [];
     const tokens = overlappingAvailableTokens(context, exclusion.start, exclusion.end);
     if (!tokens.length) return [];
-    return [clinicalAdjunctSign("hpsg.lex.clinical.calendar-exclusion", context, tokens, {
+    return [withComma(clinicalAdjunctSign("hpsg.lex.clinical.calendar-exclusion", context, tokens, {
       excludedDates: exclusion.dates,
       excludedWeekdays: exclusion.excluded,
       localRanges: [{ start: exclusion.start, end: exclusion.end }],
@@ -1495,7 +1518,7 @@ export function calendarExclusionLexicalRule(): HpsgLexicalRule<HpsgClauseContex
         kind: "calendar-exclusion",
         ranges: [{ start: exclusion.start, end: exclusion.end }]
       }]
-    })];
+    }))];
   });
 }
 

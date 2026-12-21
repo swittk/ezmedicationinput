@@ -4648,9 +4648,26 @@ const AMOUNT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       (!c.amount?.span || c.amount.span.start >= c.parts[end - 1].sourceEnd + c.offset) &&
       (!c.duration?.span || c.duration.span.start >= c.parts[end - 1].sourceEnd + c.offset)
     ? terminalMannerArgument(c.parts, c.argumentStart, end, c.input, c.offset, c.options, true) : undefined;
+  const timeTarget = temporalTarget ?? c.relationTimes?.find(t =>
+    t.role === AdviceArgumentRole.Time && t.relation === c.relation && !!t.span);
+  const offsetBeforeRelation = !complement && c.duration?.span && !c.duration.relation && c.relIndex >= 0 &&
+    (c.relation === AdviceRelation.Before || c.relation === AdviceRelation.After) && !!timeTarget?.span &&
+    (() => {
+      const dStart = partIndexForAbsoluteSourceStart(c.parts, c.duration.span.start, c.offset);
+      const dEnd = dStart === undefined ? undefined : partIndexAfterAbsoluteSourceEnd(c.parts, c.duration.span.end, c.offset, dStart);
+      return dStart !== undefined && !ACTION_DURATION_LEAD_TOKENS.has(key(c.parts[dStart])) && dEnd === c.relIndex;
+    })();
+  if (offsetBeforeRelation && timeTarget && c.duration?.span) {
+    timeTarget.span = { start: c.duration.span.start, end: timeTarget.span!.end };
+    if (c.duration.quantity) timeTarget.quantity = c.duration.quantity;
+    if (!temporalTarget) {
+      timeTarget.text = c.input.slice(c.duration.span.start - c.offset, timeTarget.span.end - c.offset);
+      timeTarget.authoredPhrase = true;
+    }
+  }
   return { rateMaterial, args: parsedArgs(manner?.argument,
     temporalAmount ? undefined : c.amount, product,
-    complement?.duration ?? c.duration, c.accompaniment, temporalTarget,
+    offsetBeforeRelation ? undefined : (complement?.duration ?? c.duration), c.accompaniment, temporalTarget,
     ...(complement?.direct ? [] : c.relationTimes ?? [])),
     ...(complement?.terminal ? { tailRelationIndex: -1 } : {}),
     ...(temporalAmount ? { ownsAmount: true } : {}) };
