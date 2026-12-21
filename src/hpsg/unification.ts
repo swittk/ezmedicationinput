@@ -53,7 +53,7 @@ import { localSignedMeasure, directIngestionObject, selectedIngestionTime, recur
 import { sameBodySiteSpatialRelation as sameSpatialRelation } from "../body-site-spatial";
 import { registeredMedicationMaterialReference, hasAdviceArgumentFacts, preservesAdviceFrameFacts, boundAdviceMaterialReferenceArguments, repeatedMedicationMaterial, matchComposedAdviceCodings, composedCodedAdviceActions } from "../advice";
 import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
-import { bindAdministrationDuration, bindCivilDayOnset, closeRelativeAdministrationPoint, refineSingleDayDefault, RELATIVE_ADMINISTRATION_POINT_RULE } from "./duration-valence";
+import { bindAdministrationDuration, bindCivilDayOnset, closeRelativeAdministrationPoint, intrinsicElapsedPoint, refineSingleDayDefault, RELATIVE_ADMINISTRATION_POINT_RULE } from "./duration-valence";
 import { normalizeLoosePhraseKey } from "../utils/text";
 import { formBodySiteRestriction, lookupBodySiteDefinition, resolveBodySiteLexemeMeaning } from "../body-site-grammar";
 import { composeLocalizedRecords } from "../localization";
@@ -7822,6 +7822,21 @@ function unifyClinicalAdjunctsAndCoordination(
     }
   }
   const elapsedJoin = coordinationMarker?.sourceRange;
+  // An authored finite total can qualify the same elapsed administration
+  // across its implicit delimiter. Only the original elapsed and generic
+  // Count daughters can close it; a new head, phase or bound cannot.
+  if (elapsedJoin && coordinationMarker?.implicit && coordinationMarker.coordination === "conjunction" &&
+      !right.head.method && !right.head.dose && !right.valence.instructionActions?.length &&
+      !right.valence.prn && !right.valence.temporal?.durations?.length &&
+      rightSchedule?.countMax !== undefined && schedule?.countMax === rightSchedule.countMax &&
+      !schedule.occurrenceCap && rightSchedule.sourceRanges?.length === 1) {
+    const elapsed = intrinsicElapsedPoint(left), count = selectedOccurrenceBoundRange(right, "generic");
+    if (elapsed && count && elapsed.range.end <= elapsedJoin.start && elapsedJoin.end <= count.start &&
+        rightSchedule.sourceRanges[0].start === count.start && rightSchedule.sourceRanges[0].end === count.end) {
+      closedTemporalDelimiter = elapsedJoin;
+      coordinationMarker = undefined;
+    }
+  }
   const beforeDuration = left.valence.temporal?.durations;
   const afterDuration = right.valence.temporal?.durations;
   // An implicit delimiter can join two unlike local temporal complements.

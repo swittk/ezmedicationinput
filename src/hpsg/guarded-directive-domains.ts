@@ -5,7 +5,7 @@ import { coordinatedRightSiteTokens, selectedAnchoredSites, independentSite, tim
 import { emptyNegativeWithholding } from "./withholding-source";
 import { unmeasuredProcedureRecipient, closedIndependentProcedure, closedOperand } from "./operand-closure";
 import { getDoseQuantityUnit } from "../maps";
-import { unresolvedAuthoredTime } from "./schedule-recurrence";
+import { unresolvedAuthoredTime, selectedOccurrenceBoundRange } from "./schedule-recurrence";
 import { tokenBoundaryAtOrAfter } from "../lexer/lex";
 import { LexKind } from "../lexer/token-types";
 import { ProhibitionSlot } from "./signature";
@@ -105,7 +105,7 @@ function pendingMethodPredicate(context: HpsgClauseContext | undefined, end: num
 }
 
 import { dependentRepeatLimit, isCadenceArgument, isIndicatedRepeatEvent, isRepeatOccurrence, isRepeatTime, repeatCourse } from "./cadence-argument";
-import { elapsedRepeatHead, selectedRepeatObjectMeasure, repeatCadenceNominal, selectedActionEnd, completeIndicationManner, markedRepeatIndication, scopeSelectedSite, selectedDestinationSite, unmeasuredRepeat } from "./action-scope";
+import { affirmativeSequenceRepeat, elapsedRepeatHead, selectedRepeatObjectMeasure, repeatCadenceNominal, selectedActionEnd, completeIndicationManner, markedRepeatIndication, scopeSelectedSite, selectedDestinationSite, unmeasuredRepeat } from "./action-scope";
 import { ownedClinicalSourceRanges, sourceLength } from "./chart";
 import { selectedDirectiveDomains } from "./directive-domains";
 import { activityEventNominalAt, type HpsgClauseContext } from "./rule-context";
@@ -4014,8 +4014,12 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
     const key = connector.key + "|alternative";
     return { ...connector, repeatAlternative: true, key, countFreeKey: key };
   }
-  if (!head.dose && !head.method && !result.members && !result.prn && medicationLimit(head.schedule))
+  if (!head.dose && !head.method && !result.members && !result.prn && medicationLimit(head.schedule)) {
     result = withUnmeasuredLimit(result);
+    if (context && head.schedule?.countMax !== undefined && !head.schedule.occurrenceCap &&
+        selectedOccurrenceBoundRange(sign.synsem, "generic")?.end === lastSource && independentlyMeasuredElapsedRepeat(context))
+      result = withRepeatModifier(result, RepeatFields.Count);
+  }
   const timed = head.schedule?.when?.some(event => event === EventTiming.Immediate) ? immediateSource(result) : result;
   if (sign.type === "schedule-sign" && head.schedule && !clinical && (context?.clinicalCache.immediateSuccessors || context?.clinicalCache.localRepeatHeads)) {
     const schedule = head.schedule;
@@ -8012,6 +8016,34 @@ const indicatedRepeatTiming = RepeatFields.Cadence | repeatCourseWindow;
 
 /** Independent occurrence limits and courses refine an actual cadence.
  * Neither one alone supplies an interval or completes a measured successor. */
+const elapsedTotal = RepeatFields.Elapsed | RepeatFields.Count;
+const standaloneElapsedNominal = RepeatFields.SelectAmount | RepeatFields.Elapsed;
+
+const independentElapsedNominals = new WeakMap<ReadonlyMap<number, number>, TextRange | false>();
+
+/** Original lexical Repeat may select a wholly authored Amount as
+ * its independent nominal. A counted time alone supplies no Amount.
+ * Index once for the exact lexical Amount snapshot, not each association. */
+function independentlyMeasuredElapsedRepeat(context: HpsgClauseContext): TextRange | undefined {
+  const first = context.tokens[0], amounts = context.clinicalCache.lexicalAmountEnd;
+  if (!first || !amounts) return;
+  const known = independentElapsedNominals.get(amounts);
+  if (known !== undefined) return known || undefined;
+  let nominal: TextRange | undefined;
+  for (const action of framesStartingAt(context, first.sourceStart)) {
+    if (!affirmativeSequenceRepeat(action) || !elapsedRepeatHead(action)) continue;
+    const span = action.args[0].span;
+    if (!span || amounts.get(span.start) !== span.end) continue;
+    if (nominal && (nominal.start !== span.start || nominal.end !== span.end)) {
+      independentElapsedNominals.set(amounts, false);
+      return;
+    }
+    nominal = span;
+  }
+  independentElapsedNominals.set(amounts, nominal ?? false);
+  return nominal;
+}
+
 const repeatLimits = RepeatFields.Count | RepeatFields.Course | RepeatFields.PeriodLimit;
 function boundedRepeatSchedule(fields: number): boolean {
   return !!(fields & RepeatFields.Cadence) && !!(fields & repeatLimits) &&
@@ -8096,6 +8128,12 @@ function repeatActionSource(sign: HpsgSign, context: HpsgClauseContext): ScalarU
   }
   if (action.span.end !== end) {
     const arg = action.args[0];
+    if (!sign.span.start && elapsedRepeatHead(action) && arg?.span && end <= arg.span.start) {
+      const nominal = independentlyMeasuredElapsedRepeat(context);
+      if (nominal && nominal.start === arg.span.start && nominal.end === arg.span.end)
+        return withRepeatNominal(repeatState(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
+          cont.clauseKind, 1, owned, false, sign.tokens.length, false), standaloneElapsedNominal), nominal);
+    }
     if (!open || action.modality || action.force !== AdviceForce.Sequence || !arg.span ||
         arg.span.start < end || arg.span.end !== action.span.end ||
         !acceptsElidedRepeatDose(frameActionDefinition(action, context.options))) return;
@@ -8991,7 +9029,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
   };
   function repeatRoles(state: ScalarUnificationConstraint | GuardedScalarConstraint, slots: number) {
     return {
-      left: slots === RepeatFields.SelectAmount || slots === RepeatFields.Measured || slots & RepeatFields.Head && !(slots & RepeatFields.Marked)
+      left: slots === RepeatFields.SelectAmount || slots === standaloneElapsedNominal || slots === RepeatFields.Measured || slots & RepeatFields.Head && !(slots & RepeatFields.Marked)
             ? RepeatModifier | DirectiveConjunctLeft : 0,
       right: !(slots & RepeatFields.Head) ? 0 : slots & RepeatFields.Marked
             ? RepeatAnchor : RepeatMarker | (elapsedRepeatPeer(state) ? DirectiveMarkerFromRight : 0) |
@@ -9581,6 +9619,12 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
            a.kind === "scalar-unification" && a.immediate)) return repeatJoin(a, b.scalar, context, end);
       if ((a.kind === "scalar-unification" || a.kind === "guarded-scalar") && (a.repeatSlots || a.elapsedDemand) ||
           (b.kind === "scalar-unification" || b.kind === "guarded-scalar") && b.repeatSlots) {
+        if (!start && a.kind === "scalar-unification" &&
+            a.repeatSlots === standaloneElapsedNominal && a.repeatNominal && b.kind === "scalar-unification" &&
+            b.repeatModifier === elapsedTotal && b.repeatNominal && a.repeatNominal.start === b.repeatNominal.start &&
+            a.repeatNominal.end === b.repeatNominal.end &&
+            !b.members && b.schedule && !b.prn && !b.directiveScope)
+          return composeScalarUnificationConstraint(a, b, context.tokens[start].sourceStart, context.tokens[end - 1].sourceEnd);
         return repeatJoin(a, b, context, end);
       }
       if (a.kind === "scope-predicate" && a.clinical && a.marked && b.kind === "procedure-action") {
@@ -10079,10 +10123,30 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         }
         if (result?.kind === "scalar-unification" && result.type === "clause-sign" && !result.members &&
             !result.prn && !result.cycle && leftScalar.kind === "scalar-unification" && rightScalar.kind === "scalar-unification") {
-          if (context.clinicalCache.repeatDaughters?.procedureAlternatives?.has(end) &&
-              leftScalar.repeatModifier === RepeatFields.Cadence && leftScalar.procedureCadence === "operand" &&
-              (rightScalar.frontedElapsed || rightScalar.elapsedPoint))
+          const elapsed = rightScalar.frontedElapsed || rightScalar.elapsedPoint;
+          const leftFields = leftScalar.repeatModifier;
+          // The recurrence branch consumes a selected cadence operand. An
+          // independently authored Amount has no such operand; its proof
+          // starts at the exact lexical nominal or the pure elapsed point.
+          if (elapsed && leftFields === RepeatFields.Cadence && leftScalar.procedureCadence === "operand" &&
+              context.clinicalCache.repeatDaughters?.procedureAlternatives?.has(end))
             return withRepeatModifier(result, repeatCadenceAndOffset);
+          const finite = rightScalar.repeatModifier === RepeatFields.Count;
+          const elapsedCount = finite && (leftScalar.frontedElapsed || leftScalar.elapsedPoint) && !leftScalar.members;
+          const amountElapsed = finite && leftFields === RepeatFields.Elapsed && leftScalar.repeatNominal;
+          const bareAmount = leftFields !== RepeatFields.Cadence && leftScalar.type === "dose-sign" && !leftScalar.schedule &&
+            (elapsed || rightScalar.repeatModifier === elapsedTotal);
+          if (result.schedule && start && (elapsedCount || bareAmount || amountElapsed)) {
+            const nominal = independentlyMeasuredElapsedRepeat(context);
+            if (nominal) {
+              if (elapsedCount) return withRepeatModifier(result, elapsedTotal);
+              const startsAtAmount = bareAmount && nominal.start === context.tokens[start].sourceStart &&
+                nominal.end === context.tokens[_split - 1].sourceEnd;
+              if (startsAtAmount || amountElapsed && amountElapsed.start === nominal.start && amountElapsed.end === nominal.end)
+                return withRepeatModifier(withRepeatNominal(result, nominal),
+                  elapsed ? RepeatFields.Elapsed : elapsedTotal);
+            }
+          }
           const clock = leftScalar.calendarDay === "governed" ? rightScalar : rightScalar.calendarDay === "governed" ? leftScalar : undefined;
           if (clock?.type === "schedule-sign" && (clock.displacedClock === "argument" ||
               clock.displacedClock === "point" && clock.localTimeIdentity)) {
