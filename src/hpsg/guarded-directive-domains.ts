@@ -6920,6 +6920,7 @@ export interface ScopePredicateConstraint extends HpsgActiveConstraint {
   readonly features: 0;
   readonly owned: number;
   readonly leadingDelimiter?: true;
+  readonly periodConsequent?: true;
   readonly indicationCoordination?: "marked" | "coordinated";
 }
 
@@ -7675,6 +7676,9 @@ export function composeScopePredicateConstraint(
       predicate.indicationCoordination === "marked" ||
       predicate.leadingDelimiter && (predicate.clinical || leftPredicate || !target.unmeasuredLimit && (!target.members || !(target.traits & SIGN_TRAIT_BITS.dose)) ||
         target.directiveScope || target.signedNegative)) return;
+  if (predicate.periodConsequent && (!leftPredicate || !(target.traits & SIGN_TRAIT_BITS.dose) ||
+      target.preparationBinding || target.directiveScope || target.signedNegative ||
+      target.pendingStart !== undefined || target.pendingEnd !== undefined)) return;
   const roles = scalarScopeReceivingRoles(target);
   const postposedProcedure = !leftPredicate && target.kind === "scalar-unification" && target.postposedLocalProcedureScopeTarget;
   const nestedDirective = leftPredicate && nestedWithholdingTarget(target);
@@ -7922,6 +7926,7 @@ export interface ImplicitThenConstraint extends HpsgActiveConstraint {
   readonly owned: 0;
   readonly sequence?: ProcedureSequenceMarkerConstraint;
   readonly calendarBoundary?: PredicateBoundaryConstraint;
+  readonly sentencePeriod?: true;
 }
 
 /** A lexical Method or conjunction can participate in both original operations.
@@ -8395,9 +8400,11 @@ export function implicitThenConstraint(sign: HpsgSign): ImplicitThenConstraint |
   for (let i = 0; i < sign.tokens.length; i++)
     if (sign.tokens[i].index !== sign.span.start + i || sign.consumedTokenIndices[i] !== sign.span.start + i) return;
   const range = relations[0].sourceRange;
-  const key = "implicit-then:" + sign.span.start + ":" + sign.span.end + ":" + range.start + ":" + range.end;
+  const sentencePeriod = sign.tokens.length === 1 && sign.tokens[0].original === "." ? true : undefined;
+  const key = "implicit-then:" + sign.span.start + ":" + sign.span.end + ":" + range.start + ":" + range.end +
+    (sentencePeriod ? ":period" : "");
   return { kind: "implicit-then-marker", type: "connector-sign", key, countFreeKey: key,
-    members: 0, features: 0, owned: 0 };
+    members: 0, features: 0, owned: 0, sentencePeriod };
 }
 
 /** The original leading-marker operation keeps the current native source.
@@ -9887,7 +9894,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       }
       if (state.kind === "implicit-then-marker") return { left: 2 | sparse.left | (state.calendarBoundary ? HoldBoundary : 0) |
         (state.sequence ? LocalMeasureDelimiter | RepeatMarker : 0),
-        right: sparse.right | (state.sequence?.implicit ? LocalMeasureDelimiter : 0) };
+        right: sparse.right | (state.sequence?.implicit ? LocalMeasureDelimiter : 0) |
+          (state.sentencePeriod ? PredicateBoundaryRole : 0) };
       if (state.kind === "marked-independent-actions") return { left: 0, right: 0 };
       const marked = !state.incoming && !state.terminal && state.members >= 2 && state.amountFree &&
         state.commandRole === BoundaryRole.Open && state.eventsInherited;
@@ -10558,20 +10566,29 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       // A selected local consequent delimiter can close either predicate
       // reading, without converting an indication into a restrictive guard.
       const explicitConsequent = b.kind === "procedure-sequence-marker" && b.relation === AdviceRelation.Then && !b.implicit;
+      const periodConsequent = a.kind === "scope-predicate" && !a.marked && a.executable && a.localPredicate &&
+        b.kind === "implicit-then-marker" && b.sentencePeriod && b.sequence && context.tokens[end] &&
+        frontedConsequentMarker(context, start, _split, end) &&
+        intrinsicConditionCandidatesAt(context, start).some(guard => guard.span.end === _split &&
+          guard.synsem.valence.instructionCondition?.clinicalCondition?.kind === "measurement" &&
+          scopePredicateConstraint(guard)?.key === a.key) ? b.sequence : undefined;
       if (a.kind === "scope-predicate" && !a.marked &&
-          (b.kind === "predicate-boundary" || explicitConsequent && frontedConsequentMarker(context, start, _split, end)) &&
-          (a.clinical || !a.medicationOccurrence && (b.kind === "procedure-sequence-marker" || b.localDelimiter) &&
-            (a.conditionalIndication || hasSelectedConsequent(context, end)))) {
-        const mark = selectSchema(a.traits, b.traits, undefined, undefined, false);
+          (periodConsequent || (b.kind === "predicate-boundary" || explicitConsequent && frontedConsequentMarker(context, start, _split, end)) &&
+            (a.clinical || !a.medicationOccurrence && (b.kind === "procedure-sequence-marker" || b.localDelimiter) &&
+              (a.conditionalIndication || hasSelectedConsequent(context, end))))) {
+        const mark = selectSchema(a.traits, periodConsequent ? periodConsequent.traits :
+          (b as PredicateBoundaryConstraint | ProcedureSequenceMarkerConstraint).traits, undefined, undefined, false);
         if (mark?.construction.kind !== "head-marker" || mark.construction.headSide !== "left") return;
         const traits = a.traits | SIGN_TRAIT_BITS.marked;
         let owned = a.owned + b.owned;
-        if (explicitConsequent) for (let i = _split; i < end; i++)
+        if (explicitConsequent || periodConsequent) for (let i = _split; i < end; i++)
           owned += context.tokens[i].sourceEnd - context.tokens[i].sourceStart;
         const sourceWidth = a.sourceWidth + end - _split;
         const key = ["marked-scope-predicate", mark.motherType, traits, sourceWidth, owned, Number(!!a.clinical),
-          Number(!!a.executable), Number(!!a.occurrenceAdvice), Number(a.localPredicate), Number(!!a.conditionalIndication)].join("|");
-        return { ...a, type: mark.motherType, traits, marked: true, sourceWidth, owned, key, countFreeKey: key };
+          Number(!!a.executable), Number(!!a.occurrenceAdvice), Number(a.localPredicate), Number(!!a.conditionalIndication)].join("|") +
+          (periodConsequent ? "|period-consequent" : "");
+        return { ...a, type: mark.motherType, traits, marked: true, sourceWidth, owned, key, countFreeKey: key,
+          periodConsequent: periodConsequent ? true : undefined };
       }
       // A selected weekday can close directly against the preceding
       // administration. A following predicate still owns its dated reading.

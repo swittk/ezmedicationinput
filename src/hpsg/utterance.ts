@@ -33542,7 +33542,8 @@ function carriedScopePredicateObservation<T extends UtteranceCurrent | Utterance
        left.stage === "conjunction-marker" && left.receiving?.marker.implicit))
     return right as Extract<T, { stage: "scope-predicate" }>;
   if (predicate.marked && left.stage === "scope-predicate" &&
-      (right.stage === "implicit-delimiter" || right.stage === "sequence-marker"))
+      (right.stage === "implicit-delimiter" || right.stage === "sequence-marker" ||
+       predicate.periodConsequent && right.stage === "implicit-then-marker"))
     return left as Extract<T, { stage: "scope-predicate" }>;
   if (predicate.indicationCoordination === "marked" &&
       left.stage === "conjunction-marker" && right.stage === "scope-predicate")
