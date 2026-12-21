@@ -7750,7 +7750,14 @@ describe("complete typed action participants", () => {
       role: AdviceArgumentRole.Amount, quantity: { value: 1, unit: "mL" }
     }));
     const before = JSON.stringify(parsed.fhirNext);
-    for (const value of [importCanonicalCourse(parsed.fhirNext), parsed.fhir, parsed.fhirNext]) {
+    const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2 };
+    for (const value of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const members = importCanonicalCourse(value).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts ?? []).toEqual([]);
+      expect(members[0].schedule?.recurrence).toBeUndefined();
+      expect(nextDueDoses(value, query)).toEqual([]);
       expect(formatSig(value, "long", { locale: "en", realizationMode: "normalized" }))
         .toBe("Dilute 1 mL at 08:00:00 at 20:00:00.");
       expect(formatSig(value, "long", { locale: "th", realizationMode: "normalized" }))

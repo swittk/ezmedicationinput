@@ -7084,6 +7084,27 @@ function unifySelectedScheduleAndRelative(
       clockPoints, instructionActions, method, context.sourceText, left.cont, right.cont,
       temporalContext?.coordinationRanges, fronted);
   }
+  const preparation = dose?.actionBinding, owner = instructionActions?.[0];
+  const clockSchedule = right.head.schedule;
+  if (!instructionCondition && dose && preparation?.preparation === "amount" && !preparation.administration &&
+      owner && instructionActions?.length === 1 && !method && left.head.dose === dose &&
+      !left.valence.prn && !right.valence.prn && !right.head.dose && !right.head.method &&
+      !right.valence.instructionActions?.length && !left.head.schedule && !right.cont.clinicalAdjunct &&
+      selectedActionOrigin(preparation.frame) === selectedActionOrigin(owner) && intrinsicPreparationAmount(dose) &&
+      clockPoints && clockPoints.length > 1 && clockSchedule?.timeOfDay?.length === clockPoints.length &&
+      owner.args.length === clockPoints.length + 1 && owner.args[0] === preparation.argument) {
+    // The number-only reading can leave the preparation's role open.
+    // Its exact registered Action has already selected these Clock
+    // arguments; the group's generic medical timing cannot promote it.
+    const definition = frameActionDefinition(owner, context.options);
+    if (definition?.procedural && !definition.primaryAdministrationHead && !definition.administrationMethod &&
+        clockPoints.every((clock, index) => {
+          const argument = owner.args[index + 1];
+          return !clock.relation && clock.values.length === 1 && argument.role === AdviceArgumentRole.Time &&
+            argument.span && clock.sourceRange.start <= argument.span.start && argument.span.end === clock.sourceRange.end &&
+            argument.normalized === clock.values[0];
+        })) dose = { ...dose, attachmentClass: "procedure" };
+  }
   let constraints = temporalContext?.constraints?.length
     ? selectScheduleConstraintDaughters(temporalContext.constraints, instructionActions, dose, method) : undefined;
   let clocks = clockPoints?.length
