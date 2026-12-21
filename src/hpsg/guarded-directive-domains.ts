@@ -9625,6 +9625,20 @@ function repeatActionSource(sign: HpsgSign, context: HpsgClauseContext): ScalarU
     }
     if (cadence && course) return withLocalRepeatCourse(result, end);
   }
+  // The contained possible Amount belongs to this exact Object. It
+  // can retain uncertainty beside a standing owner, but it supplies no
+  // independent dose branch to an authored disjunction.
+  const opaqueMeasure = sign.span.start > 0 && !repeatChoiceLink(context, sign.span.start - 1) &&
+    !adjacent && !head.dose && !valence.prn && affirmativeSequenceRepeat(action) &&
+    action.args[0]?.role === AdviceArgumentRole.Object && selectedRepeatObjectMeasure(action);
+  if (opaqueMeasure && action.args.length >= 2 && action.args.length <= 3 &&
+      isCadenceArgument(action.args[1]) && (action.args.length === 2 || repeatCourse(action.args[2])) &&
+      action.args[action.args.length - 1].span?.end === end && action.span.end === end &&
+      (sign.span.end === context.limit || hardConditionDelimiter(context.tokens[sign.span.end])))
+    return retainProceduralRepeatAmount(repeatState(result,
+      RepeatFields.Head | RepeatFields.Cadence | RepeatFields.FollowingChoice), "timed");
+  if (opaqueMeasure && open && action.span.end === end)
+    return retainProceduralRepeatAmount(result, "selected");
   const definition = open && selectedLexicalActionDefinition(action);
   const selectedAmount = action.args[0];
   if (!head.dose && affirmativeSequenceRepeat(action) && definition && definition.procedural &&
