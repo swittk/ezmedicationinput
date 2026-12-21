@@ -10,7 +10,7 @@ import { AdviceArgumentRole, AdviceRelation, type AdviceArgument, type AdviceFra
 import { ownsProcedureIndication, sourceEventMatches } from "./action-binding";
 import type { EventRelation, HpsgEventSelection } from "./event-constituents";
 import type { HpsgClauseContext } from "./rule-context";
-import type { HpsgClosedInstructionCondition, HpsgConditionFeature, HpsgDoseFeature, HpsgPhraseRule, HpsgSign } from "./signature";
+import type { HpsgClosedInstructionCondition, HpsgConditionFeature, HpsgDoseFeature, HpsgMotherAcceptance, HpsgPhraseRule, HpsgSign } from "./signature";
 
 type Daughters = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
 
@@ -388,7 +388,7 @@ export function conditionalDirectives(context: HpsgClauseContext, starts: Daught
   let localProduct = !!production && (members.every(member => member.activity || member.measured) ||
     members.every(member => !member.marker));
   const byStart: Array<Member | undefined> = [];
-  const scopedByEnd = scope && localProduct ? new Map<number, Member>() : undefined;
+  const scopedByEnd = (scope || mixed) && localProduct ? new Map<number, Member>() : undefined;
   const nested = localProduct ? new Int32Array(width) : undefined;
   for (const member of members) {
     scopedByEnd?.set(member.end, member);
@@ -400,20 +400,30 @@ export function conditionalDirectives(context: HpsgClauseContext, starts: Daught
   // fronted predicate begins. A suffix indication before a different Action
   // has no such witness. Do not infer direction from neighboring words.
   if (!scope) context.clinicalCache.frontedDirectiveAt = byStart;
-  return {
-    admits(start: number, end: number) {
-      // A fronted predicate selects this body through its complete
-      // witnessed arguments. A partial scope stays deferred until a
-      // failed witness reopens the native agenda.
-      const index = start - origin;
-      if (localProduct && end < localEnd[index]) {
-        // A selector crossing into the nested Action must first see its
-        // complete typed owner, including its local Manner if declared.
-        const onset = nested?.[index] || byStart[index]?.body;
-        if (onset && end > onset) return false;
-      }
-      return end <= localEnd[index] || !localProduct && start === origin && Boolean(complete[end - origin]);
-    },
+  function admits(start: number, end: number): boolean {
+    // A fronted predicate selects this body through its complete
+    // witnessed arguments. A partial scope stays deferred until a
+    // failed witness reopens the native agenda.
+    const index = start - origin;
+    if (localProduct && end < localEnd[index]) {
+      // A selector crossing into the nested Action must first see its
+      // complete typed owner, including its local Manner if declared.
+      const onset = nested?.[index] || byStart[index]?.body;
+      if (onset && end > onset) return false;
+    }
+    return end <= localEnd[index] || !localProduct && start === origin && Boolean(complete[end - origin]);
+  }
+  const stagedMixed = mixed && localProduct;
+  const admitsStaged = (start: number, end: number, observe?: HpsgMotherAcceptance["observeLive"]): boolean => {
+    observe?.(() => localProduct, product, "localProduct");
+    return admits(start, end);
+  };
+  const product = {
+    admits,
+    // The native reader sees the same selected member boundaries. Every
+    // requested daughter still has to be enclosed by an original member.
+    admitsStaged: stagedMixed ? admitsStaged : undefined,
+    acceptsLocalSelectedRequests: stagedMixed ? true as const : undefined,
     // An exterior selector may cross this chart only if *all* its possible
     // internal joins have been offered. Whole-member admission alone is not
     // sufficient: a partial join straddling a declared head stays deferred.
@@ -424,10 +434,12 @@ export function conditionalDirectives(context: HpsgClauseContext, starts: Daught
       return end <= member.body || start >= onset || start >= member.body && end <= onset;
     } : undefined,
     memberEnds: localProduct && !scope ? localEnd : undefined,
-    localOperandSpans: scope ? members : undefined,
+    localOperandSpans: scope || stagedMixed ? members : undefined,
     completeProduct: localProduct ? (inventory: Daughters,
-      uniqueMaximum: (readings: HpsgSign[]) => HpsgSign | undefined) => {
+      uniqueMaximum: (readings: HpsgSign[]) => HpsgSign | undefined): HpsgSign | undefined => {
+      const prior = localProduct;
       localProduct = false;
+      if (stagedMixed) context.writeLiveProperty?.(product, "localProduct", prior, localProduct);
       const combine = orderedRightOperands(production!, context, "ordinal").combine;
       const selected: HpsgSign[] = [];
       for (const m of members) {
@@ -518,6 +530,7 @@ export function conditionalDirectives(context: HpsgClauseContext, starts: Daught
       return (valence.instructionCoordinations?.length ?? 0) === edge;
     }
   };
+  return product;
 }
 
 type GuardedHead = Pick<Member, "start" | "body" | "end" | "action" | "predicates"> &
