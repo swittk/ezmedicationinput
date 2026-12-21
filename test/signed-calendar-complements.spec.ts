@@ -301,6 +301,34 @@ it("keeps the course on the signed clock choice and preserves the open standing 
   }
 });
 
+it("keeps a closed signed Clock warning on its original measured order across a later delimiter or Then", () => {
+  const source = "Take 1 tablet daily. No alcohol or taking 1 tablet daily at 8 am or 8 pm";
+  for (const [course, duration] of [["", false], [" for 7 days", true]] as const) {
+    for (const [next, stages] of [[". Take 2 tablets at bedtime.", 1], [" then take 2 tablets at bedtime.", 2]] as const) {
+      for (const wire of views(parseSig(source + course + next))) {
+        const input = JSON.parse(JSON.stringify(wire));
+        const model = importCanonicalCourse(input), members = model.stages.flatMap(stage => stage.administrations);
+        const [earlier, later] = members;
+        expect(model.stages).toHaveLength(stages);
+        expect(members.map(member => member.amounts?.[0]?.quantity?.value)).toEqual([1, 2]);
+        expect(earlier.schedule?.recurrence?.courseLength).toBeUndefined();
+        const actions = earlier.syntax!.instructionGraph!.actions;
+        expect(actions.map(action => [action.predicate.lemma, action.polarity]))
+          .toEqual([["drink", "negate"], ["take", "negate"]]);
+        expect(actions[1].args.find(arg => arg.text === "at 8 am or 8 pm")?.role).toBe("time");
+        expect(actions.every(action => action.args.some(arg => arg.role === "duration") === duration)).toBe(true);
+        expect(later.syntax?.instructionGraph?.actions.some(action => action.polarity === "negate")).not.toBe(true);
+        const selected = { ...query, from: "2027-01-12T00:00:00Z", eventClock: { HS: "22:00" } };
+        expect(nextDueDoses(input, selected)).toEqual(stages === 1
+          ? ["2027-01-12T08:00:00+00:00", "2027-01-12T22:00:00+00:00"]
+          : ["2027-01-12T08:00:00+00:00", "2027-01-13T08:00:00+00:00"]);
+        expect(calculateTotalUnits({ ...selected, ...week, durationValue: 14, dosage: input }))
+          .toMatchObject({ totalUnits: stages === 1 ? 42 : 14, unit: "tab", quantityKind: "scheduled" });
+      }
+    }
+  }
+});
+
 it("keeps the full clock window on the measured prohibition after its own cadence", () => {
   const warning = "No alcohol or taking 1 tablet daily between 8 am and 8 pm.";
   for (const [source, window, prior] of [

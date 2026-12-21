@@ -6565,16 +6565,26 @@ export function signedLocalAdjunctOperand(source: ScalarConstraintFields): Prohi
     source.courseQualifier ? ProhibitionSlot.Course : 0);
 }
 
+/** A coordinated signed root can keep its own selected Clock while a
+ * following Event adds a separate clinical constraint. Both ports come
+ * from the registered original head, not a new temporal reading. */
+function positionedSignedGroup(value: ScalarConstraintFields): boolean {
+  return value.members > 1 && value.signedAlternative === "closed-action" &&
+    value.directiveCoordination === "coordinated" && !!value.signedNegative &&
+    !!((value.measuredProhibition ?? 0) & ProhibitionSlot.Time);
+}
+
 /** The same finite unpublished slots drive daughter incidence and local
  * materialization. A Route requires the original signed Method's route;
  * the ordinary unification still validates its exact authored source. */
 function signedLocalAdjunctsOpen(value: ScalarConstraintFields): number {
   if (value.prn || value.signedAlternative !== "action" && value.signedAlternative !== "peer" &&
       (value.signedAlternative !== "closed-action" || value.directiveCoordination !== "coordinated")) return 0;
-  const slots = ProhibitionSlot.Time | ProhibitionSlot.Need |
-    ((value.localAdjunctSlots ?? 0) & ProhibitionSlot.Time ? ProhibitionSlot.Course : 0) |
+  const selected = value.localAdjunctSlots ?? 0;
+  const hasTime = (selected & ProhibitionSlot.Time) || positionedSignedGroup(value);
+  const slots = ProhibitionSlot.Time | ProhibitionSlot.Need | (hasTime ? ProhibitionSlot.Course : 0) |
     (value.signedAlternative === "closed-action" && value.signedRouteCode ? ProhibitionSlot.Route : 0);
-  return slots & ~(value.localAdjunctSlots ?? 0);
+  return slots & ~selected;
 }
 
 function awaitingSelectedAmount(source: ScalarUnificationConstraint, amount?: TextRange): ScalarUnificationConstraint {
@@ -6926,10 +6936,14 @@ function composeScalarConstraintFields(
         left.clause, left.members, left.owned + right.owned, left.scopeOwner, left.sourceWidth + right.sourceWidth,
         false, undefined, undefined, left.directiveScope, left.signedNegative);
       const marked = signedAlternativeScope(withSignedRoute(value, left.signedRouteCode), left.signedAlternative!);
-      const next = left.directiveCoordination ? withDirectiveCoordination(marked, left.directiveCoordination) : marked;
+      const scope = left.directiveCoordination ? withDirectiveCoordination(marked, left.directiveCoordination) : marked;
+      // A locally owned Event does not erase an already selected group Clock.
+      const measuredProhibition = positionedSignedGroup(left)
+        ? (left.measuredProhibition ?? 0) | (adjunct & ProhibitionSlot.Course) : undefined;
       const localAdjunctSlots = (left.localAdjunctSlots ?? 0) | adjunct;
-      const key = next.key + "|local-adjunct:" + localAdjunctSlots;
-      return { ...next, localAdjunctSlots, key, countFreeKey: key };
+      const key = scope.key + "|local-adjunct:" + localAdjunctSlots +
+        (measuredProhibition ? "|measured-prohibition:" + measuredProhibition : "");
+      return { ...scope, ...(measuredProhibition ? { measuredProhibition } : undefined), localAdjunctSlots, key, countFreeKey: key };
     }
   }
   // A measured peer with its own cadence can select both a weekday
@@ -6939,7 +6953,10 @@ function composeScalarConstraintFields(
     const first = left.procedureCadence === "bound";
     const weekday = right.calendarDay === "governed" && right.type === "head-marker-phrase";
     const paired = first && right.datedClockOperand;
-    if (paired || first && right.clockChoiceOperand === "closed" || weekday && (first || left.nextMeasuredQualifier === "weekday") ||
+    const choice = first && right.clockChoiceOperand === "closed";
+    const groupClock = first && left.members > 1 && left.directiveCoordination === "coordinated" &&
+      (choice || right.displacedClock === "point" && right.type === "schedule-sign");
+    if (paired || groupClock || choice || weekday && (first || left.nextMeasuredQualifier === "weekday") ||
         right.clockIntervalOperand && (first || left.nextMeasuredQualifier === "interval")) {
       const schema = selectSchema(left.traits, right.traits, undefined, undefined, false);
       if (schema?.construction.operation !== "unify" || schema.construction.kind !== "head-adjunct" ||
@@ -6948,10 +6965,11 @@ function composeScalarConstraintFields(
       const scoped = scalarConstraint(schema, traits, false, false, false, false, left.clause,
         left.members, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false,
         undefined, undefined, "target", true);
-      const nextMeasuredQualifier = first && !paired && !right.clockChoiceOperand ? (weekday ? "interval" : "weekday") : undefined;
+      const nextMeasuredQualifier = first && !paired && !groupClock && !choice ? (weekday ? "interval" : "weekday") : undefined;
       const suffix = "|measured-prohibition:time" + (nextMeasuredQualifier ? "|next:" + nextMeasuredQualifier : "");
-      return signedAlternativeScope({ ...scoped, measuredProhibition: ProhibitionSlot.Head | ProhibitionSlot.Time, nextMeasuredQualifier,
+      const closed = signedAlternativeScope({ ...scoped, measuredProhibition: ProhibitionSlot.Head | ProhibitionSlot.Time, nextMeasuredQualifier,
         key: scoped.key + suffix, countFreeKey: scoped.countFreeKey + suffix }, "closed-action");
+      return groupClock ? withDirectiveCoordination(closed, "coordinated") : closed;
     }
   }
   if (receivesProhibitionModifier(left) && !right.members && !right.route && !right.cycle) {

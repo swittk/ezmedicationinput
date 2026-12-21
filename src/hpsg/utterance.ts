@@ -18646,7 +18646,8 @@ function join(
       const localWindow = !scope.boundaryPending && !scope.alternativeGroup && !link.condition &&
         link.kind === "sequence" && link.phaseBoundary && !link.implicit && !link.prnAmountEllipsis &&
         scope.to === a.members.length - 1 && scope.sourceRange.end <= link.sourceRange.start &&
-        closesBoundWindow(scope, leftMembers[scope.to], successor);
+        (closesBoundWindow(scope, leftMembers[scope.to], successor) ||
+          closesMeasuredWarningScope(scope, leftMembers[scope.to], successor));
       // A new fronted indication selects just its own measured
       // consequent. The preceding hold cannot extend over that dose.
       const target = scope.synsem.cont.clinicalAdjunct?.conditionTarget;
@@ -19949,6 +19950,18 @@ function closesBoundWindow(
     restriction.sourceActionRanges);
   return !!selected && !!prior.synsem.valence.instructionWithholding?.some(member =>
     selected.origins.has(selectedActionOrigin(member.frame)));
+}
+
+/** A complete signed warning already owns its preceding local member.
+ * A distinct overt measured Phase cannot copy those original actions. */
+function closesMeasuredWarningScope(scope: HpsgUtteranceAdjunct, prior: HpsgUtteranceMember, next: HpsgUtteranceMember): boolean {
+  if (scope.from !== scope.to || !distinctMeasuredAdministrations(prior.synsem, next.synsem)) return false;
+  const source = utteranceAdjunctSigns.get(scope);
+  const warning = source && markedMeasuredWarningScope(source);
+  const actual = prior.synsem.valence.instructionActions;
+  if (!warning || !actual || warning.authored.end > scope.sourceRange.end) return false;
+  const scopes = selectedActionOccurrences(actual);
+  return warning.owners.every(owner => !!scopes.current(owner));
 }
 
 /** A postposed weekday Hold already bound to one measured daypart
@@ -28427,6 +28440,25 @@ function markedClosedAdviceScope(sign: HpsgSign): boolean {
   return true;
 }
 
+/** The actual marked signed list owns this complete authored scope.
+ * Its final negative Amount isn't the regimen's positive Amount. Keep
+ * the same selected source when receiving or extending this adjunct. */
+function markedMeasuredWarningScope(sign: HpsgSign, shared = sharedProhibition(sign)) {
+  const { head, valence, cont } = sign.synsem;
+  const owners = valence.instructionActions, boundary = cont.clinicalAdjunct?.programBoundary;
+  if (!shared || !owners?.length || head.dose || !boundary?.implicit ||
+      !isSentenceBoundaryChar(sign.tokens[0].original, 0)) return;
+  const first = owners[0], last = owners[owners.length - 1];
+  const end = sign.tokens[sign.tokens.length - 1].sourceEnd;
+  const held = valence.instructionWithholding;
+  if (boundary.sourceRange.start !== sign.tokens[0].sourceStart || boundary.sourceRange.end > first.span.start ||
+      first.span.start !== sign.tokens[1]?.sourceStart || last.span.end !== end ||
+      held?.length !== 1 || !held[0].requiresNegation || !held[0].target.dose ||
+      selectedActionOrigin(held[0].frame) !== selectedActionOrigin(last) ||
+      !last.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity === held[0].target.dose)) return;
+  return { authored: { start: first.span.start, end }, owners };
+}
+
 function baseMarkedDirectiveObservation(sign: HpsgSign): MarkedDirectiveObservation | undefined {
   const { head, valence, cont } = sign.synsem, selected = cont.clinicalAdjunct;
   if (sign.type !== "utterance-adjunct-phrase" ||
@@ -28435,10 +28467,17 @@ function baseMarkedDirectiveObservation(sign: HpsgSign): MarkedDirectiveObservat
   // A shared prohibition may retain its Method and final Action's local
   // Amount. Neither is a positive administration in the preceding clause.
   const owners = valence.instructionActions;
-  if (!cont.scopeClosed && owners?.length &&
-      (sharedProhibition(sign) || frontedClockBoundary(sign.synsem)) &&
-      (!head.dose || localSignedMeasure(sign.synsem) === owners[owners.length - 1]))
-    return markedDirectiveBound(2 * sign.tokens.length + 4, undefined, true);
+  const shared = !cont.scopeClosed && !!owners?.length && sharedProhibition(sign);
+  if (!cont.scopeClosed && owners?.length && (shared || frontedClockBoundary(sign.synsem)) &&
+      (!head.dose || localSignedMeasure(sign.synsem) === owners[owners.length - 1])) {
+    const bound = markedDirectiveBound(2 * sign.tokens.length + 4, undefined, true);
+    const warning = markedMeasuredWarningScope(sign, shared);
+    if (warning) {
+      const authoredScope = warning.authored;
+      return { ...bound, authoredScope, key: bound.key + ":authored:" + authoredScope.start + ":" + authoredScope.end };
+    }
+    return bound;
+  }
   if (head.dose) return;
   if (markedClosedAdviceScope(sign)) return markedDirectiveBound(2 * sign.tokens.length + 4);
   if (mannerFragment(sign) || localMannerAdvice(sign)) {
@@ -33521,9 +33560,15 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
         key: receipt.key + ":local-hold:" + selectedAdministration.key };
     }
     if (receipt && right.authoredScope && read?.kind === "scalar-administration" &&
-        read.doseRange && read.doseRange.end <= right.authoredScope.start)
-      return { ...receipt, authoredScope: right.authoredScope,
-        key: receipt.key + ":authored:" + right.authoredScope.start + ":" + right.authoredScope.end };
+        read.doseRange && read.doseRange.end <= right.authoredScope.start) {
+      const key = receipt.key + ":authored:" + right.authoredScope.start + ":" + right.authoredScope.end;
+      // The actual measured recipient already received its signed adjunct.
+      // Preserve both facts when the next independently measured member arrives.
+      if (receipt.signedTarget && read.bound && read.directiveClosed && !read.guarded && !read.requiredSite)
+        return { ...receipt, authoredScope: right.authoredScope, selectedAdministration: read, independentAuthoredScope: true,
+          key: key + ":administration:" + read.key };
+      return { ...receipt, authoredScope: right.authoredScope, key };
+    }
     if (receipt && read?.kind === "scalar-administration" && read.doseRange && read.literalAmount !== undefined &&
         read.timed && (receipt.signedTarget && read.incoming?.coordination === "conjunction" ||
           !read.bound && !read.requiredSite && !read.withholdingTarget && !read.unmeasured &&
