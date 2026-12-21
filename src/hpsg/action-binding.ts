@@ -5087,6 +5087,19 @@ function measuredComplementDose(
   }) ? dose : undefined;
 }
 
+/** The original With constituent has the actual amount this Action
+ * selected. An independently measured material is not a medication dose. */
+export function measuredWithAccompanimentDose(frame: AdviceFrame, event: HpsgEventSelection): HpsgDoseFeature | undefined {
+  const daughter = event.daughters[0], material = event.arguments?.[0];
+  if (event.kind !== "complement" || event.daughters.length !== 1 || event.arguments?.length !== 1 ||
+      daughter.relation !== AdviceRelation.With || daughter.nominal.action || daughter.nominal.actionSynsem ||
+      daughter.quantity || daughter.unresolved || !material?.span || material.span.end !== event.source.end ||
+      material.relation !== AdviceRelation.With ||
+      material.role !== AdviceArgumentRole.Material && material.role !== AdviceArgumentRole.Substance) return;
+  const dose = measuredComplementDose(frame, event);
+  return dose?.attachmentClass === "administration" && !dose.actionBinding?.preparation ? dose : undefined;
+}
+
 /** The recurring marker and its nominal are a single Time on an
  * instruction. Neither component alone conveys the recurrence. */
 export function recurringInstructionTime(event: HpsgEventSelection): AdviceArgument | undefined {

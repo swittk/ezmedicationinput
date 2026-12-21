@@ -35,7 +35,7 @@ import { procedureMethodInputConstraint, composeProcedureMethodConstraint, pendi
   type ProcedureMethodInputConstraint, type ProcedureAtomConstraint } from "./procedure-method-domains";
 import { independentActionTechnique, composeIndependentActionTechnique, type IndependentActionTechnique } from "./administration-technique";
 import { EventTiming, AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceArgument, type AdviceFrame, type BodySiteSpatialRelation, type FhirCoding, type ParseOptions, type RouteCode, type TextRange } from "../types";
-import { directPreparationNominal, directAvoidanceNominal, selectedMaterialEvent, mealCounselAction, standaloneWarningArguments, closedProcedureTimeFrame, selectedLexicalActionDefinition, nominalContainsSelectedAmount, selectedActionDoseArgument, ownsProcedureIndication, selectedArgumentHeads, selectedMaterialAdvice, selectedLocatedMaterialProcedure, inheritedOrderedEvents, selectedActionOccurrences, selectedActionOwnsMethod, lexicalMethodAmountOwner, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, selectsCompleteSite, typedMeasuredSiteArgument } from "./action-binding";
+import { directPreparationNominal, directAvoidanceNominal, selectedMaterialEvent, measuredWithAccompanimentDose, mealCounselAction, standaloneWarningArguments, closedProcedureTimeFrame, selectedLexicalActionDefinition, nominalContainsSelectedAmount, selectedActionDoseArgument, ownsProcedureIndication, selectedArgumentHeads, selectedMaterialAdvice, selectedLocatedMaterialProcedure, inheritedOrderedEvents, selectedActionOccurrences, selectedActionOwnsMethod, lexicalMethodAmountOwner, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, selectsCompleteSite, typedMeasuredSiteArgument } from "./action-binding";
 
 
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction, selectedOpaqueActionEnd, selectedSignedActionContinuations } from "./action-directives";
@@ -3714,8 +3714,13 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
     } else if (value.dose !== head.dose) return;
   }
   const authoredTime = scalarAuthoredEvent(sign.synsem, context);
+  const measuredProcedure = !guarded && method?.procedureHead && binding && !binding.preparation;
+  const actualMaterial = localPreparation || measuredProcedure
+    ? selectedMaterialEvent(scalarAdviceEvent(cont.eventSelections), action) : undefined;
+  const measuredMaterial = measuredProcedure && actualMaterial && action &&
+    measuredWithAccompanimentDose(action, actualMaterial)?.actionBinding?.argument === binding.argument;
   const materialEvent = measuredFollowUp ? cont.eventSelections?.[0] :
-    localPreparation ? selectedMaterialEvent(scalarAdviceEvent(cont.eventSelections), action) : undefined;
+    localPreparation || measuredMaterial ? actualMaterial : undefined;
   const authoredAdvice = authoredTime ?? scalarOwnedAccompaniment(sign.synsem, action) ?? materialEvent;
   const selectedAdvice = authoredAdvice ? undefined : scalarSelectedAdviceSet(sign.synsem, action);
   if (!scalarScheduleEvents(sign.synsem, action, authoredAdvice, selectedAdvice)) return;

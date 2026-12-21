@@ -67,7 +67,7 @@ import { hasOpenInstructionRelation, measuredSequenceRelation } from "./instruct
 import { occurrenceCountLabels } from "../locale-realization";
 import { DURATION_LEAD_TOKENS, OCCURRENCE_COUNT_WORDS } from "./lexical-classes";
 import { FREQUENCY_TIMES_WORDS } from "./timing-lexicon";
-import { opaqueWorkflowArgument, selectsCompleteSite, selectedRelativeClockChoice, publishSelectedActionOccurrences, refineSelectedAction, typedMeasuredSiteArgument, selectedMeasuredAmountNominal, selectedMaterialEvent, selectedCalendarArgument as boundTimeArgument } from "./action-binding";
+import { opaqueWorkflowArgument, selectsCompleteSite, selectedRelativeClockChoice, publishSelectedActionOccurrences, refineSelectedAction, typedMeasuredSiteArgument, selectedMeasuredAmountNominal, selectedMaterialEvent, measuredWithAccompanimentDose, selectedCalendarArgument as boundTimeArgument } from "./action-binding";
 import { mealCounselAction, independentApplicationChoice, selectedActionLocalDuration, registerIntrinsicActionDirective, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, sourceHasActionOrigin, sourceEventRangeMatches, sourceEventEndsAt, selectedActionOwnsMethod, unannotatedCoordinatedArgument } from "./action-binding";
 import { selectedDoseArgumentBinding } from "./rules/core-rules";
 import { selectHpsgClauseDefaults } from "./defaults";
@@ -24755,6 +24755,17 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
       // The two material receipts select the same original unifier.
       // Unlike the Course case above, neither changes its receiving ports.
       if (selectedGovernedMaterialPair(left, right, context.deps) || occlusiveTechniqueOperands(left, right, occlusiveSources.get(context)))
+        return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
+      const procedureMethod = left.synsem.head.method;
+      const measuredMaterial = right.synsem.cont.eventSelections?.[0];
+      const own = left.synsem.valence.instructionActions;
+      if (left.type === "method-sign" && procedureMethod?.procedureHead && procedureMethod.headClass === "administration" &&
+          !procedureMethod.doseReference && !left.synsem.head.dose &&
+          own?.length === 1 && !own[0].polarity && !own[0].modality && selectedActionOwnsMethod(own[0], procedureMethod) &&
+          right.type === "event-complement-phrase" && right.synsem.cont.eventSelections?.length === 1 &&
+          measuredMaterial && !measuredMaterial.owner && !right.synsem.head.dose && !right.synsem.head.schedule &&
+          measuredMaterial.start === right.span.start && measuredMaterial.end === right.span.end &&
+          measuredWithAccompanimentDose(own[0], measuredMaterial))
         return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
       const courseLink = left.type === "connector-sign" && left.synsem.cont.instructionRelationMarkers?.[0];
       if (courseLink && courseLink.implicit && courseLink.kind === AdviceRelation.Then && selectedDetachedCourse(right, context))
