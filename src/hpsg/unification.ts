@@ -7880,6 +7880,29 @@ function unifyClinicalAdjunctsAndCoordination(
     closedTemporalDelimiter = dateJoin;
     coordinationMarker = undefined;
   }
+  // A resolved weekday exclusion can select the existing measured
+  // cadence across its own implicit delimiter. Once the right Calendar
+  // has changed that schedule, this particular comma is not a live link.
+  const exclusion = right.cont.clinicalAdjunct;
+  const exclusionJoin = coordinationMarker?.sourceRange;
+  if (exclusionJoin && coordinationMarker === right.cont.coordinationMarker &&
+      coordinationMarker?.implicit && coordinationMarker.coordination === "conjunction" &&
+      !left.cont.coordinationMarker && dose && dose === left.head.dose &&
+      dose.attachmentClass !== "procedure" && !dose.defaulted &&
+      leftSchedule?.frequency !== undefined && schedule?.dayOfWeek?.length &&
+      !right.head.dose && !right.head.method && !right.head.schedule && !right.valence.instructionActions?.length &&
+      exclusion?.excludedWeekdays?.length && !exclusion.excludedDates?.length &&
+      !exclusion.excludedPosition && !exclusion.condition && !exclusion.conditionTarget && !exclusion.withholding &&
+      !exclusion.unresolved && exclusion.localRanges.length === 1 && exclusion.evidence.length === 1 &&
+      exclusion.evidence[0].kind === "calendar-exclusion" && exclusionJoin.end <= exclusion.localRanges[0].start &&
+      right.cont.instructionRelationMarkers?.length === 1 &&
+      right.cont.instructionRelationMarkers[0].implicit && right.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then &&
+      right.cont.instructionRelationMarkers[0].sourceRange.start === exclusionJoin.start &&
+      right.cont.instructionRelationMarkers[0].sourceRange.end === exclusionJoin.end &&
+      schedule.dayOfWeek.every(day => exclusion.excludedWeekdays!.indexOf(day) < 0)) {
+    closedTemporalDelimiter = exclusionJoin;
+    coordinationMarker = undefined;
+  }
   const cadenceJoin = coordinationMarker?.sourceRange;
   const leftCadenceRanges = leftTemporal?.recurrenceRanges;
   const rightCadenceRanges = rightTemporal?.recurrenceRanges;

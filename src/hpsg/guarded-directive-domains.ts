@@ -1623,6 +1623,8 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   /** One selected unsigned peer may discharge its own Time, then receive the shared directive. */
   readonly measuredPeerTime?: true;
   readonly calendarExclusion?: true | "position";
+  /** A resolved weekday-only restriction can carry its own local comma. */
+  readonly weekdayExclusion?: "bare" | "marked";
   readonly courseQualifier?: true;
   readonly boundedRecurrence?: true;
   /** Direction of the registered sequence marker on the selected Amount-free Action. */
@@ -2731,6 +2733,11 @@ function pendingSelectedSite(action: AdviceFrame, end: number, bound: boolean, e
 function calendarExclusionSource(source: ScalarUnificationConstraint, position = false): ScalarUnificationConstraint {
   const key = source.key + (position ? "|position-exclusion" : "|calendar-exclusion");
   return { ...source, key, countFreeKey: key, calendarExclusion: position ? "position" : true };
+}
+
+function weekdayExclusionSource(source: ScalarUnificationConstraint, weekdayExclusion: "bare" | "marked"): ScalarUnificationConstraint {
+  const key = source.key + "|weekday-exclusion:" + weekdayExclusion;
+  return { ...source, key, countFreeKey: key, weekdayExclusion };
 }
 
 // This is a bounded, typed Calendar adjunct source. An unresolved
@@ -4329,7 +4336,12 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       }
     }
   }
-  if (calendarExclusion) return calendarExclusionSource(result, !!cont.clinicalAdjunct?.excludedPosition);
+  if (calendarExclusion) {
+    const calendar = cont.clinicalAdjunct!;
+    const exclusion = calendarExclusionSource(result, !!calendar.excludedPosition);
+    return sign.type === "clinical-adjunct-sign" && calendar.excludedWeekdays?.length && !calendar.excludedDates?.length
+      ? weekdayExclusionSource(exclusion, "bare") : exclusion;
+  }
   if (!head.method && !head.dose && !site && !valence.prn && !action &&
       head.schedule?.duration !== undefined && valence.temporal?.durations?.length === 1 &&
       valence.temporal.durations[0].kind === "duration" &&
@@ -6982,7 +6994,10 @@ function composeScalarConstraintFields(
   if (left.eventTail === "required" && (operation !== "unify" ||
       selected.construction.kind !== "head-adjunct" || selected.construction.headSide !== "left")) return;
   if (supply && (selected.construction.kind !== "head-adjunct" || selected.construction.headSide !== "left")) return;
-  const exclusion = right.calendarExclusion && right.type === "clinical-adjunct-sign";
+  const markedWeekdays = right.type === "head-marker-phrase" && right.weekdayExclusion === "marked";
+  const exclusion = right.calendarExclusion && (right.type === "clinical-adjunct-sign" || markedWeekdays);
+  if (markedWeekdays && (!left.scopeOwner || left.signedNegative || left.directiveScope || left.preparationBinding ||
+      !(left.traits & SIGN_TRAIT_BITS.dose) || left.pendingStart !== undefined || left.pendingEnd !== undefined)) return;
   // A dose-position exception selects a measured schedule. The
   // production owns allocation (including no matching position).
   // A local weekday or date on a positioned Time needs that same
@@ -6994,7 +7009,7 @@ function composeScalarConstraintFields(
     (left.members === 1 && selected.construction.kind === "head-adjunct" && selected.construction.headSide === "left" ||
      !left.members && (left.type === "dose-sign" || left.type === "clause-sign") && selected.construction.kind === "generic");
   if (exclusion) {
-    if (!left.schedule && (!pendingCadence || right.calendarExclusion === "position") ||
+    if (!left.schedule && (!pendingCadence || right.calendarExclusion === "position" || markedWeekdays) ||
         left.calendarExclusion || operation !== "unify" ||
         selected.construction.headSide === "right") return;
     if (right.calendarExclusion === "position" || left.positionedTime && !left.boundedRecurrence) {
@@ -10649,7 +10664,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             (activityGovernor ? GovernedActivityRole : 0) |
             (state.kind === "scalar-unification" && state.postposedLocalProcedureScopeTarget ? NativeScopeRole : 0) | scalar | sparse.left | (state.administrationMeasure === "local" ? LocalMeasureDelimiter : 0) | (state.localProcedureAnchor || state.preparationActivity === "owner" || receivesTimedProcedureActivity(state) || receivesSignedProcedureActivity(state) || state.localNominalWarning ? LocalProcedureActivityRole : 0) | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose || unscheduledRepeatAnchor(state) ? RepeatAnchor : 0) | ((state.members === 1 || !state.members && state.scopeOwner) && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? ScheduledDirectiveRecipient : 0) | (pendingTime || state.procedureCadence === "owner" || state.procedureCadence === "indicated" || state.procedureCadence === "bound" && (state.independentAdvice || state.followUp) || signedAfterRoute ? SignedTimeScopeRole : 0) | signedRoute |
             (plain ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : marked ? DirectiveConjunctRight : 0),
-          right: receivesFronted | qualitativePort | signedClock | (state.postposedMedicationAdvice === "bound" ? 32 : 0) | (nestedWithholdingTarget(state) ? NativeScopeRole : 0) | (guardedMeasuredAlternative(state) ? DirectiveMarkerFromRight : 0) |
+          right: receivesFronted | qualitativePort | signedClock | (state.weekdayExclusion === "bare" ? PredicateBoundaryRole : 0) | (state.postposedMedicationAdvice === "bound" ? 32 : 0) | (nestedWithholdingTarget(state) ? NativeScopeRole : 0) | (guardedMeasuredAlternative(state) ? DirectiveMarkerFromRight : 0) |
             (state.signedAlternative === "connector" ? DirectiveMarkerFromLeft : 0) | (state.positionedWithholdTarget && !state.measuredWithholdTarget ||
               state.kind === "scalar-unification" && admissibleFrontedCalendarAction(state) ? SignedTimeScopeRole : 0) | (state.selectedMediumCadence || state.authoredProcedureWindow || markedSafetyOperand(state) || guardedSequel ? SequenceMarker : 0) | (state.sequencedDirective && state.sequencedDirective !== "trailing" ? ScheduledDirectiveRecipient | RepeatModifier : 0) | (markedAdvice ? 32 : 0) | scalar | sparse.right | (closedSignedConsequent(state) || closedWarningSequel(state) || guardedSequel || state.calendarHold === "direct-target" ? ScheduledDirectiveRecipient : 0) | (state.kind === "scalar-unification" && (receivesSharedSignedClock(state) || receivesProhibitionModifier(state) &&
             !((state.measuredProhibition ?? 0) & ProhibitionSlot.Time)) ? SignedTimeScopeRole : 0) | (independentMeasuredRecipient(state) || locatedBareMeasuredRecipient(state) ? MeasuredSuccessor : 0) | (state.administrationMeasure === "local" || boundProcedureAdvice(state) ||
@@ -10791,6 +10806,17 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         if (original?.construction.operation !== "coordinate-actions") return;
         return retainProceduralAdministration(scalarConstraint(original, b.traits, b.route, false, false, false, b.clause,
           2, a.owned + b.owned, true, end - start, false));
+      }
+      if (a.kind === "predicate-boundary" && a.localDelimiter &&
+          b.kind === "scalar-unification" && b.weekdayExclusion === "bare") {
+        const selection = selectSchema(a.traits, b.traits, undefined, undefined, false);
+        if (selection?.construction.operation !== "unify" || selection.construction.kind !== "head-marker" ||
+            selection.construction.headSide !== "right") return;
+        // The native marker selects the already resolved Calendar. It
+        // changes neither its owner domain nor any counted occurrences.
+        const marked = scalarConstraint(selection, b.traits | SIGN_TRAIT_BITS.marked, false, false, false, false,
+          b.clause, 0, a.owned + b.owned, b.scopeOwner, end - start, false);
+        return weekdayExclusionSource(calendarExclusionSource(marked), "marked");
       }
       // The actual right-hand advice owns this Activity; no clinical
       // schedule or new medication is created by the fronted constituent.
