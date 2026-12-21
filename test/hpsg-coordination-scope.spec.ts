@@ -6479,6 +6479,9 @@ describe("administration heads with typed timing complements after sentence conn
       const before = structuredClone(input), course = importCanonicalCourse(input);
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      const rows = course.stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
       expect(en).toContain(english);
       expect(en).not.toMatch(/\.\s*(?:And\s+)?Take\./iu);
       expect(th).toContain(thai);
@@ -6488,6 +6491,23 @@ describe("administration heads with typed timing complements after sentence conn
         .toMatchObject({ totalUnits: 2, unit: "tab" });
       expect(course.instruction).toBe(source);
       expect(input).toEqual(before);
+    }
+  });
+  it("keeps three independent administered amounts with their own repeated timing qualifiers", () => {
+    const source = "Take 1 tablet daily. Take with food. Take 2 tablets daily. Take at 18:00. Take 3 tablets daily. And take with food.";
+    const parsed = parsePublicSig(source);
+    const query = { orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC",
+      eventClock: { C: "08:00" } };
+    for (const input of [parsed.meta.canonical.course!, structuredClone(toFhirR5Dosages(parsed.fhir, parsed.course)),
+      structuredClone(parsed.fhirNext)]) {
+      const rows = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(rows.map(row => row.amounts[0].quantity?.value)).toEqual([1, 2, 3]);
+      expect(rows.every(row => row.schedule?.recurrence?.frequency === 1)).toBe(true);
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(text.match(/with meals/giu)).toHaveLength(2);
+      expect(text).toMatch(/2 tablets[^.]*6:00 pm/iu);
+      expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 12, unit: "tab" });
     }
   });
   it.each([
