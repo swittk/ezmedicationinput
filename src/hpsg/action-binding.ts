@@ -6499,3 +6499,13 @@ export function typedMeasuredSiteArgument(argument: AdviceArgument): boolean {
   }
   return true;
 }
+
+export function ownsProcedureSite(argument: AdviceFrame["args"][number], site: NonNullable<HpsgSynsem["valence"]["site"]>): boolean {
+  // An article-bearing nominal keeps its whole selected argument; the
+  // anatomical nucleus may retain the narrower range for lookup.
+  const span = argument.span, range = site.range, nominal = site.nominalRange;
+  return !!(argument.role === AdviceArgumentRole.Site && span && range &&
+    span.end === range.end && (span.start === range.start ||
+      nominal?.start === span.start && nominal.end === span.end && nominal.start <= range.start) &&
+    argument.coding?.code === site.coding?.code && argument.coding?.system === site.coding?.system);
+}

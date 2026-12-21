@@ -21,7 +21,7 @@ import { completeClosedNativeProduct, joinIndependentOperands, joinLinkedOperand
 import { equalSynsemMeaning } from "./native-relation-admission";
 import { equalStructuredValues } from "../stable-structure";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, type AdviceFrame } from "../types";
-import { selectedMeasuredComplement, selectedTimeAction, selectActionArguments, publishSelectedActionOccurrences, unannotatedCoordinatedArgument, directIngestionObject, intrinsicActionDirective, selectedActionOwnsMethod, selectedPreparedUseImmediateArgument, selectedReciprocalPreparation, selectedSiteOwnerView, selectedLexicalActionDefinition } from "./action-binding";
+import { selectedMeasuredComplement, selectedTimeAction, selectActionArguments, publishSelectedActionOccurrences, unannotatedCoordinatedArgument, directIngestionObject, intrinsicActionDirective, selectedActionOwnsMethod, selectedPreparedUseImmediateArgument, selectedReciprocalPreparation, selectedSiteOwnerView, selectedLexicalActionDefinition, ownsProcedureSite } from "./action-binding";
 import { prepareInstructionCandidates } from "./procedural-context";
 import { selectedDirectiveClosure } from "./unification";
 import { frameActionDefinition } from "../instruction-graph-ownership";
@@ -269,16 +269,6 @@ function emptyNonlocal(s: HpsgSynsem): boolean {
   if (!value) return false;
   for (const key in value) if (value[key as keyof typeof value] !== undefined) return false;
   return true;
-}
-
-function ownsProcedureSite(argument: AdviceFrame["args"][number], site: NonNullable<HpsgSynsem["valence"]["site"]>): boolean {
-  // An article-bearing nominal keeps its whole selected argument; the
-  // anatomical nucleus may retain the narrower range for lookup.
-  const span = argument.span, range = site.range, nominal = site.nominalRange;
-  return !!(argument.role === AdviceArgumentRole.Site && span && range &&
-    span.end === range.end && (span.start === range.start ||
-      nominal?.start === span.start && nominal.end === span.end && nominal.start <= range.start) &&
-    argument.coding?.code === site.coding?.code && argument.coding?.system === site.coding?.system);
 }
 
 function procedureEventView(sem: HpsgSynsem): HpsgSynsem {

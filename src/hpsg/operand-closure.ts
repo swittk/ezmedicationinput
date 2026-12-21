@@ -6,7 +6,7 @@ import type { HpsgClauseContext } from "./rule-context";
 import { isCadenceArgument } from "../timing-coding";
 import { hasAdviceArgumentFacts } from "../advice";
 import { AdviceForce, AdviceArgumentRole, AdviceRelation, type AdviceFrame } from "../types";
-import { selectedActionAttachment, selectedLexicalActionDefinition, selectedActionOwnsMethod, hasOpenActionDose, ownsProcedureIndication, selectedRelativeClockChoice } from "./action-binding";
+import { selectedActionAttachment, selectedLexicalActionDefinition, selectedActionOwnsMethod, hasOpenActionDose, ownsProcedureIndication, ownsProcedureSite, selectedRelativeClockChoice } from "./action-binding";
 import { hasOpenInstructionDirective } from "./action-directives";
 import { hasOpenInstructionRelation } from "./instruction-relations";
 import type { HpsgSign, HpsgSynsem, HpsgInstructionRelationMarker } from "./signature";
@@ -301,6 +301,21 @@ export function closedIndependentProcedure(sign: HpsgSign, independent?: HpsgCla
     }
   }
   if (!head.dose && activity && material) return true;
+  // A selected local Site can close the same independent procedure as
+  // material. Both arguments must belong to this exact finite Action.
+  const ownSite = valence.site, directive = valence.instructionDirectives?.[0];
+  if (!head.dose && activity && !material && frame.args.length === 2 &&
+      ownSite?.actionOwner === frame && ownSite.attachmentClass === "procedure" &&
+      !ownSite.administrationOwner && !ownSite.coordination && ownSite.range &&
+      valence.instructionDirectives?.length === 1 && directive?.frame === frame &&
+      directive.activityForm !== "nonfinite" && !directive.dependent &&
+      !valence.instructionReferences?.length && !sign.synsem.nonlocal?.scopeRequirements?.length &&
+      selectedLexicalActionDefinition(frame)?.procedural &&
+      (!head.method || head.method.procedureHead && selectedActionOwnsMethod(frame, head.method))) {
+    for (const argument of frame.args)
+      if (ownsProcedureSite(argument, ownSite) && !argument.quantity && !argument.administrationSiteReference &&
+          !argument.medicationReferenceI18n) return true;
+  }
   if (!material || valence.instructionReferences?.length ||
       sign.synsem.nonlocal?.scopeRequirements?.length || hasOpenInstructionDirective(sign.synsem)) return false;
   const definition = selectedLexicalActionDefinition(frame);

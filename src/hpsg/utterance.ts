@@ -22666,6 +22666,7 @@ interface NativeUtteranceConstraints {
   readonly postposedMaterialAdjunct?: true;
   readonly postposedText?: true;
   readonly closedLocalProcedure?: true;
+  readonly independentProcedureActivity?: true;
   readonly independentLimit?: true;
   readonly scheduledLocalSite?: true;
   readonly pendingPositionChoiceEnd?: number;
@@ -26900,6 +26901,9 @@ function projectScalarReceiving(context: HpsgClauseContext, source: ScalarUnific
         right: UtteranceRole.AfterPhrase | accepts } };
   }
   const anchoredActivity = source.localProcedureActivity === "bound" && source.localProcedureAnchor;
+  const ownedSiteActivity = source.localProcedureActivity === "bound" && source.ownsProcedureActivities &&
+    source.members === 1 && !source.signedNegative && !source.directiveScope && !source.schedule && !source.prn &&
+    !!(source.traits & SIGN_TRAIT_BITS["closed-action-site"]) && !(source.traits & SIGN_TRAIT_BITS.dose);
   if (anchoredActivity || source.selectedProcedureSite === "closed" && source.pendingProcedureAdjunctEnd === undefined) {
     // A bound local Activity consumes the elected procedure's final port.
     // At the initial boundary it can receive a separately marked warning;
@@ -26918,6 +26922,19 @@ function projectScalarReceiving(context: HpsgClauseContext, source: ScalarUnific
       nativeRoles: { left: UtteranceRole.BeforePhrase | UtteranceRole.Terminal | mode |
         (independentInstructionHost ? UtteranceRole.Following : 0),
         right: UtteranceRole.AfterPhrase | accepts } };
+  }
+  if (ownedSiteActivity) {
+    // This terminal local Activity closes across a sentence/statement
+    // delimiter. It is not a separate procedure in an explicit sequence.
+    const marker = UtteranceRole.ImplicitIndependent;
+    const mode = UtteranceRole.BeforeIndependent;
+    return { key: "foreign-independent-procedure-activity:" + source.key, members: 1, rankMode: 12,
+      actionCount: 1, featureBound: source.features, ownCore: source.owned, ownFull: source.owned,
+      hasExternalRange: false,
+      nativeConstraints: { administration: false, juxtaposition: false, terminalBody: true, adjunct: true,
+        terminal: false, acceptsMarker: marker, frontedPendingRight: mode, independentProcedureActivity: true },
+      nativeRoles: { left: UtteranceRole.BeforePhrase | UtteranceRole.Terminal | mode,
+        right: UtteranceRole.AfterPhrase | marker } };
   }
   if (source.selectedProcedureSite === "closed" || source.localProcedureActivity === "bound") {
     // The completed Action owns the Site and can take a terminal delimiter
@@ -34565,9 +34582,11 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
         hardConditionDelimiter(context.tokens[end - 1]) && context.tokens[end - 2].sourceEnd === choiceEnd);
     const leftAdministration = ac ? ac.administration : !left.pending;
     const rightAdministration = bc ? bc.administration : !right.pending;
-    const localProcedure = ac?.closedLocalProcedure && right.pending && !right.pending.condition &&
-      (right.pending.kind === "independent" && right.pending.implicit || right.pending.kind === "sequence" ||
-       ac.scheduledLocalSite && (right.pending.kind === "coordination" || right.pending.kind === "alternative" && !right.pending.implicit));
+    const localProcedure = right.pending && !right.pending.condition &&
+      ((ac?.closedLocalProcedure || ac?.independentProcedureActivity) &&
+        right.pending.kind === "independent" && right.pending.implicit ||
+       ac?.closedLocalProcedure && (right.pending.kind === "sequence" ||
+        ac.scheduledLocalSite && (right.pending.kind === "coordination" || right.pending.kind === "alternative" && !right.pending.implicit)));
     const scopedRecommendation = right.markedRecommendation && ac?.scopedRecommendationPredecessor &&
       right.pending && authoredRecommendationBoundary(right.pending);
     if (rightComposed && right.pending &&
