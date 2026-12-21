@@ -1276,6 +1276,37 @@ function overtTimedConsumption(action: AdviceFrame): boolean {
   return true;
 }
 
+/** Original consuming Manner may precede its own material and Clock. */
+function qualifiedIngestionManner(action: AdviceFrame): boolean {
+  if (action.predicate.semanticClass !== "ingest" || action.args[0]?.role !== AdviceArgumentRole.Manner) return false;
+  let prior = action.span.start, foundMaterial = false, foundClock = false;
+  for (let i = 0; i < action.args.length; i++) {
+    const arg = action.args[i];
+    if (!arg.span || arg.span.start < prior || arg.span.end > action.span.end || arg.quantity || foundClock) return false;
+    prior = arg.span.end;
+    if (!i) continue;
+    if (arg.role === AdviceArgumentRole.Time && arg.normalized) foundClock = true;
+    else if (!foundMaterial && arg.relation === AdviceRelation.With &&
+        (arg.role === AdviceArgumentRole.Substance || arg.role === AdviceArgumentRole.Material)) foundMaterial = true;
+    else return false;
+  }
+  return prior === action.span.end;
+}
+
+function selectedIngestionQualifier(sign: HpsgSign, owner: AdviceFrame) {
+  const start = sign.tokens[0].sourceStart, end = sign.tokens[sign.tokens.length - 1].sourceEnd;
+  const manner = sign.synsem.valence.instructionManners?.[0], event = sign.synsem.cont.eventSelections?.[0];
+  if (manner && sign.synsem.valence.instructionManners?.length === 1 &&
+      selectedActionOrigin(manner.frame) === owner && manner.argument.span?.start === start &&
+      manner.argument.span.end === end && owner.args.indexOf(manner.argument) >= 0) return manner.argument;
+  if (event?.representation === "instruction" && event.daughters.length === 1 &&
+      event.daughters[0].relation === "with" &&
+      (event.daughters[0].nominal.kind === "substance" || event.daughters[0].nominal.kind === "material"))
+    return owner.args.find(arg => arg.relation === AdviceRelation.With &&
+      (arg.role === AdviceArgumentRole.Substance || arg.role === AdviceArgumentRole.Material) &&
+      arg.span && start <= arg.span.start && arg.span.end === end);
+}
+
 function exactPreparedClock(sign: HpsgSign) {
   const timing = sign.synsem.head.schedule, clocks = sign.synsem.valence.temporal?.clocks;
   if (sign.type === "schedule-sign" && timing?.timeOfDay?.length === 1 && clocks?.length === 1 &&
@@ -1297,9 +1328,10 @@ function ownsPreparedTiming(time: HpsgSign, reading: HpsgSynsem): boolean {
 type ProcedurePartners = ReturnType<typeof orderedRightOperands<HpsgClauseContext>>;
 
 function appendPreparedQualifiers(context: HpsgClauseContext, plan: ProcedurePartners, starts: Inventory,
-  local: HpsgSign, end: number, times: HpsgSign[], need: HpsgSign | undefined): HpsgSign | undefined {
+  local: HpsgSign, end: number, times: HpsgSign[], need: HpsgSign | undefined,
+  qualifiedConsumer?: AdviceFrame): HpsgSign | undefined {
   while (local.span.end < end) {
-    let best: HpsgSign | undefined, selected: HpsgSign | undefined;
+    let best: HpsgSign | undefined, selected: HpsgSign | undefined, selectedTime = false;
     // postposedNeed has already required the unique lexical indication.
     // Only it and actual schedule daughters can extend the prepared head.
     const right = plan(local, starts[local.span.end]);
@@ -1308,17 +1340,21 @@ function appendPreparedQualifiers(context: HpsgClauseContext, plan: ProcedurePar
     const candidates = displacement ? [...right, { sign: displacement }] : right;
     for (const { sign } of candidates) {
       const schedule = sign.synsem.head.schedule;
-      if (sign.span.end > end || sign !== need && (!preparedTimeOperand(sign) ||
-          !schedule?.sourceRanges?.length || schedule.timingReference || schedule.eventAlternatives?.length)) continue;
+      const time = !!(preparedTimeOperand(sign) && schedule?.sourceRanges?.length &&
+        !schedule.timingReference && !schedule.eventAlternatives?.length);
+      const qualifier = qualifiedConsumer && !time && sign !== need && selectedIngestionQualifier(sign, qualifiedConsumer);
+      if (sign.span.end > end || sign !== need && !time && !qualifier) continue;
       const next = plan.combine(local, sign);
       if (!next || !(sign === need ? ownsSealedIndication(need, next.synsem) :
+          qualifier && qualifiedConsumer ? next.synsem.valence.instructionActions?.some(action =>
+            selectedActionOrigin(action) === qualifiedConsumer && action.args.indexOf(qualifier) >= 0) :
           ownsPreparedTiming(sign, next.synsem) ||
           ownsPreparationImmediacy(sign, next.synsem, next.synsem.valence.instructionActions?.[1]))) continue;
       if (best && (best.span.end !== next.span.end || !equalSynsemMeaning(best.synsem, next.synsem))) return;
-      if (!best || next.score > best.score) { best = next; selected = sign; }
+      if (!best || next.score > best.score) { best = next; selected = sign; selectedTime = time && sign !== need; }
     }
     if (!best || !selected) return;
-    if (selected !== need) times.push(selected);
+    if (selectedTime) times.push(selected);
     local = best;
   }
   return local;
@@ -2744,6 +2780,7 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
     // preparer's Amount remains an argument of the preparer alone.
     const amount = consumer.args.find(a => a.role === AdviceArgumentRole.Amount);
     let measured: HpsgSign | undefined;
+    const localManner = sequence && !binding.administration && !priorClock && qualifiedIngestionManner(consumer);
     const implicitAmount = !amount && sequence && consumer.args.length === 0 && !binding.administration &&
       sole(starts[head.span.end], s => s.type === "schedule-sign" && s.span.end <= at &&
         !!s.synsem.valence.temporal?.independentCadence && !!s.synsem.head.schedule?.sourceRanges?.length);
@@ -2757,7 +2794,7 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
           amount.span.start !== sign.tokens[0].sourceStart || amount.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd)
         return;
       measured = sign;
-    } else if (sequence && !implicitAmount && !overtTimedConsumption(consumer)) return;
+    } else if (sequence && !implicitAmount && !localManner && !overtTimedConsumption(consumer)) return;
     const paths = head.span.end < at ? starts[head.span.end]?.filter(({sign}) => sign?.type === "route-sign" &&
       sign.span.end <= at && sign.synsem.head.route?.sourceRange) : undefined;
     const route = paths?.length === 1 ? paths[0].sign : undefined;
@@ -2819,13 +2856,13 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
       const localQuantity = !localAmount && !!local.dose?.unit && sign.span.end <= preparation.span.end &&
         preparer.args.some(arg => {
           const span = arg.span;
-          const materialDestination = priorClock && arg.role === AdviceArgumentRole.Destination &&
+          const materialDestination = (priorClock || localManner) && arg.role === AdviceArgumentRole.Destination &&
             arg.relation === AdviceRelation.In && arg.quantity?.value === local.dose!.value &&
             arg.quantity?.unit === local.dose!.unit && !arg.quantity?.range && !local.dose!.range;
           if (!span || !materialDestination && !selectedMeasuredComplement(preparer, arg, local.dose!)) return false;
           const first = sign.tokens[0].sourceStart, last = sign.tokens[sign.tokens.length - 1].sourceEnd;
           if (first < span.start || last > span.end) return false;
-          if ((measured || implicitAmount || priorClock) &&
+          if ((measured || implicitAmount || priorClock || localManner) &&
               (arg.role === AdviceArgumentRole.Substance || materialDestination) &&
               arg.relation === AdviceRelation.In && first === span.start) return true;
           return binding.preparation === "theme" && sign.type === "dose-sign" &&
@@ -2890,10 +2927,11 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
     }
     // An open consuming Method may need to discharge its own Time and
     // Course daughters before either registered marked transfer can bind.
-    if (!boundHead && !linkedHead && !measured && !route && !need) {
+    if ((localManner || !boundHead && !linkedHead) && !measured && !route && !need) {
       const times: HpsgSign[] = [];
-      const local = appendPreparedQualifiers(context, plan, starts, recipient, at, times, undefined);
-      if (local && times.length) {
+      const local = appendPreparedQualifiers(context, plan, starts, recipient, at, times, undefined,
+        localManner ? consumer : undefined);
+      if (local && (times.length || localManner) && (!localManner || selectedDirectiveClosure(local).closed)) {
         const marked = plan.combine(edge, local);
         if (!retains(pending && plan.combine(pending, local), times) ||
             !retains(marked && plan.combine(preparation, marked), times)) return;
