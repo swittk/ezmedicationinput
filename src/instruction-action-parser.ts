@@ -9269,18 +9269,12 @@ export function instructionActionLexicalCandidates(
   let dates: Map<number, MedicationDateListMatch> | undefined;
   let rawStops: Int32Array | undefined, dateStops: Int32Array | undefined;
   let sequenceStops: Uint8Array | undefined;
-  // A list separator followed by a measured dose and its own cadence lists
-  // another administration. An earlier instruction cannot take it as an argument.
-  function measuredCadenceListedAt(index: number): boolean {
+  // A separate measured regimen cannot be an argument of a prohibition.
+  function measuredCadenceListedAt(index: number, hasQuantity: boolean): boolean {
     let start = index + 1;
     if (parts[index].original === ",") {
       if (coordinationConnectorKind(key(parts[start])) !== "unknown") start++;
-    } else {
-      if (coordinationConnectorKind(key(parts[index])) === "unknown") return false;
-      // A bare connector may join two quantities of one limit.
-      for (let i = index - 1; i >= 0 && !/^[,;.!?:]$/u.test(parts[i].original); i--)
-        if (/\d/u.test(parts[i].original)) return false;
-    }
+    } else if (hasQuantity || coordinationConnectorKind(key(parts[index])) === "unknown") return false;
     const end = explicitDoseLexicalEnd(parts, start, options);
     if (end === undefined || end >= parts.length) return false;
     if (cadenceBoundaryNominalAt({ tokens: parts, options }, end) || isExplicitPrnClauseLead(parts, end)) return true;
@@ -9298,8 +9292,29 @@ export function instructionActionLexicalCandidates(
     // including a multi-token linker. Retain one bit per actual source.
     if (!sequenceStops) {
       sequenceStops = new Uint8Array(parts.length);
-      for (let i = 0; i < parts.length; i++)
-        if (sequenceConnectorEnd(parts, i) !== undefined || measuredCadenceListedAt(i)) sequenceStops[i] = 1;
+      // Use the registered prefix already selected for the lexical head.
+      // A procedure keeps its normal coordinated object reading. A limit
+      // with a measured argument may coordinate two quantities.
+      let prohibitionHead = -1, hasQuantity = false;
+      for (let i = 0; i < parts.length; i++) {
+        const head = heads[i];
+        if (head && head.actionStart !== prohibitionHead) {
+          // Only a coordinated bare predicate shares this boundary.
+          // A procedure with an overt complement selects its own object.
+          const shared = prohibitionHead >= 0 && !hasQuantity && !head.prefix &&
+            ACTION_COORDINATION_CONNECTORS.has(key(parts[i - 1])) &&
+            (parts[head.argumentStart]?.original === "," ||
+              coordinationConnectorKind(key(parts[head.argumentStart])) !== "unknown");
+          prohibitionHead = shared || head.prefix?.polarity === AdvicePolarity.Negate ||
+            head.match.definition.semanticClass === "avoidance" ? head.actionStart : -1;
+          hasQuantity = false;
+        }
+        if (sequenceConnectorEnd(parts, i) !== undefined ||
+            prohibitionHead >= 0 && measuredCadenceListedAt(i, hasQuantity)) sequenceStops[i] = 1;
+        if (prohibitionHead < 0) continue;
+        if (sequenceStops[i] || /^[,;.!?:]$/u.test(parts[i].original)) prohibitionHead = -1;
+        else if (parts[i].kind === "NUMBER" || parts[i].kind === "NUMBER_RANGE") hasQuantity = true;
+      }
     }
     let next = parts.length;
     boundaries[next] = next;

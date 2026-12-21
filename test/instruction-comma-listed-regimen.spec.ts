@@ -31,6 +31,31 @@ describe("a comma-listed measured cadence after an instruction", () => {
     expect(leftover).toMatch(/2 (tab|เม็ด)/);
   });
 
+  it.each([
+    "1 tab bid, shake well, 2 tab daily",
+    "1 tab bid, shake well, and 2 tab daily",
+    "1 tab bid, shake well and 2 tab daily",
+    "1 tab bid, shake well, or 2 tab daily",
+    "1 tab bid, shake well or 2 tab daily"
+  ])("keeps the first dose without throwing after a procedure: %s", input => {
+    const result = parseSig(input);
+    expect(result.count).toBe(1);
+    expect(result.fhir[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(result.fhir[0].timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+    expect(result.meta.canonical.course?.instruction).toBe(input);
+    expect(result.meta.leftoverText).toContain("2 tab daily");
+  });
+
+  it("keeps both bare prohibited actions separate from the following regimen", () => {
+    const result = parseSig("1 tab bid, do not crush or chew and 2 tab daily");
+    const graph = result.meta.canonical.course?.stages[0].administrations[0].syntax?.instructionGraph;
+    expect(graph?.actions.map(a => [a.predicate.lemma, a.polarity])).toEqual([
+      ["crush", "negate"], ["chew", "negate"]
+    ]);
+    expect(result.meta.leftoverText).toContain("2 tab daily");
+    expect(result.fhir[0].timing?.repeat?.frequency).toBe(2);
+  });
+
   it("keeps two quantities of one limit in its instruction", () => {
     const { advice, leftover } = actions("1 tab bid, do not take 4 tab daily and 2 tab daily");
     expect(advice + leftover).toContain("2 tab daily");
