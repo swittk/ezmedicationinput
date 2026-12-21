@@ -14799,6 +14799,46 @@ function locallyNamedWeekdays(member: HpsgUtteranceMember): boolean {
     (c.value.dayOfWeek?.indexOf(day) ?? -1) >= 0 && span.start <= c.sourceRange.start && c.sourceRange.end <= span.end));
 }
 
+/** The independently grounded medication and the complete quantity ceiling
+ * are original daughters. Keep the selected amount, route and safety source
+ * in their own sentence rather than reopening every pair of sentences. */
+function groundedMeasuredLimit(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number) {
+  const method = sole(starts[start], sign => sign.type === "method-sign" && !!sign.synsem.head.method);
+  const frame = method?.synsem.valence.instructionActions?.[0];
+  if (!method || !frame || frame.polarity || frame.modality || method.span.end >= end) return;
+  const amount = sole(starts[method.span.end], sign => {
+    const binding = sign.synsem.head.dose?.actionBinding;
+    return !!binding && selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(frame) &&
+      binding.argument.role === AdviceArgumentRole.Amount;
+  });
+  const argument = amount?.synsem.head.dose?.actionBinding?.argument;
+  if (!amount || !argument || amount.span.end >= end) return;
+  const tail = end === context.limit && starts[end - 1]?.length === 1 ? starts[end - 1]![0].sign : undefined;
+  const terminal = tail && tail.span.end === end && terminalDelimiter(tail) ? tail : undefined;
+  const through = terminal?.span.start ?? end;
+  let result: HpsgSign | undefined;
+  const receive = (at: number, route?: HpsgSign) => {
+    const limit = sole(starts[at], sign => sign.type === "schedule-sign" && sign.span.end === through &&
+      !!sign.synsem.head.schedule?.maxDosePerPeriod?.length);
+    if (!limit) return true;
+    let measured = registeredNativeDaughter(UNIFY_ADJACENT, context, method, amount);
+    if (measured && route) measured = registeredNativeDaughter(UNIFY_ADJACENT, context, measured, route);
+    const local = measured && registeredNativeDaughter(UNIFY_ADJACENT, context, measured, limit);
+    if (!local || local.span.start !== start || local.span.end !== through ||
+        local.consumedTokenIndices.length !== through - start || local.warnings?.length ||
+        local.synsem.head.dose?.actionBinding?.argument !== argument ||
+        !equalStructuredValues(local.synsem.head.schedule?.maxDosePerPeriod, limit.synsem.head.schedule!.maxDosePerPeriod) ||
+        route && local.synsem.head.route?.code !== route.synsem.head.route?.code) return true;
+    if (result && !equalSynsemMeaning(result.synsem, local.synsem)) return false;
+    result = local;
+    return true;
+  };
+  if (!receive(amount.span.end)) return;
+  for (const { sign: route } of starts[amount.span.end] ?? [])
+    if (route?.type === "route-sign" && route.span.end < through && !receive(route.span.end, route)) return;
+  return terminal && result ? registeredNativeDaughter(UTTERANCE_RULE, context, result, terminal) : result;
+}
+
 /** Complete all independently grounded operands through their own
  * native rules; do not use a partial local proof to narrow the chart. */
 function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBoundaries) {
@@ -14828,6 +14868,7 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
   for (let i = 0; i <= stops.length; i++) {
     const end = stops[i] ?? limit;
     let local = measuredPhaseDomains({ ...context, limit: end }, starts, UTTERANCE_RULE, UNIFY_ADJACENT, start)?.product;
+    if (!local && boundaries && !context.clinicalCache.explicitPhaseSequence) local = groundedMeasuredLimit(context, starts, start, end);
     if (!local && boundaries && notes?.size === boundaries.length + 1 && !context.clinicalCache.explicitPhaseSequence) {
       const note = notes.get(start);
       if (note?.span.end === end) local = note;

@@ -10988,10 +10988,20 @@ export function instructionActionLexicalCandidates(
           !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate &&
           parts[index - 1].original === "," && MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(key(parts[index]))) {
         const limit = maximumConstituentAt({ tokens: parts, options, limit: end }, index);
-        if (limit && !limit.comparative && (limit.kind !== "quantity" || !limit.rateDenominator) &&
+        if (limit && (limit.kind !== "quantity" || !limit.rateDenominator) &&
             limit.tokens[limit.tokens.length - 1].sourceEnd === parts[end - 1].sourceEnd) {
           const stop = index - 1;
-          const local = closedMeasuredTimePrefix(stop, stop);
+          // A standalone quantity ceiling owns the period selected by
+          // its governor. The original Amount and its own registered Route
+          // end before that governor; the Action cannot borrow its duration.
+          if (limit.kind === "quantity" && !prefix) {
+            const route = stop > primaryAmount.end && routeEndAt?.(primaryAmount.end, false);
+            if (stop === primaryAmount.end || route === stop || route === index) {
+              end = stop;
+              break;
+            }
+          }
+          const local = !limit.comparative && closedMeasuredTimePrefix(stop, stop);
           if (local) {
             completedValence = local;
             end = stop;
