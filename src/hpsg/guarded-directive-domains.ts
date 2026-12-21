@@ -1425,6 +1425,7 @@ function compoundEventDemand(context: HpsgClauseContext, boundary: number,
 }
 
 interface LocalArgumentPort {
+  readonly governedObject?: TextRange;
   readonly activity?: AdviceArgument;
   readonly mode: "required" | "available" | "operand" | "attached";
   readonly role: AdviceArgumentRole;
@@ -1453,6 +1454,7 @@ function localDeclaredArgumentAt(owner: AdviceFrame, start: number): AdviceFrame
 function withLocalArgumentPort(source: ScalarUnificationConstraint, port: LocalArgumentPort): ScalarUnificationConstraint {
   const key = source.key + "|local-argument:" + port.mode + ":" + port.role + ":" +
     port.owner.start + ":" + port.owner.end + ":" + port.argument.start + ":" + port.argument.end +
+    (port.governedObject ? ":object:" + port.governedObject.start + ":" + port.governedObject.end : "") +
     (port.activity ? ":activity:" + port.activity.relation + ":" + port.activity.span!.start : "");
   return { ...source, localArgument: port, key, countFreeKey: key };
 }
@@ -1534,6 +1536,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
     readonly actions: number;
     readonly schedule: boolean;
   };
+  readonly governedOpaque?: TextRange;
   readonly governedActivity?: { readonly stage: "operand" | "selected"; readonly actions: number };
   readonly measuredHandlingAdvice?: true;
   readonly localArgument?: LocalArgumentPort;
@@ -2916,6 +2919,17 @@ export function mannerBeforeSelectedSite(owner: AdviceFrame, site?: TextRange): 
   return manner;
 }
 
+/** The original unmeasured Method owns its Manner and a provisional
+ * opaque Object. Only an Event containing this exact nominal can
+ * replace the Object with its full governed Activity. */
+export function mannerGovernedObject(frame: AdviceFrame): TextRange | undefined {
+  if (frame.args.length !== 2 || frame.force !== AdviceForce.Sequence || frame.polarity || frame.modality) return;
+  const [manner, tail] = frame.args;
+  if (manner.role === AdviceArgumentRole.Manner && manner.span && tail.role === AdviceArgumentRole.Object &&
+      tail.relation === AdviceRelation.Without && !tail.coding && !tail.codings?.length && !tail.conceptId &&
+      !tail.quantity && tail.span && tail.span.start >= manner.span.end && tail.span.end === frame.span.end) return tail.span;
+}
+
 /** A registered Method can select a Manner without a Dose. Its exact
  * daughter discharges that argument and leaves any Site and Time open. */
 function unmeasuredMethodMannerPort(sign: HpsgSign, context?: HpsgClauseContext): LocalArgumentPort | undefined {
@@ -2923,10 +2937,11 @@ function unmeasuredMethodMannerPort(sign: HpsgSign, context?: HpsgClauseContext)
   const actions = valence.instructionActions;
   if (head.dose || head.schedule || method?.headClass !== "administration" ||
       !method.procedureHead && (!method.verb || method.doseReference) || !method.sourceRange || actions?.length !== 1) return;
-  const frame = actions[0], arg = frame.args.length === 1 ? frame.args[0] : mannerBeforeSelectedSite(frame);
+  const frame = actions[0], first = frame.args[0], governedObject = mannerGovernedObject(frame);
+  const arg = frame.args.length === 1 || governedObject ? first : mannerBeforeSelectedSite(frame);
   // An initial Method can close its selected Manner and Site before a
   // separator. A contiguous following cadence belongs to the application.
-  if (arg && frame.args.length > 1 && !sign.span.start) {
+  if (arg && !governedObject && frame.args.length > 1 && !sign.span.start) {
     if (!context) return;
     const end = tokenBoundaryAtOrAfter(context.tokens, "sourceStart", frame.span.end, sign.span.end);
     if (end >= context.limit || context.tokens[end].kind !== LexKind.Separator) return;
@@ -2938,12 +2953,12 @@ function unmeasuredMethodMannerPort(sign: HpsgSign, context?: HpsgClauseContext)
       !selectedActionOwnsMethod(frame, method)) return;
   if (context?.tokens[sign.span.end]?.sourceStart === span.start &&
       method.sourceRange.end === sign.tokens[sign.tokens.length - 1].sourceEnd)
-    return { mode: "required", role: arg.role, owner: frame.span, argument: span };
+    return { mode: "required", role: arg.role, owner: frame.span, argument: span, governedObject };
   const rows = valence.instructionManners;
   if (rows?.length === 1 && rows[0].argument === arg &&
       selectedActionOrigin(rows[0].frame) === selectedActionOrigin(frame) &&
       span.end === sign.tokens[sign.tokens.length - 1].sourceEnd)
-    return { mode: "attached", role: arg.role, owner: frame.span, argument: span };
+    return { mode: "attached", role: arg.role, owner: frame.span, argument: span, governedObject };
 }
 
 function siteAmountHead(action: AdviceFrame): AdviceFrame | undefined {
@@ -5710,9 +5725,9 @@ function measuredActionWithIndependentAdvice(a: IndependentActionInput, b: Indep
   }
 }
 
-function governedActivityReceiver(value: ScalarConstraintFields): boolean {
+function governedActivityReceiver(value: ScalarConstraintFields, ownedPrefix = false): boolean {
   return value.members === 1 && value.scopeOwner && value.pendingStart === undefined &&
-    value.pendingEnd === undefined && !value.governedActivity && !value.preparationBinding &&
+    (value.pendingEnd === undefined || ownedPrefix) && !value.governedActivity && !value.preparationBinding &&
     (value.directiveScope === "target" && value.signedNegative ||
       !value.directiveScope && !value.signedNegative && (!!(value.traits & SIGN_TRAIT_BITS.dose) ||
         value.localArgument?.mode === "attached" && value.localArgument.role === AdviceArgumentRole.Manner));
@@ -5906,16 +5921,20 @@ function composeScalarConstraintFields(
     const key = result.key + "|bound-measured-relative-activity";
     return { ...result, key, countFreeKey: key, measuredRelativeActivity: true };
   }
-  if (right.governedActivity?.stage === "operand") {
-    if (!governedActivityReceiver(left)) return;
+  const governed = left.localArgument?.mode === "attached" && left.localArgument.governedObject;
+  const opaque = governed && left.pendingEnd === governed.end && right.governedOpaque &&
+    right.governedOpaque.start === governed.start && right.governedOpaque.end === governed.end;
+  if (opaque || right.governedActivity?.stage === "operand") {
+    if (!governedActivityReceiver(left, !!opaque)) return;
     const selected = selectSchema(left.traits, right.traits, undefined, undefined, false);
     if (selected?.construction.operation !== "unify" || selected.construction.kind !== "head-adjunct" ||
         selected.construction.headSide !== "left") return;
     const value = scalarConstraint(selected, left.traits, left.route, left.schedule, left.prn, left.cycle,
       left.clause, left.members, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false,
       undefined, undefined, left.directiveScope, left.signedNegative);
-    const key = value.key + "|selected-activity:" + right.governedActivity.actions;
-    const result: ScalarUnificationConstraint = { ...value, governedActivity: { stage: "selected", actions: right.governedActivity.actions }, key, countFreeKey: key };
+    const actions = right.governedActivity?.actions ?? 0;
+    const key = value.key + "|selected-activity:" + actions;
+    const result: ScalarUnificationConstraint = { ...value, governedActivity: { stage: "selected", actions }, key, countFreeKey: key };
     return left.localArgument?.mode === "attached" && left.localArgument.role === AdviceArgumentRole.Manner
       ? withLocalArgumentPort(result, left.localArgument) : result;
   }
@@ -6605,6 +6624,17 @@ function closedInstructionOperand(sign: HpsgSign, context?: HpsgClauseContext): 
   const body = scalarConstraint(sign.type, signTraits(sign), false, false, false, false, sign.synsem.cont.clauseKind,
     0, owned, true, sign.tokens.length, false);
   const key = body.key + "|closed-instruction-adjunct";
+  const first = event.daughters[0].nominal, argument = event.arguments?.[0];
+  if (event.kind === "coordination" && first.kind === "opaque" && argument?.role === AdviceArgumentRole.Activity &&
+      argument.relation === AdviceRelation.Without && argument.span && event.arguments!.length === 1 &&
+      event.daughters.every(d => d.relation === AdviceRelation.Without)) {
+    const start = sign.tokens[first.start - sign.span.start].sourceStart;
+    const end = sign.tokens[first.end - sign.span.start - 1].sourceEnd;
+    if (start === argument.span.start && end < argument.span.end) {
+      const exact = key + "|opaque-governed:" + start + ":" + end;
+      return { ...body, closedInstructionAdjunct: "event", governedOpaque: { start, end }, key: exact, countFreeKey: exact };
+    }
+  }
   return { ...body, closedInstructionAdjunct: "event", key, countFreeKey: key };
 }
 

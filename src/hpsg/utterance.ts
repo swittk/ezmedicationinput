@@ -12346,6 +12346,23 @@ function localMethodManner(b: HpsgSynsem, scheduled = false) {
   return manner;
 }
 
+/** A complete registered handling instruction; its Activity was selected
+ * by the original Method, not inferred from the lexical prefix. */
+export function governedMannerOccurrence(sign: HpsgSign): AdviceFrame | undefined {
+  const { valence, cont } = sign.synsem, manner = valence.instructionManners?.[0];
+  if (!manner || valence.instructionManners!.length !== 1 || valence.instructionActions?.length !== 1) return;
+  const owner = valence.instructionActions[0];
+  const event = cont.eventSelections?.length === 1 && cont.eventSelections[0], end = sign.tokens[sign.tokens.length - 1].sourceEnd;
+  if (owner.args.length !== 2 || owner.args[0] !== manner.argument || owner.force !== AdviceForce.Sequence || owner.modality || owner.polarity ||
+      !event || event.owner !== owner || event.representation !== "instruction" || !event.instruction || event.timing ||
+      event.arguments?.length !== 1 || event.arguments[0] !== owner.args[1]) return;
+  const activity = owner.args[1];
+  if (activity.role === AdviceArgumentRole.Activity && activity.relation === AdviceRelation.Without &&
+      !activity.coding && !activity.quantity && activity.span?.end === end && event.source.end === end &&
+      owner.span.end === end && manner.argument.span && manner.argument.span.end <= event.source.start)
+    return owner;
+}
+
 /** A registered manner row may select other governed instruction Actions.
  * All its occurrences must be owned by this authored row. This is an
  * administration instruction, not a second dose or new administration Method. */
@@ -12357,18 +12374,19 @@ function localMannerAdvice(sign: HpsgSign): boolean {
       !rows?.length) return false;
   const marked = sign.construction?.kind === "head-marker" && sign.type === "utterance-adjunct-phrase";
   const owner = actions[0], manner = methods[0], end = sign.tokens[sign.tokens.length - 1].sourceEnd;
+  const governed = governedMannerOccurrence(sign);
   if (owner.force !== AdviceForce.Sequence || owner.polarity || owner.modality || !selectedActionOwnsMethod(owner, method) ||
-      owner.span.start !== sign.tokens[marked ? 1 : 0]?.sourceStart || owner.args.length !== 1 ||
+      owner.span.start !== sign.tokens[marked ? 1 : 0]?.sourceStart || !governed && owner.args.length !== 1 ||
       owner.args[0] !== manner.argument || selectedActionOrigin(owner) !== selectedActionOrigin(manner.frame) ||
-      manner.argument.role !== AdviceArgumentRole.Manner || manner.argument.span?.end !== owner.span.end ||
+      manner.argument.role !== AdviceArgumentRole.Manner || !governed && manner.argument.span?.end !== owner.span.end ||
       !selectedDirectiveClosure(sign).closed) return false;
   let index = 0;
   for (const instruction of rows) {
     if (instruction.attachment !== "administration" || !instruction.frames?.length) return false;
     for (const row of instruction.frames) {
-      const frame = actions[index];
+      const frame = actions[index], rowEnd = !index && governed ? manner.argument.span?.end : frame?.span.end;
       if (!frame || selectedActionOrigin(frame) !== selectedActionOrigin(row) ||
-          frame.span.end !== row.span.end || frame.span.end > end) return false;
+          row.span.end !== rowEnd || frame.span.end > end) return false;
       if (index++ === 0) {
         // The original lexical instruction may start on the Manner itself.
         if (row !== frame && !(instruction === manner.instruction && row.args.length === 1 &&

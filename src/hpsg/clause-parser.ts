@@ -22,7 +22,7 @@ import { complementaryAdministrationFlow, procedureSequencePayload, type Procedu
   type ProcedureMethodInputSource, type BoundProcedureMethodSource, type ProcedureEventInputSource, type BoundProcedureEventSource } from "./unification";
 import { ownsAdministrationNote, scalarMealStateAdvice, procedureEventInputConstraint, type IndependentActionConstraint,
   type PreparedTransferConstraint, type ProcedureEventInputConstraint,
-  type ImplicitThenConstraint, type PredicateBoundaryConstraint, type PreparedConjunctionConstraint, type ScalarUnificationConstraint, type ScalarScopeConstraint, positionedWithholdRenderingWitness, selectedEventTimeIdentity, timeArgumentIdentity, hasSelectedQualifiedProduct, qualifiedMaterialManner, selectedLocalArgumentOperand, closedInstructionEvent, scalarScopeReceivingRoles, scalarUnificationConstraint, scopePredicateConstraint, scopedLocalCoverage } from "./guarded-directive-domains";
+  type ImplicitThenConstraint, type PredicateBoundaryConstraint, type PreparedConjunctionConstraint, type ScalarUnificationConstraint, type ScalarScopeConstraint, positionedWithholdRenderingWitness, selectedEventTimeIdentity, timeArgumentIdentity, hasSelectedQualifiedProduct, mannerGovernedObject, qualifiedMaterialManner, selectedLocalArgumentOperand, closedInstructionEvent, scalarScopeReceivingRoles, scalarUnificationConstraint, scopePredicateConstraint, scopedLocalCoverage } from "./guarded-directive-domains";
 import type { HpsgMotherAcceptance, HpsgNativePayload, HpsgDaughterPorts, HpsgPhraseRule } from "./signature";
 import { evidenceLength, evidenceAt } from "./evidence-history";
 import { canonicalSource, foldPhaseRow, JoinedVector, nativeSourceIdentity, nativeSourceMeaning, sourceFirst, sourceLast, SourceCursor, type PhaseList, type SourceVector } from "./source-history";
@@ -156,7 +156,7 @@ import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/a
 import { displacedEventConflict, closedPositionNeeds,
   completeLocalUtterance, indicatedAdministrationHead, postposedLimitObservation, closedScopedInstruction, terminalInstructionBody, independentInstructionOperand, regimenAdjustmentObservation, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner, refinesClosedScheduleEvidence,
   independentWarningAdvice, sourceClosedProcedure, independentWarnings, independentWarningRecipient, selectedTimeDaughter, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
-  sharedRecipientPosition, coordinatedPreparation, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardedMemberDomains, admittedMeasuredMembers, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
+  sharedRecipientPosition, coordinatedPreparation, governedMannerOccurrence, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardedMemberDomains, admittedMeasuredMembers, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
   beginsIndependentDirective, beginsMeasuredConjunct, closedSignedSentenceMember, frontedWarningRecipient, groundedSignedSentences, signedSentenceQualifier, certifyAuthoredText, postposedAuthoredText, authoredTextEndingAt, implicitSequenceDelimiter,
   selectedDetachedCourse, selectedCourseEventDaughters, markedCourseEventOperand, selectedCourseConditionDaughters, positionedCourseOperand, coursePositionOwner, scopedAdviceAttachment,
 } from "./utterance";
@@ -16107,6 +16107,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   const timeChoiceMarkers = new Map<number, LocalChoiceMarker>();
   let timeChoiceConjunctions: Map<number, LocalChoiceMarker> | undefined;
   type AnnexObservation =
+    | { readonly kind: "governed-manner"; readonly owner: AdviceFrame; readonly argument: AdviceArgument }
     | { readonly kind: "course"; readonly duration: TextRange }
     | { readonly kind: "guarded-advice"; readonly predicate: CanonicalInstructionCondition; readonly owner: AdviceFrame };
   type Annex = { readonly source: HpsgSign; readonly marked: HpsgSign; readonly observation: AnnexObservation;
@@ -16119,6 +16120,8 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   const positionedProofs = new Map<number, HpsgSign>();
   const dependentStarts = new Set<number>();
   function annexObservation(sign: HpsgSign): AnnexObservation | undefined {
+    const handling = governedMannerOccurrence(sign);
+    if (handling) return { kind: "governed-manner", owner: selectedActionOrigin(handling), argument: handling.args[1] };
     const duration = selectedDetachedCourse(sign, context);
     if (duration) return { kind: "course", duration };
     if (sign.synsem.nonlocal?.scopeRequirements?.length || scopedAdviceAttachment(sign) !== "independent") return;
@@ -16129,7 +16132,8 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       return { kind: "guarded-advice", predicate: condition.predicate, owner: selectedActionOrigin(frame) };
   }
   function sameAnnex(a: AnnexObservation, b?: AnnexObservation): boolean {
-    return a.kind === "course" ? b?.kind === "course" && a.duration.start === b.duration.start && a.duration.end === b.duration.end :
+    return a.kind === "governed-manner" ? b?.kind === a.kind && a.owner === b.owner && equalStructuredValues(a.argument, b.argument) :
+      a.kind === "course" ? b?.kind === "course" && a.duration.start === b.duration.start && a.duration.end === b.duration.end :
       b?.kind === "guarded-advice" && a.owner === b.owner && equalStructuredValues(a.predicate, b.predicate);
   }
   function detachedAnnex(marker: HpsgSign, sign: HpsgSign): Annex | undefined {
@@ -16154,6 +16158,38 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
         if (closed && !admit(closed, eventArgument)) return false;
       }
       return true;
+    }
+    // A Method and its original Manner can close over one coordinated
+    // argument. Ask the existing productions for every daughter; ambiguous
+    // or open competitors stay with the local chart.
+    function only(at: number, matches: (s: HpsgSign) => boolean): HpsgSign | undefined {
+      let found: HpsgSign | undefined;
+      for (const { sign } of starts[at] ?? []) if (sign && sign.span.end <= end && matches(sign)) {
+        if (found) return;
+        found = sign;
+      }
+      return found;
+    }
+    for (const { sign: head } of starts[start] ?? []) {
+      const frame = head?.synsem.valence.instructionActions?.[0];
+      if (!head?.synsem.head.method?.procedureHead || head.span.end >= end || !frame) continue;
+      const demand = mannerGovernedObject(frame);
+      if (!demand) continue;
+      const manner = only(head.span.end, s => !!s.synsem.valence.instructionManners?.length);
+      const method = manner && registeredNativeDaughter(UNIFY_ADJACENT, context, head, manner);
+      if (!method) continue;
+      const relation = only(method.span.end, s => s.synsem.cont.eventSyntax?.kind === "head");
+      const nominal = relation && only(relation.span.end, s => s.synsem.cont.eventSyntax?.kind === "nominal" &&
+        s.tokens[0].sourceStart === demand.start && s.tokens[s.tokens.length - 1].sourceEnd === demand.end);
+      let event = nominal && lexicalEventComplement(context, relation!, nominal);
+      while (event && event.span.end < end) {
+        const marker = only(event.span.end, s => s.synsem.cont.eventSyntax?.kind === "connector");
+        const body = marker && only(marker.span.end, s => !!s.synsem.valence.instructionActions?.length);
+        const tail = body && registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, marker!, body);
+        event = tail && registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, event, tail);
+      }
+      const selected = event?.span.end === end && registeredNativeDaughter(UNIFY_ADJACENT, context, method, event);
+      if (selected && governedMannerOccurrence(selected) && !admit(selected)) return;
     }
     for (const { sign } of starts[start] ?? []) {
       if (!sign || sign.span.end > end) continue;
@@ -17033,6 +17069,16 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
               if (!received) return;
             }
             return made;
+          } else if (expected.kind === "governed-manner") {
+            if (owner.head.schedule !== result.head.schedule && !equalStructuredValues(owner.head.schedule, result.head.schedule)) return;
+            const {owner: actionOwner, argument} = expected;
+            function received(synsem: HpsgSynsem): boolean {
+              for (const frame of synsem.valence.instructionActions ?? [])
+                if (selectedActionOrigin(frame) === actionOwner && frame.args.some(arg => equalStructuredValues(arg, argument))) return true;
+              return false;
+            }
+            if (received(result)) return made;
+            for (const adjunct of made.synsem.cont.utterance?.adjuncts ?? []) if (received(adjunct.synsem)) return made;
           } else {
             const { predicate, owner: actionOwner } = expected;
             function hasGuard(synsem: HpsgSynsem): boolean {
