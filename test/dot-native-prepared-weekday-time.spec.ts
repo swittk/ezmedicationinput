@@ -41,3 +41,30 @@ it("does not turn a signed consumer into a selected scheduled dose", () => {
     expect(row.schedule?.recurrence).toBeUndefined();
   }
 });
+
+it.each([
+  "on Tuesday and Thursday evenings",
+  "in the evening on Tuesday and Thursday"
+])("limits the original marked weekday exclusion to the selected prepared schedule %s", time => {
+  const input = "Dissolve 1 tablet in water, then drink " + time + ", hold the evening dose on Thursday.";
+  for (const view of roundTrips(input)) {
+    const rows = importCanonicalCourse(view).stages[0].administrations;
+    expect(rows).toHaveLength(1);
+    const [row] = rows;
+    expect(row.excludedWeekdays).toEqual(["thu"]);
+    expect(row.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(row.syntax?.instructionGraph?.actions.map(a => a.predicate.lemma)).toEqual(["dissolve", "drink", "hold"]);
+    expect(row.syntax?.instructionGraph?.primaryOwnership).toMatchObject({ dose: { actionIndex: 0 }, administrationActionIndex: 1 });
+    const from = "2027-01-04T00:00:00Z";
+    expect(nextDueDoses(view, { from, orderedAt: from, timeZone: "UTC", eventClock: { EVE: "18:00" }, limit: 2 }))
+      .toEqual(["2027-01-05T18:00:00+00:00", "2027-01-12T18:00:00+00:00"]);
+  }
+});
+
+it.each(["morning dose on Thursday", "evening dose on Friday"])(
+  "does not turn a nonmatching selector into an active exclusion: %s", hold => {
+    const parsed = parseSig("Dissolve 1 tablet in water, then drink on Tuesday and Thursday evenings, hold the " + hold + ".");
+    const rows = parsed.meta.canonical.course!.stages.flatMap(stage => stage.administrations);
+    expect(rows.every(row => !row.excludedWeekdays?.length)).toBe(true);
+  }
+);

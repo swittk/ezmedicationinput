@@ -9,7 +9,7 @@ import { nativeSourceMeaning, nativeSourceIdentity } from "./source-history";
 import { hasAdviceArgumentFacts, registeredMedicationMaterialReference } from "../advice";
 import { orderedRightOperands } from "./selected-operands";
 import { compileDaughterPlan } from "./daughter-relation";
-import { calendarPositions, composeCalendarPositions, governedWeekdays, governedWeekdayTimeOperand } from "./calendar-position-domains";
+import { calendarPositions, composeCalendarPositions, governedWeekdays, governedWeekdayOperand, governedWeekdayTimeOperand } from "./calendar-position-domains";
 import { EVENT_CONSTITUENT_PHRASE_RULE, isCalendarGovernor, selectedLeadingEventDisplacement } from "./event-constituents";
 import { selectedUnitPeriod } from "./quantity-lexicon";
 import { getMedicationInstructionAction, resolveMedicationInstructionAction } from "../instruction-action-terminology";
@@ -23,7 +23,8 @@ import { equalStructuredValues } from "../stable-structure";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, type AdviceFrame } from "../types";
 import { selectedMeasuredComplement, selectedTimeAction, selectActionArguments, publishSelectedActionOccurrences, unannotatedCoordinatedArgument, directIngestionObject, intrinsicActionDirective, selectedActionOwnsMethod, selectedPreparedUseImmediateArgument, selectedReciprocalPreparation, selectedSiteOwnerView, selectedLexicalActionDefinition, ownsProcedureSite } from "./action-binding";
 import { prepareInstructionCandidates } from "./procedural-context";
-import { selectedDirectiveClosure } from "./unification";
+import { selectedDirectiveClosure, selectsHoldCalendar } from "./unification";
+import { exactSourceTokenIndex } from "./source-ranges";
 import { frameActionDefinition } from "../instruction-graph-ownership";
 import type { HpsgClauseContext } from "./rule-context";
 import type { HpsgActiveConstraint, HpsgInstructionDirective, HpsgMotherAcceptance, HpsgPhraseRule, HpsgSign, HpsgSynsem, HpsgType } from "./signature";
@@ -2051,6 +2052,16 @@ function preparedIngestion(context: HpsgClauseContext, starts: Inventory,
           })) return;
     }
   }
+  const timeEnd = at;
+  let followingCalendar: HpsgSign | undefined;
+  if (first && members.length === 1 && consumer.args.length > 1 &&
+      consumer.args.every(a => a.role === AdviceArgumentRole.Time && !!a.span)) {
+    const closed = exactSourceTokenIndex(context.tokens, "ends", consumer.span.end) + 1;
+    if (closed > at && closed <= end) {
+      followingCalendar = governedWeekdayOperand(context, starts, at, closed, adjacent);
+      if (followingCalendar) at = followingCalendar.span.end;
+    }
+  }
   const duration = sole(starts[at], s => s.type === "schedule-sign" && !!s.synsem.head.schedule?.duration);
   const stop = duration?.span.end ?? at;
   const closing = stop < end ? sole(starts[stop], terminalDelimiter) : undefined;
@@ -2070,6 +2081,7 @@ function preparedIngestion(context: HpsgClauseContext, starts: Inventory,
   const times = duration ? [duration] : [];
   if (priorCadence) times.unshift(priorCadence);
   if (calendar) times.unshift(calendar);
+  if (followingCalendar) times.unshift(followingCalendar);
   const receipt: PreparedProcedureReceipt = { start, end, edge, preparer, consumer, binding, times,
     route: reference.synsem.head.route };
   const source = signedPreparation(context, starts, transfer, adjacent);
@@ -2091,6 +2103,7 @@ function preparedIngestion(context: HpsgClauseContext, starts: Inventory,
   let use = marked && (phrase ? combineAdjacent(reference, phrase) : reference);
   if (use && !overt && duration) use = combineAdjacent(use, duration);
   let full = marked && use && combineAdjacent(marked, use);
+  if (full && followingCalendar) full = combineAdjacent(full, followingCalendar);
   if (full && overt && duration) full = combineAdjacent(full, duration);
   const root = full && closing ? orderedRightOperands(utterance, context, "ordinal").combine(full, closing) : full;
   // The existing cadence advisory is carried with its actual source,
@@ -2112,11 +2125,11 @@ function preparedIngestion(context: HpsgClauseContext, starts: Inventory,
     if (!first) return (bareTimedRecipient && !!time && !time.when?.length && !time.timeOfDay?.length ||
         !time || !!duration && !time.when && !time.period && !time.frequency) && ownsPreparedProcedure(s, receipt);
     const recurrence = priorCadence?.synsem.head.schedule ?? first.synsem.head.schedule!;
-    const event = s.cont.eventSelections?.find(e => e.start === body && e.end === at &&
+    const event = s.cont.eventSelections?.find(e => e.start === body && e.end === timeEnd &&
       e.coordination === kind && e.owner && selectedActionOrigin(e.owner) === consumer);
     if (!time || time.period !== recurrence.period || time.periodUnit !== recurrence.periodUnit ||
         !time.sourceRanges?.some(r => r.start === context.tokens[body].sourceStart &&
-          r.end === context.tokens[at - 1].sourceEnd) ||
+          r.end === context.tokens[timeEnd - 1].sourceEnd) ||
         !event || event.daughters.length !== members.length) return false;
     const alternatives = kind === "disjunction";
     if ((alternatives ? time.eventAlternatives : time.when)?.length !== members.length) return false;
@@ -2130,6 +2143,53 @@ function preparedIngestion(context: HpsgClauseContext, starts: Inventory,
     return ownsPreparedProcedure(s, receipt);
   };
   if (owns(s)) return { root, owns, measured: undefined };
+}
+
+/** A completed prepared consumer can receive an original marked Calendar
+ * exclusion. The Hold is a distinct Action; neither its Day nor its
+ * condition may be taken as an unqualified recipient Time. */
+function preparedCalendarRestriction(context: HpsgClauseContext, starts: Inventory,
+  transfer: NonNullable<ReturnType<typeof preparedTransfer>>, adjacent: HpsgPhraseRule<HpsgClauseContext>,
+  utterance: HpsgPhraseRule<HpsgClauseContext>) {
+  const stop = exactSourceTokenIndex(context.tokens, "ends", transfer.consumer.span.end) + 1;
+  if (!stop || stop >= context.limit - 1) return;
+  const edge = sole(starts[stop], sign => terminalDelimiter(sign) && !!sign.synsem.cont.coordinationMarker?.implicit);
+  if (!edge) return;
+  const hold = withholdingHead(starts[edge.span.end]);
+  if (!hold || !selectsHoldCalendar(hold) || hold.warnings?.length) return;
+  const held = hold.synsem.valence.instructionWithholding![0];
+  if (!held.target.when?.length || held.target.dose || held.target.timeOfDay || held.target.clockLimit || held.target.site) return;
+  const days = governedWeekdays(starts, hold.span.end, context.limit);
+  if (!days) return;
+  const day = sole(starts[days.firstDay], candidate => candidate.span.end === days.last &&
+    candidate.synsem.head.schedule?.dayOfWeek?.length === 1);
+  const weekday = day?.synsem.head.schedule?.dayOfWeek?.[0];
+  if (!day || !weekday) return;
+  const closing = days.last < context.limit ? sole(starts[days.last], terminalDelimiter) : undefined;
+  if ((closing?.span.end ?? days.last) !== context.limit) return;
+  const prepared = preparedIngestion(context, starts, transfer, adjacent, utterance, stop);
+  const before = prepared?.root.synsem.head.schedule;
+  if (!prepared || before?.when?.length !== 1 || !before.dayOfWeek?.length ||
+      before.dayOfWeek.indexOf(weekday) < 0) return;
+  const calendar = orderedRightOperands(EVENT_CONSTITUENT_PHRASE_RULE, context, "ordinal").combine(days.governor, day);
+  const selected = calendar && orderedRightOperands(adjacent, context, "ordinal").combine(hold, calendar);
+  const attached = selected?.synsem.valence.instructionWithholding;
+  if (!selected || attached?.length !== 1 ||
+      selectedActionOrigin(attached[0].frame) !== selectedActionOrigin(held.frame)) return;
+  const marked = compileDaughterPlan(markedAdjunctRule(), context).combine(edge, selected, undefined, "port");
+  const join = orderedRightOperands(utterance, context, "ordinal").combine;
+  const joined = marked && join(prepared.root, marked);
+  const result = joined && closing ? join(joined, closing) : joined;
+  const u = result?.synsem.cont.utterance, actual = u?.members[0]?.synsem, binding = actual?.head.dose?.actionBinding;
+  if (!result || result.warnings?.length || result.consumedTokenIndices.length !== context.limit ||
+      !u || u.pending || u.members.length !== 1 || !actual || !binding?.administration ||
+      binding.argument !== transfer.binding.argument || selectedActionOrigin(binding.frame) !== transfer.preparer ||
+      selectedActionOrigin(binding.administration) !== transfer.consumer ||
+      actual.cont.clinicalAdjunct?.excludedWeekdays?.length !== 1 ||
+      actual.cont.clinicalAdjunct.excludedWeekdays[0] !== weekday ||
+      actual.valence.instructionActions?.length !== 3 ||
+      selectedActionOrigin(actual.valence.instructionActions[2]) !== selectedActionOrigin(held.frame)) return;
+  return result;
 }
 
 /** The preparer supplies a measured Amount. An administration may select
@@ -2474,6 +2534,8 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
             part.owns(u ? u.members[0].synsem : finished.synsem)) return finished;
       }
     }
+    const restricted = preparedCalendarRestriction(context, starts, initial, adjacent, utterance);
+    if (restricted) return restricted;
     const choice = preparedTimeChoice(context, starts, initial, adjacent, utterance);
     if (choice) return choice;
     const modified = preparedRecipientModifiers(context, starts, initial);
