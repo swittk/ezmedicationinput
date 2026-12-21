@@ -21,10 +21,10 @@ import { completeClosedNativeProduct, joinIndependentOperands, joinLinkedOperand
 import { equalSynsemMeaning } from "./native-relation-admission";
 import { equalStructuredValues } from "../stable-structure";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, type AdviceFrame } from "../types";
-import { selectedMeasuredComplement, selectedTimeAction, selectActionArguments, publishSelectedActionOccurrences, unannotatedCoordinatedArgument, directIngestionObject, intrinsicActionDirective, selectedActionOwnsMethod } from "./action-binding";
+import { selectedMeasuredComplement, selectedTimeAction, selectActionArguments, publishSelectedActionOccurrences, unannotatedCoordinatedArgument, directIngestionObject, intrinsicActionDirective, selectedActionOwnsMethod, selectedPreparedUseImmediateArgument } from "./action-binding";
 import { prepareInstructionCandidates } from "./procedural-context";
 import { selectedDirectiveClosure } from "./unification";
-import { argumentEventTiming, frameActionDefinition } from "../instruction-graph-ownership";
+import { frameActionDefinition } from "../instruction-graph-ownership";
 import type { HpsgClauseContext } from "./rule-context";
 import type { HpsgActiveConstraint, HpsgInstructionDirective, HpsgMotherAcceptance, HpsgPhraseRule, HpsgSign, HpsgSynsem, HpsgType } from "./signature";
 import { selectSchema, signTraits, SIGN_TRAIT_BITS } from "./constructions";
@@ -1259,19 +1259,12 @@ function ownsPreparedProcedure(sem: HpsgSynsem, receipt: PreparedProcedureReceip
 
 /** An authored Immediate can be relative to the preparation rather than
  * a second recurrence. Require its actual selected recipient argument. */
-function ownsPreparationImmediacy(time: HpsgSign, reading: HpsgSynsem, consumer: AdviceFrame): boolean {
-  const schedule = time.synsem.head.schedule, actual = reading.head.schedule;
+function ownsPreparationImmediacy(time: HpsgSign, reading: HpsgSynsem, consumer?: AdviceFrame): boolean {
+  const schedule = time.synsem.head.schedule;
   const source = schedule?.sourceRanges?.[0];
   if (schedule?.when?.length !== 1 || schedule.when[0] !== EventTiming.Immediate ||
-      schedule.sourceRanges?.length !== 1 || !source || !actual) return false;
-  let positioned = !!actual.timeOfDay?.length;
-  if (!positioned) for (const event of actual.when ?? [])
-    if (event !== EventTiming.Immediate) { positioned = true; break; }
-  if (!positioned) return false;
-  for (const arg of consumer.args)
-    if (arg.role === AdviceArgumentRole.Time && arg.span?.start === source.start && arg.span.end === source.end &&
-        argumentEventTiming(arg) === EventTiming.Immediate) return true;
-  return false;
+      schedule.sourceRanges?.length !== 1 || !source) return false;
+  return !!selectedPreparedUseImmediateArgument(reading.head.dose, consumer, source, false, reading.head.schedule);
 }
 
 function preparedTimeOperand(sign: HpsgSign): boolean {
@@ -1314,7 +1307,9 @@ function appendPreparedQualifiers(plan: ProcedurePartners, starts: Inventory,
       if (sign.span.end > end || sign !== need && (!preparedTimeOperand(sign) ||
           !schedule?.sourceRanges?.length || schedule.timingReference || schedule.eventAlternatives?.length)) continue;
       const next = plan.combine(local, sign);
-      if (!next || !(sign === need ? ownsSealedIndication(need, next.synsem) : ownsPreparedTiming(sign, next.synsem))) continue;
+      if (!next || !(sign === need ? ownsSealedIndication(need, next.synsem) :
+          ownsPreparedTiming(sign, next.synsem) ||
+          ownsPreparationImmediacy(sign, next.synsem, next.synsem.valence.instructionActions?.[1]))) continue;
       if (best && (best.span.end !== next.span.end || !equalSynsemMeaning(best.synsem, next.synsem))) return;
       if (!best || next.score > best.score) { best = next; selected = sign; }
     }
