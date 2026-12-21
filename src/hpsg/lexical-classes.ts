@@ -1542,8 +1542,10 @@ export function framedClockRangeAt<T extends LexToken>(
   const left = clockBoundaryAt(tokens, at, limit);
   if (!left) return;
   const seam = at + left.tokens.length;
-  if (seam >= limit || !source.clockWindowFrames.some(frame =>
-      frame[0] === head && frame[1] === normalizeTokenLower(tokens[seam]))) return;
+  if (seam >= limit) return;
+  const connector = normalizeTokenLower(tokens[seam]);
+  if (!source.clockWindowFrames.some(frame =>
+      frame[0] === head && (frame[1] === connector || RANGE_CONNECTORS.has(connector)))) return;
   const right = clockBoundaryAt(tokens, seam + 1, limit);
   if (right) return { left: intervalOpening(left, right), right, end: seam + 1 + right.tokens.length };
 }

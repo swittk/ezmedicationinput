@@ -392,7 +392,8 @@ export function incompleteClockRangeAt(
   const join = normalizeTokenLower(tokens[seam]);
   if (frame || !RANGE_CONNECTORS.has(join)) {
     if (!left || !lexicalVocabulary.clockWindowFrames.some(([head, link]) =>
-        link === join && head === normalizeTokenLower(tokens[left - 1]))) return;
+        head === normalizeTokenLower(tokens[left - 1]) &&
+        (link === join || RANGE_CONNECTORS.has(join)))) return;
   }
   let end = seam + 2;
   if (clock) {
