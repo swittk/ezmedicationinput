@@ -45,7 +45,7 @@ import { instructionOccurrenceSpan } from "./instruction-occurrences";
 import { unownedQuantifiedDirectionalEvent, alternateNegativeMealNominal, eventComplementCandidatesAt, eventConstituentLexicalRule, lexicalEventComplement, type HpsgEventSelection } from "./event-constituents";
 import { eventExpressionPartsAt, eventOffsetQuantityAt, licensesTrailingEventOffset, mealRelationFromToken, relatedEventTimingExpression } from "./event-lexicon";
 import { terminalClockStop, parseClockToken, coordinationConnectorKind, EVENT_OFFSET_UNRESOLVED_CONNECTORS, normalizeTokenLower, pairedDoseSiteMarker } from "./lexical-classes";
-import { closesCoordinatedIndication, pendingRepeatIndication, prnNominalOwnsOpaqueRange, prnAt, MEDICATION_PURPOSE_RULE } from "./rules/prn-rules";
+import { closesCoordinatedIndication, measuredRepeatEventContinuation, pendingRepeatIndication, prnNominalOwnsOpaqueRange, prnAt, MEDICATION_PURPOSE_RULE } from "./rules/prn-rules";
 import { hasIndependentEventTime, closedCadenceNominalEnd, closedClockChoiceOperand, cadenceBoundaryNominalAt, durationNominalAt, pendingOccurrenceExtent, boundedAuthoredActivity, relativeAdministrationIntervalSign, timeOfDayRule, weekdayNominalAt, closedWeekdayPositionTail } from "./rules/timing-rules";
 
 const trailingEventMeasures = new WeakMap<HpsgClauseContext, Map<number, number>>();
@@ -1627,7 +1627,10 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly repeatAlternative?: true;
   readonly repeatModifier?: number;
   /** Actual selected quantified Event can exactly close a Repeat's remaining Time. */
-  readonly measuredRepeatEvent?: TextRange;
+  readonly measuredRepeatEvent?: {
+    range: TextRange;
+    continuation: NonNullable<ReturnType<typeof measuredRepeatEventContinuation>>;
+  };
   readonly pendingRepeatEvent?: true;
   /** Original nominal selected by a governor or supplied by a measured, scheduled daughter. */
   readonly repeatNominal?: TextRange;
@@ -8177,9 +8180,10 @@ function countedRepeatComplement(action: AdviceFrame): number {
   return dependentRepeatLimit(last) ? RepeatFields.Count : 0;
 }
 
-function withMeasuredRepeatEvent(value: ScalarUnificationConstraint, range: TextRange): ScalarUnificationConstraint {
-  const key = value.key + "|measured-repeat-event:" + range.start + ":" + range.end;
-  return { ...value, measuredRepeatEvent: range, key, countFreeKey: key };
+function withMeasuredRepeatEvent(value: ScalarUnificationConstraint, range: TextRange,
+  continuation: NonNullable<ReturnType<typeof measuredRepeatEventContinuation>>): ScalarUnificationConstraint {
+  const key = value.key + "|measured-repeat-event:" + range.start + ":" + range.end + ":" + continuation;
+  return { ...value, measuredRepeatEvent: { range, continuation }, key, countFreeKey: key };
 }
 
 function repeatActionSource(sign: HpsgSign, context: HpsgClauseContext): ScalarUnificationConstraint | undefined {
@@ -8516,11 +8520,11 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
     !!fields && !(fields & ~(RepeatFields.Cadence | RepeatFields.Course | RepeatFields.Day | RepeatFields.Origin | RepeatFields.Event));
   const completeEvent = b.repeatModifier === RepeatFields.Event && !b.members &&
     (b.eventTail === "whole" || b.localProcedureActivity === "open");
-  const indicatedEvent = completeEvent && b.measuredRepeatEvent?.end === end;
-  const bareMeasuredEvent = indicatedEvent && a.repeatSlots !== undefined &&
+  const measuredEvent = completeEvent && b.measuredRepeatEvent?.range.end === end && b.measuredRepeatEvent.continuation;
+  const bareMeasuredEvent = measuredEvent === "indication" && a.repeatSlots !== undefined &&
     (a.repeatSlots & (RepeatFields.Bare | RepeatFields.Antecedent)) === (RepeatFields.Bare | RepeatFields.Antecedent);
   const pendingMeasuredEvent = a.kind === "scalar-unification" && a.pendingRepeatEvent;
-  if (pendingMeasuredEvent && (!indicatedEvent || a.pendingEnd !== end)) return;
+  if (pendingMeasuredEvent && (!measuredEvent || a.pendingEnd !== end)) return;
   const initial = !!a.repeatSlots && initialBareRepeat(a.repeatSlots) &&
     (fields === RepeatFields.Cadence && pendingRepeatIndication(context, rightEnd) ||
      fields === RepeatFields.Count && a.repeatSlots & RepeatFields.Need && a.repeatSlots & RepeatFields.Cadence);
@@ -8552,7 +8556,9 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
     // Once the actual nominal has selected its cadence, its quantity
     // still belongs to that Object; it is no longer another Amount port.
     const closedCadence = fields & RepeatFields.Cadence && a.repeatSlots & (RepeatFields.ScalarNominal | RepeatFields.OpenNominal);
-    const slots = (a.repeatSlots & ~(closedCadence ? RepeatFields.OpenAmount : 0)) | fields;
+    const closedNominalEvent = measuredEvent && measuredEvent !== "indication" &&
+      !!(a.repeatSlots & (RepeatFields.OpenNominal | RepeatFields.ScalarNominal | RepeatFields.MeasuredObject) || pendingMeasuredEvent);
+    const slots = (a.repeatSlots & ~(closedCadence || closedNominalEvent ? RepeatFields.OpenAmount : 0)) | fields;
     const bare = RepeatFields.Head | RepeatFields.Antecedent | RepeatFields.Bare | RepeatFields.Cadence;
     const closed = (terminal && slots === bare) || slots === (bare | RepeatFields.Count) ||
       slots === (bare | RepeatFields.Course) || slots === (bare | RepeatFields.PeriodLimit);
@@ -9114,9 +9120,9 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         (value.eventTail === "whole" || value.localProcedureActivity === "open") &&
         sign.synsem.cont.eventSelections?.length === 1 && fullUnownedEventTail(sign, context)) {
       const event = sign.synsem.cont.eventSelections[0];
-      const relative = unownedQuantifiedDirectionalEvent(event);
+      const continuation = unownedQuantifiedDirectionalEvent(event) && measuredRepeatEventContinuation(context, sign.span.end);
       const modifier = withRepeatModifier(value, RepeatFields.Event);
-      return relative && pendingRepeatIndication(context, sign.span.end) ? withMeasuredRepeatEvent(modifier, event.source) : modifier;
+      return continuation ? withMeasuredRepeatEvent(modifier, event.source, continuation) : modifier;
     }
     if (value?.kind === "scalar-unification") {
       const sequence = siteOnlySequenceReceipt(context, value, sign.span.start, sign.span.end);

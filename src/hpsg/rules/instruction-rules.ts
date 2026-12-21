@@ -24,7 +24,7 @@ import { isCadenceArgument, isLocalRepeatEvent } from "../cadence-argument";
 import { exactSourceTokenIndex } from "../source-ranges";
 import { countedProcedureObject, durationArgumentAt, nativeDeclaredMaterial, negativeLocativeAt, preposedActionDaughters, referenceClockNominal, repeatPositionTail } from "../../instruction-action-parser";
 import { actionArgumentsAt, soleActionArgumentOwner, selectedActionDose, selectedActionValenceAt, terminalPreparedUse, widerResultValence } from "../procedural-context";
-import { MEDICATION_PURPOSE_RULE, medicationPurposeEnd, pendingRepeatIndication, prnAt, prnNominalOwnsUnresolvedToken } from "./prn-rules";
+import { MEDICATION_PURPOSE_RULE, medicationPurposeEnd, measuredRepeatEventContinuation, prnAt, prnNominalOwnsUnresolvedToken } from "./prn-rules";
 import { directArticleSite, selectedAnchoredSites, bareSiteHasSign, siteModifierHasSign, siteRelativeHasSign, siteLexicalRule } from "./site-rules";
 import { isAccompanimentClauseBoundary, isExplicitPrnClauseLead } from "../../event-timing-expression";
 import { frameActionDefinition, isMedicationAdministrationAdvice } from "../../instruction-graph-ownership";
@@ -1370,7 +1370,7 @@ function indicatedMeasuredPosition(
 
 /** A provider's procedural Amount is its direct nominal, not a medication
  * Dose. Retain the actual selected prefix only if the remainder has a
- * registered measured Event and a following indication. */
+ * registered measured Event with a complete local continuation. */
 function measuredEventProcedureNominal(context: HpsgClauseContext, frame: AdviceFrame,
   headEnd: number): AdviceArgument | undefined {
   if (!affirmativeSequenceRepeat(frame)) return;
@@ -1378,7 +1378,7 @@ function measuredEventProcedureNominal(context: HpsgClauseContext, frame: Advice
   if (!span || span.start !== context.tokens[headEnd]?.sourceStart || span.end >= frame.span.end) return;
   const amountEnd = exactSourceTokenIndex(context.tokens, "ends", span.end) + 1;
   const eventEnd = exactSourceTokenIndex(context.tokens, "ends", frame.span.end) + 1;
-  if (amountEnd <= headEnd || eventEnd <= amountEnd || !pendingRepeatIndication(context, eventEnd)) return;
+  if (amountEnd <= headEnd || eventEnd <= amountEnd || !measuredRepeatEventContinuation(context, eventEnd)) return;
   for (const word of eventConstituentLexicalRule().match(context, amountEnd)) {
     if (word.synsem.cont.eventSyntax?.kind !== "measure") continue;
     const measureEnd = context.tokens[word.span.end - 1].sourceEnd;

@@ -1875,6 +1875,15 @@ export function pendingRepeatIndication(context: HpsgClauseContext, end: number)
   return end < context.limit && (!!intrinsicConditionMarkerAt(context, end) || !!prnAt(context, end).length);
 }
 
+/** How the measured Event can finish on the same Repeat. An arbitrary
+ * following modifier or other command is not a Repeat continuation. */
+export function measuredRepeatEventContinuation(context: HpsgClauseContext, end: number):
+  "indication" | "cadence" | "terminal" | undefined {
+  if (end === context.limit) return "terminal";
+  if (pendingRepeatIndication(context, end)) return "indication";
+  if (closedCadenceNominalEnd(context, end) === context.limit) return "cadence";
+}
+
 export function prnAt(context: HpsgClauseContext, start: number): HpsgSign[] {
   const cached = context.clinicalCache.prnLookahead?.byStart.get(start);
   if (cached) return cached;
