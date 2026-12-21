@@ -249,6 +249,31 @@ it.each([
 });
 
 it.each([
+  "1 tablet now or repeat every 6 hours as needed up to 3 times",
+  "1 เม็ดทันที หรือ กินซ้ำ ทุก 6 ชั่วโมง PRN ไม่เกิน 3 ครั้ง"
+])("keeps the terminal occurrence cap on the undosed Repeat alternative: %s", source => {
+  for (const view of views(source)) {
+    const [stage] = importCanonicalCourse(view).stages;
+    expect(stage.administrations).toHaveLength(2);
+    const [immediate, repeat] = stage.administrations;
+    expect(immediate.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(immediate.schedule?.recurrence?.countMax).toBeUndefined();
+    expect(repeat.amounts ?? []).toEqual([]);
+    expect(repeat.schedule?.recurrence?.countMax).toBe(3);
+    expect(repeat.syntax?.instructionGraph?.actions).toEqual([
+      expect.objectContaining({ predicate: expect.objectContaining({ semanticClass: "repeat" }),
+        args: [expect.objectContaining({ role: "time", coding: expect.objectContaining({ code: "Q6H" }) }),
+          expect.objectContaining({ role: "manner" })] }),
+    ]);
+    expect(immediate.choice?.groupId).toBe(repeat.choice?.groupId);
+    expect(immediate.choice?.branchId).not.toBe(repeat.choice?.branchId);
+    expect(() => nextDueDoses(view, query)).toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
+    expect(nextDueDoses(view, { ...query, alternativeChoices: { [immediate.choice!.groupId]: immediate.choice!.branchId } })).toEqual(first);
+    expect(nextDueDoses(view, { ...query, alternativeChoices: { [repeat.choice!.groupId]: repeat.choice!.branchId } })).toEqual([]);
+  }
+});
+
+it.each([
   { source: "1 tablet now, retake 2 tablets every 6 hours as needed", custom: true, total: 17 },
   { source: "1 tablet now and retake 2 tablets every 6 hours as needed", custom: true, total: 17 },
   { source: "1 tablet daily, repeat 2 tablets every 6 hours as needed", total: 18 }

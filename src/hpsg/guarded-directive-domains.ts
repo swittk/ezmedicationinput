@@ -49,7 +49,7 @@ import { unownedQuantifiedDirectionalEvent, alternateNegativeMealNominal, eventC
 import { eventExpressionPartsAt, eventOffsetQuantityAt, licensesTrailingEventOffset, mealRelationFromToken, relatedEventTimingExpression } from "./event-lexicon";
 import { terminalClockStop, parseClockToken, coordinationConnectorKind, EVENT_OFFSET_UNRESOLVED_CONNECTORS, normalizeTokenLower, pairedDoseSiteMarker } from "./lexical-classes";
 import { closesCoordinatedIndication, measuredRepeatEventContinuation, pendingRepeatIndication, prnNominalOwnsOpaqueRange, prnAt, MEDICATION_PURPOSE_RULE } from "./rules/prn-rules";
-import { hasIndependentEventTime, closedCadenceNominalEnd, closedClockChoiceOperand, cadenceBoundaryNominalAt, durationNominalAt, pendingOccurrenceExtent, boundedAuthoredActivity, relativeAdministrationIntervalSign, timeOfDayRule, weekdayNominalAt, closedWeekdayPositionTail } from "./rules/timing-rules";
+import { hasIndependentEventTime, authoredOccurrenceMaximumAt, closedCadenceNominalEnd, closedClockChoiceOperand, cadenceBoundaryNominalAt, durationNominalAt, pendingOccurrenceExtent, boundedAuthoredActivity, relativeAdministrationIntervalSign, timeOfDayRule, weekdayNominalAt, closedWeekdayPositionTail } from "./rules/timing-rules";
 
 const trailingEventMeasures = new WeakMap<HpsgClauseContext, Map<number, number>>();
 /** The published Time may preserve the Event nominal but omit its displacement.
@@ -9044,6 +9044,14 @@ function localRepeatClock(context: HpsgClauseContext, start: number): { end: num
   return selected;
 }
 
+/** The lexical maximum's exact endpoint leaves the existing Time+Need
+ * operand available before it. This does not select either attachment. */
+function terminalRepeatCount(context: HpsgClauseContext, at: number): boolean {
+  if (at >= context.limit) return false;
+  const cap = authoredOccurrenceMaximumAt(context, at);
+  return !!cap && !cap.period && cap.headStart + cap.tokens.length === context.limit;
+}
+
 function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, context: HpsgClauseContext, rightEnd: number, start?: number): ScalarUnificationConstraint | GuardedScalarConstraint | undefined {
   const end = context.tokens[rightEnd - 1].sourceEnd, terminal = rightEnd === context.limit;
   const fronted = a.kind === "scope-predicate";
@@ -9150,7 +9158,9 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
         a.clause, 1, a.owned + b.owned, false, a.sourceWidth + b.sourceWidth, false), slots, a.wholeModalRepeatObject);
   }
   const mannerTime = b.kind === "scalar-unification" && b.type === "clause-sign" && b.schedule && b.prn &&
-    !b.members && !b.directiveScope && terminal ? b.repeatModifier ?? 0 : 0;
+    !b.members && !b.directiveScope && (terminal || b.repeatModifier === RepeatFields.Cadence &&
+      slots === (RepeatFields.Head | RepeatFields.Bare | RepeatFields.FollowingChoice) &&
+      terminalRepeatCount(context, rightEnd)) ? b.repeatModifier ?? 0 : 0;
   const window = !!(mannerTime & RepeatFields.Origin) && !(mannerTime & ~repeatCourseWindow) &&
     (slots & (RepeatFields.Cadence | RepeatFields.Antecedent)) === (RepeatFields.Cadence | RepeatFields.Antecedent) &&
     slots & (RepeatFields.ScalarNominal | RepeatFields.OpenNominal);
@@ -11119,8 +11129,9 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
                 (end === context.limit && result.prn || !result.prn && pendingRepeatIndication(context, end)))
               return withRepeatModifier(result, parts);
           }
-          if (aWindow && !(aWindow & ~indicatedRepeatTiming) && !leftScalar.prn && end === context.limit &&
-              result.prn && rightScalar.procedureCadence === "manner")
+          if (aWindow && !(aWindow & ~indicatedRepeatTiming) && !leftScalar.prn &&
+              result.prn && rightScalar.procedureCadence === "manner" &&
+              (end === context.limit || aWindow === RepeatFields.Cadence && terminalRepeatCount(context, end)))
             return withRepeatModifier(result, aWindow);
         }
         if (result?.kind === "scalar-unification" && result.type === "clause-sign" && !result.members &&
