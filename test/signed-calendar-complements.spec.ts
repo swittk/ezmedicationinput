@@ -437,6 +437,41 @@ it("keeps each measured weekday paired with its own complete interval", () => {
   }
 });
 
+it("keeps a bare weekday before the measured warning's framed clock window in both languages", () => {
+  const english = "Take 1 tablet twice daily. Do not take 1 tablet ";
+  const thai = "รับประทาน 1 เม็ด วันละ 2 ครั้ง. ห้ามรับประทาน 1 เม็ด ";
+  for (const [source, locale, amount, weekday, range] of [
+    [english + "Mondays between 8 am and 10 am.", "en", "1 tablet", "Mondays", "between 8 am and 10 am"],
+    [english + "every Monday between 8 am and 10 am.", "en", "1 tablet", "every Monday", "between 8 am and 10 am"],
+    [english + "on Mondays between 8 am and 10 am.", "en", "1 tablet", "Mondays", "between 8 am and 10 am"],
+    [thai + "วันจันทร์ ระหว่าง 08:00 และ 10:00", "th", "1 เม็ด", "วันจันทร์", "ระหว่าง 08:00 และ 10:00"],
+    [thai + "ทุกวันจันทร์ ระหว่าง 08:00 และ 10:00", "th", "1 เม็ด", "ทุกวันจันทร์", "ระหว่าง 08:00 และ 10:00"],
+    [thai + "เวลาวันจันทร์ ระหว่าง 08:00 และ 10:00", "th", "1 เม็ด", "วันจันทร์", "ระหว่าง 08:00 และ 10:00"],
+    [thai + "ระหว่าง 08:00 และ 10:00 ทุกวันจันทร์", "th", "1 เม็ด", "ทุกวันจันทร์", "ระหว่าง 08:00 และ 10:00"]
+  ] as const) {
+    const parsed = parseSig(source, { locale });
+    expect(parsed.meta.leftoverText).toBeUndefined();
+    for (const input of views(parsed).map(view => JSON.parse(JSON.stringify(view)) as Input)) {
+      const [row] = importCanonicalCourse(input).stages[0].administrations;
+      expect(row.conditionTarget).toMatchObject({
+        dose: { value: 1, unit: "tab" }, excludedWeekdays: ["mon"],
+        clockWindow: { start: "08:00:00", end: "10:00:00", endInclusive: true }
+      });
+      expect(row.schedule?.recurrence?.frequency).toBe(2);
+      expect(row.schedule?.recurrence?.clockWindow).toBeUndefined();
+      expect(row.syntax?.instructionGraph?.actions).toMatchObject([{
+        polarity: "negate", args: [
+          { role: "amount", text: amount, quantity: { value: 1, unit: "tab" } },
+          { role: "time", relation: "on", text: weekday, normalized: "mon" },
+          { role: "time", text: range, normalized: "08:00–10:00" }
+        ]
+      }]);
+      expect(nextDueDoses(input, query)).toEqual(["2027-01-04T20:00:00+00:00", daily[1]]);
+      expect(calculateTotalUnits({ ...query, ...week, dosage: input }).totalUnits).toBe(13);
+    }
+  }
+});
+
 it("continues through each independently selected weekday window regardless of warning order", () => {
   const restrictions = [
     { day: "mon", start: "08:00:00", end: "10:00:00", text: "Do not take 1 tablet on Mondays between 8 am and 10 am." },

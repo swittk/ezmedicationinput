@@ -4714,15 +4714,16 @@ function boundedClockDoseNominal(
   const weekdayWindow = (at: number) => {
     const marker = actionArgumentRelation(key(parts[at]));
     const relation = marker === AdviceRelation.On || marker === AdviceRelation.In ? marker : undefined;
-    if (!relation) return;
-    const start = at + 1;
+    const start = relation ? at + 1 : at;
     const day = weekdayNominalAt({ tokens: parts, options, limit }, start);
     if (!day || day.alternative || day.end >= limit) return;
     const window = framedClockRangeAt(parts, day.end, limit);
     if (!window) return;
     const argument = timeArgumentFromParts(parts, start, day.end, input, true, options, true);
     if (argument?.role === AdviceArgumentRole.Time)
-      return { window, start: day.end, argument: { ...argument, relation, span: rangeFor(parts, start, day.end, offset) } };
+      return { window, start: day.end, argument: {
+        ...argument, relation: relation ?? AdviceRelation.On, span: rangeFor(parts, start, day.end, offset)
+      } };
   };
   const beforeWindow = !directWindow && measureEnd !== undefined && measureEnd < limit ? weekdayWindow(measureEnd) : undefined;
   const windowStart = beforeWindow?.start ?? measureEnd;

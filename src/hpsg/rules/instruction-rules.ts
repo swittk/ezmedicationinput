@@ -1834,9 +1834,21 @@ function matchProceduralActionAt(
           ? weekdayNominalAt({ tokens, options: context.options, limit: tokens.length }, nominalStart) : undefined;
         const bareDottedWeekday = !!bareDottedDays && !bareDottedDays.alternative &&
           tokens[bareDottedDays.end - 1]?.sourceEnd === argument.span!.end;
-        if (relation && (resolveActionRelationSurface(normalizeTokenLower(relation)) === argument.relation || bareDottedWeekday)) {
+        // A measured nominal already selected its following Clock Window.
+        // Its bare Day uses the registered Calendar relation without
+        // consuming the Amount's last token as an authored governor.
+        const lexicalRelation = relation && resolveActionRelationSurface(normalizeTokenLower(relation));
+        const bareWindowDays = argument.relation === AdviceRelation.On && !lexicalRelation && nominalStart >= 1 &&
+          withholdingDaughters.some(({ frame: owner, clockWindowRange }) => clockWindowRange &&
+            argument.span!.end <= clockWindowRange.start &&
+            owner.args.some(amount => amount.role === AdviceArgumentRole.Amount &&
+              amount.span?.end === relation.sourceEnd))
+          ? weekdayNominalAt({ tokens, options: context.options, limit: tokens.length }, nominalStart) : undefined;
+        const bareWeekday = bareDottedWeekday || !!bareWindowDays && !bareWindowDays.alternative &&
+          tokens[bareWindowDays.end - 1]?.sourceEnd === argument.span.end;
+        if (relation && (lexicalRelation === argument.relation || bareWeekday)) {
           if (withholdingDaughters.length && (preposedActionDaughters(frame)?.head.start ?? -1) >= relation.sourceEnd) continue;
-          let temporalStart = bareDottedWeekday ? nominalStart : nominalStart - 1;
+          let temporalStart = bareWeekday ? nominalStart : nominalStart - 1;
           // A measured relative event owns its quantity before the governor.
           // Leaving that prefix with a leading local Time hides the offset sign.
           if (argument.relation === AdviceRelation.Before || argument.relation === AdviceRelation.After) {
