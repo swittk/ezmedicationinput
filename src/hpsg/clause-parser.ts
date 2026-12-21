@@ -17638,16 +17638,28 @@ function witnessedMeasuredEventPositions(context: HpsgClauseContext, starts: Lex
         schedule?.durationUnit === duration.synsem.head.schedule?.durationUnit)
       return closedArgumentConstituents([bound], limit, starts);
   }
-  let posterior: HpsgSign | undefined;
+  let posterior: HpsgSign | undefined, occurrenceCount: HpsgSign | undefined;
   const plain = closedEventCoordination(scalarEventAt, context, starts, lo, hi, EVENT_CONSTITUENT_PHRASE_RULE, "conjunction", false,
     prefix ? undefined : after => {
-      let candidate: HpsgSign | undefined;
+      let candidate: HpsgSign | undefined, candidateCount = false;
       for (const { sign } of starts[after] ?? []) {
-        if (sign?.span.end !== hi || !positionedCadence(sign)) continue;
+        if (sign?.span.end !== hi) continue;
+        const { head, valence, cont } = sign.synsem, schedule = head.schedule;
+        const constraint = valence.temporal?.constraints?.[0];
+        const counted = sign.type === "schedule-sign" && !sign.warnings?.length &&
+          !sign.synsem.nonlocal?.scopeRequirements?.length && schedule?.count !== undefined &&
+          onlyPresentFields(head, ["schedule"]) && onlyPresentFields(schedule, ["count", "sourceRanges"]) &&
+          onlyPresentFields(valence, ["temporal"]) && !!valence.temporal &&
+          onlyPresentFields(valence.temporal, ["constraints"]) &&
+          valence.temporal.constraints?.length === 1 && constraint?.value === schedule &&
+          !constraint.owner && !constraint.selectedScope && onlyPresentFields(cont, ["clauseKind"]);
+        if (!positionedCadence(sign) && !counted) continue;
         if (candidate) return false;
         candidate = sign;
+        candidateCount = counted;
       }
-      posterior = candidate;
+      if (candidateCount) occurrenceCount = candidate;
+      else posterior = candidate;
       return !!candidate;
     }, prefix ? undefined : (sign, measure) => {
       const argument = sign.synsem.valence.nominalArgument, syntax = measure.synsem.cont.eventSyntax;
@@ -17657,12 +17669,20 @@ function witnessedMeasuredEventPositions(context: HpsgClauseContext, starts: Lex
         argument.quantity.value === syntax.quantity.value && argument.quantity.unit === syntax.quantity.unit &&
         procedureDurationTransportsOnly(context, base, sign);
     }, !prefix);
-  if (plain?.synsem.cont.eventSyntax?.kind !== "positions" || !prefix && !posterior) return;
+  const nominal = plain?.synsem.cont.eventSyntax;
+  // The original grouped Event already discharged Immediate on a
+  // specific named position. No extra independent cadence is needed
+  // to transport that proven displacement through its actual Amount.
+  const localImmediate = nominal?.kind === "positions" && nominal.shared.cont.eventSelections?.some(event =>
+    event.daughters.some(daughter => daughter.quantity?.minutes === 0 && daughter.immediateSource));
+  if (!plain || nominal?.kind !== "positions" || !prefix && !posterior && !localImmediate ||
+      occurrenceCount && !localImmediate) return;
   const argument = posterior ? registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, plain, posterior) : plain;
   if (argument?.synsem.cont.eventSyntax?.kind !== "positions") return;
   const positioned = registeredNativeDaughter(UTTERANCE_RULE, context, base, argument);
   const value = positioned?.synsem.cont.utterance, dose = base.synsem.head.dose;
-  if (!positioned || !value || value.pending || positioned.consumedTokenIndices.length !== hi || !dose) return;
+  const positionEnd = occurrenceCount?.span.start ?? hi;
+  if (!positioned || !value || value.pending || positioned.consumedTokenIndices.length !== positionEnd || !dose) return;
   const syntax = argument.synsem.cont.eventSyntax;
   const review = value.members.length === 1 && syntax.modifiers.length > 1 &&
     displacedEventConflict(value.members[0].synsem, syntax.shared);
@@ -17676,7 +17696,11 @@ function witnessedMeasuredEventPositions(context: HpsgClauseContext, starts: Lex
     if (member.choice || !schedule || !anchors?.length || local !== dose && (
         !local || !binding || !selected || selected.argument !== binding.argument ||
         !selectedActionDescendsFrom(selected.frame, binding.frame) ||
-        !equalStructuredValues({ ...local, actionBinding: { ...selected, frame: binding.frame } }, dose))) return;
+        !equalStructuredValues({ ...local, actionBinding: { ...selected, frame: binding.frame },
+          // Joining the other positions can publish this same Amount's
+          // previously implicit administration attachment.
+          ...(localImmediate && dose.attachmentClass === undefined && local.attachmentClass === "administration" ?
+            { attachmentClass: undefined } : {}) }, dose))) return;
     if (review) {
       if (schedule.offset !== undefined || !equalStructuredValues(anchors, syntax.shared.head.schedule?.when)) return;
       continue;
@@ -17691,6 +17715,16 @@ function witnessedMeasuredEventPositions(context: HpsgClauseContext, starts: Lex
     }
   }
   if (!review && position !== syntax.modifiers.length) return;
+  if (occurrenceCount) {
+    const bound = registeredNativeDaughter(UTTERANCE_RULE, context, positioned, occurrenceCount);
+    const rows = bound?.synsem.cont.utterance?.members;
+    const group = value.members[0]?.administrationGroup;
+    const count = occurrenceCount.synsem.head.schedule!.count;
+    if (!bound || !group || bound.consumedTokenIndices.length !== hi || rows?.length !== value.members.length ||
+        rows.some((row, i) => row.administrationGroup !== group || row.allowance?.count !== count ||
+          row.synsem.head.dose !== value.members[i].synsem.head.dose ||
+          !equalStructuredValues(row.synsem.cont.eventSelections, value.members[i].synsem.cont.eventSelections))) return;
+  }
   if (duration) {
     const bound = registeredNativeDaughter(UTTERANCE_RULE, context, positioned, duration);
     const rows = bound?.synsem.cont.utterance?.members, expected = duration.synsem.head.schedule!;
