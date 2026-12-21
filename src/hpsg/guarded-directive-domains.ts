@@ -1591,6 +1591,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly signedAlternative?: "governor" | "connector" | "list-connector" | "marked" | "right-marked" | "action" | "peer" | "explicit-peer" | "closed-action";
   readonly boundedEventMeasure?: BoundedEventMeasure;
   readonly localProcedureActivity?: "open" | "bound" | "marked";
+  readonly frontedLocalActivity?: true;
   readonly postposedMedicationAdvice?: "activity" | "duration" | "bound";
   readonly briefPhysicalRetention?: true;
   readonly preparationActivity?: "owner" | "operand";
@@ -4410,9 +4411,14 @@ function localProcedureActivity(sign: HpsgSign, context?: HpsgClauseContext): Sc
   const postposedMedicationAdvice = arguments_?.some(value => value.role === AdviceArgumentRole.Activity &&
     value.relation === AdviceRelation.After && value.conceptId === "medication-administration")
     ? "activity" as const : undefined;
+  const frontedLocalActivity = event.kind === "complement" && !!schedule && !!argument?.span &&
+    !!nominal.temporalActivity && !nominal.action && !nominal.actionSynsem && !event.daughters[0].quantity &&
+    !openNominal && !preparationActivity;
   const key = scalar.key + "|local-procedure-activity:" + event.daughters.length +
-    (openNominal ? ":open-material-nominal" : "") + (preparationActivity ? ":consumption" : "") + (postposedMedicationAdvice ? ":medication-reference" : "");
+    (openNominal ? ":open-material-nominal" : "") + (preparationActivity ? ":consumption" : "") +
+    (postposedMedicationAdvice ? ":medication-reference" : "") + (frontedLocalActivity ? ":fronted" : "");
   const activity = { ...scalar, key, countFreeKey: key, localProcedureActivity: "open" as const,
+    frontedLocalActivity: frontedLocalActivity ? true as const : undefined,
     preparationActivity, postposedMedicationAdvice, lexicalMaterialActivity: openNominal ? "open-nominal" as const : undefined };
   // One Event can be both procedure-local and a reference to another
   // source Action. Receiving the first role must not hide the second.
@@ -7689,6 +7695,16 @@ function receivesTimedProcedureActivity(value: ScalarConstraintFields): boolean 
     (value.procedureCadence === "bound" || value.procedureCadence === "owner" && value.directiveCoordination === "ancillary");
 }
 
+function receivesFrontedLocalActivity(value: ScalarConstraintFields): boolean {
+  return value.members === 1 && !value.schedule && !value.prn && !value.signedNegative && !value.directiveScope &&
+    !value.signedAlternative && !value.localProcedureActivity && !value.preparationBinding &&
+    value.pendingStart === undefined && value.pendingEnd === undefined &&
+    !(value.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS.marker | SIGN_TRAIT_BITS.marked)) &&
+    (value.followUp && value.directiveCoordination === "ancillary" ||
+      value.selectedProcedureSite === "closed" && !!value.siteBoundary && !value.siteBoundary.nonfinite &&
+      value.pendingProcedureAdjunctEnd === undefined);
+}
+
 function receivesSignedProcedureActivity(value: ScalarConstraintFields): boolean {
   return value.signedAlternative === "governor" || value.signedAlternative === "closed-action" ||
     value.displacedClock === "signed-recipient";
@@ -10090,6 +10106,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           !!(openAdjuncts & (ProhibitionSlot.Time | ProhibitionSlot.Need));
         const activityGovernor = governedActivityReceiver(state);
         const guardedSequel = guardedSequenceAdvice(state);
+        const forwards = state.kind === "scalar-unification" && state.frontedLocalActivity ? LocalProcedureActivityRole : 0;
+        const receivesFronted = state.kind === "scalar-unification" && receivesFrontedLocalActivity(state) ? LocalProcedureActivityRole : 0;
         const onsite = state.localSiteCoordination === "marked-successor" ? MeasuredSuccessor :
           state.localSiteCoordination || state.kind === "scalar-unification" && state.ownsProcedureActivities && !marked ||
           state.selectedProcedureSite === "closed" && state.siteBoundary?.cleansing &&
@@ -10113,7 +10131,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const qualitativePort = !state.qualitativeDoseInstruction ? 0 :
           markedQualitativeSequence(state) || markedQualitativeConjunct(state) ? MeasuredSuccessor :
           state.traits & SIGN_TRAIT_BITS.marked ? 0 : LocalMeasureDelimiter;
-        return { left: signedClock | (closedPostposedProhibition(state) ? ScheduledDirectiveRecipient : 0) | (guardedCalendarRecipient(state) ? DirectiveConjunctLeft : 0) | (measuredCalendarRecipient(state) ? ScheduledDirectiveRecipient | SequenceMarker : 0) |
+        return { left: forwards | signedClock | (closedPostposedProhibition(state) ? ScheduledDirectiveRecipient : 0) | (guardedCalendarRecipient(state) ? DirectiveConjunctLeft : 0) | (measuredCalendarRecipient(state) ? ScheduledDirectiveRecipient | SequenceMarker : 0) |
             (state.measuredProcedureStep === "activity" || independentMeasuredRecipient(state) ? MeasuredSuccessor : 0) | (state.signedAlternative === "connector" ? DirectiveMarkerFromRight : 0) | (temporalHead || state.calendarDay === "governed" ? PredicateBoundaryRole : 0) | (eventDelimiter ? LocalMeasureDelimiter : 0) | (state.materialValence ? 128 : 0) | onsite | appointment | indicatedLead | (state.displacedClock === "argument" ? PredicateBoundaryRole : state.displacedClock === "point" ? PredicateBoundaryRole | SignedTimeScopeRole : 0) |
             (receiving?.preparedNeedTarget ? PreparedNeedRole : 0) |
             (state.kind === "scalar-unification" ? signedMarkerRoles(state) : 0) |
@@ -10121,7 +10139,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             (activityGovernor ? GovernedActivityRole : 0) |
             (state.kind === "scalar-unification" && state.postposedLocalProcedureScopeTarget ? NativeScopeRole : 0) | scalar | sparse.left | (state.administrationMeasure === "local" ? LocalMeasureDelimiter : 0) | (state.localProcedureAnchor || state.preparationActivity === "owner" || receivesTimedProcedureActivity(state) || receivesSignedProcedureActivity(state) || state.localNominalWarning ? LocalProcedureActivityRole : 0) | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose || unscheduledRepeatAnchor(state) ? RepeatAnchor : 0) | ((state.members === 1 || !state.members && state.scopeOwner) && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? ScheduledDirectiveRecipient : 0) | (pendingTime || state.procedureCadence === "owner" || state.procedureCadence === "indicated" || state.procedureCadence === "bound" && (state.independentAdvice || state.followUp) || signedAfterRoute ? SignedTimeScopeRole : 0) | signedRoute |
             (plain ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : marked ? DirectiveConjunctRight : 0),
-          right: qualitativePort | signedClock | (state.postposedMedicationAdvice === "bound" ? 32 : 0) | (nestedWithholdingTarget(state) ? NativeScopeRole : 0) | (guardedMeasuredAlternative(state) ? DirectiveMarkerFromRight : 0) |
+          right: receivesFronted | qualitativePort | signedClock | (state.postposedMedicationAdvice === "bound" ? 32 : 0) | (nestedWithholdingTarget(state) ? NativeScopeRole : 0) | (guardedMeasuredAlternative(state) ? DirectiveMarkerFromRight : 0) |
             (state.signedAlternative === "connector" ? DirectiveMarkerFromLeft : 0) | (state.positionedWithholdTarget && !state.measuredWithholdTarget ||
               state.kind === "scalar-unification" && admissibleFrontedCalendarAction(state) ? SignedTimeScopeRole : 0) | (state.selectedMediumCadence || state.authoredProcedureWindow || markedSafetyOperand(state) || guardedSequel ? SequenceMarker : 0) | (state.sequencedDirective && state.sequencedDirective !== "trailing" ? ScheduledDirectiveRecipient | RepeatModifier : 0) | (markedAdvice ? 32 : 0) | scalar | sparse.right | (closedSignedConsequent(state) || closedWarningSequel(state) || guardedSequel || state.calendarHold === "direct-target" ? ScheduledDirectiveRecipient : 0) | (state.kind === "scalar-unification" && (receivesSharedSignedClock(state) || receivesProhibitionModifier(state) &&
             !((state.measuredProhibition ?? 0) & ProhibitionSlot.Time)) ? SignedTimeScopeRole : 0) | (independentMeasuredRecipient(state) || locatedBareMeasuredRecipient(state) ? MeasuredSuccessor : 0) | (state.administrationMeasure === "local" || boundProcedureAdvice(state) ||
@@ -10206,6 +10224,20 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
     classify(context, sign) { return input(context, sign); },
     compose(context, left, right, start, _split, end, packed) {
       const a = left as IndependentActionInput, b = right as IndependentActionInput;
+      // The actual right-hand advice owns this Activity; no clinical
+      // schedule or new medication is created by the fronted constituent.
+      if (a.kind === "scalar-unification" && a.frontedLocalActivity && b.kind === "scalar-unification" &&
+          receivesFrontedLocalActivity(b)) {
+        const schema = selectSchema(a.traits, b.traits, undefined, undefined, false);
+        if (schema?.construction.operation !== "unify" || schema.construction.kind !== "head-adjunct" ||
+            schema.construction.headSide !== "right") return;
+        const bound = scalarConstraint(schema, b.traits, b.route, false, false, false,
+          b.clause, 1, a.owned + b.owned, b.scopeOwner, end - start, false);
+        const key = bound.key + "|fronted-local-activity";
+        const local: ScalarUnificationConstraint = { ...bound, key, countFreeKey: key,
+          localProcedureActivity: "bound", ownsProcedureActivities: true };
+        return b.followUp ? retainIndependentAdvice(withDirectiveCoordination(local, "ancillary"), true) : local;
+      }
       if (a.kind === "scalar-unification" && a.objectClockRecipient === "open" && b.kind === "scalar-unification" && b.clockArgumentGroup) {
         const schema = selectSchema(a.traits, b.traits, undefined, undefined, false);
         if (schema?.construction.operation !== "unify" || schema.motherType !== "clause-sign") return;
