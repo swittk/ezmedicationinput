@@ -17948,6 +17948,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     let applicationMarkers: { start: number; end: number } | undefined;
     let finalAmountStart: number | undefined;
     let signedEnds: Set<number> | undefined, signedIncoming: Set<number> | undefined;
+    let scopedSignedRoots: Set<number> | undefined;
+    let compatibleEnds: Set<number> | undefined, compatibleIncoming: Set<number> | undefined;
     let sourceEnds: Map<number, number> | undefined;
     for (let start = 0; start < context.limit; start++) {
       if (application && start) {
@@ -17962,6 +17964,18 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       for (const entry of starting(start) ?? []) {
         if (entry.agendaIndex >= limit) break;
         const sign = entry.sign, condition = sign?.synsem.valence.instructionCondition;
+        if (sign && condition?.relation === AdviceRelation.If && condition.sourceStart === sign.tokens[0]?.sourceStart &&
+            condition.sourceEnd === sign.tokens[sign.tokens.length - 1]?.sourceEnd && scopePredicateConstraint(sign)?.clinical) {
+          // A fronted native predicate opens a source-local finite continuation.
+          // Neither the same Action outside its scope nor a postposed negative
+          // fragment may borrow the additional port on the strength of AND alone.
+          const roots = scopedSignedRoots ??= new Set<number>();
+          roots.add(sign.span.end);
+          for (const { sign: delimiter, agendaIndex } of starting(sign.span.end) ?? []) {
+            if (agendaIndex >= limit) break;
+            if (delimiter?.type === "connector-sign" && implicitCoordinationDelimiter(delimiter)) roots.add(delimiter.span.end);
+          }
+        }
         // An opaque tail wholly inside a lexical schedule, event or
         // connective cannot also close an independent administration note.
         if (sign?.administrationNote) hasNote = true;
@@ -18006,22 +18020,37 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         const directive = sign?.synsem.valence.instructionDirectives?.[0];
         const frame = actions?.length === 1 ? actions[0] : undefined;
         if (sign && frame && directive?.frame === frame && !directive.complementRelation &&
-            frame.span.start === sign.tokens[0].sourceStart &&
-            (directive.explicit ? !directive.dependent && frame.polarity === AdvicePolarity.Negate && frame.force === AdviceForce.Warning :
-              signedIncoming?.has(start) && !frame.polarity && !frame.modality)) {
-          if (!sourceEnds) {
-            sourceEnds = new Map();
-            for (let i = 0; i < context.limit; i++) sourceEnds.set(context.tokens[i].sourceEnd, i + 1);
+            frame.span.start === sign.tokens[0].sourceStart) {
+          const explicit = directive.explicit && !directive.dependent &&
+            frame.polarity === AdvicePolarity.Negate && frame.force === AdviceForce.Warning;
+          const open = !directive.explicit && !frame.polarity && !frame.modality;
+          const narrow = explicit || open && signedIncoming?.has(start);
+          const compatible = explicit && scopedSignedRoots?.has(start) || open && compatibleIncoming?.has(start);
+          if (narrow || compatible) {
+            if (!sourceEnds) {
+              sourceEnds = new Map();
+              for (let i = 0; i < context.limit; i++) sourceEnds.set(context.tokens[i].sourceEnd, i + 1);
+            }
+            const end = sourceEnds.get(frame.span.end);
+            if (end !== undefined && end >= sign.span.end) {
+              if (narrow) (signedEnds ??= new Set()).add(end);
+              if (compatible) (compatibleEnds ??= new Set()).add(end);
+            }
           }
-          const end = sourceEnds.get(frame.span.end);
-          if (end !== undefined && end >= sign.span.end) (signedEnds ??= new Set()).add(end);
         }
-        if (sign?.type === "connector-sign" && signedEnds?.has(start)) {
+        if (sign?.type === "connector-sign" && (signedEnds?.has(start) || compatibleEnds?.has(start))) {
           const marker = sign.synsem.cont.coordinationMarker;
-          if (marker && !marker.implicit && marker.sourceRange && (marker.coordination === "disjunction" ||
-              marker.coordination === "conjunction" && starting(sign.span.end)?.some(({ sign: successor }) =>
-                successor?.synsem.valence.instructionDirectives?.[0]?.dependent)))
-            (signedIncoming ??= new Set()).add(sign.span.end);
+          if (marker && !marker.implicit && marker.sourceRange &&
+              (marker.coordination === "disjunction" || marker.coordination === "conjunction")) {
+            // Finite implicit Actions can be either independent or signed.
+            // Their actual registered construction decides; a compatible
+            // receipt never closes or suppresses the independent operand.
+            if (compatibleEnds?.has(start)) (compatibleIncoming ??= new Set()).add(sign.span.end);
+            if (signedEnds?.has(start) && (marker.coordination === "disjunction" ||
+                starting(sign.span.end)?.some(({ sign: successor }) =>
+                  successor?.synsem.valence.instructionDirectives?.[0]?.dependent)))
+              (signedIncoming ??= new Set()).add(sign.span.end);
+          }
         }
         if (sign?.synsem.head.schedule?.when?.some(event => event === EventTiming.Immediate)) {
           (successors ??= new Set()).add(sign.span.end);
@@ -18079,6 +18108,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     context.clinicalCache.lexicalAmountAlternativeEnds = alternativeAmountEnds;
     context.clinicalCache.lexicalCompanionTimeEnds = times;
     context.clinicalCache.signedCoordinationIncoming = signedIncoming;
+    context.clinicalCache.compatibleSignedIncoming = compatibleIncoming;
+    context.clinicalCache.scopedSignedRoots = scopedSignedRoots;
     context.clinicalCache.lastLexicalAmountStart = finalAmountStart;
     context.clinicalCache.singleApplication = application && !divided && (!applicationMarkers || !laterMethod)
       ? applicationMarkers ?? true : undefined;

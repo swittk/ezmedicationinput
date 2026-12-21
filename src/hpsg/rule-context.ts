@@ -318,6 +318,9 @@ export interface HpsgClauseContext extends HpsgChartContext {
     /** Starts admitted by a registered signed coordination and its authored
      * Action extent. A candidate port, not a polarity assignment. */
     signedCoordinationIncoming?: ReadonlySet<number>;
+    /** Open signed-compilation candidates; not a proof against independent scope. */
+    compatibleSignedIncoming?: ReadonlySet<number>;
+    scopedSignedRoots?: ReadonlySet<number>;
     /** Largest original source start in the native lexical Amount index. */
     lastLexicalAmountStart?: number;
     /** One opening Method; when coordinated, every marker must belong to its selected Event. */

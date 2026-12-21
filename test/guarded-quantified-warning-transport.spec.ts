@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { calculateTotalUnits, FhirPeriodUnit, importCanonicalCourse, nextDueDoses,
+import { calculateTotalUnits, evaluateMedicationCondition, FhirPeriodUnit, importCanonicalCourse, nextDueDoses,
   parseSig, toFhirR5Dosages, type ParseOptions } from "../src";
 
 const standing = "Take 5 mL at 08:00 and 10 mL at 20:00 daily for 2 days. ";
@@ -57,6 +57,12 @@ it("preserves the two actual guard sources when each warning authors an If", () 
       { kind: "not", condition: { kind: "state", name: "dizzy" } },
       { kind: "not", condition: { kind: "measurement" } }
     ]);
-    expect(nextDueDoses(dosage, { ...schedule, evaluateCondition: () => true })).toEqual(allTimes);
+    for (const [observed, due] of [
+      [{ dizzy: false, pulse: 70 }, allTimes],
+      [{ dizzy: true, pulse: 70 }, [allTimes[1], allTimes[3]]],
+      [{ dizzy: false, pulse: 50 }, [allTimes[0], allTimes[2]]],
+      [{ dizzy: true, pulse: 50 }, []]
+    ] as const) expect(nextDueDoses(dosage, { ...schedule,
+      evaluateCondition: condition => evaluateMedicationCondition(condition, observed) })).toEqual(due);
   }
 });

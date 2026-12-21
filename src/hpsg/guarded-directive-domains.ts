@@ -4738,7 +4738,9 @@ function explicitProhibitionSource(sign: HpsgSign, context: HpsgClauseContext | 
       operator !== "disjunction" && operator !== "conjunction")) return;
   // The original construction still chooses and closes the actual peer.
   if (!observed) for (const peer of framesStartingAt(context!, peerStart!)) {
-    if (peer.span.start === peerStart && ((operator === "disjunction" || intrinsicActionDirective(peer)?.dependent) && acceptsInheritedNegation(peer, true) ||
+    if (peer.span.start === peerStart && ((operator === "disjunction" ||
+        intrinsicActionDirective(peer)?.dependent || context!.clinicalCache.scopedSignedRoots?.has(sign.span.start)) &&
+        acceptsInheritedNegation(peer, true) ||
         // A delimited conjunct already has an outer recipient (including
         // a fronted Clock). Its two explicit warnings coordinate there.
         (operator === "disjunction" || !peer.polarity || context!.tokens[sign.span.start - 1]?.kind !== LexKind.Separator) &&
@@ -4844,13 +4846,16 @@ function signedPeerAdmission(sign: HpsgSign, frame: AdviceFrame, context?: HpsgC
   const list = selectedSignedActionContinuations(context?.deps);
   const certified = list?.peers.has(selectedActionOrigin(frame));
   const operator = prior && coordinationConnectorKind(normalizeTokenLower(prior));
-  if (!context || !certified && operator !== "disjunction" &&
-      !(operator === "conjunction" && intrinsicActionDirective(frame)?.dependent)) return;
+  const optional = !!context?.clinicalCache.compatibleSignedIncoming?.has(sign.span.start);
+  const ordinary = operator === "disjunction" || operator === "conjunction" && intrinsicActionDirective(frame)?.dependent;
+  if (!context || !certified && !ordinary && !optional) return;
   const previous = context.tokens[sign.span.start - 2];
   const directlyGoverned = previous && actionValencesEndingAtSource(context, previous.sourceEnd).some(({ frame }) =>
     explicitNegativeGovernor(frame));
-  if (!certified && !directlyGoverned && !context.clinicalCache.signedCoordinationIncoming?.has(sign.span.start)) return;
-  return { role: directlyGoverned ? "action" as const : "peer" as const, certified, tail: list?.opaqueEnd };
+  const ordinaryAdmission = ordinary && (directlyGoverned || context.clinicalCache.signedCoordinationIncoming?.has(sign.span.start));
+  if (!certified && !ordinaryAdmission && !optional) return;
+  return { role: directlyGoverned ? "action" as const : "peer" as const, certified, tail: list?.opaqueEnd,
+    optional: !certified && !ordinaryAdmission && optional };
 }
 
 /** A complete Action may retain its literal arguments or local
@@ -4906,7 +4911,12 @@ function selectedProhibitionPeer(sign: HpsgSign, context?: HpsgClauseContext): S
     cont.clauseKind, 1, owned, false, sign.tokens.length, false);
   // The same registered verb property used by sharedWarningRoute.
   const selected = signedAlternativeScope(withSignedRoute(base, frameActionDefinition(frame, context?.options)?.verbRouteHint), admission.role);
-  if (!pendingResult) return selected;
+  if (!pendingResult) {
+    // Being an admissible finite peer does not erase the same original Action's
+    // ordinary independent receipt; the selected directive decides its scope.
+    const ancillary = admission.optional && ancillaryDirectiveOperand(sign, context?.options, context);
+    return ancillary ? signedAlternativeScope(withSignedRoute(ancillary, selected.signedRouteCode), admission.role) : selected;
+  }
   const key = selected.key + "|pending-signed-result:" + pendingResult.start + ":" + pendingResult.end;
   return { ...selected, key, countFreeKey: key, pendingSignedResult: pendingResult };
 }
