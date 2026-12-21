@@ -41,7 +41,7 @@ import { directPreparationNominal, directAvoidanceNominal, selectedMaterialEvent
 
 
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction, selectedOpaqueActionEnd, selectedSignedActionContinuations } from "./action-directives";
-import { avoidanceObject, nominalRepeatTarget, unmeasuredCleansingCadenceOwner, administrationMeasure, localAdministrationMeasureDelimiter, unboundAdministrationFlow, groundedProcedureSite, elapsedSiteProcedure, independentNominalDirective, standaloneProcedureCount, procedureDurationRange, procedureRecurrence, selectedActionElapsedComplement, signedEventTime, governedCalendarArguments, measuredPendingWindow, selectsHoldCalendar, commandRole, BoundaryRole, selectedMaterialCadenceOwner, durationProcedure, selectedDirectiveClosure, unheadedAdviceAction, scopedModalAdvice, permissiveSafetyAdvice, selectedAdviceCadenceSource, localUnboundAdviceCadence, mergeCoordinationMarker, type NativeUnificationSource } from "./unification";
+import { avoidanceObject, nominalRepeatTarget, unmeasuredCleansingCadenceOwner, administrationMeasure, localAdministrationMeasureDelimiter, unboundAdministrationFlow, groundedProcedureSite, elapsedSiteProcedure, independentNominalDirective, standaloneProcedureCount, procedureDurationRange, procedureRecurrence, selectedActionElapsedComplement, signedEventTime, governedCalendarArguments, measuredPendingWindow, incompleteWithholdingWindow, selectsHoldCalendar, commandRole, BoundaryRole, selectedMaterialCadenceOwner, durationProcedure, selectedDirectiveClosure, unheadedAdviceAction, scopedModalAdvice, permissiveSafetyAdvice, selectedAdviceCadenceSource, localUnboundAdviceCadence, mergeCoordinationMarker, type NativeUnificationSource } from "./unification";
 import { resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { argumentEventTiming, frameActionDefinition, terminalDirectionalClock } from "../instruction-graph-ownership";
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
@@ -5150,6 +5150,13 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
     return { ...target, key, countFreeKey: key, unboundWithholdTarget: true };
   }
   if (!dose) {
+    // The same authored incomplete interval selected by the original
+    // withholding equation can cross its real independent boundary.
+    // The receiver still chooses a compatible measured standing owner.
+    if (pendingEnd === undefined && !hold.adviceOnly && !hold.calendarAdviceOnly &&
+        !action.modality && selectedActionOrigin(hold.frame) === selectedActionOrigin(action) &&
+        hold.clockWindowRange?.end === high && incompleteWithholdingWindow(hold))
+      return retainAuthoredProcedureWindow(target);
     if (pendingEnd !== undefined && pendingTime &&
         (pendingTime.relation === AdviceRelation.On && !hold.adviceOnly ||
           pendingTime.relation === AdviceRelation.Until && !!hold.adviceOnly) &&

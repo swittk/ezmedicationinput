@@ -7410,7 +7410,7 @@ export function measuredPendingWindow(
     frame.args.some(a => a.role === AdviceArgumentRole.Time && a.span?.start === window.start && a.span.end === window.end));
 }
 
-function incompleteWithholdingWindow(member: HpsgInstructionWithholdingDaughter): boolean {
+export function incompleteWithholdingWindow(member: HpsgInstructionWithholdingDaughter): boolean {
   const { frame, target, clockWindowRange: window } = member;
   return !!(window && target.hasUnconsumedSource && !target.clockWindow && !target.timeOfDay &&
     !target.dose && !target.site && !target.members && !target.when && !target.clockRanges &&
