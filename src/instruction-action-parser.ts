@@ -37,7 +37,7 @@ import { clockSeparatedMeasuredTimeStart, hasPrecedingMedicationAmount, incomple
 import { onsetArgument, cadenceTimeArgument, dependentRepeatLimit, isCadenceArgument, isRepeatOccurrence, isIndicatedRepeatEvent, isLocalRepeatEvent, repeatAccompaniment, repeatCourse } from "./hpsg/cadence-argument";
 import { maximumForQuantityEnd, elapsedDurationNominalAt, maximumRangeAt, calendarDateSchedule, ordinalPeriodStageHeaderAt, treatmentRelativePeriodStartAt, coordinatedWeekdayTimeAt, cadenceBoundaryNominalAt, cadenceNominalEnd, closedCadenceNominalEnd, markedCompactCourse, countFrequencyNominalAt, markedCountNominalAt, authoredOccurrenceMaximumAt, singleOccurrencePhraseAt, independentActivityMaximumAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, weeklyWeekdayFromSurface, weekdayNominalAt, closedWeekdayAdjunct, weekdayNominalPrefixAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt, elapsedQualifierClockEnd, timedQuantitySeparator } from "./hpsg/rules/timing-rules";
 import { governedWeekdayComplementEnd } from "./hpsg/timing-lexicon";
-import { licensesTrailingEventOffset } from "./hpsg/event-lexicon";
+import { licensesTrailingEventOffset, mealAnchorForDaypart } from "./hpsg/event-lexicon";
 import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, WORD_FREQUENCIES } from "./maps";
 import { isAdviceConditionCue } from "./advice-locale-adapter";
 import { eventTimingExpressionAt, qualifiedMealStateNominalEnd, isExplicitPrnClauseLead, isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, resolveEventTimingExpression, MAX_EVENT_TIMING_EXPRESSION_PARTS, type MedicationDoseSlotEventSelection } from "./event-timing-expression";
@@ -1275,7 +1275,7 @@ function weekdayAfterClock(
 function timeArgumentsFromParts(
   parts: Lexeme[], start: number, endExclusive: number, input: string,
   offset: number, relation: AdviceRelation | undefined, singleEnd = endExclusive, options?: ParseOptions,
-  nominalComplement = false, complete = false
+  nominalComplement = false, complete = false, sharedMealDaypartsEnd?: number
 ): AdviceArgument[] | undefined {
   // The endpoint of a complete clock interval is not an independent
   // destination or the Amount of an elided positive administration.
@@ -1368,12 +1368,12 @@ function timeArgumentsFromParts(
     const time = calendarTime(start, endExclusive, true);
     if (time) return [time];
   }
-  // Adjacent Thai event nominals share the same selected schedule list.
-  // Require complete registered daughters and contiguous source characters;
-  // an unknown tail or a complete configured nominal keeps its own meaning.
+  // Compact event nominals share one list. A measured head with a selected
+  // meal relation can also supply its separately written dayparts. In both
+  // cases every daughter must close and a whole configured nominal wins.
   if (members.length === 1 && start + 1 < endExclusive &&
-      parts[start].sourceEnd === parts[start + 1].sourceStart &&
-      parts[start].compactEventCoordination && parts[start + 1].compactEventCoordination) {
+      (sharedMealDaypartsEnd !== undefined || parts[start].sourceEnd === parts[start + 1].sourceStart &&
+       parts[start].compactEventCoordination && parts[start + 1].compactEventCoordination)) {
     const source = sourceFor(parts, start, endExclusive, input);
     const completeNominal = options?.instructionConceptMap &&
       (internalArgument(source, source, options) ??
@@ -1388,8 +1388,9 @@ function timeArgumentsFromParts(
     for (let index = start; index < endExclusive;) {
       const event = eventTimingExpressionAt(parts, index);
       const next = event && index + event.length;
-      if (!next || next > endExclusive || !parts[index].compactEventCoordination || index > start &&
-          parts[index - 1].sourceEnd !== parts[index].sourceStart) {
+      if (!event || !next || next > endExclusive || (sharedMealDaypartsEnd !== undefined
+          ? !mealAnchorForDaypart(event.timing) || registeredArgumentEnd(parts, index, sharedMealDaypartsEnd, input, options) > index
+          : !parts[index].compactEventCoordination || index > start && parts[index - 1].sourceEnd !== parts[index].sourceStart)) {
         adjacent.length = 0;
         break;
       }
@@ -3461,10 +3462,25 @@ function resolveDefaultDirectObjectTimeOrSlot(
         selectedMeasuredDoseSlot: false, typedLocalTimes: recurring };
     }
   }
+  // The selected meal relation qualifies the complete daypart list, not just
+  // its last member. Keep every authored daypart outside the measured Object.
+  const mealPosition = !!amountSpan && index > argumentStart && amountSpan.end === offset + parts[index - 1].sourceEnd &&
+    timeEnd === c.relIndex && timeEnd > index + 1 && c.relationTargetEnd === c.segmentEnd && c.relationTimes?.length === 1 &&
+    (c.relation === AdviceRelation.Before || c.relation === AdviceRelation.After) &&
+    c.relationTimes[0].role === AdviceArgumentRole.Time && c.relationTimes[0].normalized === EventTiming.Meal &&
+    !c.relationTimes[0].quantity && !c.modality && c.polarity !== AdvicePolarity.Negate &&
+    !!c.definition.definesDose && !c.definition.procedural
+    ? eventTimingExpressionAt(parts, c.relIndex + 1) : undefined;
+  const mealEnd = mealPosition && c.relIndex + 1 + mealPosition.length;
+  const sharedMeal = mealPosition?.timing === EventTiming.Meal && mealEnd !== undefined &&
+    (mealEnd === c.relationTargetEnd || mealEnd < c.relationTargetEnd &&
+      durationNominalAt(parts, mealEnd, c.relationTargetEnd)?.span.end === c.relationTargetEnd) &&
+    registeredArgumentEnd(parts, index, c.segmentEnd, input, options, undefined, timeEnd) <= timeEnd &&
+    registeredArgumentEnd(parts, c.relIndex + 1, c.relationTargetEnd, input, options, undefined, mealEnd - 1) <= c.relIndex + 1;
   const times = referenceTime?.role === AdviceArgumentRole.Time
     ? [{ ...referenceTime, span: rangeFor(parts, index, objectEnd, offset) }]
     : timeArgumentsFromParts(parts, index, timeEnd, input, offset,
-        undefined, timeEnd, options, true, true);
+        undefined, timeEnd, options, true, true, sharedMeal ? c.segmentEnd : undefined);
   if (!times) return { matched: false, objectEnd, selectedMeasuredDoseSlot: false };
   return { matched: true, objectEnd: index, selectedMeasuredDoseSlot: false, typedLocalTimes: times };
 }
