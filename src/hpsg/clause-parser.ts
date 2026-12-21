@@ -14804,14 +14804,91 @@ function closedMannerApplication(context: HpsgClauseContext, starts: LexicalBoun
       current.synsem.head.dose || !selectedDirectiveClosure(current).closed) return;
   const last = sole(starts[context.limit - 1], sign => terminalDelimiter(sign) && sign.span.end === context.limit);
   const end = last?.span.start ?? context.limit;
+  // Ask the Event's own governor and anatomical daughter. A
+  // provisional Activity ending before its required qualifier cannot
+  // serve as the complete adjacent instruction.
+  const authoredEventAt = (at: number, initial: boolean) => {
+    let selected: HpsgSign | undefined;
+    const delimiter = (edge: HpsgSign) => initial ? implicitCoordinationDelimiter(edge) : terminalDelimiter(edge);
+    const closes = (sign: HpsgSign) => {
+      const event = sign.synsem.cont.eventSelections?.[0];
+      if (!event || sign.synsem.cont.eventSelections?.length !== 1 || event.owner || event.condition ||
+          Boolean(event.initialActivity) !== initial || event.kind !== "complement" || event.daughters.length !== 1 ||
+          event.start !== at || event.end !== sign.span.end || sign.consumedTokenIndices.length !== sign.span.end - at ||
+          !sole(starts[sign.span.end], delimiter)) return false;
+      const argument = (event.arguments ?? event.timing?.arguments)?.[0];
+      return argument?.role === AdviceArgumentRole.Activity && !argument.quantity &&
+        (argument.relation === AdviceRelation.Before || argument.relation === AdviceRelation.After);
+    };
+    const offer = (sign: HpsgSign) => {
+      if (!closes(sign)) return true;
+      if (selected && !equalSynsemMeaning(selected.synsem, sign.synsem)) return false;
+      selected = sign;
+      return true;
+    };
+    for (const { sign } of starts[at] ?? []) {
+      if (sign?.type === "event-complement-phrase") {
+        if (!offer(sign)) return;
+      } else if (sign?.synsem.cont.eventSyntax?.kind === "head") {
+        for (const { sign: nominal } of starts[sign.span.end] ?? []) {
+          if (nominal?.synsem.cont.eventSyntax?.kind !== "nominal" ||
+              nominal.synsem.cont.eventSyntax.nominal.argument?.role !== AdviceArgumentRole.Activity) continue;
+          const next = starts[nominal.span.end];
+          const article = sole(next, edge => edge.synsem.cont.eventSyntax?.kind === "modifier" &&
+            !!edge.synsem.cont.eventSyntax.article);
+          const noun = sole(starts[article?.span.end ?? nominal.span.end], edge =>
+            !!edge.synsem.valence.site && !!sole(starts[edge.span.end], delimiter));
+          const site = noun && article
+            ? registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, article, noun) : noun;
+          const complete = site && registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, nominal, site);
+          const qualified = complete && registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, sign, complete);
+          if (qualified && !offer(qualified)) return;
+        }
+      }
+    }
+    return selected;
+  };
+  let attachedActivity = false;
+  const originalActivity = current.span.end < end ? authoredEventAt(current.span.end, false) : undefined;
+  if (originalActivity) {
+    const local = registeredNativeDaughter(UNIFY_ADJACENT, context, current, originalActivity);
+    if (local?.synsem.cont.eventSelections?.some(event => event.source === originalActivity.synsem.cont.eventSelections![0].source &&
+      event.owner && selectedActionOrigin(event.owner) === selectedActionOrigin(action))) {
+      current = local;
+      attachedActivity = true;
+    }
+  }
   if (current.span.end < end) {
     const marker = sole(starts[current.span.end], sign => sign.type === "connector-sign");
     if (!marker) return;
-    const warning = sole(starts[marker.span.end], sign => sign.span.end === end &&
-      sign.synsem.valence.instructionActions?.[0]?.polarity === AdvicePolarity.Negate &&
-      !sign.synsem.head.dose && selectedDirectiveClosure(sign).closed);
-    const marked = warning && registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, marker, warning);
-    current = marked && registeredNativeDaughter(UTTERANCE_RULE, context, current, marked);
+    const following = authoredEventAt(marker.span.end, true);
+    const frameAt = (at: number) => sole(starts[at], sign => {
+      const frames = sign.synsem.valence.instructionActions;
+      return sign.span.end === end && frames?.length === 1 && !frames[0].polarity && !frames[0].modality &&
+        !sign.synsem.head.dose && selectedDirectiveClosure(sign).closed;
+    });
+    if (following) {
+      const edge = sole(starts[following.span.end], sign => implicitCoordinationDelimiter(sign));
+      const next = edge && frameAt(edge.span.end);
+      const boundary = edge && next && registeredNativeDaughter(UNIFY_ADJACENT, context, following, edge);
+      const directed = boundary && registeredNativeDaughter(UNIFY_ADJACENT, context, boundary, next!);
+      const owner = next?.synsem.valence.instructionActions?.[0];
+      if (!directed || !owner || !directed.synsem.cont.eventSelections?.some(event =>
+          event.source === following.synsem.cont.eventSelections![0].source &&
+          event.owner && selectedActionOrigin(event.owner) === selectedActionOrigin(owner))) return;
+      const marked = registeredNativeDaughter(UNIFY_ADJACENT, context, marker, directed);
+      current = marked && registeredNativeDaughter(UNIFY_ADJACENT, context, current, marked);
+    } else if (attachedActivity) {
+      const next = frameAt(marker.span.end);
+      const marked = next && registeredNativeDaughter(UNIFY_ADJACENT, context, marker, next);
+      current = marked && registeredNativeDaughter(UNIFY_ADJACENT, context, current, marked);
+    } else {
+      const warning = sole(starts[marker.span.end], sign => sign.span.end === end &&
+        sign.synsem.valence.instructionActions?.[0]?.polarity === AdvicePolarity.Negate &&
+        !sign.synsem.head.dose && selectedDirectiveClosure(sign).closed);
+      const marked = warning && registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, marker, warning);
+      current = marked && registeredNativeDaughter(UTTERANCE_RULE, context, current, marked);
+    }
   }
   if (!current || current.span.end !== end || current.consumedTokenIndices.length !== end) return;
   return last ? registeredNativeDaughter(UTTERANCE_RULE, context, current, last) : current;
