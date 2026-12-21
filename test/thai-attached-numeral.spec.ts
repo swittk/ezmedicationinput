@@ -1,0 +1,149 @@
+import { expect, it } from "vitest";
+import { calculateTotalUnits, FhirPeriodUnit, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
+import { lexInput } from "../src/lexer/lex";
+
+function readings(source: string) {
+  const parsed = parseSig(source);
+  return [parsed.meta.canonical.course!, structuredClone(toFhirR5Dosages(parsed.fhir, parsed.course)),
+    structuredClone(parsed.fhirNext)].map(input => {
+    const course = importCanonicalCourse(input);
+    expect(course.instruction).toBe(source);
+    const members = [];
+    for (const stage of course.stages) members.push(...stage.administrations);
+    return { input, members };
+  });
+}
+
+it.each([
+  ["รอ5 นาที", "wait", "5 นาที", { value: 5, unit: "min" }],
+  ["รอ๕ นาที", "wait", "๕ นาที", { value: 5, unit: "min" }],
+  ["รอ5นาที", "wait", "5นาที", { value: 5, unit: "min" }],
+  ["Wait 5 minutes", "wait", "5 minutes", { value: 5, unit: "min" }],
+  ["รอ5-10 นาที", "wait", "5-10 นาที", { range: { low: 5, high: 10 }, unit: "min" }],
+  ["ทิ้งไว้5 นาที", "leave", "5 นาที", { value: 5, unit: "min" }],
+  ["Leave for 5 minutes", "leave", "5 minutes", { value: 5, unit: "min" }],
+  ["กลั้นหายใจ10 วินาที", "hold", "10 วินาที", { value: 10, unit: "s" }]
+] as const)("retains the measured procedure and its source span in %s", (source, lemma, text, quantity) => {
+  const start = source.indexOf(text);
+  for (const { members } of readings(source)) {
+    expect(members).toHaveLength(1);
+    const actions = members[0].syntax?.instructionGraph?.actions;
+    expect(actions?.map(action => action.predicate.lemma)).toEqual([lemma]);
+    expect(actions?.[0].args.find(arg => arg.role === "duration")).toMatchObject({
+      text, quantity, span: { start, end: start + text.length }
+    });
+  }
+});
+
+it("keeps the wait and the subsequent left-eye dose separate", () => {
+  for (const { members } of readings("รอ5 นาที แล้วหยอดตาซ้าย1 หยด")) {
+    expect(members).toMatchObject([
+      { syntax: { instructionGraph: { actions: [{ predicate: { lemma: "wait" },
+        args: [{ role: "duration", quantity: { value: 5, unit: "min" } }] }] } } },
+      { method: { text: "Instill" }, target: { text: "left eye" }, route: { text: "ophthalmic" },
+        amounts: [{ quantity: { value: 1, unit: "drop" } }] }
+    ]);
+  }
+});
+
+it.each([
+  ["รับประทาน1/2 เม็ด วันละ2 ครั้ง", 0.5],
+  ["รับประทาน๑/๒เม็ด วันละ๒ ครั้ง", 0.5],
+  ["รับประทาน๑.๕ เม็ด วันละ๒ ครั้ง", 1.5],
+  ["รับประทานครั้งละ๑ ๑/๒ เม็ด วันละ๒ ครั้ง", 1.5],
+  ["รับประทาน1 1/4 เม็ด วันละ2 ครั้ง", 1.25],
+  ["Take 1/2 tablet twice daily", 0.5]
+] as const)("keeps the complete tablet amount and frequency in %s", (source, value) => {
+  for (const { members } of readings(source)) {
+    expect(members).toMatchObject([{ method: { text: "Take" }, amounts: [{ quantity: { value, unit: "tab" } }],
+      schedule: { recurrence: { frequency: 2, period: 1, periodUnit: "d" } } }]);
+  }
+});
+
+it.each([
+  ["รับประทาน1 1/2 เม็ด ก่อนนอน", "1 1/2"],
+  ["รับประทาน๑ ๑/๒เม็ดก่อนนอน", "๑ ๑/๒"],
+  ["รับประทาน 1 1/2 เม็ด ก่อนนอน", "1 1/2"],
+  ["Take 1 1/2 tablets at bedtime", "1 1/2"]
+])("keeps the whole tablet with its half in %s", (source, numeral) => {
+  const start = source.indexOf(numeral);
+  expect(lexInput(source).find(token => token.sourceStart === start)).toMatchObject({
+    sourceText: numeral, sourceEnd: start + numeral.length, value: 1.5
+  });
+  const from = "2027-01-04T00:00:00Z";
+  for (const { input, members } of readings(source)) {
+    expect(members).toMatchObject([{ method: { text: "Take" }, amounts: [{ quantity: { value: 1.5, unit: "tab" } }],
+      schedule: { recurrence: { anchors: ["HS"] } } }]);
+    expect(calculateTotalUnits({ dosage: input, orderedAt: from, from, timeZone: "UTC",
+      durationValue: 2, durationUnit: FhirPeriodUnit.Day, eventClock: { HS: "21:00" } }))
+      .toMatchObject({ totalUnits: 3, unit: "tab" });
+  }
+});
+
+it("keeps the whole measured volume on Measure", () => {
+  for (const { members } of readings("ตวงยา1 1/2 มล.")) {
+    const quantity = { value: 1.5, unit: "mL" };
+    expect(members).toMatchObject([{ amounts: [{ quantity }] }]);
+    const actions = members[0].syntax?.instructionGraph?.actions;
+    expect(actions?.map(action => action.predicate.lemma)).toEqual(["measure"]);
+    expect(actions?.[0].args.find(arg => arg.role === "amount")).toMatchObject({ text: "1 1/2 มล", quantity });
+  }
+});
+
+it.each([
+  ["รับประทาน๑/๒-๑ เม็ด ก่อนนอน", 0.5, 1],
+  ["รับประทาน1/2 ถึง 3/4 เม็ด ก่อนนอน", 0.5, 0.75],
+  ["รับประทาน1-1 1/2 เม็ด ก่อนนอน", 1, 1.5],
+  ["รับประทาน1 1/2 ถึง 2 เม็ด ก่อนนอน", 1.5, 2],
+  ["Take 1/2 to 1 tablet at bedtime", 0.5, 1]
+] as const)("retains both tablet endpoints in %s", (source, low, high) => {
+  for (const { members } of readings(source)) {
+    expect(members).toMatchObject([{ method: { text: "Take" },
+      amounts: [{ range: { low: { value: low, unit: "tab" }, high: { value: high, unit: "tab" } } }],
+      schedule: { recurrence: { anchors: ["HS"] } } }]);
+  }
+});
+
+it("preserves the endpoints and interval when the first number adjoins the verb", () => {
+  for (const { members } of readings("รับประทาน1-2 เม็ด ทุก6 ชั่วโมง")) {
+    expect(members).toMatchObject([{ method: { text: "Take" },
+      amounts: [{ range: { low: { value: 1, unit: "tab" }, high: { value: 2, unit: "tab" } } }],
+      schedule: { recurrence: { period: 6, periodUnit: "h" } } }]);
+  }
+});
+
+it.each(["ก่อนนอน7คืน", "ก่อนนอน๗ คืน", "ก่อนนอน 7คืน"])("counts exactly seven bedtime doses for %s", timing => {
+  const from = "2026-12-01T00:00:00Z";
+  const query = { orderedAt: from, from, timeZone: "UTC", limit: 10, eventClock: { HS: "21:00" } };
+  for (const { input, members } of readings("สอดยา 1 เม็ด ทางช่องคลอด " + timing)) {
+    expect(members).toMatchObject([{ method: { text: "Insert" }, route: { text: "vaginal" },
+      amounts: [{ quantity: { value: 1, unit: "tab" } }],
+      schedule: { recurrence: { anchors: ["HS"], courseLength: { value: 7 } } } }]);
+    expect(nextDueDoses(input, query)).toEqual(Array.from({ length: 7 }, (_, i) =>
+      `2026-12-0${i + 1}T21:00:00+00:00`));
+    expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 14, durationUnit: FhirPeriodUnit.Day }))
+      .toMatchObject({ totalUnits: 7, unit: "tab" });
+  }
+});
+
+it("keeps an interval distinct from an uncounted night anchor", () => {
+  for (const { members } of readings("กิน 1 เม็ด ทุก2คืน")) {
+    expect(members[0].schedule?.recurrence).toMatchObject({ anchors: ["NIGHT"], period: 2, periodUnit: "d" });
+    expect(members[0].schedule?.recurrence?.courseLength).toBeUndefined();
+  }
+  for (const { members } of readings("กิน 1 เม็ด ตอนกลางคืน")) {
+    const repeat = members[0].schedule?.recurrence;
+    expect(repeat?.anchors).toEqual(["NIGHT"]);
+    expect(repeat?.period).toBeUndefined();
+    expect(repeat?.courseLength).toBeUndefined();
+  }
+});
+
+it("requires a recognized term and unit around a trailing numeral", () => {
+  for (const source of ["ซอร์บิกซ์5 เม็ด", "ล็อต7 คืน", "รอ5 หมายเลข", "รอ5",
+    "รุ่น5 1/2 เม็ด", "รับประทาน5 1/2 หมายเลข"]) {
+    const tokens = lexInput(source, { locale: "th" });
+    expect(tokens.some(token => /[ก-๙][57]$/u.test(token.original))).toBe(true);
+    expect(tokens.some(token => token.value === 5 || token.value === 7)).toBe(false);
+  }
+});

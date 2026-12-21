@@ -43,7 +43,7 @@ import { intlMedicationWordSegmenter, registerMedicationSurfaceSegmenter, type M
 import { declaredDoseUnitAt, DOSE_COMPARATOR_PREFIXES, DOSE_FRACTION_WORDS, DOSE_NUMBER_WORDS, FREQUENCY_NUMBER_WORDS_DATA,
   doseComparatorNumberAt, parseClockAt,
   ACTION_SEQUENCE_MARKERS, ACTION_COORDINATION_CONNECTORS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA,
-  RANGE_CONNECTORS, INSTRUCTION_DURATION_UNITS, CLOCK_LEAD_TOKENS } from "../../hpsg/lexical-classes";
+  RANGE_CONNECTORS, INSTRUCTION_DURATION_UNITS, DAYPART_INTERVAL_TOKENS, CLOCK_LEAD_TOKENS } from "../../hpsg/lexical-classes";
 
 
 /**
@@ -456,24 +456,26 @@ function appendThaiQuantityToken(result: LexToken[], token: LexToken, input: str
   }
   else {
     const directStart = thaiSlashStartBefore(result, end - 1);
-    let rangeIndex = (directStart ?? end - 2) - 1;
-    const adjacent = result[rangeIndex];
-    // The upper endpoint may include a cardinal immediately before its fraction.
-    if ((directStart !== undefined && adjacent?.kind === LexKind.Number) ||
-        (directStart === undefined && result[end - 2]?.fractionNumeral)) rangeIndex--;
+    const upper = directStart ?? end - 2;
+    const fraction = directStart !== undefined || result[upper]?.fractionNumeral;
+    // Only a preceding cardinal makes the final fraction part of a mixed
+    // endpoint. An immediately preceding connector belongs to the range.
+    const rangeIndex = fraction && result[upper - 1]?.kind === LexKind.Number ? upper - 2 : upper - 1;
     const range = result[rangeIndex];
-    const rangeStart = range && RANGE_CONNECTORS.has(range.canonical ?? range.lower)
-      ? thaiSlashStartBefore(result, rangeIndex) : undefined;
-    if (directStart === undefined && rangeStart === undefined) return;
-    const unit = normalizeUnit(token.canonical ?? token.lower) ?? canonicalLocaleLexeme(token.lower) ?? token.lower;
-    if (directStart !== undefined && isClinicalNumericUnit(unit)) {
-      const numeric = thaiNumericTokenAt(result, directStart, input);
-      if (numeric) result.splice(directStart, end - 1 - directStart, numeric);
+    const hasRange = range && RANGE_CONNECTORS.has(range.canonical ?? range.lower);
+    if (!fraction && !hasRange) {
+      const word = result[upper];
+      if (word?.kind !== LexKind.Word || !/[0-9๐-๙]$/u.test(word.original)) return;
     }
-    if (rangeStart !== undefined && result[rangeIndex + 1]?.kind === LexKind.Number &&
-        DOSE_UNIT_CANONICALS.has(unit.toLowerCase())) {
-      const numeric = thaiNumericTokenAt(result, rangeStart, input);
-      if (numeric) result.splice(rangeStart, rangeIndex - rangeStart, numeric);
+    const unit = normalizeUnit(token.canonical ?? token.lower) ?? canonicalLocaleLexeme(token.lower) ?? token.lower;
+    if (!isClinicalNumericUnit(unit)) return;
+    // Complete the right endpoint first so the connector's index stays valid.
+    const doseUnit = DOSE_UNIT_CANONICALS.has(unit.toLowerCase());
+    if (!hasRange || fraction) completeThaiNumericEndpoint(result, upper, end - 1, input, doseUnit);
+    if (hasRange && result[rangeIndex + 1]?.kind === LexKind.Number) {
+      const lower = thaiSlashStartBefore(result, rangeIndex);
+      if (lower === undefined || doseUnit)
+        completeThaiNumericEndpoint(result, lower ?? rangeIndex - 1, rangeIndex, input, doseUnit);
     }
     return;
   }
@@ -848,6 +850,8 @@ function excludedWeekdayAt(tokens: readonly LexToken[], start: number, input: st
   return { tokens: [cue, day], length: last - start + 1 };
 }
 
+const THAI_COMPOUND_TOKEN_LIMIT = 8;
+
 function knownDomainCompoundAt(
   tokens: readonly LexToken[],
   start: number,
@@ -859,7 +863,7 @@ function knownDomainCompoundAt(
   }
   let bestEnd = -1;
   let bestIsSymptom = false;
-  const maxEnd = Math.min(tokens.length - 1, start + 7);
+  const maxEnd = Math.min(tokens.length - 1, start + THAI_COMPOUND_TOKEN_LIMIT - 1);
   for (let end = start + 1; end <= maxEnd; end += 1) {
     const previous = tokens[end - 1];
     const current = tokens[end];
@@ -1058,11 +1062,60 @@ function medicationNumberValue(original: string): number | undefined {
 }
 
 function isClinicalNumericUnit(canonical: string | undefined): boolean {
+  // A counted daypart (e.g. 7คืน) supplies a numeric boundary just like
+  // an elapsed unit. The timing rules decide how the count is used.
   return Boolean(canonical && (
-    DOSE_UNIT_CANONICALS.has(canonical.toLowerCase()) ||
-    canonical === "times" || canonical === "second" || canonical === "minute" ||
-    canonical === "hour" || canonical === "day" || canonical === "week" || canonical === "month" || canonical === "year"
+    DOSE_UNIT_CANONICALS.has(canonical.toLowerCase()) || canonical === "times" ||
+    INSTRUCTION_DURATION_UNITS.has(canonical) || DAYPART_INTERVAL_TOKENS.has(canonical)
   ));
+}
+
+// At the written unit the existing fraction reader can expose a proper
+// fraction even when ICU delivered the numerator, slash and denominator
+// separately. Keep any preceding whole number for the shared dose reader.
+function completeThaiNumericEndpoint(
+  tokens: LexToken[], start: number, end: number, input: string, doseUnit: boolean
+): void {
+  if (splitAttachedThaiNumeral(tokens, start, input)) {
+    start++;
+    end++;
+  }
+  if (end - start > 1) {
+    const numeric = thaiNumericTokenAt(tokens, start, input);
+    if (numeric) tokens.splice(start, end - start, numeric);
+  }
+  if (doseUnit && tokens[start]?.fractionNumeral) splitAttachedThaiNumeral(tokens, start - 1, input);
+}
+
+// ICU may leave the numeral on the last word of a registered lexeme
+// (รอ5 นาที, รับ|ประทาน1 เม็ด). Require both lexical neighbors so a
+// product name ending in digits cannot supply a dose by itself.
+function splitAttachedThaiNumeral(tokens: LexToken[], index: number, input: string): boolean {
+  const token = tokens[index];
+  if (token?.kind !== LexKind.Word) return false;
+  const parts = /^([ก-๏]+)([0-9๐-๙]+(?:\.[0-9๐-๙]+)?)$/u.exec(token.original);
+  if (!parts || !registeredThaiTerm(tokens, index, input, parts[1])) return false;
+  const cut = token.sourceStart + parts[1].length;
+  tokens.splice(index, 1, fragmentToken(token, input, token.sourceStart, cut),
+    fragmentToken(token, input, cut, token.sourceEnd));
+  return true;
+}
+
+function registeredThaiTerm(
+  tokens: readonly LexToken[], start: number, input: string, head: string
+): boolean {
+  if (KNOWN_THAI_DOMAIN_TERMS.has(head) ||
+      DOSE_COMPARATOR_PREFIXES.get(head)?.some(entry => entry.words.length === 1)) return true;
+  const end = tokens[start].sourceStart + head.length;
+  for (let i = start - 1; i >= 0 && start - i < THAI_COMPOUND_TOKEN_LIMIT; i--) {
+    const previous = tokens[i];
+    if (previous.kind !== LexKind.Word || previous.sourceEnd !== tokens[i + 1].sourceStart) break;
+    const term = input.slice(previous.sourceStart, end);
+    if (KNOWN_THAI_DOMAIN_TERMS.has(term) ||
+        LOCALE_PHRASES_BY_FIRST_WORD.get(previous.lower)?.some(phrase =>
+          phrase.parts.length === start - i + 1 && phrase.parts.join("") === term)) return true;
+  }
+  return false;
 }
 
 function hasClinicalCompactNumericNeighbor(tokens: readonly LexToken[], start: number, input: string): boolean {
@@ -1078,7 +1131,7 @@ function hasClinicalCompactNumericNeighbor(tokens: readonly LexToken[], start: n
   // the amount. Reuse the bounded compound lookup on that exact suffix;
   // an incomplete unit fragment never licenses numeric splitting by itself.
   const unitTokens = [fragmentToken(token, input, token.sourceEnd - suffix.length, token.sourceEnd),
-    ...tokens.slice(start + 1, start + 8)];
+    ...tokens.slice(start + 1, start + THAI_COMPOUND_TOKEN_LIMIT)];
   const compound = knownDomainCompoundAt(unitTokens, 0, input)?.token;
   return Boolean(compound && isClinicalNumericUnit(canonicalLocaleLexeme(compound.lower) ?? normalizeUnit(compound.lower)));
 }
@@ -1283,7 +1336,7 @@ function foldThaiPostunitFraction(
       !/^\s*$/u.test(input.slice(unit.sourceEnd, fraction.sourceStart))) return false;
   if (following) {
     const next = following.canonical ?? following.lower;
-    if (isClinicalNumericUnit(next) || INSTRUCTION_DURATION_UNITS.has(next)) return false;
+    if (isClinicalNumericUnit(next)) return false;
     if (fraction.sourceEnd === following.sourceStart && following.kind !== LexKind.Separator &&
         !(elapsed && pairedStart === end - 3 && thaiDurationBridge(following)) &&
         !FREQUENCY_ADVERB_UNITS_DATA.has(next) && !TIMING_ABBREVIATIONS[next] && !EVENT_TIMING_TOKENS[next] &&
