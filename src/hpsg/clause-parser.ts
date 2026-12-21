@@ -64,7 +64,7 @@ import { occurrenceCountLabels } from "../locale-realization";
 import { DURATION_LEAD_TOKENS, OCCURRENCE_COUNT_WORDS } from "./lexical-classes";
 import { FREQUENCY_TIMES_WORDS } from "./timing-lexicon";
 import { selectsCompleteSite, selectedRelativeClockChoice, publishSelectedActionOccurrences, refineSelectedAction, typedMeasuredSiteArgument, selectedMeasuredAmountNominal, selectedCalendarArgument as boundTimeArgument } from "./action-binding";
-import { independentApplicationChoice, registerIntrinsicActionDirective, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, sourceHasActionOrigin, sourceEventRangeMatches, sourceEventEndsAt, selectedActionOwnsMethod, unannotatedCoordinatedArgument } from "./action-binding";
+import { independentApplicationChoice, selectedActionLocalDuration, registerIntrinsicActionDirective, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, sourceHasActionOrigin, sourceEventRangeMatches, sourceEventEndsAt, selectedActionOwnsMethod, unannotatedCoordinatedArgument } from "./action-binding";
 import { selectedDoseArgumentBinding } from "./rules/core-rules";
 import { selectHpsgClauseDefaults } from "./defaults";
 import { medicationConditionLexicalFeatures } from "../medication-condition";
@@ -80,7 +80,7 @@ import { selectClauseDurationValence, selectedElapsedStart } from "./duration-va
 import { eventTimingExpressionAt } from "../event-timing-expression";
 import { HpsgGrammar, lexicalSign, HpsgLexicalRule, HpsgNativePhraseRule, HpsgDaughterJoin, HpsgDaughterRelation, HpsgSign, HpsgSynsem, HpsgInstructionManner, HpsgTemporalValence, ProhibitionSlot } from "./signature";
 import { combineSignFeatureStructures, signFeatureStructure, synsemFeatureStructure } from "./feature-structure";
-import { independentActionPayload, independentNominalDirective, independentProcedureNominal, nativeMarkerSource, leadingIndependentActionSource, unificationDaughterPorts, qualifiesDaypartEvent, procedureOwnsScopedHead, selectedAdviceCadenceSource, combineSigns, detachedProcedureActivity, incompatibleProcedureSites, generalConstructionDaughter, selectedDirectiveClosure, fixedCoordinationSource, measuredIndicationRelation } from "./unification";
+import { independentActionPayload, durationProcedure, selectsProcedureSiteArgument, independentNominalDirective, independentProcedureNominal, nativeMarkerSource, leadingIndependentActionSource, unificationDaughterPorts, qualifiesDaypartEvent, procedureOwnsScopedHead, selectedAdviceCadenceSource, combineSigns, detachedProcedureActivity, incompatibleProcedureSites, generalConstructionDaughter, selectedDirectiveClosure, fixedCoordinationSource, measuredIndicationRelation } from "./unification";
 import { selectHpsgConstruction, constructionDaughterJoin, generalEventOperandClosed } from "./constructions";
 import {
   compactIntervalRule,
@@ -22802,20 +22802,23 @@ function adjacentMeasuredAction(sign: HpsgSign): AdviceFrame | undefined {
   return owner;
 }
 
-/** Bind the actual lexical Clock of a measured Action before the next
- * local Advice needs its owner. No clock is inferred from advice text. */
-/** A cadence between a measured administration head and its selected
- * elapsed Duration must publish to the chart so PROCEDURE_DURATION_RULE can
- * close the Duration argument. */
-function ownsAdjacentElapsedCadence(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign): boolean {
-  const schedule = right.synsem.head.schedule;
-  if (right.type !== "schedule-sign" || !schedule ||
-      schedule.frequency === undefined && schedule.period === undefined ||
-      right.synsem.cont.coordinationMarker || right.synsem.valence.instructionCondition ||
-      right.consumedTokenIndices.length !== right.span.end - right.span.start) return false;
-  const owner = adjacentMeasuredAction(left);
+/** Publish the actual head with its intervening complement so the
+ * elapsed-complement rule can receive its own Duration nominal. */
+function ownsAdjacentElapsedComplement(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign): boolean {
+  const site = right.synsem.valence.site, schedule = right.synsem.head.schedule;
+  if (!site && (right.type !== "schedule-sign" || !schedule ||
+      schedule.frequency === undefined && schedule.period === undefined)) return false;
   const nextStart = context.tokens[right.span.end]?.sourceStart;
-  if (!owner || nextStart === undefined || owner.span.end <= nextStart) return false;
+  if (nextStart === undefined || right.synsem.cont.coordinationMarker || right.synsem.valence.instructionCondition ||
+      right.consumedTokenIndices.length !== right.span.end - right.span.start) return false;
+  if (site) {
+    const owner = durationProcedure(left.synsem);
+    const elapsed = owner && selectedActionLocalDuration(owner);
+    return !!owner && !!elapsed?.quantity && elapsed.span?.start === nextStart &&
+      elapsed.span.end <= owner.span.end && selectsProcedureSiteArgument(owner, site);
+  }
+  const owner = adjacentMeasuredAction(left);
+  if (!owner || owner.span.end <= nextStart) return false;
   for (const argument of owner.args) {
     if (argument.role === AdviceArgumentRole.Duration && argument.quantity &&
         argument.span?.start === nextStart && argument.span.end <= owner.span.end) return true;
@@ -22823,6 +22826,8 @@ function ownsAdjacentElapsedCadence(context: HpsgClauseContext, left: HpsgSign, 
   return false;
 }
 
+/** Bind the actual lexical Clock of a measured Action before the next
+ * local Advice needs its owner. No clock is inferred from advice text. */
 function ownsAdjacentAuthoredClock(left: HpsgSign, right: HpsgSign): boolean {
   const schedule = right.synsem.head.schedule, values = schedule?.timeOfDay;
   if (right.type !== "schedule-sign" || values?.length !== 1 || schedule?.sourceRanges?.length !== 1 ||
@@ -23238,7 +23243,7 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
         procedure.span.end === left.tokens[left.tokens.length - 1].sourceEnd;
       if (!selectedCourseConditionDaughters(context, left, right) && !conditioned && !extendsReference && !beverage && !marked && !timed && !offsetCourse && !applied && !namesOrgan && !timesVerb &&
           !closesDistribution && !closesMealState && !ownsAdjacentAuthoredAdvice(left, right) && !ownsAdjacentAuthoredClock(left, right) &&
-          !ownsAdjacentElapsedCadence(context, left, right)) return;
+          !ownsAdjacentElapsedComplement(context, left, right)) return;
       return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
     },
     project(_context, producer, active) {

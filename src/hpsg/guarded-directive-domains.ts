@@ -36,7 +36,7 @@ import { standaloneWarningArguments, closedProcedureTimeFrame, selectedLexicalAc
 
 
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction, selectedOpaqueActionEnd, selectedSignedActionContinuations } from "./action-directives";
-import { nominalRepeatTarget, administrationMeasure, unboundAdministrationFlow, groundedProcedureSite, independentNominalDirective, standaloneProcedureCount, procedureDurationRange, procedureRecurrence, signedEventTime, governedCalendarArguments, measuredPendingWindow, selectsHoldCalendar, commandRole, BoundaryRole, durationProcedure, selectedDirectiveClosure, unheadedAdviceAction, scopedModalAdvice, permissiveSafetyAdvice, selectedAdviceCadenceSource, localUnboundAdviceCadence, type NativeUnificationSource } from "./unification";
+import { nominalRepeatTarget, administrationMeasure, unboundAdministrationFlow, groundedProcedureSite, elapsedSiteProcedure, independentNominalDirective, standaloneProcedureCount, procedureDurationRange, procedureRecurrence, signedEventTime, governedCalendarArguments, measuredPendingWindow, selectsHoldCalendar, commandRole, BoundaryRole, durationProcedure, selectedDirectiveClosure, unheadedAdviceAction, scopedModalAdvice, permissiveSafetyAdvice, selectedAdviceCadenceSource, localUnboundAdviceCadence, type NativeUnificationSource } from "./unification";
 import { resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { argumentEventTiming, frameActionDefinition, terminalDirectionalClock } from "../instruction-graph-ownership";
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
@@ -4195,6 +4195,12 @@ function selectedProcedureSiteConstraint(sign: HpsgSign, context?: HpsgClauseCon
     headStart: directive.head.start, headEnd: directive.head.end, activityForm: directive.activityForm,
     nonfinite: directive.activityForm === "nonfinite", cleansing: action.predicate.semanticClass === "cleanse", technique
   };
+  // The elapsed-complement rule has already consumed both daughters.
+  // Retain the original Site boundary for the next sequence or cadence.
+  if (site && sign.type === "head-complement-phrase" && high === action.span.end &&
+      elapsedSiteProcedure(sign.synsem) === action && selectedDirectiveClosure(sign).closed)
+    return procedureSiteScalar(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
+      cont.clauseKind, 1, owned, true, sign.tokens.length, false), "closed", boundary);
   let pendingAdjunct: number | undefined, pendingTime: string | undefined;
   let duration: AdviceArgument | undefined;
   const material = context && method && action.args[1] && selectedMaterialParticipant(context, action.args[1]);
@@ -8154,7 +8160,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         sign.synsem.cont.eventSelections?.length === 1 && fullUnownedEventTail(sign, context))
       return withRepeatModifier(value, RepeatFields.Event);
     if (value?.kind === "scalar-unification" && !value.siteSuppliesRoute && value.selectedProcedureSite === "closed" && value.pendingProcedureAdjunctEnd === undefined && value.siteBoundary) {
-      return { ...value, procedureSequence: procedureSequenceConstraintForSite(context, value.siteBoundary,
+      return { ...value, procedureSequence: procedureSequenceConstraintForSite(context, value.siteBoundary, value.type,
         sign.span.start, sign.span.end, value.owned) };
     }
     if (value?.kind === "implicit-then-marker") {
@@ -9119,7 +9125,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         // The zero-row sequence leaf has no Route port. Keep the routed Site
         // on its actual Action for the native scope construction.
         if (result?.kind === "scalar-unification" && !result.siteSuppliesRoute && result.selectedProcedureSite === "closed" && result.pendingProcedureAdjunctEnd === undefined && result.siteBoundary)
-          return { ...result, procedureSequence: procedureSequenceConstraintForSite(context, result.siteBoundary,
+          return { ...result, procedureSequence: procedureSequenceConstraintForSite(context, result.siteBoundary, result.type,
             start, end, result.owned) };
         return result;
       }

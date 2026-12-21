@@ -3152,7 +3152,7 @@ export function procedureSequenceConstraintFromAtom(atom: ProcedureAtomConstrain
 /** The Site was closed by the original adjacent equation on the actual
  * Action and nominal. Only its aggregate presence is an outward rank/role
  * observation; the actual Site owner stays on the original source. */
-export function procedureSequenceConstraintForSite(context: HpsgClauseContext, boundary: ProcedureSequenceBoundary,
+export function procedureSequenceConstraintForSite(context: HpsgClauseContext, boundary: ProcedureSequenceBoundary, type: HpsgType,
   spanStart: number, spanEnd: number, owned: number): ProcedureSequenceConstraint | undefined {
   // This zero-row projection represents only the selected Action. A local
   // qualifier outside that Action needs its own scheduling/indication row.
@@ -3161,7 +3161,7 @@ export function procedureSequenceConstraintForSite(context: HpsgClauseContext, b
   if (!technique) return;
   const method = procedureMethodInterfaceIndex(context).native(undefined);
   return sparseProcedureConstraint({
-    type: "clause-sign", traits: sparseProcedureTraits(method, 0, false, true),
+    type, traits: sparseProcedureTraits(method, 0, false, true),
     members: 1, directives: 1, rows: 0, events: 0, relations: 0, features: 3, owned,
     method, ownerClosedSite: true, siteMembers: true, siteArity: 1,
     beginsWithSite: true, endsWithSite: true, technique, neutral: true,

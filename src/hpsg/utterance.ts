@@ -70,7 +70,7 @@ import { buildDurationScheduleFeature } from "./timing-lexicon";
 import { elapsedDurationInUnit, occurrenceWindowOwns, isPunctuation, type HpsgClauseContext, UNRESOLVED_CALENDAR_WARNING } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgInstructionCoordination, HpsgInstructionFeature, HpsgInstructionRelation, HpsgDaughterJoin, HpsgNativePhraseRule, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleConstraintDaughter, HpsgScheduleFeature, HpsgSiteFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
-import { frontedHoldWeekday, signedEventTime, parallelMeasuredMethods, displacedMeasuredWindow, displacedActivitySchedule, mergeConditionTargets, signedActionAmount, dailyCountFromPositions, selectedDailyCadence, qualifiesDaypartEvent, applySelectedRuntimeQuantity, directRepeatAmount, selectedRepeatAmount, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, targetConditions, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, markedWeekdayHold, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedCourseEndResult, selectedConditionPredicateSign, selectedDirectiveClosure, durationProcedure, independentNominalDirective, independentProcedureNominal, selectedProcedureAlternative, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, conflictingSiteDemands, unifySynsem, localPreparationSchedule } from "./unification";
+import { frontedHoldWeekday, signedEventTime, parallelMeasuredMethods, displacedMeasuredWindow, displacedActivitySchedule, mergeConditionTargets, signedActionAmount, dailyCountFromPositions, selectedDailyCadence, qualifiesDaypartEvent, applySelectedRuntimeQuantity, directRepeatAmount, selectedRepeatAmount, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, targetConditions, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, markedWeekdayHold, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedCourseEndResult, selectedConditionPredicateSign, selectedDirectiveClosure, durationProcedure, elapsedSiteProcedure, independentNominalDirective, independentProcedureNominal, selectedProcedureAlternative, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, conflictingSiteDemands, unifySynsem, localPreparationSchedule } from "./unification";
 import { internalPreparationCadence, selectedCadenceTimeArgument } from "./cadence-argument";
 import { actionValencesEndingAtSource, coveringActionValences, framesStartingAt, prepareInstructionCandidates, selectedActionValenceAt, widerResultValence } from "./procedural-context";
 import { selectedLocalEventInstruction, selectedTimeAction, selectedClauseDose, selectedDurationAcceptsDose, independentApplicationChoice, scheduledWeekday, coordinatedTokensCovered, preparationDayChoice, ownsProcedureIndication, selectedActionAdjunctDaughters, selectLocalActionAdjuncts, intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, sameCoordinatedTime, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedLexicalActionDefinition, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOwnsMethod } from "./action-binding";
@@ -17323,8 +17323,11 @@ function join(
     (medication ? medication.attachmentClass !== "procedure" : predecessor.synsem.head.method?.headClass === "administration") &&
     procedureSign && sequencedProcedureOperand(procedureSign, selectedRelation, context.options);
   const procedureOperand = procedureSign ?? successorSign;
+  // An intrinsic Site duration remains on this care step even when an
+  // implicit sentence link supplies its measured host.
+  const elapsedSite = !condition && !!medication && !!elapsedSiteProcedure(successor.synsem);
   const localTimedAdvice = !condition && connective.kind === "independent" && connective.implicit &&
-    closedLocalProcedureBody(procedureOperand, context);
+    (elapsedSite || closedLocalProcedureBody(procedureOperand, context));
   const independentAction = !condition && connective.kind === "independent" && connective.implicit &&
     (scheduledNominalAction(procedureOperand) || independentDirectiveSentence(procedureOperand, context));
   const closedProcedure = independentAction || !connective.condition &&
@@ -17455,7 +17458,7 @@ function join(
     procedureSign && sequencedProcedureOperand(procedureSign, undefined, context.options);
   if (localProcedure && procedureSign && b.members.length === 1 && !b.adjuncts?.length &&
       predecessor === a.members[a.members.length - 1] && !predecessor.choice && !successor.choice &&
-      (localTimedAdvice || timedStep || !successor.synsem.valence.instructionActions?.some(action =>
+      (localTimedAdvice || timedStep || elapsedSite || !successor.synsem.valence.instructionActions?.some(action =>
         action.args.some(arg => arg.role === AdviceArgumentRole.Duration || arg.role === AdviceArgumentRole.Time)))) {
     const amount = doseSource(predecessor.synsem), previous = memberSigns.get(predecessor);
     const procedureMeasure = previous && selectedRelation && ownedProcedureMeasure(previous);

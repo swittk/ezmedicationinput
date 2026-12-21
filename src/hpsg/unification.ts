@@ -6137,10 +6137,7 @@ function closedSequenceSites(a: HpsgSynsem, b: HpsgSynsem,
         site.administrationOwner || site.destination || site.coordination || site.distributive ||
         site.administrationTargetCount || site.lateralComplement || site.lateralComplementRequired ||
         frame.force !== AdviceForce.Sequence || frame.polarity || frame.modality) return false;
-    for (const arg of frame.args) if (arg.role === AdviceArgumentRole.Site && arg.span &&
-      arg.span.start === (site.nominalRange ?? range).start && arg.span.end === range.end &&
-      sameCoding(arg.coding, site.coding)) return true;
-    return false;
+    return selectsProcedureSiteArgument(frame, site, range.end);
   }
   return owned(left!, x) && owned(right!, y);
 }
@@ -6153,8 +6150,7 @@ export function groundedProcedureSite(source: HpsgSynsem | IndependentActionSour
 
 function groundedOwnedProcedureSite(source: HpsgSynsem | IndependentActionSource,
   site: HpsgSiteFeature, frame: AdviceFrame): boolean {
-  const range = site.nominalRange ?? site.range;
-  if (!range || source.head.method || source.head.dose ||
+  if (source.head.method || source.head.dose ||
       source.head.schedule && source.head.schedule.attachmentClass !== "procedure" ||
       !("producing" in source) && (source.valence.prn || source.valence.instructionCondition ||
         source.valence.instructionReferences?.length || source.cont.scopedAdministrations?.length || source.nonlocal?.scopeRequirements?.length) ||
@@ -6162,9 +6158,29 @@ function groundedOwnedProcedureSite(source: HpsgSynsem | IndependentActionSource
       site.coordination || site.distributive || site.lateralComplement || site.lateralComplementRequired ||
       site.administrationTargetCount || site.restrictions?.length || site.spatialRelation || site.preparationHeads?.length ||
       !sourceHasAction(source, frame)) return false;
+  return selectsProcedureSiteArgument(frame, site);
+}
+
+/** The pending Site and the completed procedure must agree on the
+ * entire selected nominal, including any article, and its coding. */
+export function selectsProcedureSiteArgument(frame: AdviceFrame, site: HpsgSiteFeature, end?: number): boolean {
+  const range = site.nominalRange ?? site.range;
+  if (!range) return false;
   for (const arg of frame.args) if (arg.role === AdviceArgumentRole.Site && arg.span?.start === range.start &&
-    arg.span.end === range.end && sameCoding(arg.coding, site.coding)) return true;
+    arg.span.end === (end ?? range.end) && sameCoding(arg.coding, site.coding)) return true;
   return false;
+}
+
+/** A selected Site followed by the same Action's intrinsic Duration
+ * closes an unmeasured step. An independent clock, guard or administration
+ * still needs its own attachment. */
+export function elapsedSiteProcedure(s: HpsgSynsem): AdviceFrame | undefined {
+  const site = s.valence.site;
+  if (!site?.actionOwner || s.head.schedule || s.cont.guard || s.valence.instructionConditionAntecedents?.length) return;
+  const action = durationProcedure(s);
+  if (!action || action !== site.actionOwner || action.args.length !== 2 ||
+      action.args[1] !== selectedActionLocalDuration(action) || !groundedProcedureSite(s, site)) return;
+  return action;
 }
 
 /** A Site grounded in its own Action is local to that conjunct.
