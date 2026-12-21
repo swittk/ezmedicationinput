@@ -25,7 +25,7 @@ import type { ProcedureAtomConstraint, ProcedureMethodConstraint } from "./proce
 import { completedProcedureScope, type ProcedureSequenceConstraint, type ProcedureSequenceMarkerConstraint } from "./procedure-sequence-domains";
 import type { IndependentActionSource, NativeUnificationSource } from "./unification";
 import { orderedRightOperands } from "./selected-operands";
-import { closedSignedSequencePair, ownsOpenMeasuredAmount, ownsPriorAmountComplement, closedAuthoredAdministrationAdjunct, detachedInstructionSource, isDetachedInstructionRole, type DetachedInstructionRole, ownsAdministrationNote, boundProcedureAdvice, mannerBeforeSelectedSite, inheritsLocalProcedureScope, independentScopeOperand, timedFollowUp, procedureSequenceHead, hasSelectedQualifiedProduct, markedScheduleObservation, RepeatFields, guardedSequenceAdvice, directCourseResultRange, closedLiteralActionObject, closedInstructionEvent, closedProcedureActionObservation, selectedProcedureStep, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, measuredFollowUpAction, materialActivityAnchor, selectedMaterialActivityAnchor, siteRepeatChoiceObservation, measuredPreparationRecipient, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, type PreparedUnificationInput, scalarActivityTime, scalarAuthoredEventTime, scalarAuthoredEvent, scalarScopeConstraint, localScalarActionBinding, ownsPredicateNumericOperand, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, localCalendarExclusion } from "./guarded-directive-domains";
+import { closedSignedSequencePair, ownsOpenMeasuredAmount, ownsPriorAmountComplement, closedAuthoredAdministrationAdjunct, detachedInstructionSource, isDetachedInstructionRole, type DetachedInstructionRole, ownsAdministrationNote, boundProcedureAdvice, mannerBeforeSelectedSite, inheritsLocalProcedureScope, independentScopeOperand, timedFollowUp, procedureSequenceHead, hasSelectedQualifiedProduct, markedScheduleObservation, RepeatFields, guardedSequenceAdvice, directCourseResultRange, closedLiteralActionObject, closedInstructionEvent, closedProcedureActionObservation, selectedProcedureStep, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, measuredFollowUpAction, materialActivityAnchor, selectedMaterialActivityAnchor, siteRepeatChoiceObservation, measuredPreparationRecipient, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, type PreparedUnificationInput, scalarActivityTime, scalarAuthoredEventTime, scalarAuthoredEvent, scalarScopeConstraint, localScalarActionBinding, ownsPredicateNumericOperand, selectedWithholdingFollowUpGroup, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, localCalendarExclusion } from "./guarded-directive-domains";
 import { JoinedVector, SourceCursor, sourceLast, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } from "./evidence-history";
@@ -21879,7 +21879,8 @@ function terminalAlternativeAdvice(action: AdviceFrame): boolean {
   return action.predicate.semanticClass === "stop" || isFollowUpAction(action);
 }
 
-function localTerminalAlternative(sign: HpsgSign): boolean {
+export function localTerminalAlternative(sign: HpsgSign): boolean {
+  if (selectedWithholdingFollowUpGroup(sign)) return closed(sign);
   const { head, valence, cont } = sign.synsem, actions = valence.instructionActions;
   if (head.method || head.dose || head.schedule || cont.utterance ||
       valence.instructionCondition || valence.instructionConditionAntecedents?.length ||
@@ -27482,16 +27483,18 @@ function projectScalarReceiving(context: HpsgClauseContext, source: ScalarUnific
     const frontedPendingRight = UtteranceRole.BeforeIndependent |
       (target ? UtteranceRole.BeforeImplicitCoordination :
         source.directiveScope === "fronted" && !source.signedNegative ? UtteranceRole.BeforeConjunction : 0);
+    const localAlternateDirective = source.withholdingFollowUpConjunction;
+    const acceptsMarker = localAlternateDirective ? UtteranceRole.AlternativeMarker : 0;
     return { key: "foreign-scoped-directive:" + source.key, members: 1, rankMode: 12,
       actionCount: source.members, featureBound: source.features, ownCore: source.owned, ownFull: source.owned,
       hasExternalRange: false,
       nativeConstraints: { administration: false, juxtaposition: false, terminalBody,
-        adjunct: true, terminal: false, acceptsMarker: 0, frontedPendingRight,
+        adjunct: true, terminal: false, acceptsMarker, frontedPendingRight, localAlternateDirective,
         conditionedWithholding: !target ? true : undefined,
         closedSignedWarning: source.signedAlternative === "closed-action" && source.signedNegative || undefined },
       nativeRoles: { left: closedDirectivePorts.read(source) | (source.signedAlternative === "closed-action" &&
         source.signedNegative && beginsIndependentDirective(context, start) ? UtteranceRole.Following : 0),
-        right: UtteranceRole.AfterPhrase | (!target ? UtteranceRole.Following : 0) } };
+        right: UtteranceRole.AfterPhrase | acceptsMarker | (!target ? UtteranceRole.Following : 0) } };
   }
   if (!read || read.kind !== "scalar-modifier" && read.kind !== "scalar-administration" && read.kind !== "scalar-recipient" && read.kind !== "marked-bound-modifier") return null;
   // A clock on a concrete event is not an incomplete weekly position.
@@ -29125,6 +29128,7 @@ function scalarProcedureFields(source: ScalarUnificationConstraint | GuardedScal
 
 function scalarSourceQuery(source: ScalarUnificationConstraint | GuardedScalarConstraint, memberFields: number,
   receiving?: ScalarReceivingRead, localAlternateDirective?: true, pendingPreparation?: UtteranceScalarSourceCurrent["pendingPreparation"]): UtteranceScalarSourceQuery {
+  localAlternateDirective ||= source.withholdingFollowUpConjunction;
   return { stage: "scalar-source", source, memberFields, receiving, localAlternateDirective, pendingPreparation,
     key: "utterance-current-scalar-source:" + source.key + ":" + memberFields +
       (receiving ? ":" + receiving.key : "") + (localAlternateDirective ? ":local-withholding" : "") +

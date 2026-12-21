@@ -44,7 +44,7 @@ import { memberSigns, selectedUtteranceClauseSigns, type HpsgUtteranceMember } f
 import { closedMeasuredCondition, measuredPhaseDomains } from "./measured-phase-sequence";
 import { clinicalMemberInputs, localMeasuredActivity, clinicalDaughterDomains, coordinatedDaughterDomains, measuredConsequent, selectedSiteDaughter } from "./clinical-daughter-domains";
 import { signedMemberFactors, selectedActivityDuration, recordInternalAlternativeCourse, conjunctEvent, type ActivityPair, type SignedArgumentSpan } from "./signed-member-factors";
-import { factorNativeOperands, completeClosedNativeProduct, joinIndependentOperands, joinLinkedOperands } from "./closed-native-product";
+import { factorNativeOperands, completeClosedNativeProduct, joinIndependentOperands, joinLinkedOperands, type ClosedNativeScope } from "./closed-native-product";
 import { independentNestedProcedureEvent } from "./operand-closure";
 import { procedureSequenceConstraint, procedureSequenceMarkerConstraint, type ProcedureSequenceConstraint, type ProcedureSequenceMarkerConstraint, incidentActivity, measuredSupport, selectedActivity, sole, preparedRecipientDomains, preparedApplicationProduct, preparedProcedureProduct, procedureSequenceDomains, scheduledProcedureRoot, serialProcedureCoverage, anchoredSiteCoverage } from "./procedure-sequence-domains";
 import { referencedContinuationProduct } from "./reference-continuation";
@@ -158,7 +158,7 @@ import { continuedMeasureSource, localWeekdayReference, displacedEventConflict, 
   completeLocalUtterance, indicatedAdministrationHead, postposedLimitObservation, closedScopedInstruction, terminalInstructionBody, independentInstructionOperand, regimenAdjustmentObservation, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner, refinesClosedScheduleEvidence,
   independentWarningAdvice, sourceClosedProcedure, independentWarnings, independentWarningRecipient, selectedTimeDaughter, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
   sharedRecipientPosition, coordinatedPreparation, governedMannerOccurrence, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardReadings, guardedMemberDomains, admittedMeasuredMembers, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
-  beginsIndependentDirective, beginsMeasuredConjunct, closedSignedSentenceMember, frontedWarningRecipient, groundedSignedSentences, signedSentenceQualifier, certifyAuthoredText, postposedAuthoredText, separatedInstructionText, authoredTextEndingAt, implicitSequenceDelimiter,
+  beginsIndependentDirective, beginsMeasuredConjunct, closedSignedSentenceMember, frontedWarningRecipient, groundedSignedSentences, localTerminalAlternative, signedSentenceQualifier, certifyAuthoredText, postposedAuthoredText, separatedInstructionText, authoredTextEndingAt, implicitSequenceDelimiter,
   selectedDetachedCourse, selectedCourseEventDaughters, markedCourseEventOperand, selectedCourseConditionDaughters, positionedCourseOperand, coursePositionOwner, scopedAdviceAttachment,
 } from "./utterance";
 
@@ -14170,6 +14170,11 @@ function completeLocalSchedule(context: HpsgClauseContext, starts: LexicalBounda
   }
   return current.consumedTokenIndices.length === end - initial.span.start && !current.warnings?.length ? current : undefined;
 }
+type LocalAlternativeReceipt = {
+  readonly marker: HpsgSign;
+  readonly scope: NonNullable<HpsgSynsem["valence"]["instructionConditionAntecedents"]>[number];
+};
+
 function groundedSentenceRegion(
   context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number,
   proveSplitHead: boolean | IndependentSentenceTrial, requireIndependentSupport: boolean,
@@ -14180,7 +14185,7 @@ function groundedSentenceRegion(
   adjustment?: LocalAdjustmentGround,
   positionChoice?: LocalPositionChoiceWitness,
   observeTime?: (time: LocalTimeWitness) => void,
-  complete?: { sign?: HpsgSign; boundHold?: WithholdingTargetSource; resolvedTime?: TextRange; resolvedWeekdays?: TextRange; resolvedPhase?: HpsgSign; receives?: ReturnType<typeof selectedLocalConnectives>; publish?(sign: HpsgSign): void; attachedAdvice?(sign: HpsgSign): void }
+  complete?: { sign?: HpsgSign; boundHold?: WithholdingTargetSource; resolvedTime?: TextRange; resolvedWeekdays?: TextRange; resolvedPhase?: HpsgSign; receives?: ReturnType<typeof selectedLocalConnectives>; alternative?: LocalAlternativeReceipt; publish?(sign: HpsgSign): void; attachedAdvice?(sign: HpsgSign): void }
 ): boolean {
   const { tokens } = context;
   if (start >= end) return false;
@@ -14455,7 +14460,8 @@ function groundedSentenceRegion(
           valence.temporal?.continuingOnset) return false;
       if (requireIndependentSupport) {
         const condition = valence.instructionCondition;
-        if (condition && (condition.alternative || condition.symptomOnset || condition.antecedent ||
+        if (condition && (condition.alternative && !(witnessedLocal && complete?.alternative?.marker === sign) ||
+            condition.symptomOnset || condition.antecedent ||
             condition.sourceStart < sourceStart || condition.sourceEnd > sourceEnd)) return false;
         if (signed && (cont.guard || cont.condition || valence.instructionConditionAntecedents?.length)) return false;
         for (const frame of valence.instructionActions ?? []) {
@@ -14472,6 +14478,11 @@ function groundedSentenceRegion(
           // The closed guard on this member already bound this exact
           // signed lexical target. An unbound or distinct warning is exterior.
           if (witnessedLocal && target === complete?.boundHold) continue;
+          const alternative = witnessedLocal && complete?.alternative?.scope;
+          if (alternative && !target.requiresNegation && !target.adviceOnly && !Object.keys(target.target).length &&
+              alternative.targetStart <= target.frame.span.start && target.frame.span.end <= alternative.targetEnd &&
+              alternative.frames.some(frame => selectedActionOrigin(frame) === selectedActionOrigin(target.frame) &&
+                frame.span.start === target.frame.span.start && frame.span.end === target.frame.span.end)) continue;
           if (signed?.owners.has(selectedActionOrigin(target.frame))) {
             const receipt = signed.closed?.synsem.valence.instructionWithholding;
             if (emptyNegativeWithholding(target, target.frame) ||
@@ -14961,6 +14972,129 @@ function measuredWithUnresolvedCeiling(context: HpsgClauseContext, starts: Lexic
       result.synsem.valence.instructions?.length !== 1 || result.synsem.valence.instructions[0] !== note.synsem.valence.instructions?.[0] ||
       result.consumedTokenIndices.length !== through - start || !groundedSentenceRegion(context, starts, start, through, true, true, true, false)) return;
   return terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, result, terminal) : result;
+}
+
+/** Ground the original measured condition and its local no-dose
+ * alternative. The complete consequent's end, never punctuation inside
+ * a selected Clock or other argument, nominates the exterior boundary. */
+function groundedMeasuredAlternatives(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const { limit } = context;
+  const groups: ClosedNativeScope[] = [];
+  const byStart = new Map<number, HpsgSign[]>();
+  const ends = new Int32Array(limit + 1);
+  let nativeU: ReturnType<typeof orderedRightOperands<HpsgClauseContext>> | undefined;
+  let nativeC: typeof nativeU;
+  let start = 0, terminal: HpsgSign | undefined;
+  while (start < limit) {
+    let at = start;
+    const alternatives: HpsgSign[] = [];
+    for (; at < limit && !alternatives.length; at++) {
+      for (const { sign } of starts[at] ?? []) {
+        const scope = sign?.synsem.valence.instructionCondition;
+        if (sign && scope?.alternative && !scope.predicate) alternatives.push(sign);
+      }
+    }
+    if (!alternatives.length) return;
+    const prefix = closedMeasuredCondition({ ...context, limit: at - 1 }, starts, UNIFY_ADJACENT, UTTERANCE_RULE, start);
+    const binding = prefix?.synsem.head.dose?.actionBinding;
+    const condition = prefix?.synsem.valence.instructionConditionAntecedents;
+    if (!prefix || !binding || binding.preparation || condition?.length !== 1 ||
+        !condition[0].clinicalGuard || !condition[0].predicate || condition[0].alternative) return;
+    const unify = nativeC ??= orderedRightOperands(UNIFY_ADJACENT, context, "port");
+    const utterance = nativeU ??= orderedRightOperands(UTTERANCE_RULE, context, "port");
+    const candidates: HpsgSign[] = [];
+    let localEnd: number | undefined, endMarker: HpsgSign | undefined, competing = false;
+    for (const marker of alternatives) {
+      const descendants = starts[marker.span.end] ?? [], witnessed: HpsgSign[] = [];
+      const actually = (body: HpsgSign | undefined) => {
+        if (competing || !body || !localTerminalAlternative(body)) return;
+        const actions = body.synsem.valence.instructionActions!;
+        // Reuse only a successful source-coverage witness. Both original
+        // marker bracketings still enter the actual local chart and rank.
+        if (witnessed.some(peer => peer.type === body.type && peer.span.end === body.span.end &&
+            equalSynsemMeaning(peer.synsem, body.synsem) &&
+            peer.synsem.valence.instructionActions?.every((frame, i) =>
+              selectedActionOrigin(frame) === selectedActionOrigin(actions[i])))) return;
+        const pending = utterance.combine(marker, body), sign = pending && utterance.combine(prefix, pending);
+        if (!sign || sign.span.start !== start || sign.span.end !== body.span.end ||
+            sign.consumedTokenIndices.length !== sign.span.end - start || sign.warnings?.length) return;
+        const program = sign.synsem.cont.utterance, member = program?.members[0]?.synsem;
+        const scopes = member?.valence.instructionConditionAntecedents;
+        const branch = scopes?.length === 2 && scopes[1], antecedent = branch && branch.antecedent;
+        const own = condition[0], m = marker.synsem.valence.instructionCondition!;
+        if (program?.members.length !== 1 || program.pending || program.links.length || program.adjuncts?.length ||
+            member?.head.dose?.actionBinding?.argument !== binding.argument ||
+            !branch || !branch.alternative || !antecedent ||
+            antecedent.sourceStart !== own.sourceStart || antecedent.sourceEnd !== own.sourceEnd ||
+            antecedent.targetStart !== own.targetStart || antecedent.targetEnd !== own.targetEnd ||
+            branch.sourceStart !== m.sourceStart || branch.sourceEnd !== m.sourceEnd ||
+            !equalStructuredValues(branch.predicate, own.predicate) ||
+            !body.synsem.valence.instructionActions?.every(action => branch.frames.some(frame =>
+              selectedActionOrigin(frame) === selectedActionOrigin(action)))) return;
+        const end = sign.span.end;
+        const next = sole(starts[end], delimiter => terminalDelimiter(delimiter) && delimiter.span.end === end + 1 &&
+          isSentenceBoundaryChar(context.state.input, delimiter.tokens[0].sourceStart));
+        if (end !== limit && !next) return;
+        if (!groundedSentenceRegion(context, starts, start, end, true, true, true, true,
+          undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+          { sign, alternative: { marker, scope: branch }, receives: selectedLocalConnectives(sign) })) { competing = true; return; }
+        if (localEnd !== undefined && localEnd !== end) { competing = true; return; }
+        witnessed.push(body);
+        candidates.push(sign);
+        localEnd = end;
+        endMarker = next;
+      };
+      for (const { sign: left } of descendants) {
+        if (!left) continue;
+        actually(left);
+        // Produce the alternative through the same registered coordinator;
+        // only its original completion licenses the consequent.
+        for (const { sign: link } of starts[left.span.end] ?? []) {
+          const coord = link?.synsem.cont.coordinationMarker;
+          if (!link || coord?.coordination !== "conjunction" || coord.implicit) continue;
+          const marked = unify.combine(left, link);
+          if (marked) for (const { sign: right } of unify(marked, starts[link.span.end])) actually(unify.combine(marked, right));
+          for (const { sign: right } of unify(link, starts[link.span.end])) {
+            const following = unify.combine(link, right);
+            if (following) actually(unify.combine(left, following));
+          }
+        }
+      }
+    }
+    if (competing || !candidates.length || localEnd === undefined) return;
+    groups.push({ start, end: localEnd, link: endMarker });
+    byStart.set(start, candidates);
+    for (let at = start; at < localEnd; at++) ends[at] = localEnd;
+    ends[localEnd] = endMarker?.span.end ?? localEnd;
+    if (!endMarker || endMarker.span.end === limit) { terminal = endMarker; break; }
+    start = endMarker.span.end;
+  }
+  if (groups.length < 2) return;
+  const within = (start: number, end: number) => end <= ends[start];
+  let local = true, expected: HpsgSign | undefined;
+  const admits = (start: number, end: number) => !local || within(start, end);
+  const product = {
+    acceptsLocalSelectedRequests: true as const, localOperandSpans: groups, memberEnds: ends,
+    admits, admitsStaged: admits, unrestricted: within,
+    owns(root: HpsgSign) { return !!expected && (root === expected || equalSynsemMeaning(root.synsem, expected.synsem)); },
+    completeProduct(inventory: LexicalBoundaries, unique: (readings: HpsgSign[]) => HpsgSign | undefined,
+      rank: (choices: HpsgSign[], end: number, marker?: HpsgSign, start?: number) => HpsgSign | undefined) {
+      const previous = local;
+      local = false;
+      context.writeLiveProperty?.(product, "local", previous, local);
+      const selected = completeClosedNativeProduct(groups, inventory, () => true, readings => {
+        const span = readings[0]?.span;
+        if (!span) return;
+        const chosen = unique(readings) ?? rank(readings, span.end, undefined, span.start);
+        // The ordinary rank sees every genuine proof. A distinct local
+        // winner leaves the complete unfactored competition in charge.
+        if (chosen && byStart.get(span.start)?.some(proof => equalSynsemMeaning(proof.synsem, chosen.synsem))) return chosen;
+      }, (left, right) => registeredNativeDaughter(UTTERANCE_RULE, context, left, right));
+      expected = selected && terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, selected, terminal) : selected;
+      return expected;
+    }
+  };
+  return product;
 }
 
 /** Complete all independently grounded operands through their own
@@ -19938,7 +20072,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       const application = preparedApplicationProduct(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE,
         (start, end) => measuredConsequent(context, starts, start, UNIFY_ADJACENT, UTTERANCE_RULE, end));
       if (application) return application;
-      const product = composeGroundedSentences(context, starts) ??
+      const product = composeGroundedSentences(context, starts) ?? groundedMeasuredAlternatives(context, starts) ??
         (context.clinicalCache.explicitPhaseSequence ? groundedProcedureProducts(context, starts) : undefined);
       if (product) return product;
       const domains = groundedSentenceProductDomains(context, starts);

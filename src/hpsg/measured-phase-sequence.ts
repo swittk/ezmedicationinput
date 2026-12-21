@@ -689,6 +689,7 @@ export function closedMeasuredCondition(context: HpsgClauseContext, starts: Lexi
   utterance: Production, start: number): HpsgSign | undefined {
   const end = context.limit;
   let at: number | undefined, marked: HpsgInstructionConditionDaughter | undefined;
+  let endings: Uint8Array | undefined;
   for (let i = start + 1; i < end; i++) {
     for (const { sign } of starts[i] ?? []) {
       const condition = sign?.synsem.valence.instructionCondition;
@@ -703,8 +704,21 @@ export function closedMeasuredCondition(context: HpsgClauseContext, starts: Lexi
         // not another recipient. A genuinely distinct antecedent stays open.
         const predicate = marked?.predicate;
         if (!marked || !predicate?.span || condition.sourceStart >= predicate.span.start ||
-            condition.sourceEnd !== marked.sourceEnd || condition.relation !== marked.relation ||
-            !equalStructuredValues(condition.predicate, predicate)) return;
+            condition.sourceEnd !== marked.sourceEnd || !equalStructuredValues(condition.predicate, predicate)) return;
+        if (condition.relation !== marked.relation || condition.restrictive !== marked.restrictive) {
+          // A genuinely different suffix may compete only if its complete
+          // left operand can reach this source boundary. The original
+          // measured product cannot end where no lexical support ends.
+          if (!endings) {
+            endings = new Uint8Array(end - start);
+            for (let source = start; source < end; source++) {
+              for (const { sign: leaf } of starts[source] ?? []) {
+                if (leaf && leaf.span.end < end) endings[leaf.span.end - start] = 1;
+              }
+            }
+          }
+          if (endings[i - start]) return;
+        }
       }
     }
   }

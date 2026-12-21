@@ -9359,11 +9359,16 @@ describe("complete coordinated no-dose advice alternatives", () => {
       expect(members[0].predicate).toMatchObject({ kind: "measurement", name: fixture.name, operation: "lt", value: 60 });
       expect(course.instruction).toBe(fixture.source);
       const graph = members[0].syntax?.instructionGraph;
-      expect(graph?.relations).toEqual(expect.arrayContaining([expect.objectContaining({
-        kind: "unless", condition: expect.objectContaining({
+      const actions = graph?.actions ?? [];
+      expect(actions).toHaveLength(2);
+      expect(actions[0].predicate.semanticClass).toBe("withhold-administration");
+      expect(actions[1].predicate.lemma).toBe(fixture.name === "pulse" ? "call" : "consult");
+      expect(actions.every(action => !action.polarity && !action.modality)).toBe(true);
+      expect(graph?.relations).toEqual(expect.arrayContaining([0, 1].map(toActionIndex => expect.objectContaining({
+        kind: "unless", toActionIndex, condition: expect.objectContaining({
           measurement: expect.objectContaining({ name: fixture.name, operation: "lt", value: 60 })
         })
-      })]));
+      }))));
       for (const locale of ["en", "th"] as const)
         expect(formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase()).toContain(fixture.advice[locale]);
       for (const value of [50, 80]) {
@@ -9380,6 +9385,51 @@ describe("complete coordinated no-dose advice alternatives", () => {
     }
     expect(JSON.stringify(parsed)).toBe(saved);
   });
+  it.each(["en", "th"] as const)("keeps eight independent measured conditions and their two no-dose alternatives in %s", locale => {
+    const input = Array.from({ length: 8 }, (_, i) => {
+      const clock = String(i + 3).padStart(2, "0") + ":00";
+      const quantity = i + 1, pulse = 60 + i;
+      return locale === "en"
+        ? `Take ${quantity} ${quantity === 1 ? "tablet" : "tablets"} at ${clock} daily for 2 days if pulse < ${pulse} otherwise, hold and call clinic.`
+        : `รับประทาน ${quantity} เม็ด เวลา ${clock} น. วันละ 1 ครั้ง นาน 2 วัน เฉพาะเมื่อชีพจร < ${pulse} มิฉะนั้น งดยา และพบแพทย์.`;
+    }).join(" ");
+    const parsed = parseBatch(input, { locale }), name = locale === "en" ? "pulse" : "ชีพจร";
+    expect(parsed.meta.leftoverText).toBeUndefined();
+    for (const view of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext)), JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course)))]) {
+      const course = importCanonicalCourse(view);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(8);
+      for (let i = 0; i < members.length; i++) {
+        const member = members[i], pulse = 60 + i;
+        expect(member.amounts?.map(amount => amount.quantity?.value)).toEqual([i + 1]);
+        expect(member.predicate).toMatchObject({ kind: "measurement", name, operation: "lt", value: pulse });
+        const graph = member.syntax?.instructionGraph;
+        expect(graph?.actions.map(action => action.predicate.lemma)).toEqual(
+          locale === "en" ? ["hold", "call"] : ["withhold-administration", "consult"]);
+        expect(graph?.relations).toEqual(expect.arrayContaining([0, 1].map(toActionIndex => expect.objectContaining({
+          kind: "unless", toActionIndex, condition: expect.objectContaining({
+            measurement: expect.objectContaining({ name, operation: "lt", value: pulse })
+          })
+        }))));
+      }
+      for (const pulse of [50, 90]) {
+        const opts = { from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z",
+          timeZone: "UTC", limit: 20,
+          evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+            evaluateMedicationCondition(condition, { [name]: pulse }) };
+        const due: string[] = [];
+        if (pulse === 50)
+          for (const day of ["04", "05"])
+            for (let i = 0; i < 8; i++)
+              due.push(`2027-01-${day}T${String(i + 3).padStart(2, "0")}:00:00+00:00`);
+        expect(nextDueDoses(view, opts)).toEqual(due);
+        expect(calculateTotalUnits({ dosage: view, ...opts, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: pulse === 50 ? 72 : 0, unit: "tab" });
+      }
+    }
+  });
+
 });
 
 

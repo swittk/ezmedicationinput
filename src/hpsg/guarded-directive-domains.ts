@@ -1715,6 +1715,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly positionedWithholdAlias?: true;
   readonly pendingWithholdClock?: true;
   readonly unboundWithholdTarget?: true;
+  readonly withholdingFollowUpConjunction?: true;
   readonly activityDay?: "operand" | "selected";
   readonly treatmentInterruption?: { state: "local" | "marked" | "coordinated" | "bound"; range: TextRange };
   readonly localCalendarSlots?: number;
@@ -5093,6 +5094,34 @@ function selectedMeasuredDaypart(action: AdviceFrame, target: HpsgInstructionWit
 
 /** The original signed directive can receive a clinical predicate without
  * a Dose. Require its entire selected Action to be present in this source. */
+function unboundWithholdingAction(action: AdviceFrame,
+  hold: NonNullable<HpsgSynsem["valence"]["instructionWithholding"]>[number]): boolean {
+  return !hold.requiresNegation && !hold.adviceOnly && !action.polarity && !action.modality &&
+    hold.frame.predicate.semanticClass === "withhold-administration" && !Object.keys(hold.target).length &&
+    selectedActionOrigin(hold.frame) === selectedActionOrigin(action);
+}
+
+/** The original coordination, not an adjacent follow-up or a disjunction,
+ * already selects one unbound withholding and one finite positive advice. */
+export function selectedWithholdingFollowUpGroup(sign: HpsgSign): boolean {
+  const { head, valence, cont, nonlocal } = sign.synsem;
+  const frames = valence.instructionActions, edges = valence.instructionCoordinations;
+  const directives = valence.instructionDirectives, holds = valence.instructionWithholding;
+  if (sign.construction?.operation !== "coordinate-actions" || head.method || head.dose || head.schedule ||
+      valence.prn || valence.instructionCondition || valence.instructionConditionAntecedents?.length ||
+      cont.utterance || cont.clinicalAdjunct || nonlocal?.scopeRequirements?.length ||
+      sign.consumedTokenIndices.length !== sign.span.end - sign.span.start ||
+      frames?.length !== 2 || directives?.length !== 2 || holds?.length !== 1 || edges?.length !== 1) return false;
+  const [hold, followUp] = frames, edge = edges[0];
+  return directives[0].frame === hold && directives[1].frame === followUp &&
+    !directives[0].dependent && !directives[1].dependent &&
+    edge.coordination === "conjunction" && !edge.implicit && edge.left === hold && edge.right === followUp &&
+    hold.span.start === sign.tokens[0]?.sourceStart && hold.span.end <= edge.sourceRange.start &&
+    edge.sourceRange.end <= followUp.span.start && followUp.span.end === sign.tokens[sign.tokens.length - 1]?.sourceEnd &&
+    unboundWithholdingAction(hold, holds[0]) && !followUp.polarity && !followUp.modality &&
+    isFollowUpAction(followUp) && selectedDirectiveClosure(sign).closed;
+}
+
 function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | undefined {
   const { head, valence, cont, nonlocal } = sign.synsem;
   const actions = valence.instructionActions, directives = valence.instructionDirectives;
@@ -5211,10 +5240,8 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
   if (pendingEnd === undefined ? !closure.closed : closure.heads.length !== 1) return;
   const target = scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
     cont.clauseKind, 1, owned, true, sign.tokens.length, false, undefined, pendingEnd, "target", action.polarity === AdvicePolarity.Negate ? true : undefined);
-  if (pendingEnd === undefined && !dose && !hold.adviceOnly && !action.polarity && !action.modality &&
-      hold.frame.predicate.semanticClass === "withhold-administration" && !Object.keys(hold.target).length) {
-    const key = target.key + "|unbound-withhold";
-    return { ...target, key, countFreeKey: key, unboundWithholdTarget: true };
+  if (pendingEnd === undefined && unboundWithholdingAction(action, hold)) {
+    return withUnboundWithholdingTarget(target);
   }
   if (!dose) {
     // The same authored incomplete interval selected by the original
@@ -6071,6 +6098,11 @@ function guardedMeasuredAlternative(value: IndependentActionInput): value is Gua
     !value.schedule && !value.prn && !value.cycle && value.pendingStart === undefined && value.pendingEnd === undefined;
 }
 
+function withUnboundWithholdingTarget(value: ScalarUnificationConstraint): ScalarUnificationConstraint {
+  const key = value.key + "|unbound-withhold";
+  return { ...value, unboundWithholdTarget: true, key, countFreeKey: key };
+}
+
 function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentActionInput, frontedScope = false):
   ScalarUnificationConstraint | GuardedScalarConstraint | undefined {
   const markerFirst = actionOperator(a), markerLast = actionOperator(b);
@@ -6108,7 +6140,10 @@ function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentA
     const positioned = withPositionedWithhold(located, !!source.positionedWithholdTarget);
     const scoped = retainRegisteredFollowUp(source.positionedWithholdAlias ? positionedWithholdAlias(positioned) : positioned, !!source.followUp);
     const advice = retainDeclaredSafetyScope(retainIndependentAdvice(scoped, !!source.independentAdvice), !!source.declaredSafetyScope);
-    return transportedProcedureActivity(advice, source, undefined, !!markerLast);
+    const retained = transportedProcedureActivity(advice, source, undefined, !!markerLast);
+    return markerLast && source.unboundWithholdTarget && operator === "conjunction" && cue &&
+      cue.kind !== "scope-predicate" && cue.originalCoordinationMarker?.sourceRange && !cue.originalCoordinationMarker.implicit
+      ? withUnboundWithholdingTarget(retained) : retained;
   }
   if (!first || !second) return;
   const leftMarked = first.directiveCoordination === "marked-target" || first.directiveCoordination === "marked-ancillary";
@@ -6166,7 +6201,17 @@ function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentA
   const followUp = retainRegisteredFollowUp(positioned, !!(first.followUp || second.followUp));
   const advice = retainDeclaredSafetyScope(retainIndependentAdvice(followUp, hasIndependentAdvice),
     !!(first.declaredSafetyScope || second.declaredSafetyScope));
-  return transportedProcedureActivity(advice, first, second);
+  const retained = transportedProcedureActivity(advice, first, second);
+  const mark = marked.originalCoordinationMarker;
+  // This is the same original authored pairing as the concrete
+  // coordination above. No earlier administration is chosen here.
+  if (first.unboundWithholdTarget && second.followUp && !second.signedNegative &&
+      first.members === 1 && second.members === 1 && marked.pendingActionOperator === "conjunction" &&
+      mark?.sourceRange && !mark.implicit && !retained.schedule && !(retained.traits & SIGN_TRAIT_BITS.dose)) {
+    const key = retained.key + "|withholding-follow-up-conjunction";
+    return { ...retained, withholdingFollowUpConjunction: true, key, countFreeKey: key };
+  }
+  return retained;
 }
 
 /** Only the actual closed, single-role directive can supply this argument.
