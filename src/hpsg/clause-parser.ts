@@ -69,7 +69,7 @@ import { occurrenceCountLabels } from "../locale-realization";
 import { DURATION_LEAD_TOKENS, OCCURRENCE_COUNT_WORDS, previousTimeConcept } from "./lexical-classes";
 import { FREQUENCY_TIMES_WORDS } from "./timing-lexicon";
 import { selectedSiteOwnerView, opaqueWorkflowArgument, selectsCompleteSite, selectedRelativeClockChoice, publishSelectedActionOccurrences, refineSelectedAction, typedMeasuredSiteArgument, selectedMeasuredAmountNominal, selectedMaterialEvent, measuredWithAccompanimentDose, selectedVerbalAdviceReference, selectedMeasuredActivityMaterial, selectedCalendarArgument as boundTimeArgument } from "./action-binding";
-import { selectedBoundedAvoidanceNominal, mealCounselAction, independentApplicationChoice, selectedActionLocalDuration, registerIntrinsicActionDirective, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, sourceHasActionOrigin, sourceEventRangeMatches, sourceEventEndsAt, registerPairedMeasuredNominal, isSelectedPairedMeasuredNominal, selectedActionOwnsMethod, unannotatedCoordinatedArgument, ownsProcedureSite as boundProcedureSiteArgument } from "./action-binding";
+import { selectedBoundedAvoidanceNominal, mealCounselAction, independentApplicationChoice, selectedActionLocalDuration, registerIntrinsicActionDirective, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, sourceHasActionOrigin, sourceEventRangeMatches, sourceEventEndsAt, selectedPreparationVehicle, registerPairedMeasuredNominal, isSelectedPairedMeasuredNominal, selectedActionOwnsMethod, unannotatedCoordinatedArgument, ownsProcedureSite as boundProcedureSiteArgument } from "./action-binding";
 import { measuredWordingTargets } from "./instruction-wording";
 import { selectedDoseArgumentBinding } from "./rules/core-rules";
 import { selectHpsgClauseDefaults } from "./defaults";
@@ -8057,20 +8057,22 @@ function dischargeNominatedSchedules(context: HpsgClauseContext, starts: Lexical
   const open = availableSchedules(source);
   if (!open?.length || open.length !== source.selectedScheduleDaughters!.length) return;
   let local = source;
+  const vehicle = selectedPreparationVehicle(action, binding.argument.span.end);
   for (const slot of open) {
     const complement = sole(starts[slot.span.start], s => s.span.end === slot.span.end &&
       selectedScheduleOperand(s) && !s.warnings?.length && s.tokens[0].sourceStart === slot.sourceRange.start &&
       s.tokens[s.tokens.length - 1].sourceEnd === slot.sourceRange.end &&
       equalStructuredValues(s.consumedTokenIndices, slot.tokenIndices));
     if (!complement || binding.argument.span.end > slot.sourceRange.start ||
-        !action.args.some(arg => arg.span && arg.span.start >= slot.sourceRange.end && arg.span.end === action.span.end &&
-          arg.quantity && arg.relation)) return;
+        !(vehicle && vehicle[0].span!.start >= slot.sourceRange.end ||
+          action.args.some(arg => arg.span && arg.span.start >= slot.sourceRange.end && arg.span.end === action.span.end &&
+            arg.quantity && arg.relation))) return;
     const filled = registeredNativeDaughter(SELECTED_SCHEDULE_DAUGHTER_RULE, context, local, complement);
     if (!filled || filled.synsem.head.dose?.actionBinding?.argument !== binding.argument) return;
     local = filled;
   }
   if (local.selectedScheduleDaughters?.length || local.consumedTokenIndices.length !== end - source.span.start) return;
-  return { action, end, open, local, binding };
+  return { action, end, open, local, binding, vehicle };
 }
 
 /** The unheaded recipient still begins at its actual typed Amount.
@@ -8113,11 +8115,14 @@ function nominatedActionDomain(context: HpsgClauseContext, starts: LexicalBounda
       sign.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then &&
       !sign.synsem.cont.instructionRelationMarkers[0].implicit);
     if (prep && binding && time && marker)
-      selected = { action: selectedActionOrigin(binding.frame), end: prep.span.end, open: [], local: prep, binding };
+      selected = { action: selectedActionOrigin(binding.frame), end: prep.span.end, open: [], local: prep, binding, vehicle: undefined };
   }
   if (!selected) return;
-  const { action, end, open, binding } = selected;
+  const { action, end, open, binding, vehicle } = selected;
   let local = selected.local;
+  // The same original preparation already selected its interior cadence
+  // and distinct quantitative vehicle. It can expose the completed
+  // local source without re-reading the vehicle's amount as a Dose.
 
   // A series of schedule constituents closes under its own markers.
   // Only the next independent Action can request the exterior join.
@@ -8145,29 +8150,63 @@ function nominatedActionDomain(context: HpsgClauseContext, starts: LexicalBounda
   }
   let result = local;
   let recipient: HpsgSign | undefined;
-  if (at < context.limit) {
+  let preparedRecipient: HpsgSign | undefined;
+  const finalVehicle = vehicle && edge?.span.end === context.limit && terminalDelimiter(edge);
+  if (finalVehicle) {
+    // The original terminal keeps the completed preparation; it does not
+    // supply a missing consumer for its measured product.
+    const closed = registeredNativeDaughter(UTTERANCE_RULE, context, local, edge!);
+    const source = closed?.synsem.cont.utterance?.members[0]?.synsem ?? closed?.synsem;
+    const amount = source?.head.dose?.actionBinding;
+    if (!closed || !source || source.head.method || !amount?.preparation || amount.administration ||
+        amount.argument !== binding.argument || selectedActionOrigin(amount.frame) !== action) return;
+    result = closed;
+  } else if (at < context.limit) {
     if (!edge || edge.warnings?.length || edge.synsem.cont.coordinationMarker?.coordination === "disjunction") return;
     const tail = sole(starts[context.limit - 1], terminalDelimiter);
     const stop = tail?.span.start ?? context.limit;
     const reading = measuredConsequent(context, starts, edge.span.end, UNIFY_ADJACENT, UTTERANCE_RULE, stop);
     const markers = edge.synsem.cont.instructionRelationMarkers;
     const written = markers?.length === 1 && markers[0].kind === AdviceRelation.Then && !markers[0].implicit;
+    const coordinated = edge.synsem.cont.coordinationMarker;
+    const exterior = written || !!coordinated && !coordinated.implicit &&
+      coordinated.coordination === "conjunction";
     recipient = reading?.end === stop ? reading.assemble() : written
       ? nominatedBareMeasured(context, starts, edge.span.end, stop) : undefined;
-    if (!recipient?.synsem.head.dose || recipient.synsem.cont.utterance ||
-        recipient.span.start !== edge.span.end || recipient.warnings?.length) return;
-    const original = recipient.synsem.head.dose.actionBinding;
-    if (!original && (!written || recipient.synsem.head.method || recipient.synsem.valence.instructionActions?.length)) return;
-    const marked = original && registeredNativeDaughter(UTTERANCE_RULE, context, edge, recipient);
-    let attached = marked && registeredNativeDaughter(UTTERANCE_RULE, context, local, marked);
-    if (!attached && written && local.synsem.head.schedule &&
-        (!original || !original.preparation && !original.frame.polarity && !original.frame.modality) &&
-        recipient.synsem.valence.temporal?.independentCadence) {
-      // The original adjacent transfer also takes a closed independently
-      // measured recipient. Its Amount replaces the preparer's head, not
-      // the preparer's Action, material or authored recurrence.
-      const localRecipient = registeredNativeDaughter(UNIFY_ADJACENT, context, edge, recipient);
-      attached = localRecipient && registeredNativeDaughter(UNIFY_ADJACENT, context, local, localRecipient);
+    if (!recipient && vehicle && exterior)
+      recipient = measuredPhaseDomains({ ...context, limit: stop }, starts, UTTERANCE_RULE, UNIFY_ADJACENT,
+        edge.span.end)?.product;
+    let attached: HpsgSign | undefined;
+    if (recipient) {
+      if (!recipient.synsem.head.dose || recipient.synsem.cont.utterance ||
+          recipient.span.start !== edge.span.end || recipient.warnings?.length) return;
+      const original = recipient.synsem.head.dose.actionBinding;
+      if (!original && (!written || recipient.synsem.head.method || recipient.synsem.valence.instructionActions?.length)) return;
+      const marked = original && registeredNativeDaughter(UTTERANCE_RULE, context, edge, recipient);
+      attached = marked && registeredNativeDaughter(UTTERANCE_RULE, context, local, marked);
+      if (!attached && (written || vehicle && exterior) && local.synsem.head.schedule &&
+          (!original || !original.preparation && !original.frame.polarity && !original.frame.modality) &&
+          recipient.synsem.valence.temporal?.independentCadence) {
+        // The original adjacent transfer also takes a closed independently
+        // measured recipient. Its Amount replaces the preparer's head, not
+        // the preparer's Action, material or authored recurrence.
+        const localRecipient = registeredNativeDaughter(UNIFY_ADJACENT, context, edge, recipient);
+        attached = localRecipient && registeredNativeDaughter(UNIFY_ADJACENT, context, local, localRecipient);
+      }
+    } else if (vehicle && exterior && local.synsem.head.schedule) {
+      // An undosed consumer is a different output of the same original
+      // preparation. The receiving operation must bind this exact Amount
+      // and original Method; it cannot make the vehicle executable.
+      preparedRecipient = sole(starts[edge.span.end], sign => {
+        const { head, valence } = sign.synsem, owner = valence.instructionActions?.[0];
+        return sign.type === "method-sign" && sign.span.end === stop &&
+          head.method?.headClass === "administration" && !head.method.applicationVerb &&
+          !head.dose && !head.schedule && valence.instructionActions?.length === 1 &&
+          !!owner && !owner.polarity && !owner.modality && !owner.args.length &&
+          selectedActionOwnsMethod(owner, head.method);
+      });
+      const marked = preparedRecipient && registeredNativeDaughter(UNIFY_ADJACENT, context, local, edge);
+      attached = marked && registeredNativeDaughter(UNIFY_ADJACENT, context, marked, preparedRecipient!);
     }
     const root = attached && tail ? registeredNativeDaughter(UTTERANCE_RULE, context, attached, tail) : attached;
     if (!root) return;
@@ -8180,10 +8219,21 @@ function nominatedActionDomain(context: HpsgClauseContext, starts: LexicalBounda
   const value = members?.[0].synsem ?? result.synsem;
   const owner = value.valence.instructionActions?.find(a => selectedActionOrigin(a) === action);
   if (!owner || owner.args.indexOf(binding.argument) < 0 ||
-      !open.every(slot => owner.args.some(a => a.role === AdviceArgumentRole.Time &&
+      !preparedRecipient && !open.every(slot => owner.args.some(a => a.role === AdviceArgumentRole.Time &&
         a.span?.start === slot.sourceRange.start && a.span.end === slot.sourceRange.end))) return;
-  if (end < stopTime && !owner.args.some(arg => arg.role === AdviceArgumentRole.Time &&
+  if (!preparedRecipient && end < stopTime && !owner.args.some(arg => arg.role === AdviceArgumentRole.Time &&
       arg.span?.start === context.tokens[end].sourceStart && arg.span.end === context.tokens[stopTime - 1].sourceEnd)) return;
+  if (vehicle?.some(selected => !owner.args.some(arg => equalStructuredValues(arg, selected)))) return;
+  if (preparedRecipient) {
+    const assigned = value.head.dose?.actionBinding, method = preparedRecipient.synsem.head.method;
+    if (!assigned?.administration || assigned.argument !== binding.argument ||
+        selectedActionOrigin(assigned.frame) !== action ||
+        selectedActionOrigin(assigned.administration) !==
+          selectedActionOrigin(preparedRecipient.synsem.valence.instructionActions![0]) ||
+        !value.head.method || !selectedActionOwnsMethod(assigned.administration, value.head.method) ||
+        !equalStructuredValues(value.head.method.sourceRange, method?.sourceRange) ||
+        !equalStructuredValues(value.head.schedule, local.synsem.head.schedule)) return;
+  }
   if (recipient && (value.head.dose?.actionBinding?.argument !== recipient.synsem.head.dose?.actionBinding?.argument ||
       !recipient.synsem.head.dose?.actionBinding && value.head.dose !== recipient.synsem.head.dose ||
       !equalStructuredValues(value.head.schedule, recipient.synsem.head.schedule))) return;

@@ -31,6 +31,21 @@ import { canPlanNativeUnification } from "./native-unification-context";
 import { JoinedVector, SourceCursor, materialize, phasePrefixes, type SourceVector, type PhaseList, foldPhaseRow, nativeSourceMeaning } from "./source-history";
 import { conditionInputCoverage, conditionInputToken, type HpsgConditionInput } from "./condition-input";
 
+/** This quantitative vehicle is the actual final complement of the
+ * selected preparation, distinct from its earlier product Amount. */
+export function selectedPreparationVehicle(action: AdviceFrame, amountEnd: number): readonly AdviceArgument[] | undefined {
+  let selected: AdviceArgument[] | undefined, extent = amountEnd;
+  for (const arg of action.args) {
+    if (arg.role !== AdviceArgumentRole.Material && arg.role !== AdviceArgumentRole.Substance ||
+        !arg.span || !arg.relation) continue;
+    if (arg.span.start < extent || !selected && !arg.quantity ||
+        selected && (arg.quantity || arg.relation !== selected[0].relation || !selectedMaterialNominal(arg))) return;
+    extent = arg.span.end;
+    (selected ??= []).push(arg);
+  }
+  if (extent === action.span.end) return selected;
+}
+
 /** The independently selected affirmative command and a permission share
  * the same original medication and meal argument evidence. */
 export function mealCounselAction(action: AdviceFrame): boolean {

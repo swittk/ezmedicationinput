@@ -74,7 +74,7 @@ import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-
 import { frontedHoldWeekday, signedEventTime, parallelMeasuredMethods, displacedMeasuredWindow, displacedActivitySchedule, mergeConditionTargets, signedActionAmount, dailyCountFromPositions, selectedDailyCadence, qualifiesDaypartEvent, applySelectedRuntimeQuantity, directRepeatAmount, selectedRepeatAmount, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, targetConditions, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, markedWeekdayHold, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedCourseEndResult, selectedConditionPredicateSign, selectedDirectiveClosure, durationProcedure, elapsedSiteProcedure, independentNominalDirective, independentProcedureNominal, selectedProcedureAlternative, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, conflictingSiteDemands, unifySynsem, localPreparationSchedule } from "./unification";
 import { internalPreparationCadence, selectedCadenceTimeArgument } from "./cadence-argument";
 import { actionValencesEndingAtSource, coveringActionValences, framesStartingAt, prepareInstructionCandidates, selectedActionValenceAt, widerResultValence } from "./procedural-context";
-import { selectedLocalEventInstruction, selectedTimeAction, selectedClauseDose, selectedDurationAcceptsDose, independentApplicationChoice, scheduledWeekday, coordinatedTokensCovered, preparationDayChoice, ownsProcedureIndication, selectedActionAdjunctDaughters, selectLocalActionAdjuncts, intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, sameCoordinatedTime, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedLexicalActionDefinition, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOwnsMethod } from "./action-binding";
+import { selectedLocalEventInstruction, selectedTimeAction, selectedClauseDose, selectedDurationAcceptsDose, independentApplicationChoice, scheduledWeekday, coordinatedTokensCovered, preparationDayChoice, ownsProcedureIndication, selectedActionAdjunctDaughters, selectLocalActionAdjuncts, intrinsicPreparationAmount, selectedPreparationVehicle, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, sameCoordinatedTime, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedLexicalActionDefinition, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOwnsMethod } from "./action-binding";
 import { unresolvedCoordinatedNominal, selectedOpaqueActionEnd, crossesPendingCalendar, hasOpenInstructionDirective, hasUnresolvedWarningBoundary, isFollowUpAction, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
 import { affirmativeSequenceRepeat, signedPostfixIndex, selectedActionEnd, unboundConjunctiveClockPositions, sharedSignedClockRecipients, bindFrontedSignedClockPositions, implicitCoordinationRange, selectedInstructionCondition, indicationBeforeOccurrenceLimit, clockPositionChoice, coordinatedClockHead, selectedActionLink, sharedProhibitionAmount, prohibitedCadenceBefore, elapsedRepeatHead, pendingRepeatCadence, repeatCadenceNominal, timedNominalRepeat, fixedRepeatInterval, positionedRepeatCadence, repeatEventPosition, repeatClockPosition, hasAnchors, hasIndependentAnchors, measuredRepeatBoundary, measuredPrnRepeatCadence, implicitCoordinationDelimiter, indicatedScheduledRepeat, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, selectedRepeatObjectMeasure, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { exactSourceTokenIndex } from "./source-ranges";
@@ -12851,16 +12851,23 @@ function independentlyScheduledRecipient(s: HpsgSynsem): boolean {
  * argument of an earlier non-dose preparation. The same typed evidence
  * bars phase inheritance before those measured daughters compose. */
 function localPreparationBeforeDose(
-  original: HpsgSynsem, b: HpsgSynsem, link: HpsgUtteranceLink
+  original: HpsgSynsem, b: HpsgSynsem, link: NonNullable<HpsgUtterance["pending"]>
 ): boolean {
-  const span = original.head.dose?.actionBinding?.argument.span;
+  const binding = original.head.dose?.actionBinding, span = binding?.argument.span;
   const ranges = original.valence.temporal?.doseRanges;
-  if (!span || link.condition || link.kind === "alternative") return false;
+  if (!span || !binding || link.condition || link.kind === "alternative") return false;
   const local = preparationDayChoice(original);
-  return (local ? local.days[local.days.length - 1].sourceRange.end <= link.sourceRange.start :
-    link.kind === "sequence" && !link.implicit && ranges?.length === 1 &&
-    span.start === ranges[0].start && span.end === ranges[0].end) &&
-    independentlyScheduledPreparation(original) && independentlyScheduledRecipient(b);
+  const connector = connectiveSigns.get(link);
+  // A complete quantitative vehicle ends before the genuine independent
+  // delimiter. The next selected clinical Action owns a different Amount.
+  const independentVehicle = Boolean(link.kind === "independent" && link.implicit && connector &&
+    terminalDelimiter(connector) && binding.frame.span.end === link.sourceRange.start &&
+    selectedPreparationVehicle(binding.frame, span.end));
+  const measured = ranges?.length === 1 && span.start === ranges[0].start && span.end === ranges[0].end;
+  const originalBoundary = local ? local.days[local.days.length - 1].sourceRange.end <= link.sourceRange.start :
+    independentVehicle && (original.head.dose?.attachmentClass === "procedure" || measured) ||
+    link.kind === "sequence" && !link.implicit && measured;
+  return originalBoundary && independentlyScheduledPreparation(original) && independentlyScheduledRecipient(b);
 }
 
 /** A lexical preparation and the numeric daughter licensed by
@@ -22230,6 +22237,23 @@ function closedTerminalInstruction(sign: HpsgSign): boolean {
   return (head.dose?.attachmentClass === "procedure" || localWithholdingDirective(sign, true)) &&
     closed(sign) && selectedDirectiveClosure(sign).closed;
 }
+/** A terminal delimiter cannot supply the missing consumer. Close the
+ * recurrence of the already selected preparation with its original
+ * local schedule operation, retaining its product as procedural. */
+function terminalScheduledPreparation(sign: HpsgSign, context: HpsgClauseContext): HpsgSynsem | undefined {
+  const s = sign.synsem, dose = s.head.dose, binding = dose?.actionBinding;
+  if (dose?.attachmentClass !== "procedure" || s.head.schedule?.attachmentClass === "procedure" ||
+      !binding?.argument.span || !independentlyScheduledPreparation(s) || !closed(sign) ||
+      !selectedDirectiveClosure(sign).closed || sign.selectedScheduleDaughters?.length || sign.warnings?.length ||
+      s.valence.instructionActions?.length !== 1 ||
+      sign.consumedTokenIndices.length !== sign.span.end - sign.span.start ||
+      !selectedPreparationVehicle(binding.frame, binding.argument.span.end) ||
+      binding.frame.span.start !== sign.tokens[0]?.sourceStart ||
+      binding.frame.span.end !== sign.tokens[sign.tokens.length - 1]?.sourceEnd) return;
+  const selected = localPreparationSchedule(s, context.deps.sourceText);
+  if (selected.head.schedule?.attachmentClass === "procedure") return selected;
+}
+
 /** Owning the final delimiter does not license this scoped Action as a
  * free adjunct of an unrelated administration. */
 function terminalDelimiterOperand(sign: HpsgSign): boolean {
@@ -23205,6 +23229,7 @@ function utteranceDaughterRelation(context: HpsgClauseContext): HpsgDaughterJoin
         roles |= UtteranceRole.LeadingChoice;
       if (!recipient) {
         if (terminalDelimiterOperand(sign)) roles |= UtteranceRole.Terminal;
+        if (terminalScheduledPreparation(sign, context)) roles |= UtteranceRole.Terminal | UtteranceRole.BeforeIndependent;
         if (closedLiteralInstructionOperand(sign)) roles |= UtteranceRole.Pending | UtteranceRole.Terminal;
         if (scheduledPreparationPredecessor(sign)) roles |= UtteranceRole.Pending;
         if (weekdayProcedure(sign) || independentInstructionBody(sign, context) || closedLocalSiteQualifier(sign)) roles |= UtteranceRole.Following;
@@ -35563,7 +35588,8 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       frontedCommand: frontedCommandOperand(sign, context),
       juxtaposition: juxtapositionOperand(sign) ||
         !!context.clinicalCache.displacedEventGaps?.has(sign.span.start) && eventFragment(sign), connective,
-      terminalBody: isAdministration || terminalDelimiterOperand(sign) || closedLiteralInstructionOperand(sign),
+      terminalBody: isAdministration || terminalDelimiterOperand(sign) ||
+        terminalScheduledPreparation(sign, context) !== undefined || closedLiteralInstructionOperand(sign),
       closedLiteralInstruction: closedLiteralInstructionOperand(sign) ? true : undefined,
       acceptsMarker: acceptedUtteranceLinks(sign, isAdministration, context),
       localAlternateDirective: localTerminalAlternative(sign) ? true : undefined,
@@ -36269,12 +36295,15 @@ export function utterancePhraseRule(
     if (alternatives) return makeMother(left, right, alternatives, context, this.id, acceptMother);
     const continuation = continuationCourseJoin(left, right, context, acceptMother, this.id);
     if (continuation) return continuation;
-    if ((left.synsem.cont.utterance || administration(left) || terminalDelimiterOperand(left)) &&
-        right.span.end === context.limit && terminalDelimiter(right)) {
-      const value = utterance(left), members = closeTerminalSource(value.members, right, context);
-      const selected = members && composeUtteranceDaughters(Object.assign({}, value, { members }), context,
-        left.span.start === 0);
-      return selected && makeMother(left, right, selected, context, this.id, acceptMother);
+    if (right.span.end === context.limit && terminalDelimiter(right)) {
+      const preparation = terminalScheduledPreparation(left, context);
+      if (preparation || left.synsem.cont.utterance || administration(left) || terminalDelimiterOperand(left)) {
+        const body = preparation ? memberWithSynsem(left, preparation) : left;
+        const value = utterance(body), members = closeTerminalSource(value.members, right, context);
+        const selected = members && composeUtteranceDaughters(Object.assign({}, value, { members }), context,
+          left.span.start === 0);
+        return selected && makeMother(left, right, selected, context, this.id, acceptMother);
+      }
     }
     const originalLink = marker(left);
     if (markedApplicationDaughters(context, left, right, originalLink))
@@ -36356,6 +36385,8 @@ export function utterancePhraseRule(
     const predecessor = selectsScheduledPreparation(left, pending)
       ? memberWithSynsem(left, { ...left.synsem, cont: { ...left.synsem.cont, coordinationMarker: undefined } }) : left;
     if (pending && (administration(predecessor) || leadingProcedureOperand(left, pending, context) ||
+        firstMember && pending.kind === "independent" && terminalScheduledPreparation(left, context) &&
+          localPreparationBeforeDose(left.synsem, firstMember.synsem, pending) ||
         pendingBody && closedMaterialProcedure(pendingBody) ||
         firstMember && authoredRecommendationBoundary(pending) &&
           closedRecommendation(memberSigns.get(firstMember)!) && guardedRecommendationPredecessor(left, context))) {

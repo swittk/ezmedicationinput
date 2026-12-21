@@ -7134,7 +7134,8 @@ function buildActionFrame(
   intrinsicMatch?: ActionMatch,
   routeEndAt?: RouteEndAt,
   interleavedCadence = selectedElapsed?.cadence,
-  measuredCompanions?: AdviceArgument
+  measuredCompanions?: AdviceArgument,
+  selectedCompanions?: readonly AdviceArgument[]
 ): { frame: AdviceFrame; accompanimentAmounts?: HpsgInstructionDirective["accompanimentAmounts"];
   rateMaterial?: MaterialAtQuantityBoundary; possibleRepeatAmount?: AdviceArgument; directDoseNominal?: HpsgInstructionDirective["directDoseNominal"]; pendingEvent?: TextRange } | undefined {
   let actionIndex = segmentStart;
@@ -7337,6 +7338,11 @@ function buildActionFrame(
     separableParticleIndex: actionMatch.separableParticleIndex
   });
   const args = parsed.args;
+  if (selectedCompanions && measuredCompanions) {
+    const index = args.indexOf(measuredCompanions);
+    if (index >= 0) args.splice(index, 1, ...selectedCompanions.map(argument =>
+      ({ ...argument, relation: measuredCompanions.relation })));
+  }
   const direct = args.length === 1 ? args[0] as PresentationArgument : undefined;
   if (direct && !direct.span && direct[argumentPresentation]?.kind === "coordinated-nominal" &&
       direct.text === sourceFor(parts, argumentStart, semanticEnd, input))
@@ -11712,14 +11718,54 @@ export function instructionActionLexicalCandidates(
           // Establish the nominal daughter before constructing a frame.
           // A calendar or an unlicensed coordination is not a single
           // medium, even when its governor admits a second reading.
-          const members = argumentCoordinationMembers(parts, target, stop);
+          let members = argumentCoordinationMembers(parts, target, stop);
           const measure = parseQuantityArgument(parts, target, members[0]?.end ?? stop, sourceText, 0, options);
-          const coordinated = members.length > 1 && measure?.quantity?.unit && measure.span;
+          // A configured Material can consume the words of an apparent
+          // successor. Check its measured nominal before reducing the
+          // connective to independently headed members.
+          const declaredMediumEnd = (from: number) => Math.max(
+            registeredArgumentEnd(parts, from, end, sourceText, options, AdviceArgumentRole.Material),
+            registeredArgumentEnd(parts, from, end, sourceText, options, AdviceArgumentRole.Substance));
+          const wholeMedium = measure?.quantity?.unit && options?.instructionConceptMap
+            ? measuredNominalRange(parts, target, end, measure) : undefined;
+          const wholeEnd = wholeMedium && !wholeMedium.suffix ? declaredMediumEnd(wholeMedium.start) : undefined;
+          const declared = wholeMedium && wholeEnd !== undefined && wholeEnd > stop &&
+            (configuredInstructionConcept(sourceFor(parts, wholeMedium.start, wholeEnd, sourceText), options) ??
+             configuredInstructionConcept(canonicalTokenRange(parts, wholeMedium.start, wholeEnd), options));
+          if (declared && wholeEnd !== undefined) stop = wholeEnd;
           const hasHead = (start: number, end: number) =>
             heads.some(other => other && other.start >= start && other.start < end);
-          const shared = coordinated &&
-            measuredMediumChoice(parts, members, measure, sourceText, relation, hasHead, options, routeEndAt);
-          const after = !shared && measure?.quantity?.unit && measure.span
+          let shared: ReturnType<typeof measuredMediumChoice>, chosenCompanions: AdviceArgument[] | undefined;
+          if (!declared && measure?.quantity?.unit && options?.instructionConceptMap && stop + 1 < end) {
+            const connector = coordinationConnectorKind(key(parts[stop]));
+            if (connector === "conjunction" || connector === "disjunction") {
+              const next = stop + 1, last = declaredMediumEnd(next);
+              if (last > next) {
+                const extended = argumentCoordinationMembers(parts, target, last);
+                // The original nominal coordination determines whether the
+                // complete declared conjunct belongs to this vehicle.
+                shared = measuredMediumChoice(parts, extended, measure, sourceText, relation, hasHead, options, routeEndAt);
+                if (shared) {
+                  stop = last;
+                  members = extended;
+                  if (connector === "conjunction") {
+                    const compounds: AdviceArgument[] = [];
+                    for (const member of extended) {
+                      const part = quantifiedEntityArgument(parts, member.start, member.end, sourceText, 0,
+                        AdviceArgumentRole.Substance, options);
+                      if (!part?.conceptId || !selectedMaterialNominal(part)) break;
+                      compounds.push(part);
+                    }
+                    if (compounds.length === extended.length) chosenCompanions = compounds;
+                  }
+                }
+              }
+            }
+          }
+          const coordinated = !declared && members.length > 1 && measure?.quantity?.unit && measure.span;
+          if (!shared && coordinated)
+            shared = measuredMediumChoice(parts, members, measure, sourceText, relation, hasHead, options, routeEndAt);
+          const after = !declared && !shared && measure?.quantity?.unit && measure.span
             ? partIndexAfterAbsoluteSourceEnd(parts, measure.span.end, 0) : undefined;
           let calendar = after !== undefined
             ? measuredMediumBeforeCalendar(parts,
@@ -11750,25 +11796,30 @@ export function instructionActionLexicalCandidates(
               stop = partIndexAfterAbsoluteSourceEnd(parts, measure.span.end, 0) ?? stop;
           }
           const simple = members.length === 1 || members.length > 1 && stop <= members[0].end;
-          const declared = measure && measure.quantity?.unit ? undefined :
+          const unmeasured = measure && measure.quantity?.unit ? undefined :
             resolveMedicationInstructionConcept(canonicalTokenRange(parts, target, stop), options);
-          const licensed = measure && measure.quantity?.unit && (simple || shared === true ||
+          const licensed = measure && measure.quantity?.unit && (declared || simple || shared === true ||
             definition.argumentParser === "mix-substance" && shared) ||
-            declared?.role === AdviceArgumentRole.Substance || declared?.role === AdviceArgumentRole.Material;
+            unmeasured?.role === AdviceArgumentRole.Substance || unmeasured?.role === AdviceArgumentRole.Material;
           const complete = licensed ? buildActionFrame(parts, start, stop, first, sourceText, 0, 0, options, prefix,
             undefined, undefined, undefined, match, routeEndAt, cadence,
-            shared && shared !== true ? shared : undefined) : undefined;
+            shared && shared !== true ? shared : undefined, chosenCompanions) : undefined;
           const ownsTheme = first === relationStart || complete?.frame.args.some(argument =>
             (argument.role === AdviceArgumentRole.Theme || argument.role === AdviceArgumentRole.Amount) &&
             argument.quantity?.unit && argument.span?.end === parts[(first === argumentStart ? index : relationStart) - 1].sourceEnd);
-          if (complete && ownsTheme && complete.frame.args.some(argument =>
+          const completeCompanions = complete && chosenCompanions &&
+            chosenCompanions.every(part => complete.frame.args.some(argument => argument.relation === relation &&
+              part.role === argument.role && part.conceptId === argument.conceptId &&
+              part.span?.start === argument.span?.start && part.span?.end === argument.span?.end));
+          if (complete && ownsTheme && (completeCompanions || complete.frame.args.some(argument =>
               (argument.role === AdviceArgumentRole.Material || argument.role === AdviceArgumentRole.Substance ||
                 argument.role === AdviceArgumentRole.Destination) &&
               argument.relation === relation && argument.span?.start === parts[target].sourceStart &&
               argument.span.end === parts[stop - 1].sourceEnd &&
-              (argument.conceptId || argument.coding?.code || argument.components?.length ||
+              (declared ? argument.conceptId === declared.code && argument.role === declared.role :
+                argument.conceptId || argument.coding?.code || argument.components?.length ||
                 argument.quantity?.unit && (simple || shared) &&
-                !heads.some(other => other && other.start >= target && other.start < stop)))) {
+                !heads.some(other => other && other.start >= target && other.start < stop))))) {
             governedNominal = complete;
             preparationCadence = cadence;
             // With both the measured nominal and the following calendar
