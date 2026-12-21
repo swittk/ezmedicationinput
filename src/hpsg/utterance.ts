@@ -77,7 +77,7 @@ import { selectedLocalEventInstruction, selectedTimeAction, selectedClauseDose, 
 import { unresolvedCoordinatedNominal, selectedOpaqueActionEnd, crossesPendingCalendar, hasOpenInstructionDirective, hasUnresolvedWarningBoundary, isFollowUpAction, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
 import { signedPostfixIndex, selectedActionEnd, unboundConjunctiveClockPositions, sharedSignedClockRecipients, bindFrontedSignedClockPositions, implicitCoordinationRange, selectedInstructionCondition, indicationBeforeOccurrenceLimit, clockPositionChoice, coordinatedClockHead, selectedActionLink, sharedProhibitionAmount, prohibitedCadenceBefore, elapsedRepeatHead, pendingRepeatCadence, repeatCadenceNominal, timedNominalRepeat, fixedRepeatInterval, hasAnchors, hasIndependentAnchors, measuredRepeatBoundary, measuredPrnRepeatCadence, implicitCoordinationDelimiter, indicatedScheduledRepeat, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, selectedRepeatObjectMeasure, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { exactSourceTokenIndex } from "./source-ranges";
-import { exactPointSchedule, fitsNumberedWeek, hasRecurringSchedule, hasRecurringTiming, unresolvedAuthoredTime } from "./schedule-recurrence";
+import { exactPointSchedule, fitsNumberedWeek, lexicalCompanionTime, hasRecurringSchedule, hasRecurringTiming, unresolvedAuthoredTime } from "./schedule-recurrence";
 import { licensesTrailingEventOffset } from "./event-lexicon";
 import { EVENT_CONSTITUENT_PHRASE_RULE, measuredClockOf, lexicalEventComplement, openEventDisplacement, eventMeasureArgument, timedAccompaniment, sharedDaypartMeal, isCalendarGovernor, selectedRegimenEventNominal, type HpsgEventSelection } from "./event-constituents";
 import { selectedInstructionBoundaryRelation, guardedRepeatTime, endsInImmediateDoseGuard, composeInstructionRelations, hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
@@ -2221,8 +2221,21 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign,
       actionValencesEndingAtSource(context, context.tokens[left.span.start - 1].sourceEnd)
         .some(({ frame }) => frame.polarity === AdvicePolarity.Negate &&
           frame.predicate.semanticClass !== "administration" && followsWarningPredicate(context, frame))) return;
-  if (selected.closingStep && context && (!oneAmount(context.clinicalCache.lexicalAmountEnd) ||
-      context.tokens.slice(right.span.end, context.limit).some(token => !/^[.;,!]$/.test(token.original)))) return;
+  // A timed Amount introduced by its own coordinator lies outside the
+  // preceding recipient. Only that registered boundary can close a local
+  // step before a second Amount. Neither the marker nor the Time is consumed.
+  const amounts = context?.clinicalCache.lexicalAmountEnd;
+  if (selected.closingStep && context) {
+    if (oneAmount(amounts)) {
+      for (let i = right.span.end; i < context.limit; i++)
+        if (!/^[.;,!]$/.test(context.tokens[i].original)) return;
+    } else {
+      if (amounts?.size !== 2 || adjunctSlot(left) !== AdjunctSlot.ImplicitSequence ||
+          !timedAmountLinks.get(context)?.has(right.span.end)) return;
+      const [first, second] = amounts.values();
+      if (Math.min(first, second) > context.tokens[left.span.start].sourceStart) return;
+    }
+  }
   // Nor can a several-Amount regimen receive a sequenced affirmative warning.
   if (selected.affirmativeWarning && context && context.clinicalCache.lexicalAmountEnd?.size && !oneAmount(context.clinicalCache.lexicalAmountEnd) &&
       adjunctLink(left)?.kind === "sequence") return;
@@ -2539,7 +2552,7 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
   const type = calendar || course || instruction && !closedAuthoredAdministrationAdjunct(right) || support
     ? "head-marker-phrase" : "utterance-adjunct-phrase";
   // A standalone warning closes the earlier clauses as a prohibition does.
-  return { type, closingStep: ownStep, safetyInstruction: localSafety || negative && actions?.length === 1, affirmativeWarning: independentWarningAdvice(right), clauseFinal: ownStep || !implicit && !overtAdjunctOperand(right),
+  return { type, closingStep: ownStep, safetyInstruction: localSafety || negative && actions?.length === 1, affirmativeWarning: independentWarningAdvice(right), clauseFinal: !ownStep && !implicit && !overtAdjunctOperand(right),
     boundary: Boolean(anatomical || negative || independentWarningAdvice(right)), rule: anatomical ? "hpsg.cx.utterance.anatomical-withholding-adjunct"
         : eventCalendar ? "hpsg.cx.utterance.event-withholding-adjunct"
         : withholding ? "hpsg.cx.utterance.withholding-advice-adjunct"
@@ -21636,6 +21649,7 @@ const closedAuthoredSource = new WeakMap<HpsgClauseContext, {
   signs: WeakSet<HpsgSign>; endings: Map<number, HpsgSign | null>;
 }>();
 type DirectiveBoundary = { sentence: boolean; predicate: boolean; followsProcedure: boolean };
+const timedAmountLinks = new WeakMap<HpsgClauseContext, Set<number>>();
 const localAdjunctStarts = new WeakMap<HpsgClauseContext, Set<number>>();
 const independentDirectiveStarts = new WeakMap<HpsgClauseContext, Map<number, DirectiveBoundary>>();
 /** A single original separator can carry a registered independent Then even
@@ -21661,7 +21675,7 @@ export function certifyAuthoredText(
   let sawCandidate = false;
   let independent: Map<number, DirectiveBoundary> | undefined, local: Set<number> | undefined;
   let previousStart = 0;
-  let coordinatedAmount = false;
+  let coordinatedAmount = false, timedLinks: Set<number> | undefined;
   for (let i = 0; i < context.limit; i++) {
     const token = context.tokens[i];
     const sentence = isSentenceBoundaryChar(token.original, 0);
@@ -21675,9 +21689,17 @@ export function certifyAuthoredText(
         const slot = adjunctSlot(sign);
         if (slot === AdjunctSlot.ImplicitSequence && coordinatedAmount)
           (local ??= new Set()).add(sign.span.end);
-        if (slot === AdjunctSlot.Conjunction)
-          coordinatedAmount = !!starts[sign.span.end]?.some(next => next.sign?.type === "dose-sign");
-        else if (slot) coordinatedAmount = false;
+        if (slot) coordinatedAmount = false;
+        if (slot === AdjunctSlot.Conjunction || sign.synsem.cont.coordinationMarker) {
+          for (const { sign: amount } of starts[sign.span.end] ?? []) {
+            if (amount?.type !== "dose-sign") continue;
+            if (slot === AdjunctSlot.Conjunction) coordinatedAmount = true;
+            if (starts[amount.span.end]?.some(next => next.sign && lexicalCompanionTime(next.sign))) {
+              (timedLinks ??= new Set()).add(i);
+              break;
+            }
+          }
+        }
       }
       if (!hard) continue;
       if (sentence && !sawCandidate && postposedTextCandidate(sign)) sawCandidate = true;
@@ -21699,6 +21721,8 @@ export function certifyAuthoredText(
       }
     }
   }
+  if (timedLinks) timedAmountLinks.set(context, timedLinks);
+  else timedAmountLinks.delete(context);
   if (local) localAdjunctStarts.set(context, local);
   else localAdjunctStarts.delete(context);
   if (independent) independentDirectiveStarts.set(context, independent);
@@ -27790,6 +27814,22 @@ function closedInstructionReceiving(context: HpsgClauseContext,
   source: ScalarUnificationConstraint | GuardedScalarConstraint | undefined,
   left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint,
   start: number, split: number, end: number): ScalarAdministrationReceivingRead | null | undefined {
+  // An independent, closed procedure contributes no Amount. Preserve
+  // the measured daughter's own open coordinator and its original Time.
+  if (source?.kind === "scalar-unification" && !source.scopeOwner && source.members === 1 &&
+      !source.preparationBinding && !source.directiveScope && source.traits & SIGN_TRAIT_BITS.dose) {
+    const peer = left.stage === "terminal-directive-observation" && left.positiveProcedure ? right :
+      right.stage === "terminal-directive-observation" && right.positiveProcedure ? left : undefined;
+    if (peer?.stage === "scalar-source" && !peer.source.members) {
+      const read = scalarAmountRead(peer);
+      if (read?.unheadedUnitDose && read.doseRange && !read.bound && !read.guarded && !read.outgoing) {
+        if (peer === right && read.incoming?.sourceRange?.start === context.tokens[split].sourceStart &&
+            !read.incoming.implicit && read.incoming.sourceRange.end <= read.doseRange.start) return read;
+        if (peer === left && !read.incoming && source.schedule && read.doseRange.end <= context.tokens[split].sourceStart)
+          return read;
+      }
+    }
+  }
   if (source?.localProcedureActivity === "bound" && source.type === "head-marker-phrase" &&
       (left.stage === "implicit-then-marker" || left.stage === "implicit-delimiter") &&
       right.stage === "scalar-source" && right.source.localProcedureActivity === "bound") return null;
@@ -32300,15 +32340,18 @@ function closedProcedureScopeReceipt(
   }
   // The marker may be on either side of the same terminal procedure.
   // Preserve only the port already licensed by the original coordination.
-  if (source?.kind === "scalar-unification" && source.independentAdvice) {
+  if (source?.kind === "scalar-unification" && (source.independentAdvice || source.directiveScope === "target")) {
     const peer = left.stage === "terminal-directive-observation" ? right :
       right.stage === "terminal-directive-observation" ? left : undefined;
-    if (source.directiveCoordination === "marked-ancillary" &&
+    if (source.independentAdvice && source.directiveCoordination === "marked-ancillary" &&
         (peer?.stage === "conjunction-marker" || peer?.stage === "implicit-delimiter" ||
          peer?.stage === "alternative-marker")) return source;
     if (source.directiveCoordination === "coordinated" && source.sourceOperation === "coordinate-actions" &&
-        !source.directiveScope && !(source.traits & SIGN_TRAIT_BITS.dose) &&
-        peer?.stage === "scalar-source" && peer.source.directiveCoordination === "marked-ancillary") return source;
+        !(source.traits & SIGN_TRAIT_BITS.dose) && peer?.stage === "scalar-source") {
+      if (!source.directiveScope && peer.source.directiveCoordination === "marked-ancillary") return source;
+      if (source.directiveScope === "target" && peer.source.directiveCoordination === "marked-target" &&
+          right.stage === "terminal-directive-observation" && right.positiveProcedure) return source;
+    }
   }
   // A local Need or Time received by the original member is not a
   // dosage-level frequency or PRN.
@@ -33509,8 +33552,9 @@ export function utteranceCurrentQuery(
         const measured = observed?.kind === "marked-bound-modifier" ? observed.body :
           observed?.kind === "scalar-administration" ? observed : undefined;
         const open = measured?.incoming;
-        if (source.kind === "scalar-unification" && source.members === 1 && source.scopeOwner &&
-            !source.preparationBinding && !source.directiveScope && measured?.bound && !measured.guarded &&
+        if (source.kind === "scalar-unification" && source.members === 1 && measured &&
+            (source.scopeOwner ? measured.bound : measured.unheadedUnitDose && !measured.bound) &&
+            !source.preparationBinding && !source.directiveScope && !measured.guarded &&
             measured.doseRange && open?.sourceRange && !open.implicit &&
             open.sourceRange.start >= context.tokens[start].sourceStart &&
             open.sourceRange.end <= measured.doseRange.start && canPlanNativeUnification(context.deps)) {
@@ -33518,7 +33562,7 @@ export function utteranceCurrentQuery(
           // different occurrences cannot survive as one positive scalar.
           if (observed?.kind === "marked-bound-modifier" && observed.marker.sourceRange &&
               measured.doseRange.end <= observed.marker.sourceRange.start) return undefined;
-          // The original bound Amount still carries its unconsumed coordinator:
+          // The original Amount still carries its unconsumed coordinator:
           // closedScope/administration reject it. Keep its actual adjunct ports.
           if (observed?.kind === "scalar-administration" && !observed.outgoing && !observed.followUp)
             return { key: "foreign-marked-amount:" + source.key + ":" + observed.key,
@@ -33526,7 +33570,8 @@ export function utteranceCurrentQuery(
               ownCore: source.owned, ownFull: source.owned, hasExternalRange: false,
               nativeConstraints: { administration: false, juxtaposition: observed.constraints.juxtaposition,
                 terminalBody: false, acceptsMarker: 0, adjunct: true, terminal: false, frontedPendingRight: 0 },
-              nativeRoles: { left: UtteranceRole.BeforePhrase, right: UtteranceRole.AfterPhrase } };
+              nativeRoles: { left: UtteranceRole.BeforePhrase, right: UtteranceRole.AfterPhrase |
+                (observed.right & UtteranceRole.ClockRecipient) } };
         }
         const received = projectScalarReceiving(context, source, query.receiving, start);
         // Without a receiving read, a scalar that projects no standalone
