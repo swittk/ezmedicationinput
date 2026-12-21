@@ -567,7 +567,12 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
   const unaryJoint = new WeakMap<ConstraintQueryRow, QueryJointFact>();
   type PairMemo = WeakMap<ConstraintQueryRow, WeakMap<ConstraintQueryRow, QueryJointFact>>;
   const sourceIndependentPairs: PairMemo = new WeakMap();
-  const sourcePairs = new WeakMap<QueryJointFact, PairMemo>();
+  interface SourceJoints {
+    readonly pinned?: Set<ConstraintQueryRow>;
+    readonly additions: WeakMap<ConstraintQueryRow | QueryJointFact, QueryJointFact>;
+    pairs?: PairMemo;
+  }
+  const sourceJoints = new WeakMap<QueryJointFact, SourceJoints>();
   let nextJointId = 0, nextPartitionId = 0;
   const domains = new WeakMap<QueryJointFact, QueryDomainSlot>();
 
@@ -796,28 +801,50 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
     const first = rows[0], second = rows[1];
     const unary = simple && rows.length === 1 && !sources?.length && first.node === node;
     let pairMemo: PairMemo | undefined;
+    let additions: SourceJoints["additions"] | undefined, extension: ConstraintQueryRow | QueryJointFact | undefined;
     if (unary) {
       const existing = unaryJoint.get(first);
       if (existing) return readFact(existing);
-    } else if (simple && rows.length === 2 && first.node === node && second.node === node &&
-        (!sources?.length || sources.length === 1 && sources[0].node === node)) {
-      if (!sources?.length) pairMemo = sourceIndependentPairs;
-      else {
-        const source = (sources[0] as QueryDomainSlot).fact;
-        pairMemo = sourcePairs.get(source);
-        if (!pairMemo) sourcePairs.set(source, pairMemo = new WeakMap());
+    } else if (simple && sources?.length === 1 && sources[0].node === node) {
+      // A seed and any daughter arms may name the very same row. The
+      // original fact pins all its rows, modes, groups and compatibility.
+      // Index one distinct extra requirement regardless of its multiplicity
+      // or position. Different rows of the same query still have to agree.
+      const source = (sources[0] as QueryDomainSlot).fact;
+      let memo = sourceJoints.get(source);
+      if (!memo) {
+        memo = { pinned: source.rows.length > 1 ? new Set(source.rows) : undefined, additions: new WeakMap() };
+        // Only a locally owned, compatible fact already has this query's
+        // invalidation links. A foreign source still goes through joint().
+        if (source.compatible && domains.has(source)) memo.additions.set(source, source);
+        sourceJoints.set(source, memo);
       }
+      extension = source;
+      for (const row of rows) {
+        if (row === extension || row === source.rows[0] || memo.pinned?.has(row)) continue;
+        if (extension !== source) { extension = undefined; break; }
+        extension = row;
+      }
+      if (extension) {
+        additions = memo.additions;
+        const existing = additions.get(extension);
+        if (existing) return readFact(existing);
+      } else if (rows.length === 2) pairMemo = memo.pairs ??= new WeakMap();
+    } else if (simple && !sources?.length && rows.length === 2 && first.node === node && second.node === node) {
+      pairMemo = sourceIndependentPairs;
+    }
+    if (pairMemo) {
       const existing = pairMemo.get(first)?.get(second);
       if (existing) return readFact(existing);
     }
-    const values = [...rows], requestedModes = [...(restrictions?.modes ?? [])];
+    const values = new Set(rows), requestedModes = [...(restrictions?.modes ?? [])];
     const requestedGroups = [...(restrictions?.groups ?? [])];
     let compatible = true;
     if (obligation) requestedModes.push({ operation: query.operation, obligation });
     if (restrictions?.sources) for (const source of restrictions.sources) {
       const fact = (source as QueryDomainSlot).fact;
       if (source.node !== node || !fact.compatible) compatible = false;
-      for (const value of fact.rows) values.push(value);
+      for (const value of fact.rows) values.add(value);
       for (const mode of fact.modes) requestedModes.push(mode);
       for (const group of fact.groups) requestedGroups.push(group);
     }
@@ -826,13 +853,7 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
       if (id === undefined) jointIds.set(value, id = nextJointId++);
       return id;
     }
-    const ordered: { id: number; row: ConstraintQueryRow }[] = [];
-    for (const value of values) {
-      let duplicate = false;
-      for (const known of ordered) if (known.row === value) { duplicate = true; break; }
-      if (duplicate) continue;
-      ordered.push({ id: identity(value), row: value });
-    }
+    const ordered = Array.from(values, row => ({ id: identity(row), row }));
     ordered.sort((a, b) => a.id - b.id);
     const modeIndex = new Map<object, QueryMode>();
     for (const mode of requestedModes) {
@@ -850,10 +871,10 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
     let fact = jointFacts.get(key);
     if (!fact) {
       const values = ordered.map(value => value.row);
-      for (let i = 0; i < values.length; i++) {
-        if (values[i].node !== node) compatible = false;
-        for (let j = 0; j < i; j++)
-          if (values[i].query === values[j].query) compatible = false;
+      const queries = values.length > 1 ? new Set<ConstraintQueryRow["query"]>() : undefined;
+      for (const value of values) {
+        if (value.node !== node || queries?.has(value.query)) compatible = false;
+        queries?.add(value.query);
       }
       fact = { node, modes, groups, rows: values, compatible, pending: new Set(),
         nativePending: new Set(), edges: new Map(),
@@ -873,6 +894,7 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
       }
     }
     if (unary) unaryJoint.set(first, fact);
+    if (additions && extension) additions.set(extension, fact);
     if (pairMemo) {
       let supports = pairMemo.get(first);
       if (!supports) pairMemo.set(first, supports = new WeakMap());

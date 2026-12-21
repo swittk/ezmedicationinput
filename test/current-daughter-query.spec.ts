@@ -247,6 +247,29 @@ it("exposes paired child domains rather than independent masks", () => {
   }
 });
 
+it("shares repeated source requirements while keeping the two original matched pairs", () => {
+  const f = fixture(), pair = f.join(f.leaf(0, [0, 1]), f.leaf(1, [0, 1]));
+  const origin = view(true), receiver = view(false, undefined, {});
+  const rows = origin.relation.rows(pair).keys, same = rows.get("0")!, other = rows.get("1")!;
+  const source = origin.relation.source(pair, [same]);
+  for (const seed of [undefined, same, other]) {
+    const parent = f.join(pair, f.leaf(2, [0])), edge = parent.edges[0];
+    edge.leftSource = source;
+    edge.leftQuery = seed;
+    const observed = receiver.relation.rows(parent).rows;
+    if (seed === other) {
+      expect(observed).toHaveLength(0);
+      continue;
+    }
+    expect(observed).toHaveLength(1);
+    const domain = receiver.relation.domain(observed);
+    const pairs: number[][][] = [];
+    for (const arm of domain.daughters(edge)) for (const match of arm.left.daughters(pair.edges[0]))
+      pairs.push([selectedChoices(match.left), selectedChoices(match.right)]);
+    expect(pairs).toEqual([[[0], [0]], [[1], [1]]]);
+  }
+});
+
 it("revises only affected domain snapshots while an open old snapshot stays exact", () => {
   const f = fixture(), a = f.leaf(0, [2]), b = f.leaf(1, [4]);
   const source = f.join(a, b), tail = f.leaf(2, [6]), parent = f.join(source, tail);
