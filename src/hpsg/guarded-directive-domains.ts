@@ -7929,6 +7929,7 @@ export const enum RepeatFields {
 const measuredRepeatAntecedent = RepeatFields.Head | RepeatFields.Antecedent | RepeatFields.MeasuredObject;
 const repeatCadenceAndOffset = RepeatFields.Cadence | RepeatFields.Elapsed;
 const repeatCourseWindow = RepeatFields.Origin | RepeatFields.Course;
+const indicatedRepeatTiming = RepeatFields.Cadence | repeatCourseWindow;
 
 /** Independent occurrence limits and courses refine an actual cadence.
  * Neither one alone supplies an interval or completes a measured successor. */
@@ -8212,7 +8213,7 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
   const slots = a.repeatSlots ?? 0;
   const mannerTime = b.kind === "scalar-unification" && b.type === "clause-sign" && b.schedule && b.prn &&
     !b.members && !b.directiveScope && terminal ? b.repeatModifier ?? 0 : 0;
-  const window = mannerTime === repeatCourseWindow &&
+  const window = !!(mannerTime & RepeatFields.Origin) && !(mannerTime & ~repeatCourseWindow) &&
     (slots & (RepeatFields.Cadence | RepeatFields.Antecedent)) === (RepeatFields.Cadence | RepeatFields.Antecedent) &&
     slots & (RepeatFields.ScalarNominal | RepeatFields.OpenNominal);
   const bareTiming = (mannerTime === RepeatFields.Cadence || mannerTime === (RepeatFields.Cadence | RepeatFields.Course)) &&
@@ -8264,7 +8265,13 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
     (!!(a.repeatSlots & RepeatFields.Cadence) || !terminal));
   // A selected Object may observe a local cadence without becoming an
   // Amount. Keep the pending ownership until its actual later receiver.
-  const nominalModifier = !!a.repeatSlots && !!(a.repeatSlots & RepeatFields.OpenNominal) &&
+  // A bare original Repeat selects the whole authored cadence/calendar
+  // before its own postposed Manner. Do not exchange those daughters.
+  const bareLocalWindow = (slots & (RepeatFields.Bare | RepeatFields.Antecedent)) === (RepeatFields.Bare | RepeatFields.Antecedent) &&
+    !(slots & (indicatedRepeatTiming | RepeatFields.Unscheduled | RepeatFields.Need)) &&
+    (fields & (RepeatFields.Cadence | RepeatFields.Origin)) === (RepeatFields.Cadence | RepeatFields.Origin) &&
+    !(fields & ~indicatedRepeatTiming) && pendingRepeatIndication(context, rightEnd);
+  const nominalModifier = (!!(slots & RepeatFields.OpenNominal) || bareLocalWindow) &&
     !!fields && !(fields & ~(RepeatFields.Cadence | RepeatFields.Course | RepeatFields.Day | RepeatFields.Origin | RepeatFields.Event));
   const completeEvent = b.repeatModifier === RepeatFields.Event && !b.members &&
     (b.eventTail === "whole" || b.localProcedureActivity === "open");
@@ -9980,10 +9987,13 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         if (result?.kind === "scalar-unification" && result.type === "clause-sign" && result.schedule && !result.members &&
             !result.cycle && leftScalar.kind === "scalar-unification" && rightScalar.kind === "scalar-unification") {
           const aWindow = leftScalar.repeatModifier, bWindow = rightScalar.repeatModifier;
-          if (aWindow && bWindow && !(aWindow & bWindow) && (aWindow | bWindow) === repeatCourseWindow &&
-              (end === context.limit && result.prn || !result.prn && pendingRepeatIndication(context, end)))
-            return withRepeatModifier(result, repeatCourseWindow);
-          if (aWindow && !(aWindow & ~(repeatCourseWindow | RepeatFields.Cadence)) && !leftScalar.prn && end === context.limit &&
+          if (aWindow && bWindow && !(aWindow & bWindow)) {
+            const parts = aWindow | bWindow;
+            if ((parts & RepeatFields.Origin) && !(parts & ~indicatedRepeatTiming) &&
+                (end === context.limit && result.prn || !result.prn && pendingRepeatIndication(context, end)))
+              return withRepeatModifier(result, parts);
+          }
+          if (aWindow && !(aWindow & ~indicatedRepeatTiming) && !leftScalar.prn && end === context.limit &&
               result.prn && rightScalar.procedureCadence === "manner")
             return withRepeatModifier(result, aWindow);
         }
