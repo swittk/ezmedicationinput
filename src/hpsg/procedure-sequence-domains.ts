@@ -563,6 +563,7 @@ function selectedMeasuredRinseTechnique(context: HpsgClauseContext, starts: Inve
     local = scheduled;
   } else if (source.synsem.head.schedule) return;
   const retainedSchedule = local.synsem.head.schedule;
+  let witnessedRetention = false;
   while (local.span.end < context.limit) {
     const edge = sole(starts[local.span.end], sign => {
       const link = utteranceLink(sign);
@@ -582,14 +583,18 @@ function selectedMeasuredRinseTechnique(context: HpsgClauseContext, starts: Inve
         !cont.guard && !valence.prn && !valence.instructionCondition &&
         !nonlocal?.scopeRequirements?.length && selectedDirectiveClosure(sign).closed;
     });
-    const marked = step && plan.combine(edge, step), next = marked && plan.combine(local, marked);
-    const technique = next?.synsem.cont.administrationTechnique, action = step?.synsem.valence.instructionActions?.[0];
+    const action = step?.synsem.valence.instructionActions?.[0], terminal = action && terminalRinseAction(action);
+    // Plain Swish → terminal disposition already has a richer original
+    // Method/Route receiver. This source witnesses a physical bridge only.
+    if (!step || !action || terminal && !witnessedRetention) return;
+    const marked = plan.combine(edge, step), next = marked && plan.combine(local, marked);
+    const technique = next?.synsem.cont.administrationTechnique;
     const actual = next?.synsem.head.dose?.actionBinding;
-    if (!next || !technique || !action || actual?.argument !== binding.argument ||
+    if (!next || !technique || actual?.argument !== binding.argument ||
         !equalStructuredValues(next.synsem.head.schedule, retainedSchedule) ||
         selectedActionOrigin(technique.head) !== owner ||
         next.synsem.valence.instructionActions?.length !== local.synsem.valence.instructionActions!.length + 1) return;
-    if (terminalRinseAction(action)) {
+    if (terminal) {
       if (technique.kind !== "swish-spit" && technique.kind !== "swish-swallow" ||
           selectedActionOrigin(technique.complement) !== selectedActionOrigin(action)) return;
       if (next.span.end === context.limit) return next;
@@ -597,6 +602,7 @@ function selectedMeasuredRinseTechnique(context: HpsgClauseContext, starts: Inve
       return final && orderedRightOperands(utterance, context, "port").combine(next, final);
     }
     if (technique.kind !== "oral-rinse-pending") return;
+    witnessedRetention = true;
     local = next;
   }
 }
