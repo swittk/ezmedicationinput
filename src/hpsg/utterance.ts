@@ -13782,6 +13782,16 @@ function composeUtteranceDaughters(
       // predecessor and one unqualified interval, even for a stated dose.
       const successor = value.members[link.to], repeat = selectedRepeatPoint(successor);
       const prior = value.members[link.from];
+      // An earlier conjunct can close after the separately measured point
+      // was constructed on the right. Use its authored Amount and endpoint
+      // to recheck the original single Immediate source at closure.
+      const quantity = successor.synsem.valence.temporal?.doseRanges;
+      const delayedAmount = quantity?.length === 1 ? quantity[0] : undefined;
+      const measuredPoint = link.kind === "sequence" && !link.implicit && !link.condition && delayedAmount &&
+        context.clinicalCache.repeatDaughters?.explicitElapsedNominals?.get(delayedAmount.start);
+      if (measuredPoint && delayedAmount && measuredPoint.nominal.end === delayedAmount.end &&
+          context.tokens[measuredPoint.pointEnd - 1].sourceEnd === successor.sourceRange.end &&
+          !immediateRepeatSource(prior, value.members)) return undefined;
       // The selected local recurrence can close after an early delimiter
       // join. That reading still owes the same civil-origin equation as
       // the bracket where the successor closed first; an independent
@@ -24249,14 +24259,21 @@ function attachedMeasuredMember(source: ScalarUnificationConstraint | GuardedSca
     !(source.repeatSlots & ~(RepeatFields.Attached | RepeatFields.Peer | RepeatFields.Sequence));
 }
 
+/** A still open, authored alternative may follow the exact independently
+ * measured Repeat selected by an earlier explicit Then. */
+function measuredElapsedRepeatChoice(source: ScalarUnificationConstraint | GuardedScalarConstraint): boolean {
+  return source.repeatSlots === (RepeatFields.Scheduled | RepeatFields.FollowingChoice);
+}
+
 function selectedSuccessorTime(source: ScalarUnificationConstraint | GuardedScalarConstraint): boolean {
   const slots = source.repeatSlots;
-  return !!source.elapsedClosed || slots === RepeatFields.Scheduled || !!(slots && slots & RepeatFields.ClosedInterval);
+  return !!source.elapsedClosed || slots === RepeatFields.Scheduled ||
+    measuredElapsedRepeatChoice(source) || !!(slots && slots & RepeatFields.ClosedInterval);
 }
 
 function followingRepeatChoice(source: ScalarUnificationConstraint | GuardedScalarConstraint): boolean {
   const slots = source.repeatSlots;
-  return !!slots && !!(slots & RepeatFields.FollowingChoice) &&
+  return measuredElapsedRepeatChoice(source) || !!slots && !!(slots & RepeatFields.FollowingChoice) &&
     !!(slots & RepeatFields.Need) && !(slots & RepeatFields.Marked);
 }
 
@@ -24290,15 +24307,16 @@ function projectIndependentActions(context: HpsgClauseContext, input: HpsgActive
   if (scalar.kind === "scalar-unification" && scalar.scheduledWithAdvice) return timedAdviceReceiving(scalar);
   if ((scalar.kind === "scalar-unification" || scalar.kind === "guarded-scalar") && (scalar.repeatSlots || scalar.elapsedClosed)) {
     const administration = !!(scalar.traits & SIGN_TRAIT_BITS.dose);
-    const marker = selectedSuccessorTime(scalar) ? 8 : followingRepeatChoice(scalar) ? 2 : 0;
-    const closedMeasuredMember = attachedMeasuredMember(scalar);
+    const juxtaposition = selectedSuccessorTime(scalar);
+    const marker = (juxtaposition ? 8 : 0) | (followingRepeatChoice(scalar) ? 2 : 0);
+    const closedMeasuredMember = attachedMeasuredMember(scalar) || measuredElapsedRepeatChoice(scalar);
     const choice = leadingRepeatChoice(scalar);
     return { key: "foreign-repeat:" + scalar.key, members: 1, rankMode: 12, actionCount: scalar.members,
       ownCore: scalar.owned, ownFull: scalar.owned, featureBound: scalar.features, hasExternalRange: false,
-      nativeConstraints: { administration, leadingRepeatChoice: choice || undefined, juxtaposition: marker === 8, terminalBody: true, adjunct: true, terminal: false, acceptsMarker: marker, frontedPendingRight: 0 },
+      nativeConstraints: { administration, leadingRepeatChoice: choice || undefined, juxtaposition, terminalBody: true, adjunct: true, terminal: false, acceptsMarker: marker, frontedPendingRight: 0 },
       nativeRoles: { left: UtteranceRole.BeforePhrase | UtteranceRole.Terminal |
         (closedMeasuredMember ? UtteranceRole.Pending | UtteranceRole.Following : 0) | (choice ? UtteranceRole.LeadingChoice : 0),
-        right: UtteranceRole.AfterPhrase | UtteranceRole.Following | marker | (marker === 8 ? UtteranceRole.Juxtaposition : 0) } };
+        right: UtteranceRole.AfterPhrase | UtteranceRole.Following | marker | (juxtaposition ? UtteranceRole.Juxtaposition : 0) } };
   }
   if ((scalar.kind === "scalar-unification" || scalar.kind === "guarded-scalar") &&
       (scalar.signedAlternative === "closed-action" || scalar.independentLimit ||

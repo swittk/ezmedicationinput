@@ -8245,6 +8245,17 @@ function repeatActionSource(sign: HpsgSign, context: HpsgClauseContext): ScalarU
       const key = pending.key + "|pending-measured-repeat-event";
       return { ...pending, pendingRepeatEvent: true, key, countFreeKey: key };
     }
+    const openNominal = action.args[0]?.span;
+    const elapsed = action.args[1];
+    const offered = openNominal && context.clinicalCache.repeatDaughters?.explicitElapsedNominals?.get(openNominal.start);
+    if (offered && openNominal && offered.nominal.end === openNominal.end && openNominal.start >= end &&
+        context.clinicalCache.lexicalAmountEnd?.get(openNominal.start) === openNominal.end &&
+        affirmativeSequenceRepeat(action) && elapsedRepeatHead(action) && elapsed?.span?.end === action.span.end) {
+      const source = repeatState(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
+        cont.clauseKind, 1, owned, false, sign.tokens.length, false, undefined, action.span.end),
+        RepeatFields.SelectAmount);
+      return withRepeatNominal(source, openNominal);
+    }
     const arg = action.args[0];
     if (!sign.span.start && elapsedRepeatHead(action) && arg?.span && end <= arg.span.start) {
       const nominal = independentlyMeasuredElapsedRepeat(context);
@@ -8573,8 +8584,11 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
       a.repeatNominal.end === b.repeatNominal.end && b.schedule && !b.members) {
     const selected = selectSchema(a.traits, b.traits);
     if (selected?.construction.operation !== "unify") return;
+    const measured = context.clinicalCache.repeatDaughters?.explicitElapsedNominals?.get(a.repeatNominal.start);
+    const choice = measured && measured.pointEnd === rightEnd && !terminal && b.repeatModifier === RepeatFields.Elapsed;
     return repeatState(scalarConstraint(selected, a.traits | b.traits, false, true, false, false,
-      a.clause, 1, a.owned + b.owned, true, a.sourceWidth + b.sourceWidth, false), RepeatFields.Scheduled);
+      a.clause, 1, a.owned + b.owned, true, a.sourceWidth + b.sourceWidth, false),
+      RepeatFields.Scheduled | (choice ? RepeatFields.FollowingChoice : 0));
   }
   if (a.repeatSlots === RepeatFields.SelectAmount && b.type === "dose-sign" && a.pendingEnd === end && !b.members)
     return repeatState(scalarConstraint("head-complement-phrase", a.traits | b.traits, false, false, false, false,
@@ -10282,6 +10296,12 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         if (result?.kind === "scalar-unification" && result.type === "clause-sign" && !result.members &&
             !result.prn && !result.cycle && leftScalar.kind === "scalar-unification" && rightScalar.kind === "scalar-unification") {
           const elapsed = rightScalar.frontedElapsed || rightScalar.elapsedPoint;
+          const pointAmount = context.clinicalCache.repeatDaughters?.explicitElapsedNominals?.get(context.tokens[start].sourceStart);
+          if (pointAmount && elapsed && result.schedule && end === pointAmount.pointEnd &&
+              leftScalar.type === "dose-sign" && !leftScalar.schedule &&
+              pointAmount.nominal.end === context.tokens[_split - 1].sourceEnd &&
+              context.clinicalCache.lexicalAmountEnd?.get(pointAmount.nominal.start) === pointAmount.nominal.end)
+            return withRepeatModifier(withRepeatNominal(result, pointAmount.nominal), RepeatFields.Elapsed);
           const leftFields = leftScalar.repeatModifier;
           // The recurrence branch consumes a selected cadence operand. An
           // independently authored Amount has no such operand; its proof

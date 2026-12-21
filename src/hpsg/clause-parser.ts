@@ -4433,20 +4433,26 @@ function heldAlternatives(context: HpsgClauseContext, starts: LexicalBoundaries,
  * Amount or is a registered procedure with its own Site and Time.
  * A competing measured administration owns a different Amount. Their
  * explicit sequence and alternative delimit three independent operands. */
+function lexicalMeasuredRepeatHost(context: HpsgClauseContext, method: HpsgSign | undefined, amount: HpsgSign | undefined) {
+  if (!method || method.type !== "method-sign" || !method.synsem.head.method || method.warnings?.length ||
+      method.synsem.valence.instructionActions?.length !== 1) return;
+  const frame = method.synsem.valence.instructionActions[0];
+  const dose = amount?.synsem.head.dose;
+  if (frame.polarity || frame.modality || !dose || !dose.actionBinding || !dose.unit || dose.defaulted ||
+      dose.actionBinding.preparation || dose.unresolvedAmount || dose.actionBinding.nominal ||
+      selectedActionOrigin(dose.actionBinding.frame) !== selectedActionOrigin(frame) ||
+      !frame.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.span?.end === frame.span.end)) return;
+  const span = tokenSpanForSource(context, frame.span);
+  if (span?.start === method.span.start && amount && span.end > amount.span.end)
+    return { dose, frame, method, amount, end: span.end };
+}
+
 function measuredRepeatDomains(context: HpsgClauseContext, starts: LexicalBoundaries, staged = false) {
   const measured = (at: number) => {
-    const row = starts[at], method = row?.length === 1 && row[0].sign;
-    if (!method || method.type !== "method-sign" || !method.synsem.head.method || method.warnings?.length ||
-        method.synsem.valence.instructionActions?.length !== 1) return;
-    const frame = method.synsem.valence.instructionActions[0];
-    const entries = starts[method.span.end], amount = entries?.length === 1 && entries[0].sign;
-    const dose = amount && amount.synsem.head.dose;
-    if (frame.polarity || frame.modality || !dose || !dose.actionBinding || !dose.unit || dose.defaulted ||
-        dose.actionBinding.preparation || dose.unresolvedAmount || dose.actionBinding.nominal ||
-        selectedActionOrigin(dose.actionBinding.frame) !== selectedActionOrigin(frame) ||
-        !frame.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.span?.end === frame.span.end)) return;
-    const span = tokenSpanForSource(context, frame.span);
-    if (span?.start === at && span.end > amount.span.end) return { dose, frame, method, amount, end: span.end };
+    const row = starts[at], method = row?.length === 1 ? row[0].sign : undefined;
+    if (!method) return;
+    const entries = starts[method.span.end], amount = entries?.length === 1 ? entries[0].sign : undefined;
+    return lexicalMeasuredRepeatHost(context, method, amount);
   };
   const first = measured(0);
   if (!first) return;
@@ -18765,6 +18771,33 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     let noteOwnerEnd: Int32Array | undefined, typedThrough = 0;
     let protectedEnd: Int32Array | undefined, through = 0;
     let successors: Set<number> | undefined, scopedSuccessors: Set<number> | undefined;
+    let explicitRepeatStarts: Set<number> | undefined;
+    let explicitElapsedNominals: Map<number, { nominal: TextRange; pointEnd: number } | false> | undefined;
+    const explicitMeasuredPeerEnds = new Map<number, boolean>();
+    function explicitMeasuredPeerAfter(pointEnd: number): boolean {
+      const seen = explicitMeasuredPeerEnds.get(pointEnd);
+      if (seen !== undefined) return seen;
+      for (const { sign, agendaIndex } of starting(pointEnd) ?? []) {
+        if (agendaIndex >= limit) break;
+        const link = sign?.synsem.cont.coordinationMarker;
+        if (!sign || sign.type !== "connector-sign" || link?.coordination !== "disjunction" ||
+            link.implicit || sign.synsem.valence.instructionCondition) continue;
+        for (const { sign: method, agendaIndex: methodIndex } of starting(sign.span.end) ?? []) {
+          if (methodIndex >= limit) break;
+          if (method?.type !== "method-sign" || method.synsem.head.method?.headClass !== "administration") continue;
+          for (const { sign: amount, agendaIndex: amountIndex } of starting(method.span.end) ?? []) {
+            if (amountIndex >= limit) break;
+            if (amount?.type !== "dose-sign") continue;
+            const selected = lexicalMeasuredRepeatHost(context, method, amount);
+            if (!selected || selected.end !== context.limit || selected.frame.force !== AdviceForce.Sequence) continue;
+            explicitMeasuredPeerEnds.set(pointEnd, true);
+            return true;
+          }
+        }
+      }
+      explicitMeasuredPeerEnds.set(pointEnd, false);
+      return false;
+    }
     let repeatEdges: Set<number> | undefined, repeatHeads: Set<number> | undefined;
     let repeatProcedureAlternatives: Set<number> | undefined;
     let elapsedBeforeChoice: Map<number, Set<number>> | undefined;
@@ -18995,12 +19028,32 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
           (repeatEdges ??= new Set()).add(sign.span.end);
           if (sign.type === "prn-sign" && successors?.has(start)) successors.add(sign.span.end);
         }
+        // Only an actually selected authored Then after one Immediate
+        // can propose a separately measured point. Keep the noun extent,
+        // not a vote to realize the whole Repeat as an administration.
+        if (sign && frame && explicitRepeatStarts?.has(start) &&
+            affirmativeSequenceRepeat(frame) && elapsedRepeatHead(frame) && frame.args.length === 2 &&
+            acceptsElidedRepeatDose(frameActionDefinition(frame, context.options)) &&
+            frame.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
+            (sign.span.end === context.limit || explicitMeasuredPeerAfter(sign.span.end))) {
+          const nominal = frame.args[0].span, elapsed = frame.args[1];
+          if (nominal && elapsed.quantity && !elapsed.quantity.range && !elapsed.quantity.comparator &&
+              elapsed.span?.end === frame.span.end) {
+            const selected = explicitElapsedNominals ??= new Map();
+            const prior = selected.get(nominal.start);
+            if (prior === undefined) selected.set(nominal.start, { nominal, pointEnd: sign.span.end });
+            else if (prior && (prior.nominal.end !== nominal.end || prior.pointEnd !== sign.span.end))
+              selected.set(nominal.start, false);
+          }
+        }
         if (frame?.predicate.semanticClass === "repeat" &&
             (!start && (!frame.args.length || frame.args.length === 1 && modalObjectRepeat(frame)) || repeatEdges?.has(start)))
           (repeatHeads ??= new Set()).add(start);
         if (sign?.type === "connector-sign") {
           const then = sign.synsem.cont.instructionRelationMarkers?.find(marker => marker.kind === AdviceRelation.Then);
           if (then && (then.implicit || repeatEdges?.has(start))) (repeatEdges ??= new Set()).add(sign.span.end);
+          if (then && !then.implicit && successors?.has(start))
+            (explicitRepeatStarts ??= new Set()).add(sign.span.end);
           if (then || sign.synsem.cont.coordinationMarker?.coordination === "conjunction") {
             if (successors?.has(start)) successors.add(sign.span.end);
             const route = repeatImmediateRoutes?.get(start);
@@ -19058,9 +19111,10 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     if (successors && scopedSuccessors)
       for (const end of scopedSuccessors) successors.add(end);
     context.clinicalCache.immediateSuccessors = successors;
-    context.clinicalCache.repeatDaughters = repeatProcedureAlternatives || repeatImmediateRoutes ? {
+    context.clinicalCache.repeatDaughters = repeatProcedureAlternatives || repeatImmediateRoutes || explicitElapsedNominals ? {
       procedureAlternatives: repeatProcedureAlternatives,
       elapsedAlternativeStarts,
+      explicitElapsedNominals,
       routes: repeatImmediateRoutes,
       terminalSites: repeatTerminalSites,
       siteCadences: repeatSiteCadences
