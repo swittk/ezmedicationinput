@@ -9,6 +9,7 @@ import { nativeSourceMeaning, nativeSourceIdentity } from "./source-history";
 import { hasAdviceArgumentFacts, registeredMedicationMaterialReference } from "../advice";
 import { orderedRightOperands } from "./selected-operands";
 import { compileDaughterPlan } from "./daughter-relation";
+import { selectedUtteranceClauseSigns } from "./utterance-model";
 import { calendarPositions, composeCalendarPositions, governedWeekdays, governedWeekdayOperand, governedWeekdayTimeOperand } from "./calendar-position-domains";
 import { EVENT_CONSTITUENT_PHRASE_RULE, isCalendarGovernor, selectedLeadingEventDisplacement } from "./event-constituents";
 import { selectedUnitPeriod } from "./quantity-lexicon";
@@ -2518,13 +2519,31 @@ function selectedPreparedApplicationChoice(context: HpsgClauseContext, starts: I
   return result;
 }
 
+/** Complete one registered sequence with each local clause still selected. */
+function joinPreparedSiteCadence(context: HpsgClauseContext, left: HpsgSign,
+  owns: (value: HpsgSynsem) => boolean, connector: HpsgSign, body: HpsgSign,
+  closing: HpsgSign | undefined, utterance: HpsgPhraseRule<HpsgClauseContext>) {
+  const join = orderedRightOperands(utterance, context, "port").combine;
+  const pending = join(connector, body);
+  const joined = pending && join(left, pending);
+  const complete = joined && closing ? join(joined, closing) : joined;
+  const u = complete?.synsem.cont.utterance, edge = u?.links[0];
+  const marker = connector.synsem.cont.instructionRelationMarkers![0];
+  if (complete && u && !u.pending && u.members.length === 2 && u.members.every(m => !m.choice && !m.allowance) &&
+      u.links.length === 1 && edge?.kind === "sequence" && edge.phaseBoundary && !edge.implicit &&
+      equalStructuredValues(edge.sourceRange, marker.sourceRange) && owns(u.members[0].synsem) &&
+      equalSynsemMeaning(u.members[1].synsem, body.synsem) &&
+      closedRoot(complete, context.limit) && !complete.warnings?.length) return complete;
+}
+
 /** The complete local application takes its own Site and authored Time.
  * A closed support Action does not become the preparer's or the
  * application's site. The original reciprocal preparation equation
  * decides whether it can intervene between the selected endpoints. */
 export function preparedApplicationProduct(context: HpsgClauseContext, starts: Inventory,
   adjacent: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>,
-  measuredAt: (start: number, end: number) => { end: number; assemble(): HpsgSign | undefined } | undefined) {
+  measuredAt: (start: number, end: number) => { end: number; assemble(): HpsgSign | undefined } | undefined,
+  cadencedAt?: (marker: HpsgSign, end: number) => HpsgSign | undefined) {
   const closing = sole(starts[context.limit - 1], terminalDelimiter);
   let stop = closing?.span.start ?? context.limit;
   const step = (at: number) => sole(starts[at], sign => {
@@ -2548,11 +2567,23 @@ export function preparedApplicationProduct(context: HpsgClauseContext, starts: I
   const plan = orderedRightOperands(adjacent, context, "port");
   let link = marker(preparation.span.end);
   const support: { action: AdviceFrame; sign: HpsgSign; link: HpsgSign }[] = [];
+  let sequel: { link: HpsgSign; body: HpsgSign } | undefined;
   while (link && link.span.end < stop) {
     const sign = step(link.span.end);
     if (!sign) break;
     const nextLink = marker(sign.span.end);
-    if (!nextLink) break;
+    // A terminal delimiter cannot introduce another preparation step.
+    if (!nextLink || nextLink.span.end >= stop) break;
+    if (!support.length && !lead && link.synsem.cont.instructionRelationMarkers![0].implicit &&
+        !nextLink.synsem.cont.instructionRelationMarkers![0].implicit &&
+        starts[link.span.end]?.some(({ sign: head }) => head?.type === "method-sign" && !!head.synsem.head.method?.applicationVerb)) {
+      const body = cadencedAt?.(nextLink, stop);
+      if (body?.span.end === stop) {
+        sequel = { link: nextLink, body };
+        stop = sign.span.end;
+        break;
+      }
+    }
     support.push({ action: selectedActionOrigin(sign.synsem.valence.instructionActions![0]), sign, link });
     link = nextLink;
   }
@@ -2599,6 +2630,14 @@ export function preparedApplicationProduct(context: HpsgClauseContext, starts: I
   }
   const marked = plan.combine(link, use);
   let root = marked && plan.combine(left, marked);
+  if (!root && !support.length && !lead && link.synsem.cont.instructionRelationMarkers![0].implicit &&
+      original.args.some(argument => argument.role === AdviceArgumentRole.Destination && !!argument.span)) {
+    const join = orderedRightOperands(utterance, context, "port").combine;
+    const pending = join(link, use);
+    const linked = pending && join(left, pending), value = linked?.synsem.cont.utterance;
+    if (value && !value.pending && value.members.length === 1 && !value.links.length && !value.adjuncts?.length)
+      root = selectedUtteranceClauseSigns(linked)?.[0];
+  }
   if (!root) return;
   if (lead && leadLink) {
     const head = plan.combine(lead, leadLink);
@@ -2635,6 +2674,7 @@ export function preparedApplicationProduct(context: HpsgClauseContext, starts: I
       !!amount.administration && amount.argument === prepArgument && selectedActionOrigin(amount.administration) === consumer;
   }
   if (!owns(root.synsem)) return;
+  if (sequel) return joinPreparedSiteCadence(context, root, owns, sequel.link, sequel.body, closing, utterance);
   if (signedChoice && hold && events) {
     const result = applyPreparedWeekdayHold(context, root, hold, utterance);
     const u = result?.synsem.cont.utterance, branches = new Set<string>();
@@ -2664,12 +2704,31 @@ export function preparedApplicationProduct(context: HpsgClauseContext, starts: I
 
 export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inventory,
   adjacent: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>,
-  measuredAt: (start: number, end: number) => { end: number; assemble(): HpsgSign | undefined } | undefined) {
+  measuredAt: (start: number, end: number) => { end: number; assemble(): HpsgSign | undefined } | undefined,
+  cadencedAt?: (marker: HpsgSign, end: number) => HpsgSign | undefined) {
   let qualifiers: ProcedurePartners | undefined;
   let leading = 0, trailing: HpsgSign | undefined;
   const opening = preparedTransfer(context, starts, 0, adjacent);
   const initial = opening?.priorCadence ? undefined : opening;
   if (initial) {
+    // An exterior connective needs the already closed prepared recipient,
+    // not the preparer and a partial procedural lookalike on either side.
+    const end = exactSourceTokenIndex(context.tokens, "ends", initial.consumer.span.end) + 1;
+    const link = cadencedAt && end > initial.head.span.end && end < context.limit &&
+      initial.consumer.args[0]?.role === AdviceArgumentRole.Site ?
+      sole(starts[end], sign => sign.type === "connector-sign" &&
+        sign.synsem.cont.instructionRelationMarkers?.length === 1 &&
+        sign.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then &&
+        !sign.synsem.cont.instructionRelationMarkers[0].implicit) : undefined;
+    if (link) {
+      const closing = sole(starts[context.limit - 1], terminalDelimiter);
+      const body = cadencedAt?.(link, closing?.span.start ?? context.limit);
+      const selected = body && preparedRecipientDomains(context, starts, end, initial);
+      const local = selected?.assembleSingle(adjacent);
+      const joined = body && selected && local &&
+        joinPreparedSiteCadence(context, local, selected.owns, link, body, closing, utterance);
+      if (joined) return joined;
+    }
     const times = initial.consumer.args;
     if (times.length >= 2 && times.every(a => a.role === AdviceArgumentRole.Time && !!a.span)) {
       const positions = calendarPositions(context, starts, initial.head.span.end, {

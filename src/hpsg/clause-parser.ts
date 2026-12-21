@@ -4158,6 +4158,42 @@ function sourceTerminalRestriction(context: HpsgClauseContext, starts: LexicalBo
   return { end, after, cut, terminal, boundary, hold, origin, guard, time, weekdays, guardSign, target, clockTarget, anatomy, rule };
 }
 
+/** Realize the already-selected Site and recurrence of this one Action. */
+function selectedSiteCadenceBody(context: HpsgClauseContext, starts: LexicalBoundaries,
+  final: { start: number; origin: AdviceFrame; indication?: HpsgSign }, cadence: HpsgSign) {
+  const adjacent = orderedRightOperands(UNIFY_ADJACENT, context, "port");
+  const local = sole(starts[final.start], sign => sign.type === "method-sign" &&
+    sign.synsem.head.method?.procedureHead === true && !sign.synsem.head.dose &&
+    sign.synsem.valence.instructionActions?.length === 1 &&
+    selectedActionOrigin(sign.synsem.valence.instructionActions[0]) === final.origin);
+  if (!local) return;
+  let located: HpsgSign | undefined;
+  for (const { sign: candidate } of starts[local.span.end] ?? []) {
+    if (!candidate || !visitLocalProcedureSite(context, starts, candidate, cadence.span.start, site => {
+      const selected = adjacent.combine(local, site);
+      const observation = selected && selectedSiteOwnerView(selected.synsem.valence);
+      if (selected?.span.end !== cadence.span.start || !observation?.ownerAtTail || !observation.tail ||
+          selectedActionOrigin(observation.tail) !== final.origin) return true;
+      if (located && !equalSynsemMeaning(located.synsem, selected.synsem)) return false;
+      located = selected;
+      return true;
+    })) return;
+  }
+  const cadenced = located && adjacent.combine(located, cadence);
+  return cadenced && final.indication ? adjacent.combine(cadenced, final.indication) : cadenced;
+}
+
+function selectedFinalSiteCadence(context: HpsgClauseContext, starts: LexicalBoundaries,
+  marker: HpsgSign, end: number) {
+  if (marker !== alignedSequenceLink(starts, marker.span.start) ||
+      marker.synsem.cont.instructionRelationMarkers?.[0].implicit) return;
+  const final = selectedDirectiveDomains(context, starts, end, true)?.final;
+  const cadence = final?.cadence;
+  if (final && cadence && final.start === marker.span.end && final.end === end &&
+      final.origin.predicate.semanticClass === "cleanse")
+    return selectedSiteCadenceBody(context, starts, final, cadence);
+}
+
 /** Keep the actual transfer, both selected procedure owners and the
  * signed target of the final restriction. */
 function procedureRestriction(context: HpsgClauseContext, starts: LexicalBoundaries) {
@@ -4248,25 +4284,7 @@ function procedureRestriction(context: HpsgClauseContext, starts: LexicalBoundar
     if (!prepared) return;
     const adjacent = orderedRightOperands(UNIFY_ADJACENT, context, "port");
     const utterance = orderedRightOperands(UTTERANCE_RULE, context, "port");
-    const local = sole(starts[final.start], sign => sign.type === "method-sign" &&
-      sign.synsem.head.method?.procedureHead === true && !sign.synsem.head.dose &&
-      sign.synsem.valence.instructionActions?.length === 1 &&
-      selectedActionOrigin(sign.synsem.valence.instructionActions[0]) === final.origin);
-    if (!local) return;
-    let located: HpsgSign | undefined;
-    for (const { sign: candidate } of starts[local.span.end] ?? []) {
-      if (!candidate || !visitLocalProcedureSite(context, starts, candidate, cadence.span.start, site => {
-        const selected = adjacent.combine(local, site);
-        const observation = selected && selectedSiteOwnerView(selected.synsem.valence);
-        if (selected?.span.end !== cadence.span.start || !observation?.ownerAtTail || !observation.tail ||
-            selectedActionOrigin(observation.tail) !== final.origin) return true;
-        if (located && !equalSynsemMeaning(located.synsem, selected.synsem)) return false;
-        located = selected;
-        return true;
-      })) return;
-    }
-    const cadenced = located && adjacent.combine(located, cadence);
-    let procedure = cadenced && final.indication ? adjacent.combine(cadenced, final.indication) : cadenced;
+    let procedure = selectedSiteCadenceBody(context, starts, final, cadence);
     if (procedure && days) {
       const calendar = governedWeekdayOperand(context, starts, split, cut, UNIFY_ADJACENT);
       procedure = calendar && adjacent.combine(procedure, calendar);
@@ -20183,7 +20201,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     }
     if (native && !partial) {
       const application = preparedApplicationProduct(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE,
-        (start, end) => measuredConsequent(context, starts, start, UNIFY_ADJACENT, UTTERANCE_RULE, end));
+        (start, end) => measuredConsequent(context, starts, start, UNIFY_ADJACENT, UTTERANCE_RULE, end),
+        (marker, end) => selectedFinalSiteCadence(context, starts, marker, end));
       if (application) return application;
       const product = composeGroundedSentences(context, starts) ?? groundedMeasuredAlternatives(context, starts) ??
         (context.clinicalCache.explicitPhaseSequence ? groundedProcedureProducts(context, starts) : undefined);
@@ -20281,7 +20300,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (calendar) return calendar;
       const prepared = native && (recipients ??
         preparedProcedureProduct(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE,
-          (start, end) => measuredConsequent(context, starts, start, UNIFY_ADJACENT, UTTERANCE_RULE, end)));
+          (start, end) => measuredConsequent(context, starts, start, UNIFY_ADJACENT, UTTERANCE_RULE, end),
+          (marker, end) => selectedFinalSiteCadence(context, starts, marker, end)));
       if (prepared) return prepared;
       const sequence = procedureSequenceDomains(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE, native);
       if (sequence) return sequence;

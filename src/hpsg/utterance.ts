@@ -16969,6 +16969,21 @@ function measuredWithholdingAdjunct(a: HpsgUtterance, b: HpsgUtterance,
   }
 }
 
+function receiveOwnLocatedPreparation(prior: HpsgUtteranceMember, next: HpsgUtteranceMember,
+  action: AdviceFrame, method: NonNullable<HpsgSynsem["head"]["method"]>): boolean {
+  const preparation = prior.synsem.head.dose?.actionBinding;
+  const site = next.synsem.valence.site;
+  return !!preparation?.preparation && !!preparation.argument.span && !preparation.administration &&
+    !prior.synsem.head.method && !prior.synsem.head.schedule && !prior.synsem.valence.prn &&
+    !next.synsem.head.schedule && !prior.choice && !next.choice && !prior.allowance && !next.allowance &&
+    !!site?.range && !!site.coding?.code && !site.coordination && !site.restrictions?.length &&
+    !site.locationOnly && !site.spatialRelation && method.headClass === "administration" &&
+    action.args.length === 1 && action.args[0].role === AdviceArgumentRole.Site &&
+    action.args[0].span?.end === site.range.end &&
+    action.span.end === next.sourceRange.end && preparation.frame.args.some(arg =>
+      arg.role === AdviceArgumentRole.Destination && !!arg.span);
+}
+
 function join(
   left: HpsgSign, right: HpsgSign, connective: NonNullable<HpsgUtterance["pending"]>,
   context: HpsgClauseContext,
@@ -17302,10 +17317,13 @@ function join(
       const local = terminal && next.synsem.valence.temporal?.constraints?.find(value =>
         value.owner === terminal && value.selectedScope === "procedure" && value.argument &&
         terminal.args.indexOf(value.argument) >= 0);
+      const localSite = selectedTarget && terminal === selectedTarget && nActs?.length === 1 && site?.range &&
+        receiveOwnLocatedPreparation(prior, next, selectedTarget, nextMethod);
       if (!marker || leftValue.members.length !== 1 || leftValue.links.length || leftValue.adjuncts?.length ||
           rightValue.links.length || rightValue.adjuncts?.length || !connective.implicit || connective.condition ||
           !binding?.preparation || binding.administration || !nextMethod.applicationVerb ||
-          !selectedTarget || terminal === selectedTarget || !local || !selectedActionOwnsMethod(selectedTarget, nextMethod))
+          !selectedTarget || !selectedActionOwnsMethod(selectedTarget, nextMethod) ||
+          !localSite && (terminal === selectedTarget || !local))
         return undefined;
       const transfer: HpsgUtteranceLink = { ...connective, from: 0, to: 1 };
       connectiveSigns.set(transfer, marker);
@@ -17314,8 +17332,11 @@ function join(
       const fusedTerminal = fusedActions?.[fusedActions.length - 1];
       if (!fused || !terminal || !fusedTerminal || selectedActionOrigin(terminal) !== selectedActionOrigin(fusedTerminal) ||
           terminal.args.some(argument => fusedTerminal.args.indexOf(argument) < 0) ||
-          !fused.synsem.valence.temporal?.constraints?.some(value => value.owner === fusedTerminal &&
-            value.argument === local.argument && value.selectedScope === "procedure") ||
+          (localSite ? fused.synsem.head.dose?.actionBinding?.argument !== binding.argument ||
+            fused.synsem.valence.site?.actionOwner !== fusedTerminal ||
+            !equalStructuredValues(fused.synsem.valence.site.range, site?.range) :
+            !fused.synsem.valence.temporal?.constraints?.some(value => value.owner === fusedTerminal &&
+              value.argument === local?.argument && value.selectedScope === "procedure")) ||
           fused.synsem.head.schedule || fused.synsem.valence.prn) return undefined;
       return { members: [fused], links: [] };
     }
