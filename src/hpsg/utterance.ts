@@ -27725,6 +27725,7 @@ interface OpenDirectivePrefix {
 }
 
 interface TerminalDirectiveObservation extends HpsgActiveConstraint {
+  readonly completedWarningMarker?: TextRange;
   readonly postposedHold?: true;
   readonly independentAuthoredScope?: true;
   readonly stage: "terminal-directive-observation";
@@ -30985,6 +30986,39 @@ function closeRetainedAdministrationClock(context: HpsgClauseContext,
   }, start, end);
 }
 
+/** The original head-marker selected an overt linker on a complete
+ * signed program. Keep its marked source without assigning the next
+ * Action's polarity. */
+function markedCompletedWarning(context: HpsgClauseContext, end: number, active: HpsgActiveConstraint | undefined,
+  left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint):
+  TerminalDirectiveObservation | undefined {
+  const source = active as ScalarUnificationConstraint | undefined;
+  if (source?.kind !== "scalar-unification" || source.type !== "head-marker-phrase" ||
+      source.signedAlternative !== "marked" || left.stage !== "scalar-source" || right.stage !== "conjunction-marker") return;
+  const prior = left.source, link = right.receiving?.marker;
+  if (prior.kind !== "scalar-unification" || prior.signedAlternative !== "closed-action" ||
+      !prior.signedNegative || prior.directiveScope !== "target" || prior.directiveCoordination !== "coordinated" ||
+      prior.sourceOperation !== "coordinate-actions" || prior.members < 2 || prior.members !== source.members ||
+      prior.pendingEnd !== undefined || prior.measuredProhibition || prior.traits & SIGN_TRAIT_BITS.dose ||
+      link?.coordination !== "conjunction" || link.implicit || !link.sourceRange) return;
+  // A signed list peer also follows an overt AND. Publish the
+  // independent recipient port only when the next original lexical
+  // Action licenses its own Amount, not merely when this prefix closes.
+  const next = context.tokens[end];
+  if (!next || !coveringActionValences(context, next.sourceStart, next.sourceEnd).some(owner => {
+    const { frame, dose, attachmentClass } = owner, binding = dose?.actionBinding;
+    const intrinsic = intrinsicActionDirective(frame);
+    return frame.span.start === next.sourceStart && !frame.polarity && !frame.modality &&
+      intrinsic && !intrinsic.dependent && !intrinsic.complementRelation &&
+      attachmentClass === "administration" && binding && !binding.preparation &&
+      selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(frame) &&
+      binding.argument.role === AdviceArgumentRole.Amount && !!binding.argument.quantity;
+  })) return;
+  const bound = terminalDirectiveBound(prior.features);
+  return { ...bound, completedWarningMarker: link.sourceRange,
+    key: bound.key + ":completed-warning-marker:" + prior.key + ":" + link.sourceRange.start + ":" + link.sourceRange.end };
+}
+
 function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrentConstraint>(
   context: HpsgClauseContext, producer: HpsgRestrictedProduction<HpsgClauseContext>, active: HpsgActiveConstraint | undefined,
   left: P, right: P, start: number, split: number, end: number
@@ -30994,6 +31028,17 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
   function pendingKey(pending: HpsgUtterance["pending"]) {
     return pending
       ? ":" + pending.kind + ":" + Number(!!pending.implicit) + ":" + pending.sourceRange.start + ":" + pending.sourceRange.end : "";
+  }
+  if (!state.pending && state.members === 1 && left.stage === "terminal-directive-observation" &&
+      left.completedWarningMarker?.end === context.tokens[split - 1].sourceEnd &&
+      right.stage === "scalar-source" && right.receiving?.kind === "scalar-administration") {
+    const recipient = right.receiving, close = context.tokens[end - 1].sourceEnd;
+    if (recipient.doseRange && recipient.bound && ownsScalarAmount(recipient) && recipient.directiveClosed &&
+        !recipient.guarded && !recipient.incoming && !recipient.outgoing &&
+        context.tokens[split].sourceStart <= recipient.doseRange.start && recipient.doseRange.end <= close)
+      return { stage: "closed-directive-pair", hasAmountSource: true, memberCount: 1,
+        firstSelectedAdministration: recipient, lastSelectedAdministration: recipient,
+        key: "closed-directive-pair:marked-warning:" + left.key + ":" + right.source.key + ":" + recipient.key + ":" + close };
   }
   // A closed procedure and its following administration form one member.
   // Retain the exterior comma for the preparation on the original left edge.
@@ -34072,6 +34117,8 @@ export function utteranceCurrentQuery(
         undefined, undefined, prepared.pendingPreparation);
       if (isOpenPreparedTransferObservation(active, left, right)) return undefined;
       if (producer !== independentActions) return null;
+      const signedWarning = producer === independentActions && markedCompletedWarning(context, end, active, left, right);
+      if (signedWarning) return signedWarning;
       const anchor = materialActivityAnchor(active);
       if (anchor) return scalarSourceQuery(anchor, scalarProcedureFields(anchor, 0));
       const marked = markedPreparationReceiving(context, active, left, right, start, split);
@@ -34345,6 +34392,8 @@ export function utteranceCurrentQuery(
       const prepared = producer === independentActions && pendingPreparedTime(active, left, right);
       if (prepared) return { stage: "scalar-source", ...prepared, memberRead: { fields: scalarProcedureFields(prepared.source, 0) } };
       if (producer === independentActions && isOpenPreparedTransferObservation(active, left, right)) return undefined;
+      const signedWarning = producer === independentActions && markedCompletedWarning(context, end, active, left, right);
+      if (signedWarning) return signedWarning;
       const anchor = producer === independentActions ? materialActivityAnchor(active) : undefined;
       if (anchor) return { stage: "scalar-source", source: anchor,
         memberRead: { fields: scalarProcedureFields(anchor, 0) } };
@@ -34442,6 +34491,12 @@ export function utteranceCurrentQuery(
       if (producer === independentActions && (awaitingSignedCoordinator(active) || awaitingMeasureOwner(active) ||
           awaitingBriefRetentionRecipient(active))) return undefined;
 
+      if (producer === independentActions && query.stage === "terminal-directive-observation" &&
+          query.completedWarningMarker?.end === context.tokens[end - 1].sourceEnd)
+        return { key: "foreign-" + query.key, members: 1, rankMode: 12, featureBound: query.featureBound,
+          nativeConstraints: { administration: false, juxtaposition: false, terminalBody: false,
+            adjunct: true, terminal: false, acceptsMarker: 0, frontedPendingRight: 0 },
+          nativeRoles: { left: UtteranceRole.BeforePhrase, right: 0 } };
       if (producer === independentActions && query.stage === "instruction-text" && query.detachedInstructionRole &&
           scalarProcedureSource(active)?.type === "head-marker-phrase" &&
           scalarProcedureSource(active)?.closedInstructionAdjunct === query.detachedInstructionRole)
