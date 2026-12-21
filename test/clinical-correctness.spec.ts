@@ -6265,13 +6265,28 @@ describe("coordinated guard marker ownership", () => {
 
 
 describe("quantified medication target identity", () => {
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 1 };
+  function expectMatchedWithholding(parsed: ReturnType<typeof parseBatch>, value: number, unit: string) {
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const member = members[0];
+      expect(member.amounts[0].quantity).toMatchObject({ value, unit });
+      expect(member.predicate).toMatchObject({ kind: "not", condition: { kind: "state", name: "nauseated" } });
+      for (const nauseated of [true, false]) {
+        const evaluateCondition: NonNullable<Parameters<typeof nextDueDoses>[1]>["evaluateCondition"] =
+          predicate => evaluateMedicationCondition(predicate, { nauseated });
+        expect(nextDueDoses(input, { ...query, evaluateCondition }))
+          .toEqual(nauseated ? [] : ["2027-01-01T09:00:00+00:00"]);
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: "d",
+          evaluateCondition }).totalUnits).toBe(nauseated ? 0 : value);
+      }
+    }
+  }
   it.each(["hold 2 tablets", "hold the 2 tablets"])("retains the complete quantified medication nominal: %s", instruction => {
     const parsed = parseBatch(`Take 2 tablets daily. If nauseated, ${instruction}.`);
-    for (const input of [parsed.meta.canonical.course, parsed.fhir, parsed.fhirNext]) {
-      const member = importCanonicalCourse(input).stages[0].administrations[0];
-      expect(member.predicate).toMatchObject({ kind: "not", condition: { kind: "state", name: "nauseated" } });
-      expect(evaluateMedicationCondition(member.predicate!, { nauseated: true })).toBe(false);
-    }
+    expectMatchedWithholding(parsed, 2, "tab");
   });
   it.each(["coffee", "water", "tea"])("keeps a measured %s warning independent of medication supply", beverage => {
     const parsed = parseBatch(`Take 250 mL daily. If nauseated, do not drink 250 mL of ${beverage}.`);
@@ -6289,10 +6304,24 @@ describe("quantified medication target identity", () => {
   it.each(["do not drink 250 mL", "do not drink 250 mL of medicine", "do not take 250 mL with coffee", "hold the 250 mL"])(
     "retains an actual medication withholding target: %s", instruction => {
       const parsed = parseBatch(`Take 250 mL daily. If nauseated, ${instruction}.`);
-      const predicate = parsed.meta.canonical.course.stages[0].administrations[0].predicate;
-      expect(predicate).toMatchObject({ kind: "not", condition: { kind: "state", name: "nauseated" } });
-      expect(evaluateMedicationCondition(predicate!, { nauseated: true })).toBe(false);
+      expectMatchedWithholding(parsed, 250, "mL");
     });
+  it("keeps an unequal counted target unresolved without converting it into an executable guard", () => {
+    const parsed = parseBatch("Take 1 tablet daily. If nauseated, hold 2 tablets.");
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const member = members[0];
+      expect(member.amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.predicate).toBeUndefined();
+      expect(member.conditionTarget?.dose).toMatchObject({ value: 2, unit: "tab" });
+      expect(member.conditionAllocationUnresolved).toBe(true);
+      expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: "d",
+        evaluateCondition: condition => evaluateMedicationCondition(condition, { nauseated: true }) }))
+        .toThrow(/no allocation to the conditionally selected target/);
+    }
+  });
 });
 
 

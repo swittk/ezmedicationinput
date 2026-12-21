@@ -5381,14 +5381,21 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
       return dose.value !== undefined && quantity.value === dose.value && !quantity.range;
     };
     const nominal = action.args[0];
+    // The original withholding daughter can own the scalar selected
+    // inside an otherwise uncoded Object. Its exact target is the source
+    // authority; the review Action need not duplicate that Quantity.
+    const selectedScalarNominal = !nominal?.conceptId && !nominal?.coding && !nominal?.relation && !nominal?.quantity &&
+      !hold.calendarAdviceOnly && !hold.clockWindowRange && onlyProcedureFields(hold.target, ["dose"]) &&
+      dose.value !== undefined && !dose.range && !dose.comparator;
     // A selected dose noun and a negative Action select the same typed
     // Amount port whether it is a single value or an authored interval.
     const typedNominal = (sign.type === "instruction-sign" || sign.type === "head-complement-phrase") &&
       hold.frame.predicate.semanticClass === "withhold-administration" && !hold.adviceOnly &&
       !action.polarity && action.force === AdviceForce.Sequence && action.args.length === 1 &&
       (nominal?.role === AdviceArgumentRole.Object || nominal?.role === AdviceArgumentRole.Theme) &&
-      (nominal.conceptId === "medication-dose" || nominal.conceptId === "product") &&
-      sameSelectedQuantity(nominal.quantity) && nominal.span?.end === action.span.end;
+      nominal.span?.end === action.span.end &&
+      ((nominal.conceptId === "medication-dose" || nominal.conceptId === "product") &&
+        sameSelectedQuantity(nominal.quantity) || selectedScalarNominal);
     let measuredNegative = false;
     if (sign.type === "instruction-sign" && action.polarity === AdvicePolarity.Negate &&
         action.force === AdviceForce.Warning)
