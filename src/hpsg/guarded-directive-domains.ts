@@ -8669,7 +8669,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         // An unheaded typed Schedule can be the original head of a local
         // marker construction. The consequent still selects the marked adjunct.
         const temporalHead = state.kind === "scalar-unification" && state.schedule && !state.members &&
-          !state.directiveScope && state.type === "schedule-sign" &&
+          !state.directiveScope && (state.type === "schedule-sign" || state.type === "event-complement-phrase" && state.positionedTime) &&
           !(state.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS["administration-head"] | SIGN_TRAIT_BITS.marked));
         const appointment = state.sequencedDirective === "trailing" ? MeasuredSuccessor : timedFollowUp(state) ? MeasuredSuccessor |
           (state.traits & SIGN_TRAIT_BITS.marked ? 0 : SequenceMarker) : procedureSequenceHead(state) ? SequenceMarker : 0;

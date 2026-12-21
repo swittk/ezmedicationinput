@@ -11473,6 +11473,29 @@ export function preselectInstructionConditionDaughters<L extends HpsgConditionIn
         right = { ...right, synsem: { ...right.synsem, cont: { ...right.synsem.cont,
           coordinationMarker: undefined, instructionRelationMarkers: undefined } } };
     }
+    // A complete temporal Event can use a comma to mark its measured
+    // recipient. The same comma must not also advertise a later Then.
+    const anchors = left.synsem.valence.temporal?.eventAnchors;
+    const binding = right.synsem.head.dose?.actionBinding;
+    if (binding && !binding.preparation && right.synsem.head.method?.headClass === "administration" &&
+        !left.synsem.head.method && !left.synsem.head.dose && !left.synsem.valence.instructionActions?.length &&
+        anchors?.length === 1 && left.synsem.head.schedule?.when?.length === 1 &&
+        anchors[0].event === left.synsem.head.schedule.when[0] && left.synsem.cont.eventSelections?.length === 1 &&
+        left.synsem.cont.eventSelections[0].representation === "schedule" && marker?.implicit &&
+        marker.coordination === "conjunction" && marker.sourceRange) {
+      const range = marker.sourceRange, edge = conditionInputToken(left.tokens, left.tokens.length - 1);
+      const owner = selectedActionOrigin(binding.administration ?? binding.frame);
+      if (edge?.original === "," && edge.sourceStart === range.start && edge.sourceEnd === range.end &&
+          anchors[0].sourceRange.end <= range.start && range.end <= owner.span.start &&
+          selectedActionOwnsMethod(owner, right.synsem.head.method) &&
+          (!anchors[0].owner || selectedActionOrigin(anchors[0].owner) === owner) &&
+          left.synsem.cont.instructionRelationMarkers?.some(m => m.implicit && m.kind === AdviceRelation.Then &&
+            m.sourceRange.start === range.start && m.sourceRange.end === range.end)) {
+        const cont = left.synsem.cont;
+        left = { ...left, synsem: { ...left.synsem, cont: { ...cont, coordinationMarker: undefined,
+          instructionRelationMarkers: removeClosedTemporalDelimiter(cont.instructionRelationMarkers, range) } } };
+      }
+    }
     if (right.synsem.head.dose) left = localMeasureArgument(left, right, true);
     if (left.synsem.head.dose || left.synsem.valence.relativeInterval) right = localMeasureArgument(right, left, false);
   }

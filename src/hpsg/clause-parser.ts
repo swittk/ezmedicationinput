@@ -13751,6 +13751,38 @@ function localScheduleDaughters(context: HpsgClauseContext, starts: LexicalBound
   return false;
 }
 
+/** Certify a fronted Event on a complete local medication before folding
+ * independent sentences. Neither the delimiter nor a later Method alone
+ * proves attachment: retain the original Event and selected Amount. */
+function closedFrontedEvent(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number) {
+  let selected: HpsgSign | undefined;
+  function receive(front: HpsgSign) {
+    const target = measuredPhaseDomains({ ...context, limit: end }, starts, UTTERANCE_RULE, UNIFY_ADJACENT, front.span.end)?.product;
+    const binding = target?.synsem.head.dose?.actionBinding;
+    if (!target || !binding || binding.preparation || target.synsem.cont.utterance ||
+        target.synsem.nonlocal?.scopeRequirements?.length) return true;
+    const complete = registeredNativeDaughter(UNIFY_ADJACENT, context, front, target);
+    if (!complete || complete.span.start !== start || complete.span.end !== end ||
+        complete.consumedTokenIndices.length !== end - start || complete.warnings?.length ||
+        complete.synsem.head.dose?.actionBinding?.argument !== binding.argument ||
+        complete.synsem.cont.instructionRelationMarkers?.length || complete.synsem.nonlocal?.scopeRequirements?.length) return true;
+    if (selected && !equalStructuredValues(selected.synsem, complete.synsem)) return false;
+    if (!selected || selected.score < complete.score) selected = complete;
+    return true;
+  }
+  for (const { sign: event } of starts[start] ?? []) {
+    if (!event || event.span.end >= end || event.type !== "event-complement-phrase" ||
+        !scalarUnificationConstraint(event, context)?.positionedTime) continue;
+    if (!receive(event)) return;
+    for (const { sign: link } of starts[event.span.end] ?? []) {
+      if (!link || link.span.end >= end || !link.synsem.cont.coordinationMarker?.implicit) continue;
+      const marked = registeredNativeDaughter(UNIFY_ADJACENT, context, event, link);
+      if (marked?.type === "head-marker-phrase" && !receive(marked)) return;
+    }
+  }
+  return selected;
+}
+
 /** Complete only original closed schedule daughters following this same
  * local native program. Ambiguous local continuations stay in the chart. */
 function completeLocalSchedule(context: HpsgClauseContext, starts: LexicalBoundaries,
@@ -16044,7 +16076,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     const measuredChoice = !coordinate && !signed && !positionChoice && !adjustment && start < end
       ? localMeasuredChoiceWitness(context, starts, start, end) : undefined;
     const localMeasure = !coordinate && !signed && !adjustment && !positionChoice && !measuredChoice
-      ? localMeasuredActivity(context, starts, start, end, UNIFY_ADJACENT) : undefined;
+      ? localMeasuredActivity(context, starts, start, end, UNIFY_ADJACENT) ?? closedFrontedEvent(context, starts, start, end) : undefined;
     const timeChoice: LocalChoiceWitness | undefined = positionChoice ?? measuredChoice;
     if (measuredChoice) {
       // The native OR has already composed its complete authored terms
