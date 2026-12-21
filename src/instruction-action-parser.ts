@@ -35,7 +35,7 @@ import { inferRouteFromContext } from "./context";
 import { additionalDoseCoordinationAt, explicitDoseLexicalEnd, hasGovernedRouteAt, phaseAdjustmentAt } from "./hpsg/rules/core-rules";
 import { clockSeparatedMeasuredTimeStart, hasPrecedingMedicationAmount, incompleteClockRangeAt } from "./hpsg/quantity-lexicon";
 import { onsetArgument, cadenceTimeArgument, dependentRepeatLimit, isCadenceArgument, isRepeatOccurrence, isIndicatedRepeatEvent, isLocalRepeatEvent, repeatAccompaniment, repeatCourse } from "./hpsg/cadence-argument";
-import { maximumForQuantityEnd, elapsedDurationNominalAt, maximumRangeAt, calendarDateSchedule, ordinalPeriodStageHeaderAt, treatmentRelativePeriodStartAt, coordinatedWeekdayTimeAt, cadenceBoundaryNominalAt, cadenceNominalEnd, closedCadenceNominalEnd, countFrequencyNominalAt, markedCountNominalAt, authoredOccurrenceMaximumAt, singleOccurrencePhraseAt, independentActivityMaximumAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, weeklyWeekdayFromSurface, weekdayNominalAt, closedWeekdayAdjunct, weekdayNominalPrefixAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt, elapsedQualifierClockEnd, timedQuantitySeparator } from "./hpsg/rules/timing-rules";
+import { maximumForQuantityEnd, elapsedDurationNominalAt, maximumRangeAt, calendarDateSchedule, ordinalPeriodStageHeaderAt, treatmentRelativePeriodStartAt, coordinatedWeekdayTimeAt, cadenceBoundaryNominalAt, cadenceNominalEnd, closedCadenceNominalEnd, markedCompactCourse, countFrequencyNominalAt, markedCountNominalAt, authoredOccurrenceMaximumAt, singleOccurrencePhraseAt, independentActivityMaximumAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, weeklyWeekdayFromSurface, weekdayNominalAt, closedWeekdayAdjunct, weekdayNominalPrefixAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt, elapsedQualifierClockEnd, timedQuantitySeparator } from "./hpsg/rules/timing-rules";
 import { governedWeekdayComplementEnd } from "./hpsg/timing-lexicon";
 import { licensesTrailingEventOffset } from "./hpsg/event-lexicon";
 import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, WORD_FREQUENCIES } from "./maps";
@@ -7259,6 +7259,33 @@ function buildActionFrame(
       boundedDose?.object.role !== AdviceArgumentRole.Time && amountStart < semanticEnd
     ? parseQuantityArgument(parts, amountStart, semanticEnd, input, offset, options, amountEnd)
     : undefined;
+
+  // A measured head can select a coordinated Event followed by a separate
+  // marked Course. The Course is not part of the final Event nominal.
+  if (amount?.quantity?.unit && !modality && polarity !== AdvicePolarity.Negate &&
+      directObjectValence && definitionCanRepresentPrimaryAdministration(definition) &&
+      !relationTimes && !laterComplements && relationTargetEnd === semanticEnd &&
+      (relation === AdviceRelation.Before || relation === AdviceRelation.After) &&
+      relIndex + 2 < semanticEnd) {
+    const split = semanticEnd - 1, start = relIndex + 1;
+    const bound = markedCompactCourse(key(parts[split]));
+    if (bound?.unit && Number.isFinite(bound.value) && bound.value > 0 &&
+        registeredArgumentEnd(parts, start, semanticEnd, input, options, undefined, split) <= split &&
+        registeredArgumentEnd(parts, split, semanticEnd, input, options) === split) {
+      const times = timeArgumentsFromParts(parts, start, split, input, offset, relation, split, options, false, true);
+      const last = times && times[times.length - 1]?.span;
+      const finalStart = last && partIndexForAbsoluteSourceStart(parts, last.start, offset);
+      if (times && times.length > 1 && last?.end === offset + parts[split - 1].sourceEnd &&
+          finalStart !== undefined && times.every(t => t.role === AdviceArgumentRole.Time && t.relation === relation && !t.quantity) &&
+          registeredArgumentEnd(parts, finalStart, semanticEnd, input, options, undefined, split) <= split) {
+        relationTimes = times;
+        relationTargetEnd = split;
+        laterComplements = [{ role: AdviceArgumentRole.Duration, relation: AdviceRelation.For,
+          text: sourceFor(parts, split, semanticEnd, input), normalized: `${bound.value} ${bound.unit}`,
+          quantity: { value: bound.value, unit: bound.unit }, span: rangeFor(parts, split, semanticEnd, offset) }];
+      }
+    }
+  }
 
   const argumentParser = ACTION_ARGUMENT_PARSERS[definition.argumentParser ?? "default"] ??
     DEFAULT_ACTION_ARGUMENT_PARSER;

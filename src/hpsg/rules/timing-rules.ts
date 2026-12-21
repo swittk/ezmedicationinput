@@ -2762,6 +2762,13 @@ function nextDayScheduleSign(context: HpsgClauseContext, start: number): HpsgSig
 
 const COMPACT_DURATION = new RegExp(stockLetterClass(String.raw`^[x*]([0-9]+(?:\.[0-9]+)?)([\p{L}-]+)$`), "u");
 
+/** A marked, single-token course quantity (x7d, *2wk), as distinct
+ * from an ungoverned quantity available to a relative Event. */
+export function markedCompactCourse(surface: string) {
+  const match = COMPACT_DURATION.exec(surface);
+  if (match) return { value: Number(match[1]), unit: courseDurationUnit(match[2]) };
+}
+
 /** A provisional Object can include the next header after a clock.
  * Its preceding part must be a complete clock or coordinated clock list. */
 function periodClock(context: HpsgClauseContext, start: number, end: number, sourceStart: number): boolean {
@@ -3114,9 +3121,9 @@ export function durationNominalAt(
     start + 1, compactPrefixed.value, courseDurationUnit(compactPrefixed.unitSurface),
     "hpsg.lex.schedule.duration.compactQuantity", 20
   );
-  const compact = lower.match(COMPACT_DURATION);
+  const compact = markedCompactCourse(lower);
   if (compact) return make(
-    start + 1, Number(compact[1]), courseDurationUnit(compact[2]),
+    start + 1, compact.value, compact.unit,
     "hpsg.lex.schedule.duration.compact", 8
   );
   const splitCompact = lower.match(/^[x*]([0-9]+(?:\.[0-9]+)?)$/);
