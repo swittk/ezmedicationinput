@@ -1,7 +1,7 @@
 import {
   occlusiveTechniqueLink, occlusiveTechniqueOperands, selectedOcclusiveCover, type OcclusiveSourceWitness
 } from "./administration-technique";
-import { lexicalCompanionTime } from "./schedule-recurrence";
+import { datedAndWeekdayClocks, lexicalCompanionTime } from "./schedule-recurrence";
 import { selectedMaterialNominal } from "./nominal-coordination";
 import { associativeArgumentFrontiers, closedArgumentConstituents, closedEventCoordination, witnessedPositionArgument,
   witnessedSiteArgument, witnessedSelectedEventArgument, selectedSiteOperands } from "./associative-operand-domains";
@@ -21166,6 +21166,93 @@ function observeOcclusiveSources(context: HpsgClauseContext, starts: LexicalBoun
   } });
 }
 
+/** Publish a registered calendar conjunction even when its measured left
+ * member carries a local bounded recurrence. No chart interval is closed
+ * here: alternative readings, including numeric Date rivals, still compete. */
+function offerCalendarClockUnions(context: HpsgClauseContext, starts: LexicalBoundaries, offer: (s: HpsgSign) => void) {
+  if (!context.dateSpans?.length || !context.clinicalCache.explicitConjunction) return;
+  const stops = authoredSentenceDelimiters(context, starts, true, true) ?? [];
+  const groups: HpsgSign[] = [];
+  function member(begin: number, end: number) {
+    const method = sole(starts[begin], s => s.type === "method-sign" && s.synsem.head.method?.headClass === "administration" &&
+      !s.synsem.head.method.procedureHead && !s.synsem.head.method.doseReference);
+    const owner = method?.synsem.valence.instructionActions?.[0];
+    const amount = method && owner && sole(starts[method.span.end], s => s.synsem.head.dose?.actionBinding?.frame === owner);
+    const host = method && owner && !owner.polarity && !owner.modality && amount &&
+      witnessedSentenceAmount(context, method, amount, selectedActionOrigin(owner), false);
+    if (!host) return;
+    let mark: HpsgSign | undefined;
+    for (let at = host.span.end; at < end; at++) for (const { sign } of starts[at] ?? []) {
+      if (sign?.type !== "connector-sign" || sign.synsem.cont.coordinationMarker?.coordination !== "conjunction" ||
+          sign.synsem.cont.coordinationMarker.implicit) continue;
+      if (mark) return;
+      mark = sign;
+    }
+    if (!mark) return;
+    const first = completeLocalSchedule(context, starts, host, mark.span.start);
+    if (!first || !selectedDirectiveClosure(first).closed || first.synsem.head.dose?.actionBinding?.argument !==
+        host.synsem.head.dose?.actionBinding?.argument) return;
+    let second: HpsgSign | undefined, ambiguous = false;
+    localScheduleDaughters(context, starts, mark.span.end, end, sign => {
+      const proof = completeLocalSchedule(context, starts, sign, end);
+      if (proof && second && !equalSynsemMeaning(second.synsem, proof.synsem)) return ambiguous = true;
+      if (proof && (!second || second.score < proof.score)) second = proof;
+      return false;
+    });
+    if (!second || ambiguous || second.synsem.head.method || second.synsem.head.dose) return;
+    if (!(datedAndWeekdayClocks(first.synsem, second.synsem) || datedAndWeekdayClocks(second.synsem, first.synsem))) return;
+    const pair = [first, second];
+    const pending = registeredNativeDaughter(UTTERANCE_RULE, context, mark, second);
+    const result = pending && registeredNativeDaughter(UTTERANCE_RULE, context, first, pending);
+    const body = result?.synsem.cont.utterance, link = body?.links[0];
+    if (!result || body?.pending || body?.members.length !== 2 || body.links.length !== 1 ||
+        link?.kind !== "coordination" || link.implicit || link.phaseBoundary ||
+        link.sourceRange.start !== mark.synsem.cont.coordinationMarker?.sourceRange?.start ||
+        link.sourceRange.end !== mark.synsem.cont.coordinationMarker?.sourceRange?.end) return;
+    for (let i = 0; i < 2; i++) {
+      const before = pair[i].synsem.head.schedule!, actual = body.members[i].synsem.head;
+      if (actual.dose?.actionBinding?.argument !== first.synsem.head.dose?.actionBinding?.argument ||
+          !actual.schedule || !equalStructuredValues({ ...before, attachmentClass: undefined, sourceRanges: undefined },
+            { ...actual.schedule, attachmentClass: undefined, sourceRanges: undefined })) return;
+    }
+    return result;
+  }
+  let start = 0;
+  for (let i = 0; start < context.limit; i++) {
+    const stop = stops[i], part = member(start, stop?.span.start ?? context.limit);
+    if (!part) return;
+    groups.push(part);
+    if (!stop) break;
+    start = stop.span.end;
+  }
+  if (!groups.length) return;
+  const originals = groups.slice();
+  let root = joinIndependentOperands(groups, (left, i, right) => {
+    const marked = registeredNativeDaughter(UTTERANCE_RULE, context, stops[i - 1], right);
+    return marked && registeredNativeDaughter(UTTERANCE_RULE, context, left, marked);
+  });
+  const last = stops[stops.length - 1];
+  if (root && last?.span.end === context.limit) root = registeredNativeDaughter(UTTERANCE_RULE, context, root, last);
+  const u = root?.synsem.cont.utterance;
+  if (!root || root.span.start !== 0 || root.span.end !== context.limit || root.consumedTokenIndices.length !== context.limit ||
+      !u || u.pending || u.members.length !== originals.length * 2) return;
+  for (let i = 0; i < originals.length; i++) for (let j = 0; j < 2; j++) {
+    const saved = originals[i].synsem.cont.utterance!.members[j], got = u.members[2 * i + j];
+    const terminal = j === 1 && i + 1 === originals.length && last?.span.end === context.limit &&
+      saved.sourceRange.end <= context.tokens[last.span.start].sourceStart &&
+      got.sourceRange.end === context.tokens[last.span.end - 1].sourceEnd;
+    if (got.sourceRange.start !== saved.sourceRange.start || got.sourceRange.end !== saved.sourceRange.end && !terminal ||
+        got.synsem !== saved.synsem && !equalSynsemMeaning(got.synsem, saved.synsem)) return;
+    if (i && !j) {
+      const edge = u.links[2 * i - 1], source = stops[i - 1];
+      if (edge?.kind !== "independent" || !edge.implicit || edge.from !== 2 * i - 1 || edge.to !== 2 * i ||
+          edge.sourceRange.start !== context.tokens[source.span.start].sourceStart ||
+          edge.sourceRange.end !== context.tokens[source.span.end - 1].sourceEnd) return;
+    }
+  }
+  offer(root);
+}
+
 /** The enabled lexical meal vector is already an original, source-indexed
  * utterance. Its members are not independently floating doses or clocks.
  * Ask the registered scope rule to realize each selected right daughter. */
@@ -21684,6 +21771,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (independentRestriction) return independentRestriction;
       const mixedDirective = closedMixedDirectiveSequence(context, starts);
       if (mixedDirective) return mixedDirective;
+      offerCalendarClockUnions(context, starts, offer);
       const paired = calendarPositionRoot(context, starts, UNIFY_ADJACENT, EVENT_CONSTITUENT_PHRASE_RULE, UTTERANCE_RULE);
       if (paired) return paired;
       if (!context.clinicalCache.explicitPhaseSequence) {

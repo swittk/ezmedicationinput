@@ -30,6 +30,30 @@ export function exactPointSchedule(schedule: HpsgScheduleFeature | undefined):
   return true;
 }
 
+/** The original selector supplies either the weekday alone or its own
+ * once-weekly cadence. A separate regimen frequency is not this daughter. */
+export function selectedWeekdayDomain(s: HpsgSynsem): HpsgScheduleConstraintDaughter | undefined {
+  const schedule = s.head.schedule, constraints = s.valence.temporal?.constraints;
+  if (schedule?.dayOfWeek?.length !== 1 || constraints?.length !== 1) return;
+  const day = constraints[0], value = day.value;
+  if (day.selectedScope === "procedure" || value.dayOfWeek?.length !== 1 || value.dayOfWeek[0] !== schedule.dayOfWeek[0]) return;
+  if (value.frequency === undefined && value.period === undefined && value.periodUnit === undefined ||
+      value.frequency === 1 && value.period === 1 && value.periodUnit === FhirPeriodUnit.Week &&
+      schedule.frequency === 1 && schedule.period === 1 && schedule.periodUnit === FhirPeriodUnit.Week) return day;
+}
+
+/** Each calendar member selects its own clock, not two occurrences of a
+ * single shared clock or an undated companion. */
+export function datedAndWeekdayClocks(fixed: HpsgSynsem, weekly: HpsgSynsem) {
+  const one = fixed.head.schedule, other = weekly.head.schedule;
+  if (one?.calendarEvents?.length !== 1 || one.dayOfWeek?.length || !other || other.calendarEvents?.length) return;
+  const day = selectedWeekdayDomain(weekly), a = fixed.valence.temporal?.clocks, b = weekly.valence.temporal?.clocks;
+  if (day && a?.length === 1 && b?.length === 1 && a[0].selectedScope === "administration" &&
+      b[0].selectedScope === "administration" && a[0].values.length === 1 && b[0].values.length === 1 &&
+      one.timeOfDay?.length === 1 && a[0].values[0] === one.timeOfDay[0] && other.timeOfDay?.length === 1 &&
+      b[0].values[0] === other.timeOfDay[0] && a[0].values[0] !== b[0].values[0]) return { day, fixed: a[0], weekly: b[0] };
+}
+
 /** A labelled week may contain a shorter course or an explicit
  * whole week. Both ends of a duration range must fit that week. */
 export function fitsNumberedWeek(course: HpsgScheduleFeature | undefined): boolean {

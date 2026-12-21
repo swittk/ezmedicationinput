@@ -78,7 +78,7 @@ import { selectedLocalEventInstruction, selectedTimeAction, selectedClauseDose, 
 import { unresolvedCoordinatedNominal, selectedOpaqueActionEnd, crossesPendingCalendar, hasOpenInstructionDirective, hasUnresolvedWarningBoundary, isFollowUpAction, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
 import { affirmativeSequenceRepeat, signedPostfixIndex, selectedActionEnd, unboundConjunctiveClockPositions, sharedSignedClockRecipients, bindFrontedSignedClockPositions, implicitCoordinationRange, selectedInstructionCondition, indicationBeforeOccurrenceLimit, clockPositionChoice, coordinatedClockHead, selectedActionLink, sharedProhibitionAmount, prohibitedCadenceBefore, elapsedRepeatHead, pendingRepeatCadence, repeatCadenceNominal, timedNominalRepeat, fixedRepeatInterval, positionedRepeatCadence, repeatEventPosition, repeatClockPosition, hasAnchors, hasIndependentAnchors, measuredRepeatBoundary, measuredPrnRepeatCadence, implicitCoordinationDelimiter, indicatedScheduledRepeat, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, selectedRepeatObjectMeasure, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { exactSourceTokenIndex } from "./source-ranges";
-import { exactPointSchedule, fitsNumberedWeek, lexicalCompanionTime, hasRecurringSchedule, hasRecurringTiming, selectedOccurrenceBoundRange, unresolvedAuthoredTime } from "./schedule-recurrence";
+import { datedAndWeekdayClocks, exactPointSchedule, fitsNumberedWeek, lexicalCompanionTime, hasRecurringSchedule, hasRecurringTiming, selectedOccurrenceBoundRange, unresolvedAuthoredTime } from "./schedule-recurrence";
 import { licensesTrailingEventOffset } from "./event-lexicon";
 import { EVENT_CONSTITUENT_PHRASE_RULE, measuredClockOf, lexicalEventComplement, openEventDisplacement, eventMeasureArgument, timedAccompaniment, sharedDaypartMeal, isCalendarGovernor, selectedRegimenEventNominal, type HpsgEventSelection } from "./event-constituents";
 import { selectedInstructionBoundaryRelation, guardedRepeatTime, endsInImmediateDoseGuard, composeInstructionRelations, hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
@@ -1658,6 +1658,25 @@ function selectedWeekdayAlternative(left: HpsgUtteranceMember, right: HpsgUttera
         (weekday.sourceRange.end > time.sourceRange.start && time.sourceRange.end > weekday.sourceRange.start)) return false;
   }
   return true;
+}
+
+/** A weekly member's own dated end does not cancel a separately
+ * selected one-time occurrence placed at a different Clock. */
+function boundedWeekdayBesideDate(
+  fixed: HpsgUtteranceMember, weekly: HpsgUtteranceMember, link: TextRange, context: HpsgClauseContext
+): boolean {
+  const other = weekly.synsem.head.schedule;
+  if (!other?.boundsEnd || COURSE.some(field => field !== "boundsEnd" && other[field] !== undefined) ||
+      fixed.sourceRange.end > link.start || link.end > weekly.sourceRange.start) return false;
+  const positions = datedAndWeekdayClocks(fixed.synsem, weekly.synsem);
+  if (!positions || fixed.sourceRange.start > positions.fixed.sourceRange.start ||
+      positions.fixed.sourceRange.end > fixed.sourceRange.end ||
+      weekly.sourceRange.start > Math.min(positions.day.sourceRange.start, positions.weekly.sourceRange.start)) return false;
+  const source = memberSigns.get(weekly);
+  return !!source?.evidence.some(item => (item.scheduleFields?.indexOf("boundsEnd") ?? -1) >= 0 &&
+    item.tokenIndices.length && Math.max(positions.day.sourceRange.end, positions.weekly.sourceRange.end) <=
+      context.tokens[item.tokenIndices[0]]?.sourceStart &&
+    context.tokens[item.tokenIndices[item.tokenIndices.length - 1]]?.sourceEnd <= weekly.sourceRange.end);
 }
 
 function separateEventOffsets(left: HpsgUtteranceMember, right: HpsgUtteranceMember): boolean {
@@ -4615,11 +4634,24 @@ export function blocksTimeInheritance(synsem: HpsgSynsem): boolean {
   return !!exception && !exception.timeOfDay && !exception.when.length;
 }
 
+function shareCoordinatedCourse(
+  target: HpsgUtteranceMember, donor: HpsgUtteranceMember,
+  link: Pick<HpsgUtteranceLink, "kind" | "sourceRange" | "implicit">, context: HpsgClauseContext,
+  proof: { rule: string; tokenIndices: number[] }
+): HpsgUtteranceMember {
+  if (link.kind === "coordination" && !link.implicit && boundedWeekdayBesideDate(target, donor, link.sourceRange, context))
+    return target;
+  return shareSchedule(target, donor, COURSE, context, proof);
+}
 function shareSchedule(
   target: HpsgUtteranceMember, donor: HpsgUtteranceMember, keys: readonly SharedScheduleKey[], context: HpsgClauseContext,
   proof?: { rule: string; tokenIndices: number[] }
 ): HpsgUtteranceMember {
   const schedule = donor.synsem.head.schedule;
+  // The quantified weekly selector, unlike a shared dosing cadence,
+  // owns its recurrence even when the other conjunct borrows its Amount.
+  if (keys === CADENCE && schedule?.periodUnit === FhirPeriodUnit.Week && target.synsem.head.schedule?.calendarEvents?.length &&
+      datedAndWeekdayClocks(target.synsem, donor.synsem)?.day.value.periodUnit === FhirPeriodUnit.Week) return target;
   if (!schedule || !hasScheduleKeys(schedule, keys) || hasScheduleKeys(target.synsem.head.schedule, keys) ||
       keys === CADENCE && target.synsem.valence.temporal?.singleDayOnset &&
         target.synsem.head.schedule?.timingReference !== "previous") return target;
@@ -5270,7 +5302,7 @@ function closeCoordinationCadence(value: HpsgUtterance, context: HpsgClauseConte
     const proof = cadenceProof([link], context);
     // A late compound Time adjunct retains the same shared Course as a
     // completed right conjunct; each member's authored Time and Course stay local.
-    const course = shareSchedule(target, donor, COURSE, context,
+    const course = shareCoordinatedCourse(target, donor, link, context,
       Object.assign({}, proof, { rule: "hpsg.cx.coordination.trailing-shared-course-duration" }));
     members[link.from] = keepsLocalAnchor(target, donor) && !sharesTrailingDailyCadence(donor)
       ? course : shareSchedule(course, donor, CADENCE, context, proof);
@@ -18474,7 +18506,7 @@ function join(
         if (activityChoice || preparationChoice || connective.kind === "alternative" &&
             (durationProcedure(leftMembers[index].synsem) || timedRepeatProcedure(leftMembers[index].synsem))) continue;
         if (connective.kind === "coordination" && courseAfterChoice(leftMembers[index], donor)) continue;
-        leftMembers[index] = shareSchedule(leftMembers[index], donor, COURSE, context, courseProof);
+        leftMembers[index] = shareCoordinatedCourse(leftMembers[index], donor, connective, context, courseProof);
       }
     }
     // The selected calendar predicate already closes the preceding day domain;
