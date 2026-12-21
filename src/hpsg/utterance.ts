@@ -2927,6 +2927,8 @@ export function markedAdjunctRule(
     const query = utteranceCurrentQuery(independentActions, utteranceProduction, context);
     return { ...query, project(producer, active, input, start, end) {
       const body = input as UtteranceCurrentConstraint;
+      if (producer === utteranceProduction && body.stage === "terminal-directive-observation" && body.frontedSignedScope)
+        return query.project(producer, active, body, start, end);
       if (body.stage !== "scalar-source") return undefined;
       const source = body.source;
       const guarded = source.kind === "guarded-scalar" && (source.directiveScope || source.independentAdvice ||
@@ -2976,6 +2978,48 @@ function utteranceHistory(left: HpsgSign, right: HpsgSign, tokens: SourceVector<
   }]);
 }
 
+/** The guard and already-selected signed prefix are views of one
+ * original closed member, not additional exterior adjuncts. */
+function ownsGroupedWithholdingScope(sign: HpsgSign, group: HpsgUtterance, member: HpsgUtteranceMember): boolean {
+  const local = memberSigns.get(member), scope = sign.synsem.cont.scopedAdministrations;
+  const target = pendingConditionalTarget(sign.synsem);
+  const condition = scope?.length === 1 ? scope[0].condition : undefined;
+  const held = condition?.boundWithholdingActions, selected = target?.withholding?.frames;
+  const members = target?.conditionTarget?.members;
+  if (!local || local.synsem !== member.synsem || local.span.start !== sign.span.start ||
+      local.span.end !== sign.span.end || !condition?.safety || condition.predicateDaughter?.alternative ||
+      !condition.predicateDaughter?.clinicalCondition || !held || held.length < 2 ||
+      selected?.length !== held.length || members?.length !== held.length || !closedScopedInstruction(sign)) return false;
+  const byOwner = new Map<AdviceFrame, { frame: AdviceFrame; target: SelectedCalendarTarget }>();
+  for (let i = 0; i < held.length; i++) {
+    const frame = held[i], range = members[i].sourceActionRanges;
+    if (frame !== selected[i] || frame.polarity !== AdvicePolarity.Negate || frame.modality ||
+        range?.length !== 1 || range[0].start !== frame.span.start || range[0].end !== frame.span.end) return false;
+    byOwner.set(selectedActionOrigin(frame), { frame, target: members[i] });
+  }
+  if (byOwner.size !== held.length) return false;
+  for (const adjunct of group.adjuncts ?? []) {
+    if (adjunct.from || adjunct.to || adjunct.alternativeGroup || adjunct.pendingPhaseQualifier ||
+        adjunct.boundaryPending || adjunct.recipientBoundary || adjunct.sourceRange.start < condition.sourceStart ||
+        condition.targetEnd < adjunct.sourceRange.end) return false;
+    const v = adjunct.synsem.valence, predicate = v.instructionCondition;
+    if (predicate && predicate.predicate === condition.predicate && predicate.clinicalCondition === condition.predicateDaughter.clinicalCondition &&
+        predicate.sourceStart === condition.sourceStart && predicate.sourceEnd <= condition.sourceEnd &&
+        !v.instructionActions?.length && adjunct.sourceRange.end <= condition.sourceEnd) continue;
+    if (predicate || !v.instructionActions?.length || v.instructionWithholding?.length !== v.instructionActions.length ||
+        adjunct.synsem.head.method || adjunct.synsem.head.schedule || v.prn || adjunct.synsem.cont.scopeClosed) return false;
+    for (const daughter of v.instructionWithholding) {
+      const owner = byOwner.get(selectedActionOrigin(daughter.frame));
+      if (!owner || !preservesAdviceFrameFacts(daughter.frame, owner.frame) ||
+          !equalStructuredValues(daughter.target, { ...owner.target, sourceActionRanges: undefined })) return false;
+    }
+    for (const action of v.instructionActions) if (!byOwner.has(selectedActionOrigin(action))) return false;
+    for (const row of v.instructions ?? [])
+      if (!row.frames?.length || row.frames.some(frame => !byOwner.has(selectedActionOrigin(frame)))) return false;
+  }
+  return true;
+}
+
 function markedClauseAdjunct(
   left: HpsgSign, right: HpsgSign, acceptMother: HpsgMotherAcceptance | undefined, context: HpsgClauseContext,
   deduction?: HpsgDaughterDeduction
@@ -2987,11 +3031,12 @@ function markedClauseAdjunct(
   // A closed group with exactly this valence is one signed adjunct, not
   // an open utterance. Its Actions, coordination, source and boundary stay
   // on their original signed operand; do not extend an outer member twice.
+  const keptGuard = grouped && body && ownsGroupedWithholdingScope(right, grouped, body);
   const redundantClosure = programBoundary && grouped && body && grouped.members.length === 1 &&
-    !grouped.pending && !grouped.kind && !grouped.mealPattern && !grouped.links.length && !grouped.adjuncts?.length &&
+    !grouped.pending && !grouped.kind && !grouped.mealPattern && !grouped.links.length && (!grouped.adjuncts?.length || keptGuard) &&
     !body.phase && body.authored !== false && !body.choice && !body.daughters && !body.daughterLinks &&
     !body.administrationGroup && !body.allowance && body.synsem.head === right.synsem.head &&
-    body.synsem.valence === right.synsem.valence && sharedProhibition(right);
+    body.synsem.valence === right.synsem.valence && (keptGuard || sharedProhibition(right));
   const local = programBoundary && type === "utterance-adjunct-phrase" && measuredProhibition(right);
   const synsem = programBoundary
     ? Object.assign({}, right.synsem, {
@@ -8827,10 +8872,17 @@ function independentTargetAdvice(adjunct: HpsgSynsem): boolean {
   const { instructionActions: actions, instructionManners: manners, instructions } = adjunct.valence;
   const held = pendingConditionalTarget(adjunct)?.withholding?.frames;
   if (!held?.length || !actions || !instructions) return false;
-  if (held.length > 1 && actions.length === held.length &&
-      adjunct.valence.instructionCoordinations?.length && adjunct.cont.scopedAdministrations?.length === 1) {
+  if (held.length > 1 && actions.length === held.length && adjunct.cont.scopedAdministrations?.length === 1) {
     const scope = adjunct.cont.scopedAdministrations[0];
-    if (scope.condition.safety && scope.condition.boundWithholdingActions?.length === held.length &&
+    // A single original row for the complete selected guard already
+    // owns its signed Actions, even when an interior connector closes
+    // before the exterior scoped member is marked.
+    const row = instructions.length === 1 ? instructions[0] : undefined;
+    const oneScopeRow = row?.text === scope.condition.fullText && row.frames?.length === held.length &&
+      scope.condition.frames.length === held.length &&
+      row.frames.every((frame, i) => frame === scope.condition.frames[i]);
+    if ((adjunct.valence.instructionCoordinations?.length || oneScopeRow) &&
+        scope.condition.safety && scope.condition.boundWithholdingActions?.length === held.length &&
         scope.instructions?.length && scope.instructions.every(row => row.attachment === "independent")) {
       const independent = new Set<AdviceFrame>();
       for (const row of scope.instructions) {
@@ -27081,6 +27133,8 @@ interface TerminalDirectiveObservation extends HpsgActiveConstraint {
   readonly outgoingProcedureScopeLink?: TextRange;
   readonly measuredGroup?: true;
   readonly scopedTail?: true;
+  readonly signedPrefix?: true;
+  readonly frontedSignedScope?: true;
   readonly outerPending?: HpsgUtterance["pending"];
   readonly textAdjunctBaseKey?: string;
   readonly featureBound: number;
@@ -30167,11 +30221,11 @@ function signedTargetReceipt(value: UtteranceCurrent | UtteranceCurrentConstrain
 }
 
 function localTerminalReceipt(source: UtteranceCurrent | UtteranceCurrentConstraint,
-  includeLocalDirective = false): source is TerminalDirectiveObservation {
+  includeLocalDirective = false, includeSignedTarget = false): source is TerminalDirectiveObservation {
   return source.stage === "terminal-directive-observation" &&
     !source.selectedAdministration && !source.outerPending && !source.leadingGuard && !source.prefix &&
     (!source.directiveAlternative || includeLocalDirective && source.directiveAlternative === "local") &&
-    !source.followUp && !source.signedTarget &&
+    !source.followUp && (includeSignedTarget || !source.signedTarget) &&
     !source.precedingAmount && !source.precedingTiming && !source.precedingTime &&
     !source.signedMemberMarker && !source.trailingAlternative;
 }
@@ -32100,6 +32154,15 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       right.stage === "terminal-directive-observation" && right.leadingGuard && right.directiveAlternative === "local")
     return terminalDirectiveBound(left.source.features + right.featureBound, undefined, undefined, "bound");
 
+  const signedPrefix = left.stage === "marked-directive-observation" &&
+    left.signedTarget && !left.postposedHold && !left.authoredScope ? left.featureBound :
+    left.stage === "scalar-source" ? signedTargetReceipt(left) : undefined;
+  if (!state.pending && state.members === 1 && signedPrefix !== undefined && localTerminalReceipt(right, false, true)) {
+    // A selected signed prefix may stay inside the one original member.
+    // Its later continuation does not itself certify a withholding target.
+    const bound = terminalDirectiveBound(signedPrefix + right.featureBound + 2 * (end - start));
+    return { ...bound, signedPrefix: true, key: bound.key + ":signed-prefix" };
+  }
   if (left.stage === "marked-directive-observation" && right.stage === "implicit-delimiter" &&
       !state.pending && end === context.limit) {
     const read = terminalDirectiveBound(left.featureBound, undefined, undefined, undefined, undefined, left.signedTarget);
@@ -32416,6 +32479,15 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     // No Amount, timing or predicate authority is introduced by this receipt.
     return retainSignedMember({ ...right, scopedTail: true },
       right.featureBound + 2 * left.source.sourceWidth, right.precedingTime, right.signedMemberMarker);
+  }
+  if (!state.pending && state.members === 1 && left.stage === "scope-predicate" &&
+      left.source.localPredicate && localTerminalReceipt(right) && right.signedPrefix &&
+      context.clinicalCache.conditionLookahead?.get(start)?.some(sign => sign.span.end === split &&
+        !!sign.synsem.valence.instructionCondition?.clinicalCondition && !sign.synsem.valence.instructionCondition?.prnReading)) {
+    // The actual lexical predicate can refine the current local scope's
+    // nominal reading. Expose its source, leaving scope to the original rule.
+    const bound = terminalDirectiveBound(right.featureBound + 2 * left.source.sourceWidth);
+    return { ...bound, frontedSignedScope: true, key: bound.key + ":fronted-signed-scope" };
   }
   if (left.stage !== "scope-predicate" || !left.source.marked) return;
   if (left.source.occurrenceAdvice && state.members === 1 &&
