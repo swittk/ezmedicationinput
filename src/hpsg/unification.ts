@@ -45,7 +45,7 @@ import { selectedUnitPeriod } from "./quantity-lexicon";
 import { LexKind } from "../lexer/token-types";
 import { measuredModalRepeat, repeatMedicationReference, repeatObject, hasNeedRecipient, isDirectElapsedRepeat, isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, modalRepeat, selectsRepeatDose } from "../instruction-concept-terminology";
 import { selectedSignedActionContinuations, scopeDirectiveHead, selectedDirectiveEdge, selectedDirectiveCoordination, requiresSharedNegativeCoordination, guardedFollowUp, guardedPrnConjunct, isFollowUpAction, timedAdministrationAfterActivity, hasPostfixGuard, mayLinkImplicitDirectives, completeDirectiveArguments, selectedAdviceCodingFrames, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
-import { frontedEventAtComma, frontedEventAcceptsOwner, signedPostfixIndex, indicationBeforeOccurrenceLimit, bareEventTime, selectedActionLink, sharedProhibitionAmount, prohibitedCadenceBefore, elapsedRepeatHead, pendingRepeatCadence, directRepeatNominal, nominalRepeat, repeatCadenceNominal, timedNominalRepeat, measuredRepeatBoundary, measuredPrnRepeatCadence, implicitCoordinationDelimiter, markedRepeatIndication, indicatedScheduledRepeat, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, predicateSelectsRepeat, postposedRepeatIndication, unmeasuredRepeat, measuredRepeat, selectedInstructionCondition, selectedGuardedSequence, selectedOpaqueConditionTarget, conditionTargetIsAdministration, measuredReferenceFollowUpTarget, amountIsPredicateScopedAdvice, boundProcedureLink, procedureAdministrationConjunction, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope, isSafetyScopeTarget } from "./action-scope";
+import { frontedEventAtComma, frontedEventAcceptsOwner, signedPostfixIndex, indicationBeforeOccurrenceLimit, bareEventTime, selectedActionLink, sharedProhibitionAmount, prohibitedCadenceBefore, elapsedRepeatHead, pendingRepeatCadence, fixedRepeatInterval, directRepeatNominal, nominalRepeat, repeatCadenceNominal, timedNominalRepeat, measuredRepeatBoundary, measuredPrnRepeatCadence, implicitCoordinationDelimiter, markedRepeatIndication, indicatedScheduledRepeat, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, predicateSelectsRepeat, postposedRepeatIndication, unmeasuredRepeat, measuredRepeat, selectedInstructionCondition, selectedGuardedSequence, selectedOpaqueConditionTarget, conditionTargetIsAdministration, measuredReferenceFollowUpTarget, amountIsPredicateScopedAdvice, boundProcedureLink, procedureAdministrationConjunction, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope, isSafetyScopeTarget } from "./action-scope";
 import { guardedRepeatTime, endsInImmediateDoseGuard, ownsAdministrationAmount, ownsSelectedAmount, composeInstructionRelations, withSelectedInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, selectTerminalTimeArgument, sharedRelativeClockComplements, completeIndicationManner, relativeClockOptions, bindSelectedRelativeClockDaughters, sharedSignedClockRecipients, bindFrontedSignedClockPositions, unboundClockPositions, clockPositionChoice, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, scopedActivityTiming, selectedActivityCondition, scopeSelectedSite, provisionalDestinationSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
 import { timedAccompaniment, type HpsgEventSelection } from "./event-constituents";
@@ -105,6 +105,11 @@ export interface HpsgUnificationContext {
   sourceText?(start: number, end: number): string;
   sourceLocale?: string;
   options?: ParseOptions;
+  /** Selected Immediate and Repeat source for a local Need with an independently measured OR peer. */
+  measuredRepeatNeedChoice?: {
+    readonly byEnd: ReadonlyMap<number, { readonly unit: string; readonly repeatStart: number }>;
+    readonly starts: ReadonlySet<number>;
+  };
 }
 
 /** Finalization reads actual meaning/source and the original proof only when a lexical construction selects it. */
@@ -3702,6 +3707,39 @@ export function scopeInstructionCondition(
         condition.targetStart < frame.span.start && temporal?.eventAnchors?.some(anchor =>
           anchor.event === EventTiming.Immediate && anchor.sourceRange.end <= frame.span.start)) return undefined;
   }
+  // A separately measured Repeat can own a plain Need in an actual
+  // measured-dose choice. The original predicate and wholly authored
+  // lexical Amount must select this same complete interval.
+  const guard = predicateDaughter?.predicate;
+  const measuredNeedSource = context.measuredRepeatNeedChoice?.byEnd.get(condition.sourceEnd);
+  let measuredNeedTarget: TextRange | undefined;
+  if (predicateDaughter?.prnReading?.authoredNeed && !predicateDaughter.clinicalGuard &&
+      guard && "conceptId" in guard && guard.conceptId === "needed" &&
+      measuredNeedSource && condition.frames.length === 1 &&
+      condition.targetEnd <= condition.sourceStart && fixedRepeatInterval(target) &&
+      !target.head.method && !target.head.dose?.actionBinding && target.head.dose?.unit === measuredNeedSource.unit &&
+      target.head.dose.attachmentClass !== "procedure" && !target.head.dose.occurrenceMaximum &&
+      !target.head.schedule?.occurrenceCap && !target.head.schedule?.maxDosePerPeriod?.length &&
+      !target.head.schedule?.maxDosePerAdministration?.length) {
+    const action = condition.frames[0], dose = target.head.dose;
+    const definition = frameActionDefinition(action, context.options);
+    const ranges = target.valence.temporal?.doseRanges, recurrence = target.valence.temporal?.recurrenceRanges;
+    const nominal = action.args[0]?.span;
+    if (action.predicate.semanticClass === "repeat" && action.force === AdviceForce.Sequence &&
+        definition?.definesDose !== false && !action.polarity && !action.modality && action.span.start === condition.targetStart &&
+        action.span.start === measuredNeedSource.repeatStart && nominal && ranges?.length === 1 && recurrence?.length === 1 &&
+        nominal.start === ranges[0].start && nominal.end === ranges[0].end &&
+        nominal.end <= recurrence[0].start && recurrence[0].end === condition.targetEnd) {
+      const measured = directRepeatAmount(action, targetSign, context);
+      if (measured) {
+        target = publishSelectedActionOccurrences({ ...target, head: { ...target.head,
+          dose: { ...dose, actionBinding: { frame: measured, argument: measured.args[0] } } } },
+          target.head.method, [measured]);
+        condition = { ...condition, frames: [measured] };
+        measuredNeedTarget = nominal;
+      }
+    }
+  }
   let selectedRepeat: AdviceFrame | undefined;
   // The selected administration already owns its recurrence. Only
   // a procedural action needs the calendar as its own Time.
@@ -3766,7 +3804,8 @@ export function scopeInstructionCondition(
     predicateDaughter = { ...predicateDaughter, clinicalGuard: true };
   const closedDaughter: HpsgClosedInstructionCondition | undefined = predicateDaughter && {
     ...predicateDaughter, text: condition.text, sourceEnd: condition.sourceEnd,
-    targetStart: condition.targetStart, targetEnd: condition.targetEnd, frames: condition.frames,
+    targetStart: measuredNeedTarget?.start ?? condition.targetStart, targetEnd: condition.targetEnd,
+    frames: measuredNeedTarget ? [] : condition.frames,
     ...(consequentMarker ? { consequentMarker } : {})
   };
   if (closedDaughter) CONDITION_PREDICATE_SIGNS.set(closedDaughter, predicateSign);
@@ -3786,7 +3825,7 @@ export function scopeInstructionCondition(
       instructionConditionAntecedents: conditionAntecedents },
     cont: { ...target.cont, scopeClosed: true }
   };
-  const administrationTarget = sequencedGuard || conditionTargetIsAdministration(
+  const administrationTarget = !!measuredNeedTarget || sequencedGuard || conditionTargetIsAdministration(
     target, condition.frames, condition.sourceEnd <= condition.targetStart, predicateDaughter);
   // A trailing predicate cannot guard only the nominal while its
   // own recurrence and Event become a separate administration.
@@ -14061,7 +14100,16 @@ export function finalizeCombinedSynsem(
        retained.length === 1 && !synsem.head.dose && !synsem.head.method &&
         temporal?.independentCadence && synsem.valence.instructionManners?.some(m =>
           m.frame === owner && owner.args.indexOf(m.argument) >= 0));
-    if (withholding || negativeHead || dependentRepeat || localApplication || localProcedure) {
+    const needBinding = synsem.head.dose?.actionBinding, need = synsem.valence.prn?.sourceRange;
+    const needAmount = needBinding?.argument.span, timing = temporal?.recurrenceRanges?.[0];
+    const needSource = need && context.measuredRepeatNeedChoice?.byEnd.get(need.end);
+    const measuredNeed = needAmount && timing && need && needBinding?.frame === owner &&
+      needSource && owner.span.start === needSource.repeatStart && synsem.head.dose?.unit === needSource.unit &&
+      fixedRepeatInterval(synsem) &&
+      synsem.valence.instructionConditionAntecedents?.some(g => g.prnReading && !g.frames.length &&
+        g.sourceStart === need.start && g.sourceEnd === need.end &&
+        g.targetStart === needAmount.start && g.targetEnd === timing.end);
+    if (withholding || negativeHead || localApplication || !measuredNeed && (dependentRepeat || localProcedure)) {
       const local = (range: TextRange) => {
         if (range.start <= owner.span.start || dependentRepeat && range.end <= owner.span.end) return false;
         const count = relationView?.markerSlots ?? synsem.cont.instructionRelationMarkers?.length ?? 0;

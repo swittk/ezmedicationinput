@@ -76,7 +76,7 @@ import { inferMedicationLocale } from "../locale-detection";
 import { completesProceduralIndication, parseHpsgChart, type HpsgLexicalClosure } from "./chart";
 import { canPlanNativeUnification } from "./native-unification-context";
 import { directiveDaughterRelation } from "./directive-relation";
-import { codingEquivalent, frameActionDefinition } from "../instruction-graph-ownership";
+import { argumentEventTiming, codingEquivalent, frameActionDefinition } from "../instruction-graph-ownership";
 import { eventOffsetQuantityAt, mealRelationFromToken } from "./event-lexicon";
 import { resolveAdviceRelationSurface } from "../relation-terminology";
 import { positionedCadence, admittedActivity, witnessedLocalEventTail, isCalendarGovernor, openEventDisplacement, needsLeftEventGovernor, eventConstituentLexicalRule, eventConstituentPhraseRule, lexicalEventComplement, lexicalSubstanceClosure } from "./event-constituents";
@@ -18935,8 +18935,50 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     let successors: Set<number> | undefined, scopedSuccessors: Set<number> | undefined;
     let explicitRepeatStarts: Set<number> | undefined;
     let explicitElapsedNominals: Map<number, { nominal: TextRange; pointEnd: number } | false> | undefined;
-    const explicitMeasuredPeerEnds = new Map<number, boolean>();
-    function explicitMeasuredPeerAfter(pointEnd: number): boolean {
+    const enum PeerCoverage { None, Authored, TypedTime }
+    const explicitMeasuredPeerEnds = new Map<number, PeerCoverage>();
+    type RepeatNeedPrefix = { readonly unit: string; readonly repeatStart: number };
+    let measuredRepeatNeedPeerEnds: Map<number, RepeatNeedPrefix> | undefined;
+    let measuredRepeatNeedStarts: Set<number> | undefined;
+    let measuredRepeatNeedPrefix: RepeatNeedPrefix | false | undefined;
+    // Observe the original selected Amount, Immediate, and actual joining
+    // edge. An unrelated signed or ambiguous predecessor must not lend
+    // authority to the Amount inside the Repeat's local Need.
+    function measuredNeedPrefix(): RepeatNeedPrefix | false {
+      if (measuredRepeatNeedPrefix !== undefined) return measuredRepeatNeedPrefix;
+      let selected: RepeatNeedPrefix | undefined;
+      for (const { sign: method, agendaIndex } of starting(0) ?? []) {
+        if (agendaIndex >= limit) break;
+        if (method?.type !== "method-sign") continue;
+        for (const { sign: amount, agendaIndex: amountIndex } of starting(method.span.end) ?? []) {
+          if (amountIndex >= limit) break;
+          const first = lexicalMeasuredRepeatHost(context, method, amount);
+          const unit = first?.dose.unit;
+          if (!first || !unit || first.frame.force !== AdviceForce.Sequence || first.frame.args.length !== 2 ||
+              !first.frame.args.some(arg => argumentEventTiming(arg) === EventTiming.Immediate) ||
+              !starting(first.end - 1)?.some(({ sign, agendaIndex: eventIndex }) => eventIndex < limit &&
+                sign?.type === "schedule-sign" && sign.span.end === first.end &&
+                sign.synsem.head.schedule?.when?.[0] === EventTiming.Immediate)) continue;
+          for (const { sign: link, agendaIndex: linkIndex } of starting(first.end) ?? []) {
+            if (linkIndex >= limit) break;
+            if (link?.type !== "connector-sign" || link.synsem.valence.instructionCondition ||
+                !(terminalDelimiter(link) || link.synsem.cont.coordinationMarker?.coordination === "conjunction" ||
+                  link.synsem.cont.instructionRelationMarkers?.some(marker => marker.kind === AdviceRelation.Then))) continue;
+            for (const { sign: repeat, agendaIndex: repeatIndex } of starting(link.span.end) ?? []) {
+              if (repeatIndex >= limit) break;
+              const action = repeat?.synsem.valence.instructionDirectives?.[0]?.frame ??
+                repeat?.synsem.valence.instructionActions?.[0];
+              if (!action || !affirmativeSequenceRepeat(action)) continue;
+              if (selected && (selected.unit !== unit || selected.repeatStart !== action.span.start))
+                return measuredRepeatNeedPrefix = false;
+              selected ??= { unit, repeatStart: action.span.start };
+            }
+          }
+        }
+      }
+      return measuredRepeatNeedPrefix = selected ?? false;
+    }
+    function explicitMeasuredPeerAfter(pointEnd: number): PeerCoverage {
       const seen = explicitMeasuredPeerEnds.get(pointEnd);
       if (seen !== undefined) return seen;
       for (const { sign, agendaIndex } of starting(pointEnd) ?? []) {
@@ -18952,13 +18994,20 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
             if (amount?.type !== "dose-sign") continue;
             const selected = lexicalMeasuredRepeatHost(context, method, amount);
             if (!selected || selected.end !== context.limit || selected.frame.force !== AdviceForce.Sequence) continue;
-            explicitMeasuredPeerEnds.set(pointEnd, true);
-            return true;
+            // An Action frame may include opaque suffix words. Only an
+            // actual selected Time can close this independent OR peer.
+            const typedTime = starting(amount.span.end)?.some(({ sign: point, agendaIndex }) =>
+              agendaIndex < limit && (point?.type === "schedule-sign" || point?.type === "event-complement-phrase") &&
+              point.span.end === selected.end &&
+              (!!point.synsem.head.schedule?.when?.length || !!point.synsem.head.schedule?.timeOfDay?.length));
+            const proof = typedTime ? PeerCoverage.TypedTime : PeerCoverage.Authored;
+            explicitMeasuredPeerEnds.set(pointEnd, proof);
+            return proof;
           }
         }
       }
-      explicitMeasuredPeerEnds.set(pointEnd, false);
-      return false;
+      explicitMeasuredPeerEnds.set(pointEnd, PeerCoverage.None);
+      return PeerCoverage.None;
     }
     let repeatEdges: Set<number> | undefined, repeatHeads: Set<number> | undefined;
     let repeatProcedureAlternatives: Set<number> | undefined;
@@ -19186,6 +19235,16 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
           (successors ??= new Set()).add(sign.span.end);
         }
         const need = sign?.type === "prn-sign" ? sign.synsem.valence.prn : condition?.prnReading;
+        if (sign && need?.authoredNeed && condition?.predicate && "conceptId" in condition.predicate &&
+            condition.predicate.conceptId === "needed" && !condition.clinicalGuard &&
+            condition.sourceEnd === sign.tokens[sign.tokens.length - 1].sourceEnd &&
+            explicitMeasuredPeerAfter(sign.span.end) === PeerCoverage.TypedTime) {
+          const prefix = measuredNeedPrefix();
+          if (prefix) {
+            (measuredRepeatNeedPeerEnds ??= new Map()).set(condition.sourceEnd, prefix);
+            (measuredRepeatNeedStarts ??= new Set()).add(sign.span.start);
+          }
+        }
         if (sign && need?.enabled && sign.span.end < context.limit) {
           (repeatEdges ??= new Set()).add(sign.span.end);
           if (sign.type === "prn-sign" && successors?.has(start)) successors.add(sign.span.end);
@@ -19273,6 +19332,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     if (successors && scopedSuccessors)
       for (const end of scopedSuccessors) successors.add(end);
     context.clinicalCache.immediateSuccessors = successors;
+    context.deps.measuredRepeatNeedChoice = measuredRepeatNeedPeerEnds && measuredRepeatNeedStarts
+      ? { byEnd: measuredRepeatNeedPeerEnds, starts: measuredRepeatNeedStarts } : undefined;
     let closedSignedFiniteStart: number | undefined;
     if (repeatHeads) {
       signed: for (const { sign: warning, agendaIndex } of starting(0) ?? []) {

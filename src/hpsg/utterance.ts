@@ -13564,12 +13564,8 @@ function closeProcedureIndication(member: HpsgUtteranceMember, context: HpsgClau
 /** A separately measured interval can fill one branch of a dose
  * choice. A plain need predicate must select that complete interval
  * before the OR. A clinical reason on Repeat remains dependent. */
-function scheduledNeedAlternative(value: HpsgUtterance, link: HpsgUtteranceLink): boolean {
-  // Ordering the interval changes a conjunction into a sequence
-  // link. The actual conjuncts must still occupy the same branch.
-  const index = link.to, member = value.members[index], s = member.synsem;
-  if (link.kind !== "sequence" || !value.members[link.from].choice &&
-      connectiveSigns.get(link)?.synsem.cont.coordinationMarker?.coordination === "conjunction") return false;
+function scheduledNeedScope(member: HpsgUtteranceMember): TextRange | undefined {
+  const s = member.synsem;
   const amount = s.valence.temporal?.doseRanges?.[0], ranges = s.valence.temporal?.recurrenceRanges;
   const prn = s.valence.prn?.sourceRange;
   if (!amount || !prn || ranges?.length !== 1 || !s.valence.temporal?.independentCadence ||
@@ -13577,8 +13573,18 @@ function scheduledNeedAlternative(value: HpsgUtterance, link: HpsgUtteranceLink)
       !s.valence.instructionConditionAntecedents?.some(g => g.prnReading && !g.frames.length &&
         g.targetStart === amount.start && g.targetEnd === ranges[0].end && ranges[0].end <= g.sourceStart &&
         g.sourceStart === prn.start && g.sourceEnd === prn.end && g.predicate &&
-        "conceptId" in g.predicate && g.predicate.conceptId === "needed")) return false;
-  return value.links.some(edge => edge.from === index && edge.kind === "alternative" && !edge.implicit &&
+        "conceptId" in g.predicate && g.predicate.conceptId === "needed")) return;
+  return prn;
+}
+
+function scheduledNeedAlternative(value: HpsgUtterance, link: HpsgUtteranceLink, joining = false): boolean {
+  // Ordering the interval changes a conjunction into a sequence
+  // link. The actual conjuncts must still occupy the same branch.
+  const index = link.to;
+  if (link.kind !== "sequence" || !joining && !value.members[link.from].choice &&
+      connectiveSigns.get(link)?.synsem.cont.coordinationMarker?.coordination === "conjunction") return false;
+  const prn = scheduledNeedScope(value.members[index]);
+  return !!prn && value.links.some(edge => edge.from === index && edge.kind === "alternative" && !edge.implicit &&
     !edge.condition && prn.end <= edge.sourceRange.start &&
     !!measuredAdministrationOwner(value.members[edge.to].synsem));
 }
@@ -13780,6 +13786,20 @@ function composeUtteranceDaughters(
   value: HpsgUtterance, context: HpsgClauseContext, completeSource = false
 ): HpsgUtterance | undefined {
   if (completeSource) {
+    if (context.deps.measuredRepeatNeedChoice) {
+      let selected: HpsgUtteranceMember[] | undefined;
+      for (const link of value.links) {
+        const antecedent = value.members[link.from], local = value.members[link.to];
+        const need = local.synsem.valence.prn?.sourceRange;
+        const marker = connectiveSigns.get(link)?.synsem.cont.coordinationMarker;
+        if (!antecedent.choice && local.choice && !link.condition && marker?.coordination === "conjunction" &&
+            need && context.deps.measuredRepeatNeedChoice.byEnd.has(need.end) &&
+            immediateRepeatSource(antecedent, value.members, context) && scheduledNeedAlternative(value, link, true))
+          (selected ??= value.members.slice())[link.from] =
+            makeBranchMember(antecedent, false, local.choice.groupId, local.choice.branchId);
+      }
+      if (selected) value = { ...value, members: selected };
+    }
     if (value.members.length > 1 && value.adjuncts && !sharedProhibitionsAgree(value.members)) return undefined;
     const projection = completeMemberProjection(context);
     value = closeAdditionSequenceAmounts(value, context);
@@ -17339,7 +17359,16 @@ function join(
     (a.members.length === 1 && !a.links.length && !siteDonor.choice ||
       singleAdministrationChoice(a, "application")) &&
     measuredSiteChoice(siteDonor, b.members[0]);
-  if (connective.kind === "alternative" && !connective.condition && a.kind === "independent" && !siteChoice &&
+  // A complete sentence remains outside this later measured choice.
+  // Its single Immediate licenses the Repeat phase, not the OR scope.
+  const periodNeed = a.kind === "independent" && connective.kind === "alternative" &&
+    !connective.implicit && !connective.condition && a.members.length === 2 && a.links.length === 1 &&
+    a.links[0].implicit && !a.links[0].condition && b.members.length === 1 && !b.links.length &&
+    isSentenceBoundaryChar(context.state.input, a.links[0].sourceRange.start) && scheduledNeedScope(siteDonor);
+  const measuredNeed = periodNeed && context.deps.measuredRepeatNeedChoice?.byEnd.has(periodNeed.end) &&
+    immediateRepeatSource(a.members[0], a.members, context) && !!measuredAdministrationOwner(b.members[0].synsem) &&
+    measuredChoiceRecipient(b.members[0]) && separateMeasuredAmounts(siteDonor, b.members[0]);
+  if (connective.kind === "alternative" && !connective.condition && a.kind === "independent" && !siteChoice && !measuredNeed &&
       (connective.implicit || a.members.length !== 1 || a.links.length || b.members.length !== 1 ||
        !preparedUseTime(a.members[0].synsem, b.members[0].synsem) &&
        !independentApplicationChoice(a.members[0].synsem, b.members[0].synsem, connective.sourceRange))) return undefined;
@@ -24301,20 +24330,23 @@ function attachedMeasuredMember(source: ScalarUnificationConstraint | GuardedSca
 }
 
 /** A still open, authored alternative may follow the exact independently
- * measured Repeat selected by an earlier explicit Then. */
-function measuredElapsedRepeatChoice(source: ScalarUnificationConstraint | GuardedScalarConstraint): boolean {
-  return source.repeatSlots === (RepeatFields.Scheduled | RepeatFields.FollowingChoice);
+ * measured Repeat selected by an earlier explicit Then, or a local Need
+ * selecting the complete scheduled amount before the measured OR peer. */
+function measuredRepeatBeforeChoice(source: ScalarUnificationConstraint | GuardedScalarConstraint): boolean {
+  const slots = source.repeatSlots;
+  return slots === (RepeatFields.Scheduled | RepeatFields.FollowingChoice) ||
+    slots === (RepeatFields.Scheduled | RepeatFields.Need | RepeatFields.FollowingChoice);
 }
 
 function selectedSuccessorTime(source: ScalarUnificationConstraint | GuardedScalarConstraint): boolean {
   const slots = source.repeatSlots;
   return !!source.elapsedClosed || slots === RepeatFields.Scheduled ||
-    measuredElapsedRepeatChoice(source) || !!(slots && slots & RepeatFields.ClosedInterval);
+    measuredRepeatBeforeChoice(source) || !!(slots && slots & RepeatFields.ClosedInterval);
 }
 
 function followingRepeatChoice(source: ScalarUnificationConstraint | GuardedScalarConstraint): boolean {
   const slots = source.repeatSlots;
-  return measuredElapsedRepeatChoice(source) || !!slots && !!(slots & RepeatFields.FollowingChoice) &&
+  return measuredRepeatBeforeChoice(source) || !!slots && !!(slots & RepeatFields.FollowingChoice) &&
     !!(slots & RepeatFields.Need) && !(slots & RepeatFields.Marked);
 }
 
@@ -24350,7 +24382,7 @@ function projectIndependentActions(context: HpsgClauseContext, input: HpsgActive
     const administration = !!(scalar.traits & SIGN_TRAIT_BITS.dose);
     const juxtaposition = selectedSuccessorTime(scalar);
     const marker = (juxtaposition ? 8 : 0) | (followingRepeatChoice(scalar) ? 2 : 0);
-    const closedMeasuredMember = attachedMeasuredMember(scalar) || measuredElapsedRepeatChoice(scalar);
+    const closedMeasuredMember = attachedMeasuredMember(scalar) || measuredRepeatBeforeChoice(scalar);
     const choice = leadingRepeatChoice(scalar);
     return { key: "foreign-repeat:" + scalar.key, members: 1, rankMode: 12, actionCount: scalar.members,
       ownCore: scalar.owned, ownFull: scalar.owned, featureBound: scalar.features, hasExternalRange: false,
@@ -27795,8 +27827,12 @@ function repeatPhaseObservation(context: HpsgClauseContext, active: HpsgActiveCo
         left.stage === "alternative-marker" && left.receiving?.marker.coordination === "disjunction" &&
         !left.receiving.marker.implicit && left.receiving.marker.sourceRange?.end === context.tokens[split - 1].sourceEnd)
       return right;
+    const independentNeed = left.stage === "implicit-then-marker" && left.pending.implicit &&
+      state.pending.kind === "independent" && right.source.repeatSlots ===
+        (RepeatFields.Scheduled | RepeatFields.Need | RepeatFields.FollowingChoice) &&
+      isSentenceBoundaryChar(context.state.input, left.pending.sourceRange.start);
     if (successor && (left.stage === "implicit-delimiter" || left.stage === "sequence-marker" ||
-        left.stage === "conjunction-marker")) return right;
+        left.stage === "conjunction-marker" || independentNeed)) return right;
   }
   if (state.members === 2 && !state.pending && left.stage === "scalar-source" &&
       left.source.immediate && left.source.traits & SIGN_TRAIT_BITS.dose)

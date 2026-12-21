@@ -1519,6 +1519,8 @@ function fullUnownedEventTail(sign: HpsgSign, context?: HpsgClauseContext): bool
 export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   /** The plain target can receive a new marker; a leading one still needs its left operand. */
   readonly scopeCoordination?: "target" | "leading";
+  /** The scheduled Repeat reaches the exact pending Need of a measured choice. */
+  readonly pendingMeasuredNeedChoice?: true;
   /** A sourced medication limit may have an indication but no selected Amount. */
   readonly unmeasuredLimit?: true;
   /** Original PRN scope closed on this medication limit without an administration Amount. */
@@ -8313,6 +8315,14 @@ function repeatState(value: ScalarUnificationConstraint, repeatSlots: number, wh
   return { ...value, repeatSlots, wholeModalRepeatObject, key, countFreeKey: key };
 }
 
+function scheduledRepeatState(value: ScalarUnificationConstraint, context: HpsgClauseContext, end: number,
+  precedingChoice = false): ScalarUnificationConstraint {
+  const scheduled = repeatState(value, RepeatFields.Scheduled | (precedingChoice ? RepeatFields.FollowingChoice : 0));
+  if (precedingChoice || !context.deps.measuredRepeatNeedChoice?.starts.has(end)) return scheduled;
+  const key = scheduled.key + "|measured-need-choice";
+  return { ...scheduled, pendingMeasuredNeedChoice: true, key, countFreeKey: key };
+}
+
 function closedElapsedRepeat(action: AdviceFrame, end: number): boolean {
   return elapsedRepeatHead(action) && action.args[action.args.length - 1].span?.end === end;
 }
@@ -8565,6 +8575,16 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
   const fronted = a.kind === "scope-predicate";
   const predicate = fronted ? a : b;
   const receiver = fronted ? b : a;
+  if (!fronted && predicate.kind === "scope-predicate" && predicate.explicitNeed &&
+      predicate.conditionalIndication && !predicate.clinical && !predicate.marked &&
+      receiver.kind === "scalar-unification" && receiver.pendingMeasuredNeedChoice &&
+      context.deps.measuredRepeatNeedChoice?.byEnd.has(end)) {
+    const selected = selectSchema(receiver.traits, predicate.traits, undefined, undefined, true);
+    if (selected?.construction.operation === "scope" && selected.construction.headSide === "left")
+      return guardedScalarDescriptor(repeatState(scalarConstraint(selected, receiver.traits | SIGN_TRAIT_BITS.adjunct,
+        false, true, true, false, receiver.clause, 1, receiver.owned + predicate.owned, true,
+        receiver.sourceWidth + predicate.sourceWidth, false), RepeatFields.Scheduled | RepeatFields.Need | RepeatFields.FollowingChoice));
+  }
   if (predicate.kind === "scope-predicate" && receiver.kind === "scalar-unification" && receiver.repeatSlots &&
       (repeatPredicateReceiver(receiver.repeatSlots, fronted, receiver.traits) ||
        !fronted && !(receiver.repeatSlots & (RepeatFields.Need | RepeatFields.Marked)) &&
@@ -8759,17 +8779,16 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
     if (selected?.construction.operation !== "unify") return;
     const measured = context.clinicalCache.repeatDaughters?.explicitElapsedNominals?.get(a.repeatNominal.start);
     const choice = measured && measured.pointEnd === rightEnd && !terminal && b.repeatModifier === RepeatFields.Elapsed;
-    return repeatState(scalarConstraint(selected, a.traits | b.traits, false, true, false, false,
-      a.clause, 1, a.owned + b.owned, true, a.sourceWidth + b.sourceWidth, false),
-      RepeatFields.Scheduled | (choice ? RepeatFields.FollowingChoice : 0));
+    return scheduledRepeatState(scalarConstraint(selected, a.traits | b.traits, false, true, false, false,
+      a.clause, 1, a.owned + b.owned, true, a.sourceWidth + b.sourceWidth, false), context, rightEnd, !!choice);
   }
   if (a.repeatSlots === RepeatFields.SelectAmount && b.type === "dose-sign" && a.pendingEnd === end && !b.members)
     return repeatState(scalarConstraint("head-complement-phrase", a.traits | b.traits, false, false, false, false,
       a.clause, 1, a.owned + b.owned, true, a.sourceWidth + b.sourceWidth, false), RepeatFields.Measured);
   if (a.repeatSlots === RepeatFields.Measured && b.schedule &&
       (b.type === "schedule-sign" || !!b.repeatModifier && boundedRepeatSchedule(b.repeatModifier)))
-    return repeatState(scalarConstraint("clause-sign", a.traits | b.traits, false, true, false, false,
-      a.clause, 1, a.owned + b.owned, true, a.sourceWidth + b.sourceWidth, false), RepeatFields.Scheduled);
+    return scheduledRepeatState(scalarConstraint("clause-sign", a.traits | b.traits, false, true, false, false,
+      a.clause, 1, a.owned + b.owned, true, a.sourceWidth + b.sourceWidth, false), context, rightEnd);
   if (a.repeatSlots && a.repeatSlots & RepeatFields.Head && !(a.repeatSlots & (RepeatFields.Marked | RepeatFields.Need)) && b.type === "prn-sign" && b.prn) {
     return repeatState(scalarConstraint("clause-sign", a.traits | b.traits, false, false, true, false,
       a.clause, 1, a.owned + b.owned, false, a.sourceWidth + b.sourceWidth, false), (a.repeatSlots & ~RepeatFields.OpenAmount) | RepeatFields.Need);
@@ -9377,8 +9396,9 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
   };
   function repeatRoles(state: ScalarUnificationConstraint | GuardedScalarConstraint, slots: number) {
     return {
-      left: slots === RepeatFields.SelectAmount || slots === standaloneElapsedNominal || slots === RepeatFields.Measured || slots & RepeatFields.Head && !(slots & RepeatFields.Marked)
-            ? RepeatModifier | DirectiveConjunctLeft : 0,
+      left: state.pendingMeasuredNeedChoice ? RepeatModifier :
+        slots === RepeatFields.SelectAmount || slots === standaloneElapsedNominal || slots === RepeatFields.Measured ||
+        slots & RepeatFields.Head && !(slots & RepeatFields.Marked) ? RepeatModifier | DirectiveConjunctLeft : 0,
       right: !(slots & RepeatFields.Head) ? 0 : slots & RepeatFields.Marked
             ? RepeatAnchor | (completeModalObjectRepeat(state, slots) || closedWarningSequel(state) ? ScheduledDirectiveRecipient : 0)
             : RepeatMarker | (closedWarningSequel(state) ? ScheduledDirectiveRecipient : 0) | (elapsedRepeatPeer(state) ? DirectiveMarkerFromRight : 0) |
