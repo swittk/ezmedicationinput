@@ -13987,7 +13987,7 @@ function groundedSentenceRegion(
   adjustment?: LocalAdjustmentGround,
   positionChoice?: LocalPositionChoiceWitness,
   observeTime?: (time: LocalTimeWitness) => void,
-  complete?: { sign?: HpsgSign; resolvedTime?: TextRange; resolvedWeekdays?: TextRange; resolvedPhase?: HpsgSign; receives?: ReturnType<typeof selectedLocalConnectives>; publish?(sign: HpsgSign): void; attachedAdvice?(sign: HpsgSign): void }
+  complete?: { sign?: HpsgSign; boundHold?: WithholdingTargetSource; resolvedTime?: TextRange; resolvedWeekdays?: TextRange; resolvedPhase?: HpsgSign; receives?: ReturnType<typeof selectedLocalConnectives>; publish?(sign: HpsgSign): void; attachedAdvice?(sign: HpsgSign): void }
 ): boolean {
   const { tokens } = context;
   if (start >= end) return false;
@@ -14262,6 +14262,9 @@ function groundedSentenceRegion(
         // reading. Only a selected sign or an original Action extent
         // leaving this clause can constrain another grounded clause.
         for (const target of valence.instructionWithholding) {
+          // The closed guard on this member already bound this exact
+          // signed lexical target. An unbound or distinct warning is exterior.
+          if (witnessedLocal && target === complete?.boundHold) continue;
           if (signed?.owners.has(selectedActionOrigin(target.frame))) {
             const receipt = signed.closed?.synsem.valence.instructionWithholding;
             if (emptyNegativeWithholding(target, target.frame) ||
@@ -16130,6 +16133,149 @@ function witnessedCourseEvent(context: HpsgClauseContext, starts: LexicalBoundar
   }
   memo.set(sign, event ?? null);
   return event;
+}
+
+type WithholdingTargetSource = NonNullable<HpsgSynsem["valence"]["instructionWithholding"]>[number];
+type MeasuredRestrictionEntrance = { guard: HpsgSign; delimiter?: HpsgSign; warning: HpsgSign;
+  owner: AdviceFrame; hold: WithholdingTargetSource };
+/** One original signed Action nominates its own quantified target. Nothing
+ * after an unrelated fronted condition needs a sentence or run scan. */
+function measuredRestrictionEntrances(starts: LexicalBoundaries, at: number) {
+  const openings: MeasuredRestrictionEntrance[] = [];
+  for (const { sign: guard } of starts[at] ?? []) {
+    if (guard?.type !== "medication-guard-phrase" || !guard.synsem.valence.instructionCondition?.predicate) continue;
+    const delimiter = sole(starts[guard.span.end], implicitCoordinationDelimiter);
+    for (const { sign: warning } of starts[delimiter?.span.end ?? guard.span.end] ?? []) {
+      const holds = warning?.synsem.valence.instructionWithholding, owners = warning?.synsem.valence.instructionActions;
+      if (!warning || holds?.length !== 1 || owners?.length !== 1 || !holds[0].target.dose || holds[0].requiresNegation ||
+          owners[0].polarity !== AdvicePolarity.Negate || selectedActionOrigin(holds[0].frame) !== selectedActionOrigin(owners[0])) continue;
+      openings.push({ guard, delimiter, warning, owner: owners[0], hold: holds[0] });
+    }
+  }
+  return openings;
+}
+
+/** An explicitly signed measured recipient can own a Time that the lexer
+ * separated from its Action. Its predicate needs the entire target before
+ * the independently guarded Amount can join it. No schedule is inferred. */
+function visitMeasuredRestrictionScope(context: HpsgClauseContext, starts: LexicalBoundaries,
+  openings: readonly MeasuredRestrictionEntrance[], end: number,
+  adjacent: ReturnType<typeof orderedRightOperands<HpsgClauseContext>>,
+  offer: (sign: HpsgSign, hold?: WithholdingTargetSource) => void): void {
+  for (const { guard, delimiter, warning, owner, hold } of openings) {
+    const predicate = delimiter ? adjacent.combine(guard, delimiter) : guard;
+    if (!predicate) continue;
+    const propose = (body: HpsgSign) => {
+      const scoped = adjacent.combine(predicate, body);
+      if (!scoped || !closedScopedInstruction(scoped) ||
+          scoped.synsem.valence.instructionConditionAntecedents?.[0]?.predicate !== guard.synsem.valence.instructionCondition?.predicate) return;
+      if (scoped.span.end === end) { offer(scoped); return; }
+      const link = sole(starts[scoped.span.end], s => s.type === "connector-sign" &&
+        s.synsem.cont.coordinationMarker?.coordination === "conjunction" && !s.synsem.cont.coordinationMarker.implicit);
+      if (!link) return;
+      for (const { sign: next } of starts[link.span.end] ?? []) {
+        const condition = next?.synsem.valence.instructionCondition;
+        if (!next || next.type !== "medication-guard-phrase" || !condition?.predicate || condition.alternative) continue;
+        const projection = measuredConsequent(context, starts, next.span.end, UNIFY_ADJACENT, UTTERANCE_RULE, end);
+        if (projection?.end !== end) continue;
+        const dose = projection.assemble();
+        const head = projection.delimiter ? adjacent.combine(next, projection.delimiter) : next;
+        const consequent = head && dose && adjacent.combine(head, dose);
+        const root = consequent && joinMeasuredChoice(context, scoped, link, consequent);
+        if (!root || root.span.end !== end) continue;
+        const course = root.synsem.cont.utterance, member = course?.members[0]?.synsem;
+        const guardSelection = member?.cont.scopedAdministrations?.[0]?.condition;
+        const bound = guardSelection?.boundWithholdingActions?.[0];
+        const guards = member?.valence.instructionConditionAntecedents;
+        const binding = dose?.synsem.head.dose?.actionBinding;
+        const before = scoped.synsem.cont.clinicalAdjunct?.conditionTarget;
+        const after = member?.cont.clinicalAdjunct?.conditionTarget;
+        const range = before?.sourceActionRanges?.[0];
+        const edge = member?.valence.instructionCoordinations?.[0];
+        const actual = member?.valence.instructionActions;
+        const certified = course?.members.length === 1 && !course.pending && !course.links.length &&
+          guardSelection?.boundWithholdingActions?.length === 1 && bound && selectedActionOrigin(bound) === selectedActionOrigin(owner) &&
+          guards?.length === 2 && guards[0].predicate === guard.synsem.valence.instructionCondition?.predicate &&
+          guards[1] === consequent?.synsem.valence.instructionConditionAntecedents?.[0] &&
+          range?.start === owner.span.start && range.end === owner.span.end && before && after &&
+          equalStructuredValues(before, { ...hold.target, sourceActionRanges: [range] }) &&
+          equalStructuredValues(after, { ...before, condition: scoped.synsem.cont.clinicalAdjunct?.condition,
+            ...(after.allocationUnresolved ? { allocationUnresolved: true } : {}) }) &&
+          actual?.length === 2 && selectedActionOrigin(actual[0]) === selectedActionOrigin(owner) &&
+          binding && member?.head.dose?.actionBinding === binding && selectedActionOrigin(actual[1]) === selectedActionOrigin(binding.frame) &&
+          edge?.left === actual[0] && edge.right === actual[1] && !edge.implicit &&
+          equalStructuredValues(edge.sourceRange, link.synsem.cont.coordinationMarker?.sourceRange);
+        offer(root, certified ? hold : undefined);
+      }
+    };
+    const slots = warning.selectedScheduleDaughters;
+    if (!slots?.length) { propose(warning); continue; }
+    if (slots.length !== 1 || slots[0].span.start !== warning.span.end) continue;
+    const slot = slots[0];
+    for (const { sign: time } of adjacent(warning, starts[slot.span.start])) {
+      if (time.span.end !== slot.span.end || !selectedScheduleOperand(time) ||
+          !equalStructuredValues(time.consumedTokenIndices, slot.tokenIndices)) continue;
+      const body = adjacent.combine(warning, time);
+      if (body && !body.selectedScheduleDaughters?.length) propose(body);
+    }
+  }
+}
+
+function measuredRestrictionScopes(context: HpsgClauseContext, starts: LexicalBoundaries,
+  offer: (sign: HpsgSign) => void): HpsgSign | undefined {
+  const first = measuredRestrictionEntrances(starts, 0);
+  if (!first.length) return;
+  const marks = authoredSentenceDelimiters(context, starts, true, true) ?? [];
+  const adjacent = orderedRightOperands(UNIFY_ADJACENT, context, "port");
+  const groups: HpsgSign[] = [];
+  let start = 0, i = 0, grounded = true;
+  // A registered independent delimiter proposes the partition. The local
+  // lexical inventory and the actual joined dependency scopes must prove it.
+  for (;;) {
+    const mark = marks[i], end = mark?.span.start ?? context.limit;
+    let local: HpsgSign | undefined, conflict = false;
+    let selected: WithholdingTargetSource | undefined;
+    visitMeasuredRestrictionScope(context, starts, start ? measuredRestrictionEntrances(starts, start) : first, end, adjacent, (sign, hold) => {
+      if (local && (selected !== hold || !equalSynsemMeaning(local.synsem, sign.synsem))) conflict = true;
+      else if (!local || sign.score > local.score) { local = sign; selected = hold; }
+    });
+    if (!local || conflict || local.span.start !== start || local.span.end !== end) return;
+    if (!selected || !groundedSentenceRegion(context, starts, start, end, true, true, true, true,
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+      { sign: local, receives: selectedLocalConnectives(local), boundHold: selected })) grounded = false;
+    groups.push(local);
+    if (!mark || mark.span.end === context.limit) break;
+    start = mark.span.end; i++;
+  }
+  let result = groups.length === 1 ? groups[0] :
+    joinIndependentOperands(groups.slice(), (a, j, b) => joinMeasuredChoice(context, a, marks[j - 1], b));
+  const terminal = marks[marks.length - 1];
+  const finalDelimiter = terminal?.span.end === context.limit;
+  if (result && finalDelimiter) result = registeredNativeDaughter(UTTERANCE_RULE, context, result, terminal);
+  if (!result) return;
+  if (grounded && (groups.length > 1 || finalDelimiter)) {
+    const course = result.synsem.cont.utterance;
+    if (course?.members.length !== groups.length || course.links.length !== groups.length - 1 || course.adjuncts?.length !== groups.length || course.pending) grounded = false;
+    else for (let j = 0; j < groups.length; j++) {
+      // The terminal delimiter is an original daughter of the last
+      // administration, and extends that member's authored source interval.
+      const bounded = finalDelimiter && j + 1 === groups.length
+        ? registeredNativeDaughter(UTTERANCE_RULE, context, groups[j], terminal) : groups[j];
+      const isolated = bounded && completeLocalUtterance(bounded, context)?.synsem.cont.utterance;
+      const local = isolated?.members[0], member = course.members[j];
+      const enclosed = isolated?.adjuncts?.[0], scope = course.adjuncts[j];
+      // Source-final allocation can differ from its open prefix. Compare
+      // the original closure twice, never a guessed unit/clock equivalence.
+      if (!local || !enclosed || isolated?.adjuncts?.length !== 1 || enclosed.from !== 0 || enclosed.to !== 0 ||
+          scope.from !== j || scope.to !== j || !equalStructuredValues({ ...scope, from: 0, to: 0 }, enclosed) ||
+          !equalSynsemMeaning(member.synsem, local.synsem) || !equalStructuredValues(member.sourceRange, local.sourceRange)) grounded = false;
+      const edge = course.links[j - 1], mark = marks[j - 1];
+      if (j && (edge.kind !== "independent" || !edge.implicit || edge.from !== j - 1 || edge.to !== j ||
+          edge.sourceRange.start !== mark.tokens[0].sourceStart || edge.sourceRange.end !== mark.tokens[mark.tokens.length - 1].sourceEnd)) grounded = false;
+    }
+  }
+  if (grounded) return result;
+  offer(result);
 }
 
 /** Enumerate the original local scope daughters through the registered
@@ -18869,6 +19015,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         const exclusion = closedSiteExclusion(context, starts);
         if (exclusion) return exclusion;
       }
+      const restriction = measuredRestrictionScopes(context, starts, offer);
+      if (restriction) return restriction;
       const recommendations = measuredRegimenRecommendations(context, starts);
       if (recommendations) return recommendations;
       const application = closedMannerApplication(context, starts);
