@@ -1427,6 +1427,8 @@ function compoundEventDemand(context: HpsgClauseContext, boundary: number,
 }
 
 interface LocalArgumentPort {
+  /** The measured Method selects this Site before its following Manner. */
+  readonly afterSite?: TextRange;
   readonly governedObject?: TextRange;
   readonly activity?: AdviceArgument;
   readonly mode: "required" | "available" | "operand" | "attached";
@@ -1459,9 +1461,36 @@ function withLocalUnresolvedPoint(source: ScalarUnificationConstraint,
   return { ...source, key: source.key + suffix, countFreeKey: source.countFreeKey + suffix,
     localUnresolvedPoint: { role, source: range } };
 }
+
+/** The topical Method's original Site and Manner can remain open in
+ * either order after its own measured Amount has closed. */
+function measuredSiteManner(owner: AdviceFrame, amount: AdviceArgument): {
+  readonly site: AdviceArgument & { readonly span: TextRange };
+  readonly manner: AdviceArgument & { readonly span: TextRange };
+} | undefined {
+  if (owner.polarity || owner.modality || owner.force !== AdviceForce.Sequence ||
+      amount.role !== AdviceArgumentRole.Amount || !amount.quantity?.unit || !amount.span ||
+      owner.args.length !== 3) return;
+  let site: (AdviceArgument & { readonly span: TextRange }) | undefined;
+  let manner: typeof site;
+  let selectedAmount = false;
+  for (const argument of owner.args) {
+    if (argument === amount) { selectedAmount = true; continue; }
+    if (!argument.span || amount.span.end > argument.span.start || argument.span.end > owner.span.end) return;
+    if (argument.role === AdviceArgumentRole.Site && argument.relation === AdviceRelation.To && !site)
+      site = argument as AdviceArgument & { readonly span: TextRange };
+    else if (argument.role === AdviceArgumentRole.Manner && !argument.relation && !manner)
+      manner = argument as AdviceArgument & { readonly span: TextRange };
+    else return;
+  }
+  if (selectedAmount && site && manner && (site.span.end <= manner.span.start || manner.span.end <= site.span.start))
+    return { site, manner };
+}
+
 function withLocalArgumentPort(source: ScalarUnificationConstraint, port: LocalArgumentPort): ScalarUnificationConstraint {
   const key = source.key + "|local-argument:" + port.mode + ":" + port.role + ":" +
     port.owner.start + ":" + port.owner.end + ":" + port.argument.start + ":" + port.argument.end +
+    (port.afterSite ? ":site:" + port.afterSite.start + ":" + port.afterSite.end : "") +
     (port.governedObject ? ":object:" + port.governedObject.start + ":" + port.governedObject.end : "") +
     (port.activity ? ":activity:" + port.activity.relation + ":" + port.activity.span!.start : "");
   return { ...source, localArgument: port, key, countFreeKey: key };
@@ -3343,6 +3372,9 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
     selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(action)
     ? localDeclaredArgumentAt(action, nextStart) : undefined;
   if (pendingLocalArgument === false) return; // The original branch must refine the ambiguous argument before projecting it.
+  const boundStyle = !guarded && binding && !binding.preparation && action && method &&
+    selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(action)
+    ? measuredSiteManner(action, binding.argument) : undefined;
   let requiresEventTail = false;
   let eventMeasure: BoundedEventMeasure | undefined;
   let pendingSiteTime = !guarded && context && (sign.type === "method-sign" ||
@@ -3439,6 +3471,9 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
         if (!member.site) { groupedRecipient = false; break; }
       }
       if (pendingSiteTime) continue;
+      if (boundStyle && hold.target.site && hold.target.dose && binding &&
+          binding.argument.span!.end <= end &&
+          (boundStyle.site.span.start >= end || boundStyle.manner.span.start >= end)) continue;
       if (hold.target.site || groupedRecipient) {
         const selected = pendingSelectedSite(action, end, !!head.dose?.actionBinding, !!hold.target.dose,
           hold.target, context, method.sourceRange);
@@ -3869,6 +3904,10 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
             argument.span.start >= next.span.end && argument.span.end <= action.span.end)
           return withLocalArgumentPort(result, { mode: "available", role: next.role, owner: action.span, argument: next.span });
   }
+  if (boundStyle && action && previousEnd <= boundStyle.site.span.start &&
+      boundStyle.site.span.end <= boundStyle.manner.span.start)
+    return withLocalArgumentPort(result, { mode: "available", role: AdviceArgumentRole.Manner, owner: action.span,
+      argument: boundStyle.manner.span, afterSite: boundStyle.site.span });
   if (pendingLocalArgument?.span && action)
     return withLocalArgumentPort(result, { mode: "required", role: pendingLocalArgument.role,
       owner: action.span, argument: pendingLocalArgument.span });
@@ -6517,7 +6556,7 @@ function composeScalarConstraintFields(
         !(ownRepeatManner && selected.construction.kind === "generic" && selected.construction.operation === "unify") &&
           (selected.construction.kind !== "head-adjunct" || selected.construction.headSide !== "left")))) return;
   const supplied = right.localArgument?.mode === "operand" ? right.localArgument : undefined;
-  const required = left.localArgument?.mode === "required" || supplied && left.localArgument?.mode === "available"
+  const required = left.localArgument?.mode === "required" || supplied && left.localArgument?.mode === "available" && !left.localArgument.afterSite
     ? left.localArgument : undefined;
   if (left.localArgument?.mode === "operand" || right.localArgument?.mode === "required") return;
   if (required || supplied) {
@@ -10763,6 +10802,14 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           }
         }
         if (result?.kind === "scalar-unification") {
+          const manner = leftScalar.kind === "scalar-unification" && leftScalar.localArgument;
+          if (manner && manner.mode === "available" && manner.afterSite &&
+              rightScalar.kind === "scalar-unification" && !!(rightScalar.traits & SIGN_TRAIT_BITS.site) &&
+              result.type === "head-complement-phrase" && result.traits & SIGN_TRAIT_BITS.dose &&
+              context.tokens[_split].sourceStart <= manner.afterSite.start &&
+              context.tokens[end - 1].sourceEnd === manner.afterSite.end &&
+              context.tokens[end]?.sourceStart === manner.argument.start)
+            return withLocalArgumentPort(result, { ...manner, mode: "required", afterSite: undefined });
           const sequence = siteOnlySequenceReceipt(context, result, start, end);
           if (sequence) return { ...result, procedureSequence: sequence };
         }
