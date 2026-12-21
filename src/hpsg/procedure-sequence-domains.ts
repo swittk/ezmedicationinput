@@ -1973,6 +1973,59 @@ function selectedPreparedCalendarTime(context: HpsgClauseContext, starts: Invent
   if (phrase && selected) return { selected, phrase };
 }
 
+/** Recover one original Event list before the consuming Method binds it.
+ * Each original connector and its exact next complete Event are retained. */
+function preparedEventOperands(context: HpsgClauseContext, starts: Inventory, first: HpsgSign, end: number) {
+  const members = [first];
+  const connectors: HpsgSign[] = [];
+  let combine: ProcedurePartners["combine"] | undefined;
+  const combineEvent: ProcedurePartners["combine"] = (left, right) =>
+    (combine ??= orderedRightOperands(EVENT_CONSTITUENT_PHRASE_RULE, context, "ordinal").combine)(left, right);
+  let at = first.span.end, kind: "conjunction" | "disjunction" | undefined;
+  // A separator belongs to a Time list only when it has a signed
+  // Event connector, the following member is another Time and the
+  // selected Action owns the entire list. Retain the final overt
+  // relation, including an overt coordinator after a separator.
+  while (at < end) {
+    const marker = sole(starts[at], s => !!s.synsem.cont.coordinationMarker);
+    if (!marker) break;
+    const coordination = marker.synsem.cont.coordinationMarker!;
+    const implicit = implicitCoordinationDelimiter(marker);
+    if (coordination.implicit && !implicit) return;
+    const next = sole(starts[marker.span.end], s => s.synsem.head.schedule?.when?.length === 1);
+    if (implicit && !next) break;
+    if (!next || next.span.end <= at) return;
+    const relation = coordination.coordination;
+    if (relation !== "conjunction" && relation !== "disjunction") return;
+    if (kind && (implicit || relation !== kind)) return;
+    let link = sole(starts[at], s => s.type === "event-coordinator-sign");
+    if (link && link.span.end < marker.span.end) {
+      const last = sole(starts[link.span.end], s => s.type === "event-coordinator-sign" && s.span.end === marker.span.end);
+      link = last && combineEvent(link, last);
+    }
+    const syntax = link?.synsem.cont.eventSyntax;
+    if (!link || link.warnings?.length || link.span.end !== marker.span.end ||
+        syntax?.kind !== "connector" || syntax.coordination !== relation) return;
+    if (!implicit) kind = relation;
+    members.push(next);
+    connectors.push(link);
+    at = next.span.end;
+  }
+  if (!kind && connectors.length) kind = "conjunction";
+  return { members, connectors, at, kind, combineEvent };
+}
+
+function preparedEventPhrase(starts: Inventory, operands: NonNullable<ReturnType<typeof preparedEventOperands>>) {
+  const { members, connectors, combineEvent } = operands;
+  const part = (sign: HpsgSign) => sign.type === "event-complement-phrase" ? sign : selectedEventPart(starts, sign);
+  let phrase = part(members[0]);
+  for (let i = 1; phrase && i < members.length; i++) {
+    const next = part(members[i]);
+    phrase = next && extendSelectedTime(combineEvent, phrase, connectors[i - 1], next);
+  }
+  return phrase;
+}
+
 /** A prepared Method may select a material reference before its Event.
  * An untyped prefix inside that Event is discharged by bindEvent and
  * cannot simultaneously refer to the preparer. */
@@ -2005,40 +2058,10 @@ function preparedIngestion(context: HpsgClauseContext, starts: Inventory,
   if (!first && !calendar && !bareTimedRecipient &&
       (!object || !directIngestionObject(reference.type, reference.tokens[reference.tokens.length - 1].sourceEnd,
         reference.synsem.head.schedule, consumer))) return;
-  const members = first ? [first] : [];
-  const connectors: HpsgSign[] = [];
-  let combineEvent: ProcedurePartners["combine"] | undefined;
-  let at = calendar ? calendar.span.end : first?.span.end ?? body, kind: "conjunction" | "disjunction" | undefined;
-  // A separator belongs to a Time list only when it has a signed
-  // Event connector, the following member is another Time and the
-  // selected Action owns the entire list. Retain the final overt
-  // relation, including an overt coordinator after a separator.
-  while (first && at < end) {
-    const marker = sole(starts[at], s => !!s.synsem.cont.coordinationMarker);
-    if (!marker) break;
-    const coordination = marker.synsem.cont.coordinationMarker!;
-    const implicit = implicitCoordinationDelimiter(marker);
-    if (coordination.implicit && !implicit) return;
-    const next = sole(starts[marker.span.end], s => s.synsem.head.schedule?.when?.length === 1);
-    if (implicit && !next) break;
-    if (!next || next.span.end <= at) return;
-    const relation = coordination.coordination;
-    if (relation !== "conjunction" && relation !== "disjunction") return;
-    if (kind && (implicit || relation !== kind)) return;
-    let link = sole(starts[at], s => s.type === "event-coordinator-sign");
-    if (link && link.span.end < marker.span.end) {
-      const last = sole(starts[link.span.end], s => s.type === "event-coordinator-sign" && s.span.end === marker.span.end);
-      link = last && (combineEvent ??= orderedRightOperands(EVENT_CONSTITUENT_PHRASE_RULE, context, "ordinal").combine)(link, last);
-    }
-    const syntax = link?.synsem.cont.eventSyntax;
-    if (!link || link.warnings?.length || link.span.end !== marker.span.end ||
-        syntax?.kind !== "connector" || syntax.coordination !== relation) return;
-    if (!implicit) kind = relation;
-    members.push(next);
-    connectors.push(link);
-    at = next.span.end;
-  }
-  if (!kind && connectors.length) kind = "conjunction";
+  const operands = first && preparedEventOperands(context, starts, first, end);
+  if (first && !operands) return;
+  const members = operands?.members ?? [], kind = operands?.kind;
+  let at = calendar?.span.end ?? operands?.at ?? body;
   if (!overt) {
     if (consumer.predicate.semanticClass !== "ingest") return;
     for (const arg of consumer.args) {
@@ -2086,16 +2109,8 @@ function preparedIngestion(context: HpsgClauseContext, starts: Inventory,
     route: reference.synsem.head.route };
   const source = signedPreparation(context, starts, transfer, adjacent);
   if (!source) return;
-  let phrase = calendar ?? (first && (first.type === "event-complement-phrase" ? first : selectedEventPart(starts, first)));
+  const phrase = calendar ?? (operands && preparedEventPhrase(starts, operands));
   if (first && !phrase) return;
-  for (let i = 1; i < members.length; i++) {
-    const link = connectors[i - 1];
-    const time = members[i];
-    const next = time.type === "event-complement-phrase" ? time : selectedEventPart(starts, time);
-    const group = phrase && next && extendSelectedTime(combineEvent ??= orderedRightOperands(EVENT_CONSTITUENT_PHRASE_RULE, context, "ordinal").combine, phrase, link, next);
-    if (!group) return;
-    phrase = group;
-  }
   // Without an explicit reference, the consuming Method can
   // discharge its own Duration. An overt Object binds first.
   const combineAdjacent = orderedRightOperands(adjacent, context, "ordinal").combine;
@@ -2148,10 +2163,8 @@ function preparedIngestion(context: HpsgClauseContext, starts: Inventory,
 /** A completed prepared consumer can receive an original marked Calendar
  * exclusion. The Hold is a distinct Action; neither its Day nor its
  * condition may be taken as an unqualified recipient Time. */
-function preparedCalendarRestriction(context: HpsgClauseContext, starts: Inventory,
-  transfer: NonNullable<ReturnType<typeof preparedTransfer>>, adjacent: HpsgPhraseRule<HpsgClauseContext>,
-  utterance: HpsgPhraseRule<HpsgClauseContext>) {
-  const stop = exactSourceTokenIndex(context.tokens, "ends", transfer.consumer.span.end) + 1;
+function selectedMarkedWeekdayHold(context: HpsgClauseContext, starts: Inventory, stop: number,
+  adjacent: HpsgPhraseRule<HpsgClauseContext>) {
   if (!stop || stop >= context.limit - 1) return;
   const edge = sole(starts[stop], sign => terminalDelimiter(sign) && !!sign.synsem.cont.coordinationMarker?.implicit);
   if (!edge) return;
@@ -2167,28 +2180,41 @@ function preparedCalendarRestriction(context: HpsgClauseContext, starts: Invento
   if (!day || !weekday) return;
   const closing = days.last < context.limit ? sole(starts[days.last], terminalDelimiter) : undefined;
   if ((closing?.span.end ?? days.last) !== context.limit) return;
-  const prepared = preparedIngestion(context, starts, transfer, adjacent, utterance, stop);
-  const before = prepared?.root.synsem.head.schedule;
-  if (!prepared || before?.when?.length !== 1 || !before.dayOfWeek?.length ||
-      before.dayOfWeek.indexOf(weekday) < 0) return;
   const calendar = orderedRightOperands(EVENT_CONSTITUENT_PHRASE_RULE, context, "ordinal").combine(days.governor, day);
   const selected = calendar && orderedRightOperands(adjacent, context, "ordinal").combine(hold, calendar);
   const attached = selected?.synsem.valence.instructionWithholding;
   if (!selected || attached?.length !== 1 ||
       selectedActionOrigin(attached[0].frame) !== selectedActionOrigin(held.frame)) return;
   const marked = compileDaughterPlan(markedAdjunctRule(), context).combine(edge, selected, undefined, "port");
+  if (marked) return { marked, closing, weekday, owner: selectedActionOrigin(held.frame) };
+}
+
+function applyPreparedWeekdayHold(context: HpsgClauseContext, source: HpsgSign,
+  hold: NonNullable<ReturnType<typeof selectedMarkedWeekdayHold>>, utterance: HpsgPhraseRule<HpsgClauseContext>) {
   const join = orderedRightOperands(utterance, context, "ordinal").combine;
-  const joined = marked && join(prepared.root, marked);
-  const result = joined && closing ? join(joined, closing) : joined;
+  const joined = join(source, hold.marked);
+  return joined && hold.closing ? join(joined, hold.closing) : joined;
+}
+
+function preparedCalendarRestriction(context: HpsgClauseContext, starts: Inventory,
+  transfer: NonNullable<ReturnType<typeof preparedTransfer>>, adjacent: HpsgPhraseRule<HpsgClauseContext>,
+  utterance: HpsgPhraseRule<HpsgClauseContext>) {
+  const stop = exactSourceTokenIndex(context.tokens, "ends", transfer.consumer.span.end) + 1;
+  const hold = selectedMarkedWeekdayHold(context, starts, stop, adjacent);
+  const prepared = hold && preparedIngestion(context, starts, transfer, adjacent, utterance, stop);
+  const before = prepared?.root.synsem.head.schedule;
+  if (!hold || !prepared || before?.when?.length !== 1 || !before.dayOfWeek?.length ||
+      before.dayOfWeek.indexOf(hold.weekday) < 0) return;
+  const result = applyPreparedWeekdayHold(context, prepared.root, hold, utterance);
   const u = result?.synsem.cont.utterance, actual = u?.members[0]?.synsem, binding = actual?.head.dose?.actionBinding;
   if (!result || result.warnings?.length || result.consumedTokenIndices.length !== context.limit ||
       !u || u.pending || u.members.length !== 1 || !actual || !binding?.administration ||
       binding.argument !== transfer.binding.argument || selectedActionOrigin(binding.frame) !== transfer.preparer ||
       selectedActionOrigin(binding.administration) !== transfer.consumer ||
       actual.cont.clinicalAdjunct?.excludedWeekdays?.length !== 1 ||
-      actual.cont.clinicalAdjunct.excludedWeekdays[0] !== weekday ||
+      actual.cont.clinicalAdjunct.excludedWeekdays[0] !== hold.weekday ||
       actual.valence.instructionActions?.length !== 3 ||
-      selectedActionOrigin(actual.valence.instructionActions[2]) !== selectedActionOrigin(held.frame)) return;
+      selectedActionOrigin(actual.valence.instructionActions[2]) !== hold.owner) return;
   return result;
 }
 
@@ -2382,6 +2408,33 @@ function adjacentTimedPreparedUse(context: HpsgClauseContext, starts: Inventory,
   if (ownsPreparedProcedure(root.synsem, receipt)) return root;
 }
 
+/** Keep the same original Event alternatives on the closed selected
+ * application Site, not as an independent schedule or additional dose. */
+function selectedPreparedApplicationChoice(context: HpsgClauseContext, starts: Inventory,
+  head: HpsgSign, owner: AdviceFrame, stop: number,
+  adjacent: HpsgPhraseRule<HpsgClauseContext>, plan: ProcedurePartners) {
+  const first = sole(starts[head.span.end], sign => sign.type === "event-complement-phrase" &&
+    sign.synsem.head.schedule?.when?.length === 1);
+  const operands = first && preparedEventOperands(context, starts, first, stop);
+  if (!operands || operands.kind !== "disjunction" || operands.members.length < 2) return;
+  const phrase = preparedEventPhrase(starts, operands);
+  const selection = phrase?.synsem.cont.eventSelections?.[0];
+  if (!phrase || !selection || selection.coordination !== "disjunction" || selection.representation !== "schedule" ||
+      selection.owner || selection.condition || !phrase.synsem.head.schedule?.eventAlternatives?.length) return;
+  const weekdays = phrase.span.end < stop
+    ? governedWeekdayOperand(context, starts, phrase.span.end, stop, adjacent) : undefined;
+  if (phrase.span.end < stop && !weekdays) return;
+  const local = plan.combine(head, phrase);
+  const result = local && (weekdays ? plan.combine(local, weekdays) : local);
+  if (!result || result.span.end !== stop || !ownsPreparedTiming(phrase, result.synsem) ||
+      weekdays && !ownsPreparedTiming(weekdays, result.synsem) ||
+      !result.synsem.cont.eventSelections?.some(event => event.owner && selectedActionOrigin(event.owner) === owner &&
+        event.coordination === selection.coordination && event.representation === selection.representation &&
+        event.start === selection.start && event.end === selection.end &&
+        event.daughters.length === selection.daughters.length)) return;
+  return result;
+}
+
 /** The complete local application takes its own Site and authored Time.
  * A closed support Action does not become the preparer's or the
  * application's site. The original reciprocal preparation equation
@@ -2389,7 +2442,8 @@ function adjacentTimedPreparedUse(context: HpsgClauseContext, starts: Inventory,
 export function preparedApplicationProduct(context: HpsgClauseContext, starts: Inventory,
   adjacent: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>,
   measuredAt: (start: number, end: number) => { end: number; assemble(): HpsgSign | undefined } | undefined) {
-  const closing = sole(starts[context.limit - 1], terminalDelimiter), stop = closing?.span.start ?? context.limit;
+  const closing = sole(starts[context.limit - 1], terminalDelimiter);
+  let stop = closing?.span.start ?? context.limit;
   const step = (at: number) => sole(starts[at], sign => {
     const { head, valence: v, cont, nonlocal } = sign.synsem, frame = v.instructionActions?.[0];
     return sign.type === "instruction-sign" && !!frame && v.instructionActions?.length === 1 &&
@@ -2430,12 +2484,19 @@ export function preparedApplicationProduct(context: HpsgClauseContext, starts: I
   const measured = ownAmount && measuredAt(start, stop);
   const site = ownAmount ? undefined : sole(starts[method.span.end], sign => !!sign.synsem.valence.site?.range);
   const useHead = site ? plan.combine(method, site) : undefined;
+  const cutoff = useHead ? exactSourceTokenIndex(context.tokens, "ends", consumer.span.end) + 1 : 0;
+  const hold = cutoff && cutoff < stop ? selectedMarkedWeekdayHold(context, starts, cutoff, adjacent) : undefined;
+  const signedChoice = hold && useHead &&
+    selectedPreparedApplicationChoice(context, starts, useHead, consumer, cutoff, adjacent, plan);
+  const events = signedChoice?.synsem.head.schedule?.eventAlternatives;
+  if (signedChoice) stop = cutoff;
   const times: HpsgSign[] = [];
   const calendar = useHead && useHead.span.end < stop
     ? selectedPreparedCalendarTime(context, starts, consumer, useHead.span.end, stop, adjacent) : undefined;
-  const use = measured?.end === stop ? measured.assemble() :
+  const use = signedChoice ?? (measured?.end === stop ? measured.assemble() :
     useHead ? calendar ? plan.combine(useHead, calendar.phrase) :
-      appendPreparedQualifiers(context, plan, starts, useHead, stop, times, undefined) : undefined;
+      selectedPreparedApplicationChoice(context, starts, useHead, consumer, stop, adjacent, plan) ??
+        appendPreparedQualifiers(context, plan, starts, useHead, stop, times, undefined) : undefined);
   if (!use || use.span.end !== stop || use.synsem.cont.utterance ||
       calendar && !ownsPreparedTiming(calendar.phrase, use.synsem)) return;
   const useEvidence = use, useMeaning = useEvidence.synsem;
@@ -2466,27 +2527,51 @@ export function preparedApplicationProduct(context: HpsgClauseContext, starts: I
   const leadOwner = lead && selectedActionOrigin(lead.synsem.valence.instructionActions![0]);
   const recipientDose = ownAmount ? useMeaning.head.dose : preparation.synsem.head.dose;
   const authoredSite = locus.site;
-  function owns(value: HpsgSynsem) {
+  function owns(value: HpsgSynsem, projected?: { when: readonly EventTiming[]; held?: AdviceFrame }) {
     const dose = value.head.dose, amount = dose?.actionBinding, actual = selectedSiteOwnerView(value.valence);
+    const actualSite = projected ? value.valence.site : actual.site;
+    const ownsSite = projected ? actualSite?.actionOwner && selectedActionOrigin(actualSite.actionOwner) === consumer : actual.ownerAtTail;
     const actions = value.valence.instructionActions;
-    if (!dose || !amount || !recipientDose || !actual.ownerAtTail || !actions ||
-        !equalStructuredValues(actual.site?.range, authoredSite.range) ||
-        !equalStructuredValues(actual.site?.coding, authoredSite.coding) ||
+    if (!dose || !amount || !recipientDose || !ownsSite || !actions ||
+        !equalStructuredValues(actualSite?.range, authoredSite.range) ||
+        !equalStructuredValues(actualSite?.coding, authoredSite.coding) ||
         dose.value !== recipientDose.value || dose.unit !== recipientDose.unit ||
-        (useMeaning.head.schedule ? !ownsPreparedTiming(useEvidence, value) : !!value.head.schedule) ||
-        actions.length !== support.length + (leadOwner ? 3 : 2)) return false;
+        (projected ? !equalStructuredValues(value.head.schedule?.when, projected.when) :
+          useMeaning.head.schedule ? !ownsPreparedTiming(useEvidence, value) : !!value.head.schedule) ||
+        actions.length !== support.length + (leadOwner ? 3 : 2) + (projected?.held ? 1 : 0)) return false;
     let pos = 0;
     if (leadOwner && selectedActionOrigin(actions[pos++]) !== leadOwner) return false;
     const prep = actions[pos++];
     if (selectedActionOrigin(prep) !== original || prep.args.indexOf(prepArgument) < 0) return false;
     for (const { action } of support) if (selectedActionOrigin(actions[pos++]) !== action) return false;
     if (selectedActionOrigin(actions[pos]) !== consumer ||
-        calendar && actions[pos].args.indexOf(calendar.selected) < 0) return false;
+        calendar && actions[pos].args.indexOf(calendar.selected) < 0 ||
+        projected?.held && selectedActionOrigin(actions[pos + 1]) !== projected.held) return false;
     return ownAmount ? !amount.preparation && selectedActionOrigin(amount.frame) === consumer &&
       amount.argument === useMeaning.head.dose?.actionBinding?.argument :
       !!amount.administration && amount.argument === prepArgument && selectedActionOrigin(amount.administration) === consumer;
   }
   if (!owns(root.synsem)) return;
+  if (signedChoice && hold && events) {
+    const result = applyPreparedWeekdayHold(context, root, hold, utterance);
+    const u = result?.synsem.cont.utterance, branches = new Set<string>();
+    if (!result || result.warnings?.length || result.consumedTokenIndices.length !== context.limit ||
+        !u || u.pending || u.members.length !== events.length) return;
+    const group = u.members[0].choice?.groupId;
+    let selected = false;
+    for (let i = 0; i < events.length; i++) {
+      const when = events[i].when, member = u.members[i], choice = member.choice;
+      const excluded = member.synsem.cont.clinicalAdjunct?.excludedWeekdays;
+      const bound = !!excluded?.length;
+      if (!when || !group || !choice || choice.nested || choice.groupId !== group || branches.has(choice.branchId) ||
+          !owns(member.synsem, { when, held: bound ? hold.owner : undefined }) ||
+          bound && (selected || excluded.length !== 1 || excluded[0] !== hold.weekday)) return;
+      if (bound) selected = true;
+      branches.add(choice.branchId);
+    }
+    if (selected) return result;
+    return;
+  }
   if (!closing) return root;
   const finished = orderedRightOperands(utterance, context, "port").combine(root, closing);
   const members = finished?.synsem.cont.utterance;

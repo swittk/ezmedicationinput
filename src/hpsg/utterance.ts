@@ -20304,6 +20304,35 @@ function sameMeasuredChoiceSubject(
     source.head.dose?.actionBinding?.argument === subject.amount &&
     measuredAdministrationOwner(source) === subject.owner;
 }
+/** Opposite views of one authored Event choice keep one selected Amount.
+ * A named weekday prohibition can pick one of those views even when the
+ * standing choice has no weekday list of its own. */
+function projectedEventChoice(
+  value: HpsgUtterance, first: number, last: number, target: SelectedCalendarTarget, adjunct: HpsgSign
+): boolean {
+  if (first >= last || value.pending || adjunct.type !== "utterance-adjunct-phrase" ||
+      !target.when?.length || target.timeOfDay?.length || target.clockLimit || target.clockWindow ||
+      target.incompleteClockWindow || target.offset !== undefined || target.offsetMin !== undefined ||
+      target.offsetMax !== undefined || !singleClockTargetDomain(target) || target.hasUnconsumedSource ||
+      target.durationBounded || target.members || target.quantifier || target.condition || target.allocationUnresolved) return false;
+  const initial = value.members[first], subject = measuredChoiceSubject(initial);
+  const event = subject && initial.synsem.cont.eventSelections?.find(candidate =>
+    candidate.representation === "schedule" && candidate.owner &&
+    selectedActionOrigin(candidate.owner) === subject.owner && eventChoiceGroup(candidate) === subject.group);
+  if (!subject || !event) return false;
+  const branches = new Set<string>();
+  for (let i = first; i <= last; i++) {
+    const member = value.members[i], choice = member.choice, time = member.synsem.head.schedule;
+    if (!choice || choice.nested || branches.has(choice.branchId) || member.phase !== initial.phase ||
+        !sameMeasuredChoiceSubject(subject, member) || time?.when?.length !== 1 ||
+        time.timeOfDay?.length || time.dayOfWeek?.length || time.eventAlternatives?.length ||
+        !member.synsem.cont.eventSelections?.some(candidate => candidate.source === event.source &&
+          candidate.representation === "schedule" && candidate.owner &&
+          selectedActionOrigin(candidate.owner) === subject.owner)) return false;
+    branches.add(choice.branchId);
+  }
+  return true;
+}
 function sharedChoiceClockStops(members: readonly HpsgUtteranceMember[], edge: number): HpsgClockDaughter[] | undefined {
   const last = members[edge], subject = measuredChoiceSubject(last);
   if (!subject || last.choice?.nested) return;
@@ -20864,14 +20893,17 @@ function extendCore(
   if (choice && !choice.nested && selectedDay && selectedDay.excludedWeekdays?.length &&
       !selectedDay.dose && !selectedDay.site &&
       (singleAction || distribute && conditionalTargets && conditional?.withholding?.frames.length === 1)) {
+    const projected = singleAction && !conditionalTargets &&
+      !edgeMember.synsem.head.schedule?.dayOfWeek?.length &&
+      projectedEventChoice(value, domainStart, domainEnd, selectedDay, adjunct);
     let match: number | undefined;
     for (let i = domainStart; i <= domainEnd; i++) {
       const item = value.members[i];
       if (item.phase !== phase) continue;
-      if (item.choice?.groupId !== choice.groupId || !item.synsem.head.schedule?.dayOfWeek?.length ||
+      if (item.choice?.groupId !== choice.groupId || (!projected && !item.synsem.head.schedule?.dayOfWeek?.length) ||
           !item.synsem.head.dose || item.choice.nested) { match = undefined; break; }
       if (!eventCalendarTargetMatches(selectedDay, item, false, adjunct.synsem)) {
-        if (!deferredWeekdayTarget(item, selectedDay)) continue;
+        if (projected || !deferredWeekdayTarget(item, selectedDay)) continue;
         deferredPosition = true;
       }
       if (match !== undefined) { match = undefined; break; }
