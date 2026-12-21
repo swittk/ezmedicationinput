@@ -210,6 +210,28 @@ export function independentNestedProcedureEvent(s: HpsgSynsem) {
   return event;
 }
 
+/** A finite directive's own governed Activities can be closed in its lexical
+ * row rather than composed from separate Event daughters. Read the spans
+ * and roles actually selected by the registered head in either case. */
+export function closedGovernedActivitySeries(synsem: HpsgSynsem): AdviceFrame | undefined {
+  const { head, valence } = synsem, frames = valence.instructionActions, directive = valence.instructionDirectives?.[0];
+  if (frames?.length !== 1 || !directive || valence.instructionDirectives?.length !== 1 ||
+      directive.frame !== frames[0] || directive.dependent || directive.activityForm === "nonfinite" ||
+      head.method || head.dose || head.schedule || head.route || valence.prn || valence.site ||
+      valence.instructionReferences?.length || synsem.nonlocal?.scopeRequirements?.length) return;
+  const frame = frames[0];
+  if (frame.args.length < 2 || frame.force !== AdviceForce.Sequence || frame.polarity || frame.modality ||
+      !selectedLexicalActionDefinition(frame)?.procedural) return;
+  let end = directive.head.end;
+  for (const arg of frame.args) {
+    if (arg.role !== AdviceArgumentRole.Activity || !arg.relation || !arg.span ||
+        arg.span.start < end || arg.span.end <= arg.span.start ||
+        arg.medicationReferenceI18n || arg.administrationSiteReference) return;
+    end = arg.span.end;
+  }
+  if (end === frame.span.end) return frame;
+}
+
 /** Check the original Event/Action owners; a local procedure remains
  * independent across an authored delimiter, not a medication or scope donor. */
 export function closedIndependentProcedure(sign: HpsgSign, independent?: HpsgClauseContext, offset = 0): boolean {
@@ -300,6 +322,15 @@ export function closedIndependentProcedure(sign: HpsgSign, independent?: HpsgCla
     }
     return scoped || frames[0].span.start === sign.tokens[offset]?.sourceStart &&
       frames[frames.length - 1].span.end === sign.tokens[sign.tokens.length - 1].sourceEnd;
+  }
+  // A projection of the lexical head still owes its Activities. Only the
+  // complete original row, with no external scope, closes this port.
+  if (!cont.condition && !cont.guard && !cont.utterance && !cont.clinicalAdjunct && !cont.eventSelections?.length &&
+      !valence.instructionCondition && !valence.instructionConditionAntecedents?.length && !sign.warnings?.length) {
+    const direct = closedGovernedActivitySeries(sign.synsem);
+    if (direct && direct.span.start === sign.tokens[offset]?.sourceStart &&
+        direct.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
+        closedOperand(sign) && selectedDirectiveClosure(sign).closed) return true;
   }
   const localAmount = head.dose?.actionBinding;
   if (frames?.length !== 1 || head.dose && (!localAmount?.preparation || localAmount.administration) || head.method?.headClass === "administration" ||

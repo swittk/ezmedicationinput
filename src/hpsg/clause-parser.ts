@@ -5,7 +5,7 @@ import { lexicalCompanionTime } from "./schedule-recurrence";
 import { selectedMaterialNominal } from "./nominal-coordination";
 import { associativeArgumentFrontiers, closedArgumentConstituents, closedEventCoordination, witnessedPositionArgument,
   witnessedSiteArgument, witnessedSelectedEventArgument, selectedSiteOperands } from "./associative-operand-domains";
-import { closedIndependentProcedure, unmeasuredProcedureRecipient } from "./operand-closure";
+import { closedGovernedActivitySeries, closedIndependentProcedure, unmeasuredProcedureRecipient } from "./operand-closure";
 import {
   selectedActionOrigin, selectedActionPredecessor, selectedActionDescendsFrom
 } from "../action-origin";
@@ -125,7 +125,7 @@ import {
   conditionLexicalRule, crossesGuardedAction,
   selectedWithholdingDaughter, completeWithholdingCalendar, postposedLimitWeekday
 } from "./rules/condition-rules";
-import { actionValencesEndingAtHead, framesStartingAt, prepareInstructionCandidates, terminalPreparedUse } from "./procedural-context";
+import { actionValencesEndingAtHead, actionValencesEndingAtSource, framesStartingAt, prepareInstructionCandidates, terminalPreparedUse } from "./procedural-context";
 import { bareSiteLexicalRule, siteLexicalRule } from "./rules/site-rules";
 import {
   connectorLexicalRule,
@@ -17788,6 +17788,8 @@ function witnessedLocalIndicatedRepeat(context: HpsgClauseContext, starts: Lexic
 }
 
 function groundedSentenceProductDomains(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  let signedPlan: ReturnType<typeof orderedRightOperands<HpsgClauseContext>> | undefined;
+  const localSignedPlan = () => signedPlan ??= orderedRightOperands(UNIFY_ADJACENT, context, "port");
   const attachedAnnexes = new Map<HpsgSign, Annex>();
   const sharedInstructions = new Map<number, HpsgSign>();
   let eventOperands: ReturnType<typeof orderedRightOperands<HpsgClauseContext>> | undefined;
@@ -17989,7 +17991,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     | { readonly kind: "course"; readonly duration: TextRange }
     | { readonly kind: "guarded-advice"; readonly predicate: CanonicalInstructionCondition; readonly owner: AdviceFrame };
   type Annex = { readonly source: HpsgSign; readonly marked: HpsgSign; readonly observation: AnnexObservation;
-    readonly eventArgument?: HpsgSign };
+    readonly eventArgument?: HpsgSign; readonly alternatives?: Annex[] };
   type Scope = { start: number; end: number; link?: HpsgSign; proof?: HpsgSign;
     annex?: Annex; signed?: LocalSignedScope; timedDose?: boolean;
     guarded?: GuardedSignedScope };
@@ -18046,6 +18048,22 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     }
     const shared = sharedInstructions.get(start);
     if (shared && (shared.span.end !== end || !admit(shared, shared))) return;
+    // The guard and its selected finite Action can both be original phrases,
+    // not lexical rows. Preserve every actual local proof (including a
+    // competing PRN reading) for the native rank instead of selecting one.
+    let competing: Annex[] | undefined, conflictingScope = false;
+    if (end > start && starts[start]?.some(({ sign }) => sign && scopePredicateConstraint(sign)?.localPredicate) &&
+        actionValencesEndingAtSource(context, context.tokens[end - 1].sourceEnd).some(row =>
+          row.definition?.procedural && row.frame.args.length > 1 && row.frame.args[0].role === AdviceArgumentRole.Activity)) {
+      visitSelectedLocalScopes(starts, start, end, localSignedPlan, proof => {
+        if (!proof || proof.span.end !== end || !closedGovernedActivitySeries(proof.synsem)) return;
+        const candidate = detachedAnnex(marker, proof);
+        if (!candidate || found && !sameAnnex(found.observation, candidate.observation)) { conflictingScope = true; return; }
+        if (!found) found = candidate;
+        else (competing ??= []).push(candidate);
+      });
+      if (conflictingScope) return;
+    }
     // A Method and its original Manner can close over one coordinated
     // argument. Ask the existing productions for every daughter; ambiguous
     // or open competitors stay with the local chart.
@@ -18091,7 +18109,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
         }
       }
     }
-    return found;
+    return competing && found ? { ...found, alternatives: competing } : found;
   }
   let choiceBounds: { interior: Int32Array; frontier: Int32Array; closed: Uint8Array } | undefined;
   const adjustments = new Map<number, LocalAdjustmentGround>();
@@ -18124,8 +18142,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   }
   let start = 0, hasProduct = false, hasSigned = false;
   let reservedSigned = false, hasGuardedSigned = false;
-  let signedPlan: ReturnType<typeof orderedRightOperands<HpsgClauseContext>> | undefined;
-  const localSignedPlan = () => signedPlan ??= orderedRightOperands(UNIFY_ADJACENT, context, "port");
+
   for (let i = 0; i <= cuts.length; i++) {
     const cut = cuts[i], end = cut?.span.start ?? terminal?.span.start ?? context.limit;
     // A locally closed adjunct is not an independent root. Prove its
@@ -18868,16 +18885,27 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
         inventory = rows;
       }
       const marked = new Map<HpsgSign, Annex>(), annexCandidates = new Map<HpsgSign, Annex>();
+      let annexRows: Array<readonly { sign?: HpsgSign }[] | undefined> | undefined;
       if (dependentStarts.size) for (let i = 1; i < scopes.length; i++) {
         const scope = scopes[i], annex = scope.annex;
         if (!annex) continue;
+        if (annex.alternatives) {
+          annexRows ??= inventory.slice();
+          const row = [...(annexRows[scope.start] ?? [])];
+          for (const candidate of annex.alternatives) {
+            row.push({ sign: candidate.source });
+            annexCandidates.set(candidate.source, candidate);
+          }
+          annexRows[scope.start] = row;
+          inventory = annexRows;
+        }
         marked.set(annex.marked, annex);
         annexCandidates.set(annex.source, annex);
         const marker = scopes[i - 1].link!;
         for (const { sign } of inventory[scope.start] ?? []) {
           if (!sign || sign.span.end !== scope.end || sign === annex.source ||
               sign.consumedTokenIndices.length !== scope.end - scope.start) continue;
-          const candidate = detachedAnnex(marker, sign);
+          const candidate = annexCandidates.get(sign) ?? detachedAnnex(marker, sign);
           if (!candidate || !sameAnnex(annex.observation, candidate.observation)) return;
           marked.set(candidate.marked, candidate);
           annexCandidates.set(sign, candidate);
