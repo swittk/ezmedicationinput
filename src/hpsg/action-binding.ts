@@ -43,6 +43,21 @@ export function permissiveAction(action: AdviceFrame): boolean {
   }
 }
 
+/** This Action's sole qualifier is WITH the meal; an optional direct
+ * Object refers to the same medicine, not to a separately selected drug,
+ * procedure Site, material, opaque Object or another timing. */
+export function sameMedicationMeal(action: AdviceFrame): boolean {
+  if (action.predicate.semanticClass !== "administration" || !action.args.length || action.args.length > 2) return false;
+  let meal = false;
+  for (const argument of action.args) {
+    if (argument.role === AdviceArgumentRole.Object && registeredMedicationMaterialReference(argument)) continue;
+    if (meal || argument.role !== AdviceArgumentRole.Time || argument.relation !== AdviceRelation.With ||
+        argumentEventTiming(argument) !== EventTiming.Meal) return false;
+    meal = true;
+  }
+  return meal;
+}
+
 /** A procedure can close on its own clock, registered Event or selected object
  * duration. Both chart receivers use the original frame, not its wording. */
 export function closedProcedureTimeFrame(action: AdviceFrame, options?: ParseOptions): boolean {

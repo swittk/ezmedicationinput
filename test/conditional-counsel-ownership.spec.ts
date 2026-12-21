@@ -47,3 +47,23 @@ it.each([
     expect(rows[1].amounts?.[0]?.quantity?.value).toBe(quantity);
   }
 });
+
+it.each([
+  ["If dizzy may rinse the mouth.", "rinse"],
+  ["If dizzy may rinse with water.", "rinse"],
+  ["If dizzy may take an apple with food.", "take"],
+  ["If nausea, should take with food.", "take"],
+  ["ถ้าคลื่นไส้ อาจบ้วนปาก.", "rinse_mouth"]
+])("keeps an independent procedure, non-medication object or recommendation on its own row: %s", (advice, action) => {
+  for (const input of views("Take 1 tablet at 09:00 daily. " + advice)) {
+    const rows = importCanonicalCourse(input).stages[0].administrations;
+    expect(rows).toHaveLength(2);
+    expect(rows[0].predicate).toBeUndefined();
+    expect(rows[0].amounts?.[0]?.quantity?.value).toBe(1);
+    expect(rows[0].schedule?.recurrence?.clocks).toEqual(["09:00:00"]);
+    expect(rows[1].amounts?.length ?? 0).toBe(0);
+    expect(rows[1].schedule).toBeUndefined();
+    const graph = rows[1].syntax?.instructionGraph, edge = graph?.relations?.find(r => r.kind === "if");
+    expect(edge?.toActionIndex === undefined ? undefined : graph?.actions[edge.toActionIndex]?.predicate.lemma).toBe(action);
+  }
+});

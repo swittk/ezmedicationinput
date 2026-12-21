@@ -30,7 +30,7 @@ import { boundProcedureAdvice, mannerBeforeSelectedSite, inheritsLocalProcedureS
 import { JoinedVector, SourceCursor, sourceLast, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } from "./evidence-history";
-import { closedProcedureTimeFrame, selectedMaterialAdvice, standaloneWarningArguments, localSignedMeasure, applicationSupportDaughters, inheritedOrderedEvents, selectedSiteOwnerView, appendIndependentSiteOwnerViews, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, typedMeasuredSiteArgument, type SelectedSiteOwnerView } from "./action-binding";
+import { sameMedicationMeal, permissiveAction, closedProcedureTimeFrame, selectedMaterialAdvice, standaloneWarningArguments, localSignedMeasure, applicationSupportDaughters, inheritedOrderedEvents, selectedSiteOwnerView, appendIndependentSiteOwnerViews, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, typedMeasuredSiteArgument, type SelectedSiteOwnerView } from "./action-binding";
 import { selectedMaterialNominal } from "./nominal-coordination";
 import { medicationLimit } from "./condition-source";
 import { signedAdministrationClocks } from "./signed-clock-support";
@@ -2298,6 +2298,15 @@ function selectedAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bo
   if (slot === AdjunctSlot.Sequence && selected && !sequenceAdvice(selected)) return;
   return selected || undefined;
 }
+/** A permission can qualify this medicine, but a separately commanded
+ * procedure or a recommended schedule retains its own conditional row. */
+function recipientPermission(sign: HpsgSign, action: AdviceFrame): boolean {
+  if (!permissiveAction(action)) return false;
+  if (sameMedicationMeal(action)) return true;
+  return scopedSafetyInstruction(sign) && action.args.length > 0 &&
+    action.args.every(arg => arg.role === AdviceArgumentRole.Material && selectedMaterialNominal(arg));
+}
+
 /** A selected, closed Scope whose consequent is advice, not an
  * administration or an open withholding target. The actual caution stays
  * on the advice Action after joining an adjacent medication. */
@@ -2329,8 +2338,7 @@ export function scopedAdviceAttachment(sign: HpsgSign, context?: HpsgClauseConte
     // its own material can qualify an existing dose. A different measured,
     // timed, PRN or withholding action cannot use this recipient.
     if (actions.length === 1 && action.modality && !action.polarity && !scope.clinicalGuard && !scope.prnReading &&
-        (standaloneModalPredicate(action) || scopedSafetyInstruction(sign) &&
-          action.args.length && action.args.every(selectedMaterialNominal))) return "recipient";
+        recipientPermission(sign, action)) return "recipient";
     if (action.predicate.semanticClass === "administration" &&
         !literalAdvice && !(procedure && selectedActionOwnsMethod(action, procedure)) ||
         action.polarity || action.modality ||
