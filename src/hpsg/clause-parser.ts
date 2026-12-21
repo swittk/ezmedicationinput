@@ -23861,6 +23861,25 @@ function adjacentPreparedUseDaughters(context: HpsgClauseContext, left: HpsgSign
     selectedActionOrigin(action) === proof.recipient && selectedActionOwnsMethod(action, method);
 }
 
+/** The actual Amount and elapsed Duration of one selected procedure. */
+function measuredProcedureElapsed(sign: HpsgSign): AdviceArgument | undefined {
+  const { head, valence } = sign.synsem;
+  const binding = head.dose?.actionBinding, owner = valence.instructionActions;
+  if (!binding || head.dose?.defaulted || head.dose?.unresolvedAmount || owner?.length !== 1 ||
+      owner[0].polarity || owner[0].modality ||
+      selectedActionOccurrences(owner).current(binding.administration ?? binding.frame) !== owner[0]) return;
+  return selectedActionLocalDuration(owner[0]);
+}
+
+/** Deliver the original postposed guard's PRN alternative while the
+ * measured procedure still has its own Amount and cadence. The registered
+ * unifier selects the scope and keeps any following procedure step separate. */
+function ownsAdjacentProcedureIndication(left: HpsgSign, right: HpsgSign): boolean {
+  const guard = right.type === "medication-guard-phrase" && right.synsem.valence.instructionCondition;
+  return !!guard && !!guard.prnReading && !left.synsem.valence.prn && !!left.synsem.head.schedule?.frequency &&
+    !!measuredProcedureElapsed(left);
+}
+
 /** Publish the actual head with its intervening complement so the
  * elapsed-complement rule can receive its own Duration nominal. */
 function ownsAdjacentElapsedComplement(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign): boolean {
@@ -23876,6 +23895,10 @@ function ownsAdjacentElapsedComplement(context: HpsgClauseContext, left: HpsgSig
     return !!owner && !!elapsed?.quantity && elapsed.span?.start === nextStart &&
       elapsed.span.end <= owner.span.end && selectsProcedureSiteArgument(owner, site);
   }
+  // A completed measured Duration can also precede the authored cadence.
+  // Deliver that exact head before the local Event or guard consumes it.
+  if (schedule?.frequency && right.synsem.valence.temporal?.independentFrequency && !left.synsem.head.schedule &&
+      measuredProcedureElapsed(left)?.span?.end === left.tokens[left.tokens.length - 1].sourceEnd) return true;
   const owner = adjacentMeasuredAction(left);
   if (!owner || owner.span.end <= nextStart) return false;
   for (const argument of owner.args) {
@@ -24217,7 +24240,7 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
         return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
       if (selectedCourseEventDaughters(context, left, right))
         return registeredNativeDaughter(courseEventReceiver(right), context, left, right, acceptMother);
-      if (selectedRepeatDaughter(context, left, right))
+      if (selectedRepeatDaughter(context, left, right) || ownsAdjacentProcedureIndication(left, right))
         return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
       // The two material receipts select the same original unifier.
       // Unlike the Course case above, neither changes its receiving ports.
