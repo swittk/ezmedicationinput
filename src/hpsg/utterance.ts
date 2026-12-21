@@ -27677,7 +27677,7 @@ function sequencedDirectiveSource(active: HpsgActiveConstraint | undefined,
   if (source?.sequencedDirective === "trailing" && left.stage === "scalar-source" && left.source.selectedMediumCadence &&
       (right.stage === "implicit-then-marker" || right.stage === "implicit-delimiter")) return source;
   if (source?.sequencedDirective === "leading-procedure")
-    return right.stage === "scalar-source" && right.source.selectedMediumCadence &&
+    return right.stage === "scalar-source" && (right.source.selectedMediumCadence || right.source.authoredProcedureWindow) &&
       (left.stage === "sequence-marker" || left.stage === "implicit-then-marker" || left.stage === "implicit-delimiter") ? source : undefined;
   if (!source?.sequencedDirective || source.sequencedDirective === "trailing" || right.stage !== "scalar-source") return;
   if (source.sequencedDirective !== "explicit")

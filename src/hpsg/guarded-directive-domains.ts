@@ -11,7 +11,7 @@ import { LexKind } from "../lexer/token-types";
 import { ProhibitionSlot } from "./signature";
 import { initialConditionTarget, medicationLimit, conditionCanCloseMarker, plainScopeTarget } from "./condition-source";
 import { literalPortKey } from "./port-key";
-import { isSelectedProductPurpose, selectedActionOrigin } from "../action-origin";
+import { isSelectedAuthoredClockWindow, isSelectedProductPurpose, selectedActionOrigin } from "../action-origin";
 import { isClockTimeArgument, isWeekdayTimeArgument } from "../action-complements";
 import { plainClinicalNumberAt } from "./quantity-lexicon";
 import { exactSourceTokenIndex } from "./source-ranges";
@@ -1567,6 +1567,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly locatedMeasuredMedium?: TextRange;
   readonly sequencedDirective?: "explicit" | "guarded" | "guarded-coordination" | "leading-procedure" | "trailing";
   readonly selectedMediumCadence?: true;
+  readonly authoredProcedureWindow?: true;
   /** Source of the original independently coded qualitative Amount, never a procedure's measured medium. */
   readonly qualitativeDoseInstruction?: AdviceFrame["span"];
   readonly administrationMeasure?: "local" | "marked" | "trailing-marker" | "unheaded-amount";
@@ -5310,6 +5311,10 @@ function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions, conte
   const frame = valence.instructionActions?.[0], directive = valence.instructionDirectives?.[0];
   const sequence = frame?.force === AdviceForce.Sequence && frame.predicate.semanticClass !== "administration";
   const followUp = sequence && isFollowUpAction(frame);
+  // An undosed procedure can select this closed window even when the same
+  // lexical definition also offers a different measured administration.
+  const localClockWindow = sequence && !followUp && frame.args.length === 1 &&
+    isSelectedAuthoredClockWindow(frame.args[0]) && frame.args[0].span?.end === frame.span.end;
   // A condition-capable verb can select a non-medication object instead.
   // Its registered medication effect stays unavailable absent its actual
   // withholding valence. Ordinary procedure Actions keep their existing port.
@@ -5329,7 +5334,7 @@ function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions, conte
     ? independentNominalDirective(sign.synsem, options) : undefined;
   const locatedMeasuredMedium = sequence && selectedLocatedMaterialProcedure(sign.synsem, frame);
   const independent = !!lexicalWarning || !!(sequence && !followUp &&
-    (locatedMeasuredMedium || localProcedure || frameActionDefinition(frame, options)?.argumentParserConfig?.medicationConditionEffect ||
+    (locatedMeasuredMedium || localProcedure || localClockWindow || frameActionDefinition(frame, options)?.argumentParserConfig?.medicationConditionEffect ||
       // A measured Duration keeps a material procedure in its sequence
       // so that it can still receive the next authored Action.
       selectedMaterialAdvice(sign.synsem, frame, options) &&
@@ -5381,6 +5386,10 @@ function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions, conte
     const key = advice.key + "|brief-physical-retention";
     return { ...advice, briefPhysicalRetention: true, key, countFreeKey: key };
   }
+  if (localClockWindow) {
+    const closed = procedureCadenceState(advice, "bound", LocalProcedureCalendar.Clock);
+    return retainAuthoredProcedureWindow(closed);
+  }
   const owner = localProcedure ?? independentNominalDirective(sign.synsem, options);
   if (!owner) {
     // The registered instruction selected a qualitative Amount, not a
@@ -5415,6 +5424,11 @@ function retainDeclaredSafetyScope(value: ScalarUnificationConstraint, declared:
   if (!declared || value.declaredSafetyScope) return value;
   const key = value.key + "|safety-scope";
   return { ...value, declaredSafetyScope: true, key, countFreeKey: key };
+}
+
+function retainAuthoredProcedureWindow(value: ScalarUnificationConstraint): ScalarUnificationConstraint {
+  const key = value.key + "|procedure-window";
+  return { ...value, authoredProcedureWindow: true, key, countFreeKey: key };
 }
 
 function retainRegisteredFollowUp<T extends ScalarUnificationConstraint>(value: T, followUp: boolean): T {
@@ -9189,7 +9203,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             (plain ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : marked ? DirectiveConjunctRight : 0),
           right: qualitativePort | signedClock | (state.postposedMedicationAdvice === "bound" ? 32 : 0) | (nestedWithholdingTarget(state) ? NativeScopeRole : 0) | (guardedMeasuredAlternative(state) ? DirectiveMarkerFromRight : 0) |
             (state.signedAlternative === "connector" ? DirectiveMarkerFromLeft : 0) | (state.positionedWithholdTarget && !state.measuredWithholdTarget ||
-              state.kind === "scalar-unification" && admissibleFrontedCalendarAction(state) ? SignedTimeScopeRole : 0) | (state.selectedMediumCadence || markedSafetyOperand(state) || guardedSequel ? SequenceMarker : 0) | (state.sequencedDirective && state.sequencedDirective !== "trailing" ? ScheduledDirectiveRecipient | RepeatModifier : 0) | (markedAdvice ? 32 : 0) | scalar | sparse.right | (closedSignedConsequent(state) || guardedSequel || state.calendarHold === "direct-target" ? ScheduledDirectiveRecipient : 0) | (state.kind === "scalar-unification" && (receivesSharedSignedClock(state) || receivesProhibitionModifier(state) &&
+              state.kind === "scalar-unification" && admissibleFrontedCalendarAction(state) ? SignedTimeScopeRole : 0) | (state.selectedMediumCadence || state.authoredProcedureWindow || markedSafetyOperand(state) || guardedSequel ? SequenceMarker : 0) | (state.sequencedDirective && state.sequencedDirective !== "trailing" ? ScheduledDirectiveRecipient | RepeatModifier : 0) | (markedAdvice ? 32 : 0) | scalar | sparse.right | (closedSignedConsequent(state) || guardedSequel || state.calendarHold === "direct-target" ? ScheduledDirectiveRecipient : 0) | (state.kind === "scalar-unification" && (receivesSharedSignedClock(state) || receivesProhibitionModifier(state) &&
             !((state.measuredProhibition ?? 0) & ProhibitionSlot.Time)) ? SignedTimeScopeRole : 0) | (independentMeasuredRecipient(state) || locatedBareMeasuredRecipient(state) ? MeasuredSuccessor : 0) | (state.administrationMeasure === "local" || boundProcedureAdvice(state) ||
             state.briefPhysicalRetention && state.type === "instruction-sign" ? LocalMeasureDelimiter : 0) | (state.signedAlternative === "connector" ? SignedAlternativeMarkerRole :
             state.kind === "scalar-unification" && signedAlternativePeer(state) ? SignedAlternativePeerRole : 0) |
@@ -9535,9 +9549,11 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
 
       const qualitative = b.kind === "scalar-unification" && !(b.traits & SIGN_TRAIT_BITS.marked) && measureDelimiter?.implicit && !measureDelimiter.coordinates
         ? b.qualitativeDoseInstruction : undefined;
+      const localWindow = b.kind === "scalar-unification" && b.authoredProcedureWindow &&
+        measureDelimiter?.implicit && !measureDelimiter.coordinates && afterSentenceBoundary(context, _split);
       const existingSequence = measureDelimiter?.relation === AdviceRelation.Then &&
         (b.kind === "scalar-unification" || b.kind === "guarded-scalar") &&
-        (!measureDelimiter.implicit && markedSafetyOperand(b) || b.selectedMediumCadence || guardedSequenceAdvice(b));
+        (!measureDelimiter.implicit && markedSafetyOperand(b) || b.selectedMediumCadence || localWindow || guardedSequenceAdvice(b));
       if (measureDelimiter?.relation === AdviceRelation.Then &&
           (b.kind === "scalar-unification" || b.kind === "guarded-scalar") && (qualitative || existingSequence)) {
         const mark = selectSchema(measureDelimiter.traits, b.traits);
@@ -9547,7 +9563,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         // Keep the marker's registered operation: coordinating two complete
         // Actions is not the same construction as a procedural sequence.
         const sequencedDirective: NonNullable<ScalarUnificationConstraint["sequencedDirective"]> =
-          b.selectedMediumCadence ? "leading-procedure" : !guardedSequenceAdvice(b) ? "explicit" : measureDelimiter.coordinates ? "guarded-coordination" : "guarded";
+          (b.selectedMediumCadence || localWindow) ? "leading-procedure" : !guardedSequenceAdvice(b) ? "explicit" : measureDelimiter.coordinates ? "guarded-coordination" : "guarded";
         const key = body.key + (existingSequence ? "|sequenced-directive:" + sequencedDirective : "");
         // A local Rinse selects its own medium and cadence; the standalone
         // qualitative instruction selects an Amount with no measure. Carry

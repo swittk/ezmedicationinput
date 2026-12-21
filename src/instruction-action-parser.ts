@@ -1,5 +1,5 @@
 import { selectedSymptomOnset } from "./hpsg/symptom-onset-lexicon";
-import { isSelectedProductPurpose, selectProductPurpose } from "./action-origin";
+import { isSelectedProductPurpose, selectProductPurpose, selectAuthoredClockWindow } from "./action-origin";
 import { argumentPresentation, type ArgumentPresentation, type PresentationArgument } from "./hpsg/argument-presentation";
 import {
   clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, mapIntervalUnit
@@ -4633,9 +4633,10 @@ function boundedClockDoseNominal(
   const clockArgument = (interval: NonNullable<ReturnType<typeof framedClockRangeAt>>, at: number): AdviceArgument => {
     const label = (clock: typeof interval.left) => clock.secondsSpecified ? clock.value : clock.value.slice(0, 5);
     const low = label(interval.left), high = label(interval.right);
-    return { role: AdviceArgumentRole.Time, authoredPhrase: true,
+    const argument: AdviceArgument = { role: AdviceArgumentRole.Time, authoredPhrase: true,
       normalized: low + "–" + high, text: sourceFor(parts, at, interval.end, input),
       i18n: clockIntervalLabels(low, high), span: rangeFor(parts, at, interval.end, offset) };
+    return procedure ? selectAuthoredClockWindow(argument) : argument;
   };
   const timeAt = (at: number, firstClock = at) => {
     const pending = incompleteClockRangeAt({ tokens: parts, limit, options }, at);

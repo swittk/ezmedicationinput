@@ -25,6 +25,17 @@ export function isSelectedProductPurpose(argument: AdviceArgument): boolean {
   return productPurposes.has(argument);
 }
 
+/** Original complete interval chosen by the lexical Action, not a
+ * range recovered from displayed Time text. */
+const authoredClockWindows = new WeakSet<AdviceArgument>();
+export function selectAuthoredClockWindow(argument: AdviceArgument): AdviceArgument {
+  authoredClockWindows.add(argument);
+  return argument;
+}
+export function isSelectedAuthoredClockWindow(argument: AdviceArgument): boolean {
+  return authoredClockWindows.has(argument);
+}
+
 export function selectedActionOrigin(frame: AdviceFrame): AdviceFrame {
   return bindings.get(frame)?.origin ?? frame;
 }
