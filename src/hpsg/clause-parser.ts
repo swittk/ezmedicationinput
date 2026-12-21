@@ -5,7 +5,7 @@ import { lexicalCompanionTime } from "./schedule-recurrence";
 import { selectedMaterialNominal } from "./nominal-coordination";
 import { associativeArgumentFrontiers, closedArgumentConstituents, closedEventCoordination, witnessedPositionArgument,
   witnessedSiteArgument, witnessedSelectedEventArgument } from "./associative-operand-domains";
-import { unmeasuredProcedureRecipient } from "./operand-closure";
+import { closedIndependentProcedure, unmeasuredProcedureRecipient } from "./operand-closure";
 import {
   selectedActionOrigin, selectedActionPredecessor, selectedActionDescendsFrom
 } from "../action-origin";
@@ -14897,12 +14897,16 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
   offer: (sign: HpsgSign) => void) {
   const { limit } = context;
   const marks: (HpsgSign | undefined)[] = [], leaves: HpsgSign[] = [], owners: AdviceFrame[] = [];
-  let from = 0, last: HpsgSign | undefined;
+  let from = 0, last: HpsgSign | undefined, measured: HpsgSign | undefined;
   while (from < limit) {
     let selected: HpsgSign | undefined, pendingManner = false;
     const withoutLink = leaves.length > 0 && marks[marks.length - 1] === undefined;
     for (const { sign } of starts[from] ?? []) {
-      if (!sign || sign.synsem.head.dose || sign.synsem.head.schedule) continue;
+      if (!sign || sign.synsem.head.schedule) continue;
+      // A locally measured material is not a free administration Amount:
+      // its selected Event and its finite procedure own the same occurrence.
+      const localAmount = sign.synsem.head.dose && closedIndependentProcedure(sign, context);
+      if (sign.synsem.head.dose && !localAmount) continue;
       const command = independentHandlingCommand(context, sign);
       const localSigned = withoutLink && completeExplicitProhibition(sign) !== undefined;
       // Even without a marker, the next complete signed directive owns its
@@ -14916,7 +14920,7 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
         }
       if (sign.span.end !== limit && !alignedSequenceLink(starts, sign.span.end) && !followedBySigned &&
           !(command && intrinsicActionDirective(command)?.terminalMethodManner) ||
-          !(command || localSigned || sourceClosedProcedure(sign, context) || independentWarningAdvice(sign))) continue;
+          !(command || localAmount || localSigned || sourceClosedProcedure(sign, context) || independentWarningAdvice(sign))) continue;
       const source = command ? closedHandlingMethod(context, starts, sign, command) : sign;
       if (!source) continue;
       if (selected && (selected.span.end !== source.span.end || !equalSynsemMeaning(selected.synsem, source.synsem))) return;
@@ -14925,6 +14929,10 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
     }
     selected ??= closedLocalProcedurePrefix(context, starts, from, limit);
     if (!selected || selected.span.end <= from || selected.consumedTokenIndices.length !== selected.span.end - from) return;
+    if (selected.synsem.head.dose) {
+      if (measured) return;
+      measured = selected;
+    }
     leaves.push(selected);
     owners.push(selected.synsem.valence.instructionActions![0]);
     if (selected.span.end === limit) break;
@@ -14940,6 +14948,10 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
     from = edge.span.end;
   }
   if (leaves.length < 2 || leaves.length !== marks.length + 1) return;
+  // A hard independent sentence must be joined by the Utterance owner,
+  // not folded into the measured procedure or assigned its quantity.
+  if (measured && marks.some(mark => mark && terminalDelimiter(mark) &&
+      isSentenceBoundaryChar(context.state.input, mark.tokens[0].sourceStart))) return;
   const local = (group: HpsgSign[], offset: number) => joinIndependentOperands(group, (left, index, right) => {
     const marker = marks[offset + index - 1];
     return marker ? joinMarkedProcedure(context, left, marker, right) :
@@ -14986,7 +14998,7 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
           !equalStructuredValues(frame.args, owner.args))) return;
     }
   }
-  if (current !== owners.length) return;
+  if (current !== owners.length || measured && root.synsem.head.dose?.actionBinding !== measured.synsem.head.dose?.actionBinding) return;
   if (last) root = registeredNativeDaughter(UTTERANCE_RULE, context, root, last);
   if (root) offer(root);
 }
