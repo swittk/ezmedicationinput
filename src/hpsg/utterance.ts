@@ -53,7 +53,7 @@ import { directPurposeAt, pendingRepeatIndication, prnAt } from "./rules/prn-rul
 import { bareWithholdingAction, generalEventOperandClosed, intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, isGuardMeasurementEndpoint, registeredGuardOwnsScalarLink, SIGN_TRAIT_BITS } from "./constructions";
 import type { HpsgDurationComplement, HpsgActiveConstraint, HpsgCurrentDaughterQuery, HpsgDaughterProjectionInputs, HpsgSourceBoundProof, HpsgNativeRankSource, HpsgDaughterDeduction, HpsgDaughterPorts, HpsgRestrictedProduction } from "./signature";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
-import { localMaterialCadenceAction, procedureRecurrence, fillLateralSite, scopedModalAdvice, independentModalAdviceAction, selectedScopedAdviceCadence, scopeInstructionCondition, BoundaryRole, deferredMeasuredWindow, sameScalarTargetDose, statedWindowClocks, warningRepeatAdjuncts } from "./unification";
+import { avoidanceObject, localMaterialCadenceAction, procedureRecurrence, fillLateralSite, scopedModalAdvice, independentModalAdviceAction, selectedScopedAdviceCadence, scopeInstructionCondition, BoundaryRole, deferredMeasuredWindow, sameScalarTargetDose, statedWindowClocks, warningRepeatAdjuncts } from "./unification";
 import { repeatAccompaniment, cadenceTimeArgument, isCadenceArgument, isLocalRepeatEvent, modalRepeatCadence } from "./cadence-argument";
 import { measuredModalRepeat, isDirectElapsedRepeat, isElapsedRepeatReference } from "../instruction-concept-terminology";
 import { readDefaultSymptomDefinition } from "../symptom-terminology";
@@ -2949,7 +2949,7 @@ export function markedAdjunctRule(
       if (absent && !context.clinicalCache.signedCoordinationIncoming?.size) {
         let signedOrLocal = false;
         for (const { frame, definition } of prepareInstructionCandidates(context).actions)
-          if (frame.polarity === AdvicePolarity.Negate ||
+          if (frame.polarity === AdvicePolarity.Negate || avoidanceObject(frame) ||
               isMedicationWithholdingHeadCandidate(definition, false) && frame.args.some(isClockTimeArgument) ||
               frame.args.some(arg => arg.role === AdviceArgumentRole.Manner) ||
               independentProcedureNominal(frame, context.options, true)) {
