@@ -29,7 +29,7 @@ import { closedSignedSequencePair, ownsOpenMeasuredAmount, closedAuthoredAdminis
 import { JoinedVector, SourceCursor, sourceLast, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } from "./evidence-history";
-import { mealCounselAction, sameMedicationMeal, permissiveAction, closedProcedureTimeFrame, selectedMaterialAdvice, standaloneWarningArguments, localSignedMeasure, applicationSupportDaughters, inheritedOrderedEvents, selectedSiteOwnerView, appendIndependentSiteOwnerViews, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, typedMeasuredSiteArgument, type SelectedSiteOwnerView } from "./action-binding";
+import { mealCounselAction, sameMedicationMeal, permissiveAction, closedProcedureTimeFrame, selectedMaterialAdvice, standaloneWarningArguments, localSignedMeasure, applicationSupportDaughters, inheritedOrderedEvents, selectedSiteOwnerView, appendIndependentSiteOwnerViews, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, typedMeasuredSiteArgument, retainsExplicitProcedureNominalRoute, type SelectedSiteOwnerView } from "./action-binding";
 import { selectedMaterialNominal } from "./nominal-coordination";
 import { medicationLimit } from "./condition-source";
 import { signedAdministrationClocks } from "./signed-clock-support";
@@ -25471,6 +25471,9 @@ function unmeasuredAdministrationRead(context: HpsgClauseContext, sign: HpsgSign
   const closure = selectedDirectiveClosure(sign), object = closedLiteralActionObject(sign, context, true);
   const course = selectedScalarCourseRange(sign.synsem);
   const nominal = source.selectedMethodNominal ? action?.args[0] : undefined;
+  const expected = source.explicitProcedureNominalRoute;
+  if (expected && (sign.tokens[sign.tokens.length - 1].sourceEnd !== expected.route.end ||
+      !retainsExplicitProcedureNominalRoute(sign.synsem, expected))) return;
   const siteHead = action && source.pendingSiteHead && source.pendingSiteHead === selectedActionOrigin(action);
   const manner = action && siteHead && source.localArgument?.mode === "required" && mannerBeforeSelectedSite(action);
   const pair = siteHead ? source.pendingSiteTime : undefined;
@@ -26035,6 +26038,19 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
       !left.guarded && !left.incoming && !left.outgoing && !right &&
       left.doseRange.end <= context.tokens[split].sourceStart)
     return scalarAdministrationReceiving(context, left, start, end);
+  const authoredRoute = source.kind === "scalar-unification" && source.explicitProcedureNominalRoute;
+  if (authoredRoute && source.pendingEnd === undefined && context.tokens[end - 1].sourceEnd === authoredRoute.route.end) {
+    // A method can be fully located and routed before any dose is authored.
+    // This publishes the original closed member, never an Amount.
+    const constraints: NativeUtteranceConstraints = { administration: true, juxtaposition: false,
+      terminalBody: true, adjunct: false, terminal: false, acceptsMarker: UtteranceRole.AnyMarker, frontedPendingRight: 0 };
+    return scalarAdministrationReceiving(context, { kind: "scalar-administration", key: "",
+      unmeasured: true, unmeasuredAction: { start: context.tokens[start].sourceStart, end: authoredRoute.route.end },
+      selectedSiteRange: authoredRoute.site, dimensions: 0, timed: false, hasClock: false,
+      guarded: false, indicationEligible: false, directiveClosed: true, constraints,
+      left: administrationLeftRoles | UtteranceRole.BeforePhrase | UtteranceRole.TreatmentIndex,
+      right: administrationRightRoles | UtteranceRole.AfterPhrase }, start, end);
+  }
   if (source.displacedClock === "selected" && right?.kind === "scalar-administration" && right.bound && right.doseRange)
     // Native unification verified this displaced argument belongs to the selected
     // body, not its schedule. The original measured receiver can still take Then.

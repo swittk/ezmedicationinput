@@ -37,7 +37,7 @@ import { procedureMethodInputConstraint, composeProcedureMethodConstraint, pendi
   type ProcedureMethodInputConstraint, type ProcedureAtomConstraint } from "./procedure-method-domains";
 import { independentActionTechnique, composeIndependentActionTechnique, type IndependentActionTechnique } from "./administration-technique";
 import { EventTiming, AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceArgument, type AdviceFrame, type BodySiteSpatialRelation, type FhirCoding, type ParseOptions, type RouteCode, type TextRange } from "../types";
-import { directPreparationNominal, directAvoidanceNominal, selectedMaterialEvent, measuredWithAccompanimentDose, mealCounselAction, standaloneWarningArguments, closedProcedureTimeFrame, selectedLexicalActionDefinition, nominalContainsSelectedAmount, selectedActionDoseArgument, ownsProcedureIndication, selectedArgumentHeads, selectedMaterialAdvice, selectedLocatedMaterialProcedure, inheritedOrderedEvents, selectedActionOccurrences, selectedActionOwnsMethod, lexicalMethodAmountOwner, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, selectsCompleteSite, typedMeasuredSiteArgument } from "./action-binding";
+import { directPreparationNominal, directAvoidanceNominal, selectedMaterialEvent, measuredWithAccompanimentDose, mealCounselAction, standaloneWarningArguments, closedProcedureTimeFrame, selectedLexicalActionDefinition, nominalContainsSelectedAmount, selectedActionDoseArgument, ownsProcedureIndication, selectedArgumentHeads, selectedMaterialAdvice, selectedLocatedMaterialProcedure, inheritedOrderedEvents, selectedActionOccurrences, selectedActionOwnsMethod, lexicalMethodAmountOwner, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, selectsCompleteSite, typedMeasuredSiteArgument, type ExplicitProcedureNominalRoute } from "./action-binding";
 
 
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction, selectedOpaqueActionEnd, selectedSignedActionContinuations } from "./action-directives";
@@ -1659,6 +1659,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly expectsOwnAmount?: true;
   readonly openAmount?: TextRange;
   readonly selectedMethodNominal?: true;
+  readonly explicitProcedureNominalRoute?: ExplicitProcedureNominalRoute;
   readonly localProcedureScope?: true;
   readonly scopedProcedureLink?: true;
   readonly outgoingScopedProcedureLink?: TextRange;
@@ -3148,6 +3149,38 @@ export function markedScheduleObservation(sign: HpsgSign, context?: HpsgClauseCo
   return readScalarConstraint(sign, false, context, true);
 }
 
+/** A finite Method with its own Site can finish at an expressly authored
+ * Route after that Site. Observe the registered Route, not the verb's hint. */
+function explicitProcedureNominalRoute(sign: HpsgSign, context?: HpsgClauseContext):
+  ScalarUnificationConstraint["explicitProcedureNominalRoute"] {
+  const { head, valence } = sign.synsem;
+  const method = head.method, action = valence.instructionActions?.[0], site = action?.args[0];
+  if (!context || head.dose || head.schedule || !method?.procedureHead || method.headClass !== "administration" ||
+      method.doseReference || method.requiresPreparation || !action || !selectedActionOwnsMethod(action, method) ||
+      action.force !== AdviceForce.Sequence || action.polarity || action.modality || valence.instructionActions?.length !== 1 ||
+      action.args.length !== 1 || site?.role !== AdviceArgumentRole.Site || !site.coding?.code ||
+      !site.span || site.span.end >= action.span.end || !frameActionDefinition(action, context.options)?.administrationMethod) return;
+  const next = exactSourceTokenIndex(context.tokens, "ends", site.span.end) + 1;
+  if (!next || next >= context.limit) return;
+  let explicit: ScalarUnificationConstraint["explicitProcedureNominalRoute"];
+  for (const sign of context.clinicalCache.routeLookahead?.get(next) ?? []) {
+    const route = sign.synsem.head.route;
+    if (sign.type !== "route-sign" || sign.span.start !== next || sign.warnings?.length || !route?.sourceRange ||
+        route.sourceRange.end !== action.span.end || route.sourceRange.start !== context.tokens[next].sourceStart ||
+        route.sourceRange.start < site.span.end || !route.code || route.productFormKey) continue;
+    if (explicit && explicit.code !== route.code) return;
+    explicit = { owner: selectedActionOrigin(action), site: site.span, route: route.sourceRange, code: route.code };
+  }
+  return explicit;
+}
+
+function withExplicitProcedureNominalRoute(value: ScalarUnificationConstraint,
+  route: NonNullable<ScalarUnificationConstraint["explicitProcedureNominalRoute"]>): ScalarUnificationConstraint {
+  const suffix = "|own-procedure-route:" + route.site.start + ":" + route.site.end + ":" + route.route.start + ":" + route.route.end + ":" + route.code;
+  return { ...value, explicitProcedureNominalRoute: route, selectedMethodNominal: true,
+    key: value.key + suffix, countFreeKey: value.countFreeKey + suffix };
+}
+
 /** A standalone or phased Method can take its own cadence. In a separate
  * sentence the procedure owns that cadence unless a Clock extends it. */
 function selectedMethodNominal(sign: HpsgSign, context?: HpsgClauseContext): boolean {
@@ -3377,7 +3410,8 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
     valence.instructionAmounts?.length === 1 && !valence.instructionCoordinations?.length;
   let openAmount: TextRange | undefined;
   const openMethod = method && !localObject && !prepared && !binding && !mannerPort;
-  const nominal = openMethod && selectedMethodNominal(sign, context);
+  const explicitMethodRoute = openMethod ? explicitProcedureNominalRoute(sign, context) : undefined;
+  const nominal = openMethod && (explicitMethodRoute || selectedMethodNominal(sign, context));
   let expectsOwnAmount = openMethod && method.procedureHead && !nominal;
   if (method && !localObject && (method.headClass !== "administration" ||
       expectsOwnAmount && !lexicalMethodAmountOwner(sign, method, actions, context?.options))) return;
@@ -3939,7 +3973,8 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   if (pendingActivity && action)
     return withLocalArgumentPort(result, { mode: "required", role: AdviceArgumentRole.Activity,
       owner: action.span, argument: pendingActivity });
-  if (nominal) {
+  if (explicitMethodRoute) result = withExplicitProcedureNominalRoute(result, explicitMethodRoute);
+  else if (nominal) {
     const key = result.key + "|method-nominal";
     result = { ...result, selectedMethodNominal: true, key, countFreeKey: key };
   }
@@ -6727,6 +6762,10 @@ function composeScalarConstraintFields(
   if (headDestination?.stage === "head" && pendingEnd === headDestination.owner.end &&
       selected.construction.kind === "head-marker" && selected.construction.headSide === "left")
     result = keepPreparedDestination(result, headDestination);
+  const procedureRoute = left.explicitProcedureNominalRoute;
+  if (procedureRoute && selected.construction.headSide === "left" && !right.members &&
+      sourceEnd <= procedureRoute.route.end && (right.route || right.traits & SIGN_TRAIT_BITS.site))
+    result = withExplicitProcedureNominalRoute(result, procedureRoute);
   if (owner?.pendingSiteHead && pendingEnd && members === 1 && !(traits & SIGN_TRAIT_BITS.dose))
     result = withPendingSiteHead(result, owner.pendingSiteHead, owner.pendingSiteTime);
   if (left.materialAttachment && !right.members && right.schedule && selected.construction.headSide === "left")

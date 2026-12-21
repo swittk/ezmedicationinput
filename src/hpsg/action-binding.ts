@@ -2964,6 +2964,26 @@ export function bindSelectedDoseArgument(
   return selected;
 }
 
+export interface ExplicitProcedureNominalRoute {
+  readonly owner: AdviceFrame;
+  readonly site: TextRange;
+  readonly route: TextRange;
+  readonly code: NonNullable<HpsgRouteFeature["code"]>;
+}
+
+/** Match the registered Method, Site and actual Route evidence on the same
+ * closed, undosed Action. A same-code verb hint is not the explicit Route. */
+export function retainsExplicitProcedureNominalRoute(synsem: HpsgSynsem, expected: ExplicitProcedureNominalRoute): boolean {
+  const { method, route, dose } = synsem.head, site = synsem.valence.site, owner = site?.actionOwner;
+  return !!owner && selectedActionOrigin(owner) === expected.owner && !!method?.procedureHead &&
+    method.headClass === "administration" && !dose &&
+    !owner.polarity && !owner.modality && selectedActionOwnsMethod(owner, method) &&
+    !!site.range && site.range.end === expected.site.end &&
+    (site.nominalRange ?? site.range).start === expected.site.start && route?.code === expected.code &&
+    (equalStructuredValues(route.sourceRange, expected.route) ||
+      !!route.sourceRanges?.some(range => equalStructuredValues(range, expected.route)));
+}
+
 /** An overt Route and its matching anatomical argument can complete the
  * selected Action's registered Method on the whole clause. A procedural
  * Method cannot take that Route from its owner. */

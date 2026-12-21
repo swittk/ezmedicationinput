@@ -91,7 +91,7 @@ import {
   HpsgSynsem
 } from "./signature";
 import { combineSignFeatureStructures, deferSelectedSynsem } from "./feature-structure";
-import { selectedLexicalActionDefinition, selectedMaterialEvent, procedureWithoutSelectedDose, refineSelectedAction, selectedCalendarArgument, selectedDoseObjectEnd } from "./action-binding";
+import { selectedLexicalActionDefinition, selectedMaterialEvent, procedureWithoutSelectedDose, refineSelectedAction, selectedCalendarArgument, selectedDoseObjectEnd, retainsExplicitProcedureNominalRoute } from "./action-binding";
 import { selectHpsgConstruction, selectNativeActionConstruction, selectSchema } from "./constructions";
 import type { IndependentActionConstraint, MarkedIndependentActionConstraint, PreparedTransferConstraint, ProcedureEventInputConstraint, ScalarUnificationConstraint, ScopePredicateConstraint, GuardedScalarConstraint } from "./guarded-directive-domains";
 import { eventOffsetQuantityAt, licensesTrailingEventOffset, qualifiesDaypartEvent } from "./event-lexicon";
@@ -14620,6 +14620,9 @@ export function composeNativeScalarSource<TProducing extends NativeScalarResultC
   if (!selected) return;
   const { selectedConstruction: construction, prepared, finalized, score, recordSchedule } = selected;
   const semantic = finalized.relationView ? finalized.relationView.materialize(finalized.synsem) : finalized.synsem;
+  const nominalRoute = producing.kind === "scalar-unification" && producing.explicitProcedureNominalRoute;
+  if (nominalRoute && rightSource.lastToken.sourceEnd === nominalRoute.route.end &&
+      !retainsExplicitProcedureNominalRoute(semantic, nominalRoute)) return;
   if (producing.kind !== "scope-predicate" && producing.displacedClock === "selected") {
     // A lexical head beside the boundary is only a candidate. The actual
     // native Clock must survive on that selected Action and consume its own
