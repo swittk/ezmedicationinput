@@ -290,3 +290,71 @@ it("retains negative force and restricts the boundary to the full breath express
   }
   expect(lexInput("ปิดตาไว้5 นาที").some(t => t.value === 5 || t.canonical === "breath")).toBe(false);
 });
+
+it.each([
+  ["ล้างมือด้วยสบู่30 วินาที", "มือ", "สบู่", "30 วินาที", { value: 30, unit: "s" }],
+  ["ล้างมือด้วยสบู่๓๐ วินาที", "มือ", "สบู่", "๓๐ วินาที", { value: 30, unit: "s" }],
+  ["ล้างมือด้วยสบู่ 30 วินาที", "มือ", "สบู่", "30 วินาที", { value: 30, unit: "s" }],
+  ["ล้างมือด้วยน้ำสบู่30 วินาที", "มือ", "น้ำสบู่", "30 วินาที", { value: 30, unit: "s" }],
+  ["ล้างมือด้วยสบู่20-30 วินาที", "มือ", "สบู่", "20-30 วินาที", { range: { low: 20, high: 30 }, unit: "s" }],
+  ["ล้างแผลด้วยสบู่1 นาที", "แผล", "สบู่", "1 นาที", { value: 1, unit: "min" }],
+  ["ล้างแผลด้วยน้ำเกลือ๕ นาที", "แผล", "น้ำเกลือ", "๕ นาที", { value: 5, unit: "min" }],
+  ["ล้างแผลด้วยน้ำเกลือ5-10 นาที", "แผล", "น้ำเกลือ", "5-10 นาที", { range: { low: 5, high: 10 }, unit: "min" }],
+  ["Wash hands with soap for 30 seconds", "hands", "soap", "for 30 seconds", { value: 30, unit: "s" }]
+] as const)("preserves the wash site, substance and elapsed time in %s", (source, site, substance, duration, quantity) => {
+  const span = (part: string) => ({ start: source.indexOf(part), end: source.indexOf(part) + part.length });
+  for (const { members } of readings(source)) {
+    expect(members).toHaveLength(1);
+    expect(members[0].syntax?.instructionGraph?.actions).toMatchObject([{ predicate: { lemma: "wash" }, args: [
+      { role: "site", text: site, span: span(site) },
+      { role: "substance", text: substance, span: span(substance) },
+      { role: "duration", text: duration, span: span(duration), quantity }
+    ] }]);
+    expect(members[0].amounts?.length ?? 0).toBe(0);
+    expect(members[0].schedule?.recurrence).toBeUndefined();
+  }
+});
+
+it("retains the wash prohibition and requires a unit for the numeral", () => {
+  for (const { members } of readings("ห้ามล้างมือด้วยสบู่30 วินาที")) {
+    expect(members[0].syntax?.instructionGraph?.actions).toMatchObject([{ predicate: { lemma: "wash" },
+      polarity: "negate", args: [{ role: "site" }, { role: "substance", text: "สบู่" },
+        { role: "duration", quantity: { value: 30, unit: "s" } }] }]);
+  }
+  expect(lexInput("สบู่30 หมายเลข").some(t => t.value === 30)).toBe(false);
+});
+
+it.each([
+  ["ล้างมือด้วยสบู่30 วินาที แล้วทา 1 กรัม วันละครั้ง", "มือ", "สบู่", { value: 30, unit: "s" }, 1],
+  ["ล้างแผลด้วยน้ำเกลือ5 นาที แล้วทา 1 กรัม วันละ 2 ครั้ง", "แผล", "น้ำเกลือ", { value: 5, unit: "min" }, 2]
+] as const)("retains the daily application after the wash in %s", (source, site, substance, quantity, frequency) => {
+  for (const { members } of readings(source)) {
+    expect(members).toMatchObject([{ method: { text: "Apply" }, amounts: [{ quantity: { value: 1, unit: "g" } }],
+      schedule: { recurrence: { frequency, period: 1, periodUnit: "d" } },
+      syntax: { instructionGraph: { actions: [{ predicate: { lemma: "wash" }, args: [
+        { role: "site", text: site }, { role: "substance", text: substance },
+        { role: "duration", quantity }
+      ] }] } } }]);
+    expect(members[0].schedule?.recurrence?.courseLength).toBeUndefined();
+  }
+});
+
+it.each(["ผสมในน้ำเกลือ50 มล.", "ผสมในน้ำเกลือ 50 มล."])("keeps the saline volume on the mixing substance in %s", source => {
+  for (const { members } of readings(source)) {
+    expect(members).toHaveLength(1);
+    expect(members[0].syntax?.instructionGraph?.actions).toMatchObject([{ predicate: { lemma: "mix" },
+      args: [{ role: "substance", text: source.slice("ผสมใน".length, -1), quantity: { value: 50, unit: "mL" } }] }]);
+    expect(members[0].target).toBeUndefined();
+    expect(members[0].amounts?.length ?? 0).toBe(0);
+  }
+});
+
+it.each(["น้ำเกลือ0.9%", "น้ำเกลือ 0.9%"])("keeps the concentration in the wash substance %s", substance => {
+  for (const { members } of readings(`ล้างแผลด้วย${substance} วันละ 2 ครั้ง`)) {
+    expect(members).toHaveLength(1);
+    expect(members[0].syntax?.instructionGraph?.actions).toMatchObject([{ predicate: { lemma: "wash" },
+      args: [{ role: "site", text: "แผล" }, { role: "substance", text: substance }] }]);
+    expect(members[0].amounts?.length ?? 0).toBe(0);
+    expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+  }
+});

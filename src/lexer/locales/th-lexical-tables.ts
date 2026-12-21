@@ -297,6 +297,8 @@ for (const daySurface of Object.keys(DAY_OF_WEEK_TOKENS)) {
 }
 
 registerKnownThaiTerms(Object.keys(THAI_LEXEME_ALIASES));
+// A material can close a word before an attached measurement without a coded concept.
+registerKnownThaiTerms(["สบู่", "เกลือ"]);
 // A word breaker can split a declared quantifier before a dose noun.
 registerKnownThaiTerms(Object.keys(lexicalSource.doseTargetQuantifiers));
 registerKnownThaiTerms(Object.keys(DEFAULT_BODY_SITE_SNOMED));
