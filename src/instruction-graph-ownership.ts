@@ -1005,7 +1005,15 @@ export function timeArgumentCoversSingleScheduledEvent(
   if (timeArgumentCoveredBySchedule(frame, arg, clause)) return true;
   if (arg.normalized && KNOWN_EVENT_TIMINGS.has(arg.normalized)) return false;
   const timing = argumentEventTiming(arg);
-  if (timing !== undefined) return timeArgumentCoveredBySchedule(frame, arg, clause, timing);
+  if (timing !== undefined) {
+    // A rendered coded position can already include the same direction
+    // and event as the schedule even if its authored wording is localized.
+    // This is display coverage only, not permission to replace its wording
+    // or to absorb a measured or differently governed temporal argument.
+    if (timing === point && !arg.quantity && !arg.authoredPhrase && !arg.relationAlternatives?.length &&
+        eventSpecifiesRelation(timing, arg.relation ?? inheritedFrameTimeRelation(frame))) return true;
+    return timeArgumentCoveredBySchedule(frame, arg, clause, timing);
+  }
   // Imported labels without a selected concept can duplicate the rendered
   // event. Compare the entire declared label for display only. Do not infer
   // a clinical Time from raw wording or suppress an independent qualifier.
