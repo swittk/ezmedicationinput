@@ -8060,7 +8060,8 @@ function repeatActionSource(sign: HpsgSign, context: HpsgClauseContext): ScalarU
       (!sign.span.start && (repeatCadenceNominal(action) || !action.args.length && unmeasuredRepeat(action))
         ? RepeatFields.LeadingChoice : 0) |
       (sign.span.start && context.clinicalCache.immediateSuccessors && repeatChoiceLink(context, sign.span.start - 1) &&
-        (repeatCadenceNominal(action) || !action.args.length && unmeasuredRepeat(action)) ? RepeatFields.FollowingChoice : 0) |
+        (repeatCadenceNominal(action) || action.args.some(isCadenceArgument) ||
+          !action.args.length && unmeasuredRepeat(action)) ? RepeatFields.FollowingChoice : 0) |
       (adjacent || unscheduled ? RepeatFields.Antecedent : 0) | (unscheduled ? RepeatFields.Unscheduled : 0) |
       (measured ? RepeatFields.MeasuredObject : 0) | (elapsed ? RepeatFields.Elapsed : selectedTime ? RepeatFields.ScopedTime : 0) |
       (!action.args.length && unmeasuredRepeat(action) ? RepeatFields.Bare : 0));
@@ -8205,19 +8206,24 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
     return { ...course, elapsedClosed: true, key, countFreeKey: key };
   }
   if (a.repeatSlots && a.repeatSlots & RepeatFields.Peer) return;
-  // The original calendar+Manner daughter can close a timed nominal
-  // Repeat as one window; neither calendar operand moves to the antecedent.
-  if (a.repeatSlots && (a.repeatSlots & (RepeatFields.Cadence | RepeatFields.Antecedent)) ===
-      (RepeatFields.Cadence | RepeatFields.Antecedent) &&
-      !(a.repeatSlots & (repeatCourseWindow | RepeatFields.Need | RepeatFields.Marked)) &&
-      a.repeatSlots & (RepeatFields.ScalarNominal | RepeatFields.OpenNominal) &&
-      b.kind === "scalar-unification" && b.type === "clause-sign" && b.schedule && b.prn &&
-      !b.members && !b.directiveScope && b.repeatModifier === repeatCourseWindow && terminal) {
+  // Preserve the original composite temporal daughter when its own
+  // Manner closes it. The registered complement, not this port, selects
+  // whether the complete Time belongs to the Repeat or an administration.
+  const slots = a.repeatSlots ?? 0;
+  const mannerTime = b.kind === "scalar-unification" && b.type === "clause-sign" && b.schedule && b.prn &&
+    !b.members && !b.directiveScope && terminal ? b.repeatModifier ?? 0 : 0;
+  const window = mannerTime === repeatCourseWindow &&
+    (slots & (RepeatFields.Cadence | RepeatFields.Antecedent)) === (RepeatFields.Cadence | RepeatFields.Antecedent) &&
+    slots & (RepeatFields.ScalarNominal | RepeatFields.OpenNominal);
+  const bareTiming = (mannerTime === RepeatFields.Cadence || mannerTime === (RepeatFields.Cadence | RepeatFields.Course)) &&
+    !!(slots & RepeatFields.Bare) && !!(slots & (RepeatFields.Antecedent | RepeatFields.FollowingChoice)) &&
+    !(slots & (RepeatFields.Cadence | RepeatFields.Unscheduled));
+  if ((window || bareTiming) && !(slots & (repeatCourseWindow | RepeatFields.Need | RepeatFields.Marked))) {
     const schema = selectSchema(a.traits, b.traits, undefined, undefined, true);
     if (schema?.construction.operation !== "unify") return;
     return repeatState(scalarConstraint(schema, a.traits, false, false, true, false,
       a.clause, 1, a.owned + b.owned, false, a.sourceWidth + b.sourceWidth, false),
-      a.repeatSlots | repeatCourseWindow | RepeatFields.Need);
+      slots | mannerTime | RepeatFields.Need);
   }
   if (a.repeatSlots && b.kind === "scalar-unification" &&
       b.directiveCoordination === "marked-ancillary" && b.members === 1 &&
@@ -9977,7 +9983,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           if (aWindow && bWindow && !(aWindow & bWindow) && (aWindow | bWindow) === repeatCourseWindow &&
               (end === context.limit && result.prn || !result.prn && pendingRepeatIndication(context, end)))
             return withRepeatModifier(result, repeatCourseWindow);
-          if (aWindow && !(aWindow & ~repeatCourseWindow) && !leftScalar.prn && end === context.limit &&
+          if (aWindow && !(aWindow & ~(repeatCourseWindow | RepeatFields.Cadence)) && !leftScalar.prn && end === context.limit &&
               result.prn && rightScalar.procedureCadence === "manner")
             return withRepeatModifier(result, aWindow);
         }
