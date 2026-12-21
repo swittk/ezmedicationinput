@@ -35,7 +35,7 @@ import { inferRouteFromContext } from "./context";
 import { additionalDoseCoordinationAt, explicitDoseLexicalEnd, hasGovernedRouteAt, phaseAdjustmentAt } from "./hpsg/rules/core-rules";
 import { clockSeparatedMeasuredTimeStart, hasPrecedingMedicationAmount, incompleteClockRangeAt } from "./hpsg/quantity-lexicon";
 import { onsetArgument, cadenceTimeArgument, dependentRepeatLimit, isCadenceArgument, isRepeatOccurrence, isIndicatedRepeatEvent, isLocalRepeatEvent, repeatAccompaniment, repeatCourse } from "./hpsg/cadence-argument";
-import { maximumRangeAt, calendarDateSchedule, ordinalPeriodStageHeaderAt, treatmentRelativePeriodStartAt, coordinatedWeekdayTimeAt, cadenceBoundaryNominalAt, cadenceNominalEnd, closedCadenceNominalEnd, countFrequencyNominalAt, markedCountNominalAt, authoredOccurrenceMaximumAt, singleOccurrencePhraseAt, independentActivityMaximumAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, weeklyWeekdayFromSurface, weekdayNominalAt, closedWeekdayAdjunct, weekdayNominalPrefixAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
+import { maximumRangeAt, calendarDateSchedule, ordinalPeriodStageHeaderAt, treatmentRelativePeriodStartAt, coordinatedWeekdayTimeAt, cadenceBoundaryNominalAt, cadenceNominalEnd, closedCadenceNominalEnd, countFrequencyNominalAt, markedCountNominalAt, authoredOccurrenceMaximumAt, singleOccurrencePhraseAt, independentActivityMaximumAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, weeklyWeekdayFromSurface, weekdayNominalAt, closedWeekdayAdjunct, weekdayNominalPrefixAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt, elapsedQualifierClockEnd, timedQuantitySeparator } from "./hpsg/rules/timing-rules";
 import { licensesTrailingEventOffset } from "./hpsg/event-lexicon";
 import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, WORD_FREQUENCIES } from "./maps";
 import { isAdviceConditionCue } from "./advice-locale-adapter";
@@ -120,7 +120,7 @@ import {
   PRN_STANDALONE_REASON_LEADS,
   MEAL_RELATION_BY_TOKEN,
   MEAL_TIMING_BY_RELATION,
-  RANGE_CONNECTORS,
+  RANGE_CONNECTORS, RELATIVE_INTERVAL_TRAILING_RELATIONS,
   doseRangeNumberAt,
   MAXIMUM_PERIOD_PREPOSITIONS,
   ROUTE_SITE_PREPOSITIONS,
@@ -10304,15 +10304,37 @@ export function instructionActionLexicalCandidates(
           }
         }
       }
-      // A Clock before a range marker and a separately governed next
-      // Amount cannot be the same nominal. Close the original selected
-      // first measured Action at its actual local Time.
-      if (primaryAmount?.unit && index > primaryAmount.end && !prefix?.modality &&
-          prefix?.polarity !== AdvicePolarity.Negate && CONNECTORS.has(key(parts[index])) &&
-          clockSeparatedMeasuredTimeStart({ tokens: parts, options, limit: end }, index, primaryAmount.end) !== undefined &&
-          closedMeasuredTimePrefix(index, index)) {
-        end = index;
-        break;
+      // A complete first measured prefix can precede either a separately
+      // selected Amount/Clock or an unresolved elapsed note. The right's
+      // actual quantity role determines which independent port is possible.
+      if (primaryAmount?.unit && index > primaryAmount.end && index + 1 < end &&
+          !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate) {
+        const marker = key(parts[index]);
+        const context = { tokens: parts, options, limit: end };
+        let selectedPoint = CONNECTORS.has(marker) &&
+          clockSeparatedMeasuredTimeStart(context, index, primaryAmount.end) !== undefined;
+        if (!selectedPoint && (!definition.argumentParser || definition.argumentParser === "default") &&
+            timedQuantitySeparator(marker)) {
+          const elapsed = clinicalDurationAt(context, index + 1, true);
+          if (elapsed && !medicationAmountAt(context, index + 1) &&
+              (elapsedQualifierClockEnd(context, elapsed.end) !== undefined ||
+               RELATIVE_INTERVAL_TRAILING_RELATIONS.get(key(parts[elapsed.end])) === AdviceRelation.After &&
+               durationNominalAt(parts, elapsed.end + 1, end)?.synsem.valence.temporal?.durations?.[0]?.relation === AdviceRelation.For)) {
+            const prior = durationNominalAt(parts, primaryAmount.end, index);
+            if (prior?.span.end === index && prior.synsem.valence.temporal?.durations?.[0]?.relation === AdviceRelation.For) {
+              // Keep the original treatment Course on its schedule port.
+              end = primaryAmount.end;
+              break;
+            }
+            const timeStart = primaryAmount.end, at = timeStart + Number(CLOCK_LEAD_TOKENS.has(key(parts[timeStart])));
+            const clock = parseClockAt(parts, at, index);
+            selectedPoint = !!clock && at + clock.tokens.length === index;
+          }
+        }
+        if (selectedPoint && closedMeasuredTimePrefix(index, index)) {
+          end = index;
+          break;
+        }
       }
       // The two sides already contain measured Amounts and actual registered
       // Event/Clock daughters. A delimiter cannot let an opaque Object consume

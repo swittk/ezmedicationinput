@@ -3674,6 +3674,11 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
 
 export const CLOCK_WINDOW_HEADS = new Set(lexicalClasses.clockWindowFrames.map(frame => frame[0]));
 
+export function timedQuantitySeparator(surface: string): boolean {
+  return /^[-–—]$/u.test(surface) || LIST_SEPARATORS.has(surface) ||
+    coordinationConnectorKind(surface) === "conjunction";
+}
+
 /** A list delimiter after a complete lexical Clock. */
 function followsClockSeparator(context: HpsgClauseContext, index: number): boolean {
   const tokens = context.tokens;
@@ -3681,11 +3686,20 @@ function followsClockSeparator(context: HpsgClauseContext, index: number): boole
   const prior = tokens[index - 2];
   if (prior.kind !== LexKind.TimeLike && prior.kind !== LexKind.Number &&
       (index < 3 || tokens[index - 3].kind !== LexKind.TimeLike && tokens[index - 3].kind !== LexKind.Number)) return false;
-  const marker = normalizeTokenLower(tokens[index - 1]);
-  if (!/^[-–—]$/u.test(marker) && !LIST_SEPARATORS.has(marker) &&
-      coordinationConnectorKind(marker) !== "conjunction") return false;
+  if (!timedQuantitySeparator(normalizeTokenLower(tokens[index - 1]))) return false;
   return !!parseClockToken(tokens[index - 2]) || index > 2 &&
     parseClockToken(tokens[index - 3], tokens[index - 2])?.tokens.length === 2;
+}
+
+/** A governed clock closes the lexical elapsed qualifier without
+ * making the qualifier itself a dosage or a treatment course. */
+export function elapsedQualifierClockEnd(context: QuantityLexicalContext, lead: number): number | undefined {
+  const { tokens, limit = tokens.length } = context;
+  if (lead + 1 >= limit || !quantityTokenAvailable(context, lead)) return;
+  const word = normalizeTokenLower(tokens[lead]), relation = resolveActionRelationSurface(word, ["temporal"]);
+  if (!CLOCK_LEAD_TOKENS.has(word) && relation !== AdviceRelation.After && relation !== AdviceRelation.Before) return;
+  const clock = parseClockAt(tokens, lead + 1, limit, context.state?.consumed);
+  return clock ? lead + 1 + clock.tokens.length : undefined;
 }
 
 /** An elapsed measure with a governed clock is one qualifier. A bare
@@ -3701,12 +3715,7 @@ export function coordinatedTimedDuration(context: HpsgClauseContext, index: numb
     // with an orphaned unit. Explicit clock suffixes retain their reading.
     const clock = parseClockAt(context.tokens, index, context.limit, context.state.consumed);
     if (clock?.tokens.length !== 1 || context.tokens[index].kind !== LexKind.Number) return false;
-  } else {
-    const relation = resolveActionRelationSurface(lead, ["temporal"]);
-    if (!quantityTokenAvailable(context, duration.end) ||
-        !CLOCK_LEAD_TOKENS.has(lead) && relation !== AdviceRelation.After && relation !== AdviceRelation.Before ||
-        !parseClockAt(context.tokens, duration.end + 1, context.limit, context.state.consumed)) return false;
-  }
+  } else if (elapsedQualifierClockEnd(context, duration.end) === undefined) return false;
   const end = precedingMedicationAmountEnd(context, index - 1);
   if (end === undefined) return false;
   const owner = context.tokens[end - 1];
