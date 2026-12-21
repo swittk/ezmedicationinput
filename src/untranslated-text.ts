@@ -905,6 +905,9 @@ export function hasUntranslatedText(dosage: MultilingualDosageInput | CanonicalC
   }
   if (untranslatedCourseUnit(course.cycleInterval, target) && !measureUnitTranslation(course.cycleInterval, target) ||
       untranslatedPeriodQualifier(course.cycleInterval, target) ||
+      (course.trackCycles?.some(track =>
+        untranslatedCourseUnit(track.interval, target) && !measureUnitTranslation(track.interval, target) ||
+        untranslatedPeriodQualifier(track.interval, target)) ?? false) ||
       untranslatedSafety(course.safety, course.provenance?.data.safety, target)) return true;
   const batchLeftover = !Array.isArray(dosage) && "items" in dosage && dosage.meta.leftoverText?.trim();
   let batchSourceCompatible: boolean | undefined;

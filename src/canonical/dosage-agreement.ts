@@ -1221,10 +1221,7 @@ function sameInstructionCondition(left: CanonicalInstructionCondition, right: Ca
       const a = retainedCompoundWording(left, primaryLocale);
       const b = retainedCompoundWording(right, otherLocale);
       if (a !== b && (!a || !b || compoundWordingTranslation(left, otherLocale || inferMedicationLocale(b)) !== b &&
-          compoundWordingTranslation(right, primaryLocale || inferMedicationLocale(a)) !== a)) {
-        if (!state || state.policy.unknownContent === "exact") return false;
-        uncertain(state, path, a, b, "uncompared-modifier");
-      }
+          compoundWordingTranslation(right, primaryLocale || inferMedicationLocale(a)) !== a)) return false;
       // The whole phrase can qualify the operands even when the two source
       // labels coincide. Compare only translations of the current wording.
       if (compareLabels) {

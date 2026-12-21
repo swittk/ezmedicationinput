@@ -1461,6 +1461,7 @@ export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
         // An anchor alone supplies neither the displacement nor its governor.
         if (source.limit && c.selectedTime.relation && !clinicalDurationAt(source, 0, true) &&
             !governedDelay(source, c.selectedTime.quantity) &&
+            !eventRelativeTimeAt(source, 0, true) &&
             !resolveActionRelationSurface(normalizeTokenLower(source.tokens[0]))) {
           const lead = localizeAdviceRelation(c.selectedTime.relation, c.locale, "temporal") ?? c.selectedTime.relation;
           return joinLocalizedTokens(c.locale, [c.time, lead, wording]);
