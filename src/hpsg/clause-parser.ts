@@ -43411,14 +43411,16 @@ function adjacentMeasuredAction(sign: HpsgSign): AdviceFrame | undefined {
  * the amount. The antecedent, if any, still belongs to the Utterance. */
 function localUnmeasuredApplicationNeed(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign) {
   const link = context.clinicalCache.afterOvertSequence?.get(left.span.start);
-  if (!link || left.type !== "method-sign" || right.type !== "medication-guard-phrase") return;
+  const scheduled = !link && left.type === "head-adjunct-phrase" && !!left.synsem.head.schedule;
+  if (!link && !scheduled && left.type !== "method-sign" || !link && left.type === "method-sign" && false ||
+      left.type !== "method-sign" && !scheduled || right.type !== "medication-guard-phrase") return;
   const { head, valence, cont } = left.synsem, method = head.method;
   const frame = valence.instructionActions?.[0], p = right.synsem.valence.instructionCondition;
-  if (!method?.applicationVerb || method.headClass !== "administration" || method.doseReference ||
-      method.productFormKey || head.dose || head.schedule || valence.site || valence.prn ||
+  if (!(method?.applicationVerb || scheduled) || method?.headClass !== "administration" || method.doseReference ||
+      method.productFormKey || head.dose || head.schedule && !scheduled || valence.site && !scheduled || valence.prn ||
       valence.instructionActions?.length !== 1 || !frame || !selectedActionOwnsMethod(frame, method) ||
       frame.polarity || frame.modality || frame.args.length || cont.utterance || !p?.predicate ||
-      !p.prnReading?.conditional || !p.prnReading.enabled || !p.prnReading.reasonText ||
+      !p.prnReading?.conditional || !p.prnReading.enabled ||
       p.alternative || p.restrictive || p.clinicalGuard ||
       p.sourceStart !== right.tokens[0].sourceStart || p.sourceEnd !== right.tokens[right.tokens.length - 1].sourceEnd) return;
   return { frame, p };
@@ -44101,7 +44103,7 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
       if (applicationNeed) {
         const selected = registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
         const result = selected?.synsem, guard = result?.valence.instructionConditionAntecedents?.[0];
-        if (result && result.head.method === left.synsem.head.method && !result.head.dose && !result.head.schedule &&
+        if (result && result.head.method === left.synsem.head.method && !result.head.dose && (!result.head.schedule || !!left.synsem.head.schedule) &&
             result.valence.prn?.reasonText === applicationNeed.p.prnReading?.reasonText &&
             guard && guard.predicate === applicationNeed.p.predicate && guard.frames.length === 1 &&
             selectedActionOrigin(guard.frames[0]) === selectedActionOrigin(applicationNeed.frame))
