@@ -44,3 +44,19 @@ it("does not convert a separately measured added capsule into the standing table
     expect(() => calculateTotalUnits({ ...query, dosage })).toThrow(expect.objectContaining({code: "incompatible-dose-units"}));
   }
 });
+
+it.each([
+  [", then take", ["10T12:00", "11T12:00"]],
+  [". Take", ["02T12:00", "03T12:00"]],
+  ["; take", ["02T12:00", "03T12:00"]]
+] as const)("keeps a later measured prescription on its own side of the actual %s boundary", (seam, noons) => {
+  const input = standing + ", then add 2 tablets at 14:00 and 15:00 for 5 days" +
+    seam + " 3 tablets at 12:00 for 2 days";
+  for (const dosage of freshForms(input)) {
+    const due = nextDueDosesDetailed(dosage, query);
+    expect(due.map(d => d.time.slice(8,16)).filter(t => t.endsWith("12:00"))).toEqual(noons);
+    expect(due.filter(d => d.time.slice(11,16) === "08:00").map(d => d.time.slice(8,10))).toEqual(["02","03","04","05","06","07","08","09"]);
+    expect(due.filter(d => d.time.slice(11,16) === "15:00").map(d => d.time.slice(8,10))).toEqual(["05","06","07","08","09"]);
+    expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(42);
+  }
+});

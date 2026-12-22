@@ -16884,8 +16884,12 @@ function offerSelectedMeasuredAddition(context: HpsgClauseContext, starts: Lexic
     }
     if (!time?.span || (front ? time.span.end !== owner.span.end :
         !bound?.span || bound.span.start < time.span.end || bound.span.end !== owner.span.end)) continue;
+    // A real bound on the added Action also nominates the end of its
+    // local program if another measured instruction follows it.
+    const extent = bound ? tokenSpanForSource(context, owner.span)?.end : end;
+    if (!extent || extent > end) continue;
     const selected = registeredNativeDaughter(SELECTED_AMOUNT_DAUGHTER_RULE, context, op, amount);
-    const extended = selected && completeLocalSchedule(context, starts, selected, end);
+    const extended = selected && completeLocalSchedule(context, starts, selected, extent);
     const rightClock = extended?.synsem.valence.temporal?.clocks?.[0];
     if (!extended || extended.synsem.cont.regimenAdjustment !== "add" || !rightClock?.owner ||
         selectedActionOrigin(rightClock.owner) !== selectedActionOrigin(owner) || extended.synsem.valence.temporal?.clocks?.length !== 1 ||
@@ -16910,12 +16914,12 @@ function offerSelectedMeasuredAddition(context: HpsgClauseContext, starts: Lexic
           left.synsem.valence.prn || left.synsem.cont.guard ||
           actor.args.some(a => a !== prior && a.role !== AdviceArgumentRole.Time && a.role !== AdviceArgumentRole.Duration))) continue;
     const joined = registeredNativeDaughter(UTTERANCE_RULE, context, left, tail);
-    const closed = joined && (terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, joined, terminal) : joined);
+    const closed = joined && (extent === end && terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, joined, terminal) : joined);
     const body = closed?.synsem.cont.utterance, members = body?.members, link = body?.links[0];
     if (!closed || !body || !members || body.pending || body.links.length !== 1 || members.length !== 3 ||
         !link?.phaseBoundary || link.kind !== "sequence" || link.from !== 0 || link.to !== 2 ||
         members[0].phase === members[1].phase || members[2].phase !== members[1].phase ||
-        closed.consumedTokenIndices.length !== context.limit || closed.warnings?.length) continue;
+        closed.consumedTokenIndices.length !== (extent === end ? context.limit : extent) || closed.warnings?.length) continue;
     const origin = front?.synsem.head.schedule?.treatmentStartOffsetDays;
     if (members[0].synsem.head.schedule?.phaseStartReference || !equalStructuredValues(link.sourceRange, edge.sourceRange) ||
         !equalStructuredValues(members[0].synsem.head.schedule, schedule) ||
@@ -16930,11 +16934,31 @@ function offerSelectedMeasuredAddition(context: HpsgClauseContext, starts: Lexic
     // registered sequence copied any member. The lexical clock list is one
     // daughter of that same ADD, not a new phase ending before its bound.
     if (front) { offer(closed); continue; }
-    if (i !== headEnd || tokenSpanForSource(context, owner.span)?.end !== end || body.adjuncts?.length ||
+    if (i !== headEnd || body.adjuncts?.length ||
         members.some(m => m.choice || m.synsem.valence.prn || m.synsem.cont.guard) ||
         extended.synsem.valence.instructionCondition || left.synsem.valence.instructionCondition) continue;
     const fields = ["duration", "durationUnit", "timeOfDay", "sourceRanges", "attachmentClass"] as const;
-    if (onlyPresentFields(schedule, fields) && onlyPresentFields(extended.synsem.head.schedule!, fields)) return closed;
+    if (!onlyPresentFields(schedule, fields) || !onlyPresentFields(extended.synsem.head.schedule!, fields)) continue;
+    if (extent === end) return closed;
+    const next = sole(starts[extent], s => {
+      const edges = s.synsem.cont.instructionRelationMarkers;
+      return edges?.length === 1 && edges[0].kind === AdviceRelation.Then && !edges[0].implicit;
+    });
+    if (!next || next.span.end >= end) continue;
+    const following = exactOrderedClockAmount(context, starts, next.span.end, end, true);
+    const giving = following?.synsem.head.dose?.actionBinding;
+    const frame = giving?.administration ?? giving?.frame;
+    if (!following || !frame || frame.polarity || frame.modality ||
+        frame.span.start !== context.tokens[next.span.end].sourceStart ||
+        frame.span.end !== context.tokens[end - 1].sourceEnd || !ownsMeasuredClockCourse(following, frame) ||
+        following.synsem.valence.instructionCondition || following.synsem.cont.guard ||
+        !selectedDirectiveClosure(following).closed || !onlyPresentFields(following.synsem.head.schedule!, fields) ||
+        frame.args.some(a => a !== giving?.argument && a.role !== AdviceArgumentRole.Time && a.role !== AdviceArgumentRole.Duration)) continue;
+    const after = registeredNativeDaughter(UTTERANCE_RULE, context, next, following);
+    const combined = after && registeredNativeDaughter(UTTERANCE_RULE, context, closed, after);
+    const root = combined && (terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, combined, terminal) : combined);
+    if (root && root.span.end === context.limit && root.consumedTokenIndices.length === context.limit && !root.warnings?.length &&
+        retainsGroundedPrograms(root, [closed, following], [next], true, terminal, "sequence")) return root;
   }
 }
 
@@ -18768,28 +18792,37 @@ function foldGroundedSentencePrograms(context: HpsgClauseContext, members: HpsgS
  * this receipt, rather than separately deriving recipient count/scope. */
 function retainsGroundedPrograms(root: HpsgSign, groups: readonly HpsgSign[], markers: readonly HpsgSign[],
   equivalent: boolean, terminal?: HpsgSign,
-  exterior: "independent" | "coordination" = "independent"): boolean {
+  exterior: "independent" | "coordination" | "sequence" = "independent"): boolean {
+  const originalLinkOrder = exterior === "sequence";
   const program = root.synsem.cont.utterance;
   if (!program) return groups.length === 1 && root === groups[0];
   if (program.pending || markers.length + 1 !== groups.length ||
-      program.links.length !== program.members.length - 1) return false;
-  let at = 0, scopes = 0;
+      !originalLinkOrder && program.links.length !== program.members.length - 1) return false;
+  let at = 0, scopes = 0, edgeAt = 0;
   for (let groupIndex = 0; groupIndex < groups.length; groupIndex++) {
     const group = groups[groupIndex], local = group.synsem.cont.utterance;
     const width = local?.members.length ?? 1;
-    if (!width || local && (local.pending || local.links.length !== width - 1)) return false;
+    if (!width || local && (local.pending || !originalLinkOrder && local.links.length !== width - 1)) return false;
     if (groupIndex) {
-      const marker = markers[groupIndex - 1], link = program.links[at - 1];
-      const selected = exterior === "independent" ? marker.synsem.cont.instructionRelationMarkers?.[0]?.sourceRange :
+      const marker = markers[groupIndex - 1], link = program.links[originalLinkOrder ? edgeAt : at - 1];
+      if (originalLinkOrder) edgeAt++;
+      const selected = exterior !== "coordination" ? marker.synsem.cont.instructionRelationMarkers?.[0]?.sourceRange :
         marker.synsem.cont.coordinationMarker?.sourceRange;
-      if (!(exterior === "independent" ? terminalDelimiter(marker) : implicitCoordinationDelimiter(marker)) ||
-          link?.kind !== exterior || !link.implicit || link.condition ||
+      const overt = exterior === "sequence";
+      if (!(overt ? marker.synsem.cont.instructionRelationMarkers?.length === 1 &&
+            marker.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then &&
+            !marker.synsem.cont.instructionRelationMarkers[0].implicit :
+            exterior === "independent" ? terminalDelimiter(marker) : implicitCoordinationDelimiter(marker)) ||
+          link?.kind !== exterior || !!link.implicit === overt || overt && !link.phaseBoundary || link.condition ||
           link.from !== at - 1 || link.to !== at ||
           link.sourceRange.start !== (selected?.start ?? marker.tokens[0].sourceStart) ||
           link.sourceRange.end !== (selected?.end ?? marker.tokens[marker.tokens.length - 1].sourceEnd)) return false;
     }
     for (const original of local?.links ?? []) {
-      const selected = program.links[at + original.from];
+      // A carried standing member is not an authored edge: inside ADD the
+      // sole original sequence can be 0→2. Keep its actual index relative
+      // to the local group, not an invented edge to each adjacent member.
+      const selected = program.links[originalLinkOrder ? edgeAt++ : at + original.from];
       if (!selected || !equalStructuredValues(selected, { ...original, from: at + original.from, to: at + original.to })) return false;
     }
     for (const original of local?.adjuncts ?? []) {
@@ -18802,7 +18835,8 @@ function retainsGroundedPrograms(root: HpsgSign, groups: readonly HpsgSign[], ma
       const start = original?.sourceRange.start ?? group.tokens[0].sourceStart;
       const end = final ? final.tokens[final.tokens.length - 1].sourceEnd :
         original?.sourceRange.end ?? group.tokens[group.tokens.length - 1].sourceEnd;
-      if (!member || member.sourceRange.start !== start || member.sourceRange.end !== end ||
+      if (!member || originalLinkOrder && (original ? member.authored !== original.authored || member.phase !== original.phase :
+          member.authored === false) || member.sourceRange.start !== start || member.sourceRange.end !== end ||
           !equalStructuredValues(member.choice, original?.choice)) return false;
       if (member.synsem !== source) {
         if ((!equivalent && !final) ||
@@ -18817,7 +18851,7 @@ function retainsGroundedPrograms(root: HpsgSign, groups: readonly HpsgSign[], ma
       }
     }
   }
-  return at === program.members.length && scopes === (program.adjuncts?.length ?? 0);
+  return (!originalLinkOrder || edgeAt === program.links.length) && at === program.members.length && scopes === (program.adjuncts?.length ?? 0);
 }
 
 // Certify each standing Amount and its two original clock positions before
