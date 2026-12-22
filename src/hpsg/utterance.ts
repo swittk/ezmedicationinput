@@ -11774,7 +11774,7 @@ function earlierNamedPosition(left: HpsgUtterance, right: HpsgUtterance, target:
   return found;
 }
 
-function simpleNamedPosition(target: SelectedCalendarTarget): boolean {
+export function simpleNamedPosition(target: SelectedCalendarTarget): boolean {
   return !!target.when?.length && singleClockTargetDomain(target) &&
     !target.dose && !target.site && !target.members && !target.quantifier && !target.hasUnconsumedSource &&
     !target.excludedWeekdays?.length && !target.excludedDates?.length;

@@ -17,7 +17,7 @@ import { acceptsElidedRepeatDose, getMedicationInstructionAction, resolveMedicat
 import { ownsSealedIndication } from "./sealed-indication";
 import { selectedEventInterval } from "./directive-domains";
 import { affirmativeSequenceRepeat, implicitCoordinationDelimiter, unlocatedCleansingAction } from "./action-scope";
-import { coordinatedActionSign, selectedTimeDaughter, markedAdjunctRule, independentlyTimedAction, postposedNeed, terminalDelimiter, utteranceLink, selectedLocalProcedureIndication } from "./utterance";
+import { coordinatedActionSign, selectedTimeDaughter, markedAdjunctRule, independentlyTimedAction, postposedNeed, terminalDelimiter, utteranceLink, selectedLocalProcedureIndication, eventCalendarTargetMatches, simpleNamedPosition } from "./utterance";
 import { completeClosedNativeProduct, joinIndependentOperands, joinLinkedOperands } from "./closed-native-product";
 import { equalSynsemMeaning } from "./native-relation-admission";
 import { equalStructuredValues } from "../stable-structure";
@@ -2614,7 +2614,10 @@ function preparedGuardedDaypart(context: HpsgClauseContext, starts: Inventory,
   for (const { sign } of starts[start] ?? []) {
     const held = sign?.synsem.valence.instructionWithholding, hold = held?.[0], target = hold?.target;
     if (!sign || sign.span.end >= end || held?.length !== 1 || !hold || hold.adviceOnly ||
-        sign.warnings?.length || target?.when?.length !== 1 || Object.keys(target).length !== 1 ||
+        sign.warnings?.length || !target || !(target.when?.length === 1 && Object.keys(target).length === 1 ||
+          simpleNamedPosition(target)) ||
+        target.excludedDates?.length || target.excludedWeekdays?.length || target.timeOfDay?.length ||
+        target.condition || target.durationBounded ||
         hold.frame.span.start !== tokens[start].sourceStart || hold.frame.span.end !== tokens[sign.span.end - 1].sourceEnd) continue;
     const guard = sole(starts[sign.span.end], g => g.type === "medication-guard-phrase" &&
       g.span.end === end && !!g.synsem.valence.instructionCondition?.clinicalCondition &&
@@ -2630,17 +2633,19 @@ function preparedGuardedDaypart(context: HpsgClauseContext, starts: Inventory,
       prepared = preparedIngestion(context, starts, transfer, adjacent, utterance, stop);
     }
     const before = prepared?.root.synsem.head.schedule;
-    if (!prepared || !before?.when || before.when.length < 2 || !before.dayOfWeek?.length ||
-        before.when.filter(point => point === target.when![0]).length !== 1) return;
+    if (!prepared || !before?.when || before.when.length < 2 || !before.dayOfWeek?.length) return;
     const body = marker ? compileDaughterPlan(markedAdjunctRule(), context).combine(marker, scoped, undefined, "port") : scoped;
     const combined = body && join(prepared.root, body);
     const complete = terminal && combined ? join(combined, terminal) : combined;
     const reading = complete?.synsem.cont.utterance;
     if (!complete || complete.span.end !== limit || complete.consumedTokenIndices.length !== limit ||
         complete.warnings?.length || !reading || reading.pending || reading.members.length !== before.when.length) continue;
+    let matchingPositions = 0;
     const owns = reading.members.every((row, index) => {
       const value = row.synsem, dose = value.head.dose, time = value.head.schedule, binding = dose?.actionBinding;
-      const actions = value.valence.instructionActions, heldHere = before.when![index] === target.when![0];
+      const actions = value.valence.instructionActions;
+      const heldHere = eventCalendarTargetMatches(target, row, false, scoped.synsem);
+      if (heldHere) matchingPositions++;
       const adjunct = value.cont.clinicalAdjunct, actual = adjunct?.condition;
       return !row.choice && !row.allowance && !!dose && !!binding?.administration &&
         binding.argument === transfer.binding.argument && selectedActionOrigin(binding.frame) === transfer.preparer &&
@@ -2657,7 +2662,7 @@ function preparedGuardedDaypart(context: HpsgClauseContext, starts: Inventory,
         (heldHere ? actual?.kind === "not" && equalStructuredValues(actual.condition, condition) &&
           selectedActionOrigin(actions[2]) === selectedActionOrigin(hold.frame) : !actual);
     });
-    if (!owns) continue;
+    if (!owns || matchingPositions !== 1) continue;
     // Lexical variants of the same full selected Hold can reach this
     // exact owner through two original Action heads. Both have already
     // proved the same full clinical scope; retain the ordinary score.
