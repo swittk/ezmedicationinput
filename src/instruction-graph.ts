@@ -848,8 +848,8 @@ export function buildInstructionGraph(
     dose?: HpsgDoseFeature["actionBinding"];
     relations?: readonly HpsgInstructionRelation[];
     coordinationValence?: HpsgSynsem["valence"];
-    /** Exact original non-dosing Action with its own Site, elapsed Duration and cadence. */
-    localElapsedCareStep?: AdviceFrame;
+    /** Exact original care-only Action after its own registered arguments close. */
+    localCareStep?: AdviceFrame;
     coordinationEvents?: HpsgSynsem["cont"]["eventSelections"];
   }
 ): CanonicalInstructionGraph | undefined {
@@ -1343,8 +1343,11 @@ function finalizeInstructionGraph(
       !clause.dose && !clause.route && !clause.schedule && !graph.opaqueSpans?.length && graph.actions.length) {
     let instructionOnly = true;
     instructionOwnership: for (const action of graph.actions) {
-      const definition = frameActionDefinition(action, options);
-      if (!definition?.procedural || !procedureWithoutSelectedDose(action, definition) || action.polarity || action.modality) {
+      const definition = frameActionDefinition(action, options), careStep = selection.localCareStep;
+      const ownsLocalCare = careStep && selection.coordinationValence?.instructionActions?.length === 1 &&
+        selection.coordinationValence.instructionActions[0] === careStep &&
+        graph.actions.length === 1 && selectedActionOccurrences(graph.actions).current(careStep) === action;
+      if (!definition?.procedural || (!ownsLocalCare && !procedureWithoutSelectedDose(action, definition)) || action.polarity || action.modality) {
         instructionOnly = false;
         break;
       }
@@ -1359,11 +1362,7 @@ function finalizeInstructionGraph(
         !!selectedSite.coding?.code && !!selectedSite.actionOwner &&
         selectedActionOrigin(selectedSite.actionOwner) === selectedActionOrigin(action) &&
         action.args[0]?.role === AdviceArgumentRole.Site && selectsCompleteSite(action, selectedSite);
-      const careStep = selection.localElapsedCareStep;
-      const ownsElapsedStep = careStep && selection.coordinationValence?.instructionActions?.length === 1 &&
-        selection.coordinationValence.instructionActions[0] === careStep &&
-        graph.actions.length === 1 && selectedActionOrigin(action) === selectedActionOrigin(careStep);
-      let ownsQualifier = ownsUnscheduledSite || ownsElapsedStep;
+      let ownsQualifier = ownsUnscheduledSite || ownsLocalCare;
       for (const argument of action.args) {
         // A procedure-only Method cannot decide what an unresolved Amount measures.
         if (argument.role === AdviceArgumentRole.Amount) {

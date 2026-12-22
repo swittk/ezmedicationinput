@@ -6,14 +6,14 @@ import type { HpsgClauseContext } from "./rule-context";
 import { isCadenceArgument } from "../timing-coding";
 import { hasAdviceArgumentFacts } from "../advice";
 import { AdviceForce, AdviceArgumentRole, AdviceRelation, type AdviceFrame } from "../types";
-import { selectedActionAttachment, selectedLexicalActionDefinition, selectedActionOwnsMethod, hasOpenActionDose, ownsProcedureIndication, ownsProcedureSite, selectedRelativeClockChoice } from "./action-binding";
+import { selectedActionAttachment, selectedLexicalActionDefinition, selectedActionOwnsMethod, hasOpenActionDose, ownsProcedureIndication, ownsProcedureSite, selectedRelativeClockChoice, selectedActionOccurrences, procedureWithoutSelectedDose } from "./action-binding";
 import { hasOpenInstructionDirective } from "./action-directives";
 import { reviewOnlyTimedMedication, timedCounselObject } from "./action-scope";
 import { hasOpenInstructionRelation } from "./instruction-relations";
 import type { HpsgSign, HpsgSynsem, HpsgInstructionRelationMarker } from "./signature";
 import { nativeSourceMeaning } from "./source-history";
 import { exactSourceTokenIndex } from "./source-ranges";
-import { measuredIndication, pendingConditionalTarget, selectedDirectiveClosure, unmeasuredCleansingCadenceOwner, type NativeUnificationSource } from "./unification";
+import { measuredIndication, pendingConditionalTarget, selectedDirectiveClosure, unmeasuredCleansingCadenceOwner, selectsProcedureSiteArgument, type NativeUnificationSource } from "./unification";
 
 /** Observe the actual complete Object and Time on the original Action. */
 function closedTimedObject(sign: HpsgSign): AdviceFrame | undefined {
@@ -156,6 +156,56 @@ function ownsLocalClockLimits(sign: HpsgSign, owner: AdviceFrame): boolean {
 export function selectedElapsedCareOwner(synsem: HpsgSynsem): AdviceFrame | undefined {
   const owner = synsem.valence.site?.actionOwner;
   return owner && unmeasuredCleansingCadenceOwner(synsem, undefined, true) === owner ? owner : undefined;
+}
+
+/** This selected care occurrence is not an unquantified medicine. A
+ * material/Activity relationship must have been selected on its actual
+ * Action by the registered Event producer, before graph projection. */
+export function selectedInstructionOnlyCare(sign: HpsgSign): AdviceFrame | undefined {
+  const s = sign.synsem;
+  const elapsed = selectedElapsedCareOwner(s);
+  if (elapsed) return elapsed;
+  const { head, valence, cont } = s;
+  const actions = valence.instructionActions, frame = actions?.[0], directive = valence.instructionDirectives?.[0];
+  if (!frame || actions?.length !== 1 || valence.instructionDirectives?.length !== 1 ||
+      !directive || directive.frame !== frame || directive.dependent || directive.activityForm === "nonfinite" ||
+      frame.force !== AdviceForce.Sequence || frame.predicate.semanticClass !== "cleanse" || frame.polarity || frame.modality ||
+      head.dose || head.route || valence.prn || valence.instructionReferences?.length ||
+      valence.instructionCondition || valence.instructionConditionAntecedents?.length ||
+      cont.utterance || cont.guard || cont.clinicalAdjunct || sign.warnings?.length ||
+      !closedOperand(sign) || !selectedDirectiveClosure(sign).closed) return;
+  const definition = selectedLexicalActionDefinition(frame);
+  // A definition can license a measured use elsewhere. Only its actual
+  // procedure Method or dose-free lexical occurrence is authority here.
+  if (!definition?.procedural || !(head.method ? head.method.headClass === "procedure" &&
+      selectedActionOwnsMethod(frame, head.method) : procedureWithoutSelectedDose(frame, definition))) return;
+  const timing = head.schedule;
+  if (timing) {
+    if (timing.attachmentClass !== "procedure" || !timing.activityTiming?.length) return;
+    for (const key of Object.keys(timing))
+      if (key !== "activityTiming" && key !== "sourceRanges" && key !== "attachmentClass") return;
+  }
+  const occurrences = selectedActionOccurrences(actions);
+  let fluid = false, use = false;
+  for (const argument of frame.args) {
+    if (argument.quantity) return;
+    if (argument.role === AdviceArgumentRole.Site) {
+      const site = valence.site;
+      if (!site?.actionOwner || occurrences.current(site.actionOwner) !== frame ||
+          !selectsProcedureSiteArgument(frame, site)) return;
+      continue;
+    }
+    const kind = (argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Material) &&
+      argument.relation === AdviceRelation.With && (argument.conceptId === "water" || argument.conceptId === "clean_water") ? "fluid" :
+      argument.role === AdviceArgumentRole.Activity && argument.conceptId === "use" &&
+      (argument.relation === AdviceRelation.Before || argument.relation === AdviceRelation.After) ? "use" : undefined;
+    if (!kind || !cont.eventSelections?.some(event => event.representation === "instruction" &&
+        event.owner && occurrences.current(event.owner) === frame && !event.condition &&
+        event.arguments && event.arguments.indexOf(argument) >= 0 && event.daughters.length === 1)) return;
+    if (kind === "fluid") fluid = true;
+    else use = true;
+  }
+  return fluid || use && valence.site ? frame : undefined;
 }
 
 /** Only its full original source may serve as a standalone operand. */
