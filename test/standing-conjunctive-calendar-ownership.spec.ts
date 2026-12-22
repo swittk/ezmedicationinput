@@ -61,3 +61,29 @@ it("keeps independent measured owners apart over eight original Clock and weekda
     expect(calculateTotalUnits({ ...query, dosage: view })).toMatchObject({ totalUnits: 432, unit: "tab" });
   }
 });
+
+it.each(["negative DayPart", "literal Clock"])(
+  "retains the preceding positive position and the selected grouped exclusion of the other position (%s)",
+  kind => {
+    const named = kind === "negative DayPart";
+    const first = named ? base : "Take 1 tablet at 08:00 and at 20:00 for 7 days; ";
+    const second = named ? "do not take the bedtime dose on Monday and Wednesday" : "hold at 20:00 on Monday and Wednesday";
+    for (const view of views(first + second)) {
+      const dose = nextDueDosesDetailed(view, query);
+      expect(dose).toHaveLength(12);
+      expect(dose.map(a => a.time).filter(t => /2027-01-0[46]T/.test(t)))
+        .toEqual(["2027-01-04T08:00:00+00:00", "2027-01-06T08:00:00+00:00"]);
+      expect(calculateTotalUnits({ ...query, dosage: view })).toMatchObject({ totalUnits: 12, unit: "tab" });
+      const own = members(view).filter(a => a.syntax?.instructionGraph?.actions.some(g => g.sourceText === second));
+      expect(own).toHaveLength(1);
+      expect(own[0].schedule?.recurrence).toMatchObject(named ? { anchors: ["HS"] } : { clocks: ["20:00:00"] });
+    }
+  });
+
+it("does not borrow the nearest standing Clock for an unmatched original withholding target", () => {
+  const source = "Take 1 tablet at 08:00 and at 20:00 for 7 days; hold at 19:00 on Monday and Wednesday";
+  for (const view of views(source)) {
+    expect(nextDueDosesDetailed(view, query)).toHaveLength(14);
+    expect(calculateTotalUnits({ ...query, dosage: view })).toMatchObject({ totalUnits: 14, unit: "tab" });
+  }
+});

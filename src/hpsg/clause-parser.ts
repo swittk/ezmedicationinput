@@ -18312,6 +18312,8 @@ function localStandingWindow(context: HpsgClauseContext, starts: LexicalBoundari
     if (!result || !members?.length || !whole && members.length !== 2 || result.span.start !== start || result.span.end !== end ||
         result.consumedTokenIndices.length !== end - start) return true;
     const actualWarning = selectedActionOrigin(selection.frame);
+    const closedWarning = alreadyClosed?.synsem.valence.instructionActions?.[0];
+    const localNominalReference = closedWarning?.polarity === AdvicePolarity.Negate ? closedWarning : undefined;
     const calendarRange = { start: calendar.tokens[0].sourceStart, end: calendar.tokens[calendar.tokens.length - 1].sourceEnd };
     let restricted = 0, clock = 0;
     for (const { synsem: value } of members) {
@@ -18344,7 +18346,7 @@ function localStandingWindow(context: HpsgClauseContext, starts: LexicalBoundari
         aggregate && aggregate.some(position => !clocks!.some(time => targetSelectsClock(position, time))) ||
         !groundedSentenceRegion(context, starts, start, end, true, true, true, true,
       undefined, undefined, undefined, undefined, undefined, undefined, undefined,
-      { sign: result, receives: selectedLocalConnectives(result), boundHold: selection })) return true;
+      { sign: result, receives: selectedLocalConnectives(result), boundHold: selection, localNominalReference })) return true;
     if (proof && !equalSynsemMeaning(proof.synsem, result.synsem)) return false;
     if (!proof || proof.score < result.score) proof = result;
     return true;
@@ -18378,13 +18380,24 @@ function localStandingWindow(context: HpsgClauseContext, starts: LexicalBoundari
     const target = local?.synsem.cont.clinicalAdjunct?.conditionTarget;
     if (!local || local.span.start !== from || local.span.end !== end ||
         local.consumedTokenIndices.length !== end - from || original?.length !== 1 || flags?.length !== 1 ||
-        original[0].polarity || original[0].modality || flags[0].requiresNegation || flags[0].adviceOnly ||
+        original[0].modality || flags[0].requiresNegation || flags[0].adviceOnly ||
         flags[0].calendarAdviceOnly || actual?.length !== 1 ||
-        actual[0].predicate.semanticClass !== "withhold-administration" || actual[0].polarity ||
+        !(actual[0].predicate.semanticClass === "withhold-administration" && !actual[0].polarity ||
+          actual[0].predicate.semanticClass === "administration" && actual[0].polarity === AdvicePolarity.Negate) ||
         !selectedActionDescendsFrom(actual[0], original[0]) || !target?.excludedWeekdays?.length ||
-        !onlyPresentFields(target, ["excludedWeekdays", "sourceActionRanges"]) ||
+        !onlyPresentFields(target, ["excludedWeekdays", "sourceActionRanges", "when", "timeOfDay"]) ||
         !equalStructuredValues(target.excludedWeekdays, calendar.synsem.head.schedule?.dayOfWeek) ||
-        local.synsem.head.dose || local.synsem.head.method || local.synsem.head.schedule || local.warnings?.length) return true;
+        local.synsem.head.dose || local.synsem.head.method || local.warnings?.length) return true;
+    const points = target.timeOfDay, events = target.when;
+    if (points && (points.length !== 1 || events) || events && events.length !== 1 ||
+        actual[0].polarity === AdvicePolarity.Negate && !events) return true;
+    const schedule = local.synsem.head.schedule;
+    if (schedule && (!(schedule.attachmentClass === "procedure" &&
+        onlyPresentFields(schedule, ["attachmentClass", "sourceRanges", "timeOfDay"]) &&
+        !!schedule.timeOfDay?.length && equalStructuredValues(schedule.timeOfDay, target.timeOfDay) &&
+        schedule.sourceRanges?.length === 1 &&
+        actual[0].args.some(arg => arg.role === AdviceArgumentRole.Time && !!arg.span &&
+          arg.span.start >= schedule.sourceRanges![0].start && arg.span.end === schedule.sourceRanges![0].end)))) return true;
     return receive(warning, flags[0], calendar, fronted, local);
   }
   if (calendar && calendar.span.start === from &&
@@ -18397,8 +18410,17 @@ function localStandingWindow(context: HpsgClauseContext, starts: LexicalBoundari
   }
   for (const {sign: first} of starts[from] ?? []) {
     if (!first || first.span.end >= end || first.synsem.valence.instructionWithholding?.length !== 1) continue;
-    const calendar = governedWeekdayOperand(context, starts, first.span.end, end, UNIFY_ADJACENT, true);
-    if (calendar && !offer(first, calendar, join(first, calendar), false)) return;
+    const pending = first.selectedScheduleDaughters?.[0];
+    let selected = first;
+    if (pending?.span.start === first.span.end && pending.span.end < end) {
+      const clock = sole(starts[pending.span.start], sign => sign.type === "schedule-sign" &&
+        sign.span.end === pending.span.end && sign.synsem.head.schedule?.timeOfDay?.length === 1 &&
+        equalStructuredValues(sign.consumedTokenIndices, pending.tokenIndices));
+      const bound = clock && join(first, clock);
+      if (bound) selected = bound;
+    }
+    const calendar = governedWeekdayOperand(context, starts, selected.span.end, end, UNIFY_ADJACENT, true);
+    if (calendar && !offer(selected, calendar, join(selected, calendar), false)) return;
   }
   return proof;
 }
