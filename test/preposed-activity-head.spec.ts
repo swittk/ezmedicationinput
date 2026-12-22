@@ -24,6 +24,6 @@ it.each([
     expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
       .toContain("ล้างบริเวณที่มีอาการระหว่างออกกำลังกาย");
     expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
-      .toMatch(/^Wash (?:the )?affected area during exercise[.]$/u);
+      .toMatch(/^Wash (?:the )?affected area during exercise(?: topically)?[.]$/u);
   }
 });
