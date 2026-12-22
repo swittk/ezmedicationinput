@@ -15927,6 +15927,69 @@ function offerLabelledMeasuredReplacement(context: HpsgClauseContext, starts: Le
   offer(result);
 }
 
+/** A dated addition retains its standing medication and introduces its own
+ * measured occurrence. None of those three selected members is available
+ * from either scalar alone. Offer only their exact original phase relation. */
+function offerIndexedMeasuredAddition(context: HpsgClauseContext, starts: LexicalBoundaries, offer: (sign: HpsgSign) => void) {
+  const method = sole(starts[0], s => s.type === "method-sign" && s.synsem.head.method?.headClass === "administration");
+  const actor = method?.synsem.valence.instructionActions?.[0];
+  if (!method || !actor || actor.polarity || actor.modality || method.synsem.head.method?.doseReference ||
+      !selectedActionOwnsMethod(actor, method.synsem.head.method!)) return;
+  const terminal = sole(starts[context.limit - 1], terminalDelimiter);
+  const end = terminal?.span.start ?? context.limit;
+  const headEnd = tokenSpanForSource(context, actor.span)?.end;
+  if (!headEnd || headEnd >= end) return;
+  for (let i = headEnd; i < end; i++) {
+    const mark = sole(starts[i], implicitSequenceDelimiter);
+    const front = mark && sole(starts[mark.span.end], s => !!s.synsem.valence.temporal?.independentPhaseOrigin &&
+      s.synsem.head.schedule?.phaseStartReference === "treatment-day-start" && !!s.synsem.head.schedule.treatmentStartOffsetDays);
+    const op = front && sole(starts[front.span.end], s => s.synsem.cont.regimenAdjustment === "add" && !!selectedPhaseOperatorHead(s));
+    const owner = op?.synsem.valence.instructionActions?.[0];
+    if (!mark || !front || !op || !owner) continue;
+    const amount = sole(starts[op.span.end], s => s.type === "dose-sign" && selectedAmountGovernor(s) === selectedActionOrigin(owner));
+    const arg = amount?.synsem.head.dose?.actionBinding?.argument;
+    if (!amount || !arg?.span || !arg.quantity || owner.args.indexOf(arg) < 0) continue;
+    let time: AdviceArgument | undefined;
+    for (const a of owner.args) {
+      if (a === arg || a.role === AdviceArgumentRole.Object && !hasAdviceArgumentFacts(a) &&
+          a.span?.start === arg.span.start && a.span.end === arg.span.end) continue;
+      if (time || a.role !== AdviceArgumentRole.Time || a.relation !== AdviceRelation.On || !isClockTimeArgument(a) ||
+          !a.span || a.span.start < arg.span.end || a.span.end !== owner.span.end) { time = undefined; break; }
+      time = a;
+    }
+    if (!time) continue;
+    const selected = registeredNativeDaughter(SELECTED_AMOUNT_DAUGHTER_RULE, context, op, amount);
+    const extended = selected && completeLocalSchedule(context, starts, selected, end);
+    const rightClock = extended?.synsem.valence.temporal?.clocks?.[0];
+    if (!extended || extended.synsem.cont.regimenAdjustment !== "add" || !rightClock?.owner ||
+        selectedActionOrigin(rightClock.owner) !== selectedActionOrigin(owner) || extended.synsem.valence.temporal?.clocks?.length !== 1 ||
+        !rightClock.arguments || timeArgumentIdentity(rightClock.arguments, 0, rightClock.values) !== timeArgumentIdentity([time], 0) ||
+        extended.synsem.head.dose?.actionBinding?.argument !== arg) continue;
+    const right = registeredNativeDaughter(UNIFY_ADJACENT, context, front, extended);
+    const tail = right && registeredNativeDaughter(UTTERANCE_RULE, context, mark, right);
+    if (!tail) continue;
+    const primary = sole(starts[method.span.end], s => s.type === "dose-sign" && selectedAmountGovernor(s) === selectedActionOrigin(actor));
+    const measured = primary && witnessedSentenceAmount(context, method, primary, selectedActionOrigin(actor), false);
+    const left = measured && completeLocalSchedule(context, starts, measured, i);
+    const prior = left?.synsem.head.dose?.actionBinding?.argument, schedule = left?.synsem.head.schedule;
+    if (!left || !prior || !schedule?.timeOfDay?.length || !selectedDirectiveClosure(left).closed) continue;
+    const joined = registeredNativeDaughter(UTTERANCE_RULE, context, left, tail);
+    const closed = joined && (terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, joined, terminal) : joined);
+    const body = closed?.synsem.cont.utterance, members = body?.members, link = body?.links[0];
+    if (!closed || !body || !members || body.pending || body.links.length !== 1 || members.length !== 3 ||
+        !link?.phaseBoundary || link.kind !== "sequence" || link.from !== 0 || link.to !== 2 ||
+        members[0].phase === members[1].phase || members[2].phase !== members[1].phase ||
+        closed.consumedTokenIndices.length !== context.limit || closed.warnings?.length) continue;
+    const origin = front.synsem.head.schedule!.treatmentStartOffsetDays;
+    if (members[0].synsem.head.schedule?.phaseStartReference ||
+        !members.every((m, index) => m.synsem.head.dose?.actionBinding?.argument === (index === 2 ? arg : prior) &&
+          equalStructuredValues(m.synsem.head.schedule?.timeOfDay, index === 2 ? rightClock.values : schedule.timeOfDay) &&
+          (index === 0 || m.synsem.head.schedule?.phaseStartReference === "treatment-day-start" &&
+            m.synsem.head.schedule.treatmentStartOffsetDays === origin))) continue;
+    offer(closed);
+  }
+}
+
 /** One measured Action can lend its Amount to an OR arm, not its clock.
  * Offer the original choice only when both actual Time daughters survive
  * with their distinct scope: absolute on the left, directional on the right. */
@@ -26056,6 +26119,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (context.clinicalCache.explicitPhaseSequence) offerMeasuredCourseReplacement(context, starts, offer);
       offerLabelledMeasuredReplacement(context, starts, offer);
       offerMeasuredClockChoice(context, starts, 0, context.limit, offer);
+      offerIndexedMeasuredAddition(context, starts, offer);
       const workflow = closedPreparedWorkflow(context, starts);
       if (workflow) return workflow;
       const last = sole(starts[context.limit - 1], sign => terminalDelimiter(sign) &&
