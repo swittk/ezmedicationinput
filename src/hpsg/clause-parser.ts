@@ -39,6 +39,7 @@ import { HPSG_TYPE_SYSTEM, requiresExtensionType } from "./type-system";
 import type { HpsgUtterance } from "./utterance-model";
 import { amountDaughterRelation } from "./amount-relation";
 import { eventPositionRelation, scheduleDaughterRelation } from "./schedule-relation";
+import { getDoseUnitKind } from "../unit-lexicon";
 import { signedLocalIndicationAlternative, previousTimeOfAmount } from "../instruction-action-parser";
 import { configuredInstructionConcept, isDirectElapsedRepeat, isElapsedRepeatReference, repeatMedicationReference } from "../instruction-concept-terminology";
 import { dependentRepeatLimit, isCadenceArgument, repeatCourse } from "./cadence-argument";
@@ -20000,6 +20001,50 @@ function selectedStandingActivityDayHold(context: HpsgClauseContext, starts: Lex
   return proof;
 }
 
+/** A closed physical action beside a standing dose is not a second
+ * prescription. Use its original marked procedure join, not a clock
+ * receiver that requires the action to denote medication withholding. */
+function standingRetentionAdvice(context: HpsgClauseContext, starts: LexicalBoundaries,
+  host: HpsgSign, marker: HpsgSign, end: number): HpsgSign | undefined {
+  const dose = host.synsem.head.dose;
+  if (!terminalDelimiter(marker) || !dose?.actionBinding || !dose.unit) return;
+  let selected: HpsgSign | undefined;
+  for (const { sign: advice } of starts[marker.span.end] ?? []) {
+    const action = advice?.synsem.valence.instructionActions?.[0];
+    if (!advice || advice.type !== "instruction-sign" || advice.span.end !== end ||
+        advice.consumedTokenIndices.length !== end - marker.span.end || advice.warnings?.length ||
+        !action || action.predicate.semanticClass !== "retain" || action.polarity || action.modality ||
+        action.span.start !== advice.tokens[0].sourceStart || action.span.end !== context.tokens[end - 1].sourceEnd ||
+        advice.synsem.valence.instructionActions?.length !== 1 || !selectedDirectiveClosure(advice).closed ||
+        advice.synsem.head.method || advice.synsem.head.dose || advice.synsem.head.schedule ||
+        advice.synsem.valence.instructionConditionAntecedents?.length || advice.synsem.cont.clinicalAdjunct) continue;
+    const withholding = advice.synsem.valence.instructionWithholding;
+    // A competing medication reading has its own target. It cannot be
+    // dropped just because there is one nearby administration.
+    const [object, duration] = action.args;
+    if (withholding?.length && (action.args.length !== 2 || object.role !== AdviceArgumentRole.Object ||
+        duration.role !== AdviceArgumentRole.Duration || duration.quantity?.unit !== FhirPeriodUnit.Second ||
+        !duration.quantity.value || duration.quantity.range || duration.quantity.comparator ||
+        getDoseUnitKind(dose.unit) !== "counted_presentation" ||
+        withholding.some(member => getDoseUnitKind(member.target.dose?.unit) !== "device_actuation" ||
+          member.target.hasUnconsumedSource || member.target.members))) continue;
+    const marked = registeredNativeDaughter(UNIFY_ADJACENT, context, marker, advice);
+    const result = marked && registeredNativeDaughter(UNIFY_ADJACENT, context, host, marked);
+    const synsem = result?.synsem, actions = synsem?.valence.instructionActions;
+    if (!result || result.span.end !== end || result.consumedTokenIndices.length !== end - host.span.start ||
+        !synsem || synsem.cont.utterance || synsem.head.dose !== dose ||
+        !equalStructuredValues(synsem.head.schedule, host.synsem.head.schedule) ||
+        !equalStructuredValues(synsem.cont.clinicalAdjunct, host.synsem.cont.clinicalAdjunct) ||
+        actions?.length !== 2 ||
+        !selectedActionDescendsFrom(actions[0], dose.actionBinding.administration ?? dose.actionBinding.frame) ||
+        !selectedActionDescendsFrom(actions[1], action) || !equalStructuredValues(actions[1].args, action.args) ||
+        actions[1].predicate.semanticClass !== action.predicate.semanticClass || actions[1].polarity) continue;
+    if (selected && !equalSynsemMeaning(selected.synsem, result.synsem)) return;
+    selected ??= result;
+  }
+  return selected;
+}
+
 function localStandingWindow(context: HpsgClauseContext, starts: LexicalBoundaries, start: number,
   marker: HpsgSign | undefined, end: number, unmarked?: FrontedStandingWeekday): HpsgSign | undefined {
   const cut = marker?.span.start ?? unmarked?.calendar.span.start;
@@ -20016,7 +20061,8 @@ function localStandingWindow(context: HpsgClauseContext, starts: LexicalBoundari
   const clocks = literal ? schedule?.timeOfDay : schedule?.when, amount = host?.synsem.head.dose?.actionBinding;
   if (!host || !amount || !clocks?.length || unmarked &&
       (literal || schedule?.duration === undefined || !schedule.durationUnit || schedule.dayOfWeek?.length)) return;
-  if (literal && clocks.length === 1) return localStandingSignedAlternative(context, starts, host, marker, end);
+  if (literal && clocks.length === 1) return localStandingSignedAlternative(context, starts, host, marker, end) ??
+    (marker && standingRetentionAdvice(context, starts, host, marker, end));
   if (clocks.length !== 2 || clocks[0] === clocks[1]) return;
   let proof: HpsgSign | undefined;
   function receive(warning: HpsgSign, selection: WithholdingTargetSource, calendar: HpsgSign,
@@ -20668,6 +20714,7 @@ function groundedStandingWindows(context: HpsgClauseContext, starts: LexicalBoun
       if (complete) {
         groups.push(complete);
         paired = true;
+        if (!complete.synsem.cont.utterance) separate = true;
         i += pair ? 2 : 1;
       } else {
         // An exterior headed dose has its own fully authored Schedule; it

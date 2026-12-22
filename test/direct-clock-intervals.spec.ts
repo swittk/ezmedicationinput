@@ -1296,3 +1296,30 @@ describe("shared measured warning ownership across independent programs", () => 
     }
   });
 });
+
+it.each([
+  ["en", "Take 1 tablet at 21:00. Hold 1 puff for ten seconds. Take 2 tablets at 19:00. Hold 2 puffs for twenty seconds."],
+  ["th", "รับประทาน 1 เม็ด เวลา 21:00. กลั้น 1 พัฟ 10 วินาที. รับประทาน 2 เม็ด เวลา 19:00. กลั้น 2 พัฟ 20 วินาที."]
+] as const)("keeps each physical retention next to its own measured clock (%s)", (locale, source) => {
+  const parsed = parseSig(source, { locale });
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext),
+    structuredClone(toFhirR5Dosages(parsed.fhirNext))]) {
+    const rows = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(2);
+    expect(rows.map(row => row.amounts?.[0]?.quantity?.value)).toEqual([1, 2]);
+    expect(rows.map(row => row.schedule?.recurrence?.clocks)).toEqual([["21:00:00"], ["19:00:00"]]);
+    for (const [i, row] of rows.entries()) {
+      expect(row.conditionTarget).toBeUndefined();
+      expect(row.syntax?.instructionGraph?.actions).toMatchObject([
+        { predicate: { semanticClass: "retain" }, args: [
+          { role: "object" }, { role: "duration", quantity: { value: (i + 1) * 10, unit: "s" } }
+        ] }
+      ]);
+    }
+    expect(nextDueDoses(input, { ...query, limit: 2 })).toEqual([
+      "2027-01-04T19:00:00+00:00", "2027-01-04T21:00:00+00:00"
+    ]);
+    expect(calculateTotalUnits({ ...query, dosage: input }).totalUnits).toBe(21);
+  }
+});
