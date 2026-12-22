@@ -57,6 +57,17 @@ function phaseConnector(starts: Lexicon, sign: HpsgSign): "parallel" | "sequence
     if (right && civilInterval(right)) return "sequence";
 }
 
+/** The registered lexical daughter owns the temporal wording, not a new
+ * frequency or an endpoint. A full Action/Time mother must still select it. */
+function sourceOnlyTime(sign: HpsgSign): boolean {
+  if (sign.type !== "schedule-sign") return false;
+  const { head, valence, cont, nonlocal } = sign.synsem;
+  return !!head.schedule?.sourceRanges?.length && Object.keys(head).length === 1 &&
+    Object.keys(head.schedule).length === 1 && !Object.keys(valence).length &&
+    cont.clauseKind === "administration" && Object.keys(cont).length === 1 &&
+    !sign.warnings?.length && !nonlocal?.scopeRequirements?.length;
+}
+
 function explicitLinks(context: HpsgClauseContext, starts: Lexicon, parallel: boolean, from: number): HpsgSign[] | undefined {
   const { limit } = context;
   const links: HpsgSign[] = [], kind = parallel ? "parallel" : "sequence";
@@ -64,6 +75,14 @@ function explicitLinks(context: HpsgClauseContext, starts: Lexicon, parallel: bo
     for (const { sign } of starts[start] ?? []) {
       if (!sign || phaseConnector(starts, sign) !== kind) continue;
       const previous = links[links.length - 1];
+      // A terminal marker has no right phase at a final punctuation
+      // daughter either. Its coextensive original temporal adjunct can
+      // finish the preceding reference; do not consume a real successor.
+      if (!parallel && previous && sign.span.end + 1 === limit) {
+        const trailing = starts[sign.span.end];
+        if (trailing?.length && trailing.every(e => e.sign?.span.end === limit && terminalDelimiter(e.sign)) &&
+            starts[start]?.some(e => e.sign?.span.end === sign.span.end && sourceOnlyTime(e.sign))) continue;
+      }
       if (previous && start < previous.span.end) {
         // A Then and its separator-prefixed spelling license the same
         // boundary. Only the latter can own the full connector interval.
@@ -2914,7 +2933,14 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
             const row = starts[at];
             let selected: HpsgSign | undefined;
             for (const { sign: right } of plan(referring, row)) {
-              if (!allowed.has(right) || !referenceQualifier(right)) continue;
+              // A source-only temporal adjunct may close a reference on
+              // its already explicit transition. It contributes no new
+              // schedule, but its original daughter is needed at the join.
+              const relation = links[i - 1]?.synsem.cont.instructionRelationMarkers?.[0];
+              const restated = at === time.span.end && part === tail && relation && !relation.implicit &&
+                sourceOnlyTime(right) && (right.span.end === part.end || starts[right.span.end]?.some(e =>
+                  e.sign?.span.end === part.end && terminalDelimiter(e.sign)));
+              if (!restated && (!allowed.has(right) || !referenceQualifier(right))) continue;
               const candidate = offer(right);
               if (!candidate) continue;
               if (selected && (selected.span.end !== candidate.span.end ||
