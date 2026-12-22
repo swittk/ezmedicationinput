@@ -11525,6 +11525,21 @@ export function instructionActionLexicalCandidates(
           break;
         }
       }
+      // The registered clock ends before this separately counted occurrence.
+      // Keep the clock as Time on the original measured Action; extending it
+      // through the count would turn both daughters into one opaque Object.
+      if (primaryAmount?.unit && primaryAmount.end === index && !prefix?.modality &&
+          prefix?.polarity !== AdvicePolarity.Negate && CLOCK_LEAD_TOKENS.has(key(parts[index]))) {
+        const clock = referenceClocksAt(parts, index, sourceText, 0, options, end);
+        const count = clock && clock.end < end && countFrequencyNominalAt({ tokens: parts, options, limit: end }, clock.end);
+        if (clock && !clock.alternative && clock.args.length === 1 && count && count.schedule.count === 1 &&
+            !count.schedule.frequency && !count.schedule.period &&
+            count.end === semanticArgumentBounds(parts, index, end).endExclusive &&
+            !completeConcept(index, count.end) && !completeConcept(index + 1, count.end)) {
+          end = clock.end;
+          break;
+        }
+      }
       // A registered PRN or marked count remains its own lexical daughter.
       if (primaryAmount?.unit && primaryAmount.end === index &&
           (isExplicitPrnClauseLead(parts, index) ||
