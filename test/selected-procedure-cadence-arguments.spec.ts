@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
+import { FhirPeriodUnit, calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
 
 function views(result: ReturnType<typeof parseSig>) {
   return [result.meta.canonical.course!, result.fhir, result.fhirNext, toFhirR5Dosages(result.fhir, result.course)];
@@ -114,6 +114,6 @@ it.each([
     expect(rinse[0].args[1].relation).toBeUndefined();
     expect(rows.flatMap(row => row.amounts ?? [])).toMatchObject([{ quantity: { value: 5, unit: "mL" } }]);
     expect(nextDueDoses(input, { ...week, limit: expected.length })).toEqual(expected);
-    expect(calculateTotalUnits({ ...week, dosage: input })).toMatchObject({ totalUnits: 35 * times, unit: "mL", quantityKind: "scheduled" });
+    expect(calculateTotalUnits({ ...week, dosage: input, durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: 35 * times, unit: "mL", quantityKind: "scheduled" });
   }
 });
