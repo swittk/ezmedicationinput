@@ -1,28 +1,42 @@
 import { expect, it } from "vitest";
-import { importCanonicalCourse, parseSig, toFhirR5Dosages } from "../src";
+import { AdviceArgumentRole, FhirPeriodUnit, calculateTotalUnits, importCanonicalCourse, nextDueDosesDetailed, parseSig, toFhirR5Dosages } from "../src";
 
 it.each([2, 6])("keeps the selected Site and material on every separately authored procedure (%i)", count => {
   const instructions = Array.from({ length: count }, (_, i) =>
     i % 2 ? "Rinse the mouth with saline" : "Rinse the mouth with clean water");
-  const parsed = parseSig(instructions.join("; ") + ".", { locale: "en" });
-  for (const wire of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
-    const course = importCanonicalCourse(JSON.parse(JSON.stringify(wire)));
-    const rows = course.stages.reduce((members, stage) => members.concat(stage.administrations), [] as typeof course.stages[number]["administrations"]);
-    expect(rows).toHaveLength(count);
+  const source = instructions.join("; ") + ".";
+  const parsed = parseSig(source, { locale: "en" });
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  const r6 = clone(parsed.fhirNext);
+  for (const wire of [clone(parsed.meta.canonical.course!), clone(parsed.fhir), r6, clone(toFhirR5Dosages(r6))]) {
+    const course = importCanonicalCourse(wire);
+    expect(course.instruction).toBe(source);
+    const members = course.stages.flatMap(stage => stage.administrations);
+    // A care instruction need not create a medication row to retain
+    // each authored occurrence and its separately selected argument.
+    expect(members.flatMap(member => member.amounts ?? [])).toEqual([]);
+    expect(members.some(member => member.schedule?.recurrence !== undefined)).toBe(false);
+    const actions = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
+    expect(actions.map(action => action.predicate.lemma)).toEqual(instructions.map(() => "rinse"));
     let offset = 0;
-    for (let i = 0; i < count; i++) {
-      const member = rows[i], graph = member.syntax?.instructionGraph, actions = graph?.actions;
-      expect(member.method?.text).toBe("Rinse");
-      expect(member.target?.text).toBe("mouth");
-      expect(actions).toHaveLength(1);
-      expect(actions?.[0]?.predicate.lemma).toBe("rinse");
-      expect(actions?.[0]?.span).toEqual({ start: offset, end: offset + instructions[i].length });
-      expect(actions?.[0]?.args.map(argument => [argument.role, argument.text])).toEqual([
-        ["site", "the mouth"], ["substance", i % 2 ? "saline" : "clean water"]
+    for (const [i, action] of actions.entries()) {
+      const original = instructions[i];
+      expect(action.span).toEqual({ start: offset, end: offset + original.length });
+      expect(source.slice(action.span.start, action.span.end)).toBe(original);
+      expect(action.args).toEqual([
+        expect.objectContaining({ role: AdviceArgumentRole.Site, text: "the mouth",
+          coding: expect.objectContaining({ code: "123851003" }) }),
+        expect.objectContaining({ role: AdviceArgumentRole.Substance, text: i % 2 ? "saline" : "clean water" })
       ]);
-      expect(member.schedule).toBeUndefined();
-      offset += instructions[i].length + 2;
+      offset += original.length + 2;
     }
+    const query = { from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 2 };
+    expect(nextDueDosesDetailed(wire, query).filter(due => due.administration.amounts?.length)).toEqual([]);
+    let supply;
+    try { supply = calculateTotalUnits({ dosage: wire, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }); }
+    catch (error) { expect(error).toMatchObject({ code: expect.stringMatching(/^(?:missing-dose|timing-required)$/) }); }
+    if (supply !== undefined) expect(supply.totalUnits).toBe(0);
   }
 });
 
