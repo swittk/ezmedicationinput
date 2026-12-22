@@ -6,6 +6,8 @@ describe("conditional PRN on a dose-less scheduled application", () => {
     ["Apply twice daily when needed", undefined],
     ["Apply when needed", undefined],
     ["Apply twice daily when itchy", "itch"],
+    ["Apply to the rash twice daily when itchy", "itch"],
+    ["Apply thinly twice daily when itchy", "itch"],
     ["ทาวันละ 2 ครั้ง ถ้าคัน", "คัน"],
     ["ทาวันละ 2 ครั้ง เวลาคัน", "คัน"],
   ];
