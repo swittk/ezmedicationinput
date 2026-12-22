@@ -94,7 +94,7 @@ import { explicitScalarTreatmentCourse, selectClauseDurationValence, elapsedComp
 import { eventTimingExpressionAt } from "../event-timing-expression";
 import { HpsgGrammar, lexicalSign, HpsgLexicalRule, HpsgNativePhraseRule, HpsgDaughterJoin, HpsgDaughterRelation, HpsgSign, HpsgSynsem, HpsgInstructionManner, HpsgTemporalValence, ProhibitionSlot } from "./signature";
 import { combineSignFeatureStructures, signFeatureStructure, synsemFeatureStructure } from "./feature-structure";
-import { governedCalendarArguments, deferredMeasuredWindow, nominalRepeatTarget, measuredIndication, measuredPendingWindow, selectsHoldCalendar, independentActionPayload, retainsPreposedAdministrationClock, durationProcedure, procedureRecurrence, selectsProcedureSiteArgument, independentNominalDirective, independentProcedureNominal, nativeMarkerSource, leadingIndependentActionSource, unificationDaughterPorts, qualifiesDaypartEvent, procedureOwnsScopedHead, selectedAdviceCadenceSource, combineSigns, selectedGovernedMaterialPair, detachedProcedureActivity, incompatibleProcedureSites, generalConstructionDaughter, selectedDirectiveClosure, selectedBareWithholdingTime, selectedSignedNominalCalendar, selectedNegativeNecessityCalendar, fixedCoordinationSource, measuredIndicationRelation, selectedCourseEndResult, selectedConditionPredicateSign, selectedWithholdingOccurrence } from "./unification";
+import { governedCalendarArguments, deferredMeasuredWindow, nominalRepeatTarget, measuredIndication, measuredPendingWindow, sameScalarTargetDose, selectsHoldCalendar, independentActionPayload, retainsPreposedAdministrationClock, durationProcedure, procedureRecurrence, selectsProcedureSiteArgument, independentNominalDirective, independentProcedureNominal, nativeMarkerSource, leadingIndependentActionSource, unificationDaughterPorts, qualifiesDaypartEvent, procedureOwnsScopedHead, selectedAdviceCadenceSource, combineSigns, selectedGovernedMaterialPair, detachedProcedureActivity, incompatibleProcedureSites, generalConstructionDaughter, selectedDirectiveClosure, selectedBareWithholdingTime, selectedSignedNominalCalendar, selectedNegativeNecessityCalendar, fixedCoordinationSource, measuredIndicationRelation, selectedCourseEndResult, selectedConditionPredicateSign, selectedWithholdingOccurrence } from "./unification";
 import { selectHpsgConstruction, constructionDaughterJoin, generalEventOperandClosed, otherwiseConditionMarkerAt } from "./constructions";
 import {
   compactIntervalRule,
@@ -9778,12 +9778,15 @@ function heldCourseBound(context: HpsgClauseContext, starts: LexicalBoundaries, 
 
 /** The registered slot establishes the same daughter for either signed or
  * unsigned owners. Neither caller reselects its Time from the whole span. */
-function nominatedScheduleOperand(starts: LexicalBoundaries, slot: ScheduleSlot,
-  qualifies: (sign: HpsgSign) => boolean): HpsgSign | undefined {
-  return sole(starts[slot.span.start], sign => sign.span.end === slot.span.end &&
+function realizesNominatedSchedule(sign: HpsgSign, slot: ScheduleSlot): boolean {
+  return sign.span.start === slot.span.start && sign.span.end === slot.span.end &&
     !sign.warnings?.length && sign.tokens[0].sourceStart === slot.sourceRange.start &&
     sign.tokens[sign.tokens.length - 1].sourceEnd === slot.sourceRange.end &&
-    equalStructuredValues(sign.consumedTokenIndices, slot.tokenIndices) && qualifies(sign));
+    equalStructuredValues(sign.consumedTokenIndices, slot.tokenIndices);
+}
+function nominatedScheduleOperand(starts: LexicalBoundaries, slot: ScheduleSlot,
+  qualifies: (sign: HpsgSign) => boolean): HpsgSign | undefined {
+  return sole(starts[slot.span.start], sign => realizesNominatedSchedule(sign, slot) && qualifies(sign));
 }
 
 /** An interior schedule is nominated by the lexical Action. Its Amount
@@ -20200,20 +20203,25 @@ function localStandingSignedAlternative(context: HpsgClauseContext, starts: Lexi
   standing: HpsgSign, marker: HpsgSign | undefined, end: number): HpsgSign | undefined {
   const plan = orderedRightOperands(UNIFY_ADJACENT, context, "port");
   const warningStart = marker?.span.end ?? standing.span.end;
-  const scoped = guardedSentenceSource(starts, warningStart, end, (from, to, delimiter, guard) => {
-    const fronted = guard.span.start < from;
-    let predicate: HpsgSign | undefined = guard;
-    if (fronted && delimiter) {
-      predicate = undefined;
-      for (const { sign: selected } of plan(guard, starts[guard.span.end])) {
-        if (selected !== delimiter) continue;
-        predicate = plan.combine(guard, selected);
-        break;
-      }
-    }
-    if (!predicate || !fronted && guard.span.start !== to) return;
-    const selectedPredicate = predicate;
-    let proven: { sign: HpsgSign; local: HpsgSign; hold: WithholdingTargetSource } | undefined;
+  function timedPeer(start: number, stop: number): { rhs: HpsgSign; peer: AdviceFrame; source: WithholdingTargetSource } | undefined {
+    let published: { source: HpsgSign; completed: HpsgSign } | undefined;
+    const rhs = closedIndependentDirective(context, starts, start, stop, () => plan, undefined, true,
+      (source, completed) => { published = { source, completed }; });
+    const peer = rhs?.synsem.valence.instructionActions?.[0], targets = rhs?.synsem.valence.instructionWithholding;
+    if (!rhs || peer?.predicate.semanticClass !== "administration" || targets?.length !== 1 ||
+        !targets[0].target.dose || targets[0].target.excludedWeekdays?.length ||
+        targets[0].target.excludedDates?.length) return;
+    const authored = published?.completed === rhs ? published.source.synsem.valence.instructionWithholding : undefined;
+    const occurrence = selectedActionOccurrences([peer]);
+    if (authored?.length === 1 && !authored[0].requiresNegation && authored[0].target.dose === targets[0].target.dose &&
+        selectedWithholdingOccurrence(authored[0], occurrence, true) === peer &&
+        selectedWithholdingOccurrence(targets[0], occurrence, true) === peer &&
+        peer.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity === targets[0].target.dose) &&
+        peer.args.some(argument => argument.role === AdviceArgumentRole.Time && !!argument.normalized))
+      return { rhs, peer, source: authored[0] };
+  }
+  function closeAlternative(from: number, to: number, selectedPredicate?: HpsgSign, fronted = false) {
+    let proven: { sign: HpsgSign; local: HpsgSign; holds: readonly WithholdingTargetSource[] } | undefined;
     for (const { sign: warning } of starts[from] ?? []) {
       const actions = warning?.synsem.valence.instructionActions, hold = warning?.synsem.valence.instructionWithholding?.[0];
       const frame = actions?.length === 1 ? actions[0] : undefined;
@@ -20222,7 +20230,7 @@ function localStandingSignedAlternative(context: HpsgClauseContext, starts: Lexi
       const incomplete = warning.type === "instruction-sign" && !fronted &&
         !!hold.target.dose && hold.target.hasUnconsumedSource &&
         warning.span.end === exactSourceTokenIndex(context.tokens, "ends", frame.span.end) + 1;
-      if (!incomplete && (!marker || (!hold.target.timeOfDay?.length && !hold.target.clockWindow) ||
+      if (!incomplete && (!selectedPredicate || !marker || (!hold.target.timeOfDay?.length && !hold.target.clockWindow) ||
           !selectsHoldCalendar(warning))) continue;
       const firstEnd = exactSourceTokenIndex(context.tokens, "ends", frame.span.end) + 1;
       if ((!incomplete && firstEnd <= warning.span.end) || firstEnd + 1 >= to) continue;
@@ -20230,25 +20238,28 @@ function localStandingSignedAlternative(context: HpsgClauseContext, starts: Lexi
         s.synsem.cont.coordinationMarker?.coordination === "disjunction" && !s.synsem.cont.coordinationMarker.implicit);
       if (!or) continue;
       const after = or.span.end;
-      const peer = independentSuccessor(starts, after);
-      const method = peer && sole(starts[after], s => s.type === "method-sign" &&
+      const positioned = !selectedPredicate ? timedPeer(after, to) : undefined;
+      const peer = positioned?.peer ?? (selectedPredicate ? independentSuccessor(starts, after) : undefined);
+      const method = !positioned && peer && sole(starts[after], s => s.type === "method-sign" &&
         s.synsem.head.method?.headClass === "administration" && selectedActionOwnsMethod(peer, s.synsem.head.method));
       const amount = method && selectedMeasure(starts, after, peer!);
-      const rhs = method && amount && witnessedSentenceAmount(context, method, amount, selectedActionOrigin(peer!), false);
+      const rhs = positioned?.rhs ?? (method && amount && witnessedSentenceAmount(context, method, amount, selectedActionOrigin(peer!), false));
       if (!rhs || rhs.span.end !== to) continue;
       const marked = plan.combine(or, rhs);
       if (!marked && !incomplete) continue;
       function close(pair: HpsgSign | undefined, day?: HpsgSign) {
-        const scoped = pair && (fronted ? plan.combine(selectedPredicate, pair) : plan.combine(pair, selectedPredicate));
+        const scoped = pair && (selectedPredicate ? (fronted ? plan.combine(selectedPredicate, pair) :
+          plan.combine(pair, selectedPredicate)) : pair);
         const actions = scoped?.synsem.valence.instructionActions;
         const antecedent = scoped?.synsem.valence.instructionConditionAntecedents?.[0];
         if (!scoped || scoped.warnings?.length || scoped.consumedTokenIndices.length !== end - warningStart ||
-            scoped.synsem.head.dose || scoped.synsem.head.schedule || !closedScopedInstruction(scoped) ||
+            (selectedPredicate ? scoped.synsem.head.dose || scoped.synsem.head.schedule || !closedScopedInstruction(scoped) :
+              !selectedDirectiveClosure(scoped).closed) ||
             actions?.length !== 2 || !selectedActionDescendsFrom(actions[0], frame!) ||
             !selectedActionDescendsFrom(actions[1], peer!) || actions.some(action => action.polarity !== AdvicePolarity.Negate) ||
-            antecedent?.frames.length !== 2 || antecedent.frames.some((action, i) =>
+            (selectedPredicate ? antecedent?.frames.length !== 2 || antecedent.frames.some((action, i) =>
               !selectedActionDescendsFrom(action, actions[i]) &&
-              !(incomplete && selectedActionDescendsFrom(actions[i], action)))) return true;
+              !(incomplete && selectedActionDescendsFrom(actions[i], action))) : !!antecedent)) return true;
         const receiver = marker ? registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, marker, scoped) : scoped;
         const result = receiver && registeredNativeDaughter(UTTERANCE_RULE, context, standing, receiver);
         const row = result?.synsem.cont.utterance?.members[0]?.synsem, target = row?.cont.clinicalAdjunct?.conditionTarget;
@@ -20260,7 +20271,17 @@ function localStandingSignedAlternative(context: HpsgClauseContext, starts: Lexi
             !actual?.some(action => selectedActionDescendsFrom(action, owner)) ||
             !actions.every(source => actual.some(action => selectedActionDescendsFrom(action, source) &&
               action.polarity === AdvicePolarity.Negate))) return true;
-        if (target) {
+        if (!selectedPredicate) {
+          const selections = target?.members ?? (target ? [target] : []);
+          const local = selections.find(item => item.dose === hold!.target.dose &&
+            item.sourceActionRanges?.length === 1 && equalStructuredValues(item.sourceActionRanges[0], actions[0].span));
+          const relevant = sameScalarTargetDose(hold!.target.dose!, standing.synsem.head.dose!);
+          const authoredWeekdays = day?.synsem.head.schedule?.dayOfWeek;
+          if (relevant === true ? !local?.incompleteClockWindow || !authoredWeekdays?.length ||
+                !equalStructuredValues(local.excludedWeekdays, authoredWeekdays) ||
+                !target?.incompleteClockWindow || !target.allocationUnresolved :
+              relevant === undefined || !!local) return true;
+        } else if (target) {
           if (!target.allocationUnresolved || target.members?.length !== 2 ||
               !equalStructuredValues(target.members[0].dose, hold!.target.dose) ||
               !equalStructuredValues(target.members[0].timeOfDay, hold!.target.timeOfDay) ||
@@ -20272,17 +20293,18 @@ function localStandingSignedAlternative(context: HpsgClauseContext, starts: Lexi
                 !equalStructuredValues(target.members[0].excludedWeekdays, day?.synsem.head.schedule?.dayOfWeek))) return true;
         } else if (incomplete || own?.excludedWeekdays?.length || own?.condition || own?.calendarDayCondition) return true;
         if (proven && !equalSynsemMeaning(proven.sign.synsem, result.synsem)) return false;
-        proven ??= { sign: result, local: scoped, hold: hold! };
+        proven ??= { sign: result, local: scoped, holds: positioned?.source ? [hold!, positioned.source] : [hold!] };
         return true;
       }
       if (incomplete) {
         // The original lexical warning still owns the unresolved range.
         // Only its full authored OR (either legal association) can bind it.
         let left = warning;
+        let day: HpsgSign | undefined;
         if (warning.selectedScheduleDaughters?.length) {
           const slots = availableSchedules(warning), slot = slots?.length === 1 ? slots[0] : undefined;
           if (!slot || warning.selectedScheduleDaughters.length !== 1 || slot.span.end !== firstEnd) continue;
-          const day = governedWeekdayOperand(context, starts, slot.span.start, slot.span.end, UNIFY_ADJACENT, true);
+          day = governedWeekdayOperand(context, starts, slot.span.start, slot.span.end, UNIFY_ADJACENT, true);
           if (!day || !equalStructuredValues(slot.tokenIndices, day.consumedTokenIndices)) continue;
           const bound = registeredNativeDaughter(SELECTED_SCHEDULE_DAUGHTER_RULE, context, warning, day);
           const actual = bound?.synsem.valence.instructionActions?.[0];
@@ -20296,8 +20318,8 @@ function localStandingSignedAlternative(context: HpsgClauseContext, starts: Lexi
           left = bound;
         }
         const leftMarked = plan.combine(left, or);
-        if (marked && !close(plan.combine(left, marked)) ||
-            leftMarked && !close(plan.combine(leftMarked, rhs))) return;
+        if (marked && !close(plan.combine(left, marked), day) ||
+            leftMarked && !close(plan.combine(leftMarked, rhs), day)) return;
         continue;
       }
       const closeCalendar = (day: HpsgSign, clock?: HpsgSign) => {
@@ -20314,11 +20336,25 @@ function localStandingSignedAlternative(context: HpsgClauseContext, starts: Lexi
       }
     }
     return proven;
+  }
+  const scoped = guardedSentenceSource(starts, warningStart, end, (from, to, delimiter, guard) => {
+    const fronted = guard.span.start < from;
+    let predicate: HpsgSign | undefined = guard;
+    if (fronted && delimiter) {
+      predicate = undefined;
+      for (const { sign: selected } of plan(guard, starts[guard.span.end])) {
+        if (selected !== delimiter) continue;
+        predicate = plan.combine(guard, selected);
+        break;
+      }
+    }
+    if (!predicate || !fronted && guard.span.start !== to) return;
+    return closeAlternative(from, to, predicate, fronted);
   }, marker);
-  const proof = scoped?.body;
+  const proof = scoped?.body ?? (marker ? closeAlternative(warningStart, end) : undefined);
   if (proof && groundedSentenceRegion(context, starts, standing.span.start, end, true, true, true, true,
       undefined, undefined, undefined, undefined, undefined, undefined, undefined,
-      { sign: proof.sign, receives: selectedLocalConnectives(proof.local), boundClockHold: new Set([proof.hold]) }))
+      { sign: proof.sign, receives: selectedLocalConnectives(proof.local), boundClockHold: new Set(proof.holds) }))
     return proof.sign;
 }
 
@@ -27092,7 +27128,8 @@ function selectedMeasuredProhibition(sign: HpsgSign | undefined): AdviceFrame | 
  * schedule. Keep the complete source and actual selected Action. */
 function closedIndependentDirective(context: HpsgClauseContext, starts: LexicalBoundaries,
   start: number, end: number, signedPlan?: () => ReturnType<typeof orderedRightOperands<HpsgClauseContext>>,
-  immediatePredecessor?: HpsgSign, signedMeasuredCadence = false): HpsgSign | undefined {
+  immediatePredecessor?: HpsgSign, signedMeasuredCadence = false,
+  observeOriginalSchedule?: (source: HpsgSign, completed: HpsgSign) => void): HpsgSign | undefined {
   let result: HpsgSign | undefined;
   const signed = !!signedPlan;
   let plan: ReturnType<typeof orderedRightOperands<HpsgClauseContext>> | undefined;
@@ -27121,12 +27158,14 @@ function closedIndependentDirective(context: HpsgClauseContext, starts: LexicalB
       for (const slot of sign.selectedScheduleDaughters ?? []) {
         if (slot.role !== "administration-schedule" || slot.span.start !== sign.span.end || slot.span.end !== end) continue;
         plan ??= signedPlan!();
-        for (const { sign: timing } of plan(sign, starts[slot.span.start])) {
-          if (timing.span.end !== end || timing.tokens[0].sourceStart !== slot.sourceRange.start ||
-              timing.tokens[timing.tokens.length - 1].sourceEnd !== slot.sourceRange.end ||
-              !equalStructuredValues(timing.consumedTokenIndices, slot.tokenIndices)) continue;
+        // The original slot already declares its exact source incidence.
+        // A selected Time can have an instruction Event reading at this
+        // boundary; a second schedule-shape check has no authority here.
+        for (const { sign: timing } of starts[slot.span.start] ?? []) {
+          if (!timing || !realizesNominatedSchedule(timing, slot)) continue;
           const combined = plan.combine(sign, timing);
           if (combined && !candidate(combined, selectedActionOrigin(action))) return;
+          if (combined && result === combined) observeOriginalSchedule?.(sign, combined);
         }
       }
       const source = scalarScopeConstraint(sign, context.options, context);
