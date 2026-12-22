@@ -388,6 +388,7 @@ it("bounds native pair work across separate modal doses without losing their clo
     const code = "extension-method-" + i;
     unrelated[code] = { ...method, code, aliases: [code] };
   }
+  let prior: { count: number; attempted: number } | undefined;
   for (const count of [4, 8, 16]) {
     const sentences: string[] = [], clocks: string[] = [];
     for (let i = 0; i < count; i++) {
@@ -399,7 +400,8 @@ it("bounds native pair work across separate modal doses without losing their clo
     const source = sentences.join(" ");
     const run = observeStrategyWork(() => parseSig(source));
     expect(run.result.meta.leftoverText).toBeFalsy();
-    for (const raw of [run.result.meta.canonical.course!, run.result.fhir, run.result.fhirNext]) {
+    const r6 = structuredClone(run.result.fhirNext);
+    for (const raw of [run.result.meta.canonical.course!, run.result.fhir, r6, toFhirR5Dosages(r6)]) {
       const rows = importCanonicalCourse(structuredClone(raw)).stages.flatMap(stage => stage.administrations);
       expect(rows).toHaveLength(count);
       for (let i = 0; i < count; i++) {
@@ -408,7 +410,12 @@ it("bounds native pair work across separate modal doses without losing their clo
         expect(rows[i].syntax?.instructionGraph?.actions[0]?.modality).toBe(AdviceModality.Should);
       }
     }
-    expect(run.totalAttempted).toBeLessThanOrEqual(24 * count);
+    // Original complete recurrence can add local receiver offers. Doubling
+    // must still add only bounded per-prescription work, not cross-sentence
+    // pairs. The same registered counters verify the bound and its slope.
+    expect(run.totalAttempted).toBeLessThanOrEqual(34 * count);
+    if (prior) expect(run.totalAttempted - prior.attempted).toBeLessThanOrEqual(34 * (count - prior.count));
+    prior = { count, attempted: run.totalAttempted };
     if (count === 8) {
       const extended = observeStrategyWork(() => parseSig(source, { instructionActionMap: unrelated }));
       expect(extended.totalAttempted).toBe(run.totalAttempted);
