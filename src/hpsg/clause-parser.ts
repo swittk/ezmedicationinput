@@ -166,6 +166,7 @@ import { eventCalendarTargetMatches, indexedAdministrationPair, independentlyPos
   sharedRecipientPosition, coordinatedPreparation, governedMannerOccurrence, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardReadings, guardedMemberDomains, admittedMeasuredMembers, measuredCounselContext, scalarEventAt, crossesProcedureIndication, retainedLocalProcedureIndication, markedAdjunctRule, completeResultActivityAdvice, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
   beginsIndependentDirective, beginsMeasuredConjunct, closedSignedSentenceMember, frontedWarningRecipient, groundedSignedSentences, localTerminalAlternative, signedSentenceQualifier, certifyAuthoredText, postposedAuthoredText, separatedInstructionText, authoredTextEndingAt, implicitSequenceDelimiter,
   selectedDetachedCourse, selectedCourseEventDaughters, markedCourseEventOperand, selectedCourseConditionDaughters, positionedCourseOperand, coursePositionOwner, scopedAdviceAttachment,
+  selectedActivityChoice
 } from "./utterance";
 
 /** The original native operand retains either its actual Sign or its owned
@@ -19177,6 +19178,85 @@ function groundedClockedChoiceSuccessors(context: HpsgClauseContext, starts: Lex
   }
 }
 
+/** A selected Activity and an undosed medication recurrence can each own
+ * one local choice arm. Preserve their existing outer independent fold. */
+function groundedProcedureCadenceChoices(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  if (!starts[0]?.some(({ sign }) => sign?.type === "instruction-sign" &&
+      !sign.synsem.head.dose && sign.synsem.valence.instructionActions?.some(frame =>
+        !frame.polarity && !frame.modality && frame.force === AdviceForce.Sequence))) return;
+  const marks = authoredSentenceDelimiters(context, starts, true, true) ?? [];
+  const terminal = marks[marks.length - 1]?.span.end === context.limit ? marks.pop() : undefined;
+  if (marks.some(mark => !terminalDelimiter(mark))) return;
+  const groups: HpsgSign[] = [];
+  let start = 0;
+  for (let i = 0; i <= marks.length; i++) {
+    const end = marks[i]?.span.start ?? terminal?.span.start ?? context.limit;
+    let marker: HpsgSign | undefined;
+    for (let at = start + 1; at < end; at++) for (const { sign } of starts[at] ?? []) {
+      if (sign?.type !== "connector-sign") continue;
+      const role = sign.synsem.cont.coordinationMarker, relation = sign.synsem.cont.instructionRelationMarkers;
+      if (!role && relation?.length === 1 && !relation[0].implicit &&
+          (relation[0].kind === AdviceRelation.After || relation[0].kind === AdviceRelation.Before)) continue;
+      if (marker || role?.coordination !== "disjunction" || role.implicit || relation?.length) return;
+      marker = sign;
+    }
+    if (!marker) return;
+    const head = closedLocalProcedurePrefix(context, starts, start, marker.span.start);
+    let left = head;
+    if (head && head.span.end < marker.span.start) {
+      left = undefined;
+      for (const { sign: lexicalHead } of starts[head.span.end] ?? []) {
+        if (lexicalHead?.synsem.cont.eventSyntax?.kind !== "head") continue;
+        for (const { sign: lexicalNominal } of starts[lexicalHead.span.end] ?? []) {
+          if (lexicalNominal?.span.end !== marker.span.start ||
+              (!lexicalNominal.synsem.valence.instructionActions?.length && lexicalNominal.synsem.cont.eventSyntax?.kind !== "nominal")) continue;
+          const candidate = lexicalEventComplement(context, lexicalHead, lexicalNominal);
+          const event = candidate && directUnownedEventDaughter(candidate);
+          if (!candidate || event?.daughter.nominal.kind !== "activity" || event.daughter.quantity) continue;
+          const local = registeredNativeDaughter(UNIFY_ADJACENT, context, head, candidate);
+          if (!local || !selectedActivityChoice(local)) continue;
+          if (left && !equalSynsemMeaning(left.synsem, local.synsem)) return;
+          left = local;
+        }
+      }
+    }
+    if (!left || left.span.end !== marker.span.start || !selectedActivityChoice(left)) return;
+    const method = sole(starts[marker.span.end], sign => sign.type === "method-sign" && !!sign.synsem.head.method?.applicationVerb);
+    const owner = method?.synsem.valence.instructionActions?.[0];
+    const right = method && completeLocalSchedule(context, starts, method, end, true);
+    const site = right?.synsem.valence.site, recurrence = right?.synsem.valence.temporal?.recurrenceRanges;
+    if (!right || !owner || owner.polarity || owner.modality || !selectedDirectiveClosure(right).closed ||
+        right.synsem.head.dose || right.synsem.valence.prn || right.synsem.cont.eventSelections?.length ||
+        !site?.coding || !site.actionOwner || selectedActionOrigin(site.actionOwner) !== selectedActionOrigin(owner) ||
+        recurrence?.length !== 1 || !right.synsem.valence.temporal?.independentCadence ||
+        !right.synsem.head.schedule?.frequency || right.synsem.head.schedule?.timeOfDay?.length) return;
+    const body = joinMeasuredChoice(context, left, marker, right);
+    const local = body?.synsem.cont.utterance, link = local?.links[0];
+    if (!body || body.consumedTokenIndices.length !== end - start || body.span.end !== end ||
+        body.warnings?.length || !local || local.pending || local.adjuncts?.length ||
+        local.members.length !== 2 || local.links.length !== 1 || link?.kind !== "alternative" ||
+        link.implicit || link.condition || link.phaseBoundary || link.from !== 0 || link.to !== 1 ||
+        !equalStructuredValues(link.sourceRange, marker.synsem.cont.coordinationMarker?.sourceRange) ||
+        local.members[0].synsem !== left.synsem || local.members[1].synsem !== right.synsem ||
+        !local.members[0].choice || local.members[0].choice.groupId !== local.members[1].choice?.groupId ||
+        local.members[0].choice.branchId === local.members[1].choice.branchId ||
+        !groundedSentenceRegion(context, starts, start, end, true, true, true, true, undefined, undefined,
+          undefined, undefined, undefined, undefined, undefined, { sign: body, receives: selectedLocalConnectives(body) })) return;
+    groups.push(body);
+    start = marks[i]?.span.end ?? end;
+  }
+  const product = joinIndependentOperands(groups.slice(), (left, at, right) =>
+    joinMeasuredChoice(context, left, marks[at - 1], right));
+  const root = product && terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, product, terminal) : product;
+  if (!root || root.span.end !== context.limit || root.consumedTokenIndices.length !== context.limit ||
+      root.warnings?.length || !retainsGroundedPrograms(root, groups, marks, true, terminal)) return;
+  const actual = root.synsem.cont.utterance!.members;
+  let selected = 0;
+  for (const group of groups) for (const member of group.synsem.cont.utterance!.members)
+    if (!equalStructuredValues(member.choice, actual[selected++].choice)) return;
+  return root;
+}
+
 function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const opposite = groundedOtherwiseMedication(context, starts);
   if (opposite) return opposite;
@@ -19194,6 +19274,8 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
   if (dates) return dates;
   const replacements = resolvedReplacementPrograms(context, starts);
   if (replacements) return replacements;
+  const procedureChoices = groundedProcedureCadenceChoices(context, starts);
+  if (procedureChoices) return procedureChoices;
   const counsel = groundedTimedCounselPrograms(context, starts);
   let operands: Map<number, HpsgSign | null> | undefined, resultAdvice: Set<HpsgSign> | undefined;
   if (counsel) {

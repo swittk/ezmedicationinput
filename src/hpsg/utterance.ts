@@ -386,10 +386,8 @@ function leadingProcedureOperand(sign: HpsgSign, link: HpsgUtterance["pending"],
           closedLocalSiteQualifier(sign) ||
           closedElapsedProcedureStep(sign, context))) return true;
   if (link.kind === "alternative" && !link.implicit && localSiteProcedure(sign, context)) return true;
-  if (sign.span.start !== 0) return false;
-  if (link.kind !== "alternative") return !!preparationDayChoice(sign.synsem) &&
-    independentlyScheduledPreparation(sign.synsem);
-  return !link.implicit && leadingChoiceOperand(sign);
+  if (link.kind === "alternative") return !link.implicit && leadingChoiceScope(sign, context);
+  return !sign.span.start && !!preparationDayChoice(sign.synsem) && independentlyScheduledPreparation(sign.synsem);
 }
 /** An intrinsic amount on one positive preparation belongs to that
  * instruction even when a separate alternative has its own Time. */
@@ -408,7 +406,7 @@ function untimedPreparation(s: HpsgSynsem): AdviceFrame | undefined {
 /** A direct anatomical procedure can own its own Activity independently
  * of the medication opposite the disjunction. Its local Event projects
  * as an instruction, never as another administration or inferred Time. */
-function selectedActivityChoice(sign: HpsgSign): boolean {
+export function selectedActivityChoice(sign: HpsgSign): boolean {
   const s = sign.synsem, events = s.cont.eventSelections, frames = s.valence.instructionActions;
   if (events?.length !== 1 || frames?.length !== 1 || s.head.dose) return false;
   const frame = frames[0], event = events[0];
@@ -423,6 +421,11 @@ function selectedActivityChoice(sign: HpsgSign): boolean {
     frame.span.start === sign.tokens[0].sourceStart && frame.span.end === event.source.end &&
     event.source.end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
     nestedProcedureTiming(s, frame) && closed(sign);
+}
+/** Observe the same closed original Activity at each genuine sentence start. */
+function leadingChoiceScope(sign: HpsgSign, context: HpsgClauseContext): boolean {
+  return sign.span.start === 0 ? leadingChoiceOperand(sign) :
+    beginsIndependentDirective(context, sign.span.start) && selectedActivityChoice(sign);
 }
 function leadingChoiceOperand(sign: HpsgSign): boolean {
   if (selectedActivityChoice(sign)) return true;
@@ -23552,7 +23555,7 @@ function utteranceDaughterRelation(context: HpsgClauseContext): HpsgDaughterJoin
       }
       const recipient = administration(sign);
       let roles = recipient ? administrationLeftRoles : 0;
-      if (!recipient && (!sign.span.start && leadingChoiceOperand(sign) || localSiteProcedure(sign, context)))
+      if (!recipient && (leadingChoiceScope(sign, context) || localSiteProcedure(sign, context)))
         roles |= UtteranceRole.LeadingChoice;
       if (!recipient) {
         if (terminalDelimiterOperand(sign)) roles |= UtteranceRole.Terminal;

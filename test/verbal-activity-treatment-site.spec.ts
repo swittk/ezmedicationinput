@@ -148,3 +148,37 @@ it.each([
     expect(nextDueDosesDetailed(dosage, { orderedAt: start, from: start, timeZone: "UTC", limit: 2 })).toEqual([]);
   }
 });
+
+it("keeps two separate procedure/application choices across a full stop", () => {
+  const parsed = parseSig("Wash the hands after use or apply to the face twice daily. " +
+    "Rinse the mouth after eating or apply to the arm once daily.", { locale: "en" });
+  expect(parsed.meta.leftoverText).toBeUndefined();
+  const start = "2026-01-01T00:00:00Z";
+  for (const view of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext,
+    toFhirR5Dosages(parsed.fhir, parsed.course), toFhirR5Dosages(parsed.fhirNext)]) {
+    const input = JSON.parse(JSON.stringify(view));
+    const rows = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(4);
+    const [wash, face, rinse, arm] = rows;
+    expect(wash.syntax?.instructionGraph?.actions).toMatchObject([{
+      predicate: { lemma: "wash" }, args: [{ role: "site" }, { role: "activity", relation: "after", text: "use" }]
+    }]);
+    expect(rinse.syntax?.instructionGraph?.actions).toMatchObject([{
+      predicate: { lemma: "rinse" }, args: [{ role: "site" }, { role: "activity", relation: "after", text: "eating" }]
+    }]);
+    expect(rows.flatMap(row => row.amounts ?? [])).toEqual([]);
+    expect([wash.schedule, rinse.schedule]).toEqual([undefined, undefined]);
+    expect([face.target?.text, face.schedule?.recurrence?.frequency]).toEqual(["face", 2]);
+    expect([arm.target?.text, arm.schedule?.recurrence?.frequency]).toEqual(["arm", 1]);
+    expect(wash.choice?.groupId).toBe(face.choice?.groupId);
+    expect(rinse.choice?.groupId).toBe(arm.choice?.groupId);
+    expect(wash.choice?.groupId).not.toBe(rinse.choice?.groupId);
+    const due = (a: typeof wash, b: typeof rinse) => nextDueDosesDetailed(input, {
+      orderedAt: start, from: start, timeZone: "UTC", limit: 1,
+      alternativeChoices: { [a.choice!.groupId]: a.choice!.branchId, [b.choice!.groupId]: b.choice!.branchId }
+    });
+    expect(due(wash, rinse)).toEqual([]);
+    expect(due(wash, arm)).toHaveLength(1);
+    expect(due(face, rinse)).toHaveLength(1);
+  }
+});
