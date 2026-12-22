@@ -99,6 +99,7 @@ import {
   cadenceFirstFrequencyRule,
   calendarDateListRule,
   cadenceFirstImplicitSingleDoseRule,
+  observeMeasuredPeriods,
   countAndDurationRule,
   countFrequencyRule,
   dayRangeLexicalRule,
@@ -26047,6 +26048,28 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     }
     const datedNeed = native && !partial && groundedDatedNeedAlternatives(context, starts);
     if (datedNeed) return datedNeed;
+    // A weekly label is itself licensed without observing an entire series.
+    // If its following unlabelled phase closes independently, the registered
+    // series observer must stop at that phase's own explicit relation.
+    if (native && !partial && context.clinicalCache.explicitPhaseSequence && !context.clinicalCache.periodSeries &&
+        starts[0]?.some(({ sign }) => sign?.synsem.valence.temporal?.periodHeader?.ordinal === 1)) {
+      const end = sole(starts[context.limit - 1], terminalDelimiter)?.span.start ?? context.limit;
+      for (let i = 1; i < end; i++) {
+        const link = alignedSequenceLink(starts, i);
+        if (!link || link.synsem.cont.instructionRelationMarkers![0].implicit || link.span.end >= end) continue;
+        const actor = independentSuccessor(starts, link, true);
+        const method = starts[link.span.end]?.[0].sign;
+        if (!actor || !method) continue;
+        const amount = selectedMeasure(starts, link, actor);
+        const measured = amount && witnessedSentenceAmount(context, method, amount, selectedActionOrigin(actor), false);
+        const local = measured && completeLocalSchedule(context, starts, measured, end, true);
+        if (local?.synsem.head.schedule?.frequency && local.synsem.head.dose?.actionBinding?.argument ===
+            amount?.synsem.head.dose?.actionBinding?.argument) {
+          observeMeasuredPeriods(context, i);
+          if (context.clinicalCache.periodSeries) break;
+        }
+      }
+    }
     // A provisional domain can precede discovery of another registered whole
     // reading. Offer that reading before choosing which deductions to stage.
     const recipients = native && !partial ? selectedRecipientProduct(context, starts, grammar, offer) : undefined;

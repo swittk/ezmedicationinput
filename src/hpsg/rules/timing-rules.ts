@@ -2799,7 +2799,8 @@ function periodClock(context: HpsgClauseContext, start: number, end: number, sou
 
 /** A numbered day can locate a procedure or bound its own course.
  * A sequence of measured commands also licenses bare juxtaposition. */
-function measuredPeriodSeries(context: HpsgClauseContext, series: readonly OrdinalPeriodStageHeader[]): "independent" | "measured" | undefined {
+function measuredPeriodSeries(context: HpsgClauseContext, series: readonly OrdinalPeriodStageHeader[],
+  endOfSeries = context.tokens.length): "independent" | "measured" | undefined {
   if (!series.length) return;
   let independent = true;
   for (let i = 0; i < series.length; i++) {
@@ -2812,7 +2813,7 @@ function measuredPeriodSeries(context: HpsgClauseContext, series: readonly Ordin
           arg.span && arg.span.end > next.start && (arg.coding || arg.span.end !== next.end ||
             arg.relation !== AdviceRelation.On ||
             !periodClock(context, stage.tokenEnd, next.tokenStart, arg.span.start)))) return;
-    const end = next?.tokenStart ?? context.tokens.length;
+    const end = next?.tokenStart ?? endOfSeries;
     // A connector introducing the next labelled phase is not part of
     // the current phase's duration or its source range.
     const separator = next && context.tokens[end - 1];
@@ -2858,11 +2859,16 @@ function closedPeriodCadence(context: HpsgClauseContext, action: ActionValenceSe
     hardConditionDelimiter(tokens[cadenceEnd]);
 }
 
-function inPeriodSeries(context: HpsgClauseContext, start: number): boolean {
+export function observeMeasuredPeriods(context: HpsgClauseContext, successor?: number): void {
   const cache = context.clinicalCache;
   if (!cache.periodSeries) {
     const series = ordinalPeriodStageSequence(context.tokens);
-    const kind = measuredPeriodSeries(context, series);
+    if (successor !== undefined && (!series.length || series[series.length - 1].tokenEnd >= successor)) return;
+    const whole = measuredPeriodSeries(context, series, successor);
+    // Closing each labelled period does not close an independent phase
+    // that follows. Its own Amount, cadence and duration still compete.
+    if (successor !== undefined && whole !== "independent") return;
+    const kind = successor === undefined ? whole : "measured";
     const starts = new Set<number>();
     // Weekly labels also select schedules without an overt measured
     // verb. These still require the existing connector construction.
@@ -2895,7 +2901,11 @@ function inPeriodSeries(context: HpsgClauseContext, start: number): boolean {
     cache.periodSeries = { starts, kind, local, completePhases };
 
   }
-  return cache.periodSeries.starts.has(start);
+}
+
+function inPeriodSeries(context: HpsgClauseContext, start: number): boolean {
+  observeMeasuredPeriods(context);
+  return context.clinicalCache.periodSeries!.starts.has(start);
 }
 
 /** Only a registered sequence of measured commands owns its header
