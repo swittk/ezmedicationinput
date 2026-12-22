@@ -22923,6 +22923,106 @@ function selectedFrontedVerbalAdvice(context: HpsgClauseContext, starts: Lexical
   return result;
 }
 
+/** The wholly measured application and the following material-bearing
+ * Cover use their own original, disjoint source. A Cover with trailing
+ * Time is a different attachment competition and stays in the chart. */
+function localMeasuredApplicationAndCover(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number) {
+  const first = starts[start]?.[0]?.sign;
+  let opening: HpsgSign | undefined, comma: HpsgSign | undefined;
+  if (!first?.synsem.head.method?.applicationVerb) {
+    opening = closedLocalProcedurePrefix(context, starts, start, end, true);
+    const cleanse = opening?.synsem.valence.instructionActions?.[0], locus = opening?.synsem.valence.site;
+    if (!cleanse || cleanse.predicate.semanticClass !== "cleanse" || cleanse.args.length !== 1 ||
+        cleanse.args[0].role !== AdviceArgumentRole.Site || !locus?.treatmentLocus || !locus.actionOwner ||
+        selectedActionOrigin(locus.actionOwner) !== selectedActionOrigin(cleanse)) return;
+    comma = opening && sole(starts[opening.span.end], implicitCoordinationDelimiter);
+    if (!opening || !comma) return;
+  }
+  const at = comma?.span.end ?? start;
+  const method = sole(starts[at], sign => sign.type === "method-sign" && !!sign.synsem.head.method?.applicationVerb);
+  const owner = method?.synsem.valence.instructionActions?.[0];
+  if (!method || !owner || owner.polarity || owner.modality) return;
+  let selected: HpsgSign | undefined;
+  for (const { sign: amount } of starts[method.span.end] ?? []) {
+    if (!amount || !amount.synsem.head.dose || amount.span.end >= end) continue;
+    let measured = witnessedSentenceAmount(context, method, amount, selectedActionOrigin(owner), false);
+    if (!measured) continue;
+    const manner = sole(starts[measured.span.end], sign => {
+      const owned = sign.synsem.valence.instructionManners?.[0];
+      return !!owned && owned.frame === owner && owner.args.indexOf(owned.argument) >= 0;
+    });
+    if (manner) measured = registeredNativeDaughter(UNIFY_ADJACENT, context, measured, manner);
+    if (!measured || measured.tokens[measured.tokens.length - 1].sourceEnd !== owner.span.end ||
+        !selectedDirectiveClosure(measured).closed) continue;
+    const finish = (at: number) => sole(starts[at], sign => sign.type === "connector-sign" &&
+      sign.synsem.cont.coordinationMarker?.coordination === "conjunction" && !sign.synsem.cont.coordinationMarker.implicit);
+    const cadence = sole(starts[measured.span.end], sign => sign.type === "schedule-sign" &&
+      !!sign.synsem.head.schedule?.frequency && !!finish(sign.span.end));
+    const primary = cadence ? registeredNativeDaughter(UNIFY_ADJACENT, context, measured, cadence) : measured;
+    const and = primary && finish(primary.span.end);
+    const cover = and && sole(starts[and.span.end], sign => {
+      const { head, valence, cont } = sign.synsem;
+      const action = valence.instructionActions?.[0], arg = action?.args[0];
+      const event = cont.eventSelections?.[0];
+      return sign.span.end === end && !sign.warnings?.length && !head.method && !head.schedule && !head.dose &&
+        !valence.prn && !valence.instructionCondition && !cont.clinicalAdjunct &&
+        valence.instructionActions?.length === 1 && action?.predicate.semanticClass === "cover" &&
+        !action.polarity && !action.modality && action.force === AdviceForce.Sequence && action.args.length === 1 &&
+        arg?.role === AdviceArgumentRole.Material && arg.relation === AdviceRelation.With && !arg.quantity &&
+        event?.owner === action && event.representation === "instruction" && cont.eventSelections?.length === 1 &&
+        event.daughters.length === 1 && event.daughters[0].relation === AdviceRelation.With &&
+        equalStructuredValues(event.arguments, action.args) && selectedDirectiveClosure(sign).closed;
+    });
+    if (!primary || !and || !cover) continue;
+    const markedOpening = opening && comma && registeredNativeDaughter(UNIFY_ADJACENT, context, opening, comma);
+    const prefix = opening ? markedOpening && registeredNativeDaughter(UNIFY_ADJACENT, context, markedOpening, primary) : primary;
+    const locus = prefix?.synsem.valence.site;
+    if (opening && (!locus?.administrationOwner || selectedActionOrigin(locus.administrationOwner) !== selectedActionOrigin(owner) ||
+        !equalStructuredValues(locus.range, opening.synsem.valence.site?.range))) continue;
+    const markedCover = registeredNativeDaughter(UNIFY_ADJACENT, context, and, cover);
+    const whole = prefix && markedCover && registeredNativeDaughter(UNIFY_ADJACENT, context, prefix, markedCover);
+    const actual = whole?.synsem.cont.utterance, actions = whole?.synsem.valence.instructionActions;
+    if (!whole || !actions || actions.length !== (opening ? 3 : 2) || whole.warnings?.length ||
+        whole.consumedTokenIndices.length !== end - start || whole.span.end !== end || !selectedDirectiveClosure(whole).closed ||
+        actual && (actual.pending || actual.members.length !== 1 || actual.links.length || actual.adjuncts?.length) ||
+        !equalStructuredValues(whole.synsem.valence.site, prefix?.synsem.valence.site) ||
+        whole.synsem.head.dose?.actionBinding?.argument !== primary.synsem.head.dose?.actionBinding?.argument ||
+        !equalStructuredValues(whole.synsem.head.schedule, primary.synsem.head.schedule) ||
+        opening && !whole.synsem.cont.instructionRelations?.some(edge => edge.kind === AdviceRelation.Then &&
+          edge.from.action && edge.to.action &&
+          selectedActionOrigin(edge.from.action) === selectedActionOrigin(opening.synsem.valence.instructionActions![0]) &&
+          selectedActionOrigin(edge.to.action) === selectedActionOrigin(owner) &&
+          equalStructuredValues(edge.sourceRange, comma?.synsem.cont.instructionRelationMarkers?.[0].sourceRange)) ||
+        ![...(opening ? [opening] : []), primary, cover].every((source, i) => {
+          const frame = source.synsem.valence.instructionActions![0];
+          return selectedActionOrigin(actions[i]) === selectedActionOrigin(frame) &&
+            equalStructuredValues(actions[i].args, frame.args);
+        })) continue;
+    if (selected && !equalSynsemMeaning(selected.synsem, whole.synsem)) return;
+    if (!selected || selected.score < whole.score) selected = whole;
+  }
+  return selected;
+}
+
+function groundedMeasuredApplicationsAndCover(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  if (!starts.some(row => row?.some(({ sign }) =>
+      sign?.synsem.valence.instructionActions?.[0]?.predicate.semanticClass === "cover"))) return;
+  const terminal = sole(starts[context.limit - 1], sign => sign.span.end === context.limit && terminalDelimiter(sign));
+  const marks = authoredSentenceDelimiters(context, starts, false, true, true) ?? [];
+  const programs: HpsgSign[] = [];
+  let start = 0;
+  for (const marker of marks) {
+    const member = localMeasuredApplicationAndCover(context, starts, start, marker.span.start);
+    if (!member) return;
+    programs.push(member);
+    start = marker.span.end;
+  }
+  const last = localMeasuredApplicationAndCover(context, starts, start, terminal?.span.start ?? context.limit);
+  if (!last) return;
+  programs.push(last);
+  return foldGroundedSentencePrograms(context, programs, marks, true, terminal);
+}
+
 /** A selected Manner can precede either the Site or an explicit Route.
  * Keep the local cadence with that application before the next warning. */
 function closedMannerApplication(context: HpsgClauseContext, starts: LexicalBoundaries) {
@@ -27854,6 +27954,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (indicatedSites) return indicatedSites;
       const standalone = standaloneSiteProcedure(context, starts);
       if (standalone) return standalone;
+      const cover = groundedMeasuredApplicationsAndCover(context, starts);
+      if (cover) return cover;
       const application = closedMannerApplication(context, starts);
       if (application) return application;
       const localGuard = offerScopedPositionConjuncts(context, starts, offer);
