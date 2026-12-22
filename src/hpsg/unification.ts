@@ -10822,12 +10822,26 @@ export function frontedHoldWeekday(s: HpsgSynsem): boolean {
   const target = s.cont.clinicalAdjunct?.conditionTarget, actions = s.valence.instructionActions;
   if (!target?.excludedWeekdays?.length || !target.when?.length || target.dose || target.members ||
       actions?.length !== 1 || s.head.dose || s.head.method || s.head.schedule) return false;
-  const action = actions[0], [object, day] = action.args;
-  return action.predicate.semanticClass === "withhold-administration" && action.args.length === 2 &&
-    object.role === AdviceArgumentRole.Object && object.span?.end === action.span.end &&
-    s.valence.temporal?.constraints?.[0]?.sourceRange.start === action.span.start &&
-    !!day.span && day.span.end <= object.span.start &&
-    selectedActionWeekdayTime(action, s.valence.temporal?.constraints, selectedActionOccurrences(actions)) === day;
+  const action = actions[0], [object, day] = action.args, temporal = s.valence.temporal;
+  const calendar = temporal?.constraints;
+  if (action.predicate.semanticClass !== "withhold-administration" || object?.role !== AdviceArgumentRole.Object ||
+      !object.span || calendar?.[0]?.sourceRange.start !== action.span.start) return false;
+  const occurrences = selectedActionOccurrences(actions);
+  if (action.args.length === 2)
+    return object.span.end === action.span.end && !!day.span && day.span.end <= object.span.start &&
+      selectedActionWeekdayTime(action, calendar, occurrences) === day;
+  // An authored meal position can follow the same Object. The leading
+  // weekday and its own embedded daypart are still one signed Calendar.
+  const [calendarTime] = governedCalendarArguments(action, calendar);
+  const anchor = temporal?.eventAnchors?.length === 1 ? temporal.eventAnchors[0] : undefined;
+  return action.args.length === 3 && !!calendarTime?.span && calendarTime.relation === AdviceRelation.On &&
+    calendarTime.span.end <= object.span.start && calendarTime.span.end === calendar[calendar.length - 1].sourceRange.end &&
+    day !== calendarTime && day.role === AdviceArgumentRole.Time && !!day.span &&
+    (day.relation === AdviceRelation.Before || day.relation === AdviceRelation.After) &&
+    object.span.end <= day.span.start && day.span.end === action.span.end && !!anchor?.owner &&
+    occurrences.current(anchor.owner) === action && calendarTime.span.start <= anchor.sourceRange.start &&
+    anchor.sourceRange.end === calendarTime.span.end && calendar.every(value => value.owner &&
+      occurrences.current(value.owner) === action && value.selectedScope === "procedure" && value.value.dayOfWeek?.length);
 }
 
 function independentCommand(daughter: HpsgConditionInput, before: boolean): boolean {

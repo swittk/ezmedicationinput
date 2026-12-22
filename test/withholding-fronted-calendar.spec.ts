@@ -48,3 +48,14 @@ it("keeps a separately quantified or coordinated positive calendar", () => {
   check("Take 1 tablet every Monday morning, skip the dose if dizzy.", ["04T07:15"]);
   check("Take 1 tablet every morning on Mondays and Fridays skip the morning dose on Friday.", ["04T07:15"]);
 });
+
+it("does not replace a standing dose when the warning names a different time", () => {
+  const p = parseSig("Take 1 tablet every morning, on Friday skip the dose before breakfast.");
+  expect(p.meta.leftoverText).toContain("skip the dose before breakfast");
+  for (const data of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)]) {
+    const dosage = JSON.parse(JSON.stringify(data));
+    const due = nextDueDosesDetailed(dosage, week).filter(d => d.time < "2027-01-11");
+    expect(due.map(d => [d.time.slice(8, 16), d.administration.amounts?.[0]?.quantity?.value]))
+      .toEqual(days.map(day => [day + "T07:15", 1]));
+  }
+});

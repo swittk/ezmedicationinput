@@ -11378,6 +11378,28 @@ function sharedWeekdayPosition(
   return match !== edge ? match : undefined;
 }
 
+/** An original fronted daypart can coexist with its explicitly named
+ * meal position. Give that warning to one, not every, measured recipient. */
+function frontedMealWeekdayRecipient(value: HpsgUtterance, edge: number, target: SelectedCalendarTarget,
+  adjunct: HpsgSynsem): number | undefined {
+  if (!edge || value.pending || !frontedHoldWeekday(adjunct) || target.dose || target.site || target.members ||
+      target.quantifier || target.condition || target.allocationUnresolved || !target.excludedWeekdays?.length ||
+      !target.when?.length || target.timeOfDay?.length || target.clockRanges?.length) return;
+  const first = independentDomainStart(value), last = value.members[edge];
+  let found: number | undefined;
+  for (let i = first; i <= edge; i++) {
+    const item = value.members[i], schedule = item.synsem.head.schedule, dose = item.synsem.head.dose;
+    if (item.phase !== last.phase || item.choice || item.allowance || item.daughters?.length || !dose?.unit ||
+        dose.defaulted || dose.attachmentClass === "procedure" || !schedule ||
+        schedule.timeOfDay?.length || schedule.when?.length !== 1 ||
+        i > first && !separateMeasuredAmounts(value.members[i - 1], item)) return;
+    if (!eventCalendarTargetMatches(target, item, false, adjunct)) continue;
+    if (found !== undefined) return;
+    found = i;
+  }
+  return found;
+}
+
 function disjointChoiceWeekdays(target: SelectedCalendarTarget, member: HpsgUtteranceMember): boolean {
   const days = member.choice && member.synsem.head.schedule?.dayOfWeek;
   return !!(days?.length && target.excludedWeekdays?.length &&
@@ -20912,6 +20934,7 @@ function extendCore(
   // Amount governing several Times remains one recipient.
   // A local accompaniment can also arrive after timing fusion.
   if (guard?.predicate && guard.clinicalGuard && guard.clinicalCondition || markedInstructionWarning(adjunct) ||
+      markedCalendar && frontedHoldWeekday(adjunct.synsem) ||
       headSide === "left" && adjunct.synsem.cont.eventSelections?.some(localInstructionEvent))
     value = scopedDoseDaughters(value);
   const eventTargets = eventCalendarTargets(adjunct), target = conditional?.conditionTarget;
@@ -21127,9 +21150,12 @@ function extendCore(
   const distinctEvent = event?.timing && edge > 0 && !anatomical && !targets &&
     separateRecipientEvent(value.members[edge - 1], edgeMember, event, adjunct);
   const preparation = headSide === "right" && !!value.members[0].choice && preparationForChoice(adjunct, value);
-  const earlier = headSide === "left" && !continuation && conditionalTargets?.length === 1 &&
-    eventTargets?.length === 1 && conditionalTargets[0] === eventTargets[0] && conditionalTargets[0].excludedWeekdays?.length
-    ? sharedWeekdayPosition(value, edge, conditionalTargets[0], adjunct.synsem) : undefined;
+  const earlier = headSide === "left" && !continuation && eventTargets?.length === 1
+    ? (conditionalTargets?.length === 1 && conditionalTargets[0] === eventTargets[0] &&
+        conditionalTargets[0].excludedWeekdays?.length
+        ? sharedWeekdayPosition(value, edge, conditionalTargets[0], adjunct.synsem) : undefined) ??
+      frontedMealWeekdayRecipient(value, edge, eventTargets[0], adjunct.synsem)
+    : undefined;
   const localCourse = localStep && adjunct.synsem.head.schedule?.duration !== undefined &&
     !!adjunct.synsem.valence.temporal?.durations?.some(t => t.kind === "duration" && !t.selectedScope);
   // A marked ceiling and the selected position of a measured
@@ -27767,7 +27793,8 @@ function projectScalarReceiving(context: HpsgClauseContext, source: ScalarUnific
           (open ? UtteranceRole.Pending | UtteranceRole.Warning : UtteranceRole.BeforeConjunction),
         right: UtteranceRole.AfterPhrase | UtteranceRole.Following | (open ? 2 : 0) } };
   }
-  if (source.calendarHold === "marked" || source.calendarHold === "selected" || source.calendarHold === "unmarked") {
+  if (source.calendarHold === "marked" || source.calendarHold === "selected" || source.calendarHold === "unmarked" ||
+      source.calendarHold === "fronted") {
     const selected = source.calendarHold !== "marked";
     return { key: "foreign-calendar-target:" + source.key, members: 1, rankMode: 12,
       actionCount: 1, featureBound: source.features, ownCore: source.owned, ownFull: source.owned,
@@ -28485,7 +28512,7 @@ function markedCalendarSource(source: ScalarUnificationConstraint | GuardedScala
   return right.stage === "scalar-source" &&
     (left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker") &&
     (source?.calendarHold === "marked" || source?.calendarHold === "selected" &&
-      right.source.calendarHold === "fronted" && left.stage === "implicit-then-marker");
+      right.source.calendarHold === "fronted" && source.calendarSequence);
 }
 
 /** Transport the actual Then and its selected directive, not just a matching abstract key. */

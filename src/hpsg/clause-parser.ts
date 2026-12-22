@@ -29641,6 +29641,30 @@ function independentActionBoundPayload(context: HpsgClauseContext,
               : composeNativeScalarSource(scalar, left, right, leftInput, selectedRightInput,
                   context.deps, completeSourceLimit, accept, temporal, undefined, projectClosedProgram);
             if (!source) return;
+            const calendar = left.producing as ScalarUnificationConstraint;
+            if (scalar.kind === "scalar-unification" && scalar.calendarHold === "fronted" &&
+                calendar.kind === "scalar-unification" && calendar.calendarDay && calendar.calendarDay !== "delimited") {
+              // The observed Day is a receiver only after the original
+              // operation put its exact source in the selected signed
+              // Action. A merely covered Calendar cannot become a warning.
+              const selected = source.semantic, actions = selected.valence.instructionActions;
+              const action = actions?.[0], target = selected.cont.clinicalAdjunct?.conditionTarget;
+              if (selected.head.dose || selected.head.schedule || actions?.length !== 1 || !action ||
+                  !target?.excludedWeekdays?.length || target.sourceActionRanges?.length !== 1 ||
+                  target.sourceActionRanges[0].start !== action.span.start ||
+                  target.sourceActionRanges[0].end !== action.span.end ||
+                  action.span.start !== left.firstToken.sourceStart || action.span.end !== right.lastToken.sourceEnd ||
+                  // A separate directional meal cannot provide the missing
+                  // position of a bare weekday. The original calendar must
+                  // have selected that position independently.
+                  (!leftInput.synsem.head.schedule?.when?.length && rightInput.synsem.valence.instructionActions?.some(frame =>
+                    frame.args.some(argument => argument.role === AdviceArgumentRole.Time &&
+                      (argument.relation === AdviceRelation.Before || argument.relation === AdviceRelation.After)))) ||
+                  !selected.valence.temporal?.constraints?.some(part => part.selectedScope === "procedure" &&
+                    part.owner && selectedActionOrigin(part.owner) === selectedActionOrigin(action) &&
+                    part.value.dayOfWeek?.length && part.sourceRange.start >= left.firstToken.sourceStart &&
+                    part.sourceRange.end <= left.lastToken.sourceEnd)) return;
+            }
             if (oral) {
               const selected = source.semantic, prior = rightInput.synsem;
               const actions = selected.valence.instructionActions;

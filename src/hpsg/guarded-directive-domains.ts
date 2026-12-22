@@ -8791,6 +8791,16 @@ function admissibleFrontedCalendarAction(value: ScalarUnificationConstraint): bo
       value.signedNegative && value.measuredProhibition === ProhibitionSlot.Head);
 }
 
+function frontedWeekdayDaughter(value: ScalarUnificationConstraint): boolean {
+  return !!value.calendarDay && value.schedule && !value.members && !value.route && !value.prn &&
+    !(value.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS["administration-head"]));
+}
+function openWeekdayAction(value: ScalarUnificationConstraint): boolean {
+  return value.members === 1 && value.directiveScope === "target" && !value.schedule && !value.prn &&
+    value.pendingEnd === undefined && !value.calendarHold &&
+    (value.type === "instruction-sign" || value.type === "head-complement-phrase" || value.type === "head-adjunct-phrase");
+}
+
 function calendarState(value: ScalarUnificationConstraint, calendarHold: NonNullable<ScalarUnificationConstraint["calendarHold"]>,
   calendarSequence?: true, calendarNominalStart?: number): ScalarUnificationConstraint {
   const calendarSiteReference = calendarNominalStart === undefined ? undefined : true;
@@ -11239,11 +11249,11 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             (independentScopeOperand(state) ? DirectiveConjunctLeft : 0) |
             (state.kind === "guarded-scalar" && state.closedPostposedAdvice ? ScheduledDirectiveRecipient : 0) |
             (activityGovernor ? GovernedActivityRole : 0) |
-            (state.kind === "scalar-unification" && state.postposedLocalProcedureScopeTarget ? NativeScopeRole : 0) | scalar | sparse.left | (state.administrationMeasure === "local" ? LocalMeasureDelimiter : 0) | (state.localProcedureAnchor || state.preparationActivity === "owner" || receivesTimedProcedureActivity(state) || receivesSignedProcedureActivity(state) || state.localNominalWarning ? LocalProcedureActivityRole : 0) | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose || unscheduledRepeatAnchor(state) ? RepeatAnchor : 0) | ((state.members === 1 || !state.members && state.scopeOwner) && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? ScheduledDirectiveRecipient : 0) | (pendingTime || state.procedureCadence === "owner" || state.procedureCadence === "indicated" || state.procedureCadence === "bound" && (state.independentAdvice || state.followUp) || signedAfterRoute ? SignedTimeScopeRole : 0) | signedRoute |
+            (state.kind === "scalar-unification" && state.postposedLocalProcedureScopeTarget ? NativeScopeRole : 0) | scalar | sparse.left | (state.administrationMeasure === "local" ? LocalMeasureDelimiter : 0) | (state.localProcedureAnchor || state.preparationActivity === "owner" || receivesTimedProcedureActivity(state) || receivesSignedProcedureActivity(state) || state.localNominalWarning ? LocalProcedureActivityRole : 0) | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose || unscheduledRepeatAnchor(state) ? RepeatAnchor : 0) | ((state.members === 1 || !state.members && state.scopeOwner) && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? ScheduledDirectiveRecipient : 0) | (state.kind === "scalar-unification" && frontedWeekdayDaughter(state) || pendingTime || state.procedureCadence === "owner" || state.procedureCadence === "indicated" || state.procedureCadence === "bound" && (state.independentAdvice || state.followUp) || signedAfterRoute ? SignedTimeScopeRole : 0) | signedRoute |
             (plain ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : marked ? DirectiveConjunctRight : 0),
           right: receivesFronted | qualitativePort | signedClock | (state.weekdayExclusion === "bare" ? PredicateBoundaryRole : 0) | (state.postposedMedicationAdvice === "bound" ? 32 : 0) | (nestedWithholdingTarget(state) ? NativeScopeRole : 0) | (guardedMeasuredAlternative(state) ? DirectiveMarkerFromRight : 0) |
             (state.signedAlternative === "connector" ? DirectiveMarkerFromLeft : 0) | (state.positionedWithholdTarget && !state.measuredWithholdTarget ||
-              state.kind === "scalar-unification" && admissibleFrontedCalendarAction(state) ? SignedTimeScopeRole : 0) | (state.selectedMediumCadence || state.authoredProcedureWindow || markedSafetyOperand(state) || guardedSequel ? SequenceMarker : 0) | (state.sequencedDirective && state.sequencedDirective !== "trailing" ? ScheduledDirectiveRecipient | RepeatModifier : 0) | (markedAdvice ? 32 : 0) | scalar | sparse.right | (state.kind === "guarded-scalar" && state.terminalStandaloneWarning || closedSignedConsequent(state) || closedWarningSequel(state) || guardedSequel || state.calendarHold === "direct-target" ? ScheduledDirectiveRecipient : 0) | (state.kind === "scalar-unification" && (receivesSharedSignedClock(state) || receivesProhibitionModifier(state) &&
+              state.kind === "scalar-unification" && (admissibleFrontedCalendarAction(state) || openWeekdayAction(state)) ? SignedTimeScopeRole : 0) | (state.selectedMediumCadence || state.authoredProcedureWindow || markedSafetyOperand(state) || guardedSequel ? SequenceMarker : 0) | (state.sequencedDirective && state.sequencedDirective !== "trailing" ? ScheduledDirectiveRecipient | RepeatModifier : 0) | (markedAdvice ? 32 : 0) | scalar | sparse.right | (state.kind === "guarded-scalar" && state.terminalStandaloneWarning || closedSignedConsequent(state) || closedWarningSequel(state) || guardedSequel || state.calendarHold === "direct-target" ? ScheduledDirectiveRecipient : 0) | (state.kind === "scalar-unification" && (receivesSharedSignedClock(state) || receivesProhibitionModifier(state) &&
             !((state.measuredProhibition ?? 0) & ProhibitionSlot.Time)) ? SignedTimeScopeRole : 0) | (independentMeasuredRecipient(state) || locatedBareMeasuredRecipient(state) ? MeasuredSuccessor : 0) | (state.administrationMeasure === "local" || boundProcedureAdvice(state) ||
             state.briefPhysicalRetention && state.type === "instruction-sign" ? LocalMeasureDelimiter : 0) | (state.signedAlternative === "connector" ? SignedAlternativeMarkerRole :
             state.kind === "scalar-unification" && signedAlternativePeer(state) ? SignedAlternativePeerRole : 0) |
@@ -12206,23 +12216,28 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           context.tokens[end - 1].sourceEnd);
         if (day?.type === "head-marker-phrase") return calendarDaySource(day, "delimited");
       }
-      if (a.kind === "scalar-unification" && a.calendarDay === "delimited" &&
-          b.kind === "scalar-unification" && admissibleFrontedCalendarAction(b)) {
+      if (a.kind === "scalar-unification" && b.kind === "scalar-unification" &&
+          (a.calendarDay === "delimited" ? admissibleFrontedCalendarAction(b) :
+            frontedWeekdayDaughter(a) && openWeekdayAction(b) &&
+            (end === context.limit || end + 1 === context.limit && afterSentenceBoundary(context, end + 1)))) {
         const schema = selectSchema(a.traits, b.traits, undefined, undefined, false);
         if (schema?.construction.operation !== "unify" || schema.motherType !== "clause-sign") return;
         return calendarState(scalarConstraint(schema, b.traits | SIGN_TRAIT_BITS.adjunct | SIGN_TRAIT_BITS["clinical-adjunct"],
           false, false, false, false, b.clause, 1, a.owned + b.owned, true, end - start, false,
           undefined, undefined, "target", b.signedNegative), "fronted");
       }
+      const frontedCalendarSeparator = a.kind === "implicit-then-marker" ||
+        a.kind === "predicate-boundary" && a.localDelimiter && a.sequence?.implicit;
       if (calendarBoundary && b.kind === "scalar-unification" &&
-          (b.calendarHold === "targeted" || b.calendarHold === "fronted" && a.kind === "implicit-then-marker")) {
+          (b.calendarHold === "targeted" || b.calendarHold === "fronted" && frontedCalendarSeparator)) {
         const schema = selectSchema(calendarBoundary.traits, b.traits, undefined, undefined, false);
         if (schema?.motherType !== "head-marker-phrase") return;
         return calendarState(scalarConstraint(schema, b.traits | SIGN_TRAIT_BITS.marked,
           false, false, false, false, b.clause, 1, calendarBoundary.owned + b.owned, true,
           calendarBoundary.sourceWidth + b.sourceWidth, false, undefined, b.pendingEnd, "target"),
           b.calendarHold === "fronted" ? "selected" : "marked",
-          a.kind === "implicit-then-marker" ? true : undefined, b.calendarNominalStart);
+          (a.kind === "implicit-then-marker" || b.calendarHold === "fronted" && frontedCalendarSeparator) ? true : undefined,
+          b.calendarNominalStart);
       }
       if (b.kind === "scalar-unification" && (b.calendarHold === "selected" || b.calendarHold === "direct-target") &&
           a.kind === "scalar-unification") {
