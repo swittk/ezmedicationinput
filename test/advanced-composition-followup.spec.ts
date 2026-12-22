@@ -3419,24 +3419,56 @@ describe("round 24: live projection and course boundaries", () => {
     expect(fromFhir(wire, { locale: "en" }).longText).toBe(wire.renderedInstruction);
   });
 
-  it("captures fresh timing ownership for a dose-less graph and retains its source after an external clock edit", () => {
-    const row = structuredClone(parseSig("Swallow slowly with water at 08:00").fhir[0]);
-    const original = JSON.stringify(row.extension);
-    const authoredText = row.text;
-    const options = { locale: "en", realizationMode: "roundtrip" as const };
-    expect(row.doseAndRate).toBeUndefined();
-    expect(formatSig(structuredClone(row), "long", options)).toContain("08:00");
-    row.timing!.repeat!.timeOfDay = ["10:00:00"];
-    const submitted = structuredClone(row);
-    const preview = formatSig(submitted, "long", options);
-    expect(preview).toContain("10:00");
-    expect(preview).not.toContain("08:00");
-    expect(preview).toContain("slowly");
-    expect(preview).toContain("water");
-    expect(submitted.text).toBe(authoredText);
-    expect(JSON.stringify(submitted.extension)).toBe(original);
-    expect(row.text).toBe(authoredText);
-    expect(JSON.stringify(row.extension)).toBe(original);
+  it("retains authored procedural timing and independently supplied FHIR Clock facts", () => {
+    const source = "Swallow slowly with water at 08:00";
+    const parsed = parseProductionSig(source);
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    const r5 = structuredClone(parsed.fhir), r6 = structuredClone(parsed.fhirNext);
+    const start = "2027-01-04T00:00:00Z";
+    const query = { from: start, orderedAt: start, timeZone: "UTC", limit: 2 };
+    const supplyOptions = { ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day };
+    const roundtrip = { locale: "en", realizationMode: "roundtrip" as const };
+    for (const input of [parsed.meta.canonical.course!, r5, r6, toFhirR5Dosages(r6)]) {
+      const original = JSON.stringify(input);
+      const rows = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(rows.every(row => !row.amounts?.length)).toBe(true);
+      const swallow = rows.flatMap(row => row.syntax?.instructionGraph?.actions ?? [])
+        .find(action => action.predicate.lemma === "swallow");
+      expect(swallow?.args).toEqual(expect.arrayContaining([
+        expect.objectContaining({ role: AdviceArgumentRole.Manner, conceptId: "slowly" }),
+        expect.objectContaining({ role: AdviceArgumentRole.Substance, conceptId: "water" }),
+        expect.objectContaining({ role: AdviceArgumentRole.Time, normalized: "08:00:00" })
+      ]));
+      expect(formatSig(input, "long", roundtrip)).toMatch(/swallow slowly with water at 08:00/i);
+      expect(nextDueDoses(input, query).every(time => time.includes("T08:00:00"))).toBe(true);
+      try {
+        expect(calculateTotalUnits({ ...supplyOptions, dosage: input }).totalUnits).toBe(0);
+      } catch (error) {
+        expect(error).toMatchObject({ code: "missing-dose" });
+      }
+      expect(JSON.stringify(input)).toBe(original);
+    }
+
+    const care: FhirDosage = { text: "Swallow slowly with water", timing: { repeat: { timeOfDay: ["10:00:00"] } } };
+    const medication: FhirDosage = {
+      text: "Take one tablet",
+      timing: { repeat: { timeOfDay: ["10:00:00"], frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } },
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tablet", code: "{tbl}", system: "http://unitsofmeasure.org" } }]
+    };
+    for (const [input, amount] of [[care, undefined], [medication, 1]] as const) {
+      const original = JSON.stringify(input);
+      const rows = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(rows.map(row => [row.schedule?.recurrence?.clocks, row.amounts?.[0]?.quantity?.value]))
+        .toEqual([[["10:00:00"], amount]]);
+      const preview = formatSig(input, "long", roundtrip);
+      expect(preview).toContain("10:00");
+      expect(preview).toContain(input.text);
+      const due = nextDueDoses(input, query);
+      if (amount === undefined) expect(due.every(time => time.includes("T10:00:00"))).toBe(true);
+      else expect(due).toEqual(["2027-01-04T10:00:00+00:00", "2027-01-05T10:00:00+00:00"]);
+      expect(JSON.stringify(input)).toBe(original);
+    }
+    expect(calculateTotalUnits({ ...supplyOptions, dosage: medication }).totalUnits).toBe(2);
   });
 });
 
