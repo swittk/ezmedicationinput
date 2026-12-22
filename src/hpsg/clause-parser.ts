@@ -9844,21 +9844,25 @@ function nominatedActionDomain(context: HpsgClauseContext, starts: LexicalBounda
     // can close it in the same way before a separately measured successor.
     const followingCadence = (at: number) => sole(starts[at], sign => selectedScheduleOperand(sign) &&
       !!sign.synsem.valence.temporal?.independentCadence);
-    const followingThen = (at: number) => sole(starts[at], sign => sign.type === "connector-sign" &&
-      sign.synsem.cont.instructionRelationMarkers?.length === 1 &&
-      sign.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then &&
-      !sign.synsem.cont.instructionRelationMarkers[0].implicit);
+    const followingEdge = (at: number, vehicle?: readonly AdviceArgument[]) => sole(starts[at], sign =>
+      sign.type === "connector-sign" && (
+        sign.synsem.cont.instructionRelationMarkers?.length === 1 &&
+        sign.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then &&
+        !sign.synsem.cont.instructionRelationMarkers[0].implicit ||
+        !!vehicle && terminalDelimiter(sign)));
+    const preparationVehicle = (binding: NonNullable<HpsgSynsem["head"]["dose"]>["actionBinding"]) =>
+      binding?.argument.span && selectedPreparationVehicle(selectedActionOrigin(binding.frame), binding.argument.span.end);
     const prep = sole(starts[0], sign => {
       const amount = sign.synsem.head.dose?.actionBinding;
       return !!amount?.preparation && !amount.administration && !sign.synsem.head.schedule &&
         selectedDirectiveClosure(sign).closed && sign.synsem.valence.instructionActions?.length === 1 &&
-        !!followingThen(followingCadence(sign.span.end)?.span.end ?? sign.span.end);
+        !!followingEdge(followingCadence(sign.span.end)?.span.end ?? sign.span.end, preparationVehicle(amount));
     });
     const binding = prep?.synsem.head.dose?.actionBinding;
     const time = prep && followingCadence(prep.span.end);
-    const marker = prep && followingThen(time?.span.end ?? prep.span.end);
     const action = binding && selectedActionOrigin(binding.frame);
-    const vehicle = action && binding?.argument.span && selectedPreparationVehicle(action, binding.argument.span.end);
+    const vehicle = preparationVehicle(binding);
+    const marker = prep && followingEdge(time?.span.end ?? prep.span.end, vehicle);
     if (prep && binding && action && marker && (time || vehicle))
       selected = { action, end: prep.span.end, open: [], local: prep, binding, vehicle };
   }
@@ -9919,9 +9923,9 @@ function nominatedActionDomain(context: HpsgClauseContext, starts: LexicalBounda
       coordinated.coordination === "conjunction";
     recipient = reading?.end === stop ? reading.assemble() : written
       ? nominatedBareMeasured(context, starts, edge.span.end, stop) : undefined;
-    if (!recipient && vehicle && exterior)
+    if (!recipient && vehicle && (exterior || terminalDelimiter(edge)))
       recipient = measuredPhaseDomains({ ...context, limit: stop }, starts, UTTERANCE_RULE, UNIFY_ADJACENT,
-        edge.span.end)?.product;
+        edge.span.end)?.product ?? originalRoutedAdministration(context, starts, edge.span.end, stop);
     let attached: HpsgSign | undefined;
     if (recipient) {
       if (!recipient.synsem.head.dose || recipient.synsem.cont.utterance ||
@@ -29012,7 +29016,7 @@ function offerOriginalPreparationOpaqueTail(context: HpsgClauseContext, starts: 
  * other syntax and any competing attachments remain ordinary chart readings. */
 /** A routed Method and its authored amount marker use the original
  * Amount receipt before their native schedule is closed. */
-function originalResumptionTreatment(context: HpsgClauseContext, starts: LexicalBoundaries,
+function originalRoutedAdministration(context: HpsgClauseContext, starts: LexicalBoundaries,
   start: number, stop: number): HpsgSign | undefined {
   const A = (left: HpsgSign, right: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, left, right);
   const method = sole(starts[start], sign => sign.type === "method-sign" && sign.synsem.head.method?.headClass === "administration");
@@ -29028,7 +29032,24 @@ function originalResumptionTreatment(context: HpsgClauseContext, starts: Lexical
   const dose = sole(starts[doseAt], sign => sign.type === "dose-sign" && selectedAmountGovernor(sign) === origin);
   const amount = dose && (intro ? witnessedIntroducedAmount(context, routed, intro, dose, origin) :
     witnessedSentenceAmount(context, routed, dose, origin, false));
-  return amount && completeLocalSchedule(context, starts, amount, stop, true);
+  if (!amount) return;
+  const complete = completeLocalSchedule(context, starts, amount, stop, true);
+  if (complete) return complete;
+
+  // A complete Route may overlap its own shorter lexical reading.
+  // Require the original Route to meet the remaining full schedule,
+  // rather than picking it merely because its lexical extent is longer.
+  let selected: HpsgSign | undefined;
+  for (const { sign: route } of starts[amount.span.end] ?? []) {
+    if (route?.type !== "route-sign" || !route.synsem.head.route?.sourceRange || route.span.end >= stop) continue;
+    const value = A(amount, route);
+    const body = value && completeLocalSchedule(context, starts, value, stop, true);
+    if (!body || body.span.end !== stop || body.synsem.head.dose?.actionBinding?.argument !== amount.synsem.head.dose?.actionBinding?.argument ||
+        !equalStructuredValues(body.synsem.head.route?.sourceRange, route.synsem.head.route.sourceRange)) continue;
+    if (selected && !equalSynsemMeaning(selected.synsem, body.synsem)) return;
+    selected = body;
+  }
+  return selected;
 }
 
 /** Retain the original local guarded pause and its independently
@@ -29138,7 +29159,7 @@ function offerConditionalResumption(context: HpsgClauseContext, starts: LexicalB
       s.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then && !s.synsem.cont.coordinationMarker) &&
     s.span.end === pause!.span.start);
   const standingEnd = mark?.span.start ?? pause.span.start;
-  const host = originalResumptionTreatment(context, starts, 0, standingEnd);
+  const host = originalRoutedAdministration(context, starts, 0, standingEnd);
   if (host?.synsem.head.method?.verb !== "insert") return;
   if (!host?.synsem.head.dose?.actionBinding || !host.synsem.head.schedule || host.synsem.head.route?.code !== RouteCode["Per vagina"] ||
       host.span.start || host.span.end !== standingEnd || !selectedDirectiveClosure(host).closed) return;
@@ -29153,7 +29174,7 @@ function offerConditionalResumption(context: HpsgClauseContext, starts: LexicalB
   if (resumptionEnd < stop) {
     const delimiter = sole(starts[resumptionEnd], edge => terminalDelimiter(edge) && edge.span.end < stop);
     if (!delimiter) return;
-    const next = originalResumptionTreatment(context, starts, delimiter.span.end, stop);
+    const next = originalRoutedAdministration(context, starts, delimiter.span.end, stop);
     if (!next?.synsem.head.dose?.actionBinding || next.span.start !== delimiter.span.end ||
         next.span.end !== stop || !next.synsem.head.schedule || !selectedDirectiveClosure(next).closed) return;
     whole = foldGroundedSentencePrograms(context, [product, next], [delimiter], true, terminal);

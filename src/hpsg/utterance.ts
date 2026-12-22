@@ -13603,6 +13603,27 @@ export function independentlyScheduledRecipient(s: HpsgSynsem): boolean {
       s.head.schedule.calendarEvents?.length || s.head.schedule.dayOfWeek?.length && temporal.constraints?.length));
 }
 
+/** The same complete vehicle may precede a postposed cadence.
+ * Both must close before the actual independent treatment delimiter. */
+function postposedPreparationCadence(original: HpsgSynsem, end: number) {
+  const binding = original.head.dose?.actionBinding, span = binding?.argument.span;
+  const ranges = original.valence.temporal?.recurrenceRanges, time = ranges?.length === 1 && ranges[0];
+  return !!(binding?.preparation && !binding.administration && span && time &&
+    binding.frame.span.end <= time.start && time.end === end && selectedPreparationVehicle(binding.frame, span.end) &&
+    independentlyScheduledPreparation(original, true));
+}
+function postposedPreparationBoundary(original: HpsgSynsem, link: NonNullable<HpsgUtterance["pending"]>) {
+  const connector = connectiveSigns.get(link);
+  return link.kind === "independent" && !!link.implicit && !link.condition && !!connector && terminalDelimiter(connector) &&
+    postposedPreparationCadence(original, link.sourceRange.start);
+}
+
+function postposedPreparationOperand(sign: HpsgSign) {
+  return postposedPreparationCadence(sign.synsem, sourceRange(sign).end) &&
+    !sign.selectedScheduleDaughters?.length && !sign.warnings?.length && closed(sign) &&
+    selectedDirectiveClosure(sign).closed;
+}
+
 /** Only an independently timed, authored dose can close the local
  * argument of an earlier non-dose preparation. The same typed evidence
  * bars phase inheritance before those measured daughters compose. */
@@ -13620,10 +13641,11 @@ function localPreparationBeforeDose(
     terminalDelimiter(connector) && binding.frame.span.end === link.sourceRange.start &&
     selectedPreparationVehicle(binding.frame, span.end));
   const measured = ranges?.length === 1 && span.start === ranges[0].start && span.end === ranges[0].end;
+  const postposed = postposedPreparationBoundary(original, link);
   const originalBoundary = local ? local.days[local.days.length - 1].sourceRange.end <= link.sourceRange.start :
-    independentVehicle && (original.head.dose?.attachmentClass === "procedure" || measured) ||
+    (independentVehicle || postposed) && (original.head.dose?.attachmentClass === "procedure" || measured) ||
     link.kind === "sequence" && !link.implicit && measured;
-  return originalBoundary && independentlyScheduledPreparation(original) && independentlyScheduledRecipient(b);
+  return originalBoundary && independentlyScheduledPreparation(original, postposed) && independentlyScheduledRecipient(b);
 }
 
 /** A lexical preparation and the numeric daughter licensed by
@@ -13702,8 +13724,11 @@ function fuseReferencedMembers(
   // A separately dose-defining Action keeps its own administration.
   let timed = false;
   if (dose && localPreparationBeforeDose(original, b, link)) {
-    const selected = preparationWithLocalCadence(original, context);
-    if (!selected.head.schedule) {
+    const body = memberSigns.get(left), successor = memberSigns.get(right);
+    const selected = body?.synsem === original && successor?.synsem === b && postposedPreparationBoundary(original, link)
+      ? selectedProcedureAlternative(body, successor, b, link.sourceRange.start, context.deps)
+      : preparationWithLocalCadence(original, context);
+    if (selected && !selected.head.schedule) {
       left = changedMember(left, selected);
       timed = true;
     }
@@ -24704,6 +24729,7 @@ function utteranceDaughterRelation(context: HpsgClauseContext): HpsgDaughterJoin
       if (!recipient) {
         if (terminalDelimiterOperand(sign)) roles |= UtteranceRole.Terminal;
         if (terminalScheduledPreparation(sign, context)) roles |= UtteranceRole.Terminal | UtteranceRole.BeforeIndependent;
+        if (postposedPreparationOperand(sign)) roles |= UtteranceRole.BeforeIndependent;
         if (closedLiteralInstructionOperand(sign)) roles |= UtteranceRole.Pending | UtteranceRole.Terminal;
         if (scheduledPreparationPredecessor(sign)) roles |= UtteranceRole.Pending;
         if (weekdayProcedure(sign) || independentInstructionBody(sign, context) || closedLocalSiteQualifier(sign)) roles |= UtteranceRole.Following;
@@ -37387,7 +37413,8 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     const measuredWarning = frontedMeasuredWarning(sign, context);
     // Daughter licensing is independent of whether rank bounds are available.
     const frontedPendingRight = frontedSlots(sign, guarded, context) |
-      (measuredWarning || closedIndependentScopedAdvice(sign) ? UtteranceRole.BeforeIndependent : 0);
+      (measuredWarning || closedIndependentScopedAdvice(sign) || postposedPreparationOperand(sign) ?
+        UtteranceRole.BeforeIndependent : 0);
     const postposedText = postposedAuthoredText(sign, context);
     // The original scoped adjunct may already have consumed its link.
     // Its published boundary still carries the same selected recipient.
@@ -38215,7 +38242,8 @@ export function utterancePhraseRule(
     const predecessor = selectsScheduledPreparation(left, pending)
       ? memberWithSynsem(left, { ...left.synsem, cont: { ...left.synsem.cont, coordinationMarker: undefined } }) : left;
     if (pending && (administration(predecessor) || leadingProcedureOperand(left, pending, context) ||
-        firstMember && pending.kind === "independent" && terminalScheduledPreparation(left, context) &&
+        firstMember && pending.kind === "independent" &&
+          (terminalScheduledPreparation(left, context) || postposedPreparationOperand(left)) &&
           localPreparationBeforeDose(left.synsem, firstMember.synsem, pending) ||
         pendingBody && closedMaterialProcedure(pendingBody) ||
         firstMember && authoredRecommendationBoundary(pending) &&
