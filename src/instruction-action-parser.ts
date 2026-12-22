@@ -16,7 +16,7 @@ import { PAIRED_DOSE_SCOPE_MARKERS, lexicalPartsSpan, RESULT_STATE_I18N, longest
 import { sharedNegativeActionGroupStart, composePreposedContactTheme, licensesPreposedContactTheme } from "./hpsg/constructions";
 import { boundAdviceMaterialReferenceArguments, classifyArgument, hasAdviceArgumentFacts, hasMultipleAdviceArgumentHeads, resolveRegisteredAdditionalInstruction, resolveAdviceMannerModifier, resolveAdviceActionStyleArgument, resolveAdviceNominalArgument, resolveCompoundAdviceNominalEndingAt, resolveCompoundAdviceNominalAt } from "./advice";
 import {
-  suffixedSiteAt, resolveBodySiteLexemeMeaning, isBodySiteNominalModifier, bodySiteModifierNominalAt, bodySiteModifierHasLocativeGovernor,
+  siteAbbreviationEnd, suffixedSiteAt, resolveBodySiteLexemeMeaning, isBodySiteNominalModifier, bodySiteModifierNominalAt, bodySiteModifierHasLocativeGovernor,
   buildBodySiteCoding, formBodySiteRestriction, lookupBodySiteDefinition, withoutBodySiteNominalArticles,
   registeredBodySitePrefixes, registeredBodySiteSuffix,
   resolveBodySitePhraseMeaning,
@@ -10251,6 +10251,27 @@ export function instructionActionLexicalCandidates(
           const left = containerNominals(parts, argumentStart, index, sourceText, 0, options);
           if (left.some(argument => (argument.conceptId || argument.coding?.code) &&
               (argument.role === AdviceArgumentRole.Container || argument.role === AdviceArgumentRole.Manner))) {
+            end = index;
+            break;
+          }
+        }
+      }
+      // A complete standalone measured instruction has no exterior recipient.
+      // Leave its entire selected Site and cadence to their original lexical
+      // receivers. In an open sequence another position may own the reading.
+      if (start === 0 && (end === parts.length || end + 1 === parts.length && parts[end].original === ".") &&
+          primaryAmount?.unit && index === primaryAmount.end && !prefix?.polarity && !prefix?.modality &&
+          !NON_OCULAR_DOSE_UNITS.has(primaryAmount.unit)) {
+        const site = getPrimarySiteMeaningCandidate(parts[index]);
+        if (site?.route && OCULAR_ROUTE_CODES.has(site.route)) {
+          const methodRoute = definition.methodRouteOverride ?? definition.verbRouteHint;
+          const form = options?.context?.dosageForm?.trim().toLowerCase().replace(/\s+/g, " ");
+          const contextRoute = inferRouteFromContext(options?.context ?? undefined) ?? (form ? productRouteHint(form) : undefined);
+          const siteEnd = siteAbbreviationEnd(parts, index, end);
+          if ((!methodRoute || OCULAR_ROUTE_CODES.has(methodRoute)) && (!contextRoute || OCULAR_ROUTE_CODES.has(contextRoute)) &&
+              siteEnd < end && closedCadenceNominalEnd({ tokens: parts, options, limit: end }, siteEnd) === end &&
+              !completeConcept(index, siteEnd) && (!options?.siteCodeMap ||
+                !lookupBodySiteDefinition(options.siteCodeMap, normalizeBodySiteKey(sourceFor(parts, index, siteEnd, sourceText))))) {
             end = index;
             break;
           }

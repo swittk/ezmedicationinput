@@ -17,7 +17,7 @@ import { getDayOfWeekMeaning, getPrimarySiteMeaningCandidate, getRouteMeaning, h
 import { LexKind } from "../../lexer/token-types";
 import { Token } from "../../parser-state";
 import { AdviceArgumentRole, RouteCode, type AdviceArgument, type BodySiteDefinition, type TextRange } from "../../types";
-import { suffixedSiteAt, isBodySiteNominalModifier, bodySiteModifierNominalAt, bodySiteModifierHasLocativeGovernor, resolveBodySiteLexemeMeaning, resolveBodySiteAnatomyDefinition, resolveBodySiteRestrictionPredicate, lookupBodySiteDefinition, registeredBodySitePrefixes, type ResolvedBodySitePhrase } from "../../body-site-grammar";
+import { siteAbbreviationEnd, suffixedSiteAt, isBodySiteNominalModifier, bodySiteModifierNominalAt, bodySiteModifierHasLocativeGovernor, resolveBodySiteLexemeMeaning, resolveBodySiteAnatomyDefinition, resolveBodySiteRestrictionPredicate, lookupBodySiteDefinition, registeredBodySitePrefixes, type ResolvedBodySitePhrase } from "../../body-site-grammar";
 import { lateralBodySiteDefinition, registeredBilateralBodySiteDefinition, unilateralBodySiteComplement } from "../../body-site-target";
 import { SNOMED_CT_BILATERAL_QUALIFIER_CODE } from "../../snomed";
 import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
@@ -690,14 +690,9 @@ function matchSiteAbbreviation(
     !(previousRoutePhrase && DEFAULT_ROUTE_SYNONYMS[previousRoutePhrase]) &&
     !shouldSuppressEyeSiteAbbreviation(context, start, lower, governorStart)
   ) {
-    const abbreviationTokens = [token];
-    for (let cursor = start + 1; cursor < context.limit; cursor++) {
-      const next = context.tokens[cursor];
-      if (!next || context.state.consumed.has(next.index) ||
-          !BODY_SITE_POSTPOSITIVE_MODIFIERS.has(normalizeTokenLower(next)) ||
-          isMedicationGuardMarker(context, cursor)) break;
-      abbreviationTokens.push(next);
-    }
+    const end = siteAbbreviationEnd(context.tokens, start, context.limit, cursor =>
+      !context.state.consumed.has(context.tokens[cursor].index) && !isMedicationGuardMarker(context, cursor));
+    const abbreviationTokens = context.tokens.slice(start, end);
     const abbreviationText = abbreviationTokens.length > 1
       ? `${siteCandidate.text} ${joinTokenText(abbreviationTokens.slice(1))}` : siteCandidate.text;
     const resolvedCandidate = resolveBodySiteLexemeMeaning(abbreviationText, context.options?.siteCodeMap, {

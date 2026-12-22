@@ -1320,6 +1320,16 @@ export function resolveBodySiteLexemeMeaning(
   return bodySiteLexeme(text, customSiteMap, context, requireDefinition, true);
 }
 
+/** Extent of an already selected Site abbreviation with its local focus.
+ * A conditional marker cannot supply a postpositive anatomical modifier. */
+export function siteAbbreviationEnd(parts: readonly import("./lexer/token-types").LexToken[], start: number, end: number,
+  available?: (index: number) => boolean): number {
+  let cursor = start + 1;
+  while (cursor < end && BODY_SITE_POSTPOSITIVE_MODIFIERS.has(normalizeTokenLower(parts[cursor])) &&
+      (!available || available(cursor))) cursor++;
+  return cursor;
+}
+
 /** A detached suffix can only complete an exact lexical site. */
 export function suffixedSiteAt(parts: readonly import("./lexer/token-types").LexToken[], organ: number,
   start: number, limit: number, map?: Record<string, BodySiteDefinition>) {
