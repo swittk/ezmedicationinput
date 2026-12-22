@@ -3983,6 +3983,32 @@ describe("Counted transitions and independent tracks", () => {
     }
   });
 
+  it("releases NEXT after a completed multi-event appointment member with phaseStart", () => {
+    const prior: Member = { ...amount(1, 0), schedule: { recurrence: {
+      ...daily, clocks: ["08:00:00"], count: 2, courseLength: { value: 1, unit: "d", comparator: "~" }
+    } } };
+    const visit: Member = {
+      ...amount(2, 1),
+      phaseStart: { anchor: "treatment-start", displacement: { value: 2, unit: day } },
+      schedule: { explicitEvents: ["2027-01-04T09:00:00Z", "2027-01-05T09:00:00Z"] }
+    };
+    const nextDay: Stage = {
+      start: { anchor: "previous-phase-next-day" },
+      administrations: [{ ...amount(1, 2), schedule: { recurrence: { ...daily, clocks: ["09:00:00"], count: 1 } } }]
+    };
+    for (const dosage of forms({ kind: "course", stages: [
+      { administrations: [prior] }, { administrations: [visit] }, nextDay
+    ] })) {
+      const options = { ...start, from: "2027-01-03T00:00:00Z" };
+      expect(nextDueDoses(dosage, options)).toEqual([
+        "2027-01-04T09:00:00+00:00",
+        "2027-01-05T09:00:00+00:00",
+        "2027-01-06T09:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage, ...options, durationValue: 4, durationUnit: day }).totalUnits).toBe(5);
+    }
+  });
+
   it("keeps a surviving visit without opening NEXT when an earlier visit was clipped", () => {
     const prior: Member = { ...amount(1, 0), schedule: { recurrence: {
       ...daily, clocks: ["08:00:00"], count: 2, courseLength: { value: 1, unit: "d", comparator: "~" }
