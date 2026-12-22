@@ -13066,6 +13066,22 @@ function fuseMedicationReferenceAdvice(
     event.timing.schedule.when?.length === 1 && !meal &&
     equalStructuredValues(b.head.schedule, { ...event.timing.schedule, attachmentClass: "administration" })
     ? event.timing : undefined;
+  const clock = a.head.schedule?.timeOfDay;
+  const positions = a.valence.temporal?.clocks;
+  const positionedClock = !!(clock?.length && positions?.length && clock.every(value => positions.some(p =>
+      p.sourceRange.start >= left.sourceRange.start && p.sourceRange.end <= left.sourceRange.end &&
+      p.values.indexOf(value) >= 0)));
+  const priorBinding = dose.actionBinding, priorAction = priorBinding?.administration ?? priorBinding?.frame;
+  const priorEvents = a.cont.eventSelections;
+  const priorActions = priorAction && priorEvents?.length ? selectedActionOccurrences(a.valence.instructionActions ?? []) : undefined;
+  const priorOwner = priorAction && priorActions?.current(priorAction);
+  const positionedEvent = !!(priorOwner && a.head.schedule?.when?.length && priorEvents?.some(e =>
+    e.kind === "complement" && e.representation === "schedule" && e.owner &&
+    priorActions!.current(e.owner) === priorOwner &&
+    e.source.start >= left.sourceRange.start && e.source.end <= left.sourceRange.end &&
+    e.timing?.schedule.when?.some(anchor => a.head.schedule!.when!.indexOf(anchor) >= 0)));
+  const alreadyPositioned = !!timed && reference.argument.role === AdviceArgumentRole.Object &&
+    (positionedClock || positionedEvent);
   if (!frame || !timed && (!reference.unit || b.head.schedule && !meal) ||
       selectedActionOrigin(frame) !== selectedActionOrigin(reference.frame) ||
       frame.polarity === AdvicePolarity.Negate || frame.modality ||
@@ -13087,12 +13103,32 @@ function fuseMedicationReferenceAdvice(
       !closed(first) || !closed(second)) return undefined;
   // This actual reference construction owns its delimiter as an adjunct
   // marker. It does not open another coordination or temporal relation.
-  const marked = clauseMother(connector, second, second.synsem,
+  let qualified = second;
+  if (alreadyPositioned && b.head.method && actions) {
+    // An already selected medication Clock does not leave its Amount
+    // available to a second undosed Method. Keep the same authored Event
+    // and Object in the existing instruction scope instead.
+    const procedure = { ...b.head.method, headClass: "procedure" as const, doseReference: undefined };
+    const scoped = selectEventDaughters({ ...b, head: { ...b.head, method: procedure } },
+      actions, undefined, procedure, undefined, a);
+    if (scoped.head.schedule || scoped.cont.eventSelections?.some(value => value.representation !== "instruction")) return;
+    const own = scoped.cont.eventSelections?.[0];
+    if (!own || !a.head.method || !own.owner || !timed || own.timing !== timed) return undefined;
+    const scopedEvent = { ...own, positionedReference: { previousDose: dose, previousMethod: a.head.method,
+      reference: own.owner, source: own.source } };
+    qualified = memberSigns.get(changedMember(right, { ...scoped, head: { ...scoped.head, method: undefined },
+      cont: { ...scoped.cont, eventSelections: [scopedEvent] } }))!;
+  }
+  const marked = clauseMother(connector, qualified, qualified.synsem,
     "hpsg.cx.utterance.marked-medication-reference-advice");
   const selected = marked && combineSigns(first, marked, context.deps,
     "hpsg.cx.utterance.medication-reference-advice");
-  if (!selected || !closed(selected)) return undefined;
-  if (timed) {
+  if (!selected || !closed(selected) || alreadyPositioned &&
+      (!equalStructuredValues(selected.synsem.head.schedule, a.head.schedule) ||
+        selected.synsem.head.method !== a.head.method ||
+        !selected.synsem.cont.eventSelections?.some(value => value.representation === "instruction" &&
+          value.owner && selectedActionOrigin(value.owner) === selectedActionOrigin(frame) && value.timing === timed))) return undefined;
+  if (timed && !alreadyPositioned) {
     const current = selectedActionOccurrences(selected.synsem.valence.instructionActions ?? []).current(frame);
     const bound = selected.synsem.head.dose?.actionBinding;
     const originalObject = reference.argument;
@@ -13110,7 +13146,11 @@ function fuseMedicationReferenceAdvice(
   } else if (selected.synsem.head.dose !== dose ||
       !selected.synsem.valence.instructionActions?.some(action =>
         selectedActionOrigin(action) === selectedActionOrigin(frame) &&
-        frame.args.every(argument => action.args.indexOf(argument) >= 0))) return undefined;
+        frame.args.every(argument => action.args.indexOf(argument) >= 0 ||
+          alreadyPositioned && argument.span && action.args.some(selectedArgument =>
+            selectedArgument.span && selectedArgument.span.start === argument.span!.start &&
+            selectedArgument.span.end === argument.span!.end &&
+            selectedArgument.text === argument.text && preservesAdviceArgumentFacts(argument,selectedArgument))))) return undefined;
   const result: HpsgUtteranceMember = { ...left, synsem: selected.synsem, daughters: undefined, daughterLinks: undefined,
     sourceRange: { start: left.sourceRange.start, end: right.sourceRange.end } };
   memberSigns.set(result, selected);

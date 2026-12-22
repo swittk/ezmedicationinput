@@ -6657,6 +6657,22 @@ export function selectedActionEventsCompatible(
   return true;
 }
 
+/** A closed reference is local advice only while its two exact
+ * original occurrences and the already positioned Amount survive. */
+export function selectedPositionedReferenceAdvice(
+  event: HpsgEventSelection, actions: readonly AdviceFrame[] | undefined,
+  dose: HpsgSynsem["head"]["dose"], method: HpsgSynsem["head"]["method"]
+): boolean {
+  const own = event.positionedReference;
+  if (!own || !actions || !event.owner || event.source !== own.source ||
+      dose !== own.previousDose || method !== own.previousMethod) return false;
+  const origins = selectedActionOccurrences(actions);
+  const primary = dose.actionBinding?.administration ?? dose.actionBinding?.frame;
+  const current = origins.current(own.reference);
+  return !!primary && !!origins.current(primary) && !!current && origins.current(event.owner) === current &&
+    selectedActionOrigin(primary) !== selectedActionOrigin(current);
+}
+
 /** The actual current owner has already discharged this exact Event. A local
  * clock reading remains open only where the original Time selector can refine it. */
 export function selectedEventBindingClosed(frame: AdviceFrame, event: HpsgEventSelection): boolean {

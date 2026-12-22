@@ -197,6 +197,14 @@ export interface HpsgEventSelection {
   representation?: "schedule" | "instruction" | "condition";
   /** Selected administration identity shared with the closed temporal anchors. */
   administration?: { head: TextRange; refines?: TextRange };
+  /** Selected local reference advice after the actual Amount already owns
+   * its administration positions. This exact source cannot add a position. */
+  positionedReference?: {
+    readonly previousDose: NonNullable<HpsgSynsem["head"]["dose"]>;
+    readonly previousMethod: NonNullable<HpsgSynsem["head"]["method"]>;
+    readonly reference: AdviceFrame;
+    readonly source: TextRange;
+  };
   /** Proved regimen-governor inheritance survives later phrase composition. */
   inheritedAdministration?: true;
 }

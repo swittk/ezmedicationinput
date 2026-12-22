@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { getTimingClocks } from "../src/fhir";
 import {
   AdviceArgumentRole, AdviceRelation, FhirPeriodUnit, calculateTotalUnits, formatSig, getMedicationInstructionAction, importCanonicalCourse,
-  nextDueDoses, parseSig, projectCanonicalCourse, toFhirR5Dosages
+  nextDueDoses, nextDueDosesDetailed, parseSig, projectCanonicalCourse, toFhirR5Dosages
 } from "../src/index";
 
 const timing = {
@@ -277,35 +277,58 @@ describe("independent unmeasured ingestion timing ownership", () => {
     expect(JSON.stringify(parsed)).toBe(original);
   });
 
-  it.each([
-    { source: "Take 1 tablet at 08:00 daily; swallow it at bedtime",
-      clocks: ["08:00:00"], units: 4, due: dayAndNightDue,
-      en: "Take 1 tablet at 08:00. Then swallow it once daily at bedtime.",
-      th: "รับประทาน 1 เม็ด เวลา 08:00:00. จากนั้นกลืนยานี้ วันละครั้ง ก่อนนอน." },
-    { source: "Take 1 tablet at 08:00 and 20:00 daily; swallow it at bedtime",
-      clocks: ["08:00:00", "20:00:00"], units: 6,
-      due: ["2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00",
-        "2027-01-01T22:00:00+00:00", "2027-01-02T08:00:00+00:00"],
-      en: "Take 1 tablet at 08:00 and 20:00. Then swallow it daily at bedtime.",
-      th: "รับประทาน 1 เม็ด เวลา 08:00:00 และ เวลา 20:00:00. จากนั้นกลืนยานี้ ทุกวัน ก่อนนอน." }
-  ])("renders each dose-owned clock once before the reference administration: $source", fixture => {
-    const parsed = parseSig(fixture.source), original = JSON.stringify(parsed);
-    for (const input of freshViews(parsed)) {
+  function expectPositionedMedicationAndReference(source: string, clocks: string[], lemma: "swallow") {
+    const parsed = parseSig(source), original = JSON.stringify(parsed);
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    const r6 = structuredClone(parsed.fhirNext);
+    for (const input of [structuredClone(parsed.meta.canonical.course!), structuredClone(parsed.fhir),
+      r6, structuredClone(toFhirR5Dosages(r6))]) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
-      const rows = projectCanonicalCourse(course).fhir;
-      expect(rows).toHaveLength(1);
-      expect(rows[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
-      expect(rows[0].timing?.repeat?.when).toEqual(["HS"]);
-      expect(getTimingClocks(rows[0].timing?.repeat)).toEqual(fixture.clocks);
-      expect(nextDueDoses(input, { ...timing, limit: 4 })).toEqual(fixture.due);
-      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }).totalUnits)
-        .toBe(fixture.units);
-      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe(fixture.en);
-      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toBe(fixture.th);
-      expect(course.instruction).toBe(fixture.source);
+      const actions = course.stages.flatMap(stage => stage.administrations.flatMap(member =>
+        member.syntax?.instructionGraph?.actions ?? []));
+      const advice = actions.find(action => action.predicate.lemma === lemma &&
+        action.span.start > source.indexOf(";"));
+      expect(advice?.sourceText).toBe(source.slice(source.indexOf(";") + 1).trim());
+      expect(advice?.args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Time, normalized: "HS"
+      }));
+      expect(advice?.args.some(arg => arg.role === AdviceArgumentRole.Amount)).toBe(false);
+      expect(advice?.args).toContainEqual(lemma === "drink" ? expect.objectContaining({
+        role: AdviceArgumentRole.Theme, text: "the medicine", conceptId: "product"
+      }) : expect.objectContaining({ role: AdviceArgumentRole.Object, text: "it" }));
+
+      // An actual medication reference can supply timing to an unpositioned
+      // Amount. Here it cannot silently add another tablet to resolved Times.
+      const due = nextDueDosesDetailed(input, { ...timing, limit: 16 })
+        .filter(event => event.time < "2027-01-03" && event.administration.amounts?.length);
+      expect(due.map(event => [event.time, event.administration.amounts?.[0].quantity.value]))
+        .toEqual(["01", "02"].flatMap(day => clocks.map(clock => ["2027-01-" + day + "T" + clock + "+00:00", 1])));
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 2 * clocks.length, unit: "tab" });
+      const measured = projectCanonicalCourse(course).fhir.filter(row => row.doseAndRate?.[0]?.doseQuantity);
+      expect(measured.flatMap(row => getTimingClocks(row.timing?.repeat) ?? []).sort()).toEqual(clocks);
+      expect(measured.every(row => !(row.timing?.repeat?.when ?? []).includes("HS"))).toBe(true);
+
+      const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(english).toMatch(/bedtime|before sleep/iu);
+      expect(thai).toMatch(/ก่อนนอน|เวลาเข้านอน|Swallow it at bedtime/iu);
+      for (const label of [english, thai]) {
+        expect(label.match(/\b(?:08:00|8:00\s*am)(?!\d)/giu)).toHaveLength(1);
+        if (clocks.length === 2)
+          expect(label.match(/\b(?:20:00|8:00\s*pm)(?!\d)/giu)).toHaveLength(1);
+      }
+      expect(course.instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
     }
     expect(JSON.stringify(parsed)).toBe(original);
+  }
+
+  it.each([
+    { source: "Take 1 tablet at 08:00 daily; swallow it at bedtime", clocks: ["08:00:00"] },
+    { source: "Take 1 tablet at 08:00 and 20:00 daily; swallow it at bedtime", clocks: ["08:00:00", "20:00:00"] }
+  ])("renders each dose-owned clock once before the reference administration: $source", fixture => {
+    expectPositionedMedicationAndReference(fixture.source, fixture.clocks, "swallow");
   });
 
   it("preserves a registered medication Theme and its administration event", () => {

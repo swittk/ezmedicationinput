@@ -29,7 +29,7 @@ import { equalStructuredValues } from "../stable-structure";
 import { hasAdviceArgumentFacts, registeredMedicationMaterialReference } from "../advice";
 import { relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, type AdviceFrame, type AdviceArgument, type ParseOptions, type TextRange } from "../types";
-import { originOwnsSourceRange, refineSelectedEvent, ActionArgumentIndex, selectedRelativeClockChoice, ownsProcedureIndication, selectedProcedureAmount, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectsCompleteSite, isMaterialQuantity, publishSelectedActionOccurrences, methodOwnerPosition, selectedActionOwnsMethod, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, selectedActionOccurrences, complementaryMeasuredScheduleEvent, selectedEventRecipient, selectedPreparedUseImmediateArgument } from "./action-binding";
+import { originOwnsSourceRange, refineSelectedEvent, ActionArgumentIndex, selectedRelativeClockChoice, ownsProcedureIndication, selectedProcedureAmount, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectsCompleteSite, isMaterialQuantity, publishSelectedActionOccurrences, methodOwnerPosition, selectedActionOwnsMethod, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, selectedPositionedReferenceAdvice, selectedActionOccurrences, complementaryMeasuredScheduleEvent, selectedEventRecipient, selectedPreparedUseImmediateArgument } from "./action-binding";
 import type { HpsgClockDaughter, HpsgInstructionAmount, HpsgInstructionReference, HpsgDoseFeature, HpsgMethodFeature, HpsgScheduleFeature, HpsgSiteFeature, HpsgRouteFeature, HpsgSign, HpsgSynsem } from "./signature";
 
 /** A postfix condition selects the last independently signed group.
@@ -2309,7 +2309,8 @@ export function selectEventDaughters(
       const occurrences = selectedActionOccurrences(scopeActions);
       conditional = selectedCondition.frames.some(frame => occurrences.current(frame) === owner);
     }
-    let isInstruction = conditional || scope.attachmentClass === "procedure";
+    let isInstruction = conditional || scope.attachmentClass === "procedure" ||
+      selectedPositionedReferenceAdvice(event, actions, dose ?? sibling?.head.dose, method ?? sibling?.head.method);
     if (!isInstruction && ownerOrigin && binding?.preparation && binding.administration &&
         ownerOrigin === selectedActionOrigin(binding.administration)) {
       for (let i = 0; i < event.daughters.length; i++) {

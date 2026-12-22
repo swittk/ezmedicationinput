@@ -117,7 +117,7 @@ type CompleteEventSelectionFields = AssertNoMissingFields<
   Exclude<keyof HpsgEventSelection,
     "kind" | "start" | "end" | "source" | "sourceText" | "daughters" | "immediateBase" | "alternativeDaughters" | "coordination" |
     "arguments" | "timing" | "instruction" | "materialPublication" | "owner" | "condition" | "representation" |
-    "administration" | "inheritedAdministration" | "initialActivity">
+    "administration" | "inheritedAdministration" | "initialActivity" | "positionedReference">
 >;
 type CompleteUtteranceFields = AssertNoMissingFields<
   Exclude<keyof HpsgUtterance, "mealPattern" | "kind" | "members" | "links" | "adjuncts" | "pending">
@@ -1180,6 +1180,9 @@ function equalEventSelection(
   left: HpsgSynsem["valence"], right: HpsgSynsem["valence"], at: number
 ): boolean {
   if (a === b) return true;
+  const ar = a.positionedReference, br = b.positionedReference;
+  if (ar !== br && (!ar || !br || ar.previousDose !== br.previousDose ||
+      ar.previousMethod !== br.previousMethod || ar.reference !== br.reference || ar.source !== br.source)) return false;
   const ap = a?.materialPublication, bp = b?.materialPublication;
   if (ap !== bp && (!ap || !bp || ap.ownerText !== bp.ownerText || !equalAdviceFrame(ap.owner, bp.owner) ||
       !equalAdviceFrame(ap.complement, bp.complement) || !equalCanonicalEvidence(ap.evidence, bp.evidence))) return false;
@@ -2775,6 +2778,12 @@ export class NativeRelationAdmissionHash {
         let ac = 1;
         if (e.administration.refines !== undefined) { adm = (adm + Math.imul(K_REFINES ^ hashRange(e.administration.refines), 0x01000193)) >>> 0; ac++; }
         h = (h + Math.imul(K_ADMINISTRATION ^ (Math.imul(adm ^ ac, 0x01000193) >>> 0), 0x01000193)) >>> 0; cnt++;
+      }
+      if (e.positionedReference) {
+        const ref = e.positionedReference;
+        const content = this.hashDoseFeature(ref.previousDose) ^ this.hashMethodFeature(ref.previousMethod) ^
+          this.hashAdviceFrame(ref.reference) ^ hashRange(ref.source);
+        h = (h + Math.imul(hashKey("positionedReference") ^ content, 0x01000193)) >>> 0; cnt++;
       }
       if (e.initialActivity !== undefined) { h = (h + Math.imul(K_INITIAL_ACTIVITY ^ hashBool(e.initialActivity), 0x01000193)) >>> 0; cnt++; }
       if (e.inheritedAdministration !== undefined) { h = (h + Math.imul(K_INHERITED_ADMIN ^ hashBool(e.inheritedAdministration), 0x01000193)) >>> 0; cnt++; }
