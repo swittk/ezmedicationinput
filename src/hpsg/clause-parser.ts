@@ -48,7 +48,7 @@ import { clinicalMemberInputs, localMeasuredActivity, localPreparedMaterialActiv
 import { signedMemberFactors, selectedActivityDuration, recordInternalAlternativeCourse, conjunctEvent, type ActivityPair, type SignedArgumentSpan } from "./signed-member-factors";
 import { factorNativeOperands, completeClosedNativeProduct, joinIndependentOperands, joinLinkedOperands, type ClosedNativeScope } from "./closed-native-product";
 import { independentNestedProcedureEvent } from "./operand-closure";
-import { procedureSequenceConstraint, procedureSequenceMarkerConstraint, type ProcedureSequenceConstraint, type ProcedureSequenceMarkerConstraint, incidentActivity, coordinatedTime, selectedMarkedWeekdayHold, applyPreparedWeekdayHold, measuredSupport, selectedActivity, sole, preparedRecipientDomains, preparedApplicationProduct, preparedProcedureProduct, procedureSequenceDomains, scheduledProcedureRoot, serialProcedureCoverage, anchoredSiteCoverage } from "./procedure-sequence-domains";
+import { procedureSequenceConstraint, procedureSequenceMarkerConstraint, type ProcedureSequenceConstraint, type ProcedureSequenceMarkerConstraint, incidentActivity, coordinatedTime, conjunctiveTimePrefix, selectedMarkedWeekdayHold, applyPreparedWeekdayHold, measuredSupport, selectedActivity, sole, preparedRecipientDomains, preparedApplicationProduct, preparedProcedureProduct, procedureSequenceDomains, scheduledProcedureRoot, serialProcedureCoverage, anchoredSiteCoverage } from "./procedure-sequence-domains";
 import { referencedContinuationProduct } from "./reference-continuation";
 import { SignedTimeScopeRole, RepeatMarker, RepeatAnchor, RepeatModifier, positionedRepeatAmountUnit, guardedDirectiveDomains, postposedConditionDomains, independentActionConstraint, markedIndependentActionConstraint, implicitThenConstraint, scalarScopeConstraint, signedLocalAdjunctOperand, completeExplicitProhibition, signedClockArgumentOwner, signedLocalCadenceSource, closedSignedSequenceRoles, type MarkedIndependentActionConstraint, independentActionProduction } from "./guarded-directive-domains";
 import { completeSelectedActivityCover, directiveDomains, measuredProcedurePair, selectedDirectiveDomains, selectedSiteRepeat } from "./directive-domains";
@@ -90,7 +90,7 @@ import { selectClauseDurationValence, elapsedComplement, ownedUnmeasuredRuntime,
 import { eventTimingExpressionAt } from "../event-timing-expression";
 import { HpsgGrammar, lexicalSign, HpsgLexicalRule, HpsgNativePhraseRule, HpsgDaughterJoin, HpsgDaughterRelation, HpsgSign, HpsgSynsem, HpsgInstructionManner, HpsgTemporalValence, ProhibitionSlot } from "./signature";
 import { combineSignFeatureStructures, signFeatureStructure, synsemFeatureStructure } from "./feature-structure";
-import { measuredPendingWindow, independentActionPayload, retainsPreposedAdministrationClock, durationProcedure, procedureRecurrence, selectsProcedureSiteArgument, independentNominalDirective, independentProcedureNominal, nativeMarkerSource, leadingIndependentActionSource, unificationDaughterPorts, qualifiesDaypartEvent, procedureOwnsScopedHead, selectedAdviceCadenceSource, combineSigns, selectedGovernedMaterialPair, detachedProcedureActivity, incompatibleProcedureSites, generalConstructionDaughter, selectedDirectiveClosure, selectedSignedNominalCalendar, selectedNegativeNecessityCalendar, fixedCoordinationSource, measuredIndicationRelation, selectedCourseEndResult } from "./unification";
+import { measuredPendingWindow, independentActionPayload, retainsPreposedAdministrationClock, durationProcedure, procedureRecurrence, selectsProcedureSiteArgument, independentNominalDirective, independentProcedureNominal, nativeMarkerSource, leadingIndependentActionSource, unificationDaughterPorts, qualifiesDaypartEvent, procedureOwnsScopedHead, selectedAdviceCadenceSource, combineSigns, selectedGovernedMaterialPair, detachedProcedureActivity, incompatibleProcedureSites, generalConstructionDaughter, selectedDirectiveClosure, selectedBareWithholdingTime, selectedSignedNominalCalendar, selectedNegativeNecessityCalendar, fixedCoordinationSource, measuredIndicationRelation, selectedCourseEndResult } from "./unification";
 import { selectHpsgConstruction, constructionDaughterJoin, generalEventOperandClosed } from "./constructions";
 import {
   compactIntervalRule,
@@ -17711,6 +17711,44 @@ function localStandingWindow(context: HpsgClauseContext, starts: LexicalBoundari
   return proof;
 }
 
+/** Read the same registered conjunctive Event as a single local daughter.
+ * A counted cadence may precede it and an originally selected bound may
+ * follow it; both still require their own ordinary attachments. */
+function groupedStandingSchedule(context: HpsgClauseContext, starts: LexicalBoundaries, measured: HpsgSign,
+  end: number): HpsgSign | undefined {
+  const amount = measured.synsem.head.dose?.actionBinding?.argument;
+  if (!amount) return;
+  const cadenceSource = sole(starts[measured.span.end], s => s.type === "schedule-sign" && s.span.end < end &&
+    !!s.synsem.head.schedule?.frequency && !!s.synsem.head.schedule.period &&
+    !s.synsem.head.schedule.when?.length && s.synsem.head.schedule.duration === undefined);
+  const cadenced = cadenceSource && registeredNativeDaughter(UNIFY_ADJACENT, context, measured, cadenceSource);
+  let result: HpsgSign | undefined;
+  for (const host of cadenced ? [measured, cadenced] : [measured]) {
+    const from = host.span.end;
+    const first = sole(starts[from], s => s.type === "event-nominal-sign" &&
+      s.synsem.cont.eventSyntax?.kind === "nominal" &&
+      s.synsem.cont.eventSyntax.nominal.kind === "event" && s.span.end < end);
+    const group = first && conjunctiveTimePrefix(context, starts, first, context.tokens[end - 1].sourceEnd);
+    if (!group?.synsem.head.schedule?.when?.length || group.span.end >= end) continue;
+    const at = group.span.end;
+    const bound = sole(starts[at], s => s.type === "schedule-sign" && s.span.end === end &&
+      s.synsem.head.schedule?.duration !== undefined && !!s.synsem.head.schedule.durationUnit &&
+      !s.synsem.head.schedule.when?.length);
+    if (!bound) continue;
+    const timed = registeredNativeDaughter(UNIFY_ADJACENT, context, host, group);
+    const completed = timed && registeredNativeDaughter(UNIFY_ADJACENT, context, timed, bound);
+    const event = timed?.synsem.cont.eventSelections?.find(s =>
+      s.coordination === "conjunction" && s.owner && timed.synsem.head.dose?.actionBinding?.frame === s.owner &&
+      s.start === from && s.end === at);
+    if (!completed || !event || completed.synsem.head.dose?.actionBinding?.argument !== amount ||
+        !selectedDirectiveClosure(completed).closed || completed.synsem.cont.utterance ||
+        !equalStructuredValues(group.synsem.head.schedule.when, completed.synsem.head.schedule?.when)) continue;
+    if (result && !equalSynsemMeaning(result.synsem, completed.synsem)) return;
+    if (!result || result.score < completed.score) result = completed;
+  }
+  return result;
+}
+
 /** A selected medication noun keeps its actually authored Calendar,
  * while negative necessity remains an undosed advisory Action. The
  * distinct original outer operations, not their similar words, select
@@ -17723,15 +17761,16 @@ function contextualNominalCalendar(context: HpsgClauseContext, starts: LexicalBo
   const nominal = selectedMeasure(starts, start, owner);
   if (!nominal) return;
   let measured: HpsgSign | undefined, proof: HpsgSign | undefined;
-  for (let at = nominal.span.end; at + 1 < end; at++) {
+  for (let at = nominal.span.end; at < end; at++) {
     const mark = sole(starts[at], sign => sign.type === "connector-sign" &&
       implicitSequenceDelimiter(sign) && !!sign.synsem.cont.coordinationMarker?.implicit);
-    if (!mark) continue;
-    for (const { sign: opening } of starts[mark.span.end] ?? []) {
+    const openingRow = starts[mark?.span.end ?? at];
+    for (const { sign: opening } of openingRow ?? []) {
       if (!opening || opening.span.end > end) continue;
       const head = opening.synsem.valence.instructionActions?.[0];
-      const calendar = selectedSignedNominalCalendar(opening);
-      const advisory = !calendar && opening.span.end === end && !!selectedNegativeNecessityCalendar(opening);
+      const bare = selectedBareWithholdingTime(opening);
+      const calendar = bare ?? (mark && selectedSignedNominalCalendar(opening));
+      const advisory = !!mark && !calendar && opening.span.end === end && !!selectedNegativeNecessityCalendar(opening);
       if (!head || !calendar && !advisory) continue;
       // The chart remains responsible for ordinary competing amounts. A
       // closed local join is needed only after its signed original exists.
@@ -17739,15 +17778,28 @@ function contextualNominalCalendar(context: HpsgClauseContext, starts: LexicalBo
       const binding = measured?.synsem.head.dose?.actionBinding;
       if (!measured || !binding) return;
       if (at < measured.span.end) continue;
-      const prior = completeLocalSchedule(context, starts, measured, at);
+      const prior = completeLocalSchedule(context, starts, measured, at) ??
+        (bare && groupedStandingSchedule(context, starts, measured, at));
       if (!prior?.synsem.head.schedule || prior.synsem.head.dose?.actionBinding?.argument !== binding.argument ||
           prior.synsem.cont.clinicalAdjunct || prior.synsem.valence.prn) continue;
-      const days = calendar && governedWeekdayOperand(context, starts, opening.span.end, end, UNIFY_ADJACENT);
+      // The lexical scope-envelope may cover the Time separately from
+      // the actual head. Only its reentrant selected schedule daughter
+      // can supply bare Day tokens without an overt governor.
+      const slot = bare && sole(openingRow, sign => sign.synsem.valence.instructionActions?.[0] === head &&
+        sign.selectedScheduleDaughters?.length === 1 &&
+        sign.selectedScheduleDaughters[0].role === "administration-schedule" &&
+        sign.selectedScheduleDaughters[0].span.start === opening.span.end &&
+        sign.selectedScheduleDaughters[0].span.end === end)?.selectedScheduleDaughters?.[0];
+      if (bare && !slot) continue;
+      const days = calendar && governedWeekdayOperand(context, starts, opening.span.end, end, UNIFY_ADJACENT, !!slot);
+      if (bare && days && (!slot || !equalStructuredValues(slot.tokenIndices, days.consumedTokenIndices) ||
+          days.tokens[0].sourceStart > bare.span!.start ||
+          days.tokens[days.tokens.length - 1].sourceEnd !== bare.span!.end)) continue;
       const weekdays = days?.synsem.head.schedule?.dayOfWeek;
       if (calendar && !weekdays?.length) continue;
       const local = days ? registeredNativeDaughter(UNIFY_ADJACENT, context, opening, days) : opening;
       if (!local || local.span.end !== end) continue;
-      const marked = registeredNativeDaughter(advisory ? UNIFY_ADJACENT : MARKED_ADJUNCT_RULE, context, mark, local);
+      const marked = mark ? registeredNativeDaughter(advisory ? UNIFY_ADJACENT : MARKED_ADJUNCT_RULE, context, mark, local) : local;
       const result = marked && registeredNativeDaughter(advisory ? UNIFY_ADJACENT : UTTERANCE_RULE, context, prior, marked);
       if (!result || result.span.start !== start || result.span.end !== end ||
           result.consumedTokenIndices.length !== end - start) continue;
@@ -17765,7 +17817,7 @@ function contextualNominalCalendar(context: HpsgClauseContext, starts: LexicalBo
             !equalStructuredValues(adjunct?.excludedWeekdays, weekdays))) continue;
       if (verifyBoundary && !groundedSentenceRegion(context, starts, start, end, true, true, true, true,
           undefined, undefined, undefined, undefined, undefined, undefined, undefined,
-          { sign: result, receives: selectedLocalConnectives(result), localNominalReference: head,
+          { sign: result, receives: selectedLocalConnectives(result), localNominalReference: !bare ? head : undefined,
             boundHold: calendar ? opening.synsem.valence.instructionWithholding![0] : undefined })) continue;
       if (proof && !equalSynsemMeaning(proof.synsem, result.synsem)) return;
       if (!proof || proof.score < result.score) proof = result;

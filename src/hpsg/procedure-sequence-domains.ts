@@ -3632,21 +3632,31 @@ function extendSelectedTime(combineEvent: ProcedurePartners["combine"], phrase: 
 /** Extend a Time only through the owner's selected conjuncts.
  * The caller closes the domain on its own right boundary. */
 export function coordinatedTime(context: HpsgClauseContext, starts: Inventory, first: HpsgSign, owner: AdviceFrame, end = owner.span.end) {
-  if (owner.polarity || owner.modality || end > owner.span.end || end <= context.tokens[first.span.end - 1].sourceEnd ||
+  if (owner.polarity || owner.modality || end > owner.span.end) return;
+  const group = conjunctiveTimePrefix(context, starts, first, end);
+  if (group && context.tokens[group.span.end - 1].sourceEnd === end) return group;
+}
+
+/** Only originated Event daughters can supply a complete conjunction.
+ * An enclosing measured Method can establish owner after this local group. */
+export function conjunctiveTimePrefix(context: HpsgClauseContext, starts: Inventory, first: HpsgSign, end: number) {
+  if (end <= context.tokens[first.span.end - 1].sourceEnd ||
       !starts[first.span.end]?.some(d => d.sign?.type === "event-coordinator-sign")) return;
   let phrase = first;
   const combineEvent = orderedRightOperands(EVENT_CONSTITUENT_PHRASE_RULE, context, "ordinal").combine;
   while (context.tokens[phrase.span.end - 1].sourceEnd < end) {
     const marker = starts[phrase.span.end]?.find(d => d.sign?.type === "event-coordinator-sign")?.sign;
     const link = marker?.synsem.cont.eventSyntax;
-    if (!marker || link?.kind !== "connector" || link.coordination !== "conjunction") return;
+    if (!marker) break;
+    if (link?.kind !== "connector" || link.coordination !== "conjunction") return;
     const point = starts[marker.span.end]?.find(d => d.sign?.synsem.head.schedule?.when?.length)?.sign;
     const next = point && selectedEventPart(starts, point);
     const group = next && extendSelectedTime(combineEvent, phrase, marker, next);
-    if (!group?.synsem.head.schedule?.when?.length) return;
+    if (!group?.synsem.head.schedule?.when?.length ||
+        context.tokens[group.span.end - 1].sourceEnd > end) return;
     phrase = group;
   }
-  if (context.tokens[phrase.span.end - 1].sourceEnd === end) return phrase;
+  if (phrase !== first) return phrase;
 }
 
 

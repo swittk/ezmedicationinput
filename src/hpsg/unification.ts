@@ -10759,6 +10759,22 @@ export function selectedSignedNominalCalendar(sign: HpsgConditionInput): AdviceA
   return selected.day;
 }
 
+/** The bare withholding and its Time must come from the same authored
+ * occurrence. A calendrical interpretation still requires its actual Day. */
+export function selectedBareWithholdingTime(sign: HpsgConditionInput): AdviceArgument | undefined {
+  const { instructionActions: actions, instructionWithholding: holds } = sign.synsem.valence;
+  if (sign.type !== "instruction-sign" || actions?.length !== 1 || holds?.length !== 1) return;
+  const action = actions[0], hold = holds[0], day = action.args[0];
+  const end = conditionInputToken(sign.tokens, sign.tokens.length - 1)?.sourceEnd;
+  if (end === undefined || action.args.length !== 1 || action.polarity || action.modality ||
+      hold.requiresNegation || hold.adviceOnly || hold.calendarAdviceOnly ||
+      Object.keys(hold.target).length || !selectedActionDescendsFrom(hold.frame, action) ||
+      hold.frame.args[0] !== day || day.role !== AdviceArgumentRole.Time || !day.span || day.span.start < end ||
+      day.span.end !== action.span.end || day.quantity || day.coding ||
+      (day.relation !== AdviceRelation.On && day.relation !== AdviceRelation.In)) return;
+  return day;
+}
+
 /** A local Object with a pending calendar argument still needs its weekday
  * before the hold can become an independent command. The schedule relation
  * and the grammar must agree on that boundary. */
