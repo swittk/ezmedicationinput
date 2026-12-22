@@ -123,18 +123,30 @@ describe("main-chart event candidate selection", () => {
 
   it("binds both authored Method heads and each material to its own coordinated action", () => {
     const source = "Rinse with warm water and then rinse with clean water";
-    const sign = parseClauseSign(source)!;
-    const method = sign.synsem.head.method!;
-    const actions = sign.synsem.valence.instructionActions!;
-    expect(method.sourceRanges).toEqual([{ start: 0, end: 5 }, { start: 31, end: 36 }]);
-    expect(actions.map(action => action.sourceText)).toEqual(["Rinse with warm water", "rinse with clean water"]);
-    const events = sign.synsem.cont.eventSelections!;
-    expect(events).toHaveLength(2);
-    for (const [i, text] of ["warm water", "clean water"].entries()) {
-      const event = events[i], action = actions[i];
-      expect(event.owner).toBe(action);
-      expect(event.arguments?.[0].text).toBe(text);
-      expect(action.args).toContain(event.arguments![0]);
+    const parsed = parseSig(source);
+    const query = { from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z", timeZone: "UTC" };
+    const r6 = structuredClone(parsed.fhirNext);
+    for (const input of [structuredClone(parsed.meta.canonical.course!), structuredClone(parsed.fhir),
+      r6, structuredClone(toFhirR5Dosages(r6))]) {
+      const course = importCanonicalCourse(input);
+      expect(course.instruction).toBe(source);
+      const rows = course.stages.flatMap(stage => stage.administrations);
+      const actions = rows.flatMap(row => row.syntax?.instructionGraph?.actions ?? []);
+      expect(actions.map(action => [action.predicate.lemma, source.slice(action.span.start, action.span.end)]))
+        .toEqual([["rinse", "Rinse with warm water"], ["rinse", "rinse with clean water"]]);
+      for (const [i, text] of ["warm water", "clean water"].entries()) {
+        const action = actions[i];
+        expect(action.args).toMatchObject([{
+          role: AdviceArgumentRole.Substance, relation: AdviceRelation.With, text,
+          span: { start: source.indexOf(text), end: source.indexOf(text) + text.length }
+        }]);
+      }
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toMatch(/warm water.*\bthen\b.*clean water/iu);
+      expect(rows.flatMap(row => row.amounts ?? [])).toEqual([]);
+      expect(nextDueDoses(input, { ...query, limit: 2 })).toEqual([]);
+      expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 0 });
     }
   });
 
