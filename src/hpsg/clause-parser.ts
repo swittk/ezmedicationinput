@@ -133,7 +133,7 @@ import {
   weekdayComplementReferenceLexicalRule,
   containsCalendarExclusionSourceCue,
   conditionLexicalRule, crossesGuardedAction,
-  selectedWithholdingDaughter, selectLexicalWithholdingCalendarDaughters
+  publishLexicalWithholdingDaughters
 } from "./rules/condition-rules";
 import { actionValencesEndingAtHead, actionValencesEndingAtSource, framesStartingAt, prepareInstructionCandidates, terminalPreparedUse } from "./procedural-context";
 import { bareSiteLexicalRule, independentSite, siteLexicalRule } from "./rules/site-rules";
@@ -160,7 +160,7 @@ import { TokenWordClass } from "../lexer/meaning";
 import { LexKind } from "../lexer/token-types";
 import { isSentenceBoundaryChar } from "../lexer/surface";
 import { exactSourceTokenIndex } from "./source-ranges";
-import { wholeMedicationNominal, sameWithholdingSource, selectedWithholdingClockGroup, emptyNegativeWithholding, WithholdingSources, withholdingCalendarOccurrence, retainsWithholdingCalendarOwner } from "./withholding-source";
+import { wholeMedicationNominal, sameWithholdingSource, selectedWithholdingClockGroup, emptyNegativeWithholding, withholdingCalendarOccurrence, retainsWithholdingCalendarOwner } from "./withholding-source";
 import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
 import { selectedUnitPeriod } from "./quantity-lexicon";
 import { type AdviceArgument, AdviceArgumentRole, AdviceForce, type AdviceFrame, AdviceModality, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, type TextRange } from "../types";
@@ -433,32 +433,10 @@ function withLexicalArguments(
           head = Object.assign({}, head);
           head.dose = dose;
         }
-        let valence = original.valence;
-        if (valence.instructionActions?.length && !valence.instructionWithholding?.length) {
-          const candidates = valence.instructionActions.map(frame => selectedWithholdingDaughter(context, frame, Boolean(head.method)))
-            .filter((value): value is NonNullable<typeof value> => Boolean(value));
-          if (candidates.length) {
-            valence = Object.assign({}, valence);
-            valence.instructionWithholding = candidates;
-          }
-        }
-        if (valence.instructionWithholding?.length &&
-            (rule !== PROCEDURAL_RULE || !original.valence.instructionWithholding?.length))
-          sign = selectLexicalWithholdingCalendarDaughters(context, sign, valence.instructionWithholding);
-        // Resolve coverage only after temporal daughters have been detached.
-        // The extraction above reads the withholding frame, not this flag.
-        const withholding = valence.instructionWithholding;
-        if (withholding?.some(value => value.targetSource)) {
-          if (valence === original.valence) valence = Object.assign({}, valence);
-          const retained = new WithholdingSources(sign.tokens.map(token =>
-            ({ start: token.sourceStart, end: token.sourceEnd })));
-          valence.instructionWithholding = withholding.map(value => value.targetSource
-            ? { ...value, targetComplete: value.targetSource.every(range => retained.at(range)) ? true as const : undefined }
-            : value);
-        }
-        const synsem = head === original.head && valence === original.valence
-          ? original : Object.assign({}, original, { head, valence });
-        if (synsem === original) return sign;
+        if (rule !== METHOD_RULE && rule !== PROCEDURAL_RULE)
+          sign = publishLexicalWithholdingDaughters(context, sign);
+        const synsem = head === original.head ? sign.synsem : { ...sign.synsem, head };
+        if (synsem === sign.synsem) return sign;
         // Lexical constructions may already contain a typed phrase. Rebind
         // its SYNSEM while retaining its daughters; rebuilding it as a bare
         // word would erase the grammatical derivation and headed constraints.
@@ -500,12 +478,13 @@ const CALENDAR_EXCLUSION_RULE = calendarExclusionLexicalRule();
 const WEEKDAY_COMPLEMENT_RULE = weekdayComplementReferenceLexicalRule();
 const BOUND_WEEKDAY_COMPLEMENT_RULE = withLexicalArguments(WEEKDAY_COMPLEMENT_RULE);
 const PROCEDURAL_RULE = proceduralActionLexicalRule();
+const METHOD_RULE = methodLexicalRule();
 const ROUTE_RULE = routeLexicalRule();
 const MEAL_PATTERN_RULE = mealPatternLexicalRule();
 const LEXICAL_RULES = [
   directiveMarkerLexicalRule(),
   phaseAdjustmentLexicalRule(),
-  methodLexicalRule(),
+  METHOD_RULE,
   ROUTE_RULE,
   productLexicalRule(),
   clinicalQuantityLexicalRule(),

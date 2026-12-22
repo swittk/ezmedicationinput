@@ -1,3 +1,4 @@
+import { publishLexicalWithholdingDaughters } from "./condition-rules";
 import { tokenBoundaryAtOrAfter } from "../../lexer/lex";
 import { clinicalQuantityAt } from "./clinical-quantity-rules";
 import { measuredParticipantRole } from "../../action-complements";
@@ -692,6 +693,8 @@ export function methodLexicalRule(directive?: ActionValenceSelection): HpsgLexic
           head: { ...short.synsem.head, method: { ...short.synsem.head.method, requiresPreparation: true } } } });
       }
     }
+    for (let i = 0; i < signs.length; i++)
+      signs[i] = publishLexicalWithholdingDaughters(context, signs[i]);
     return signs;
   });
 }

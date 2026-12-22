@@ -13,7 +13,7 @@ import { intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, otherwiseCo
 import { adjacentMedicationAmountStart, precedingMedicationAmountEnd, quantityTokenAvailable, plainClinicalNumberAt, doseUnitIndexAfter, dottedDoseUnitAt } from "../quantity-lexicon";
 import { completeNominalCadence, eventComplementCandidatesAt, eventConstituentLexicalRule, opaqueNominalWord, unownedQuantifiedDirectionalEvent } from "../event-constituents";
 import { isMedicationDosageFormConcept } from "../../instruction-concept-terminology";
-import { postposedLimitWeekday, selectLexicalWithholdingCalendarDaughters, selectedWithholdingDaughter, terminalWithholdingClock } from "./condition-rules";
+import { postposedLimitWeekday, publishLexicalWithholdingDaughters, selectedWithholdingDaughter, terminalWithholdingClock } from "./condition-rules";
 import { isFirstAdministrationReference } from "../../instruction-concept-terminology";
 import { isInstructionSeparator, registeredStyleAtSpan } from "./advice-nominal-rules";
 import { measuredWordingObject, selectedProcedureAmount, selectedActionOccurrences, selectedWarningSite, bindSelectedActionEvents, selectActionArguments, extendLocalDuration, selectedActionOwnsMethod, selectedActionDoseArgument, registerIntrinsicActionDirective, intrinsicActionDirective, publishSelectedActionOccurrences, refineSelectedAction, selectedCalendarArgument } from "../action-binding";
@@ -2248,7 +2248,6 @@ function declareDeferredProcedureIndication(source: HpsgSign): void {
 function completeCountedWithholding(context: HpsgClauseContext, sign: HpsgSign): HpsgSign {
   const members = sign.synsem.valence.instructionWithholding;
   if (!members?.length) return sign;
-  sign = selectLexicalWithholdingCalendarDaughters(context, sign, members);
   const actions = sign.synsem.valence.instructionActions, slots = sign.selectedScheduleDaughters;
   if (sign.type !== "instruction-sign" || slots?.length !== 1 || actions?.length !== 1 ||
       members.length !== 1 || !members[0].target.dose || members[0].requiresNegation ||
@@ -2297,7 +2296,7 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
       if (tokens) daughters.push(opaqueSourceInstruction(context, tokens, []));
     }
     for (let i = 0; i < daughters.length; i++)
-      daughters[i] = completeCountedWithholding(context, daughters[i]);
+      daughters[i] = completeCountedWithholding(context, publishLexicalWithholdingDaughters(context, daughters[i]));
     return daughters;
   });
 }

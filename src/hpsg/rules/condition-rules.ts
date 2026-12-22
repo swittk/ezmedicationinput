@@ -1,5 +1,5 @@
 import { containingRanges } from "../source-ranges";
-import { markDetachedWithholdingSense } from "../withholding-source";
+import { markDetachedWithholdingSense, WithholdingSources } from "../withholding-source";
 import { conditionInputToken, type HpsgConditionInput } from "../condition-input";
 import { preserveSelectedActionOrigin } from "../../action-origin";
 import {
@@ -11,7 +11,7 @@ import { canPlanNativeUnification } from "../native-unification-context";
 import { argumentEventTiming, selectedDirectClock, terminalDirectionalClock } from "../../instruction-graph-ownership";
 import { intrinsicActionDirective, permissiveAction } from "../action-binding";
 import { actionActivityForm, actionDirectiveLicenseAt, actionMatchAt, unresolvedHourAt } from "../../instruction-action-parser";
-import { combineSignFeatureStructures, synsemFeatureStructure } from "../feature-structure";
+import { combineSignFeatureStructures, signFeatureStructure, synsemFeatureStructure } from "../feature-structure";
 export { actionArgumentSpan } from "../procedural-context";
 import { medicationConditionLexicalFeatures, type MedicationConditionLexicalFeatures } from "../../medication-condition";
 import { inferMedicationLocale } from "../../locale-detection";
@@ -1313,6 +1313,43 @@ export function selectedWithholdingDaughter(
     ...(pendingNegation ? { requiresNegation: true as const,
       targetSource: argumentTokens(context.tokens, frame.span)
         .map(token => ({ start: token.sourceStart, end: token.sourceEnd })) } : {}) };
+}
+
+/** Complete the original lexical product's own withholding valence.
+ * A potential Method remains pending negation and cannot assert a warning. */
+export function publishLexicalWithholdingDaughters(context: HpsgClauseContext, sign: HpsgSign): HpsgSign {
+  const source = sign.synsem;
+  let valence = source.valence;
+  let members = valence.instructionWithholding;
+  if (!members?.length && valence.instructionActions?.length) {
+    let selected: HpsgInstructionWithholdingDaughter[] | undefined;
+    for (const action of valence.instructionActions) {
+      const daughter = selectedWithholdingDaughter(context, action, Boolean(source.head.method));
+      if (daughter) (selected ??= []).push(daughter);
+    }
+    if (selected) {
+      members = selected;
+      valence = { ...valence, instructionWithholding: members };
+    }
+  }
+  if (!members?.length) return sign;
+  sign = selectLexicalWithholdingCalendarDaughters(context, sign, members);
+  // Covered tokens are measured after the original calendar freely remains
+  // a separate daughter of this very lexical occurrence.
+  if (members.some(member => member.targetSource)) {
+    const covered = new WithholdingSources(sign.tokens.map(token =>
+      ({ start: token.sourceStart, end: token.sourceEnd })));
+    valence = { ...valence, instructionWithholding: members.map(member => member.targetSource
+      ? { ...member, targetComplete: member.targetSource.every(range => covered.at(range)) ? true : undefined }
+      : member) };
+  }
+  if (valence === source.valence) return sign;
+  const synsem = { ...source, valence };
+  const left = sign.fs.features.LEFT_DTR, right = sign.fs.features.RIGHT_DTR;
+  const fs = left?.kind === "node" && right?.kind === "node"
+    ? combineSignFeatureStructures(left, right, sign.type, sign.construction?.headSide, synsem)!
+    : signFeatureStructure(sign.type, synsem);
+  return { ...sign, synsem, fs };
 }
 
 /** Consume only the exact discontinuous ranges owned by the clinical sign. */
