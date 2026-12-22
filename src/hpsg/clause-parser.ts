@@ -17010,11 +17010,12 @@ function independentRuntimeReading(sign: HpsgSign) {
 /** A headed rate can have an intervening Route rather than a scalar Amount.
  * Its measured runtime and the selected Method's elapsed argument must be the
  * same source; the two registered joins retain the route and dimensional dose. */
-function routedRuntimeMember(context: HpsgClauseContext, starts: LexicalBoundaries, method: HpsgSign, stop: number) {
+function routedRuntimeMember(context: HpsgClauseContext, starts: LexicalBoundaries, method: HpsgSign, stop?: number) {
   const arg = unmeasuredRuntimeArgument(method.synsem);
-  if (!arg) return;
+  if (!arg?.span) return;
+  stop ??= exactSourceTokenIndex(context.tokens, "ends", arg.span.end) + 1;
   const measure = arg.quantity, relation = arg.relation;
-  if (!arg.span || arg.span.end !== context.tokens[stop - 1]?.sourceEnd || !relation || !measure ||
+  if (arg.span.end !== context.tokens[stop - 1]?.sourceEnd || !relation || !measure ||
       measure.range || measure.comparator || !method.synsem.head.method?.durationValence) return;
   const route = sole(starts[method.span.end], s => s.type === "route-sign" && !!s.synsem.head.route?.sourceRange);
   if (!route) return;
@@ -30271,9 +30272,10 @@ function preservesIndependentScopedGroups(context: HpsgClauseContext, result: Hp
     const bounded = last?.span.end === context.limit && i + 1 === scopes.length
       ? registeredNativeDaughter(UTTERANCE_RULE, context, scopes[i], last) : scopes[i];
     const local = bounded && completeLocalUtterance(bounded, context)?.synsem.cont.utterance;
-    const scalar = shared && !local && bounded?.type === "conditional-instruction-phrase" &&
+    const rateOwner = alternative && bounded && !local && durationBoundRateOwner(bounded);
+    const scalar = shared && !local && bounded && (bounded.type === "conditional-instruction-phrase" &&
       !!bounded.synsem.head.dose?.actionBinding && !!bounded.synsem.cont.clinicalAdjunct?.condition &&
-      bounded.synsem.valence.instructionConditionAntecedents?.length === 1;
+      bounded.synsem.valence.instructionConditionAntecedents?.length === 1 || !!rateOwner);
     if (!bounded || !local && !scalar || local?.pending ||
         local && (local.adjuncts?.length ?? 0) !== (shared ? 1 : 0)) return false;
     if (shared && local) {
@@ -30303,7 +30305,10 @@ function preservesIndependentScopedGroups(context: HpsgClauseContext, result: Hp
       // A single measured comparison closes on the scalar original owner;
       // unlike a shared predicate it contributes no group adjunct.
       const member = full.members[at++];
-      if (!member || member.phase !== phase || !equalStructuredValues(member.choice, branch) || member.daughters || member.allowance ||
+      if (!member || rateOwner && (member.synsem.head.dose?.clinicalQuantity !== bounded.synsem.head.dose?.clinicalQuantity ||
+          member.synsem.head.route !== bounded.synsem.head.route || !member.synsem.valence.instructionActions?.some(a =>
+            selectedActionDescendsFrom(a, rateOwner))) ||
+          member.phase !== phase || !equalStructuredValues(member.choice, branch) || member.daughters || member.allowance ||
           member.sourceRange.start !== bounded.tokens[0].sourceStart ||
           member.sourceRange.end !== bounded.tokens[bounded.tokens.length - 1].sourceEnd ||
           !equalSynsemMeaning(member.synsem, bounded.synsem)) return false;
@@ -30469,6 +30474,36 @@ function frontedRateEvent(context: HpsgClauseContext, starts: LexicalBoundaries,
     picked = complete;
   }
   return picked;
+}
+
+/** Distinct, fully selected dimensional administrations can each fill an
+ * authored OR arm without inventing a scalar dosage. Offer the original
+ * choice; its ordinary validator checks every branch, edge and predicate. */
+function offerRoutedRateChoice(context: HpsgClauseContext, starts: LexicalBoundaries, offer: (s: HpsgSign) => void) {
+  const groups: HpsgSign[] = [], marks: HpsgSign[] = [];
+  let at = 0, last: HpsgSign | undefined;
+  while (at < context.limit) {
+    const head = sole(starts[at], s => s.type === "method-sign" && !!unmeasuredRuntimeArgument(s.synsem));
+    const local = head ? routedRuntimeMember(context, starts, head) : frontedRateEvent(context, starts, at, undefined, true);
+    if (!local || local.span.end <= at || !durationBoundRateOwner(local)) return;
+    groups.push(independentRuntimeReading(local));
+    at = local.span.end;
+    if (at === context.limit) break;
+    const mark = sole(starts[at], s => s.type === "connector-sign" &&
+      s.synsem.cont.coordinationMarker?.coordination === "disjunction" && !s.synsem.cont.coordinationMarker.implicit);
+    if (!mark) {
+      last = sole(starts[at], s => s.span.end === context.limit && terminalDelimiter(s));
+      if (!last) return;
+      break;
+    }
+    marks.push(mark);
+    at = mark.span.end;
+  }
+  if (!marks.length || groups.length !== marks.length + 1) return;
+  const choice = joinIndependentOperands(groups.slice(), (a, i, b) => joinMeasuredChoice(context, a, marks[i - 1], b));
+  if (!choice || choice.warnings?.length || !preservesIndependentScopedGroups(context, choice, groups, marks, undefined, true)) return;
+  const complete = last ? registeredNativeDaughter(UTTERANCE_RULE, context, choice, last) : choice;
+  if (complete?.span.end === context.limit && complete.consumedTokenIndices.length === context.limit) offer(complete);
 }
 
 /** A fronted comparison or indication can select an entire measured
@@ -31781,6 +31816,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (context.clinicalCache.explicitPhaseSequence) offerMeasuredCourseReplacement(context, starts, offer);
       offerLabelledMeasuredReplacement(context, starts, offer);
       offerMeasuredClockChoice(context, starts, 0, context.limit, offer);
+      offerRoutedRateChoice(context, starts, offer);
       const addition = offerSelectedMeasuredAddition(context, starts, offer);
       if (addition) return addition;
       const workflow = closedPreparedWorkflow(context, starts);
