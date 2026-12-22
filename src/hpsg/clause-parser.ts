@@ -5864,13 +5864,21 @@ function offerMixedPositionContinuation(context: HpsgClauseContext, starts: Lexi
 /** A finite procedure must discharge its own Site, cadence and Need
  * before its authored sentence boundary can join a medication. */
 function closedProcedureNeed(context: HpsgClauseContext, starts: LexicalBoundaries, end: number) {
-  const head = sole(starts[0], sign => sign.type === "instruction-sign" && sign.span.end < end &&
+  const instruction = sole(starts[0], sign => sign.type === "instruction-sign" && sign.span.end < end &&
     sign.synsem.valence.instructionActions?.length === 1 && !sign.synsem.head.dose &&
     sign.synsem.valence.instructionActions[0].span.start === sign.tokens[0].sourceStart &&
     intrinsicActionDirective(sign.synsem.valence.instructionActions[0])?.head.end === sign.tokens[sign.tokens.length - 1].sourceEnd);
-  const action = head?.synsem.valence.instructionActions?.[0];
+  const action = instruction?.synsem.valence.instructionActions?.[0];
   const definition = action && frameActionDefinition(action, context.options);
-  if (!head || !action || action.polarity || action.modality || !definition?.procedural || definition.primaryAdministrationHead) return;
+  if (!instruction || !action || action.polarity || action.modality || !definition?.procedural) return;
+  // A lexical procedure Method carries its own route and can head an
+  // administration. Require the same Action as the instruction reading.
+  const method = sole(starts[0], sign => sign.type === "method-sign" && !!sign.synsem.head.method?.procedureHead &&
+    sign.span.end === instruction.span.end && sign.synsem.valence.instructionActions?.length === 1 &&
+    selectedActionOrigin(sign.synsem.valence.instructionActions[0]) === selectedActionOrigin(action) &&
+    selectedActionOwnsMethod(action, sign.synsem.head.method));
+  const head = method ?? (definition.primaryAdministrationHead ? undefined : instruction);
+  if (!head) return;
   const location: { selected?: HpsgSign } = {};
   for (const { sign: argument } of starts[head.span.end] ?? []) {
     if (!argument || argument.span.end >= end) continue;
@@ -5969,15 +5977,45 @@ function selectedIndicatedProcedurePair(context: HpsgClauseContext, starts: Lexi
   return local;
 }
 
-/** Publish a complete named restriction at its actual independent edge.
- * The ordinary utterance still chooses the preceding procedure. */
-function independentWeekdayRestriction(context: HpsgClauseContext, starts: LexicalBoundaries) {
+/** Nominate at most one incident edge from the lexical Need. Prove
+ * each actual operand before resolving a dual-role delimiter. */
+function timedProcedureBoundary(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const needs = context.clinicalCache.prnLookahead?.byStart;
+  if (needs?.size !== 1) return;
+  const need = sole(starts[needs.keys().next().value!], completeIndication);
+  const edge = need && sole(starts[need.span.end], terminalDelimiter);
+  const owner = edge && selectedMeasuredAction(starts, edge);
+  if (!need || !edge || !owner) return;
+  let left = closedProcedureNeed(context, starts, edge.span.start);
+  if (!left) {
+    const prefix = selectedDirectiveDomains(context, starts, edge.span.start);
+    if (prefix) left = selectedIndicatedProcedurePair(context, starts, prefix, edge.span.start);
+  }
+  if (left && left.synsem.valence.prn === need.synsem.valence.prn) return { left, edge, owner };
+}
+
+/** The following measured command must discharge its own complete
+ * schedule, including any local weekday restriction, before the join. */
+function independentProcedureRegimen(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const authored = sourceTerminalRestriction(context, starts, true);
+  const timed = timedProcedureBoundary(context, starts);
+  if (timed && !authored) {
+    const { left, edge, owner } = timed;
+    const terminal = sole(starts[context.limit - 1], terminalDelimiter);
+    const limit = terminal?.span.start ?? context.limit;
+    const right = measuredPhaseDomains({ ...context, limit }, starts, UTTERANCE_RULE, UNIFY_ADJACENT, edge.span.end)?.product;
+    const binding = right?.synsem.head.dose?.actionBinding;
+    if (!right?.synsem.head.schedule || right.synsem.cont.utterance || right.synsem.valence.prn || right.warnings?.length ||
+        !binding || selectedActionOrigin(binding.frame) !== owner || right.span.end !== limit) return;
+    return foldGroundedSentencePrograms(context, [left, right], [edge], true, terminal);
+  }
   if (!authored?.target?.length || !authored.rule || !authored.boundary || authored.guard) return;
   const boundaries = authoredSentenceDelimiters(context, starts, false, true);
   if (boundaries && boundaries.length !== 1) return;
-  let edge = boundaries?.[0], left = edge && (closedProcedureNeed(context, starts, edge.span.start) ??
-    closedNominalProcedureNeed(context, starts, edge.span.start));
+  let edge = timed?.edge ?? boundaries?.[0];
+  if (boundaries && edge !== boundaries[0]) return;
+  let left = timed?.left ?? (edge && (closedProcedureNeed(context, starts, edge.span.start) ??
+    closedNominalProcedureNeed(context, starts, edge.span.start)));
   if (edge && !left && selectedMeasuredAction(starts, edge)) {
     const prefix = selectedDirectiveDomains(context, starts, edge.span.start);
     if (prefix) left = selectedIndicatedProcedurePair(context, starts, prefix, edge.span.start);
@@ -29171,8 +29209,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       offerRestrictedPhase(context, starts, offer);
       offerMixedPositionRestriction(context, starts, offer);
       offerMixedPositionContinuation(context, starts, offer);
-      const independentRestriction = independentWeekdayRestriction(context, starts);
-      if (independentRestriction) return independentRestriction;
+      const independentRegimen = independentProcedureRegimen(context, starts);
+      if (independentRegimen) return independentRegimen;
       const mixedDirective = closedMixedDirectiveSequence(context, starts);
       if (mixedDirective) return mixedDirective;
       offerCalendarClockUnions(context, starts, offer);

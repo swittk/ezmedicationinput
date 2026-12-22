@@ -386,10 +386,11 @@ export function closedIndicatedProcedureSequence(sign: HpsgSign): boolean {
 
 function leadingProcedureOperand(sign: HpsgSign, link: HpsgUtterance["pending"], context: HpsgClauseContext): boolean {
   if (!link || link.condition) return false;
+  if (link.implicit && (link.kind === "independent" || link.kind === "coordination") &&
+      closedIndicatedProcedureSequence(sign)) return true;
   if (link.kind === "independent" && link.implicit &&
       isSentenceBoundaryChar(context.state.input, link.sourceRange.start) &&
-      (ownedPreparationClock(sign.synsem) && closedLocalProcedureBody(sign, context) ||
-       closedIndicatedProcedureSequence(sign))) return true;
+      ownedPreparationClock(sign.synsem) && closedLocalProcedureBody(sign, context)) return true;
   if (closedLiteralInstructionOperand(sign) || link.kind === "independent" && link.implicit &&
       (independentDirectiveSentence(sign, context) || closedIndependentScopedAdvice(sign) || indicatedLimit(sign) ||
        isSentenceBoundaryChar(context.state.input, link.sourceRange.start) && signedSentenceOperand(sign, context))) return true;
@@ -12567,12 +12568,19 @@ function independentlyTimedProcedure(
 ): boolean {
   const a = left.synsem, b = right.synsem, method = a.head.method;
   const { prn, temporal, site } = a.valence;
-  if (!prn?.enabled || !prn.sourceRange || !method?.procedureHead || method.doseReference ||
-      a.head.dose || !site?.actionOwner || !site.range || !temporal?.independentCadence ||
-      !temporal.independentFrequency || !temporal.recurrenceRanges ||
+  if (!prn?.enabled || !prn.sourceRange || a.head.dose || !site?.actionOwner || !site.range ||
+      !temporal?.independentCadence || !temporal.independentFrequency || !temporal.recurrenceRanges ||
       left.choice || left.allowance || right.choice || right.allowance ||
       !b.head.method?.sourceRange || b.head.method.procedureHead ||
       !b.head.dose?.actionBinding?.argument.span) return false;
+  // An ordered procedure has no single Method. Its terminal Action
+  // owns the Site and its original sequence owns the cadence and Need.
+  if (!method) {
+    const source = memberSigns.get(left);
+    return !!source && prn.sourceRange.end <= boundary.start && boundary.end <= b.head.method.sourceRange.start &&
+      !!measuredAdministrationOwner(b) && independentlyScheduledRecipient(b) && closedIndicatedProcedureSequence(source);
+  }
+  if (!method.procedureHead || method.doseReference) return false;
   const action = selectedMethodAction(a.valence.instructionActions ?? [], method);
   if (!action || action.polarity === AdvicePolarity.Negate ||
       selectedActionOrigin(action) !== selectedActionOrigin(site.actionOwner) ||
@@ -23536,7 +23544,9 @@ function frontedSlots(sign: HpsgSign, guarded: boolean, context: HpsgClauseConte
     slots |= UtteranceRole.BeforeIndependent;
   // A saturated predicate belongs to its original procedural consequent.
   // A new sentence cannot inherit that predicate as a medication indication.
-  if (independentDirectiveSentence(sign, context) || closedIndicatedProcedureSequence(sign) ||
+  if (closedIndicatedProcedureSequence(sign))
+    slots |= UtteranceRole.BeforeIndependent | UtteranceRole.BeforeImplicitCoordination;
+  if (independentDirectiveSentence(sign, context) ||
       ownedPreparationClock(sign.synsem) && closedLocalProcedureBody(sign, context)) slots |= UtteranceRole.BeforeIndependent;
   if (guarded || independentPreparationWarning(sign)) slots |= UtteranceRole.BeforeConjunction;
   if (completedSequenceWarning(sign, context)) slots |= UtteranceRole.BeforeSequence;
