@@ -128,6 +128,26 @@ describe("a separate immediate dose before measured alternatives", () => {
     }
   });
 
+  it("requires the original choice even when the second timed branch uses an ordinary named Method", () => {
+    const source = ordinary.replace("repeat 1 tablet", "take 1 tablet");
+    for (const dosage of freshViews(source)) {
+      const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+      expect(rows.map(row => row.amounts?.[0]?.quantity?.value)).toEqual([1, 2, 1]);
+      expect(rows[0].choice).toBeUndefined();
+      expect([rows[1].asNeeded, rows[2].asNeeded]).toEqual([true, true]);
+      const first = rows[1].choice!, last = rows[2].choice!;
+      expect(first.groupId).toBe(last.groupId);
+      expect(first.branchId).not.toBe(last.branchId);
+      expect(() => calculateTotalUnits({ dosage, ...query }))
+        .toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
+      for (const [choice, total] of [[first, 9], [last, 5]] as const) {
+        const selected = { ...query, alternativeChoices: { [choice.groupId]: choice.branchId } };
+        expect(nextDueDosesDetailed(dosage, selected).map(row => row.asNeeded)).toEqual([false, true]);
+        expect(calculateTotalUnits({ dosage, ...selected }).totalUnits).toBe(total);
+      }
+    }
+  });
+
   it("keeps an explicit initial alternative and a separately authored initial PRN", () => {
     for (const dosage of freshViews(ordinary.replace("now, ", "now or "))) {
       const members = importCanonicalCourse(dosage).stages[0].administrations;

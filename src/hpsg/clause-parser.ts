@@ -16969,6 +16969,127 @@ function measuredWithUnresolvedCeiling(context: HpsgClauseContext, starts: Lexic
   return terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, result, terminal) : result;
 }
 
+/** Witness only original locally measured, temporally complete alternatives.
+ * A governed date list is the middle Action's argument, never an exterior
+ * coordinator. The final OR and each actual Amount must survive native T. */
+function groundedDatedNeedAlternatives(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const { limit, tokens } = context;
+  const first = sole(starts[0], sign => sign.type === "method-sign" && sign.synsem.head.method?.headClass === "administration");
+  const frame = first?.synsem.valence.instructionActions?.[0];
+  const firstAmount = frame && selectedMeasure(starts, 0, frame);
+  if (!first || !frame || !firstAmount) return;
+  const immediate = sole(starts[firstAmount.span.end], s => s.type === "schedule-sign" &&
+    s.synsem.head.schedule?.when?.length === 1 && s.synsem.head.schedule.when[0] === EventTiming.Immediate);
+  if (!immediate) return;
+  const unify = (a: HpsgSign, b: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, a, b);
+  const choiceMarker = (s: HpsgSign) => s.type === "connector-sign" &&
+    s.synsem.cont.coordinationMarker?.coordination === "disjunction" && !s.synsem.cont.coordinationMarker.implicit &&
+    !s.synsem.cont.instructionRelationMarkers?.length;
+  const optional = sole(starts[immediate.span.end], s => s.type === "prn-sign" && !!s.synsem.valence.prn?.enabled);
+  // The same initial Amount can be mandatory, its own PRN or an explicit OR arm.
+  const exterior = sole(starts[optional?.span.end ?? immediate.span.end], s => implicitCoordinationDelimiter(s) || choiceMarker(s));
+  if (!exterior) return;
+  const initial = witnessedSentenceAmount(context, first, firstAmount, selectedActionOrigin(frame), false);
+  const atOrigin = initial && unify(initial, immediate);
+  const leftmost = atOrigin && optional ? unify(atOrigin, optional) : atOrigin;
+  if (!leftmost || leftmost.synsem.head.dose?.actionBinding?.argument !== firstAmount.synsem.head.dose?.actionBinding?.argument ||
+      leftmost.synsem.valence.prn !== optional?.synsem.valence.prn) return;
+
+  const start = exterior.span.end, terminal = sole(starts[limit - 1], s => s.span.end === limit && terminalDelimiter(s));
+  const end = terminal?.span.start ?? limit;
+  const next = sole(starts[start], s => s.span.end < end &&
+    (s.type === "method-sign" || s.type === "instruction-sign" && !!s.synsem.head.dose?.actionBinding) &&
+    s.synsem.valence.instructionActions?.length === 1);
+  const nextFrame = next?.synsem.valence.instructionActions?.[0];
+  if (!next || !nextFrame || nextFrame.polarity || nextFrame.modality || nextFrame.force !== AdviceForce.Sequence) return;
+  const middleAmount = next.synsem.head.dose ? undefined : selectedMeasure(starts, start, nextFrame);
+  const middleBase = middleAmount ? witnessedSentenceAmount(context, next, middleAmount, selectedActionOrigin(nextFrame), false) :
+    next.synsem.head.dose?.actionBinding && frameActionDefinition(nextFrame, context.options)?.definesDose ? next : undefined;
+  const binding = middleBase?.synsem.head.dose?.actionBinding;
+  if (!middleBase || !binding || binding.preparation &&
+      (middleBase !== next || next.synsem.head.dose?.attachmentClass !== "administration" ||
+       !frameActionDefinition(nextFrame, context.options)?.definesDose)) return;
+  // This is the lexical compound Cadence+Date+Need, not just one of its
+  // smaller projections. Its Date and Need belong to the same Action.
+  const dated = sole(starts[middleBase.span.end], s => {
+    const schedule = s.synsem.head.schedule;
+    return s.span.end < end && !!schedule?.calendarEvents?.length && schedule.calendarEvents.length > 1 &&
+      !schedule.eventAlternatives?.length && !!schedule.period && !!schedule.frequency &&
+      !!s.synsem.valence.prn?.enabled && !s.synsem.head.dose && !s.synsem.valence.instructionActions?.length;
+  });
+  const marker = dated && sole(starts[dated.span.end], choiceMarker);
+  const middle = marker && dated && unify(middleBase, dated);
+  if (!marker || !middle || middle.synsem.head.dose?.actionBinding?.argument !== binding.argument ||
+      middle.synsem.valence.prn !== dated.synsem.valence.prn ||
+      !equalStructuredValues(middle.synsem.head.schedule?.calendarEvents, dated.synsem.head.schedule?.calendarEvents)) return;
+
+  const lastAt = marker.span.end;
+  let right = measuredPhaseDomains({ ...context, limit: end }, starts, UTTERANCE_RULE, UNIFY_ADJACENT, lastAt)?.product;
+  if (!right) {
+    const op = sole(starts[lastAt], s => {
+      const action = s.synsem.valence.instructionActions?.[0];
+      return s.type === "instruction-sign" && !!action && affirmativeSequenceRepeat(action) &&
+        s.synsem.valence.instructionActions?.length === 1 && !s.synsem.head.dose &&
+        intrinsicActionDirective(action)?.head.end === tokens[s.span.end - 1].sourceEnd;
+    });
+    const action = op?.synsem.valence.instructionActions?.[0];
+    const range = action && (selectedRepeatObjectMeasure(action) ?? directRepeatNominal(action)?.span);
+    const amount = op && range && sole(starts[op.span.end], s => s.type === "dose-sign" &&
+      !!s.synsem.head.dose?.unit && !s.synsem.head.dose.defaulted && !s.synsem.head.dose.unresolvedAmount &&
+      s.tokens[0].sourceStart === range.start && s.tokens[s.tokens.length - 1].sourceEnd === range.end);
+    const cadence = amount && sole(starts[amount.span.end], s => s.type === "schedule-sign" &&
+      !!s.synsem.valence.temporal?.independentCadence && !!s.synsem.head.schedule?.frequency &&
+      !!s.synsem.head.schedule.period && !s.synsem.head.schedule.calendarEvents?.length);
+    const need = cadence && sole(starts[cadence.span.end], s => s.type === "prn-sign" && s.span.end === end &&
+      !!s.synsem.valence.prn?.enabled);
+    const anchored = op && amount && unify(op, amount);
+    const timed = anchored && cadence && unify(anchored, cadence);
+    if (timed?.synsem.head.dose?.value !== amount?.synsem.head.dose?.value || !timed?.synsem.head.dose || !need) return;
+    right = unify(timed, need);
+  }
+  const lastDose = right?.synsem.head.dose, lastNeed = right?.synsem.valence.prn;
+  if (!right || right.span.start !== lastAt || right.span.end !== end ||
+      !lastDose?.unit || lastDose.defaulted || lastDose.unresolvedAmount || !lastNeed?.enabled ||
+      lastNeed.sourceRange?.end !== tokens[end - 1].sourceEnd ||
+      !right.synsem.head.schedule?.period || !right.synsem.head.schedule.frequency) return;
+  const pair = joinMeasuredChoice(context, middle, marker, right);
+  if (!pair) return;
+  const combined = joinMeasuredChoice(context, leftmost, exterior, pair);
+  const root = combined && terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, combined, terminal) : combined;
+  const program = root?.synsem.cont.utterance, members = program?.members;
+  if (!root || !members || members.length !== 3 || program.pending || program.links.length !== 2 ||
+      root.span.start !== 0 || root.span.end !== limit || root.consumedTokenIndices.length !== limit || root.warnings?.length)
+    return;
+  const a = members[0].synsem, b = members[1].synsem, c = members[2].synsem;
+  const firstChoice = members[0].choice, l = members[1].choice, r = members[2].choice;
+  const { sourceRanges: originalRanges, ...originalSchedule } = right.synsem.head.schedule;
+  const { sourceRanges: selectedRanges, ...selectedSchedule } = c.head.schedule ?? {};
+  const lastAction = right.synsem.valence.instructionActions?.[0];
+  // The ordinary choice may also cite this branch's own measured Action.
+  // It must retain each original Time and never refer to the other arm.
+  const sameSchedule = equalStructuredValues(selectedSchedule, originalSchedule) &&
+    !!originalRanges && !!selectedRanges && originalRanges.every(range =>
+      selectedRanges.some(other => equalStructuredValues(range, other))) &&
+    selectedRanges.every(range => equalStructuredValues(range, lastAction?.span) ||
+      originalRanges.some(original => equalStructuredValues(range, original)));
+  const firstLink = program.links[0], finalLink = program.links[1];
+  const firstSource = exterior.synsem.cont.coordinationMarker?.sourceRange ??
+    exterior.synsem.cont.instructionRelationMarkers?.[0]?.sourceRange;
+  if (!l || !r || l.nested || r.nested || l.groupId !== r.groupId || l.branchId === r.branchId ||
+      firstLink.from !== 0 || firstLink.to !== 1 || firstLink.condition || finalLink.from !== 1 || finalLink.to !== 2 ||
+      finalLink.kind !== "alternative" || finalLink.implicit || finalLink.condition ||
+      (firstChoice ? firstLink.kind !== "alternative" || firstLink.implicit :
+        firstLink.kind !== "coordination" || !firstLink.implicit) ||
+      !equalStructuredValues(firstLink.sourceRange, firstSource) || choiceMarker(exterior) !== !!firstChoice ||
+      firstChoice && (firstChoice.groupId !== l.groupId || firstChoice.branchId === l.branchId ||
+        firstChoice.branchId === r.branchId || firstChoice.nested) ||
+      !equalSynsemMeaning(a, leftmost.synsem) || !equalSynsemMeaning(b, middle.synsem) ||
+      c.head.dose?.value !== lastDose.value || c.head.dose?.unit !== lastDose.unit ||
+      c.valence.prn !== lastNeed || !sameSchedule ||
+      !equalStructuredValues(finalLink.sourceRange, marker.synsem.cont.coordinationMarker?.sourceRange)) return;
+  return root;
+}
+
 /** Ground the original measured condition and its local no-dose
  * alternative. The complete consequent's end, never punctuation inside
  * a selected Clock or other argument, nominates the exterior boundary. */
@@ -25685,6 +25806,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       const counted = groundedImmediateIndicatedLimit(context, starts);
       if (counted) return counted;
     }
+    const datedNeed = native && !partial && groundedDatedNeedAlternatives(context, starts);
+    if (datedNeed) return datedNeed;
     // A provisional domain can precede discovery of another registered whole
     // reading. Offer that reading before choosing which deductions to stage.
     const recipients = native && !partial ? selectedRecipientProduct(context, starts, grammar, offer) : undefined;
