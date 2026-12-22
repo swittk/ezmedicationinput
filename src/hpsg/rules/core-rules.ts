@@ -2674,6 +2674,10 @@ export function measuredClockSeparator(context: HpsgClauseContext, index: number
 }
 
 const actionSupplementAdverbs = new Set(supplementalActionAdverbs);
+const additiveCalendarMarkers = new WeakSet<HpsgSign>();
+export function declaredAdditiveCalendarMarker(sign: HpsgSign): boolean {
+  return additiveCalendarMarkers.has(sign);
+}
 
 /** An additive adjunct can qualify a separately headed prescription,
  * not a Time list, Amount arithmetic, or a signed procedural conjunct.
@@ -2908,6 +2912,7 @@ export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       synsem,
       score: 0
     })] : [];
+    if (additive && signs.length) additiveCalendarMarkers.add(signs[0]);
     const sequenceRelation = sequenceTokens && getUniqueAdviceRelationByGrammarFeature("defaultSequenceRelation");
     if (sequence || sequenceRelation) context.clinicalCache.explicitPhaseSequence = true;
     if (start && (ordinary && sequence && relation === AdviceRelation.Then || sequenceRelation === AdviceRelation.Then))

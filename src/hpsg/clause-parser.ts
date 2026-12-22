@@ -140,7 +140,7 @@ import {
 import { actionValencesEndingAtHead, actionValencesEndingAtSource, framesStartingAt, prepareInstructionCandidates, terminalPreparedUse } from "./procedural-context";
 import { bareSiteLexicalRule, independentSite, siteLexicalRule } from "./rules/site-rules";
 import {
-  connectorLexicalRule,
+  connectorLexicalRule, declaredAdditiveCalendarMarker,
   configuredRouteCoveringSplit,
   directiveMarkerLexicalRule, selectedDirectiveMethod,
   phaseAdjustmentLexicalRule,
@@ -16421,6 +16421,45 @@ function witnessedLocalAdviceProgram(context: HpsgClauseContext, starts: Lexical
 }
 
 type IndependentSentenceTrial = { usedBoundAdvice?: true; exteriorPhase?: true };
+/** The Calendar's own typed daughter closes on its independently
+ * authored measured member before the ordinary exterior sentence fold. */
+function groundedFrontedWeekdayAdministration(context: HpsgClauseContext, starts: LexicalBoundaries,
+  start: number, end: number): HpsgSign | undefined {
+  const days = governedWeekdays(starts, start, end);
+  if (!days || days.last >= end) return;
+  const day = governedWeekdayOperand(context, starts, start, days.last, UNIFY_ADJACENT);
+  if (!day || !day.synsem.head.schedule?.dayOfWeek?.length) return;
+  const adjunct = sole(starts[days.last], declaredAdditiveCalendarMarker);
+  const calendar = adjunct ? registeredNativeDaughter(UNIFY_ADJACENT, context, day, adjunct) : day;
+  if (!calendar || calendar.span.end >= end) return;
+  const selected = measuredPhaseDomains({ ...context, limit: end }, starts,
+    UTTERANCE_RULE, UNIFY_ADJACENT, calendar.span.end)?.product;
+  const product = selected?.synsem.cont.utterance;
+  const body = product ? !product.pending && !product.links.length && !product.adjuncts?.length &&
+    product.members.length === 1 && selectedUtteranceClauseSigns(selected!)?.[0] || undefined : selected;
+  const { head, valence, cont } = body?.synsem ?? {};
+  const binding = head?.dose?.actionBinding, action = valence?.instructionActions?.[0];
+  if (!body || body.span.start !== calendar.span.end || body.span.end !== end || body.warnings?.length ||
+      !binding || binding.preparation || !action || action.polarity || action.modality ||
+      valence?.instructionActions?.length !== 1 || valence.prn || head?.schedule?.dayOfWeek?.length ||
+      !(head?.schedule?.when?.length || head?.schedule?.timeOfDay?.length) ||
+      cont?.utterance || cont?.guard || cont?.clinicalAdjunct || valence.instructionConditionAntecedents?.length ||
+      selectedActionOrigin(action) !== selectedActionOrigin(binding.administration ?? binding.frame) ||
+      !selectedDirectiveClosure(body).closed) return;
+  const rooted = registeredNativeDaughter(UNIFY_ADJACENT, context, calendar, body);
+  const next = rooted?.synsem;
+  if (!rooted || !next || rooted.warnings?.length || rooted.consumedTokenIndices.length !== end - start ||
+      next.head.dose?.actionBinding !== binding || next.head.method !== head.method ||
+      next.valence.instructionActions?.length !== 1 ||
+      !selectedActionDescendsFrom(next.valence.instructionActions[0], action) ||
+      !equalStructuredValues(next.head.schedule?.dayOfWeek, day.synsem.head.schedule.dayOfWeek) ||
+      !equalStructuredValues(next.valence.site, valence.site) ||
+      !equalStructuredValues(next.head.schedule?.when, head.schedule?.when) ||
+      !equalStructuredValues(next.head.schedule?.timeOfDay, head.schedule?.timeOfDay) ||
+      !selectedDirectiveClosure(rooted).closed) return;
+  return rooted;
+}
+
 /** A hard authored boundary separates scopes only when the actual
  * source has no reference, guard, or selected governor crossing it. */
 function groundedSentenceBoundaries(
@@ -16457,6 +16496,11 @@ function groundedSentenceBoundaries(
       const retained = retainedProcedureSequence(context, starts, start, end);
       if (retained) {
         observeOperand(retained, true);
+        continue;
+      }
+      const calendarOwner = groundedFrontedWeekdayAdministration(context, starts, start, end);
+      if (calendarOwner) {
+        observeOperand(calendarOwner, true);
         continue;
       }
       const prepared = governedMeasuredActivity(context, starts, start, end) ??

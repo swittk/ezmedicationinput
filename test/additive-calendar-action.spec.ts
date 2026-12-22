@@ -43,3 +43,16 @@ it("does not convert an authored alternative into a standing additive schedule",
     expect(() => calculateTotalUnits({ ...week, dosage })).toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
   }
 });
+
+it.each(["", "also "])("preserves each source-owned Night weekday across repeated programs (%s)", adverb => {
+  const source = "Take 1 tablet in the morning. On Fridays " + adverb + "take 2 tablets at bedtime. " +
+    "Take 3 tablets in the morning. On Mondays " + adverb + "take 4 tablets at bedtime.";
+  for (const dosage of views(source)) {
+    const members = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+    expect(members.map(row => [row.amounts?.[0].quantity.value, row.schedule?.recurrence?.anchors,
+      row.schedule?.recurrence?.dayOfWeek])).toEqual([
+      [1, ["MORN"], undefined], [2, ["HS"], ["fri"]],
+      [3, ["MORN"], undefined], [4, ["HS"], ["mon"]]
+    ]);
+  }
+});
