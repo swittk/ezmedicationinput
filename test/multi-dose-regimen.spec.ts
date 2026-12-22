@@ -2852,7 +2852,9 @@ describe("round 53: saved graph and calendar realization ownership", () => {
     "keeps a saved action time and independently related result distinct (%s)", kind => {
       const source = "Shake" + (kind !== "until-only" ? " before each use" : "") +
         (kind !== "before-only" ? " until evenly mixed" : "");
-      const parsed = parseInstructionActions("Shake before each use")[0];
+      // This is an imported instruction graph. Use the registered Shake
+      // action, then supply the saved independent Time and Result below.
+      const parsed = parseInstructionActions("Shake well")[0];
       const time = { role: AdviceArgumentRole.Time, text: "each use", normalized: "each use",
         relation: AdviceRelation.Before, i18n: { th: "การใช้แต่ละครั้ง" } };
       const result = { role: AdviceArgumentRole.Result, text: "evenly mixed", normalized: "evenly mixed",

@@ -1590,7 +1590,9 @@ describe("round37 action participant and method ownership", () => {
   });
 
   it("uses the selected Time's before relation when the Mix frame says after", () => {
-    const frame = parseInstructionActions("Mix powder after breakfast")[0];
+    // This fixture edits a saved Mix graph; the selected Time below is
+    // supplied by the saved record, not parsed from the seed wording.
+    const frame = parseInstructionActions("Mix powder with water")[0];
     frame.sourceText = "";
     frame.relation = AdviceRelation.After;
     frame.args = [
