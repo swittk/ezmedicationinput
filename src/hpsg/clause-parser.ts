@@ -4227,7 +4227,12 @@ function standaloneSiteProcedure(context: HpsgClauseContext, starts: LexicalBoun
   if (!time && route?.sourceRange && equalStructuredValues(route.sourceRange, head?.sourceRange)) return;
   const { combine } = orderedRightOperands(UNIFY_ADJACENT, context, "port");
   let root = selectedSiteBody(context, starts, method, origin, range.end, combine, !time ? terminal : undefined);
-  if (!root || !root.synsem.valence.site || !selectsCompleteSite(frame, root.synsem.valence.site)) return;
+  const selectedSite = root?.synsem.valence.site;
+  if (!root || !selectedSite || !selectsCompleteSite(frame, selectedSite)) return;
+  // A spatially qualified, unpositioned procedure can own its anatomical
+  // argument without exporting a dosage Site or its default Route. The
+  // ordinary instruction reading retains the governing spatial operator.
+  if (!time && selectedSite.spatialRelation) return;
   if (time) {
     // The recurring governor belongs to the first Event. Extend only
     // through overtly coordinated nominal daughters of the same kind.

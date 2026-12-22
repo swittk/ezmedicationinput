@@ -142,3 +142,17 @@ it("an independently supplied Site keeps its translation without inventing a can
   for (const input of [[{ site, timing: r5[0].timing }], { step: [{ component: [{ site: { concept: site }, timing: component.timing }] }] }])
     expect(formatSig(input, "long", opts)).toBe("ใช้ยา เวลา 08:00 ที่พอร์ตคลินิก.");
 });
+
+it("does not infer an administration route from an undosed lateral rinse", () => {
+  const source = "rinse right eyelid", parsed = parseSig(source);
+  const { fhir, fhirNext, course } = parsed;
+  for (const wire of [parsed.meta.canonical.course!, fhir, fhirNext, toFhirR5Dosages(fhir, course)]) {
+    const input = JSON.parse(JSON.stringify(wire));
+    const row = importCanonicalCourse(input).stages[0].administrations[0];
+    expect(row.route).toBeUndefined();
+    expect(row.target).toBeUndefined();
+    expect(row.amounts ?? []).toHaveLength(0);
+    expect(row.syntax?.instructionGraph?.actions).toMatchObject([{ predicate: { lemma: "rinse" },
+      args: [{ role: "site", text: "right eyelid" }] }]);
+  }
+});
