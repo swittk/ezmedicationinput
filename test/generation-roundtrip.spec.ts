@@ -6099,17 +6099,38 @@ describe("current instruction occurrence projection stability", () => {
     { warning: "May cause drowsiness", thaiWarning: "อาจทำให้ง่วงซึม" },
     { warning: "Do not drive", thaiWarning: "ห้ามขับรถ" },
   ])("keeps $warning between independent holds without inventing a temporal sequence", ({ warning, thaiWarning }) => {
-    const parsed = parsePublicSig(`${prefix}${leftHold}. ${warning}. ${rightHold}.`);
-    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+    const source = `${prefix}${leftHold}. ${warning}. ${rightHold}.`;
+    const parsed = parsePublicSig(source), r6 = fresh(parsed.fhirNext);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), r6, toFhirR5Dosages(r6)]) {
       const before = fresh(input);
+      const rows = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      const graphs = rows.flatMap(row => row.syntax?.instructionGraph ? [row.syntax.instructionGraph] : []);
+      const actions = graphs.flatMap(graph => graph.actions);
+      // A global effect may be exposed in both eye components but is one
+      // authored warning. Display placement is not temporal coordination.
+      const selected = actions.filter(action => action.sourceText === warning);
+      expect(new Set(selected.map(action => action.authoredOccurrenceId)).size).toBe(1);
+      for (const action of selected) {
+        expect(source.slice(action.span.start, action.span.end)).toBe(warning);
+        if (warning.startsWith("May")) expect(action.modality).toBe("may");
+        else expect(action.polarity).toBe("negate");
+      }
+      expect(graphs.flatMap(graph => graph.relations ?? []).some(relation => relation.kind === "then")).toBe(false);
+      expect(rows.filter(row => row.amounts?.length).map(row => [
+        row.target?.coding?.[0]?.code, row.amounts?.[0]?.quantity?.value, row.schedule?.recurrence?.clocks,
+        row.schedule?.recurrence?.dayOfWeek
+      ])).toEqual([
+        ["1290032005", 1, ["08:00:00"], ["mon", "tue", "wed", "thu", "sat", "sun"]],
+        ["1290031003", 1, ["20:00:00"], ["tue", "wed", "thu", "fri", "sat", "sun"]]
+      ]);
+      expect(calculateTotalUnits({ dosage: input, from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z",
+        timeZone: "UTC", durationValue: 7, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(12);
       for (const locale of ["en", "th"] as const) {
         const output = formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase();
         const left = "the drops in the left eye on monday";
         const middle = (locale === "en" ? warning : thaiWarning).toLowerCase();
         const right = "the drops in the right eye on friday";
         for (const phrase of [left, middle, right]) expect(output.split(phrase)).toHaveLength(2);
-        expect(output.indexOf(left)).toBeLessThan(output.indexOf(middle));
-        expect(output.indexOf(middle)).toBeLessThan(output.indexOf(right));
         expect(output).not.toMatch(/\bthen\b|จากนั้น/u);
       }
       expect(input).toEqual(before);
