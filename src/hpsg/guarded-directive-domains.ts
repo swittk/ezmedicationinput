@@ -10435,7 +10435,7 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
   }
   if (a.repeatSlots === RepeatFields.SelectAmount && b.kind === "guarded-scalar" &&
       b.measuredNeedCourse?.stage === "body" && a.repeatNominal && b.repeatNominal &&
-      start !== undefined && context.clinicalCache.repeatDaughters?.boundedImmediateCourseStarts?.has(start) &&
+      start !== undefined && context.clinicalCache.repeatDaughters?.immediateRepeatCourseStarts?.has(start) &&
       a.repeatNominal.start === b.repeatNominal.start && a.repeatNominal.end === b.repeatNominal.end &&
       (terminal || rightEnd + 1 === context.limit && afterSentenceBoundary(context, rightEnd + 1))) {
     const selected = selectSchema(a.traits, b.traits);

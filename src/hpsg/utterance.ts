@@ -28515,7 +28515,7 @@ function boundTimeJoin(antecedent: ScalarReceivingRead | undefined, successor: S
  * preceding phase; this observation never fills that reference. */
 interface OpenMeasuredPhase {
   readonly frontedTiming?: true;
-  readonly requiresBoundPrior?: true;
+  readonly requiresImmediatePrior?: true;
   readonly stage: "open-measured-phase";
   readonly dose?: TextRange;
   readonly site?: TextRange;
@@ -28532,7 +28532,7 @@ function openMeasuredPhaseQuery(body: OpenMeasuredPhase): OpenMeasuredPhaseQuery
     body.link.start, body.link.end, body.dose?.start, body.dose?.end, body.occupied, body.courseOrigin?.start, body.courseOrigin?.end, body.courseRange?.start, body.courseRange?.end, body.phasePredicate?.start, body.phasePredicate?.end
   ].join(":") + (body.frontedTiming ? ":fronted-time" : "") +
     (body.site ? ":site:" + body.site.start + ":" + body.site.end : "") +
-    (body.requiresBoundPrior ? ":bound-prior" : "") };
+    (body.requiresImmediatePrior ? ":immediate-prior" : "") };
 }
 
 function openMeasuredPhase(pending: HpsgUtterance["pending"], members: number,
@@ -29017,14 +29017,14 @@ function headedRepeatCourseReceiving(context: HpsgClauseContext, active: HpsgAct
 }
 
 /** The headless guarded body alone supplies no relation to earlier
- * medication. Only an actual original binder next to two local
- * Course owners can select the separately measured Repeat member. */
+ * medication. Only the selected measured Immediate and its actual
+ * original link can select the separately measured Repeat member. */
 function boundedRepeatCoursePhase(context: HpsgClauseContext, active: HpsgActiveConstraint | undefined,
   left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint,
   split: number, end: number): OpenMeasuredPhaseQuery | ClosedDirectivePair | false | undefined {
   const capped = right.stage === "scalar-source" && right.source.measuredNeedCourse?.stage === "headed";
-  const pendingLeft = left.stage === "open-measured-phase" && left.requiresBoundPrior;
-  const rightPhase = right.stage === "open-measured-phase" && right.requiresBoundPrior;
+  const pendingLeft = left.stage === "open-measured-phase" && left.requiresImmediatePrior;
+  const rightPhase = right.stage === "open-measured-phase" && right.requiresImmediatePrior;
   const headedLeft = left.stage === "scalar-source" && left.source.measuredNeedCourse?.stage === "headed";
   if (!capped && !pendingLeft && !rightPhase && !headedLeft) return;
   const state = active as UtteranceConstraint | undefined;
@@ -29043,16 +29043,18 @@ function boundedRepeatCoursePhase(context: HpsgClauseContext, active: HpsgActive
         pending.sourceRange.end > read.doseRange.start ||
         pending.kind !== "sequence" && pending.kind !== "coordination" && pending.kind !== "independent")
       return false;
-    return openMeasuredPhaseQuery({ stage: "open-measured-phase", requiresBoundPrior: true,
+    return openMeasuredPhaseQuery({ stage: "open-measured-phase", requiresImmediatePrior: true,
       link: pending.sourceRange, dose: read.doseRange, occupied: read.dimensions,
       courseRange: read.boundCourse, phasePredicate: read.boundPrn });
   }
   if (!rightPhase || state.pending || state.members !== 2 || left.stage !== "scalar-source" ||
-      !left.source.immediate || !left.source.boundedRecurrence) return false;
+      !left.source.immediate) return false;
   const prior = left.receiving;
   if (prior?.kind !== "scalar-administration" || !prior.bound || prior.guarded || !prior.doseRange ||
-      !prior.boundCourse || prior.boundCourse.end > right.link.start || prior.outgoing || prior.incoming ||
-      context.tokens[split].sourceStart !== right.link.start) return false;
+      prior.outgoing || prior.incoming || context.tokens[split].sourceStart !== right.link.start) return false;
+  if (prior.boundCourse ? !left.source.boundedRecurrence || prior.boundCourse.end > right.link.start :
+      !prior.ownedEventRange || prior.ownedEventRange.end !== context.tokens[split - 1].sourceEnd ||
+      prior.dimensions !== ScalarModifierDimension.Time || prior.hasClock || prior.eventChoiceRange) return false;
   const closedPhaseEnd = context.tokens[end - 1].sourceEnd;
   return { stage: "closed-directive-pair", hasAmountSource: true, memberCount: 2,
     firstSelectedAdministration: prior, lastMeasuredPhase: right, closedPhaseEnd,
@@ -36153,7 +36155,7 @@ export function utteranceCurrentQuery(
         if (query.stage === "bound-time-choice" && state.members === (query.memberCount ?? 2) &&
             (query.outerPending ? equalStructuredValues(state.pending, query.outerPending) : !state.pending)) return state;
         if (query.stage === "open-measured-phase" && state.pending &&
-            (state.pending.kind === "sequence" || query.requiresBoundPrior &&
+            (state.pending.kind === "sequence" || query.requiresImmediatePrior &&
               (state.pending.kind === "coordination" || state.pending.kind === "independent")) &&
             state.members === 1 && state.pending.sourceRange.start === query.link.start &&
             state.pending.sourceRange.end === query.link.end) return state;
