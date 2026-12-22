@@ -1832,7 +1832,13 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
           const localActivity = time?.synsem.head.schedule?.activityTiming?.length === 1 &&
             time.synsem.cont.eventSelections?.length === 1 && !!member.owner && !!dose &&
             time.span.end === actual.span.start && valence.temporal?.independentCadence;
-          if (!inputs && !member.accompaniment && !localActivity) return;
+          // A juxtaposed Amount carries its own Clock. Its trailing
+          // cadence is a separate daughter, never a second Clock on
+          // the preceding Amount.
+          const localClock = relation === "adjacent" && !member.owner && dose && !site &&
+            time?.synsem.head.schedule?.timeOfDay?.length === 1 && time.span.end === actual.span.start &&
+            valence.temporal?.independentCadence && atClauseEnd(starts, actual.span.end, limit);
+          if (!inputs && !member.accompaniment && !localActivity && !localClock) return;
           // A signed recurrence and a separate time can co-occur on the
           // same measured head. Require both in the selected schedule.
           if (cadence) return;
@@ -2366,9 +2372,22 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
       !(finalCourse && atClauseEnd(starts, finalCourse.span.end, limit)))) return;
   const openAttachments = sharedAmount || !!finalCourse;
   const sourceClosed = atClauseEnd(starts, at, limit);
-  const weekdayList = (partition || relation === "adjacent") && unify && !begin &&
-    !openAttachments && sourceClosed && measuredWeekdayList(starts, members);
-  if (weekdayList) mixed = partition = false;
+  const adjacentList = (partition || relation === "adjacent") && unify && !begin && !openAttachments;
+  const weekdayList = adjacentList && sourceClosed && measuredWeekdayList(starts, members);
+  // A single Method can govern adjacent measured Clocks and an overt
+  // conjunct in the same list. Preserve each original link and require
+  // a separate Amount followed by its own Clock at every position.
+  const firstOwner = members[0].owner;
+  const clockList = adjacentList && firstOwner && !firstOwner.polarity && !firstOwner.modality &&
+    members.every((m, i) => {
+      if (i && (m.owner || m.link !== "coordination" && m.link !== "adjacent")) return false;
+      const index = i ? 0 : 1, time = m.time;
+      return time?.synsem.head.schedule?.timeOfDay?.length === 1 && m.daughters[index]?.synsem.head.dose?.unit &&
+        m.daughters[index + 1] === time && !m.postposed && !m.prn && !m.antecedent && !openArgument(m) &&
+        (m.daughters.length === index + 2 || i === members.length - 1 && m.daughters.length === index + 3 &&
+          m.daughters[index + 2].synsem.valence.temporal?.independentCadence);
+    });
+  if (weekdayList || clockList) mixed = partition = false;
   // Coordinating a Calendar calls for the actual governing Event on
   // each parallel list, including the ones with just one Day. A free
   // marker is still available to the agenda if the head cannot close.
@@ -2452,7 +2471,7 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
       m.link === "alternative" && members[i + 1]?.link === "coordination" ||
       m.link === "coordination" && members[i + 1]?.link === "alternative")) return;
   return { members, relation, mixed, partition, openAttachments, competingChoices, fronted, independent, intervening, clockNeed,
-    selectedJuxtaposedClock, end: at };
+    closedClocks: clockList && sourceClosed, selectedJuxtaposedClock, end: at };
 }
 
 // A patient Method with a Site may select a verbal Activity whose
@@ -5266,7 +5285,8 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       // are homogeneous. Only the continuation needs both scopes.
       // The delimiter can close the last member of a homogeneous list
       // too. Keep the individual signs until the source proof has run.
-      const delimited = !mixed && !attachments && !competing && !phases && lexical && !lexical.fronted &&
+      const closeBeforeDelimiter = lexical?.fronted || lexical?.closedClocks;
+      const delimited = !mixed && !attachments && !competing && !phases && lexical && !closeBeforeDelimiter &&
         !begin && !intro && end < limit && atClauseEnd(starts, end, limit);
       const scopedList = !mixed && (anatomicalSelector || !begin && !intro && !phases && terminalCondition(end) &&
         members.every(member => member.time?.synsem.head.schedule?.timeOfDay?.length === 1)) && !attachments && !competing &&
@@ -5395,7 +5415,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
           continue;
         }
         commands?.push(local);
-        if (root && members[i].end === end && end < limit && !lexical?.fronted) {
+        if (root && members[i].end === end && end < limit && !closeBeforeDelimiter) {
           const closedChoice = member.marker && closeMeasuredActivityChoice(root, local, member.marker, utterance);
           if (closedChoice && this.owns(closedChoice)) return closedChoice;
           const readings = commands && member.marker && independentWarnings(unify, utterance, commands, root, member.marker);
@@ -5770,7 +5790,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       }
       // An initial modifier selects the whole coordination. Its actual
       // scope and any surrounding instruction remain ordinary deductions.
-      if (root && (independent || lexical?.fronted) && end < limit &&
+      if (root && (independent || closeBeforeDelimiter) && end < limit &&
           starts[end]?.length === 1 && atClauseEnd(starts, end, limit)) {
         const whole = registeredNativeDaughter(utterance, context, root, starts[end]![0].sign!);
         return whole && this.owns(whole) ? whole : undefined;
