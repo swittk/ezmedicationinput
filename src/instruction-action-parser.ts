@@ -9886,6 +9886,40 @@ export function instructionActionLexicalCandidates(
           break;
         }
       }
+      // An independently measured following Method can receive its
+      // own fronted Time without a separator. The preceding measured
+      // Site must already end in its own completely selected Time, and
+      // the following measured Site must be distinct and still unpositioned.
+      if (primary && argumentStart + 2 < index && !prefix?.modality &&
+          prefix?.polarity !== AdvicePolarity.Negate) {
+        const position = governedTimeOperand(parts, index, end, sourceText, options);
+        const next = position && heads[position.end];
+        if (next && next.argumentStart < parts.length && !next.prefix?.polarity && !next.prefix?.modality &&
+            definitionCanRepresentPrimaryAdministration(next.match.definition)) {
+          const complete = buildActionFrame(parts, start, index, argumentStart, sourceText, 0, 0,
+            options, prefix, measuredReference, undefined, elapsed, match, routeEndAt);
+          const selectedSite = complete?.frame.args.find(arg => arg.role === AdviceArgumentRole.Site && !!arg.coding?.code);
+          if (complete && selectedSite &&
+              complete.frame.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.span?.end === parts[index - 1].sourceEnd) &&
+              complete.frame.args.some(arg => arg.role === AdviceArgumentRole.Amount && !!arg.quantity?.unit)) {
+            let nextEnd = next.argumentStart;
+            while (nextEnd < stops[next.argumentStart] && !heads[nextEnd]) nextEnd++;
+            if (nextEnd > next.argumentStart) {
+              const successor = buildActionFrame(parts, next.start, nextEnd, next.argumentStart, sourceText, 0, 0,
+                options, next.prefix, undefined, undefined, undefined, next.match, routeEndAt);
+              const nextSite = successor?.frame.args.find(arg => arg.role === AdviceArgumentRole.Site && !!arg.coding?.code);
+              if (successor && nextSite &&
+                  (nextSite.coding?.code !== selectedSite.coding?.code || nextSite.coding?.system !== selectedSite.coding?.system) &&
+                  !successor.frame.args.some(arg => arg.role === AdviceArgumentRole.Time) &&
+                  successor.frame.args.some(arg => arg.role === AdviceArgumentRole.Amount && !!arg.quantity?.unit)) {
+                completedValence = complete;
+                end = index;
+                break;
+              }
+            }
+          }
+        }
+      }
       // A complete activity with a selected point or course can take
       // an adjacent indication. Its lexical span ends before that Manner.
       if (definition.procedural && definition.semanticClass === "activity" &&
