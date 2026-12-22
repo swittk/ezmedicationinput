@@ -26346,7 +26346,7 @@ function authoredSignedCadenceMarker(sign?: HpsgSign): sign is HpsgSign {
  * A terminal local modifier first belongs to the selected right Action. */
 function witnessedSignedSentenceHead(context: HpsgClauseContext, starts: LexicalBoundaries,
   start: number, end: number, proof: Pick<ClosedActionMembership, "members" | "separators" | "polarity">,
-  terminalModifier: HpsgSign, selected: ReturnType<typeof orderedRightOperands<HpsgClauseContext>>) {
+  terminalModifier: HpsgSign, selected: ReturnType<typeof orderedRightOperands<HpsgClauseContext>>, opening?: HpsgSign) {
   let at = start, closed: HpsgSign | undefined;
   for (let i = 0; i < proof.members.length; i++) {
     const origin = proof.members[i];
@@ -26357,12 +26357,12 @@ function witnessedSignedSentenceHead(context: HpsgClauseContext, starts: Lexical
       // coordinator can then share that argument; a bare Amount is still open.
       const local = terminal ? selected.combine(sign, terminalModifier) : sign;
       const result = local && (closed ? selected.combine(closed, local) : local);
-      if (!result) return true;
+      if (!result || opening && sign.consumedTokenIndices.length !== sign.span.end - sign.span.start) return true;
       if (matched.sign && !equalSynsemMeaning(matched.sign.synsem, result.synsem)) return false;
       if (!matched.sign || matched.sign.score < result.score) matched.sign = result;
       return true;
     }
-    for (const { sign } of starts[at] ?? []) {
+    for (const { sign } of !i && opening ? [{ sign: opening }] : starts[at] ?? []) {
       const frame = sign?.synsem.valence.instructionActions?.[0];
       if (!sign || !frame || sign.synsem.valence.instructionActions?.length !== 1 || selectedActionOrigin(frame) !== origin) continue;
       const last = sign.tokens[sign.tokens.length - 1].sourceEnd;
@@ -26635,6 +26635,7 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
   }
   const first = pointHead?.start ?? start;
   let at = first;
+  let completeHead: HpsgSign | undefined;
   for (;;) {
     let owner: AdviceFrame | undefined;
     for (const { sign } of starts[at] ?? []) {
@@ -26655,7 +26656,28 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
         if (peer?.kind !== "scalar-unification" || peer.signedAlternative !== "peer" && peer.signedAlternative !== "action") return;
       }
       const actual = selectedActionOrigin(frame);
-      if (owner && owner !== actual) return;
+      if (owner && owner !== actual) {
+        if (at !== first || pointHead || guard || scope !== "unpositioned") return;
+        // A sparse nomination with an uncovered interior cannot stand
+        // in for the one original closed head before the authored OR.
+        for (const { sign: leaf } of starts[first] ?? []) {
+          if (!leaf || leaf.span.end >= end || !sole(starts[leaf.span.end], authoredSignedCadenceMarker)) continue;
+          let head: HpsgSign | undefined = leaf;
+          if (leaf.consumedTokenIndices.length !== leaf.span.end - first) {
+            const slot = leaf.selectedScheduleDaughters?.length === 1 && leaf.selectedScheduleDaughters[0];
+            const cadence = slot && sole(starts[slot.span.start], sign => sign.span.end === slot.span.end &&
+              signedLocalCadenceSource(context, sign) && equalStructuredValues(sign.consumedTokenIndices, slot.tokenIndices));
+            head = cadence ? registeredNativeDaughter(SELECTED_SCHEDULE_DAUGHTER_RULE, context, leaf, cadence) : undefined;
+          }
+          if (!head || head.consumedTokenIndices.length !== head.span.end - first ||
+              completeExplicitProhibition(head) === undefined) continue;
+          if (completeHead && completeHead !== head) return;
+          completeHead = head;
+        }
+        if (!completeHead) return;
+        owner = selectedActionOrigin(completeHead.synsem.valence.instructionActions![0]);
+        break;
+      }
       owner = actual;
     }
     if (!owner) return;
@@ -26710,9 +26732,20 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
       const proof = { members, separators, polarity: AdvicePolarity.Negate, owners, links } as const;
       const tail = signedSentenceTail(context, starts, cursor, end);
       if (!tail) {
+        if (completeHead) return;
         const qualified = guard && !pointHead && witnessedGuardedTimedSignedSentence(context, starts, start, cursor, end, guard,
           proof, plan(), boundary);
         return qualified ? { ...proof, tail: undefined, closed: qualified.body, timing: "cadence", qualified } as const : undefined;
+      }
+      if (completeHead) {
+        if (tail.event || tail.ending || !signedLocalCadenceSource(context, tail.timeSign)) return;
+        const candidate = witnessedSignedSentenceHead(context, starts, start, end, proof, tail.timeSign, plan(), completeHead);
+        const s = candidate?.synsem, actions = s?.valence.instructionActions, edges = s?.valence.instructionCoordinations;
+        if (!candidate || candidate.span.end !== end || candidate.consumedTokenIndices.length !== end - start ||
+            s?.head.dose || s?.head.schedule || candidate.warnings?.length || !selectedDirectiveClosure(candidate).closed ||
+            actions?.length !== members.length || edges?.length !== separators.length ||
+            !ownsSignedMembers(actions, edges, proof, tail)) return;
+        return { ...proof, tail, localCadence: candidate, closed: undefined } as const;
       }
       const localDate = scope === "unpositioned" && !guard && !pointHead && !tail.event && tail.ending?.role === AdviceArgumentRole.Time
         ? witnessedSignedDateSentence(context, starts, start, end, proof, tail, plan()) : undefined;
@@ -26721,6 +26754,7 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
     separators.push(link);
     at = after;
   }
+  if (completeHead) return;
   if (members.length > 1) {
     // A guard is an actual enclosing selector. Without it a delimiter alone
     // cannot promote an attached warning list to an independent sentence.
@@ -28376,6 +28410,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     }
     const signed = bare ?? guarded?.signed;
     const localDate = bare && "localDate" in bare ? bare.localDate : undefined;
+    const localCadence = bare && "localCadence" in bare ? bare.localCadence : undefined;
     const adjustment = !signed && context.clinicalCache.explicitPhaseSequence
       ? adjustmentSentenceGround(context, starts, start, end) : undefined;
     if (adjustment) adjustments.set(start, adjustment);
@@ -28430,6 +28465,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     adjustment, positionChoice, coordinate ? undefined : time => { selectedTime = time; },
       localMeasure ? { sign: localMeasure, resolvedPhase: repeat?.phase, receives: selectedLocalConnectives(localMeasure) } :
         localDate ? { sign: localDate.sign, resolvedPhase: localDate.date } :
+        localCadence ? { sign: localCadence, receives: selectedLocalConnectives(localCadence) } :
         coordinate ? undefined : { publish(sign) { positionedProof = sign; },
           attachedAdvice(sign) { attachedAdviceProofs.set(start, sign); } })) {
       // A sibling's guarded scope can still receive this original signed
@@ -28451,7 +28487,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     const witness = nestedEvent ?? selectedTime;
     if (witness) localEvents.set(context.tokens[start].sourceStart, { end: context.tokens[end - 1].sourceEnd, witness });
     if (coordinate && (signed || coordinated)) return;
-    hasProduct ||= !!modalScope || !!localMeasure || coordinated || scalar || localConditions.has(start) || !!nestedEvent || !!timeChoice?.markers.size;
+    hasProduct ||= !!modalScope || !!localMeasure || !!localCadence || coordinated || scalar || localConditions.has(start) || !!nestedEvent || !!timeChoice?.markers.size;
     if (!signed && !coordinated) scalarEnds.set(start, end);
     hasSigned ||= !!signed;
     // Preserve the charge at the actual original owner in the ordinary
@@ -28568,6 +28604,8 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   const independentSignedRun =
     signedScopes.size === scopes.length &&
       (separatelyGuardedWarnings.size > 0 || scopes.some(scope => (scope.signed?.separators.length ?? 0) > 0));
+  if (scopes.some(scope => scope.signed && "localCadence" in scope.signed && scope.signed.localCadence) &&
+      !independentSignedRun) return;
   const independentlyScoped = closedGuardGroups.size > 0;
   function closesSignedDateOwner(local: HpsgSign, warning: NonNullable<HpsgSynsem["valence"]["instructionWithholding"]>[number]): boolean {
     const { head, valence } = local.synsem;
@@ -28595,8 +28633,25 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     const certifiedDate = localDate && closedWarning && closedWarning.adviceOnly && closedWarning.requiresNegation &&
       !!closedWarning.target.dose?.unit && !closedWarning.target.hasUnconsumedSource &&
       closesSignedDateOwner(localDate, closedWarning) ? localDate : undefined;
+    const closedCadence = independentSignedRun && original && "localCadence" in original ? original.localCadence : undefined;
     signedRun.set(scope.start, { end: context.tokens[scope.end - 1].sourceEnd, guard: scope.guarded,
-      independentScope: group ? sign => ownsScopedGroup(sign, group.proof) : original && (cadenced || certifiedDate) ? sign =>
+      independentScope: group ? sign => ownsScopedGroup(sign, group.proof) :
+        closedCadence ? sign => {
+          // The chart may materialize another envelope for this deduction.
+          // Only its actual signed Actions, selected edge and withholding
+          // target authorize this independent receiver, not equal values.
+          const received = sign.synsem.valence, original = closedCadence.synsem.valence;
+          const same = <T,>(a: readonly T[] | undefined, b: readonly T[] | undefined) =>
+            a === b || !!a && !!b && a.length === b.length && a.every((row, i) => row === b[i]);
+          return sign === closedCadence || sign.span.start === closedCadence.span.start &&
+            sign.span.end === closedCadence.span.end && !sign.synsem.head.dose && !sign.synsem.head.schedule &&
+            same(sign.consumedTokenIndices, closedCadence.consumedTokenIndices) &&
+            same(received.instructionActions, original.instructionActions) &&
+            same(received.instructionCoordinations, original.instructionCoordinations) &&
+            same(received.instructionWithholding, original.instructionWithholding) &&
+            equalSynsemMeaning(sign.synsem, closedCadence.synsem);
+        } :
+        original && (cadenced || certifiedDate) ? sign =>
         sign.span.start === scope.start && sign.span.end === scope.end && !sign.synsem.head.dose &&
         !sign.synsem.head.schedule && localSigned(sign, original) &&
         (!certifiedDate || equalSynsemMeaning(sign.synsem, certifiedDate.synsem)) : undefined });
