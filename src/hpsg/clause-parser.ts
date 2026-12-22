@@ -17263,8 +17263,17 @@ function measuredRecommendationMember(context: HpsgClauseContext, starts: Lexica
       equalStructuredValues(s.head.schedule?.when, timed.synsem.head.schedule?.when) &&
       e?.length === 1 && e[0].source === argument.event.source && !!e[0].owner &&
       selectedActionDescendsFrom(e[0].owner, argument.owner) &&
-      scope?.length === 1 && scope[0].predicate === guard.predicate && scope[0].frames.length === 1 &&
-      selectedActionDescendsFrom(scope[0].frames[0], argument.owner) &&
+      scope?.length === 1 && scope[0].predicate === guard.predicate &&
+      (scope[0].frames.length === 1 && selectedActionDescendsFrom(scope[0].frames[0], argument.owner) ||
+        // On a complete standalone medication the original Need can live on
+        // the single measured head itself, with no separate Action target.
+        // Never use that reading to bind a Need across a sentence boundary.
+        !scope[0].frames.length && s.cont.scopeClosed && !guard.clinicalGuard && !guard.alternative &&
+        start === 0 && end === context.limit &&
+        s.valence.instructionActions?.length === 1 && s.valence.instructionDirectives?.length === 1 &&
+        s.valence.instructionDirectives[0].frame === s.valence.instructionActions[0] &&
+        selectedActionDescendsFrom(s.valence.instructionActions[0], argument.owner) &&
+        equalStructuredValues(s.valence.prn, { ...guard.prnReading, conditional: undefined })) &&
       s.valence.prn?.enabled && equalStructuredValues(s.valence.prn.sourceRange, guard.prnReading?.sourceRange);
   };
   const pair = join(middle, last), right = pair && join(first, pair);
@@ -32847,6 +32856,12 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   independentMembers(context, starts, grammar, partial, offer) {
     const native = nativePhraseGrammar(context, grammar);
     if (native && canPlanNativeUnification(context.deps)) {
+      // A recommendation acquires its own measured schedule only from the
+      // complete PRN, cadence and Amount product. The ordinary chart already
+      // receives the original undosed recommendation; do not emit a second
+      // partially attached Method/Event for every such sentence.
+      const recommended = !partial && measuredRecommendationMember(context, starts, 0, context.limit);
+      if (recommended) return recommended;
       const care = !partial && closedCoordinations.get(context)?.positiveRoot;
       if (care) return care;
       const eventProduct = !partial && (groundedDirectionalEventChoices(context, starts) ??
@@ -39921,11 +39936,6 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
             guard && guard.predicate === applicationNeed.p.predicate && guard.frames.length === 1 &&
             selectedActionOrigin(guard.frames[0]) === selectedActionOrigin(applicationNeed.frame))
           return selected;
-      }
-      const recommended = selectedRecommendationEvent(left, right);
-      if (recommended) {
-        const joined = registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
-        if (joined && matchesRecommendationEvent(joined, left, recommended)) return joined;
       }
       const eventCourse = ownsAdjacentGroupedEventCourse(left, right);
       if (eventCourse) {
