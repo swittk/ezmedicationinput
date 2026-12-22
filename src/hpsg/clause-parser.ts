@@ -4908,10 +4908,20 @@ function completeSelectedSharedCourse(context: HpsgClauseContext, starts: Lexica
       body.kind !== "coordination" && body.kind !== "alternative" || body.members.length < 2) return;
   const original = body.members[0].synsem.head, method = original.method;
   if (!method || method.headClass !== "administration" || method.procedureHead || method.doseReference) return;
-  for (const { synsem } of body.members) {
-    const { head } = synsem;
+  for (const member of body.members) {
+    const { synsem } = member, { head } = synsem;
+    // A literal Amount followed by its own selected point needs no
+    // weekday to be distinct from the next independently measured slot.
+    const temporal = synsem.valence.temporal, range = temporal?.doseRanges?.[0];
+    const point = temporal?.eventAnchors?.length === 1 && temporal.eventAnchors[0];
+    const ownPoint = body.kind === "coordination" && !member.choice && range &&
+      temporal?.doseRanges?.length === 1 && member.sourceRange.start <= range.start &&
+      point && point.bare && point.nominalEvent === point.event && point.selectedScope === "administration" &&
+      range.end <= point.sourceRange.start && point.sourceRange.end === member.sourceRange.end &&
+      head.schedule?.when?.length === 1 && head.schedule.when[0] === point.event &&
+      head.schedule.sourceRanges?.length === 1 && equalStructuredValues(head.schedule.sourceRanges[0], point.sourceRange);
     if (!head.dose?.unit || head.dose.defaulted || head.dose.unresolvedAmount ||
-        head.method && head.method !== method || !head.schedule?.dayOfWeek?.length ||
+        head.method && head.method !== method || !head.schedule || !head.schedule.dayOfWeek?.length && !ownPoint ||
         !(head.schedule.when?.length || head.schedule.timeOfDay?.length) ||
         head.schedule.duration !== undefined || synsem.valence.prn || synsem.cont.condition ||
         synsem.nonlocal?.scopeRequirements?.length || synsem.valence.site) return;
@@ -4935,6 +4945,55 @@ function completeSelectedSharedCourse(context: HpsgClauseContext, starts: Lexica
         !equalStructuredValues(next.choice, old.choice)) return;
   }
   return selected;
+}
+
+/** An independently measured finite group can be the left daughter of
+ * an authored Then. Its successor must close from its own Method, Amount
+ * and Time; no previously selected dose or course is donated here. */
+function sharedCourseSequence(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const head = sole(starts[0], s => s.type === "method-sign" && s.synsem.head.method?.headClass === "administration");
+  const owner = head?.synsem.valence.instructionActions?.[0];
+  if (!head || !owner || owner.polarity || owner.modality) return;
+  const end = exactSourceTokenIndex(context.tokens, "ends", owner.span.end) + 1;
+  if (!end || end >= context.limit || !owner.args.some(a => a.role === AdviceArgumentRole.Duration &&
+      a.span?.end === owner.span.end)) return;
+  const marker = sole(starts[end], s => {
+    const links = s.synsem.cont.instructionRelationMarkers;
+    return s.type === "connector-sign" && links?.length === 1 && !links[0].implicit && links[0].kind === AdviceRelation.Then;
+  });
+  if (!marker) return;
+  const first = completeSelectedSharedCourse(context, starts, end);
+  const left = first?.synsem.cont.utterance;
+  const next = first && measuredPhaseDomains(context, starts, UTTERANCE_RULE, UNIFY_ADJACENT, marker.span.end)?.product;
+  const value = next?.synsem;
+  if (!first || !left || !next || next.span.start !== marker.span.end || next.span.end !== context.limit ||
+      !value?.head.method || !value.head.dose?.actionBinding || value.head.dose.actionBinding.preparation ||
+      !value.head.schedule?.duration || value.cont.utterance || value.valence.prn || value.cont.clinicalAdjunct) return;
+  const binding = value.head.dose.actionBinding, occurrence = selectedActionOrigin(binding.frame);
+  const lexical = sole(starts[marker.span.end], s => s.type === "method-sign" &&
+    s.synsem.head.method?.headClass === "administration" && s.synsem.valence.instructionActions?.length === 1 &&
+    selectedActionOrigin(s.synsem.valence.instructionActions[0]) === occurrence);
+  const trailing = sole(starts[context.limit - 1], terminalDelimiter);
+  if (!lexical || occurrence.polarity || occurrence.modality || occurrence.force !== AdviceForce.Sequence ||
+      occurrence.span.end !== context.tokens[(trailing?.span.start ?? context.limit) - 1].sourceEnd ||
+      !selectedActionOwnsMethod(occurrence, value.head.method) || binding.administration ||
+      occurrence.args.some(a => a !== binding.argument && a.role !== AdviceArgumentRole.Time &&
+        a.role !== AdviceArgumentRole.Duration) ||
+      !occurrence.args.some(a => a === binding.argument) || !occurrence.args.some(a => a.role === AdviceArgumentRole.Duration &&
+        a.span?.end === occurrence.span.end && a.quantity?.value === value.head.schedule!.duration)) return;
+  const marked = registeredNativeDaughter(UTTERANCE_RULE, context, marker, next);
+  const joined = marked && registeredNativeDaughter(UTTERANCE_RULE, context, first, marked);
+  const program = joined?.synsem.cont.utterance, edge = program?.links[left.links.length];
+  if (!joined || joined.consumedTokenIndices.length !== context.limit || !program || program.pending ||
+      program.members.length !== left.members.length + 1 || program.links.length !== left.links.length + 1 ||
+      edge?.kind !== "sequence" || !edge.phaseBoundary || edge.implicit || edge.from !== left.members.length - 1 ||
+      edge.to !== left.members.length || !equalStructuredValues(edge.sourceRange, marker.synsem.cont.instructionRelationMarkers![0].sourceRange)) return;
+  for (let i = 0; i < left.members.length; i++) if (program.members[i] !== left.members[i] &&
+      (!equalSynsemMeaning(program.members[i].synsem, left.members[i].synsem) ||
+       !equalStructuredValues(program.members[i].sourceRange, left.members[i].sourceRange))) return;
+  const right = program.members[left.members.length];
+  return right.synsem.head.dose === value.head.dose && equalStructuredValues(right.synsem.head.schedule, value.head.schedule) &&
+    right.sourceRange.start === next.tokens[0].sourceStart && right.sourceRange.end === next.tokens[next.tokens.length - 1].sourceEnd ? joined : undefined;
 }
 
 /** An ordered lexical Clock vector and its original weekday daughters
@@ -23715,10 +23774,9 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (listed) offer(listed);
       const paired = calendarPositionRoot(context, starts, UNIFY_ADJACENT, EVENT_CONSTITUENT_PHRASE_RULE, UTTERANCE_RULE);
       if (paired) return paired;
-      if (!context.clinicalCache.explicitPhaseSequence) {
-        const bounded = completeSelectedSharedCourse(context, starts, context.limit, frontedCourse);
-        if (bounded) return bounded;
-      }
+      const bounded = context.clinicalCache.explicitPhaseSequence ? sharedCourseSequence(context, starts) :
+        completeSelectedSharedCourse(context, starts, context.limit, frontedCourse);
+      if (bounded) return bounded;
     }
     if (native && !partial) {
       const activity = governedMeasuredActivity(context, starts, 0, context.limit);
