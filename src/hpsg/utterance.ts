@@ -17359,6 +17359,81 @@ function receiveOwnLocatedPreparation(prior: HpsgUtteranceMember, next: HpsgUtte
       arg.role === AdviceArgumentRole.Destination && !!arg.span);
 }
 
+/** A separately selected negative administration describes a withholding
+ * target, not an available positive amount. A known earlier medication
+ * keeps its own course when neither it nor that warning grants a slot. */
+function fullySignedMeasuredWarning(sign: HpsgSign): AdviceFrame | undefined {
+  const actions = sign.synsem.valence.instructionActions, target = actions?.[0];
+  const holds = sign.synsem.valence.instructionWithholding, bound = holds?.[0];
+  if (actions?.length !== 1 || !target || holds?.length !== 1 || !bound?.target.dose ||
+      bound.requiresNegation || bound.target.hasUnconsumedSource || sign.synsem.head.dose ||
+      !selectedDirectiveClosure(sign).closed || target.polarity !== AdvicePolarity.Negate ||
+      selectedActionOrigin(target) !== selectedActionOrigin(bound.frame) ||
+      !target.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity === bound.target.dose)) return;
+  return target;
+}
+
+function detachedWithholdingBeforeChange(scope: HpsgUtteranceAdjunct | undefined, prior: HpsgUtteranceMember,
+  index: number, boundary: TextRange): boolean {
+  if (!scope || scope.from !== index || scope.to !== index || scope.alternativeGroup ||
+      scope.boundaryPending || scope.pendingPhaseQualifier || scope.sourceRange.end !== prior.sourceRange.end ||
+      scope.sourceRange.end > boundary.start) return false;
+  const selected = utteranceAdjunctSigns.get(scope), target = selected && fullySignedMeasuredWarning(selected);
+  const marker = scope.synsem.cont.clinicalAdjunct?.programBoundary;
+  const positive = prior.synsem.head.dose?.actionBinding, frame = positive?.administration ?? positive?.frame;
+  if (!target || !marker?.implicit || !frame || frame.polarity || frame.span.end > scope.sourceRange.start ||
+      marker.sourceRange.start !== scope.sourceRange.start) return false;
+  const actions = selectedActionOccurrences(prior.synsem.valence.instructionActions ?? []);
+  return marker.sourceRange.end <= target.span.start && target.span.end === scope.sourceRange.end &&
+    !!actions.current(target) && !!actions.current(frame);
+}
+
+/** A separately authored withholding is not a source of eligible doses. A
+ * complete positive Clock-only source cannot grant an independently named
+ * meal solely because the later signed advice contains that meal. */
+function retainWithheldNamedChange(left: HpsgUtterance, rightValue: HpsgUtterance,
+  prior: HpsgUtteranceMember, next: HpsgUtteranceMember, right: HpsgSign,
+  connective: NonNullable<HpsgUtterance["pending"]>): HpsgUtterance | undefined {
+  if (left.members.length !== 1 || left.members[0] !== prior || left.links.length ||
+      left.adjuncts?.length !== 1 || rightValue.members.length !== 1 || rightValue.links.length ||
+      rightValue.adjuncts?.length || next.choice || prior.choice || connective.kind !== "sequence" ||
+      connective.implicit || connective.condition || next.sourceRange.start < connective.sourceRange.end) return;
+  const local = memberSigns.get(prior), before = prior.synsem, missing = next.synsem;
+  const previous = before.head.schedule, target = missing.head.schedule;
+  const binding = before.head.dose?.actionBinding, head = binding?.administration ?? binding?.frame;
+  const clinical = before.cont.clinicalAdjunct;
+  if (!local || local.span.start !== 0 || local.consumedTokenIndices.length !== local.span.end ||
+      !head || head.polarity || head.modality || binding?.preparation || !before.head.dose?.unit ||
+      !previous?.duration || !previous.timeOfDay?.length || previous.when?.length || previous.eventAlternatives?.length ||
+      before.cont.eventSelections?.some(e => e.representation === "schedule" && e.owner &&
+        selectedActionOrigin(e.owner) === selectedActionOrigin(head)) ||
+      !previous.timeOfDay.every(clock => before.valence.temporal?.clocks?.some(point =>
+        point.selectedScope === "administration" && point.owner &&
+        selectedActionOrigin(point.owner) === selectedActionOrigin(head) && point.values.indexOf(clock) >= 0)) ||
+      !target || target.when?.length !== 1 || target.timeOfDay?.length || target.eventAlternatives?.length ||
+      !missing.head.dose?.unit || missing.head.dose.unresolvedAmount || missing.head.dose.defaulted ||
+      missing.head.dose.actionBinding?.administration || missing.cont.regimenAdjustment !== "replace-target" ||
+      missing.valence.prn || missing.cont.condition || missing.cont.clinicalAdjunct ||
+      before.cont.condition || before.valence.prn || before.valence.instructionActions?.length !== 2 ||
+      !clinical?.programBoundary || clinical.evidence.length || clinical.localRanges.length ||
+      !onlyDefinedFields(clinical, ["localRanges", "evidence", "programBoundary"]) ||
+      !detachedWithholdingBeforeChange(left.adjuncts[0], prior, 0, connective.sourceRange) ||
+      !absentFromSelectedPositions(left, prior, next)) return;
+  const range = { start: connective.sourceRange.start, end: next.sourceRange.end };
+  const retainedConstraint: HpsgClinicalAdjunctFeature = { ...clinical, unresolved: true,
+    localRanges: [...(clinical?.localRanges ?? []), range],
+    evidence: [...(clinical?.evidence ?? []),
+      { rule: "hpsg.cx.regimen.unresolved-position", kind: "unresolved", ranges: [range] }]
+  };
+  const changed = { ...before, cont: { ...before.cont, clinicalAdjunct: retainedConstraint } };
+  const selected = clauseMother(local, right, changed, "hpsg.cx.regimen.unresolved-position");
+  if (!selected) return;
+  const retained = { ...prior, sourceRange: { start: prior.sourceRange.start, end: next.sourceRange.end } };
+  const members = left.members.slice();
+  members[0] = changedMember(retained, changed, selected);
+  return { ...left, members };
+}
+
 function join(
   left: HpsgSign, right: HpsgSign, connective: NonNullable<HpsgUtterance["pending"]>,
   context: HpsgClauseContext,
@@ -17368,6 +17443,10 @@ function join(
   const rightValue = utterance(right);
   let prior = sequenceExtension(leftValue, context)?.target ?? leftValue.members[leftValue.members.length - 1];
   const next = rightValue.members[0];
+  if (next.synsem.cont.regimenAdjustment === "replace-target" && leftValue.adjuncts?.length) {
+    const retained = retainWithheldNamedChange(leftValue, rightValue, prior, next, right, connective);
+    if (retained) return retained;
+  }
   // A guarded, undosed instruction and its separately addressed
   // recommendation share one advice graph, not a second administration.
   if (authoredRecommendationBoundary(connective) && leftValue.members.length === 1 &&
