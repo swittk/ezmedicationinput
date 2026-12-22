@@ -1779,6 +1779,8 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly localCalendarSlots?: number;
   readonly procedureCadence?: "owner" | "operand" | "bound" | "manner" | "count" | "indicated";
   readonly calendarHold?: "direct-target" | "direct-attached" | "open" | "closed" | "targeted" | "dated" | "fronted" | "unmarked" | "conditioned" | "marked" | "selected" | "attached";
+  /** The original measured negative owns a resolved Clock or Window plus an open Calendar. */
+  readonly signedCalendarPosition?: "window" | "clock";
   readonly calendarSequence?: true;
   readonly calendarSiteReference?: true;
   readonly calendarNominalStart?: number;
@@ -5492,7 +5494,17 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
       selectedActionOrigin(directives[0].frame) === selectedActionOrigin(action)) {
     const open = scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
       cont.clauseKind, 1, owned, true, sign.tokens.length, false, undefined, pendingCalendar.span.end, "target");
-    if (targeted) return calendarState(open, "targeted", undefined, !!hold.target.site && !dose ? pendingCalendar.span.start : undefined);
+    if (targeted) {
+      const calendar = calendarState(open, "targeted", undefined, !!hold.target.site && !dose ? pendingCalendar.span.start : undefined);
+      // selectsHoldCalendar already witnesses the measured Amount and
+      // the original Clock/Window, rather than inferring them from the Day.
+      const signedCalendarPosition = compoundCalendar && directives[0].explicit && !directives[0].dependent &&
+        !directives[0].complementRelation && action.force === AdviceForce.Warning && action.polarity === AdvicePolarity.Negate &&
+        (hold.target.clockWindow ? "window" : hold.target.timeOfDay?.length === 1 ? "clock" : undefined);
+      if (!signedCalendarPosition) return calendar;
+      const key = calendar.key + "|pending-signed-calendar:" + signedCalendarPosition;
+      return { ...calendar, signedCalendarPosition, key, countFreeKey: key };
+    }
     if (clockTarget) return pendingMeasuredClock(open, pendingCalendar, hold.target.timeOfDay!);
     const key = open.key + "|calendar-hold";
     return { ...open, calendarHold: "open",
@@ -12229,6 +12241,18 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       if (a.kind === "scalar-unification" && a.calendarHold === "targeted" &&
           !context.clinicalCache.conditionLookahead?.get(end)?.some(sign =>
             sign.synsem.valence.instructionCondition?.clinicalCondition)) {
+        // The same resolved Calendar is also a possible left disjunct.
+        // That original connector and the explicit signed Action own this
+        // continuation; the outside standing administration does not.
+        const marker = a.signedCalendarPosition && context.clinicalCache.signedCoordinationSources?.get(end);
+        if (marker && marker.span.start === end && marker.synsem.cont.coordinationMarker?.coordination === "disjunction" &&
+            b.kind === "scalar-unification" && a.pendingEnd === context.tokens[end - 1].sourceEnd &&
+            (a.signedCalendarPosition === "window" ? b.calendarDay === "governed" :
+              b.datedClockOperand || b.calendarDay === "governed")) {
+          const dated = composeScalarUnificationConstraint(a, b, context.tokens[start].sourceStart, a.pendingEnd);
+          if (dated?.calendarHold === "dated")
+            return signedAlternativeScope(calendarState(dated, "direct-target"), "governor");
+        }
         // A named recipient closes its governed Calendar before the original
         // outer marker selects the warning. Do not turn it into a scalar recipient.
         if (a.calendarSiteReference && b.kind === "scalar-unification" && b.calendarDay === "governed" &&

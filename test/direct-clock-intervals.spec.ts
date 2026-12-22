@@ -1176,3 +1176,59 @@ it.each([
     }
   }
 });
+
+
+describe("shared measured warning ownership across independent programs", () => {
+  const warning = "Do not take 1 tablet at 9 pm on Friday or take 2 tablets if dizzy.";
+  it.each(["7 tablets", "7 capsules"])("retains the warning without gating a distinct standing %s", amount => {
+    for (const order of orders("Take " + amount + " at 9 pm. " + warning)) {
+      const [row] = importCanonicalCourse(order).stages[0].administrations;
+      expect(row.amounts?.[0].quantity?.value).toBe(7);
+      expect(row.conditionTarget).toBeUndefined();
+      expect(row.syntax?.instructionGraph?.actions.map(action => [action.polarity, action.args.find(arg => arg.quantity)?.quantity?.value]))
+        .toEqual([["negate", 1], ["negate", 2]]);
+      const check = { ...query, evaluateCondition: () => { throw new Error("unrelated medication"); } };
+      expect(nextDueDoses(order, check)).toHaveLength(16);
+      expect(calculateTotalUnits({ dosage: order, ...check }).totalUnits).toBe(49);
+    }
+  });
+
+  it.each([["Then take 3 tablets at noon.", 3], ["Take 3 tablets at noon.", 3], ["Then take 1 tablet at noon.", 1]] as const)
+    ("keeps the prior shared warning off %s", (following, amount) => {
+      for (const order of orders("Take 1 tablet at 9 pm. " + warning + " " + following)) {
+        const rows = importCanonicalCourse(order).stages.reduce((all, stage) => all.concat(stage.administrations),
+          [] as ReturnType<typeof importCanonicalCourse>["stages"][number]["administrations"]);
+        expect(rows.map(row => row.amounts?.[0].quantity?.value)).toEqual([1, amount]);
+        expect(rows[0].conditionTarget).toMatchObject({
+          allocationUnresolved: true, condition: { kind: "not" },
+          members: [{ dose: { value: 1 }, timeOfDay: ["21:00:00"], excludedWeekdays: ["fri"] }, { dose: { value: 2 } }]
+        });
+        expect(rows[0].syntax?.instructionGraph?.actions.map(action => action.polarity)).toEqual(["negate", "negate"]);
+        expect(rows[1].conditionTarget).toBeUndefined();
+        expect(rows[1].syntax?.instructionGraph?.actions.some(action => action.polarity === "negate") ?? false).toBe(false);
+      }
+    });
+
+  it.each([
+    "Take 1 tablet at 9 pm. " + warning + " Take 3 tablets at 7 am. If fever, do not take 3 tablets between 6 am and 8 am on Tuesday or take 4 tablets.",
+    "รับประทาน 1 เม็ด เวลา 21:00. ห้ามรับประทาน 1 เม็ด เวลา 21:00 ในวันศุกร์ หรือรับประทาน 2 เม็ด ถ้าเวียนศีรษะ. " +
+      "รับประทาน 3 เม็ด เวลา 07:00. ห้ามรับประทาน 3 เม็ด ระหว่าง 06:00 ถึง 08:00 ในวันอังคาร หรือรับประทาน 4 เม็ด ถ้ามีไข้."
+  ])("retains two independent recipients of separate shared measured warnings: %s", source => {
+    expect(parseSig(source).meta.leftoverText).toBeUndefined();
+    for (const order of orders(source)) {
+      const rows = importCanonicalCourse(order).stages.reduce((all, stage) => all.concat(stage.administrations),
+        [] as ReturnType<typeof importCanonicalCourse>["stages"][number]["administrations"]);
+      expect(rows.map(row => row.amounts?.[0].quantity?.value)).toEqual([1, 3]);
+      expect(rows[0].conditionTarget).toMatchObject({ condition: { kind: "not" }, allocationUnresolved: true,
+        members: [{ dose: { value: 1 }, timeOfDay: ["21:00:00"], excludedWeekdays: ["fri"] }, { dose: { value: 2 } }] });
+      expect(rows[1].conditionTarget).toMatchObject({ condition: { kind: "not" }, allocationUnresolved: true,
+        members: [{ dose: { value: 3 }, clockWindow: { start: "06:00:00", end: "08:00:00" }, excludedWeekdays: ["tue"] },
+          { dose: { value: 4 } }] });
+      for (const row of rows)
+        expect(row.syntax?.instructionGraph?.actions.map(action => action.polarity)).toEqual(["negate", "negate"]);
+      expect(() => calculateTotalUnits({ dosage: order, ...query }))
+        .toThrow(expect.objectContaining({ code: "condition-allocation-unresolved" }));
+      expect(calculateTotalUnits({ dosage: order, ...query, evaluateCondition: () => true }).totalUnits).toBe(28);
+    }
+  });
+});

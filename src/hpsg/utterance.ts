@@ -4,7 +4,7 @@ import { literalPortKey } from "./port-key";
 import { closedOperand as closed, closedIndependentProcedure, closedLocalSiteQualifier, closedTimedCounselOperand, closedTimedReviewOnlyOperand, closedScope, closedScopeMarker, closedValence, closedWithholding } from "./operand-closure";
 import { retainSiteNominalWording } from "./argument-presentation";
 import {
-  preserveSelectedActionOrigin, selectedActionOrigin, selectedActionPredecessor
+  preserveSelectedActionOrigin, selectedActionDescendsFrom, selectedActionOrigin, selectedActionPredecessor
 } from "../action-origin";
 import { hasExactScheduleDuration } from "../schedule-duration";
 import { statedProcedurePhaseDuration } from "../instruction-phase-duration";
@@ -9271,6 +9271,30 @@ function independentTargetAdvice(adjunct: HpsgSynsem): boolean {
   return present;
 }
 
+/** The closed original measured disjunction owns a guard and several
+ * prescribed warning selectors. Concrete recipient selection and later
+ * scope extension must observe the same group, not just its first selector. */
+function guardedMeasuredClockAlternative(adjunct: HpsgSynsem):
+  readonly SelectedCalendarTarget[] | undefined {
+  const clinical = pendingConditionalTarget(adjunct), members = clinical?.conditionTarget?.members;
+  const frames = clinical?.withholding?.frames, edges = adjunct.valence.instructionCoordinations;
+  if (!members || members.length < 2 || !frames || frames.length !== members.length ||
+      edges?.length !== frames.length - 1 || !independentTargetAdvice(adjunct) ||
+      !members.some(target => target.excludedWeekdays?.length && (target.clockWindow || target.timeOfDay?.length))) return;
+  for (let i = 0; i < members.length; i++) {
+    const target = members[i], frame = frames[i], source = target.sourceActionRanges?.[0];
+    if (!target.dose || target.dose.value === undefined || !target.dose.unit || target.dose.range ||
+        target.dose.comparator || target.dose.defaulted || target.members || target.site || target.hasUnconsumedSource ||
+        !source || target.sourceActionRanges?.length !== 1 || source.start !== frame.span.start || source.end !== frame.span.end ||
+        frame.predicate.semanticClass !== "administration" || frame.modality || frame.polarity !== AdvicePolarity.Negate ||
+        !frame.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity === target.dose)) return;
+    const edge = edges[i];
+    if (edge && (edge.coordination !== "disjunction" || edge.implicit ||
+        !selectedActionDescendsFrom(frame, edge.left) || !selectedActionDescendsFrom(frames[i + 1], edge.right))) return;
+  }
+  return members;
+}
+
 /** Clinical target selection keeps its binding distinct from the actual
  * independently attached warning and its selected condition/source. */
 function conditionalTargetDaughter(
@@ -15107,6 +15131,29 @@ function extendSelectedScope(
     const actions = recipient.synsem.valence.instructionActions;
     const actionLinks = recipient.synsem.valence.instructionCoordinations;
     const scoped = scope.synsem.valence.instructionActions;
+    const alternatives = from === scope.from && to > scope.to && guardedMeasuredClockAlternative(scope.synsem);
+    const selected = recipient.synsem.cont.clinicalAdjunct?.conditionTarget;
+    const amount = recipient.synsem.head.dose?.actionBinding;
+    const selectedOwners = alternatives && actions?.length ? selectedActionOccurrences(actions) : undefined;
+    if (alternatives && selected?.allocationUnresolved && selected.members?.length === alternatives.length &&
+        amount && scoped?.length && selectedOwners && scoped.every(frame => selectedOwners.current(frame))) {
+      let independent = true;
+      for (let index = scope.to + 1; index <= to; index++) {
+        const member = members[index], dose = member.synsem.head.dose?.actionBinding;
+        const boundary = links.find(link => link.from === index - 1 && link.to === index);
+        if (!dose || dose.preparation || dose.argument === amount.argument ||
+            selectedActionOrigin(dose.administration ?? dose.frame) === selectedActionOrigin(amount.administration ?? amount.frame) ||
+            !boundary || boundary.condition || boundary.sourceRange.start < scope.sourceRange.end ||
+            boundary.sourceRange.end > dose.frame.span.start ||
+            !(boundary.kind === "independent" || boundary.kind === "sequence" && boundary.phaseBoundary && !boundary.implicit)) {
+          independent = false;
+          break;
+        }
+      }
+      // An actual new measured Program is not a recipient of the already
+      // attached signed disjunction, even when the outer link says Then.
+      if (independent) return scope;
+    }
     if (scoped?.length && actions?.length && selectedActionOccurrences(actions).current(scoped[0])) {
       const owner = measuredManipulationRecipient(adjunct, members, from, to);
       if (owner === scope.from) return scope;
@@ -21436,8 +21483,9 @@ function extendCore(
   // belongs to a standing order. Bind its open interval only on a unique
   // recipient, retaining disjoint directives as local warning text.
   let disjointAmounts = false;
-  if (conditionalTargets?.some(t => t.incompleteClockWindow) && conditionalTargets.length > 1 &&
-      conditionalTargets.every(t => t.dose) && measuredOwner === undefined) {
+  const measuredAlternative = conditionalTargets?.length && guardedMeasuredClockAlternative(adjunct.synsem);
+  if (conditionalTargets && (measuredAlternative || conditionalTargets.some(t => t.incompleteClockWindow)) &&
+      conditionalTargets.length > 1 && conditionalTargets.every(t => t.dose) && measuredOwner === undefined) {
     let certain = true, recipient: number | undefined;
     for (let i = domainStart; i <= domainEnd && certain; i++) {
       const item = value.members[i], dose = item.synsem.head.dose;
@@ -21447,6 +21495,9 @@ function extendCore(
       }
       for (const selector of conditionalTargets) {
         const match = sameScalarTargetDose(selector.dose!, dose);
+        // Two coded presentation forms are positively distinct. Other
+        // unconvertible or incomplete quantities are still unresolved.
+        if (match === undefined && measuredAlternative && distinctCountedForms(selector.dose!.unit, dose.unit)) continue;
         if (match === undefined || match && recipient !== undefined && recipient !== i) {
           certain = false;
           break;
