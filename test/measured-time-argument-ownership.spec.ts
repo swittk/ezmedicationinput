@@ -163,3 +163,28 @@ it.each(["at bedtime and in the morning", "at 08:00 and 20:00"])(
       expect(calculateTotalUnits({ dosage, ...query }).totalUnits).toBe(4);
     }
   }, 30000);
+
+it.each([
+  ["เวลา 08:00 และ 20:00", "ทุกวันจันทร์และวันพฤหัสบดี", ";"],
+  ["ก่อนนอนและตอนเช้า", "วันจันทร์และวันพฤหัสบดี", "."]
+])("keeps the earlier Thai weekday exclusion and both independently measured amounts with %s", (times, days, marker) => {
+  const p = parseSig("รับประทาน 1 เม็ด " + times + " " + days + " ยกเว้นวันจันทร์" +
+    marker + " รับประทาน 2 เม็ด ทุกวันศุกร์.", { locale: "th" });
+  expect(p.meta.leftoverText).toBeFalsy();
+  const from = "2027-01-04T00:00:00Z";
+  const query = { from, orderedAt: from, timeZone: "UTC", limit: 12, durationValue: 7,
+    durationUnit: FhirPeriodUnit.Day, eventClock: { MORN: "08:00", HS: "20:00" } };
+  for (const view of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course),
+    toFhirR5Dosages(p.fhirNext)]) {
+    const dosage = JSON.parse(JSON.stringify(view));
+    const rows = importCanonicalCourse(dosage).stages.flatMap(s => s.administrations);
+    expect(rows.map(r => [r.amounts?.[0]?.quantity?.value, r.schedule?.recurrence?.dayOfWeek])).toEqual([
+      [1, ["thu"]], [2, ["fri"]]
+    ]);
+    const due = nextDueDosesDetailed(dosage, query).filter(d => d.time < "2027-01-11");
+    expect(due.map(d => [d.time.slice(8, 16), d.administration.amounts?.[0]?.quantity?.value])).toEqual([
+      ["07T08:00", 1], ["07T20:00", 1], ["08T00:00", 2]
+    ]);
+    expect(calculateTotalUnits({ dosage, ...query }).totalUnits).toBe(4);
+  }
+});
