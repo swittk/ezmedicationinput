@@ -20610,6 +20610,66 @@ function groupedStandingSchedule(context: HpsgClauseContext, starts: LexicalBoun
   return result;
 }
 
+/** Carry the original standing calendar to the selected warning. An
+ * unmatched quantified target is still a complete signed condition, not
+ * a reason to discard the standing Amount or manufacture a position. */
+function contextualQuantifiedCalendar(context: HpsgClauseContext, starts: LexicalBoundaries,
+  start: number, at: number, end: number, opening: HpsgSign, mark?: HpsgSign) {
+  const holds = opening.synsem.valence.instructionWithholding;
+  const slot = opening.selectedScheduleDaughters?.length === 1 && opening.selectedScheduleDaughters[0];
+  const warning = holds?.length === 1 && holds[0];
+  if (!warning || warning.target.quantifier !== "both" || warning.adviceOnly ||
+      !slot || slot.role !== "administration-schedule" || slot.span.end !== opening.span.end ||
+      opening.span.end >= end) return;
+  const day = nominatedScheduleOperand(starts, slot, sign => sign.synsem.head.schedule?.dayOfWeek?.length === 1);
+  const local = day && registeredNativeDaughter(SELECTED_SCHEDULE_DAUGHTER_RULE, context, opening, day);
+  const localTarget = local?.synsem.cont.clinicalAdjunct?.conditionTarget;
+  if (!local || !localTarget || localTarget.quantifier !== warning.target.quantifier ||
+      !equalStructuredValues(localTarget.excludedWeekdays, day!.synsem.head.schedule?.dayOfWeek) ||
+      localTarget.condition || localTarget.allocationUnresolved ||
+      localTarget.sourceActionRanges?.length !== 1) return;
+  let scope: HpsgSign | undefined;
+  for (const { sign: guard } of starts[local.span.end] ?? []) {
+    const predicate = guard?.synsem.valence.instructionCondition;
+    if (!guard || guard.span.end !== end || !predicate?.clinicalCondition || !predicate.predicate ||
+        predicate.alternative || predicate.prnReading || !scopePredicateConstraint(guard)?.localPredicate) continue;
+    const closed = registeredNativeDaughter(UNIFY_ADJACENT, context, local, guard);
+    const selected = closed?.synsem.valence.instructionConditionAntecedents;
+    const adjunct = closed?.synsem.cont.clinicalAdjunct;
+    if (!closed || !adjunct?.condition || selected?.length !== 1 || selected[0].predicate !== predicate.predicate ||
+        !equalStructuredValues(adjunct.conditionTarget, localTarget) || selected[0].frames.length !== 1 ||
+        !selectedActionDescendsFrom(selected[0].frames[0], warning.frame) ||
+        closed.consumedTokenIndices.length !== end - opening.span.start || closed.warnings?.length) continue;
+    if (scope && !equalSynsemMeaning(scope.synsem, closed.synsem)) return;
+    scope ??= closed;
+  }
+  if (!scope) return;
+  // The same original bounded phase already selects the Method, Amount,
+  // Event and weekdays. Do not compare a shortened or reinterpreted host.
+  const host = measuredPhaseDomains({ ...context, limit: at }, starts, UTTERANCE_RULE, UNIFY_ADJACENT, start)?.product;
+  const schedule = host?.synsem.head.schedule, binding = host?.synsem.head.dose?.actionBinding;
+  const knownPositions = (schedule?.when?.length ?? 0) + (schedule?.timeOfDay?.length ?? 0);
+  if (!host || !binding || binding.preparation || host.span.start !== start || host.span.end !== at ||
+      host.synsem.cont.utterance || host.synsem.cont.clinicalAdjunct || host.synsem.valence.prn ||
+      !schedule?.dayOfWeek?.length || knownPositions !== 1 || schedule.frequency && schedule.frequency !== 1 ||
+      schedule.eventAlternatives?.length || !selectedDirectiveClosure(host).closed) return;
+  const right = mark ? registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, mark, scope) : scope;
+  const result = right && registeredNativeDaughter(UTTERANCE_RULE, context, host, right);
+  const group = result?.synsem.cont.utterance, row = group?.members[0]?.synsem;
+  const bound = row?.cont.clinicalAdjunct;
+  const condition = scope.synsem.cont.clinicalAdjunct!.condition;
+  const sourceGuard = scope.synsem.valence.instructionConditionAntecedents![0];
+  if (!result || !group || group.pending || group.members.length !== 1 || group.links.length ||
+      result.consumedTokenIndices.length !== end - start || result.warnings?.length ||
+      row?.head.dose?.actionBinding?.argument !== binding.argument ||
+      !equalStructuredValues(row?.head.schedule, schedule) ||
+      !equalStructuredValues(bound?.conditionTarget, { ...localTarget, condition, allocationUnresolved: true }) ||
+      bound?.excludedWeekdays?.length || bound?.excludedDates?.length || bound?.calendarDayCondition ||
+      !row?.valence.instructionConditionAntecedents?.some(selected => selected.predicate === sourceGuard.predicate &&
+        selected.frames.length === 1 && selectedActionDescendsFrom(selected.frames[0], warning.frame))) return;
+  return { result, warning };
+}
+
 /** A selected medication noun keeps its actually authored Calendar,
  * while negative necessity remains an undosed advisory Action. The
  * distinct original outer operations, not their similar words, select
@@ -20625,6 +20685,17 @@ function contextualNominalCalendar(context: HpsgClauseContext, starts: LexicalBo
   for (let at = nominal.span.end; at < end; at++) {
     const mark = sole(starts[at], sign => sign.type === "connector-sign" &&
       implicitSequenceDelimiter(sign) && !!sign.synsem.cont.coordinationMarker?.implicit);
+    const boundary = mark ?? sole(starts[at], terminalDelimiter);
+    for (const { sign: opening } of starts[boundary?.span.end ?? at] ?? []) {
+      if (!opening) continue;
+      const quantified = contextualQuantifiedCalendar(context, starts, start, at, end, opening, boundary);
+      if (quantified && (!verifyBoundary || groundedSentenceRegion(context, starts, start, end,
+          true, true, true, true, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+          { sign: quantified.result, receives: selectedLocalConnectives(quantified.result), boundHold: quantified.warning }))) {
+        if (proof && !equalSynsemMeaning(proof.synsem, quantified.result.synsem)) return;
+        proof ??= quantified.result;
+      }
+    }
     const openingRow = starts[mark?.span.end ?? at];
     for (const { sign: opening } of openingRow ?? []) {
       if (!opening || opening.span.end > end) continue;
@@ -20824,24 +20895,25 @@ function groundedContextualNominalCalendars(context: HpsgClauseContext, starts: 
   const cuts = authoredSentenceDelimiters(context, starts, false, true);
   if (!cuts?.length) return;
   const groups: HpsgSign[] = [];
-  let start = 0;
+  let start = 0, contextual = false, quantified = false, adjoining = false;
   for (let i = 0; i <= cuts.length; i++) {
     const edge = cuts[i];
     const end = edge?.span.start ?? terminal?.span.start ?? context.limit;
-    const local = contextualNominalCalendar(context, starts, start, end, true);
+    let local = contextualNominalCalendar(context, starts, start, end, true);
+    if (local) {
+      contextual = true;
+      const target = local.synsem.cont.clinicalAdjunct?.conditionTarget;
+      quantified ||= target?.quantifier === "both" && !!target.condition && !!target.allocationUnresolved;
+    } else if (groundedSentenceRegion(context, starts, start, end, true, true, true, true)) {
+      local = witnessedStandingHead(context, starts, start, end);
+      adjoining = true;
+    }
     if (!local) return;
     groups.push(local);
     if (!edge) break;
     start = edge.span.end;
   }
-  const root = joinIndependentOperands(groups.slice(), (left, i, right) => {
-    const marked = registeredNativeDaughter(UTTERANCE_RULE, context, cuts[i - 1], right);
-    return marked && registeredNativeDaughter(UTTERANCE_RULE, context, left, marked);
-  });
-  const result = root && terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, root, terminal) : root;
-  if (result?.span.start === 0 && result.span.end === context.limit &&
-      result.consumedTokenIndices.length === context.limit &&
-      retainsGroundedPrograms(result, groups, cuts, true, terminal)) return result;
+  return contextual && (!adjoining || quantified) ? foldGroundedSentencePrograms(context, groups, cuts, true, terminal) : undefined;
 }
 
 /** A mark is internal only after the actual standing and Clock/Day

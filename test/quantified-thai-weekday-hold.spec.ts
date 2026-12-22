@@ -6,6 +6,8 @@ import {
 
 const from = "2027-01-04T00:00:00Z";
 const schedule = "รับประทาน 1 เม็ด ตอนเช้าและก่อนนอน วันจันทร์และวันพฤหัสบดี ";
+const morningOnly = "รับประทาน 1 เม็ด ตอนเช้า วันจันทร์และวันพฤหัสบดี";
+const holdBothMonday = "งดยาทั้งสองมื้อวันจันทร์ถ้าเวียนศีรษะ";
 const week = { from, orderedAt: from, timeZone: "UTC", limit: 4, durationValue: 7,
   durationUnit: FhirPeriodUnit.Day, eventClock: { MORN: "07:15", HS: "22:00" } };
 function views(source: string) {
@@ -75,12 +77,51 @@ it("requires an actual two-position recipient on the selected weekday", () => {
   const review = expect.objectContaining({ code: "condition-allocation-unresolved" });
   for (const source of [
     schedule + "งดยาทั้งสองมื้อวันศุกร์ถ้าเวียนศีรษะ",
-    "รับประทาน 1 เม็ด ตอนเช้า วันจันทร์และวันพฤหัสบดี งดยาทั้งสองมื้อวันจันทร์ถ้าเวียนศีรษะ"
+    morningOnly + " " + holdBothMonday
   ]) {
     for (const dosage of views(source)) {
       expect(() => nextDueDoses(dosage, week)).toThrowError(review);
       expect(() => nextDueDosesDetailed(dosage, week)).toThrowError(review);
       expect(() => calculateTotalUnits({ ...week, dosage })).toThrowError(review);
     }
+  }
+});
+
+
+const notDizzy: NonNullable<Parameters<typeof nextDueDoses>[1]["evaluateCondition"]> =
+  condition => evaluateMedicationCondition(condition, { เวียนศีรษะ: false });
+
+it.each([" ", ". "])("retains the actual morning tablet and the unmatched quantified condition (%j)", delimiter => {
+  for (const dosage of views(morningOnly + delimiter + holdBothMonday)) {
+    const course = importCanonicalCourse(dosage);
+    const member = course.stages[0].administrations[0];
+    expect(member.amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+    expect(member.schedule?.recurrence).toMatchObject({ anchors: ["MORN"], dayOfWeek: ["mon", "thu"] });
+    expect(member.conditionTarget).toMatchObject({
+      quantifier: "both", excludedWeekdays: ["mon"], allocationUnresolved: true,
+      condition: { kind: "not", condition: { kind: "state", name: "เวียนศีรษะ" } }
+    });
+    const opts = { ...week, evaluateCondition: notDizzy };
+    const due = ["2027-01-04T07:15:00+00:00", "2027-01-07T07:15:00+00:00"];
+    expect(nextDueDoses(dosage, opts).filter(time => time < "2027-01-11")).toEqual(due);
+    expect(nextDueDosesDetailed(dosage, opts).filter(d => d.time < "2027-01-11").map(d => d.time)).toEqual(due);
+    expect(calculateTotalUnits({ ...opts, dosage }).totalUnits).toBe(2);
+    const dizzy = { ...week, evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+      evaluateMedicationCondition(condition, { เวียนศีรษะ: true }) };
+    const review = expect.objectContaining({ code: "condition-allocation-unresolved" });
+    expect(() => nextDueDoses(dosage, dizzy)).toThrowError(review);
+    expect(() => calculateTotalUnits({ ...dizzy, dosage })).toThrowError(review);
+  }
+});
+
+it("does not carry the unmatched condition into the following independently measured weekday amount", () => {
+  for (const dosage of views(morningOnly + " " + holdBothMonday + ". รับประทาน 3 เม็ด เวลา 18:00 วันศุกร์")) {
+    const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => row.amounts?.[0].quantity?.value)).toEqual([1, 3]);
+    expect(rows.map(row => row.conditionTarget?.quantifier)).toEqual(["both", undefined]);
+    const opts = { ...week, evaluateCondition: notDizzy };
+    const due = ["2027-01-04T07:15:00+00:00", "2027-01-07T07:15:00+00:00", "2027-01-08T18:00:00+00:00"];
+    expect(nextDueDoses(dosage, opts).filter(time => time < "2027-01-11")).toEqual(due);
+    expect(calculateTotalUnits({ ...opts, dosage }).totalUnits).toBe(5);
   }
 });
