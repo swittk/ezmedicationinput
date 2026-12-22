@@ -18177,15 +18177,24 @@ function groundedReapplicationPrograms(context: HpsgClauseContext, starts: Lexic
   if (!context.clinicalCache.explicitConjunction) return;
   const exterior = authoredSentenceDelimiters(context, starts, true, true) ?? [];
   const terminal = exterior[exterior.length - 1]?.span.end === context.limit ? exterior.pop() : undefined;
-  const members: HpsgSign[] = [];
-  let start = 0;
+  const operands: ClosedNativeScope[] = [];
+  let start = 0, repeated = false;
   for (let i = 0; i <= exterior.length; i++) {
     const end = exterior[i]?.span.start ?? terminal?.span.start ?? context.limit;
     if (end <= start) return;
-    const operand = groundedMeasuredReapplication(context, starts, start, end);
-    if (!operand) return;
-    members.push(operand);
+    const proof = groundedMeasuredReapplication(context, starts, start, end);
+    repeated ||= !!proof;
+    operands.push({ start, end, proof });
     start = exterior[i]?.span.end ?? end;
+  }
+  if (!repeated) return;
+  // A different independently measured member need not be a Reapply.
+  // Its original complete local proof enters the identical exterior fold.
+  const members: HpsgSign[] = [];
+  for (const { start, end, proof } of operands) {
+    const local = proof ?? localClockRestriction(context, starts, start, end);
+    if (!local) return;
+    members.push(local);
   }
   return foldGroundedSentencePrograms(context, members, exterior, true, terminal);
 }
