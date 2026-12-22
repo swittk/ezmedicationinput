@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseSig } from "../src/index";
+import { calculateTotalUnits, FhirPeriodUnit, nextDueDosesDetailed, parseSig, toFhirR5Dosages } from "../src/index";
 import { importCanonicalCourse } from "../src/adapters/canonical-course";
 
 describe("PR #16 deferred 0.3.3 native HPSG root-cause fixes", () => {
@@ -67,6 +67,26 @@ describe("PR #16 deferred 0.3.3 native HPSG root-cause fixes", () => {
     expect(bareFor.longText).toBe("Take 1 tablet orally once daily; Rinse mouth for 10 minutes.");
 
     const wait = parseSig("Take 1 tablet daily; wait 30 minutes before eating");
-    expect(wait.longText).toBe("Take 1 tablet orally once daily. Wait 30 minutes. Before eating.");
+    // A wait duration and its activity anchor describe one authored procedure,
+    // not two separate instructions or a medication timing offset.
+    const start = "2027-01-01T00:00:00Z";
+    const query = { from: start, orderedAt: start, timeZone: "UTC", limit: 4,
+      frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } }, durationValue: 2, durationUnit: FhirPeriodUnit.Day };
+    expect(wait.longText).toMatch(/wait (?:for )?30 minutes before eating/i);
+    for (const input of [wait.meta.canonical.course!, wait.fhir, wait.fhirNext, toFhirR5Dosages(wait.fhir, wait.course)]) {
+      const dosage = JSON.parse(JSON.stringify(input));
+      const rows = importCanonicalCourse(dosage).stages.flatMap(s => s.administrations);
+      const waits = rows.flatMap(r => r.syntax?.instructionGraph?.actions ?? []).filter(a => a.predicate.lemma === "wait");
+      expect(waits).toHaveLength(1);
+      expect(waits[0].args).toEqual(expect.arrayContaining([
+        expect.objectContaining({ role: "duration", quantity: { value: 30, unit: "min" } }),
+        expect.objectContaining({ role: "activity", relation: "before", text: "eating" })
+      ]));
+      expect(rows[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(rows[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(nextDueDosesDetailed(dosage, query).filter(d => d.time < "2027-01-03").map(d => d.time.slice(0, 16)))
+        .toEqual(["2027-01-01T08:00", "2027-01-02T08:00"]);
+      expect(calculateTotalUnits({ dosage, ...query })).toMatchObject({ totalUnits: 2, unit: "tab" });
+    }
   });
 });
