@@ -23591,8 +23591,19 @@ function groundedDependentIndicationCourse(context: HpsgClauseContext, starts: L
   if (!head || !repeat || !time || !need || !course) return;
   const terminal = sole(starts[context.limit - 1], sign => sign.span.end === context.limit && terminalDelimiter(sign));
   const end = terminal?.span.start ?? context.limit;
-  const edge = alignedSequenceLink(starts, course.span.end);
-  const sequel = edge && closedLocalProcedurePrefix(context, starts, edge.span.end, end, true);
+  const edge = alignedSequenceLink(starts, course.span.end) ?? sole(starts[course.span.end], sign =>
+    sign.type === "connector-sign" && !!sign.synsem.cont.coordinationMarker?.coordination &&
+    !sign.synsem.cont.coordinationMarker.implicit);
+  const relation = edge?.synsem.cont.instructionRelationMarkers?.[0];
+  const coordination = edge?.synsem.cont.coordinationMarker;
+  const signedSequel = edge && !coordination ? sole(starts[edge.span.end], sign => {
+    const a = sign.synsem.valence.instructionActions, d = sign.synsem.valence.instructionDirectives?.[0];
+    return sign.type === "instruction-sign" && sign.span.end === end && a?.length === 1 &&
+      a[0].polarity === AdvicePolarity.Negate && d?.frame === a[0] && !!d.explicit && !d.dependent &&
+      !a[0].modality && a[0].span.end === context.tokens[end - 1].sourceEnd &&
+      !sign.warnings?.length && selectedDirectiveClosure(sign).closed;
+  }) : undefined;
+  const sequel = edge && (closedLocalProcedurePrefix(context, starts, edge.span.end, end, true) ?? signedSequel);
   if (course.span.end !== end && (!edge || !sequel || sequel.synsem.head.dose || sequel.synsem.head.schedule ||
       sequel.synsem.valence.instructionActions?.length !== 1)) return;
   const U = (a?: HpsgSign, b?: HpsgSign) => a && b && registeredNativeDaughter(UNIFY_ADJACENT, context, a, b);
@@ -23611,7 +23622,11 @@ function groundedDependentIndicationCourse(context: HpsgClauseContext, starts: L
       dependent.synsem.head.dose !== basis.dose ||
       !equalStructuredValues(dependent.synsem.head.schedule, basis.schedule) || dependent.synsem.valence.prn ||
       dependent.synsem.cont.utterance) return;
-  const product = edge && sequel ? T(dependent, U(edge, sequel)) : dependent;
+  const after = edge && sequel && U(edge, sequel);
+  // A signed or coordinated procedural operand remains in the local
+  // Action program; an ordinary positive Then uses its Utterance port.
+  const localLink = coordination || sequel?.synsem.valence.instructionActions?.[0]?.polarity === AdvicePolarity.Negate;
+  const product = after ? (localLink ? U(dependent, after) : T(dependent, after)) : dependent;
   const root = terminal ? T(product, terminal) : product;
   const scopes = root?.synsem.cont.utterance, owner = scopes?.members[0]?.synsem ?? root?.synsem;
   if (root?.span.end !== context.limit || root.span.start !== 0 || root.consumedTokenIndices.length !== context.limit ||
@@ -23619,9 +23634,16 @@ function groundedDependentIndicationCourse(context: HpsgClauseContext, starts: L
       owner?.head.dose !== basis.dose || !equalStructuredValues(owner?.head.schedule, basis.schedule) ||
       owner?.valence.prn || owner?.valence.instructionActions?.length !== (sequel ? 3 : 2) ||
       owner.valence.instructionActions[1] !== selected) return;
-  if (sequel && !owner.cont.instructionRelations?.some(link =>
-      link.kind === AdviceRelation.Then && !link.implicit && link.from.action === selected && !!link.to.action &&
-      selectedActionOrigin(link.to.action) === selectedActionOrigin(sequel.synsem.valence.instructionActions![0]))) return;
+  if (sequel) {
+    const origin = sequel.synsem.valence.instructionActions![0], action = owner.valence.instructionActions[2];
+    if (!selectedActionDescendsFrom(action, origin) || action.polarity !== origin.polarity) return;
+    if (relation ? !owner.cont.instructionRelations?.some(link =>
+      link.kind === AdviceRelation.Then && !link.implicit && link.from.action === selected && link.to.action === action &&
+      equalStructuredValues(link.sourceRange, relation.sourceRange)) : !coordination ||
+      !owner.valence.instructionCoordinations?.some(link => link.coordination === coordination.coordination &&
+        !link.implicit && link.left === selected && link.right === action &&
+        equalStructuredValues(link.sourceRange, coordination.sourceRange))) return;
+  }
   return root;
 }
 

@@ -117,3 +117,31 @@ it("does not dispense an unlicensed indicated Repeat in either language", () => 
     expect(() => calculateTotalUnits({ ...query, dosage: input })).toThrowError(expect.objectContaining({ code: "timing-required" }));
   }
 });
+
+it("retains the authored conjunct, choice and prohibition after a dependent course", () => {
+  const beginning = lead + "repeat 2 tablets every 6 hours PRN for 3 days ";
+  for (const [text, coordination] of [["and", "conjunction"], ["or", "disjunction"]] as const) {
+    for (const input of views(beginning + text + " wash hands")) {
+      const course = importCanonicalCourse(input);
+      const graph = course.stages.flatMap(stage => stage.administrations).find(row =>
+        row.syntax?.instructionGraph?.actions?.some(action => action.predicate.semanticClass === "repeat"))?.syntax?.instructionGraph;
+      expect(graph?.actions?.map(action => action.predicate.lemma)).toEqual(["repeat", "wash"]);
+      expect(graph?.connectorSpans).toEqual(expect.arrayContaining([
+        expect.objectContaining({ text, coordination, actionEndpoints: { leftActionIndex: 0, rightActionIndex: 1 } })
+      ]));
+      expect(nextDueDoses(input, query)).toEqual([immediate]);
+      expect(() => calculateTotalUnits({ ...query, dosage: input })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+    }
+  }
+  for (const input of views(beginning + "then do not drive")) {
+    const course = importCanonicalCourse(input);
+    const graph = course.stages.flatMap(stage => stage.administrations).find(row =>
+      row.syntax?.instructionGraph?.actions?.some(action => action.predicate.semanticClass === "repeat"))?.syntax?.instructionGraph;
+    expect(graph?.actions?.[1]).toMatchObject({ predicate: { lemma: "drive" }, polarity: "negate" });
+    expect(graph?.relations).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: "then", fromActionIndex: 0, toActionIndex: 1, text: "then" })
+    ]));
+    expect(nextDueDoses(input, query)).toEqual([immediate]);
+    expect(() => calculateTotalUnits({ ...query, dosage: input })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+  }
+});
