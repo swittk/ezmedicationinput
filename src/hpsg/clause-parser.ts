@@ -5477,8 +5477,20 @@ function restrictedMeasuredProgram(context: HpsgClauseContext, starts: LexicalBo
       if (fronted) return;
       const times = clockTarget ? recipient?.synsem.head.schedule?.timeOfDay :
         procedure?.event.timing?.schedule.when ?? recipient?.synsem.head.schedule?.when;
-      if (!times || times.length < (local?.phase ? 1 : 2) || new Set(times).size !== times.length ||
-          times.filter(t => clockTarget ? clockTarget === t : target!.indexOf(t as EventTiming) >= 0).length !== 1) return;
+      if (!times || times.length < (local?.phase ? 1 : 2) || new Set(times).size !== times.length) return;
+      const matches = times.filter(t => clockTarget ? clockTarget === t : target!.indexOf(t as EventTiming) >= 0).length;
+      if (!matches) return;
+      if (matches !== 1) {
+        // One named weekday restriction can cover more than one position
+        // of its original measured conjunctive Event. The same registered
+        // receiver must preserve and verify each selected position below.
+        const source = recipient?.synsem, binding = source?.head.dose?.actionBinding;
+        const event = source?.cont.eventSelections?.[0], days = source?.head.schedule?.dayOfWeek, held = actual.weekdays;
+        if (actual.guard || clockTarget || procedure || !day || !binding || binding.preparation ||
+            !event?.owner || event.coordination !== "conjunction" || source?.cont.eventSelections?.length !== 1 ||
+            selectedActionOrigin(event.owner) !== selectedActionOrigin(binding.frame) ||
+            !held || !days?.some(value => held.indexOf(value) >= 0)) return;
+      }
     }
   } else if (weekdayGuard) {
     const scope = { ...context, limit: cut };
