@@ -90,7 +90,7 @@ import { selectClauseDurationValence, elapsedComplement, ownedUnmeasuredRuntime,
 import { eventTimingExpressionAt } from "../event-timing-expression";
 import { HpsgGrammar, lexicalSign, HpsgLexicalRule, HpsgNativePhraseRule, HpsgDaughterJoin, HpsgDaughterRelation, HpsgSign, HpsgSynsem, HpsgInstructionManner, HpsgTemporalValence, ProhibitionSlot } from "./signature";
 import { combineSignFeatureStructures, signFeatureStructure, synsemFeatureStructure } from "./feature-structure";
-import { governedCalendarArguments, measuredPendingWindow, selectsHoldCalendar, independentActionPayload, retainsPreposedAdministrationClock, durationProcedure, procedureRecurrence, selectsProcedureSiteArgument, independentNominalDirective, independentProcedureNominal, nativeMarkerSource, leadingIndependentActionSource, unificationDaughterPorts, qualifiesDaypartEvent, procedureOwnsScopedHead, selectedAdviceCadenceSource, combineSigns, selectedGovernedMaterialPair, detachedProcedureActivity, incompatibleProcedureSites, generalConstructionDaughter, selectedDirectiveClosure, selectedBareWithholdingTime, selectedSignedNominalCalendar, selectedNegativeNecessityCalendar, fixedCoordinationSource, measuredIndicationRelation, selectedCourseEndResult } from "./unification";
+import { governedCalendarArguments, measuredIndication, measuredPendingWindow, selectsHoldCalendar, independentActionPayload, retainsPreposedAdministrationClock, durationProcedure, procedureRecurrence, selectsProcedureSiteArgument, independentNominalDirective, independentProcedureNominal, nativeMarkerSource, leadingIndependentActionSource, unificationDaughterPorts, qualifiesDaypartEvent, procedureOwnsScopedHead, selectedAdviceCadenceSource, combineSigns, selectedGovernedMaterialPair, detachedProcedureActivity, incompatibleProcedureSites, generalConstructionDaughter, selectedDirectiveClosure, selectedBareWithholdingTime, selectedSignedNominalCalendar, selectedNegativeNecessityCalendar, fixedCoordinationSource, measuredIndicationRelation, selectedCourseEndResult } from "./unification";
 import { selectHpsgConstruction, constructionDaughterJoin, generalEventOperandClosed } from "./constructions";
 import {
   compactIntervalRule,
@@ -20926,6 +20926,86 @@ function groundedOrderedSignedMealProgram(context: HpsgClauseContext, starts: Le
   return joined;
 }
 
+/** A real authored OR after a sentence delimiter can select a
+ * complete independently guarded Amount. The prior Amount and the
+ * guard must already have their own original native receivers. */
+function closedHardMarkedMeasuredAlternative(context: HpsgClauseContext, starts: LexicalBoundaries,
+  start: number, end: number, hard: HpsgSign, choice: HpsgSign) {
+  const scalar = (at: number, stop: number) => {
+    const method = sole(starts[at], s => s.type === "method-sign" && s.synsem.head.method?.headClass === "administration");
+    const frame = method?.synsem.valence.instructionActions?.[0];
+    const nominal = frame && selectedMeasure(starts, at, frame);
+    if (!method || !nominal || !frame || nominal.span.end >= stop) return;
+    // The registered selected Amount accompanies this specific Method.
+    // The general adjacent quantity projection is not the guard carrier.
+    const dose = registeredNativeDaughter(SELECTED_AMOUNT_DAUGHTER_RULE, context, method, nominal);
+    const body = dose && completeLocalSchedule(context, starts, dose, stop), head = body?.synsem.head;
+    if (!body || body.span.end !== stop || body.synsem.valence.prn || body.synsem.cont.utterance ||
+        body.synsem.valence.instructionConditionAntecedents?.length || body.synsem.cont.clinicalAdjunct ||
+        !head?.dose?.actionBinding || head.dose.attachmentClass === "procedure" || head.dose.actionBinding.preparation ||
+        !head.schedule || head.dose.actionBinding.argument !== nominal.synsem.head.dose?.actionBinding?.argument ||
+        selectedActionOrigin(head.dose.actionBinding.frame) !== selectedActionOrigin(frame)) return;
+    return body;
+  };
+  const first = scalar(start, hard.span.start);
+  if (!first) return;
+  const at = choice.span.end;
+  let selected: HpsgSign | undefined;
+  for (const { sign: predicate } of starts[at] ?? []) {
+    const original = predicate?.synsem.valence.instructionCondition;
+    if (!predicate || predicate.type !== "medication-guard-phrase" || !original?.predicate ||
+        original.relation !== AdviceRelation.If || original.alternative || original.restrictive ||
+        original.clinicalGuard || !original.prnReading?.conditional ||
+        original.sourceStart !== predicate.tokens[0].sourceStart) continue;
+    const comma = sole(starts[predicate.span.end], implicitCoordinationDelimiter);
+    const source = comma ? registeredNativeDaughter(UNIFY_ADJACENT, context, predicate, comma) : predicate;
+    const second = source && scalar(source.span.end, end);
+    const guarded = source && second && registeredNativeDaughter(UNIFY_ADJACENT, context, source, second);
+    const local = guarded && measuredIndication(guarded.synsem);
+    if (!guarded || !second || !local || local.predicate !== original.predicate ||
+        local.sourceStart !== original.sourceStart || local.targetStart < original.sourceEnd ||
+        guarded.synsem.head.dose?.actionBinding?.argument !== second.synsem.head.dose?.actionBinding?.argument ||
+        !equalStructuredValues(guarded.synsem.head.schedule, second.synsem.head.schedule)) continue;
+    const pending = registeredNativeDaughter(UTTERANCE_RULE, context, choice, guarded);
+    const marked = pending && registeredNativeDaughter(UTTERANCE_RULE, context, hard, pending);
+    const root = marked && registeredNativeDaughter(UTTERANCE_RULE, context, first, marked);
+    const actual = root?.synsem.cont.utterance, [left, right] = actual?.members ?? [];
+    const link = actual?.links[0], range = choice.synsem.cont.coordinationMarker?.sourceRange;
+    if (!root || root.span.start !== start || root.span.end !== end || root.consumedTokenIndices.length !== end - start ||
+        root.warnings?.length || actual?.pending || actual?.members.length !== 2 || actual.links.length !== 1 ||
+        actual.adjuncts?.length || link?.kind !== "alternative" || link.condition ||
+        !equalStructuredValues(link.sourceRange, range) || link.from !== 0 || link.to !== 1 ||
+        !left?.choice || !right?.choice || left.choice.groupId !== right.choice.groupId ||
+        left.choice.branchId === right.choice.branchId ||
+        !equalSynsemMeaning(left.synsem, first.synsem) || !equalSynsemMeaning(right.synsem, guarded.synsem) ||
+        measuredIndication(right.synsem) !== local) continue;
+    if (selected && !equalSynsemMeaning(selected.synsem, root.synsem)) return;
+    if (!selected || selected.score < root.score) selected = root;
+  }
+  return selected;
+}
+
+function groundedHardMarkedMeasuredAlternatives(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  if (starts[0]?.[0]?.sign?.synsem.head.method?.headClass !== "administration" ||
+      !starts.some(row => row?.some(({ sign }) => authoredSignedCadenceMarker(sign)))) return;
+  const terminal = sole(starts[context.limit - 1], sign => sign.span.end === context.limit && terminalDelimiter(sign));
+  const marks = authoredSentenceDelimiters(context, starts, false, true, true);
+  if (!marks?.length) return;
+  const programs: HpsgSign[] = [], exterior: HpsgSign[] = [];
+  let start = 0;
+  for (let i = 0; i < marks.length; i += 2) {
+    const hard = marks[i], after = marks[i + 1];
+    const choice = terminalDelimiter(hard) && sole(starts[hard.span.end], authoredSignedCadenceMarker);
+    if (!choice) return;
+    const end = after?.span.start ?? terminal?.span.start ?? context.limit;
+    const stage = closedHardMarkedMeasuredAlternative(context, starts, start, end, hard, choice);
+    if (!stage) return;
+    programs.push(stage);
+    if (after) { exterior.push(after); start = after.span.end; }
+  }
+  return foldGroundedSentencePrograms(context, programs, exterior, true, terminal);
+}
+
 function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const orderedMeal = groundedOrderedSignedMealProgram(context, starts);
   if (orderedMeal) return orderedMeal;
@@ -20935,6 +21015,8 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
   if (clockedChoices) return clockedChoices;
   const signedTemporalAdvice = groundedSharedSignedTemporalAdvice(context, starts);
   if (signedTemporalAdvice) return signedTemporalAdvice;
+  const alternative = groundedHardMarkedMeasuredAlternatives(context, starts);
+  if (alternative) return alternative;
   const clockRestrictions = groundedClockRestrictions(context, starts);
   if (clockRestrictions) return clockRestrictions;
   const window = groundedStandingWindows(context, starts);
