@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import {
-  AdviceArgumentRole, FhirPeriodUnit, importCanonicalCourse, nextDueDoses,
+  AdviceArgumentRole, calculateTotalUnits, FhirPeriodUnit, importCanonicalCourse, nextDueDoses,
   parseSig, toFhirR5Dosages, type ParseOptions
 } from "../src";
 
@@ -47,5 +47,52 @@ it("retains both independent unmeasured procedures, with different local cadence
     expect(rows.map(row => row.syntax?.instructionGraph?.actions[0].predicate.lemma)).toEqual(["wash", "clean"]);
     expect(rows.map(row => row.schedule?.recurrence?.frequency)).toEqual([1, 2]);
     for (const row of rows) expect(row.syntax?.instructionGraph?.primaryOwnership?.instructionOnly).toBe(true);
+  }
+});
+
+it.each([
+  ["Wash your hands. Take 1 tablet at noon.", "your hands"],
+  ["ล้างมือ. กิน 1 เม็ดตอนเที่ยง", "มือ"]
+])("retains a quantity-free anatomical instruction beside measurable supply: %s", (text, site) => {
+  for (const dosage of views(text)) {
+    const [procedure, medicine] = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+    expect(procedure.schedule).toBeUndefined();
+    expect(procedure.amounts?.length ?? 0).toBe(0);
+    expect(procedure.syntax?.instructionGraph?.primaryOwnership).toEqual({ instructionOnly: true });
+    expect(procedure.syntax?.instructionGraph?.actions).toMatchObject([
+      { predicate: { lemma: "wash" }, args: [{ role: AdviceArgumentRole.Site, text: site }] }
+    ]);
+    expect(medicine.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(nextDueDoses(dosage, query)).toEqual([
+      "2027-01-01T12:00:00+00:00", "2027-01-02T12:00:00+00:00", "2027-01-03T12:00:00+00:00"
+    ]);
+    expect(calculateTotalUnits({ ...query, dosage })).toMatchObject({ totalUnits: 7, unit: "tab" });
+  }
+});
+
+it("does not use quantity-free procedural ownership to clear an unresolved medication", () => {
+  for (const dosage of views("Wash your hands. Take Zorbix at 18:00.")) {
+    const [procedure, medicine] = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+    expect(procedure.syntax?.instructionGraph?.primaryOwnership?.instructionOnly).toBe(true);
+    expect(medicine.syntax?.instructionGraph?.primaryOwnership?.instructionOnly).toBeUndefined();
+    const action = medicine.syntax?.instructionGraph?.actions[0];
+    expect(action?.predicate.lemma).toBe("take");
+    expect(action?.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Object, text: "Zorbix" }));
+    expect(nextDueDoses(dosage, query)).toEqual([]);
+    expect(() => calculateTotalUnits({ ...query, dosage })).toThrow(
+      expect.objectContaining({ code: "timing-required" }));
+  }
+});
+
+it("skips only the undosed procedure when the independent topical amount is real", () => {
+  for (const dosage of views("Wash your hands. Apply 1 mL to the left arm at 08:00.")) {
+    const [procedure, topical] = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+    expect(procedure.syntax?.instructionGraph?.primaryOwnership?.instructionOnly).toBe(true);
+    expect(topical.syntax?.instructionGraph?.primaryOwnership?.instructionOnly).toBeUndefined();
+    expect(topical.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "mL" });
+    expect(nextDueDoses(dosage, query)).toEqual([
+      "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00", "2027-01-03T08:00:00+00:00"
+    ]);
+    expect(calculateTotalUnits({ ...query, dosage })).toMatchObject({ totalUnits: 7, unit: "mL" });
   }
 });

@@ -1326,7 +1326,8 @@ function finalizeInstructionGraph(
   // the wire reader from a display, or inferred from a missing Amount.
   // Publish the positive source ownership while the registered grammar
   // and selected Actions are still present.
-  const scheduledSite = selection.coordinationValence?.site?.actionOwner;
+  const selectedSite = selection.coordinationValence?.site;
+  const scheduledSite = selectedSite?.actionOwner;
   if (!binding && !primaryAdministrationSpan && !clause.method && !clause.route && !clause.dose &&
       clause.schedule && !graph.opaqueSpans?.length && graph.actions.length === 1 && administrationOrigin &&
       scheduledSite && selectedActionOrigin(scheduledSite) === administrationOrigin &&
@@ -1348,7 +1349,15 @@ function finalizeInstructionGraph(
       const observation = definition.semanticClass === "observe" && !definition.primaryAdministrationHead &&
         !definition.administrationMethod;
       const site = action.args[0]?.role === AdviceArgumentRole.Site;
-      let ownsQualifier = false;
+      // A selected, complete anatomical object can close a genuinely
+      // quantity-free procedure without a relative time or indication.
+      const ownsUnscheduledSite = graph.actions.length === 1 && !selection.unresolvedFollowUpDose &&
+        action.force === AdviceForce.Sequence && !definition.definesDose &&
+        selectedSite?.source === "text" && selectedSite.attachmentClass === "procedure" &&
+        !!selectedSite.coding?.code && !!selectedSite.actionOwner &&
+        selectedActionOrigin(selectedSite.actionOwner) === selectedActionOrigin(action) &&
+        action.args[0]?.role === AdviceArgumentRole.Site && selectsCompleteSite(action, selectedSite);
+      let ownsQualifier = ownsUnscheduledSite;
       for (const argument of action.args) {
         // A procedure-only Method cannot decide what an unresolved Amount measures.
         if (argument.role === AdviceArgumentRole.Amount) {
