@@ -162,7 +162,7 @@ import { containingRanges, exactSourceTokenIndex } from "./source-ranges";
 import { wholeMedicationNominal, sameWithholdingSource, selectedWithholdingClockGroup, emptyNegativeWithholding, WithholdingSources, withholdingCalendarOccurrence, retainsWithholdingCalendarOwner } from "./withholding-source";
 import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
 import { selectedUnitPeriod } from "./quantity-lexicon";
-import { type AdviceArgument, AdviceArgumentRole, AdviceForce, type AdviceFrame, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, type TextRange } from "../types";
+import { type AdviceArgument, AdviceArgumentRole, AdviceForce, type AdviceFrame, AdviceModality, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, type TextRange } from "../types";
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
 import { eventCalendarTargetMatches, indexedAdministrationPair, independentlyPositionedMeasuredPair, continuedMeasureSource, localWeekdayReference, displacedEventConflict, closedPositionNeeds,
   completeLocalUtterance, indicatedAdministrationHead, indicatedLimit, postposedLimitObservation, closedScopedInstruction, terminalInstructionBody, independentInstructionOperand, regimenAdjustmentObservation, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner, refinesClosedScheduleEvidence,
@@ -16272,15 +16272,14 @@ function groundedSentenceBoundaries(
   context: HpsgClauseContext, starts: LexicalBoundaries, proveSplitHead: boolean | IndependentSentenceTrial, requireIndependentSupport = false,
   selectedMarks?: readonly HpsgSign[], retainPhaseDependencies = false,
   observeOperand?: (actual: HpsgSign, ownedLocalScope?: true) => void
-): number[] | undefined {
+): readonly HpsgSign[] | undefined {
   const { limit } = context;
   const marks = selectedMarks ?? authoredSentenceDelimiters(context, starts, false, requireIndependentSupport,
     false, undefined, undefined, observeOperand && !retainPhaseDependencies ? (start, at) =>
       !!frontedRateEvent(context, starts, start, at) || !!frontedRateEvent(context, starts, at + 1) ||
-      !!measuredRuntimeMember(context, starts, start, at) || !!measuredRuntimeMember(context, starts, at + 1, limit) : undefined);
+      !!measuredRuntimeMember(context, starts, start, at) || !!measuredRuntimeMember(context, starts, at + 1, limit) ||
+      !!measuredRecommendationMember(context, starts, start, at) || !!measuredRecommendationMember(context, starts, at + 1, limit) : undefined);
   if (!marks) return;
-  const boundaries: number[] = [];
-  for (const mark of marks) boundaries.push(mark.span.start);
   let runtimeScopes: Map<number, HpsgSign> | undefined;
   if (observeOperand && marks.length && !retainPhaseDependencies) {
     let start = 0;
@@ -16290,8 +16289,8 @@ function groundedSentenceBoundaries(
       start = marks[k]?.span.end ?? limit;
     }
   }
-  for (let k = 0; k <= boundaries.length; k++) {
-    const start = k ? marks[k - 1].span.end : 0, end = boundaries[k] ?? limit;
+  for (let k = 0; k <= marks.length; k++) {
+    const start = k ? marks[k - 1].span.end : 0, end = marks[k]?.span.start ?? limit;
     // A closed original Event can prove a whole operand even when its
     // nested Material or unresolved Time has no independent scope receipt.
     if (observeOperand && marks.length && !retainPhaseDependencies) {
@@ -16310,7 +16309,7 @@ function groundedSentenceBoundaries(
         observeOperand(independentRuntimeReading(rate), true);
         continue;
       }
-      const advice = groundedResultActivityProgram(context, starts, start, end) ?? runtimeScopes?.get(start) ??
+      const advice = groundedResultActivityProgram(context, starts, start, end) ?? measuredRecommendationMember(context, starts, start, end) ?? runtimeScopes?.get(start) ??
         (runtimeScopes && measuredRuntimeMember(context, starts, start, end, true));
       if (advice) {
         const closed = durationBoundRateOwner(advice) ? independentRuntimeReading(advice) : advice;
@@ -16322,7 +16321,9 @@ function groundedSentenceBoundaries(
         !!selectedMarks, retainPhaseDependencies, observeOperand)) return;
   }
   if (typeof proveSplitHead === "object" && proveSplitHead.usedBoundAdvice && proveSplitHead.exteriorPhase) return;
-  return boundaries;
+  // Preserve the registered marker itself; a longer instruction can start
+  // at the same token and cannot be substituted in the exterior join.
+  return marks;
 }
 
 /** Native Method and Amount can be nonadjacent when the original Action
@@ -17032,6 +17033,85 @@ function routedRuntimeMember(context: HpsgClauseContext, starts: LexicalBoundari
   if (joined && joined.consumedTokenIndices.length === stop - method.span.start && !joined.warnings?.length &&
       joined.synsem.head.route === route.synsem.head.route && joined.synsem.head.dose === rate.synsem.head.dose &&
       durationBoundRateOwner(joined) === method.synsem.valence.instructionActions![0]) return joined;
+}
+
+function matchesRecommendationEvent(joined: HpsgSign, method: HpsgSign,
+  selected: NonNullable<ReturnType<typeof selectedRecommendationEvent>>) {
+  const event = joined.synsem.cont.eventSelections?.[0];
+  return joined.synsem.head.method === method.synsem.head.method && joined.synsem.cont.eventSelections?.length === 1 &&
+    event?.representation === "schedule" && event.source === selected.event.source && !!event.owner &&
+    selectedActionDescendsFrom(event.owner, selected.owner);
+}
+
+/** Independent sentences can receive the already licensed recommendation
+ * only with its own Event, measured cadence and predicate intact. Check
+ * the original deductions, not the position of the Method or guard. */
+function measuredRecommendationMember(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number) {
+  const terminal = end === context.limit && sole(starts[end - 1], s => s.span.end === end && terminalDelimiter(s));
+  const stop = terminal ? terminal.span.start : end;
+  const join = (left: HpsgSign, right: HpsgSign) =>
+    registeredNativeDaughter(UNIFY_ADJACENT, context, left, right);
+  const parts: HpsgSign[] = [];
+  let argument: ReturnType<typeof selectedRecommendationEvent>, guarded: HpsgSign | undefined,
+    measured: HpsgSign | undefined, timed: HpsgSign | undefined, frequency: HpsgSign | undefined;
+  for (let at = start; at < stop && parts.length < 3;) {
+    let part: HpsgSign | undefined;
+    const method = !argument && sole(starts[at], s => s.type === "head-marker-phrase" &&
+      s.synsem.head.method?.headClass === "administration" && s.synsem.valence.instructionActions?.[0]?.modality === AdviceModality.Should);
+    if (method) {
+      const time = sole(starts[method.span.end], s => !!selectedRecommendationEvent(method, s));
+      if (!time || time.span.end > stop) return;
+      argument = selectedRecommendationEvent(method, time);
+      timed = join(method, time);
+      if (!argument || !timed || !matchesRecommendationEvent(timed, method, argument)) return;
+      part = timed;
+    }
+    const guard = !guarded && sole(starts[at], s => s.type === "medication-guard-phrase" &&
+      !!s.synsem.valence.instructionCondition?.prnReading?.enabled &&
+      s.synsem.valence.instructionCondition.sourceStart === s.tokens[0].sourceStart &&
+      s.synsem.valence.instructionCondition.sourceEnd === s.tokens[s.tokens.length - 1].sourceEnd);
+    if (guard) { if (part) return; guarded = part = guard; }
+    if (!measured) {
+      const cadence = sole(starts[at], s => s.type === "schedule-sign" && !!s.synsem.head.schedule?.frequency &&
+        !!s.synsem.head.schedule.period && !!s.synsem.head.schedule.periodUnit && !s.synsem.head.method);
+      const amount = cadence && sole(starts[cadence.span.end], s => s.type === "dose-sign" && !!s.synsem.head.dose?.unit &&
+        s.synsem.head.dose.value !== undefined && !s.synsem.head.dose.actionBinding && !s.synsem.head.dose.unresolvedAmount &&
+        !s.synsem.head.dose.defaulted && !s.synsem.head.dose.attachmentClass);
+      if (cadence && amount && amount.span.end <= stop) {
+        if (part) return;
+        measured = amount;
+        frequency = cadence;
+        part = join(cadence, amount);
+      }
+    }
+    if (!part || part.span.end > stop) return;
+    parts.push(part); at = part.span.end;
+  }
+  if (!timed || !argument || !guarded || !measured || !frequency || parts.length !== 3 || parts[2].span.end !== stop) return;
+  const guard = guarded.synsem.valence.instructionCondition!;
+  const cadence = frequency.synsem.head.schedule!;
+  const [first, middle, last] = parts;
+  const qualifies = (root?: HpsgSign) => {
+    if (!root || root.consumedTokenIndices.length !== stop - start || root.warnings?.length) return false;
+    const s = root.synsem, scope = s.valence.instructionConditionAntecedents, e = s.cont.eventSelections;
+    return !s.cont.utterance && s.head.dose === measured.synsem.head.dose && s.head.method === timed.synsem.head.method &&
+      s.head.schedule?.frequency === cadence.frequency && s.head.schedule?.period === cadence.period &&
+      s.head.schedule?.periodUnit === cadence.periodUnit &&
+      equalStructuredValues(s.head.schedule?.when, timed.synsem.head.schedule?.when) &&
+      e?.length === 1 && e[0].source === argument.event.source && !!e[0].owner &&
+      selectedActionDescendsFrom(e[0].owner, argument.owner) &&
+      scope?.length === 1 && scope[0].predicate === guard.predicate && scope[0].frames.length === 1 &&
+      selectedActionDescendsFrom(scope[0].frames[0], argument.owner) &&
+      s.valence.prn?.enabled && equalStructuredValues(s.valence.prn.sourceRange, guard.prnReading?.sourceRange);
+  };
+  const pair = join(middle, last), right = pair && join(first, pair);
+  let selected = right;
+  if (!qualifies(right)) {
+    const prefix = join(first, middle);
+    selected = prefix && join(prefix, last);
+    if (!qualifies(selected)) return;
+  }
+  return terminal && selected ? registeredNativeDaughter(UTTERANCE_RULE, context, selected, terminal) : selected;
 }
 
 /** A postposed Method can own an elapsed argument while the preceding
@@ -24200,15 +24280,14 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
       starts[0]?.some(({ sign }) => sign?.synsem.head.method?.headClass === "administration" &&
         sign.synsem.valence.instructionActions?.some(a => a.args.some(arg => arg.role === AdviceArgumentRole.Time &&
           arg.relation === AdviceRelation.On)))) ? authoredSentenceDelimiters(context, starts, false, true) : undefined;
-  if (!boundaries && !referred && !calendar) return;
-  const sourceMarkers = referred || calendar;
-  const stops = boundaries ?? (sourceMarkers ? sourceMarkers.map(sign => sign.span.start) : []);
+  const sourceMarkers = boundaries ?? (referred || calendar);
+  if (!sourceMarkers) return;
   const { limit } = context;
   const groups: HpsgSign[] = [], markers: HpsgSign[] = [];
   let start = 0, selectedCalendar = !boundaries && !!calendar;
   let enclosedProducts = 0, ownedLocalEvent = false;
-  for (let i = 0; i <= stops.length; i++) {
-    const end = stops[i] ?? limit;
+  for (let i = 0; i <= sourceMarkers.length; i++) {
+    const marker = sourceMarkers[i], end = marker?.span.start ?? limit;
     const observed = operands?.get(start);
     const observedScope = observed?.synsem.cont.utterance?.members[0]?.synsem ?? observed?.synsem;
     const prepared = observed?.span.end === end &&
@@ -24276,8 +24355,7 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
           !localBinding || !previousTimeOfAmount(localBinding.argument)) return;
     }
     groups.push(local);
-    if (i < stops.length) markers.push(!boundaries && sourceMarkers ? sourceMarkers[i] : starts[end]![0].sign!);
-    start = end + 1;
+    if (marker) { markers.push(marker); start = marker.span.end; }
   }
   const joined = joinIndependentOperands(referred || selectedCalendar || enclosedProducts || ownedLocalEvent ? groups.slice() : groups, (left, i, right) => {
     const pending = registeredNativeDaughter(UTTERANCE_RULE, context, markers[i - 1], right);
@@ -30168,7 +30246,8 @@ function groundedSentenceCoverage(context: HpsgClauseContext, starts: LexicalBou
   const suffix = new Uint8Array(limit + 1);
   const splits: number[][] = [];
   let start = 0;
-  for (const end of boundaries) {
+  for (const mark of boundaries) {
+    const end = mark.span.start;
     suffix[start] = suffix[end] = 1;
     localEnd.fill(end + 1, start, end + 1);
     splits[start] = [end, end + 1];
@@ -38883,11 +38962,7 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
       const recommended = selectedRecommendationEvent(left, right);
       if (recommended) {
         const joined = registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
-        const event = joined?.synsem.cont.eventSelections?.[0];
-        if (joined && joined.synsem.head.method === left.synsem.head.method &&
-            joined.synsem.cont.eventSelections?.length === 1 && event?.representation === "schedule" &&
-            event.source === recommended.event.source && event.owner && selectedActionDescendsFrom(event.owner, recommended.owner))
-          return joined;
+        if (joined && matchesRecommendationEvent(joined, left, recommended)) return joined;
       }
       const eventCourse = ownsAdjacentGroupedEventCourse(left, right);
       if (eventCourse) {
