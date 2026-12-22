@@ -9489,6 +9489,9 @@ export const enum RepeatFields {
 
 const measuredRepeatAntecedent = RepeatFields.Head | RepeatFields.Antecedent | RepeatFields.MeasuredObject;
 const bareModalAlternativeHead = RepeatFields.Head | RepeatFields.ModalCadence | RepeatFields.LeadingChoice | RepeatFields.Bare;
+const bareIntervalChoicePeer = RepeatFields.Head | RepeatFields.Bare | RepeatFields.Marked | RepeatFields.FollowingChoice;
+const leadingNominalIntervalChoice = RepeatFields.Head | RepeatFields.MeasuredObject | RepeatFields.ScalarNominal |
+  RepeatFields.LeadingChoice | RepeatFields.Need | RepeatFields.Cadence;
 const repeatCadenceAndOffset = RepeatFields.Cadence | RepeatFields.Elapsed;
 const repeatCourseWindow = RepeatFields.Origin | RepeatFields.Course;
 const indicatedRepeatTiming = RepeatFields.Cadence | repeatCourseWindow;
@@ -10064,6 +10067,17 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
       false, false, false, false, receiver.clause, 1, receiver.owned + predicate.owned, false, receiver.sourceWidth + predicate.sourceWidth, false),
       (receiver.repeatSlots & ~RepeatFields.OpenAmount) | RepeatFields.Need));
   }
+  if (a.kind === "scalar-unification" && a.signedAlternative === "connector" &&
+      b.kind === "scalar-unification" && b.repeatSlots === (RepeatFields.Head | RepeatFields.Bare) &&
+      !b.schedule && !b.prn && b.members === 1 && rightEnd < context.limit) {
+    const cadenceEnd = closedCadenceNominalEnd(context, rightEnd);
+    if (cadenceEnd === context.limit ||
+        cadenceEnd === context.limit - 1 && afterSentenceBoundary(context, context.limit)) {
+      // Keep the original OR-marked Action open for its own following cadence.
+      const marked = markAncillaryPeer({ ...a, repeatAlternative: true }, b);
+      if (marked) return repeatState(marked, bareIntervalChoicePeer);
+    }
+  }
   if (b.kind === "scalar-unification" && elapsedRepeatPeer(b)) {
     // A conjunction at an immediate antecedent uses its existing marked
     // successor port; a separate elapsed peer does not acquire that port.
@@ -10134,6 +10148,17 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
     const key = course.key + "|closed-elapsed-point";
     return { ...course, elapsedClosed: true, key, countFreeKey: key };
   }
+  if (a.repeatSlots === (leadingNominalIntervalChoice | RepeatFields.Peer) && a.members === 2 &&
+      b.kind === "scalar-unification" && b.procedureCadence === "operand" && !b.members && start === 0 &&
+      (terminal || rightEnd === context.limit - 1 && afterSentenceBoundary(context, context.limit))) {
+    // The first cadence is already selected. The original scalar join
+    // completes only the right bare Action after its authored OR marker.
+    const selected = selectSchema(a.traits, b.traits, undefined, undefined, false);
+    if (selected?.construction.operation === "unify")
+      return repeatState(scalarConstraint(selected, a.traits | b.traits, false, false, false, false,
+        a.clause, 2, a.owned + b.owned, false, a.sourceWidth + b.sourceWidth, false),
+        a.repeatSlots | RepeatFields.ClosedInterval);
+  }
   if (a.repeatSlots && a.repeatSlots & RepeatFields.Peer) return;
   // The original attached elapsed Action has already consumed the
   // antecedent Amount. Its explicitly coordinated Follow-up can close once
@@ -10190,8 +10215,11 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
     b.repeatModifier === repeatCourseWindow && afterSentenceBoundary(context, rightEnd + 1);
   const leadingModalChoice = start === 0 && (slots & ~RepeatFields.Need) === bareModalAlternativeHead &&
     repeatChoiceLink(context, rightEnd);
+  const leadingNonDoseNominal = start === 0 && slots === (RepeatFields.Head | RepeatFields.OpenAmount |
+    RepeatFields.MeasuredObject | RepeatFields.ScalarNominal | RepeatFields.LeadingChoice) &&
+    !(a.traits & SIGN_TRAIT_BITS.dose) && repeatChoiceLink(context, rightEnd);
   const mannerTime = b.kind === "scalar-unification" && b.type === "clause-sign" && b.schedule && b.prn &&
-    !b.members && !b.directiveScope && (terminal || localOrdinal || leadingModalChoice || b.repeatModifier === RepeatFields.Cadence &&
+    !b.members && !b.directiveScope && (terminal || localOrdinal || leadingModalChoice || leadingNonDoseNominal || b.repeatModifier === RepeatFields.Cadence &&
       slots === (RepeatFields.Head | RepeatFields.Bare | RepeatFields.FollowingChoice) &&
       terminalRepeatCount(context, rightEnd)) ? b.repeatModifier ?? 0 : 0;
   const window = !!(mannerTime & RepeatFields.Origin) && !(mannerTime & ~repeatCourseWindow) &&
@@ -10200,16 +10228,25 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
   const bareTiming = (mannerTime === RepeatFields.Cadence || mannerTime === (RepeatFields.Cadence | RepeatFields.Course)) &&
     !!(slots & RepeatFields.Bare) && (leadingModalChoice || !!(slots & (RepeatFields.Antecedent | RepeatFields.FollowingChoice))) &&
     !(slots & (RepeatFields.Cadence | RepeatFields.Unscheduled));
-  if ((window || bareTiming) && !(slots & (repeatCourseWindow | RepeatFields.Need | RepeatFields.Marked))) {
+  if ((window || bareTiming || leadingNonDoseNominal && mannerTime === RepeatFields.Cadence) &&
+      !(slots & (repeatCourseWindow | RepeatFields.Need | RepeatFields.Marked))) {
     const schema = selectSchema(a.traits, b.traits, undefined, undefined, true);
     if (schema?.construction.operation !== "unify") return;
     const bound = repeatState(scalarConstraint(schema, a.traits, false, false, true, false,
       a.clause, 1, a.owned + b.owned, false, a.sourceWidth + b.sourceWidth, false),
-      slots | mannerTime | RepeatFields.Need);
+      (leadingNonDoseNominal ? slots & ~RepeatFields.OpenAmount : slots) | mannerTime | RepeatFields.Need);
     // Interior stopped programs already enter the Utterance through
     // their delimiter. Only a final unmarked member needs this receipt.
     return terminal && window && b.repeatOrdinalDuration
       ? withRepeatOrdinalDuration(bound, b.repeatOrdinalDuration) : bound;
+  }
+  if (a.repeatSlots === leadingNominalIntervalChoice && b.kind === "scalar-unification" &&
+      b.repeatSlots === bareIntervalChoicePeer && start === 0) {
+    const selected = selectSchema(a.traits, b.traits | SIGN_TRAIT_BITS["marked-action"], undefined, undefined, false);
+    if (selected?.construction.operation === "coordinate-actions")
+      return repeatState(scalarConstraint(selected, (a.traits | b.traits) & ~SIGN_TRAIT_BITS.marked,
+        false, false, false, false, a.clause, 2, a.owned + b.owned, false, a.sourceWidth + b.sourceWidth, false),
+        leadingNominalIntervalChoice | RepeatFields.Peer);
   }
   if (a.repeatSlots && b.kind === "scalar-unification" &&
       b.directiveCoordination === "marked-ancillary" && b.members === 1 &&
@@ -11160,9 +11197,11 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         slots === RepeatFields.SelectAmount || slots === standaloneElapsedNominal || slots === RepeatFields.Measured ||
         slots & RepeatFields.Head && !(slots & RepeatFields.Marked) ? RepeatModifier | DirectiveConjunctLeft : 0),
       right: !(slots & RepeatFields.Head) ? 0 : slots & RepeatFields.Marked
-            ? RepeatAnchor | (completeModalObjectRepeat(state, slots) || closedWarningSequel(state) ||
+            ? RepeatAnchor | (slots === bareIntervalChoicePeer ? DirectiveConjunctLeft : 0) |
+              (completeModalObjectRepeat(state, slots) || closedWarningSequel(state) ||
                 state.kind === "scalar-unification" && state.proceduralRepeatAmount === "marked" ? ScheduledDirectiveRecipient : 0)
-            : RepeatMarker | (closedWarningSequel(state) ? ScheduledDirectiveRecipient : 0) | (elapsedRepeatPeer(state) ? DirectiveMarkerFromRight : 0) |
+            : RepeatMarker | (closedWarningSequel(state) ? ScheduledDirectiveRecipient : 0) |
+              (elapsedRepeatPeer(state) || slots === (RepeatFields.Head | RepeatFields.Bare) ? DirectiveMarkerFromRight : 0) |
               (dependentRepeat(slots) ? RepeatAnchor : 0) |
               (state.kind === "scalar-unification" && repeatPredicateReceiver(slots, true, state.traits) ? RepeatPredicateRole : 0)
     };
@@ -12594,9 +12633,9 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           const aWindow = leftScalar.repeatModifier, bWindow = rightScalar.repeatModifier;
           // Need + cadence is the original local daughter in this order
           // as well as the directly attached cadence before the choice.
-          if (bWindow === RepeatFields.Cadence && leftScalar.procedureCadence === "manner" &&
-              result.prn && !aWindow && repeatChoiceLink(context, end))
-            return withRepeatModifier(result, bWindow);
+          if ((bWindow === RepeatFields.Cadence || !bWindow && rightScalar.procedureCadence === "operand") &&
+              leftScalar.procedureCadence === "manner" && result.prn && !aWindow && repeatChoiceLink(context, end))
+            return withRepeatModifier(result, RepeatFields.Cadence);
           if (aWindow && bWindow && !(aWindow & bWindow)) {
             const parts = aWindow | bWindow;
             if ((parts & RepeatFields.Origin) && !(parts & ~indicatedRepeatTiming) &&
