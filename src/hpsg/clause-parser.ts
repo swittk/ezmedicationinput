@@ -22664,20 +22664,21 @@ function groundedMaterialEffect(context: HpsgClauseContext, starts: LexicalBound
 
 /** The original closed counsel attachment takes exactly one recipient,
  * retaining each selected occurrence and its own pre-existing scope. */
-function attachSelectedCounsel(context: HpsgClauseContext, host: HpsgSign, edge: HpsgSign,
+function attachSelectedCounsel(context: HpsgClauseContext, host: HpsgSign, edge: HpsgSign | undefined,
   advice: HpsgSign): HpsgSign | undefined {
   const initial = host.synsem, prior = initial.valence.instructionActions;
   const { valence } = advice.synsem, actions = valence.instructionActions;
   const guarded = valence.instructionConditionAntecedents, end = advice.span.end;
-  if (!prior?.length || !actions?.length || !terminalDelimiter(edge) ||
-      host.span.end !== edge.span.start || edge.span.end !== advice.span.start) return;
-  const marked = registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, edge, advice);
-  const joined = marked && registeredNativeDaughter(UTTERANCE_RULE, context, host, marked);
+  if (!prior?.length || !actions?.length || (edge ? !terminalDelimiter(edge) ||
+      host.span.end !== edge.span.start || edge.span.end !== advice.span.start : host.span.end !== advice.span.start)) return;
+  const marked = edge && registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, edge, advice);
+  const joined = edge ? marked && registeredNativeDaughter(UTTERANCE_RULE, context, host, marked) :
+    registeredNativeDaughter(UNIFY_ADJACENT, context, host, advice);
   const current = joined?.synsem, body = current?.cont.utterance, members = current?.valence.instructionActions;
   if (!joined || !current || current.head.dose !== initial.head.dose || current.head.method !== initial.head.method ||
       !equalStructuredValues(current.head.route, initial.head.route) ||
       !equalStructuredValues(current.head.schedule, initial.head.schedule) || current.valence.prn !== initial.valence.prn ||
-      body?.pending || body?.members.length !== 1 || members?.length !== prior.length + actions.length ||
+      body?.pending || (edge ? body?.members.length !== 1 : body && body.members.length !== 1) || members?.length !== prior.length + actions.length ||
       joined.span.end !== end || joined.consumedTokenIndices.length !== end - host.span.start) return;
   const selected = selectedActionOccurrences(members);
   for (let i = 0; i < members.length; i++) {
@@ -26671,11 +26672,10 @@ function offerConsecutiveMeasuredProhibitions(context: HpsgClauseContext, starts
  * Action whose unresolved alternative belongs to that same original directive.
  * The marked procedure equation, not the later opaque words, decides polarity. */
 function offerIndependentDirectiveWithOpaqueTail(context: HpsgClauseContext, starts: LexicalBoundaries,
-  offer: (sign: HpsgSign) => void) {
-  const { limit } = context;
-  const opening = sole(starts[0], sign => completeExplicitProhibition(sign) !== undefined &&
+  offer: (sign: HpsgSign) => void, origin = 0, limit = context.limit) {
+  const opening = sole(starts[origin], sign => completeExplicitProhibition(sign) !== undefined &&
     !sign.synsem.head.dose && !sign.synsem.head.schedule &&
-    sign.consumedTokenIndices.length === sign.span.end);
+    sign.consumedTokenIndices.length === sign.span.end - origin);
   if (!opening) return;
   const terminal = sole(starts[limit - 1], sign => sign.span.end === limit && terminalDelimiter(sign));
   const bodyEnd = terminal?.span.start ?? limit;
@@ -26690,8 +26690,8 @@ function offerIndependentDirectiveWithOpaqueTail(context: HpsgClauseContext, sta
     const whole = body && (terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, body, terminal) : body);
     const actions = whole?.synsem.valence.instructionActions;
     const rows = whole?.synsem.valence.instructions, originalRow = note.synsem.valence.instructions?.[0];
-    if (whole && whole.span.start === 0 && whole.span.end === limit &&
-        whole.consumedTokenIndices.length === limit && !whole.warnings?.length &&
+    if (whole && whole.span.start === origin && whole.span.end === limit &&
+        whole.consumedTokenIndices.length === limit - origin && !whole.warnings?.length &&
         !whole.synsem.head.dose && !whole.synsem.head.schedule && !whole.synsem.valence.prn &&
         actions?.length === 1 && selectedActionDescendsFrom(actions[0], first) &&
         actions[0].polarity === first.polarity && equalStructuredValues(actions[0].args, first.args) &&
@@ -26721,7 +26721,7 @@ function offerIndependentDirectiveWithOpaqueTail(context: HpsgClauseContext, sta
     const whole = body && (terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, body, terminal) : body);
     const reading = whole?.synsem.cont.utterance, actions = whole?.synsem.valence.instructionActions;
     const selected = whole?.synsem.valence.instructionDirectives?.[1];
-    if (!whole || whole.span.end !== limit || whole.consumedTokenIndices.length !== limit || whole.warnings?.length ||
+    if (!whole || whole.span.end !== limit || whole.consumedTokenIndices.length !== limit - origin || whole.warnings?.length ||
         whole.synsem.head.dose || whole.synsem.head.schedule || whole.synsem.valence.prn ||
         reading && (reading.members.length !== 1 || reading.pending || reading.members[0].choice ||
           reading.members[0].synsem.head.dose || reading.members[0].synsem.head.schedule) ||
@@ -26758,7 +26758,31 @@ function offerIndependentDirectiveWithOpaqueTail(context: HpsgClauseContext, sta
  * other syntax and any competing attachments remain ordinary chart readings. */
 function offerClosedProcedureSequence(context: HpsgClauseContext, starts: LexicalBoundaries,
   offer: (sign: HpsgSign) => void, predicate?: HpsgSign, limit = context.limit) {
-  if (!predicate && limit === context.limit) offerIndependentDirectiveWithOpaqueTail(context, starts, offer);
+  if (!predicate && limit === context.limit) {
+    offerIndependentDirectiveWithOpaqueTail(context, starts, offer);
+    // The same closed selected advice may be a daughter of an already
+    // measured host. The original marked/adjacent receiver owns the join.
+    if (starts[0]?.some(({sign}) => sign?.synsem.head.method?.headClass === "administration" || sign?.synsem.head.dose)) {
+      const terminal = sole(starts[limit - 1], sign => terminalDelimiter(sign) && sign.span.end === limit);
+      const end = terminal?.span.start ?? limit;
+      for (let at = 1; at < end; at++) {
+        if (!starts[at]?.some(({sign}) => sign && completeExplicitProhibition(sign) !== undefined)) continue;
+        const link = sole(starts[at - 1], sign => sign.span.end === at && terminalDelimiter(sign));
+        if (link) break; // the existing authored-delimiter path already owns this case
+        const cutoff = at;
+        const host = witnessedStandingHead(context, starts, 0, cutoff);
+        if (!host?.synsem.head.dose || !host.synsem.head.schedule || host.span.end !== cutoff ||
+            host.consumedTokenIndices.length !== cutoff || !selectedDirectiveClosure(host).closed) break;
+        offerIndependentDirectiveWithOpaqueTail(context, starts, advice => {
+          if (advice.synsem.valence.instructionActions?.length !== 2) return;
+          const body = attachSelectedCounsel(context, host, undefined, advice);
+          const whole = body && (terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, body, terminal) : body);
+          if (whole?.span.end === limit && whole.consumedTokenIndices.length === limit && !whole.warnings?.length) offer(whole);
+        }, at, end);
+        break;
+      }
+    }
+  }
   const origin = predicate?.span.end ?? 0;
   const marks: (HpsgSign | undefined)[] = [], leaves: HpsgSign[] = [], owners: AdviceFrame[] = [];
   let from = origin, last: HpsgSign | undefined, measured: HpsgSign | undefined;
