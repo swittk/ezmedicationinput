@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { calculateTotalUnits, FhirPeriodUnit, importCanonicalCourse, nextDueDosesDetailed, parseSig,
+import { AdviceArgumentRole, AdviceRelation, calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDosesDetailed, parseSig,
   toFhirR5Dosages } from "../src";
 
 const start = "2027-01-04T00:00:00Z";
@@ -145,18 +145,48 @@ it("keeps the scalp indication separate when two capsule times share the same we
 
 it("keeps a shared handwashing instruction with the measured calendar after two times rejoin", () => {
   const source = "Wash your hands. Take 2 capsules at bedtime and at noon and in the morning on Tuesdays and Thursdays, hold the morning dose on Tuesday.";
-  for (const v of views(source)) {
-    const rows = importCanonicalCourse(v).stages.flatMap(stage => stage.administrations);
-    expect(rows).toHaveLength(2);
-    for (const row of rows) {
+  const parsed = parseSig(source, { locale: "en" });
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  const r6 = structuredClone(parsed.fhirNext);
+  for (const v of [structuredClone(parsed.meta.canonical.course!), structuredClone(parsed.fhir), r6,
+    structuredClone(toFhirR5Dosages(r6))]) {
+    const course = importCanonicalCourse(v);
+    expect(course.instruction).toBe(source);
+    const rows = course.stages.flatMap(stage => stage.administrations);
+    const graphs = rows.flatMap(row => row.syntax?.instructionGraph ? [row.syntax.instructionGraph] : []);
+    const washes = graphs.flatMap(graph => graph.actions.flatMap((action, index) =>
+      action.predicate.lemma === "wash" ? [{ action, index, graph }] : []));
+    // The period makes this one authored course prelude, not a different
+    // patient instruction for each internal split of the medical schedule.
+    expect(Array.from(new Set(washes.map(({ action }) => source.slice(action.span.start, action.span.end)))))
+      .toEqual(["Wash your hands"]);
+    for (const { action } of washes) {
+      expect(action.span).toEqual({ start: 0, end: 15 });
+      expect(action.args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Site, text: "your hands", coding: expect.objectContaining({ code: "85562004" })
+      }));
+      expect(action.args.some(arg => arg.role === AdviceArgumentRole.Amount)).toBe(false);
+    }
+    expect(washes.some(({ graph, index }) => graph.relations?.some(link =>
+      link.kind === AdviceRelation.Then && link.toActionIndex === index && link.administrationTarget &&
+      link.span?.start === 15 && link.span.end === 16))).toBe(true);
+    const english = formatSig(v, "long", { locale: "en", realizationMode: "normalized" });
+    expect(english).toMatch(/^Wash your hands\./iu);
+    expect(english.match(/wash your hands/giu)).toHaveLength(1);
+    expect(formatSig(v, "long", { locale: "th", realizationMode: "normalized" })
+      .match(/ล้างมือ/gu)).toHaveLength(1);
+
+    const measured = rows.filter(row => row.amounts?.length);
+    expect(measured.flatMap(row => row.schedule?.recurrence?.anchors ?? []).sort()).toEqual(["HS", "MORN", "NOON"]);
+    for (const row of measured) {
       expect(row.syntax?.site).toBeUndefined();
       expect(row.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "cap" });
-      expect(row.syntax?.instructionGraph?.actions.find(a => a.predicate.lemma === "wash")?.sourceText)
-        .toBe("Wash your hands");
+      const morning = row.schedule?.recurrence?.anchors?.includes("MORN");
+      expect(row.excludedWeekdays).toEqual(morning ? ["tue"] : undefined);
     }
-    expect(rows.map(row => row.excludedWeekdays)).toEqual([undefined, ["tue"]]);
     const options = { ...query, eventClock: { ...query.eventClock, NOON: "12:00" } };
     const due = nextDueDosesDetailed(v, options).filter(event => event.time < "2027-01-11");
+    expect(due.every(event => event.administration.amounts?.[0].quantity.value === 2)).toBe(true);
     expect(due.map(event => event.time)).toEqual([
       "2027-01-05T12:00:00+00:00", "2027-01-05T22:00:00+00:00",
       "2027-01-07T08:00:00+00:00", "2027-01-07T12:00:00+00:00", "2027-01-07T22:00:00+00:00"
