@@ -12,7 +12,7 @@ import { associativeArgumentFrontiers, closedArgumentConstituents, closedEventCo
   witnessedSiteArgument, witnessedSelectedEventArgument, selectedSiteOperands } from "./associative-operand-domains";
 import { closedGovernedActivitySeries, closedIndependentProcedure, closedMedicationCompanionAdvice, closedTimedCounselOperand, selectedElapsedCareSource, selectedOrderedProcedureActions, unmeasuredProcedureRecipient } from "./operand-closure";
 import {
-  selectedActionOrigin, selectedActionPredecessor, selectedActionDescendsFrom, selectedQualifiedMaterialEnd
+  selectedActionOrigin, selectedActionPredecessor, selectedActionDescendsFrom, selectedQualifiedMaterialEnd, isSelectedAuthoredClockWindow
 } from "../action-origin";
 import { doseAllocationForTargets, disjointBodySiteSelections } from "../body-site-selection";
 import { isFollowUpAction, publishSignedActionContinuations, requiresSharedNegativeCoordination, selectedOpaqueActionEnd } from "./action-directives";
@@ -22317,7 +22317,10 @@ function closeGroundedMeasuredAdvice(context: HpsgClauseContext, standing: HpsgS
     const source = standing.synsem.valence.instructionActions?.[0];
     const selected = selectedActionOccurrences(actions);
     if (!source || selected.current(source) !== actions[0] ||
-        !adviceOwners.every((owner, i) => selected.current(owner) === actions[i + 1])) return;
+        !adviceOwners.every((owner, i) => selected.current(owner) === actions[i + 1]) ||
+        advice.synsem.valence.instructionConditionAntecedents?.length &&
+          (!retainsCounselScopes(standing.synsem, advice.synsem, joined.synsem, selected) ||
+           !adviceOwners.every((owner, i) => equalStructuredValues(owner.args, actions[i + 1].args)))) return;
   }
   return joined;
 }
@@ -22964,7 +22967,7 @@ function attachSelectedCounsel(context: HpsgClauseContext, host: HpsgSign, edge:
   advice: HpsgSign): HpsgSign | undefined {
   const initial = host.synsem, prior = initial.valence.instructionActions;
   const { valence } = advice.synsem, actions = valence.instructionActions;
-  const guarded = valence.instructionConditionAntecedents, end = advice.span.end;
+  const end = advice.span.end;
   if (!prior?.length || !actions?.length || (edge ? !terminalDelimiter(edge) ||
       host.span.end !== edge.span.start || edge.span.end !== advice.span.start : host.span.end !== advice.span.start)) return;
   const marked = edge && registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, edge, advice);
@@ -22991,20 +22994,25 @@ function attachSelectedCounsel(context: HpsgClauseContext, host: HpsgSign, edge:
       actual.from.action && selected.current(actual.from.action) === from &&
       actual.to.action && selected.current(actual.to.action) === to)) return;
   }
-  const source = [...initial.valence.instructionConditionAntecedents ?? [], ...guarded ?? []];
+  return retainsCounselScopes(initial, advice.synsem, current, selected) ? joined : undefined;
+}
+
+function retainsCounselScopes(initial: HpsgSynsem, advice: HpsgSynsem, current: HpsgSynsem,
+  selected: ReturnType<typeof selectedActionOccurrences>): boolean {
+  const source = [...initial.valence.instructionConditionAntecedents ?? [], ...advice.valence.instructionConditionAntecedents ?? []];
   const retained = current.valence.instructionConditionAntecedents ?? [];
-  if (source.length !== retained.length) return;
+  if (source.length !== retained.length) return false;
   for (let i = 0; i < source.length; i++) {
     const old = source[i], next = retained[i];
     if (old.predicate !== next.predicate || old.sourceStart !== next.sourceStart || old.sourceEnd !== next.sourceEnd ||
-        old.targetStart !== next.targetStart || old.targetEnd !== next.targetEnd || old.frames.length !== next.frames.length) return;
+        old.targetStart !== next.targetStart || old.targetEnd !== next.targetEnd || old.frames.length !== next.frames.length) return false;
     for (let j = 0; j < old.frames.length; j++) {
       if (old.frames[j] === next.frames[j]) continue;
       const frame = selected.current(old.frames[j]);
-      if (!frame || frame !== selected.current(next.frames[j])) return;
+      if (!frame || frame !== selected.current(next.frames[j])) return false;
     }
   }
-  return joined;
+  return true;
 }
 
 /** The local Material is already selected. Its original exact Clock
@@ -23349,6 +23357,19 @@ function groundedMeasuredApplicationCare(context: HpsgClauseContext, starts: Lex
   return result;
 }
 
+/** A finite follow-up already owns a literal interval on its selected
+ * Action. Neither the interval nor its postposed predicate belongs to the
+ * standing medication. */
+function authoredFollowUpWindow(sign: HpsgSign) {
+  const { head, valence } = sign.synsem, action = valence.instructionActions?.[0];
+  if (!action || valence.instructionActions?.length !== 1 || !isFollowUpAction(action) ||
+      action.polarity || action.modality || head.method || head.dose || head.schedule || valence.prn ||
+      sign.warnings?.length || !selectedDirectiveClosure(sign).closed) return;
+  const time = action.args[action.args.length - 1];
+  if (time?.role === AdviceArgumentRole.Time && time.span?.end === action.span.end &&
+      isSelectedAuthoredClockWindow(time)) return action;
+}
+
 /** Pair each selected lexical counsel with its own already measured
  * sentence. The internal full stop belongs to the original adjunct;
  * only the separately authored exterior marks reach the sentence fold. */
@@ -23356,6 +23377,7 @@ function groundedMeasuredCounselPrograms(context: HpsgClauseContext, starts: Lex
   const { limit } = context;
 
   let witnessed = false, withholding = false, pendingPreparationClock = false;
+  let windowFollowUps: Set<number> | undefined;
   let activitySources: Map<number, HpsgSign[]> | undefined;
   function procedureSource(sign: HpsgSign) {
     const { head, valence, cont } = sign.synsem, frame = valence.instructionActions?.[0];
@@ -23424,6 +23446,7 @@ function groundedMeasuredCounselPrograms(context: HpsgClauseContext, starts: Lex
       else all.set(sign.span.start, [sign]);
     }
     withholding ||= !!context.clinicalCache.explicitPhaseSequence && !!sign.synsem.valence.instructionWithholding?.length;
+    if (authoredFollowUpWindow(sign)) (windowFollowUps ??= new Set()).add(sign.span.start);
     if (closedTimedCounselOperand(sign)) { (kinds ??= new Map()).set(sign, "timed"); witnessed = true; continue; }
     if (closedMedicationCompanionAdvice(sign, 0, context)) {
       (kinds ??= new Map()).set(sign, "companion"); witnessed = true; continue;
@@ -23434,7 +23457,7 @@ function groundedMeasuredCounselPrograms(context: HpsgClauseContext, starts: Lex
       witnessed ||= !effect.modality;
     }
   }
-  if (!witnessed && !withholding && !activitySources && !pendingPreparationClock) return;
+  if (!witnessed && !withholding && !activitySources && !pendingPreparationClock && !windowFollowUps) return;
   const operandsBySign = kinds;
   // A local counsel scope can have the original implicit hard marker
   // without being a separate overt phase. The registered attachment
@@ -23444,7 +23467,7 @@ function groundedMeasuredCounselPrograms(context: HpsgClauseContext, starts: Lex
   const exterior: HpsgSign[] = [];
   const sources = new Set<HpsgSign>();
   const pairs: { standing: HpsgSign; frame: AdviceFrame; marker: HpsgSign; advice: HpsgSign;
-    start: number; end: number; terminal?: HpsgSign; opening: "marked" | "companion" | "lexical-effect" | "activity" | NonNullable<ReturnType<typeof selectedScopedEffect>>;
+    start: number; end: number; terminal?: HpsgSign; opening: "marked" | "companion" | "lexical-effect" | "activity" | "guarded-window" | NonNullable<ReturnType<typeof selectedScopedEffect>>;
     tails: { marker: HpsgSign; end: number }[] }[] = [];
   for (let start = 0, at = 0; start < limit;) {
     const internal = marks[at++];
@@ -23458,7 +23481,16 @@ function groundedMeasuredCounselPrograms(context: HpsgClauseContext, starts: Lex
       selectedScopedWithholdingSequence(starts, context, internal.span.end, adviceEnd) : undefined;
     const activity = !lexical && !scopedEffect && !ordered ? localActivity(internal.span.end, adviceEnd) ??
       (pendingPreparationClock ? closedScopedPreparationClock(context, starts, internal.span.end, adviceEnd) : undefined) : undefined;
-    const advice = lexical ?? scopedEffect?.advice ?? ordered?.advice ?? activity;
+    let window: HpsgSign | undefined;
+    if (!lexical && !scopedEffect && !ordered && !activity && windowFollowUps?.has(internal.span.end)) {
+      visitLocalCounsel(starts, context, internal.span.end, adviceEnd, sign => {
+        const action = authoredFollowUpWindow(sign), scope = sign.synsem.valence.instructionConditionAntecedents?.[0];
+        if (action && scope && sign.synsem.valence.instructionConditionAntecedents?.length === 1 &&
+            scope.frames.length === 1 && scope.frames[0] === action && scope.sourceStart >= action.span.end &&
+            selectedConditionPredicateSign(scope)) window ??= sign;
+      }, () => !!window);
+    }
+    const advice = lexical ?? scopedEffect?.advice ?? ordered?.advice ?? activity ?? window;
     if (!advice) return;
     const method = sole(starts[start], candidate => candidate.type === "method-sign");
     const frame = method?.synsem.valence.instructionActions?.[0];
@@ -23469,7 +23501,7 @@ function groundedMeasuredCounselPrograms(context: HpsgClauseContext, starts: Lex
       !method.synsem.head.method.doseReference && !frame.args.some(a => a.role === AdviceArgumentRole.Amount) ? method : undefined;
     const standing = body && completeLocalSchedule(context, starts, body, internal.span.start);
     if (!standing?.synsem.head.schedule || (!standing.synsem.head.dose && !activity)) return;
-    const kind = lexical ? operandsBySign?.get(lexical) : ordered ? "ordered" : activity ? "activity" : "effect";
+    const kind = lexical ? operandsBySign?.get(lexical) : ordered ? "ordered" : activity ? "activity" : window ? "guarded-window" : "effect";
     const tails: { marker: HpsgSign; end: number }[] = [];
     while (kind === "effect" && boundary && boundary.span.end < limit &&
         !selectedMeasuredAction(starts, boundary)) {
@@ -23480,7 +23512,8 @@ function groundedMeasuredCounselPrograms(context: HpsgClauseContext, starts: Lex
     const terminal = boundary?.span.end === limit ? boundary : undefined;
     pairs.push({ standing, frame, marker: internal, advice, start,
       end: terminal && !tails.length ? limit : adviceEnd, terminal,
-      opening: scopedEffect ?? ordered ?? (kind === "effect" ? "lexical-effect" : kind === "activity" || kind === "companion" ? kind : "marked"), tails });
+      opening: scopedEffect ?? ordered ?? (kind === "effect" ? "lexical-effect" :
+        kind === "activity" || kind === "companion" || kind === "guarded-window" ? kind : "marked"), tails });
     if (kind === "timed" || kind === "companion") sources.add(advice);
     if (!boundary || terminal) {
       if (at < marks.length) return;
@@ -23502,7 +23535,7 @@ function groundedMeasuredCounselPrograms(context: HpsgClauseContext, starts: Lex
     } else {
       actual = closeGroundedMeasuredAdvice(scoped, pair.standing, pair.frame,
         pair.marker, pair.advice, pair.start, pair.end, pair.tails.length ? undefined : pair.terminal,
-        false, pair.opening === "lexical-effect");
+        false, pair.opening === "lexical-effect" || pair.opening === "guarded-window");
     }
     for (const tail of pair.tails) {
       actual = actual && closeMeasuredCounselTail(scoped, starts, actual, tail.marker, tail.end);

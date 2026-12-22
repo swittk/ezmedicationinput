@@ -240,6 +240,37 @@ describe("Direct clock intervals and independent amounts", () => {
     }
   });
 
+  it.each([
+    "Take 1 tablet at 8 am and 9 pm. Call the clinic 8 pm to 10 pm if dizzy.",
+    "รับประทาน 1 เม็ด เวลา 08:00 และ 21:00. โทรหาแพทย์ตั้งแต่ 20:00 ถึง 22:00 หากเวียนศีรษะ"
+  ])("keeps the local dizziness predicate only on its authored timed call: %s", source => {
+    for (const order of orders(source)) {
+      const rows = importCanonicalCourse(order).stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(1);
+      const [standing] = rows;
+      expect(standing.conditionTarget).toBeUndefined();
+      expect(standing.schedule?.recurrence?.clocks).toEqual(["08:00:00", "21:00:00"]);
+      const instruction = standing.syntax?.instructionGraph;
+      expect(instruction?.actions).toHaveLength(1);
+      expect(instruction?.actions[0]?.predicate.lemma).toBe("call");
+      expect(instruction?.actions[0]?.args).toContainEqual(expect.objectContaining({
+        role: "time", normalized: "20:00–22:00"
+      }));
+      expect(instruction?.relations?.filter(link => link.kind === "if")).toEqual([
+        expect.objectContaining({ toActionIndex: 0, condition: expect.objectContaining({
+          coding: expect.objectContaining({ code: "404640003" })
+        }) })
+      ]);
+      for (const result of [false, true]) {
+        const clinical = { ...query, evaluateCondition: () => result };
+        expect(nextDueDoses(order, clinical).slice(0, 3)).toEqual([
+          "2027-01-04T08:00:00+00:00", "2027-01-04T21:00:00+00:00", "2027-01-05T08:00:00+00:00"
+        ]);
+        expect(calculateTotalUnits({ ...clinical, dosage: order })).toMatchObject({ totalUnits: 14, unit: "tab" });
+      }
+    }
+  });
+
   it("retains the declared unit beside a compact clock", () => {
     const p = parseSig("Take 1 tablet 8 pm-2 zunit at 10 pm.", { unitMap: { zunit: "tab" } });
     const wire = <T>(value: T): T => JSON.parse(JSON.stringify(value));
