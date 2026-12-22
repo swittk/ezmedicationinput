@@ -102,10 +102,7 @@ function recipientViews(source: string, locale: "en" | "th") {
   return [parsed.meta.canonical.course!, r5, r6, toFhirR5Dosages(r6)];
 }
 
-it.each([
-  ["en", pair.replace("and 1 drop", "and 2 drops") + " and at 22:00 daily.", 2],
-  ["th", "หยอดตาขวา 1 หยด เวลา 08:00 และตาซ้าย 1 หยด เวลา 20:00 และเวลา 22:00 ทุกวัน", 1]
-] as const)("keeps both independently measured eye doses through a final Clock in %s", (locale, source, left) => {
+function expectTimedEyeRecipients(source: string, locale: "en" | "th", left: number) {
   for (const dosage of recipientViews(source, locale)) {
     const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
     expect(rows.map(row => [row.target?.text, row.amounts?.[0]?.quantity?.value, row.schedule?.recurrence?.clocks, row.choice])).toEqual([
@@ -120,6 +117,17 @@ it.each([
     ]);
     expect(calculateTotalUnits({ ...singleDay, dosage })).toMatchObject({ totalUnits: 1 + left * 2, unit: "drop" });
   }
+}
+
+it.each([
+  ["en", pair.replace("and 1 drop", "and 2 drops") + " and at 22:00 daily.", 2],
+  ["th", "หยอดตาขวา 1 หยด เวลา 08:00 และตาซ้าย 1 หยด เวลา 20:00 และเวลา 22:00 ทุกวัน", 1]
+] as const)("keeps both independently measured eye doses through a final Clock in %s", (locale, source, left) => {
+  expectTimedEyeRecipients(source, locale, left);
+});
+
+it("keeps authored Thai daily cadence before a further Clock on the second recipient", () => {
+  expectTimedEyeRecipients("หยอดตาขวา 1 หยด เวลา 08:00 และตาซ้าย 1 หยด เวลา 20:00 ทุกวัน และเวลา 22:00", "th", 1);
 });
 
 it("extends only the second recipient of an authored Clock OR", () => {

@@ -2,7 +2,7 @@ import { selectedActionOrigin, selectedActionDescendsFrom, selectedQualifiedMate
 import { registeredNativeDaughter, sameRegisteredDaughterProduction, type HpsgProductionIdentity } from "./daughter-relation";
 import { evidenceLength } from "./evidence-history";
 import { foldPhaseRow, SourceCursor, nativeSourceMeaning } from "./source-history";
-import { fillLateralSite, retainsScheduleContribution } from "./unification";
+import { dailyCountFromPositions, fillLateralSite, retainsScheduleContribution } from "./unification";
 import type { IndependentActionSource, NativeProcedureSequenceSource, NativeUnificationSource } from "./unification";
 import { completeExplicitProhibition, directCourseResultRange, indicationSelectsConsequent, withholdingBounds } from "./guarded-directive-domains";
 import { coordinatedClockHead, preparedMaterialUse, unboundConjunctiveClockPositions } from "./action-scope";
@@ -2276,36 +2276,47 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
     if (unify && allowSingle && !inputs && !positionedClocks && !begin && !mixed &&
         members.length === 2 && site && dose && time === member.daughters[member.daughters.length - 1] &&
         time && unboundConjunctiveClockPositions(time.synsem)) {
-      let local: HpsgSign | undefined, stop = at;
+      const cadenceAt = (at: number) => sole(starts[at], d => {
+        const f = d.synsem.head.schedule;
+        return d.type === "schedule-sign" && f?.frequency !== undefined && !!f.period && !!f.periodUnit &&
+          Object.keys(f).every(key => key === "frequency" || key === "period" || key === "periodUnit" || key === "sourceRanges") &&
+          !d.warnings?.length;
+      });
+      const priorCadence = cadenceAt(at);
+      let local: HpsgSign | undefined, stop = priorCadence?.span.end ?? at;
       for (;;) {
         const edge = sole(starts[stop], d => d.type === "connector-sign" &&
           d.synsem.cont.coordinationMarker?.coordination === "conjunction" &&
           !d.synsem.cont.coordinationMarker.implicit);
         if (!edge || opensMember(edge.span.end) || preposedTime(edge.span.end)) break;
         const next = sole(starts[edge.span.end], d => !!unboundConjunctiveClockPositions(d.synsem));
-        const current = next && (local ?? assembleMeasuredClockMember(context, unify, member));
+        let current = next && (local ?? assembleMeasuredClockMember(context, unify, member));
+        if (current && !local && priorCadence)
+          current = registeredNativeDaughter(unify, context, current, priorCadence);
         if (!next || !current) break;
         // Preserve the original daughter order: the new Clock attaches
         // to the marked, already measured recipient, not to a new Arm.
         const marked = registeredNativeDaughter(unify, context, current, edge);
         const joined = marked && registeredNativeDaughter(unify, context, marked, next);
         const recurrence = joined?.synsem.head.schedule;
+        const earlier = current.synsem.head.schedule!;
+        // The native daily equation derives frequency from its selected
+        // Clock positions. Its recurrence argument remains the same.
+        const before = current.synsem.valence.temporal, after = joined?.synsem.valence.temporal;
+        const retained = recurrence && dailyCountFromPositions(earlier, before) &&
+          dailyCountFromPositions(recurrence, after) && equalStructuredValues(before?.recurrenceRanges, after?.recurrenceRanges)
+          ? { ...earlier, frequency: recurrence.frequency } : earlier;
         if (!joined || !recurrence || joined.span.end !== next.span.end ||
             joined.consumedTokenIndices.length !== next.span.end - member.start ||
             joined.warnings?.length || !realizesAmount(dose.synsem.head.dose!, joined.synsem.head.dose) ||
             joined.synsem.valence.site?.range !== current.synsem.valence.site?.range ||
-            !retainsScheduleContribution(recurrence, current.synsem.head.schedule!) ||
+            !retainsScheduleContribution(recurrence, retained) ||
             !retainsScheduleContribution(recurrence, next.synsem.head.schedule!)) break;
         local = joined;
         stop = joined.span.end;
       }
       if (local) {
-        const cadence = sole(starts[stop], d => {
-          const f = d.synsem.head.schedule;
-          return d.type === "schedule-sign" && f?.frequency !== undefined && !!f.period && !!f.periodUnit &&
-            Object.keys(f).every(key => key === "frequency" || key === "period" || key === "periodUnit" || key === "sourceRanges") &&
-            !d.warnings?.length;
-        });
+        const cadence = priorCadence ? undefined : cadenceAt(stop);
         const end = cadence?.span.end ?? stop;
         if (atClauseEnd(starts, end, limit)) {
           const whole = cadence ? registeredNativeDaughter(unify, context, local, cadence) : local;
