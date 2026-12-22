@@ -229,12 +229,18 @@ function indicatedRepeatOperand(s: HpsgSynsem, action: AdviceFrame, end: number)
       action.span.end <= range.start && range.end <= end));
 }
 
+/** An undosed modal Repeat owns its complete selected cadence. */
+function closedBareModalCadence(value: HpsgSynsem, frame: AdviceFrame): boolean {
+  return !value.head.schedule && !value.head.dose && frame.args.length === 1 &&
+    modalRepeatCadence(frame)?.span?.end === frame.span.end;
+}
+
 /** A selected recurrence closes its own procedure's Time domain. */
 function timedRepeatProcedure(value: HpsgSynsem): boolean {
   const actions = value.valence.instructionActions;
   if (actions?.length !== 1 || value.head.dose && value.head.dose.attachmentClass !== "procedure") return false;
   const frame = actions[0];
-  return timedNominalRepeat(frame) || !!selectedPrnRepeatTime(frame) ||
+  return timedNominalRepeat(frame) || !!selectedPrnRepeatTime(frame) || closedBareModalCadence(value, frame) ||
     frame.args.some(isCadenceArgument) && !!postposedRepeatGuard(value, frame);
 }
 
@@ -252,8 +258,9 @@ function repeatChoiceOperand(sign: HpsgSign, allowGuard = true): boolean {
       head.dose.actionBinding?.argument === frame.args[0] && timedNominalRepeat(frame))) return false;
   if (frame.polarity === AdvicePolarity.Negate || frame.predicate.semanticClass !== "repeat") return false;
   let end = frame.span.end;
+  const modalCadence = !allowGuard && !sign.span.start && actions.length === 1 && closedBareModalCadence(sign.synsem, frame);
   if (cont.condition || cont.scopedAdministrations?.length ||
-      !selectedPrnRepeatTime(frame) && !timedNominalRepeat(frame)) {
+      !selectedPrnRepeatTime(frame) && !timedNominalRepeat(frame) && !modalCadence) {
     // A leading Repeat with its own cadence closes at its selected
     // predicate and can stand opposite an independent medication.
     const guard = (allowGuard || frame.args.some(isCadenceArgument)) && postposedRepeatGuard(sign.synsem, frame);
