@@ -5035,15 +5035,16 @@ export function eventHeadDaughters(
     const first = conditionInputToken(headSign.tokens, 0)?.sourceStart;
     // A direct quantity may stand alone. An overt method must select
     // that same quantity; a later procedure cannot consume the boundary.
+    // A standalone Amount has no Action to carry its delimiter discharge.
     if (dose && dose.attachmentClass !== "procedure" && !dose.defaulted &&
-        dose.value !== undefined && dose.unit && first !== undefined &&
+        (dose.value !== undefined || !actions?.length && dose.range) && dose.unit && first !== undefined &&
         (!actions?.length ? head.valence.temporal?.doseRanges?.[0]?.start === first
           : !!recipient && actions.length === 1 && selectedActionOrigin(recipient) === selectedActionOrigin(actions[0]) &&
             method?.headClass === "administration" && method.sourceRange?.start === first &&
             selectedActionOwnsMethod(actions[0], method) && actions[0].polarity !== AdvicePolarity.Negate)) {
       return { left: { ...adjunct, cont: { ...adjunct.cont,
         coordinationMarker: undefined, instructionRelationMarkers: undefined } }, right: head,
-        ...(preparation ? { dischargedDelimiter: true as const } : {}) };
+        ...(preparation || !actions?.length ? { dischargedDelimiter: true as const } : {}) };
     }
   }
   if (!actions?.length) return undefined;

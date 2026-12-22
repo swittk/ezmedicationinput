@@ -2999,10 +2999,11 @@ function selectedActivityTiming(member: Administration) {
 }
 
 function measuredActivityRoot(context: HpsgClauseContext, unify: HpsgPhraseRule<HpsgClauseContext>,
-  member: Administration): HpsgSign | undefined {
+  member: Administration, bare?: HpsgSynsem["head"]["dose"]): HpsgSign | undefined {
   const { start, end } = member;
   const schedule = selectedActivityTiming(member), owner = member.owner;
-  if (!schedule || !owner || owner.polarity || owner.modality || member.prn || member.instruction || member.postposed) return;
+  if (!schedule || !owner && !bare || owner?.polarity || owner?.modality ||
+      member.prn || member.instruction || member.postposed) return;
   let sign: HpsgSign | undefined;
   for (const daughter of member.daughters) {
     sign = sign ? registeredNativeDaughter(unify, context, sign, daughter) : daughter;
@@ -3012,8 +3013,9 @@ function measuredActivityRoot(context: HpsgClauseContext, unify: HpsgPhraseRule<
       sign.consumedTokenIndices.length !== end - start) return;
   const amount = sign.synsem.head.dose?.actionBinding;
   const realized = sign.synsem.head.schedule?.activityTiming;
-  if (!amount || amount.preparation || selectedActionOrigin(amount.frame) !== owner ||
-      !realized || !equalStructuredValues(realized, schedule)) return;
+  if (!realized || !equalStructuredValues(realized, schedule)) return;
+  if (bare ? amount || !realizesAmount(bare, sign.synsem.head.dose) :
+      !amount || amount.preparation || selectedActionOrigin(amount.frame) !== owner) return;
   return sign;
 }
 
@@ -3071,9 +3073,9 @@ export function localMeasuredActivity(context: HpsgClauseContext, starts: Daught
 
 function closedMeasuredActivity(context: HpsgClauseContext, starts: Daughters,
   unify: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>,
-  member: Administration, end: number): HpsgSign | undefined {
+  member: Administration, end: number, bare?: HpsgSynsem["head"]["dose"]): HpsgSign | undefined {
   if (member.start || !atClauseEnd(starts, end, context.limit)) return;
-  let sign = measuredActivityRoot(context, unify, member);
+  let sign = measuredActivityRoot(context, unify, member, bare);
   if (!sign) return;
   if (end < context.limit) {
     const stop = sole(starts[end], terminalDelimiter);
@@ -3081,6 +3083,31 @@ function closedMeasuredActivity(context: HpsgClauseContext, starts: Daughters,
     sign = registeredNativeDaughter(utterance, context, sign, stop);
   }
   return sign?.consumedTokenIndices.length === context.limit ? sign : undefined;
+}
+
+/** A complete lexical Amount can itself head a temporal Activity.
+ * Keep the Event as the timing witness even when its own delimiter
+ * first forms a marked adjunct. An overt Action retains its own port. */
+function unheadedActivityAmount(context: HpsgClauseContext, starts: Daughters,
+  unify: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>, amount: HpsgSign) {
+  const front = amount.span.start !== 0;
+  const row = starts[front ? 0 : amount.span.end], dose = amount.synsem.head.dose;
+  if (!row || !dose?.unit || dose.actionBinding || dose.defaulted || dose.unresolvedAmount || dose.clinicalQuantity ||
+      dose.value === undefined && !dose.range || amount.synsem.head.method || amount.synsem.head.schedule) return;
+  const time = sole(row, d => d.type === "event-complement-phrase" &&
+    d.synsem.head.schedule?.activityTiming?.length === 1);
+  if (!time || sole(starts[amount.span.start], d => !!d.synsem.head.dose?.unit) !== amount) return;
+  let adjunct = time;
+  if (front && time.span.end !== amount.span.start) {
+    const link = sole(starts[time.span.end], d => d.type === "connector-sign" &&
+      d.synsem.cont.coordinationMarker?.implicit === true && d.span.end === amount.span.start);
+    const marked = link && registeredNativeDaughter(unify, context, time, link);
+    if (!marked) return;
+    adjunct = marked;
+  }
+  const end = front ? amount.span.end : time.span.end;
+  const daughters = front ? [adjunct, amount] : [amount, adjunct];
+  return closedMeasuredActivity(context, starts, unify, utterance, { start: 0, end, daughters, time }, end, dose);
 }
 
 export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: Daughters,
@@ -3104,7 +3131,13 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     // administration Amount. Keep looking for its actual governor.
     if (head.dose?.unit && !head.dose.actionBinding?.preparation) {
       if (head.dose.actionBinding && selectedActionOrigin(head.dose.actionBinding.frame) === governor) begin = method;
-      else if (!governor) begin = i;
+      else if (!governor) {
+        begin = i;
+        if (!scopeStart && unify && completeSingle && !head.dose.actionBinding && (i || sign.span.end < limit)) {
+          const root = unheadedActivityAmount(context, starts, unify, completeSingle.utterance, sign);
+          if (root) { completeSingle.receive(root); return; }
+        }
+      }
       break search;
     }
   }
