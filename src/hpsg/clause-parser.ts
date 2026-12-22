@@ -23703,6 +23703,19 @@ function groundedOrderedSignedMealProgram(context: HpsgClauseContext, starts: Le
   return joined;
 }
 
+/** The registered OR may regroup operands, but cannot lend either one's
+ * facts or dose to its peer. Check the actual member and marker identities. */
+function retainsIndependentChoicePair(root: HpsgSign, first: HpsgSign, second: HpsgSign, marker: HpsgSign) {
+  const u = root.synsem.cont.utterance, link = u?.links[0];
+  if (!u || u.pending || u.members.length !== 2 || u.links.length !== 1 || u.adjuncts?.length ||
+      link?.kind !== "alternative" || link.condition || link.from !== 0 || link.to !== 1 ||
+      !equalStructuredValues(link.sourceRange, marker.synsem.cont.coordinationMarker?.sourceRange)) return false;
+  const [left, right] = u.members;
+  return !!left.choice && !!right.choice &&
+    left.choice.groupId === right.choice.groupId && left.choice.branchId !== right.choice.branchId &&
+    equalSynsemMeaning(left.synsem, first.synsem) && equalSynsemMeaning(right.synsem, second.synsem);
+}
+
 /** A real authored OR after a sentence delimiter can select a
  * complete independently guarded Amount. The prior Amount and the
  * guard must already have their own original native receivers. */
@@ -23746,16 +23759,9 @@ function closedHardMarkedMeasuredAlternative(context: HpsgClauseContext, starts:
     const pending = registeredNativeDaughter(UTTERANCE_RULE, context, choice, guarded);
     const marked = pending && registeredNativeDaughter(UTTERANCE_RULE, context, hard, pending);
     const root = marked && registeredNativeDaughter(UTTERANCE_RULE, context, first, marked);
-    const actual = root?.synsem.cont.utterance, [left, right] = actual?.members ?? [];
-    const link = actual?.links[0], range = choice.synsem.cont.coordinationMarker?.sourceRange;
     if (!root || root.span.start !== start || root.span.end !== end || root.consumedTokenIndices.length !== end - start ||
-        root.warnings?.length || actual?.pending || actual?.members.length !== 2 || actual.links.length !== 1 ||
-        actual.adjuncts?.length || link?.kind !== "alternative" || link.condition ||
-        !equalStructuredValues(link.sourceRange, range) || link.from !== 0 || link.to !== 1 ||
-        !left?.choice || !right?.choice || left.choice.groupId !== right.choice.groupId ||
-        left.choice.branchId === right.choice.branchId ||
-        !equalSynsemMeaning(left.synsem, first.synsem) || !equalSynsemMeaning(right.synsem, guarded.synsem) ||
-        measuredIndication(right.synsem) !== local) continue;
+        root.warnings?.length || !retainsIndependentChoicePair(root, first, guarded, choice) ||
+        measuredIndication(root.synsem.cont.utterance!.members[1].synsem) !== local) continue;
     if (selected && !equalSynsemMeaning(selected.synsem, root.synsem)) return;
     if (!selected || selected.score < root.score) selected = root;
   }
@@ -27407,11 +27413,12 @@ function groundedMeasuredApplicationsAndCover(context: HpsgClauseContext, starts
 /** Consume a single measured administration only when its selected Amount, anatomical
  * Site and Manner are all retained. A partial dose is not a reason to discard
  * an independent or signed continuation. */
-function completeMeasuredManner(context: HpsgClauseContext, starts: LexicalBoundaries, head: HpsgSign) {
+function completeMeasuredManner(context: HpsgClauseContext, starts: LexicalBoundaries, head: HpsgSign,
+  end: number, beforeLink?: (at: number) => boolean) {
   const owner = head.synsem.valence.instructionActions?.[0];
   if (head.type !== "method-sign" || head.synsem.head.method?.headClass !== "administration" ||
       !owner || owner.args.length !== 3 || head.synsem.valence.instructionActions!.length !== 1) return;
-  const nominal = selectedMeasure(starts, 0, owner);
+  const nominal = selectedMeasure(starts, head.span.start, owner);
   const binding = nominal?.synsem.head.dose?.actionBinding;
   const pair = binding && measuredSiteManner(owner, binding.argument);
   if (!nominal || !binding || !pair) return;
@@ -27432,16 +27439,44 @@ function completeMeasuredManner(context: HpsgClauseContext, starts: LexicalBound
   const located = registeredNativeDaughter(UNIFY_ADJACENT, context, bound, site);
   const styled = located && registeredNativeDaughter(UNIFY_ADJACENT, context, located, manner);
   if (!styled) return;
-  const terminal = sole(starts[context.limit - 1], s => terminalDelimiter(s) && s.span.end === context.limit);
-  const end = terminal?.span.start ?? context.limit;
-  const whole = completeLocalSchedule(context, starts, styled, end);
-  if (!whole || whole.span.end !== end || whole.synsem.head.dose?.actionBinding?.argument !== binding.argument ||
+  const whole = completeLocalSchedule(context, starts, styled, end, false, beforeLink);
+  if (!whole || whole.synsem.head.dose?.actionBinding?.argument !== binding.argument ||
       !whole.synsem.valence.site || !boundProcedureSiteArgument(target, whole.synsem.valence.site) ||
       whole.synsem.valence.instructionManners?.[0]?.argument !== style ||
       whole.synsem.valence.instructionActions?.length !== 1 ||
       selectedActionOrigin(whole.synsem.valence.instructionActions[0]) !== selectedActionOrigin(owner) ||
       !selectedDirectiveClosure(whole).closed) return;
-  return terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, whole, terminal) : whole;
+  return whole;
+}
+
+function completeMeasuredMannerProgram(context: HpsgClauseContext, starts: LexicalBoundaries, head: HpsgSign) {
+  const frame = head.synsem.valence.instructionActions?.[0];
+  if (frame?.args.length !== 3 || !frame.args.some(arg => arg.role === AdviceArgumentRole.Manner)) return;
+  const last = sole(starts[context.limit - 1], s => terminalDelimiter(s) && s.span.end === context.limit);
+  const through = last?.span.start ?? context.limit;
+  // A separately measured arm is not another modifier on this Method. Only
+  // publish the whole original OR, never its earlier unmatched dose.
+  const choiceAt = (at: number) => sole(starts[at], authoredSignedCadenceMarker);
+  const measured = completeMeasuredManner(context, starts, head, through, at => !!choiceAt(at));
+  if (measured) {
+    let full: HpsgSign | undefined = measured;
+    if (measured.span.end < through) {
+      const choice = choiceAt(measured.span.end);
+      if (!choice) return;
+      const peer = independentSuccessor(starts, choice), method = starts[choice.span.end]?.[0]?.sign;
+      const dose = peer && selectedMeasure(starts, choice, peer);
+      if (!peer || !dose || !method) return;
+      const start = witnessedSentenceAmount(context, method, dose, selectedActionOrigin(peer), false);
+      const right = completeMeasuredManner(context, starts, method, through) ??
+        (start && completeLocalSchedule(context, starts, start, through));
+      if (!right || right.span.end !== through || !selectedDirectiveClosure(right).closed ||
+          right.synsem.head.dose?.actionBinding?.argument !== dose.synsem.head.dose?.actionBinding?.argument) return;
+      full = joinMeasuredChoice(context, measured, choice, right);
+      if (!full || full.warnings?.length || full.consumedTokenIndices.length !== through ||
+          !retainsIndependentChoicePair(full, measured, right, choice)) return;
+    }
+    return last ? registeredNativeDaughter(UTTERANCE_RULE, context, full, last) : full;
+  }
 }
 
 /** A Method can select a Manner and its own cadence without stating an
@@ -27451,7 +27486,7 @@ function closedScheduledManner(context: HpsgClauseContext, starts: LexicalBounda
   const head = starts[0]?.[0]?.sign;
   const method = head?.synsem.head.method;
   if (!head || !method) return;
-  const measured = completeMeasuredManner(context, starts, head);
+  const measured = completeMeasuredMannerProgram(context, starts, head);
   if (measured) return measured;
   const action = head.synsem.valence.instructionActions?.[0];
   if (!action || action.modality || action.polarity || head.synsem.head.dose ||
