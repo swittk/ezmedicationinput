@@ -2111,17 +2111,18 @@ function bindArgumentSuccessor(context: HpsgClauseContext, start: number, end: n
 }
 
 /** Every reading of the delimiter reaches the same sequence edge. */
-function alignedSequenceLink(starts: LexicalBoundaries, end: number): HpsgSign | undefined {
+function alignedSequenceLink(starts: LexicalBoundaries, end: number, coordinated = false): HpsgSign | undefined {
   let link: HpsgSign | undefined;
   for (const { sign: edge } of starts[end] ?? []) {
-    if (edge?.type === "event-coordinator-sign") continue;
+    if (edge?.type === "event-coordinator-sign" || coordinated &&
+        edge?.type === "connector-sign" && edge.synsem.cont.coordinationMarker?.coordination === "conjunction") continue;
     if (!edge || edge.type !== "connector-sign" || edge.synsem.cont.coordinationMarker ||
         edge.synsem.cont.instructionRelationMarkers?.length !== 1 ||
         edge.synsem.cont.instructionRelationMarkers[0].kind !== AdviceRelation.Then || link) return;
     link = edge;
   }
   if (!link) return;
-  // A shorter Event coordinator can consume part of a delimiter only
+  // A shorter coordinator can consume part of a delimiter only
   // if the remaining connector still selects the same next position.
   for (const { sign: edge } of starts[end] ?? []) {
     if (edge && edge !== link && soleSequenceLink(starts[edge.span.end])?.span.end !== link.span.end) return;
@@ -7851,7 +7852,7 @@ function closeSupportWarning(context: HpsgClauseContext, starts: LexicalBoundari
 function closedPreparedWorkflow(context: HpsgClauseContext, starts: LexicalBoundaries): HpsgSign | undefined {
   const { tokens, limit } = context, cache = context.clinicalCache;
   const destinations = cache.preparationDestinations;
-  if (!cache.explicitConjunction || destinations?.size !== 1) return;
+  if (destinations?.size !== 1 || !cache.explicitConjunction && !cache.beforeOvertSequence?.size) return;
   const [destination, prep] = destinations.entries().next().value!;
   const onset = exactSourceTokenIndex(tokens, "starts", prep.frame.span.start);
   const preparation = sole(starts[onset], sign => sign.span.end === destination.span.end &&
@@ -7865,7 +7866,9 @@ function closedPreparedWorkflow(context: HpsgClauseContext, starts: LexicalBound
         sign.synsem.head.dose || sign.synsem.head.schedule) continue;
     const actions = sign.synsem.valence.instructionActions, frame = actions?.[0];
     if (actions?.length !== 1 || !frame || frame.polarity || frame.modality || frame.force !== AdviceForce.Sequence ||
-        frame.span.start !== tokens[at].sourceStart || !frame.args.length ||
+        frame.span.start !== tokens[at].sourceStart ||
+        !frame.args.length && (frame.span.end !== tokens[sign.span.end - 1].sourceEnd ||
+          !soleSequenceLink(starts[at - 1]) || sign.span.end < limit && !soleSequenceLink(starts[sign.span.end])) ||
         !frame.args.every(arg => arg.role === AdviceArgumentRole.Time && !!arg.span) ||
         !selectedActionOwnsMethod(frame, sign.synsem.head.method)) continue;
     if (support) return;
@@ -7874,6 +7877,7 @@ function closedPreparedWorkflow(context: HpsgClauseContext, starts: LexicalBound
   if (!support) return;
   const timing = terminalSupportTime(context, starts, support), supportStart = support.span.start;
   if (!timing) return;
+  const action = support.synsem.valence.instructionActions![0];
   const selected: AdviceFrame[] = [], activities = new Map<AdviceFrame, TextRange>();
   function oneStep(at: number): { base: HpsgSign; owner: AdviceFrame; activity?: HpsgSign } | undefined {
     let owner: AdviceFrame | undefined;
@@ -7959,7 +7963,12 @@ function closedPreparedWorkflow(context: HpsgClauseContext, starts: LexicalBound
     if (!site) return;
     const activity = incidentActivity(context, starts, span.end);
     const ownedSite = activity ? adjacent(site, activity.phrase) : site;
-    const selected = adjacent(lexical, ownedSite);
+    // A signed indication follows the complete selected Site. It is
+    // a Manner of this procedure, even before a separate support.
+    const located = adjacent(lexical, ownedSite);
+    const need = !activity && sole(starts[span.end], completeIndication);
+    const manner = need ? completeIndicationManner(need.synsem.valence.prn) : undefined;
+    const selected = need ? adjacent(located, need) : located;
     const sem = selected?.synsem, bound = sem?.valence.site, local = sem?.valence.instructionActions?.[0];
     if (!selected || !sem || !bound?.range || !local || sem.valence.instructionActions?.length !== 1 ||
         selectedActionOrigin(local) !== owner || sem.head.dose || sem.head.method ||
@@ -7970,7 +7979,9 @@ function closedPreparedWorkflow(context: HpsgClauseContext, starts: LexicalBound
         !selectedDirectiveClosure(selected).closed || selected.warnings?.length) return;
     if (activity && !sem.cont.eventSelections?.some(event => event.owner &&
         selectedActionOrigin(event.owner) === owner && event.daughters === activity.event.daughters)) return;
-    return { selected, owner, activity: activity?.event.source };
+    if (need && (!manner || sem.valence.prn || !local.args.some(arg => arg.role === AdviceArgumentRole.Manner &&
+        arg.text === manner.text && equalStructuredValues(arg.span, manner.span) && !arg.quantity))) return;
+    return { selected, owner, activity: activity?.event.source, manner };
   }
 
   function workflowSources(value: HpsgSynsem, expected: readonly AdviceFrame[], events: ReadonlyMap<AdviceFrame, TextRange>) {
@@ -8014,7 +8025,7 @@ function closedPreparedWorkflow(context: HpsgClauseContext, starts: LexicalBound
   let pair: { before: HpsgSign; bridge: HpsgSign; first: HpsgSign; count: number } | undefined;
   while (end < supportStart) {
     const marker = soleSequenceLink(starts[end]) ?? sole(starts[end], implicitCoordinationDelimiter);
-    if (marker?.span.end === supportStart && locus && group) {
+    if (marker?.span.end === supportStart && locus && group && action.args.length) {
       const tail = markedSupportTail(context, starts, marker, support, support.synsem.valence.instructionActions![0], timing.stop);
       const root = open ? utterance(utterance(prefix, group), tail) : utterance(prefix, utterance(group, tail));
       const result = root?.synsem.cont.utterance;
@@ -8034,11 +8045,12 @@ function closedPreparedWorkflow(context: HpsgClauseContext, starts: LexicalBound
       return workflowSources(actual, selected, activities) ? root : undefined;
     }
     if (locus) return;
-    const mark = alignedSequenceLink(starts, end) ?? sole(starts[end], sign => sign.type === "connector-sign" &&
+    const mark = alignedSequenceLink(starts, end, !!pair) ?? sole(starts[end], sign => sign.type === "connector-sign" &&
       sign.synsem.cont.coordinationMarker?.coordination === "conjunction" && !sign.synsem.cont.coordinationMarker.implicit);
     if (!mark) return;
+    const sequence = mark.synsem.cont.instructionRelationMarkers?.[0];
     if (leading && pair && pair.count === selected.length &&
-        mark.synsem.cont.coordinationMarker?.coordination === "conjunction") {
+        (mark.synsem.cont.coordinationMarker?.coordination === "conjunction" || sequence && !sequence.implicit)) {
       // Close each local Site before linking the heads. A connector
       // inside a selected Site stays inside that operand.
       const companions: NonNullable<ReturnType<typeof localCompanion>>[] = [], connectors: HpsgSign[] = [];
@@ -8054,16 +8066,20 @@ function closedPreparedWorkflow(context: HpsgClauseContext, starts: LexicalBound
             (marker.coordination === "conjunction" || marker.coordination === "disjunction");
         });
       }
-      const last = companions[companions.length - 1], action = support.synsem.valence.instructionActions![0];
+      const last = companions[companions.length - 1];
       const edge = last && alignedSequenceLink(starts, last.selected.span.end);
-      if (last && edge?.span.end === supportStart) {
+      if (last && edge?.span.end === supportStart &&
+          (companions[0].manner || !sequence && action.args.length)) {
         const prior = adjacent(adjacent(leading.body, leading.marker), preparation);
         const prepared = adjacent(adjacent(prior, pair.before), pair.bridge);
         const procedure = joinIndependentOperands([pair.first, ...companions.map(c => c.selected)],
           (left, index, right) => adjacent(left, adjacent(connectors[index - 1], right)));
         const closed = adjacent(prepared, procedure);
-        const tail = markedSupportTail(context, starts, edge, support, action, timing.stop);
-        const root = utterance(closed, tail), body = root?.synsem.cont.utterance;
+        const ending = soleSequenceLink(starts[timing.stop]);
+        const final = ending?.span.end === limit && terminalDelimiter(ending) ? ending : undefined;
+        const tail = markedSupportTail(context, starts, edge, support, action, timing.stop, final?.span.start ?? limit);
+        const joined = utterance(closed, tail);
+        const root = final ? utterance(joined, final) : joined, body = root?.synsem.cont.utterance;
         const actual = body?.members.length === 1 ? body.members[0].synsem : undefined, binding = actual?.head.dose?.actionBinding;
         const site = actual?.valence.site;
         if (root && closedRoot(root, limit) && !root.warnings?.length && !body?.pending && actual &&
@@ -8074,15 +8090,25 @@ function closedPreparedWorkflow(context: HpsgClauseContext, starts: LexicalBound
             site.attachmentClass === "procedure" && !site.administrationOwner &&
             timing.ownsSupport(actual)) {
           const links = actual.valence.instructionCoordinations;
-          if (links?.length !== connectors.length || !links.every((coordination, i) => {
-            const source = connectors[i].synsem.cont.coordinationMarker!;
-            return coordination.coordination === source.coordination &&
-              equalStructuredValues(coordination.sourceRange, source.sourceRange) &&
-              selectedActionOrigin(coordination.left) === (i ? companions[i - 1].owner : selected[selected.length - 1]) &&
-              selectedActionOrigin(coordination.right) === companions[i].owner;
-          })) return;
+          const offset = sequence ? 1 : 0;
+          if (sequence && !actual.cont.instructionRelations?.some(edge => !edge.implicit && edge.from.action && edge.to.action &&
+              equalStructuredValues(edge.sourceRange, sequence.sourceRange) &&
+              selectedActionOrigin(edge.from.action) === selected[selected.length - 1] &&
+              selectedActionOrigin(edge.to.action) === companions[0].owner)) return;
+          if ((links?.length ?? 0) !== connectors.length - offset) return;
+          for (let i = offset; i < connectors.length; i++) {
+            const source = connectors[i].synsem.cont.coordinationMarker!, coordination = links![i - offset];
+            if (coordination.coordination !== source.coordination ||
+                !equalStructuredValues(coordination.sourceRange, source.sourceRange) ||
+                selectedActionOrigin(coordination.left) !== (i ? companions[i - 1].owner : selected[selected.length - 1]) ||
+                selectedActionOrigin(coordination.right) !== companions[i].owner) return;
+          }
           const events = new Map(activities), owners = selected.slice();
           for (const companion of companions) {
+            const manner = companion.manner;
+            if (manner && (actual.valence.prn || !actual.valence.instructionActions?.[owners.length]?.args.some(arg =>
+                arg.role === AdviceArgumentRole.Manner && equalStructuredValues(arg.span, manner.span) &&
+                arg.text === manner.text && arg.asNeeded === manner.asNeeded))) return;
             owners.push(companion.owner);
             if (companion.activity) events.set(companion.owner, companion.activity);
           }
@@ -8096,7 +8122,6 @@ function closedPreparedWorkflow(context: HpsgClauseContext, starts: LexicalBound
     const receiver = !!next.base.synsem.head.method?.applicationVerb && !!next.base.synsem.valence.site?.actionOwner;
     if (receiver && (!group || mark.synsem.cont.coordinationMarker?.coordination !== "conjunction" || !next.activity)) return;
     if (!receiver && mark.synsem.cont.coordinationMarker) return;
-    const sequence = mark.synsem.cont.instructionRelationMarkers?.[0];
     if (leading && group && !receiver && sequence && !sequence.implicit && next.activity) {
       const closed = adjacent(next.base, next.activity);
       if (closed && !closed.synsem.head.method && !closed.synsem.head.dose &&
