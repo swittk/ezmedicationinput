@@ -20192,7 +20192,7 @@ function localStandingSignedAlternative(context: HpsgClauseContext, starts: Lexi
       const frame = actions?.length === 1 ? actions[0] : undefined;
       if (!warning || !frame || frame.polarity !== AdvicePolarity.Negate || frame.modality || !hold ||
           !selectedActionDescendsFrom(hold.frame, frame)) continue;
-      const incomplete = !marker && warning.type === "instruction-sign" && !fronted &&
+      const incomplete = warning.type === "instruction-sign" && !fronted &&
         !!hold.target.dose && hold.target.hasUnconsumedSource &&
         warning.span.end === exactSourceTokenIndex(context.tokens, "ends", frame.span.end) + 1;
       if (!incomplete && (!marker || (!hold.target.timeOfDay?.length && !hold.target.clockWindow) ||

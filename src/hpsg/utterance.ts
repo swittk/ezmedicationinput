@@ -9636,17 +9636,19 @@ function independentTargetAdvice(adjunct: HpsgSynsem): boolean {
 /** The closed original measured disjunction owns a guard and several
  * prescribed warning selectors. Concrete recipient selection and later
  * scope extension must observe the same group, not just its first selector. */
-function guardedMeasuredClockAlternative(adjunct: HpsgSynsem):
+function guardedMeasuredClockAlternative(adjunct: HpsgSynsem, closedPendingWindow = false):
   readonly SelectedCalendarTarget[] | undefined {
   const clinical = pendingConditionalTarget(adjunct), members = clinical?.conditionTarget?.members;
   const frames = clinical?.withholding?.frames, edges = adjunct.valence.instructionCoordinations;
   if (!members || members.length < 2 || !frames || frames.length !== members.length ||
       edges?.length !== frames.length - 1 || !independentTargetAdvice(adjunct) ||
-      !members.some(target => target.excludedWeekdays?.length && (target.clockWindow || target.timeOfDay?.length))) return;
+      !members.some(target => target.excludedWeekdays?.length && (target.clockWindow || target.timeOfDay?.length ||
+        closedPendingWindow && target.incompleteClockWindow && target.allocationUnresolved))) return;
   for (let i = 0; i < members.length; i++) {
     const target = members[i], frame = frames[i], source = target.sourceActionRanges?.[0];
     if (!target.dose || target.dose.value === undefined || !target.dose.unit || target.dose.range ||
-        target.dose.comparator || target.dose.defaulted || target.members || target.site || target.hasUnconsumedSource ||
+        target.dose.comparator || target.dose.defaulted || target.members || target.site ||
+        target.hasUnconsumedSource && !(closedPendingWindow && target.incompleteClockWindow && target.allocationUnresolved) ||
         !source || target.sourceActionRanges?.length !== 1 || source.start !== frame.span.start || source.end !== frame.span.end ||
         frame.predicate.semanticClass !== "administration" || frame.modality || frame.polarity !== AdvicePolarity.Negate ||
         !frame.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity === target.dose)) return;
@@ -9657,11 +9659,36 @@ function guardedMeasuredClockAlternative(adjunct: HpsgSynsem):
   return members;
 }
 
+/** Retain the complete signed choice for advice. Only the sole original
+ * measured selector compatible with this exact recipient supplies its
+ * unresolved interval's effective Calendar. */
+function scopedPendingWindowDays(adjunct: HpsgSynsem, recipients: readonly SelectedCalendarTarget[], recipient: HpsgSynsem) {
+  const dose = recipient.head.dose;
+  if (!dose || !measuredAdministrationOwner(recipient)) return;
+  const choices = guardedMeasuredClockAlternative(adjunct, true);
+  if (!choices || recipients.length !== choices.length || !choices.every((target, i) => {
+    const received = recipients[i];
+    return received.dose === target.dose && received.sourceActionRanges?.[0] === target.sourceActionRanges?.[0] &&
+      equalStructuredValues(received.excludedWeekdays, target.excludedWeekdays) &&
+      equalStructuredValues(received.excludedDates, target.excludedDates);
+  })) return;
+  let own: SelectedCalendarTarget | undefined;
+  for (const target of choices) {
+    const match = sameScalarTargetDose(target.dose!, dose);
+    if (match === undefined) return;
+    if (!match) continue;
+    if (own || !target.incompleteClockWindow || !target.excludedWeekdays?.length) return;
+    own = target;
+  }
+  return own && { excludedWeekdays: own.excludedWeekdays, ...(own.excludedDates
+    ? { excludedDates: own.excludedDates } : {}) };
+}
+
 /** Clinical target selection keeps its binding distinct from the actual
  * independently attached warning and its selected condition/source. */
 function conditionalTargetDaughter(
   adjunct: HpsgSynsem, targets: readonly SelectedCalendarTarget[], unresolved: boolean, incompatible = false,
-  inherited = false, ownedAdvice?: ScopedMeasuredAdviceSource
+  inherited = false, ownedAdvice?: ScopedMeasuredAdviceSource, recipient?: HpsgSynsem
 ): HpsgSynsem {
   adjunct = bindConditionalTargetReferences(adjunct, targets);
   const clinical = pendingConditionalTarget(adjunct)!;
@@ -9669,6 +9696,8 @@ function conditionalTargetDaughter(
   // its condition separately from the recipient's own eligibility.
   const bounded = targets.some(target => target.durationBounded && !target.allocationUnresolved);
   const pending = bounded && targets.length === 1 ? targets[0] : clinical.conditionTarget;
+  const windowDays = recipient && !inherited && unresolved && !incompatible && !bounded
+    ? scopedPendingWindowDays(adjunct, targets, recipient) : undefined;
   const withheld = clinical.withholding!.frames;
   const withheldOccurrences = selectedActionOccurrences(withheld);
   const selected: AdviceFrame[] = [];
@@ -9835,7 +9864,7 @@ function conditionalTargetDaughter(
     // A target-owned Event cannot become an ownerless schedule on another dose.
     eventSelections,
     clinicalAdjunct: { ...clinical, condition: undefined, calendarDayCondition: undefined, withholding: undefined,
-      conditionTarget: bounded || (unresolved && !incompatible) ? { ...pending, condition: clinical.condition,
+      conditionTarget: bounded || (unresolved && !incompatible) ? { ...pending, ...windowDays, condition: clinical.condition,
         ...(bounded ? { durationBounded: true as const } : {}),
         // The incomplete interval remains bound to one selector. The
         // common condition governs whether the recipient needs allocation.
@@ -10005,7 +10034,7 @@ function composeAdjunct(
   if (advice) { eventTargets = []; unresolved = false; }
   let targetDaughter = conditional
     ? conditionalTargetDaughter(adjunct.synsem, eventTargets ?? [], unresolved, incompatible || !!advice,
-        inherited, advice?.source) : adjunct.synsem;
+        inherited, advice?.source, head.synsem) : adjunct.synsem;
   // An advisory Before/After is the selected warning's own procedure
   // Time, not an administration Clock. Keep the complete typed daughter
   // in the original adjunct, but do not offer its schedule to this merge.

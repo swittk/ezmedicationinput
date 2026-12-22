@@ -4176,18 +4176,28 @@ export function scopeInstructionCondition(
         alternatives.add(selectedActionOrigin(left));
         alternatives.add(selectedActionOrigin(right));
       }
+      let windowCalendars: ReturnType<typeof selectedProcedureCalendars> | undefined;
+      const temporal = target.valence.temporal?.constraints;
       for (let index = 0; index < selected.length; index++) {
         const member = selected[index];
-        // A condition can discharge an unresolved position only when
-        // the warning does not apply. Keep the temporal selector live.
-        const window = member.clockWindowRange;
-        const pending = member.target.incompleteClockWindow || window && member.target.dose &&
-          (measuredPendingWindow(member) || measuredPendingWindow(member, member.frame.args.filter(argument =>
-            argument.role === AdviceArgumentRole.Time && argument.span &&
-            (argument.span.end <= window.start || window.end <= argument.span.start))));
+        // A condition closes the selected local Calendar along with the
+        // unresolved window. Its original, owned Day cannot be recovered
+        // later from the remaining Action wording or from a different dose.
+        let calendar: ReturnType<typeof recurringWithholdingCalendar> | undefined, calendarArgs: AdviceArgument[] | undefined;
+        if (member.clockWindowRange && member.target.dose && temporal?.length && target.valence.instructionActions) {
+          windowCalendars ??= selectedProcedureCalendars(target.valence.instructionActions, temporal);
+          const owner = selectedWithholdingOccurrence(member, windowCalendars.occurrences, true);
+          const constraints = owner && windowCalendars.byOwner.get(owner);
+          if (owner && constraints) {
+            calendarArgs = governedCalendarArguments(owner, constraints);
+            if (calendarArgs.length) calendar = recurringWithholdingCalendar(owner, constraints, calendarArgs);
+          }
+        }
+        const pending = member.target.incompleteClockWindow || measuredPendingWindow(member,
+          calendarArgs?.length ? calendarArgs : undefined);
         if (!pending && !alternatives?.has(selectedActionOrigin(member.frame))) continue;
         const unresolved = { ...member.target, allocationUnresolved: true as const,
-          ...(pending ? { incompleteClockWindow: true as const } : {}) };
+          ...(pending ? { ...calendar?.exclusion, incompleteClockWindow: true as const } : {}) };
         if (unresolved.members) unresolved.members = unresolved.members.map(part =>
           ({ ...part, allocationUnresolved: true }));
         selected[index] = { ...member, target: unresolved };
@@ -4466,18 +4476,12 @@ export function governedCalendarArguments(frame: AdviceFrame, selected: readonly
   return complete;
 }
 
-function selectedWithholdingCalendar(
-  members: HpsgSynsem["valence"]["instructionWithholding"],
-  constraints: NonNullable<HpsgSynsem["valence"]["temporal"]>["constraints"],
-  actions: readonly AdviceFrame[] | undefined,
-  dose: HpsgSynsem["head"]["dose"]
-): { adjunct?: HpsgClinicalAdjunctFeature; frames: AdviceFrame[]; fronted?: ReadonlyMap<AdviceFrame, AdviceFrame> } | undefined {
-  if (!members?.length || !constraints?.length || !actions?.length) return undefined;
+type ProcedureCalendarConstraint = NonNullable<NonNullable<HpsgSynsem["valence"]["temporal"]>["constraints"]>[number];
+
+function selectedProcedureCalendars(actions: readonly AdviceFrame[], constraints: readonly ProcedureCalendarConstraint[]) {
   const occurrences = selectedActionOccurrences(actions);
-  type Constraint = NonNullable<typeof constraints>[number];
-  // Select each actual Calendar incidence once, using the same exact
-  // Action occurrence that the target constructor can select.
-  const byOwner = new Map<AdviceFrame, Constraint[]>();
+  // The Calendar can be read only on its actual selected Action.
+  const byOwner = new Map<AdviceFrame, ProcedureCalendarConstraint[]>();
   for (const constraint of constraints) {
     if (!constraint.owner || constraint.selectedScope !== "procedure" || !constraint.value.dayOfWeek?.length) continue;
     const owner = occurrences.current(constraint.owner);
@@ -4485,6 +4489,35 @@ function selectedWithholdingCalendar(
     const row = byOwner.get(owner);
     if (row) row.push(constraint); else byOwner.set(owner, [constraint]);
   }
+  return { occurrences, byOwner };
+}
+
+function recurringWithholdingCalendar(frame: AdviceFrame, constraints: readonly ProcedureCalendarConstraint[],
+  complete = governedCalendarArguments(frame, constraints)) {
+  // Only a complete bare/On/In Calendar can select exclusion days.
+  const recurring = constraints.filter(constraint => complete.some(argument =>
+    (!argument.relation || argument.relation === AdviceRelation.On || argument.relation === AdviceRelation.In) &&
+    (constraint.value.sourceRanges?.length ? constraint.value.sourceRanges : [constraint.sourceRange])
+      .every(range => argument.span!.start <= range.start && range.end <= argument.span!.end)));
+  if (!recurring.length) return;
+  const days = new Set<NonNullable<HpsgScheduleFeature["dayOfWeek"]>[number]>(), dates = new Set<string>();
+  for (const constraint of recurring) {
+    for (const day of constraint.value.dayOfWeek ?? []) days.add(day);
+    for (const event of constraint.value.calendarEvents ?? []) dates.add(event.isoDate);
+  }
+  const excludedWeekdays = Array.from(days);
+  const exclusion = dates.size ? { excludedWeekdays, excludedDates: Array.from(dates) } : { excludedWeekdays };
+  return { recurring, exclusion };
+}
+
+function selectedWithholdingCalendar(
+  members: HpsgSynsem["valence"]["instructionWithholding"],
+  constraints: NonNullable<HpsgSynsem["valence"]["temporal"]>["constraints"],
+  actions: readonly AdviceFrame[] | undefined,
+  dose: HpsgSynsem["head"]["dose"]
+): { adjunct?: HpsgClinicalAdjunctFeature; frames: AdviceFrame[]; fronted?: ReadonlyMap<AdviceFrame, AdviceFrame> } | undefined {
+  if (!members?.length || !constraints?.length || !actions?.length) return undefined;
+  const { occurrences, byOwner } = selectedProcedureCalendars(actions, constraints);
   if (!byOwner.size) return undefined;
   const values: HpsgClinicalAdjunctFeature[] = [], frames: AdviceFrame[] = [];
   let fronted: Map<AdviceFrame, AdviceFrame> | undefined;
@@ -4497,25 +4530,16 @@ function selectedWithholdingCalendar(
     const complete = governedCalendarArguments(member.frame, selected);
     if (!complete.length) continue;
     frames.push(member.frame);
-    // The selected weekday refines this withholding sense even under Until,
-    // but only a bare/On/In calendar selects recurring excluded weekdays.
-    const recurring = selected.filter(constraint => complete.some(argument =>
-      (!argument.relation || argument.relation === AdviceRelation.On || argument.relation === AdviceRelation.In) &&
-      (constraint.value.sourceRanges?.length ? constraint.value.sourceRanges : [constraint.sourceRange])
-        .every(range => argument.span!.start <= range.start && range.end <= argument.span!.end)));
-    if (!recurring.length) continue;
+    // A governed weekday can refine the Action even when its lexical
+    // relation does not license a recurrent exclusion.
+    const calendar = recurringWithholdingCalendar(member.frame, selected, complete);
+    if (!calendar) continue;
+    const { recurring, exclusion } = calendar;
     const predecessor = selectedActionPredecessor(member.frame);
     if (predecessor && recurring.some(constraint => constraint.sourceRange.start === member.frame.span.start &&
         constraint.sourceRange.end <= predecessor.span.start))
       (fronted ??= new Map()).set(member.frame, predecessor);
-    const days = Array.from(new Set(recurring.reduce<NonNullable<HpsgScheduleFeature["dayOfWeek"]>>(
-      (values, constraint) => values.concat(constraint.value.dayOfWeek ?? []), [])));
     const ranges = recurring.map(constraint => constraint.sourceRange);
-    const dates = new Set<string>();
-    for (const constraint of recurring) for (const event of constraint.value.calendarEvents ?? [])
-      dates.add(event.isoDate);
-    const exclusion = dates.size ? { excludedWeekdays: days, excludedDates: Array.from(dates) }
-      : { excludedWeekdays: days };
     const target = Object.assign({}, member.target, exclusion);
     // The calendar identifies a day, not the missing clock boundary.
     if (incompleteWithholdingWindow(member)) target.incompleteClockWindow = true;
