@@ -22,9 +22,10 @@ import {
   phaseTargetRestrictors as fixedLexicalPhaseTargetRestrictors,
   phaseTargetDeterminers as fixedLexicalPhaseTargetDeterminers,
   phaseDoseNouns as fixedLexicalPhaseDoseNouns,
-  phaseTargetLinkers as fixedLexicalPhaseTargetLinkers
+  phaseTargetLinkers as fixedLexicalPhaseTargetLinkers,
+  supplementalActionAdverbs
 } from "../lexical-classes.json";
-import { measuredPeriodOrdinal, pendingClockEndpoint, pendingClockRange, closedCadenceNominalEnd, coordinatedTimedDuration, unresolvedTimedMeasureEnd, timingLexicalRule, timeOfDayRule, isScheduleLead, countAndDurationRule, eventOffsetQuantityAt, eventTimingPhraseRule } from "./timing-rules";
+import { measuredPeriodOrdinal, pendingClockEndpoint, pendingClockRange, closedCadenceNominalEnd, coordinatedTimedDuration, unresolvedTimedMeasureEnd, timingLexicalRule, timeOfDayRule, isScheduleLead, countAndDurationRule, eventOffsetQuantityAt, eventTimingPhraseRule, closedWeekdayAdjunct, weekdayNominalPrefixAt } from "./timing-rules";
 import { eventExpressionPartsAt, mealRelationFromToken, relatedEventTimingExpression } from "../event-lexicon";
 import { siteLexicalRule } from "./site-rules";
 import {
@@ -39,6 +40,9 @@ import { getRouteMeaning, getDayOfWeekMeaning } from "../../lexer/meaning";
 import { registeredMedicationMaterialReference, hasAdviceArgumentFacts } from "../../advice";
 import { selectNativeAdditionalInstruction } from "../instruction-wording";
 import { LexKind } from "../../lexer/token-types";
+import { exactSourceTokenIndex } from "../source-ranges";
+import { hardConditionDelimiter } from "../condition-source";
+import { isSentenceBoundaryChar } from "../../lexer/surface";
 import { governedScalarTime, organRestatedAfterAmount, previousTimeOfAmount } from "../../instruction-action-parser";
 import { Token } from "../../parser-state";
 import { resolveBodySiteLexemeMeaning } from "../../body-site-grammar";
@@ -2669,6 +2673,51 @@ export function measuredClockSeparator(context: HpsgClauseContext, index: number
     !!medicationAmountAt(context, index + 1 + head.length)?.unit;
 }
 
+const actionSupplementAdverbs = new Set(supplementalActionAdverbs);
+
+/** An additive adjunct can qualify a separately headed prescription,
+ * not a Time list, Amount arithmetic, or a signed procedural conjunct.
+ * The Day nomination belongs to the same original measured operand. */
+function selectedAdditiveCalendarAction(context: HpsgClauseContext, start: number): boolean {
+  const { tokens, limit } = context;
+  const boundary = (token: Token) => hardConditionDelimiter(token) &&
+    (token.original === ";" || isSentenceBoundaryChar(context.state.input, token.sourceStart)) ||
+    HARD_SEGMENT_BOUNDARY_TOKENS.has(normalizeTokenLower(token));
+  const prior = tokens[start - 1];
+  const priorDay = prior && LIST_SEPARATORS.has(normalizeTokenLower(prior)) ? tokens[start - 2] : prior;
+  const dayEnd = priorDay === prior ? start : start - 1;
+  let from = start + 1, localCalendar = false;
+  const dayLead = tokens[from] && resolveActionRelationSurface(normalizeTokenLower(tokens[from]));
+  const day = weekdayNominalPrefixAt(context, from + Number(dayLead === AdviceRelation.On));
+  const leadsAction = !prior || boundary(prior) || coordinationConnectorKind(normalizeTokenLower(prior)) !== "unknown";
+  if (leadsAction && day && !day.alternative && !day.pendingMember) {
+    from = day.end;
+    localCalendar = true;
+  }
+  if (!localCalendar && priorDay && getDayOfWeekMeaning(priorDay)?.length) {
+    const prelude = tokens[dayEnd - 2] && resolveActionRelationSurface(normalizeTokenLower(tokens[dayEnd - 2]));
+    const at = prelude === AdviceRelation.On ? dayEnd - 2 : dayEnd - 1;
+    const edge = tokens[at - 1];
+    if (!edge || boundary(edge))
+      localCalendar = closedWeekdayAdjunct(context, at, dayEnd);
+  }
+  if (from >= limit) return false;
+  const head = tokens[from];
+  const action = selectedActionValenceAt(context, head.sourceStart, head.sourceEnd);
+  const frame = action?.frame;
+  const lexical = frame && intrinsicActionDirective(frame);
+  if (!action?.dose?.unit || action.dose.unresolvedAmount || action.dose.defaulted ||
+      !action.dose.actionBinding || action.dose.actionBinding.preparation || action.attachmentClass !== "administration" ||
+      !frame || frame.polarity || frame.modality || lexical?.head.start !== head.sourceStart || frame.span.start < head.sourceStart) return false;
+  if (localCalendar) return true;
+  return leadsAction && frame.args.some(arg => {
+    if (arg.role !== AdviceArgumentRole.Time || !arg.span) return false;
+    const at = exactSourceTokenIndex(tokens, "starts", arg.span.start);
+    const end = exactSourceTokenIndex(tokens, "ends", arg.span.end);
+    return at >= 0 && end >= at && closedWeekdayAdjunct(context, at, end + 1);
+  });
+}
+
 export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   const eventPhraseRule = eventTimingPhraseRule();
   const siteRule = siteLexicalRule();
@@ -2771,7 +2820,8 @@ export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       phrases.push({ tokens: phraseStart === start ? members : [token, ...members],
         coordination: entry.coordination });
     }
-    const ordinary = CONNECTORS.has(lower) || ACTION_COORDINATION_CONNECTORS.has(lower) ||
+    const additive = actionSupplementAdverbs.has(lower) && selectedAdditiveCalendarAction(context, start);
+    const ordinary = additive || CONNECTORS.has(lower) || ACTION_COORDINATION_CONNECTORS.has(lower) ||
       isPunctuation(lower) || eventRelation || compactList || boundaryPunctuation;
     // A registered sequencer can head the connector after punctuation
     // and an overt conjunction. The complete daughter owns the relation.

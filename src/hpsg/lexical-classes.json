@@ -275,6 +275,7 @@
     "via",
     "do"
   ],
+  "supplementalActionAdverbs": ["also", "additionally"],
   "routeGovernors": ["via"],
   "routeSitePrepositions": [
     "per"
