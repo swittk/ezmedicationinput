@@ -846,21 +846,35 @@ describe("opaque bounded-event adjunct boundaries", () => {
 
   it("keeps a following typed administration site outside the opaque nominal", () => {
     const source = "Apply 1 g within 30 minutes of waking to left knee BID", parsed = parsePublicSig(source);
-    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+    const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 4,
+      frequencyDefaults: { byCode: { BID: ["08:00", "20:00"] }, byFrequency: { "freq:2/d": ["08:00", "20:00"] } } };
+    const r6 = fresh(parsed.fhirNext);
+    for (const input of [fresh(parsed.meta.canonical.course!), fresh(parsed.fhir), r6, fresh(toFhirR5Dosages(r6))]) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
-      const row = projectCanonicalCourse(course).fhir[0];
+      const row = projectCanonicalCourse(course).fhir[0], member = course.stages[0].administrations[0];
+      expect(member.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "g" });
+      expect(member.provisionalSchedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      expect(member.schedule).toBeUndefined();
       expect.soft(row.site).toMatchObject({ text: "left knee", coding: [{ code: "82169009" }] });
       expect.soft(row.timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
       expect.soft(row.timing?.repeat?.boundsDuration).toBeUndefined();
-      expect.soft(course.stages[0].administrations[0].schedule?.recurrence?.anchors).toBeUndefined();
       expect.soft(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase()).toContain("within 30 minutes of waking");
       expect.soft(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("เข่าซ้าย");
-      expect(calculateTotalUnits({ dosage: input, orderedAt: "2027-01-01T00:00:00Z",
-        from: "2027-01-01T00:00:00Z", timeZone: "UTC", durationValue: 2, durationUnit: "d" }))
-        .toMatchObject({ totalUnits: 4, unit: "g" });
+      expect(nextDueDoses(input, query)).toEqual([]);
+      expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toThrowError(expect.objectContaining({ code: "timing-required" }));
       expect(course.instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
     }
+    // A bare BID is executable with configured rounds; those rounds
+    // cannot substitute for the authored but unresolved waking constraint.
+    const unqualified = parsePublicSig("Apply 1 g to left knee BID").meta.canonical.course!;
+    expect(nextDueDoses(unqualified, query)).toEqual([
+      "2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00",
+      "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"
+    ]);
+    expect(calculateTotalUnits({ dosage: unqualified, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+      .toMatchObject({ totalUnits: 4, unit: "g" });
   });
 
   it.each([
