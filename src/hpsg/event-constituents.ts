@@ -643,7 +643,10 @@ export function eventNominalCandidates(context: HpsgClauseContext, start: number
     let namedTimes: Set<number> | undefined;
     if (directedTime) for (const nominal of result)
       if (nominal.kind === "event" && nominal.event) (namedTimes ??= new Set()).add(nominal.end);
-    for (let end = start; end < context.limit; end++) {
+    // A complete recurrence ("three times daily") selects its own count and
+    // period; an open nominal cannot begin on it and absorb the count.
+    const opensOnCadence = completeNominalCadence(context, start);
+    for (let end = start; end < context.limit && !opensOnCadence; end++) {
       if (modified && end === adjective) continue;
       if (!opaqueNominalWord(context, end)) break;
       if (directSite && end >= registeredActivity!.end) break;
