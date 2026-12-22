@@ -731,6 +731,22 @@ export function selectedActionOwnsMethod(frame: AdviceFrame, method: HpsgMethodF
   return originOwnsMethod(selectedActionOrigin(frame), method);
 }
 
+/** A named Method owner is authoritative. An earlier lexical Method with
+ * no selected Action owner can nominate only one actual source occurrence. */
+function selectedMethodOccurrence(actions: readonly AdviceFrame[], method: HpsgMethodFeature): AdviceFrame | undefined {
+  if (method.actionOwner) {
+    const selected = selectedActionOccurrences(actions).current(method.actionOwner);
+    return selected && originOwnsMethod(selectedActionOrigin(selected), method) ? selected : undefined;
+  }
+  let selected: AdviceFrame | undefined;
+  for (const action of actions) {
+    if (!selectedActionOwnsMethod(action, method)) continue;
+    if (selected && selected !== action) return undefined;
+    selected = action;
+  }
+  return selected;
+}
+
 /** The bare Method's original Action selects one local Time beyond its
  * current lexical extent. An already selected nominal, prepared reference or
  * separate Amount is not discharged by a coincidentally adjacent Time. */
@@ -2496,13 +2512,17 @@ export function preparationUseDaughters(
   const method = rightSynsem.head.method;
   if (!dose || !binding?.preparation || binding.administration && !boundApplicationSupport(leftSynsem, rightSynsem) ||
       !boundary.adjacent || !boundary.complete) return undefined;
-  const preparation = selectedActionOrigin(binding.frame);
-  const use = method?.sourceRange && rightSynsem.valence.instructionActions?.find(action => {
-    const origin = selectedActionOrigin(action);
-    return origin.span.start <= method.sourceRange!.start && method.sourceRange!.end <= origin.span.end;
-  });
-  if (nativeExtent && !binding.administration && leftSynsem.valence.instructionActions?.length) {
-    const extent = preparationExtent(leftSynsem.valence.instructionActions, preparation);
+  const preparationActions = leftSynsem.valence.instructionActions;
+  const preparationOwner = preparationActions && selectedActionOccurrences(preparationActions).current(binding.frame);
+  if (!preparationOwner || preparationOwner.args.indexOf(binding.argument) < 0 &&
+      !dischargedActionArgument(preparationOwner, binding.argument)) return undefined;
+  // The original lexical extent locates the connector; only the already
+  // selected preparation occurrence can give its Amount to a consuming head.
+  const preparation = selectedActionOrigin(preparationOwner);
+  const useActions = rightSynsem.valence.instructionActions;
+  const use = method?.sourceRange && useActions && selectedMethodOccurrence(useActions, method);
+  if (nativeExtent && !binding.administration && preparationActions) {
+    const extent = preparationExtent(preparationActions, preparation);
     const locus = rightSynsem.valence.site;
     const end = use?.span.start ?? Infinity;
     const dynamicLocal = method?.supportVerb || method?.applicationVerb && locus?.treatmentLocus &&
@@ -2526,7 +2546,7 @@ export function preparationUseDaughters(
       (leftSynsem.cont.instructionRelationMarkers?.some(m => m.kind === AdviceRelation.Then && !m.implicit) ||
        leftSynsem.cont.coordinationMarker?.coordination === "conjunction" && !leftSynsem.cont.coordinationMarker.implicit) ||
     rightSynsem.cont.eventSelections?.some(event => event.owner &&
-      selectedActionOrigin(event.owner) === selectedActionOrigin(use) && selectedIngestionTime(event))) &&
+      selectedActionDescendsFrom(use, event.owner) && selectedIngestionTime(event))) &&
     use.args.find(arg =>
       arg.span && arg.span.end <= boundary.rightSourceEnd &&
       registeredMedicationMaterialReference(arg));
@@ -2584,12 +2604,10 @@ export function preparationUseDaughters(
     !action.args.some(argument => argument.quantity &&
       (argument.role === "amount" || argument.role === "theme" || argument.role === "object" ||
        argument.role === "substance" || argument.role === "material"));
-  const preparationActions = leftSynsem.valence.instructionActions;
-  if (!preparationActions?.some(action => selectedActionOrigin(action) === preparation) ||
-      preparationActions.some(action => selectedActionOrigin(action) !== preparation &&
-        preparation.span.end <= selectedActionOrigin(action).span.start &&
-        (!use || selectedActionOrigin(action).span.start < use.span.start) &&
-        !continuesPreparation(action))) return undefined;
+  if (preparationActions?.some(action => action !== preparationOwner &&
+      preparation.span.end <= selectedActionOrigin(action).span.start &&
+      (!use || selectedActionOrigin(action).span.start < use.span.start) &&
+      !continuesPreparation(action))) return undefined;
   if (!method?.sourceRange) {
     const independent = rightSynsem.head.dose, route = rightSynsem.head.route;
     const amounts = rightSynsem.valence.temporal?.doseRanges, source = binding.argument.span;
@@ -2656,9 +2674,8 @@ export function preparationUseDaughters(
   // before preparation binding selects its instruction representation.
   const activityDuration = (argument: AdviceArgument): boolean => {
     if (!use || argument.role !== AdviceArgumentRole.Duration || !argument.span || !argument.quantity) return false;
-    const origin = selectedActionOrigin(use);
     for (const event of rightSynsem.cont.eventSelections ?? []) {
-      if (!event.owner || selectedActionOrigin(event.owner) !== origin) continue;
+      if (!event.owner || !selectedActionDescendsFrom(use, event.owner)) continue;
       for (const daughter of event.daughters) {
         if (!daughter.quantity || !daughter.nominal.temporalActivity) continue;
         for (const selected of event.timing?.arguments ?? []) {
@@ -2739,7 +2756,8 @@ export function preparationUseDaughters(
   }
   if (binding.administration) return { left: leftSynsem, right: rightSynsem };
   return { left: { ...leftSynsem, head: { ...leftSynsem.head, dose: { ...dose,
-    attachmentClass: "administration", actionBinding: { ...binding, administration: application ?? use } } } }, right: rightSynsem };
+    attachmentClass: "administration",
+    actionBinding: { ...binding, frame: preparationOwner, administration: application ?? use } } } }, right: rightSynsem };
 }
 
 /** A consuming head's selected Immediate remains local when another selected
@@ -5488,16 +5506,9 @@ export function measuredAccompanimentDaughters(
     const method = target.head.method, actions = target.valence.instructionActions;
     if (!method?.sourceRange || !actions?.length || target.head.dose || adjunct.head.dose || adjunct.head.method)
       return undefined;
-    const occurrences = selectedActionOccurrences(actions);
-    let index = -1;
-    if (method.actionOwner) index = occurrences.get(method.actionOwner) ?? -1;
-    else for (let i = 0; i < actions.length; i++) {
-      if (!selectedActionOwnsMethod(actions[i], method)) continue;
-      if (index >= 0) return undefined;
-      index = i;
-    }
-    if (index < 0) return undefined;
-    const owner = actions[index];
+    const owner = selectedMethodOccurrence(actions, method);
+    if (!owner) return undefined;
+    const index = actions.indexOf(owner), occurrences = selectedActionOccurrences(actions);
     if (owner.polarity === AdvicePolarity.Negate || owner.force === AdviceForce.Warning ||
         owner.force === AdviceForce.Caution || adjunct.valence.instructionActions?.some(frame =>
           occurrences.current(frame) !== owner)) return undefined;

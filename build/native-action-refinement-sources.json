@@ -9,7 +9,7 @@
   ["argument",1,"src/hpsg/action-binding.ts","completeSelectedAdministrationNominal","preserveSelectedActionOrigin","frame",["frame"],[["frame","selectActionArguments ( owner , discharged )",["frame = preserveSelectedActionOrigin ( frame , { ... frame , relation : undefined } )"]]]],
   ["event",1,"src/hpsg/action-binding.ts","eventHeadDaughters","preserveSelectedActionOrigin","original",["original"],[["original","daughter . nominal . action !"]]],
   ["event",1,"src/hpsg/action-binding.ts","extendLocalDuration","preserveSelectedActionOrigin","owner",["owner"],[["owner","parameter"]]],
-  ["unclassified",1,"src/hpsg/action-binding.ts","measuredAccompanimentDaughters/close","preserveSelectedActionOrigin","owner",["owner"],[["owner","actions [ index ]"]]],
+  ["argument",1,"src/hpsg/action-binding.ts","measuredAccompanimentDaughters/close","preserveSelectedActionOrigin","owner",["owner"],[["owner","selectedMethodOccurrence ( actions , method )"]]],
   ["transport",1,"src/hpsg/action-binding.ts","mergeSelectedActionReadings","preserveSelectedActionOrigin","result",["result"],[["result","left",["result = preserveSelectedActionOrigin ( result , { ... result , args } )"]]]],
   ["unclassified",1,"src/hpsg/action-binding.ts","preparationUseDaughters","preserveSelectedActionOrigin","application",["application"],[["application","",["application = patient","application = preserveSelectedActionOrigin ( application , { ... application , args : [ target ] } )"]]]],
   ["unclassified",1,"src/hpsg/action-binding.ts","refineSelectedAction","preserveSelectedActionOrigin","action",["copy"],[["action","parameter"],["copy","{ ... action , ... change }"]]],

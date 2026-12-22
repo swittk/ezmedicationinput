@@ -12,7 +12,6 @@ const roles = new Set(["lexical", "argument", "event", "condition", "coordinatio
 // Frozen source exceptions from the first executable inventory. Auditing a
 // source can remove its exception; a new source must declare a real role.
 const existingDebt = new Set([
-  "97ee3163e8828ca0d826b3edc3a7a5c639c4df5417919d05bb43a95173573915", // measuredAccompanimentDaughters/close
   "33c805e18c10fe28b4cd9249b534d258cd7fd468c11f1dc0ce2437c2264071f5", // preparationUseDaughters
   "f1ee69f6d983a59f8700083fbbf9f2ca3ccf7f1a79c2ee57936d76a3e7e06fa0", // refineSelectedAction
   "0b89557803730bf8665891d08156d6a4c30ac4d97f4d3dbe08c5cfbcce73b281", // selectPreparedApplicationSite
