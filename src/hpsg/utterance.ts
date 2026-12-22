@@ -1,7 +1,7 @@
 import { parseClockParts } from "../civil-clock";
 import { HPSG_TYPE_SYSTEM } from "./type-system";
 import { literalPortKey } from "./port-key";
-import { closedOperand as closed, closedIndependentProcedure, closedLocalSiteQualifier, selectedElapsedCareOwner, selectedElapsedCareSource, closedTimedCounselOperand, closedMedicationCompanionAdvice, closedTimedReviewOnlyOperand, closedScope, closedScopeMarker, closedValence, closedWithholding } from "./operand-closure";
+import { closedOperand as closed, closedIndependentProcedure, closedLocalSiteQualifier, selectedElapsedCareOwner, selectedElapsedCareSource, selectedOrderedProcedureActions, closedTimedCounselOperand, closedMedicationCompanionAdvice, closedTimedReviewOnlyOperand, closedScope, closedScopeMarker, closedValence, closedWithholding } from "./operand-closure";
 import { retainSiteNominalWording } from "./argument-presentation";
 import {
   preserveSelectedActionOrigin, selectedActionDescendsFrom, selectedActionOrigin, selectedActionPredecessor
@@ -652,21 +652,10 @@ function closedLocalProcedureBody(sign: HpsgSign, context: HpsgClauseContext): b
   // cannot be promoted as independent advice while that scope is open.
   if (sign.span.end < context.limit && intrinsicConditionMarkerAt(context, sign.span.end)) return false;
   const action = frames[0];
-  if (frames.length !== 1) {
-    const links = cont.instructionRelations;
-    if (!clock || sign.construction?.kind !== "procedure-sequence" || links?.length !== frames.length - 1 ||
-        action.span.start !== sign.tokens[0].sourceStart ||
-        frames[frames.length - 1].span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd) return false;
-    for (let i = 0; i < frames.length; i++) {
-      const frame = frames[i], edge = i && links[i - 1];
-      if (!selectedLexicalActionDefinition(frame)?.procedural || frame.polarity || frame.modality ||
-          frame.force !== AdviceForce.Sequence || selectedActionDoseArgument(frame)) return false;
-      if (edge && (edge.kind !== AdviceRelation.Then || edge.implicit || edge.from.action !== frames[i - 1] ||
-          edge.to.action !== frame || frames[i - 1].span.end > edge.sourceRange.start ||
-          edge.sourceRange.end > frame.span.start)) return false;
-    }
-    return true;
-  }
+  if (frames.length !== 1) return !!clock && !!selectedOrderedProcedureActions(sign) &&
+    action.span.start === sign.tokens[0].sourceStart &&
+    frames[frames.length - 1].span.end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
+    !frames.some(selectedActionDoseArgument);
   return action.span.start === sign.tokens[0]?.sourceStart &&
     action.span.end === sign.tokens[sign.tokens.length - 1]?.sourceEnd &&
     closedProcedureTimeFrame(action, context.options);
@@ -23589,8 +23578,18 @@ function closedTerminalInstruction(sign: HpsgSign): boolean {
   const timed = !head.method && !head.dose && ownedPreparationClock(sign.synsem);
   if (timed && valence.instructionActions?.length === 1 && closed(sign) && selectedDirectiveClosure(sign).closed) return true;
   if (sign.type === "procedure-sequence-phrase" && sign.construction?.kind === "procedure-sequence" &&
-      !head.method && !head.dose && (!head.schedule || onlyProcedureActivityEvents(sign) || timed) && valence.instructionActions?.length &&
+      !head.dose && (!head.schedule || onlyProcedureActivityEvents(sign) || timed) && valence.instructionActions?.length &&
       closed(sign) && selectedDirectiveClosure(sign).closed) {
+    // A locally selected Method is not an open medication on an already
+    // complete procedure sequence. The original operation still owns every
+    // Action and edge. The terminal only closes its source extent.
+    if (head.method) {
+      const frames = selectedOrderedProcedureActions(sign), method = head.method;
+      if (!frames || !method.procedureHead || method.doseReference || head.schedule || valence.prn ||
+          frames[0].span.start !== sign.tokens[0].sourceStart ||
+          frames[frames.length - 1].span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
+          frames.some(selectedActionDoseArgument) || !frames.some(frame => selectedActionOwnsMethod(frame, method))) return false;
+    }
     const site = valence.site;
     if (!site || site.attachmentClass === "procedure" && site.actionOwner && !site.administrationOwner &&
         !site.coordination && !site.destination && !site.restrictions?.length &&

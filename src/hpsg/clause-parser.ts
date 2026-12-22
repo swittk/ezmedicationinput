@@ -27241,8 +27241,10 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
         sign.synsem.valence.instructionActions?.length !== 1) return;
     const frame = sign.synsem.valence.instructionActions[0];
     for (const arg of frame.args) {
-      if (arg.role !== AdviceArgumentRole.Material || !arg.conceptId || !arg.span ||
-          configuredInstructionConcept(arg.text, context.options)?.code !== arg.conceptId) continue;
+      if ((arg.role !== AdviceArgumentRole.Material && arg.role !== AdviceArgumentRole.Substance) ||
+          !arg.conceptId || !arg.span) continue;
+      const declared = arg.role === AdviceArgumentRole.Material &&
+        configuredInstructionConcept(arg.text, context.options)?.code === arg.conceptId;
       const occurrence = tokenSpanForSource(context, arg.span);
       if (!occurrence) continue;
       // A complete caller nominal may include the apparent connector and
@@ -27252,16 +27254,107 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
         const event = other?.synsem.cont.eventSyntax;
         if (!other || other.span.end <= sign.span.end || event?.kind !== "nominal") continue;
         const full = event.nominal.argument;
-        if (full?.conceptId && full.role === AdviceArgumentRole.Material &&
+        if (full?.conceptId && (full.role === AdviceArgumentRole.Material || full.role === AdviceArgumentRole.Substance) &&
             configuredInstructionConcept(full.text, context.options)?.code === full.conceptId) return "shadowed";
       }
-      return "owned";
+      if (declared) return "owned";
     }
+  }
+  const completedMaterialRoutes = new WeakMap<HpsgSign, AdviceFrame>();
+  function lexicalLocalMaterial(sign: HpsgSign, elapsed?: AdviceArgument) {
+    const { head, valence, cont } = sign.synsem;
+    const frame = valence.instructionActions?.[0], directive = valence.instructionDirectives?.[0];
+    const material = frame?.args[0];
+    if (!frame || !material || !directive || head.method || head.dose || head.schedule || valence.prn ||
+        cont.eventSelections?.length || cont.guard || cont.utterance || valence.instructionCondition ||
+        valence.instructionActions?.length !== 1 || valence.instructionDirectives?.length !== 1 ||
+        directive !== intrinsicActionDirective(frame) || directive.frame !== frame || directive.dependent ||
+        directive.activityForm === "nonfinite" || valence.instructions?.length || sign.warnings?.length ||
+        frame.args.length !== (elapsed ? 2 : 1) || elapsed && frame.args[1] !== elapsed ||
+        material.relation !== AdviceRelation.With || !material.conceptId || !material.span ||
+        (material.role !== AdviceArgumentRole.Material && material.role !== AdviceArgumentRole.Substance) ||
+        directive.head.end !== material.span.start || frame.span.start !== sign.tokens[0].sourceStart ||
+        frame.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
+        !selectedDirectiveClosure(sign).closed) return;
+    return frame;
+  }
+  function localMaterialOwner(sign: HpsgSign) {
+    if (predicate || measured || declaredMaterialSource(sign) === "shadowed") return;
+    const routed = completedMaterialRoutes.get(sign);
+    if (routed) return routed;
+    const lexical = lexicalLocalMaterial(sign);
+    if (lexical) return lexical;
+    const { head, valence, cont } = sign.synsem;
+    const frame = valence.instructionActions?.[0], event = cont.eventSelections?.[0];
+    const argument = event?.arguments?.[0], method = head.method;
+    return frame && method?.procedureHead && !head.dose && !head.schedule &&
+      valence.instructionActions?.length === 1 && frame.args.length === 1 &&
+      cont.eventSelections?.length === 1 && event?.owner === frame && event.representation === "instruction" &&
+      event.arguments?.length === 1 && argument === frame.args[0] && argument.relation === AdviceRelation.With &&
+      (argument.role === AdviceArgumentRole.Material || argument.role === AdviceArgumentRole.Substance) &&
+      event.source.end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
+      selectedActionOwnsMethod(frame, method) && closedProcedure(context, sign) ? frame : undefined;
+  }
+  const elapsedMaterials = new Map<HpsgSign, HpsgSign | undefined>();
+  function elapsedMaterialSuccessor(mark: HpsgSign) {
+    const relation = mark.synsem.cont.instructionRelationMarkers?.[0];
+    if (relation?.kind !== AdviceRelation.Then || relation.implicit || mark.span.end >= limit) return;
+    if (elapsedMaterials.has(mark)) return elapsedMaterials.get(mark);
+    elapsedMaterials.set(mark, undefined);
+    let product: HpsgSign | undefined;
+    for (const { sign: method } of starts[mark.span.end] ?? []) {
+      const owner = method?.synsem.valence.instructionActions?.[0];
+      const duration = owner?.args[1];
+      const at = duration?.span && exactSourceTokenIndex(context.tokens, "starts", duration.span.start);
+      if (method?.type === "instruction-sign" && duration?.role === AdviceArgumentRole.Duration &&
+          method.span.end <= limit && (method.span.end === limit || alignedSequenceLink(starts, method.span.end)) &&
+          typeof at === "number" && lexicalLocalMaterial(method, duration) &&
+          starts[at]?.some(({ sign }) => sign?.type === "procedure-duration-sign" &&
+            sign.span.end === method.span.end && sign.synsem.valence.nominalArgument === duration)) {
+        if (product && !equalSynsemMeaning(product.synsem, method.synsem)) return;
+        product = method;
+      }
+      if (method?.type !== "method-sign" || !owner || !method.synsem.head.method?.procedureHead) continue;
+      for (const { sign: first } of starts[method.span.end] ?? []) {
+        if (!first || first.span.end >= limit) continue;
+        const elapsedFirst = first.type === "procedure-duration-sign";
+        for (const { sign: last } of starts[first.span.end] ?? []) {
+          if (!last || last.span.end > limit ||
+              (last.span.end !== limit && !alignedSequenceLink(starts, last.span.end))) continue;
+          const elapsed = elapsedFirst ? first : last, operand = elapsedFirst ? last : first;
+          const selected = directUnownedEventDaughter(operand);
+          const duration = elapsed.type === "procedure-duration-sign" ? elapsed.synsem.valence.nominalArgument : undefined;
+          if (!selected || !duration) continue;
+          const local = elapsedFirst ? registeredNativeDaughter(PROCEDURE_DURATION_RULE, context, method, elapsed)
+            : registeredNativeDaughter(UNIFY_ADJACENT, context, method, operand);
+          if (!local) continue;
+          const completed = elapsedFirst ? registeredNativeDaughter(UNIFY_ADJACENT, context, local, operand)
+            : registeredNativeDaughter(PROCEDURE_DURATION_RULE, context, local, elapsed);
+          const actual = completed?.synsem.valence.instructionActions?.[0], event = completed?.synsem.cont.eventSelections?.[0];
+          const material = event?.arguments?.[0];
+          if (!completed || !actual || !material || !event || event.owner !== actual ||
+              event.source !== selected.event.source || event.daughters !== selected.event.daughters ||
+              !selectedMaterialEvent(event, actual) || actual.args.length !== 2 || actual.args.indexOf(duration) < 0 ||
+              !selectedActionDescendsFrom(actual, owner) || actual.span.end !== last.tokens[last.tokens.length - 1].sourceEnd ||
+              !selectedDirectiveClosure(completed).closed || declaredMaterialSource(completed) === "shadowed" ||
+              completed.synsem.head.schedule || completed.synsem.head.dose) continue;
+          if (product && !equalSynsemMeaning(product.synsem, completed.synsem)) return;
+          product = completed;
+        }
+      }
+    }
+    elapsedMaterials.set(mark, product);
+    return product;
   }
   function localLink(sign: HpsgSign, material: boolean) {
     const end = sign.span.end, sequence = completeExplicitProhibition(sign) !== undefined ?
       selectedProcedureLink(starts, end, limit) : alignedSequenceLink(starts, end);
-    if (sequence || !material || sign.span.start !== origin) return sequence;
+    if (sequence) return sequence;
+    if (localMaterialOwner(sign)) {
+      const authored = selectedProcedureLink(starts, end, limit);
+      if (authored && elapsedMaterialSuccessor(authored)) return authored;
+    }
+    if (!material || sign.span.start !== origin) return;
     return uniqueLocalCandidate(starts, limit, end, mark =>
       mark.type === "connector-sign" && mark.synsem.cont.coordinationMarker?.coordination === "conjunction" &&
       !mark.synsem.cont.coordinationMarker.implicit && !!mark.synsem.cont.coordinationMarker.sourceRange);
@@ -27349,8 +27442,27 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
       selected = source;
       pendingManner = manner;
     };
+    const selectedElapsed = previous && preceding && localMaterialOwner(previous) &&
+      elapsedMaterialSuccessor(preceding);
+    if (selectedElapsed) remember(selectedElapsed);
     for (const { sign } of starts[from] ?? []) {
-      if (!sign || sign.span.end > limit || sign.synsem.head.schedule) continue;
+      if (!sign || sign.span.end > limit || sign.synsem.head.schedule ||
+          selectedElapsed && sign.span.end < selectedElapsed.span.end) continue;
+      const localMaterialAction = localMaterialOwner(sign);
+      if (localMaterialAction && sign.synsem.head.method) {
+        for (const { sign: outerRoute } of starts[sign.span.end] ?? []) {
+          const route = outerRoute?.synsem.head.route;
+          if (outerRoute?.type !== "route-sign" || !route?.code || route.code !== sign.synsem.head.route?.code) continue;
+          const mark = selectedProcedureLink(starts, outerRoute.span.end, limit);
+          if (!mark || !elapsedMaterialSuccessor(mark)) continue;
+          const completed = registeredNativeDaughter(UNIFY_ADJACENT, context, sign, outerRoute);
+          if (!completed || completed.synsem.valence.instructionActions?.[0] !== localMaterialAction ||
+              !completed.synsem.head.route?.sourceRanges?.some(range => range.start === outerRoute.tokens[0].sourceStart &&
+                range.end === outerRoute.tokens[outerRoute.tokens.length - 1].sourceEnd)) continue;
+          completedMaterialRoutes.set(completed, localMaterialAction);
+          remember(completed);
+        }
+      }
       // A locally measured material is not a free administration Amount:
       // its selected Event and its finite procedure own the same occurrence.
       const link = !leaves.length && alignedSequenceLink(starts, sign.span.end);
@@ -27394,9 +27506,10 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
           at => at === limit || !!alignedSequenceLink(starts, at), complete => remember(complete));
       }
       const selectedSite = material !== "shadowed" && localSelectedProcedure(sign, edge, true);
+      const selectedMaterial = edge && localMaterialOwner(sign) && elapsedMaterialSuccessor(edge);
       if (sign.span.end !== limit && !edge && !followedBySigned &&
           !(command && intrinsicActionDirective(command)?.terminalMethodManner) ||
-          !(nominalTime || command || finite || localAmount || localMaterial || declaredConjunction || localSigned || selectedSite || sourceClosedProcedure(sign, context) || independentWarningAdvice(sign) || selectsFollowingClock(sign))) continue;
+          !(nominalTime || command || finite || localAmount || localMaterial || declaredConjunction || localSigned || selectedSite || selectedMaterial || sourceClosedProcedure(sign, context) || independentWarningAdvice(sign) || selectsFollowingClock(sign))) continue;
       const source = command ? closedHandlingMethod(context, starts, sign, command) : sign;
       if (!source) continue;
       remember(source, !!(followedBySigned || command && intrinsicActionDirective(command)?.terminalMethodManner), !!finite);
@@ -27482,7 +27595,7 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
       const pending = registeredNativeDaughter(UTTERANCE_RULE, context, separators[index - 1], right);
       return pending && registeredNativeDaughter(UTTERANCE_RULE, context, left, pending);
     });
-  } else root = local(leaves, 0);
+  } else root = local(leaves.slice(), 0);
   if (!root || root.span.start !== origin || root.span.end !== (last?.span.start ?? limit) ||
       root.consumedTokenIndices.length !== root.span.end - origin || !selectedDirectiveClosure(root).closed) return;
   let current = 0;
@@ -27496,6 +27609,14 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
     }
   }
   if (current !== owners.length || measured && root.synsem.head.dose?.actionBinding !== measured.synsem.head.dose?.actionBinding) return;
+  for (let i = 0; i < marks.length; i++) {
+    const connector = marks[i];
+    if (!connector || elapsedMaterials.get(connector) !== leaves[i + 1]) continue;
+    const frames = root.synsem.valence.instructionActions;
+    if (!frames || !root.synsem.cont.instructionRelations?.some(edge => edge.kind === AdviceRelation.Then && !edge.implicit &&
+        edge.sourceRange === connector.synsem.cont.instructionRelationMarkers![0].sourceRange &&
+        edge.from.action === frames[i] && edge.to.action === frames[i + 1])) return;
+  }
   if (predicate) {
     if (root.synsem.cont.utterance || root.synsem.head.dose || root.synsem.head.schedule || measured) return;
     root = registeredNativeDaughter(UNIFY_ADJACENT, context, predicate, root);
@@ -27511,8 +27632,9 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
     // linker. Its terminal punctuation is a marker on that constituent,
     // not a new independent member of an Utterance.
     if (root.type === "procedure-sequence-phrase" && !root.synsem.cont.utterance &&
-        (!root.synsem.head.dose || measured && retainedMeasuredPreparation(measured) &&
-          root.synsem.head.dose.actionBinding === measured.synsem.head.dose?.actionBinding) &&
+        (!root.synsem.head.dose ? !root.synsem.head.method :
+          measured && retainedMeasuredPreparation(measured) &&
+            root.synsem.head.dose.actionBinding === measured.synsem.head.dose?.actionBinding) &&
         !root.synsem.head.schedule)
       root = registeredNativeDaughter(UNIFY_ADJACENT, context, root, last);
     else root = registeredNativeDaughter(UTTERANCE_RULE, context, root, last);

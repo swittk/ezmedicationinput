@@ -336,6 +336,24 @@ export function closedGovernedActivitySeries(synsem: HpsgSynsem): AdviceFrame | 
   if (end === frame.span.end) return frame;
 }
 
+/** The original ordered operation alone supplies the endpoints. All
+ * receivers share that proof; local guards, amount and extent are checked
+ * only by the receiver that owns them. */
+export function selectedOrderedProcedureActions(sign: HpsgSign): readonly AdviceFrame[] | undefined {
+  const frames = sign.synsem.valence.instructionActions, links = sign.synsem.cont.instructionRelations;
+  if (sign.construction?.kind !== "procedure-sequence" || !frames || !links?.length ||
+      links.length + 1 !== frames.length) return;
+  for (let i = 0; i < frames.length; i++) {
+    const frame = frames[i], edge = links[i - 1];
+    if (!selectedLexicalActionDefinition(frame)?.procedural || frame.polarity || frame.modality ||
+        frame.force !== AdviceForce.Sequence ||
+        i > 0 && (edge.kind !== AdviceRelation.Then || edge.implicit || edge.from.action !== frames[i - 1] ||
+          edge.to.action !== frame || frames[i - 1].span.end > edge.sourceRange.start ||
+          edge.sourceRange.end > frame.span.start)) return;
+  }
+  return frames;
+}
+
 /** Check the original Event/Action owners; a local procedure remains
  * independent across an authored delimiter, not a medication or scope donor. */
 export function closedIndependentProcedure(sign: HpsgSign, independent?: HpsgClauseContext, offset = 0): boolean {
@@ -359,18 +377,9 @@ export function closedIndependentProcedure(sign: HpsgSign, independent?: HpsgCla
       !head.dose && !head.schedule && !valence.prn && !valence.instructionReferences?.length &&
       !cont.utterance && !cont.clinicalAdjunct && !valence.instructionCoordinations?.length &&
       closedOperand(sign) && selectedDirectiveClosure(sign).closed) {
-    const owners = new Set(frames);
-    for (let i = 0; i < frames.length; i++) {
-      const frame = frames[i];
-      if (!selectedLexicalActionDefinition(frame)?.procedural || frame.polarity || frame.modality ||
-          frame.force !== AdviceForce.Sequence) return false;
-      if (i) {
-        const marker = order[i - 1];
-        if (marker.kind !== AdviceRelation.Then || marker.implicit || marker.from.action !== frames[i - 1] ||
-            marker.to.action !== frame || frames[i - 1].span.end > marker.sourceRange.start ||
-            marker.sourceRange.end > frame.span.start) return false;
-      }
-    }
+    const ordered = selectedOrderedProcedureActions(sign);
+    if (!ordered) return false;
+    const owners = new Set(ordered);
     for (const guard of valence.instructionConditionAntecedents) {
       if (!guard.frames?.length) return false;
       for (const frame of guard.frames) if (!owners.has(frame)) return false;
