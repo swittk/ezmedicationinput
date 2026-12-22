@@ -17711,6 +17711,39 @@ function localStandingWindow(context: HpsgClauseContext, starts: LexicalBoundari
   return proof;
 }
 
+/** A recognized signed Calendar with no administration source is a
+ * complete warning. Reuse the original Day attachment, not the unmatched
+ * standalone Calendar that would issue reminders on the prohibited days. */
+function standaloneWithholdingCalendar(context: HpsgClauseContext, starts: LexicalBoundaries, end: number) {
+  let result: HpsgSign | undefined;
+  for (const { sign: opening } of starts[0] ?? []) {
+    const held = opening?.synsem.valence.instructionWithholding, actions = opening?.synsem.valence.instructionActions;
+    if (!opening || opening.type !== "instruction-sign" || opening.span.end >= end ||
+        held?.length !== 1 || actions?.length !== 1) continue;
+    const original = actions[0], hold = held[0];
+    if (original.modality || hold.requiresNegation || hold.adviceOnly || hold.calendarAdviceOnly ||
+        Object.keys(hold.target).length ||
+        !selectedActionDescendsFrom(hold.frame, original) || !original.args.length ||
+        original.args.some(arg => arg.role !== AdviceArgumentRole.Time ||
+          arg.relation !== AdviceRelation.On && arg.relation !== AdviceRelation.In)) continue;
+    const dates = governedWeekdayOperand(context, starts, opening.span.end, end, UNIFY_ADJACENT, true);
+    if (!dates?.synsem.head.schedule?.dayOfWeek?.length) continue;
+    const proof = registeredNativeDaughter(UNIFY_ADJACENT, context, opening, dates);
+    const actual = proof?.synsem.valence.instructionActions?.[0];
+    const scope = proof?.synsem.cont.clinicalAdjunct?.conditionTarget;
+    if (!proof || proof.span.end !== end || proof.consumedTokenIndices.length !== end ||
+        !actual || proof.synsem.valence.instructionActions?.length !== 1 ||
+        !selectedActionDescendsFrom(actual, original) || actual.polarity !== original.polarity ||
+        proof.synsem.head.dose || proof.synsem.head.schedule || proof.synsem.head.method ||
+        !scope?.excludedWeekdays?.length ||
+        !equalStructuredValues(scope.excludedWeekdays, dates.synsem.head.schedule.dayOfWeek) ||
+        scope.sourceActionRanges?.length !== 1 || !equalStructuredValues(scope.sourceActionRanges[0], actual.span)) continue;
+    if (result && !equalSynsemMeaning(result.synsem, proof.synsem)) return;
+    if (!result || result.score < proof.score) result = proof;
+  }
+  return result;
+}
+
 /** Read the same registered conjunctive Event as a single local daughter.
  * A counted cadence may precede it and an originally selected bound may
  * follow it; both still require their own ordinary attachments. */
@@ -24519,6 +24552,11 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       offerMeasuredClockChoice(context, starts, 0, context.limit, offer);
       const workflow = closedPreparedWorkflow(context, starts);
       if (workflow) return workflow;
+      const last = sole(starts[context.limit - 1], sign => terminalDelimiter(sign) &&
+        sign.span.end === context.limit && isSentenceBoundaryChar(context.state.input, sign.tokens[0].sourceStart));
+      const warning = standaloneWithholdingCalendar(context, starts, last?.span.start ?? context.limit);
+      const completeWarning = warning && (last ? registeredNativeDaughter(UTTERANCE_RULE, context, warning, last) : warning);
+      if (completeWarning) offer(completeWarning);
       const activity = governedMeasuredActivity(context, starts, 0, context.limit);
       if (activity) offer(activity);
       const application = preparedApplicationProduct(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE,
