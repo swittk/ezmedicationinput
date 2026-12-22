@@ -5295,6 +5295,62 @@ function offerRestrictedPhase(context: HpsgClauseContext, starts: LexicalBoundar
   }
 }
 
+/** Reunite the selected weekday-list daughter with its own withholding Action.
+ * Offer the ordinary registered Utterance only when it retains each original
+ * position of the measured head and limits the warning to its named Event. */
+function offerMixedPositionRestriction(context: HpsgClauseContext, starts: LexicalBoundaries,
+  offer: (sign: HpsgSign) => void) {
+  const drug = selectedMeasuredAction(starts, 0);
+  if (!drug) return;
+  const terminal = sole(starts[context.limit - 1], s => s.span.end === context.limit && terminalDelimiter(s));
+  const end = terminal?.span.start ?? context.limit;
+  if (!starts[end - 1]?.some(({ sign }) => sign?.span.end === end && sign.synsem.head.schedule?.dayOfWeek?.length)) return;
+  for (let stop = end - 1; stop > 0; stop--) {
+    const row = starts[stop];
+    if (!row?.some(({ sign }) => sign?.selectedScheduleDaughters?.length === 1 &&
+        sign.selectedScheduleDaughters[0].span.end === end && sign.synsem.valence.instructionWithholding?.length)) continue;
+    const mark = sole(starts[stop - 1], s => s.span.end === stop && s.type === "connector-sign" &&
+      !!s.synsem.cont.instructionRelationMarkers?.[0]?.implicit);
+    const cut = mark?.span.start ?? stop;
+    for (const { sign: warning } of row) {
+      const slot = warning?.selectedScheduleDaughters?.[0], w = warning?.synsem.valence.instructionWithholding;
+      if (!warning || !slot || slot.span.start !== stop + warning.consumedTokenIndices.length || warning.consumedTokenIndices[0] !== stop ||
+          warning.consumedTokenIndices[warning.consumedTokenIndices.length - 1] !== slot.span.start - 1 || slot.span.end !== end ||
+          w?.length !== 1 || w[0].requiresNegation || w[0].adviceOnly || w[0].calendarAdviceOnly ||
+          w[0].target.when?.length !== 1 || w[0].target.dose || w[0].target.site || warning.warnings?.length) continue;
+      const calendar = governedWeekdayOperand(context, starts, slot.span.start, end, UNIFY_ADJACENT, true);
+      if (!calendar || !equalStructuredValues(slot.tokenIndices, calendar.consumedTokenIndices)) continue;
+      const signed = registeredNativeDaughter(UNIFY_ADJACENT, context, warning, calendar);
+      const target = signed?.synsem.cont.clinicalAdjunct?.conditionTarget;
+      if (!signed || !target?.excludedWeekdays?.length || target.condition || !equalStructuredValues(target.when, w[0].target.when) || !target.sourceActionRanges?.some(r =>
+            r.start === w[0].frame.span.start && r.end === w[0].frame.span.end)) continue;
+      const host = measuredPhaseDomains({ ...context, limit: cut }, starts, UTTERANCE_RULE, UNIFY_ADJACENT, 0)?.product;
+      const sched = host?.synsem.head.schedule, amount = host?.synsem.head.dose?.actionBinding;
+      if (!host || !sched || !amount || selectedActionOrigin(amount.frame) !== drug ||
+          sched.timeOfDay?.length !== 1 || sched.when?.length !== 1 || sched.when[0] !== target.when?.[0] ||
+          host.consumedTokenIndices.length !== cut || host.synsem.valence.prn || host.synsem.cont.guard) continue;
+      const marked = mark ? registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, mark, signed) : signed;
+      const joined = marked && registeredNativeDaughter(UTTERANCE_RULE, context, host, marked);
+      const root = joined && terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, joined, terminal) : joined;
+      const program = root?.synsem.cont.utterance;
+      if (!root || !program || program.pending || root.warnings?.length || root.consumedTokenIndices.length !== context.limit ||
+          program.members.length !== 2 || program.links.length !== 1 || program.links[0].kind !== "coordination") continue;
+      let clock = false, event = false;
+      for (const m of program.members) {
+        const s = m.synsem, local = s.head.schedule, excluded = s.cont.clinicalAdjunct?.excludedWeekdays;
+        if (!local || m.choice || m.phase || s.head.dose?.actionBinding?.argument !== amount.argument ||
+            local.duration !== sched.duration || local.durationUnit !== sched.durationUnit || local.frequency !== 1) break;
+        if (!clock && local.timeOfDay?.length === 1 && local.timeOfDay[0] === sched.timeOfDay[0] && !local.when?.length &&
+            !excluded?.length && !s.cont.clinicalAdjunct?.conditionTarget) clock = true;
+        else if (!event && local.when?.length === 1 && local.when[0] === sched.when[0] && !local.timeOfDay?.length &&
+            equalStructuredValues(excluded, target.excludedWeekdays) && s.valence.instructionActions?.some(a =>
+              selectedActionOrigin(a) === selectedActionOrigin(w[0].frame))) event = true;
+      }
+      if (event && clock) offer(root);
+    }
+  }
+}
+
 /** A finite procedure must discharge its own Site, cadence and Need
  * before its authored sentence boundary can join a medication. */
 function closedProcedureNeed(context: HpsgClauseContext, starts: LexicalBoundaries, end: number) {
@@ -22443,6 +22499,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       const warnings = measuredWarningDomains(context, starts, grammar, offer);
       if (warnings) return warnings;
       offerRestrictedPhase(context, starts, offer);
+      offerMixedPositionRestriction(context, starts, offer);
       const independentRestriction = independentWeekdayRestriction(context, starts);
       if (independentRestriction) return independentRestriction;
       const mixedDirective = closedMixedDirectiveSequence(context, starts);

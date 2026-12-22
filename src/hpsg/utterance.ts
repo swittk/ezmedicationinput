@@ -20888,6 +20888,22 @@ function extendCore(
         adjunct.synsem.valence.instructionActions?.length === 1 &&
         adjunct.synsem.cont.scopedAdministrations?.length === 1 &&
         adjunct.synsem.cont.scopedAdministrations[0].condition.boundWithholdingActions?.length === 1;
+      // A dated withholding action names its Event, not the syntactically
+      // adjacent Clock. This partition came from one measured Action, so
+      // only its uniquely matching share owns the warning occurrence.
+      const dated = !conditionalTargets && eventTargets?.length === 1 ? eventTargets[0] : undefined;
+      if (headSide === "left" && !value.pending && value.members.length === 1 &&
+          refined.members.length === 2 && schedule && countedDailyPositions(schedule) &&
+          schedule.when?.length === 1 && schedule.timeOfDay?.length === 1 &&
+          dated?.when?.length === 1 && dated.when[0] === schedule.when[0] && dated.excludedWeekdays?.length &&
+          !dated.site && !dated.dose && !dated.members && !dated.condition && !dated.quantifier &&
+          !dated.hasUnconsumedSource && !dated.durationBounded && !dated.allocationUnresolved &&
+          dated.sourceActionRanges?.length === 1 && adjunct.synsem.valence.instructionActions?.length === 1 &&
+          WithholdingSources.covers(adjunct.synsem.valence.instructionActions, dated.sourceActionRanges)) {
+        const first = eventCalendarTargetMatches(dated, refined.members[0], false, adjunct.synsem);
+        const second = eventCalendarTargetMatches(dated, refined.members[1], false, adjunct.synsem);
+        if (first !== second) measuredCalendarRecipient = first ? 0 : 1;
+      }
       value = refined;
     }
   }

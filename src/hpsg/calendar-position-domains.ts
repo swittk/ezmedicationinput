@@ -77,11 +77,15 @@ function closeGovernedWeekdays(context: HpsgClauseContext, governor: HpsgSign | 
 /** A calendar receiver consumes the same selected weekday evidence,
  * whether the signed Daypart precedes or follows that list. */
 export function governedWeekdayOperand(context: HpsgClauseContext, starts: Daughters,
-  at: number, end: number, adjacent: HpsgPhraseRule<HpsgClauseContext>) {
+  at: number, end: number, adjacent: HpsgPhraseRule<HpsgClauseContext>, selectedSlot = false) {
   const members: GovernedDay[] = [];
-  const days = governedWeekdays(starts, at, end, (day, link) => members.push({ day, link }));
-  if (!days || days.last !== end || !members.length) return;
-  return closeGovernedWeekdays(context, days.governor, members, adjacent);
+  const select = (day: HpsgSign, link: HpsgSign | undefined) => { members.push({ day, link }); };
+  const days = governedWeekdays(starts, at, end, select);
+  // A detached original schedule daughter can select the Days directly,
+  // without an overt governor. All other callers still require its head.
+  const last = days?.last ?? (selectedSlot ? selectedWeekdayEnd(starts, at, end, select) : undefined);
+  if (last !== end || !members.length) return;
+  return closeGovernedWeekdays(context, days?.governor, members, adjacent);
 }
 
 export function governedWeekdayTimeOperand(context: HpsgClauseContext, starts: Daughters,
