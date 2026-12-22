@@ -169,6 +169,20 @@ function administrationDaughter(sign: HpsgSign | HpsgSynsem): boolean {
       valence.patientInstruction?.selectedBy && hasSelectedQualifiedProduct("synsem" in sign ? sign.synsem : sign) ||
       cont.eventSelections?.some(event => event.coordination === "disjunction")));
 }
+/** After a transfer with a selected Destination, a procedure with
+ * its own incompatible Method Route cannot supply the measured Site. */
+export function separateProcedureRoutes(before: HpsgSynsem, after: HpsgSynsem): boolean {
+  const prior = before.head.route, next = after.head.route;
+  const actions = before.valence.instructionActions, transfer = actions?.[actions.length - 1];
+  const binding = before.head.dose?.actionBinding;
+  return !!prior?.sourceRange && !!next?.sourceRange && prior.code !== next.code &&
+    equalStructuredValues(prior.sourceRange, before.head.method?.sourceRange) &&
+    equalStructuredValues(next.sourceRange, after.head.method?.sourceRange) &&
+    !!binding && !binding.preparation && transfer?.predicate.semanticClass === "transfer" &&
+    transfer.args.some(a => a.role === AdviceArgumentRole.Destination && !!a.coding?.code) &&
+    closedDirectProcedure(after, true);
+}
+
 /** A dual-use Method with a selected direct anatomical object does not by
  * itself establish an independent medication recipient. An actual selected
  * Amount, Time, administration reference, route or treatment relation still
@@ -18215,8 +18229,14 @@ function join(
   // ordinary unification. A procedure may participate in composition but
   // its own Method and direct anatomical object are not a second dose.
   const nextMethod = next.synsem.head.method;
+  // The transfer and the following procedure retain separate targets.
+  // Their ordered link alone introduces no new timed treatment phase.
+  const separateTarget = nextMethod?.procedureHead && rightValue.members.length === 1 &&
+    !next.choice && !next.allowance && !prior.choice && !prior.allowance &&
+    connective.kind === "sequence" && !connective.implicit && !connective.condition &&
+    separateProcedureRoutes(prior.synsem, next.synsem);
   if (nextMethod?.procedureHead && rightValue.members.length === 1 &&
-      !next.choice && !next.allowance &&
+      !next.choice && !next.allowance && !separateTarget &&
       (connective.kind === "independent" && connective.implicit &&
         !(context.clinicalCache.explicitConjunction && preparationSource(prior.synsem) &&
           !prior.synsem.valence.site && localPreparationStep(next)) ||
@@ -19069,7 +19089,8 @@ function join(
     !successor.choice && hasExactScheduleDuration(priorCourse) && priorCourse.duration > 0 &&
     statedProcedurePhaseDuration(successor.synsem.valence.instructionActions);
   const separate = periodBoundary || !!intervalRepeat || pauseBoundary || !!timedProcedurePhase ||
-    sequential && !recurringElapsed && !needsActual && !procedureInPhase && !clockSequenceWithinPhase(predecessor, successor) ||
+    sequential && !recurringElapsed && !needsActual && !procedureInPhase && !separateTarget &&
+      !clockSequenceWithinPhase(predecessor, successor) ||
     connective.kind === "independent";
   const phaseOffset = predecessor.phase + (separate ? 1 : 0);
   const placement = b.members.length > 1 ? sequencePlacement(context) : undefined;

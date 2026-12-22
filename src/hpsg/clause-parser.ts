@@ -167,7 +167,7 @@ import { eventCalendarTargetMatches, indexedAdministrationPair, independentlyPos
   sharedRecipientPosition, coordinatedPreparation, governedMannerOccurrence, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardReadings, guardedMemberDomains, admittedMeasuredMembers, measuredCounselContext, scalarEventAt, crossesProcedureIndication, retainedLocalProcedureIndication, markedAdjunctRule, completeResultActivityAdvice, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
   beginsIndependentDirective, beginsMeasuredConjunct, closedSignedSentenceMember, frontedWarningRecipient, groundedSignedSentences, localTerminalAlternative, signedSentenceQualifier, certifyAuthoredText, postposedAuthoredText, separatedInstructionText, authoredTextEndingAt, implicitSequenceDelimiter,
   selectedDetachedCourse, selectedCourseEventDaughters, markedCourseEventOperand, selectedCourseConditionDaughters, positionedCourseOperand, coursePositionOwner, scopedAdviceAttachment,
-  selectedActivityChoice, scopedMeasuredAdviceSource, countedAdministrationSource, compareCountedWarningAmount, retainsScopedAdviceAttachment, selectedDirectionalWithholdingAdvice
+  separateProcedureRoutes, selectedActivityChoice, scopedMeasuredAdviceSource, countedAdministrationSource, compareCountedWarningAmount, retainsScopedAdviceAttachment, selectedDirectionalWithholdingAdvice
 } from "./utterance";
 
 /** The original native operand retains either its actual Sign or its owned
@@ -9626,12 +9626,12 @@ function boundScheduleDomain(context: HpsgClauseContext, starts: LexicalBoundari
  * selects its own Destination before the coordinated procedures
  * select their Sites and materials. Keep the two constituents
  * independent until each has discharged its ordered arguments. */
-function measuredProcedureRecipients(context: HpsgClauseContext, starts: LexicalBoundaries, origin: AdviceFrame) {
+function measuredProcedureSteps(context: HpsgClauseContext, starts: LexicalBoundaries, origin: AdviceFrame) {
   if (!origin.args.some(a => a.role === AdviceArgumentRole.Time && a.span?.end === origin.span.end)) return;
   const opening = tokenSpanForSource(context, origin.span);
   if (!opening || opening.end >= context.limit) return;
   let at = opening.end;
-  const steps: { marker: HpsgSign; owner: AdviceFrame; end: number; activity?: number }[] = [];
+  const steps: { marker: HpsgSign; owner: AdviceFrame; end: number; activity?: ReturnType<typeof localActivity> }[] = [];
   while (at < context.limit) {
     let marker: HpsgSign | undefined;
     for (const { sign } of starts[at] ?? []) {
@@ -9657,12 +9657,16 @@ function measuredProcedureRecipients(context: HpsgClauseContext, starts: Lexical
     const event = localActivity(starts, extent.end);
     if (event && event.event.representation !== "instruction" || !event && !owner.args.length) return;
     at = event?.phrase.span.end ?? extent.end;
-    steps.push({ marker, owner, end: at, activity: event?.head.span.start });
+    steps.push({ marker, owner, end: at, activity: event });
   }
   // Bare Site conjuncts can instead open separate administrations.
   // A governed Object or Substance closes the procedural reading.
   if (!steps.length || steps[0].owner.predicate.semanticClass !== "prepare" ||
       steps[0].activity === undefined) return;
+  if (steps.length > 2 && steps[1].owner.predicate.semanticClass === "administration" &&
+      steps.every((step, i) => !i || implicitCoordinationDelimiter(step.marker) &&
+        step.owner.args.length === 1 && step.owner.args[0].role === AdviceArgumentRole.Site))
+    return { steps, recipient: 1, at, separateSites: true };
   let transferred = false, recipient = -1;
   for (let i = 1; i < steps.length; i++) {
     const { marker, owner } = steps[i];
@@ -9678,6 +9682,119 @@ function measuredProcedureRecipients(context: HpsgClauseContext, starts: Lexical
     } else return;
   }
   if (recipient < 0 || recipient + 1 >= steps.length) return;
+  return { steps, recipient, at };
+}
+
+/** A measured support or application can govern its preparation and the
+ * transferred product's procedures. Use each Action's own lexical extent,
+ * including the local Activity, before passing it to its actual link. */
+function measuredProcedureProgram(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  if (!context.clinicalCache.supportActivities?.size) return;
+  const method = sole(starts[0], s => s.type === "method-sign" && s.synsem.head.method?.headClass === "administration");
+  const owner = method?.synsem.valence.instructionActions?.[0];
+  if (!method || !owner || owner.polarity || owner.modality) return;
+  const origin = selectedActionOrigin(owner), verb = method.synsem.head.method;
+  const source = measuredProcedureSteps(context, starts, origin);
+  if (!source) return;
+  const { steps, recipient, separateSites } = source;
+  const limit = steps[0].marker.span.start;
+  const amount = sole(starts[method.span.end], s => s.type === "dose-sign" && !!s.synsem.head.dose?.actionBinding);
+  const measured = amount && witnessedSentenceAmount(context, method, amount, origin, false);
+  if (!measured) return;
+  const first = sole(starts[measured.span.end], s => !!s.synsem.head.schedule?.when?.length);
+  if (!first) return;
+  const linker = first.span.end < limit && starts[first.span.end]?.some(d => d.sign?.type === "event-coordinator-sign");
+  const opening = linker && (first.type === "event-complement-phrase" ? first :
+    sole(starts[first.span.start], s => s.span.end === first.span.end && s.synsem.cont.eventSyntax?.kind === "nominal"));
+  const group = opening && coordinatedTime(context, starts, opening, origin);
+  const join = orderedRightOperands(UNIFY_ADJACENT, context, "port").combine;
+  const head = linker ? group && join(measured, group) : completeLocalSchedule(context, starts, measured, limit);
+  if (!head || head.span.end !== limit || !head.synsem.head.schedule?.when?.length ||
+      !selectedDirectiveClosure(head).closed) return;
+  const terms = [head];
+  const shared = !separateSites && implicitCoordinationDelimiter(steps[recipient].marker);
+  for (const { owner, marker, activity, end } of steps) {
+    const stop = activity?.head.span.start ?? end;
+    let term: HpsgSign | undefined;
+    for (const { sign } of starts[marker.span.end] ?? []) {
+      const actions = sign?.synsem.valence.instructionActions;
+      if (!sign || actions?.length !== 1 || selectedActionOrigin(actions[0]) !== owner ||
+          sign.span.end > stop || sign.synsem.head.dose || sign.synsem.head.schedule) continue;
+      function accept(local: HpsgSign) {
+        const actual = local.synsem.valence.instructionActions?.[0];
+        if (local.span.end !== stop || !actual || selectedActionOrigin(actual) !== owner ||
+            !selectedDirectiveClosure(local).closed) return true;
+        if (term && !equalSynsemMeaning(term.synsem, local.synsem)) return false;
+        if (!term || local.score > term.score) term = local;
+        return true;
+      }
+      // A direct Object in an instruction series retains its authored
+      // lexical command. A competing Method projects a different recipient.
+      if (shared && owner.args.some(a => a.role === AdviceArgumentRole.Object) && sign.type !== "instruction-sign") continue;
+      if (sign.span.end === stop) {
+        if (!accept(sign)) return;
+      } else if (owner.args.some(a => a.role === AdviceArgumentRole.Site) &&
+          (shared ? sign.type === "instruction-sign" : sign.type === "method-sign")) {
+        for (const { sign: part } of starts[sign.span.end] ?? []) {
+          if (part && !visitLocalProcedureSite(context, starts, part, stop, site => {
+            const located = site.span.end === stop && join(sign, site);
+            return !located || accept(located);
+          })) return;
+        }
+      }
+    }
+    if (!term) return;
+    if (activity) {
+      const local = join(term, activity.phrase);
+      if (!local?.synsem.cont.eventSelections?.some(e => e.owner && selectedActionOrigin(e.owner) === owner &&
+          e.daughters === activity.event.daughters)) return;
+      term = local;
+    }
+    terms.push(term);
+  }
+  const utter = orderedRightOperands(UTTERANCE_RULE, context, "ordinal").combine;
+  // Close the preparation and the recipients as separate balanced
+  // groups. Only the boundary between them can change the dose scope.
+  const local = joinLinkedOperands(terms, i => i === recipient ? undefined : "coordination", (left, j, right) => {
+    const marker = steps[j - 1].marker;
+    if (separateSites && j > recipient ||
+        j === recipient + 1 && separateProcedureRoutes(left.synsem, right.synsem)) {
+      const marked = utter(marker, right);
+      return marked && utter(left, marked);
+    }
+    if (marker.synsem.cont.coordinationMarker && !implicitCoordinationDelimiter(marker)) {
+      const marked = join(left, marker);
+      return marked && join(marked, right);
+    }
+    if (j === recipient + 1 && !verb?.supportVerb && !verb?.applicationVerb) return;
+    const marked = join(marker, right);
+    return marked && join(left, marked);
+  });
+  if (!local || local.warnings?.length) return;
+  const program = local.synsem.cont.utterance;
+  const firstMember = program?.members[0]?.synsem ?? local.synsem;
+  if (program?.pending || separateSites && program?.members.length !== terms.length - recipient ||
+      firstMember.head.dose?.actionBinding?.argument !== measured.synsem.head.dose?.actionBinding?.argument ||
+      !equalStructuredValues(firstMember.head.schedule, head.synsem.head.schedule)) return;
+  let index = 0;
+  for (const { synsem } of program?.members ?? [local]) {
+    if (index && (synsem.head.dose || synsem.head.schedule || !synsem.valence.site)) return;
+    for (const actual of synsem.valence.instructionActions ?? []) {
+      if (index >= terms.length || selectedActionOrigin(actual) !== (index ? steps[index - 1].owner : origin) ||
+          !equalStructuredValues(actual.args, terms[index].synsem.valence.instructionActions?.[0].args)) return;
+      index++;
+    }
+  }
+  if (index !== terms.length) return;
+  if (local.span.end === context.limit) return local;
+  const stop = sole(starts[local.span.end], s => s.span.end === context.limit && terminalDelimiter(s));
+  return stop && utter(local, stop);
+}
+
+function measuredProcedureRecipients(context: HpsgClauseContext, starts: LexicalBoundaries, origin: AdviceFrame) {
+  const source = measuredProcedureSteps(context, starts, origin);
+  if (!source || source.separateSites) return;
+  const { steps, recipient, at } = source;
   const link = steps[0].marker.span, delivery = steps[recipient].marker.span;
   // A sequence marker opens the next member. The implicit
   // coordination marker can close the preceding conjunct.
@@ -9718,7 +9835,7 @@ function measuredProcedureRecipients(context: HpsgClauseContext, starts: Lexical
           selectedActionOrigin(initial[0]) !== origin ||
           !first.synsem.cont.eventSelections?.some(e =>
             e.representation === "instruction" && e.owner && selectedActionOrigin(e.owner) === steps[0].owner &&
-            e.start === steps[0].activity && e.end === steps[0].end)) return false;
+            e.start === steps[0].activity?.head.span.start && e.end === steps[0].end)) return false;
       for (let i = 0; i < steps.length; i++) {
         const actual = i < recipient ? initial[i + 1] : following[i - recipient], step = steps[i];
         if (selectedActionOrigin(actual) !== step.owner ||
@@ -28954,6 +29071,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (retained) return retained;
       const disposition = closedPreparationDisposition(context, starts);
       if (disposition) offer(disposition);
+      const preparation = measuredProcedureProgram(context, starts);
+      if (preparation) offer(preparation);
       offerClosedProcedureSequence(context, starts, offer);
       const scopedProcedures = offerScopedTimedSequence(context, starts, offer);
       if (scopedProcedures) return scopedProcedures;
