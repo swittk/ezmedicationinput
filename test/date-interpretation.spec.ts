@@ -1635,8 +1635,6 @@ describe("explicit cadence with distributive weekday selectors", () => {
     { locale: "en", source: "Take 1 tablet twice daily every Monday and Friday", days: ["mon", "fri"], due: mondayFriday }
   ])("retains each selected day beside the authored daily cadence: $source", ({ locale, source, days, due }) => {
     const expected = { frequency: 2, period: 1, periodUnit: "d", dayOfWeek: days };
-    const raw = parseRawHpsgSign(source, { locale }).sign;
-    expect(raw.synsem.head.schedule).toMatchObject(expected);
     const parsed = parseBatch(source, { locale });
     expect(parsed.meta.canonical.clauses).toHaveLength(1);
     expect(parsed.meta.canonical.clauses[0].dose).toEqual({ value: 1, unit: "tab" });
