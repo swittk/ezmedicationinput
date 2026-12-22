@@ -6764,6 +6764,29 @@ function incompatibleRecipientPresentation(
   return link.sourceRange.end <= amount.start && amount.start === extent.start && amount.end <= extent.end;
 }
 
+/** A closed headless Otherwise consequent has already paid for its own
+ * Amount and cadence. The exterior sentence link cannot also select the
+ * neighboring medication's Method, Route or Site for that local dose. */
+function independentlyClosedOtherwiseAmount(
+  target: HpsgUtteranceMember, link: Pick<HpsgUtteranceLink, "kind" | "implicit" | "condition" | "sourceRange">
+): boolean {
+  if (link.kind !== "independent" || !link.implicit || link.condition || link.sourceRange.end > target.sourceRange.start)
+    return false;
+  const { head, valence, cont } = target.synsem;
+  const scope = valence.instructionConditionAntecedents?.[0], ranges = valence.temporal?.doseRanges;
+  const amount = ranges?.[0], selected = cont.clinicalAdjunct, condition = selected?.condition;
+  const withholding = selected?.withholding, prior = scope?.antecedent, frame = withholding?.frames[0];
+  return !!(head.dose?.unit && !head.dose.actionBinding && !head.dose.unresolvedAmount && !head.method &&
+    head.schedule?.frequency && valence.temporal?.independentCadence && ranges?.length === 1 && amount &&
+    !valence.prn && cont.scopeClosed && valence.instructionConditionAntecedents?.length === 1 && scope?.alternative &&
+    scope.targetStart === amount.start && scope.sourceEnd <= amount.start && amount.end <= scope.targetEnd &&
+    scope.targetEnd <= target.sourceRange.end && prior?.clinicalCondition?.kind === "measurement" &&
+    prior.sourceStart >= target.sourceRange.start && prior.sourceEnd <= scope.sourceStart &&
+    withholding?.frames.length === 1 && frame && !frame.args.length &&
+    prior.frames.length === 1 && selectedActionOrigin(prior.frames[0]) === selectedActionOrigin(frame) &&
+    condition?.kind === "not" && equalStructuredValues(condition.condition, prior.clinicalCondition));
+}
+
 function inheritHead(
   target: HpsgUtteranceMember, antecedent: HpsgUtteranceMember, headEllipsis = false
 ): HpsgUtteranceMember {
@@ -19099,6 +19122,7 @@ function join(
       // inherit the earlier product's Method or Route.
       : index === 0 && incompatibleRecipientPresentation(administered, occurrence, !!separateRecipient, rightMembers[index], connective)
       ? rightMembers[index]
+      : index === 0 && independentlyClosedOtherwiseAmount(rightMembers[index], connective) ? rightMembers[index]
       : inheritHead(rightMembers[index], antecedent, eventEllipsis && index === 0);
     // A leading elapsed complement awaiting a head must be discharged
     // by this actual antecedent. It cannot default to a course instead.
