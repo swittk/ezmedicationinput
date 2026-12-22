@@ -2462,7 +2462,10 @@ function availableConditionTokens(context: HpsgClauseContext, first: number, lim
 /** The registered alternative cue is an unbound marker daughter. Its target
  * and antecedent are supplied only by actual chart composition. */
 export function otherwiseConditionMarkerAt(context: HpsgClauseContext, start: number): HpsgSign | undefined {
-  const lead = context.tokens[start];
+  const separator = context.tokens[start];
+  if (!separator) return undefined;
+  const marked = separator.original === ";" || separator.original === ",";
+  const lead = marked ? context.tokens[start + 1] : separator;
   if (!lead || /^[,;.!?:]$/u.test(lead.original)) return undefined;
   const lexicon = medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(context.state.input));
   // Token boundaries license the provider's lexical alternative cue in isolation.
@@ -2472,7 +2475,8 @@ export function otherwiseConditionMarkerAt(context: HpsgClauseContext, start: nu
   const tokens = conditionTokens(context, lead.sourceStart, end);
   if (!tokens.length || tokens[0].index !== lead.index) return undefined;
   const sourceEnd = tokens[tokens.length - 1].sourceEnd;
-  return lexicalSign({ type: "connector-sign", rule: "hpsg.lex.condition.alternative", tokens,
+  return lexicalSign({ type: "connector-sign", rule: "hpsg.lex.condition.alternative",
+    tokens: marked ? [separator, ...tokens] : tokens,
     synsem: { head: {}, valence: { instructionCondition: {
       relation: AdviceRelation.Unless, text: context.state.input.slice(lead.sourceStart, sourceEnd),
       sourceStart: lead.sourceStart, sourceEnd, alternative: true

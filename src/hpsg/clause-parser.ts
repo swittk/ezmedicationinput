@@ -18915,7 +18915,161 @@ function groundedImmediateIndicatedLimit(context: HpsgClauseContext, starts: Lex
       !equalSynsemMeaning(program.members[1].synsem, selected.synsem)) return;
   return root;
 }
+
+/** Publish an original, locally closed measured Otherwise consequent.
+ * The complement only acquires the exact typed withholding predicate. */
+function closedOtherwiseMedication(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number) {
+  // A raw punctuation mark is not a predicate. Only the registered
+  // cue that actually selects it can close this local span.
+  let marker: HpsgSign | undefined;
+  for (let at = start + 1; at + 1 < end; at++) {
+    for (const { sign } of starts[at] ?? []) {
+      const cue = sign?.synsem.valence.instructionCondition;
+      if (!sign || !cue?.alternative || cue.predicate) continue;
+      if (marker && marker.synsem.valence.instructionCondition?.sourceStart !== cue.sourceStart) return;
+      if (!marker || sign.span.start < marker.span.start) marker = sign;
+    }
+  }
+  if (!marker || marker.span.start <= start || marker.span.end >= end) return;
+  const leftEnd = marker.span.start;
+  const safeGuard = (s: HpsgSign) => s.type === "medication-guard-phrase" &&
+    s.synsem.valence.instructionCondition?.clinicalCondition?.kind === "measurement";
+  const warning = (s: HpsgSign) => {
+    const v = s.synsem.valence, action = v.instructionActions?.[0], rows = v.instructionWithholding;
+    if (s.type !== "instruction-sign" || s.synsem.head.dose || s.synsem.head.schedule ||
+        v.instructionActions?.length !== 1 || !action || action.modality || action.args.length ||
+        rows?.length !== 1 || rows[0].adviceOnly || rows[0].calendarAdviceOnly ||
+        selectedActionOrigin(rows[0].frame) !== selectedActionOrigin(action)) return false;
+    return action.predicate.semanticClass === "administration" &&
+      action.polarity === AdvicePolarity.Negate && !rows[0].requiresNegation;
+  };
+  let closed: HpsgSign | undefined;
+  const record = (a: HpsgSign, w: HpsgSign, fronted: boolean) => {
+    const result = fronted ? registeredNativeDaughter(UNIFY_ADJACENT, context, a, w) :
+      registeredNativeDaughter(UNIFY_ADJACENT, context, w, a);
+    const scope = result?.synsem.valence.instructionConditionAntecedents;
+    if (!result || result.span.start !== start || result.span.end !== leftEnd ||
+        result.consumedTokenIndices.length !== leftEnd - start || result.synsem.head.dose ||
+        scope?.length !== 1 || scope[0].clinicalCondition?.kind !== "measurement" ||
+        !sameOriginallySelectedActions(scope[0].frames, w.synsem.valence.instructionActions!)) return true;
+    if (closed && !equalSynsemMeaning(closed.synsem, result.synsem)) return false;
+    closed = result;
+    return true;
+  };
+  for (const { sign } of starts[start] ?? []) {
+    if (!sign || sign.span.end >= leftEnd) continue;
+    if (safeGuard(sign)) {
+      const after = sign.span.end;
+      for (const { sign: holder } of starts[after] ?? []) {
+        if (holder?.span.end === leftEnd && warning(holder) && !record(sign, holder, true)) return;
+        if (!holder || holder.span.end >= leftEnd || !terminalDelimiter(holder)) continue;
+        const prefix = registeredNativeDaughter(UNIFY_ADJACENT, context, sign, holder);
+        if (!prefix) continue;
+        for (const { sign: bound } of starts[prefix.span.end] ?? [])
+          if (bound?.span.end === leftEnd && warning(bound) && !record(prefix, bound, true)) return;
+      }
+    } else if (warning(sign)) {
+      for (const { sign: guard } of starts[sign.span.end] ?? [])
+        if (guard?.span.end === leftEnd && safeGuard(guard) && !record(guard, sign, false)) return;
+    }
+  }
+  const staged = closed && registeredNativeDaughter(UNIFY_ADJACENT, context, closed, marker);
+  if (!staged?.synsem.valence.instructionCondition?.antecedent || !closed) return;
+  const at = marker.span.end;
+  const method = sole(starts[at], sign => sign.type === "method-sign" &&
+    sign.synsem.head.method?.headClass === "administration" && !sign.synsem.head.method.procedureHead);
+  const frame = method?.synsem.valence.instructionActions?.[0], owner = frame && selectedActionOrigin(frame);
+  if (!method || !frame || !owner || frame.polarity || frame.modality) return;
+  const amount = selectedMeasure(starts, at, owner);
+  const base = amount && witnessedSentenceAmount(context, method, amount, owner, false);
+  const binding = base?.synsem.head.dose?.actionBinding;
+  if (!base || !binding) return;
+  const retainsDose = (sign: HpsgSign) => binding.argument === sign.synsem.head.dose?.actionBinding?.argument;
+  const stop = sole(starts[end - 1], s => s.span.end === end && terminalDelimiter(s));
+  const extent = stop?.span.start ?? end;
+  let selected = completeLocalSchedule(context, starts, base, extent, true);
+  if (!selected) for (let onset = base.span.end + 1; onset < extent; onset++) {
+    for (const { sign: governor } of starts[onset] ?? []) {
+      const syntax = governor?.synsem.cont.eventSyntax;
+      if (!governor || syntax?.kind !== "head" || syntax.heads.length !== 1 ||
+          syntax.heads[0].relation !== "without") continue;
+      const schedule = completeLocalSchedule(context, starts, base, onset, true);
+      if (!schedule) continue;
+      for (const { sign: verb } of starts[governor.span.end] ?? []) {
+        if (!verb || verb.span.end !== extent || !verb.synsem.valence.instructionDirectives?.[0]?.activityForm) continue;
+        const actions = verb.synsem.valence.instructionActions, action = actions?.[0];
+        if (actions?.length !== 1 || !action || action.polarity || action.modality ||
+            action.predicate.semanticClass !== "manipulate") continue;
+        const complement = registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, governor, verb);
+        const event = complement?.synsem.cont.eventSelections?.[0];
+        if (!complement || event?.representation !== "instruction" || event.owner ||
+            event.daughters.length !== 1 || event.daughters[0].nominal.action !== action) continue;
+        const joined = registeredNativeDaughter(UNIFY_ADJACENT, context, schedule, complement);
+        const members = joined?.synsem.valence.instructionActions;
+        if (!joined || members?.length !== 2 ||
+            !selectedActionDescendsFrom(members[0], schedule.synsem.valence.instructionActions![0]) ||
+            members[1].polarity !== AdvicePolarity.Negate ||
+            !selectedActionDescendsFrom(members[1], action)) continue;
+        if (selected && !equalSynsemMeaning(selected.synsem, joined.synsem)) return;
+        selected = joined;
+      }
+    }
+  }
+  if (!selected?.synsem.head.schedule || !retainsDose(selected)) return;
+  const program = registeredNativeDaughter(UNIFY_ADJACENT, context, staged, selected);
+  const condition = program?.synsem.cont.clinicalAdjunct?.condition;
+  const selectedAntecedent = staged.synsem.valence.instructionCondition.antecedent.clinicalCondition;
+  if (!program || program.span.end !== extent || program.consumedTokenIndices.length !== extent - start ||
+      condition?.kind !== "not" || !equalStructuredValues(condition.condition, selectedAntecedent) ||
+      !retainsDose(program)) return;
+  return stop ? registeredNativeDaughter(UTTERANCE_RULE, context, program, stop) : program;
+}
+
+function sameOriginallySelectedActions(left: readonly AdviceFrame[], right: readonly AdviceFrame[]) {
+  return left.length === right.length && left.every((item, i) => selectedActionOrigin(item) === selectedActionOrigin(right[i]));
+}
+
+/** Keep the otherwise anaphor within its own selected period. An
+ * earlier unrelated measured program cannot supply its withholding scope. */
+function groundedOtherwiseMedication(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const direct = closedOtherwiseMedication(context, starts, 0, context.limit);
+  if (direct) return direct;
+  // Only an actual otherwise marker motivates trying another interval.
+  let cue: number | undefined, cueStart: number | undefined;
+  for (let i = 1; i < context.limit; i++) for (const { sign } of starts[i] ?? []) {
+    const alternative = sign?.synsem.valence.instructionCondition;
+    if (!alternative?.alternative || alternative.predicate) continue;
+    if (cue !== undefined && cue !== alternative.sourceStart) return;
+    cue = alternative.sourceStart;
+    cueStart ??= i;
+  }
+  if (cueStart === undefined) return;
+  const terminal = sole(starts[context.limit - 1], value => value.span.end === context.limit && terminalDelimiter(value));
+  const end = terminal?.span.start ?? context.limit;
+  // Read the existing registered hard marks; the selected alternative cue
+  // itself already owns any leading separator it consumes.
+  const marks = authoredSentenceDelimiters(context, starts, false, true);
+  if (!marks) return;
+  const exterior = marks.filter(mark => mark.span.start !== cueStart);
+  if (exterior.length !== 1) return;
+  const mark = exterior[0], firstEnd = mark.span.start, secondStart = mark.span.end;
+  const earlier = cueStart < firstEnd;
+  const selected = earlier ? closedOtherwiseMedication(context, starts, 0, firstEnd)
+    : closedOtherwiseMedication(context, starts, secondStart, end);
+  if (!selected) return;
+  const from = earlier ? secondStart : 0, stop = earlier ? end : firstEnd;
+  const ordinary = measuredPhaseDomains({ ...context, limit: stop }, starts, UTTERANCE_RULE, UNIFY_ADJACENT, from)?.product;
+  if (!ordinary || ordinary.span.start !== from || ordinary.span.end !== stop ||
+      ordinary.consumedTokenIndices.length !== stop - from || ordinary.synsem.cont.utterance ||
+      ordinary.synsem.cont.clinicalAdjunct?.condition || ordinary.synsem.valence.prn ||
+      ordinary.synsem.valence.instructionConditionAntecedents?.length || ordinary.warnings?.length ||
+      !ordinary.synsem.head.dose?.actionBinding || !ordinary.synsem.head.schedule ||
+      ordinary.synsem.valence.instructionActions?.length !== 1) return;
+  return foldGroundedSentencePrograms(context, earlier ? [selected, ordinary] : [ordinary, selected], [mark], true, terminal);
+}
 function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const opposite = groundedOtherwiseMedication(context, starts);
+  if (opposite) return opposite;
   const clockRestrictions = groundedClockRestrictions(context, starts);
   if (clockRestrictions) return clockRestrictions;
   const window = groundedStandingWindows(context, starts);
