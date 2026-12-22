@@ -9926,6 +9926,11 @@ function nominatedActionDomain(context: HpsgClauseContext, starts: LexicalBounda
     if (!recipient && vehicle && (exterior || terminalDelimiter(edge)))
       recipient = measuredPhaseDomains({ ...context, limit: stop }, starts, UTTERANCE_RULE, UNIFY_ADJACENT,
         edge.span.end)?.product ?? originalRoutedAdministration(context, starts, edge.span.end, stop);
+    const signed = !recipient && vehicle &&
+      (terminalDelimiter(edge) || coordinated?.coordination === "conjunction" && !coordinated.implicit) &&
+      sole(starts[edge.span.end], sign => sign.span.end === stop &&
+        !sign.synsem.head.dose && !sign.synsem.head.method && !sign.synsem.head.schedule &&
+        !sign.synsem.head.route && completeExplicitProhibition(sign) !== undefined);
     let attached: HpsgSign | undefined;
     if (recipient) {
       if (!recipient.synsem.head.dose || recipient.synsem.cont.utterance ||
@@ -9943,6 +9948,37 @@ function nominatedActionDomain(context: HpsgClauseContext, starts: LexicalBounda
         const localRecipient = registeredNativeDaughter(UNIFY_ADJACENT, context, edge, recipient);
         attached = localRecipient && registeredNativeDaughter(UNIFY_ADJACENT, context, local, localRecipient);
       }
+    } else if (signed) {
+      if (terminalDelimiter(edge)) {
+        const range = { start: signed.tokens[0].sourceStart, end: signed.tokens[signed.tokens.length - 1].sourceEnd };
+        if (!closedSignedSentenceMember(signed.synsem, range, context, edge)) return;
+        // The typed warning can follow an independent preparation. Its
+        // own source supplies no consumer and no executable product.
+        const previous = groundedSignedSentences.get(context);
+        const scopes = new Map(previous);
+        scopes.set(signed.span.start, { end: range.end, independentScope: sign => sign === signed });
+        groundedSignedSentences.set(context, scopes);
+        try {
+          const marked = registeredNativeDaughter(UTTERANCE_RULE, context, edge, signed);
+          attached = marked && registeredNativeDaughter(UTTERANCE_RULE, context, local, marked);
+        } finally {
+          if (previous) groundedSignedSentences.set(context, previous);
+          else groundedSignedSentences.delete(context);
+        }
+      } else {
+        const marked = registeredNativeDaughter(UNIFY_ADJACENT, context, edge, signed);
+        attached = marked && registeredNativeDaughter(UNIFY_ADJACENT, context, local, marked);
+      }
+      const value = attached?.synsem.cont.utterance?.members[0]?.synsem ?? attached?.synsem;
+      const actors = value?.valence.instructionActions, selected = actors?.[1];
+      const warning = signed.synsem.valence.instructionActions![0];
+      const link = value?.valence.instructionCoordinations?.[0];
+      if (!value || value.head.method || value.head.route || value.head.dose?.attachmentClass !== "procedure" ||
+          value.head.dose.actionBinding?.argument !== binding.argument || value.head.dose.actionBinding.administration ||
+          actors?.length !== 2 || !selected || !selectedActionDescendsFrom(selected, warning) ||
+          selected.polarity !== warning.polarity || !equalStructuredValues(selected.args, warning.args) ||
+          !terminalDelimiter(edge) && (link?.coordination !== coordinated?.coordination ||
+            link?.sourceRange !== coordinated?.sourceRange)) return;
     } else if (vehicle && (preparedTiming ? exterior : written)) {
       // An undosed consumer is a different output of the same original
       // preparation. The receiving operation must bind this exact Amount

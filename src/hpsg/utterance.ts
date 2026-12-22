@@ -38239,9 +38239,26 @@ export function utterancePhraseRule(
     }
     const pendingBody = pending?.kind === "sequence" && !pending.condition && bareProcedurePredecessor(left) &&
       right.synsem.cont.utterance?.members.length === 1 ? memberSigns.get(right.synsem.cont.utterance.members[0]) : undefined;
-    const predecessor = selectsScheduledPreparation(left, pending)
-      ? memberWithSynsem(left, { ...left.synsem, cont: { ...left.synsem.cont, coordinationMarker: undefined } }) : left;
-    if (pending && (administration(predecessor) || leadingProcedureOperand(left, pending, context) ||
+    // A selected, complete signed successor can close an independent
+    // preparation's own cadence. It cannot receive a product or dose.
+    let closedPreparation: HpsgSynsem | undefined;
+    if (pending?.kind === "independent" && pending.implicit && !pending.condition && firstMember &&
+        !firstMember.synsem.head.dose && !firstMember.synsem.head.method && !firstMember.synsem.head.schedule) {
+      const body = memberSigns.get(firstMember);
+      const rightSource = body && groundedSignedSentences.get(context)?.get(body.span.start);
+      if (body && rightSource?.independentScope?.(body) &&
+          closedSignedSentenceMember(body.synsem, sourceRange(body), context) &&
+          (terminalScheduledPreparation(left, context) || postposedPreparationOperand(left))) {
+        const selected = postposedPreparationBoundary(left.synsem, pending)
+          ? selectedProcedureAlternative(left, body, body.synsem, pending.sourceRange.start, context.deps)
+          : preparationWithLocalCadence(left.synsem, context);
+        if (selected && !selected.head.schedule) closedPreparation = selected;
+      }
+    }
+    const predecessor = closedPreparation ? memberWithSynsem(left, closedPreparation)
+      : selectsScheduledPreparation(left, pending)
+        ? memberWithSynsem(left, { ...left.synsem, cont: { ...left.synsem.cont, coordinationMarker: undefined } }) : left;
+    if (pending && (closedPreparation || administration(predecessor) || leadingProcedureOperand(left, pending, context) ||
         firstMember && pending.kind === "independent" &&
           (terminalScheduledPreparation(left, context) || postposedPreparationOperand(left)) &&
           localPreparationBeforeDose(left.synsem, firstMember.synsem, pending) ||
