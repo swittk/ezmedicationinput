@@ -1314,6 +1314,33 @@ export function weekdayComplementReferenceLexicalRule(): HpsgLexicalRule<HpsgCla
   });
 }
 
+/** A complete qualifier without an identifiable excluded position can
+ * remain attached as original text, but it cannot donate timing. The
+ * following actual measured action keeps its own Then boundary. */
+function qualifiedExcludedExtent(context: HpsgClauseContext, next: number, courseStart: number): number | undefined {
+  const closesBeforeMeasured = (sign: HpsgSign) => {
+    let at = sign.span.end;
+    while (at < context.limit && LIST_SEPARATORS.has(normalizeTokenLower(context.tokens[at]))) at++;
+    const next = sequenceConnectorEnd(context.tokens, at);
+    if (next === undefined || next >= context.limit) return false;
+    const action = actionMatchAt(context.tokens, next, context.options);
+    return !!action?.definition.acceptsAmount &&
+      explicitDoseLexicalEnd(context.tokens, next + action.length, context.options, context.limit) !== undefined;
+  };
+  let end: number | undefined;
+  for (const sign of intrinsicConditionCandidatesAt(context, next)) {
+    const condition = sign.synsem.valence.instructionCondition;
+    if (condition?.relation !== AdviceRelation.If || !condition.predicate || "operands" in condition.predicate ||
+        condition.sourceStart !== context.tokens[next].sourceStart || condition.sourceEnd <= courseStart ||
+        condition.predicate.span?.end !== condition.sourceEnd || !condition.clinicalCondition ||
+        condition.prnReading || !closesBeforeMeasured(sign)) continue;
+    if (end !== undefined && end !== condition.sourceEnd) return;
+    end = condition.sourceEnd;
+  }
+
+  return end;
+}
+
 /** A complete dose nominal owns its clock or event even when that
  * modifier can also introduce a positive cadence. */
 function excludedDoseNominal(
@@ -1352,7 +1379,10 @@ function excludedDoseNominal(
   // nominal without a matching position for the allocation check.
   const own = (count: number, position: Pick<NonNullable<HpsgClinicalAdjunctFeature["excludedPosition"]>,
       "timeOfDay" | "when" | "clock">): HpsgSign => {
-    const range = { start, end: nominal[count - 1].sourceEnd };
+    const next = nominal[count];
+    const qualified = beforeCourse && next && !position.timeOfDay && !position.when.length &&
+      qualifiedExcludedExtent(context, next.index, end);
+    const range = { start, end: qualified || nominal[count - 1].sourceEnd };
     const rule = "hpsg.lex.clinical.excluded-dose";
     const through = separator && count === nominal.length ? separator.sourceEnd : range.end;
     return clinicalAdjunctSign(rule, context, overlappingAvailableTokens(context, start, through), {

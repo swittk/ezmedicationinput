@@ -247,6 +247,9 @@ function phaseExtent(starts: Lexicon, start: number, end: number, last: boolean,
     // introduce a second phase daughter inside this proved replacement.
     if (replacementAmount && i > start && sign !== replacementAmount &&
         sign.span.end <= replacementAmount.span.end) continue;
+    if (exception && i > exception.span.start && sign.span.end <= exception.span.end &&
+        blocksTimeInheritance(exception.synsem) &&
+        (valence.instructionCondition || valence.prn || head.schedule || cont.eventSyntax)) continue;
     if (reference && i >= reference.span.end && (valence.instructionCondition || valence.prn)) {
       // A condition can precede or follow this recipient's Course.
       // Keep both native attachments. The winner must own the selected
@@ -593,6 +596,12 @@ function phasePositionsOwned(
 
 /** The same weekday list can be governed by the measured Action
  * or by a selected preposition after a reference. */
+function hasUnresolvedReferenceTail(part: PhaseExtent): boolean {
+  return !!part.reference && !!part.exception &&
+    part.reference.span.end === part.exception.span.start && part.exception.span.end === part.end &&
+    blocksTimeInheritance(part.exception.synsem);
+}
+
 function weekdayEnd(starts: Lexicon, part: PhaseExtent, at: number): number {
   const governor = starts[at]?.find(d => isCalendarGovernor(d.sign?.synsem.cont.eventSyntax))?.sign;
   let end = at;
@@ -1284,8 +1293,9 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
           !donor.need && !donor.modifier && !donor.exception && !donor.sites.length && !donor.routes.length &&
           donor.timings.some(time => clockPosition(time) && equalStructuredValues(time.synsem.head.schedule?.timeOfDay, wanted)))
         selectedClockChange = true;
-      if (!selectedClockChange && !donor.bounds.length && !donor.allowance && !donor.need && !donor.terminalGuard && !(part.reference && donor.method && donor.amount &&
-          donor.timings.some(d => d.synsem.head.schedule?.dayOfWeek?.length)) &&
+      const unresolvedPredecessor = part.reference && hasUnresolvedReferenceTail(donor);
+      if (!selectedClockChange && !donor.bounds.length && !donor.allowance && !donor.need && !donor.terminalGuard && !unresolvedPredecessor &&
+          !(part.reference && donor.method && donor.amount && donor.timings.some(d => d.synsem.head.schedule?.dayOfWeek?.length)) &&
           !(closedPointPhase(donor) && closedPointPhase(part))) return;
     }
     const sourceStart = context.tokens[start].sourceStart, sourceEnd = context.tokens[end - 1].sourceEnd;
@@ -1572,7 +1582,8 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
   const boundTailReference = !parallel && !multi && !opening && boundReferencePhases.some(Boolean) &&
     parts.every((part, i) => part === tail
       ? boundReferencePhases[i] || closedPointPhase(part)
-      : part.bounds.length && (closedPointPhase(part) || !!part.replacement || boundReferencePhases[i]));
+      : part.bounds.length && (closedPointPhase(part) || !!part.replacement || boundReferencePhases[i]) ||
+        hasUnresolvedReferenceTail(part) && boundReferencePhases[i]);
   // After a named change, the next measured Action can refer to the
   // preceding positions while selecting two independent weekday choices.
   const replacementWeekdayReference = !!(tail.reference && tail.weekdayChoice && tail.method && tail.amount &&
@@ -3467,8 +3478,17 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
           branches.add(choice.branchId);
         }
       }
-      return course.members.length === parts.length &&
-        course.members.every((m, i) => m.sourceRange.start === context.tokens[parts[i].start].sourceStart &&
+      // A bare reference after an unresolved exception retains the
+      // authored Amount, but may not publish a fallback position from a
+      // different phase. A new independently authored Time is separate.
+      if (course.members.length !== parts.length) return false;
+      for (let i = 1; i < parts.length; i++) if (parts[i].reference && parts[i].timings.length === 1 &&
+          hasUnresolvedReferenceTail(parts[i - 1])) {
+        const selected = course.members[i].synsem.head.schedule;
+        if (selected?.timingReference !== "previous" || selected.when?.length || selected.timeOfDay?.length ||
+            selected.calendarEvents?.length || selected.period || selected.frequency) return false;
+      }
+      return course.members.every((m, i) => m.sourceRange.start === context.tokens[parts[i].start].sourceStart &&
           m.sourceRange.end === context.tokens[parts[i].end - 1].sourceEnd &&
           (boundedHeadless && i === 1 && !tail.timings.length ?
             !m.synsem.head.schedule && phaseReading(tail, m.synsem) :
