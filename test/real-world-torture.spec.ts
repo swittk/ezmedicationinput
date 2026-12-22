@@ -2,6 +2,7 @@ import type { R5ParserTestResult } from "./helpers/r5-parser";
 import { describe, expect, it } from "vitest";
 import cases from "./real-world-torture-cases.json";
 import { parseSig } from "./helpers/r5-parser";
+import { importCanonicalCourse, nextDueDosesDetailed, parseSig as parsePublicSig, toFhirR5Dosages } from "../src";
 
 type DoseTuple = [number, string | null];
 type RangeTuple = [number, number, string | null];
@@ -15,6 +16,7 @@ interface TortureCase {
   timing?: string;
   site?: string;
   siteCode?: string;
+  localProcedure?: { site: { action: string; text: string; code: string }; duration: { action: string; value: number; unit: string } };
   method?: string;
   actions?: string[];
   conditionalActions?: { condition: string; action: string; sourceText: string }[];
@@ -91,6 +93,27 @@ describe("50-case real-world medication instruction torture corpus", () => {
       if (value.route) expect(field(result, "route", value.route), "expected route").toBe(true);
       if (value.site) expect(field(result, "site", value.site), "expected site").toBe(true);
       if (value.siteCode) expect(hasSiteCode(result, value.siteCode), "expected site code").toBe(true);
+      if (value.localProcedure) {
+        // An authored care-site belongs to its selected Action, not necessarily
+        // the administration target of an executable medication.
+        const parsed = parsePublicSig(value.input, { locale: value.locale });
+        for (const view of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext,
+          toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+          const input = JSON.parse(JSON.stringify(view));
+          const rows = importCanonicalCourse(input).stages.flatMap(s => s.administrations);
+          const graphActions = rows.flatMap(r => r.syntax?.instructionGraph?.actions ?? []);
+          const site = value.localProcedure.site, duration = value.localProcedure.duration;
+          const selectedSite = graphActions.find(a => a.predicate.lemma === site.action)?.args
+            .find(a => a.role === "site");
+          expect(selectedSite).toMatchObject({ text: site.text, coding: { code: site.code } });
+          const selectedDuration = graphActions.find(a => a.predicate.lemma === duration.action)?.args
+            .find(a => a.role === "duration");
+          expect(selectedDuration).toMatchObject({ quantity: { value: duration.value, unit: duration.unit } });
+          expect(rows.flatMap(r => r.amounts ?? [])).toEqual([]);
+          expect(nextDueDosesDetailed(input, { from: "2027-01-01T00:00:00Z",
+            orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 4 })).toEqual([]);
+        }
+      }
       if (value.method) expect(field(result, "method", value.method), "expected method").toBe(true);
       if (value.timing) expect(timing(result, value.timing), "expected timing").toBe(true);
       const parsedActions = actions(result);

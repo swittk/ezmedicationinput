@@ -155,7 +155,10 @@
   {
     "name": "massage leave rinse scalp",
     "input": "massage into scalp, leave on 10 minutes then rinse",
-    "site": "scalp",
+    "localProcedure": {
+      "site": { "action": "massage", "text": "scalp", "code": "41695006" },
+      "duration": { "action": "leave", "value": 10, "unit": "min" }
+    },
     "actions": [
       "massage",
       "leave",
