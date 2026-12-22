@@ -1101,6 +1101,7 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
     }
     return pair;
   }
+  let nextDaySuccessor: { part: PhaseExtent; onset: HpsgSign } | undefined;
   function closedPointPhase(part: PhaseExtent, allowInherited = false, followsBoundedPhase = false): boolean {
     if (!part.amount || part.reference || part.replacement || part.exception || part.indicated ||
         part.alternatives?.length && !part.bounds.length || part.weekdayChoice || part.sites.length) return false;
@@ -1111,7 +1112,7 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
           !measuredRuntimeSource(part.amount, part.method))) return false;
     } else if (!allowInherited || !part.start || dose || part.amount.span.start !== part.start ||
         !part.amount.synsem.head.dose?.unit || part.amount.synsem.head.dose.unresolvedAmount ||
-        !part.bounds.length && !followsBoundedPhase || part.onset || part.modifier || part.allowance ||
+        !part.bounds.length && !followsBoundedPhase && nextDaySuccessor?.part !== part || part.onset || part.modifier || part.allowance ||
         part.need || part.openNeed || part.terminalGuard) return false;
     if (part.allowance) return !part.bounds.length && !part.routes.length && !part.alternatives &&
       part.timings.some(time => time.span.end === part.allowance!.span.start);
@@ -1329,10 +1330,25 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
           !donor.need && !donor.modifier && !donor.exception && !donor.sites.length && !donor.routes.length &&
           donor.timings.some(time => clockPosition(time) && equalStructuredValues(time.synsem.head.schedule?.timeOfDay, wanted)))
         selectedClockChange = true;
+      // An overt Then and a locally measured, headless NEXT can close an
+      // otherwise unbounded sequence. Leave the usual proof in control until
+      // the original join actually counts the predecessor's separate positions.
+      if (mixedThen && conjunction && donor.method && !donor.bounds.length && !donor.allowance &&
+          !donor.amounts && !donor.alternatives && !donor.need && !donor.terminalGuard &&
+          !part.method && !part.bounds.length && !part.routes.length && part.amount?.span.start === part.start) {
+        const onset = sole(starts[part.amount.span.end], sign => {
+          const t = sign.synsem.valence.temporal;
+          return !!t?.dayOnset && !!t.singleDayOnset && !t.independentPhaseOrigin &&
+            sign.synsem.head.schedule?.phaseStartReference === "treatment-day-start" &&
+            (sign.span.end === part.end || !!starts[sign.span.end]?.some(({ sign: dot }) =>
+              dot?.span.end === part.end && terminalDelimiter(dot)));
+        });
+        if (onset) nextDaySuccessor = { part, onset };
+      }
       const unresolvedPredecessor = part.reference && hasUnresolvedReferenceTail(donor);
       if (!selectedClockChange && !donor.bounds.length && !donor.allowance && !donor.need && !donor.terminalGuard && !unresolvedPredecessor &&
           !(part.reference && donor.method && donor.amount && donor.timings.some(d => d.synsem.head.schedule?.dayOfWeek?.length)) &&
-          !(closedPointPhase(donor) && closedPointPhase(part))) return;
+          !(closedPointPhase(donor) && closedPointPhase(part, nextDaySuccessor?.part === part))) return;
     }
     const sourceStart = context.tokens[start].sourceStart, sourceEnd = context.tokens[end - 1].sourceEnd;
     for (const { sign } of starts[part.method?.span.start ?? start] ?? []) for (const frame of sign?.synsem.valence.instructionActions ?? []) {
@@ -3638,6 +3654,17 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
   });
   const product = selected?.span.end === context.limit &&
     (admitted === selected.synsem || domain.owns(selected)) ? selected : undefined;
+  if (nextDaySuccessor) {
+    const body = product?.synsem.cont.utterance, members = body?.members, link = body?.links[0];
+    const prior = members?.[0]?.synsem, next = members?.[1]?.synsem;
+    if (!body || body.pending || members?.length !== 2 || body.links.length !== 1 ||
+        !link?.phaseBoundary || link.kind !== "sequence" || link.implicit || link.from !== 0 || link.to !== 1 ||
+        link.condition || prior?.head.dose?.actionBinding?.argument !== parts[0].amount?.synsem.head.dose?.actionBinding?.argument ||
+        !prior?.head.schedule?.count || prior.head.schedule.count < 2 ||
+        next?.head.schedule?.count !== 1 || next.head.schedule.phaseStartReference !== "previous-phase-next-day" ||
+        !ownsTime(nextDaySuccessor.onset, next) ||
+        next.valence.temporal?.dayOnset?.sourceRange !== nextDaySuccessor.onset.synsem.valence.temporal?.dayOnset?.sourceRange) return;
+  }
   // A clinical runtime is not a generic scalar or an independent Course.
   // Only the complete registered pair may use this new local reading.
   const timedQuantity = parts.some(part => !!part.amount?.synsem.head.dose?.clinicalQuantity);
