@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { importCanonicalCourse, parseSig, toFhirR5Dosages } from "../src";
+import { AdviceArgumentRole, AdviceRelation, calculateTotalUnits, importCanonicalCourse, nextDueDosesDetailed, parseSig, toFhirR5Dosages } from "../src";
 
 it.each([
   ["Rub into the scalp", "rub"],
@@ -34,6 +34,61 @@ it.each([
   (source, lemma, quantity, asNeeded, recurrence) => {
     const parsed = parseSig(source);
     expect(parsed.meta.leftoverText).toBeUndefined();
+    if (lemma === "wipe") {
+      const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+      const r6 = fresh(parsed.fhirNext);
+      const query = { from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z", timeZone: "UTC",
+        limit: 8, eventClock: { HS: "22:00" }, frequencyDefaults: {
+          byCode: { BID: ["08:00", "20:00"] }, byFrequency: { "freq:2/d": ["08:00", "20:00"] }
+        } };
+      for (const view of [fresh(parsed.meta.canonical.course!), fresh(parsed.fhir), r6, fresh(toFhirR5Dosages(r6))]) {
+        const rows = importCanonicalCourse(view).stages.flatMap(stage => stage.administrations);
+        const dosed = rows.filter(member => member.amounts?.length);
+        expect(dosed).toHaveLength(1);
+        const [medication] = dosed;
+        expect(medication.amounts?.map(amount => amount.quantity)).toEqual([
+          expect.objectContaining({ value: quantity, unit: "cap" })
+        ]);
+        expect(medication.asNeeded ?? false).toBe(false);
+        expect(medication.target).toBeUndefined();
+        expect(medication.schedule?.recurrence).toMatchObject(recurrence);
+        expect(medication.schedule?.recurrence?.frequency).not.toBe(2);
+        const wipes = rows.flatMap(member => (member.syntax?.instructionGraph?.actions ?? [])
+          .flatMap((action, index) => action.predicate.lemma === "wipe" ? [{ member, action, index }] : []));
+        expect(wipes).toHaveLength(1);
+        const [{ member, action, index }] = wipes;
+        expect(action.args).toContainEqual(expect.objectContaining({
+          role: AdviceArgumentRole.Site, coding: expect.objectContaining({ code: "41695006" })
+        }));
+        expect(action.args.some(arg => arg.role === AdviceArgumentRole.Amount)).toBe(false);
+        if (member !== medication) {
+          expect(member.asNeeded || undefined).toBe(asNeeded);
+          expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+        } else {
+          for (const [role, value] of [[AdviceArgumentRole.Time, "twice daily"], [AdviceArgumentRole.Manner, "as needed"]] as const) {
+            const argument = action.args.find(arg => arg.role === role);
+            expect(argument?.text).toBe(value);
+            expect(argument?.span && source.slice(argument.span.start, argument.span.end)).toBe(value);
+            if (role === AdviceArgumentRole.Time) expect(argument?.normalized).toBe("BID");
+            else expect(argument?.asNeeded).toBe(true);
+          }
+          const then = member.syntax?.instructionGraph?.relations?.find(link =>
+            link.kind === AdviceRelation.Then && link.toActionIndex === index && link.administrationTarget);
+          expect(then?.span && source.slice(then.span.start, then.span.end)).toBe(", then");
+        }
+        const medicineDue = nextDueDosesDetailed(view, query)
+          .filter(dose => dose.time < "2027-01-06" && dose.administration.amounts?.length);
+        expect(medicineDue.map(dose => dose.time)).toEqual([
+          "2027-01-04T22:00:00+00:00", "2027-01-05T22:00:00+00:00"
+        ]);
+        expect(medicineDue.map(dose => dose.administration.amounts?.[0].quantity)).toEqual([
+          expect.objectContaining({ value: 1, unit: "cap" }), expect.objectContaining({ value: 1, unit: "cap" })
+        ]);
+        expect(calculateTotalUnits({ dosage: view, ...query, durationValue: 2, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: 2, unit: "cap" });
+      }
+      return;
+    }
     for (const view of [parsed.meta.canonical.course!, toFhirR5Dosages(parsed.fhir, parsed.course), parsed.fhirNext]) {
       const rows = importCanonicalCourse(JSON.parse(JSON.stringify(view)) as typeof view)
         .stages.flatMap(stage => stage.administrations);
