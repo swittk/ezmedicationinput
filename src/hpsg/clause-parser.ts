@@ -20371,6 +20371,81 @@ function guardedElapsedSuccessor(context: HpsgClauseContext, starts: LexicalBoun
     return terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, root, terminal) : root;
 }
 
+/** The initial Immediate and the timed nominal Repeat are distinct
+ * original Actions. Close the Repeat's actual predicate before offering
+ * its calendar, so that the window cannot become unconditional recurrences. */
+function guardedBoundedRepeat(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const { limit, tokens } = context;
+  const method = starts[0]?.[0]?.sign;
+  const action = method?.synsem.valence.instructionActions?.[0];
+  const amount = action && selectedMeasure(starts, 0, action);
+  if (!method || !amount || !action) return;
+  const time = sole(starts[amount.span.end], sign => sign.type === "schedule-sign" &&
+    sign.synsem.head.schedule?.when?.length === 1 && sign.synsem.head.schedule.when[0] === EventTiming.Immediate);
+  const edge = time && sole(starts[time.span.end], implicitCoordinationDelimiter);
+  if (!time || !edge) return;
+  const begin = edge.span.end;
+  const command = sole(starts[begin], sign => {
+    const actions = sign.synsem.valence.instructionActions, owner = actions?.[0];
+    return sign.type === "instruction-sign" && actions?.length === 1 && !!owner &&
+      !sign.synsem.head.method && owner.predicate.semanticClass === "repeat" &&
+      intrinsicActionDirective(owner)?.head.end === tokens[sign.span.end - 1].sourceEnd;
+  });
+  const frame = command?.synsem.valence.instructionActions?.[0];
+  const definition = frame && frameActionDefinition(frame, context.options);
+  if (!command || !frame || frame.polarity || frame.modality || frame.force !== AdviceForce.Sequence ||
+      !definition?.procedural || definition.definesDose || frame.span.start !== tokens[begin].sourceStart) return;
+  const measure = sole(starts[command.span.end], sign => sign.type === "dose-sign" && !!sign.synsem.head.dose?.unit &&
+    !sign.synsem.head.dose.actionBinding && !sign.synsem.head.dose.defaulted && !sign.synsem.head.dose.unresolvedAmount &&
+    frame.span.end === tokens[sign.span.end - 1].sourceEnd);
+  if (!measure) return;
+  const terminal = sole(starts[limit - 1], sign => sign.span.end === limit && terminalDelimiter(sign));
+  const end = terminal?.span.start ?? limit;
+  let selected: HpsgSign | undefined;
+  for (let at = measure.span.end + 1; at < end; at++) {
+    for (const { sign } of starts[at] ?? []) {
+      const g = sign?.synsem.valence.instructionCondition;
+      if (!sign || sign.type !== "medication-guard-phrase" || sign.span.end !== end ||
+          g?.relation !== AdviceRelation.If || !g.predicate || !g.clinicalCondition ||
+          g.prnReading || g.alternative || !scopePredicateConstraint(sign)?.localPredicate) continue;
+      const window = completeLocalSchedule(context, starts, measure, at);
+      const schedule = window?.synsem.head.schedule, temporal = window?.synsem.valence.temporal;
+      if (!window || !schedule?.period || !schedule.frequency || !schedule.duration ||
+          schedule.treatmentStartOffsetDays === undefined || temporal?.durations?.length !== 1 ||
+          temporal.durations[0].kind !== "duration" || !temporal.recurrenceRanges?.length) continue;
+      const target = registeredNativeDaughter(UNIFY_ADJACENT, context, command, window);
+      const closed = target && registeredNativeDaughter(UNIFY_ADJACENT, context, target, sign);
+      const scopes = closed?.synsem.valence.instructionConditionAntecedents, recipient = closed?.synsem.valence.instructionActions?.[0];
+      if (!closed || !scopes || scopes.length !== 1 || scopes[0].predicate !== g.predicate ||
+          scopes[0].frames.length !== 1 || scopes[0].frames[0] !== recipient || !recipient ||
+          selectedActionOrigin(recipient) !== selectedActionOrigin(frame) || closed.synsem.head.dose ||
+          closed.synsem.head.schedule || closed.synsem.valence.prn ||
+          recipient.args.length !== 4 || recipient.args[0].role !== AdviceArgumentRole.Amount ||
+          recipient.args[0].quantity?.value !== measure.synsem.head.dose?.value ||
+          recipient.args[0].span?.end !== frame.span.end ||
+          recipient.args[3].role !== AdviceArgumentRole.Duration || recipient.args[3].quantity?.value !== schedule.duration ||
+          recipient.span.end !== tokens[at - 1].sourceEnd) continue;
+      if (selected && !equalSynsemMeaning(selected.synsem, closed.synsem)) return;
+      selected = closed;
+    }
+  }
+  if (!selected) return;
+  const initial = witnessedSentenceAmount(context, method, amount, selectedActionOrigin(action), false);
+  const prior = initial && registeredNativeDaughter(UNIFY_ADJACENT, context, initial, time);
+  const marked = registeredNativeDaughter(UNIFY_ADJACENT, context, edge, selected);
+  const combined = prior && marked && registeredNativeDaughter(UNIFY_ADJACENT, context, prior, marked);
+  const root = combined && terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, combined, terminal) : combined;
+  const value = root?.synsem.cont.utterance?.members.length === 1
+    ? root.synsem.cont.utterance.members[0].synsem : root?.synsem;
+  if (root && value && !root.warnings?.length && root.span.end === limit &&
+      root.consumedTokenIndices.length === limit && value.head.dose === prior?.synsem.head.dose &&
+      value.head.schedule === prior?.synsem.head.schedule && !value.valence.prn &&
+      !value.cont.clinicalAdjunct?.condition && value.valence.instructionActions?.length === 2 &&
+      value.valence.instructionActions[1] === selected.synsem.valence.instructionActions![0] &&
+      value.valence.instructionConditionAntecedents?.[0] === selected.synsem.valence.instructionConditionAntecedents![0])
+    return root;
+}
+
 /** The actual authored sequence daughters, including a separator-prefixed
  * spelling as one link. Discovering one nominates, but never seals, a cut. */
 function explicitPhaseLinks(context: HpsgClauseContext, starts: LexicalBoundaries, end: number,
@@ -24769,6 +24844,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (sharedGuard) return sharedGuard;
       const pair = guardedElapsedSuccessor(context, starts);
       if (pair) return pair;
+      const boundedRepeat = guardedBoundedRepeat(context, starts);
+      if (boundedRepeat) return boundedRepeat;
       offerProcedureWithAuthoredTail(context, starts, offer);
       const retained = retainedProcedureSequence(context, starts);
       if (retained) return retained;

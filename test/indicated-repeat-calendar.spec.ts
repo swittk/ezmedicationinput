@@ -206,6 +206,53 @@ it.each([
   }
 });
 
+it.each([
+  ["Take 1 tablet now, repeat 2 tablets twice daily from week 2 for 3 days", " if vomiting"],
+  ["กิน 1 เม็ดทันที, กินซ้ำ 2 เม็ด วันละ 2 ครั้ง ตั้งแต่สัปดาห์ที่ 2 เป็นเวลา 3 วัน", " หากอาเจียน"]
+])("never schedules the bounded repeat while its authored condition needs review: %s", (commands, predicate) => {
+  const bounded = { ...query, limit: 12, durationValue: 14,
+    frequencyDefaults: { byCode: { BID: ["08:00", "20:00"] }, byFrequency: { "freq:2/d": ["08:00", "20:00"] } } };
+  for (const active of [false, true]) {
+    const options = { ...bounded, evaluateCondition: () => active };
+    for (const dosage of views(commands + predicate)) {
+      const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+      expect(rows.map(row => row.amounts?.[0]?.quantity?.value)).toEqual([1]);
+      expect(rows[0].syntax?.instructionGraph?.relations).toContainEqual(expect.objectContaining({
+        kind: "if", toActionIndex: 0, condition: expect.objectContaining({ coding: expect.objectContaining({ code: "422400008" }) })
+      }));
+      expect(nextDueDoses(dosage, options)).toEqual([immediate]);
+      expect(() => calculateTotalUnits({ ...options, dosage }))
+        .toThrowError(expect.objectContaining({ code: "timing-required" }));
+    }
+    // This is not a ban on a bounded repeat: absent a predicate the
+    // otherwise identical authored recurrence remains executable.
+    for (const dosage of views(commands)) {
+      expect(nextDueDoses(dosage, options)).toHaveLength(7);
+      expect(calculateTotalUnits({ ...options, dosage }).totalUnits).toBe(13);
+    }
+  }
+});
+
+it("keeps an independently licensed executable Repeat subject to its own measured condition", () => {
+  const options: ParseOptions = { instructionActionMap: {
+    retake: { code: "retry", display: "Retake", semanticClass: "repeat", procedural: true,
+      realizer: "relation-duration", acceptsAmount: true, definesDose: true }
+  } };
+  const source = "Take 1 tablet now. Retake 2 tablets at 18:00 if pulse is below 60";
+  for (const dosage of views(source, options)) {
+    const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => row.amounts?.[0]?.quantity?.value)).toEqual([1, 2]);
+    expect(rows[0].predicate).toBeUndefined();
+    expect(rows[1].predicate).toMatchObject({ kind: "measurement", name: "pulse", operation: "lt", value: 60 });
+    const allowed = { ...query, evaluateCondition: () => true };
+    const withheld = { ...query, evaluateCondition: () => false };
+    expect(nextDueDoses(dosage, allowed).slice(0, 2)).toEqual([immediate, "2027-01-01T18:00:00+00:00"]);
+    expect(nextDueDoses(dosage, withheld)).toEqual([immediate]);
+    expect(calculateTotalUnits({ ...allowed, dosage }).totalUnits).toBe(9);
+    expect(calculateTotalUnits({ ...withheld, dosage }).totalUnits).toBe(1);
+  }
+});
+
 it.each([enRepeat, blood, bare])("keeps a date list on the indicated action in %s", head => {
   const dates = "on 2 January 2027 and 3 January 2027";
   for (const dosage of views(head + dates + " PRN")) {
