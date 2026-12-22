@@ -130,7 +130,8 @@ function clockPosition(sign: HpsgSign): boolean {
 }
 
 function phaseExtent(starts: Lexicon, start: number, end: number, last: boolean, parallel: boolean, dated = false,
-  admitsMeasured?: (method: HpsgSign, amount: HpsgSign) => boolean): PhaseExtent | undefined {
+  admitsMeasured?: (method: HpsgSign, amount: HpsgSign) => boolean,
+  afterClosedMixedPhase = false): PhaseExtent | undefined {
   let replacement: HpsgSign | undefined, reference: HpsgSign | undefined, alternatives: HpsgSign[] | undefined;
   let replacementAmount: HpsgSign | undefined;
   let weekdayChoice: HpsgSign | undefined;
@@ -374,7 +375,9 @@ function phaseExtent(starts: Lexicon, start: number, end: number, last: boolean,
         sign?.type === "dose-sign" && sign.synsem.head.dose?.value !== undefined &&
         !sign.synsem.head.dose.unit && timings.some(t => t.span.start === sign.span.end))) return;
     const daughters = amount ? [amount, ...bounds] : [...timings, ...bounds];
-    for (let i = start; i < end; i++)
+    const coveredEnd = afterClosedMixedPhase && amount?.span.end === end - 1 &&
+      starts[end - 1]?.some(({ sign }) => sign?.span.end === end && terminalDelimiter(sign)) ? end - 1 : end;
+    for (let i = start; i < coveredEnd; i++)
       if (!daughters.some(d => d.span.start <= i && i < d.span.end)) return;
   }
   // A homograph entirely inside the selected anatomical target (OD, for
@@ -946,7 +949,7 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
     return (measure || count > 1) && current?.span.end === end ? current : undefined;
   }
 
-  function closedPointPhase(part: PhaseExtent, allowInherited = false): boolean {
+  function closedPointPhase(part: PhaseExtent, allowInherited = false, followsBoundedPhase = false): boolean {
     if (!part.amount || part.reference || part.replacement || part.exception || part.indicated ||
         part.alternatives?.length && !part.bounds.length || part.weekdayChoice || part.sites.length) return false;
     const dose = part.amount.synsem.head.dose?.actionBinding;
@@ -956,13 +959,14 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
           selectedActionOrigin(dose.frame) !== selectedActionOrigin(head)) return false;
     } else if (!allowInherited || !part.start || dose || part.amount.span.start !== part.start ||
         !part.amount.synsem.head.dose?.unit || part.amount.synsem.head.dose.unresolvedAmount ||
-        !part.bounds.length || part.onset || part.modifier || part.allowance ||
+        !part.bounds.length && !followsBoundedPhase || part.onset || part.modifier || part.allowance ||
         part.need || part.openNeed || part.terminalGuard) return false;
     if (part.allowance) return !part.bounds.length && !part.routes.length && !part.alternatives &&
       part.timings.some(time => time.span.end === part.allowance!.span.start);
     if (part.onset || part.modifier) return true;
     const atEnd = (at: number) => at === part.end || starts[at]?.some(({ sign: end }) =>
       end?.span.end === part.end && terminalDelimiter(end));
+    if (followsBoundedPhase && !part.timings.length) return !!atEnd(part.amount.span.end);
     const local = localEventProduct(part);
     if (local && (part.bounds.length
       ? part.bounds.some(bound => bound.span.start === local.span.end && atEnd(bound.span.end))
@@ -1079,6 +1083,10 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
     ? (method: HpsgSign, dose: HpsgSign) => !!registeredNativeDaughter(adjacent, context, method, dose) : undefined;
   let opening: ReturnType<typeof openingPositions>;
   let selectedClockChange = false;
+  const transition = links[0]?.synsem.cont.instructionRelationMarkers?.[0];
+  const mixedThen = !scopeStart && !parallel && links.length === 1 &&
+    transition?.kind === "then" && !transition.implicit;
+  let afterClosedMixedPhase = false;
   for (let i = 0; i <= links.length; i++) {
     const previous = links[i - 1], start = previous?.span.end ?? scopeStart, end = links[i]?.span.start ?? context.limit;
     const dated = alternativesAt !== undefined && i >= alternativesAt;
@@ -1087,7 +1095,8 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
     const marker = i === alternativesAt && starts[start]?.length === 1 ? starts[start]?.[0].sign : undefined;
     const prefix = marker?.type === "connector-sign" && !openScope(marker) && !Object.keys(marker.synsem.cont).length &&
       !Object.keys(marker.synsem.valence).length && !Object.keys(marker.synsem.head).length ? marker : undefined;
-    let part = phaseExtent(starts, prefix?.span.end ?? start, end, i === links.length, parallel, dated, admitsReferencedMeasure);
+    let part = phaseExtent(starts, prefix?.span.end ?? start, end, i === links.length, parallel, dated,
+      admitsReferencedMeasure, afterClosedMixedPhase);
     if (dated) {
       if (part && prefix) part = { ...part, start, prefix };
       if (!part || !closedPointPhase(part) || !part.bounds.some(sign => sign.synsem.head.schedule?.boundsStart) ||
@@ -1141,6 +1150,10 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
     }
     if (parallel && i && !part.sites.some(current => parts[i - 1].sites.some(prior =>
         disjointBodySiteSelections(current.synsem.valence.site!, prior.synsem.valence.site!, "measured")))) return;
+    if (!i && mixedThen && !opening && !part.alternatives?.length && closedPointPhase(part) &&
+        part.bounds.some(sign => !!sign.synsem.head.schedule?.duration) &&
+        part.timings.some(sign => !!sign.synsem.head.schedule?.timeOfDay?.length) &&
+        part.timings.some(sign => !!sign.synsem.head.schedule?.when?.length)) afterClosedMixedPhase = true;
     parts.push(part);
     for (let j = start; j < end; j++) localEnd[j] = end;
     if (previous) {
@@ -1396,6 +1409,11 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
       part === tail && !!part.replacement ||
       part === tail && (replacementWeekdayReference || !!boundTailReference && boundReferencePhases[i]));
   const pointOnly = !parallel && !dependent && !multi && parts.every((part, i) => closedPointPhase(part, i !== 0));
+  // The finite mixed-position phase supplies only the Method to an
+  // independently measured successor. Leave its open head for the original
+  // Then; the resulting successor must retain its own Time or no Time.
+  const boundedHeadless = afterClosedMixedPhase && !pointOnly && !dependent && !multi &&
+    !tail.method && !tail.bounds.length && !tail.routes.length && closedPointPhase(tail, true, true);
   // A caller requesting a source-local proved product cannot reuse this
   // reader's wider span restrictions for the enclosing clause.
   // A single measured owner can close its authored indication through
@@ -2292,7 +2310,8 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
     return result;
   }
   function signedPointProduct(admit: HpsgMotherAcceptance): HpsgSign | undefined {
-    if (!utterance || !adjacent || !pointOnly && !multi && !boundTailReference && !boundedReplacement && !localNeed) return;
+    if (!utterance || !adjacent ||
+        !pointOnly && !multi && !boundTailReference && !boundedReplacement && !localNeed && !boundedHeadless) return;
     const operands: HpsgSign[] = [];
     let finalDelimiter: HpsgSign | undefined;
     let waitingForMethod = false;
@@ -2324,7 +2343,8 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
           sign?.span.end === part.end && terminalDelimiter(sign))?.sign;
         continue;
       }
-      if (!part.reference && !closedPointPhase(part, pointOnly && i !== 0)) return;
+      const afterBound = boundedHeadless && i === 1;
+      if (!part.reference && !afterBound && !closedPointPhase(part, pointOnly && i !== 0)) return;
       const head = part.method;
       let amount = part.amount!;
       if (head && head.span.end < amount.span.start) {
@@ -2345,7 +2365,7 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
         if (!phrase) return;
         amount = phrase;
       }
-      if (head ? head.span.end !== amount.span.start : !pointOnly && (!boundTailReference || !boundReferencePhases[i])) return;
+      if (head ? head.span.end !== amount.span.start : !pointOnly && !afterBound && (!boundTailReference || !boundReferencePhases[i])) return;
       let measured = head ? registeredNativeDaughter(adjacent, context, head, amount) : amount;
       if (!measured) return;
       if (part.allowance && !part.reference) {
@@ -2608,7 +2628,8 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
         if (!selected) return;
         member = selected;
       }
-      if (!sawSchedule || !part.onset && !member.synsem.cont.utterance && !phaseReading(part, member.synsem) ||
+      if (!sawSchedule && !(afterBound && !part.timings.length && !member.synsem.head.schedule) ||
+          !part.onset && !member.synsem.cont.utterance && !phaseReading(part, member.synsem) ||
           !(member.span.end === part.end || i === parts.length - 1 && finalDelimiter) ||
           member.consumedTokenIndices.length !== member.span.end - part.start) return;
       // A closed choice can keep its Method port open until the
@@ -2617,7 +2638,7 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
       // yet have. The whole-product verifier checks every actual donor.
       if (head || part.reference) waitingForMethod = false;
       else if (part.alternatives?.length && member.synsem.cont.utterance) waitingForMethod = true;
-      if (!head && !part.reference && !member.synsem.cont.utterance && !waitingForMethod) {
+      if (!head && !part.reference && !member.synsem.cont.utterance && !waitingForMethod && !afterBound) {
         const prior = operands[i - 1], marker = links[i - 1];
         if (!prior || !marker) return;
         const pending = registeredNativeDaughter(utterance, context, marker, member);
@@ -3132,7 +3153,9 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
       return course.members.length === parts.length &&
         course.members.every((m, i) => m.sourceRange.start === context.tokens[parts[i].start].sourceStart &&
           m.sourceRange.end === context.tokens[parts[i].end - 1].sourceEnd &&
-          phaseReading(parts[i], m.synsem, i ? course.members[i - 1].synsem : undefined, parallel)) &&
+          (boundedHeadless && i === 1 && !tail.timings.length ?
+            !m.synsem.head.schedule && phaseReading(tail, m.synsem) :
+            phaseReading(parts[i], m.synsem, i ? course.members[i - 1].synsem : undefined, parallel))) &&
         course.links.length === links.length && course.links.every((link, i) => alternativesAt !== undefined && i >= alternativesAt ?
           link.kind === "alternative" && !link.implicit && !link.phaseBoundary && !link.condition && !link.recipientDomain &&
           link.from === i && link.to === i + 1 && equalStructuredValues(link.sourceRange, links[i].synsem.cont.coordinationMarker!.sourceRange) :
