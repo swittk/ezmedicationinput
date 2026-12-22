@@ -43410,12 +43410,13 @@ function adjacentMeasuredAction(sign: HpsgSign): AdviceFrame | undefined {
 /** The Action's actual PRN reading closes before its enclosing phase takes
  * the amount. The antecedent, if any, still belongs to the Utterance. */
 function localUnmeasuredApplicationNeed(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign) {
-  const scheduled = left.type === "head-adjunct-phrase" && !!left.synsem.head.schedule;
+  const scheduled = left.type === "head-adjunct-phrase" && !!left.synsem.head.schedule ||
+    left.type === "head-complement-phrase";
   if (left.type !== "method-sign" && !scheduled || right.type !== "medication-guard-phrase") return;
   const { head, valence, cont } = left.synsem, method = head.method;
   const frame = valence.instructionActions?.[0], p = right.synsem.valence.instructionCondition;
   if (!(method?.applicationVerb || scheduled) || method?.headClass !== "administration" || method.doseReference ||
-      method.productFormKey || head.dose || head.schedule && !scheduled || valence.site && !scheduled || valence.prn ||
+      method.productFormKey && !scheduled || head.dose || head.schedule && !scheduled || valence.site && !scheduled || valence.prn ||
       valence.instructionActions?.length !== 1 || !frame || !selectedActionOwnsMethod(frame, method) ||
       frame.polarity || frame.modality || frame.args.length && !scheduled || cont.utterance || !p?.predicate ||
       !p.prnReading?.conditional || !p.prnReading.enabled ||
