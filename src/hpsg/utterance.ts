@@ -29,7 +29,7 @@ import { closedSignedSequencePair, ownsOpenMeasuredAmount, ownsPriorAmountComple
 import { JoinedVector, SourceCursor, sourceLast, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } from "./evidence-history";
-import { mealCounselAction, sameMedicationMeal, permissiveAction, closedProcedureTimeFrame, selectedActionDoseArgument, selectedPreparationArgument, directPreparationNominal, selectedMaterialAdvice, standaloneWarningArguments, localSignedMeasure, applicationSupportDaughters, inheritedOrderedEvents, selectedSiteOwnerView, appendIndependentSiteOwnerViews, selectedMeasuredAmountNominal, owesSelectedMeasuredNominal, measuredMaterialReapplication, selectedDoseObjectEnd, coveredDoseComplementEnd, typedMeasuredSiteArgument, retainsExplicitProcedureNominalRoute, type SelectedSiteOwnerView } from "./action-binding";
+import { refineSelectedEvent, mealCounselAction, sameMedicationMeal, permissiveAction, closedProcedureTimeFrame, selectedActionDoseArgument, selectedPreparationArgument, directPreparationNominal, selectedMaterialAdvice, standaloneWarningArguments, localSignedMeasure, applicationSupportDaughters, inheritedOrderedEvents, selectedSiteOwnerView, appendIndependentSiteOwnerViews, selectedMeasuredAmountNominal, owesSelectedMeasuredNominal, measuredMaterialReapplication, selectedDoseObjectEnd, coveredDoseComplementEnd, typedMeasuredSiteArgument, retainsExplicitProcedureNominalRoute, type SelectedSiteOwnerView } from "./action-binding";
 import { selectedMaterialNominal } from "./nominal-coordination";
 import { medicationLimit } from "./condition-source";
 import { signedAdministrationClocks } from "./signed-clock-support";
@@ -13427,7 +13427,7 @@ function repeatedMethodRecipient(a: HpsgSynsem, b: HpsgSynsem) {
  * Require the bound administration itself, and the dependent's own
  * temporal argument. A second recurrence or an explicit Amount has an
  * independent head, even when the two Methods happen to agree. */
-function repeatedMethodTime(a: HpsgSynsem, b: HpsgSynsem) {
+function repeatedMethodTime(a: HpsgSynsem, b: HpsgSynsem, review?: HpsgEventSelection) {
   const binding = a.head.dose?.actionBinding, method = a.head.method, repeated = b.head.method;
   const frame = b.valence.instructionActions?.length === 1 && b.valence.instructionActions[0];
   const target = a.head.schedule, schedule = b.head.schedule;
@@ -13439,11 +13439,24 @@ function repeatedMethodTime(a: HpsgSynsem, b: HpsgSynsem) {
       frame.predicate.lemma !== binding.frame.predicate.lemma || !selectedActionOwnsMethod(binding.frame, method) ||
       !selectedActionOwnsMethod(frame, repeated) || b.head.dose || b.valence.prn || b.valence.site ||
       b.valence.instructionCondition || b.cont.condition || b.cont.guard || b.cont.scopedAdministrations?.length ||
-      b.cont.clinicalAdjunct || !schedule || target?.when?.length || target?.timeOfDay?.length ||
-      target?.activityTiming?.length || a.cont.eventSelections?.length ||
-      Object.keys(schedule).some(key => key !== "sourceRanges" && key !== "attachmentClass" &&
-        key !== "when" && key !== "timeOfDay")) return undefined;
-  return frame;
+      b.cont.clinicalAdjunct || target?.when?.length || target?.timeOfDay?.length ||
+      target?.activityTiming?.length || a.cont.eventSelections?.length) return undefined;
+  if (schedule) return !Object.keys(schedule).some(key => key !== "sourceRanges" && key !== "attachmentClass" &&
+    key !== "when" && key !== "timeOfDay") ? frame : undefined;
+  // A non-computable Event has no schedule to merge. Its closed Time
+  // can still fill this very medication's open temporal slot.
+  const argument = review?.arguments?.length === 1 && review.arguments[0];
+  if (target?.frequency && a.valence.temporal?.independentCadence && !a.cont.condition && !a.cont.guard &&
+      !a.valence.prn && !a.cont.clinicalAdjunct && binding.frame.force === AdviceForce.Sequence &&
+      !binding.frame.modality && binding.frame.polarity !== AdvicePolarity.Negate &&
+      review?.owner === frame && review.kind === "relation-coordination" && review.coordination === "disjunction" &&
+      review.representation === "instruction" && !review.timing && !review.condition && !review.administration &&
+      review.instruction?.attachment === "administration" && !review.instruction.coding &&
+      argument && argument.role === AdviceArgumentRole.Time && argument.authoredPhrase &&
+      argument.span?.start === review.source.start && argument.span.end === review.source.end &&
+      frame.args.length === 1 && frame.args[0] === argument && review.daughters.every(d =>
+        d.quantity && d.nominal.kind === "qualified-meal" && d.nominal.argument?.role === AdviceArgumentRole.MealState &&
+        d.nominal.argument.coding && !d.nominal.event)) return frame;
 }
 
 /** A repeated qualifying head restricts the preceding administration.
@@ -13466,7 +13479,8 @@ function fuseRepeatedQualifierMembers(
   const qualifier = !manner && !target && link.implicit && second.synsem.head.schedule?.eventAlternatives?.length
     ? selectRetainedEventArguments(second.synsem, second.synsem, context) : second.synsem;
   const events = manner ? second.synsem.cont.eventSelections : target ? undefined : repeatedEventHeadAdjunct(qualifier);
-  const time = !target && !manner && link.implicit && repeatedMethodTime(first.synsem, second.synsem);
+  const review = link.kind === "independent" && !link.condition && events?.length === 1 && !qualifier.head.schedule ? events[0] : undefined;
+  const time = !target && !manner && link.implicit && repeatedMethodTime(first.synsem, second.synsem, review);
   const clocks = time && !events && second.synsem.valence.temporal?.clocks;
   const clock = clocks && clocks.length === 1 ? clocks[0] : undefined;
   if (!manner && !events && !target && !(time && clock?.owner && clock.selectedScope === "administration" &&
@@ -13483,7 +13497,14 @@ function fuseRepeatedQualifierMembers(
       !connective.implicit && !(accompaniment && connective.kind === "coordination")) return undefined;
   // This construction selects the actual delimiter as the adjunct marker.
   // Ordinary independent utterance daughters remain available to other heads.
-  const marked = clauseMother(connector, second, events ? qualifier : second.synsem,
+  let local = events ? qualifier : second.synsem;
+  if (review && time && dose?.actionBinding) {
+    const selected = refineSelectedEvent(context.deps, review, { owner: review.owner,
+      instruction: review.instruction, representation: review.representation, arguments: review.arguments,
+      administration: { head: selectedActionOrigin(time).span, refines: selectedActionOrigin(dose.actionBinding.frame).span } });
+    local = { ...local, cont: { ...local.cont, eventSelections: [selected] } };
+  }
+  const marked = clauseMother(connector, second, local,
     manner || target ? "hpsg.cx.utterance.marked-manner-site" : "hpsg.cx.utterance.marked-event-choice");
   const selected = marked && combineSigns(first, marked, context.deps,
     manner || target ? "hpsg.cx.utterance.repeated-manner-site" : "hpsg.cx.utterance.repeated-event-administration");

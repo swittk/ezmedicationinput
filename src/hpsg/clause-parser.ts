@@ -166,7 +166,7 @@ import { type AdviceArgument, AdviceArgumentRole, AdviceForce, type AdviceFrame,
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
 import { retainsPlacedUtteranceLink, eventCalendarTargetMatches, indexedAdministrationPair, independentlyPositionedMeasuredPair, continuedMeasureSource, localWeekdayReference, displacedEventConflict, closedPositionNeeds,
   completeLocalUtterance, indicatedAdministrationHead, indicatedLimit, postposedLimitObservation, closedScopedInstruction, terminalInstructionBody, independentInstructionOperand, regimenAdjustmentObservation, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner, refinesClosedScheduleEvidence,
-  independentInstructionHead, independentWarningAdvice, ownedPreparationClock, sourceClosedProcedure, independentWarnings, independentWarningRecipient, selectedTimeDaughter, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
+  independentInstructionHead, independentWarningAdvice, ownedPreparationClock, sourceClosedProcedure, independentWarnings, independentWarningRecipient, selectedTimeDaughter, closedCourseDurationAt, terminalDelimiter, utteranceLink, compoundRecipientOrigin, selectedRecipientFollower,
   selectedMeasuredActivitySite, sharedRecipientPosition, coordinatedPreparation, governedMannerOccurrence, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardReadings, guardedMemberDomains, admittedMeasuredMembers, measuredCounselContext, scalarEventAt, crossesProcedureIndication, retainedLocalProcedureIndication, markedAdjunctRule, completeResultActivityAdvice, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
   beginsIndependentDirective, beginsMeasuredConjunct, closedSignedSentenceMember, frontedWarningRecipient, groundedSignedSentences, localTerminalAlternative, signedSentenceQualifier, certifyAuthoredText, postposedAuthoredText, separatedInstructionText, authoredTextEndingAt, authoredTextAfterScopeEndingAt, implicitSequenceDelimiter,
   selectedDetachedCourse, selectedCourseEventDaughters, markedCourseEventOperand, selectedCourseConditionDaughters, positionedCourseOperand, coursePositionOwner, scopedAdviceAttachment,
@@ -19588,17 +19588,61 @@ function selectedLocalWeekdayExclusion(sign: HpsgSign) {
       sign.consumedTokenIndices.length === sign.span.end - sign.span.start) return restriction;
 }
 
+/** A provider's whole nominal can be shared by two quantified governors.
+ * Their registered Event deductions, not the shorter embedded meal or
+ * Material, select the complete Time offered to the repeated Method. */
+function selectedSharedGovernedMeal(context: HpsgClauseContext, starts: LexicalBoundaries, at: number) {
+  const measure = (i: number) => sole(starts[i], s => s.synsem.cont.eventSyntax?.kind === "measure");
+  const head = (i: number) => sole(starts[i], s => s.synsem.cont.eventSyntax?.kind === "head");
+  const m1 = measure(at), g1 = m1 && head(m1.span.end);
+  const or = g1 && sole(starts[g1.span.end], s => s.synsem.cont.eventSyntax?.kind === "connector" &&
+    s.synsem.cont.eventSyntax.coordination === "disjunction");
+  const m2 = or && measure(or.span.end), g2 = m2 && head(m2.span.end);
+  const noun = g2 && sole(starts[g2.span.end], s => {
+    const syn = s.synsem.cont.eventSyntax;
+    return syn?.kind === "nominal" && syn.nominal.kind === "qualified-meal" &&
+      syn.nominal.argument?.role === AdviceArgumentRole.MealState && !!syn.nominal.argument.coding;
+  });
+  if (!m1 || !g1 || !or || !m2 || !g2 || !noun) return;
+  const E = orderedRightOperands(EVENT_CONSTITUENT_PHRASE_RULE, context, "port").combine;
+  const one = E(m1, g1), two = E(m2, g2), tail = two && E(or, two), gov = one && tail && E(one, tail);
+  const product = gov && E(gov, noun), selected = product && directUnownedEventSelection(product);
+  const first = m1.synsem.cont.eventSyntax, second = m2.synsem.cont.eventSyntax, target = noun.synsem.cont.eventSyntax;
+  if (selected?.representation === "instruction" && !selected.timing && selected.daughters.length === 2 &&
+      first?.kind === "measure" && second?.kind === "measure" && target?.kind === "nominal" &&
+      selected.daughters[0].quantity === first.quantity && selected.daughters[1].quantity === second.quantity &&
+      selected.daughters.every(d => selectedEventNominalOrigin(d.nominal) === selectedEventNominalOrigin(target.nominal))) return product;
+}
+
 /** A repeated Method can complete an unpositioned measured program through
  * the original local Time and marked adjunction. Inter-program joins must
  * preserve the resulting owners, so no open restatement is published. */
 function groundedHeadedTimePrograms(context: HpsgClauseContext, starts: LexicalBoundaries): HpsgSign | undefined {
   const members: HpsgSign[] = [], boundaries: HpsgSign[] = [];
-  let at = 0, terminal: HpsgSign | undefined;
+  let at = 0, terminal: HpsgSign | undefined, selectedReview = false;
+  let clockPeers: { index: number; start: number; end: number }[] | undefined;
   while (at < context.limit) {
     const method = sole(starts[at], sign => sign.type === "method-sign");
     const owner = method?.synsem.valence.instructionActions?.[0];
     const nominal = owner && selectedMeasure(starts, at, owner);
-    if (!method || !owner || !nominal || owner.args.length !== 1) return;
+    if (!method || !owner || !nominal) return;
+    if (owner.args.length !== 1) {
+      // An explicitly timed, separately headed dose may flank the whole
+      // reviewed pair. Resolve it through its existing complete operand only
+      // after an actual medication refinement has been witnessed.
+      if (owner.args.length !== 2 || owner.polarity || owner.modality) return;
+      const point = sole(starts[nominal.span.end], s => s.type === "schedule-sign" &&
+        s.synsem.valence.temporal?.clocks?.length === 1 && s.synsem.head.schedule?.timeOfDay?.length === 1 &&
+        s.tokens[s.tokens.length - 1].sourceEnd === owner.span.end);
+      if (!point) return;
+      const end = point.span.end, cut = sole(starts[end], terminalDelimiter);
+      if (!cut && end !== context.limit) return;
+      (clockPeers ??= []).push({ index: members.length, start: at, end });
+      members.push(point);
+      if (!cut || cut.span.end === context.limit) { terminal = cut; break; }
+      boundaries.push(cut); at = cut.span.end;
+      continue;
+    }
     const cadence = sole(starts[nominal.span.end], sign => sign.type === "schedule-sign" && completeCadence(sign, starts));
     // The complete original weekday exclusion can belong to the measured
     // Action before its unmeasured, headed Meal continuation. An interior
@@ -19617,13 +19661,16 @@ function groundedHeadedTimePrograms(context: HpsgClauseContext, starts: LexicalB
         repeated.synsem.head.method.verb !== method.synsem.head.method?.verb ||
         (repeated.synsem.head.route?.code ?? repeated.synsem.head.method.defaultRoute) !==
           (method.synsem.head.route?.code ?? method.synsem.head.method?.defaultRoute))) return;
-    const time = sole(starts[repeated?.span.end ?? after], sign => {
+    const simple = sole(starts[repeated?.span.end ?? after], sign => {
       if (boundary && repeated && selectedHeadedTimeDaughters(context, repeated, sign)) return true;
       if (!except || !selectedUnboundMealTime(sign)) return false;
       if (!repeated) return true;
       const port = selectedBareMethodTime(repeated);
       return !!port && matchesBareMethodTime(port, sign);
     });
+    const review = !simple && repeated && boundary && utteranceLink(boundary)?.kind === "independent" && !except && !and ?
+      selectedSharedGovernedMeal(context, starts, repeated.span.end) : undefined;
+    const time = simple ?? review;
     if (!time) return;
     const measured = witnessedSentenceAmount(context, method, nominal, selectedActionOrigin(owner), false);
     const cadenced = measured && registeredNativeDaughter(UNIFY_ADJACENT, context, measured, cadence);
@@ -19636,7 +19683,7 @@ function groundedHeadedTimePrograms(context: HpsgClauseContext, starts: LexicalB
           !equalStructuredValues({ ...standing.synsem.head.schedule, dayOfWeek: undefined }, cadenced.synsem.head.schedule)) ||
         standing.synsem.valence.prn || !equalStructuredValues(standing.synsem.cont.clinicalAdjunct, except?.synsem.cont.clinicalAdjunct) ||
         except && !selectedUnboundMealTime(time) ||
-        right.synsem.head.dose || !right.synsem.head.schedule) return;
+        right.synsem.head.dose || (!review && !right.synsem.head.schedule)) return;
     const coordinated = and ? registeredNativeDaughter(UTTERANCE_RULE, context, and, right) : right;
     const marked = boundary && coordinated && registeredNativeDaughter(UTTERANCE_RULE, context, boundary, coordinated);
     const joined = boundary ? marked && registeredNativeDaughter(UTTERANCE_RULE, context, standing, marked) :
@@ -19650,11 +19697,19 @@ function groundedHeadedTimePrograms(context: HpsgClauseContext, starts: LexicalB
         schedule?.frequency !== cadence.synsem.head.schedule?.frequency ||
         schedule?.period !== cadence.synsem.head.schedule?.period ||
         schedule?.periodUnit !== cadence.synsem.head.schedule?.periodUnit ||
-        !equalStructuredValues(schedule?.when, right.synsem.head.schedule.when) ||
-        !equalStructuredValues(schedule?.timeOfDay, right.synsem.head.schedule.timeOfDay) ||
+        !equalStructuredValues(schedule?.when, right.synsem.head.schedule?.when) ||
+        !equalStructuredValues(schedule?.timeOfDay, right.synsem.head.schedule?.timeOfDay) ||
         except && !equalStructuredValues(schedule?.dayOfWeek, standing.synsem.head.schedule?.dayOfWeek) ||
         actions?.length !== (repeated ? 2 : 1) || selectedActionOrigin(actions[0]) !== selectedActionOrigin(owner) ||
         repeated && selectedActionOrigin(actions[1]) !== selectedActionOrigin(repeated.synsem.valence.instructionActions![0])) return;
+    if (review) {
+      selectedReview = true;
+      const source = directUnownedEventSelection(review), retained = joined.synsem.cont.eventSelections;
+      if (!repeated || !source || retained?.length !== 1 ||
+          retained[0].source !== source.source || retained[0].daughters !== source.daughters ||
+          retained[0].administration?.head !== selectedActionOrigin(actions[1]).span ||
+          retained[0].administration.refines !== selectedActionOrigin(actions[0]).span) return;
+    }
     members.push(joined);
     if (time.span.end === context.limit) break;
     const stop = sole(starts[time.span.end], terminalDelimiter);
@@ -19662,6 +19717,14 @@ function groundedHeadedTimePrograms(context: HpsgClauseContext, starts: LexicalB
     if (stop.span.end === context.limit) { terminal = stop; break; }
     boundaries.push(stop);
     at = stop.span.end;
+  }
+  if (clockPeers) {
+    if (!selectedReview) return;
+    for (const peer of clockPeers) {
+      const proved = resolvedReplacementOperand(context, starts, peer.start, peer.end);
+      if (!proved || proved.replacement) return;
+      members[peer.index] = proved.sign;
+    }
   }
   return foldGroundedSentencePrograms(context, members, boundaries, false, terminal);
 }

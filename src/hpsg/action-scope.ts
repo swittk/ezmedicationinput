@@ -2800,7 +2800,10 @@ export function selectedUnresolvedEventTiming(
   if (!administration) return;
   for (const event of synsem.cont.eventSelections ?? []) {
     if (!event.owner || event.condition || event.timing || event.representation !== "instruction" ||
-        event.instruction?.coding || occurrences.current(event.owner) !== administration) continue;
+        event.instruction?.coding) continue;
+    const owner = occurrences.current(event.owner);
+    if (!owner || owner !== administration && !(event.administration?.head === selectedActionOrigin(owner).span &&
+        event.administration.refines === selectedActionOrigin(administration).span)) continue;
     const time = event.arguments?.find(argument => argument.role === AdviceArgumentRole.Time ||
       argument.role === AdviceArgumentRole.MealState);
     if (!time || selectedActionAttachment(administration, dose, method, time) !== "administration" ||

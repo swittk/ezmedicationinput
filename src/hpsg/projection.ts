@@ -1366,15 +1366,26 @@ export function projectHpsgSignToState(
   // original timing span with its selected evidence in the review text.
   if (provisional && schedule?.sourceRanges?.length) {
     const ranges: TextRange[] = [];
+    const temporal = sign.synsem.valence.temporal, projected = state.primaryClause.provisionalSchedule;
     const course = openEvent && explicitScalarTreatmentCourse(sign.synsem);
     // The unresolved Event has its own review instruction. A disjoint,
     // explicitly governed course already survives as a typed provisional
     // bound, with its own source evidence; it is not another instruction.
     const retainedCourse = course && course.sourceRange.start >= openEvent.source.end &&
-      state.primaryClause.provisionalSchedule?.duration === schedule.duration &&
-      state.primaryClause.provisionalSchedule?.durationUnit === schedule.durationUnit ? course.sourceRange : undefined;
+      projected?.duration === schedule.duration &&
+      projected?.durationUnit === schedule.durationUnit ? course.sourceRange : undefined;
+    // The provisional schedule already contains this whole unqualified
+    // cadence. Its separate uncomputable Event remains editable as before.
+    const cadence = openEvent && temporal?.independentFrequency && temporal.independentCadence &&
+      temporal.recurrenceRanges?.length === 1 && schedule.sourceRanges.length === 1 &&
+      schedule.frequency !== undefined && projected?.frequency === schedule.frequency &&
+      schedule.period !== undefined && projected.period === schedule.period &&
+      schedule.periodUnit !== undefined && projected.periodUnit === schedule.periodUnit &&
+      Object.keys(schedule).every(k => k === "frequency" || k === "period" || k === "periodUnit" ||
+        k === "attachmentClass" || k === "sourceRanges") ? temporal.recurrenceRanges[0] : undefined;
+    const retained = retainedCourse ?? cadence;
     for (const range of schedule.sourceRanges) {
-      if (retainedCourse && range.start === retainedCourse.start && range.end === retainedCourse.end) continue;
+      if (retained && range.start === retained.start && range.end === retained.end) continue;
       if (schedule.unresolvedCalendar && schedule.unresolvedCalendar.start === range.start &&
           schedule.unresolvedCalendar.end === range.end) continue;
       // The earlier Clock remains in provisional evidence. Only the local
