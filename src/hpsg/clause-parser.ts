@@ -7959,7 +7959,7 @@ function closedPreparedWorkflow(context: HpsgClauseContext, starts: LexicalBound
     if (!site) return;
     const activity = incidentActivity(context, starts, span.end);
     const ownedSite = activity ? adjacent(site, activity.phrase) : site;
-    const selected = adjacent(adjacent(mark, lexical), ownedSite);
+    const selected = adjacent(lexical, ownedSite);
     const sem = selected?.synsem, bound = sem?.valence.site, local = sem?.valence.instructionActions?.[0];
     if (!selected || !sem || !bound?.range || !local || sem.valence.instructionActions?.length !== 1 ||
         selectedActionOrigin(local) !== owner || sem.head.dose || sem.head.method ||
@@ -8039,12 +8039,28 @@ function closedPreparedWorkflow(context: HpsgClauseContext, starts: LexicalBound
     if (!mark) return;
     if (leading && pair && pair.count === selected.length &&
         mark.synsem.cont.coordinationMarker?.coordination === "conjunction") {
-      const companion = localCompanion(mark), action = support.synsem.valence.instructionActions![0];
-      const edge = companion && alignedSequenceLink(starts, companion.selected.span.end);
-      if (companion && edge?.span.end === supportStart) {
+      // Close each local Site before linking the heads. A connector
+      // inside a selected Site stays inside that operand.
+      const companions: NonNullable<ReturnType<typeof localCompanion>>[] = [], connectors: HpsgSign[] = [];
+      let link: HpsgSign | undefined = mark;
+      while (link) {
+        const companion = localCompanion(link);
+        if (!companion || companion.selected.span.end <= link.span.end) break;
+        companions.push(companion);
+        connectors.push(link);
+        link = sole(starts[companion.selected.span.end], sign => {
+          const marker = sign.synsem.cont.coordinationMarker;
+          return sign.type === "connector-sign" && !!marker && !marker.implicit &&
+            (marker.coordination === "conjunction" || marker.coordination === "disjunction");
+        });
+      }
+      const last = companions[companions.length - 1], action = support.synsem.valence.instructionActions![0];
+      const edge = last && alignedSequenceLink(starts, last.selected.span.end);
+      if (last && edge?.span.end === supportStart) {
         const prior = adjacent(adjacent(leading.body, leading.marker), preparation);
         const prepared = adjacent(adjacent(prior, pair.before), pair.bridge);
-        const procedure = adjacent(pair.first, companion.selected);
+        const procedure = joinIndependentOperands([pair.first, ...companions.map(c => c.selected)],
+          (left, index, right) => adjacent(left, adjacent(connectors[index - 1], right)));
         const closed = adjacent(prepared, procedure);
         const tail = markedSupportTail(context, starts, edge, support, action, timing.stop);
         const root = utterance(closed, tail), body = root?.synsem.cont.utterance;
@@ -8054,12 +8070,24 @@ function closedPreparedWorkflow(context: HpsgClauseContext, starts: LexicalBound
             binding?.argument === prep.argument && binding.administration &&
             selectedActionOrigin(binding.administration) === selectedActionOrigin(action) &&
             actual.head.method?.supportVerb && selectedActionOwnsMethod(binding.administration, actual.head.method) &&
-            site?.actionOwner && selectedActionOrigin(site.actionOwner) === companion.owner &&
+            site?.actionOwner && selectedActionOrigin(site.actionOwner) === last.owner &&
             site.attachmentClass === "procedure" && !site.administrationOwner &&
             timing.ownsSupport(actual)) {
-          if (companion.activity) activities.set(companion.owner, companion.activity);
-          if (workflowSources(actual, [...selected, companion.owner, selectedActionOrigin(action)], activities)) return root;
-          if (companion.activity) activities.delete(companion.owner);
+          const links = actual.valence.instructionCoordinations;
+          if (links?.length !== connectors.length || !links.every((coordination, i) => {
+            const source = connectors[i].synsem.cont.coordinationMarker!;
+            return coordination.coordination === source.coordination &&
+              equalStructuredValues(coordination.sourceRange, source.sourceRange) &&
+              selectedActionOrigin(coordination.left) === (i ? companions[i - 1].owner : selected[selected.length - 1]) &&
+              selectedActionOrigin(coordination.right) === companions[i].owner;
+          })) return;
+          const events = new Map(activities), owners = selected.slice();
+          for (const companion of companions) {
+            owners.push(companion.owner);
+            if (companion.activity) events.set(companion.owner, companion.activity);
+          }
+          owners.push(selectedActionOrigin(action));
+          if (workflowSources(actual, owners, events)) return root;
         }
       }
     }
@@ -10925,10 +10953,14 @@ function retainsMemberLink(context: HpsgClauseContext,
     !!edge.implicit === (kind === "independent") && edge.sourceRange.start === from && edge.sourceRange.end === to);
 }
 
+function administrationSiteMethod(starts: LexicalBoundaries, at: number, owner: AdviceFrame) {
+  if (owner.args.some(arg => arg.role === AdviceArgumentRole.Site && arg.span))
+    return starts[at]?.find(({ sign }) => sign?.synsem.head.method?.headClass === "administration" &&
+      selectedActionOwnsMethod(owner, sign.synsem.head.method))?.sign?.synsem.head.method;
+}
+
 function projectsAdministrationSite(starts: LexicalBoundaries, at: number, owner: AdviceFrame) {
-  return owner.args.some(arg => arg.role === AdviceArgumentRole.Site && arg.span) &&
-    starts[at]?.some(({ sign }) => sign?.synsem.head.method?.headClass === "administration" &&
-      selectedActionOwnsMethod(owner, sign.synsem.head.method));
+  return !!administrationSiteMethod(starts, at, owner);
 }
 
 /** A negative predicate can select an internal Schedule. The
@@ -11299,10 +11331,16 @@ function timedRecipientOperands(context: HpsgClauseContext, starts: LexicalBound
   // Activity can instead select the whole original group. Its separate
   // support still owns its own Time, if one was authored.
   let alternatives = false, recipients = 0, recipientAmount = false;
+  let hasApplication = false, activities = 0, lastApplication = false;
+  if (!spans[spans.length - 1].event) return;
   for (let i = firstSite; i < spans.length; i++) {
     const d = spans[i], event = spans[i + 1]?.event;
-    if (!d.owner || !projectsAdministrationSite(starts, d.start, d.owner) ||
-        ((choice || sharedConjunction) ? !!event !== (i + 2 === spans.length) : !event)) return;
+    if (!d.owner) return;
+    const method = administrationSiteMethod(starts, d.start, d.owner);
+    if (!method) return;
+    lastApplication = !!method.applicationVerb;
+    hasApplication ||= lastApplication;
+    if (event) activities++;
     if (d.owner.args.some(argument => argument.role === AdviceArgumentRole.Amount)) recipientAmount = true;
     if (sharedConjunction && (recipientAmount || d.owner.polarity || d.owner.modality)) return;
     const marker = sole(starts[boundary], s => s.span.end === d.start &&
@@ -11316,10 +11354,17 @@ function timedRecipientOperands(context: HpsgClauseContext, starts: LexicalBound
     recipients++;
     boundary = event?.span.end ?? d.end;
   }
-  // An unmeasured Site choice leaves the independently timed support
-  // to its ordinary recipient construction. A shared support here needs
-  // an authored Amount on a recipient, subsequently bound below.
-  if (alternatives !== choice || recipients < 2 || boundary !== terminal.first || choice && !recipientAmount) return;
+  // A choice with a measured recipient takes the common support. Without
+  // a recipient Amount the preparation and support remain independent.
+  // Bare cleansing alternatives belong to their local procedure group.
+  const independentChoice = choice && !recipientAmount;
+  if (alternatives !== choice || recipients < 2 || boundary !== terminal.first ||
+      independentChoice && !hasApplication) return;
+  if (choice ? activities !== 1 && !(independentChoice && activities === recipients) :
+      activities !== (sharedConjunction ? 1 : recipients)) return;
+  // A trailing procedure selects its own Activity. Only an application
+  // can carry the single Activity for the whole recipient group.
+  const localActivities = independentChoice && (!lastApplication || activities === recipients);
   const combine = (a: HpsgSign, b: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, a, b);
   let initial: HpsgSign | undefined;
   const actions: AdviceFrame[] = [];
@@ -11340,7 +11385,7 @@ function timedRecipientOperands(context: HpsgClauseContext, starts: LexicalBound
           selectedActionOrigin(binding.frame) !== owner) return;
       if (i !== measured || binding !== projected || destination.span.end !== unit.span.end) return;
       preparation = unit;
-      if (choice) {
+      if (choice && !independentChoice) {
         unit = measuredPreparation(context, starts, unit, destination);
         if (!unit) return;
       }
@@ -11382,9 +11427,9 @@ function timedRecipientOperands(context: HpsgClauseContext, starts: LexicalBound
   if (!head || !time && !(sharedConjunction && !head.synsem.valence.instructionActions![0].args.length)) return;
   const stop = time?.stop ?? head.span.end;
   const support = markedSupportTail(context, starts, separator, head, head.synsem.valence.instructionActions![0], stop,
-    choice ? stop : context.limit);
+    choice && !independentChoice ? stop : context.limit);
   if (!support || !choice && !terminal.owns(support)) return;
-  return { initial, preparation, support, edge, firstSite, spans, terminal, destination, sharedConjunction };
+  return { initial, preparation, support, edge, firstSite, spans, terminal, destination, sharedConjunction, independentChoice, localActivities };
 }
 
 /** Reduce the signed Site operands of a measured preparation. A Method
@@ -11674,7 +11719,7 @@ function selectedRecipientProduct(context: HpsgClauseContext, starts: LexicalBou
       if (event.span.start !== end || localActivity(starts, end)?.phrase !== (spans[i + 1].lexicalEvent ?? event)) return;
       i++;
       const other = spans[i + 1], second = spans[i + 2]?.event;
-      if (run && (alternative || run.sharedConjunction) && !other) shared = event;
+      if (run && !run.localActivities && (alternative || run.sharedConjunction) && !other) shared = event;
       else if (other?.owner && second && !projectsAdministrationSite(starts, other.start, other.owner)) {
         // The right Action owns its own postposed Activity. The first
         // Event still selects the whole compound, with the original Site.
@@ -11873,24 +11918,31 @@ function selectedRecipientProduct(context: HpsgClauseContext, starts: LexicalBou
   const preparedScope = !bare && (alternative || run) && (additive || initial !== preparation || timed) &&
     (!repeatedAlternative || timed || run);
   if (!preparedScope && (members.length < 2 || !alternative && !additive)) return;
+  if (run?.localActivities) {
+    const last = members.length - 1;
+    const supported = attach(members[last], undefined, run.support);
+    if (!supported) return;
+    members[last] = supported;
+  }
   const body = joinLinkedOperands(members, i => markers[i].synsem.cont.coordinationMarker!.coordination === "conjunction"
     ? "coordination" : undefined, (a, i, b) => attach(a, markers[i - 1], b));
-  if (run?.sharedConjunction) {
-    // First let the original Event select the closed conjuncts. Only
-    // then attach the separate support and its original signed adjunct.
-    // Its own timing cannot satisfy any of the applications.
-    if (!binding || alternative || !shared || shared.synsem.cont.eventSelections?.length !== 1 ||
+  if (run?.sharedConjunction || run?.independentChoice) {
+    // A shared Activity takes the closed recipients before the support
+    // attaches. With local Activities the boundary is already closed
+    // on the last member. In either case the support is exterior.
+    if (!binding || alternative !== run.independentChoice || !run.localActivities && shared?.synsem.cont.eventSelections?.length !== 1 ||
         members.length < 2 || markers.length + 1 !== members.length) return;
-    const event = shared.synsem.cont.eventSelections[0];
-    const qualified = body && registeredNativeDaughter(UTTERANCE_RULE, context, body, shared);
+    const event = shared?.synsem.cont.eventSelections?.[0];
+    const qualified = body && shared ? registeredNativeDaughter(UTTERANCE_RULE, context, body, shared) : body;
     const selected = qualified?.synsem.cont.utterance;
     const root = qualified && attach(run.initial, run.edge, qualified);
-    const full = root && registeredNativeDaughter(UTTERANCE_RULE, context, root, run.support);
+    const full = root && !run.localActivities ? registeredNativeDaughter(UTTERANCE_RULE, context, root, run.support) : root;
     const result = full?.synsem.cont.utterance;
     if (!full || !root || !result || result.pending || full.span.start || full.span.end !== context.limit ||
         full.consumedTokenIndices.length !== context.limit || full.warnings?.length ||
-        selected?.members.length !== members.length || result.members.length !== members.length + 2 ||
+        selected?.members.length !== members.length + Number(run.localActivities) || result.members.length !== members.length + 2 ||
         result.links.length !== result.members.length - 1 || !run.terminal.owns(full) ||
+        result.members[0].choice || result.members[0].allowance ||
         result.members[0].synsem.head.dose?.actionBinding?.argument !== binding.argument ||
         result.members[0].synsem.head.dose.actionBinding.administration ||
         !root.synsem.cont.utterance ||
@@ -11898,12 +11950,16 @@ function selectedRecipientProduct(context: HpsgClauseContext, starts: LexicalBou
     for (let index = 0; index < members.length; index++) {
       const member = result.members[index + 1], s = member.synsem;
       const owner = s.valence.site?.actionOwner, ownEvents = s.cont.eventSelections;
-      if (!owner || selectedActionOrigin(owner) !== owners[index] || member.choice || member.allowance ||
+      const branch = member.choice, previous = result.members[index].choice;
+      if (!!branch !== alternative || branch?.nested || branch && previous &&
+          (branch.groupId !== previous.groupId || (branch.branchId === previous.branchId) !==
+            (markers[index - 1].synsem.cont.coordinationMarker!.coordination === "conjunction"))) return;
+      if (!owner || selectedActionOrigin(owner) !== owners[index] || member.allowance ||
           s.head.dose || s.valence.prn || s.head.schedule?.when?.length || s.head.schedule?.timeOfDay?.length ||
-          !s.head.schedule?.activityTiming?.length || ownEvents?.length !== 1 ||
-          ownEvents[0].representation !== "schedule" ||
-          !equalStructuredValues(ownEvents[0].source, event.source) ||
-          !equalStructuredValues(ownEvents[0].daughters, event.daughters) ||
+          event && (!s.head.schedule?.activityTiming?.length || ownEvents?.length !== 1 ||
+            ownEvents[0].representation !== "schedule" ||
+            !equalStructuredValues(ownEvents[0].source, event.source) ||
+            !equalStructuredValues(ownEvents[0].daughters, event.daughters)) ||
           !equalSynsemMeaning(s, selected.members[index].synsem)) return;
     }
     const exterior = result.members[result.members.length - 1];
