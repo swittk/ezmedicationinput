@@ -17817,7 +17817,7 @@ function offerSelectedMeasuredAddition(context: HpsgClauseContext, starts: Lexic
  * Use the two complete original operands; neither may lend its frequency,
  * clocks or course to the other. */
 function separatelyMeasuredClockChoice(context: HpsgClauseContext, starts: LexicalBoundaries,
-  method: HpsgSign, frame: AdviceFrame, end: number): HpsgSign | undefined {
+  method: HpsgSign, frame: AdviceFrame, end: number, receive?: (edge: HpsgSign, right: HpsgSign) => void): HpsgSign | undefined {
   if (frame.args.length < 2) return;
   let extent = 0;
   for (const a of frame.args) if (a.span && a.span.end > extent) extent = a.span.end;
@@ -17855,7 +17855,10 @@ function separatelyMeasuredClockChoice(context: HpsgClauseContext, starts: Lexic
         a.choice.branchId !== b.choice.branchId && a.synsem.head.dose?.actionBinding?.argument === binding.argument &&
         equalStructuredValues(a.synsem.head.schedule, local) && equalStructuredValues(b.synsem.head.dose, quantity) &&
         equalStructuredValues(b.synsem.valence.temporal?.doseRanges, amount.synsem.valence.temporal?.doseRanges) &&
-        equalStructuredValues(b.synsem.head.schedule, rt)) return whole;
+        equalStructuredValues(b.synsem.head.schedule, rt)) {
+      receive?.(edge, right);
+      return whole;
+    }
   }
 }
 
@@ -23631,26 +23634,73 @@ function groundedOtherwiseMedication(context: HpsgClauseContext, starts: Lexical
 /** Fold independently closed programs of locally timed amounts. The
  * original links, not the exterior delimiter, own the choice and Then. */
 function groundedClockedChoiceSuccessors(context: HpsgClauseContext, starts: LexicalBoundaries) {
-  if (!context.clinicalCache.explicitPhaseSequence) return;
-  const exterior = authoredSentenceDelimiters(context, starts, true, true);
+  const referred = context.clinicalCache.previousTimingDaughter && context.clinicalCache.explicitConjunction;
+  if (!context.clinicalCache.explicitPhaseSequence && !referred) return;
+  let referencedBreak = false;
+  const exterior = authoredSentenceDelimiters(context, starts, true, true, false, undefined, undefined,
+    referred ? (start, end) => {
+      const adjacent = !!sole(starts[end], s => terminalDelimiter(s) && s.span.end === end + 1) &&
+        !!starts[end + 1]?.some(({ sign }) => sign?.type === "method-sign" && sign.synsem.head.method?.headClass === "administration") &&
+        !!starts[start]?.some(({ sign }) => sign?.type === "method-sign" && sign.synsem.head.method?.headClass === "administration");
+      referencedBreak ||= adjacent;
+      return adjacent;
+    } : undefined);
   if (!exterior?.length) return;
   const terminal = exterior[exterior.length - 1].span.end === context.limit ? exterior.pop() : undefined;
   if (!exterior.length || exterior.some(mark => !terminalDelimiter(mark))) return;
   const groups: HpsgSign[] = [];
-  let start = 0, choices = 0;
+  let start = 0, choices = 0, referencedChoice = false, otherAmount = false;
   for (let i = 0; i <= exterior.length; i++) {
     const end = exterior[i]?.span.start ?? terminal?.span.start ?? context.limit;
-    const local = clockedProgram(start, end);
+    let local = context.clinicalCache.explicitPhaseSequence ? clockedProgram(start, end) : undefined;
+    let independentTime: TextRange | undefined, arm: HpsgSign | undefined;
+    if (!local && referred) {
+      const method = sole(starts[start], s => s.type === "method-sign" && s.synsem.head.method?.headClass === "administration" &&
+        !s.synsem.head.method.doseReference && s.synsem.valence.instructionActions?.length === 1);
+      const frame = method?.synsem.valence.instructionActions?.[0];
+      if (method && frame && !frame.polarity && !frame.modality && selectedActionOwnsMethod(frame, method.synsem.head.method!)) {
+        let chosen: { edge: HpsgSign; right: HpsgSign } | undefined;
+        local = separatelyMeasuredClockChoice(context, starts, method, frame, end, (edge, right) => { chosen = { edge, right }; });
+        if (chosen) {
+          const schedule = chosen.right.synsem.head.schedule;
+          if (schedule?.timingReference !== "previous") return;
+          arm = chosen.edge;
+          for (let at = arm.span.end; at < end; at++) for (const { sign } of starts[at] ?? []) {
+            const t = sign?.synsem.head.schedule;
+            if (t?.timingReference !== "previous" || t.sourceRanges?.length !== 1) continue;
+            const range = t.sourceRanges[0];
+            if (independentTime || !schedule.sourceRanges?.some(r => r === range ||
+                r.start === range.start && r.end === range.end)) return;
+            independentTime = range;
+          }
+          if (!independentTime) return;
+          referencedChoice = true;
+        } else {
+          local = exactOrderedClockAmount(context, starts, start, end, true);
+          if (local) otherAmount = true;
+        }
+      }
+    }
     if (!local || local.span.start !== start || local.span.end !== end ||
-        local.consumedTokenIndices.length !== end - start || local.warnings?.length ||
-        !groundedSentenceRegion(context, starts, start, end, true, true, true, true,
-      undefined, undefined, undefined, undefined, undefined, undefined, undefined,
-      { sign: local, receives: selectedLocalConnectives(local) })) return;
+        local.consumedTokenIndices.length !== end - start || local.warnings?.length) return;
+    const selected = selectedLocalConnectives(local), written = arm;
+    const receives = (sign: HpsgSign) => {
+      if (selected(sign)) return true;
+      // The shorter OR inside a single marked connector is another open
+      // argument only if a lexical daughter can end at its source start.
+      if (!written || sign.synsem.cont.coordinationMarker?.coordination !== "disjunction" ||
+          sign.span.end !== written.span.end || sign.span.start <= written.span.start) return false;
+      for (let at = start; at < sign.span.start; at++)
+        if (starts[at]?.some(({ sign: leaf }) => leaf?.span.end === sign.span.start)) return false;
+      return true;
+    };
+    if (!groundedSentenceRegion(context, starts, start, end, true, true, true, true,
+        undefined, undefined, undefined, undefined, undefined, undefined, undefined, { sign: local, independentTime, receives })) return;
     if (local.synsem.cont.utterance) choices++;
     groups.push(local);
     start = exterior[i]?.span.end ?? end;
   }
-  if (!choices) return;
+  if (!choices || (otherAmount || referencedBreak) && !referencedChoice) return;
   const combined = joinIndependentOperands(groups.slice(), (left, at, right) =>
     joinMeasuredChoice(context, left, exterior[at - 1], right));
   const root = combined && terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, combined, terminal) : combined;

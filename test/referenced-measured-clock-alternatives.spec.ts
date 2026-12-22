@@ -60,3 +60,55 @@ it("does not grant a withheld second amount", () => {
     expect(nextDueDosesDetailed(dosage, { ...query, from: "2027-01-05T00:00:00Z", limit: 1 })).toEqual([]);
   }
 });
+
+const choice = en + ", or 2 tablets twice daily at the same times";
+const daily = "Take 3 tablets at 11:00 daily for 2 days";
+const thaiDaily = "กิน 3 เม็ด เวลา 11:00 ทุกวัน เป็นเวลา 2 วัน";
+it.each([
+  choice + ". " + daily + ".", daily + "; " + choice, choice + "; " + daily,
+  daily + ". " + choice + " afterwards.", th + ". " + thaiDaily, thaiDaily + "; " + th
+])("keeps a separate timed medicine outside both alternative branches: %s", source => {
+  for (const dosage of views(source)) {
+    const course = importCanonicalCourse(dosage);
+    const members = course.stages.reduce((rs, stage) => rs.concat(stage.administrations),
+      [] as typeof course.stages[0]["administrations"]);
+    const outside = members.filter(r => !r.choice);
+    expect(outside.map(r => [r.amounts?.[0]?.quantity?.value, r.schedule?.recurrence?.clocks])).toEqual([[3, ["11:00:00"]]]);
+    const choices = members.filter(r => r.choice);
+    expect(choices.map(r => r.amounts?.[0]?.quantity?.value)).toEqual([1,2]);
+    const required = expect.objectContaining({ code: "alternative-choice-required" });
+    expect(() => nextDueDosesDetailed(dosage, query)).toThrow(required);
+    expect(() => calculateTotalUnits({ ...query, dosage })).toThrow(required);
+    for (const [index, row] of choices.entries()) {
+      const selected = row.choice!;
+      const options = { ...query, alternativeChoices: { [selected.groupId]: selected.branchId } };
+      const due = nextDueDosesDetailed(dosage, { ...options, limit: 3 });
+      expect(due.map(r => [r.time.slice(8,16), r.administration.amounts?.[0]?.quantity?.value])).toEqual(index
+        ? [["01T09:00",2],["01T11:00",3],["01T17:00",2]]
+        : [["01T07:30",1],["01T11:00",3],["01T21:30",1]]);
+      expect(calculateTotalUnits({ ...options, dosage }).totalUnits).toBe(index ? 26 : 12);
+    }
+  }
+});
+
+it("retains incompatible medication units when the separate clock belongs to a different form", () => {
+  for (const dosage of views(daily.replace("tablets","capsules") + ". " + choice)) {
+    const course = importCanonicalCourse(dosage);
+    const rows = course.stages.reduce((rs, stage) => rs.concat(stage.administrations),
+      [] as typeof course.stages[0]["administrations"]);
+    for (const row of rows.filter(r => r.choice)) {
+      const c = row.choice!, q = { ...query, alternativeChoices: { [c.groupId]: c.branchId } };
+      expect(nextDueDosesDetailed(dosage, { ...q, limit: 3 })[1].administration.amounts?.[0]?.quantity)
+        .toMatchObject({ value: 3, unit: "cap" });
+      expect(() => calculateTotalUnits({ ...q, dosage })).toThrow(expect.objectContaining({ code: "incompatible-dose-units" }));
+    }
+  }
+});
+
+it("does not turn an explicit sequence into simultaneous independently timed regimens", () => {
+  for (const dosage of views(en + ", then " + daily)) {
+    const due = nextDueDosesDetailed(dosage, { ...query, limit: 8 });
+    expect(due.map(d => [d.time.slice(8,16), d.administration.amounts?.[0]?.quantity?.value]).slice(-2))
+      .toEqual([["04T11:00",3],["05T11:00",3]]);
+  }
+});
