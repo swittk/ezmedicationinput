@@ -89,7 +89,7 @@ import { frontedEventAtComma, isSafetyScopeTarget, unlocatedCleansingAction } fr
 import { argumentEventTiming, codingEquivalent, frameActionDefinition, isSupplementalHydrationInstruction } from "../instruction-graph-ownership";
 import { eventOffsetMinutes, eventOffsetQuantityAt, licensesTrailingEventOffset, mealRelationFromToken } from "./event-lexicon";
 import { resolveAdviceRelationSurface } from "../relation-terminology";
-import { positionedCadence, admittedActivity, witnessedLocalEventTail, isCalendarGovernor, openEventDisplacement, eventMeasureArgument, selectedEventNominalOrigin, needsLeftEventGovernor, eventConstituentLexicalRule, eventConstituentPhraseRule, eventComplementCandidatesAt, unownedQuantifiedDirectionalEvent, type HpsgEventSelection, lexicalEventComplement, lexicalSubstanceClosure } from "./event-constituents";
+import { crossesDeclaredProcedureMaterial, positionedCadence, admittedActivity, witnessedLocalEventTail, isCalendarGovernor, openEventDisplacement, eventMeasureArgument, selectedEventNominalOrigin, needsLeftEventGovernor, eventConstituentLexicalRule, eventConstituentPhraseRule, eventComplementCandidatesAt, unownedQuantifiedDirectionalEvent, type HpsgEventSelection, lexicalEventComplement, lexicalSubstanceClosure } from "./event-constituents";
 import { explicitScalarTreatmentCourse, selectClauseDurationValence, elapsedComplement, ownedUnmeasuredRuntime, unmeasuredRuntimeArgument, selectedElapsedStart, intrinsicElapsedPoint } from "./duration-valence";
 import { eventTimingExpressionAt } from "../event-timing-expression";
 import { HpsgGrammar, lexicalSign, HpsgLexicalRule, HpsgNativePhraseRule, HpsgDaughterJoin, HpsgDaughterRelation, HpsgSign, HpsgSynsem, HpsgInstructionManner, HpsgTemporalValence, ProhibitionSlot } from "./signature";
@@ -158,7 +158,7 @@ import { relationHasSemanticClass, resolveActionRelationSurface, resolveActionRe
 import { TokenWordClass } from "../lexer/meaning";
 import { LexKind } from "../lexer/token-types";
 import { isSentenceBoundaryChar } from "../lexer/surface";
-import { exactSourceTokenIndex } from "./source-ranges";
+import { tokenSpanForSource, exactSourceTokenIndex } from "./source-ranges";
 import { wholeMedicationNominal, sameWithholdingSource, selectedWithholdingClockGroup, emptyNegativeWithholding, withholdingCalendarOccurrence, retainsWithholdingCalendarOwner } from "./withholding-source";
 import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
 import { selectedUnitPeriod } from "./quantity-lexicon";
@@ -631,26 +631,6 @@ function isClosedDiscourseAdjunct(sign: HpsgSign): boolean {
   const closed = !missing.size;
   scopeOwnership.set(sign.synsem, closed);
   return closed;
-}
-
-function tokenSpanForSource(
-  context: HpsgClauseContext, source: TextRange
-): { start: number; end: number } | undefined {
-  let low = 0, high = context.limit;
-  while (low < high) {
-    const middle = (low + high) >>> 1;
-    if (context.tokens[middle].sourceStart < source.start) low = middle + 1;
-    else high = middle;
-  }
-  const start = low;
-  if (context.tokens[start]?.sourceStart !== source.start) return undefined;
-  high = context.limit;
-  while (low < high) {
-    const middle = (low + high) >>> 1;
-    if (context.tokens[middle].sourceEnd < source.end) low = middle + 1;
-    else high = middle;
-  }
-  return context.tokens[low]?.sourceEnd === source.end ? { start, end: low + 1 } : undefined;
 }
 
 /** A selected Amount must own the exact interval of its argument.
@@ -27448,29 +27428,6 @@ function offerIndependentDirectiveWithOpaqueTail(context: HpsgClauseContext, sta
       if (complete) receive(complete);
     }
   }
-}
-
-function crossesDeclaredProcedureMaterial(context: HpsgClauseContext, starts: LexicalBoundaries,
-  source: HpsgSign, marker: HpsgSign): boolean {
-  if (!context.options?.instructionConceptMap || source.synsem.valence.instructionActions?.length !== 1) return false;
-  for (const arg of source.synsem.valence.instructionActions[0].args) {
-    if (!arg.span || arg.role !== AdviceArgumentRole.Material && arg.role !== AdviceArgumentRole.Substance) continue;
-    const span = tokenSpanForSource(context, arg.span);
-    if (!span) continue;
-    // The complete registered nominal can begin inside a measured
-    // Material's range. Its own original extent still owns the opener.
-    for (let at = span.start; at < span.end; at++) {
-      for (const { sign } of starts[at] ?? []) {
-        const lexical = sign?.synsem.cont.eventSyntax;
-        if (!sign || sign.span.end < marker.span.end || lexical?.kind !== "nominal") continue;
-        const selected = lexical.nominal.argument;
-        if ((selected?.role === AdviceArgumentRole.Material || selected?.role === AdviceArgumentRole.Substance) &&
-            selected.conceptId && configuredInstructionConcept(selected.text, context.options)?.code === selected.conceptId)
-          return true;
-      }
-    }
-  }
-  return false;
 }
 
 /** Close a measured Material and physical Duration through the original

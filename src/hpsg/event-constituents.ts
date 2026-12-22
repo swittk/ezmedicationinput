@@ -5,7 +5,7 @@ import type { HpsgInstructionFeature } from "./signature";
 import type { CanonicalEvidence } from "../types";
 import { preserveSelectedActionOrigin, selectedActionOrigin } from "../action-origin";
 import { EventEvidenceIndex, EvidenceHistory, evidenceLength } from "./evidence-history";
-import { containingRanges, exactSourceTokenIndex } from "./source-ranges";
+import { containingRanges, exactSourceTokenIndex, tokenSpanForSource } from "./source-ranges";
 import { compileDaughterPlan, overlapKeys, type CompiledDaughterPlan } from "./daughter-relation";
 import { NativePortIndex, observedOwners, type NativeObservedPort, type NativePortClass } from "./native-relation-admission";
 import { canPlanNativeUnification } from "./native-unification-context";
@@ -4086,4 +4086,27 @@ export function eventComplementCandidatesAt(
     candidates.push(phrase);
   }
   return candidates;
+}
+
+export function crossesDeclaredProcedureMaterial(context: HpsgClauseContext, starts: readonly (readonly { sign?: HpsgSign }[] | undefined)[],
+  source: HpsgSign, marker: HpsgSign): boolean {
+  if (!context.options?.instructionConceptMap || source.synsem.valence.instructionActions?.length !== 1) return false;
+  for (const arg of source.synsem.valence.instructionActions[0].args) {
+    if (!arg.span || arg.role !== AdviceArgumentRole.Material && arg.role !== AdviceArgumentRole.Substance) continue;
+    const span = tokenSpanForSource(context, arg.span);
+    if (!span) continue;
+    // The complete registered nominal can begin inside a measured
+    // Material's range. Its own original extent still owns the opener.
+    for (let at = span.start; at < span.end; at++) {
+      for (const { sign } of starts[at] ?? []) {
+        const lexical = sign?.synsem.cont.eventSyntax;
+        if (!sign || sign.span.end < marker.span.end || lexical?.kind !== "nominal") continue;
+        const selected = lexical.nominal.argument;
+        if ((selected?.role === AdviceArgumentRole.Material || selected?.role === AdviceArgumentRole.Substance) &&
+            selected.conceptId && callerSelectedNominal(context, sign.span.start, sign.span.end)?.code === selected.conceptId)
+          return true;
+      }
+    }
+  }
+  return false;
 }

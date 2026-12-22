@@ -105,3 +105,23 @@ export function selectedSourceTokens(daughters: readonly HpsgConditionInput[]) {
     return low === missing.length || missing[low].end > end;
   };
 }
+
+export function tokenSpanForSource(
+  context: { readonly tokens: readonly { sourceStart: number; sourceEnd: number }[]; readonly limit: number }, source: TextRange
+): { start: number; end: number } | undefined {
+  let low = 0, high = context.limit;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (context.tokens[middle].sourceStart < source.start) low = middle + 1;
+    else high = middle;
+  }
+  const start = low;
+  if (context.tokens[start]?.sourceStart !== source.start) return undefined;
+  high = context.limit;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (context.tokens[middle].sourceEnd < source.end) low = middle + 1;
+    else high = middle;
+  }
+  return context.tokens[low]?.sourceEnd === source.end ? { start, end: low + 1 } : undefined;
+}
