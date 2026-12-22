@@ -17715,9 +17715,9 @@ function localStandingWindow(context: HpsgClauseContext, starts: LexicalBoundari
 /** A recognized signed Calendar with no administration source is a
  * complete warning. Reuse the original Day attachment, not the unmatched
  * standalone Calendar that would issue reminders on the prohibited days. */
-function standaloneWithholdingCalendar(context: HpsgClauseContext, starts: LexicalBoundaries, end: number) {
+function standaloneWithholdingCalendar(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number) {
   let result: HpsgSign | undefined;
-  for (const { sign: opening } of starts[0] ?? []) {
+  for (const { sign: opening } of starts[start] ?? []) {
     const held = opening?.synsem.valence.instructionWithholding, actions = opening?.synsem.valence.instructionActions;
     if (!opening || opening.type !== "instruction-sign" || opening.span.end >= end ||
         held?.length !== 1 || actions?.length !== 1) continue;
@@ -17732,7 +17732,7 @@ function standaloneWithholdingCalendar(context: HpsgClauseContext, starts: Lexic
     const proof = registeredNativeDaughter(UNIFY_ADJACENT, context, opening, dates);
     const actual = proof?.synsem.valence.instructionActions?.[0];
     const scope = proof?.synsem.cont.clinicalAdjunct?.conditionTarget;
-    if (!proof || proof.span.end !== end || proof.consumedTokenIndices.length !== end ||
+    if (!proof || proof.span.end !== end || proof.consumedTokenIndices.length !== end - start ||
         !actual || proof.synsem.valence.instructionActions?.length !== 1 ||
         !selectedActionDescendsFrom(actual, original) || actual.polarity !== original.polarity ||
         proof.synsem.head.dose || proof.synsem.head.schedule || proof.synsem.head.method ||
@@ -17743,6 +17743,48 @@ function standaloneWithholdingCalendar(context: HpsgClauseContext, starts: Lexic
     if (!result || result.score < proof.score) result = proof;
   }
   return result;
+}
+
+/** Entire independently authored Calendar warnings can use the same
+ * original independent-scope receipt as other closed signed programs.
+ * A bare Day or a measured sibling owns a different construction. */
+function groundedStandaloneWithholdingCalendars(context: HpsgClauseContext, starts: LexicalBoundaries,
+  terminal: HpsgSign | undefined) {
+  const cuts = authoredSentenceDelimiters(context, starts, false, true);
+  if (!cuts?.length) return;
+  const end = terminal?.span.start ?? context.limit;
+  const groups: HpsgSign[] = [];
+  let start = 0;
+  for (let i = 0; i <= cuts.length; i++) {
+    const edge = cuts[i], stop = edge?.span.start ?? end;
+    const local = standaloneWithholdingCalendar(context, starts, start, stop);
+    if (!local || !groundedSentenceRegion(context, starts, start, stop, true, true, true, true,
+        undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+        { sign: local, boundHold: local.synsem.valence.instructionWithholding![0],
+          receives: selectedLocalConnectives(local) })) return;
+    groups.push(local);
+    if (!edge) break;
+    start = edge.span.end;
+  }
+  const prior = groundedSignedSentences.get(context);
+  const signed = new Map(prior);
+  for (const proof of groups) signed.set(proof.span.start, {
+    end: proof.tokens[proof.tokens.length - 1].sourceEnd, independentScope: value => value === proof
+  });
+  groundedSignedSentences.set(context, signed);
+  try {
+    const group = joinIndependentOperands(groups.slice(), (left, i, right) => {
+      const marked = registeredNativeDaughter(UTTERANCE_RULE, context, cuts[i - 1], right);
+      return marked && registeredNativeDaughter(UTTERANCE_RULE, context, left, marked);
+    });
+    const root = group && terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, group, terminal) : group;
+    if (root?.span.start === 0 && root.span.end === context.limit &&
+        root.consumedTokenIndices.length === context.limit &&
+        retainsGroundedPrograms(root, groups, cuts, true, terminal)) return root;
+  } finally {
+    if (prior) groundedSignedSentences.set(context, prior);
+    else groundedSignedSentences.delete(context);
+  }
 }
 
 /** Read the same registered conjunctive Event as a single local daughter.
@@ -24643,7 +24685,9 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (workflow) return workflow;
       const last = sole(starts[context.limit - 1], sign => terminalDelimiter(sign) &&
         sign.span.end === context.limit && isSentenceBoundaryChar(context.state.input, sign.tokens[0].sourceStart));
-      const warning = standaloneWithholdingCalendar(context, starts, last?.span.start ?? context.limit);
+      const warnings = groundedStandaloneWithholdingCalendars(context, starts, last);
+      if (warnings) return warnings;
+      const warning = standaloneWithholdingCalendar(context, starts, 0, last?.span.start ?? context.limit);
       const completeWarning = warning && (last ? registeredNativeDaughter(UTTERANCE_RULE, context, warning, last) : warning);
       if (completeWarning) offer(completeWarning);
       const activity = governedMeasuredActivity(context, starts, 0, context.limit);
