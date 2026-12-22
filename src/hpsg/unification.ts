@@ -14232,6 +14232,23 @@ export function finalizeCombinedSynsem(
       }
     }
   }
+  // An original independent signed occurrence may also receive its
+  // own overt Route after a selected cadence. Use the same Route
+  // constructor as the shared negative, not a separate regimen route.
+  if (signed?.length === 1 && context.sourceText && selectedRight.head.route?.sourceRange &&
+      !selectedRight.head.dose && !selectedRight.head.method && !selectedRight.head.schedule &&
+      !selectedRight.valence.instructionActions?.length && !selectedRight.cont.coordinationMarker &&
+      !synsem.head.dose && !synsem.head.schedule && !synsem.valence.site &&
+      signed[0].polarity === AdvicePolarity.Negate && !signed[0].modality &&
+      signed[0].args.some(isCadenceArgument) && signed[0].args.some(a => a.role === AdviceArgumentRole.Amount && !!a.quantity?.unit)) {
+    const current = relationView ? relationView.materialize(synsem) : synsem;
+    const scoped = sharedWarningRoute(current, context);
+    if (!scoped) return undefined;
+    if (scoped !== current) {
+      synsem = scoped;
+      relationView = undefined;
+    }
+  }
   if (signed && signed.length > 1 && signed[0].polarity === AdvicePolarity.Negate &&
       (synsem.valence.prn || synsem.head.route || synsem.head.schedule || synsem.valence.temporal?.constraints)) {
     const current = relationView ? relationView.materialize(synsem) : synsem;

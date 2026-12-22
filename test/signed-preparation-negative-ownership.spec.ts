@@ -75,3 +75,42 @@ it.each(["en", "th"] as const)("keeps the real 22:00 dose after normalized %s wa
     dosage = JSON.parse(JSON.stringify(converted.fhirNext));
   }
 });
+
+it.each([
+  ["en", "Do not mix 1 sachet twice daily in water or take 5 mL orally daily", "Take 2 tablets at 22:00."],
+  ["th", "ห้ามผสมยา 1 ซอง วันละ 2 ครั้ง ในน้ำ หรือ รับประทานยา 5 มิลลิลิตร ทางปาก วันละครั้ง",
+    "รับประทานยา 2 เม็ด เวลา 22:00."]
+] as const)("keeps the actual oral route and local frequency on the %s prohibition before a real dose",
+  (locale, source, next) => {
+    for (const sequel of ["", " " + next]) {
+      let parsed = parseSig(source + "." + sequel);
+      for (let generation = 0; generation < 3; generation++) {
+        for (const view of views(parsed)) {
+          const rows = importCanonicalCourse(view).stages.flatMap(s => s.administrations);
+          const warnings = rows.flatMap(row => row.syntax?.instructionGraph?.actions ?? [])
+            .filter(action => action.polarity === "negate");
+          expect(warnings.map(action => action.predicate.lemma)).toEqual(["mix", "take"]);
+          expect(warnings[0].args).toEqual(expect.arrayContaining([
+            expect.objectContaining({ role: "time", normalized: "BID" })
+          ]));
+          expect(warnings[1].args).toEqual(expect.arrayContaining([
+            expect.objectContaining({ role: "amount", quantity: { value: 5, unit: "mL" } }),
+            expect.objectContaining({ role: "time", normalized: "QD" }),
+            expect.objectContaining({ role: "object", coding: expect.objectContaining({ code: "26643006" }) })
+          ]));
+          if (!generation) expect(rows.flatMap(row => row.syntax?.instructionGraph?.connectorSpans ?? [])
+            .filter(marker => marker.coordination === "disjunction")).toHaveLength(1);
+          if (sequel) {
+            expect(calculateTotalUnits({ ...week, dosage: view })).toMatchObject({ totalUnits: 14, unit: "tab" });
+            expect(nextDueDosesDetailed(view, { ...week, limit: 2 }).map(d => [d.time, d.administration.amounts?.[0]?.quantity?.value]))
+              .toEqual([["2027-01-04T22:00:00+00:00", 2], ["2027-01-05T22:00:00+00:00", 2]]);
+          } else {
+            expect(nextDueDosesDetailed(view, week)).toEqual([]);
+            expect(() => calculateTotalUnits({ ...week, dosage: view })).toThrow(expect.objectContaining({ code: "missing-dose" }));
+          }
+        }
+        if (generation < 2) parsed = parseSig(formatSig(parsed.meta.canonical.course!, "long",
+          { locale, realizationMode: "normalized" }), { locale });
+      }
+    }
+  });

@@ -26544,7 +26544,7 @@ function guardedRepeatCourseWithLocalProcedure(context: HpsgClauseContext, start
 /** The measured Clock group and independently closed signed preparation
  * both have original daughters. The original shared prohibition does not
  * open an executable arm. */
-function selectedPreparationClockChoice(context: HpsgClauseContext, starts: LexicalBoundaries,
+function selectedSignedPreparationAlternative(context: HpsgClauseContext, starts: LexicalBoundaries,
   start: number, end: number, terminal?: HpsgSign) {
   const limit = terminal?.span.end ?? end;
   let selected: HpsgSign | undefined;
@@ -26574,7 +26574,11 @@ function selectedPreparationClockChoice(context: HpsgClauseContext, starts: Lexi
       const right = sole(starts[mark.span.end], sign => sign.span.end === end &&
         independentInstructionHead(sign, true) && completeExplicitProhibition(sign) !== undefined &&
         !!sign.synsem.valence.instructionActions?.[0]?.args.some(arg =>
-          arg.role === AdviceArgumentRole.Amount && !!arg.quantity?.unit));
+          arg.role === AdviceArgumentRole.Amount && !!arg.quantity?.unit)) ??
+        closedIndependentDirective(context, starts, mark.span.end, end,
+          () => orderedRightOperands(UNIFY_ADJACENT, context, "port"), undefined, true);
+      if (right && !right.synsem.valence.instructionActions?.[0]?.args.some(arg =>
+          arg.role === AdviceArgumentRole.Amount && !!arg.quantity?.unit)) continue;
       const marked = right && registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, mark, right);
       const whole = marked && U(warning, marked);
       const program = whole && terminal ? U(whole, terminal) : whole;
@@ -26606,25 +26610,43 @@ function selectedPreparationClockChoice(context: HpsgClauseContext, starts: Lexi
     const measured = method && actor && amount && witnessedSentenceAmount(context, method, amount, selectedActionOrigin(actor), false);
     if (!measured || !frontedWarningRecipient(measured.synsem)) continue;
     const binding = measured.synsem.head.dose!.actionBinding!;
-    const c1 = sole(starts[measured.span.end], s => s.span.end < end && exactClock(s));
-    const or = c1 && sole(starts[c1.span.end], s => authoredSignedCadenceMarker(s) && s.span.end < end);
-    const c2 = or && sole(starts[or.span.end], s => s.span.end === end && exactClock(s));
-    if (!c1 || !or || !c2 || c1.synsem.head.schedule!.timeOfDay![0] === c2.synsem.head.schedule!.timeOfDay![0]) continue;
-    const inner = or.synsem.cont.coordinationMarker!;
-    const pending = A(or, c2), clocks = pending && A(c1, pending);
-    const body = clocks && A(measured, clocks);
-    const chosen = body && clockAlternativeSelection(body.synsem);
-    if (!body || !chosen || !selectedActionDescendsFrom(chosen.owner, actor!) ||
-        body.synsem.cont.coordinationMarker?.sourceRange !== inner.sourceRange ||
-        body.synsem.head.dose?.actionBinding?.argument !== binding.argument) continue;
+    const route = sole(starts[measured.span.end], s => s.type === "route-sign" && s.span.end < end &&
+      !!s.synsem.head.route?.sourceRange && !!s.synsem.head.route.code);
+    const cadence = route && sole(starts[route.span.end], s => s.span.end === end && signedLocalCadenceSource(context, s));
+    let body: HpsgSign | undefined, retainsRecipient: ((frame: AdviceFrame) => boolean) | undefined;
+    const routeFeature = route?.synsem.head.route, cadenceSource = cadence?.synsem.head.schedule?.sourceRanges?.[0];
+    if (route && routeFeature?.sourceRange && cadence && cadenceSource) {
+      // The route is a separately written daughter even when the Method
+      // has an identical default. Only the result with that daughter on
+      // the original resultant prohibition may close this coordination.
+      const routed = A(measured, route);
+      body = routed && A(routed, cadence);
+      retainsRecipient = frame => !!actor && selectedActionDescendsFrom(frame, actor) &&
+        frame.args.indexOf(binding.argument) >= 0 && frame.args.some(arg =>
+          arg.coding?.code === routeFeature.code && equalStructuredValues(arg.span, routeFeature.sourceRange)) &&
+        frame.args.some(arg => arg.role === AdviceArgumentRole.Time && isCadenceArgument(arg) &&
+          equalStructuredValues(arg.span, cadenceSource));
+    } else {
+      const c1 = sole(starts[measured.span.end], s => s.span.end < end && exactClock(s));
+      const or = c1 && sole(starts[c1.span.end], s => authoredSignedCadenceMarker(s) && s.span.end < end);
+      const c2 = or && sole(starts[or.span.end], s => s.span.end === end && exactClock(s));
+      if (!c1 || !or || !c2 || c1.synsem.head.schedule!.timeOfDay![0] === c2.synsem.head.schedule!.timeOfDay![0]) continue;
+      const inner = or.synsem.cont.coordinationMarker!;
+      const pending = A(or, c2), clocks = pending && A(c1, pending);
+      body = clocks && A(measured, clocks);
+      const chosen = body && clockAlternativeSelection(body.synsem);
+      if (!body || !chosen || !selectedActionDescendsFrom(chosen.owner, actor!) ||
+          body.synsem.cont.coordinationMarker?.sourceRange !== inner.sourceRange) continue;
+      retainsRecipient = frame => selectedActionDescendsFrom(frame, chosen.owner) && frame.args.indexOf(chosen.argument) >= 0;
+    }
+    if (!body || body.synsem.head.dose?.actionBinding?.argument !== binding.argument) continue;
     const signed = A(warning, mark);
     const program = signed && A(signed, body);
     const actions = program?.synsem.valence.instructionActions, links = program?.synsem.valence.instructionCoordinations;
     if (!program || program.synsem.cont.utterance || actions?.length !== 2 || links?.length !== 1 ||
         links[0].sourceRange !== firstEdge.sourceRange || links[0].coordination !== "disjunction" ||
         !selectedActionDescendsFrom(actions[0], own) || !equalStructuredValues(actions[0].args, own.args) ||
-        !selectedActionDescendsFrom(actions[1], chosen.owner) ||
-        actions[1].args.indexOf(chosen.argument) < 0 ||
+        !retainsRecipient(actions[1]) ||
         !actions.every(frame => frame.polarity === AdvicePolarity.Negate) ||
         !selectedDirectiveClosure(program).closed) continue;
     if (!program || program.warnings?.length || program.span.start !== start || program.span.end !== end ||
@@ -26637,11 +26659,11 @@ function selectedPreparationClockChoice(context: HpsgClauseContext, starts: Lexi
   return selected;
 }
 
-function groundedSignedPreparationClockChoice(context: HpsgClauseContext, starts: LexicalBoundaries) {
+function groundedSignedPreparationAlternatives(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const { limit } = context;
   const terminal = sole(starts[limit - 1], s => s.span.end === limit && terminalDelimiter(s));
   const end = terminal?.span.start ?? limit;
-  const whole = selectedPreparationClockChoice(context, starts, 0, end, terminal);
+  const whole = selectedSignedPreparationAlternative(context, starts, 0, end, terminal);
   if (whole) return whole;
   const leftSource = starts[0]?.some(({ sign }) => sign?.synsem.valence.instructionActions?.some(
     frame => frame.polarity === AdvicePolarity.Negate &&
@@ -26658,7 +26680,7 @@ function groundedSignedPreparationClockChoice(context: HpsgClauseContext, starts
   }
   function local(from: number, i: number) {
     const stop = markers[i]?.span.start ?? end;
-    const single = selectedPreparationClockChoice(context, starts, from, stop);
+    const single = selectedSignedPreparationAlternative(context, starts, from, stop);
     if (single) {
       if (independentWarnings(single)) serialized.add(single);
       return { sign: single, cut: i };
@@ -26667,7 +26689,7 @@ function groundedSignedPreparationClockChoice(context: HpsgClauseContext, starts
     if (!after) return;
     // The ordinary marked warning may internally consume an authored
     // separator. That separator is not the independent treatment edge.
-    const sign = selectedPreparationClockChoice(context, starts, from, after.span.start);
+    const sign = selectedSignedPreparationAlternative(context, starts, from, after.span.start);
     if (!independentWarnings(sign)) return;
     serialized.add(sign);
     return { sign, cut: i + 1 };
@@ -26679,7 +26701,18 @@ function groundedSignedPreparationClockChoice(context: HpsgClauseContext, starts
     const mark = markers[i], from = mark.span.end, stop = markers[i + 1]?.span.start ?? end;
     const selected = local(from, i + 1);
     if (selected) { exterior.push(mark); programs.push(selected.sign); i = selected.cut - 1; continue; }
-    const ordinary = measuredPhaseDomains({ ...context, limit: stop }, starts, UTTERANCE_RULE, UNIFY_ADJACENT, from)?.product;
+    let ordinary = measuredPhaseDomains({ ...context, limit: stop }, starts, UTTERANCE_RULE, UNIFY_ADJACENT, from)?.product;
+    if (!ordinary) {
+      const method = sole(starts[from], sign => sign.type === "method-sign" &&
+        sign.synsem.head.method?.headClass === "administration");
+      const frame = method?.synsem.valence.instructionActions?.[0];
+      if (!method || !frame || frame.polarity || frame.modality) return;
+      const amount = witnessedIntroducedSentenceAmount(context, starts, method, selectedActionOrigin(frame), stop);
+      const timed = amount && completeLocalSchedule(context, starts, amount, stop, true);
+      if (amount && timed && independentlyScheduledRecipient(timed.synsem) &&
+          timed.synsem.head.dose?.actionBinding === amount.synsem.head.dose?.actionBinding &&
+          selectedDirectiveClosure(timed).closed) ordinary = timed;
+    }
     const dose = ordinary?.synsem.head.dose;
     if (!ordinary || ordinary.span.start !== from || ordinary.span.end !== stop ||
         ordinary.consumedTokenIndices.length !== stop - from || ordinary.warnings?.length ||
@@ -26687,12 +26720,15 @@ function groundedSignedPreparationClockChoice(context: HpsgClauseContext, starts
         ordinary.synsem.valence.instructionActions?.length !== 1) return;
     const prior = programs[programs.length - 1];
     const serializedWarning = serialized.has(prior);
-    if (serializedWarning || !prior.synsem.cont.utterance && prior.synsem.head.dose?.attachmentClass === "procedure") {
+    const directlyClosed = prior.type === "coordination-phrase" && !prior.synsem.head.dose && !prior.synsem.head.schedule &&
+      prior.synsem.valence.instructionActions?.length === 2 &&
+      prior.synsem.valence.instructionActions.every(frame => frame.polarity === AdvicePolarity.Negate);
+    if (serializedWarning || directlyClosed || !prior.synsem.cont.utterance && prior.synsem.head.dose?.attachmentClass === "procedure") {
       // The original signed adjunct owns a true hard boundary. Validate
       // its applied operand, not a fabricated independent medication row.
       const marked = registeredNativeDaughter(UTTERANCE_RULE, context, mark, ordinary);
       const joined = marked && (() => {
-        if (!serializedWarning) return registeredNativeDaughter(UTTERANCE_RULE, context, prior, marked);
+        if (!serializedWarning && !directlyClosed) return registeredNativeDaughter(UTTERANCE_RULE, context, prior, marked);
         const previous = groundedSignedSentences.get(context), owners = new Map(previous);
         owners.set(prior.span.start, { end: prior.tokens[prior.tokens.length - 1].sourceEnd,
           independentScope: operand => operand === prior });
@@ -26944,7 +26980,7 @@ function groundedIndicatedDistribution(context: HpsgClauseContext, starts: Lexic
 }
 
 function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBoundaries) {
-  const preparationClockChoice = groundedSignedPreparationClockChoice(context, starts);
+  const preparationClockChoice = groundedSignedPreparationAlternatives(context, starts);
   if (preparationClockChoice) return preparationClockChoice;
 
   const distributed = groundedIndicatedDistribution(context, starts);
@@ -27298,6 +27334,18 @@ function closedIndependentDirective(context: HpsgClauseContext, starts: LexicalB
         const combined = plan.combine(sign, cadence);
         if (combined && !candidate(combined, owner)) return;
         continue;
+      }
+      if (signed) {
+        const route = sole(starts[cadence.span.end], sign => sign.type === "route-sign" && sign.span.end === end &&
+          !!sign.synsem.head.route?.sourceRange && !!sign.synsem.head.route.code);
+        const feature = route?.synsem.head.route;
+        const timed = route && plan.combine(sign, cadence);
+        const combined = timed && plan.combine(timed, route!);
+        // The same semantic receiver must place the Route on the
+        // signed Action. An exposed regimen Route is not completion.
+        if (combined && !combined.synsem.head.route && combined.synsem.valence.instructionActions?.[0]?.args.some(arg =>
+            arg.coding?.code === feature?.code && equalStructuredValues(arg.span, feature?.sourceRange)) &&
+            !candidate(combined, owner)) return;
       }
       for (const { sign: bound } of plan(cadence, starts[cadence.span.end])) {
         if (bound.span.end !== end || !bound.synsem.head.schedule?.duration ||
@@ -35980,6 +36028,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     observeOcclusiveSources(context, starts);
     observeDatedRecipientDaughters(context, starts);
     observePositionedCourseInventory(context, starts, countedPositionBoundary);
+
   },
   nativeDependencyCut(context, grammar, starts) {
     if (canPlanNativeUnification(context.deps) && nativeProductions(grammar)) {
