@@ -80,3 +80,27 @@ it("applies the selected morning condition before merging positions", () => {
     expect(calculateTotalUnits({ ...opts, dosage: input }).totalUnits).toBe(allowed ? 14 : 7);
   }
 });
+
+it.each([
+  ["Take 3 tablets BID at bedtime and at 08:00 for 7 days; hold the bedtime dose on Tuesday and Friday", ["tue", "fri"]],
+  ["รับประทาน 3 เม็ด วันละ 2 ครั้ง เวลา 08:00 และ ก่อนนอน เป็นเวลา 7 วัน งดยามื้อก่อนนอนวันจันทร์และวันพุธ", ["mon", "wed"]]
+] as const)("keeps the original weekday warning only on its selected position: %s", (text, days) => {
+  const parsed = parseSig(text);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
+    const wire = structuredClone(input);
+    const rows = importCanonicalCourse(wire).stages[0].administrations;
+    expect(rows).toHaveLength(2);
+    const bedtime = rows.find(row => row.schedule?.recurrence?.anchors?.[0] === "HS")!;
+    const clock = rows.find(row => row.schedule?.recurrence?.clocks?.[0] === "08:00:00")!;
+    expect(bedtime.amounts?.[0].quantity?.value).toBe(3);
+    expect(clock.amounts?.[0].quantity?.value).toBe(3);
+    expect(bedtime.excludedWeekdays).toEqual(days);
+    expect(bedtime.syntax?.instructionGraph?.actions).toHaveLength(1);
+    expect(clock.excludedWeekdays).toBeUndefined();
+    expect(clock.conditionTarget).toBeUndefined();
+    expect(clock.syntax?.instructionGraph?.actions ?? []).toHaveLength(0);
+    expect(nextDueDoses(wire, query)).toHaveLength(12);
+    expect(calculateTotalUnits({ ...query, dosage: wire }).totalUnits).toBe(36);
+  }
+});
