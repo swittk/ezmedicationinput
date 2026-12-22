@@ -17435,7 +17435,8 @@ function retainsGroundedPrograms(root: HpsgSign, groups: readonly HpsgSign[], ma
       const start = original?.sourceRange.start ?? group.tokens[0].sourceStart;
       const end = final ? final.tokens[final.tokens.length - 1].sourceEnd :
         original?.sourceRange.end ?? group.tokens[group.tokens.length - 1].sourceEnd;
-      if (!member || member.sourceRange.start !== start || member.sourceRange.end !== end) return false;
+      if (!member || member.sourceRange.start !== start || member.sourceRange.end !== end ||
+          !equalStructuredValues(member.choice, original?.choice)) return false;
       if (member.synsem !== source) {
         if ((!equivalent && !final) ||
             member.synsem.head.dose?.actionBinding?.argument !== source.head.dose?.actionBinding?.argument) return false;
@@ -18232,6 +18233,92 @@ function groundedReapplicationPrograms(context: HpsgClauseContext, starts: Lexic
   return foldGroundedSentencePrograms(context, members, exterior, true, terminal);
 }
 
+type DeclaredDate = HpsgClauseContext["dateSpans"][number];
+
+/** The original date-list daughter declares the distinct Dates. The
+ * registered link supplies the shared Amount. Grounding this program
+ * locally closes its native dependencies before another can receive it. */
+function groundedDeclaredDateChoice(context: HpsgClauseContext, starts: LexicalBoundaries,
+  start: number, end: number, dates: readonly DeclaredDate[]): HpsgSign | undefined {
+  const local = { ...context, limit: end };
+  const method = sole(starts[start], s => s.type === "method-sign" && s.synsem.head.method?.headClass === "administration");
+  const owner = method?.synsem.valence.instructionActions?.[0];
+  const amount = owner && selectedMeasure(starts, start, owner);
+  const measured = method && owner && amount && witnessedSentenceAmount(local, method, amount, selectedActionOrigin(owner), false);
+  const original = measured?.synsem.head.dose?.actionBinding?.argument;
+  if (!original || !measured) return;
+  const daughters: HpsgSign[] = [];
+  for (const date of dates) {
+    const at = exactSourceTokenIndex(context.tokens, "starts", date.start);
+    const sign = sole(starts[at], candidate => candidate.type === "schedule-sign" &&
+      candidate.tokens[candidate.tokens.length - 1].sourceEnd === date.end &&
+      candidate.synsem.head.schedule?.calendarEvents?.length === 1);
+    if (!sign || sign.span.end > end) return;
+    daughters.push(sign);
+  }
+  const first = daughters[0];
+  const standing = completeLocalSchedule(local, starts, measured, first.span.start);
+  let body = standing && registeredNativeDaughter(UNIFY_ADJACENT, local, standing, first);
+  for (let i = 1; body && i < daughters.length; i++) {
+    const date = daughters[i];
+    const mark = sole(starts[body.span.end], sign => sign.span.end === date.span.start &&
+      sign.synsem.cont.coordinationMarker?.coordination === "disjunction" && !sign.synsem.cont.coordinationMarker.implicit);
+    const right = mark && registeredNativeDaughter(UTTERANCE_RULE, local, mark, date);
+    body = right && registeredNativeDaughter(UTTERANCE_RULE, local, body, right);
+  }
+  if (!body || body.span.end >= end) return;
+  let proof: HpsgSign | undefined;
+  function publish(sign: HpsgSign | undefined) {
+    if (!sign || !groundedSentenceRegion(context, starts, start, end, true, true, true, true,
+        undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+        { sign, receives: selectedLocalConnectives(sign) })) return true;
+    const closed = completeLocalUtterance(sign, context), program = closed?.synsem.cont.utterance;
+    if (!closed || program?.members.length !== daughters.length || program.links.length !== daughters.length - 1 ||
+        closed.span.end !== end || closed.consumedTokenIndices.length !== end - start) return true;
+    for (let i = 0; i < program.members.length; i++) {
+      const member = program.members[i];
+      if (!member.choice || member.choice.groupId !== program.members[0].choice?.groupId ||
+          member.synsem.head.dose?.actionBinding?.argument !== original ||
+          !equalStructuredValues(member.synsem.head.schedule?.calendarEvents, daughters[i].synsem.head.schedule?.calendarEvents))
+        return true;
+    }
+    if (proof && !equalSynsemMeaning(proof.synsem, closed.synsem)) return false;
+    proof = closed;
+    return true;
+  }
+  for (const { sign } of starts[body.span.end] ?? []) {
+    if (sign?.type !== "medication-guard-phrase" || sign.span.end !== end) continue;
+    if (!publish(registeredNativeDaughter(UTTERANCE_RULE, local, body, sign))) return;
+  }
+  return proof;
+}
+
+function groundedDeclaredDatePrograms(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const grouped = new Map<TextRange, DeclaredDate[]>();
+  for (const date of context.dateSpans) if (date.eventChoice) {
+    const dates = grouped.get(date.eventChoice);
+    if (dates) dates.push(date);
+    else grouped.set(date.eventChoice, [date]);
+  }
+  if (!grouped.size) return;
+  const groups = [...grouped].sort(([a], [b]) => a.start - b.start);
+  const markers = authoredSentenceDelimiters(context, starts, true, true) ?? [];
+  const terminal = markers[markers.length - 1]?.span.end === context.limit ? markers.pop() : undefined;
+  if (groups.length !== markers.length + 1) return;
+  let start = 0;
+  const members: HpsgSign[] = [];
+  for (let i = 0; i < groups.length; i++) {
+    const end = markers[i]?.span.start ?? terminal?.span.start ?? context.limit, [range, dates] = groups[i];
+    if (end <= start || range.start < context.tokens[start].sourceStart ||
+        range.end > context.tokens[end - 1].sourceEnd || dates.length < 2) return;
+    const body = groundedDeclaredDateChoice(context, starts, start, end, dates.sort((a, b) => a.start - b.start));
+    if (!body) return;
+    members.push(body);
+    start = markers[i]?.span.end ?? end;
+  }
+  return foldGroundedSentencePrograms(context, members, markers, true, terminal);
+}
+
 /** A measured cadence and its marked, undosed Result/Activity advice
  * may serve as one complete operand of the ordinary sentence fold. */
 function groundedResultActivityProgram(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number) {
@@ -18496,6 +18583,8 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
   if (headedTime) return headedTime;
   const reapplications = groundedReapplicationPrograms(context, starts);
   if (reapplications) return reapplications;
+  const dates = groundedDeclaredDatePrograms(context, starts);
+  if (dates) return dates;
   const replacements = resolvedReplacementPrograms(context, starts);
   if (replacements) return replacements;
   const counsel = groundedTimedCounselPrograms(context, starts);
