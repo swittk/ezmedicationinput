@@ -36202,6 +36202,36 @@ function adjacentMeasuredAction(sign: HpsgSign): AdviceFrame | undefined {
   return owner;
 }
 
+/** A complete local Event group and the following finite course belong to
+ * the same explicitly measured Action. Fragmented scalar views can carry
+ * the two Event positions but do not open the final duration receiver. */
+function ownsAdjacentGroupedEventCourse(left: HpsgSign, right: HpsgSign) {
+  if (left.type !== "head-adjunct-phrase" || right.type !== "schedule-sign") return;
+  const action = adjacentMeasuredAction(left);
+  const a = left.synsem, b = right.synsem, group = a.cont.eventSelections?.[0];
+  const duration = b.valence.temporal?.durations?.[0], time = a.head.schedule, bound = b.head.schedule;
+  if (!action || !time?.when?.length || time.duration !== undefined || time.eventAlternatives ||
+      a.cont.utterance || a.cont.condition || a.cont.clinicalAdjunct || a.cont.scopedAdministrations?.length ||
+      a.nonlocal?.scopeRequirements?.length || a.valence.prn || a.valence.instructionConditionAntecedents?.length ||
+      a.cont.eventSelections?.length !== 1 || !group?.owner || selectedActionOrigin(group.owner) !== selectedActionOrigin(action) ||
+      group.representation !== "schedule" || group.coordination !== "conjunction" ||
+      group.daughters.length < 2 || group.end !== left.span.end ||
+      group.source.end !== left.tokens[left.tokens.length - 1].sourceEnd ||
+      group.daughters.some(part => part.unresolved || !part.nominal.event) ||
+      !bound?.duration || !bound.durationUnit ||
+      !onlyPresentFields(bound, ["duration", "durationUnit", "sourceRanges", "attachmentClass"]) ||
+      b.valence.temporal?.durations?.length !== 1 || duration?.kind !== "duration" ||
+      duration.relation && duration.relation !== AdviceRelation.For ||
+      !onlyPresentFields(b.valence.temporal, ["durations"]) ||
+      bound.sourceRanges?.length !== 1 || !equalStructuredValues(bound.sourceRanges[0], duration.sourceRange) ||
+      duration.sourceRange.start !== right.tokens[0].sourceStart ||
+      duration.sourceRange.end !== right.tokens[right.tokens.length - 1].sourceEnd ||
+      action.span.end !== duration.sourceRange.end ||
+      !action.args.some(q => q.role === AdviceArgumentRole.Time && q.span &&
+        q.span.start <= group.source.start && q.span.end === duration.sourceRange.end)) return;
+  return { duration, group, bound };
+}
+
 /** Make the original procedural Result owner available to its adjacent
  * selected Activity. An Until Result is not the later medication's Time. */
 function ownsAdjacentProcedureResult(left: HpsgSign, right: HpsgSign): boolean {
@@ -36815,6 +36845,17 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
         return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
       if (selectedCourseEventDaughters(context, left, right))
         return registeredNativeDaughter(courseEventReceiver(right), context, left, right, acceptMother);
+      const eventCourse = ownsAdjacentGroupedEventCourse(left, right);
+      if (eventCourse) {
+        const selected = registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
+        const result = selected?.synsem, timing = result?.head.schedule;
+        if (result && timing && result.head.dose?.actionBinding?.argument === left.synsem.head.dose?.actionBinding?.argument &&
+            equalStructuredValues(result.valence.site, left.synsem.valence.site) &&
+            timing.duration === eventCourse.bound.duration && timing.durationUnit === eventCourse.bound.durationUnit &&
+            result.cont.eventSelections?.[0] === eventCourse.group &&
+            result.valence.temporal?.durations?.some(value => equalStructuredValues(value.sourceRange, eventCourse.duration.sourceRange)))
+          return selected;
+      }
       if (selectedRepeatDaughter(context, left, right) || ownsAdjacentProcedureIndication(left, right) ||
           indicatedProcedureSequence(left, right) || ownedMeasuredProcedureSequel(left, right) || ownsAdjacentProcedureResult(left, right))
         return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
