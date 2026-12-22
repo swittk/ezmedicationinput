@@ -19026,6 +19026,63 @@ function measuredTimeAdjunct(context: HpsgClauseContext, starts: LexicalBoundari
   return { member, range };
 }
 
+/** A measured Action can already select the time it is told to keep. Do not
+ * import a time from another regimen or turn a relative nominal into a clock:
+ * retain the concrete position chosen by the original local unification. */
+function measuredPositionReminder(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number) {
+  const head = sole(starts[start], s => s.type === "method-sign" && s.synsem.head.method?.headClass === "administration" &&
+    !s.synsem.head.method.doseReference && s.synsem.valence.instructionActions?.length === 1);
+  const owner = head?.synsem.valence.instructionActions?.[0];
+  const quantity = head && owner && sole(starts[head.span.end], s => {
+    const binding = s.synsem.head.dose?.actionBinding;
+    return s.type === "dose-sign" && !!binding && !binding.preparation && !binding.administration &&
+      binding.frame === owner && binding.argument.role === AdviceArgumentRole.Amount && !!binding.argument.quantity?.unit &&
+      binding.argument.span?.start === s.tokens[0].sourceStart && binding.argument.span.end === s.tokens[s.tokens.length - 1].sourceEnd;
+  });
+  const binding = quantity?.synsem.head.dose?.actionBinding;
+  if (!head || !owner || owner.polarity || owner.modality || !quantity || !binding || binding.preparation ||
+      selectedActionOrigin(binding.administration ?? binding.frame) !== selectedActionOrigin(owner)) return;
+  let body = witnessedSentenceAmount(context, head, quantity, selectedActionOrigin(owner), false);
+  if (!body) return;
+  const manner = sole(starts[body.span.end], s => {
+    const rows = s.synsem.valence.instructionManners, row = rows?.[0];
+    return rows?.length === 1 && row!.frame === owner && row!.argument.role === AdviceArgumentRole.Manner &&
+      owner.args.indexOf(row!.argument) >= 0 && row!.argument.span?.end === s.tokens[s.tokens.length - 1].sourceEnd;
+  });
+  if (manner) body = registeredNativeDaughter(UNIFY_ADJACENT, context, body, manner);
+  if (!body) return;
+  const refAt = (at: number) => sole(starts[at], s =>
+    s.type === "schedule-sign" && s.span.end <= end && s.synsem.head.schedule?.timingReference === "previous" &&
+    s.synsem.valence.instructions?.length === 1 && !!s.synsem.valence.instructions[0].coding &&
+    s.synsem.head.schedule.sourceRanges?.length === 1);
+  const position = sole(starts[body.span.end], s => {
+    const t = s.synsem.head.schedule;
+    return s.span.end < end && !s.warnings?.length && !s.synsem.valence.instructionActions?.length &&
+      (t?.when?.length === 1 && !t.timeOfDay || t?.timeOfDay?.length === 1 && !t.when) &&
+      !!refAt(s.span.end);
+  });
+  const reference = position && refAt(position.span.end);
+  const range = reference?.synsem.head.schedule?.sourceRanges?.[0];
+  if (!position || !reference || !range || range.end !== owner.span.end ||
+      range.start !== reference.tokens[0].sourceStart || range.end !== reference.tokens[reference.tokens.length - 1].sourceEnd) return;
+  const positioned = registeredNativeDaughter(UNIFY_ADJACENT, context, body, position);
+  const before = positioned?.synsem.head.schedule, supplied = position.synsem.head.schedule!;
+  if (!positioned || !before || !equalStructuredValues(supplied.when, before.when) ||
+      !equalStructuredValues(supplied.timeOfDay, before.timeOfDay) ||
+      positioned.synsem.head.dose?.actionBinding?.argument !== binding.argument) return;
+  const scoped = registeredNativeDaughter(UNIFY_ADJACENT, context, positioned, reference);
+  const member = scoped && completeLocalSchedule(context, starts, scoped, end);
+  const after = member?.synsem.head.schedule;
+  if (!member || !after || after.timingReference !== "previous" || !after.sourceRanges?.some(r => equalStructuredValues(r, range)) ||
+      !equalStructuredValues(before.when, after.when) || !equalStructuredValues(before.timeOfDay, after.timeOfDay) ||
+      !onlyPresentFields(after, ["timingReference", "when", "timeOfDay", "sourceRanges", "attachmentClass", "frequency", "period",
+        "periodUnit", "timingCode"]) || member.synsem.head.dose?.actionBinding?.argument !== binding.argument ||
+      member.synsem.valence.instructionActions?.length !== 1 || selectedActionOrigin(member.synsem.valence.instructionActions[0]) !== selectedActionOrigin(owner) ||
+      member.synsem.cont.guard || member.synsem.valence.prn || member.synsem.cont.utterance ||
+      !selectedDirectiveClosure(member).closed) return;
+  return { member, range };
+}
+
 /** A local directive may be sequenced between two independently measured
  * courses without interrupting either. Offer both ordinary bracketings; a
  * true medication pause or an open target still has its own receivers. */
@@ -19111,7 +19168,7 @@ function measuredAdjunctProgram(context: HpsgClauseContext, starts: LexicalBound
     const end = marks[i]?.span.start ?? last?.span.start ?? context.limit;
     const scoped = { ...context, limit: end };
     const hydration = attachedHydration(context, starts, start, end);
-    const reference = !hydration && context.clinicalCache.previousTimingDaughter ? measuredTimeAdjunct(context, starts, start, end) : undefined;
+    const reference = !hydration && context.clinicalCache.previousTimingDaughter ? measuredTimeAdjunct(context, starts, start, end) ?? measuredPositionReminder(context, starts, start, end) : undefined;
     let member = hydration ?? reference?.member;
     if (!member && marks.length) {
       // Only a separately headed, explicitly measured medicine is a
