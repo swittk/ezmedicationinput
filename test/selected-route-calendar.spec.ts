@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { calculateTotalUnits, FhirPeriodUnit, importCanonicalCourse, nextDueDosesDetailed, parseSig,
+import { calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDosesDetailed, parseSig,
   toFhirR5Dosages } from "../src";
 
 it("keeps a product form and an explicit route with the same dose across a partial weekday hold", () => {
@@ -12,8 +12,9 @@ it("keeps a product form and an explicit route with the same dose across a parti
     const p = parseSig(`Wash your hands. Take ${phrase} at noon and at bedtime and in the morning on Tuesdays and Thursdays, hold the morning dose on Tuesday.`,
       { locale: "en" });
     expect(p.meta.leftoverText).toBeFalsy();
-    for (const input of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)]) {
-      const dosage = JSON.parse(JSON.stringify(input));
+    const r6 = structuredClone(p.fhirNext);
+    for (const input of [p.meta.canonical.course!, p.fhir, r6, toFhirR5Dosages(r6)]) {
+      const dosage = structuredClone(input);
       const stages = importCanonicalCourse(dosage).stages;
       expect(stages).toHaveLength(1);
       const rows = stages[0].administrations;
@@ -22,9 +23,17 @@ it("keeps a product form and an explicit route with the same dose across a parti
         expect(row.route?.coding).toContainEqual(expect.objectContaining({ code: "26643006" }));
         expect(row.target).toBeUndefined();
         expect(row.amounts?.[0].quantity).toMatchObject({ value, unit });
-        const wash = row.syntax?.instructionGraph?.actions.find(a => a.predicate.lemma === "wash");
-        expect(wash?.args).toMatchObject([{ role: "site", text: "your hands" }]);
       }
+      // One source handwashing instruction belongs to the course. A
+      // split medication view does not license repeating it on every row.
+      const wash = [];
+      for (const row of rows) for (const action of row.syntax?.instructionGraph?.actions ?? [])
+        if (action.predicate.lemma === "wash") wash.push(action);
+      expect(wash).toMatchObject([{ sourceText: "Wash your hands", args: [
+        { role: "site", text: "your hands", coding: { code: "85562004" } }
+      ] }]);
+      expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" })
+        .match(/wash your hands/giu)).toHaveLength(1);
       const week = nextDueDosesDetailed(dosage, query).filter(d => d.time < "2027-01-11");
       expect(week.map(d => d.time.slice(8, 16))).toEqual(["05T12:00", "05T22:00", "07T08:00", "07T12:00", "07T22:00"]);
       expect(calculateTotalUnits({ dosage, ...query })).toMatchObject({ totalUnits: 5 * value, unit });
