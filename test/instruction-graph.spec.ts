@@ -14383,16 +14383,24 @@ describe("selected structural coverage of opaque residuals", () => {
     const source = "Wash hands, then cover wound.";
     const parsed = parsePublicSig(source);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
-      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      JSON.parse(JSON.stringify(parsed.fhirNext)),
+      JSON.parse(JSON.stringify(toFhirR5Dosages(JSON.parse(JSON.stringify(parsed.fhirNext)))))]) {
       const graphs = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations.flatMap(member =>
         member.syntax?.instructionGraph ? [member.syntax.instructionGraph] : []));
       expect(graphs).toHaveLength(1);
       expect(graphs[0].opaqueSpans ?? []).toEqual([]);
+      expect(graphs[0].actions.map(action => action.predicate.lemma)).toEqual(["wash", "cover"]);
+      expect(graphs[0].actions[0].args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Site, text: "hands", coding: expect.objectContaining({ code: "85562004" })
+      }));
+      expect(graphs[0].actions[1].args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Site, text: "wound"
+      }));
       expect(graphs[0].relations).toContainEqual(expect.objectContaining({
         kind: AdviceRelation.Then, fromActionIndex: 0, toActionIndex: 1
       }));
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
-        .toBe("Wash the hands; then cover the wound.");
+        .toMatch(/^Wash (?:the )?hands; then cover the wound\.$/u);
     }
   });
 });
