@@ -161,7 +161,7 @@ import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
 import { type AdviceArgument, AdviceArgumentRole, AdviceForce, type AdviceFrame, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, type TextRange } from "../types";
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
 import { eventCalendarTargetMatches, indexedAdministrationPair, independentlyPositionedMeasuredPair, continuedMeasureSource, localWeekdayReference, displacedEventConflict, closedPositionNeeds,
-  completeLocalUtterance, indicatedAdministrationHead, postposedLimitObservation, closedScopedInstruction, terminalInstructionBody, independentInstructionOperand, regimenAdjustmentObservation, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner, refinesClosedScheduleEvidence,
+  completeLocalUtterance, indicatedAdministrationHead, indicatedLimit, postposedLimitObservation, closedScopedInstruction, terminalInstructionBody, independentInstructionOperand, regimenAdjustmentObservation, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner, refinesClosedScheduleEvidence,
   independentWarningAdvice, ownedPreparationClock, sourceClosedProcedure, independentWarnings, independentWarningRecipient, selectedTimeDaughter, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
   sharedRecipientPosition, coordinatedPreparation, governedMannerOccurrence, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardReadings, guardedMemberDomains, admittedMeasuredMembers, measuredCounselContext, scalarEventAt, crossesProcedureIndication, retainedLocalProcedureIndication, markedAdjunctRule, completeResultActivityAdvice, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
   beginsIndependentDirective, beginsMeasuredConjunct, closedSignedSentenceMember, frontedWarningRecipient, groundedSignedSentences, localTerminalAlternative, signedSentenceQualifier, certifyAuthoredText, postposedAuthoredText, separatedInstructionText, authoredTextEndingAt, implicitSequenceDelimiter,
@@ -18730,6 +18730,77 @@ function groundedTimedCounselPrograms(context: HpsgClauseContext, starts: Lexica
   return { groups, exterior };
 }
 
+/** Close both actual timing daughters of an unmeasured limit before its
+ * predicate can attach. A separate immediate Amount contributes no valence
+ * to that limit. Count and recurrence can be authored in either order. */
+function groundedImmediateIndicatedLimit(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const terminal = sole(starts[context.limit - 1], sign => sign.span.end === context.limit && terminalDelimiter(sign));
+  const end = terminal?.span.start ?? context.limit;
+  const initial = sole(starts[0], sign => sign.type === "method-sign" &&
+    sign.synsem.head.method?.headClass === "administration");
+  const frame = initial?.synsem.valence.instructionActions?.[0];
+  const amount = frame && selectedMeasure(starts, 0, frame);
+  if (!initial || !frame || !amount || frame.polarity || frame.modality) return;
+  const now = sole(starts[amount.span.end], sign => sign.type === "schedule-sign" &&
+    sign.synsem.head.schedule?.when?.length === 1 && sign.synsem.head.schedule.when[0] === EventTiming.Immediate);
+  const boundary = now && sole(starts[now.span.end], terminalDelimiter);
+  if (!boundary || !now || boundary.span.end >= end ||
+      !boundary.synsem.cont.instructionRelationMarkers?.[0]?.implicit) return;
+  const join = (a: HpsgSign, b: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, a, b);
+  const body = witnessedSentenceAmount(context, initial, amount, selectedActionOrigin(frame), false);
+  const standing = body && join(body, now);
+  const dose = standing?.synsem.head.dose;
+  if (!standing || !dose?.actionBinding || dose.actionBinding.argument !== amount.synsem.head.dose?.actionBinding?.argument ||
+      standing.synsem.valence.prn || !selectedDirectiveClosure(standing).closed) return;
+  function port(sign: HpsgSign): "count" | "cadence" | undefined {
+    const { head, valence, cont, nonlocal } = sign.synsem, schedule = head.schedule;
+    if (sign.type !== "schedule-sign" || !schedule || head.method || head.dose || valence.prn ||
+        valence.instructionActions?.length || valence.instructionCondition || cont.utterance ||
+        nonlocal?.scopeRequirements?.length || sign.warnings?.length ||
+        schedule.sourceRanges?.length !== 1 || schedule.sourceRanges[0].start !== sign.tokens[0].sourceStart ||
+        schedule.sourceRanges[0].end !== sign.tokens[sign.tokens.length - 1].sourceEnd) return;
+    if (schedule.countMax !== undefined && onlyPresentFields(schedule, ["countMax", "sourceRanges"]) &&
+        valence.temporal?.constraints?.length === 1 && valence.temporal.constraints[0].value.countMax === schedule.countMax)
+      return "count";
+    if (schedule.period && schedule.periodUnit && onlyPresentFields(schedule, ["period", "periodUnit", "frequency", "timingCode", "sourceRanges"]))
+      return "cadence";
+  }
+  let selected: HpsgSign | undefined;
+  for (const { sign: predicate } of starts[boundary.span.end] ?? []) {
+    const guard = predicate?.synsem.valence.instructionCondition;
+    if (predicate?.type !== "medication-guard-phrase" || predicate.span.end >= end ||
+        !guard?.predicate || !guard.prnReading?.conditional || guard.alternative || guard.antecedent ||
+        guard.sourceEnd !== predicate.tokens[predicate.tokens.length - 1].sourceEnd) continue;
+    for (const { sign: first } of starts[predicate.span.end] ?? []) {
+      const a = first && port(first);
+      if (!first || !a || first.span.end >= end) continue;
+      for (const { sign: second } of starts[first.span.end] ?? []) {
+        const b = second && port(second);
+        if (!second || !b || a === b || second.span.end !== end) continue;
+        const timing = join(first, second);
+        const local = timing && join(predicate, timing);
+        if (!local || !indicatedLimit(local) || local.span.end !== end ||
+            local.consumedTokenIndices.length !== end - boundary.span.end ||
+            local.synsem.valence.instructionConditionAntecedents?.[0]?.predicate !== guard.predicate ||
+            !equalStructuredValues(local.synsem.head.schedule, timing?.synsem.head.schedule)) continue;
+        if (selected && !equalSynsemMeaning(selected.synsem, local.synsem)) return;
+        selected ??= local;
+      }
+    }
+  }
+  if (!selected) return;
+  const pending = registeredNativeDaughter(UTTERANCE_RULE, context, boundary, selected);
+  const joined = pending && registeredNativeDaughter(UTTERANCE_RULE, context, standing, pending);
+  const root = joined && terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, joined, terminal) : joined;
+  const program = root?.synsem.cont.utterance;
+  const link = program?.links[0];
+  if (!root || !program || program.pending || program.members.length !== 2 || program.links.length !== 1 ||
+      root.consumedTokenIndices.length !== context.limit || root.span.end !== context.limit ||
+      link?.kind !== "independent" || !link.implicit || link.condition ||
+      !equalSynsemMeaning(program.members[0].synsem, standing.synsem) ||
+      !equalSynsemMeaning(program.members[1].synsem, selected.synsem)) return;
+  return root;
+}
 function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const clockRestrictions = groundedClockRestrictions(context, starts);
   if (clockRestrictions) return clockRestrictions;
@@ -24853,6 +24924,10 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   },
   independentMembers(context, starts, grammar, partial, offer) {
     const native = nativePhraseGrammar(context, grammar);
+    if (native && canPlanNativeUnification(context.deps)) {
+      const counted = groundedImmediateIndicatedLimit(context, starts);
+      if (counted) return counted;
+    }
     // A provisional domain can precede discovery of another registered whole
     // reading. Offer that reading before choosing which deductions to stage.
     const recipients = native && !partial ? selectedRecipientProduct(context, starts, grammar, offer) : undefined;

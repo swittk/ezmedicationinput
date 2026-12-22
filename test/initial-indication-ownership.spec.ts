@@ -149,3 +149,24 @@ it("keeps a postposed indication and limit on the preceding dose within one comm
     expect(calculateTotalUnits({ ...query, dosage: v }).totalUnits).toBe(2);
   }
 });
+
+it.each([
+  "Take 1 tablet now; if dizzy every 6 hours up to 2 doses",
+  "Take 1 tablet now; if dizzy up to 2 doses every 6 hours"
+])("keeps the sole known immediate dose before either wording of the independent ceiling: %s", source => {
+  for (const v of views(source)) {
+    const [initial, optional] = administrations(v);
+    expect(initial.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(initial.asNeeded).toBeFalsy();
+    expect(initial.schedule?.recurrence?.anchors).toEqual(["IMD"]);
+    expect(optional.amounts?.length ?? 0).toBe(0);
+    expect(optional.syntax?.prn?.reason?.coding?.code).toBe("404640003");
+    expect(optional.schedule?.recurrence).toMatchObject({ countMax: 2, period: 6, periodUnit: "h" });
+    const due = nextDueDosesDetailed(v, query);
+    expect(due.filter(d => !d.asNeeded).map(d => [d.time, d.administration.amounts?.[0]?.quantity?.value]))
+      .toEqual([["2027-01-04T00:00:00+00:00", 1]]);
+    expect(due.filter(d => d.asNeeded).map(d => d.administration.amounts?.length ?? 0)).toEqual([0, 0]);
+    expect(() => calculateTotalUnits({ ...query, dosage: v }))
+      .toThrowError(expect.objectContaining({ code: "missing-dose" }));
+  }
+});

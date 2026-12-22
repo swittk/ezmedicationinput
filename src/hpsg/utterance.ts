@@ -551,7 +551,7 @@ function scheduledNominalAction(sign: HpsgSign): boolean {
 /** A fronted condition selects the following medication limit.
  * Without a Method, Amount or Repeat it leaves the dose unknown.
  * The independent delimiter cannot make this a shared limit. */
-function indicatedLimit(sign: HpsgSign): boolean {
+export function indicatedLimit(sign: HpsgSign): boolean {
   const { head, valence, cont } = sign.synsem;
   const prn = valence.prn, guards = valence.instructionConditionAntecedents;
   if (!prn?.enabled || !prn.sourceRange || guards?.length !== 1 || head.dose || head.method ||
