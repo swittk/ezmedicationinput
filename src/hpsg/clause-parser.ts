@@ -81,7 +81,7 @@ import { inferMedicationLocale } from "../locale-detection";
 import { closedRoot, completesProceduralIndication, parseHpsgChart, type HpsgLexicalClosure } from "./chart";
 import { canPlanNativeUnification } from "./native-unification-context";
 import { directiveDaughterRelation } from "./directive-relation";
-import { unlocatedCleansingAction } from "./action-scope";
+import { frontedEventAtComma, unlocatedCleansingAction } from "./action-scope";
 import { argumentEventTiming, codingEquivalent, frameActionDefinition, isSupplementalHydrationInstruction } from "../instruction-graph-ownership";
 import { eventOffsetMinutes, eventOffsetQuantityAt, licensesTrailingEventOffset, mealRelationFromToken } from "./event-lexicon";
 import { resolveAdviceRelationSurface } from "../relation-terminology";
@@ -26385,6 +26385,26 @@ function offerSharedMeasuredIndication(context: HpsgClauseContext, starts: Lexic
   };
   const first = guardsAt(0);
   if (!first.length) return;
+  // A governed Event between the predicate and its measured recipient is
+  // not part of the predicate. Feed the selected lexical daughters to the
+  // same original consequent production, which owns scope and rate valence.
+  for (const guard of first) {
+    const event = sole(starts[guard.span.end], s => s.type === "event-complement-phrase" &&
+      !!frontedEventAtComma(s.synsem, context.tokens[s.span.end]));
+    const marker = event && sole(starts[event.span.end], implicitCoordinationDelimiter);
+    if (!event || !marker) continue;
+    const rate = sole(starts[marker.span.end], s => !!s.synsem.head.method &&
+      s.synsem.head.dose?.clinicalQuantity?.representation === "rate-quantity");
+    if (!rate) continue;
+    const marked = registeredNativeDaughter(UNIFY_ADJACENT, context, event, marker);
+    const consequent = marked && registeredNativeDaughter(UNIFY_ADJACENT, context, marked, rate);
+    const scoped = consequent && registeredNativeDaughter(UNIFY_ADJACENT, context, guard, consequent);
+    if (!scoped) continue;
+    const last = sole(starts[scoped.span.end], s => terminalDelimiter(s) && s.span.end === context.limit);
+    const complete = last ? registeredNativeDaughter(UTTERANCE_RULE, context, scoped, last) : scoped;
+    if (complete?.span.end === context.limit) offer(complete);
+  }
+
   const marks = authoredSentenceDelimiters(context, starts, true, true) ?? [];
   const scopes: HpsgSign[] = [], edges: (HpsgSign | undefined)[] = [];
   let guards = first, start = 0, m = 0, grounded = true;

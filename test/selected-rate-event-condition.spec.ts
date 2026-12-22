@@ -86,3 +86,52 @@ describe("fronted condition with an event before the measured administration", (
     }
   });
 });
+
+describe("a local meal, condition, and expressly measured infusion rate", () => {
+  const body = "infuse saline at 50 mL/hr over 3 hours";
+  function fresh(source: string) {
+    const p = parseSig(source);
+    return [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhirNext)]
+      .map(value => importCanonicalCourse(JSON.parse(JSON.stringify(value))));
+  }
+  it.each(["If dizzy before breakfast, ", "ถ้าเวียนศีรษะก่อนอาหารเช้า, "])(
+    "keeps only the one authored optional opportunity for %s", prefix => {
+      for (const view of fresh(prefix + body)) {
+        const m = view.stages[0].administrations[0];
+        expect(m.amounts).toMatchObject([{ rate: { value: 50, unit: "mL/h" } }]);
+        expect(m.schedule?.recurrence).toMatchObject({ anchors: ["ACM"], occurrenceDuration: 3 });
+        expect(m.asNeeded).toBe(true);
+        expect(calculateTotalUnits({ ...query, dosage: view })).toMatchObject({
+          totalUnits: 150, unit: "mL", quantityKind: "maximum" });
+      }
+    });
+  it("retains the actual comparator rather than converting it into a PRN opportunity", () => {
+    for (const dosage of fresh("If SBP < 100 before breakfast, " + body + ".")) {
+      const member = dosage.stages[0].administrations[0];
+      expect(member.asNeeded).not.toBe(true);
+      expect(member.predicate).toMatchObject({ name: "sbp", operation: "lt", value: 100 });
+      for (const sbp of [99, 100]) {
+        const options = { ...query, evaluateCondition: (condition: MedicationCondition) =>
+          evaluateMedicationCondition(condition, { sbp }) };
+        expect(calculateTotalUnits({ ...options, dosage }).totalUnits).toBe(sbp < 100 ? 150 : 0);
+      }
+    }
+  });
+  it("does not administer a rate inside an explicit prohibition", () => {
+    for (const view of fresh("If dizzy before breakfast, do not " + body)) {
+      expect(nextDueDosesDetailed(view, query)).toEqual([]);
+      expect(() => calculateTotalUnits({ ...query, dosage: view }))
+        .toThrowError(expect.objectContaining({ code: "missing-dose" }));
+    }
+  });
+  it("keeps a postfix tablet indication out of a separately measured infusion", () => {
+    for (const view of fresh("Take 1 tablet if dizzy after meals, " + body)) {
+      const [pill, infusion] = view.stages[0].administrations;
+      expect(pill.asNeeded).toBe(true);
+      expect(pill.schedule?.recurrence?.anchors).toEqual(["PC"]);
+      expect(infusion.amounts).toMatchObject([{ rate: { value: 50, unit: "mL/h" } }]);
+      expect(infusion.asNeeded).not.toBe(true);
+      expect(infusion.schedule?.recurrence?.anchors).toBeUndefined();
+    }
+  });
+});
