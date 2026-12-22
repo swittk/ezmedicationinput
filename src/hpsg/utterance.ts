@@ -24739,6 +24739,7 @@ interface NativeUtteranceConstraints {
   readonly durationBoundRate?: TextRange;
   readonly dependentManner?: true;
   readonly postposedClosedProcedure?: true;
+  readonly closedProcedurePredecessor?: true;
   readonly postposedInstructionAdjunct?: true;
   readonly postposedText?: true;
   readonly closedLocalProcedure?: true;
@@ -29055,6 +29056,21 @@ function independentProcedureCoordination(source: ScalarUnificationConstraint | 
 
 function projectScalarReceiving(context: HpsgClauseContext, source: ScalarUnificationConstraint | GuardedScalarConstraint,
   read: ScalarReceivingRead | undefined, start: number): UtteranceConstraint | null {
+  // An unmeasured original Method with its bound nominal can precede
+  // a completed, separately authored procedure. It cannot masquerade as
+  // an administration in any other receiving role.
+  if (!start && !read && !context.clinicalCache.authoredPredicateCandidate &&
+      source.kind === "scalar-unification" && source.type === "head-complement-phrase" &&
+      source.clause === "administration" && source.scopeCoordination === "target" && source.members === 1 &&
+      source.route && !source.schedule && !source.prn && !source.signedNegative && !source.preparationBinding &&
+      !!(source.traits & SIGN_TRAIT_BITS["administration-head"]) &&
+      !(source.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS["clinical-adjunct"])))
+    return { key: "foreign-ordered-procedure-host:" + source.key, members: 1, rankMode: 12,
+      actionCount: source.members, ownCore: source.owned, ownFull: source.owned,
+      featureBound: source.features, hasExternalRange: false,
+      nativeConstraints: { administration: false, juxtaposition: false, terminalBody: false, adjunct: false,
+        terminal: false, acceptsMarker: 0, frontedPendingRight: 0, closedProcedurePredecessor: true },
+      nativeRoles: { left: UtteranceRole.Following, right: 0 } };
   if (source.kind === "scalar-unification" && source.clockRecipientScope === "administration" &&
       source.clockChoiceOperand === "closed" && source.displacedClock === "delimited")
     return { key: "foreign-fronted-clock-choice:" + source.key, members: 0, frontedClockChoice: true,
@@ -37449,7 +37465,10 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     }
     if (ac?.administration && !left.pending && bc?.postposedInstructionAdjunct)
       return make(undefined, undefined, left.members);
-    if (ac?.administration && !left.pending && bc?.postposedClosedProcedure)
+    if (!left.pending && bc?.postposedClosedProcedure &&
+        (ac?.administration || ac?.closedProcedurePredecessor && _start === 0 &&
+          (end === context.limit || end + 1 === context.limit &&
+            isSentenceBoundaryChar(context.state.input, context.tokens[end].sourceStart))))
       return make(undefined, undefined, left.members + right.members);
     const adjunctInput = (leftComposed || ac?.administration && (bc?.conditionedCalendar || bc?.selectedCalendarTarget || bc?.conditionedWithholding)) && bc ? right : ac && rightComposed ? left :
       b && (leftAdministration || a && weekdayProcedure(a) && eventCalendarTargets(b) ||
