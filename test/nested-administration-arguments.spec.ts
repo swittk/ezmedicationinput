@@ -104,3 +104,24 @@ it("keeps each signed Site governor on its own option through canonical and wire
     ]);
   }
 });
+
+it("keeps a marked prohibition outside three independently measured Thai alternatives", () => {
+  const source = "ทาแผล 1 กรัมก่อนใช้ หรือทาหนังศีรษะ 2 กรัมหลังใช้ หรือทาแขน 1 กรัมตอนเช้า; ห้ามกลืน";
+  const from = "2027-01-04T00:00:00Z";
+  for (const { dosage, members } of choices(source)) {
+    expect(members.map(member => [member.target?.text, member.amounts?.[0]?.quantity?.value,
+      member.schedule?.recurrence?.activityTiming?.[0]?.relation, member.schedule?.recurrence?.anchors])).toEqual([
+      ["wound", 1, "before", undefined], ["scalp", 2, "after", undefined], ["arm", 1, undefined, ["MORN"]]
+    ]);
+    for (const member of members) {
+      expect(member.syntax?.instructionGraph?.actions).toContainEqual(expect.objectContaining({
+        predicate: expect.objectContaining({ lemma: "swallow" }), polarity: "negate"
+      }));
+    }
+    const query = { from, orderedAt: from, timeZone: "UTC", limit: 2, eventClock: { MORN: "08:00" } };
+    expect(() => nextDueDoses(dosage, query)).toThrow(/alternative/i);
+    const choice = members[2].choice!;
+    expect(nextDueDoses(dosage, { ...query, alternativeChoices: { [choice.groupId]: choice.branchId } }))
+      .toEqual(["2027-01-04T08:00:00+00:00", "2027-01-05T08:00:00+00:00"]);
+  }
+});
