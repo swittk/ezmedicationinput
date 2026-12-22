@@ -84,7 +84,7 @@ function project(sign: HpsgConstructionInput, left: boolean, positions: Uint8Arr
   const marker = value.cont.coordinationMarker;
   const measuredPeer = left && marker && selectedSignedActionContinuations(ctx.deps)?.measuredPeers.get(marker);
   const edge = implicitBoundaryRoles(sign, left) & (measuredPeer ? ~BoundaryRole.Administration : -1);
-  const timing = independentTiming(value);
+  const timing = independentTiming(value, left);
   const dose = value.head.dose && value.head.dose.attachmentClass !== "procedure";
   const target = (value.cont.clinicalAdjunct || value.valence.instructionWithholding?.length) &&
     (pendingConditionalTarget(value, !left) || pendingMedicationCalendarTarget(sign) &&

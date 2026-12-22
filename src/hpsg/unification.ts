@@ -10722,7 +10722,18 @@ export function implicitBoundaryRoles(marker: HpsgConditionInput, before: boolea
 
 /** The administration and its own schedule cannot be taken as ordinary
  * modifiers of a sequence boundary. A nested procedure retains its Time. */
-export function independentTiming(synsem: HpsgSynsem): BoundaryRole {
+export function independentTiming(synsem: HpsgSynsem, before = false): BoundaryRole {
+  // An unresolved transfer can take its outgoing delimiter before
+  // selecting a consumer. Its Destination and Amount are arguments of
+  // the one preparation, with no independent administration or timing.
+  const transfer = before && synsem.head.dose?.actionBinding;
+  if (transfer && transfer.preparation === "amount" && !transfer.administration &&
+      !synsem.head.schedule && !synsem.head.method && !synsem.valence.prn &&
+      !synsem.cont.guard && !synsem.valence.instructionCondition &&
+      synsem.valence.instructionActions?.length === 1 &&
+      selectedActionOrigin(synsem.valence.instructionActions[0]) === selectedActionOrigin(transfer.frame) &&
+      transfer.frame.force === AdviceForce.Sequence && !transfer.frame.polarity && !transfer.frame.modality &&
+      transfer.frame.args.some(arg => arg.role === AdviceArgumentRole.Destination && arg.span)) return BoundaryRole.Open;
   if (synsem.head.dose && synsem.head.dose.attachmentClass !== "procedure" ||
       synsem.head.method?.headClass === "administration") return BoundaryRole.Administration;
   if (!synsem.head.schedule ||
@@ -10743,7 +10754,7 @@ function implicitBoundaryBlocksDaughter(marker: HpsgConditionInput, daughter: Hp
   const binding = synsem.head.dose?.actionBinding;
   const qualified = peer && binding && selectedActionOrigin(binding.administration ?? binding.frame) === peer &&
     peer.args.indexOf(binding.argument) >= 0 && (!binding.preparation || !binding.administration);
-  if (edge & independentTiming(synsem) & (qualified ? ~BoundaryRole.Administration : -1)) return true;
+  if (edge & independentTiming(synsem, daughter.span.end === marker.span.start) & (qualified ? ~BoundaryRole.Administration : -1)) return true;
   return !!(edge & BoundaryRole.Commands && edge & commandRole(daughter, daughter.span.end === marker.span.start));
 }
 

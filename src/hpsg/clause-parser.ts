@@ -11713,7 +11713,7 @@ function selectedRecipientProduct(context: HpsgClauseContext, starts: LexicalBou
     independents++;
   }
   const transfer = independents >= 2 && !spans[transferIndex + 1].localDuration && (!incoming ? transferIndex === 1 :
-    incoming.span.end === firstStep.start && transferMarker?.kind === AdviceRelation.Then && !transferMarker.implicit);
+    incoming.span.end === firstStep.start && transferMarker?.kind === AdviceRelation.Then);
   const step = !transfer && stepStart !== undefined && !!spans[1]?.owner && !!spans[2]?.event &&
     localActivity(starts, spans[1].end)?.phrase === spans[2].event;
   const ending = soleSequenceLink(starts[context.limit - 1]);
@@ -12123,8 +12123,9 @@ function selectedRecipientProduct(context: HpsgClauseContext, starts: LexicalBou
           selectedActionOrigin(selected.administration ?? selected.frame) === selectedActionOrigin(owner) &&
           !!sign.synsem.head.method?.applicationVerb;
       })) {
-    const head = incoming ? a(incoming, transferSite) : transferSite;
-    const bound = head && a(initial, head);
+    const prepared = incoming && transferMarker?.implicit ? a(initial, incoming) : initial;
+    const head = incoming && !transferMarker?.implicit ? a(incoming, transferSite) : transferSite;
+    const bound = prepared && head && a(prepared, head);
     const local = bound && a(bound, governingActivity);
     const owner = firstStep.owner!;
     const selected = local?.synsem.head.dose?.actionBinding;
