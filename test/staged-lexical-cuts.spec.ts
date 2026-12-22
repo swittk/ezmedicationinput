@@ -168,7 +168,8 @@ it.each(["same", "changed", "unproved"])("checks the earlier rank when a blocked
     daughterRelation: () => ({ left: () => 1, right: () => 1, admits: () => true }),
     combine() { promoted = true; return preferred; }
   };
-  const bounds: (number | undefined)[] = [];
+  const observedBounds: (number | undefined)[] = [];
+  let published: { sign: HpsgSign; bound: number } | undefined;
   const contribution = (sign: HpsgSign) => mode === "same" ? 1 : sign.score;
   const rule = family(() => {}), base = rule.restricted!;
   const staged: Rule = {
@@ -177,19 +178,35 @@ it.each(["same", "changed", "unproved"])("checks the earlier rank when a blocked
       ranking: {
         ...base.ranking!,
         memberFeatures(_, signs, retain) {
-          retain?.(from => !signs.slice(from).some(sign => sign.type === "site-sign"));
-          return 4 + contribution(signs.find(sign => sign.type === "site-sign")!);
+          const original = signs.find(sign => sign.type === "site-sign")!;
+          const bound = 4 + contribution(original);
+          if (mode !== "changed") {
+            retain?.(from => !signs.slice(from).some(sign => sign.type === "site-sign"));
+          } else {
+            let selected = original;
+            const source = {
+              get bound() { return 4 + contribution(selected); },
+              publish(previous: HpsgSign | undefined, next: HpsgSign | undefined) {
+                if (previous === selected && next?.type === "site-sign") {
+                  selected = next;
+                  published = { sign: selected, bound: this.bound };
+                }
+              }
+            };
+            retain?.(() => source.bound === bound, source);
+          }
+          return bound;
         },
         sameMemberRankInput: mode === "unproved" ? undefined : (a, b) => contribution(a) === contribution(b)
       },
       classify(_, sign, _id, features) {
         expect(sign.type).not.toBe("site-sign");
-        if (sign === visible) bounds.push(features);
+        if (sign === visible) observedBounds.push(features);
         return undefined;
       }
     }
   };
-  const result = parseHpsgChart(context, {
+  const run = () => parseHpsgChart(context, {
     lexicalRules: [{ id: "test.seed", type: "word-sign", match: (_, i) => rows[i] }],
     phraseRules: [join, staged]
   }, { bestOnly: true }, {
@@ -200,7 +217,18 @@ it.each(["same", "changed", "unproved"])("checks the earlier rank when a blocked
       unmet(_, visit) { if (!promoted) visit(gate); }
     })
   }, true);
-  expect(result.best).toBe(root);
+  if (mode === "unproved") {
+    expect(run).toThrowError(/Missing original native rank replacement proof/u);
+    expect(promoted).toBe(true);
+    return;
+  }
+  expect(run().best).toBe(root);
   expect(promoted).toBe(true);
-  expect(bounds).toEqual(mode === "same" ? [5] : [5, 6]);
+  expect(observedBounds[0]).toBe(5);
+  if (mode === "changed") {
+    expect(published?.sign).toBe(preferred);
+    expect(published?.bound).toBe(6);
+  } else {
+    expect(observedBounds.every(bound => bound === 5)).toBe(true);
+  }
 });
