@@ -4167,28 +4167,103 @@ function sourceTerminalRestriction(context: HpsgClauseContext, starts: LexicalBo
 }
 
 /** Realize the already-selected Site and recurrence of this one Action. */
-function selectedSiteCadenceBody(context: HpsgClauseContext, starts: LexicalBoundaries,
-  final: { start: number; origin: AdviceFrame; indication?: HpsgSign }, cadence: HpsgSign) {
-  const adjacent = orderedRightOperands(UNIFY_ADJACENT, context, "port");
-  const local = sole(starts[final.start], sign => sign.type === "method-sign" &&
-    sign.synsem.head.method?.procedureHead === true && !sign.synsem.head.dose &&
-    sign.synsem.valence.instructionActions?.length === 1 &&
-    selectedActionOrigin(sign.synsem.valence.instructionActions[0]) === final.origin);
-  if (!local) return;
+function selectedSiteBody(context: HpsgClauseContext, starts: LexicalBoundaries,
+  local: HpsgSign, origin: AdviceFrame, end: number,
+  combine: (a: HpsgSign, b: HpsgSign) => HpsgSign | undefined, terminal?: HpsgSign) {
   let located: HpsgSign | undefined;
   for (const { sign: candidate } of starts[local.span.end] ?? []) {
-    if (!candidate || !visitLocalProcedureSite(context, starts, candidate, cadence.span.start, site => {
-      const selected = adjacent.combine(local, site);
+    if (!candidate || !visitLocalProcedureSite(context, starts, candidate, end, site => {
+      if (site.span.end !== end) return true;
+      // A determined nominal takes its own trailing marker before the
+      // governor selects the complete phrase, as in procedure sequences.
+      const argument = terminal && site.synsem.valence.site?.nominalRange ? combine(site, terminal) : site;
+      const selected = argument && combine(local, argument);
       const observation = selected && selectedSiteOwnerView(selected.synsem.valence);
-      if (selected?.span.end !== cadence.span.start || !observation?.ownerAtTail || !observation.tail ||
-          selectedActionOrigin(observation.tail) !== final.origin) return true;
+      if (!selected || !observation?.ownerAtTail || !observation.tail ||
+          selectedActionOrigin(observation.tail) !== origin) return true;
       if (located && !equalSynsemMeaning(located.synsem, selected.synsem)) return false;
       located = selected;
       return true;
     })) return;
   }
-  const cadenced = located && adjacent.combine(located, cadence);
+  return located;
+}
+
+function selectedSiteCadenceBody(context: HpsgClauseContext, starts: LexicalBoundaries,
+  final: { start: number; origin: AdviceFrame; indication?: HpsgSign }, cadence: HpsgSign) {
+  const local = sole(starts[final.start], sign => sign.type === "method-sign" &&
+    sign.synsem.head.method?.procedureHead === true && !sign.synsem.head.dose &&
+    sign.synsem.valence.instructionActions?.length === 1 &&
+    selectedActionOrigin(sign.synsem.valence.instructionActions[0]) === final.origin);
+  if (!local) return;
+  const adjacent = orderedRightOperands(UNIFY_ADJACENT, context, "port");
+  const located = selectedSiteBody(context, starts, local, final.origin, cadence.span.start, adjacent.combine);
+  if (!located) return;
+  const cadenced = adjacent.combine(located, cadence);
   return cadenced && final.indication ? adjacent.combine(cadenced, final.indication) : cadenced;
+}
+
+/** The finite Method selects the same direct Site as the lexical
+ * instruction. Close that argument before the independent positions
+ * can attach to a Site without its authored Method. */
+function standaloneSiteProcedure(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const method = sole(starts[0], sign => sign.type === "method-sign" && !!sign.synsem.head.method?.procedureHead);
+  const frame = method?.synsem.valence.instructionActions?.[0], site = frame?.args[0];
+  if (!method || frame?.predicate.semanticClass !== "cleanse" || frame.force !== AdviceForce.Sequence ||
+      frame.polarity || frame.modality || frame.args.length !== 1 || site?.role !== AdviceArgumentRole.Site ||
+      !site.span || site.relation || site.quantity) return;
+  const range = tokenSpanForSource(context, site.span);
+  if (!range || range.start !== method.span.end) return;
+  const origin = selectedActionOrigin(frame);
+  const terminal = sole(starts[context.limit - 1], terminalDelimiter);
+  const end = terminal?.span.start ?? context.limit;
+  const time = range.end < end ? sole(starts[range.end], s => !!s.synsem.head.schedule?.when?.length &&
+    !!s.synsem.head.schedule.period && s.span.end <= end) : undefined;
+  if (range.end < end && !time) return;
+  // A Route supplied by the same lexical occurrence as the Method is
+  // not an independent direction. With no authored position, leave that
+  // procedure's Site on its own instruction instead of promoting a target.
+  const { route, method: head } = method.synsem.head;
+  if (!time && route?.sourceRange && equalStructuredValues(route.sourceRange, head?.sourceRange)) return;
+  const { combine } = orderedRightOperands(UNIFY_ADJACENT, context, "port");
+  let root = selectedSiteBody(context, starts, method, origin, range.end, combine, !time ? terminal : undefined);
+  if (!root || !root.synsem.valence.site || !selectsCompleteSite(frame, root.synsem.valence.site)) return;
+  if (time) {
+    // The recurring governor belongs to the first Event. Extend only
+    // through overtly coordinated nominal daughters of the same kind.
+    const positions = [time], links: HpsgSign[] = [];
+    let next = time.span.end, coordination: "conjunction" | "disjunction" | undefined;
+    while (next < end) {
+      const link = sole(starts[next], s => s.type === "event-coordinator-sign");
+      if (!link) break;
+      const syntax = link.synsem.cont.eventSyntax;
+      if (syntax?.kind !== "connector" || coordination && syntax.coordination !== coordination) return;
+      coordination = syntax.coordination;
+      const following = sole(starts[link.span.end], s => s.type === "event-nominal-sign" &&
+        s.synsem.cont.eventSyntax?.kind === "nominal" && !!s.synsem.cont.eventSyntax.nominal.event && s.span.end <= end);
+      if (!following || following.span.end <= next) return;
+      links.push(link);
+      positions.push(following);
+      next = following.span.end;
+    }
+    const position = joinIndependentOperands(positions, (left, i, right) => {
+      const tail = registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, links[i - 1], right);
+      return tail && registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, left, tail);
+    });
+    if (!position?.synsem.head.schedule) return;
+    root = combine(root, position);
+    if (!root) return;
+    if (root.span.end < end) {
+      const adjunct = sole(starts[root.span.end], s => s.span.end === end &&
+        (s.synsem.head.schedule?.timeOfDay?.length === 1 || s.type === "prn-sign" && completeIndication(s)));
+      root = adjunct && combine(root, adjunct);
+    }
+  }
+  if (root && terminal && root.span.end === end)
+    root = registeredNativeDaughter(UTTERANCE_RULE, context, root, terminal);
+  if (!root || root.span.end !== context.limit || root.synsem.head.dose || !root.synsem.head.method ||
+      !selectedDirectiveClosure(root).closed || root.consumedTokenIndices.length !== context.limit) return;
+  return root;
 }
 
 function selectedFinalSiteCadence(context: HpsgClauseContext, starts: LexicalBoundaries,
@@ -27052,6 +27127,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (recommendations) return recommendations;
       const indicatedSites = independentlyIndicatedSites(context, starts);
       if (indicatedSites) return indicatedSites;
+      const standalone = standaloneSiteProcedure(context, starts);
+      if (standalone) return standalone;
       const application = closedMannerApplication(context, starts);
       if (application) return application;
       const localGuard = offerScopedPositionConjuncts(context, starts, offer);
