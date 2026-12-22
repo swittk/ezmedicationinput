@@ -1180,9 +1180,10 @@ it.each([
 
 describe("shared measured warning ownership across independent programs", () => {
   it.each([
-    [2, "รับประทาน 2 เม็ด เวลา 20:00 ห้ามรับประทาน 2 เม็ด ก่อน 19:00 ถึง 21:00 หรือรับประทาน 20 เม็ด ถ้ามีไข้", 21],
-    [1, "รับประทาน 1 เม็ด เวลา 20:00 ห้ามรับประทาน 1 เม็ด ก่อน 19:00 ถึง 21:00 หรือรับประทาน 20 เม็ด ถ้ามีไข้", 14]
-  ] as const)("retains separately signed incomplete Clock programs even when the measured amounts are %s", (amount, second, total) => {
+    [2, "รับประทาน 2 เม็ด เวลา 20:00 ห้ามรับประทาน 2 เม็ด ก่อน 19:00 ถึง 21:00 หรือรับประทาน 20 เม็ด ถ้ามีไข้", 21, undefined],
+    [1, "รับประทาน 1 เม็ด เวลา 20:00 ห้ามรับประทาน 1 เม็ด ก่อน 19:00 ถึง 21:00 หรือรับประทาน 20 เม็ด ถ้ามีไข้", 14, undefined],
+    [3, "รับประทาน 3 เม็ด เวลา 20:00 ห้ามรับประทาน 3 เม็ด ก่อน 19:00 ถึง 21:00 วันศุกร์ หรือรับประทาน 20 เม็ด ถ้ามีไข้", 28, "fri"]
+  ] as const)("retains separately signed incomplete Clock programs even when the measured amounts are %s", (amount, second, total, day) => {
     const source = "รับประทาน 1 เม็ด เวลา 21:00 ห้ามรับประทาน 1 เม็ด ก่อน 20:00 ถึง 22:00 หรือรับประทาน 19 เม็ด ถ้าเวียนศีรษะ. " + second;
     expect(parseSig(source).meta.leftoverText).toBeUndefined();
     for (const order of orders(source)) {
@@ -1194,8 +1195,11 @@ describe("shared measured warning ownership across independent programs", () => 
         const value = i ? amount : 1, alternate = i ? 20 : 19;
         expect(rows[i].conditionTarget).toMatchObject({ condition: { kind: "not" }, incompleteClockWindow: true,
           allocationUnresolved: true, members: [{ dose: { value }, incompleteClockWindow: true }, { dose: { value: alternate } }] });
-        expect(rows[i].syntax?.instructionGraph?.actions.map(action =>
-          [action.polarity, action.args.find(arg => arg.quantity)?.quantity?.value])).toEqual([["negate", value], ["negate", alternate]]);
+        const actions = rows[i].syntax?.instructionGraph?.actions;
+        expect(actions?.map(action => [action.polarity, action.args.find(arg => arg.quantity)?.quantity?.value]))
+          .toEqual([["negate", value], ["negate", alternate]]);
+        expect(actions?.[0].args.find(arg => arg.normalized === "fri")?.normalized).toBe(i ? day : undefined);
+        expect(actions?.[1].args.some(arg => arg.normalized === "fri")).toBe(false);
       }
       const options = { ...query, limit: 2, dosage: order };
       const error = expect.objectContaining({ code: "condition-allocation-unresolved" });

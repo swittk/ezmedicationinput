@@ -90,7 +90,7 @@ import { selectClauseDurationValence, elapsedComplement, ownedUnmeasuredRuntime,
 import { eventTimingExpressionAt } from "../event-timing-expression";
 import { HpsgGrammar, lexicalSign, HpsgLexicalRule, HpsgNativePhraseRule, HpsgDaughterJoin, HpsgDaughterRelation, HpsgSign, HpsgSynsem, HpsgInstructionManner, HpsgTemporalValence, ProhibitionSlot } from "./signature";
 import { combineSignFeatureStructures, signFeatureStructure, synsemFeatureStructure } from "./feature-structure";
-import { measuredPendingWindow, selectsHoldCalendar, independentActionPayload, retainsPreposedAdministrationClock, durationProcedure, procedureRecurrence, selectsProcedureSiteArgument, independentNominalDirective, independentProcedureNominal, nativeMarkerSource, leadingIndependentActionSource, unificationDaughterPorts, qualifiesDaypartEvent, procedureOwnsScopedHead, selectedAdviceCadenceSource, combineSigns, selectedGovernedMaterialPair, detachedProcedureActivity, incompatibleProcedureSites, generalConstructionDaughter, selectedDirectiveClosure, selectedBareWithholdingTime, selectedSignedNominalCalendar, selectedNegativeNecessityCalendar, fixedCoordinationSource, measuredIndicationRelation, selectedCourseEndResult } from "./unification";
+import { governedCalendarArguments, measuredPendingWindow, selectsHoldCalendar, independentActionPayload, retainsPreposedAdministrationClock, durationProcedure, procedureRecurrence, selectsProcedureSiteArgument, independentNominalDirective, independentProcedureNominal, nativeMarkerSource, leadingIndependentActionSource, unificationDaughterPorts, qualifiesDaypartEvent, procedureOwnsScopedHead, selectedAdviceCadenceSource, combineSigns, selectedGovernedMaterialPair, detachedProcedureActivity, incompatibleProcedureSites, generalConstructionDaughter, selectedDirectiveClosure, selectedBareWithholdingTime, selectedSignedNominalCalendar, selectedNegativeNecessityCalendar, fixedCoordinationSource, measuredIndicationRelation, selectedCourseEndResult } from "./unification";
 import { selectHpsgConstruction, constructionDaughterJoin, generalEventOperandClosed } from "./constructions";
 import {
   compactIntervalRule,
@@ -17896,8 +17896,25 @@ function localStandingSignedAlternative(context: HpsgClauseContext, starts: Lexi
       if (incomplete) {
         // The original lexical warning still owns the unresolved range.
         // Only its full authored OR (either legal association) can bind it.
-        const leftMarked = plan.combine(warning, or);
-        if (marked && !close(plan.combine(warning, marked)) ||
+        let left = warning;
+        if (warning.selectedScheduleDaughters?.length) {
+          const slots = availableSchedules(warning), slot = slots?.length === 1 ? slots[0] : undefined;
+          if (!slot || warning.selectedScheduleDaughters.length !== 1 || slot.span.end !== firstEnd) continue;
+          const day = governedWeekdayOperand(context, starts, slot.span.start, slot.span.end, UNIFY_ADJACENT, true);
+          if (!day || !equalStructuredValues(slot.tokenIndices, day.consumedTokenIndices)) continue;
+          const bound = registeredNativeDaughter(SELECTED_SCHEDULE_DAUGHTER_RULE, context, warning, day);
+          const actual = bound?.synsem.valence.instructionActions?.[0];
+          const constraints = bound?.synsem.valence.temporal?.constraints;
+          if (!bound || !actual || !selectedActionDescendsFrom(actual, frame) || !constraints?.length ||
+              !constraints.every(term => term.owner && selectedActionDescendsFrom(actual, term.owner) &&
+                term.selectedScope === "procedure" && term.value.dayOfWeek?.length) ||
+              !measuredPendingWindow(hold, governedCalendarArguments(frame, constraints)) ||
+              !bound.synsem.valence.instructionWithholding?.some(selection =>
+                selection.target.dose === hold.target.dose && selectedActionDescendsFrom(selection.frame, frame))) continue;
+          left = bound;
+        }
+        const leftMarked = plan.combine(left, or);
+        if (marked && !close(plan.combine(left, marked)) ||
             leftMarked && !close(plan.combine(leftMarked, rhs))) return;
         continue;
       }
