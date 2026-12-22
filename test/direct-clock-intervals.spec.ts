@@ -1179,6 +1179,36 @@ it.each([
 
 
 describe("shared measured warning ownership across independent programs", () => {
+  it.each([
+    [2, "รับประทาน 2 เม็ด เวลา 20:00 ห้ามรับประทาน 2 เม็ด ก่อน 19:00 ถึง 21:00 หรือรับประทาน 20 เม็ด ถ้ามีไข้", 21],
+    [1, "รับประทาน 1 เม็ด เวลา 20:00 ห้ามรับประทาน 1 เม็ด ก่อน 19:00 ถึง 21:00 หรือรับประทาน 20 เม็ด ถ้ามีไข้", 14]
+  ] as const)("retains separately signed incomplete Clock programs even when the measured amounts are %s", (amount, second, total) => {
+    const source = "รับประทาน 1 เม็ด เวลา 21:00 ห้ามรับประทาน 1 เม็ด ก่อน 20:00 ถึง 22:00 หรือรับประทาน 19 เม็ด ถ้าเวียนศีรษะ. " + second;
+    expect(parseSig(source).meta.leftoverText).toBeUndefined();
+    for (const order of orders(source)) {
+      const rows = importCanonicalCourse(order).stages.reduce((all, stage) => all.concat(stage.administrations),
+        [] as ReturnType<typeof importCanonicalCourse>["stages"][number]["administrations"]);
+      expect(rows.map(row => row.amounts?.[0].quantity?.value)).toEqual([1, amount]);
+      expect(rows.map(row => row.schedule?.recurrence?.clocks)).toEqual([["21:00:00"], ["20:00:00"]]);
+      for (let i = 0; i < rows.length; i++) {
+        const value = i ? amount : 1, alternate = i ? 20 : 19;
+        expect(rows[i].conditionTarget).toMatchObject({ condition: { kind: "not" }, incompleteClockWindow: true,
+          allocationUnresolved: true, members: [{ dose: { value }, incompleteClockWindow: true }, { dose: { value: alternate } }] });
+        expect(rows[i].syntax?.instructionGraph?.actions.map(action =>
+          [action.polarity, action.args.find(arg => arg.quantity)?.quantity?.value])).toEqual([["negate", value], ["negate", alternate]]);
+      }
+      const options = { ...query, limit: 2, dosage: order };
+      const error = expect.objectContaining({ code: "condition-allocation-unresolved" });
+      expect(() => calculateTotalUnits(options)).toThrow(error);
+      expect(nextDueDoses(order, { ...options, evaluateCondition: () => true }))
+        .toEqual(["2027-01-04T20:00:00+00:00", "2027-01-04T21:00:00+00:00"]);
+      expect(calculateTotalUnits({ ...options, evaluateCondition: () => true }).totalUnits).toBe(total);
+      expect(() => calculateTotalUnits({ ...options, evaluateCondition: condition =>
+        evaluateMedicationCondition(condition, { "เวียนศีรษะ": false, "มีไข้": true, "ไข้": true }) })).toThrow(error);
+    }
+  });
+
+
   const warning = "Do not take 1 tablet at 9 pm on Friday or take 2 tablets if dizzy.";
   it.each(["7 tablets", "7 capsules"])("retains the warning without gating a distinct standing %s", amount => {
     for (const order of orders("Take " + amount + " at 9 pm. " + warning)) {
