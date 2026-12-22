@@ -4151,6 +4151,15 @@ function selectedSiteCadenceBody(context: HpsgClauseContext, starts: LexicalBoun
   return cadenced && final.indication ? adjacent.combine(cadenced, final.indication) : cadenced;
 }
 
+function siteWithSelectedRelative(starts: LexicalBoundaries, term: HpsgSign, boundary: number,
+  combine: (a: HpsgSign, b: HpsgSign) => HpsgSign | undefined): HpsgSign | undefined {
+  const relative = sole(starts[term.span.end], s => s.type === "site-relative-marker-sign" && s.span.end < boundary);
+  if (!relative) return term;
+  const predicate = sole(starts[relative.span.end], s => s.type === "site-predicate-sign" && s.span.end <= boundary);
+  const marked = predicate && combine(relative, predicate);
+  return marked && combine(term, marked);
+}
+
 /** The existing governed Site product can carry an independently selected
  * authored suffix. Restrict the local fold to the actual argument range;
  * the suffix supplies neither an anatomical target nor a medication. */
@@ -4178,10 +4187,7 @@ function scopedSiteWithAuthoredAdjunct(context: HpsgClauseContext, starts: Lexic
       let term = sole(starts[at], s => s.type === "site-sign" &&
         !!s.synsem.valence.site?.coding && s.span.end <= boundary);
       if (!term || !terms.length && term.synsem.valence.site?.range?.start !== arg.span.start) return;
-      const relative = sole(starts[term.span.end], s => s.type === "site-relative-marker-sign" && s.span.end < boundary);
-      const predicate = relative && sole(starts[relative.span.end], s => s.type === "site-predicate-sign" && s.span.end <= boundary);
-      const marked = relative && predicate && combine(relative, predicate);
-      if (relative) term = marked && combine(term, marked);
+      term = siteWithSelectedRelative(starts, term, boundary, combine);
       if (!term || term.span.end <= at) return;
       terms.push(term); at = term.span.end;
       if (at === boundary) break;
@@ -28661,7 +28667,7 @@ function completeMeasuredMannerProgram(context: HpsgClauseContext, starts: Lexic
  * Amount. Keep that original owner beside its actual successor, whether
  * a signed direction, a measured phase, or a topical Site procedure. */
 function closedScheduledManner(context: HpsgClauseContext, starts: LexicalBoundaries) {
-  const head = starts[0]?.[0]?.sign;
+  let head = starts[0]?.[0]?.sign;
   const method = head?.synsem.head.method;
   if (!head || !method) return;
   const measured = completeMeasuredMannerProgram(context, starts, head);
@@ -28673,22 +28679,40 @@ function closedScheduledManner(context: HpsgClauseContext, starts: LexicalBounda
     action.force === AdviceForce.Sequence && action.args.length === 1 && action.args[0].span?.end === action.span.end &&
     selectedActionOwnsMethod(action, method);
   if (!method.applicationVerb && !localManner) return;
-  const manner = sole(starts[head.span.end], sign =>
+  const mannerAt = (at: number) => sole(starts[at], sign =>
     sign.synsem.valence.instructionManners?.[0]?.frame === action);
-  if (!manner) return;
-  let current = registeredNativeDaughter(UNIFY_ADJACENT, context, head, manner);
+  let manner = mannerAt(head.span.end);
+  if (!manner && method.applicationVerb) {
+    // A selected Material may already occupy the Method's complement.
+    // Its longer original head still selects the very same Manner.
+    head = sole(starts[0], sign => sign.type === "head-complement-phrase" &&
+      !sign.synsem.head.dose && sign.synsem.head.method === method &&
+      sign.synsem.valence.instructionActions?.[0] === action && !!mannerAt(sign.span.end));
+    manner = head && mannerAt(head.span.end);
+  }
+  if (!head || !manner) return;
+  const combine = (a: HpsgSign, b: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, a, b);
+  let current = combine(head, manner);
   // Each local daughter fills one position. Neither a second Method
   // nor a competing attachment supplies this closed operand.
   let route = false, site = false, time = false;
   while (current) {
-    const daughter = sole(starts[current.span.end], sign =>
+    let daughter = sole(starts[current.span.end], sign =>
       !route && sign.type === "route-sign" || !site && sign.type === "site-sign" ||
       !time && sign.type === "schedule-sign" && !!sign.synsem.head.schedule?.frequency);
     if (!daughter) break;
     if (daughter.type === "route-sign") route = true;
-    else if (daughter.type === "site-sign") site = true;
-    else time = true;
-    current = registeredNativeDaughter(UNIFY_ADJACENT, context, current, daughter);
+    else if (daughter.type === "site-sign") {
+      site = true;
+      const chosen = daughter.synsem.valence.site?.range;
+      if (chosen && action.args.some(arg => arg.role === AdviceArgumentRole.Site &&
+          equalStructuredValues(arg.span, chosen))) {
+        const extent = tokenSpanForSource(context, action.span)?.end;
+        if (extent && extent > daughter.span.end)
+          daughter = siteWithSelectedRelative(starts, daughter, extent, combine);
+      }
+    } else time = true;
+    current = daughter && combine(current, daughter);
   }
   if (!current || !time || (!site || !current.synsem.valence.site) && !localManner || !current.synsem.head.schedule ||
       current.synsem.head.dose || !selectedDirectiveClosure(current).closed) return;
@@ -28798,7 +28822,21 @@ function closedScheduledManner(context: HpsgClauseContext, starts: LexicalBounda
   }
   if (current.span.end < end) {
     const marker = sole(starts[current.span.end], sign => sign.type === "connector-sign");
-    if (!marker) return;
+    if (!marker) {
+      const warning = sole(starts[current.span.end], sign => completeWarning(sign, end) &&
+        sign.synsem.valence.instructionActions?.[0]?.polarity === AdvicePolarity.Negate);
+      const left = current.synsem.valence.instructionActions?.[0], right = warning?.synsem.valence.instructionActions?.[0];
+      const joined = warning && combine(current, warning);
+      const actions = joined?.synsem.valence.instructionActions;
+      if (!left || !right || !joined || joined.construction?.kind !== "procedure-sequence" ||
+          joined.consumedTokenIndices.length !== end || actions?.length !== 2 || joined.synsem.head.dose ||
+          !selectedActionDescendsFrom(actions[0], left) || !selectedActionDescendsFrom(actions[1], right) ||
+          !equalStructuredValues(actions[0].args, left.args) || !equalStructuredValues(actions[1].args, right.args) ||
+          actions[0].polarity !== left.polarity || actions[1].polarity !== right.polarity ||
+          joined.synsem.valence.site !== current.synsem.valence.site ||
+          joined.synsem.head.schedule !== current.synsem.head.schedule) return;
+      return last ? registeredNativeDaughter(UTTERANCE_RULE, context, joined, last) : joined;
+    }
     const following = authoredEventAt(marker.span.end, true);
     const frameAt = (at: number) => sole(starts[at], sign => {
       const frames = sign.synsem.valence.instructionActions;
