@@ -392,14 +392,28 @@ describe("selected meal nominal in measured alternatives", () => {
     const phrase = "1 hour before or 2 hours after breakfast with milk";
     const source = lead + phrase;
     const parsed = parseSig(source, options), original = JSON.stringify(parsed), originalOptions = JSON.stringify(options);
-    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
-      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+    const restated = lead === "Take 1 tablet daily; take ";
+    const inputs = [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))];
+    if (restated) inputs.push(JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhirNext))));
+    for (const input of inputs) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
       const members = course.stages.flatMap(stage => stage.administrations);
       expect(members).toHaveLength(1);
       expect(members[0].amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
-      if (lead.indexOf("daily") >= 0)
-        expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      if (restated) {
+        // The authored cadence is visible for review. This provider meal
+        // is not a computable breakfast clock on which to schedule either arm.
+        expect(members[0].schedule).toBeUndefined();
+        const provisional = members[0].provisionalSchedule?.recurrence;
+        expect(provisional).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+        expect(provisional?.anchors?.length ?? 0).toBe(0);
+        expect(provisional?.offset).toBeUndefined();
+        const query = { ...timing, eventClock: { CM: "08:00" as const } };
+        expect(nextDueDoses(input, { ...query, limit: 2 })).toEqual([]);
+        expect(() => calculateTotalUnits({ ...query, dosage: input, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+          .toThrow(expect.objectContaining({ code: "timing-required" }));
+      }
       expect(members[0].schedule?.recurrence?.courseLength).toBeUndefined();
       expect(members[0].schedule?.recurrence?.anchors).toBeUndefined();
       expect(members[0].schedule?.recurrence?.offset).toBeUndefined();
