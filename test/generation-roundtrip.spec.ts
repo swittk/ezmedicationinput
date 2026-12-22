@@ -6103,9 +6103,17 @@ describe("current instruction occurrence projection stability", () => {
     const parsed = parsePublicSig(source), r6 = fresh(parsed.fhirNext);
     for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), r6, toFhirR5Dosages(r6)]) {
       const before = fresh(input);
-      const rows = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
-      const graphs = rows.flatMap(row => row.syntax?.instructionGraph ? [row.syntax.instructionGraph] : []);
-      const actions = graphs.flatMap(graph => graph.actions);
+      const course = importCanonicalCourse(input);
+      const rows: (typeof course.stages)[number]["administrations"][number][] = [];
+      const actions: AdviceFrame[] = [];
+      let hasSequence = false;
+      for (const stage of course.stages) for (const row of stage.administrations) {
+        rows.push(row);
+        const graph = row.syntax?.instructionGraph;
+        if (!graph) continue;
+        for (const action of graph.actions) actions.push(action);
+        if (graph.relations?.some(relation => relation.kind === "then")) hasSequence = true;
+      }
       // A global effect may be exposed in both eye components but is one
       // authored warning. Display placement is not temporal coordination.
       const selected = actions.filter(action => action.sourceText === warning);
@@ -6115,7 +6123,7 @@ describe("current instruction occurrence projection stability", () => {
         if (warning.startsWith("May")) expect(action.modality).toBe("may");
         else expect(action.polarity).toBe("negate");
       }
-      expect(graphs.flatMap(graph => graph.relations ?? []).some(relation => relation.kind === "then")).toBe(false);
+      expect(hasSequence).toBe(false);
       expect(rows.filter(row => row.amounts?.length).map(row => [
         row.target?.coding?.[0]?.code, row.amounts?.[0]?.quantity?.value, row.schedule?.recurrence?.clocks,
         row.schedule?.recurrence?.dayOfWeek
