@@ -1,0 +1,70 @@
+import { describe, expect, it } from "vitest";
+import { AdviceArgumentRole, calculateTotalUnits, FhirPeriodUnit, nextDueDosesDetailed,
+  parseSig, toFhirR5Dosages, type ParseOptions } from "../src";
+
+const opening = "Take 1 tablet 30 minutes before breakfast and at 20:00 for 7 days";
+const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+  timeZone: "UTC", eventClock: { CM: "08:00", CV: "18:00" }, limit: 3 };
+const week2 = { ...query, from: "2027-01-08T00:00:00Z" };
+const length = { durationValue: 7, durationUnit: FhirPeriodUnit.Day };
+function forms(source: string, options?: ParseOptions) {
+  const value = parseSig(source, options);
+  return [value.meta.canonical.course!, value.fhir, value.fhirNext, toFhirR5Dosages(value.fhirNext)]
+    .map(dosage => JSON.parse(JSON.stringify(dosage)) as typeof dosage);
+}
+
+describe("a measured displacement and a separately stated literal clock", () => {
+  it.each([
+    [opening, ["07:30", "20:00", "07:30"], 14],
+    ["กิน 1 เม็ด 30 นาที ก่อนอาหารเช้า และเวลา 20:00 เป็นเวลา 7 วัน", ["07:30", "20:00", "07:30"], 14],
+    [opening.replace("30 minutes before breakfast", "45 minutes after dinner"), ["18:45", "20:00", "18:45"], 14],
+    [opening.replace("at 20:00", "at 20:00 and at 22:00"), ["07:30", "20:00", "22:00"], 21],
+  ] as const)("keeps the amount at each actual position: %s", (source, times, total) => {
+    for (const dosage of forms(source)) {
+      const rows = nextDueDosesDetailed(dosage, query);
+      expect(rows.map(row => row.time.slice(11, 16))).toEqual(times);
+      for (const row of rows) expect(row.administration.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(calculateTotalUnits({ dosage, ...query, ...length }).totalUnits).toBe(total);
+    }
+  });
+
+  it("keeps the new capsule on its own clock after the two timed tablet positions", () => {
+    for (const dosage of forms(opening + ", then take 2 capsules at 14:00 for 7 days.")) {
+      for (const [q, times, value, unit] of [
+        [query, ["07:30", "20:00", "07:30"], 1, "tab"], [week2, ["14:00", "14:00", "14:00"], 2, "cap"]
+      ] as const) {
+        const rows = nextDueDosesDetailed(dosage, q);
+        expect(rows.map(row => row.time.slice(11, 16))).toEqual(times);
+        for (const row of rows) expect(row.administration.amounts?.[0]?.quantity).toMatchObject({ value, unit });
+      }
+    }
+  });
+
+  it.each(["19:00", "after-dinner"])("does not resolve the next dose against the absent %s position", target => {
+    const text = opening + ", then take 2 tablets at the same times except the " + target + " dose for 7 days.";
+    expect(parseSig(text).meta.leftoverText).toContain(target);
+    for (const dosage of forms(text)) {
+      expect(calculateTotalUnits({ dosage, ...query, ...length }).totalUnits).toBe(14);
+      expect(nextDueDosesDetailed(dosage, week2)).toEqual([]);
+      expect(() => calculateTotalUnits({ dosage, ...week2, ...length })).toThrow(expect.objectContaining({ code: "timing-required" }));
+    }
+  });
+
+  it("does not execute two positions when the source gives an explicit choice", () => {
+    for (const dosage of forms(opening.replace("and at", "or at")))
+      expect(() => nextDueDosesDetailed(dosage, query)).toThrow(expect.objectContaining({ code: "alternative-choice-required" }));
+  });
+
+  it("does not turn a withholding instruction into an administration", () => {
+    for (const dosage of forms(opening.replace("Take", "Withhold"))) expect(nextDueDosesDetailed(dosage, query)).toEqual([]);
+  });
+
+  it("does not borrow ordinary breakfast to schedule a measured dose at a provider-defined meal", () => {
+    for (const dosage of forms(opening.replace("breakfast", "clinic breakfast"), { instructionConceptMap: {
+      "clinic breakfast": { code: "clinic-breakfast", display: "clinic breakfast", role: AdviceArgumentRole.MealState }
+    } })) {
+      expect(nextDueDosesDetailed(dosage, query).some(row =>
+        row.time.slice(11, 16) === "07:30" && row.administration.amounts?.length)).toBe(false);
+    }
+  });
+});

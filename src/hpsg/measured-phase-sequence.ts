@@ -17,7 +17,7 @@ import { equalStructuredValues } from "../stable-structure";
 import { joinIndependentOperands, orderedIntervals } from "./closed-native-product";
 import { ownedClinicalSourceRanges, sourceLength } from "./chart";
 import { INSTRUCTION_LEADING_SEPARATORS, MEAL_TIMING_BY_RELATION } from "./lexical-classes";
-import { EVENT_CONSTITUENT_PHRASE_RULE, eventMeasureArgument, isCalendarGovernor, sharedDisplacementTarget } from "./event-constituents";
+import { EVENT_CONSTITUENT_PHRASE_RULE, eventMeasureArgument, isCalendarGovernor, sharedDisplacementTarget, selectedLeadingEventDisplacement } from "./event-constituents";
 import { coordinatedClockAdjustment, continuedMeasureSource, datedReplacementPair, defersScheduleAtBoundary, inheritedPosition, admitsSequenceCadence, blocksTimeInheritance, postposedNeed, regimenAdjustmentObservation, sameConditionMarkerPrefix, terminalDelimiter, utteranceLink } from "./utterance";
 import type { HpsgUtteranceMember } from "./utterance-model";
 import type { HpsgClauseContext } from "./rule-context";
@@ -931,6 +931,8 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
   // A measured governor can select one complete coordinated Event
   // list. The Event grammar owns the head, scalar displacement, nominal
   // ellipsis and every link; do not enumerate those views again as doses.
+  type SignedRow = { sign: HpsgSign }[];
+  let timeRows: WeakMap<ReadonlySet<HpsgSign>, Map<number, SignedRow>> | undefined;
   const eventCalendars = new WeakMap<PhaseExtent, HpsgSign>();
   const localEventProducts = new WeakMap<PhaseExtent, HpsgSign | false>();
   type Partners = ReturnType<typeof orderedRightOperands<HpsgClauseContext>>;
@@ -1003,6 +1005,18 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
           if (calendar && first === daysEnd) eventCalendars.set(part, calendar);
           return selected;
         }
+      }
+    }
+    if (adjacent && !links?.length && part.method && part.timings.some(clockPosition)) {
+      // The first position may itself be a registered displaced Event rather
+      // than a lexical schedule. Offer that original daughter to the same
+      // coordinated Time receiver used for a simple Event and a literal Clock.
+      const event = selectedLeadingEventDisplacement(context, starts, start, end);
+      if (event && event.span.end < end) {
+        const positions = extendLocalSchedule(adjacent, new Set(part.timings), event, end);
+        const before = event.synsem.head.schedule, after = positions?.synsem.head.schedule;
+        if (positions?.span.end === end && after?.timeOfDay?.length && after.offset === before?.offset &&
+            equalStructuredValues(after.when, before?.when)) return positions;
       }
     }
     return buildLocalEventProductAt(start, end);
@@ -1798,9 +1812,8 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
 
   // Select the authored schedule domain first. An equal lexical reading
   // outside this phase cannot displace a witness inside it.
-  type SignedRow = { sign: HpsgSign }[];
-  const timeRows = new WeakMap<ReadonlySet<HpsgSign>, Map<number, SignedRow>>();
   function positions(schedules: ReadonlySet<HpsgSign>, at: number) {
+    timeRows ??= new WeakMap();
     let rows = timeRows.get(schedules);
     if (!rows) timeRows.set(schedules, rows = new Map());
     let result = rows.get(at);
