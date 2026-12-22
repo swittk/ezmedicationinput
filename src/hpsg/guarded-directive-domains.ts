@@ -38,7 +38,7 @@ import { CLOSED_PROCEDURE_TRAITS, preparedRecipientDomains, sealOrderedPrefix, r
 import { procedureMethodInputConstraint, composeProcedureMethodConstraint, pendingMaterialParticipant, selectedMaterialParticipant, type MaterialValencePort,
   type ProcedureMethodInputConstraint, type ProcedureAtomConstraint } from "./procedure-method-domains";
 import { independentActionTechnique, composeIndependentActionTechnique, type IndependentActionTechnique } from "./administration-technique";
-import { EventTiming, AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceArgument, type AdviceFrame, type BodySiteSpatialRelation, type FhirCoding, type ParseOptions, type RouteCode, type TextRange } from "../types";
+import { EventTiming, AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, RouteCode, type AdviceArgument, type AdviceFrame, type BodySiteSpatialRelation, type FhirCoding, type ParseOptions, type TextRange } from "../types";
 import { selectedBareMethodTime, matchesBareMethodTime, directPreparationNominal, directAvoidanceNominal, selectedBoundedAvoidanceNominal, selectedMaterialEvent, measuredWithAccompanimentDose, mealCounselAction, standaloneWarningArguments, closedProcedureTimeFrame, selectedLexicalActionDefinition, nominalContainsSelectedAmount, selectedActionDoseArgument, ownsProcedureIndication, selectedArgumentHeads, selectedMaterialAdvice, selectedLocatedMaterialProcedure, inheritedOrderedEvents, selectedActionOccurrences, selectedActionOwnsMethod, selectedElapsedManipulation, unannotatedCoordinatedArgument, lexicalMethodAmountOwner, selectedActionAttachment, selectedActionLocalDuration, selectedEventBindingClosed, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, selectsCompleteSite, typedMeasuredSiteArgument, measuredSiteManner, type ExplicitProcedureNominalRoute } from "./action-binding";
 
 
@@ -12799,6 +12799,43 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       const coordination = composeDirectiveCoordination(a, b, context.clinicalCache.scopedSignedRoots?.has(start));
       if (coordination) return coordination;
       const leftScalar = scalarInput(a), rightScalar = scalarInput(b);
+      // An explicitly selected sublingual Route can close the original
+      // single tablet's own in-situ dissolution. It is not a material
+      // preposition and does not supply an independently measured owner.
+      if (a.kind === "prepared-transfer" && a.stage === "preparation" && a.continuable &&
+          !a.route && b.kind === "scalar-unification" && b.type === "route-sign" && b.route &&
+          leftScalar?.kind === "scalar-unification" && (start === 0 || afterSentenceBoundary(context, start))) {
+        const terminal = (boundary: number) => boundary === context.limit ||
+          boundary + 1 === context.limit && afterSentenceBoundary(context, context.limit);
+        const hasLocalNeed = !terminal(end) && prnAt(context, end).some(sign => {
+          const { prn, instructionCondition } = sign.synsem.valence;
+          return sign.type === "prn-sign" && terminal(sign.span.end) && !!prn?.enabled && !prn.conditional &&
+            prn.sourceRange?.start === context.tokens[end].sourceStart &&
+            prn.sourceRange.end === context.tokens[sign.span.end - 1].sourceEnd && !instructionCondition?.clinicalGuard;
+        });
+        const original = selectedActionValenceAt(context, context.tokens[start].sourceStart,
+          context.tokens[start].sourceEnd);
+        const action = original?.frame;
+        const dose = original?.dose, amount = dose?.actionBinding?.argument;
+        const route = context.clinicalCache.routeLookahead?.get(_split)?.filter(sign =>
+          sign.type === "route-sign" && sign.span.end === end);
+        if ((terminal(end) || hasLocalNeed) && action && !action.polarity && !action.modality && dose?.unit === "tab" &&
+            dose.actionBinding?.preparation && amount?.span &&
+            amount.span.end === context.tokens[_split - 1].sourceEnd &&
+            action.args.every(arg => arg === amount || arg.role === AdviceArgumentRole.Object &&
+              equalStructuredValues(arg.span, amount.span)) &&
+            route?.length && route.every(sign => {
+              const actual = sign.synsem.head.route;
+              return actual?.code === RouteCode["Sublingual route"] && !actual.productFormKey &&
+                actual.sourceRange?.start === context.tokens[_split].sourceStart &&
+                actual.sourceRange.end === context.tokens[end - 1].sourceEnd && !sign.warnings?.length;
+            })) {
+          const selected = selectSchema(leftScalar.traits, b.traits, undefined, undefined, false);
+          if (selected?.construction.operation === "unify" && selected.motherType === "clause-sign")
+            return scalarConstraint(selected, leftScalar.traits | b.traits, true, false, false, false,
+              leftScalar.clause ?? b.clause, 1, a.owned + b.owned, true, end - start, true);
+        }
+      }
 
       // The same original Action can take a following recurrence or a
       // preceding Point. Neither becomes a scheduling point for a dose.
