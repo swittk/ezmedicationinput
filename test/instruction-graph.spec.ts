@@ -7203,9 +7203,27 @@ describe("independent primary graph rendering owners", () => {
     if (material) {
       expect(action.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Substance,
         normalized: "water", relation: AdviceRelation.With, quantity: { value: 10, unit: "mL" } }));
-      expect(action.args.find(arg => arg.role === AdviceArgumentRole.Amount)?.quantity)
-        .toEqual({ value: 10, unit: "mL" });
-      expect(parsed.meta.canonical.clauses[0].dose).toMatchObject({ value: 10, unit: "mL" });
+      expect(action.args.some(arg => arg.role === AdviceArgumentRole.Amount)).toBe(false);
+      expect(parsed.meta.canonical.clauses[0].dose).toBeUndefined();
+      const r6 = structuredClone(parsed.fhirNext);
+      const query = { from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 2 };
+      for (const input of [structuredClone(parsed.meta.canonical.course!), structuredClone(parsed.fhir),
+        r6, structuredClone(toFhirR5Dosages(r6))]) {
+        const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+        expect(members.some(member => member.amounts?.length)).toBe(false);
+        const actions = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
+        expect(actions.map(action => action.predicate.lemma)).toEqual(["rinse"]);
+        expect(actions[0].args).toEqual(expect.arrayContaining([
+          expect.objectContaining({ role: AdviceArgumentRole.Site, normalized: "mouth" }),
+          expect.objectContaining({ role: AdviceArgumentRole.Time, normalized: "08:00:00", relation: AdviceRelation.On }),
+          expect.objectContaining({ role: AdviceArgumentRole.Substance, normalized: "water",
+            relation: AdviceRelation.With, quantity: { value: 10, unit: "mL" } })
+        ]));
+        expect(nextDueDosesDetailed(input, query).some(dose => dose.administration.amounts?.length)).toBe(false);
+        try {
+          expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(0);
+        } catch (error) { expect(error).toMatchObject({ code: "missing-dose" }); }
+      }
     }
     for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext])
       for (const locale of ["en", "th"]) {
