@@ -1582,14 +1582,40 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
   // A selector can target one position of a coordinated, independently
   // measured opening. Each complete position must select its own clock;
   // a clock occurring only inside the adjustment cannot supply a match.
+  // An explicitly headed later administration selects its own point. Keep the
+  // original lexical day/clock and clock/course daughters, not a previous-Time
+  // projection or a clock occurring only in the named change.
+  function terminalClockOperands(part: PhaseExtent): readonly [HpsgSign, HpsgSign] | undefined {
+    if (!part.method || !part.amount || part.method.span.end !== part.amount.span.start ||
+        !closedPointPhase(part) || part.reference || part.need || part.terminalGuard || part.modifier ||
+        part.allowance || part.routes.length || part.sites.length || part.alternatives || part.onset) return;
+    const at = part.amount.span.end, end = starts[part.end - 1]?.some(({ sign }) =>
+      sign?.span.end === part.end && terminalDelimiter(sign)) ? part.end - 1 : part.end;
+    let found: readonly [HpsgSign, HpsgSign] | undefined;
+    for (const { sign: first } of starts[at] ?? []) {
+      if (!first || first.span.end >= end) continue;
+      const clock = clockPosition(first) && signedLocalSchedule(first);
+      const day = referenceQualifier(first) && first.synsem.head.schedule?.calendarEvents?.length === 1;
+      if (!clock && !day) continue;
+      for (const { sign: second } of starts[first.span.end] ?? []) {
+        if (!second || second.span.end !== end || !(clock && part.bounds.indexOf(second) >= 0 &&
+            second.synsem.head.schedule?.duration || day && clockPosition(second) && signedLocalSchedule(second))) continue;
+        if (found) return;
+        found = [first, second];
+      }
+    }
+    return found;
+  }
   const openingTarget = opening && parts[1]?.replacement;
+  const laterClock = openingTarget && parts.length === 3 && terminalClockOperands(tail);
+  const datedClockSource = laterClock && laterClock[0].synsem.head.schedule?.calendarEvents && laterClock[0];
   const closedClockOpening = !!(openingTarget && clockPosition(openingTarget) && parts[1].amount && parts[1].bounds.length &&
-    (parts.length === 2 || parts.length === 3 && boundReferencePhases[2] && tail.method && !tail.bounds.length &&
+    (parts.length === 2 || laterClock || parts.length === 3 && boundReferencePhases[2] && tail.method && !tail.bounds.length &&
       tail.timings.length === 1 && tail.timings[0] === tail.reference));
   const boundedReplacement = replacements && !parallel && !multi && (!opening || closedClockOpening) &&
     parts.every((part, i) => !i && closedClockOpening || part.bounds.length && (closedPointPhase(part) || !!part.replacement) ||
       part === tail && !!part.replacement ||
-      part === tail && (replacementWeekdayReference || (!!boundTailReference || closedClockOpening) && boundReferencePhases[i]));
+      part === tail && (laterClock || replacementWeekdayReference || (!!boundTailReference || closedClockOpening) && boundReferencePhases[i]));
   const cadenceChange = parts.length === 2 && tail.cadenceChange && parts[0].bounds.length &&
     parts[0].method && parts[0].amount && !parts[0].alternatives && !parts[0].need &&
     parts[0].timings.every(t => !!unboundConjunctiveClockPositions(t.synsem));
@@ -2604,13 +2630,15 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
         if (!routeBound) return;
         measured = routeBound;
       }
-      const ownDateClock = !part.reference && datedRuntimeClock(part);
+      const calendarClock = part === tail && datedClockSource ? laterClock : undefined;
+      const ownDateClock = calendarClock || !part.reference && datedRuntimeClock(part);
       if (ownDateClock) {
         const [first, second] = ownDateClock;
         const local = registeredNativeDaughter(adjacent, context, measured, first);
         const dated = local && registeredNativeDaughter(adjacent, context, local, second);
         if (!dated || !ownsTime(first, dated.synsem) || !ownsTime(second, dated.synsem) ||
-            !dated.synsem.valence.temporal?.singleDayOnset || !phaseReading(part, dated.synsem)) return;
+            (calendarClock ? !equalStructuredValues(first.synsem.head.schedule?.calendarEvents, dated.synsem.head.schedule?.calendarEvents) :
+              !dated.synsem.valence.temporal?.singleDayOnset) || !phaseReading(part, dated.synsem)) return;
         finalDelimiter = dated.span.end === part.end ? undefined : starts[dated.span.end]?.find(({ sign }) =>
           sign?.span.end === part.end && terminalDelimiter(sign))?.sign;
         if (dated.span.end !== part.end && !finalDelimiter) return;
@@ -2885,7 +2913,7 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
       operands.push(group);
     }
     const clockMatch = closedClockOpening ? coordinatedClockAdjustment(operands[0], operands[1].synsem) : undefined;
-    if (closedClockOpening && clockMatch === undefined) return;
+    if (closedClockOpening && (clockMatch === undefined || laterClock && !clockMatch)) return;
     if (clockMatch === false) {
       // Keep a later previous-time reference with the change that it actually
       // refers to. Only the original registered join may leave that scope unresolved.
@@ -3472,7 +3500,7 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
           !equalStructuredValues(later.head.schedule.timeOfDay, (clockPosition(pair[0]) ? pair[0] : pair[1]).synsem.head.schedule?.timeOfDay)) return;
     }
   }
-  if (!product && (single || cadenceChange || parts.some(p => p.amount && !p.amount.synsem.head.dose?.unit))) return;
+  if (!product && (laterClock || single || cadenceChange || parts.some(p => p.amount && !p.amount.synsem.head.dose?.unit))) return;
   if (parts.some(part => part.terminalGuard || part.modifier) && !product) return;
   // A distinct typed predicate first requires a complete native proof.
   // A missing or competing local witness must not narrow ordinary scope.

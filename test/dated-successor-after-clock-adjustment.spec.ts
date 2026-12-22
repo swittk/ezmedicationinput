@@ -1,0 +1,41 @@
+import { describe, expect, it } from "vitest";
+import { calculateTotalUnits, FhirPeriodUnit, nextDueDosesDetailed, parseSig, toFhirR5Dosages } from "../src";
+
+const en = "Take 1 tablet at 08:30 and take 2 tablets at 20:30 for 7 days";
+const ec = ", then increase only the 16:00 dose to 3 tablets for 7 days";
+const th = "รับประทาน 1 เม็ด เวลา 08:30 และรับประทาน 2 เม็ด เวลา 20:30 เป็นเวลา 7 วัน";
+const tc = " จากนั้นเพิ่มเฉพาะมื้อ 16:00 เป็น 3 เม็ด เป็นเวลา 7 วัน";
+const ed = ", then take 4 tablets on January 25, 2027 at 12:45";
+const td = " จากนั้นรับประทาน 4 เม็ด วันที่ 25 มกราคม 2027 เวลา 12:45";
+const query = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC",
+  limit: 90, durationValue: 28, durationUnit: FhirPeriodUnit.Day };
+function views(p: ReturnType<typeof parseSig>) {
+  return [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhirNext)]
+    .map(v => JSON.parse(JSON.stringify(v)) as typeof v);
+}
+function openings(through: number, evening: number) {
+  const rows: [string, number][] = [];
+  for (let day = through - 6; day <= through; day++) {
+    const date = "2027-01-" + (day < 10 ? "0" : "") + day + "T";
+    rows.push([date + "08:30", 1], [date + "20:30", evening]);
+  }
+  return rows;
+}
+
+describe("a separately measured administration after a clock-specific change", () => {
+  it.each([
+    ["English, own date", en + ec.replace("16:00", "20:30") + ed, true],
+    ["Thai, own date", th + tc.replace("16:00", "20:30") + td, true],
+    ["English, own two-day course", en + ec.replace("16:00", "20:30") + ", then take 4 tablets at 12:45 for 2 days", false],
+    ["Thai, own two-day course", th + tc.replace("16:00", "20:30") + " จากนั้นรับประทาน 4 เม็ด เวลา 12:45 เป็นเวลา 2 วัน", false]
+  ] as const)("keeps the untouched and changed clocks before the last dose: %s", (_label, source, dated) => {
+    const expected = [...openings(10, 2), ...openings(17, 3), ...(dated ?
+      [["2027-01-25T12:45", 4]] : [["2027-01-18T12:45", 4], ["2027-01-19T12:45", 4]])];
+    for (const dosage of views(parseSig(source))) {
+      const due = nextDueDosesDetailed(dosage, query);
+      expect(due.map(x => [x.time.slice(0, 16), x.administration.amounts?.[0]?.quantity?.value])).toEqual(expected);
+      expect(calculateTotalUnits({ ...query, dosage })).toMatchObject({ totalUnits: dated ? 53 : 57, unit: "tab" });
+    }
+  });
+
+});
