@@ -25958,6 +25958,20 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
       mark.type === "connector-sign" && mark.synsem.cont.coordinationMarker?.coordination === "conjunction" &&
       !mark.synsem.cont.coordinationMarker.implicit && !!mark.synsem.cont.coordinationMarker.sourceRange);
   }
+  function localSelectedCleanse(sign: HpsgSign, mark: HpsgSign | undefined) {
+    const marker = mark?.synsem.cont.instructionRelationMarkers?.[0];
+    const { head, valence, cont } = sign.synsem, frame = valence.instructionActions?.[0];
+    const owner = valence.instructionDirectives?.[0];
+    return marker?.kind === AdviceRelation.Then && !marker.implicit && !predicate && !measured &&
+      frame?.predicate.semanticClass === "cleanse" && owner?.frame === frame &&
+      valence.instructionDirectives?.length === 1 && !owner.dependent && !owner.complementRelation &&
+      owner.activityForm !== "nonfinite" && !head.route && (!head.method ||
+        head.method.headClass === "procedure" && selectedActionOwnsMethod(frame, head.method)) &&
+      !valence.prn && !valence.instructionReferences?.length && !valence.instructionConditionAntecedents?.length &&
+      !cont.utterance && !cont.condition && !cont.guard &&
+      frame.args.some(argument => argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Material) &&
+      closedProcedure(context, sign) && selectedDirectiveClosure(sign).closed;
+  }
   while (from < limit) {
     let selected: HpsgSign | undefined, pendingManner = false;
     const withoutLink = leaves.length > 0 && marks[marks.length - 1] === undefined;
@@ -25968,7 +25982,8 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
       const localAmount = sign.synsem.head.dose && closedIndependentProcedure(sign, context);
       const declared = declaredMaterial(sign);
       const conjunction = marks[marks.length - 1]?.synsem.cont.coordinationMarker?.coordination === "conjunction";
-      const localMaterial = !sign.synsem.head.dose && (declared || conjunction) && closedIndependentProcedure(sign, context);
+      const localMaterial = !sign.synsem.head.dose && ((declared || conjunction) && closedIndependentProcedure(sign, context) ||
+        localSelectedCleanse(sign, marks[marks.length - 1]));
       const declaredConjunction = declared && closedProcedure(context, sign) && !!localLink(sign, true)?.synsem.cont.coordinationMarker;
       const command = independentHandlingCommand(context, sign);
       const nominalTime = predicate && selectedTimedDirective(sign, context);
