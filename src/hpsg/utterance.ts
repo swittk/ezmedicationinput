@@ -17937,11 +17937,14 @@ function join(
     // The following measured Action can carry its own absolute date. Consume
     // only the orphaned change as review text; its duration cannot select the
     // onset of the later Action. Continue the ordinary join on the latter's
-    // real sequence marker, never on a clock borrowed from the missing target.
+    // real boundary, never on a clock borrowed from the missing target.
     const actual = independentlyDatedClock(ref), change = memberSigns.get(next);
-    const marker = link && connectiveSigns.get(link), relation = marker?.synsem.cont.instructionRelationMarkers?.[0];
-    if (actual && ref && change && link?.kind === "sequence" && !link.implicit && link.phaseBoundary && !link.condition &&
-        link.from === 0 && link.to === 1 && relation?.kind === AdviceRelation.Then && !relation.implicit &&
+    const daughter = link && connectiveSigns.get(link), local = daughter && marker(daughter);
+    const relation = daughter?.synsem.cont.instructionRelationMarkers?.[0];
+    if (actual && ref && change && local && link?.phaseBoundary && !link.condition &&
+        link.kind === local.kind && link.implicit === local.implicit && relation?.kind === AdviceRelation.Then &&
+        (local.kind === "sequence" && !relation.implicit || local.kind === "independent" && relation.implicit) &&
+        link.from === 0 && link.to === 1 &&
         equalStructuredValues(link.sourceRange, relation.sourceRange) &&
         next.sourceRange.end <= link.sourceRange.start && link.sourceRange.end <= ref.sourceRange.start) {
       const retained = retainUnresolvedPosition(leftValue, prior, change, connective.sourceRange.start, next.sourceRange.end);
@@ -17951,7 +17954,7 @@ function join(
       right = actual;
       rightValue = utterance(actual);
       next = rightValue.members[0];
-      connective = link;
+      connective = local;
       selectedRelation = relation;
     }
   }

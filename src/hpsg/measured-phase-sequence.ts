@@ -17,7 +17,7 @@ import { joinIndependentOperands, orderedIntervals } from "./closed-native-produ
 import { ownedClinicalSourceRanges, sourceLength } from "./chart";
 import { INSTRUCTION_LEADING_SEPARATORS, MEAL_TIMING_BY_RELATION } from "./lexical-classes";
 import { EVENT_CONSTITUENT_PHRASE_RULE, isCalendarGovernor } from "./event-constituents";
-import { coordinatedClockAdjustment, continuedMeasureSource, datedReplacementPair, defersScheduleAtBoundary, inheritedPosition, admitsSequenceCadence, blocksTimeInheritance, postposedNeed, regimenAdjustmentObservation, sameConditionMarkerPrefix, terminalDelimiter } from "./utterance";
+import { coordinatedClockAdjustment, continuedMeasureSource, datedReplacementPair, defersScheduleAtBoundary, inheritedPosition, admitsSequenceCadence, blocksTimeInheritance, postposedNeed, regimenAdjustmentObservation, sameConditionMarkerPrefix, terminalDelimiter, utteranceLink } from "./utterance";
 import type { HpsgUtteranceMember } from "./utterance-model";
 import type { HpsgClauseContext } from "./rule-context";
 import type { HpsgInstructionConditionDaughter, HpsgMotherAcceptance, HpsgPhraseRule, HpsgSign, HpsgSynsem } from "./signature";
@@ -1235,20 +1235,46 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
     ? (method: HpsgSign, dose: HpsgSign) => !!registeredNativeDaughter(adjacent, context, method, dose) : undefined;
   let opening: ReturnType<typeof openingPositions>;
   let selectedClockChange = false;
+  let datedPeer: PhaseExtent | undefined, datedEdge: HpsgSign | undefined;
   const transition = links[0]?.synsem.cont.instructionRelationMarkers?.[0];
   const mixedThen = !scopeStart && !parallel && links.length === 1 &&
     transition?.kind === "then" && !transition.implicit;
   let afterClosedMixedPhase = false;
   for (let i = 0; i <= links.length; i++) {
-    const previous = links[i - 1], start = previous?.span.end ?? scopeStart, end = links[i]?.span.start ?? context.limit;
+    const previous = links[i - 1], start = previous?.span.end ?? scopeStart;
+    let end = links[i]?.span.start ?? context.limit;
     const dated = alternativesAt !== undefined && i >= alternativesAt;
     // Only a vacuous native marker can precede the first choice
     // head. It still has to combine with its own complete operand.
     const marker = i === alternativesAt && starts[start]?.length === 1 ? starts[start]?.[0].sign : undefined;
     const prefix = marker?.type === "connector-sign" && !openScope(marker) && !Object.keys(marker.synsem.cont).length &&
       !Object.keys(marker.synsem.valence).length && !Object.keys(marker.synsem.head).length ? marker : undefined;
-    let part = phaseExtent(starts, prefix?.span.end ?? start, end, i === links.length, parallel, dated,
-      admitsReferencedMeasure, afterClosedMixedPhase);
+    let part = datedPeer?.start === start ? datedPeer : phaseExtent(starts, prefix?.span.end ?? start, end,
+      i === links.length, parallel, dated, admitsReferencedMeasure, afterClosedMixedPhase);
+    // A named change ends at an independent, separately dated administration.
+    // A delimiter by itself cannot close the change or supply the next onset.
+    if (!part && opening && adjacent && utterance && i === 1 && links.length === 1 && context.dateSpans.length &&
+        starts[start]?.some(({ sign }) => sign?.synsem.cont.regimenAdjustment === "replace-target")) {
+      for (let at = start + 1; at < end; at++) for (const { sign } of starts[at] ?? []) {
+        const edge = sign && utteranceLink(sign);
+        if (!sign || !edge?.implicit || edge.kind !== "independent" ||
+            sign.synsem.cont.instructionRelationMarkers?.[0]?.kind !== AdviceRelation.Then ||
+            !starts[sign.span.end]?.some(({ sign: head }) => head?.type === "method-sign" &&
+              head.synsem.head.method?.headClass === "administration")) continue;
+        if (datedEdge) return;
+        datedEdge = sign;
+      }
+      if (datedEdge) {
+        const later = phaseExtent(starts, datedEdge.span.end, end, true, false), clock = later && terminalClockOperands(later);
+        const before = phaseExtent(starts, start, datedEdge.span.start, false, false);
+        if (!later || !clock?.[0].synsem.head.schedule?.calendarEvents || !before?.replacement ||
+            !clockPosition(before.replacement) || !before.bounds.length) return;
+        datedPeer = later;
+        links.push(datedEdge);
+        end = datedEdge.span.start;
+        part = before;
+      }
+    }
     if (!part && i > 0 && i === links.length && !parallel && !dated && adjacent &&
         previous?.synsem.cont.instructionRelationMarkers?.length === 1 &&
         !previous.synsem.cont.instructionRelationMarkers[0].implicit) {
@@ -3251,7 +3277,7 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
               later.sourceRange.start === context.tokens[tail.start].sourceStart && phaseReading(tail, later.synsem) &&
               ownsTime(datedClockSource, later.synsem) && equalStructuredValues(datedClockSource.synsem.head.schedule?.calendarEvents,
                 later.synsem.head.schedule?.calendarEvents) && edge.from === n - 1 && edge.to === n &&
-              edge.phaseBoundary && edge.kind === "sequence" && !edge.implicit && !edge.condition &&
+              edge.phaseBoundary && (datedEdge ? edge.kind === "independent" && edge.implicit : edge.kind === "sequence" && !edge.implicit) && !edge.condition &&
               equalStructuredValues(edge.sourceRange, links[1].synsem.cont.instructionRelationMarkers?.[0].sourceRange))) return true;
       }
       if (openLocalNeeds) {
@@ -3495,7 +3521,9 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
             if (link.kind === "coordination" && group && link.to === link.from + 1 &&
                 group === members[link.to].administrationGroup) continue;
           }
-          if (from !== edge || to !== edge + 1 || link.kind !== "sequence" || !link.phaseBoundary ||
+          const independentDate = datedEdge && links[edge] === datedEdge;
+          if (from !== edge || to !== edge + 1 || (independentDate ? link.kind !== "independent" || !link.implicit :
+              link.kind !== "sequence") || !link.phaseBoundary ||
               !!link.replacedPosition !== !!parts[to].replacement ||
               !equalStructuredValues(link.sourceRange, links[edge].synsem.cont.instructionRelationMarkers![0].sourceRange)) return false;
           edge++;

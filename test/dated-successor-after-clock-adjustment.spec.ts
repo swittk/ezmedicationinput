@@ -25,6 +25,7 @@ function openings(through: number, evening: number) {
 describe("a separately measured administration after a clock-specific change", () => {
   it.each([
     ["English, own date", en + ec.replace("16:00", "20:30") + ed, true],
+    ["English, independent subsequent sentence", en + ec.replace("16:00", "20:30") + ed.replace(", then take", ". Take"), true],
     ["Thai, own date", th + tc.replace("16:00", "20:30") + td, true],
     ["English, own two-day course", en + ec.replace("16:00", "20:30") + ", then take 4 tablets at 12:45 for 2 days", false],
     ["Thai, own two-day course", th + tc.replace("16:00", "20:30") + " จากนั้นรับประทาน 4 เม็ด เวลา 12:45 เป็นเวลา 2 วัน", false]
@@ -41,6 +42,8 @@ describe("a separately measured administration after a clock-specific change", (
   it.each([
     ["English", en + ec + ed, "3 tablets", "12:45"],
     ["Thai", th + tc + td, "3 เม็ด", "12:45"],
+    ["English, independent sentence", en + ec + ed.replace(", then take", ". Take"), "3 tablets", "12:45"],
+    ["Thai, independent sentence", th + tc + td.replace(" จากนั้นรับประทาน", ". รับประทาน"), "3 เม็ด", "12:45"],
     ["later explicit 16:00 is not an earlier target", en + ec + ed.replace("12:45", "16:00"), "3 tablets", "16:00"]
   ] as const)("keeps the absent target editable and gives only the separately dated dose: %s", (_label, source, amount, clock) => {
     const result = parseSig(source);
@@ -53,6 +56,22 @@ describe("a separately measured administration after a clock-specific change", (
       expect(due.map(x => [x.time.slice(0, 16), x.administration.amounts?.[0]?.quantity?.value])).toEqual(expected);
       // The former eight visits also totalled 25 tablets; supply alone misses this error.
       expect(calculateTotalUnits({ ...query, dosage })).toMatchObject({ totalUnits: 25, unit: "tab" });
+    }
+  });
+
+  it("does not end week one when a separately dated sentence falls inside it", () => {
+    const dated = ed.replace("January 25", "January 6");
+    const separate = parseSig(en + ec + dated.replace(", then take", ". Take"));
+    const ordered = parseSig(en + ec + dated);
+    const extra = ["2027-01-06T12:45", 4];
+    const week = openings(10, 2);
+    const all = [...week.slice(0, 5), extra, ...week.slice(5)];
+    for (const [parsed, expected] of [[separate, all], [ordered, all.slice(0, 6)]] as const) {
+      expect(parsed.meta.leftoverText).toContain("3 tablets");
+      for (const dosage of views(parsed)) {
+        expect(nextDueDosesDetailed(dosage, query).map(x => [x.time.slice(0, 16), x.administration.amounts?.[0]?.quantity?.value]))
+          .toEqual(expected);
+      }
     }
   });
 });
