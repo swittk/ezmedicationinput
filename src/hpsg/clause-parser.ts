@@ -5906,16 +5906,85 @@ function closedProcedureNeed(context: HpsgClauseContext, starts: LexicalBoundari
   return selected;
 }
 
+/** A direct Site may select a Need with a reason, or a local cadence
+ * and Need followed by their own course bound. The registered adjunct
+ * rule binds those values to the Action in source order. */
+function boundedProcedureNeed(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number) {
+  const first = sole(starts[start], sign => sign.type === "instruction-sign" && sign.span.end < end &&
+    closedProcedure(context, sign));
+  const action = first?.synsem.valence.instructionActions?.[0];
+  if (!first || !action || action.args.length !== 1 || action.args[0].role !== AdviceArgumentRole.Site ||
+      action.args[0].relation || first.synsem.head.method || frameActionDefinition(action, context.options)?.definesDose) return;
+  const cadenceAt = (at: number) => sole(starts[at], sign =>
+    sign.type === "schedule-sign" && !!procedureRecurrence(sign.synsem));
+  const before = cadenceAt(first.span.end);
+  const need = sole(starts[before?.span.end ?? first.span.end], completeIndication);
+  const manner = completeIndicationManner(need?.synsem.valence.prn);
+  if (!need || !manner) return;
+  const after = !before && need.span.end < end ? cadenceAt(need.span.end) : undefined;
+  const last = after?.span.end ?? need.span.end;
+  const bound = last < end ? sole(starts[last], sign => sign.span.end === end &&
+    !!sign.synsem.head.schedule?.duration && sign.synsem.valence.temporal?.durations?.length === 1) : undefined;
+  const cadence = before ?? after;
+  if (!bound && (cadence || last !== end || !need.synsem.valence.prn?.reasonText)) return;
+  const combine = (a: HpsgSign, b: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, a, b);
+  const modifiers = before ? combine(before, need) : after ? combine(need, after) : need;
+  const indicated = modifiers && combine(first, modifiers);
+  const local = indicated && bound ? combine(indicated, bound) : indicated;
+  const frame = local?.synsem.valence.instructionActions?.[0];
+  const time = cadence && procedureRecurrence(cadence.synsem);
+  if (!local || !frame || local.span.end !== end || local.consumedTokenIndices.length !== end - start ||
+      local.synsem.head.dose || local.synsem.head.schedule || local.synsem.valence.prn ||
+      !selectedActionDescendsFrom(frame, action) || !selectedDirectiveClosure(local).closed ||
+      time && !frame.args.some(a => isCadenceArgument(a) && equalStructuredValues(a.span, time)) ||
+      bound && !frame.args.some(a => a.role === AdviceArgumentRole.Duration &&
+        equalStructuredValues(a.span, bound.synsem.valence.temporal?.durations?.[0].sourceRange)) ||
+      !frame.args.some(a => a.role === AdviceArgumentRole.Manner && equalStructuredValues(a.span, manner.span))) return;
+  return { local, frame };
+}
+
+/** A single authored boundary can attach the fully discharged procedure
+ * on either side of one measured instruction. Keep the original dose,
+ * schedule and any independently authored medication indication. */
+function measuredWithProcedureNeed(context: HpsgClauseContext, starts: LexicalBoundaries, edge: HpsgSign) {
+  if (!terminalDelimiter(edge) || !isSentenceBoundaryChar(context.state.input, edge.tokens[0].sourceStart)) return;
+  const terminal = sole(starts[context.limit - 1], terminalDelimiter);
+  const end = terminal?.span.start ?? context.limit;
+  const initialDose = selectedMeasuredAction(starts, 0);
+  const from = initialDose ? 0 : edge.span.end, to = initialDose ? edge.span.start : end;
+  const owner = initialDose ?? selectedMeasuredAction(starts, from);
+  if (!owner) return;
+  const procedure = boundedProcedureNeed(context, starts, initialDose ? edge.span.end : 0, initialDose ? end : edge.span.start);
+  if (!procedure) return;
+  const measured = measuredPhaseDomains({ ...context, limit: to }, starts, UTTERANCE_RULE, UNIFY_ADJACENT, from)?.product;
+  const binding = measured?.synsem.head.dose?.actionBinding;
+  if (!measured || !binding || selectedActionOrigin(binding.frame) !== owner ||
+      measured.span.end !== to || measured.synsem.cont.utterance || !measured.synsem.head.schedule ||
+      measured.warnings?.length) return;
+  const marked = initialDose ? registeredNativeDaughter(UNIFY_ADJACENT, context, edge, procedure.local)
+    : registeredNativeDaughter(UNIFY_ADJACENT, context, procedure.local, edge);
+  const joined = marked && (initialDose ? registeredNativeDaughter(UNIFY_ADJACENT, context, measured, marked)
+    : registeredNativeDaughter(UNIFY_ADJACENT, context, marked, measured));
+  if (!joined || joined.span.end !== end || joined.consumedTokenIndices.length !== end ||
+      joined.synsem.head.dose?.actionBinding?.argument !== binding.argument ||
+      !equalStructuredValues(joined.synsem.head.schedule, measured.synsem.head.schedule) ||
+      !joined.synsem.valence.instructionActions?.some(frame => selectedActionDescendsFrom(frame, procedure.frame) &&
+        equalStructuredValues(frame.args, procedure.frame.args)) ||
+      !equalStructuredValues(joined.synsem.valence.prn, measured.synsem.valence.prn) ||
+      !equalStructuredValues(joined.synsem.valence.site, measured.synsem.valence.site) || joined.warnings?.length) return;
+  return terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, joined, terminal) : joined;
+}
+
 /** A bare selected Need can be the existing procedure's own Manner,
  * not a separate medication and not the following regimen's PRN. */
 function closedNominalProcedureNeed(context: HpsgClauseContext, starts: LexicalBoundaries, end: number) {
-  const located = closedLocalProcedurePrefix(context, starts, 0, end);
+  const located = closedLocalProcedurePrefix(context, starts, 0, end, true);
   const action = located?.synsem.valence.instructionActions?.[0];
   const definition = action && frameActionDefinition(action, context.options);
   if (!located || !action || !definition?.procedural || definition.definesDose ||
       located.span.end >= end || located.synsem.head.dose || located.synsem.head.schedule ||
       action.polarity || action.modality || action.args.length !== 1 ||
-      action.args[0].role !== AdviceArgumentRole.Site || !action.args[0].coding) return;
+      action.args[0].role !== AdviceArgumentRole.Site || !(action.args[0].coding || action.args[0].conceptId)) return;
   const need = sole(starts[located.span.end], sign => sign.span.end === end && completeIndication(sign));
   const manner = completeIndicationManner(need?.synsem.valence.prn);
   const selected = need && manner && registeredNativeDaughter(UNIFY_ADJACENT, context, located, need);
@@ -26300,6 +26369,10 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     attachedAnnexes.set(preceding, annex);
     return true;
   }, undefined, prefix => ownsOpaqueRelationPrefix(prefix) || ownsOpaqueTimedWarningPrefix(context, starts, prefix, qualifiedSignedPrograms, localSignedPlan));
+  if (cuts?.length === 1 && context.clinicalCache.prnLookahead?.byStart.size) {
+    const selected = measuredWithProcedureNeed(context, starts, cuts[0]);
+    if (selected) return selected;
+  }
   // A measured head alone does not establish the extent of a phase.
   // For a series of independently guarded doses, require the actual
   // predicate daughter at each Amount before proposing this product.
