@@ -26722,6 +26722,21 @@ function guardedRepeatCourseWithLocalProcedure(context: HpsgClauseContext, start
   return result;
 }
 
+/** Complete only the originally selected preparation and its own cadence. */
+function selectedPreparationProhibition(context: HpsgClauseContext, starts: LexicalBoundaries,
+  source: HpsgSign, end: number) {
+  const action = source.synsem.valence.instructionActions?.[0];
+  if (!action || action.polarity !== AdvicePolarity.Negate ||
+      action.predicate.semanticClass !== "prepare" && action.predicate.semanticClass !== "prepare_device") return;
+  const warning = source.selectedScheduleDaughters?.length ? completedSignedInteriorSchedule(context, starts, source) : source;
+  if (!warning || !independentPreparationWarning(warning) || warning.span.end > end) return;
+  const trailing = sole(starts[warning.span.end], sign =>
+    sign.span.end <= end && signedLocalCadenceSource(context, sign));
+  if (!trailing) return warning;
+  const selected = registeredNativeDaughter(UNIFY_ADJACENT, context, warning, trailing);
+  if (selected && independentPreparationWarning(selected)) return selected;
+}
+
 /** The measured Clock group and independently closed signed preparation
  * both have original daughters. The original shared prohibition does not
  * open an executable arm. */
@@ -26734,18 +26749,9 @@ function selectedSignedPreparationAlternative(context: HpsgClauseContext, starts
   const exactClock = (sign: HpsgSign) => sign.type === "schedule-sign" &&
     sign.synsem.head.schedule?.timeOfDay?.length === 1 && sign.synsem.valence.temporal?.clocks?.length === 1;
   for (const { sign: source } of starts[start] ?? []) {
-    const opening = source?.synsem.valence.instructionActions?.[0];
-    if (!source || !opening || opening.polarity !== AdvicePolarity.Negate ||
-        opening.predicate.semanticClass !== "prepare" && opening.predicate.semanticClass !== "prepare_device" ||
-        source.span.end + 3 >= end) continue;
-    let warning = source.selectedScheduleDaughters?.length ? completedSignedInteriorSchedule(context, starts, source) : source;
-    if (!warning || !independentPreparationWarning(warning)) continue;
-    const trailing = sole(starts[warning.span.end], s => s.span.end < end && signedLocalCadenceSource(context, s));
-    if (trailing) {
-      const selected = A(warning, trailing);
-      if (!selected || !independentPreparationWarning(selected)) continue;
-      warning = selected;
-    }
+    if (!source || source.span.end + 3 >= end) continue;
+    const warning = selectedPreparationProhibition(context, starts, source, end - 1);
+    if (!warning) continue;
     const mark = sole(starts[warning.span.end], s => s.type === "connector-sign" && s.span.end < end &&
       (terminalDelimiter(s) || !!s.synsem.cont.coordinationMarker?.sourceRange && !s.synsem.cont.coordinationMarker.implicit));
     if (!mark) continue;
@@ -26850,6 +26856,62 @@ function groundedSignedPreparationAlternatives(context: HpsgClauseContext, start
     frame => frame.polarity === AdvicePolarity.Negate &&
       (frame.predicate.semanticClass === "prepare" || frame.predicate.semanticClass === "prepare_device")));
   if (!leftSource) return;
+  function foldSigned(programs: HpsgSign[], markers: HpsgSign[]) {
+    const prior = groundedSignedSentences.get(context), proof = new Map(prior);
+    for (const program of programs) proof.set(program.span.start, {
+      end: program.tokens[program.tokens.length - 1].sourceEnd,
+      independentScope: sign => sign === program
+    });
+    groundedSignedSentences.set(context, proof);
+    try {
+      return foldGroundedSentencePrograms(context, programs, markers, true, terminal);
+    } finally {
+      if (prior) groundedSignedSentences.set(context, prior);
+      else groundedSignedSentences.delete(context);
+    }
+  }
+  // Separately signed Actions are already complete warnings, not a
+  // serialized open OR, even when the renderer uses semicolons. Ask the
+  // same original independent composition to retain those exact operands.
+  function independentlySignedRun() {
+    const markers = authoredSentenceDelimiters(context, starts, false, true, "implicit");
+    if (!markers?.length) return;
+    const programs: HpsgSign[] = [];
+    let start = 0, sawPreparation = false;
+    let ordered: ReturnType<typeof orderedRightOperands<HpsgClauseContext>> | undefined;
+    for (let i = 0; i <= markers.length; ++i) {
+      const stop = markers[i]?.span.start ?? end;
+      let preparation: HpsgSign | undefined;
+      for (const { sign: source } of starts[start] ?? []) {
+        if (!source || source.span.end > stop) continue;
+        const warning = selectedPreparationProhibition(context, starts, source, stop);
+        if (warning?.span.end !== stop) continue;
+        if (preparation && !equalSynsemMeaning(preparation.synsem, warning.synsem)) return;
+        preparation ??= warning;
+      }
+      const body = preparation ?? sole(starts[start], sign => sign.span.end === stop &&
+        independentInstructionHead(sign, true) && completeExplicitProhibition(sign) !== undefined) ??
+        closedIndependentDirective(context, starts, start, stop,
+          () => ordered ??= orderedRightOperands(UNIFY_ADJACENT, context, "port"), undefined, true);
+      const { head, valence } = body?.synsem ?? {};
+      const action = valence?.instructionActions?.[0];
+      if (!body || !head || !action || valence?.instructionActions?.length !== 1 ||
+          body.span.start !== start || body.span.end !== stop ||
+          body.consumedTokenIndices.length !== stop - start || body.warnings?.length ||
+          head.route || head.dose || head.schedule ||
+          !action.args.some(isCadenceArgument) || !preparation &&
+            !action.args.some(arg => arg.role === AdviceArgumentRole.Amount && !!arg.quantity?.unit) ||
+          !closedSignedSentenceMember(body.synsem, { start: body.tokens[0].sourceStart,
+            end: body.tokens[body.tokens.length - 1].sourceEnd }, context, markers[i - 1])) return;
+      sawPreparation ||= !!preparation;
+      programs.push(body);
+      start = markers[i]?.span.end ?? end;
+    }
+    if (sawPreparation) return foldSigned(programs, markers);
+  }
+  const standalone = independentlySignedRun();
+  if (standalone) return standalone;
+
   const markers = authoredSentenceDelimiters(context, starts, false, true) ?? [];
   if (!markers.length) return;
   const serialized = new Set<HpsgSign>();
@@ -26868,8 +26930,8 @@ function groundedSignedPreparationAlternatives(context: HpsgClauseContext, start
     }
     const after = markers[i + 1];
     if (!after) return;
-    // The ordinary marked warning may internally consume an authored
-    // separator. That separator is not the independent treatment edge.
+    // An ordinary marked warning may consume its own delimiter.
+    // That delimiter cannot also start a new treatment member.
     const sign = selectedSignedPreparationAlternative(context, starts, from, after.span.start);
     if (!independentWarnings(sign)) return;
     serialized.add(sign);
@@ -26992,6 +27054,15 @@ function groundedSignedPreparationAlternatives(context: HpsgClauseContext, start
   }
   const reviewed = foldReviewAdjuncts();
   if (reviewed) return reviewed;
+
+  // The original outer join may keep a complete signed program
+  // independent even when no measured administration follows it.
+  if (programs.length > 1 && programs.every(program =>
+      (program.type === "coordination-phrase" || serialized.has(program)) &&
+      !program.synsem.head.dose && !program.synsem.head.schedule)) {
+    const complete = foldSigned(programs, exterior);
+    if (complete) return complete;
+  }
   return foldGroundedSentencePrograms(context, programs, exterior, true, terminal);
 }
 

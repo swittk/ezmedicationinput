@@ -152,3 +152,46 @@ it.each([["en", 2], ["th", 2], ["en", 8], ["th", 8]] as const)(
         { locale, realizationMode: "normalized" }), { locale });
     }
   });
+
+it.each([["en", 2], ["th", 2], ["en", 8], ["th", 8]] as const)(
+  "does not turn %s repeated signed preparation into a dose without a measured regimen (count %i)",
+  (locale, count) => {
+    const text = Array.from({ length: count }, (_, i) => locale === "th"
+      ? "ห้ามผสมยา " + (i + 1) + " ซอง วันละ 2 ครั้ง ในน้ำ หรือ รับประทานยา " +
+        (i + 5) + " มิลลิลิตร ทางปาก วันละครั้ง."
+      : "Do not mix " + (i + 1) + (i ? " sachets" : " sachet") +
+        " twice daily in water or take " + (i + 5) + " mL orally daily.").join(" ");
+    let parsed = parseSig(text, { locale });
+    for (let generation = 0; generation < 3; generation++) {
+      expect(parsed.meta.leftoverText).toBeFalsy();
+      for (const dosage of views(parsed)) {
+        const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+        const graphs = rows.flatMap(row => row.syntax?.instructionGraph ?? []);
+        const actions = graphs.flatMap(graph => graph.actions);
+        expect(actions.map(a => [a.predicate.lemma, a.polarity])).toEqual(
+          Array.from({ length: count }, () => [["mix", "negate"], ["take", "negate"]]).flat());
+        for (let i = 0; i < count; i++) {
+          expect(actions[2 * i].args).toEqual(expect.arrayContaining([
+            expect.objectContaining({ role: "theme", quantity: { value: i + 1, unit: "sachet" } }),
+            expect.objectContaining({ role: "time", normalized: "BID" }),
+            expect.objectContaining({ coding: expect.objectContaining({ code: "11713004" }) })
+          ]));
+          expect(actions[2 * i + 1].args).toEqual(expect.arrayContaining([
+            expect.objectContaining({ role: "amount", quantity: { value: i + 5, unit: "mL" } }),
+            expect.objectContaining({ role: "time", normalized: "QD" }),
+            expect.objectContaining({ role: "object", coding: expect.objectContaining({ code: "26643006" }) })
+          ]));
+        }
+        if (!generation)
+          expect(graphs.flatMap(graph => graph.connectorSpans ?? [])
+            .filter(marker => marker.coordination === "disjunction")).toHaveLength(count);
+        expect(rows.every(row => !row.amounts?.length && !row.method && !row.schedule)).toBe(true);
+        expect(nextDueDosesDetailed(dosage, week)).toEqual([]);
+        expect(() => calculateTotalUnits({ ...week, dosage })).toThrow(expect.objectContaining({
+          code: expect.stringMatching(/^(missing-dose|timing-required)$/)
+        }));
+      }
+      if (generation < 2) parsed = parseSig(formatSig(parsed.meta.canonical.course!, "long",
+        { locale, realizationMode: "normalized" }), { locale });
+    }
+  });
