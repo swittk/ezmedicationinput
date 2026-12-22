@@ -155,7 +155,7 @@ import { TokenWordClass } from "../lexer/meaning";
 import { LexKind } from "../lexer/token-types";
 import { isSentenceBoundaryChar } from "../lexer/surface";
 import { containingRanges, exactSourceTokenIndex } from "./source-ranges";
-import { sameWithholdingSource, emptyNegativeWithholding, WithholdingSources } from "./withholding-source";
+import { sameWithholdingSource, selectedWithholdingClockGroup, emptyNegativeWithholding, WithholdingSources } from "./withholding-source";
 import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
 import { type AdviceArgument, AdviceArgumentRole, AdviceForce, type AdviceFrame, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, type TextRange } from "../types";
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
@@ -17183,19 +17183,23 @@ function groundedClockRestrictions(context: HpsgClauseContext, starts: LexicalBo
 
 /** Preserve each independently completed original group across the same
  * registered exterior operation. Position-specific scope stays local. */
-function retainsGroundedPairs(joined: HpsgSign, groups: readonly HpsgSign[], markers: readonly HpsgSign[]) {
+function retainsGroundedGroups(joined: HpsgSign, groups: readonly HpsgSign[], markers: readonly HpsgSign[], pairsOnly: boolean) {
   const result = joined.synsem.cont.utterance;
-  if (!result || result.pending || result.members.length !== groups.length * 2 ||
-      result.links.length !== result.members.length - 1 || markers.length + 1 !== groups.length) return false;
+  if (!result || result.pending || result.links.length !== result.members.length - 1 ||
+      markers.length + 1 !== groups.length) return false;
+  let n = 0;
   for (let i = 0; i < groups.length; i++) {
-    const group = groups[i].synsem.cont.utterance, local = group?.links[0], n = 2 * i;
-    const inside = result.links[n];
-    if (!group || group.pending || group.members.length !== 2 || group.links.length !== 1 || !local ||
-        inside.kind !== local.kind || inside.implicit !== local.implicit || inside.phaseBoundary !== local.phaseBoundary ||
-        inside.from !== n || inside.to !== n + 1 || !equalStructuredValues(inside.sourceRange, local.sourceRange)) return false;
-    for (let j = 0; j < 2; j++) {
+    const group = groups[i].synsem.cont.utterance, width = group?.members.length ?? 0;
+    if (!group || group.pending || !width || pairsOnly && width !== 2 || group.links.length !== width - 1 ||
+        n + width > result.members.length) return false;
+    for (let j = 0; j < width; j++) {
       const original = group.members[j], actual = result.members[n + j];
       if (actual.synsem !== original.synsem || !equalStructuredValues(actual.sourceRange, original.sourceRange)) return false;
+      if (j) {
+        const local = group.links[j - 1], inside = result.links[n + j - 1];
+        if (inside.kind !== local.kind || inside.implicit !== local.implicit || inside.phaseBoundary !== local.phaseBoundary ||
+            inside.from !== n + j - 1 || inside.to !== n + j || !equalStructuredValues(inside.sourceRange, local.sourceRange)) return false;
+      }
     }
     if (i) {
       const mark = markers[i - 1], link = result.links[n - 1];
@@ -17203,8 +17207,9 @@ function retainsGroundedPairs(joined: HpsgSign, groups: readonly HpsgSign[], mar
           link.sourceRange.start !== mark.tokens[0].sourceStart ||
           link.sourceRange.end !== mark.tokens[mark.tokens.length - 1].sourceEnd) return false;
     }
+    n += width;
   }
-  return true;
+  return n === result.members.length;
 }
 
 /** A clock restriction can own a final Calendar daughter after the
@@ -17247,6 +17252,23 @@ function selectedStandingNominalHold(sign: HpsgSign): WithholdingTargetSource | 
   return hold;
 }
 
+/** The lexical Action has already selected a complete exact Clock
+ * conjunction as its Object. Only its own detached Calendar remains. */
+function selectedStandingClockGroup(sign: HpsgSign): WithholdingTargetSource | undefined {
+  const { instructionActions, instructionWithholding } = sign.synsem.valence;
+  const action = instructionActions?.length === 1 ? instructionActions[0] : undefined;
+  const hold = instructionWithholding?.length === 1 ? instructionWithholding[0] : undefined;
+  const positions = hold && selectedWithholdingClockGroup(hold.target);
+  const object = action?.args[0];
+  if (!hold || !action || action.polarity || action.modality || hold.adviceOnly || hold.requiresNegation ||
+      hold.frame.predicate.semanticClass !== "withhold-administration" ||
+      selectedActionOrigin(hold.frame) !== selectedActionOrigin(action) ||
+      !positions ||
+      object?.role !== AdviceArgumentRole.Object ||
+      object.span?.end !== sign.tokens[sign.tokens.length - 1]?.sourceEnd) return;
+  return hold;
+}
+
 function localStandingWindow(context: HpsgClauseContext, starts: LexicalBoundaries, start: number,
   marker: HpsgSign, end: number): HpsgSign | undefined {
   const method = sole(starts[start], s => s.type === "method-sign");
@@ -17269,24 +17291,31 @@ function localStandingWindow(context: HpsgClauseContext, starts: LexicalBoundari
     const marked = local && registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, marker, local);
     const result = marked && registeredNativeDaughter(UTTERANCE_RULE, context, host!, marked);
     const members = result?.synsem.cont.utterance?.members;
-    if (!result || members?.length !== 2 || result.span.start !== start || result.span.end !== end ||
+    const aggregate = selectedWithholdingClockGroup(selection.target);
+    if (!result || !members?.length || !aggregate && members.length !== 2 || result.span.start !== start || result.span.end !== end ||
         result.consumedTokenIndices.length !== end - start) return true;
     const actualWarning = selectedActionOrigin(selection.frame);
     const calendarRange = { start: calendar.tokens[0].sourceStart, end: calendar.tokens[calendar.tokens.length - 1].sourceEnd };
-    let restricted = 0;
-    for (let i = 0; i < members.length; i++) {
-      const value = members[i].synsem, chosen = value.head.schedule?.timeOfDay;
-      const exclusion = value.cont.clinicalAdjunct?.excludedWeekdays;
-      if (chosen?.length !== 1 || chosen[0] !== clocks![i] || value.head.dose?.actionBinding?.argument !== amount!.argument) return true;
+    let restricted = 0, clock = 0;
+    for (const { synsem: value } of members) {
+      const chosen = value.head.schedule?.timeOfDay, exclusion = value.cont.clinicalAdjunct?.excludedWeekdays;
+      if (!chosen?.length || !aggregate && chosen.length !== 1 ||
+          value.head.dose?.actionBinding?.argument !== amount!.argument) return true;
+      for (const time of chosen) {
+        if (time !== clocks![clock++]) return true;
+        if (aggregate && !aggregate.some(position => targetSelectsClock(position, time))) return true;
+      }
       if (!exclusion?.length) continue;
       if (!equalStructuredValues(exclusion, days) || !value.valence.instructionActions?.some(a =>
             selectedActionOrigin(a) === actualWarning) || !value.valence.temporal?.constraints?.some(c =>
             c.owner && selectedActionOrigin(c.owner) === actualWarning &&
             equalStructuredValues(c.sourceRange, calendarRange) &&
             equalStructuredValues(c.value.dayOfWeek, days))) return true;
-      restricted++;
+      restricted += chosen.length;
     }
-    if (restricted !== 1 || !groundedSentenceRegion(context, starts, start, end, true, true, true, true,
+    if (clock !== clocks!.length || restricted !== (aggregate ? clocks!.length : 1) ||
+        aggregate?.some(position => !clocks!.some(time => targetSelectsClock(position, time))) ||
+        !groundedSentenceRegion(context, starts, start, end, true, true, true, true,
       undefined, undefined, undefined, undefined, undefined, undefined, undefined,
       { sign: result, receives: selectedLocalConnectives(result), boundHold: selection })) return true;
     if (proof && !equalSynsemMeaning(proof.synsem, result.synsem)) return false;
@@ -17298,7 +17327,7 @@ function localStandingWindow(context: HpsgClauseContext, starts: LexicalBoundari
     const slot = slots?.length === 1 ? slots[0] : undefined;
     if (!warning || !slot || slot.span.end !== end || slot.span.start !== warning.span.end) continue;
     const selection = selectedWindowCalendarDaughter(warning, slot) ? warning.synsem.valence.instructionWithholding![0] :
-      selectedStandingNominalHold(warning);
+      selectedStandingNominalHold(warning) ?? selectedStandingClockGroup(warning);
     if (!selection) continue;
     const calendar = governedWeekdayOperand(context, starts, slot.span.start, end, UNIFY_ADJACENT);
     if (calendar && equalStructuredValues(calendar.consumedTokenIndices, slot.tokenIndices) &&
@@ -17335,7 +17364,7 @@ function groundedStandingWindows(context: HpsgClauseContext, starts: LexicalBoun
     start = edge.span.end;
   }
   const root = joinIndependentOperands(groups.slice(), (left, i, right) => joinMeasuredChoice(context, left, exterior[i - 1], right));
-  if (!root || !retainsGroundedPairs(root, groups, exterior)) return;
+  if (!root || !retainsGroundedGroups(root, groups, exterior, false)) return;
   if (!terminal) return root;
   const finished = registeredNativeDaughter(UTTERANCE_RULE, context, root, terminal);
   if (finished && closedRoot(finished, context.limit) &&
@@ -17731,7 +17760,7 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
     }
   }
   if (joined && enclosedProducts && (enclosedProducts !== groups.length ||
-      !retainsGroundedPairs(joined, groups, markers))) return;
+      !retainsGroundedGroups(joined, groups, markers, true))) return;
   if (joined && (referred || selectedCalendar)) {
     const result = joined.synsem.cont.utterance;
     if (!result || result.pending || result.members.length !== groups.length * 2 ||

@@ -109,3 +109,40 @@ it.each([true, false])("uses the registered medication target and not a physical
     expect(calculateTotalUnits({ ...query, dosage: view })).toMatchObject({ totalUnits: withhold ? 13 : 14, unit: "tab" });
   }
 });
+
+it("keeps both selected clock positions and each independent warning on its own measured program", () => {
+  const source = rows.map(({ amount, weekday }) =>
+    "Take " + amount + " tablets at 08:00 and 20:00 daily for 7 days. Hold 08:00 and 20:00 on " + weekday)
+    .join(". ") + ".";
+  const parsed = parseSig(source, { locale: "en" });
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const view of persistence(parsed)) {
+    const all = importCanonicalCourse(view).stages[0].administrations;
+    const due = nextDueDosesDetailed(view, query);
+    for (const { amount, omitted, weekday } of rows) {
+      const local = all.filter(row => row.amounts?.[0].quantity?.value === amount);
+      const clocks: string[] = [], origins = new Map<number, string>();
+      for (const row of local) {
+        for (const clock of row.schedule?.recurrence?.clocks ?? []) clocks.push(clock);
+        for (const action of row.syntax?.instructionGraph?.actions ?? []) origins.set(action.span.start, action.sourceText);
+      }
+      expect(clocks).toEqual(["08:00:00", "20:00:00"]);
+      expect([...origins.values()]).toEqual(["Hold 08:00 and 20:00 on " + weekday]);
+      const times = due.filter(dose => dose.administration.amounts?.[0].quantity?.value === amount)
+        .map(dose => new Date(dose.time).toISOString());
+      expect(times).toHaveLength(12);
+      expect(times.filter(time => time.startsWith(omitted))).toEqual([]);
+    }
+    expect(calculateTotalUnits({ ...query, dosage: view })).toMatchObject({ totalUnits: 120, unit: "tab" });
+  }
+});
+
+it.each(["Hold 08:00 or 20:00 on Monday", "Hold 08:00 and 21:00 on Monday"])(
+  "does not replace an unchosen or unmatched clock with another position: %s", warning => {
+    const parsed = parseSig("Take 1 tablet at 08:00 and 20:00 daily for 7 days. " + warning + ".");
+    for (const view of persistence(parsed)) {
+      const times = nextDueDosesDetailed(view, query).map(dose => new Date(dose.time).toISOString());
+      expect(times).toContain("2027-01-04T20:00:00.000Z");
+      expect(times).not.toContain("2027-01-04T21:00:00.000Z");
+    }
+  });

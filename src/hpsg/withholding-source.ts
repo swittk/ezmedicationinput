@@ -62,6 +62,18 @@ export function emptyNegativeWithholding(target: HpsgInstructionWithholdingDaugh
 }
 
 type Target = NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]>;
+/** The original withholding Object selected each exact Clock in one
+ * conjunction. A daypart, pending argument or independently targeted
+ * amount is not this closed point group. */
+export function selectedWithholdingClockGroup(target: Target): readonly Target[] | undefined {
+  const members = target.members;
+  if (!members || members.length < 2 || target.dose || target.site || target.condition ||
+      target.hasUnconsumedSource || target.allocationUnresolved || target.durationBounded) return;
+  for (const member of members) if (member.timeOfDay?.length !== 1 ||
+      !equalStructuredValues(member, { timeOfDay: member.timeOfDay })) return;
+  return members;
+}
+
 interface Occurrence {
   positions?: number[];
   cadence?: AdviceArgument;
