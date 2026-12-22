@@ -29494,6 +29494,50 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
     return marker ? joinMarkedProcedure(context, left, marker, right) :
       registeredNativeDaughter(UNIFY_ADJACENT, context, left, right);
   });
+  /** The later Method has no Amount. It may own its named Time and its
+   * actual named Theme; the preceding care must not stand in for a dose. */
+  function witnessedUnmeasuredCarePosition(start: number, end: number) {
+    let selected: HpsgSign | undefined;
+    for (const { sign: method } of starts[start] ?? []) {
+      if (!method) continue;
+      const lexical = method.synsem.head.method, reference = lexical?.doseReference;
+      const bare = selectedBareMethodTime(method);
+      const owner = method.synsem.valence.instructionActions?.[0];
+      const referenceArgument = reference?.argument;
+      const point = bare?.argument ?? (reference && !reference.unit && owner && owner === reference.frame &&
+        lexical?.supportVerb && selectedActionOwnsMethod(owner, lexical) &&
+        !owner.polarity && !owner.modality && owner.args.length === 2 &&
+        referenceArgument?.role === AdviceArgumentRole.Theme && !referenceArgument.quantity &&
+        referenceArgument.span?.end === method.tokens[method.tokens.length - 1].sourceEnd
+        ? owner.args.find(arg => arg !== referenceArgument && arg.role === AdviceArgumentRole.Time) : undefined);
+      const anchor = point && argumentEventTiming(point);
+      if (!owner || !point || !anchor || !point.span) continue;
+      const stop = exactSourceTokenIndex(context.tokens, "ends", point.span.end) + 1;
+      if (stop <= method.span.end || stop !== end) continue;
+      for (const { sign: time } of starts[method.span.end] ?? []) {
+        if (!time || time.span.end !== stop || time.synsem.head.schedule?.when?.length !== 1 ||
+            time.synsem.head.schedule.when[0] !== anchor) continue;
+        const source = directUnownedEventSelection(time);
+        const selectedTime = source?.timing?.arguments;
+        const argument = selectedTime?.length === 1 ? selectedTime[0] : undefined;
+        const anchorLeaf = time.synsem.valence.temporal?.eventAnchors;
+        if (argument ? !argument.span || argument.role !== AdviceArgumentRole.Time ||
+            argument.relation !== point.relation || argument.span.start !== point.span.start || argument.span.end !== point.span.end :
+            time.type !== "schedule-sign" || anchorLeaf?.length !== 1 || !anchorLeaf[0].bare || point.relation ||
+            anchorLeaf[0].event !== anchor || !equalStructuredValues(anchorLeaf[0].sourceRange, point.span)) continue;
+        const local = registeredNativeDaughter(UNIFY_ADJACENT, context, method, time);
+        const current = local?.synsem.valence.instructionActions?.[0];
+        if (!local || local.synsem.head.dose || local.synsem.head.method !== lexical ||
+            !current || !selectedActionDescendsFrom(current, owner) || !selectedDirectiveClosure(local).closed ||
+            local.consumedTokenIndices.length !== stop - start ||
+            local.synsem.valence.instructionActions?.length !== 1 ||
+            local.synsem.head.schedule?.when?.length !== 1 || local.synsem.head.schedule.when[0] !== anchor) continue;
+        if (selected && !equalSynsemMeaning(selected.synsem, local.synsem)) return;
+        selected = local;
+      }
+    }
+    return selected;
+  }
   const directionalPreparers = new WeakSet<HpsgSign>();
   const linkedLocatedMaterials = new WeakSet<HpsgSign>();
   let terminalCare: { body: HpsgSign; recipient: HpsgSign } | undefined;
@@ -29629,9 +29673,11 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
       const prefix = local(leaves.slice(), 0);
       const terminal = sole(starts[limit - 1], mark => terminalDelimiter(mark) && mark.span.end === limit);
       const end = terminal?.span.start ?? limit;
-      const recipient = witnessedCadencedProcedureRecipient(context, starts, from, end, true);
+      const measured = witnessedCadencedProcedureRecipient(context, starts, from, end, true);
+      const direction = measured ? undefined : witnessedUnmeasuredCarePosition(from, end);
+      const recipient = measured ?? direction;
       const binding = recipient?.synsem.head.dose?.actionBinding;
-      if (prefix && recipient && binding && !binding.preparation && recipient.span.start === from &&
+      if (prefix && recipient && (binding && !binding.preparation || direction) && recipient.span.start === from &&
           recipient.span.end === end && recipient.synsem.head.schedule &&
           recipient.synsem.valence.instructionActions?.length === 1 &&
           recipient.synsem.head.method?.headClass === "administration") {
@@ -29643,11 +29689,14 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
           joined = owned && registeredNativeDaughter(UNIFY_ADJACENT, context, owned, recipient);
         }
         const target = joined?.synsem.head, original = recipient.synsem.head;
-        if (joined && target && target.dose?.actionBinding === binding &&
+        if (joined && target && (binding ? target.dose?.actionBinding === binding : !target.dose) &&
             target.method === original.method &&
             equalStructuredValues(target.route, original.route) &&
             equalStructuredValues(target.schedule, original.schedule) &&
-            equalStructuredValues(joined.synsem.valence.site, recipient.synsem.valence.site) &&
+            (equalStructuredValues(joined.synsem.valence.site, recipient.synsem.valence.site) ||
+              direction && !recipient.synsem.valence.site &&
+                joined.synsem.valence.site?.attachmentClass === "procedure" &&
+                equalStructuredValues(joined.synsem.valence.site, prefix.synsem.valence.site)) &&
             joined.synsem.valence.prn === recipient.synsem.valence.prn &&
             selectedDirectiveClosure(joined).closed) {
           terminalCare = { body: joined, recipient };
@@ -29725,6 +29774,8 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
   // of its sentence. A separate such sentence takes the registered Utterance
   // delimiter, not an action-level Then selecting another medication's Method.
   if (terminalCare && measured === terminalCare.recipient) root = terminalCare.body;
+  else if (terminalCare && !measured && !terminalCare.recipient.synsem.head.dose && leaves.length === 3)
+    root = terminalCare.body;
   else if (independentMeasure && measured) {
     const marked = registeredNativeDaughter(UTTERANCE_RULE, context, independentMeasure.marker, measured);
     root = marked && registeredNativeDaughter(UTTERANCE_RULE, context, independentMeasure.prefix, marked);
