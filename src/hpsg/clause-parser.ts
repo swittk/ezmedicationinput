@@ -1,7 +1,7 @@
 import { recordSoleOpaqueBoundary } from "./instruction-occurrences";
 import { observePositionedCourseInventory, positionedCourseDaughters } from "./positioned-course-receipt";
 import { targetSelectsClock } from "../timing-summary";
-import { isClockTimeArgument } from "../action-complements";
+import { isClockTimeArgument, selectedActionSiteRelation } from "../action-complements";
 import {
   occlusiveTechniqueLink, occlusiveTechniqueOperands, selectedOcclusiveCover, type OcclusiveSourceWitness
 } from "./administration-technique";
@@ -27592,6 +27592,77 @@ function closedScheduledManner(context: HpsgClauseContext, starts: LexicalBounda
   return last ? registeredNativeDaughter(UTTERANCE_RULE, context, current, last) : current;
 }
 
+/** A completed nonfinite Activity must select its own original product.
+ * An Amount, Clock or another administration after Before is not that product. */
+function procedureWithGovernedProduct(context: HpsgClauseContext, starts: LexicalBoundaries,
+  first: HpsgSign, action: AdviceFrame) {
+  const duration = action.args[0];
+  if (action.args.length > 2 || duration?.role !== AdviceArgumentRole.Duration ||
+      !duration.quantity || !duration.span || duration.relation ||
+      frameActionDefinition(action, context.options)?.argumentParser !== "duration-activity") return;
+  const at = exactSourceTokenIndex(context.tokens, "ends", duration.span.end) + 1;
+  const governor = sole(starts[at], s => s.type === "event-head-sign" && s.synsem.cont.eventSyntax?.kind === "head" &&
+    s.synsem.cont.eventSyntax.heads.length === 1 &&
+    (s.synsem.cont.eventSyntax.heads[0].relation === AdviceRelation.Before ||
+      s.synsem.cont.eventSyntax.heads[0].relation === AdviceRelation.After));
+  if (!governor) return;
+  const activity = sole(starts[governor.span.end], s => s.synsem.cont.eventSyntax?.kind === "nominal" &&
+    s.synsem.cont.eventSyntax.nominal.kind === "activity" &&
+    s.synsem.cont.eventSyntax.nominal.argument?.role === AdviceArgumentRole.Activity);
+  if (!activity) return;
+  const product = sole(starts[activity.span.end], s => {
+    const noun = s.synsem.cont.eventSyntax;
+    return noun?.kind === "nominal" && (noun.nominal.argument?.role === AdviceArgumentRole.Object ||
+      noun.nominal.argument?.role === AdviceArgumentRole.Theme);
+  });
+  if (!product || product.span.end !== context.limit && !alignedSequenceLink(starts, product.span.end) &&
+      !sole(starts[product.span.end], s => terminalDelimiter(s) && s.span.end === context.limit)) return;
+  const nominal = registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, activity, product);
+  const phrase = nominal && registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, governor, nominal);
+  const member = phrase && directUnownedEventDaughter(phrase)?.daughter;
+  if (!phrase || member?.nominal.kind !== "activity" ||
+      !member.nominal.argument?.span || member.nominal.argument.span.end !== context.tokens[product.span.end - 1].sourceEnd) return;
+  const head = sole(starts[first.span.start], s => s.type === "instruction-sign" &&
+    s.synsem.valence.instructionActions?.length === 1 && s.synsem.valence.instructionActions[0] === action &&
+    s.span.end < at);
+  const measure = head && sole(starts[head.span.end], s => s.type === "procedure-duration-sign" && s.span.end === at);
+  const timed = head && measure && registeredNativeDaughter(UNIFY_ADJACENT, context, head, measure);
+  const result = timed && registeredNativeDaughter(UNIFY_ADJACENT, context, timed, phrase);
+  if (!result || result.synsem.head.dose || result.synsem.head.schedule) return;
+  const frame = result.synsem.valence.instructionActions?.[0], governed = frame?.args[1];
+  if (!frame || selectedActionOrigin(frame) !== selectedActionOrigin(action) || frame.args.length !== 2 ||
+      !equalStructuredValues(frame.args[0], duration) || governed?.role !== AdviceArgumentRole.Activity ||
+      governed.relation !== member.relation || !equalStructuredValues(governed.span, member.nominal.argument.span) ||
+      !selectedDirectiveClosure(result).closed) return;
+  return result;
+}
+
+/** The following Method owns its actual anatomical target and one complete
+ * registered timing constituent. Separate temporal positions cannot become
+ * two administrations merely by being adjacent to a procedure. */
+function selectedProcedureMedication(context: HpsgClauseContext, starts: LexicalBoundaries,
+  measured: HpsgSign, owner: AdviceFrame, end: number) {
+  let body = measured;
+  if (selectedActionSiteRelation(owner) || owner.args.some(argument => argument.role === AdviceArgumentRole.Site)) {
+    const site = sole(starts[measured.span.end], s => s.type === "site-sign" && !!s.synsem.valence.site &&
+      owner.args.some(argument => boundProcedureSiteArgument(argument, s.synsem.valence.site!)));
+    const located = site && registeredNativeDaughter(UNIFY_ADJACENT, context, measured, site);
+    if (!located || !located.synsem.valence.site) return;
+    body = located;
+  }
+  if (body.span.end === end) return body;
+  let selected: HpsgSign | undefined, competing = false;
+  localScheduleDaughters(context, starts, body.span.end, end, time => {
+    if (time.span.end !== end) return false;
+    const full = registeredNativeDaughter(UNIFY_ADJACENT, context, body, time);
+    if (!full || full.warnings?.length) return false;
+    if (selected && !equalSynsemMeaning(selected.synsem, full.synsem)) return competing = true;
+    if (!selected || selected.score < full.score) selected = full;
+    return false;
+  });
+  return competing ? undefined : selected;
+}
+
 /** A closed unmeasured procedure can select its own local
  * recurrence. Close this adjunct before an overt link reaches a different
  * measured head. The original productions decide whether the procedure
@@ -27614,13 +27685,19 @@ function procedureCadenceBeforeDose(context: HpsgClauseContext, starts: LexicalB
   const cadence = sole(starts[first.span.end], s => s.type === "schedule-sign" && !!procedureRecurrence(s.synsem));
   const need = guard ? undefined : sole(starts[cadence?.span.end ?? first.span.end], completeIndication);
   const localNeed = completeIndicationManner(need?.synsem.valence.prn);
-  const edge = sole(starts[need?.span.end ?? cadence?.span.end ?? first.span.end], s => s.type === "connector-sign" &&
+  const governed = !guard && !cadence && !need ? procedureWithGovernedProduct(context, starts, first, action) : undefined;
+  if (governed) {
+    if (governed.span.end === context.limit) return governed;
+    const last = sole(starts[governed.span.end], s => terminalDelimiter(s) && s.span.end === context.limit);
+    if (last) return registeredNativeDaughter(UTTERANCE_RULE, context, governed, last);
+  }
+  const edge = sole(starts[need?.span.end ?? cadence?.span.end ?? governed?.span.end ?? first.span.end], s => s.type === "connector-sign" &&
     (choiceMarker(s) || s.synsem.cont.instructionRelationMarkers?.length === 1 &&
       s.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then &&
       !s.synsem.cont.instructionRelationMarkers[0].implicit));
-  if (!edge || !cadence && !localNeed || need && !localNeed || selectedActionDoseArgument(action)) return;
+  if (!edge || !cadence && !localNeed && !governed || need && !localNeed || selectedActionDoseArgument(action)) return;
   const alternative = choiceMarker(edge);
-  if (alternative ? guard || need || !durationProcedure(first.synsem) : !frameActionDefinition(action, context.options)?.procedural) return;
+  if (alternative ? guard || need || governed || !durationProcedure(first.synsem) : !frameActionDefinition(action, context.options)?.procedural) return;
   const owner = independentSuccessor(starts, edge);
   const head = starts[edge.span.end]?.[0]?.sign;
   const amount = owner && selectedMeasure(starts, edge, owner);
@@ -27628,7 +27705,7 @@ function procedureCadenceBeforeDose(context: HpsgClauseContext, starts: LexicalB
   const combine = (a: HpsgSign, b: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, a, b);
   const timed = cadence && combine(first, cadence);
   const local = need ? cadence ? timed && combine(timed, need) :
-    closedNominalProcedureNeed(context, starts, edge.span.start) : timed;
+    closedNominalProcedureNeed(context, starts, edge.span.start) : timed ?? governed;
   const measured = witnessedSentenceAmount(context, head, amount, selectedActionOrigin(owner), false);
   const recurrence = cadence && procedureRecurrence(cadence.synsem);
   if (!local || !measured || cadence && !recurrence) return;
@@ -27637,7 +27714,7 @@ function procedureCadenceBeforeDose(context: HpsgClauseContext, starts: LexicalB
   // A selected Time argument must meet its own Method before the
   // boundary. A free cadence instead modifies the completed sequence.
   const owesTime = !selectedDirectiveClosure(measured).closed;
-  const recipient = owesTime
+  const recipient = governed ? selectedProcedureMedication(context, starts, measured, owner, end) : owesTime
     ? measuredPhaseDomains({ ...context, limit: end }, starts, UTTERANCE_RULE, UNIFY_ADJACENT, edge.span.end)?.product
     : alternative ? completeLocalSchedule(context, starts, measured, end) : measured;
   if (!recipient || recipient.synsem.cont.utterance || recipient.warnings?.length ||
@@ -27648,14 +27725,24 @@ function procedureCadenceBeforeDose(context: HpsgClauseContext, starts: LexicalB
   let result = joined && joined.span.end < end ? completeLocalSchedule(context, starts, joined, end) : joined;
   if (!result || result.span.end !== end || result.warnings?.length || result.consumedTokenIndices.length !== end - start) return;
   const program = result.synsem.cont.utterance;
+  if (governed && (!equalStructuredValues(result.synsem.head.schedule, recipient.synsem.head.schedule) ||
+      !equalStructuredValues(result.synsem.valence.prn, recipient.synsem.valence.prn) ||
+      !equalStructuredValues(result.synsem.cont.clinicalAdjunct, recipient.synsem.cont.clinicalAdjunct) ||
+      !equalStructuredValues(result.synsem.valence.site, recipient.synsem.valence.site) ||
+      !equalStructuredValues(result.synsem.head.route, recipient.synsem.head.route) ||
+      !result.synsem.cont.instructionRelations?.some(link => link.kind === AdviceRelation.Then &&
+        equalStructuredValues(link.sourceRange, edge.synsem.cont.instructionRelationMarkers?.[0]?.sourceRange) &&
+        link.from.action && selectedActionOrigin(link.from.action) === selectedActionOrigin(action) &&
+        link.to.action && selectedActionOrigin(link.to.action) === selectedActionOrigin(owner)))) return;
   if (alternative ? program?.members.length !== 2 || program.pending ||
       program.links[0]?.kind !== "alternative" : !!program) return;
   const prior = program ? program.members[0].synsem : result.synsem;
   const next = program ? program.members[1].synsem : result.synsem;
   const step = prior.valence.instructionActions?.[0];
+  const selected = governed?.synsem.valence.instructionActions?.[0] ?? action;
   if (!step || !selectedActionDescendsFrom(step, local.synsem.valence.instructionActions?.[0] ?? action) ||
       selectedActionOrigin(step) !== selectedActionOrigin(action) ||
-      !action.args.every(arg => step.args.some(a => equalStructuredValues(a, arg))) ||
+      !selected.args.every(arg => step.args.some(a => equalStructuredValues(a, arg))) ||
       recurrence && !step.args.some(a => isCadenceArgument(a) && equalStructuredValues(a.span, recurrence)) ||
       localNeed && !step.args.some(a => ownsProcedureIndication(step, a) && equalStructuredValues(a.span, localNeed.span)) ||
       next.head.dose?.actionBinding?.argument !== measured.synsem.head.dose?.actionBinding?.argument ||
