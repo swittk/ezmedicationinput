@@ -1947,6 +1947,24 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
             head.dose?.unit && (!inner || shared) && s.head.dose.unit === head.dose.unit &&
             sign.span.end === end && i > at)) return;
         if (i === at && member.owner && sameMeasuredInstructionBody(sign, actual, starts, member.owner, eventMother)) continue;
+        // The original lateral nominal and following typed Event can
+        // cover an interior opaque projection together. Neither an
+        // independent Action nor a wider unknown suffix is that view.
+        if (!inputs && unify && i > at && i < end && sign.span.end > end &&
+            relation === "coordination" && !marker?.synsem.cont.coordinationMarker?.implicit &&
+            dose?.synsem.head.dose?.unit && valence.site?.lateralComplement && !valence.site.coding &&
+            sign.type === "instruction-sign" && s.valence.instructions?.length === 1 &&
+            s.valence.instructions[0].attachment === "administration" && !s.valence.instructions[0].frames?.length &&
+            Object.keys(s.valence).length === 1 && !Object.keys(s.head).length &&
+            s.cont.clauseKind === "administration" && Object.keys(s.cont).length === 1 &&
+            !sign.warnings?.length && !sign.selectedScheduleDaughters?.length && !s.nonlocal?.scopeRequirements?.length) {
+          const previous = members[members.length - 1];
+          const prior = previous?.daughters.find(d => d.synsem.valence.site)?.synsem.valence.site;
+          const unit = previous?.daughters.find(d => d.synsem.head.dose)?.synsem.head.dose?.unit;
+          if (prior && unit === dose.synsem.head.dose?.unit && fillLateralSite(valence.site, prior, context.options) &&
+              starts[end]?.some(({ sign: event }) => event && event.span.end >= sign.span.end &&
+                event.synsem.head.schedule?.when?.length === 1 && selectedTimeDaughter(starts, event))) continue;
+        }
         if (sign.span.end > end || sign.warnings?.length || sign.selectedScheduleDaughters?.length ||
             s.nonlocal?.scopeRequirements?.length || s.cont.coordinationMarker || s.cont.eventSyntax?.kind === "connector" ||
             s.cont.guard || s.cont.condition || s.valence.prn && !valence.prn || s.valence.instructionCondition ||
@@ -3146,6 +3164,67 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
         bound = undefined;
       }
     }
+  }
+
+  // The original paired anatomical operand is not a foreign time or
+  // an unresolved outside member merely because its Site needs the
+  // other measured head. Local and common Courses still go through U.
+  const [leftMember, rightMember] = members;
+  const leftSite = leftMember?.daughters.find(d => d.synsem.valence.site)?.synsem.valence.site;
+  const lateralSite = rightMember?.daughters.find(d => d.synsem.valence.site)?.synsem.valence.site;
+  const lateralUnit = leftMember?.daughters.find(d => d.synsem.head.dose)?.synsem.head.dose?.unit;
+  const pairedLateralOperands = !!lexical && !begin && !mixed && members.length === 2 && !!leftMember.owner &&
+    !leftMember.owner.polarity && !leftMember.owner.modality && !rightMember.owner && rightMember.link === "coordination" &&
+    rightMember.marker?.synsem.cont.coordinationMarker?.coordination === "conjunction" &&
+    !rightMember.marker.synsem.cont.coordinationMarker.implicit && !!leftSite?.coding &&
+    !!lateralSite?.lateralComplement && !!lateralUnit &&
+    rightMember.daughters.find(d => d.synsem.head.dose)?.synsem.head.dose?.unit === lateralUnit &&
+    members.every(m => !m.antecedent && !m.prn && !m.openSite && !m.postposed &&
+      !m.accompaniment && m.time?.synsem.head.schedule?.when?.length === 1);
+  function completeLateral(unify: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>) {
+    if (!pairedLateralOperands || !leftSite || !lateralSite) return;
+    const expected = fillLateralSite(lateralSite, leftSite, context.options);
+    if (!expected?.coding) return;
+    const terminal = sole(starts[limit - 1], s => s.span.end === limit && terminalDelimiter(s));
+    const stop = terminal?.span.start ?? limit;
+    const common = end < stop ? closedCourseDurationAt(context, starts, end) : undefined;
+    const domains = members.map(m => m.daughters.find(d => d.synsem.head.schedule?.duration !== undefined));
+    if (end === stop ? domains.some(d => !d) : common?.span.end !== stop || domains.some(Boolean)) return;
+    const operands: HpsgSign[] = [];
+    for (const member of members) {
+      let value: HpsgSign | undefined;
+      for (const daughter of member.daughters) {
+        value = value ? registeredNativeDaughter(unify, context, value, daughter) : daughter;
+        if (!value) return;
+      }
+      if (!value || value.span.end !== member.end || value.consumedTokenIndices.length !== member.end - member.start ||
+          !value.synsem.head.dose || value.synsem.cont.utterance || value.warnings?.length) return;
+      operands.push(value);
+    }
+    const edge = rightMember.marker!, marker = edge.synsem.cont.coordinationMarker!;
+    const marked = registeredNativeDaughter(utterance, context, edge, operands[1]);
+    let result = marked && registeredNativeDaughter(utterance, context, operands[0], marked);
+    if (common && result) result = registeredNativeDaughter(utterance, context, result, common);
+    if (terminal && result) result = registeredNativeDaughter(utterance, context, result, terminal);
+    const u = result?.synsem.cont.utterance;
+    if (!result || result.span.start || result.span.end !== limit || result.consumedTokenIndices.length !== limit ||
+        result.warnings?.length || u?.pending || u?.members.length !== 2 || u.links.length !== 1 ||
+        u.links[0].kind !== "coordination" || u.links[0].condition || u.links[0].implicit ||
+        !equalStructuredValues(u.links[0].sourceRange, marker.sourceRange)) return;
+    for (let i = 0; i < 2; i++) {
+      const member = u.members[i], actual = member.synsem, original = operands[i].synsem;
+      const source = i ? expected : leftSite;
+      const courseDaughter = (common ?? domains[i])?.synsem;
+      const course = courseDaughter?.head.schedule, range = courseDaughter?.valence.temporal?.durations?.[0]?.sourceRange;
+      if (member.choice || !original.head.dose || !realizesAmount(original.head.dose, actual.head.dose) ||
+          !equalStructuredValues(source.coding, actual.valence.site?.coding) ||
+          !equalStructuredValues(source.range, actual.valence.site?.range) ||
+          !equalStructuredValues(original.head.schedule?.when, actual.head.schedule?.when) ||
+          actual.head.schedule?.duration !== course?.duration ||
+          actual.head.schedule?.durationUnit !== course?.durationUnit || !range ||
+          !actual.valence.temporal?.durations?.some(d => d.sourceRange === range)) return;
+    }
+    return result;
   }
 
   const measuredGroup = !mixed && lexical && atClauseEnd(starts, end, limit) &&
@@ -4875,6 +4954,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
   }
   const domain = {
     fullLexicalInterval: !!lexical && !begin && end === limit,
+    pairedLateralOperands,
     witnessedScalarScope: false,
     closedReadings: undefined as HpsgSign[] | undefined,
     completeProduct: undefined as ((inventory: Daughters, unique: (signs: HpsgSign[]) => HpsgSign | undefined,
@@ -4883,6 +4963,8 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       starts.every((row, i) => !row || row.every(({ sign }) => sign && closedMeasurementDaughter(sign, !cells[i]))),
     provisional: undefined as (HpsgChartProvisional & { signs: HpsgSign[]; supplies: typeof supplies }) | undefined,
     complete(unify: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>): HpsgSign | undefined {
+      const lateral = completeLateral(unify, utterance);
+      if (lateral) return lateral;
       if (patientActivities || !closed || attachments && begin !== scopeStart) return;
       // A separately measured group supplies its own Amounts and Times.
       // Its ranking terms are constant across readings of the closed
