@@ -1,5 +1,6 @@
 import {describe,expect,it} from "vitest";
-import {parseSig,formatSig,parseInstructionGraphExtension,importCanonicalCourse,projectCanonicalCourse} from "../src/index";
+import {parseSig,formatSig,parseInstructionGraphExtension,importCanonicalCourse,projectCanonicalCourse,
+  calculateTotalUnits,FhirPeriodUnit,nextDueDosesDetailed,toFhirR5Dosages} from "../src/index";
 const SCT="http://snomed.info/sct";
 const clone=<T>(v:T):T=>JSON.parse(JSON.stringify(v));
 const normal=(wire:Parameters<typeof formatSig>[0],locale="en")=>formatSig(wire,"long",{locale,realizationMode:"normalized"});
@@ -39,16 +40,35 @@ describe("counted medication-situation advice",()=>{
       expect(g!.relations!.filter(r=>r.fromActionIndex!==undefined).map(r=>[r.kind,r.fromActionIndex,r.toActionIndex])).toEqual([]);
     };
     verify(c.instructionGraph);
-    for(const wire of [clone(p.fhir),clone(p.fhirNext)]){
+    const r6=clone(p.fhirNext);
+    const query={from:"2027-01-04T00:00:00Z",orderedAt:"2027-01-04T00:00:00Z",timeZone:"UTC",limit:2};
+    for(const wire of [clone(p.meta.canonical.course!),clone(p.fhir),r6,clone(toFhirR5Dosages(r6))]){
       const en=normal(wire),th=normal(wire,"th");
       expect(en.match(/if you miss/gi)).toHaveLength(1);
       expect(en).not.toMatch(/; then|; If/iu);
       expect(en).toContain("take the most recent missed pill immediately, discard");
       expect(en).toMatch(/and use condoms? for 7 days/);
       expect(th.match(/(?:หาก|ถ้า)ลืม/g)).toHaveLength(1);
-      const projected=projectCanonicalCourse(importCanonicalCourse(wire));
+      const course=importCanonicalCourse(wire);
+      const measured=course.stages.flatMap(stage=>stage.administrations).filter(member=>member.amounts?.length);
+      const due=nextDueDosesDetailed(wire,query);
+      const supply={...query,dosage:wire,durationValue:2,durationUnit:FhirPeriodUnit.Day};
+      if(hasRegimen){
+        expect(measured).toHaveLength(1);
+        expect(measured[0].amounts?.[0].quantity).toMatchObject({value:1,unit:"tab"});
+        expect(measured[0].schedule?.recurrence).toMatchObject({frequency:1,period:1,periodUnit:"d"});
+        expect(due.map(dose=>[dose.time.slice(0,10),dose.administration.amounts?.[0].quantity?.value]))
+          .toEqual([["2027-01-04",1],["2027-01-05",1]]);
+        expect(calculateTotalUnits(supply)).toMatchObject({totalUnits:2,unit:"tab"});
+      }else{
+        expect(measured).toEqual([]);
+        expect(due).toEqual([]);
+        try { expect(calculateTotalUnits(supply).totalUnits).toBe(0); }
+        catch(error) { expect(error).toMatchObject({code:"missing-dose"}); }
+      }
+      const projected=projectCanonicalCourse(course);
       verify(parseInstructionGraphExtension(projected.fhir[0].extension));
-      verify(parseInstructionGraphExtension(projected.fhirNext.step[0].component[0].extension));
+      verify(parseInstructionGraphExtension(projected.fhirNext.step?.[0]?.component[0]?.extension));
     }
   });
   it("retains the standing daily dose when a separate one-pill observation precedes two recovery actions",()=>{
@@ -76,7 +96,7 @@ describe("counted medication-situation advice",()=>{
       const before=JSON.stringify(input), course=importCanonicalCourse(input);
       const graph=course.stages[0].administrations[0].syntax?.instructionGraph;
       expect(graph?.actions.map(action=>action.predicate.lemma)).toEqual(["call","consult"]);
-      expect(graph?.relations.filter(relation=>relation.kind==="if").map(relation=>relation.toActionIndex)).toEqual([0,1]);
+      expect(graph?.relations?.filter(relation=>relation.kind==="if").map(relation=>relation.toActionIndex)).toEqual([0,1]);
       const en=normal(course);
       expect(en.match(/if you miss/giu)).toHaveLength(1);
       expect(en).toMatch(/call[^.]+ or consult/iu);

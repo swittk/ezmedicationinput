@@ -33,6 +33,7 @@ import { canonicalSource, foldPhaseRow, JoinedVector, nativeSourceIdentity, nati
 import { conditionInputCoverage, conditionInputToken, type HpsgConditionInput } from "./condition-input";
 import type { IndependentActionSource, NativeUnificationSource } from "./unification";
 import { orderedRightOperands } from "./selected-operands";
+import { countedSituationArgument } from "./argument-presentation";
 import { compileDaughterPlan, DaughterRelationIndex } from "./daughter-relation";
 import { uniqueIndependentMaximum } from "./chart";
 import { HPSG_TYPE_SYSTEM, requiresExtensionType } from "./type-system";
@@ -25685,6 +25686,115 @@ function offerScopedTimedSequence(context: HpsgClauseContext, starts: LexicalBou
   offer(result);
 }
 
+/** Close the original recovery Actions before their shared counted
+ * predicate receives them. An open, already guarded first Action does
+ * not own a later independent Action just because it is nearby. */
+function groundedCountedAdvice(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const { tokens, limit } = context;
+  const guards = context.clinicalCache.countedAdviceLeads;
+  // This operand has one original shared predicate. A second original
+  // counted lead remains an independently scoped program in the chart.
+  if (guards?.size !== 1) return;
+  const count = (sign: HpsgSign) => {
+    const condition = sign.synsem.valence.instructionCondition, predicate = condition?.predicate;
+    return sign.type === "medication-guard-phrase" && condition?.relation === AdviceRelation.If &&
+      !condition.alternative && countedSituationArgument(predicate) ? predicate : undefined;
+  };
+  const complete = (s: HpsgSign | undefined, start: number, end: number): s is HpsgSign =>
+    !!s && s.span.start === start && s.span.end === end && s.consumedTokenIndices.length === end - start &&
+    !s.warnings?.length && !s.synsem.nonlocal?.scopeRequirements?.length && selectedDirectiveClosure(s).closed;
+  const join = (a: HpsgSign, b: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, a, b);
+  function leaf(at: number, end: number, opening: boolean) {
+    let selected: HpsgSign | undefined;
+    for (const {sign} of starts[at] ?? []) {
+      const actions = sign?.synsem.valence.instructionActions, action = actions?.[0];
+      if (!sign || sign.type !== "instruction-sign" || !action || actions?.length !== 1 ||
+          sign.span.end > end || !complete(sign, at, sign.span.end) ||
+          sign.synsem.head.dose || sign.synsem.head.schedule || sign.synsem.valence.prn ||
+          sign.synsem.valence.instructionCondition || sign.synsem.cont.utterance ||
+          action.polarity || action.modality || action.force !== AdviceForce.Sequence ||
+          action.span.start !== tokens[at].sourceStart || action.span.end !== tokens[sign.span.end - 1].sourceEnd ||
+          action.args.some(arg => arg.role === AdviceArgumentRole.Amount || arg.span && arg.span.end > action.span.end)) continue;
+      if (opening && (!action.args.some(arg => arg.role === AdviceArgumentRole.Object) ||
+          !action.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.span?.end === action.span.end) ||
+          !starts[at]?.some(({sign: head}) => head?.synsem.head.method?.headClass === "administration" &&
+            selectedActionOwnsMethod(action, head.synsem.head.method)))) continue;
+      if (selected && !equalSynsemMeaning(selected.synsem, sign.synsem)) return;
+      selected ??= sign;
+    }
+    return selected;
+  }
+  const terminal = sole(starts[limit - 1], sign => terminalDelimiter(sign) && sign.span.end === limit);
+  const end = terminal?.span.start ?? limit;
+  let result: HpsgSign | undefined;
+  for (const at of guards.keys()) for (const {sign: guard} of starts[at] ?? []) {
+    if (!guard) continue;
+    const predicate = count(guard);
+    if (!predicate || guard.span.end >= end) continue;
+    const separator = sole(starts[guard.span.end], sign => sign.type === "connector-sign" && sign.span.end < end);
+    if (!separator) continue;
+    const begin = separator.span.end, first = leaf(begin, end, true);
+    if (!first) continue;
+    const parts = [first], links: (HpsgSign | undefined)[] = [];
+    let cursor = first.span.end;
+    while (cursor < end) {
+      const link = sole(starts[cursor], sign => sign.type === "connector-sign" &&
+        sign.synsem.cont.coordinationMarker?.coordination === "conjunction");
+      const next = leaf(link?.span.end ?? cursor, end, false);
+      if (!next) break;
+      links.push(link);
+      parts.push(next);
+      cursor = next.span.end;
+    }
+    if (cursor !== end || parts.length < 2) continue;
+    const body = joinIndependentOperands(parts.slice(), (a, i, b) => {
+      const link = links[i - 1];
+      return link ? joinMarkedProcedure(context, a, link, b) : join(a, b);
+    });
+    if (!complete(body, begin, end) || body.synsem.head.dose ||
+        body.synsem.valence.instructionActions?.length !== parts.length) continue;
+    const markedGuard = join(guard, separator), markedBody = join(separator, body);
+    const read = (value: HpsgSign | undefined) => {
+      if (!complete(value, at, end) || value.synsem.head.dose || value.synsem.head.schedule) return;
+      const scopes = value.synsem.cont.scopedAdministrations, scope = scopes?.[0]?.condition;
+      if (scopes?.length !== 1 || !scope || scope.predicate !== predicate || scope.frames.length !== parts.length ||
+          scope.targetStart !== tokens[begin].sourceStart || scope.targetEnd !== tokens[end - 1].sourceEnd) return;
+      for (let i = 0; i < parts.length; i++) {
+        const action = parts[i].synsem.valence.instructionActions![0];
+        if (selectedActionOrigin(scope.frames[i]) !== selectedActionOrigin(action) ||
+            !equalStructuredValues(scope.frames[i].args, action.args)) return;
+      }
+      return value;
+    };
+    const left = read(markedGuard && join(markedGuard, body)), right = read(markedBody && join(guard, markedBody));
+    if (left && right && !equalSynsemMeaning(left.synsem, right.synsem)) return;
+    let selected = left ?? right;
+    if (!selected) continue;
+    if (at) {
+      const cut = sole(starts[at - 1], sign => terminalDelimiter(sign) && sign.span.end === at &&
+        isSentenceBoundaryChar(context.state.input, sign.tokens[0].sourceStart));
+      const method = cut && sole(starts[0], sign => sign.type === "method-sign" &&
+        sign.synsem.head.method?.headClass === "administration" && sign.synsem.valence.instructionActions?.length === 1);
+      const owner = method?.synsem.valence.instructionActions?.[0];
+      const amount = owner && selectedMeasure(starts, 0, owner);
+      const measured = method && owner && amount && witnessedSentenceAmount(context, method, amount, selectedActionOrigin(owner), false);
+      const standing = measured && completeLocalSchedule(context, starts, measured, at - 1, true);
+      if (!cut || !complete(standing, 0, at - 1) || !standing.synsem.head.schedule || standing.synsem.valence.prn ||
+          standing.synsem.cont.scopedAdministrations?.length) continue;
+      const marked = join(cut, selected), whole = marked && join(standing, marked);
+      if (!complete(whole, 0, end) || whole.synsem.head.dose !== standing.synsem.head.dose ||
+          !equalStructuredValues(whole.synsem.head.schedule, standing.synsem.head.schedule) ||
+          !equalStructuredValues(whole.synsem.cont.scopedAdministrations, selected.synsem.cont.scopedAdministrations)) continue;
+      selected = whole;
+    }
+    const closed = terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, selected, terminal) : selected;
+    if (!complete(closed, 0, limit)) continue;
+    if (result && !equalSynsemMeaning(result.synsem, closed.synsem)) return;
+    result ??= closed;
+  }
+  return result;
+}
+
 /** Certify that an exterior independent link did not change an operand's
  * complete meaning or move its authored source interval. */
 function preservesIndependentScalarMembers(context: HpsgClauseContext, result: HpsgSign,
@@ -32746,6 +32856,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (counted) return counted;
     }
     if (native && !partial) {
+      const counted = canPlanNativeUnification(context.deps) && groundedCountedAdvice(context, starts);
+      if (counted) return counted;
       const guardedChoice = groundedDelimitedNestedAdvice(context, starts) ?? groundedIndependentGuardedChoice(context, starts);
       if (guardedChoice) return guardedChoice;
     }

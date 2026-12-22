@@ -1,4 +1,4 @@
-import { argumentPresentation, type PresentationArgument } from "./argument-presentation";
+import { argumentPresentation, countedSituationArgument, type PresentationArgument } from "./argument-presentation";
 import { selectedActionOrigin } from "../action-origin";
 import { publishNominatedDaughter } from "./daughter-relation";
 import type { NativeUnificationSource, IndependentActionSource } from "./unification";
@@ -3107,6 +3107,8 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
     if (sign && condition)
       signs.push(sign);
   }
+  if (counted && signs.some(sign => countedSituationArgument(sign.synsem.valence.instructionCondition?.predicate)))
+    (context.clinicalCache.countedAdviceLeads ??= new Set()).add(start);
   cache.set(start, signs);
   return signs;
 }

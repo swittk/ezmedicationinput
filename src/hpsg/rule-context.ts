@@ -308,6 +308,7 @@ export interface HpsgClauseContext extends HpsgChartContext {
     /** The actual local marker and predicate candidates reused by lexical consumers. */
     conditionMarkerLookahead?: Map<number, IntrinsicConditionMarker | undefined>;
     conditionLookahead?: Map<number, HpsgSign[]>;
+    countedAdviceLeads?: Set<number>;
     /** Typed lexical constituents that cover a candidate uncoded note. */
     noteOwnerEnd?: Int32Array;
     hasMeasuredWording?: true;

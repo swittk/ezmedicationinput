@@ -25,6 +25,13 @@ export type PresentationArgument = AdviceArgument & {
   [argumentPresentation]?: ArgumentPresentation;
 };
 
+/** Read the original counted-situation receipt, not the spelling of
+ * its nominal, a generic count elsewhere, or a measured threshold. */
+export function countedSituationArgument(argument: unknown): argument is PresentationArgument {
+  return !!argument && typeof argument === "object" &&
+    (argument as PresentationArgument)[argumentPresentation]?.kind === "counted-condition";
+}
+
 /** A daughter becoming an action argument keeps its nominal presentation inputs. */
 export function retainSiteNominalWording(
   argument: PresentationArgument, wording: NominalSiteWording | undefined
