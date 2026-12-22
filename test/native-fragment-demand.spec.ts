@@ -1,3 +1,4 @@
+import { originalRankReceipt } from "./helpers/original-rank-receipt";
 import { expect, it } from "vitest";
 import { NativePostingOrder } from "../src/hpsg/native-demand";
 import { constraintForest } from "../src/hpsg/constraint-forest";
@@ -149,7 +150,7 @@ it.each(["declined", "absent", "continuation"])("reuses immutable daughters afte
   const forest = constraintForest({}, { lexicalRules: [], phraseRules: [rule] }, new Set([rule]),
     leaves, 2, (_type, _synsem, _tokens, score, _proofs, prior) => score - prior.score, orders, true,
     undefined, undefined, undefined, mode === "continuation" ? undefined :
-      { rule, features: 1, ownedSource: 2, scope: { bodyEnd: 2, complete: 2 } });
+      originalRankReceipt(rule, leaves, { features: 1, ownedSource: 2, scope: { bodyEnd: 2, complete: 2 } }));
   const complete: HpsgSign[] = [];
   forest.selectComplete(value => complete.push(value), () => false, undefined, () => {
     witnesses++;

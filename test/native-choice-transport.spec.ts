@@ -1,3 +1,4 @@
+import { originalRankReceipt } from "./helpers/original-rank-receipt";
 import { expect, it } from "vitest";
 import { constraintForest } from "../src/hpsg/constraint-forest";
 import { emptySynsem, type HpsgPhraseRule, type HpsgSign } from "../src/hpsg/signature";
@@ -210,7 +211,7 @@ it.each([false, true])("retains the shorter proof when parent addition rounds di
     leaves, 2, (_type, _synsem, _tokens, score, proofs, prior) =>
       score - prior.score || prior.evidence.length - proofs,
     orders, true, undefined, undefined, undefined,
-    { rule, features: 2, ownedSource: 2, scope: { bodyEnd: 1, complete: 2, witnesses: [higher] } }, new Map());
+    originalRankReceipt(rule, leaves, { features: 2, ownedSource: 2, scope: { bodyEnd: 1, complete: 2, witnesses: [higher] } }), new Map());
   let selected: HpsgSign | undefined;
   const dominates = (sign: HpsgSign, bound: { score: number; evidence: number }) =>
     sign.score > bound.score || sign.score === bound.score && sign.evidence.length <= bound.evidence;

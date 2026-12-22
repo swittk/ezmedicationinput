@@ -1,3 +1,4 @@
+import { originalRankReceipt } from "./helpers/original-rank-receipt";
 import { expect, it } from "vitest";
 import { tokenize } from "../src/parser";
 import { lexInput } from "../src/lexer/lex";
@@ -57,8 +58,8 @@ function family(n: number, extent: "doses" | "whole" | "external", reverse = fal
     const forest = constraintForest(context, { lexicalRules: [], phraseRules: [rule] },
       new Set([rule]), native, tokens.length, (_, __, ___, value, evidence, other) =>
         value - other.score || other.evidence.length - evidence, orders, true, undefined, undefined, undefined,
-      count === undefined ? undefined : { rule, features: Infinity, ownedSource: Infinity,
-        memberCount: (start, end) => count && !start && end === tokens.length ? count : undefined }, deductions);
+      count === undefined ? undefined : originalRankReceipt(rule, native, { features: Infinity, ownedSource: Infinity,
+        memberCount: (start, end) => count && !start && end === tokens.length ? count : undefined }), deductions);
     function read() {
       const complete: HpsgSign[] = [];
       forest.selectComplete(sign => complete.push(sign), () => false);
