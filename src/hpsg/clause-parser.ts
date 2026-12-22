@@ -37464,7 +37464,7 @@ function closedActionCoordinationMembership(context: HpsgClauseContext, starts: 
       // participate only when a real preceding linker and signed owner
       // are part of this same registered sequence proof.
       if (head.dependent && (first || !signedList || !polarity || separators[separators.length - 1]?.implicit) ||
-          head.complementRelation || head.frame !== frame || frame.modality && !(pair && first && head.explicit) ||
+          head.complementRelation || head.frame !== frame || frame.modality && !(signedList && first && head.explicit && frame.polarity === AdvicePolarity.Negate) ||
           frame.span.start !== tokens[start].sourceStart || (!tail && endOfMember !== frame.span.end) ||
           !frame.args.some(arg => !!arg.span && arg.span.end === frame.span.end) &&
             !(signedList && frame.args.every(arg => arg.span && arg.span.end <= head.head.start &&
@@ -37575,7 +37575,8 @@ function closedActionCoordinationMembership(context: HpsgClauseContext, starts: 
             marker.sourceRange, uniform, members[0].span, last.span)) return;
       continuationOnly = sharedPair = true;
     } else if (signedList && !uniform && !opaqueEnd || members.length < 2 && !opaqueEnd ||
-        members[0].modality) return;
+        members[0].modality && !signedList) return;
+    if (members[0].modality) continuationOnly = true;
     if (!localDurationAliases(last, end) || !localImmediateAliases(last) ||
         !amountAliases(last)) return;
     return { members: members.concat(last), separators, polarity, entry: scopeEnd, scope, opaqueEnd, continuationOnly, sharedPair };

@@ -13,7 +13,7 @@ import type { FhirR6DosageInstruction, FhirDosage, CanonicalCourse, ParseOptions
 import { formatParseBatch, parseInstructionActions, importCanonicalCourse, projectCanonicalCourse, FhirPeriodUnit, FhirDayOfWeek, EventTiming } from "../src";
 import { buildInstructionGraphExtension, parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
 import { retainDraftSteps } from "../src/adapters/canonical-course";
-import { AdviceArgumentRole, AdvicePolarity, AdviceRelation } from "../src/types";
+import { AdviceArgumentRole, AdviceModality, AdvicePolarity, AdviceRelation } from "../src/types";
 import { calculateTotalUnits, formatSig, lintSig, nextDueDoses, nextDueDosesDetailed, parseStrengthComponents, getDosageCondition, getDosageExcludedDates, getDosageExcludedWeekdays, setDosageExcludedWeekdays, toDosageDetails, toFhirR5Dosages, evaluateMedicationCondition, RouteCode } from "../src";
 import { parseSig, parseSigAsync } from "./helpers/r5-parser";
 import { parseMedicationGuard } from "../src/medication-condition";
@@ -7822,7 +7822,9 @@ describe("selected warning conditions and terminal condition adverbs", () => {
     { source: "Do not eat, drink, or lie down for 30 minutes", duration: true, condition: false },
     { source: "Do not eat, drink, or lie down unless instructed otherwise", duration: false, condition: true },
     { source: "Do not eat, drink or lie down for 30 minutes unless instructed otherwise", duration: true, condition: true },
-  ])("retains the actual shared signed list without creating an administration: $source", ({ source, duration, condition }) => {
+    { source: "Must not eat, drink, or lie down for 30 minutes unless instructed otherwise", duration: true, condition: true,
+      modality: AdviceModality.Must },
+  ])("retains the actual shared signed list without creating an administration: $source", ({ source, duration, condition, modality }) => {
     const parsed = parseBatch(source);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
       JSON.parse(JSON.stringify(parsed.fhirNext))]) {
@@ -7834,6 +7836,7 @@ describe("selected warning conditions and terminal condition adverbs", () => {
       expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["eat-food", "drink", "lie-down"]);
       for (const action of graph.actions) {
         expect(action.polarity).toBe(AdvicePolarity.Negate);
+        expect(action.modality).toBe(modality);
         if (duration) expect(action.args).toContainEqual(expect.objectContaining({
           role: AdviceArgumentRole.Duration, quantity: { value: 30, unit: "min" }
         }));
