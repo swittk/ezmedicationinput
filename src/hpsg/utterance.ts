@@ -6973,8 +6973,13 @@ function shareAlternativeTime(
   let synsem: HpsgSynsem = { ...target.synsem, valence: { ...target.synsem.valence,
     instructionActions: [frame],
     instructionDirectives: source.valence.instructionDirectives?.filter(value => selectedActionOrigin(value.frame) === origin),
-    temporal: { ...target.synsem.valence.temporal, ...(clocks ? { clocks: clocks.map(clock =>
-      ({ ...clock, owner: frame, selectedScope: "administration" as const })) } : {}) } } };
+    temporal: { ...target.synsem.valence.temporal, ...(clocks ? {
+      // A directional argument is not an executable point. The same original
+      // Clock scope selector used by explicit Actions applies to its elided owner.
+      clocks: clocks.some(clock => clock.relation)
+        ? selectClockDaughters(clocks, [frame], target.synsem.head.dose, target.synsem.head.method)
+        : clocks.map(clock => ({ ...clock, owner: frame, selectedScope: "administration" as const }))
+    } : {}) } } };
   if (synsem.head.method) synsem = publishSelectedAdministrationAction(
     synsem, synsem.head.method, frame, synsem.valence.instructionActions!);
   if (events) synsem = selectEventDaughters(synsem, [frame], synsem.head.dose, synsem.head.method, undefined, source);

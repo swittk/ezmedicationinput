@@ -10524,12 +10524,16 @@ export function instructionActionLexicalCandidates(
           selectedPoint = clockSeparatedMeasuredTimeStart(context, index, primaryAmount.end,
             firstUnresolvedPoint || undefined) !== undefined;
         }
+        // A genuine shifted Clock can fill the other arm of OR: its
+        // Duration is not an Object of the measured Action to its left.
+        const alternative = coordinationConnectorKind(marker) === "disjunction" && !wholeNominal &&
+          registeredArgumentEnd(parts, primaryAmount.end + 1, end, sourceText, options, undefined, index) <= index;
         if (!selectedPoint && (!definition.argumentParser || definition.argumentParser === "default") &&
-            timedQuantitySeparator(marker)) {
+            (timedQuantitySeparator(marker) || alternative)) {
           const elapsed = clinicalDurationAt(context, index + 1, true);
           if (elapsed && !medicationAmountAt(context, index + 1) &&
               (elapsedQualifierClockEnd(context, elapsed.end) !== undefined ||
-               RELATIVE_INTERVAL_TRAILING_RELATIONS.get(key(parts[elapsed.end])) === AdviceRelation.After &&
+               !alternative && RELATIVE_INTERVAL_TRAILING_RELATIONS.get(key(parts[elapsed.end])) === AdviceRelation.After &&
                durationNominalAt(parts, elapsed.end + 1, end)?.synsem.valence.temporal?.durations?.[0]?.relation === AdviceRelation.For)) {
             const prior = durationNominalAt(parts, primaryAmount.end, index);
             if (prior?.span.end === index && prior.synsem.valence.temporal?.durations?.[0]?.relation === AdviceRelation.For) {

@@ -1,4 +1,5 @@
 import { targetSelectsClock } from "../timing-summary";
+import { isClockTimeArgument } from "../action-complements";
 import {
   occlusiveTechniqueLink, occlusiveTechniqueOperands, selectedOcclusiveCover, type OcclusiveSourceWitness
 } from "./administration-technique";
@@ -15497,6 +15498,57 @@ function completeLocalSchedule(context: HpsgClauseContext, starts: LexicalBounda
   }
   return current.consumedTokenIndices.length === end - initial.span.start && !current.warnings?.length ? current : undefined;
 }
+/** One measured Action can lend its Amount to an OR arm, not its clock.
+ * Offer the original choice only when both actual Time daughters survive
+ * with their distinct scope: absolute on the left, directional on the right. */
+function offerMeasuredClockChoice(context: HpsgClauseContext, starts: LexicalBoundaries, start: number,
+  end: number, offer: (sign: HpsgSign) => void) {
+  for (const { sign: method } of starts[start] ?? []) {
+    const frame = method?.synsem.valence.instructionActions?.[0], head = method?.synsem.head.method;
+    if (!method || method.type !== "method-sign" || head?.headClass !== "administration" ||
+        !frame || frame.polarity || frame.modality || !selectedActionOwnsMethod(frame, head)) continue;
+    const cut = tokenSpanForSource(context, frame.span)?.end;
+    if (!cut || cut >= end) continue;
+    const mark = sole(starts[cut], s => s.type === "connector-sign" &&
+      s.synsem.cont.coordinationMarker?.coordination === "disjunction" && !s.synsem.cont.coordinationMarker.implicit);
+    if (!mark || mark.span.end >= end) continue;
+    const measure = sole(starts[mark.span.end], s => s.type === "event-measure-sign");
+    if (!measure || measure.span.end >= end) continue;
+    const point = sole(starts[measure.span.end], s => s.synsem.valence.temporal?.clocks?.length === 1 &&
+      (s.synsem.valence.temporal.clocks[0].relation === AdviceRelation.Before ||
+       s.synsem.valence.temporal.clocks[0].relation === AdviceRelation.After));
+    const displaced = point && registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, measure, point);
+    const time = displaced?.synsem.valence.temporal?.clocks?.[0]?.arguments?.[0];
+    if (!displaced || !time?.quantity || !isClockTimeArgument(time)) continue;
+    const stop = sole(starts[end - 1], s => s.span.end === end && terminalDelimiter(s));
+    const extent = stop?.span.start ?? end;
+    const tail = completeLocalSchedule(context, starts, displaced, extent);
+    if (!tail) continue;
+    for (const { sign: amount } of starts[method.span.end] ?? []) {
+      const base = amount && witnessedSentenceAmount(context, method, amount, selectedActionOrigin(frame), false);
+      const left = base && completeLocalSchedule(context, starts, base, cut);
+      const fixed = left?.synsem.valence.temporal?.clocks;
+      const selectedAmount = base?.synsem.head.dose?.actionBinding?.argument;
+      if (!left || !selectedAmount || fixed?.length !== 1 || fixed[0].relation || !left.synsem.head.schedule?.timeOfDay?.length) continue;
+      const choice = joinMeasuredChoice(context, left, mark, tail), u = choice?.synsem.cont.utterance;
+      if (!choice || choice.warnings?.length || choice.consumedTokenIndices.length !== extent - start ||
+          !u || u.pending || u.members.length !== 2 || u.links.length !== 1 || u.links[0].kind !== "alternative" ||
+          u.members.some(m => m.synsem.head.dose?.actionBinding?.argument !== selectedAmount)) continue;
+      const prior = u.members[0].synsem.valence.temporal?.clocks?.[0];
+      const next = u.members[1].synsem.valence.temporal?.clocks?.[0];
+      if (prior?.sourceRange !== fixed[0].sourceRange || prior.selectedScope !== "administration" ||
+          next?.selectedScope !== "procedure" || !next.owner || selectedActionOrigin(next.owner) !== selectedActionOrigin(frame) ||
+          next.arguments?.[0] !== time || next.owner.args.indexOf(time) < 0) continue;
+      if (!stop) offer(choice);
+      else {
+        const closed = registeredNativeDaughter(UTTERANCE_RULE, context, choice, stop);
+        if (closed?.synsem.cont.utterance?.members.length === u.members.length &&
+            !closed.synsem.cont.utterance.pending && closed.consumedTokenIndices.length === end - start) offer(closed);
+      }
+    }
+  }
+}
+
 /** A completed nonfinite procedure with its own measured Material is
  * one original Event daughter of the independently measured recipient. */
 function governedMeasuredActivity(context: HpsgClauseContext, starts: LexicalBoundaries,
@@ -23694,6 +23746,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (bounded) return bounded;
     }
     if (native && !partial) {
+      offerMeasuredClockChoice(context, starts, 0, context.limit, offer);
       const activity = governedMeasuredActivity(context, starts, 0, context.limit);
       if (activity) offer(activity);
       const application = preparedApplicationProduct(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE,
