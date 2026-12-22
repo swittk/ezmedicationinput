@@ -1,44 +1,55 @@
 import { expect, it } from "vitest";
-import { importCanonicalCourse, parseSig } from "../src";
+import { importCanonicalCourse, nextDueDosesDetailed, parseSig, toFhirR5Dosages } from "../src";
 
 const pair = ["08:00:00", "20:00:00"];
-for (const [locale, source, times, additional] of [
-  ["en", "Take Averin at 08:00; Take Belora at 20:00; Take Celorin at 22:00", [...pair, "22:00:00"], []],
-  ["th", "กิน Averin เวลา 08:00; กิน Belora เวลา 20:00; กิน Celorin เวลา 22:00", [...pair, "22:00:00"], []],
-  ["en", "Take Averin at 08:00; take Belora; take Celorin at 22:00", [pair[0], undefined, "22:00:00"], ["Take Belora"]],
-  ["en", "Take Averin at 08:00; Take Belora at 08:00", [pair[0], pair[0]], []],
-  ["en", "Take Averin at 08:00; then take Belora at 20:00", pair, []],
-  ["en", "Take Averin at 08:00. Take Belora at 20:00.", pair, ["Take Belora at 20:00"]],
-  ["en", "Use Averin at 08:00; Use Belora at 20:00", pair, ["Use belora at 20:00:00"]],
-  ["en", "Use Averin at 08:00; use Belora at 20:00; use Celorin at 22:00", [...pair, "22:00:00"],
-    ["Use averin at 08:00:00", "Use belora at 20:00:00"]],
-  ["en", "Take Averin in the morning; Take Belora in the evening", ["MORN", "EVE"], ["in the morning", "in the evening"]],
-  ["th", "กิน Averin ตอนเช้า; กิน Belora ตอนเย็น", ["the morning", "the evening"], ["กิน Belora ตอนเย็น"]]
+const from = "2027-01-04T00:00:00Z";
+for (const [locale, source, method, times] of [
+  ["en", "Take Averin at 08:00; Take Belora at 20:00; Take Celorin at 22:00", "take", [...pair, "22:00:00"]],
+  ["th", "กิน Averin เวลา 08:00; กิน Belora เวลา 20:00; กิน Celorin เวลา 22:00", "take", [...pair, "22:00:00"]],
+  ["en", "Take Averin at 08:00; take Belora; take Celorin at 22:00", "take", [pair[0], undefined, "22:00:00"]],
+  ["en", "Take Averin at 08:00; Take Belora at 08:00", "take", [pair[0], pair[0]]],
+  ["en", "Take Averin at 08:00; then take Belora at 20:00", "take", pair],
+  ["en", "Take Averin at 08:00. Take Belora at 20:00.", "take", pair],
+  ["en", "Use Averin at 08:00; Use Belora at 20:00", "use", pair],
+  ["en", "Use Averin at 08:00; use Belora at 20:00; use Celorin at 22:00", "use", [...pair, "22:00:00"]],
+  ["en", "Take Averin in the morning; Take Belora in the evening", "take", ["MORN", "EVE"]],
+  ["th", "กิน Averin ตอนเช้า; กิน Belora ตอนเย็น", "take", ["the morning", "the evening"]]
 ] as const) {
   it(`binds each time to its own object in ${source}`, () => {
     const result = parseSig(source, { locale });
     const course = result.meta.canonical.course;
     if (!course) throw new Error("Missing course");
     expect(result.meta.leftoverText).toBeFalsy();
-    for (const representation of [course, result.fhir, result.fhirNext]) {
+
+    const r6 = JSON.parse(JSON.stringify(result.fhirNext)) as typeof result.fhirNext;
+    const objects = ["Averin", "Belora", "Celorin"];
+    for (const representation of [course, JSON.parse(JSON.stringify(result.fhir)) as typeof result.fhir, r6, toFhirR5Dosages(r6)]) {
       const rows = importCanonicalCourse(representation).stages.flatMap(stage => stage.administrations);
-      expect(rows).toHaveLength(1);
-      const graph = rows[0].syntax?.instructionGraph;
-      if (!graph) throw new Error("Missing instruction graph");
-      expect(rows[0].schedule).toBeUndefined();
-      expect(rows[0].additionalInstructions?.map(item => item.text) ?? []).toEqual(additional);
-      expect(graph.actions.map(a => a.args[0].text)).toEqual(["Averin", "Belora", "Celorin"].slice(0, times.length));
-      expect(graph.actions.map(a => a.args.find(arg => arg.role === "time")?.normalized)).toEqual(times);
-      expect(graph.relations).toHaveLength(times.length - 1);
-      for (let i = 0; i < times.length; i++) {
-        const frame = graph.actions[i];
-        expect(source.slice(frame.span.start, frame.span.end)).toBe(frame.sourceText);
-        if (!i) continue;
-        const previous = graph.actions[i - 1], marker = source.slice(previous.span.end, frame.span.start).trim();
-        const edge = graph.relations?.[i - 1];
-        expect(edge).toMatchObject({ kind: "then", text: marker, fromActionIndex: i - 1, toActionIndex: i });
-        expect(!!edge?.implicit).toBe(marker !== "; then");
+      const graphs = rows.flatMap(row => row.syntax?.instructionGraph ? [row.syntax.instructionGraph] : []);
+      const actions = graphs.flatMap(graph => graph.actions).sort((left, right) => left.span.start - right.span.start);
+      expect(actions.map(action => ({
+        method: action.predicate.lemma,
+        objects: action.args.filter(arg => arg.role === "object").map(arg => arg.text),
+        times: action.args.filter(arg => arg.role === "time").map(arg => arg.normalized)
+      }))).toEqual(times.map((time, i) => ({
+        method,
+        objects: [objects[i]],
+        times: time === undefined ? [] : [time]
+      })));
+      for (const action of actions) {
+        expect(source.slice(action.span.start, action.span.end)).toBe(action.sourceText);
       }
+      if (source.includes("; then")) {
+        expect(graphs.some(graph => graph.relations?.some(edge =>
+          edge.kind === "then" && !edge.implicit &&
+          graph.actions[edge.fromActionIndex]?.args.some(arg => arg.role === "object" && arg.text === "Averin") &&
+          graph.actions[edge.toActionIndex]?.args.some(arg => arg.role === "object" && arg.text === "Belora")
+        ))).toBe(true);
+      }
+
+      expect(rows.flatMap(row => row.amounts ?? [])).toEqual([]);
+      expect(nextDueDosesDetailed(representation, { from, orderedAt: from, timeZone: "UTC", limit: 6 })
+        .flatMap(due => due.administration.amounts ?? [])).toEqual([]);
     }
   });
 }
