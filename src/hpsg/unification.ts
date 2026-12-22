@@ -23,7 +23,7 @@ import { completeConditionInput, conditionInputToken, conditionInputCoverage, ty
 import { weekdayListLabels } from "../weekday-wording";
 import { NativePortIndex, nativeDaughterPorts, observedOwners,
   type NativeDaughterObserver, type NativePortClass, type NativeObservedPort } from "./native-relation-admission";
-import { wholeMedicationNominal, completeWithholdingSign, selectsWithholdingTime, withholdingSenseOwner, publishWithholdingCalendarOccurrence } from "./withholding-source";
+import { wholeMedicationNominal, completeWithholdingSign, selectsWithholdingTime, withholdingSenseOwner, originalMixedWithholdingCalendar, publishWithholdingCalendarOccurrence } from "./withholding-source";
 import { signedAdministrationClocks } from "./signed-clock-support";
 import { convertQuantityValue, sameConvertedQuantityValue } from "../utils/units";
 import { doseDefiningAccompaniment, parseQuantityArgument, recurringWeekdayLabels } from "../instruction-action-parser";
@@ -1267,12 +1267,31 @@ function closesSelectedTemporalCoordination(
   clocks: NonNullable<HpsgSynsem["valence"]["temporal"]>["clocks"],
   events: NonNullable<HpsgSynsem["valence"]["temporal"]>["eventAnchors"],
   eventSelections: HpsgSynsem["cont"]["eventSelections"],
-  actions: HpsgSynsem["valence"]["instructionActions"]
+  actions: HpsgSynsem["valence"]["instructionActions"],
+  context: HpsgUnificationContext
 ): boolean {
   const range = marker.sourceRange, a = left.valence.temporal, b = right.valence.temporal;
   const alternative = marker.coordination === "disjunction";
   if (!range || !alternative && marker.coordination !== "conjunction" ||
       left.cont.coordinationMarker && right.cont.coordinationMarker) return false;
+  // A registered withholding Time already selected this exact mixed
+  // nominal. Without that lexical authority, the same connector can
+  // introduce a separate positively authored Date occurrence.
+  const lhs = left.head.schedule, rhs = right.head.schedule;
+  if (!alternative && !marker.implicit && marker === right.cont.coordinationMarker &&
+      !actions?.length && !clocks?.length && !events?.length && !eventSelections?.length &&
+      !left.head.method && !right.head.method && !left.head.dose && !right.head.dose &&
+      !left.head.route && !right.head.route && !left.valence.site && !right.valence.site &&
+      !left.valence.prn && !right.valence.prn && !left.cont.condition && !right.cont.condition &&
+      !left.cont.guard && !right.cont.guard && !left.cont.clinicalAdjunct && !right.cont.clinicalAdjunct &&
+      lhs?.dayOfWeek?.length && lhs.sourceRanges?.length &&
+      rhs?.calendarEvents?.length && rhs.sourceRanges?.length === 1 &&
+      Object.keys(lhs).every(key => key === "sourceRanges" || key === "dayOfWeek" || key === "attachmentClass") &&
+      Object.keys(rhs).every(key => key === "sourceRanges" || key === "calendarEvents") &&
+      a?.constraints?.length && a.constraints.every(c => !c.owner && c.value.dayOfWeek?.length) &&
+      lhs.sourceRanges[lhs.sourceRanges.length - 1].end <= range.start && range.end <= rhs.sourceRanges[0].start &&
+      originalMixedWithholdingCalendar(context, lhs.sourceRanges[0].start, rhs.sourceRanges[0].end,
+        lhs.dayOfWeek, rhs.calendarEvents)) return true;
   if (alternative && a?.clocks?.length && !b?.clocks?.length && !events?.length &&
       !left.valence.instructionActions?.length && !left.head.dose && !left.head.method &&
       clocks && clocks.length === a.clocks.length && clocks[0].owner && clocks.every(point =>
@@ -5549,6 +5568,30 @@ function selectedActionCalendarDaughters(
       target.valence.instructionActions?.length === 1 &&
       target.valence.instructionActions[0].polarity === AdvicePolarity.Negate &&
       internalPreparationCadence(target.valence.instructionActions[0], slot.sourceRange));
+    const mixedRanges = weekdays && schedule?.dayOfWeek?.length && schedule.calendarEvents?.length &&
+      Object.keys(schedule).every(key => key === "sourceRanges" || key === "attachmentClass" ||
+        key === "dayOfWeek" || key === "calendarEvents") ? schedule.sourceRanges : undefined;
+    const mixedMarker = calendar.cont.coordinationMarker;
+    const lexicalMixed = mixedRanges && mixedRanges.length >= 2 && !mixedMarker
+      ? originalMixedWithholdingCalendar(context, mixedRanges[0].start, mixedRanges[mixedRanges.length - 1].end,
+        schedule?.dayOfWeek, schedule?.calendarEvents) : undefined;
+    const mixedLink = mixedRanges && mixedRanges.length >= 2 && (lexicalMixed
+      ? temporal?.coordinationRanges?.find(link => link.coordination === "conjunction" && !link.implicit &&
+        mixedRanges[mixedRanges.length - 2].end <= link.start && link.end <= mixedRanges[mixedRanges.length - 1].start)
+      : mixedMarker?.coordination === "conjunction" && !mixedMarker.implicit && mixedMarker.sourceRange &&
+        mixedRanges[mixedRanges.length - 2].end <= mixedMarker.sourceRange.start &&
+        mixedMarker.sourceRange.end <= mixedRanges[mixedRanges.length - 1].start && mixedMarker.sourceRange);
+    // An exact omitted interior slot is not an adjacent daughter. The
+    // earlier registered nominal already selected its recipient and source.
+    const internalMixedCalendar = !!lexicalMixed && !!mixedLink && target.valence.instructionWithholding?.length === 1 &&
+      completeConditionInput(calendarSign) &&
+      selectsWithholdingTime(targetSign, (slot, consumed) => slot.role === "administration-schedule" &&
+        slot.span.start === calendarSign.span.start && slot.span.end === calendarSign.span.end &&
+        slot.sourceRange.start === conditionInputToken(calendarSign.tokens, 0)?.sourceStart &&
+        slot.sourceRange.end === conditionInputToken(calendarSign.tokens, calendarSign.tokens.length - 1)?.sourceEnd &&
+        slot.tokenIndices.length === calendarSign.span.end - calendarSign.span.start &&
+        slot.tokenIndices.every((t, i) => t === calendarSign.span.start + i && !consumed.has(t)),
+      hold => !hold.requiresNegation && !hold.adviceOnly && !hold.calendarAdviceOnly);
     const recurrence = !weekdays && !adjunct && !constraints?.length &&
       (internal || targetSign.span.end === calendarSign.span.start)
       ? selectedActionRecurrence(target, calendar, context.options) : undefined;
@@ -5806,7 +5849,7 @@ function selectedActionCalendarDaughters(
     if ((!weekdayArguments && !activityDay && !timeRange) ||
         calendar.head.method || calendar.head.dose || calendar.valence.instructionActions?.length ||
         calendar.valence.site || calendar.valence.prn || calendar.cont.condition ||
-        !(internal && recurrence || targetSign.span.end === calendarSign.span.start || calendarSign.span.end === targetSign.span.start))
+        !(internal && recurrence || internalMixedCalendar || targetSign.span.end === calendarSign.span.start || calendarSign.span.end === targetSign.span.start))
       return undefined;
     // The selected event marker belongs with its weekday nominal.
     // A separate medication may receive the closed restriction but
@@ -5886,20 +5929,11 @@ function selectedActionCalendarDaughters(
     // Time. Move the complete calendar into its constraint: neither value
     // may remain an independent positive administration schedule.
     if (weekdays && member && schedule?.calendarEvents?.length) {
-      const ranges = schedule.sourceRanges;
-      if (!ranges || ranges.length < 2 || !schedule.dayOfWeek?.length ||
-          !Object.keys(schedule).every(key => key === "sourceRanges" || key === "attachmentClass" ||
-            key === "dayOfWeek" || key === "calendarEvents")) return undefined;
-      const join = calendar.cont.coordinationMarker, boundary = join?.sourceRange;
-      const last = ranges[ranges.length - 1];
-      if (!boundary || join?.coordination !== "conjunction" || join.implicit ||
-          ranges[ranges.length - 2].end > boundary.start || boundary.end > last.start) return undefined;
-      const start = ranges[0].start, end = last.end;
+      if (!mixedRanges || !mixedLink) return undefined;
+      const start = mixedRanges[0].start, end = mixedRanges[mixedRanges.length - 1].end;
       if (!action.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.relation === AdviceRelation.On &&
-          arg.span?.start === start && arg.span.end === end)) return undefined;
+          arg.span?.start === start && arg.span.end === end && (!lexicalMixed || arg === lexicalMixed))) return undefined;
       constraints = [{ sourceRange: { start: conditionInputToken(calendarSign.tokens, 0)!.sourceStart, end }, value: schedule }];
-      // This actual conjunction relates the two selected calendar operands.
-      // It cannot remain open to coordinate the directive with another head.
       calendar = { ...calendar, head: { ...calendar.head, schedule: undefined },
         cont: { ...calendar.cont, coordinationMarker: undefined } };
     }
@@ -7998,7 +8032,7 @@ function unifyClinicalAdjunctsAndCoordination(
   }
   let closedTemporalCoordination: HpsgSynsem["cont"]["coordinationMarker"];
   if (coordinationMarker && closesSelectedTemporalCoordination(
-      left, right, coordinationMarker, clocks, eventAnchors, eventSelections, instructionActions)) {
+      left, right, coordinationMarker, clocks, eventAnchors, eventSelections, instructionActions, context)) {
     if (redundantEventComplementConjunction(left, right, coordinationMarker, context)) return undefined;
     // A weekday exclusion between the first Clock and the coordinating
     // edge closes that position. Joining the clocks into one schedule here

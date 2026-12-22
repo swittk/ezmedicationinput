@@ -4,7 +4,7 @@ import { AdviceArgumentRole, AdvicePolarity, type AdviceArgument, type AdviceFra
 import { conditionInputCoverage, type HpsgConditionInput } from "./condition-input";
 import { SourceCursor, type SourceToken, type SourceVector } from "./source-history";
 import { isCadenceArgument } from "../timing-coding";
-import type { HpsgClinicalAdjunctFeature, HpsgInstructionWithholdingDaughter, HpsgSelectedScheduleDaughter, HpsgSign, HpsgTemporalValence } from "./signature";
+import type { HpsgClinicalAdjunctFeature, HpsgInstructionWithholdingDaughter, HpsgScheduleFeature, HpsgSelectedScheduleDaughter, HpsgSign, HpsgTemporalValence } from "./signature";
 
 /** A registered lexical withholding sense is a detached view of one
  * selected Action, not a second Action occurrence in that reading. */
@@ -16,6 +16,35 @@ export function markDetachedWithholdingSense(sense: AdviceFrame): void {
 
 export function withholdingSenseOwner(sense: AdviceFrame): AdviceFrame | undefined {
   return detachedWithholdingSenses.has(sense) ? selectedActionPredecessor(sense) : undefined;
+}
+
+/** The original selected withholding Time licenses closing its mixed
+ * nominal as one restriction. Positive Date and Weekday programmes have
+ * different consumers of the open connective at their scope boundary. */
+interface SelectedMixedWithholdingCalendar {
+  readonly argument: AdviceArgument;
+  readonly events: NonNullable<HpsgScheduleFeature["calendarEvents"]>;
+  readonly days: NonNullable<HpsgScheduleFeature["dayOfWeek"]>;
+}
+const mixedWithholdingCalendars = new WeakMap<object, Map<number, SelectedMixedWithholdingCalendar | null>>();
+export function publishMixedWithholdingCalendar(context: object, action: HpsgInstructionWithholdingDaughter,
+  argument: AdviceArgument, days: SelectedMixedWithholdingCalendar["days"],
+  events: SelectedMixedWithholdingCalendar["events"]): void {
+  if (action.requiresNegation || action.adviceOnly || action.calendarAdviceOnly ||
+      action.target.hasUnconsumedSource || !withholdingSenseOwner(action.frame) ||
+      action.frame.args.indexOf(argument) < 0 || !argument.span) return;
+  let byEnd = mixedWithholdingCalendars.get(context);
+  if (!byEnd) mixedWithholdingCalendars.set(context, byEnd = new Map());
+  const previous = byEnd.get(argument.span.end);
+  if (previous === undefined) byEnd.set(argument.span.end, { argument, events, days });
+  else if (previous && (previous.argument !== argument || previous.events !== events || !equalStructuredValues(previous.days, days))) byEnd.set(argument.span.end, null);
+}
+export function originalMixedWithholdingCalendar(context: object, start: number, end: number,
+  days: HpsgScheduleFeature["dayOfWeek"], events: HpsgScheduleFeature["calendarEvents"]): AdviceArgument | undefined {
+  const requested = mixedWithholdingCalendars.get(context)?.get(end);
+  if (requested && requested.events === events && requested.argument.span?.start === start &&
+      equalStructuredValues(requested.days, days))
+    return requested.argument;
 }
 
 /** Both constructions ask whether some eligible Time ends with a selected

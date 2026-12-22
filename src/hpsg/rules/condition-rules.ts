@@ -1,5 +1,5 @@
 import { containingRanges } from "../source-ranges";
-import { markDetachedWithholdingSense, WithholdingSources } from "../withholding-source";
+import { markDetachedWithholdingSense, publishMixedWithholdingCalendar, WithholdingSources } from "../withholding-source";
 import { conditionInputToken, type HpsgConditionInput } from "../condition-input";
 import { preserveSelectedActionOrigin } from "../../action-origin";
 import {
@@ -475,26 +475,33 @@ function withholdingSiteAt(
 export function completeWithholdingCalendar(
   context: HpsgClauseContext, tokens: HpsgClauseContext["tokens"], relation: AdviceFrame["args"][number]["relation"]
 ): boolean {
-  const calendar = weekdayNominalPrefixAt({ tokens, options: context.options }, 0);
-  if (!calendar || calendar.alternative) return false;
-  if (!calendar.pendingMember) return calendar.end === tokens.length;
-  const first = tokens[calendar.end + 1];
-  return relation === AdviceRelation.On && !!first &&
-    coordinationConnectorKind(normalizeTokenLower(tokens[calendar.end])) === "conjunction" &&
-    context.dateSpans.some(date => date.start === first.sourceStart && date.end === tokens[tokens.length - 1].sourceEnd &&
-      date.relation === "event" && !date.unresolved && date.events.length > 0);
+  return !!withholdingCalendarNominal(context, tokens, relation);
 }
 
+function withholdingCalendarNominal(
+  context: HpsgClauseContext, tokens: HpsgClauseContext["tokens"], relation: AdviceFrame["args"][number]["relation"]
+) {
+  const calendar = weekdayNominalPrefixAt({ tokens, options: context.options }, 0);
+  if (!calendar || calendar.alternative) return;
+  if (!calendar.pendingMember) return calendar.end === tokens.length ? { weekday: calendar } : undefined;
+  const first = tokens[calendar.end + 1];
+  if (relation !== AdviceRelation.On || !first ||
+      coordinationConnectorKind(normalizeTokenLower(tokens[calendar.end])) !== "conjunction") return;
+  const date = context.dateSpans.find(date => date.start === first.sourceStart && date.end === tokens[tokens.length - 1].sourceEnd &&
+    date.relation === "event" && !date.unresolved && date.events.length > 0);
+  if (date) return { weekday: calendar, date };
+}
 
 /** Invert the membership query. A token contributes to each actual
  * Time argument that encloses it, in the lexical carrier's order. The
  * first matching position also identifies its original governor. */
 function withholdingTimes(tokens: HpsgSign["tokens"],
   members: readonly HpsgInstructionWithholdingDaughter[]) {
-  const times: { range: TextRange; relation?: AdviceRelation; nominalOnly: boolean; tokens: HpsgSign["tokens"]; first: number }[] = [];
+  const times: { range: TextRange; relation?: AdviceRelation; member: HpsgInstructionWithholdingDaughter;
+    argument: AdviceFrame["args"][number]; nominalOnly: boolean; tokens: HpsgSign["tokens"]; first: number }[] = [];
   for (const member of members) for (const arg of member.frame.args)
     if (arg.role === AdviceArgumentRole.Time && arg.span)
-      times.push({ range: arg.span, relation: arg.relation, nominalOnly: postposedLimitWeekday(member, arg),
+      times.push({ range: arg.span, relation: arg.relation, member, argument: arg, nominalOnly: postposedLimitWeekday(member, arg),
         tokens: [], first: -1 });
   if (!times.length) return times;
   const owners = containingRanges(times.map(t => t.range));
@@ -516,8 +523,10 @@ export function selectLexicalWithholdingCalendarDaughters(context: HpsgClauseCon
   if (sign.fs.features.LEFT_DTR) return sign;
   const omitted = new Set<number>();
   const slots = [...sign.selectedScheduleDaughters ?? []];
-  for (const { tokens: temporal, first, relation, nominalOnly } of withholdingTimes(sign.tokens, members)) {
-    if (!completeWithholdingCalendar(context, temporal, relation)) continue;
+  for (const { tokens: temporal, first, relation, nominalOnly, member, argument } of withholdingTimes(sign.tokens, members)) {
+    const nominal = withholdingCalendarNominal(context, temporal, relation);
+    if (!nominal) continue;
+    if (nominal.date) publishMixedWithholdingCalendar(context.deps, member, argument, nominal.weekday.dayOfWeek, nominal.date.events);
     const marker = sign.tokens[first - 1];
     if (marker && relation && !nominalOnly && relation !== AdviceRelation.Until &&
         resolveActionRelationSurface(normalizeTokenLower(marker)) === relation)
