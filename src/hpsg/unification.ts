@@ -10778,6 +10778,19 @@ export function selectsHoldCalendar(sign: HpsgConditionInput): boolean {
     !!calendar.span && end <= calendar.span.start && calendar.span.end === action.span.end;
 }
 
+/** A withholding head whose authored calendar argument still lies beyond
+ * the current daughter is not yet a completed command boundary. */
+function pendingWithholdingCalendar(action: AdviceFrame, end: number): boolean {
+  for (const argument of action.args) {
+    const span = argument.span;
+    if (!span || span.start < end || span.end !== action.span.end ||
+        argument.role !== AdviceArgumentRole.Time || argument.quantity || argument.coding) continue;
+    if ((argument.relation === AdviceRelation.On || argument.relation === AdviceRelation.In) &&
+        isWeekdayTimeArgument(argument)) return true;
+  }
+  return false;
+}
+
 /** A preposed weekday can already fill the withholding Action's Time
  * before its leading sentence marker joins. The marked Action still
  * needs the administration whose daypart it selects. */
@@ -10815,6 +10828,7 @@ function independentCommand(daughter: HpsgConditionInput, before: boolean): bool
             !member.target.hasUnconsumedSource && member.target.timeOfDay?.length === 1 &&
             member.target.timeOfDay[0] === time.normalized &&
             selectedActionOrigin(member.frame) === selectedActionOrigin(action))) continue;
+        if (pendingWithholdingCalendar(action, end)) continue;
       }
     }
     if (withholding) return true;
