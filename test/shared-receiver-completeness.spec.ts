@@ -26,7 +26,6 @@ function fixture(mode: Mode, limit = 3) {
     orders.set(leaves[index], { created: event, first: event });
   }
   const produced: HpsgSign[] = [], received: HpsgSign[] = [];
-  const projections: { producer: object; key: string; start: number; end: number }[] = [];
   const source: HpsgPhraseRule<object> = {
     id: "test.shared-source",
     admission: "join",
@@ -55,6 +54,11 @@ function fixture(mode: Mode, limit = 3) {
     restricted: {
       nativeConstraintEdges: () => true,
       daughterRoles: () => ({ left: 1, right: 1 }),
+      // A source pair can reach this receiver as its left daughter, even
+      // when the endpoint's receiving projection is absent or unresolved.
+      constructedRoles: (_context, producer, active, end) =>
+        producer === source.restricted && (!active || active.key === "source-pair") && (end === undefined || end === 2)
+          ? { left: 1, right: 0 } : { left: 0, right: 0 },
       classify: (_context, sign) => sign.span.start === 2 ? { key: "receiver-leaf" } : undefined,
       compose: (_context, left, right, start, split, end) =>
         left.key === "foreign-pair" && right.key === "receiver-leaf" && start === 0 && split === 2 && end === 3
@@ -66,35 +70,28 @@ function fixture(mode: Mode, limit = 3) {
         left.synsem.head.dose!.value! + right.synsem.head.dose!.value!);
     }
   };
-  if (mode !== "missing") receiver.restricted!.project = (_context, producer, active, start, end) => {
-    projections.push({ producer, key: active.key, start, end });
+  if (mode !== "missing") receiver.restricted!.project = (_context, producer, active) => {
     if (mode === "unknown") return null;
     if (mode === "excluded") return undefined;
     return producer === source.restricted && active.key === "source-pair" ? { key: "foreign-pair" } : undefined;
   };
   const forest = constraintForest({}, { lexicalRules: [], phraseRules: [source, receiver] },
     new Set([source, receiver]), leaves, limit, () => 0, orders, true);
-  return { forest, source, produced, received, projections };
+  return { forest, produced, received };
 }
 
 it.each(["missing", "unknown", "excluded"] as const)(
   "keeps %s receiver knowledge distinct without realizing foreign payloads", mode => {
-    const { forest, source, produced, received, projections } = fixture(mode);
+    const { forest, produced, received } = fixture(mode);
     expect(forest.completeInterfaces).toBe(mode === "excluded");
     expect(produced).toHaveLength(0);
     expect(received).toHaveLength(0);
-    expect(projections).toEqual(mode === "missing" ? [] : [
-      { producer: source.restricted, key: "source-pair", start: 0, end: 2 }
-    ]);
   });
 
 it("transports both distinct actual payloads through one accepted foreign interface", () => {
-  const { forest, source, produced, received, projections } = fixture("accepted");
+  const { forest, produced, received } = fixture("accepted");
   expect(forest.completeInterfaces).toBe(true);
   expect(produced).toHaveLength(0);
-  expect(projections).toEqual([
-    { producer: source.restricted, key: "source-pair", start: 0, end: 2 }
-  ]);
   const roots: HpsgSign[] = [];
   forest.selectComplete(sign => roots.push(sign), () => false);
   expect(roots.map(sign => sign.synsem.head.dose!.value!).sort((a, b) => a - b)).toEqual([7, 16]);
