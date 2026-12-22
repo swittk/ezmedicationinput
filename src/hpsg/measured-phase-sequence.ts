@@ -1805,7 +1805,7 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
    * complete Time can leave its phase. Each node is a result of the
    * original Event rule; a competing source reading is not discarded. */
   function closedEventHeadList(start: number, end: number,
-    links: readonly HpsgSign[]): HpsgSign | undefined {
+    links: readonly HpsgSign[] | undefined): HpsgSign | undefined {
     const plan = partners(EVENT_CONSTITUENT_PHRASE_RULE);
     const select = (at: number, stop: number, kind: "head" | "measure" | "nominal") => {
       let found: HpsgSign | undefined;
@@ -1816,7 +1816,12 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
       }
       return found;
     };
+    // A discovered conjunction and its final receiver use the same typed
+    // head postings. Narrower callers request only their exact endpoint.
+    const indexed = links ? undefined : new Map<number, Map<number, HpsgSign | null>>();
     function heads(at: number, stop: number): Map<number, HpsgSign | null> {
+      const known = indexed?.get(at);
+      if (known) return known;
       const postings = new Map<number, HpsgSign | null>();
       const offer = (value: HpsgSign) => {
         const end = value.span.end, prior = postings.get(end);
@@ -1838,6 +1843,7 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
           }
         }
       }
+      if (stop === end) indexed?.set(at, postings);
       return postings;
     }
     // The right-hand nominal may be a conjunction in its own domain.
@@ -1880,6 +1886,31 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
       }
       return right;
     }
+    // The phase reader already has signed disjunction boundaries. For
+    // additive offsets discover only links that an actual Event head can
+    // reach on each side; a connector between meal nominals is not such a link.
+    const mode = links ? "disjunction" : "conjunction";
+    if (!links) {
+      const found: HpsgSign[] = [];
+      let at = start;
+      for (;;) {
+        let marker: HpsgSign | undefined;
+        for (const [cut, head] of heads(at, end)) if (head && cut < end) {
+          for (const { sign } of starts[cut] ?? []) {
+            const syntax = sign?.synsem.cont.eventSyntax;
+            if (!sign || syntax?.kind !== "connector" || syntax.coordination !== mode ||
+                sign.span.end <= cut || !heads(sign.span.end, end).size) continue;
+            if (marker) return;
+            marker = sign;
+          }
+        }
+        if (!marker) break;
+        found.push(marker);
+        at = marker.span.end;
+      }
+      if (!found.length) return;
+      links = found;
+    }
     const first = heads(start, links[0].span.start).get(links[0].span.start);
     if (!first) return;
     const operands = [first], edges: HpsgSign[] = [];
@@ -1889,7 +1920,7 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
       for (const { sign } of starts[source.span.start] ?? []) {
         const syntax = sign?.synsem.cont.eventSyntax;
         if (sign?.span.end !== source.span.end || syntax?.kind !== "connector" ||
-            syntax.coordination !== "disjunction") continue;
+            syntax.coordination !== mode) continue;
         if (edge) return;
         edge = sign;
       }
@@ -1914,14 +1945,18 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
       }
       if (!final || !nominal) return;
       operands.push(final);
-      // Same native OR, in source order. Do not rebuild the full head
-      // prefix for every independently measured temporal alternative.
+      // Keep the same signed connector and original operand order, without
+      // rebuilding the full head prefix for each temporal position.
       const grouped = joinIndependentOperands(operands, (left, split, right) => {
         const tail = plan.combine(edges[split - 1], right);
         return tail && plan.combine(left, tail);
       });
       const complete = grouped && plan.combine(grouped, nominal);
       const syntax = complete?.synsem.cont.eventSyntax;
+      if (mode === "conjunction") return syntax?.kind === "positions" &&
+        syntax.modifiers.length === links.length + 1 && syntax.links.length === links.length &&
+        syntax.links.every((range, j) => range.start === context.tokens[edges[j].span.start].sourceStart &&
+          range.end === context.tokens[edges[j].span.end - 1].sourceEnd) ? complete : undefined;
       return syntax?.kind === "phrase" && syntax.selection.representation === "schedule" &&
         syntax.selection.coordination === "disjunction" &&
         complete?.synsem.head.schedule?.eventAlternatives?.length === links.length + 1 ? complete : undefined;
@@ -2817,6 +2852,27 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
         calendarStop = Math.max(calendarStop, time.span.end);
       let member = measured, sawSchedule = false;
       const local = localEventProduct(part);
+      // Distinct offsets use the registered Utterance receiver: a single
+      // scalar schedule cannot assign both quantities to their own positions.
+      if (!local && i === 0 && parts[1]?.replacement && !part.alternatives && !part.sites.length &&
+          !part.routes.length && !part.need && !part.allowance && !part.terminalGuard) {
+        const bound = part.bounds.find(b => b.span.end === part.end &&
+          singleDurationComplement(b.synsem.valence.temporal, "duration")?.relation === AdviceRelation.For);
+        const positions = bound && closedEventHeadList(measured.span.end, bound.span.start, undefined);
+        if (bound && positions) {
+          const group = registeredNativeDaughter(utterance, context, measured, positions);
+          const result = group && registeredNativeDaughter(utterance, context, group, bound);
+          const members = result?.synsem.cont.utterance?.members, syntax = positions.synsem.cont.eventSyntax;
+          if (!result || !members || !measured.synsem.head.dose?.actionBinding ||
+              syntax?.kind !== "positions" || members.length !== syntax.modifiers.length ||
+              !members.every((m, j) => m.synsem.head.dose?.actionBinding?.argument === measured.synsem.head.dose?.actionBinding?.argument &&
+                m.synsem.head.schedule?.offset === syntax.modifiers[j].head.schedule?.offset &&
+                equalStructuredValues(m.synsem.head.schedule?.when, syntax.modifiers[j].head.schedule?.when) &&
+                ownsTime(bound, m.synsem))) return;
+          operands.push(result);
+          continue;
+        }
+      }
       const markers = local?.synsem.head.schedule?.eventAlternatives?.length ? undefined : part.alternatives;
       if (markers?.length) {
         // A source-complete choice can retain its native group rather
