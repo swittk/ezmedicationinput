@@ -18069,6 +18069,14 @@ function witnessedIntroducedSentenceAmount(context: HpsgClauseContext, starts: L
   return body;
 }
 
+/** Direct and introduced quantities must bind the same finite Method. */
+function witnessedFiniteAdministrationAmount(context: HpsgClauseContext, starts: LexicalBoundaries,
+  method: HpsgSign, origin: AdviceFrame, end: number) {
+  const dose = sole(starts[method.span.end], s => s.type === "dose-sign" && selectedAmountGovernor(s) === origin);
+  const direct = dose && witnessedSentenceAmount(context, method, dose, origin, false);
+  return direct ?? witnessedIntroducedSentenceAmount(context, starts, method, origin, end);
+}
+
 function groundedSentenceRegion(
   context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number,
   proveSplitHead: boolean | IndependentSentenceTrial, requireIndependentSupport: boolean,
@@ -22151,16 +22159,82 @@ function bareActivityCommand(context: HpsgClauseContext, starts: LexicalBoundari
   return competing ? undefined : valid;
 }
 
+/** Keep a saturated lexical Activity on its own finite ancillary directive.
+ * The same original marked unification has opposite orientations when the
+ * measured member precedes or follows it; neither creates a dose. */
+function groundedMeasuredActivityPair(context: HpsgClauseContext, starts: LexicalBoundaries,
+    start: number, edge: HpsgSign, end: number) {
+  if (!terminalDelimiter(edge)) return;
+  function care(at: number, through: number) {
+    return sole(starts[at], s => {
+      const frames = s.synsem.valence.instructionActions, f = frames?.[0], d = s.synsem.valence.instructionDirectives;
+      const arg = f?.args.length === 1 ? f.args[0] : undefined;
+      if (s.type !== "instruction-sign" || s.construction || s.span.end !== through || !f || frames?.length !== 1 ||
+          d?.length !== 1 || d[0].frame !== f || d[0].dependent || d[0].complementRelation || d[0].activityForm ||
+          !arg?.span || arg.role !== AdviceArgumentRole.Activity || arg.quantity || arg.relationAlternatives?.length ||
+          (arg.relation !== AdviceRelation.Before && arg.relation !== AdviceRelation.After) ||
+          arg.span.start < d[0].head.end || arg.span.end !== f.span.end ||
+          f.span.start !== s.tokens[0].sourceStart || f.span.end !== s.tokens[s.tokens.length-1].sourceEnd ||
+          f.force !== AdviceForce.Sequence || f.polarity || f.modality || s.warnings?.length ||
+          s.synsem.head.method || s.synsem.head.dose || s.synsem.head.schedule || s.synsem.cont.guard ||
+          s.synsem.cont.condition || s.synsem.valence.prn || s.synsem.valence.instructionCondition ||
+          !selectedDirectiveClosure(s).closed) return false;
+      const def = frameActionDefinition(f, context.options);
+      return !!def?.procedural && !def.primaryAdministrationHead;
+    });
+  }
+  const before = care(start, edge.span.start), ancillary = before ?? care(edge.span.end, end);
+  if (!ancillary) return;
+  const from = before ? edge.span.end : start, through = before ? end : edge.span.start;
+  const head = sole(starts[from], s => s.type === "method-sign" && !!s.synsem.head.method &&
+    s.synsem.valence.instructionActions?.length === 1);
+  const original = head?.synsem.valence.instructionActions?.[0];
+  if (!head || !original) return;
+  const standing = witnessedFiniteAdministrationAmount(context, starts, head, selectedActionOrigin(original), through);
+  const measured = standing && completeLocalSchedule(context, starts, standing, through, true);
+  if (!measured || measured.synsem.cont.utterance || !selectedDirectiveClosure(measured).closed) return;
+  const member = measured.synsem, amount = member.head.dose, schedule = member.head.schedule;
+  const source = member.valence.instructionActions, who = source?.[0], method = member.head.method;
+  if (!who || source?.length !== 1 || !amount?.actionBinding || amount.actionBinding.preparation || amount.defaulted ||
+      !schedule || !independentlyScheduledRecipient(member) || !method || !selectedActionOwnsMethod(who, method) ||
+      selectedActionOrigin(amount.actionBinding.administration ?? amount.actionBinding.frame) !== selectedActionOrigin(who) ||
+      who.polarity || who.modality || member.cont.guard || member.cont.condition || member.valence.instructionCondition ||
+      member.valence.prn || member.cont.clinicalAdjunct || measured.warnings?.length) return;
+  const joined = closeGroundedMeasuredAdvice(context, measured, who, edge, ancillary, start, end, undefined, false, before ? "advice-first" : true);
+  const frames = joined?.synsem.valence.instructionActions, link = joined?.synsem.cont.instructionRelations?.[0];
+  const local = ancillary.synsem.valence.instructionActions![0];
+  if (!frames || joined?.synsem.cont.instructionRelations?.length !== 1 || !link?.implicit ||
+      link.kind !== AdviceRelation.Then || link.from.action !== frames[0] || link.to.action !== frames[1] ||
+      !equalStructuredValues(link.sourceRange, edge.synsem.cont.instructionRelationMarkers?.[0]?.sourceRange) ||
+      !equalStructuredValues(frames[before ? 0 : 1].args, local.args) ||
+      !equalStructuredValues(frames[before ? 1 : 0].args, who.args)) return;
+  return joined;
+}
+
 /** A lexical headless prescription remains a real measured member. Bind its
  * following ancillary Activity by the original marked equation before other
  * independently authored medicines enter the ordinary exterior fold. */
 function groundedBareActivityPrograms(context: HpsgClauseContext, starts: LexicalBoundaries, terminal?: HpsgSign) {
-  // Nominate actual heads before reading any other sentence boundaries.
-  if (!starts[0]?.some(({ sign }) => sign?.type === "dose-sign" || sign?.type === "instruction-sign") ||
-      !starts.some(row => row?.some(({ sign }) => licensedBareActivityHead(context, sign)))) return;
+  // Nominate actual lexical sources, never a word found inside an Activity.
+  const headed = (s: HpsgSign | undefined) => s?.type === "instruction-sign" &&
+    s.synsem.valence.instructionActions?.length === 1 && s.synsem.valence.instructionActions[0].args.length === 1 &&
+    s.synsem.valence.instructionActions[0].args[0].role === AdviceArgumentRole.Activity;
+  const opening = starts[0]?.some(({ sign }) => sign?.type === "method-sign" || sign?.type === "instruction-sign");
+  const finite = opening && starts.some(row => row?.some(({ sign }) => headed(sign)));
+  const bare = starts[0]?.some(({ sign }) => sign?.type === "dose-sign" || sign?.type === "instruction-sign") &&
+    starts.some(row => row?.some(({ sign }) => licensedBareActivityHead(context, sign)));
+  if (!bare && !finite) return;
   const stop = terminal?.span.start ?? context.limit;
   const cuts = authoredSentenceDelimiters(context, starts, false, true, true) ?? [];
   if (cuts.some(edge => !terminalDelimiter(edge))) return;
+  // The existing exterior fold is licensed for the independent headless
+  // programs below. A finite marked companion is an original single-member
+  // sequence, not proof that other medicines share that companion.
+  if (finite && cuts.length === 1) {
+    const product = groundedMeasuredActivityPair(context, starts, 0, cuts[0], stop);
+    if (product) return terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, product, terminal) : product;
+  }
+  if (!bare) return;
   const groups: HpsgSign[] = [], marks: HpsgSign[] = [];
   let index = 0, start = 0, used = false;
   while (start < stop) {
@@ -22360,13 +22434,16 @@ function groundedElapsedDisposalAdvice(context: HpsgClauseContext, starts: Lexic
  * standing's Amount, Route or Time. Check the original resulting member. */
 function closeGroundedMeasuredAdvice(context: HpsgClauseContext, standing: HpsgSign | undefined,
   frame: AdviceFrame, delimiter: HpsgSign, advice: HpsgSign, start: number, end: number, tail?: HpsgSign,
-  retainAuthoredScope: boolean | NonNullable<HpsgSynsem["head"]["schedule"]> = false, sequence = false) {
+  retainAuthoredScope: boolean | NonNullable<HpsgSynsem["head"]["schedule"]> = false, sequence: boolean | "advice-first" = false) {
   if (!standing?.synsem.head.dose || !standing.synsem.head.schedule ||
       standing.synsem.valence.prn || standing.synsem.cont.clinicalAdjunct) return;
   // A complete lexical Effect need not satisfy the modal-adjunct
   // equation. It already has an ordinary marked procedural reading.
-  const marked = registeredNativeDaughter(sequence ? UNIFY_ADJACENT : MARKED_ADJUNCT_RULE, context, delimiter, advice);
-  const complete = marked && registeredNativeDaughter(sequence ? UNIFY_ADJACENT : UTTERANCE_RULE, context, standing, marked);
+  const adviceFirst = sequence === "advice-first";
+  const marked = adviceFirst ? registeredNativeDaughter(UNIFY_ADJACENT, context, advice, delimiter) :
+    registeredNativeDaughter(sequence ? UNIFY_ADJACENT : MARKED_ADJUNCT_RULE, context, delimiter, advice);
+  const complete = marked && (adviceFirst ? registeredNativeDaughter(UNIFY_ADJACENT, context, marked, standing) :
+    registeredNativeDaughter(sequence ? UNIFY_ADJACENT : UTTERANCE_RULE, context, standing, marked));
   const joined = complete && tail ? registeredNativeDaughter(UTTERANCE_RULE, context, complete, tail) : complete;
   const body = joined?.synsem.cont.utterance, actions = joined?.synsem.valence.instructionActions;
   const adviceOwners = advice.synsem.valence.instructionActions;
@@ -22385,6 +22462,7 @@ function closeGroundedMeasuredAdvice(context: HpsgClauseContext, standing: HpsgS
     adjunct.synsem.valence.instructionActions?.length === adviceOwners?.length &&
     adviceOwners?.every((owner, i) => selectedActionOrigin(adjunct.synsem.valence.instructionActions![i]) === selectedActionOrigin(owner) &&
       equalStructuredValues(adjunct.synsem.valence.instructionActions![i].args, owner.args));
+  const headIndex = adviceFirst ? adviceOwners?.length ?? 0 : 0, adviceIndex = adviceFirst ? 0 : 1;
   if (!joined || joined.span.end !== end || joined.consumedTokenIndices.length !== end - start ||
       (body ? body.pending || body.members.length !== 1 || body.links.length || (body.adjuncts?.length && !scoped) :
         !sequence || joined.type !== "procedure-sequence-phrase") ||
@@ -22392,17 +22470,17 @@ function closeGroundedMeasuredAdvice(context: HpsgClauseContext, standing: HpsgS
       !equalStructuredValues(joined.synsem.head.route, standing.synsem.head.route) ||
       !equalStructuredValues(joined.synsem.head.schedule, standing.synsem.head.schedule) ||
       !selectedDirectiveClosure(joined).closed || !adviceOwners?.length || actions?.length !== adviceOwners.length + 1 ||
-      selectedActionOrigin(actions[0]) !== selectedActionOrigin(frame) ||
-      !adviceOwners.every((owner, i) => selectedActionOrigin(actions[i + 1]) === selectedActionOrigin(owner) &&
-        actions[i + 1].polarity === owner.polarity && actions[i + 1].modality === owner.modality)) return;
+      selectedActionOrigin(actions[headIndex]) !== selectedActionOrigin(frame) ||
+      !adviceOwners.every((owner, i) => selectedActionOrigin(actions[i + adviceIndex]) === selectedActionOrigin(owner) &&
+        actions[i + adviceIndex].polarity === owner.polarity && actions[i + adviceIndex].modality === owner.modality)) return;
   if (sequence) {
     const source = standing.synsem.valence.instructionActions?.[0];
     const selected = selectedActionOccurrences(actions);
-    if (!source || selected.current(source) !== actions[0] ||
-        !adviceOwners.every((owner, i) => selected.current(owner) === actions[i + 1]) ||
+    if (!source || selected.current(source) !== actions[headIndex] ||
+        !adviceOwners.every((owner, i) => selected.current(owner) === actions[i + adviceIndex]) ||
         advice.synsem.valence.instructionConditionAntecedents?.length &&
           (!retainsCounselScopes(standing.synsem, advice.synsem, joined.synsem, selected) ||
-           !adviceOwners.every((owner, i) => equalStructuredValues(owner.args, actions[i + 1].args)))) return;
+           !adviceOwners.every((owner, i) => equalStructuredValues(owner.args, actions[i + adviceIndex].args)))) return;
   }
   return joined;
 }
@@ -23312,10 +23390,7 @@ function groundedMeasuredApplicationCare(context: HpsgClauseContext, starts: Lex
   const owner = method?.synsem.valence.instructionActions?.[0];
   if (!method || !owner || owner.polarity || owner.modality) return;
   const origin = selectedActionOrigin(owner);
-  const amount = sole(starts[method.span.end], candidate => candidate.type === "dose-sign" &&
-    selectedAmountGovernor(candidate) === origin);
-  let body = amount && witnessedSentenceAmount(context, method, amount, origin, false);
-  body ??= witnessedIntroducedSentenceAmount(context, starts, method, origin, after.span.start);
+  const body = witnessedFiniteAdministrationAmount(context, starts, method, origin, after.span.start);
   const originalSite = owner.args.find(arg => arg.role === AdviceArgumentRole.Site)?.span;
   if (!body) return;
   let standing: HpsgSign | undefined;
