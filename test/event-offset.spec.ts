@@ -2091,6 +2091,26 @@ describe("complete maximum separates PRN from later advice", () => {
     expect(JSON.stringify(parsed)).toBe(saved);
   });
 
+  it("keeps a measured Thai PRN cap separate from the warning's own dizziness predicate", () => {
+    const source = "รับประทาน 1 เม็ด ทุก 4 ชั่วโมง เมื่อปวด ไม่เกิน 4 เม็ดต่อวัน ห้ามดื่มแอลกอฮอล์ เมื่อเวียนศีรษะ";
+    const result = parsePublicSig(source);
+    for (const input of [result.meta.canonical.course!, JSON.parse(JSON.stringify(result.fhir)), JSON.parse(JSON.stringify(result.fhirNext))]) {
+      const course = importCanonicalCourse(input), member = course.stages[0].administrations[0];
+      const graph = member.syntax?.instructionGraph;
+      expect(member.amounts?.[0].quantity?.value).toBe(1);
+      expect(member.asNeeded).toBe(true);
+      expect(member.syntax?.prn?.reason?.text).toBe("ปวด");
+      expect(member.limits).toMatchObject([{ scope: "period", amount: { value: 4, unit: "tab" }, period: { value: 1, unit: "d" } }]);
+      const index = graph?.actions?.findIndex(a => a.predicate.lemma === "drink" && a.polarity === "negate");
+      expect(index).toBeGreaterThanOrEqual(0);
+      expect(graph?.relations).toEqual(expect.arrayContaining([expect.objectContaining({
+        kind: "when", toActionIndex: index, condition: expect.objectContaining({ text: "เวียนศีรษะ" })
+      })]));
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 8, quantityKind: "maximum" });
+    }
+  });
+
   it.each([
     "Take 1 tablet q6h max 4 tablets per day; avoid alcohol if nauseated",
     "Take 1 tablet q6h max 4 tablets per day; when in pain, avoid alcohol",

@@ -23741,11 +23741,95 @@ function groundedDependentIndicationCourse(context: HpsgClauseContext, starts: L
   return root;
 }
 
+/** A complete medication cap separates its selected indication from
+ * independently authored signed advice. Both actual local sources must
+ * close before their ordinary procedural sequence is offered. */
+function groundedCappedIndicationAdvice(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const method = sole(starts[0], sign => sign.type === "method-sign" && sign.synsem.head.method?.headClass === "administration");
+  const owner = method?.synsem.valence.instructionActions?.[0];
+  const amount = owner && selectedMeasure(starts, 0, owner);
+  const recurrence = amount && sole(starts[amount.span.end], sign => sign.type === "schedule-sign" &&
+    completeCadence(sign, starts, true));
+  const predicate = recurrence && sole(starts[recurrence.span.end], sign => {
+    const scope = sign.synsem.valence.instructionCondition;
+    return sign.type === "medication-guard-phrase" && !!scope?.prnReading?.conditional &&
+      !!scope.prnReading.reasonText && !scope.alternative && !!scopePredicateConstraint(sign)?.localPredicate;
+  });
+  const cap = predicate && sole(starts[predicate.span.end], sign => {
+    const schedule = sign.synsem.head.schedule;
+    if (!schedule || sign.type !== "schedule-sign" || sign.warnings?.length || schedule.sourceRanges?.length !== 1 ||
+        schedule.sourceRanges[0].start !== sign.tokens[0].sourceStart ||
+        schedule.sourceRanges[0].end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
+        !onlyPresentFields(schedule, ["maxDosePerPeriod", "occurrenceCap", "sourceRanges"])) return false;
+    return schedule.maxDosePerPeriod?.length === 1 ? !schedule.occurrenceCap :
+      !!schedule.occurrenceCap && !schedule.maxDosePerPeriod;
+  });
+  if (!recurrence || !predicate || !cap) return;
+  const terminal = sole(starts[context.limit - 1], s => s.span.end === context.limit && terminalDelimiter(s));
+  const end = terminal?.span.start ?? context.limit;
+  if (cap.span.end >= end) return;
+  const U = (x?: HpsgSign, y?: HpsgSign) => x && y && registeredNativeDaughter(UNIFY_ADJACENT, context, x, y);
+  let advice: HpsgSign | undefined;
+  for (const { sign: warning } of starts[cap.span.end] ?? []) {
+    const directive = warning?.synsem.valence.instructionDirectives?.[0], action = directive?.frame;
+    if (warning?.type !== "instruction-sign" || warning.warnings?.length || !directive?.explicit ||
+        directive.dependent || action?.polarity !== AdvicePolarity.Negate || action.modality ||
+        warning.synsem.valence.instructionActions?.length !== 1 ||
+        warning.synsem.valence.instructionActions[0] !== action ||
+        action.span.start !== warning.tokens[0].sourceStart || !selectedDirectiveClosure(warning).closed) continue;
+    let suffix = warning.span.end === end ? warning : undefined;
+    if (!suffix) for (const { sign: guard } of starts[warning.span.end] ?? []) {
+      if (guard?.span.end !== end || guard.type !== "medication-guard-phrase" ||
+          !scopePredicateConstraint(guard)?.localPredicate) continue;
+      const closed = U(warning, guard);
+      if (!closed) continue;
+      if (suffix && !equalSynsemMeaning(suffix.synsem, closed.synsem)) return;
+      suffix ??= closed;
+    }
+    if (!suffix || suffix.warnings?.length || suffix.span.end !== end || suffix.synsem.head.dose ||
+        suffix.synsem.head.schedule || suffix.synsem.head.method || suffix.synsem.valence.prn ||
+        suffix.synsem.valence.instructionActions?.length !== 1 ||
+        !selectedActionDescendsFrom(suffix.synsem.valence.instructionActions[0], action) ||
+        !selectedDirectiveClosure(suffix).closed) continue;
+    if (advice && !equalSynsemMeaning(advice.synsem, suffix.synsem)) return;
+    advice ??= suffix;
+  }
+  if (!advice) return;
+  const stood = witnessedStandingHead(context, starts, 0, recurrence.span.end);
+  const indicated = U(stood, predicate), limited = U(indicated, cap), limits = cap.synsem.head.schedule;
+  const scope = limited?.synsem.valence.instructionConditionAntecedents?.[0];
+  const prn = limited?.synsem.valence.prn, dose = stood?.synsem.head.dose;
+  if (!limited || !dose || !prn?.enabled || !scope || scope.frames.length !== 1 ||
+      scope.predicate !== predicate.synsem.valence.instructionCondition?.predicate ||
+      limited.synsem.head.dose !== dose || limited.synsem.head.schedule?.period !== recurrence.synsem.head.schedule?.period ||
+      limited.synsem.head.schedule?.periodUnit !== recurrence.synsem.head.schedule?.periodUnit ||
+      !equalStructuredValues(limited.synsem.head.schedule?.maxDosePerPeriod, limits?.maxDosePerPeriod) ||
+      !equalStructuredValues(limited.synsem.head.schedule?.occurrenceCap, limits?.occurrenceCap)) return;
+  const product = U(limited, advice);
+  const root = terminal && product ? registeredNativeDaughter(UTTERANCE_RULE, context, product, terminal) : product;
+  const u = root?.synsem.cont.utterance, s = u?.members[0]?.synsem ?? root?.synsem;
+  const actions = s?.valence.instructionActions, scopes = s?.valence.instructionConditionAntecedents;
+  const after = advice.synsem.valence.instructionConditionAntecedents;
+  if (root?.span.end !== context.limit || root.span.start || root.consumedTokenIndices.length !== context.limit ||
+      root.warnings?.length || u?.pending || u && u.members.length !== 1 ||
+      s?.head.dose !== dose || !equalStructuredValues(s.head.schedule, limited.synsem.head.schedule) ||
+      !equalStructuredValues(s.valence.prn, prn) || actions?.length !== 2 ||
+      !selectedActionDescendsFrom(actions[0], scope.frames[0]) ||
+      !selectedActionDescendsFrom(actions[1], advice.synsem.valence.instructionActions![0]) ||
+      actions[1].polarity !== AdvicePolarity.Negate || scopes?.length !== (after?.length ?? 0) + 1 ||
+      scopes[0].predicate !== scope.predicate || scopes[0].frames.length !== 1 || scopes[0].frames[0] !== actions[0]) return;
+  for (let i = 0; i < (after?.length ?? 0); i++) if (scopes[i + 1].predicate !== after![i].predicate ||
+      scopes[i + 1].frames.length !== 1 || scopes[i + 1].frames[0] !== actions[1]) return;
+  return root;
+}
+
 function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const opaque = groundedOpaqueProhibitionPrograms(context, starts);
   if (opaque) return opaque;
   const dependentCourse = groundedDependentIndicationCourse(context, starts);
   if (dependentCourse) return dependentCourse;
+  const cappedAdvice = groundedCappedIndicationAdvice(context, starts);
+  if (cappedAdvice) return cappedAdvice;
   const orderedMeal = groundedOrderedSignedMealProgram(context, starts);
   if (orderedMeal) return orderedMeal;
   const opposite = groundedOtherwiseMedication(context, starts);
