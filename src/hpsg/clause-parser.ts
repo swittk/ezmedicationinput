@@ -61,7 +61,7 @@ import { admittedSelectedProcedure, recordSelectedProcedure, selectedLocalSite, 
 import { equalStructuredValues } from "../stable-structure";
 import { hasAdviceArgumentFacts } from "../advice";
 import { acceptsElidedRepeatDose, getMedicationInstructionAction, definitionCanRepresentPrimaryAdministration, medicationInstructionActionTypedWithholdingTarget } from "../instruction-action-terminology";
-import { repeatEventPosition, modalObjectRepeat, affirmativeSequenceRepeat, signedPostfixIndex, elapsedRepeatHead, directRepeatNominal, selectedRepeatObjectMeasure, timedNominalRepeat, proceduralRepeatObject, procedureOperand, measuredRepeatMethod, singleMeasuredEventDaughter, unownedRelativeClock, implicitCoordinationDelimiter, independentlyGuardedConjunct, markedRepeatIndication, selectedActivityCondition, unboundConjunctiveClockPositions } from "./action-scope";
+import { repeatEventPosition, modalObjectRepeat, affirmativeSequenceRepeat, signedPostfixIndex, elapsedRepeatHead, directRepeatNominal, selectedRepeatObjectMeasure, timedNominalRepeat, proceduralRepeatObject, procedureOperand, measuredRepeatMethod, singleMeasuredEventDaughter, unownedRelativeClock, implicitCoordinationDelimiter, independentlyGuardedConjunct, markedRepeatIndication, selectedActivityCondition, unboundConjunctiveClockPositions, completeIndicationManner } from "./action-scope";
 import { visitConditionSyntax } from "./guard-support";
 import { hardConditionDelimiter } from "./condition-source";
 import { crossesPendingCalendar, hasDirectiveGovernor, hasOpenInstructionDirective, hasWithoutComplement } from "./action-directives";
@@ -5637,20 +5637,80 @@ function closedProcedureNeed(context: HpsgClauseContext, starts: LexicalBoundari
   return selected;
 }
 
+/** A bare selected Need can be the existing procedure's own Manner,
+ * not a separate medication and not the following regimen's PRN. */
+function closedNominalProcedureNeed(context: HpsgClauseContext, starts: LexicalBoundaries, end: number) {
+  const located = closedLocalProcedurePrefix(context, starts, 0, end);
+  const action = located?.synsem.valence.instructionActions?.[0];
+  const definition = action && frameActionDefinition(action, context.options);
+  if (!located || !action || !definition?.procedural || definition.definesDose ||
+      located.span.end >= end || located.synsem.head.dose || located.synsem.head.schedule ||
+      action.polarity || action.modality || action.args.length !== 1 ||
+      action.args[0].role !== AdviceArgumentRole.Site || !action.args[0].coding) return;
+  const need = sole(starts[located.span.end], sign => sign.span.end === end && completeIndication(sign));
+  const manner = completeIndicationManner(need?.synsem.valence.prn);
+  const selected = need && manner && registeredNativeDaughter(UNIFY_ADJACENT, context, located, need);
+  const frames = selected?.synsem.valence.instructionActions;
+  if (!selected || !manner || frames?.length !== 1 || selected.consumedTokenIndices.length !== end ||
+      selected.warnings?.length || !selectedDirectiveClosure(selected).closed ||
+      selectedActionOrigin(frames[0]) !== selectedActionOrigin(action) ||
+      !frames[0].args.some(arg => arg.role === AdviceArgumentRole.Manner && arg.text === manner.text &&
+        equalStructuredValues(arg.span, manner.span) && !arg.quantity) ||
+      selected.synsem.valence.prn || selected.synsem.head.dose || selected.synsem.head.schedule) return;
+  return selected;
+}
+
 /** Publish a complete named restriction at its actual independent edge.
  * The ordinary utterance still chooses the preceding procedure. */
 function independentWeekdayRestriction(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const authored = sourceTerminalRestriction(context, starts, true);
   if (!authored?.target?.length || !authored.rule || !authored.boundary || authored.guard) return;
   const boundaries = authoredSentenceDelimiters(context, starts, false, true);
-  if (boundaries?.length !== 1) return;
-  const edge = boundaries[0], scope = edge.synsem.cont.instructionRelationMarkers?.[0];
-  if (!scope?.implicit || edge.span.end >= authored.cut) return;
-  const left = closedProcedureNeed(context, starts, edge.span.start);
-  if (!left) return;
+  if (boundaries && boundaries.length !== 1) return;
+  let edge = boundaries?.[0], left = edge && (closedProcedureNeed(context, starts, edge.span.start) ??
+    closedNominalProcedureNeed(context, starts, edge.span.start));
+  if (!edge) for (let at = 1; at < authored.cut; at++) {
+    const candidate = sole(starts[at], sign => sign.type === "connector-sign" && implicitCoordinationDelimiter(sign));
+    if (!candidate || !selectedMeasuredAction(starts, candidate)) continue;
+    const local = closedNominalProcedureNeed(context, starts, at);
+    if (!local || local.synsem.head.schedule) continue;
+    if (edge) return;
+    edge = candidate;
+    left = local;
+  }
+  const scope = edge?.synsem.cont.instructionRelationMarkers?.[0];
+  if (!edge || !left || !scope?.implicit || edge.span.end >= authored.cut) return;
   const right = restrictedMeasuredProgram(context, starts, undefined, { start: edge.span.end, authored });
   const members = right?.synsem.cont.utterance?.members;
   if (!right || !members?.length) return;
+  if (!left.synsem.head.schedule) {
+    const prefix = registeredNativeDaughter(UNIFY_ADJACENT, context, left, edge);
+    const joined = prefix && registeredNativeDaughter(UTTERANCE_RULE, context, prefix, right);
+    const actual = joined?.synsem.cont.utterance, advice = left.synsem.valence.instructionActions![0];
+    if (!joined || !actual || actual.pending || joined.span.start || joined.span.end !== context.limit ||
+        joined.consumedTokenIndices.length !== context.limit || joined.warnings?.length ||
+        actual.members.length !== members.length ||
+        !equalStructuredValues(actual.links, right.synsem.cont.utterance?.links)) return;
+    let owns = 0;
+    for (let i = 0; i < members.length; i++) {
+      const a = actual.members[i].synsem, original = members[i].synsem;
+      if (!equalStructuredValues(a.head, original.head) || a.valence.prn !== original.valence.prn) return;
+      const observed = a.cont.clinicalAdjunct, selected = original.cont.clinicalAdjunct;
+      if (!equalStructuredValues(observed, selected) &&
+          (!observed || !selected || !equalStructuredValues({ ...observed, localRanges: undefined },
+            { ...selected, localRanges: undefined }) ||
+            selected.localRanges?.some(range => !observed.localRanges?.some(r => equalStructuredValues(r, range))) ||
+            !observed.localRanges?.every(range => selected.localRanges?.some(r => equalStructuredValues(r, range)) ||
+              selected.evidence?.some(e => e.kind === "calendar-exclusion" &&
+                e.ranges.some(r => equalStructuredValues(r, range)))))) return;
+      const actions = a.valence.instructionActions ?? [];
+      owns += actions.filter(f => selectedActionOrigin(f) === selectedActionOrigin(advice) &&
+        equalStructuredValues(f, advice)).length;
+      if (!equalStructuredValues(actions.filter(f => selectedActionOrigin(f) !== selectedActionOrigin(advice)),
+          original.valence.instructionActions ?? [])) return;
+    }
+    return owns === 1 ? joined : undefined;
+  }
   const marked = registeredNativeDaughter(UTTERANCE_RULE, context, edge, right);
   if (!marked) return;
   const result = registeredNativeDaughter(UTTERANCE_RULE, context, left, marked);
