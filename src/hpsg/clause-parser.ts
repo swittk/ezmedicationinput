@@ -159,6 +159,7 @@ import { isSentenceBoundaryChar } from "../lexer/surface";
 import { containingRanges, exactSourceTokenIndex } from "./source-ranges";
 import { wholeMedicationNominal, sameWithholdingSource, selectedWithholdingClockGroup, emptyNegativeWithholding, WithholdingSources, withholdingCalendarOccurrence, retainsWithholdingCalendarOwner } from "./withholding-source";
 import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
+import { selectedUnitPeriod } from "./quantity-lexicon";
 import { type AdviceArgument, AdviceArgumentRole, AdviceForce, type AdviceFrame, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, type TextRange } from "../types";
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
 import { eventCalendarTargetMatches, indexedAdministrationPair, independentlyPositionedMeasuredPair, continuedMeasureSource, localWeekdayReference, displacedEventConflict, closedPositionNeeds,
@@ -30483,7 +30484,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     let successors: Set<number> | undefined, scopedSuccessors: Set<number> | undefined;
     let immediateOrCourseEnds: Set<number> | undefined, immediateRepeatCourseStarts: Set<number> | undefined;
     let explicitRepeatStarts: Set<number> | undefined;
-    let explicitElapsedNominals: Map<number, { nominal: TextRange; pointEnd: number } | false> | undefined;
+    let explicitElapsedNominals: Map<number, { nominal: TextRange; amountEnd: number; pointEnd: number } | false> | undefined;
     const enum PeerCoverage { None, Authored, TypedTime }
     const explicitMeasuredPeerEnds = new Map<number, PeerCoverage>();
     let measuredSitePeerEnds: Map<number, PeerCoverage> | undefined;
@@ -31015,10 +31016,35 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
           const nominal = frame.args[0].span, elapsed = frame.args[1];
           if (nominal && elapsed.quantity && !elapsed.quantity.range && !elapsed.quantity.comparator &&
               elapsed.span?.end === frame.span.end) {
+            let amountEnd = nominal.end;
+            // The exact lexical Amount may also own its unit period. The
+            // direct Object still ends at the registered nominal boundary.
+            const amountAt = exactSourceTokenIndex(context.tokens, "starts", nominal.start);
+            for (const { sign: amount, agendaIndex: amountIndex } of (amountAt < 0 ? undefined : starting(amountAt)) ?? []) {
+              if (amountIndex >= limit) break;
+              const dose = amount?.synsem.head.dose;
+              if (amount?.type !== "dose-sign" || !dose?.unit || dose.defaulted || dose.unresolvedAmount ||
+                  dose.value === undefined || dose.range || dose.comparator || dose.actionBinding ||
+                  dose.occurrenceMaximum || amount.warnings?.length ||
+                  !context.tokens[amount.span.end] || amount.span.end >= sign.span.end ||
+                  !selectedUnitPeriod(amount, dose.unit, nominal.end, amount.tokens[amount.tokens.length - 1].sourceEnd)) continue;
+              for (const { sign: time, agendaIndex: timeIndex } of starting(amount.span.end) ?? []) {
+                if (timeIndex >= limit) break;
+                if (time?.type !== "schedule-sign" || time.span.end !== sign.span.end) continue;
+                const relative = time.synsem.valence.relativeInterval;
+                const measure = time.synsem.head.schedule?.relativeAdministrationInterval;
+                if (relative && measure && relative.relation === elapsed.relation &&
+                    relative.sourceRange.end === elapsed.span.end &&
+                    measure.value === elapsed.quantity.value && measure.unit === elapsed.quantity.unit) {
+                  amountEnd = amount.tokens[amount.tokens.length - 1].sourceEnd;
+                  break;
+                }
+              }
+            }
             const selected = explicitElapsedNominals ??= new Map();
             const prior = selected.get(nominal.start);
-            if (prior === undefined) selected.set(nominal.start, { nominal, pointEnd: sign.span.end });
-            else if (prior && (prior.nominal.end !== nominal.end || prior.pointEnd !== sign.span.end))
+            if (prior === undefined) selected.set(nominal.start, { nominal, amountEnd, pointEnd: sign.span.end });
+            else if (prior && (prior.nominal.end !== nominal.end || prior.amountEnd !== amountEnd || prior.pointEnd !== sign.span.end))
               selected.set(nominal.start, false);
           }
         }

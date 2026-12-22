@@ -14617,7 +14617,7 @@ function composeUtteranceDaughters(
       const delayedAmount = quantity?.length === 1 ? quantity[0] : undefined;
       const measuredPoint = link.kind === "sequence" && !link.implicit && !link.condition && delayedAmount &&
         context.clinicalCache.repeatDaughters?.explicitElapsedNominals?.get(delayedAmount.start);
-      if (measuredPoint && delayedAmount && measuredPoint.nominal.end === delayedAmount.end &&
+      if (measuredPoint && delayedAmount && measuredPoint.amountEnd === delayedAmount.end &&
           context.tokens[measuredPoint.pointEnd - 1].sourceEnd === successor.sourceRange.end &&
           !immediateRepeatSource(prior, value.members)) return undefined;
       // A methodless Repeat can inherit the same product only from one

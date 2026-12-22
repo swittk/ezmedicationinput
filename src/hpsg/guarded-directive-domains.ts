@@ -12738,7 +12738,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           const pointAmount = context.clinicalCache.repeatDaughters?.explicitElapsedNominals?.get(context.tokens[start].sourceStart);
           if (pointAmount && elapsed && result.schedule && end === pointAmount.pointEnd &&
               leftScalar.type === "dose-sign" && !leftScalar.schedule &&
-              pointAmount.nominal.end === context.tokens[_split - 1].sourceEnd &&
+              pointAmount.amountEnd === context.tokens[_split - 1].sourceEnd &&
               context.clinicalCache.lexicalAmountEnd?.get(pointAmount.nominal.start) === pointAmount.nominal.end)
             return withRepeatModifier(withRepeatNominal(result, pointAmount.nominal), RepeatFields.Elapsed);
           const leftFields = leftScalar.repeatModifier;

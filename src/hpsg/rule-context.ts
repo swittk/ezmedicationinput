@@ -333,7 +333,7 @@ export interface HpsgClauseContext extends HpsgChartContext {
       /** A registered modifier Course after Immediate may carry its actual outer marker. */
       readonly immediateRepeatCourseStarts?: ReadonlySet<number>;
       /** Exact original nominal extents after an authored Then and Immediate. */
-      readonly explicitElapsedNominals?: ReadonlyMap<number, { nominal: TextRange; pointEnd: number } | false>;
+      readonly explicitElapsedNominals?: ReadonlyMap<number, { nominal: TextRange; amountEnd: number; pointEnd: number } | false>;
       /** Route of the preceding single lexical Immediate Amount, by Repeat start. */
       readonly routes?: ReadonlyMap<number, string>;
       /** Terminal selected Sites, with conflicting routes kept unresolved. */
