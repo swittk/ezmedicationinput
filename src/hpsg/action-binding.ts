@@ -3954,22 +3954,22 @@ export function sharedEventArguments(
     other.frame.args.indexOf(arg) >= 0 && (selectedOffsetArgument(arg, head, left.tokens) ||
       selectedOffsetArgument(arg, next, right.tokens)));
   if (!head.quantity || head.quantity.bound || head.quantity.comparator || head.quantity.ranged ||
-      !head.relation) return duration && [duration];
+      !head.relation) return duration ? [duration] : [];
   // The left Event may already have discharged the provisional Activity
   // on a preceding join. Its sibling can still carry the same lexical head.
   const activity = other.frame.args.find(arg => arg.role === AdviceArgumentRole.Activity &&
     arg.relation === head.relation && candidateCoordinatedArgument(arg, false, link, false));
   if (!activity?.span || args.indexOf(activity) < 0 && selectedActionOrigin(binding.frame) !== selectedActionOrigin(other.frame) ||
       left.tokens.find(token => token.index === head.nominal.start)?.sourceStart !== activity.span.start)
-    return duration && [duration];
+    return duration ? [duration] : [];
   const ranges = [a.source, link, b.source];
   if (activity.span.end !== b.source.end) {
     const course = selectedEventCourseRange(second, b);
-    if (course?.end !== activity.span.end) return duration && [duration];
+    if (course?.end !== activity.span.end) return duration ? [duration] : [];
     ranges.push(course);
   }
   if (!coordinatedTokensCovered(left.tokens, connector.tokens, right.tokens, activity.span, ranges))
-    return duration && [duration];
+    return duration ? [duration] : [];
   return duration ? [duration, activity] : [activity];
 }
 

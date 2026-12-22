@@ -15183,23 +15183,33 @@ function composeUtteranceDaughters(
   // Source order defines the first selected edge, even if other endpoints or
   // duplicate adjacency witnesses are interleaved in the native vector.
   const adjacent = new Array<HpsgUtteranceLink | undefined>(sourceMembers.length);
-  // A completed right edge can discharge provisional arguments carried
-  // by earlier conjuncts. Use their shared Amount and actual argument objects.
-  let discharged: Map<AdviceArgument, Set<AdviceArgument>> | undefined;
+  // A completed right edge discharges provisional arguments only inside
+  // the original connected Event product. The registered pair certifies
+  // Amount, Method, Event and marker, including a valid edge with no discharge.
   for (const edge of sourceLinks) if (edge.from === edge.to - 1 && edge.to >= 0 &&
-      edge.to < adjacent.length && adjacent[edge.to] === undefined) {
-    adjacent[edge.to] = edge;
-    if (!completeSource || edge.kind !== "coordination" || edge.from < 0) continue;
-    const left = sourceMembers[edge.from], right = sourceMembers[edge.to];
-    const amount = left.synsem.head.dose?.actionBinding?.argument;
-    if (!amount || amount !== right.synsem.head.dose?.actionBinding?.argument) continue;
-    const connector = connectiveSigns.get(edge);
-    const args = connector && sharedEventArguments(memberSigns.get(left)!, memberSigns.get(right)!, connector);
-    if (!args) continue;
-    if (!discharged) discharged = new Map();
-    let omitted = discharged.get(amount);
-    if (!omitted) discharged.set(amount, omitted = new Set());
-    for (const argument of args) omitted.add(argument);
+      edge.to < adjacent.length && adjacent[edge.to] === undefined) adjacent[edge.to] = edge;
+  let discharged: (Set<AdviceArgument> | undefined)[] | undefined;
+  if (completeSource) {
+    let start = 0, omitted: Set<AdviceArgument> | undefined;
+    for (let index = 1; index <= sourceMembers.length; index++) {
+      const edge = adjacent[index];
+      const connector = edge?.kind === "coordination" && edge.from >= 0 ? connectiveSigns.get(edge) : undefined;
+      const args = connector && sharedEventArguments(memberSigns.get(sourceMembers[index - 1])!,
+        memberSigns.get(sourceMembers[index])!, connector);
+      if (args) {
+        if (args.length) {
+          omitted ??= new Set();
+          for (const argument of args) omitted.add(argument);
+        }
+        continue;
+      }
+      if (omitted) {
+        discharged ??= new Array(sourceMembers.length);
+        for (let member = start; member < index; member++) discharged[member] = omitted;
+      }
+      start = index;
+      omitted = undefined;
+    }
   }
   const procedureIndexes = new Map<HpsgSynsem, ProcedureOccurrences>();
   const members: HpsgUtteranceMember[] = [], mapping = new Array<number>(sourceMembers.length);
@@ -15208,7 +15218,7 @@ function composeUtteranceDaughters(
     let current = sourceMembers[index];
     if (discharged) {
       const s = current.synsem, binding = s.head.dose?.actionBinding, method = s.head.method;
-      const omitted = binding && discharged.get(binding.argument), actions = s.valence.instructionActions;
+      const omitted = discharged[index], actions = s.valence.instructionActions;
       if (binding && omitted && method?.sourceRange && actions && actions.indexOf(binding.frame) >= 0) {
         const owner = binding.frame, removed = owner.args.filter(arg => omitted.has(arg));
         if (removed.length && owner.args.indexOf(binding.argument) >= 0) {
