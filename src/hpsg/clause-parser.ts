@@ -7939,7 +7939,9 @@ function closedPreparedWorkflow(context: HpsgClauseContext, starts: LexicalBound
   });
   if (!preparation) return;
   const prep = preparation.synsem.head.dose!.actionBinding!;
+  let localIndication = false;
   for (let at = preparation.span.end + 1; at < limit; at++) for (const { sign } of starts[at] ?? []) {
+    if (!support && sign?.synsem.valence.prn && completeIndication(sign)) localIndication = true;
     if (sign?.type !== "method-sign" || !sign.synsem.head.method?.supportVerb || sign.warnings?.length ||
         sign.synsem.head.dose || sign.synsem.head.schedule) continue;
     const actions = sign.synsem.valence.instructionActions, frame = actions?.[0];
@@ -8111,7 +8113,10 @@ function closedPreparedWorkflow(context: HpsgClauseContext, starts: LexicalBound
   // schedule. All joins consume original signs, including zero-gap
   // boundaries between complete instructions.
   const timing = !cadence && entry ? terminalSupportTime(context, starts, support) : undefined;
-  const ordered = !cache.explicitConjunction && preparation.span.start && action.args.length && timing;
+  // An indication on a preceding Site needs the local companion
+  // construction to keep its Manner on the procedure.
+  const ordered = !cache.explicitConjunction && !localIndication &&
+    preparation.span.start && action.args.length && timing;
   if (cadence || ordered) {
     const first = lead ?? oneStep(0);
     if (!first?.activity || !preparation.span.start) return;
