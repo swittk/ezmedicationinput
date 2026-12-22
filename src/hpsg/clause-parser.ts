@@ -27113,6 +27113,60 @@ function offerIndependentDirectiveWithOpaqueTail(context: HpsgClauseContext, sta
   }
 }
 
+/** Close a measured Material and physical Duration through the original
+ * procedure operators. Offer only their entire authored procedure, never
+ * a new medication daughter to a subsequent cadence or separate program. */
+function closedMeasuredMaterialProcedure(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const terminal = sole(starts[context.limit - 1], mark => mark.span.end === context.limit && terminalDelimiter(mark));
+  const end = terminal?.span.start ?? context.limit;
+  let selected: HpsgSign | undefined;
+  for (const { sign: head } of starts[0] ?? []) {
+    const method = head?.synsem.head.method, action = head?.synsem.valence.instructionActions?.[0];
+    if (!head || head.type !== "method-sign" || !method?.procedureHead || !action || action.polarity ||
+        action.modality || action.args.length !== 2 || !selectedActionOwnsMethod(action, method)) continue;
+    const [material, duration] = action.args;
+    if (!material.quantity?.unit || !material.span || material.relation !== AdviceRelation.With ||
+        (material.role !== AdviceArgumentRole.Substance && material.role !== AdviceArgumentRole.Material) ||
+        duration.role !== AdviceArgumentRole.Duration || !duration.quantity || !duration.span ||
+        duration.span.end !== action.span.end) continue;
+    for (const { sign: complement } of starts[head.span.end] ?? []) {
+      const event = complement && directUnownedEventDaughter(complement);
+      const after = complement && context.tokens[complement.span.end]?.sourceStart;
+      if (!complement || !event || event.daughter.nominal.argument !== material || after !== duration.span.start) continue;
+      const amount = registeredNativeDaughter(UNIFY_ADJACENT, context, head, complement);
+      const dose = amount?.synsem.head.dose;
+      if (!amount || dose?.actionBinding?.nominal !== material || !dose.unit || amount.synsem.head.schedule) continue;
+      for (const { sign: elapsed } of starts[complement.span.end] ?? []) {
+        if (!elapsed || elapsed.type !== "procedure-duration-sign" ||
+            elapsed.synsem.valence.nominalArgument !== duration || elapsed.span.end > end) continue;
+        const local = registeredNativeDaughter(PROCEDURE_DURATION_RULE, context, amount, elapsed);
+        if (!local || local.synsem.head.dose !== dose || local.synsem.head.schedule) continue;
+        let root: HpsgSign | undefined = local;
+        if (local.span.end < end) {
+          const edge = alignedSequenceLink(starts, local.span.end);
+          if (!edge || edge.synsem.cont.instructionRelationMarkers?.[0]?.kind !== AdviceRelation.Then ||
+              edge.synsem.cont.instructionRelationMarkers[0].implicit) continue;
+          const successor = sole(starts[edge.span.end], sign =>
+            sign.span.end === end && !sign.synsem.head.dose && !sign.synsem.head.schedule &&
+            !sign.synsem.valence.prn && !sign.synsem.valence.instructionConditionAntecedents?.length &&
+            sign.synsem.valence.instructionActions?.length === 1 &&
+            (independentInstructionHead(sign, false) || closedProcedure(context, sign, true)));
+          root = successor && joinMarkedProcedure(context, local, edge, successor);
+        }
+        if (!root || root.span.end !== end || root.consumedTokenIndices.length !== end ||
+            root.synsem.head.dose?.actionBinding !== dose.actionBinding ||
+            root.synsem.head.schedule || root.synsem.cont.utterance || !selectedDirectiveClosure(root).closed) continue;
+        if (terminal) root = registeredNativeDaughter(root.type === "procedure-sequence-phrase" ?
+          UNIFY_ADJACENT : UTTERANCE_RULE, context, root, terminal);
+        if (root?.span.end !== context.limit || root.consumedTokenIndices.length !== context.limit) continue;
+        if (selected && !equalSynsemMeaning(selected.synsem, root.synsem)) return;
+        selected = root;
+      }
+    }
+  }
+  return selected;
+}
+
 /** A closed procedure can link to another closed directive even when neither
  * supplies a medication. Offer the original marked procedure sequence; its
  * other syntax and any competing attachments remain ordinary chart readings. */
@@ -27142,6 +27196,8 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
         break;
       }
     }
+    const measured = closedMeasuredMaterialProcedure(context, starts);
+    if (measured) offer(measured);
   }
   const origin = predicate?.span.end ?? 0;
   const marks: (HpsgSign | undefined)[] = [], leaves: HpsgSign[] = [], owners: AdviceFrame[] = [];
