@@ -15217,13 +15217,15 @@ function closedCalendarCoverage(context: HpsgClauseContext, starts: LexicalBound
  * separator is not itself proof that a selected dependent cannot cross. */
 function authoredSentenceDelimiters(context: HpsgClauseContext, starts: LexicalBoundaries,
   includeTerminal = false, keepClosedDependents = false,
-  includeClosedSequence: boolean | ((previous: HpsgSign | undefined, link: HpsgSign, measured?: AdviceFrame) => boolean) = false,
+  includeClosedSequence: boolean | "implicit" |
+    ((previous: HpsgSign | undefined, link: HpsgSign, measured?: AdviceFrame) => boolean) = false,
   localProcedureLinks?: Set<HpsgSign>, closedPrefix?: (sign: HpsgSign) => boolean,
   localOperandAtBoundary?: (start: number, boundary: number) => boolean
 ): HpsgSign[] | undefined {
   const { limit, tokens } = context, marks: HpsgSign[] = [];
   const stop = includeTerminal ? limit : limit - 1;
-  const ordered = includeClosedSequence && context.clinicalCache.explicitPhaseSequence;
+  const ordered = includeClosedSequence !== "implicit" && includeClosedSequence &&
+    context.clinicalCache.explicitPhaseSequence;
   const successors = ordered ? context.clinicalCache.argumentSuccessors : undefined;
   let previousMeasured: AdviceFrame | undefined;
   for (let i = 1; i < stop; i++) {
@@ -20602,7 +20604,10 @@ function groundedMeasuredCounselPrograms(context: HpsgClauseContext, starts: Lex
   }
   if (!witnessed || !kinds) return;
   const operandsBySign = kinds;
-  const marks = authoredSentenceDelimiters(context, starts, true);
+  // A local counsel scope can have the original implicit hard marker
+  // without being a separate overt phase. The registered attachment
+  // below must still prove its owner and retain every previous scope.
+  const marks = authoredSentenceDelimiters(context, starts, true, false, "implicit");
   if (!marks) return;
   const exterior: HpsgSign[] = [];
   const sources = new Set<HpsgSign>();

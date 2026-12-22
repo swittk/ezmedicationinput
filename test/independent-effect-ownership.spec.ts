@@ -58,6 +58,8 @@ it.each([
   { text: "Take 1 tablet daily. Causes drowsiness which may continue the next day. If affected do not drive or operate machinery. Avoid alcohol if dizzy. Avoid alcohol.",
     predicates: ["cause", "drive", "avoid", "avoid"], scopes: ["If affected", "if dizzy"], unconditionalAlcohol: 1 },
   { text: "รับประทาน 1 เม็ด วันละครั้ง. ทำให้ง่วงซึม. หากง่วงซึม ห้ามขับรถ. งดดื่มแอลกอฮอล์ ถ้าเวียนศีรษะ.",
+    predicates: ["cause", "drive", "drink"], scopes: ["หากง่วงซึม", "ถ้าเวียนศีรษะ"], unconditionalAlcohol: 0 },
+  { text: "รับประทาน 1 เม็ด วันละครั้ง. ทำให้ง่วงซึม; หากง่วงซึม ห้ามขับรถ; งดดื่มแอลกอฮอล์ ถ้าเวียนศีรษะ.",
     predicates: ["cause", "drive", "drink"], scopes: ["หากง่วงซึม", "ถ้าเวียนศีรษะ"], unconditionalAlcohol: 0 }
 ])("preserves the measured owner and each original counsel scope: $text", ({ text, predicates, scopes, unconditionalAlcohol }) => {
   const parsed = parseSig(text), r6 = fresh(parsed.fhirNext);
