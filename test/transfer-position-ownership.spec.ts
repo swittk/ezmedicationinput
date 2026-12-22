@@ -47,3 +47,27 @@ it.each([
     expect(JSON.stringify(dosage)).toBe(before);
   }
 });
+
+it("preserves three independently authored mixed positions on the same prepared application in fresh wires", () => {
+  const source = "Pour 2 mL into your palm and rub onto your scalp at 18:00 on Friday and in the evening on Saturday and at 16:00 on Sunday.";
+  const parsed = parseSig(source);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  const next = JSON.parse(JSON.stringify(parsed.fhirNext));
+  for (const item of [parsed.meta.canonical.course!, parsed.fhir, next, toFhirR5Dosages(next)]) {
+    const view = JSON.parse(JSON.stringify(item));
+    const members = importCanonicalCourse(view).stages.flatMap(stage => stage.administrations);
+    expect(members.map(m => m.schedule?.recurrence?.dayOfWeek)).toEqual([["fri"], ["sat"], ["sun"]]);
+    for (const member of members) {
+      expect(member.amounts?.[0]?.quantity).toMatchObject({ value: 2, unit: "mL" });
+      expect(member.target?.text).toBe("scalp");
+      expect(member.choice).toBeUndefined();
+      const actions = member.syntax?.instructionGraph?.actions;
+      expect(actions?.find(action => action.predicate.lemma === "pour")?.args
+        .find(arg => arg.role === "destination")?.text).toBe("your palm");
+    }
+    expect(nextDueDoses(view, { ...week, limit: 3 })).toEqual([
+      "2027-01-08T18:00:00+00:00", "2027-01-09T19:45:00+00:00", "2027-01-10T16:00:00+00:00"
+    ]);
+    expect(calculateTotalUnits({ ...week, dosage: view })).toMatchObject({ totalUnits: 6, unit: "mL" });
+  }
+});

@@ -3503,7 +3503,8 @@ function explicitlyLocatedPreparedApplication(context: HpsgClauseContext, starts
 
 /** Both transfer orders select the same scope: first close the real
  * Clock+Day on the consuming Method, then transfer the Amount before
- * the original Calendar choice carries its single shared Course. */
+ * the original Calendar product carries its local positions or its
+ * authored alternative with one shared Course. */
 function preparedCalendarCourse(context: HpsgClauseContext, starts: Inventory, head: HpsgSign,
   consumer: AdviceFrame, amount: NonNullable<HpsgSynsem["head"]["dose"]>, bind: (local: HpsgSign) => HpsgSign | undefined,
   adjacent: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>) {
@@ -3524,8 +3525,15 @@ function preparedCalendarCourse(context: HpsgClauseContext, starts: Inventory, h
   });
   const course = positions?.duration;
   const source = course?.synsem.valence.temporal?.durations?.[0]?.sourceRange;
-  if (!positions?.alternative || positions.shared || positions.mixed || positions.indication || !course || !source ||
-      duration && (duration.span?.start !== source.start || duration.span.end !== source.end)) return;
+  if (!positions || positions.shared || positions.mixed || positions.indication) return;
+  const orderedSites = !!site && !positions.alternative && !duration && !course &&
+    positions.members.some(position => !!position.clock) && positions.members.some(position => !!position.when) &&
+    positions.members.slice(0, -1).every(position => {
+      const link = position.link?.synsem.cont.coordinationMarker;
+      return link?.coordination === "conjunction" && !link.implicit;
+    });
+  if (!orderedSites && (!positions.alternative || !course || !source ||
+      duration && (duration.span?.start !== source.start || duration.span.end !== source.end))) return;
   let opening: HpsgSign | undefined;
   const result = composeCalendarPositions(context, starts, head, positions, amount, adjacent,
     EVENT_CONSTITUENT_PHRASE_RULE, utterance, local => opening = bind(local));
