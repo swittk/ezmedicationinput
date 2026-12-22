@@ -10164,6 +10164,30 @@ export function instructionActionLexicalCandidates(
                     time.authoredPhrase && isLocalRepeatEvent(time))))) &&
                 args.some(arg => arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Amount ||
                   repeatMedicationReference(arg))) {
+              // Only a lead outside the selected, registered WITH nominal
+              // can close this Action for an independent indication.
+              if (dependentRepeat && accompanimentRelationStart !== undefined && options?.instructionConceptMap) {
+                const first = accompanimentRelationStart + 1;
+                const begin = parts[first].sourceStart, finish = parts[index - 1].sourceEnd;
+                const companion = args.findIndex(arg => repeatAccompaniment(arg) &&
+                  arg.span?.start === begin && arg.span.end === finish);
+                if (companion >= 0) {
+                  const extent = registeredArgumentEnd(parts, first, end, sourceText, options, args[companion].role);
+                  const enlarged = extent > index && buildActionFrame(parts, start, extent, argumentStart, sourceText, 0, 0,
+                    options, prefix, measuredReference, undefined, elapsed, match, routeEndAt);
+                  const full = enlarged ? enlarged.frame.args : undefined;
+                  const owned = full?.[companion];
+                  if (full?.length === args.length && owned?.span?.start === begin &&
+                      owned.span.end === parts[extent - 1].sourceEnd && repeatAccompaniment(owned) &&
+                      owned.role === args[companion].role &&
+                      args.every((arg, i) => i === companion || equalStructuredValues(arg, full[i]))) {
+                    // Resume at the actual nominal edge; an exterior PRN
+                    // still reaches the same original indication receiver.
+                    index = extent - 1;
+                    continue;
+                  }
+                }
+              }
               completedValence = complete;
               end = index;
               break;

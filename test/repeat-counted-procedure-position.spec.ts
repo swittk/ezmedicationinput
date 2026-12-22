@@ -103,6 +103,41 @@ it("keeps PRN inside an explicitly registered companion name", () => {
   }
 });
 
+it.each([
+  ["en", lead + "repeat 2 blood tests every morning at 08:00 with ", "2 blood tests", "", undefined],
+  ["en", lead + "repeat 2 blood tests every morning with ", "2 blood tests", " PRN", "indication"],
+  ["en", lead + "repeat 2 blood tests every morning with ", "2 blood tests", " if dizzy", "condition"],
+  ["th", "กิน 1 เม็ดทันที, กินซ้ำ 2 รายการ ทุกเช้า พร้อม ", "2 รายการ", "", undefined],
+  ["th", "กิน 1 เม็ดทันที, กินซ้ำ 2 รายการ ทุกเช้า พร้อม ", "2 รายการ", " PRN", "indication"]
+] as const)("retains the registered companion and independent qualifiers in %s: %s / %s / %s",
+  (locale, before, object, outside, qualifier) => {
+    const name = "Zorbel PRN", source = before + name + outside;
+    const result = parseSig(source, { ...mapped(name), locale });
+    for (const dosage of [result.meta.canonical.course!, structuredClone(result.fhir),
+      structuredClone(result.fhirNext), structuredClone(toFhirR5Dosages(result.fhirNext))]) {
+      const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+      expect(rows.find(row => row.amounts?.some(amount => amount.quantity.value === 1))?.asNeeded).toBeFalsy();
+      const graph = rows.map(row => row.syntax?.instructionGraph)
+        .find(graph => graph?.actions.some(action => action.args.some(arg => arg.text === object)));
+      const action = graph?.actions.find(action => action.args.some(arg => arg.text === object));
+      expect(action?.args).toEqual(expect.arrayContaining([
+        expect.objectContaining({ role: "object", relation: "with", text: name,
+          coding: expect.objectContaining({ code: "map" }),
+          span: { start: before.length, end: before.length + name.length } }),
+        expect.objectContaining({ role: "time" })
+      ]));
+      const span = { start: before.length + name.length + 1, end: source.length };
+      expect(action?.args.filter(arg => arg.role === "manner").map(arg => arg.span))
+        .toEqual(qualifier === "indication" ? [span] : []);
+      if (qualifier === "condition") expect(graph?.relations).toContainEqual(expect.objectContaining({
+        kind: "if", span, toActionIndex: graph?.actions.indexOf(action!),
+        condition: expect.objectContaining({ coding: expect.objectContaining({ code: "404640003" }) })
+      }));
+      expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+      expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(1);
+    }
+  });
+
 it("keeps a registered dose-defining head eligible for its own amount and clock", () => {
   const options = { ...mapped(clock), instructionActionMap: { retake: { ...retake, definesDose: true } } };
   for (const dosage of views(lead + "retake 2 tablets " + clock + course, options)) {
