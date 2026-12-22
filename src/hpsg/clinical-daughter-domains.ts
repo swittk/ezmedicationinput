@@ -3249,7 +3249,12 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     // A Time, quantity or PRN may still modify an earlier member.
     // Keep both attachment orders, but a partial winner cannot certify
     // independence while leaving that argument outside its coverage.
-    if (sign && (sign.synsem.valence.temporal || sign.synsem.valence.prn) &&
+    // The registered conditional reading may carry the same local PRN in
+    // its guard rather than on valence.prn. Only a proven postposed
+    // indication blocks certification; an open next command is not one.
+    const localNeed = !closed && sign?.synsem.valence.instructionCondition?.prnReading &&
+      postposedNeed(starts, i, true) === sign;
+    if (sign && (sign.synsem.valence.temporal || sign.synsem.valence.prn || localNeed) &&
         !(lexical?.independent && i === end && starts[i]!.length === 1 && unboundNumeral(sign, limit)))
       requiredEnd = Math.max(requiredEnd, sign.span.end);
     if (sign?.synsem.valence.temporal?.independentCadence) cadence = true;
