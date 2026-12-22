@@ -1,5 +1,5 @@
 import {
-  selectedActionPredecessor, preserveSelectedActionOrigin, selectedActionOrigin
+  selectedActionPredecessor, preserveSelectedActionOrigin, selectedActionDescendsFrom, selectedActionOrigin
 } from "../action-origin";
 import { instructionRowsFromSources } from "./instruction-occurrences";
 import { JoinedVector, SourceCursor, foldPhaseRow, nativeSourceMeaning, recordPhaseAppend, type SourceToken, type SourceVector } from "./source-history";
@@ -45,12 +45,11 @@ function orderedDirectiveOrigins(
 }
 
 function alignedDirectiveActions(
-  origins: readonly AdviceFrame[], actions: readonly AdviceFrame[] | undefined
+  directives: readonly HpsgInstructionDirective[], actions: readonly AdviceFrame[] | undefined
 ): boolean {
-  if (actions?.length !== origins.length) return false;
-  for (let i = 0; i < origins.length; i++) {
-    if (origins[i] !== actions[i] && selectedActionOrigin(actions[i]) !== origins[i]) return false;
-  }
+  if (actions?.length !== directives.length) return false;
+  for (let i = 0; i < directives.length; i++)
+    if (!selectedActionDescendsFrom(actions[i], directives[i].frame)) return false;
   return true;
 }
 
@@ -644,7 +643,9 @@ function unresolvedWarningDaughters(left: HpsgConditionInput, right: HpsgConditi
     const fromOrigin = selectedActionOrigin(edge.left), toOrigin = selectedActionOrigin(edge.right);
     const from = selected.get(fromOrigin), to = selected.get(toOrigin);
     const before = facts.get(fromOrigin), after = facts.get(toOrigin);
-    if (!from || !to || !before || !after) continue;
+    if (!from || !to || !before || !after ||
+        !selectedActionDescendsFrom(from, before.frame) ||
+        !selectedDirectivePair(edge, from, to, after)) continue;
     if (implicitList) {
       if (!unresolvedWarningNominal(from, before, to, after)) {
         if (after.explicit || !unresolvedCoordinatedNominal(to, after)) continue;
@@ -705,22 +706,6 @@ function unresolvedWarningDaughters(left: HpsgConditionInput, right: HpsgConditi
       // The actual tail and its selected Event remain derivation daughters.
       right: { head: {}, valence: {}, cont: {} }
     };
-  }
-  return undefined;
-}
-
-function hasActionWithOrigin(actions: readonly AdviceFrame[], frame: AdviceFrame, origin: AdviceFrame): boolean {
-  for (let i = 0; i < actions.length; i++) {
-    const action = actions[i];
-    if (action === frame || action === origin || selectedActionOrigin(action) === origin) return true;
-  }
-  return false;
-}
-
-function findActionWithOrigin(actions: readonly AdviceFrame[], frame: AdviceFrame, origin: AdviceFrame): AdviceFrame | undefined {
-  for (let i = 0; i < actions.length; i++) {
-    const action = actions[i];
-    if (action === frame || action === origin || selectedActionOrigin(action) === origin) return action;
   }
   return undefined;
 }
@@ -899,7 +884,8 @@ function hasAnchorBlockedByDirective(
 }
 
 function replaceSelectedAction(selected: ReadonlyMap<AdviceFrame, AdviceFrame>, frame: AdviceFrame): AdviceFrame {
-  return selected.get(selectedActionOrigin(frame)) ?? frame;
+  const current = selected.get(selectedActionOrigin(frame));
+  return current && selectedActionDescendsFrom(current, frame) ? current : frame;
 }
 
 function isNegativeDoseReference(selected: ReadonlyMap<AdviceFrame, AdviceFrame>, dose: HpsgSynsem["head"]["dose"]): boolean {
@@ -908,8 +894,8 @@ function isNegativeDoseReference(selected: ReadonlyMap<AdviceFrame, AdviceFrame>
   const adminOrigin = selectedActionOrigin(binding.administration);
   const frameOrigin = selectedActionOrigin(binding.frame);
   if (adminOrigin === frameOrigin) return false;
-  return (selected.get(adminOrigin) ?? binding.administration).polarity === AdvicePolarity.Negate &&
-    (selected.get(frameOrigin) ?? binding.frame).polarity !== AdvicePolarity.Negate;
+  return replaceSelectedAction(selected, binding.administration).polarity === AdvicePolarity.Negate &&
+    replaceSelectedAction(selected, binding.frame).polarity !== AdvicePolarity.Negate;
 }
 
 function hasNegativeReferenceInSynsem(selected: ReadonlyMap<AdviceFrame, AdviceFrame>, synsem: HpsgSynsem): boolean {
@@ -1410,16 +1396,22 @@ export function selectedDirectiveCoordination(left: AdviceFrame, right: AdviceFr
     : { left, right, coordination, sourceRange };
 }
 
+/** Scope and argument completion consume the same actual endpoints. A
+ * different reading of either lexical head cannot license either write. */
+function selectedDirectivePair(edge: HpsgInstructionCoordination,
+  from: AdviceFrame, to: AdviceFrame, directive: HpsgInstructionDirective): boolean {
+  return selectedActionDescendsFrom(from, edge.left) && selectedActionDescendsFrom(to, edge.right) &&
+    selectedActionDescendsFrom(to, directive.frame);
+}
+
 /** Retain the original link data while publishing its actual directive endpoints. */
 export function selectedDirectiveEdge(edge: HpsgInstructionCoordination,
   left: AdviceFrame, right: AdviceFrame): HpsgInstructionCoordination {
-  return Object.assign({}, edge, { left, right });
+  const from = selectedActionDescendsFrom(left, edge.left) ? left : edge.left;
+  const to = selectedActionDescendsFrom(right, edge.right) ? right : edge.right;
+  return from === edge.left && to === edge.right ? edge : Object.assign({}, edge, { left: from, right: to });
 }
 
-/** Disjoint daughters already give both boundary orders. For a merged
- * row with overlapping or repeated heads, keep the first fact at each
- * boundary independently. Sorting only those witnesses preserves the
- * original tie order even on engines without stable Array.sort. */
 /** Keep the actual links when a mother already inherits source order. */
 function ascendingDirectiveEdges(source: readonly HpsgInstructionCoordination[]): readonly HpsgInstructionCoordination[] {
   for (let i = 1; i < source.length; i++) {
@@ -1429,51 +1421,26 @@ function ascendingDirectiveEdges(source: readonly HpsgInstructionCoordination[])
   return source;
 }
 
+/** A composed directive list can refine the endpoints of a selected
+ * connector. The written marker is not permission to choose new heads
+ * nearest to it once its original daughters have already been selected. */
 function directiveEdges(
   coordinations: readonly HpsgInstructionCoordination[],
   left: readonly HpsgInstructionDirective[], right?: readonly HpsgInstructionDirective[]
 ): readonly HpsgInstructionCoordination[] {
   const edges = ascendingDirectiveEdges(coordinations);
   if (!edges.length) return edges;
+  const actions: AdviceFrame[] = [];
+  for (const directive of left) actions.push(directive.frame);
+  if (right) for (const directive of right) actions.push(directive.frame);
+  const occurrences = selectedActionOccurrences(actions);
   let changed: HpsgInstructionCoordination[] | undefined;
-  const split = left.length;
-  const at = (i: number) => i < split ? left[i] : right?.[i - split];
-  let startAt = at, endAt = at, count = split + (right?.length ?? 0);
-  const ordered = right !== undefined || !!orderedDirectiveOrigins(left);
-  if (!ordered) {
-    const starts = new Map<number, HpsgInstructionDirective>(), ends = new Map<number, HpsgInstructionDirective>();
-    for (const fact of left) {
-      if (!starts.has(fact.head.start)) starts.set(fact.head.start, fact);
-      if (!ends.has(fact.head.end)) ends.set(fact.head.end, fact);
-    }
-    const byEnd = Array.from(ends.values()).sort((a, b) => a.head.end - b.head.end);
-    const byStart = Array.from(starts.values()).sort((a, b) => a.head.start - b.head.start);
-    endAt = i => byEnd[i];
-    startAt = i => byStart[i];
-    count = byStart.length;
-  }
-  let index = 0;
-  let before: HpsgInstructionDirective | undefined;
-  let next = endAt(0);
   for (let i = 0; i < edges.length; i++) {
-    const edge = edges[i], range = edge.sourceRange;
-    while (next && next.head.end <= range.start) {
-      before = next;
-      next = endAt(++index);
-    }
-    if (!before) continue;
-    let after = next;
-    if (!ordered || range.end < range.start || next && next.head.start < range.end) {
-      let lo = 0, hi = count;
-      while (lo < hi) {
-        const mid = lo + Math.floor((hi - lo) / 2);
-        if (startAt(mid)!.head.start < range.end) lo = mid + 1;
-        else hi = mid;
-      }
-      after = startAt(lo);
-    }
-    if (after && (edge.left !== before.frame || edge.right !== after.frame))
-      (changed ??= edges.slice())[i] = selectedDirectiveEdge(edge, before.frame, after.frame);
+    const edge = edges[i];
+    const from = occurrences.current(edge.left) ?? edge.left;
+    const to = occurrences.current(edge.right) ?? edge.right;
+    if (from !== edge.left || to !== edge.right)
+      (changed ??= edges.slice())[i] = selectedDirectiveEdge(edge, from, to);
   }
   return changed ?? edges;
 }
@@ -1577,7 +1544,7 @@ export function actionDirectiveDaughters(left: HpsgConditionInput, right: HpsgCo
   const nextHead = rightDirectives?.[0];
   const aligned = Boolean(first && second && first[first.length - 1].span.end <= second[0].span.start &&
     lastHead!.head.end <= nextHead!.head.start &&
-    alignedDirectiveActions(first, leftActions) && alignedDirectiveActions(second, rightActions));
+    alignedDirectiveActions(leftDirectives!, leftActions) && alignedDirectiveActions(rightDirectives!, rightActions));
   let coordinations = mergeInstructionCoordinations(leftCoords, rightCoords);
   if (coordinate && (adjacent || explicit) && leftActions?.length && rightActions?.length) {
     const marker = leftSynsem.cont.coordinationMarker ?? rightSynsem.cont.coordinationMarker;
@@ -1594,9 +1561,8 @@ export function actionDirectiveDaughters(left: HpsgConditionInput, right: HpsgCo
           const canBeBefore = directive.head.end <= range.start && (!before || before.head.end < directive.head.end);
           const canBeAfter = range.end <= directive.head.start && (!after || directive.head.start < after.head.start);
           if (!canBeBefore && !canBeAfter) continue;
-          const origin = selectedActionOrigin(directive.frame);
-          if (canBeBefore && hasActionWithOrigin(leftActions, directive.frame, origin)) before = directive;
-          if (canBeAfter && hasActionWithOrigin(rightActions, directive.frame, origin)) after = directive;
+          if (canBeBefore && selectedActionOccurrences(leftActions).current(directive.frame)) before = directive;
+          if (canBeAfter && selectedActionOccurrences(rightActions).current(directive.frame)) after = directive;
         }
       }
       if (before && after) coordinations = mergeInstructionCoordinations(coordinations, [
@@ -1618,14 +1584,13 @@ export function actionDirectiveDaughters(left: HpsgConditionInput, right: HpsgCo
         const canBeBefore = !before || value.head.start > before.head.start;
         const canBeAfter = !after || value.head.start < after.head.start;
         if (!canBeBefore && !canBeAfter) continue;
-        const origin = selectedActionOrigin(value.frame);
-        if (canBeBefore && hasActionWithOrigin(leftActions, value.frame, origin)) before = value;
-        if (canBeAfter && hasActionWithOrigin(rightActions, value.frame, origin)) after = value;
+        if (canBeBefore && selectedActionOccurrences(leftActions).current(value.frame)) before = value;
+        if (canBeAfter && selectedActionOccurrences(rightActions).current(value.frame)) after = value;
       }
     }
     if (before && after && !after.explicit) {
       const from = aligned ? leftActions[leftActions.length - 1]
-        : findActionWithOrigin(leftActions, before.frame, selectedActionOrigin(before.frame));
+        : selectedActionOccurrences(leftActions).current(before.frame);
       if (from) {
         const fromEnd = selectedActionOrigin(from).span.end;
         const afterStart = after.head.start;
@@ -1663,10 +1628,10 @@ export function actionDirectiveDaughters(left: HpsgConditionInput, right: HpsgCo
   if (shareActions && !governed && !aligned) {
     if (!rightDirectives?.length && !rightActions?.length) {
       first = orderedDirectiveOrigins(leftDirectives!);
-      orderedHeads = !!first && alignedDirectiveActions(first, leftActions);
+      orderedHeads = !!first && alignedDirectiveActions(leftDirectives!, leftActions);
     } else if (!leftDirectives?.length && !leftActions?.length) {
       second = orderedDirectiveOrigins(rightDirectives!);
-      orderedHeads = !!second && alignedDirectiveActions(second, rightActions);
+      orderedHeads = !!second && alignedDirectiveActions(rightDirectives!, rightActions);
     }
   }
   if (orderedHeads && !governed &&
@@ -1694,8 +1659,10 @@ export function actionDirectiveDaughters(left: HpsgConditionInput, right: HpsgCo
     for (let i = 0; i < directives.length; i++) {
       const value = directives[i];
       const origin = selectedActionOrigin(value.frame);
+      const owner = owners.get(origin);
+      if (!owner || !selectedActionDescendsFrom(owner, value.frame)) continue;
       if (facts) facts.set(origin, value);
-      if (owners.has(origin)) present.push(value);
+      present.push(value);
     }
     actual = present;
   }
@@ -1745,8 +1712,8 @@ export function actionDirectiveDaughters(left: HpsgConditionInput, right: HpsgCo
         local.sourceRange.end === edge.sourceRange.end) { closed.add(from); closed.add(to); }
   }
   const directiveScope = new Map<AdviceFrame, "directive" | "without">();
-  for (let i = 0; i < directives.length; i++) {
-    const fact = directives[i];
+  for (let i = 0; i < actual.length; i++) {
+    const fact = actual[i];
     const origin = selectedActionOrigin(fact.frame);
     if (selected.get(origin)?.polarity === AdvicePolarity.Negate) {
       if (fact.complementRelation === AdviceRelation.Without) directiveScope.set(origin, "without");
@@ -1758,7 +1725,7 @@ export function actionDirectiveDaughters(left: HpsgConditionInput, right: HpsgCo
     const fromOrigin = edgeOriginsLeft[i], toOrigin = edgeOriginsRight[i];
     const from = selected.get(fromOrigin), to = selected.get(toOrigin);
     const directive = facts.get(toOrigin);
-    if (!from || !to || !directive) continue;
+    if (!from || !to || !directive || !selectedDirectivePair(edge, from, to, directive)) continue;
     let fromHasWithout = facts.get(fromOrigin)?.complementRelation === AdviceRelation.Without;
     if (!fromHasWithout) {
       for (let j = 0; j < from.args.length; j++) {
@@ -2298,7 +2265,8 @@ export function completeDirectiveArguments(left: HpsgConditionInput, right: Hpsg
     const to = toSource && selected.get(toSource), from = fromSource && selected.get(fromSource);
     const directive = directiveAt(toSource);
     if (!to || !from || !directive || directive.explicit || to.polaritySource !== "shared" ||
-        to.polarity !== AdvicePolarity.Negate || from.polarity !== AdvicePolarity.Negate) continue;
+        to.polarity !== AdvicePolarity.Negate || from.polarity !== AdvicePolarity.Negate ||
+        !selectedDirectivePair(edge, from, to, directive)) continue;
     // A measured activity in a nominal prohibition owns its own
     // recurrence, even if a later action extends the instruction list.
     const measured = directive.activityForm === "nonfinite" &&
