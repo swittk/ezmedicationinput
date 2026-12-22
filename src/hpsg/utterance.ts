@@ -53,7 +53,7 @@ import { directPurposeAt, pendingRepeatIndication, prnAt } from "./rules/prn-rul
 import { bareWithholdingAction, generalEventOperandClosed, intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, isGuardMeasurementEndpoint, precedingConditionHead, registeredGuardOwnsScalarLink, SIGN_TRAIT_BITS } from "./constructions";
 import type { HpsgDurationComplement, HpsgActiveConstraint, HpsgCurrentDaughterQuery, HpsgDaughterProjectionInputs, HpsgSourceBoundProof, HpsgNativeRankSource, HpsgDaughterDeduction, HpsgDaughterPorts, HpsgRestrictedProduction } from "./signature";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
-import { avoidanceObject, localMaterialCadenceAction, procedureRecurrence, selectsProcedureSiteArgument, fillLateralSite, scopedModalAdvice, independentModalAdviceAction, selectedScopedAdviceCadence, scopeInstructionCondition, BoundaryRole, deferredMeasuredWindow, sameScalarTargetDose, statedWindowClocks, warningRepeatAdjuncts } from "./unification";
+import { avoidanceObject, localProcedureEventCadenceAction, procedureRecurrence, selectsProcedureSiteArgument, fillLateralSite, scopedModalAdvice, independentModalAdviceAction, selectedScopedAdviceCadence, scopeInstructionCondition, BoundaryRole, deferredMeasuredWindow, sameScalarTargetDose, statedWindowClocks, warningRepeatAdjuncts } from "./unification";
 import { repeatAccompaniment, cadenceTimeArgument, isCadenceArgument, isLocalRepeatEvent, modalRepeatCadence } from "./cadence-argument";
 import { measuredModalRepeat, isDirectElapsedRepeat, isElapsedRepeatReference } from "../instruction-concept-terminology";
 import { readDefaultSymptomDefinition } from "../symptom-terminology";
@@ -21598,7 +21598,7 @@ function extend(
     const medication = dose && unguardedMeasuredOwner(member);
     if (owner && dose && medication && medication !== selectedActionOrigin(owner) && dose.end <= owner.span.start &&
         owner.span.end === phrase.tokens[phrase.tokens.length - 1].sourceEnd &&
-        (member.valence.instructionActions?.indexOf(owner) ?? -1) >= 0 && localMaterialCadenceAction(member, owner)) return;
+        (member.valence.instructionActions?.indexOf(owner) ?? -1) >= 0 && localProcedureEventCadenceAction(member, owner)) return;
   }
   if (headSide === "left" && acceptance && phrase.synsem.cont.utterance &&
       redundantSelectedAdjunct(adjunct, context, acceptance)) return undefined;
@@ -29815,10 +29815,10 @@ function sequencedDirectiveSource(active: HpsgActiveConstraint | undefined,
   if (span && left.stage === "implicit-then-marker" && left.pending.implicit &&
       left.pending.sourceRange.end <= span.start && right.stage === "instruction-text" &&
       right.authoredInstruction?.start === span.start && right.authoredInstruction.end === span.end) return source;
-  if (source?.sequencedDirective === "trailing" && left.stage === "scalar-source" && left.source.selectedMediumCadence &&
+  if (source?.sequencedDirective === "trailing" && left.stage === "scalar-source" && left.source.selectedProcedureEventCadence &&
       (right.stage === "implicit-then-marker" || right.stage === "implicit-delimiter")) return source;
   if (source?.sequencedDirective === "leading-procedure")
-    return right.stage === "scalar-source" && (right.source.selectedMediumCadence || right.source.authoredProcedureWindow) &&
+    return right.stage === "scalar-source" && (right.source.selectedProcedureEventCadence || right.source.authoredProcedureWindow) &&
       (left.stage === "sequence-marker" || left.stage === "implicit-then-marker" || left.stage === "implicit-delimiter") ? source : undefined;
   if (!source?.sequencedDirective || source.sequencedDirective === "trailing" || right.stage !== "scalar-source") return;
   if (source.sequencedDirective === "terminal-cessation" &&

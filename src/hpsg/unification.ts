@@ -27,7 +27,7 @@ import { wholeMedicationNominal, completeWithholdingSign, selectsWithholdingTime
 import { signedAdministrationClocks } from "./signed-clock-support";
 import { convertQuantityValue, sameConvertedQuantityValue } from "../utils/units";
 import { doseDefiningAccompaniment, parseQuantityArgument, recurringWeekdayLabels } from "../instruction-action-parser";
-import { frameActionDefinition } from "../instruction-graph-ownership";
+import { argumentEventTiming, frameActionDefinition } from "../instruction-graph-ownership";
 import { canPlanNativeUnification } from "./native-unification-context";
 import { amountFollowsMarker } from "./schedule-constituents";
 import { localizedValue } from "../localization";
@@ -4990,27 +4990,52 @@ function prohibitiveHead(action: AdviceFrame): boolean {
   return action.polarity === AdvicePolarity.Negate || avoidanceObject(action);
 }
 
-/** A complete, unmeasured procedure can own both its governed medium and
- * a separate recurrence. The medium, the selected Event and the lexical
- * valence must agree; a measured preparation or medication is not this case. */
-export function selectedMaterialCadenceOwner(value: HpsgSynsem, bound = false): AdviceFrame | undefined {
+/** Keep a procedure's selected Event apart from its own recurrence.
+ * The original Action, local argument and Event agree; neither a measured
+ * preparation nor an independent medication can fill this port. */
+export function selectedProcedureEventCadenceOwner(value: HpsgSynsem, bound = false): AdviceFrame | undefined {
   const { head, valence, cont } = value, action = valence.instructionActions?.[0];
   if (valence.instructionActions?.length !== 1 || !action || head.dose || head.method || head.route || head.schedule ||
       valence.site || valence.prn || valence.instructionCondition || valence.instructionConditionAntecedents?.length ||
       cont.guard || cont.condition || cont.utterance || cont.clinicalAdjunct || cont.coordinationMarker) return;
-  return localMaterialCadenceAction(value, action, bound);
+  return localProcedureEventCadenceAction(value, action, bound);
+}
+
+/** The original finite cleanser can select a directional named Time
+ * without becoming a medication Method. The Event still has to close it. */
+export function directionalCareCadenceArgument(action: AdviceFrame): AdviceArgument | undefined {
+  const point = action.args[0], definition = selectedLexicalActionDefinition(action);
+  return action.predicate.semanticClass === "cleanse" && action.force === AdviceForce.Sequence &&
+    !action.polarity && !action.modality && definition?.procedural && !definition.primaryAdministrationHead &&
+    !definition.administrationMethod && procedureWithoutSelectedDose(action, definition) &&
+    point?.span && !point.quantity && !point.medicationReferenceI18n && !point.administrationSiteReference &&
+    (point.relation === AdviceRelation.Before || point.relation === AdviceRelation.After) &&
+    argumentEventTiming(point) ? point : undefined;
 }
 
 /** A sequence may already contain both a measured administration and this
- * separate original Action. The second Act's governed medium does not make
- * the first Act the recipient of an immediately following recurrence. */
-export function localMaterialCadenceAction(value: HpsgSynsem, action: AdviceFrame, bound = false): AdviceFrame | undefined {
+ * separate original Action. An Event owned by that procedure does not
+ * send its next recurrence to the preceding measured prescription. */
+export function localProcedureEventCadenceAction(value: HpsgSynsem, action: AdviceFrame, bound = false): AdviceFrame | undefined {
   const { cont, valence } = value, cadence = bound ? action.args[1] : undefined;
   if (action.force !== AdviceForce.Sequence || action.polarity || action.modality ||
       action.args.length !== (bound ? 2 : 1) || cont.eventSelections?.length !== 1 || valence.instructions?.length !== 1) return;
-  const event = selectedMaterialEvent(cont.eventSelections[0], action);
+  const event = cont.eventSelections[0];
   const medium = action.args[0], definition = selectedLexicalActionDefinition(action);
-  if (event && event.instruction === valence.instructions[0] && !medium.quantity &&
+  // The original Event can be directional Time rather than a material.
+  // Its selected companion is still on this procedure, not the next dose.
+  const anchor = event.timing?.anchors?.length === 1 && event.timing.anchors[0];
+  const localEvent = directionalCareCadenceArgument(action) === medium && event.owner === action &&
+    event.kind === "complement" && event.representation === "instruction" && !event.condition &&
+    event.daughters.length === 1 && event.daughters[0].nominal.kind === "event" &&
+    (event.daughters[0].relation === AdviceRelation.Before || event.daughters[0].relation === AdviceRelation.After) &&
+    event.arguments?.length === 1 && event.arguments[0] === medium && medium.role === AdviceArgumentRole.Time &&
+    anchor && anchor.relation === medium.relation && anchor.nominalEvent === medium.normalized &&
+    !anchor.onset && !anchor.owner && !anchor.selectedScope &&
+    event.timing?.schedule.offset === undefined && event.timing?.schedule.administrationOffsetMinutes === undefined &&
+    anchor.sourceRange.start === event.source.start && anchor.sourceRange.end === event.source.end &&
+    selectedLocalEventInstruction(event);
+  if ((localEvent || selectedMaterialEvent(event, action)) && event.instruction === valence.instructions[0] && !medium.quantity &&
       !medium.medicationReferenceI18n && !medium.administrationSiteReference && medium.span &&
       (bound ? cadence?.span && isCadenceArgument(cadence) && medium.span.end <= cadence.span.start &&
         cadence.span.end === action.span.end : medium.span.end === action.span.end) &&
@@ -5020,7 +5045,7 @@ export function localMaterialCadenceAction(value: HpsgSynsem, action: AdviceFram
 
 function selectsActionCadence(value: HpsgSynsem, options?: ParseOptions): boolean {
   return Boolean(value.valence.instructionActions?.some(modalRepeat) || postposedActionCondition(value) ||
-    nominalRepeatTarget(value) || independentNominalDirective(value, options) || selectedMaterialCadenceOwner(value) ||
+    nominalRepeatTarget(value) || independentNominalDirective(value, options) || selectedProcedureEventCadenceOwner(value) ||
     unmeasuredCleansingCadenceOwner(value, options) ||
     value.valence.instructionWithholding?.some(member => !member.requiresNegation ||
       member.frame.polarity === AdvicePolarity.Negate) ||
@@ -5799,7 +5824,7 @@ function selectedActionCalendarDaughters(
     const independent = timeRange && !member && (localObject ||
       point && restricted && procedureObjectHead(restricted) && restricted ||
       independentNominalDirective(target, context.options) || recurrence &&
-        (selectedMaterialCadenceOwner(target) || unmeasuredCleansingCadenceOwner(target, context.options)) ||
+        (selectedProcedureEventCadenceOwner(target) || unmeasuredCleansingCadenceOwner(target, context.options)) ||
       course && localCleanse);
     // Scope identifies a single signed source even inside a measured
     // wrapper. It is that Action, not the wrapper's dose, taking Time.

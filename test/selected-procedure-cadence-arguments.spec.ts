@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { calculateTotalUnits, formatSig, importCanonicalCourse, parseSig, toFhirR5Dosages } from "../src";
+import { calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
 
 function views(result: ReturnType<typeof parseSig>) {
   return [result.meta.canonical.course!, result.fhir, result.fhirNext, toFhirR5Dosages(result.fhir, result.course)];
@@ -92,5 +92,28 @@ it("does not fill an absent medication frequency from a procedure with its own c
   for (const input of views(parseSig("Rinse mouth with water twice daily and take 5 mL"))) {
     expect(() => calculateTotalUnits({ ...week, dosage: input }))
       .toThrow(expect.objectContaining({ code: "timing-required" }));
+  }
+});
+
+it.each([
+  ["บ้วนปากหลังอาหารเช้าวันละ 2 ครั้งและรับประทาน 5 มิลลิลิตรวันละครั้ง", "after", "CM", "BID", 1],
+  ["Rinse mouth before dinner once daily and take 5 mL twice daily.", "before", "CV", "QD", 2],
+] as const)("keeps the local meal and cadence separate from the measured conjunct: %s", (source, relation, meal, cadence, times) => {
+  const expected = [];
+  for (let day = 4; day < 11; day++) {
+    const date = `2027-01-${String(day).padStart(2, "0")}`;
+    expected.push(`${date}T08:00:00+00:00`);
+    if (times === 2) expected.push(`${date}T20:00:00+00:00`);
+  }
+  for (const projection of views(parseSig(source))) {
+    const input = JSON.parse(JSON.stringify(projection)) as typeof projection;
+    const rows = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+    const rinse = rows.flatMap(row => row.syntax?.instructionGraph?.actions ?? [])
+      .filter(action => action.predicate.lemma === "rinse_mouth");
+    expect(rinse).toMatchObject([{ args: [{ role: "time", relation, normalized: meal }, { role: "time", normalized: cadence }] }]);
+    expect(rinse[0].args[1].relation).toBeUndefined();
+    expect(rows.flatMap(row => row.amounts ?? [])).toMatchObject([{ quantity: { value: 5, unit: "mL" } }]);
+    expect(nextDueDoses(input, { ...week, limit: expected.length })).toEqual(expected);
+    expect(calculateTotalUnits({ ...week, dosage: input })).toMatchObject({ totalUnits: 35 * times, unit: "mL", quantityKind: "scheduled" });
   }
 });
