@@ -23,12 +23,12 @@ import { AdviceArgumentRole, AdviceForce, AdviceModality, AdvicePolarity, Advice
 import { relationHasGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";
 import { ACTION_DIRECTIVE_PREFIXES, coordinationConnectorKind, CLOCK_LEAD_TOKENS, CONNECTORS, EVERY_INTERVAL_TOKENS_DATA, normalizeTokenLower, isInstructionQuantityNominalConnector } from "./lexical-classes";
 import { hasRecurringSchedule } from "./schedule-recurrence";
-import { argumentEventTiming, codingEquivalent, frameActionDefinition, isClockTimeArgument, sameArgumentQuantity } from "../instruction-graph-ownership";
+import { argumentEventTiming, codingEquivalent, frameActionDefinition, isClockTimeArgument, sameArgumentQuantity, argumentContainsAmountOccurrence } from "../instruction-graph-ownership";
 import { acceptsElidedRepeatDose, isRepeatedAdministrationAction } from "../instruction-action-terminology";
 import { registeredMethodFeature } from "./method-lexicon";
 import type { MedicationInstructionActionDefinition, AdviceArgument, AdviceFrame, CanonicalAdditionalInstructionExpr, CanonicalSourceSpan, ParseOptions, TextRange } from "../types";
 import type { HpsgClockDaughter, HpsgClosedInstructionCondition, HpsgInstructionFeature, HpsgInstructionDirective, HpsgInstructionAmount, HpsgClinicalAdjunctFeature, HpsgDurationComplement, HpsgInstructionManner, HpsgInstructionSupport, HpsgDoseFeature, HpsgMethodFeature, HpsgRouteFeature, HpsgScheduleFeature, HpsgScheduleConstraintDaughter, HpsgSign, HpsgSiteFeature, HpsgSynsem } from "./signature";
-import type { HpsgEventNominal, HpsgEventSelection } from "./event-constituents";
+import type { HpsgEventComplement, HpsgEventNominal, HpsgEventSelection } from "./event-constituents";
 import type { HpsgUnificationContext, IndependentActionSource, NativeProcedureSequenceSource, NativeUnificationSource } from "./unification";
 import { canPlanNativeUnification } from "./native-unification-context";
 import { JoinedVector, SourceCursor, materialize, phasePrefixes, type SourceVector, type PhaseList, foldPhaseRow, nativeSourceMeaning } from "./source-history";
@@ -5337,6 +5337,41 @@ function accompanimentDose(frame: AdviceFrame, candidate: AccompanimentAmount): 
     actionBinding: { frame: selectedActionOrigin(frame), argument: candidate.amount, nominal: candidate.nominal } };
 }
 
+/** The WITH daughter and the original declared Material share this exact
+ * lexical argument. The amount never comes from a different reading of
+ * the same span, even when both readings carry the same number. */
+function originalWithMaterial(event: HpsgEventSelection, daughter: HpsgEventComplement, owner: AdviceFrame) {
+  const nominal = daughter.nominal.argument;
+  return event.representation === "instruction" &&
+    (!event.owner || selectedActionOrigin(event.owner) === selectedActionOrigin(owner)) &&
+    daughter.relation === AdviceRelation.With && !daughter.nominal.action && !daughter.nominal.actionSynsem &&
+    !daughter.quantity && !daughter.unresolved && nominal?.span &&
+    (nominal.role === AdviceArgumentRole.Material || nominal.role === AdviceArgumentRole.Substance) ? nominal : undefined;
+}
+
+function soleOriginalWithAmount(owner: AdviceFrame, candidates: readonly AccompanimentAmount[],
+  events: readonly HpsgEventSelection[], requireSelected: boolean) {
+  let selected: AccompanimentAmount | undefined;
+  for (const candidate of candidates) {
+    if (!argumentContainsAmountOccurrence(candidate.nominal, candidate.amount) ||
+        requireSelected && owner.args.indexOf(candidate.amount) < 0) continue;
+    let witnessed = false;
+    for (const event of events) {
+      for (const daughter of event.daughters) {
+        if (originalWithMaterial(event, daughter, owner) !== candidate.nominal) continue;
+        witnessed = true;
+        break;
+      }
+      if (witnessed) break;
+    }
+    if (!witnessed) continue;
+    // Distinct original nominal daughters keep their unresolved alternatives.
+    if (selected) return;
+    selected = candidate;
+  }
+  return selected;
+}
+
 /** The actual Method and measured WITH nominal close the head's registered
  * optional Amount valence. Material-only and elapsed-only daughters cannot
  * fill that slot; cadence retains its independent selected scope. */
@@ -5356,15 +5391,9 @@ export function measuredAccompanimentDaughters(
     const directive = target.valence.instructionDirectives?.find(value => selectedActionOrigin(value.frame) === origin);
     if (!directive?.accompanimentAmounts?.length) return undefined;
     const events = [...target.cont.eventSelections ?? [], ...adjunct.cont.eventSelections ?? []];
-    const candidates = directive.accompanimentAmounts.filter(candidate => candidate.amount.quantity &&
-      sameArgumentQuantity(candidate.amount, candidate.nominal) && events.some(event => event.representation === "instruction" &&
-        (!event.owner || selectedActionOrigin(event.owner) === origin) &&
-        event.daughters.some(daughter => daughter.relation === AdviceRelation.With &&
-          daughter.nominal.argument === candidate.nominal)));
-    // The head has one Amount slot. Distinct measured nominal daughters keep
-    // their unresolved alternatives instead of choosing one by source order.
-    if (candidates.length !== 1) return undefined;
-    const candidate = candidates[0], dose = accompanimentDose(owner, candidate);
+    const candidate = soleOriginalWithAmount(owner, directive.accompanimentAmounts, events, false);
+    if (!candidate) return;
+    const dose = accompanimentDose(owner, candidate);
     const frame = preserveSelectedActionOrigin(owner, { ...owner, args: [...owner.args, candidate.amount] });
     const selected = actions.slice(); selected[index] = frame;
     return { ...target, head: { ...target.head, dose, method: { ...method, headClass: "administration" } },
@@ -5415,17 +5444,27 @@ function measuredComplementDose(
   }) ? dose : undefined;
 }
 
-/** The original With constituent has the actual amount this Action
- * selected. An independently measured material is not a medication dose. */
-export function measuredWithAccompanimentDose(frame: AdviceFrame, event: HpsgEventSelection): HpsgDoseFeature | undefined {
-  const daughter = event.daughters[0], material = event.arguments?.[0];
-  if (event.kind !== "complement" || event.daughters.length !== 1 || event.arguments?.length !== 1 ||
-      daughter.relation !== AdviceRelation.With || daughter.nominal.action || daughter.nominal.actionSynsem ||
-      daughter.quantity || daughter.unresolved || !material?.span || material.span.end !== event.source.end ||
-      material.relation !== AdviceRelation.With ||
-      material.role !== AdviceArgumentRole.Material && material.role !== AdviceArgumentRole.Substance) return;
-  const dose = measuredComplementDose(frame, event);
-  return dose?.attachmentClass === "administration" && !dose.actionBinding?.preparation ? dose : undefined;
+/** The same original WITH/Amount receipt is read before and after the
+ * registered constructor. Pending use observes a declared optional Amount;
+ * a completed use may never recreate an Amount the constructor did not take. */
+export function measuredWithAccompanimentDose(frame: AdviceFrame, event: HpsgEventSelection,
+  stage: "pending" | "selected" = "selected"): HpsgDoseFeature | undefined {
+  if (event.kind !== "complement" || event.daughters.length !== 1 || event.arguments?.length !== 1) return;
+  const nominal = originalWithMaterial(event, event.daughters[0], frame);
+  const material = event.arguments[0];
+  if (!nominal?.span || material !== nominal || material.span?.end !== event.source.end ||
+      material.relation !== AdviceRelation.With) return;
+  const lexicalDose = actionLexicalValences.get(selectedActionOrigin(frame))?.dose;
+  if (lexicalDose) {
+    const binding = lexicalDose.actionBinding, amount = binding?.argument;
+    if (lexicalDose.attachmentClass === "administration" && binding && !binding.preparation &&
+        amount && frame.args.indexOf(nominal) >= 0 && frame.args.indexOf(amount) >= 0 &&
+        argumentContainsAmountOccurrence(nominal, amount)) return lexicalDose;
+    return;
+  }
+  const candidates = intrinsicActionDirective(frame)?.accompanimentAmounts;
+  const selected = candidates && soleOriginalWithAmount(frame, candidates, [event], stage === "selected");
+  if (selected) return accompanimentDose(frame, selected);
 }
 
 /** A nonfinite procedure's own selected measure can qualify a separate

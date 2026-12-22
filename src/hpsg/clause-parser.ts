@@ -70,7 +70,7 @@ import { occurrenceCountLabels } from "../locale-realization";
 import { selectedActionDoseArgument } from "./action-binding";
 import { DURATION_LEAD_TOKENS, OCCURRENCE_COUNT_WORDS, previousTimeConcept } from "./lexical-classes";
 import { FREQUENCY_TIMES_WORDS } from "./timing-lexicon";
-import { selectedBareMethodTime, matchesBareMethodTime, selectedUnboundMealTime, selectedSiteOwnerView, opaqueWorkflowArgument, selectsCompleteSite, selectedRelativeClockChoice, publishSelectedActionOccurrences, refineSelectedAction, typedMeasuredSiteArgument, selectedMeasuredAmountNominal, selectedMaterialEvent, measuredWithAccompanimentDose, selectedVerbalAdviceReference, selectedMeasuredActivityMaterial, selectedCalendarArgument as boundTimeArgument, selectedApplicationCompanionEvent, selectedCadencedApplication } from "./action-binding";
+import { selectedBareMethodTime, matchesBareMethodTime, selectedUnboundMealTime, selectedSiteOwnerView, opaqueWorkflowArgument, selectsCompleteSite, selectedRelativeClockChoice, publishSelectedActionOccurrences, refineSelectedAction, typedMeasuredSiteArgument, selectedMeasuredAmountNominal, selectedMaterialEvent, directUnownedEventDaughter, measuredWithAccompanimentDose, selectedVerbalAdviceReference, selectedMeasuredActivityMaterial, selectedCalendarArgument as boundTimeArgument, selectedApplicationCompanionEvent, selectedCadencedApplication } from "./action-binding";
 import { selectedBoundedAvoidanceNominal, mealCounselAction, independentApplicationChoice, selectedActionLocalDuration, registerIntrinsicActionDirective, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, sourceHasActionOrigin, sourceEventRangeMatches, sourceEventEndsAt, selectedPreparationVehicle, registerPairedMeasuredNominal, isSelectedPairedMeasuredNominal, selectedRepeatedApplicationActivity, selectedActionOwnsMethod, unannotatedCoordinatedArgument, ownsProcedureSite as boundProcedureSiteArgument } from "./action-binding";
 import { measuredWordingTargets } from "./instruction-wording";
 import { selectedDoseArgumentBinding } from "./rules/core-rules";
@@ -15284,14 +15284,12 @@ function selectedHeadedTimeDaughters(context: HpsgClauseContext, left: HpsgSign,
 
 function selectedMeasuredWithDaughters(left: HpsgSign, right: HpsgSign) {
   const method = left.synsem.head.method, owners = left.synsem.valence.instructionActions;
-  const selected = right.synsem.cont.eventSelections, material = selected?.[0];
   if (left.type !== "method-sign" || !method?.procedureHead || method.headClass !== "administration" ||
       method.doseReference || left.synsem.head.dose || owners?.length !== 1 ||
       owners[0].polarity || owners[0].modality || !selectedActionOwnsMethod(owners[0], method) ||
-      right.type !== "event-complement-phrase" || selected?.length !== 1 || !material ||
-      material.owner || right.synsem.head.dose || right.synsem.head.schedule ||
-      material.start !== right.span.start || material.end !== right.span.end) return;
-  return measuredWithAccompanimentDose(owners[0], material);
+      right.synsem.head.dose || right.synsem.head.schedule) return;
+  const selected = directUnownedEventDaughter(right);
+  if (selected) return measuredWithAccompanimentDose(owners[0], selected.event, "pending");
 }
 
 /** Direct Amounts and a selected measured With Event finish the same Method.
