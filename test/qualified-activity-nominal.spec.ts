@@ -347,16 +347,39 @@ describe("A measured imperative after a warning predicate", () => {
   ])("retains both prohibitions and the second cadence in %s", source => {
     const parsed = parseSig(source);
     const graph = parsed.meta.canonical.clauses[0].instructionGraph!;
-    expect(graph.actions).toMatchObject([
-      { polarity: "negate", args: [{ role: "amount", quantity: { value: 1 } }] },
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    const condition = source.includes("if dizzy") ? { kind: "if", text: "dizzy" }
+      : { kind: "when", text: source.includes("จำเป็น") ? "จำเป็น" : "needed" };
+    const secondUnit = source.includes("capsules") ? "cap" : "tab";
+    const actions = [
+      { polarity: "negate", args: [{ role: "amount", quantity: { value: 1, unit: "tab" } }] },
       { polarity: "negate", args: [
-        { role: "amount", quantity: { value: 2 } }, { role: "time", normalized: "Q6H" }
+        { role: "amount", quantity: { value: 2, unit: secondUnit } }, { role: "time", normalized: "Q6H" }
       ] }
-    ]);
-    expect(graph.relations).toContainEqual(expect.objectContaining({ toActionIndex: 0 }));
-    for (const dosage of views(parsed)) {
-      expect(nextDueDoses(dosage, query)).toEqual([]);
-      expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" }))
+    ];
+    expect(graph.actions).toMatchObject(actions);
+    // Without punctuation the actual signed Actions license either local
+    // attachment. Require one original condition and the same chosen Action.
+    const scopes = graph.relations?.filter(relation => relation.kind === condition.kind);
+    expect(scopes).toHaveLength(1);
+    const owner = scopes?.[0].toActionIndex;
+    expect([0, 1]).toContain(owner);
+    expect(scopes?.[0].condition).toMatchObject({ text: condition.text });
+    const formats = [...views(parsed), toFhirR5Dosages(parsed.fhirNext)];
+    for (const dosage of formats) {
+      const fresh = JSON.parse(JSON.stringify(dosage));
+      const rows = importCanonicalCourse(fresh).stages.flatMap(stage => stage.administrations);
+      const retained = rows.flatMap(row => row.syntax?.instructionGraph ? [row.syntax.instructionGraph] : []);
+      expect(retained).toHaveLength(1);
+      expect(retained[0].actions).toMatchObject(actions);
+      expect(retained[0].relations?.filter(relation => relation.kind === condition.kind)).toMatchObject([
+        { kind: condition.kind, toActionIndex: owner, condition: { text: condition.text } }
+      ]);
+      expect(rows.every(row => !row.amounts?.length && !row.schedule && !row.asNeeded)).toBe(true);
+      expect(nextDueDoses(fresh, query)).toEqual([]);
+      expect(() => calculateTotalUnits({ dosage: fresh, ...query, ...week }))
+        .toThrow(expect.objectContaining({ code: "missing-dose" }));
+      expect(formatSig(fresh, "long", { locale: "en", realizationMode: "normalized" }))
         .toMatch(/do not take 2 (tablets|capsules) every 6 hours/i);
     }
   });
