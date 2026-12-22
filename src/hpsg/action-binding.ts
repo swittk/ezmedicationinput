@@ -2114,9 +2114,8 @@ export function selectedReciprocalPreparation(
     codingSystemWithSnomedDefault(target) !== codingSystemWithSnomedDefault(site.coding) : Boolean(locus.routeHint);
 }
 
-/** A plain indication may close the provisional Site extent. Require
- * the actual Site and PRN daughters to cover the same untyped argument.
- * An already coded whole, another qualifier or a reason stays open. */
+/** A plain indication can follow a complete Site or close a provisional
+ * untyped extent. A coded whole cannot discharge an internal suffix. */
 export function selectedApplicationNeed(patient: AdviceFrame,
   site: HpsgSynsem["valence"]["site"], prn: HpsgSynsem["valence"]["prn"]): AdviceArgument | undefined {
   if (site?.spatialRelation || prn?.reasonText || prn?.lookupRequest || prn?.lookupRequests?.length || prn?.reasons?.length) return;
@@ -2134,9 +2133,10 @@ function selectedApplicationManner(patient: AdviceFrame,
       !site || !range || site.actionOwner && site.actionOwner !== patient || site.coordination ||
       site.restrictions?.length || site.locationOnly || patient.polarity || patient.modality ||
       patient.force !== AdviceForce.Sequence ||
-      patient.args.length !== 1 || patient.span.end !== source.end ||
-      arg.role !== AdviceArgumentRole.Site || !arg.span || arg.span.start > range.start || arg.span.end !== source.end ||
-      arg.authoredPhrase || arg.sourceId || arg.sourceExtensions?.length ||
+      patient.args.length !== 1 || arg.role !== AdviceArgumentRole.Site || !arg.span ||
+      arg.span.start > range.start || arg.span.end !== patient.span.end) return;
+  if (arg.span.end === range.end && range.end <= source.start) return arg;
+  if (arg.span.end !== source.end || arg.authoredPhrase || arg.sourceId || arg.sourceExtensions?.length ||
       hasAdviceArgumentFacts({ ...arg, relation: undefined }) || after === undefined ||
       after < range.end || after > source.start || arg.text.length !== arg.span.end - arg.span.start ||
       arg.text.slice(after - arg.span.start, source.start - arg.span.start).trim() ||
@@ -2630,7 +2630,7 @@ export function preparationUseDaughters(
   if (application) {
     const selected = leftSynsem.head.method!;
     if (!selected.sourceRange || selected.actionOwner || selected.sourceRanges || method.sourceRanges) return undefined;
-    if (need) {
+    if (need && need.span?.end !== leftSynsem.valence.site?.range?.end) {
       const arg = need;
       const actions = leftSynsem.valence.instructionActions, index = actions?.indexOf(application);
       if (!arg?.span || !actions || index === undefined || index < 0) return;

@@ -2312,12 +2312,28 @@ function canonicalTokenRange(parts: readonly Lexeme[], start: number, end: numbe
 
 
 function codedCompanionEndsAt(
-  parts: Lexeme[], argumentStart: number, end: number, input: string, options?: ParseOptions
+  parts: Lexeme[], argumentStart: number, end: number, limit: number, input: string, options?: ParseOptions
 ): boolean {
+  // A shorter coded anatomical head cannot release the suffix of
+  // an explicitly registered Site as an independent indication.
+  function continuesSite(from: number): boolean {
+    if (registeredArgumentEnd(parts, from, limit, input, options, AdviceArgumentRole.Site, end, false) > end) return true;
+    let longer = false;
+    if (options?.siteCodeMap) registeredBodySitePrefixes(parts, from, limit, input, options.siteCodeMap,
+      () => true, stop => { if (stop > end) longer = true; });
+    return longer;
+  }
+  function closesSite(start: number) {
+    if (!options?.instructionConceptMap && !options?.siteCodeMap) return true;
+    if (continuesSite(start)) return false;
+    let nominal = start;
+    while (nominal < end && EVENT_ARTICLE_TOKENS.has(key(parts[nominal]))) nominal++;
+    return nominal === start || nominal === end || !continuesSite(nominal);
+  }
   const builtInStart = Math.max(argumentStart, end - 4);
   for (let start = builtInStart; start < end; start++) {
     const companion = argumentFromParts(parts, start, end, input, undefined, options);
-    if (companion?.role === AdviceArgumentRole.Site && companion.coding?.code) return true;
+    if (companion?.role === AdviceArgumentRole.Site && companion.coding?.code) return closesSite(start);
     // Registered drinks, vehicles and meal/Event nominals close the
     // existing argument before PRN using their own typed lexical evidence.
     if (companion?.conceptId && (companion.role === AdviceArgumentRole.Substance ||
@@ -2330,7 +2346,7 @@ function codedCompanionEndsAt(
   return registeredBodySiteSuffix(parts, argumentStart, end, input, options?.siteCodeMap, start => {
     if (start >= builtInStart) return false;
     const site = argumentFromParts(parts, start, end, input, undefined, options);
-    return site?.role === AdviceArgumentRole.Site && !!site.coding?.code;
+    return site?.role === AdviceArgumentRole.Site && !!site.coding?.code && closesSite(start);
   });
 }
 
@@ -11284,7 +11300,7 @@ export function instructionActionLexicalCandidates(
       if (definition.semanticClass === "administration" && index > argumentStart &&
           prefix?.polarity !== AdvicePolarity.Negate && !prefix?.modality &&
           !PRN_STANDALONE_REASON_LEADS.has(key(parts[index])) && isExplicitPrnClauseLead(parts, index) &&
-          codedCompanionEndsAt(parts, argumentStart, index, sourceText, options)) {
+          codedCompanionEndsAt(parts, argumentStart, index, end, sourceText, options)) {
         end = index;
         break;
       }

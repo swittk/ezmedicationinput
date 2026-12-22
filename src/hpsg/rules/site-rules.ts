@@ -23,7 +23,8 @@ import { SNOMED_CT_BILATERAL_QUALIFIER_CODE } from "../../snomed";
 import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { conditionalDirectiveBoundaryAt } from "../constructions";
 import { directiveSurfaceLicensed } from "../../instruction-action-parser";
-import { resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
+import { configuredInstructionConcept, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
+import { exactSourceTokenIndex } from "../source-ranges";
 import { resolveSymptomDefinition } from "../../symptom-terminology";
 import {
   BODY_SITE_LOCATIVE_LEAD_TOKENS,
@@ -759,10 +760,28 @@ function matchAnchoredSite(
 ): HpsgSign[] {
   collectAnchoredSite(context, start, token, lower, signs);
   const map = context.options?.siteCodeMap;
-  if (!map || SITE_SELF_DISPLAY_ANCHORS.has(lower)) return signs;
+  if ((!map && !context.options?.instructionConceptMap) || SITE_SELF_DISPLAY_ANCHORS.has(lower)) return signs;
   let nominal = start + 1;
   while (nominal < context.limit && !context.state.consumed.has(context.tokens[nominal].index) &&
       EVENT_ARTICLE_TOKENS.has(normalizeTokenLower(context.tokens[nominal]))) nominal++;
+  // An instruction concept can name a whole Site whose suffix also
+  // opens a PRN. Use the Action's already selected nominal extent.
+  if (context.options?.instructionConceptMap && nominal < context.limit) {
+    const first = context.tokens[start + 1].sourceStart;
+    const action = selectedActionValenceAt(context, first);
+    const slot = action?.complements.find(value => value.argument.role === AdviceArgumentRole.Site &&
+      value.span?.start === first && value.argument.coding?.code);
+    const end = slot?.span && exactSourceTokenIndex(context.tokens, "ends", slot.span.end) + 1;
+    if (slot && end && end > nominal && !signs.some(sign => sign.span.end === end && sign.synsem.valence.site) &&
+        tokensAvailable(context, start, end - start)) {
+      const source = context.state.input.slice(context.tokens[nominal].sourceStart, context.tokens[end - 1].sourceEnd);
+      const whole = configuredInstructionConcept(slot.argument.text, context.options);
+      const term = whole ?? configuredInstructionConcept(source, context.options);
+      if (term?.role === AdviceArgumentRole.Site && term.code === slot.argument.coding?.code)
+        collectAnchoredSite(context, start, token, lower, signs, { start: whole ? start + 1 : nominal, end });
+    }
+  }
+  if (!map) return signs;
   const exact = (from: number) => registeredBodySitePrefixes(context.tokens, from, context.limit,
     context.state.input, map, token => !context.state.consumed.has(token.index) && !/^[.;!?]$/u.test(token.lower),
     end => {
