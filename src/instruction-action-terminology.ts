@@ -54,16 +54,40 @@ export function isMedicationWithholdingHeadCandidate(
     negated && (definition.primaryAdministrationHead || definition.definesDose && definition.administrationMethod)));
 }
 
+function selectedMedicationWithholdingNominal(args: readonly AdviceArgument[]): boolean | undefined {
+  let medication = false;
+  for (const argument of args) {
+    if (!argument.relation && argument.role === AdviceArgumentRole.Amount && argument.quantity &&
+        isMedicationDosageFormConcept(argument.conceptId)) medication = true;
+    if (argument.relation || argument.role !== AdviceArgumentRole.Object && argument.role !== AdviceArgumentRole.Theme)
+      continue;
+    if (argument.conceptId === "medication-dose" || argument.conceptId === "product" ||
+        isMedicationDosageFormConcept(argument.conceptId)) medication = true;
+    else if (argument.conceptId) return false;
+  }
+  return medication || undefined;
+}
+
 /** A condition-capable physical retention head may instead select
- * a brief local maneuver. A sole seconds Duration has no medication
- * target. Longer or targeted holds use their original scope rules. */
+ * a brief local maneuver. The duration must not override a selected
+ * medication target. With other arguments, only the selected directional
+ * anatomical Site proves retention there. An Object may be part of an
+ * existing procedure sequence without qualifying that maneuver here. */
 export function briefPhysicalRetentionDuration(
   definition: MedicationInstructionActionDefinition,
   args: readonly AdviceArgument[]
 ): AdviceArgument | undefined {
   if (definition.semanticClass !== "retain" || definition.argumentParser !== "object-duration" ||
-      definition.argumentParserConfig?.medicationConditionEffect !== "withhold" || args.length !== 1) return;
-  const duration = args[0], quantity = duration.quantity;
+      definition.argumentParserConfig?.medicationConditionEffect !== "withhold") return;
+  const nominal = selectedMedicationWithholdingNominal(args);
+  if (nominal) return;
+  const duration = args.find(argument => argument.role === AdviceArgumentRole.Duration);
+  if (!duration || args.some(argument => argument !== duration &&
+      argument.role !== AdviceArgumentRole.Object && argument.role !== AdviceArgumentRole.Site &&
+      argument.role !== AdviceArgumentRole.Material && argument.role !== AdviceArgumentRole.Substance) ||
+      args.length > 1 && !args.some(argument => argument.role === AdviceArgumentRole.Site &&
+        argument.span && argument.relation && (argument.conceptId || argument.coding?.code))) return;
+  const quantity = duration.quantity;
   if (duration.role === AdviceArgumentRole.Duration && duration.span &&
       (!duration.relation || duration.relation === AdviceRelation.For) && quantity?.unit === FhirPeriodUnit.Second &&
       typeof quantity.value === "number" && quantity.value > 0 && !quantity.range && !quantity.comparator) return duration;
@@ -79,17 +103,8 @@ export function medicationInstructionActionTypedWithholdingTarget(
 ): boolean | undefined {
   const effect = prohibitedAdministration ? "withhold" : definition.argumentParserConfig?.medicationConditionEffect;
   if (!effect || !prohibitedAdministration && briefPhysicalRetentionDuration(definition, args)) return false;
-  let medication = false;
-  for (const argument of args) {
-    if (!argument.relation && argument.role === AdviceArgumentRole.Amount && argument.quantity &&
-        isMedicationDosageFormConcept(argument.conceptId)) medication = true;
-    if (argument.relation || argument.role !== AdviceArgumentRole.Object && argument.role !== AdviceArgumentRole.Theme)
-      continue;
-    if (argument.conceptId === "medication-dose" || argument.conceptId === "product" ||
-        isMedicationDosageFormConcept(argument.conceptId)) medication = true;
-    else if (argument.conceptId) return false;
-  }
-  if (medication) return true;
+  const nominal = selectedMedicationWithholdingNominal(args);
+  if (nominal !== undefined) return nominal;
   // A selected medication Amount without an explicit food, beverage or other
   // nominal is the administered dose. Keep this proof shared with negated
   // administration coordination; unresolved nominals still need HPSG proof.

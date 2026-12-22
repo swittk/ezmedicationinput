@@ -52,7 +52,7 @@ import { timedAccompaniment, type HpsgEventSelection } from "./event-constituent
 import { directPreparationNominal, localSignedMeasure, directIngestionObject, selectedIngestionTime, recurringInstructionTime, selectPreparedApplicationSite, selectedProcedureAmount, selectedActionDoseArgument, preparationDayChoice, clockAlternativeOwner, ownsClockAlternative, detachedVerbalTreatmentSite, prnRepeatChoice, indicatedRepeatHead, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, intrinsicActionDirective, intrinsicPreparationAmount, directProcedureIndication, selectedVerbalActivitySite, completeSelectedAdministrationNominal, selectedLocalEventInstruction, selectedActionAttachment, selectedActionOccurrences, selectedActionWeekdayTime, selectLocalActionAdjuncts, publishSelectedActionOccurrences, type SelectedEventChange, measuredAccompanimentDaughters, selectedMeasuredActivityMaterial, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, closedPreparationConsumerConflict, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, selectedMannerActionsCompatible, bindSelectedDoseArgument, bindSelectedLocativeArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, inheritedOrderedEvents, orderedActionMembers, joinOrderedActionSources, materializeOrderedActionSource, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, selectedActionOwnsMethod, selectedActionLocalDuration, sourceHasAction, permissiveAction } from "./action-binding";
 import { sameBodySiteSpatialRelation as sameSpatialRelation } from "../body-site-spatial";
 import { registeredMedicationMaterialReference, hasAdviceArgumentFacts, preservesAdviceFrameFacts, boundAdviceMaterialReferenceArguments, repeatedMedicationMaterial, matchComposedAdviceCodings, composedCodedAdviceActions } from "../advice";
-import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
+import { briefPhysicalRetentionDuration, resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { bindAdministrationDuration, bindCivilDayOnset, closeRelativeAdministrationPoint, intrinsicElapsedPoint, refineSingleDayDefault, RELATIVE_ADMINISTRATION_POINT_RULE } from "./duration-valence";
 import { normalizeLoosePhraseKey } from "../utils/text";
 import { formBodySiteRestriction, lookupBodySiteDefinition, resolveBodySiteLexemeMeaning } from "../body-site-grammar";
@@ -9192,8 +9192,17 @@ function selectedActionEventDaughters(
           continue;
         }
       }
-      if ((outerDose || !binding && !headless) && !outerMethod?.procedureHead &&
-          !selectedActionLocalDuration(event.owner) &&
+      const localDuration = selectedActionLocalDuration(event.owner);
+      // A timed nonfinite action governed by a physically located hold
+      // still describes what follows the maneuver, not a new instruction.
+      // Read the original physical Duration proof before promoting Amount.
+      if (localDuration && event.owner.args.length > 1 && innerAction &&
+          intrinsicActionDirective(innerAction)?.activityForm === "nonfinite" &&
+          (event.daughters[0].relation === AdviceRelation.Before || event.daughters[0].relation === AdviceRelation.After)) {
+        const definition = selectedLexicalActionDefinition(event.owner);
+        if (definition && briefPhysicalRetentionDuration(definition, event.owner.args) === localDuration) return null;
+      }
+      if ((outerDose || !binding && !headless) && !outerMethod?.procedureHead && !localDuration &&
           !governedEventLocalizesMaterial(event.owner, outerDose, inner, event, current, other, context)) continue;
       // A complete nested administration keeps its local Amount when the
       // selected phrase continues with a separately measured administration.
