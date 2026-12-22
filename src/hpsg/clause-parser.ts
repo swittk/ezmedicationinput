@@ -27252,14 +27252,96 @@ function offerIndependentDirectiveWithOpaqueTail(context: HpsgClauseContext, sta
   }
 }
 
+function crossesDeclaredProcedureMaterial(context: HpsgClauseContext, starts: LexicalBoundaries,
+  source: HpsgSign, marker: HpsgSign): boolean {
+  if (!context.options?.instructionConceptMap || source.synsem.valence.instructionActions?.length !== 1) return false;
+  for (const arg of source.synsem.valence.instructionActions[0].args) {
+    if (!arg.span || arg.role !== AdviceArgumentRole.Material && arg.role !== AdviceArgumentRole.Substance) continue;
+    const span = tokenSpanForSource(context, arg.span);
+    if (!span) continue;
+    // The complete registered nominal can begin inside a measured
+    // Material's range. Its own original extent still owns the opener.
+    for (let at = span.start; at < span.end; at++) {
+      for (const { sign } of starts[at] ?? []) {
+        const lexical = sign?.synsem.cont.eventSyntax;
+        if (!sign || sign.span.end < marker.span.end || lexical?.kind !== "nominal") continue;
+        const selected = lexical.nominal.argument;
+        if ((selected?.role === AdviceArgumentRole.Material || selected?.role === AdviceArgumentRole.Substance) &&
+            selected.conceptId && configuredInstructionConcept(selected.text, context.options)?.code === selected.conceptId)
+          return true;
+      }
+    }
+  }
+  return false;
+}
+
 /** Close a measured Material and physical Duration through the original
  * procedure operators. Offer only their entire authored procedure, never
  * a new medication daughter to a subsequent cadence or separate program. */
 function closedMeasuredMaterialProcedure(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const terminal = sole(starts[context.limit - 1], mark => mark.span.end === context.limit && terminalDelimiter(mark));
   const end = terminal?.span.start ?? context.limit;
+  function completed(local: HpsgSign, dose: NonNullable<HpsgSynsem["head"]["dose"]>, lexical = false) {
+    let root: HpsgSign | undefined = local;
+    if (local.span.end < end) {
+      const edge = lexical ? selectedProcedureLink(starts, local.span.end, end) : alignedSequenceLink(starts, local.span.end);
+      if (!edge || crossesDeclaredProcedureMaterial(context, starts, local, edge) ||
+          edge.synsem.cont.instructionRelationMarkers?.[0]?.kind !== AdviceRelation.Then ||
+          edge.synsem.cont.instructionRelationMarkers[0].implicit) return;
+      const successor = sole(starts[edge.span.end], sign =>
+        sign.span.end === end && !sign.synsem.head.dose && !sign.synsem.head.schedule &&
+        !sign.synsem.valence.prn && !sign.synsem.valence.instructionConditionAntecedents?.length &&
+        sign.synsem.valence.instructionActions?.length === 1 &&
+        (independentInstructionHead(sign, false) || closedProcedure(context, sign, true)));
+      root = successor && joinMarkedProcedure(context, local, edge, successor);
+    }
+    if (!root || root.span.end !== end || root.consumedTokenIndices.length !== end ||
+        root.synsem.head.dose?.actionBinding !== dose.actionBinding ||
+        root.synsem.head.schedule || root.synsem.cont.utterance || !selectedDirectiveClosure(root).closed) return;
+    if (terminal) root = registeredNativeDaughter(!lexical && root.type === "procedure-sequence-phrase" ?
+      UNIFY_ADJACENT : UTTERANCE_RULE, context, root, terminal);
+    if (root?.span.end !== context.limit || root.consumedTokenIndices.length !== context.limit) return;
+    return root;
+  }
   let selected: HpsgSign | undefined;
   for (const { sign: head } of starts[0] ?? []) {
+    // This lexical producer has already selected the measured Amount,
+    // Material and elapsed interval. Only the exact registered suffix is owed.
+    if ((head?.type === "instruction-sign" || head?.type === "head-adjunct-phrase") &&
+        head.span.end < end && !head.synsem.head.method && !head.synsem.head.schedule &&
+        head.synsem.valence.instructionActions?.length === 1) {
+      const action = head.synsem.valence.instructionActions[0], dose = head.synsem.head.dose;
+      const binding = dose?.actionBinding, scoped = head.synsem.valence;
+      const material = action.args.find(arg => (arg.role === AdviceArgumentRole.Material ||
+        arg.role === AdviceArgumentRole.Substance) && arg.relation === AdviceRelation.With);
+      const elapsed = action.args.find(arg => arg.role === AdviceArgumentRole.Duration);
+      const selectedMaterial = head.type === "instruction-sign" ||
+        head.synsem.cont.eventSelections?.some(e => selectedMaterialEvent(e, action)?.arguments?.[0] === material);
+      if (selectedMaterial && dose?.unit && binding?.frame === action && action.args.length === 3 &&
+          binding.argument.role === AdviceArgumentRole.Amount && action.args.indexOf(binding.argument) >= 0 &&
+          !action.polarity && !action.modality && !scoped.prn && !scoped.instructionConditionAntecedents?.length &&
+          material?.quantity && material.span && elapsed?.quantity && elapsed.span &&
+          (material.span.end <= elapsed.span.start || elapsed.span.end <= material.span.start) &&
+          Math.max(material.span.end, elapsed.span.end) === action.span.end &&
+          action.span.end === head.tokens[head.tokens.length - 1].sourceEnd && selectedDirectiveClosure(head).closed) {
+        const at = exactSourceTokenIndex(context.tokens, "starts", elapsed.span.start);
+        const quantity = binding.argument.span;
+        // The selected lexical Duration must correspond to its own actual
+        // registered daughter, not a Dose or Time with the same value.
+        const source = starts[at]?.some(({ sign }) => sign?.type === "procedure-duration-sign" &&
+          sign.tokens[sign.tokens.length - 1].sourceEnd === elapsed.span!.end &&
+          sign.synsem.valence.nominalArgument === elapsed);
+        if (source && quantity && quantity.start >= material.span.start && quantity.end <= material.span.end &&
+            equalStructuredValues(material.quantity, binding.argument.quantity)) {
+          const actual = completed(head, dose, true);
+          if (actual) {
+            if (selected && !equalSynsemMeaning(selected.synsem, actual.synsem)) return;
+            selected = actual;
+          }
+        }
+      }
+    }
+
     const method = head?.synsem.head.method, action = head?.synsem.valence.instructionActions?.[0];
     if (!head || head.type !== "method-sign" || !method?.procedureHead || !action || action.polarity ||
         action.modality || action.args.length !== 2 || !selectedActionOwnsMethod(action, method)) continue;
@@ -27280,24 +27362,8 @@ function closedMeasuredMaterialProcedure(context: HpsgClauseContext, starts: Lex
             elapsed.synsem.valence.nominalArgument !== duration || elapsed.span.end > end) continue;
         const local = registeredNativeDaughter(PROCEDURE_DURATION_RULE, context, amount, elapsed);
         if (!local || local.synsem.head.dose !== dose || local.synsem.head.schedule) continue;
-        let root: HpsgSign | undefined = local;
-        if (local.span.end < end) {
-          const edge = alignedSequenceLink(starts, local.span.end);
-          if (!edge || edge.synsem.cont.instructionRelationMarkers?.[0]?.kind !== AdviceRelation.Then ||
-              edge.synsem.cont.instructionRelationMarkers[0].implicit) continue;
-          const successor = sole(starts[edge.span.end], sign =>
-            sign.span.end === end && !sign.synsem.head.dose && !sign.synsem.head.schedule &&
-            !sign.synsem.valence.prn && !sign.synsem.valence.instructionConditionAntecedents?.length &&
-            sign.synsem.valence.instructionActions?.length === 1 &&
-            (independentInstructionHead(sign, false) || closedProcedure(context, sign, true)));
-          root = successor && joinMarkedProcedure(context, local, edge, successor);
-        }
-        if (!root || root.span.end !== end || root.consumedTokenIndices.length !== end ||
-            root.synsem.head.dose?.actionBinding !== dose.actionBinding ||
-            root.synsem.head.schedule || root.synsem.cont.utterance || !selectedDirectiveClosure(root).closed) continue;
-        if (terminal) root = registeredNativeDaughter(root.type === "procedure-sequence-phrase" ?
-          UNIFY_ADJACENT : UTTERANCE_RULE, context, root, terminal);
-        if (root?.span.end !== context.limit || root.consumedTokenIndices.length !== context.limit) continue;
+        const root = completed(local, dose);
+        if (!root) continue;
         if (selected && !equalSynsemMeaning(selected.synsem, root.synsem)) return;
         selected = root;
       }
@@ -27679,27 +27745,7 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
       !mark.synsem.cont.coordinationMarker.implicit && !!mark.synsem.cont.coordinationMarker.sourceRange);
   }
 
-  function crossesDeclaredMaterial(source: HpsgSign, marker: HpsgSign): boolean {
-    if (!context.options?.instructionConceptMap || source.synsem.valence.instructionActions?.length !== 1) return false;
-    for (const arg of source.synsem.valence.instructionActions[0].args) {
-      if (!arg.span || arg.role !== AdviceArgumentRole.Material && arg.role !== AdviceArgumentRole.Substance) continue;
-      const span = tokenSpanForSource(context, arg.span);
-      if (!span) continue;
-      // The complete registered nominal can begin inside a measured
-      // Material's range. Its own original extent still owns the opener.
-      for (let at = span.start; at < span.end; at++) {
-        for (const { sign } of starts[at] ?? []) {
-          const lexical = sign?.synsem.cont.eventSyntax;
-          if (!sign || sign.span.end < marker.span.end || lexical?.kind !== "nominal") continue;
-          const selected = lexical.nominal.argument;
-          if ((selected?.role === AdviceArgumentRole.Material || selected?.role === AdviceArgumentRole.Substance) &&
-              selected.conceptId && configuredInstructionConcept(selected.text, context.options)?.code === selected.conceptId)
-            return true;
-        }
-      }
-    }
-    return false;
-  }
+
 
   function retainedMeasuredPreparation(sign: HpsgSign) {
     const { head, valence, cont } = sign.synsem, dose = head.dose, binding = dose?.actionBinding;
@@ -27806,7 +27852,7 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
       // A locally measured material is not a free administration Amount:
       // its selected Event and its finite procedure own the same occurrence.
       const link = !leaves.length && alignedSequenceLink(starts, sign.span.end);
-      const outgoing = link && !crossesDeclaredMaterial(sign, link) ? link : undefined;
+      const outgoing = link && !crossesDeclaredProcedureMaterial(context, starts, sign, link) ? link : undefined;
       const marker = outgoing && outgoing.synsem.cont.instructionRelationMarkers?.[0];
       const initialPreparation = marker?.kind === AdviceRelation.Then && !marker.implicit &&
         retainedMeasuredPreparation(sign);
