@@ -10,7 +10,7 @@ import { datedAndWeekdayClocks, lexicalCompanionTime, selectedOccurrenceBoundRan
 import { selectedMaterialNominal } from "./nominal-coordination";
 import { associativeArgumentFrontiers, closedArgumentConstituents, closedEventCoordination, witnessedPositionArgument,
   witnessedSiteArgument, witnessedSelectedEventArgument, selectedSiteOperands } from "./associative-operand-domains";
-import { closedGovernedActivitySeries, closedIndependentProcedure, closedMedicationCompanionAdvice, closedTimedCounselOperand, selectedElapsedCareSource, selectedOrderedProcedureActions, unmeasuredProcedureRecipient } from "./operand-closure";
+import { closedAccessoryDevice, closedGovernedActivitySeries, closedIndependentProcedure, closedMedicationCompanionAdvice, closedTimedCounselOperand, selectedElapsedCareSource, selectedOrderedProcedureActions, unmeasuredProcedureRecipient } from "./operand-closure";
 import {
   selectedActionOrigin, selectedActionPredecessor, selectedActionDescendsFrom, selectedQualifiedMaterialEnd, isSelectedAuthoredClockWindow
 } from "../action-origin";
@@ -162,7 +162,7 @@ import { tokenSpanForSource, exactSourceTokenIndex } from "./source-ranges";
 import { wholeMedicationNominal, sameWithholdingSource, selectedWithholdingClockGroup, emptyNegativeWithholding, withholdingCalendarOccurrence, retainsWithholdingCalendarOwner } from "./withholding-source";
 import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
 import { selectedUnitPeriod } from "./quantity-lexicon";
-import { type AdviceArgument, AdviceArgumentRole, AdviceForce, type AdviceFrame, AdviceModality, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, type TextRange } from "../types";
+import { type AdviceArgument, AdviceArgumentRole, AdviceForce, type AdviceFrame, AdviceModality, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, RouteCode, type TextRange } from "../types";
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
 import { retainsPlacedUtteranceLink, eventCalendarTargetMatches, indexedAdministrationPair, independentlyPositionedMeasuredPair, continuedMeasureSource, localWeekdayReference, displacedEventConflict, closedPositionNeeds,
   completeLocalUtterance, indicatedAdministrationHead, indicatedLimit, postposedLimitObservation, closedScopedInstruction, terminalInstructionBody, independentInstructionOperand, regimenAdjustmentObservation, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner, refinesClosedScheduleEvidence,
@@ -23124,7 +23124,7 @@ function groundedMaterialEffect(context: HpsgClauseContext, starts: LexicalBound
 /** The original closed counsel attachment takes exactly one recipient,
  * retaining each selected occurrence and its own pre-existing scope. */
 function attachSelectedCounsel(context: HpsgClauseContext, host: HpsgSign, edge: HpsgSign | undefined,
-  advice: HpsgSign): HpsgSign | undefined {
+  advice: HpsgSign, continueUtterance = false): HpsgSign | undefined {
   const initial = host.synsem, prior = initial.valence.instructionActions;
   const { valence } = advice.synsem, actions = valence.instructionActions;
   const end = advice.span.end;
@@ -23132,12 +23132,12 @@ function attachSelectedCounsel(context: HpsgClauseContext, host: HpsgSign, edge:
       host.span.end !== edge.span.start || edge.span.end !== advice.span.start : host.span.end !== advice.span.start)) return;
   const marked = edge && registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, edge, advice);
   const joined = edge ? marked && registeredNativeDaughter(UTTERANCE_RULE, context, host, marked) :
-    registeredNativeDaughter(UNIFY_ADJACENT, context, host, advice);
+    registeredNativeDaughter(continueUtterance ? UTTERANCE_RULE : UNIFY_ADJACENT, context, host, advice);
   const current = joined?.synsem, body = current?.cont.utterance, members = current?.valence.instructionActions;
   if (!joined || !current || current.head.dose !== initial.head.dose || current.head.method !== initial.head.method ||
       !equalStructuredValues(current.head.route, initial.head.route) ||
       !equalStructuredValues(current.head.schedule, initial.head.schedule) || current.valence.prn !== initial.valence.prn ||
-      body?.pending || (edge ? body?.members.length !== 1 : body && body.members.length !== 1) || members?.length !== prior.length + actions.length ||
+      body?.pending || (edge || continueUtterance ? body?.members.length !== 1 : body && body.members.length !== 1) || members?.length !== prior.length + actions.length ||
       joined.span.end !== end || joined.consumedTokenIndices.length !== end - host.span.start) return;
   const selected = selectedActionOccurrences(members);
   for (let i = 0; i < members.length; i++) {
@@ -27107,6 +27107,54 @@ function selectedWarningDomains(context: HpsgClauseContext, starts: LexicalBound
   const marks = authoredSentenceDelimiters(context, starts, true);
   if (!marks?.length) return;
   const first = marks[0], last = marks[marks.length - 1], terminal = last.span.end === context.limit;
+  // A selected named tool opens a care list on its already measured
+  // recipient. The original Utterance may close each following warning
+  // with or without a delimiter; no independent prescription is supplied.
+  let device: HpsgSign | undefined;
+  for (const { sign } of starts[first.span.end] ?? []) {
+    const owner = sign && closedAccessoryDevice(sign, 0);
+    if (!sign || !owner) continue;
+    if (device && (sign.span.end !== device.span.end ||
+        selectedActionOrigin(owner) !== selectedActionOrigin(device.synsem.valence.instructionActions![0]) ||
+        !equalStructuredValues(owner, device.synsem.valence.instructionActions![0]))) return;
+    if (!device || sign.score > device.score) device = sign;
+  }
+  if (device) {
+    const end = first.span.start;
+    const method = sole(opening, sign => sign.type === "method-sign" && sign.synsem.head.method?.headClass === "administration");
+    const owner = method?.synsem.valence.instructionActions?.[0];
+    const intro = method && sole(starts[method.span.end], sign => sign.type === "connector-sign" &&
+      sign.tokens.length === 1 && isPerDoseMarker(normalizeTokenLower(sign.tokens[0])));
+    let dose: HpsgSign | undefined;
+    if (method && owner && intro) {
+      const amount = sole(starts[intro.span.end], sign => sign.type === "dose-sign" &&
+        sign.span.end < end && selectedAmountGovernor(sign) === selectedActionOrigin(owner));
+      const prefix = amount && witnessedIntroducedAmount(context, method, intro, amount, selectedActionOrigin(owner));
+      if (prefix) dose = completeLocalSchedule(context, starts, prefix, end, true);
+    } else dose = measuredPhaseDomains({ ...context, limit: end }, starts, UTTERANCE_RULE, UNIFY_ADJACENT, 0)?.product;
+    const measure = dose?.synsem.head.dose;
+    if (!dose || !measure?.actionBinding || measure.attachmentClass === "procedure" || !dose.synsem.head.schedule ||
+        dose.synsem.head.route?.code !== RouteCode["Per vagina"] || dose.span.start ||
+        dose.span.end !== first.span.start || !selectedDirectiveClosure(dose).closed || dose.synsem.cont.utterance) return;
+    const scoped = measuredCounselContext(context, new Set([device]));
+    let root = attachSelectedCounsel(scoped, dose, first, device);
+    if (!root) return;
+    const limit = terminal ? last.span.start : context.limit;
+    for (let cursor = device.span.end, at = 1; cursor < limit;) {
+      const edge = marks[at]?.span.start === cursor ? marks[at++] : undefined;
+      const start = edge?.span.end ?? cursor;
+      const warning = sole(starts[start], sign => sign.span.end <= limit &&
+        completeWarning(sign, sign.span.end) && !sign.synsem.valence.instructionWithholding?.length &&
+        !sign.synsem.valence.instructionConditionAntecedents?.length);
+      if (!warning) return;
+      root = attachSelectedCounsel(scoped, root, edge, warning, !edge);
+      if (!root) return;
+      cursor = warning.span.end;
+    }
+    if (root.span.end !== limit) return;
+    if (terminal) root = registeredNativeDaughter(UTTERANCE_RULE, scoped, root, last);
+    if (root?.span.end === context.limit && root.consumedTokenIndices.length === context.limit) offer(root);
+  }
   const count = marks.length - Number(terminal);
   if (!count || (!effect ? count < 2 : effect.span.end !== first.span.start)) return;
   let ordered: ReturnType<typeof orderedRightOperands<HpsgClauseContext>> | undefined;

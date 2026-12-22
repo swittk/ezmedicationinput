@@ -5,6 +5,7 @@ import { normalizeTokenLower } from "./lexical-classes";
 import type { HpsgClauseContext } from "./rule-context";
 import { isCadenceArgument } from "../timing-coding";
 import { hasAdviceArgumentFacts } from "../advice";
+import { getMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { AdviceForce, AdviceArgumentRole, AdviceRelation, type AdviceFrame } from "../types";
 import { selectedActionAttachment, selectedLexicalActionDefinition, selectedActionOwnsMethod, hasOpenActionDose, ownsProcedureIndication, ownsProcedureSite, selectedRelativeClockChoice, selectedActionOccurrences, procedureWithoutSelectedDose, selectedMaterialEvent } from "./action-binding";
 import { hasOpenInstructionDirective } from "./action-directives";
@@ -88,6 +89,31 @@ export function closedBoundedProductAvoidance(sign: HpsgSign): AdviceFrame | und
       duration.role === AdviceArgumentRole.Duration && duration.relation === AdviceRelation.For &&
       duration.quantity && duration.span && theme.span.end <= duration.span.start && duration.span.end === action.span.end)
     return action;
+}
+
+/** This action selects an explicitly named tool, not a medicinal Amount. */
+export function closedAccessoryDevice(sign: HpsgSign, offset: number): AdviceFrame | undefined {
+  const { head, valence, cont, nonlocal } = sign.synsem, actions = valence.instructionActions, rows = valence.instructions;
+  const action = actions?.length === 1 && actions[0];
+  if (!action || action.args.length !== 1 || action.polarity || action.modality || action.force !== AdviceForce.Sequence ||
+      head.dose || head.method || head.schedule || head.route || valence.prn || valence.site ||
+      valence.instructionCondition || valence.instructionConditionAntecedents?.length ||
+      valence.instructionReferences?.length || valence.instructionSupports?.length ||
+      cont.guard || cont.condition || cont.clinicalAdjunct || cont.utterance || nonlocal?.scopeRequirements?.length ||
+      action.span.start !== sign.tokens[offset]?.sourceStart || action.span.end !== sign.tokens[sign.tokens.length - 1]?.sourceEnd ||
+      sign.consumedTokenIndices.length !== sign.span.end - sign.span.start ||
+      !closedOperand(sign) || !selectedDirectiveClosure(sign).closed) return;
+  const independent = rows?.find(row =>
+    row.attachment === "independent" && row.frames?.length === 1 && row.frames[0] === action);
+  const nominal = action.args[0], coding = nominal.coding;
+  const directive = valence.instructionDirectives?.[0];
+  const concept = coding?.code && nominal.conceptId && getMedicationInstructionConcept(coding.code, coding.system);
+  if (independent && rows?.length === 1 && sign.type === "instruction-sign" && !cont.eventSelections?.length &&
+      directive && valence.instructionDirectives?.length === 1 && directive.frame === action &&
+      !directive.activityForm && !directive.dependent && selectedLexicalActionDefinition(action)?.supportVerb &&
+      nominal.role === AdviceArgumentRole.Object && !nominal.relation && !nominal.quantity && nominal.span &&
+      directive.head.end <= nominal.span.start && nominal.span.end === action.span.end &&
+      concept && concept.code === nominal.conceptId && concept.code === "vaginal-applicator") return action;
 }
 
 /** A finite amount-free follow-up retains its own typed product and Time.

@@ -1,7 +1,7 @@
 import { parseClockParts } from "../civil-clock";
 import { HPSG_TYPE_SYSTEM } from "./type-system";
 import { literalPortKey } from "./port-key";
-import { closedOperand as closed, closedIndependentProcedure, closedLocalSiteQualifier, selectedElapsedCareOwner, selectedElapsedCareSource, selectedOrderedProcedureActions, closedTimedCounselOperand, closedMedicationCompanionAdvice, closedBoundedProductAvoidance, closedTimedReviewOnlyOperand, closedScope, closedScopeMarker, closedValence, closedWithholding } from "./operand-closure";
+import { closedOperand as closed, closedIndependentProcedure, closedAccessoryDevice, closedLocalSiteQualifier, selectedElapsedCareOwner, selectedElapsedCareSource, selectedOrderedProcedureActions, closedTimedCounselOperand, closedMedicationCompanionAdvice, closedBoundedProductAvoidance, closedTimedReviewOnlyOperand, closedScope, closedScopeMarker, closedValence, closedWithholding } from "./operand-closure";
 import { retainSiteNominalWording } from "./argument-presentation";
 import {
   preserveSelectedActionOrigin, selectedActionDescendsFrom, selectedActionOrigin, selectedActionPredecessor
@@ -2645,7 +2645,8 @@ function closedRecipientAdvice(sign: HpsgSign, offset = 0, slot = AdjunctSlot.In
   if (slot === AdjunctSlot.Independent && !sign.synsem.head.dose &&
       (closedIndependentProcedure(sign, context, offset) || closedBoundedProductAvoidance(sign) ||
         context && measuredCounselSources.get(context)?.has(sign) &&
-        (closedTimedCounselOperand(sign) || closedMedicationCompanionAdvice(sign, offset, context)))) return true;
+        (closedTimedCounselOperand(sign) || closedMedicationCompanionAdvice(sign, offset, context) ||
+          closedAccessoryDevice(sign, offset)))) return true;
   const { head, valence, cont, nonlocal } = sign.synsem, actions = valence.instructionActions;
   if (actions?.length !== 1 || !onlyDefinedFields(head, []) ||
       !onlyDefinedFields(valence, ["instructionActions", "instructionDirectives", "instructions"]) ||
