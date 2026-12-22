@@ -169,7 +169,7 @@ import { type AdviceArgument, AdviceArgumentRole, AdviceForce, type AdviceFrame,
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
 import { eventCalendarTargetMatches, indexedAdministrationPair, independentlyPositionedMeasuredPair, continuedMeasureSource, localWeekdayReference, displacedEventConflict, closedPositionNeeds,
   completeLocalUtterance, indicatedAdministrationHead, indicatedLimit, postposedLimitObservation, closedScopedInstruction, terminalInstructionBody, independentInstructionOperand, regimenAdjustmentObservation, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner, refinesClosedScheduleEvidence,
-  independentWarningAdvice, ownedPreparationClock, sourceClosedProcedure, independentWarnings, independentWarningRecipient, selectedTimeDaughter, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
+  independentInstructionHead, independentWarningAdvice, ownedPreparationClock, sourceClosedProcedure, independentWarnings, independentWarningRecipient, selectedTimeDaughter, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
   sharedRecipientPosition, coordinatedPreparation, governedMannerOccurrence, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardReadings, guardedMemberDomains, admittedMeasuredMembers, measuredCounselContext, scalarEventAt, crossesProcedureIndication, retainedLocalProcedureIndication, markedAdjunctRule, completeResultActivityAdvice, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
   beginsIndependentDirective, beginsMeasuredConjunct, closedSignedSentenceMember, frontedWarningRecipient, groundedSignedSentences, localTerminalAlternative, signedSentenceQualifier, certifyAuthoredText, postposedAuthoredText, separatedInstructionText, authoredTextEndingAt, authoredTextAfterScopeEndingAt, implicitSequenceDelimiter,
   selectedDetachedCourse, selectedCourseEventDaughters, markedCourseEventOperand, selectedCourseConditionDaughters, positionedCourseOperand, coursePositionOwner, scopedAdviceAttachment,
@@ -2140,6 +2140,17 @@ function alignedSequenceLink(starts: LexicalBoundaries, end: number, coordinated
     if (edge && edge !== link && soleSequenceLink(starts[edge.span.end])?.span.end !== link.span.end) return;
   }
   return link;
+}
+
+/** A fully selected local Event may be offered to its original explicit
+ * Then even when the same source also has an ordinary marked adjunct.
+ * This is an offer, never a lexical cut or removal of the competing reading. */
+function selectedProcedureLink(starts: LexicalBoundaries, end: number, limit: number) {
+  return alignedSequenceLink(starts, end) ?? uniqueLocalCandidate(starts, limit, end, mark =>
+    mark.type === "connector-sign" && !mark.synsem.cont.coordinationMarker &&
+    mark.synsem.cont.instructionRelationMarkers?.length === 1 &&
+    mark.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then &&
+    !mark.synsem.cont.instructionRelationMarkers[0].implicit);
 }
 
 function selectsFinalArgument(sign: HpsgSign): boolean {
@@ -16635,6 +16646,28 @@ function closedLocalProcedurePrefix(context: HpsgClauseContext, starts: LexicalB
     if (!lexical || lexical.type !== "instruction-sign" || lexical.span.end >= end ||
         lexical.synsem.valence.instructionActions?.length !== 1) continue;
     const action = lexical.synsem.valence.instructionActions[0];
+    // A signed local Event can close before an independently marked procedure.
+    // Receive its registered original operands, not the lexical warning prefix.
+    if (completeExplicitProhibition(lexical) !== undefined) {
+      for (const { sign: governor } of starts[lexical.span.end] ?? []) {
+        if (!governor || governor.synsem.cont.eventSyntax?.kind !== "head") continue;
+        for (const { sign: nominal } of starts[governor.span.end] ?? []) {
+          if (!nominal || nominal.span.end >= end || !selectedProcedureLink(starts, nominal.span.end, end)) continue;
+          const complement = registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, governor, nominal);
+          const selected = complement && directUnownedEventDaughter(complement);
+          const event = selected?.event;
+          if (!event || event.representation !== "instruction" || event.timing || selected.daughter.nominal.kind !== "activity") continue;
+          const local = registeredNativeDaughter(UNIFY_ADJACENT, context, lexical, complement!);
+          const owner = local?.synsem.valence.instructionActions?.[0];
+          const receipt = local?.synsem.cont.eventSelections?.[0];
+          if (!local || !owner || local.synsem.valence.instructionActions?.length !== 1 ||
+              !selectedActionDescendsFrom(owner, action) || owner.polarity !== action.polarity ||
+              receipt?.owner !== owner || receipt.daughters !== event.daughters ||
+              !selectedDirectiveClosure(local).closed || completeExplicitProhibition(local) === undefined) continue;
+          if (!remember(local)) return;
+        }
+      }
+    }
     const scalar = !lexical.synsem.head.dose ? scalarScopeConstraint(lexical, context.options, context) : undefined;
     const timeIdentity = scalar?.kind === "scalar-unification" &&
       scalar.pendingProcedureAdjunctEnd === action.span.end && scalar.localTimeIdentity;
@@ -26345,7 +26378,8 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
     }
   }
   function localLink(sign: HpsgSign, material: boolean) {
-    const end = sign.span.end, sequence = alignedSequenceLink(starts, end);
+    const end = sign.span.end, sequence = sign.synsem.cont.eventSelections?.length === 1 &&
+      completeExplicitProhibition(sign) !== undefined ? selectedProcedureLink(starts, end, limit) : alignedSequenceLink(starts, end);
     if (sequence || !material || sign.span.start !== origin) return sequence;
     return uniqueLocalCandidate(starts, limit, end, mark =>
       mark.type === "connector-sign" && mark.synsem.cont.coordinationMarker?.coordination === "conjunction" &&
@@ -26369,11 +26403,22 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
   while (from < limit) {
     let selected: HpsgSign | undefined, pendingManner = false;
     const withoutLink = leaves.length > 0 && marks[marks.length - 1] === undefined;
+    const previous = leaves[leaves.length - 1];
+    const localSignedEvent = marks[marks.length - 1] && previous?.synsem.cont.eventSelections?.length === 1 &&
+      completeExplicitProhibition(previous) !== undefined;
     let conflict = false;
-    const remember = (source: HpsgSign, manner = false) => {
+    const remember = (source: HpsgSign, manner = false, finite = false) => {
       if (selected && (selected.span.end !== source.span.end || !equalSynsemMeaning(selected.synsem, source.synsem))) {
-        conflict = true;
-        return;
+        // Exact projections of the same independent Action are one receiving owner.
+        if (!finite || selected.span.end !== source.span.end ||
+            selected.synsem.valence.instructionActions?.[0] !== source.synsem.valence.instructionActions?.[0] ||
+            !independentInstructionHead(selected, false) ||
+            !equalSynsemMeaning({ ...selected.synsem, valence: { ...selected.synsem.valence, instructions: undefined } },
+              { ...source.synsem, valence: { ...source.synsem.valence, instructions: undefined } })) {
+          conflict = true;
+          return;
+        }
+        if (selected.score >= source.score) return;
       }
       selected = source;
       pendingManner = manner;
@@ -26389,6 +26434,7 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
         material !== "shadowed" && localSelectedProcedure(sign, marks[marks.length - 1], false));
       const declaredConjunction = declared && closedProcedure(context, sign) && !!localLink(sign, true)?.synsem.cont.coordinationMarker;
       const command = independentHandlingCommand(context, sign);
+      const finite = localSignedEvent && independentInstructionHead(sign, false);
       const nominalTime = predicate && selectedTimedDirective(sign, context);
       if (predicate && !nominalTime) continue;
       const explicitlySigned = completeExplicitProhibition(sign) !== undefined;
@@ -26417,10 +26463,10 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
       const selectedSite = material !== "shadowed" && localSelectedProcedure(sign, edge, true);
       if (sign.span.end !== limit && !edge && !followedBySigned &&
           !(command && intrinsicActionDirective(command)?.terminalMethodManner) ||
-          !(nominalTime || command || localAmount || localMaterial || declaredConjunction || localSigned || selectedSite || sourceClosedProcedure(sign, context) || independentWarningAdvice(sign) || selectsFollowingClock(sign))) continue;
+          !(nominalTime || command || finite || localAmount || localMaterial || declaredConjunction || localSigned || selectedSite || sourceClosedProcedure(sign, context) || independentWarningAdvice(sign) || selectsFollowingClock(sign))) continue;
       const source = command ? closedHandlingMethod(context, starts, sign, command) : sign;
       if (!source) continue;
-      remember(source, !!(followedBySigned || command && intrinsicActionDirective(command)?.terminalMethodManner));
+      remember(source, !!(followedBySigned || command && intrinsicActionDirective(command)?.terminalMethodManner), !!finite);
     }
     if (conflict) return;
     if (!predicate) selected ??= clocked.get(from) ?? closedLocalProcedurePrefix(context, starts, from, limit);

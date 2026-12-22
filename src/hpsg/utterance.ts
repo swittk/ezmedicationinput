@@ -20671,7 +20671,7 @@ function frontedInstructionHead(sign: HpsgSign): boolean {
 }
 /** An independent clause needs its actual local head, full complement
  * closure and the row belonging to that same occurrence. */
-function independentInstructionHead(sign: HpsgSign, warning: boolean): boolean {
+export function independentInstructionHead(sign: HpsgSign, warning: boolean): boolean {
   const { head, valence, cont } = sign.synsem;
   const actions = valence.instructionActions, rows = valence.instructions;
   if (actions?.length !== 1 || !rows?.length || head.dose || head.method?.headClass === "administration" ||
