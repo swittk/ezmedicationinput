@@ -628,6 +628,15 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
     }
     const signs: HpsgSign[] = [];
     const lower = normalizeTokenLower(token);
+    if (token.original === "," && start > 0 && governorStart === undefined && start + 1 < context.limit &&
+        quantityTokenAvailable(context, start + 1) && SITE_ANCHORS.has(normalizeTokenLower(context.tokens[start + 1]))) {
+      // A comma can separate the Amount from an anchored Site ("Apply 1 patch, to the left arm daily").
+      const next = context.tokens[start + 1];
+      return matchAnchoredSite(context, start + 1, next, normalizeTokenLower(next), [])
+        .filter(sign => sign.synsem.valence.site?.range && !sign.synsem.valence.site.lateralComplementRequired)
+        .map(sign => lexicalSign({ type: "site-sign", rule: "hpsg.lex.site.anchored", tokens: [token, ...sign.tokens],
+          synsem: sign.synsem, siteTokenIndices: sign.siteTokenIndices, score: sign.score }));
+    }
     // A licensed "at ~100 mL/hr" rate is not an unknown body site.
     // Reuse the preceding clinical lexical contribution; no extra scan.
     if (context.clinicalCache.quantityTokenIndices?.has(token.index)) return signs;

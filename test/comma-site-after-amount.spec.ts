@@ -18,4 +18,14 @@ describe("a comma between the measured Amount and its Site", () => {
     expect(item.fhir?.site?.text).toBe("scalp");
     expect(item.fhir?.timing?.repeat?.frequency).toBe(2);
   });
+  it.each([
+    ["Apply cream, to the scalp daily", "scalp", undefined],
+    ["Apply 1 patch, to the left arm daily", "left arm", 1],
+    ["Apply cream, on the face twice daily", "face", undefined]
+  ])("keeps a comma-separated anchored site in %s", (text, site, dose) => {
+    const [item] = parseSig(text).items;
+    expect(item.meta?.leftoverText).toBeUndefined();
+    expect(item.fhir?.site?.text).toBe(site);
+    expect(item.fhir?.doseAndRate?.[0]?.doseQuantity?.value).toBe(dose);
+  });
 });
