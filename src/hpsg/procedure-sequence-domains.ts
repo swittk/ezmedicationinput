@@ -2505,14 +2505,14 @@ function preparedIngestion(context: HpsgClauseContext, starts: Inventory,
  * exclusion. The Hold is a distinct Action; neither its Day nor its
  * condition may be taken as an unqualified recipient Time. */
 export function selectedMarkedWeekdayHold(context: HpsgClauseContext, starts: Inventory, stop: number,
-  adjacent: HpsgPhraseRule<HpsgClauseContext>) {
+  adjacent: HpsgPhraseRule<HpsgClauseContext>, authoredClockPair = false) {
   if (!stop || stop >= context.limit - 1) return;
   const edge = sole(starts[stop], sign => terminalDelimiter(sign) && !!sign.synsem.cont.coordinationMarker?.implicit);
   if (!edge) return;
   const hold = withholdingHead(starts[edge.span.end]);
   if (!hold || !selectsHoldCalendar(hold) || hold.warnings?.length) return;
   const held = hold.synsem.valence.instructionWithholding![0];
-  if (!held.target.when?.length || held.target.dose || held.target.timeOfDay || held.target.clockLimit || held.target.site) return;
+  if (!(held.target.when?.length || authoredClockPair && held.target.quantifier === "both") || held.target.dose || held.target.timeOfDay || held.target.clockLimit || held.target.site) return;
   const days = governedWeekdays(starts, hold.span.end, context.limit);
   if (!days) return;
   const day = sole(starts[days.firstDay], candidate => candidate.span.end === days.last &&

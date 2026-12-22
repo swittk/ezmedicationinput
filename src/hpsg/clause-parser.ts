@@ -20300,6 +20300,80 @@ function closedPositionedWeekdayExclusion(context: HpsgClauseContext, starts: Le
   return result;
 }
 
+/** Keep the original two clock positions on both sides of a weekday OR
+ * before the ordinary marked calendar restriction selects its own branch. */
+function selectedClockWeekdayChoice(context: HpsgClauseContext, starts: LexicalBoundaries,
+  method: HpsgSign, amount: HpsgSign, frame: AdviceFrame): HpsgSign | undefined {
+  const start = amount.span.end;
+  let proof: HpsgSign | undefined;
+  const adjacent = (a: HpsgSign, b: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, a, b);
+  const utterance = (a: HpsgSign, b: HpsgSign) => registeredNativeDaughter(UTTERANCE_RULE, context, a, b);
+  for (const { sign: clock } of starts[start] ?? []) {
+    if (!clock || clock.type !== "schedule-sign" || clock.warnings?.length) continue;
+    const source = unboundConjunctiveClockPositions(clock.synsem);
+    const positions = clock.synsem.head.schedule?.timeOfDay;
+    if (!positions || positions.length !== 2 || positions[0] === positions[1] || !source ||
+        source[0].sourceRange.start !== clock.tokens[0].sourceStart ||
+        source[source.length - 1].sourceRange.end !== clock.tokens[clock.tokens.length - 1].sourceEnd) continue;
+    const days = governedWeekdays(starts, clock.span.end, context.limit);
+    const one = days && sole(starts[days.firstDay], sign => sign.span.end === days.last &&
+      sign.synsem.head.schedule?.dayOfWeek?.length === 1);
+    const leftDay = one?.synsem.head.schedule?.dayOfWeek?.[0];
+    if (!days || !one || !leftDay) continue;
+    const marker = sole(starts[days.last], sign => sign.type === "connector-sign" &&
+      sign.synsem.cont.coordinationMarker?.coordination === "disjunction" &&
+      !sign.synsem.cont.coordinationMarker.implicit);
+    const two = marker && sole(starts[marker.span.end], sign => sign.type === "schedule-sign" &&
+      sign.synsem.head.schedule?.dayOfWeek?.length === 1 && sign.synsem.valence.temporal?.constraints?.length === 1);
+    const rightDay = two?.synsem.head.schedule?.dayOfWeek?.[0];
+    if (!marker || !two || !rightDay || leftDay === rightDay) continue;
+    const hold = selectedMarkedWeekdayHold(context, starts, two.span.end, UNIFY_ADJACENT, true);
+    const closing = !hold && sole(starts[two.span.end], sign => terminalDelimiter(sign) && sign.span.end === context.limit);
+    if (!hold && !closing && two.span.end !== context.limit) continue;
+    // Other conjunctions, even those with the same Amount, do not
+    // offer this native operation before its original weekday OR closes.
+    const measured = witnessedSentenceAmount(context, method, amount, selectedActionOrigin(frame), false);
+    const binding = measured?.synsem.head.dose?.actionBinding;
+    if (!measured || !binding || measured.span.end !== start || measured.synsem.head.schedule || measured.synsem.cont.utterance) continue;
+    const time = adjacent(measured, clock);
+    const calendar = governedWeekdayOperand(context, starts, clock.span.end, one.span.end, UNIFY_ADJACENT);
+    const left = time && calendar && adjacent(time, calendar);
+    const pending = utterance(marker, two);
+    const both = left && pending && utterance(left, pending);
+    const root = both && (hold ? applyPreparedWeekdayHold(context, both, hold, UTTERANCE_RULE) :
+      closing ? utterance(both, closing) : both);
+    const before = both?.synsem.cont.utterance, actual = root?.synsem.cont.utterance;
+    if (!before || !root || root.span.start !== measured.span.start || root.span.end !== context.limit ||
+        root.consumedTokenIndices.length !== context.limit - measured.span.start || root.warnings?.length ||
+        before.members.length !== 2 || before.pending || !actual || actual.members.length !== 2 || actual.pending ||
+        actual.links.length !== 1 || actual.links[0].kind !== "alternative" || actual.links[0].implicit ||
+        !equalStructuredValues(actual.links[0].sourceRange, marker.synsem.cont.coordinationMarker!.sourceRange)) continue;
+    const group = before.members[0].choice?.groupId, branches = new Set<string>();
+    const authored = [leftDay, rightDay];
+    let preserved = !!group;
+    for (let i = 0; i < 2 && preserved; i++) {
+      const basis = before.members[i], row = actual.members[i], meaning = row.synsem;
+      const owner = meaning.head.dose?.actionBinding;
+      const schedule = meaning.head.schedule;
+      const excluded = meaning.cont.clinicalAdjunct?.excludedWeekdays;
+      if (!row.choice || row.choice.groupId !== group || branches.has(row.choice.branchId) ||
+          !equalStructuredValues(row.choice, basis.choice) || !owner || owner.argument !== binding.argument ||
+          selectedActionOrigin(owner.frame) !== selectedActionOrigin(binding.frame) ||
+          !equalStructuredValues(schedule, basis.synsem.head.schedule) ||
+          !equalStructuredValues(schedule?.timeOfDay, positions) ||
+          !equalStructuredValues(schedule?.dayOfWeek, [authored[i]]) ||
+          (authored[i] === hold?.weekday ? !equalStructuredValues(excluded, [hold.weekday]) : !!excluded?.length))
+        preserved = false;
+      else branches.add(row.choice.branchId);
+    }
+    if (!preserved || hold && !actual.members.some(row => row.synsem.valence.instructionWithholding?.some(h =>
+        selectedActionOrigin(h.frame) === hold.owner && h.target.quantifier === "both"))) continue;
+    if (proof && !equalSynsemMeaning(proof.synsem, root.synsem)) return;
+    proof ??= root;
+  }
+  return proof;
+}
+
 function groundedWeekdayExclusionPrograms(context: HpsgClauseContext, starts: LexicalBoundaries) {
   if (!context.clinicalCache.explicitConjunction) return;
   const groups: HpsgSign[] = [], markers: HpsgSign[] = [];
@@ -20311,6 +20385,10 @@ function groundedWeekdayExclusionPrograms(context: HpsgClauseContext, starts: Le
     const amount = method && frame && !frame.polarity && !frame.modality && sole(starts[method.span.end], sign =>
       sign.type === "dose-sign" && sign.synsem.head.dose?.actionBinding?.frame === frame);
     if (!method || !frame || !amount) return;
+    if (!at) {
+      const choice = selectedClockWeekdayChoice(context, starts, method, amount, frame);
+      if (choice) return choice;
+    }
     let next = amount.span.end, marker: HpsgSign | undefined, exclusion: HpsgSign | undefined;
     for (; next < context.limit; next++) {
       marker = sole(starts[next], terminalDelimiter);
