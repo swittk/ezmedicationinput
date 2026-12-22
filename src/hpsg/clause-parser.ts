@@ -28014,6 +28014,40 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
     return selected;
   }
 
+  const independentReadings = new WeakMap<HpsgSign, HpsgSign | undefined>();
+  function directionalMeasuredSuccessor(edge: HpsgSign) {
+    if (independentReadings.has(edge)) return independentReadings.get(edge);
+    const terminal = sole(starts[limit - 1], mark => terminalDelimiter(mark) && mark.span.end === limit);
+    const end = terminal?.span.start ?? limit;
+    let selected: HpsgSign | undefined, conflict = false;
+    const visit = (local: HpsgSign | undefined) => {
+      const measured = local && completeLocalSchedule(context, starts, local, end, true);
+      if (!measured?.synsem.head.schedule?.frequency || !measured.synsem.head.dose?.actionBinding ||
+          measured.synsem.head.dose.actionBinding !== local?.synsem.head.dose?.actionBinding ||
+          measured.synsem.valence.instructionActions?.length !== 1 || measured.synsem.cont.utterance ||
+          measured.synsem.valence.prn || measured.synsem.cont.guard || !selectedDirectiveClosure(measured).closed) return;
+      if (selected && !equalSynsemMeaning(selected.synsem, measured.synsem)) conflict = true;
+      else selected = measured;
+    };
+    for (const { sign: method } of starts[edge.span.end] ?? []) {
+      const frame = method?.synsem.valence.instructionActions?.[0];
+      if (!method || !frame || frame.polarity || frame.modality || method.synsem.head.method?.headClass !== "administration") continue;
+      const owner = selectedActionOrigin(frame);
+      for (const { sign: arg } of starts[method.span.end] ?? []) {
+        if (!arg || arg.span.end >= end) continue;
+        if (arg.type === "dose-sign")
+          visit(witnessedSentenceAmount(context, method, arg, owner, false));
+        else if (arg.type === "connector-sign")
+          for (const { sign: amount } of starts[arg.span.end] ?? [])
+            if (amount?.type === "dose-sign" && amount.span.end < end)
+              visit(witnessedIntroducedAmount(context, method, arg, amount, owner));
+      }
+    }
+    const result = conflict ? undefined : selected;
+    independentReadings.set(edge, result);
+    return result;
+  }
+
   function selectsFollowingClock(sign: HpsgSign): boolean {
     const edge = alignedSequenceLink(starts, sign.span.end);
     if (predicate || sign.synsem.head.dose || !edge || edge.span.end >= limit || !closedIndependentProcedure(sign, context)) return false;
@@ -28210,6 +28244,7 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
     return marker ? joinMarkedProcedure(context, left, marker, right) :
       registeredNativeDaughter(UNIFY_ADJACENT, context, left, right);
   });
+  const directionalPreparers = new WeakSet<HpsgSign>();
   let independentMeasure: { prefix: HpsgSign; marker: HpsgSign } | undefined;
   while (from < limit) {
     let selected: HpsgSign | undefined, pendingManner = false;
@@ -28242,6 +28277,21 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
     for (const { sign } of starts[from] ?? []) {
       if (!sign || sign.span.end > limit || sign.synsem.head.schedule ||
           selectedElapsed && sign.span.end < selectedElapsed.span.end) continue;
+      const preparer = !predicate && !leaves.length &&
+        sign.synsem.valence.instructionActions?.[0]?.predicate.semanticClass === "prepare" &&
+        selectedFiniteRecommendation(sign, context);
+      if (preparer)
+        visitLocalProcedureActivity(context, starts, sign, at => {
+          const marker = alignedSequenceLink(starts, at);
+          return !!marker && terminalDelimiter(marker) &&
+            isSentenceBoundaryChar(context.state.input, marker.tokens[0].sourceStart) && !!(measuredSuccessor(marker) ?? directionalMeasuredSuccessor(marker));
+        }, completed => {
+          const event = completed.synsem.cont.eventSelections?.[0];
+          if (event?.arguments?.length !== 1 || event.arguments[0].relation !== AdviceRelation.Before ||
+              completed.synsem.cont.eventSelections?.length !== 1) return;
+          directionalPreparers.add(completed);
+          remember(completed);
+        });
       const localMaterialAction = localMaterialOwner(sign);
       if (localMaterialAction && sign.synsem.head.method) {
         for (const { sign: outerRoute } of starts[sign.span.end] ?? []) {
@@ -28316,14 +28366,19 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
     if (!predicate && !leaves.length) selected ??= governedClockProcedurePrefix(context, starts, from, limit);
     if (!predicate) selected ??= clocked.get(from) ?? closedLocalProcedurePrefix(context, starts, from, limit) ??
       (localSignedEvent && !preceding.synsem.cont.instructionRelationMarkers?.[0]?.implicit ? measuredSuccessor(preceding) : undefined);
-    if (!selected && !predicate && !measured && leaves.length > 1 && preceding && terminalDelimiter(preceding)) {
+    if (!selected && !predicate && !measured && leaves.length > 0 && preceding && terminalDelimiter(preceding)) {
       // The closed local care program can be the original left daughter of
       // an independently scheduled administration, not its dose donor.
       const prefix = local(leaves.slice(), 0);
-      if (prefix && !prefix.synsem.head.dose && !prefix.synsem.head.schedule && !prefix.synsem.valence.prn &&
+      if (prefix && !prefix.synsem.head.dose && (!prefix.synsem.head.schedule ||
+          directionalPreparers.has(prefix) && prefix.synsem.head.schedule.attachmentClass === "procedure" &&
+          onlyPresentFields(prefix.synsem.head.schedule, ["activityTiming", "sourceRanges", "attachmentClass"])) &&
+          !prefix.synsem.valence.prn &&
           !prefix.synsem.cont.guard && !prefix.synsem.valence.instructionConditionAntecedents?.length &&
-          selectedOrderedProcedureActions(prefix) && selectedDirectiveClosure(prefix).closed) {
-        const successor = measuredSuccessor(preceding), head = successor?.synsem.head;
+          (selectedOrderedProcedureActions(prefix) || directionalPreparers.has(prefix)) && selectedDirectiveClosure(prefix).closed) {
+        const successor = measuredSuccessor(preceding) ??
+          (directionalPreparers.has(prefix) ? directionalMeasuredSuccessor(preceding) : undefined);
+        const head = successor?.synsem.head;
         if (successor && head?.dose?.actionBinding && head.schedule &&
             head.method?.headClass === "administration") {
           independentMeasure = { prefix, marker: preceding };
