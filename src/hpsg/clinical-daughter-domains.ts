@@ -4,7 +4,7 @@ import { evidenceLength } from "./evidence-history";
 import { foldPhaseRow, SourceCursor, nativeSourceMeaning } from "./source-history";
 import { fillLateralSite, retainsScheduleContribution } from "./unification";
 import type { IndependentActionSource, NativeProcedureSequenceSource, NativeUnificationSource } from "./unification";
-import { indicationSelectsConsequent, withholdingBounds } from "./guarded-directive-domains";
+import { directCourseResultRange, indicationSelectsConsequent, withholdingBounds } from "./guarded-directive-domains";
 import { coordinatedClockHead, preparedMaterialUse } from "./action-scope";
 import { coordinatedTime, selectedEventPart, sole, terminalInstruction } from "./procedure-sequence-domains";
 import { displacedTime } from "./calendar-position-domains";
@@ -1198,17 +1198,44 @@ function localInstruction(starts: Daughters, at: number, beforeTime = false): Hp
     beforeTime ? row?.find(d => d.sign?.type === "instruction-sign")?.sign : undefined;
   if (sign && row?.some(({ sign: other }) => other !== sign &&
       (other?.synsem.cont.eventSyntax?.kind !== "modifier" || other.span.end !== sign.span.end))) return;
-  if (sign?.type !== "instruction-sign" || sign.warnings?.length || sign.selectedScheduleDaughters?.length ||
-      sign.consumedTokenIndices.length !== sign.span.end - at || sign.synsem.nonlocal?.scopeRequirements?.length) return;
-  const { head, valence, cont } = sign.synsem;
-  const instructions = valence.instructions, text = instructions?.[0];
-  if (instructions?.length !== 1 || !text?.text || text.attachment !== "administration" ||
-      text.frames?.length || !text.evidence?.length || !equalStructuredValues(head, {}) ||
-      !equalStructuredValues(valence, { instructions }) || !equalStructuredValues(cont, { clauseKind: cont.clauseKind }) ||
-      !equalStructuredValues(text, { text: text.text, attachment: text.attachment, evidence: text.evidence,
-        frames: text.frames })) return;
+  if (!sign || !opaqueLocalInstruction(sign, at)) return;
   for (let i = at + 1; i < sign.span.end; i++) if (starts[i]?.length) return;
   return sign;
+}
+
+function opaqueLocalInstruction(sign: HpsgSign, at: number): boolean {
+  if (sign.type !== "instruction-sign" || sign.warnings?.length || sign.selectedScheduleDaughters?.length ||
+      sign.consumedTokenIndices.length !== sign.span.end - at || sign.synsem.nonlocal?.scopeRequirements?.length) return false;
+  const { head, valence, cont } = sign.synsem;
+  const instructions = valence.instructions, text = instructions?.[0];
+  return instructions?.length === 1 && !!text?.text && text.attachment === "administration" &&
+    !text.frames?.length && !!text.evidence?.length && equalStructuredValues(head, {}) &&
+    equalStructuredValues(valence, { instructions }) && equalStructuredValues(cont, { clauseKind: cont.clauseKind }) &&
+    equalStructuredValues(text, { text: text.text, attachment: text.attachment, evidence: text.evidence,
+      frames: text.frames });
+}
+
+/** A lexical onset is not an independent directive. Keep its exact
+ * original sign available to the local measured receiver. */
+function localCourseStart(starts: Daughters, at: number, closesMember: (end: number) => boolean): HpsgSign | undefined {
+  const sign = sole(starts[at], candidate => !!candidate.synsem.cont.clinicalAdjunct?.courseStart &&
+    candidate.span.start === at && candidate.consumedTokenIndices.length === candidate.span.end - at &&
+    !!directCourseResultRange(candidate));
+  if (!sign || !closesMember(sign.span.end)) return;
+  // A coextensive opaque instruction is a view of the same adjunct.
+  // A separately licensed daughter at this edge keeps ordinary selection.
+  for (const { sign: rival } of starts[at] ?? []) {
+    if (!rival || rival === sign) continue;
+    if (rival.span.end !== sign.span.end || !opaqueLocalInstruction(rival, at)) return;
+  }
+  return sign;
+}
+
+function ownsLocalCourseStart(original: HpsgSign, selected: HpsgSynsem): boolean {
+  const onset = original.synsem.cont.clinicalAdjunct;
+  const actual = selected.cont.clinicalAdjunct;
+  return !!onset?.courseStart && actual?.courseStart === onset.courseStart &&
+    actual.localRanges.some(range => equalStructuredValues(range, onset.localRanges[0]));
 }
 
 /** A marked conditional following a measured command can select its
@@ -2089,7 +2116,10 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
     if (dose && (binding ? selectedActionOrigin(binding.frame) !== member.owner : member.owner)) return;
     if (unify && !begin && !inputs && member.owner && (!relation || relation === "independent")) {
       const edge = starts[at]?.find(d => d.sign?.synsem.cont.coordinationMarker?.implicit && terminalDelimiter(d.sign))?.sign;
-      const post = postposedModifier(context, starts, edge, unify, !!relation, predicates) ?? localInstruction(starts, at);
+      const post = postposedModifier(context, starts, edge, unify, !!relation, predicates) ?? localInstruction(starts, at) ??
+        (member.link === "independent" && time && binding ? localCourseStart(starts, at, end =>
+          atClauseEnd(starts, end, limit) || !!sole(starts[end], sign =>
+            memberBoundary(sign) === "independent" && opensMember(sign.span.end))) : undefined);
       if (post) {
         member.postposed = post;
         at = post.span.end;
@@ -4904,8 +4934,11 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
         }
         if (member.postposed) {
           const rule = member.postposed.type === "instruction-sign" ? unify : utterance;
+          const onset = member.postposed.synsem.cont.clinicalAdjunct?.courseStart;
+          const measured = local.synsem.head.dose;
           local = registeredNativeDaughter(rule, context, local, member.postposed);
-          if (!local) return;
+          if (!local || onset && (!measured?.actionBinding ||
+              !realizesAmount(measured, local.synsem.head.dose) || !ownsLocalCourseStart(member.postposed, local.synsem))) return;
         }
         // Give an omitted Amount and Time their actual donor before
         // either can take part in the outer coordination.
@@ -5533,7 +5566,9 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
         if (member.instruction && !equalStructuredValues(member.instruction.synsem.valence.instructions,
             selected.synsem.valence.instructions)) return false;
         if (member.postposed?.type === "instruction-sign") {
-          if (!equalStructuredValues(member.postposed.synsem.valence.instructions,
+          if (member.postposed.synsem.cont.clinicalAdjunct?.courseStart) {
+            if (!ownsLocalCourseStart(member.postposed, selected.synsem)) return false;
+          } else if (!equalStructuredValues(member.postposed.synsem.valence.instructions,
               selected.synsem.valence.instructions)) return false;
         } else if (member.postposed && !sameLocalCondition(member.postposed, selected.synsem)) return false;
         const first = tokens[member.start].sourceStart;
