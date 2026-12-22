@@ -5400,7 +5400,15 @@ function restrictedMeasuredProgram(context: HpsgClauseContext, starts: LexicalBo
   local?: { start: number; authored: NonNullable<ReturnType<typeof sourceTerminalRestriction>>; phase?: boolean; prelude?: HpsgSign }
 ): HpsgSign | undefined {
   const actual = local?.authored ?? sourceTerminalRestriction(context, starts, true);
-  if (!actual || !actual.boundary && !local?.phase) return;
+  if (!actual) return;
+  // A bare guarded Hold can take a complete weekday coordination,
+  // even without punctuation. A named target still selects its own
+  // positions through the original restriction below.
+  const weekdayGuard = !local && !fronted && !context.clinicalCache.explicitPhaseSequence &&
+    actual.guard?.clinicalCondition && !actual.guard.alternative && !actual.guard.antecedent &&
+    !actual.hold.args.length && (context.clinicalCache.weekdayComplementReference ||
+      starts[actual.cut - 1]?.some(d => d.sign?.synsem.head.schedule?.dayOfWeek?.length));
+  if (!actual.boundary && !local?.phase && !weekdayGuard) return;
   const { after, boundary, cut, terminal, target, clockTarget, anatomy, rule: day } = actual;
   let mixed: HpsgSign | undefined;
   let recipient: HpsgSign | undefined, restriction = actual.guardSign;
@@ -5468,6 +5476,15 @@ function restrictedMeasuredProgram(context: HpsgClauseContext, starts: LexicalBo
       if (!times || times.length < (local?.phase ? 1 : 2) || new Set(times).size !== times.length ||
           times.filter(t => clockTarget ? clockTarget === t : target!.indexOf(t as EventTiming) >= 0).length !== 1) return;
     }
+  } else if (weekdayGuard) {
+    const scope = { ...context, limit: cut };
+    const domain = coordinatedDaughterDomains(scope, starts, UNIFY_ADJACENT);
+    recipient = domain?.complete(UNIFY_ADJACENT, UTTERANCE_RULE);
+    const list = recipient?.synsem.cont.utterance;
+    if (!recipient || !list || list.kind !== "coordination" || list.members.length < 2 ||
+        recipient.consumedTokenIndices.length !== cut || list.links.some(link => link.kind !== "coordination") ||
+        list.members.some(m => !m.synsem.head.schedule?.dayOfWeek?.length || !m.synsem.head.dose?.unit ||
+          m.choice || m.phase || m.synsem.valence.prn || m.synsem.cont.clinicalAdjunct?.condition)) return;
   } else {
     if (!context.clinicalCache.explicitPhaseSequence || !actual.guard || actual.time) return;
     recipient = measuredPhaseDomains({ ...context, limit: cut }, starts, UTTERANCE_RULE, UNIFY_ADJACENT)?.product;
@@ -5497,7 +5514,7 @@ function restrictedMeasuredProgram(context: HpsgClauseContext, starts: LexicalBo
     if (!hold || row?.length !== 1 ||
         selectedActionOrigin(row[0].frame) !== actual.origin || target && !equalStructuredValues(row[0].target.when, target) ||
         clockTarget && (row[0].target.timeOfDay?.length !== 1 || row[0].target.timeOfDay[0] !== clockTarget)) return;
-    if (whole && (Object.keys(row[0].target).length || row[0].adviceOnly || row[0].calendarAdviceOnly ||
+    if ((whole || weekdayGuard) && (Object.keys(row[0].target).length || row[0].adviceOnly || row[0].calendarAdviceOnly ||
         row[0].requiresNegation || hold.selectedScheduleDaughters?.some(slot =>
           !equalStructuredValues(slot.tokenIndices, guardSign.consumedTokenIndices)))) return;
     // A complete nominal can contain an outstanding calendar slot.
@@ -5543,21 +5560,25 @@ function restrictedMeasuredProgram(context: HpsgClauseContext, starts: LexicalBo
       }
       return clocks === 1 && anchors === 1 && restricted === 1;
     }
-    if (target && preceding && actual.guard?.clinicalCondition) {
+    if ((target || weekdayGuard) && preceding && actual.guard?.clinicalCondition) {
       if (course.members.length !== preceding.members.length ||
           course.links.length !== preceding.links.length) return false;
       let restricted = false, ownsAction = false;
-      const selection = new Set(target);
+      const selection = target && new Set(target);
       for (let i = 0; i < preceding.members.length; i++) {
         const original = preceding.members[i], next = course.members[i];
         const schedule = original.synsem.head.schedule, when = schedule?.when;
-        if (!when?.length || next.synsem.head.dose !== original.synsem.head.dose ||
+        if (next.synsem.head.dose !== original.synsem.head.dose ||
             !equalStructuredValues(next.synsem.head.schedule, schedule) ||
             !equalStructuredValues(next.choice, original.choice) ||
             next.phase !== original.phase || next.allowance !== original.allowance ||
             next.sourceRange.start !== original.sourceRange.start) return false;
-        const addressed = when.some(point => selection.has(point));
-        if (addressed && !when.every(point => selection.has(point))) return false;
+        let addressed = true;
+        if (selection) {
+          if (!when?.length) return false;
+          addressed = when.some(point => selection.has(point));
+          if (addressed && !when.every(point => selection.has(point))) return false;
+        }
         restricted ||= addressed;
         const predicate = next.synsem.cont.clinicalAdjunct?.condition;
         // The original warning Action can be retained on the complete
