@@ -1,5 +1,5 @@
 import { dailyEventCountConflict } from "./timing-summary";
-import { preserveSelectedActionOrigin, selectedActionOrigin } from "./action-origin";
+import { preserveSelectedActionOrigin, selectedActionDescendsFrom, selectedActionOrigin } from "./action-origin";
 import { DOSE_TARGET_DAYPART_CLOCK_RANGES } from "./timing-period";
 import { isCadenceArgument } from "./timing-coding";
 import { isClockTimeArgument } from "./action-complements";
@@ -409,9 +409,11 @@ function projectInstructionRelations(
   administrationRange: TextRange | undefined, administrationHead: AdviceFrame | null
 ): CanonicalInstructionRelation[] {
   const result: CanonicalInstructionRelation[] = [];
-  const indexOf = (endpoint: HpsgInstructionRelationEndpoint): number => endpoint.action
-    ? actions.findIndex(action => selectedActionOrigin(action) === selectedActionOrigin(endpoint.action!)) : -1;
-  for (const relation of relations ?? []) {
+  if (!relations?.length) return result;
+  const occurrences = selectedActionOccurrences(actions);
+  const indexOf = (endpoint: HpsgInstructionRelationEndpoint): number =>
+    endpoint.action ? occurrences.get(endpoint.action) ?? -1 : -1;
+  for (const relation of relations) {
     const from = indexOf(relation.from), to = indexOf(relation.to);
     if (from >= 0 && to >= 0) result.push({ kind: relation.kind,
       ...(relation.implicit ? { implicit: true } : {}),
@@ -426,11 +428,10 @@ function projectInstructionRelations(
     else if (relation.kind === AdviceRelation.Then && administrationHead) {
       // The canonical administration may cover this actual selected Action.
       // Preserve each incident edge without linking the surviving actions across it.
-      const primary = selectedActionOrigin(administrationHead);
       const source = to >= 0 && relation.from.action &&
-        selectedActionOrigin(relation.from.action) === primary;
+        selectedActionDescendsFrom(administrationHead, relation.from.action);
       const target = from >= 0 && relation.to.action &&
-        selectedActionOrigin(relation.to.action) === primary;
+        selectedActionDescendsFrom(administrationHead, relation.to.action);
       if (source || target) result.push({ kind: relation.kind, toActionIndex: source ? to : from,
         ...(source ? { administrationSource: true as const } : { administrationTarget: true as const }),
         ...(relation.implicit ? { implicit: true } : {}),
