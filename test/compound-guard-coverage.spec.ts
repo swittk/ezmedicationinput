@@ -1,3 +1,4 @@
+import { expectLocalGuardedStopRoundtrip } from "./helpers/scoped-stop-public";
 import { expect, it } from "vitest";
 import {
   AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, FhirPeriodUnit,
@@ -111,9 +112,9 @@ it.each([
 
 it("recognizes a repeated Thai marker without a space", () => {
   const p = parseSig("กิน 1 เม็ดทุกเช้า หยุดยาถ้าเวียนศีรษะหรือถ้ามีไข้", { locale: "th" });
-  for (const view of [p.meta.canonical.course!, toFhirR5Dosages(p.fhir, p.course), p.fhirNext])
-    expect(formatSig(view, "long", { locale: "en", realizationMode: "normalized" }))
-      .toContain("stop if dizziness or fever");
+  expectLocalGuardedStopRoundtrip(p, "dizziness-or-fever");
+  const explicit = parseSig("กิน 1 เม็ดทุกเช้า จากนั้นหยุดยาถ้าเวียนศีรษะหรือถ้ามีไข้", { locale: "th" });
+  expectLocalGuardedStopRoundtrip(explicit, "dizziness-or-fever", true);
 });
 
 it("keeps an unknown marked operand visible and flagged", () => {

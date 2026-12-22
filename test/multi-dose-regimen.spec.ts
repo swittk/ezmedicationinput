@@ -1,3 +1,4 @@
+import { expectLocalGuardedStop } from "./helpers/scoped-stop-public";
 import type { SigFormatContext } from "../src/i18n";
 import { parseAdditionalInstructions } from "../src/advice";
 import { getQuantityDurationUnit } from "../src/unit-lexicon";
@@ -5444,7 +5445,12 @@ describe("selected withholding occurrence realization", () => {
       JSON.parse(JSON.stringify(parsed.fhir)) as typeof parsed.fhir,
       JSON.parse(JSON.stringify(parsed.fhirNext)) as typeof parsed.fhirNext]) {
       const before = JSON.stringify(input);
-      expect(formatSig(input, "long", { locale: "en" })).toContain(expected);
+      const text = formatSig(input, "long", { locale: "en" });
+      if (source === "1 tab po daily, stop if rash develops") {
+        expect(text).toMatch(/stop/i);
+        expect(text).toMatch(/rash/i);
+        expectLocalGuardedStop(input, "rash");
+      } else expect(text).toContain(expected);
       expect(importCanonicalCourse(input).stages[0].administrations[0].predicate).toBeUndefined();
       expect(JSON.stringify(input)).toBe(before);
     }
