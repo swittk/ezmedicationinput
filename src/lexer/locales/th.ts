@@ -1573,8 +1573,12 @@ export function applyThaiLocaleLexicon(
     }
     // Before a registered symptom "เวลา" states when to use the dose. A
     // clock, bedtime or other time phrase keeps its own reading.
-    if (token.lower === "เวลา" && dot && symptomSurfaceState(dot.lower) === 2)
-      token.canonical = "when";
+    // A stock state lead ("มีอาการ") may sit between "เวลา" and the symptom.
+    if (token.lower === "เวลา" && dot) {
+      const afterLead = dot.lower === "มี" && normalized[index + 2]?.lower === "อาการ" ? normalized[index + 3] : undefined;
+      if (symptomSurfaceState(dot.lower) === 2 || afterLead && symptomSurfaceState(afterLead.lower) === 2)
+        token.canonical = "when";
+    }
     // Colloquial "ข้าว" is the meal directly after a meal relation only.
     if (token.lower === "ข้าว" && /^(?:ก่อน|หลัง|พร้อม)$/.test(normalized[end - 1]?.lower ?? ""))
       token.canonical = canonicalLocaleLexeme("อาหาร");
