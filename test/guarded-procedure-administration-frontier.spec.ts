@@ -32,3 +32,34 @@ it("keeps each guarded procedure and separate measured alternative across an aut
     })).toEqual([]);
   }
 });
+
+it("keeps each Thai face Object and contingent dose's own interval", () => {
+  const first = "ถ้าปวด กิน 1 เม็ด ทุก 4 ชั่วโมง";
+  const second = "ถ้าปวด กิน 2 เม็ด ทุก 6 ชั่วโมง";
+  const input = "ถ้าผิวแดง เช็ดหน้า หลังเขย่าขวด หรือ" + first + ". " +
+    second + " หรือถ้าผิวแดง เช็ดหน้า.";
+  const parsed = parseSig(input, { locale: "th" });
+  const measuredOnly = parseSig(first + ". " + second + ".", { locale: "th" });
+  const query = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 5 };
+  expect(parsed.meta.leftoverText).toBeUndefined();
+  for (const view of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
+    const course = importCanonicalCourse(JSON.parse(JSON.stringify(view)));
+    const rows = course.stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => row.amounts?.[0]?.quantity.value)).toEqual([1, 2]);
+    expect(rows.map(row => [row.schedule?.recurrence?.period, row.schedule?.recurrence?.periodUnit])).toEqual([[4, "h"], [6, "h"]]);
+    for (let i = 0; i < rows.length; i++) {
+      const syntax = rows[i].syntax!, graph = syntax.instructionGraph!;
+      const procedure = graph.actions[i];
+      expect(graph.actions.map(action => action.predicate.lemma)).toEqual(i === 0 ? ["wipe", "take"] : ["take", "wipe"]);
+      expect(procedure.args.map(arg => [arg.role, arg.relation, arg.text])).toEqual(i === 0 ?
+        [["object", undefined, "หน้า"], ["activity", "after", "เขย่าขวด"]] : [["object", undefined, "หน้า"]]);
+      expect(graph.relations).toMatchObject([{ kind: "if", toActionIndex: i, condition: { text: "ผิวแดง" } }]);
+      expect(syntax.prn?.reason?.text).toBe("ปวด");
+      expect(graph.primaryOwnership?.dose?.actionIndex).toBe(1 - i);
+      expect(graph.connectorSpans).toContainEqual(expect.objectContaining({
+        coordination: "disjunction", actionEndpoints: { leftActionIndex: 0, rightActionIndex: 1 }
+      }));
+    }
+    expect(nextDueDoses(view, query)).toEqual(nextDueDoses(measuredOnly.meta.canonical.course!, query));
+  }
+});
