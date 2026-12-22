@@ -72,7 +72,7 @@ import { selectedActionDoseArgument } from "./action-binding";
 import { DURATION_LEAD_TOKENS, OCCURRENCE_COUNT_WORDS, previousTimeConcept } from "./lexical-classes";
 import { FREQUENCY_TIMES_WORDS } from "./timing-lexicon";
 import { selectedBareMethodTime, matchesBareMethodTime, selectedUnboundMealTime, selectedSiteOwnerView, opaqueWorkflowArgument, selectsCompleteSite, selectedRelativeClockChoice, publishSelectedActionOccurrences, refineSelectedAction, typedMeasuredSiteArgument, selectedMeasuredAmountNominal, selectedMaterialEvent, directUnownedEventDaughter, measuredWithAccompanimentDose, selectedVerbalAdviceReference, selectedMeasuredActivityMaterial, selectedCalendarArgument as boundTimeArgument, selectedApplicationCompanionEvent, selectedCadencedApplication } from "./action-binding";
-import { selectedBoundedAvoidanceNominal, mealCounselAction, independentApplicationChoice, selectedActionLocalDuration, registerIntrinsicActionDirective, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, sourceHasActionOrigin, sourceEventRangeMatches, sourceEventEndsAt, selectedPreparationVehicle, registerPairedMeasuredNominal, isSelectedPairedMeasuredNominal, selectedRepeatedApplicationActivity, selectedActionOwnsMethod, unannotatedCoordinatedArgument, ownsProcedureSite as boundProcedureSiteArgument } from "./action-binding";
+import { selectedBoundedAvoidanceNominal, mealCounselAction, sameMedicationMeal, independentApplicationChoice, selectedActionLocalDuration, registerIntrinsicActionDirective, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, sourceHasActionOrigin, sourceEventRangeMatches, sourceEventEndsAt, selectedPreparationVehicle, registerPairedMeasuredNominal, isSelectedPairedMeasuredNominal, selectedRepeatedApplicationActivity, selectedActionOwnsMethod, unannotatedCoordinatedArgument, ownsProcedureSite as boundProcedureSiteArgument } from "./action-binding";
 import { measuredWordingTargets } from "./instruction-wording";
 import { selectedDoseArgumentBinding } from "./rules/core-rules";
 import { selectHpsgClauseDefaults } from "./defaults";
@@ -20479,7 +20479,108 @@ function groundedSharedSignedTemporalAdvice(context: HpsgClauseContext, starts: 
   return foldGroundedSentencePrograms(context, groups, exterior, true, terminal);
 }
 
+/** The original advice owns its selected non-scheduling Meal argument.
+ * Obtain this one saturated daughter without promoting its lexical prefix. */
+function closedOrderedMealWarning(context: HpsgClauseContext, starts: LexicalBoundaries, at: number) {
+  const head = sole(starts[at], sign => {
+    const frame = sign.synsem.valence.instructionActions?.[0], directive = sign.synsem.valence.instructionDirectives?.[0];
+    return sign.type === "instruction-sign" && sign.synsem.valence.instructionActions?.length === 1 &&
+      directive?.frame === frame && !!directive?.explicit && !directive.dependent &&
+      !!frame && frame.polarity === AdvicePolarity.Negate && !frame.modality &&
+      frame.args.length === 1 && sameMedicationMeal(frame) && !sign.synsem.head.dose && !sign.synsem.head.schedule;
+  });
+  const original = head?.synsem.valence.instructionActions?.[0];
+  const identity = original && timeArgumentIdentity(original.args, 0);
+  if (!head || !original || !identity) return;
+  if (original.span.start === head.tokens[0].sourceStart &&
+      original.span.end === head.tokens[head.tokens.length - 1].sourceEnd &&
+      head.consumedTokenIndices.length === head.span.end - at &&
+      selectedDirectiveClosure(head).closed) return head;
+  let selected: HpsgSign | undefined;
+  for (const event of eventComplementCandidatesAt(context, head.span.end)) {
+    if (event.tokens[event.tokens.length - 1].sourceEnd !== original.span.end) continue;
+    const closed = registeredNativeDaughter(UNIFY_ADJACENT, context, head, event);
+    const frame = closed?.synsem.valence.instructionActions?.[0], owner = closed?.synsem.cont.eventSelections?.[0];
+    if (!closed || !frame || owner?.owner !== frame || owner.representation !== "instruction" ||
+        selectedActionOrigin(frame) !== selectedActionOrigin(original) || !selectedDirectiveClosure(closed).closed ||
+        timeArgumentIdentity(frame.args, 0) !== identity || closed.synsem.head.schedule || closed.synsem.head.dose) continue;
+    if (selected && !equalSynsemMeaning(selected.synsem, closed.synsem)) return;
+    selected = closed;
+  }
+  return selected;
+}
+
+function exactOrderedClockAmount(context: HpsgClauseContext, starts: LexicalBoundaries,
+  start: number, end: number, requireMethod: boolean) {
+  const method = sole(starts[start], sign => sign.type === "method-sign" &&
+    sign.synsem.head.method?.headClass === "administration" && !sign.synsem.valence.instructionActions?.[0]?.polarity);
+  if (requireMethod && !method) return;
+  const original = method?.synsem.valence.instructionActions?.[0];
+  const amount = sole(starts[method?.span.end ?? start], sign => sign.type === "dose-sign" &&
+    !!sign.synsem.head.dose?.unit && !sign.synsem.head.dose.defaulted && !sign.synsem.head.dose.unresolvedAmount);
+  if (!amount) return;
+  const measured = method && original ? witnessedSentenceAmount(context, method, amount, selectedActionOrigin(original), false) : amount;
+  const selected = measured && completeLocalSchedule(context, starts, measured, end);
+  const value = selected?.synsem, clock = value?.head.schedule?.timeOfDay;
+  if (!selected || selected.span.end !== end || !value?.head.dose?.unit ||
+      value.head.dose.defaulted || clock?.length !== 1 || value.head.schedule?.when?.length ||
+      value.valence.prn || value.cont.condition || value.cont.utterance ||
+      value.valence.instructionWithholding?.some(item => !item.requiresNegation)) return;
+  return selected;
+}
+
+function groundedOrderedSignedMealProgram(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  if (!context.clinicalCache.explicitPhaseSequence) return;
+  const limit = context.limit, last = sole(starts[limit - 1], sign => terminalDelimiter(sign) && sign.span.end === limit);
+  const end = last?.span.start ?? limit;
+  let left: HpsgSign | undefined, right: HpsgSign | undefined, boundary: HpsgSign | undefined;
+  for (let at = 1; at < end; at++) {
+    const candidate = closedOrderedMealWarning(context, starts, at);
+    if (!candidate) continue;
+    if (!left) {
+      const mark = sole(starts[candidate.span.end], sign => sign.type === "connector-sign" &&
+        sign.synsem.cont.instructionRelationMarkers?.length === 1 &&
+        sign.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then &&
+        !sign.synsem.cont.instructionRelationMarkers[0].implicit);
+      if (!mark || mark.span.end >= end) continue;
+      left = candidate;
+      boundary = mark;
+      at = mark.span.end - 1;
+    } else if (!right && candidate.span.end === end) right = candidate;
+    else return;
+  }
+  if (!left || !boundary || !right) return;
+  const delimiter = sole(starts[right.span.start - 1], sign => sign.span.end === right.span.start &&
+    (terminalDelimiter(sign) || implicitCoordinationDelimiter(sign)) && sign.type === "connector-sign");
+  if (!delimiter || delimiter.span.start <= boundary.span.end) return;
+  const first = exactOrderedClockAmount(context, starts, 0, left.span.start, true);
+  const second = exactOrderedClockAmount(context, starts, boundary.span.end, delimiter.span.start, false);
+  const a = first?.synsem.head.dose, b = second?.synsem.head.dose;
+  if (!first || !second || !a?.unit || a.unit !== b?.unit ||
+      first.synsem.head.schedule!.timeOfDay![0] === second.synsem.head.schedule!.timeOfDay![0]) return;
+  const localLeft = registeredNativeDaughter(UNIFY_ADJACENT, context, first, left);
+  const marked = registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, delimiter, right);
+  const localRight = marked && registeredNativeDaughter(UTTERANCE_RULE, context, second, marked);
+  const pending = localRight && registeredNativeDaughter(UTTERANCE_RULE, context, boundary, localRight);
+  let joined = localLeft && pending && registeredNativeDaughter(UTTERANCE_RULE, context, localLeft, pending);
+  if (joined && last) joined = registeredNativeDaughter(UTTERANCE_RULE, context, joined, last);
+  const program = joined?.synsem.cont.utterance, members = program?.members, link = program?.links[0];
+  const x = left.synsem.valence.instructionActions![0], y = right.synsem.valence.instructionActions![0];
+  if (!joined || joined.span.start || joined.span.end !== limit || joined.consumedTokenIndices.length !== limit ||
+      program?.pending || program?.links.length !== 1 || members?.length !== 2 ||
+      link?.kind !== "sequence" || link.implicit || link.condition || link.from !== 0 || link.to !== 1 ||
+      !equalStructuredValues(link.sourceRange, boundary.synsem.cont.instructionRelationMarkers![0].sourceRange) ||
+      !equalStructuredValues(members[0].synsem.head.dose, a) || !equalStructuredValues(members[1].synsem.head.dose, b) ||
+      !equalStructuredValues(members[0].synsem.head.schedule, first.synsem.head.schedule) ||
+      !equalStructuredValues(members[1].synsem.head.schedule, second.synsem.head.schedule) ||
+      !members[0].synsem.valence.instructionActions?.some(action => selectedActionDescendsFrom(action, x)) ||
+      !members[1].synsem.valence.instructionActions?.some(action => selectedActionDescendsFrom(action, y))) return;
+  return joined;
+}
+
 function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const orderedMeal = groundedOrderedSignedMealProgram(context, starts);
+  if (orderedMeal) return orderedMeal;
   const opposite = groundedOtherwiseMedication(context, starts);
   if (opposite) return opposite;
   const clockedChoices = groundedClockedChoiceSuccessors(context, starts);
