@@ -25797,6 +25797,28 @@ function visitSelectedLocalScopes(starts: LexicalBoundaries, start: number, limi
   }
 }
 
+/** A lexical recommendation and its complement construction can
+ * select the same advice and predicate. Its nested source preview is
+ * redundant only when it repeats that exact selected Action and nothing
+ * else. Do not collapse a different Action, guard, or clinical row. */
+function equivalentScopedFollowUpPreview(left: HpsgSign, right: HpsgSign): boolean {
+  const a = left.synsem, b = right.synsem;
+  const actionsA = a.valence.instructionActions, actionsB = b.valence.instructionActions;
+  const x = a.cont.scopedAdministrations, y = b.cont.scopedAdministrations;
+  if (actionsA?.length !== 1 || actionsB?.length !== 1 || x?.length !== 1 || y?.length !== 1) return false;
+  const action = actionsA[0], origin = selectedActionOrigin(action);
+  if (!isFollowUpAction(action) || action.polarity || action.modality ||
+      selectedActionOrigin(actionsB[0]) !== origin || action.span.end > x[0].condition.sourceStart) return false;
+  const l = x[0].instructions, r = y[0].instructions;
+  const row = !l?.length && r?.length === 1 ? r[0] :
+    !r?.length && l?.length === 1 ? l[0] : undefined;
+  if (!row || row.wordingIntent !== "source-with-selected-advice-initial" || !onlyPresentFields(row, ["text", "frames", "wordingIntent"]) ||
+      row.text !== action.sourceText || row.frames?.length !== 1 ||
+      selectedActionOrigin(row.frames[0]) !== origin || !equalStructuredValues(row.frames[0], action)) return false;
+  return equalStructuredValues({ ...a, cont: { ...a.cont, scopedAdministrations: [{ ...x[0], instructions: undefined }] } },
+    { ...b, cont: { ...b.cont, scopedAdministrations: [{ ...y[0], instructions: undefined }] } });
+}
+
 /** A finite sequence of already saturated local predicate/Action scopes.
  * The original productions, not an inferred connector or spelling, witness
  * every scope and its exterior link. Competing complete interiors remain
@@ -25870,7 +25892,8 @@ function licensedLocalScopeProduct(context: HpsgClauseContext, starts: LexicalBo
         conflict = true;
         return;
       }
-      if (body && !equalStructuredValues(body.synsem, sign.synsem)) { conflict = true; return; }
+      if (body && !equalStructuredValues(body.synsem, sign.synsem) &&
+          !equivalentScopedFollowUpPreview(body, sign)) { conflict = true; return; }
       if (!body || sign.score > body.score) { body = sign; next = link; }
     }
     visitSelectedLocalScopes(starts, start, limit, plan, propose);
