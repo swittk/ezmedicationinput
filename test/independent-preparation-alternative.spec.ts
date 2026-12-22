@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { AdviceArgumentRole, calculateTotalUnits, FhirPeriodUnit, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
+import { AdviceArgumentRole, AdviceRelation, calculateTotalUnits, formatSig, FhirPeriodUnit, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
 
 const week = {
   orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 2,
@@ -90,6 +90,42 @@ it("keeps the registered multiword medium before a separate drink instruction", 
     ]));
   }
 });
+
+it.each([
+  { source: "Mix 1 sachet twice daily in 30 mL water or in 30 mL milk then drink", nominal: "30 mL water or in 30 mL milk" },
+  { source: "Mix 1 sachet twice daily in 30 mL water and in 30 mL milk then drink", nominal: "30 mL water and in 30 mL milk" },
+  { source: "Mix 1 sachet twice daily in 30 mL water or sports drink then drink",
+    nominal: "30 mL water or sports drink", provider: true }
+])("retains the measured product and its coordinated medium after normalized interchange: $source",
+  ({ source, nominal, provider }) => {
+    const options = provider ? { instructionConceptMap: { "sports drink": {
+      role: AdviceArgumentRole.Substance, display: "Registered sports drink", code: "mfr-1", i18n: { th: "ระบุ 1" }
+    } } } : undefined;
+    for (const locale of ["en", "th"] as const) {
+      let result = parseSig(source, options);
+      for (let generation = 0; generation < 3; generation++) {
+        const detached = JSON.parse(JSON.stringify(result.fhirNext)) as typeof result.fhirNext;
+        for (const input of [result.meta.canonical.course!, result.fhir, detached, toFhirR5Dosages(detached)]) {
+          const fresh = JSON.parse(JSON.stringify(input)) as typeof input;
+          const members = importCanonicalCourse(fresh).stages.flatMap(stage => stage.administrations);
+          expect(members).toHaveLength(1);
+          expect(members[0].choice).toBeUndefined();
+          expect(members[0].amounts).toMatchObject([{ quantity: { value: 1, unit: "sachet" } }]);
+          const graph = members[0].syntax?.instructionGraph;
+          expect(graph?.actions.map(action => action.predicate.lemma)).toEqual(["mix", "drink"]);
+          expect(graph?.actions[0].args).toEqual(expect.arrayContaining([
+            expect.objectContaining({ role: AdviceArgumentRole.Substance, text: nominal,
+              components: expect.arrayContaining([expect.objectContaining({ role: "head", text: "water" })]) })
+          ]));
+          expect(graph?.relations).toEqual(expect.arrayContaining([expect.objectContaining({ kind: AdviceRelation.Then })]));
+          expect(nextDueDoses(fresh, week)).toEqual(["2027-01-04T08:00:00+00:00", "2027-01-04T20:00:00+00:00"]);
+          expect(calculateTotalUnits({ dosage: fresh, ...week })).toMatchObject({ totalUnits: 14, unit: "sachet" });
+        }
+        if (generation < 2) result = parseSig(formatSig(result.meta.canonical.course!, "long",
+          { locale, realizationMode: "normalized" }), options);
+      }
+    }
+  });
 
 it("does not supply an unselected nasal administration for an unresolved second noun", () => {
   for (const input of views(parseSig("Mix 1 sachet twice daily in 30 mL water and sports drink"))) {

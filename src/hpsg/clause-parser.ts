@@ -9842,20 +9842,25 @@ function nominatedActionDomain(context: HpsgClauseContext, starts: LexicalBounda
   if (!source) {
     // A selected recurrence just outside the original prepared Action
     // can close it in the same way before a separately measured successor.
-    const prep = sole(starts[0], sign => {
-      const amount = sign.synsem.head.dose?.actionBinding;
-      return !!amount?.preparation && !amount.administration && !sign.synsem.head.schedule &&
-        selectedDirectiveClosure(sign).closed && sign.synsem.valence.instructionActions?.length === 1;
-    });
-    const binding = prep?.synsem.head.dose?.actionBinding;
-    const time = prep && sole(starts[prep.span.end], sign => selectedScheduleOperand(sign) &&
+    const followingCadence = (at: number) => sole(starts[at], sign => selectedScheduleOperand(sign) &&
       !!sign.synsem.valence.temporal?.independentCadence);
-    const marker = time && sole(starts[time.span.end], sign => sign.type === "connector-sign" &&
+    const followingThen = (at: number) => sole(starts[at], sign => sign.type === "connector-sign" &&
       sign.synsem.cont.instructionRelationMarkers?.length === 1 &&
       sign.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then &&
       !sign.synsem.cont.instructionRelationMarkers[0].implicit);
-    if (prep && binding && time && marker)
-      selected = { action: selectedActionOrigin(binding.frame), end: prep.span.end, open: [], local: prep, binding, vehicle: undefined };
+    const prep = sole(starts[0], sign => {
+      const amount = sign.synsem.head.dose?.actionBinding;
+      return !!amount?.preparation && !amount.administration && !sign.synsem.head.schedule &&
+        selectedDirectiveClosure(sign).closed && sign.synsem.valence.instructionActions?.length === 1 &&
+        !!followingThen(followingCadence(sign.span.end)?.span.end ?? sign.span.end);
+    });
+    const binding = prep?.synsem.head.dose?.actionBinding;
+    const time = prep && followingCadence(prep.span.end);
+    const marker = prep && followingThen(time?.span.end ?? prep.span.end);
+    const action = binding && selectedActionOrigin(binding.frame);
+    const vehicle = action && binding?.argument.span && selectedPreparationVehicle(action, binding.argument.span.end);
+    if (prep && binding && action && marker && (time || vehicle))
+      selected = { action, end: prep.span.end, open: [], local: prep, binding, vehicle };
   }
   if (!selected) return;
   const { action, end, open, binding, vehicle } = selected;
@@ -9891,6 +9896,7 @@ function nominatedActionDomain(context: HpsgClauseContext, starts: LexicalBounda
   let result = local;
   let recipient: HpsgSign | undefined;
   let preparedRecipient: HpsgSign | undefined;
+  let preparedTiming = local.synsem.head.schedule;
   const finalVehicle = vehicle && edge?.span.end === context.limit && terminalDelimiter(edge);
   if (finalVehicle) {
     // The original terminal keeps the completed preparation; it does not
@@ -9933,20 +9939,28 @@ function nominatedActionDomain(context: HpsgClauseContext, starts: LexicalBounda
         const localRecipient = registeredNativeDaughter(UNIFY_ADJACENT, context, edge, recipient);
         attached = localRecipient && registeredNativeDaughter(UNIFY_ADJACENT, context, local, localRecipient);
       }
-    } else if (vehicle && exterior && local.synsem.head.schedule) {
+    } else if (vehicle && (preparedTiming ? exterior : written)) {
       // An undosed consumer is a different output of the same original
       // preparation. The receiving operation must bind this exact Amount
       // and original Method; it cannot make the vehicle executable.
       preparedRecipient = sole(starts[edge.span.end], sign => {
         const { head, valence } = sign.synsem, owner = valence.instructionActions?.[0];
-        return sign.type === "method-sign" && sign.span.end === stop &&
+        return sign.type === "method-sign" &&
+          (preparedTiming ? sign.span.end === stop : sign.span.end < stop) &&
           head.method?.headClass === "administration" && !head.method.applicationVerb &&
           !head.dose && !head.schedule && valence.instructionActions?.length === 1 &&
           !!owner && !owner.polarity && !owner.modality && !owner.args.length &&
           selectedActionOwnsMethod(owner, head.method);
       });
-      const marked = preparedRecipient && registeredNativeDaughter(UNIFY_ADJACENT, context, local, edge);
-      attached = marked && registeredNativeDaughter(UNIFY_ADJACENT, context, marked, preparedRecipient!);
+      const receiver = preparedRecipient && (preparedTiming ? preparedRecipient :
+        completeLocalSchedule(context, starts, preparedRecipient, stop));
+      if (!preparedTiming) {
+        preparedTiming = receiver?.synsem.head.schedule;
+        if (!preparedTiming || receiver?.synsem.head.dose || receiver?.synsem.valence.prn || receiver?.synsem.cont.guard ||
+            receiver?.synsem.head.method !== preparedRecipient?.synsem.head.method) return;
+      }
+      const marked = receiver && registeredNativeDaughter(UNIFY_ADJACENT, context, local, edge);
+      attached = marked && registeredNativeDaughter(UNIFY_ADJACENT, context, marked, receiver!);
     }
     const root = attached && tail ? registeredNativeDaughter(UTTERANCE_RULE, context, attached, tail) : attached;
     if (!root) return;
@@ -9972,7 +9986,7 @@ function nominatedActionDomain(context: HpsgClauseContext, starts: LexicalBounda
           selectedActionOrigin(preparedRecipient.synsem.valence.instructionActions![0]) ||
         !value.head.method || !selectedActionOwnsMethod(assigned.administration, value.head.method) ||
         !equalStructuredValues(value.head.method.sourceRange, method?.sourceRange) ||
-        !equalStructuredValues(value.head.schedule, local.synsem.head.schedule)) return;
+        !equalStructuredValues(value.head.schedule, preparedTiming)) return;
   }
   if (recipient && (value.head.dose?.actionBinding?.argument !== recipient.synsem.head.dose?.actionBinding?.argument ||
       !recipient.synsem.head.dose?.actionBinding && value.head.dose !== recipient.synsem.head.dose ||

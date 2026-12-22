@@ -1,5 +1,5 @@
 import { selectedSymptomOnset } from "./hpsg/symptom-onset-lexicon";
-import { selectQualifiedMaterial, isSelectedProductPurpose, selectProductPurpose, selectAuthoredClockWindow } from "./action-origin";
+import { selectQualifiedMaterial, selectMeasuredMaterialGroup, selectedMeasuredMaterialGroup, isSelectedProductPurpose, selectProductPurpose, selectAuthoredClockWindow } from "./action-origin";
 import { argumentPresentation, type ArgumentPresentation, type PresentationArgument } from "./hpsg/argument-presentation";
 import {
   clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, mapIntervalUnit
@@ -7332,6 +7332,13 @@ function buildActionFrame(
     nextRelationIndex = analysis.nextRelationIndex;
     nextRelation = analysis.nextRelation;
     relationTargetEnd = analysis.relationTargetEnd;
+    // A direct Mix and a Mix interrupted by a local Cadence select the
+    // same measured material coordination. Preserve its complete
+    // governor before the ordinary single-complement analysis splits it.
+    if (!measuredCompanions && definition.argumentParser === "mix-substance" &&
+        !polarity && !modality && offset === 0 && analysis.relation && nominalGovernor(analysis.relation))
+      measuredCompanions = coordinatedMeasuredMedium(
+        parts, relIndex + 1, semanticEnd, input, analysis.relation, options, routeEndAt);
     // A repeated governor inside the complete selected medium is a
     // coordinate component, not a second complement of the frame.
     const nominal = measuredCompanions?.span;
@@ -9264,6 +9271,9 @@ function governedNominalOwnsHead(
     }
     // Complete configured nominals own their whole typed role, including
     // an instrument or Object that must not be recoded as a liquid.
+    const measuredGroup = selectedMeasuredMaterialGroup(nominal);
+    if (!explicitDirective && measuredGroup?.some(member =>
+        member.start < parts[headStart].sourceStart && parts[headEnd - 1].sourceEnd <= member.end)) return true;
     const whole = internalArgument(canonicalTokenRange(parts, start, end),
       sourceFor(parts, start, end, input), options);
     if (whole && whole.role === nominal.role && whole.conceptId === nominal.conceptId) return true;
@@ -9388,6 +9398,7 @@ function measuredMediumChoice(
   const type = coordinationConnectorKind(members[1].connector);
   if (type !== "disjunction" && type !== "conjunction") return undefined;
   const components: NonNullable<AdviceArgument["components"]> = [];
+  const nouns: TextRange[] = [];
   let licensed = false, separate = false;
   let openUnit: string | undefined;
   for (let i = 0; i < members.length; i++) {
@@ -9432,6 +9443,7 @@ function measuredMediumChoice(
     if (role === AdviceArgumentRole.Substance || role === AdviceArgumentRole.Material) {
       licensed = true;
       openUnit = undefined;
+      nouns.push(rangeFor(parts, start, end, 0));
       // Preserve the licensed components of a complete registered noun
       // even if one of its tokens also has an imperative reading.
       if (hasHead(start, end)) separate = true;
@@ -9455,14 +9467,29 @@ function measuredMediumChoice(
   if (!separate && type === "disjunction") return true;
   const start = members[0].start, end = members[members.length - 1].end;
   const text = sourceFor(parts, start, end, input);
-  return { role: AdviceArgumentRole.Substance, text, normalized: text,
-    components, span: rangeFor(parts, start, end, 0) };
+  return selectMeasuredMaterialGroup({ role: AdviceArgumentRole.Substance, text, normalized: text,
+    components, span: rangeFor(parts, start, end, 0) }, nouns);
+}
+
+function coordinatedMeasuredMedium(parts: Lexeme[], start: number, end: number, input: string,
+  governor: AdviceRelation, options?: ParseOptions, routeEndAt?: RouteEndAt): AdviceArgument | undefined {
+  const members = argumentCoordinationMembers(parts, start, end);
+  if (members.length < 2 || members[0].start !== start || members[members.length - 1].end !== end ||
+      configuredMedium(parts, start, end, end, input, options)) return;
+  const quantity = parseQuantityArgument(parts, start, members[0].end, input, 0, options);
+  if (!quantity?.quantity?.unit || !quantity.span) return;
+  const grouped = measuredMediumChoice(parts, members, quantity, input, governor, (a, b) => {
+    for (let i = a; i < b; i++)
+      if (actionMatchAt(parts, i, options, false, undefined, false, true, b)) return true;
+    return false;
+  }, options, routeEndAt);
+  return grouped === true ? undefined : grouped;
 }
 
 // A registered medium can include the apparent adjunct. Its authored
 // name may begin after its own vehicle quantity, as in quantifiedEntityArgument.
 function configuredMedium(
-  parts: Lexeme[], start: number, stop: number, end: number, input: string, options: ParseOptions
+  parts: Lexeme[], start: number, stop: number, end: number, input: string, options?: ParseOptions
 ): boolean {
   const last = semanticArgumentBounds(parts, start, end).endExclusive;
   if (resolveMedicationInstructionConcept(sourceFor(parts, start, last, input), options)) return true;

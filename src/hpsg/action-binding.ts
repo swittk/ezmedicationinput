@@ -6,7 +6,7 @@ import { routeHintFromAnatomy, resolveBodySiteAnatomyDefinition } from "../body-
 import { selectedDestinationSource, measuredParticipantRole } from "../action-complements";
 import { selectedMaterialNominal } from "./nominal-coordination";
 import { isSelectedProductPurpose, selectedActionBinding, recordSelectedActionRefinement, replaceSelectedActionEvents, publishSelectedActionIndication, preserveSelectedActionOrigin, selectedActionDescendsFrom,
-  selectedActionOrigin, selectedActionPredecessor, type BoundAction } from "../action-origin";
+  selectedActionOrigin, selectedActionPredecessor, selectedMeasuredMaterialGroup, type BoundAction } from "../action-origin";
 import { codingSystemWithSnomedDefault } from "../snomed";
 import { localAsNeededLabels, recurringEventLabels } from "../locale-realization";
 import { defaultSymptomForWording } from "../symptom-terminology";
@@ -43,8 +43,9 @@ export function selectedPreparationVehicle(action: AdviceFrame, amountEnd: numbe
   for (const arg of action.args) {
     if (arg.role !== AdviceArgumentRole.Material && arg.role !== AdviceArgumentRole.Substance ||
         !arg.span || !arg.relation) continue;
-    if (arg.span.start < extent || !selected && !arg.quantity ||
-        selected && (arg.quantity || arg.relation !== selected[0].relation || !selectedMaterialNominal(arg))) return;
+    const grouped = selectedMeasuredMaterialGroup(arg);
+    if (arg.span.start < extent || !selected && !arg.quantity && !grouped ||
+        selected && (arg.quantity || grouped || arg.relation !== selected[0].relation || !selectedMaterialNominal(arg))) return;
     extent = arg.span.end;
     (selected ??= []).push(arg);
   }

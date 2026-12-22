@@ -1,6 +1,6 @@
 /** Shared lineage of an authored instruction Action. Constructors still
  * belong to HPSG; readers use the same recorded data without importing it. */
-import type { AdviceArgument, AdviceFrame } from "./types";
+import type { AdviceArgument, AdviceFrame, TextRange } from "./types";
 import type { HpsgEventSelection } from "./hpsg/event-constituents";
 
 /** Evidence that a registered Action construction may refine; lineage
@@ -64,6 +64,17 @@ export function selectedQualifiedMaterialEnd(frame: AdviceFrame): number | undef
     if (nominal?.span && quantity.span && frame.args.indexOf(nominal) >= 0)
       return Math.max(nominal.span.end, quantity.span.end);
   }
+}
+
+/** A complete coordinated vehicle selected with an internal measurement.
+ * Its whole phrase intentionally has no scalar quantity. */
+const measuredMaterialGroups = new WeakMap<AdviceArgument, readonly TextRange[]>();
+export function selectMeasuredMaterialGroup(argument: AdviceArgument, nouns: readonly TextRange[]): AdviceArgument {
+  measuredMaterialGroups.set(argument, nouns);
+  return argument;
+}
+export function selectedMeasuredMaterialGroup(argument: AdviceArgument): readonly TextRange[] | undefined {
+  return measuredMaterialGroups.get(argument);
 }
 
 // A product qualifier can have exactly the same words as an independent
