@@ -176,6 +176,26 @@ export function frontedElapsedComplement(d: HpsgDurationComplement, temporal: Hp
     temporal.doseRanges.every(amount => d.sourceRange.end <= amount.start));
 }
 
+/** The authored Amount remains selected even if its actual Method cannot
+ * accept the leading elapsed complement. Keep the original Duration daughter
+ * available for review; it supplies neither a runtime nor a medication course. */
+export function keepMeasuredWithoutUnlicensedDuration(s: HpsgSynsem): HpsgSynsem | undefined {
+  const { method, dose, schedule } = s.head, temporal = s.valence.temporal;
+  const daughter = singleDurationComplement(temporal, "duration");
+  if (method?.headClass !== "administration" || method.doseReference || method.requiresPreparation ||
+      !dose?.unit || dose.value === undefined || dose.defaulted || dose.unresolvedAmount || dose.clinicalQuantity ||
+      dose.attachmentClass === "procedure" || s.valence.instructionActions?.some(a => a.polarity || a.modality) ||
+      !temporal || !daughter || daughter.selectedScope || !daughter.introducer ||
+      !frontedElapsedComplement(daughter, temporal) || schedule?.duration === undefined || !schedule.durationUnit ||
+      licensesAdministrationDuration(method.durationValence, daughter.introducer, schedule.durationUnit)) return;
+  const range = schedule.sourceRanges?.[0];
+  if (!range || schedule.sourceRanges!.length !== 1 ||
+      range.start !== daughter.sourceRange.start || range.end !== daughter.sourceRange.end) return;
+  for (const key in schedule) if (key !== "duration" && key !== "durationUnit" && key !== "sourceRanges" &&
+      schedule[key as keyof HpsgScheduleFeature] !== undefined) return;
+  return { ...s, head: { ...s.head, schedule: undefined } };
+}
+
 /** Bind the already selected temporal daughter to its local or inherited head.
  * Quantities stay on the selected schedule; lexical text and provenance rule
  * names play no part in this construction.

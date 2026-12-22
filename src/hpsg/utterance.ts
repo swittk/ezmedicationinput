@@ -82,7 +82,7 @@ import { datedAndWeekdayClocks, exactPointSchedule, fitsNumberedWeek, lexicalCom
 import { licensesTrailingEventOffset } from "./event-lexicon";
 import { EVENT_CONSTITUENT_PHRASE_RULE, measuredClockOf, lexicalEventComplement, openEventDisplacement, eventMeasureArgument, timedAccompaniment, sharedDaypartMeal, isCalendarGovernor, selectedRegimenEventNominal, type HpsgEventSelection } from "./event-constituents";
 import { selectedCalendarAdviceBody, selectedInstructionBoundaryRelation, guardedRepeatTime, endsInImmediateDoseGuard, composeInstructionRelations, hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
-import { singleDurationComplement, elapsedComplement, hasGenericMealAnchor, frontedElapsedComplement, bindAdministrationDuration, bindCivilDayOnset, closeRelativeAdministrationPoint, relativeDayOffset, RELATIVE_ADMINISTRATION_POINT_RULE, selectClauseDurationValence, selectClauseDurationSynsem, selectedNextDayEventCount, selectedRelativePhaseInterval, civilPhaseIntervalDaughter, selectedElapsedStart } from "./duration-valence";
+import { singleDurationComplement, elapsedComplement, hasGenericMealAnchor, frontedElapsedComplement, keepMeasuredWithoutUnlicensedDuration, bindAdministrationDuration, bindCivilDayOnset, closeRelativeAdministrationPoint, relativeDayOffset, RELATIVE_ADMINISTRATION_POINT_RULE, selectClauseDurationValence, selectClauseDurationSynsem, selectedNextDayEventCount, selectedRelativePhaseInterval, civilPhaseIntervalDaughter, selectedElapsedStart } from "./duration-valence";
 import { selectCalendarRestriction } from "./calendar-restriction";
 import { eventAlternativeScheduleProjections } from "../event-alternatives";
 import { remainingDosePositions, selectHpsgClauseDefaults } from "./defaults";
@@ -18692,7 +18692,11 @@ function join(
     // A leading elapsed complement awaiting a head must be discharged
     // by this actual antecedent. It cannot default to a course instead.
     const recipient = rightMembers[index].synsem;
-    if (recipient.head.schedule?.duration !== undefined && openElapsedComplement(recipient)) return undefined;
+    if (recipient.head.schedule?.duration !== undefined && openElapsedComplement(recipient)) {
+      const unresolved = closedUnlicensedDuration(recipient, memberSigns.get(rightMembers[index])!, context);
+      if (!unresolved) return;
+      rightMembers[index] = changedMember(rightMembers[index], unresolved);
+    }
     // A need preceding every position qualifies the administration
     // shared by these Time daughters. Keep the same predicate and source
     // identity through further ellipsis. A local indication stays local.
@@ -20013,6 +20017,13 @@ function frontedWithholdingDirective(sign: HpsgSign): boolean {
 function openElapsedComplement(s: HpsgSynsem): boolean {
   const temporal = s.valence.temporal;
   return Boolean(temporal?.durations?.some(d => !d.selectedScope && frontedElapsedComplement(d, temporal)));
+}
+
+/** A Clock still available to an open recipient could otherwise promote the
+ * incomplete measured row to an independently recurring administration. Only
+ * publish the unsupported duration reading at the actual terminal recipient. */
+function closedUnlicensedDuration(s: HpsgSynsem, recipient: HpsgSign, context: HpsgClauseContext) {
+  return recipient.span.end === context.tokens.length ? keepMeasuredWithoutUnlicensedDuration(s) : undefined;
 }
 
 /** A course or an elapsed complement of an omitted administration head
@@ -22196,10 +22207,14 @@ function extendCore(
         { left, right, coordination: "conjunction", sourceRange: conjunction }
       ] } };
     }
-    const synsem = selectInheritedHeadAtAdjunction(value, index, scoped,
+    let synsem = selectInheritedHeadAtAdjunction(value, index, scoped,
       scoped.head.method ? linksTo(index)[0] : undefined);
     if (headSide === "right" && synsem.head.method && synsem.head.schedule?.duration !== undefined &&
-        openElapsedComplement(synsem)) return undefined;
+        openElapsedComplement(synsem)) {
+      const unresolved = closedUnlicensedDuration(synsem, original, context);
+      if (!unresolved) return;
+      synsem = unresolved;
+    }
     const prior = recipientMember;
     // The whole predicate owns its external source as an utterance adjunct.
     // Other recipients retain their actual clause extent for later composition.
