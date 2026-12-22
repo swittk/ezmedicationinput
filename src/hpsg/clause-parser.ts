@@ -20581,7 +20581,7 @@ function localSignedWeekdayChoice(context: HpsgClauseContext, starts: LexicalBou
         !selectedDirectiveClosure(body).closed || holder?.length !== 1 ||
         selectedActionOrigin(holder[0].frame) !== selectedActionOrigin(own) || !holder[0].target.dose?.unit ||
         !own.args.some(isCadenceArgument) ||
-        (owned.length > 1 && !ownsSignedMembers(owned, edges, before, tail))) continue;
+        (owned.length > 1 && !ownsActionMembership(owned, edges, before, tail))) continue;
     const governed = on ? registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, on, left) : left;
     const marked = plan().combine(link, right);
     const choice = governed && marked && plan().combine(governed, marked);
@@ -27664,7 +27664,7 @@ function witnessedSignedDateSentence(context: HpsgClauseContext, starts: Lexical
       dated.consumedTokenIndices.length !== end - start || dated.warnings?.length ||
       dated.synsem.head.dose || dated.synsem.head.schedule || dated.synsem.nonlocal?.scopeRequirements?.length ||
       actions?.length !== proof.members.length || links?.length !== proof.separators.length ||
-      !selectedDirectiveClosure(dated).closed || !ownsSignedMembers(actions, links, proof, tail)) return;
+      !selectedDirectiveClosure(dated).closed || !ownsActionMembership(actions, links, proof, tail)) return;
   return { sign: dated, date: ending.sign };
 }
 
@@ -27810,7 +27810,7 @@ function witnessedUnmarkedSignedContinuation(
     if (!selectedActionDescendsFrom(actions[i], members[i]) || !equalStructuredValues(actions[i].args, members[i].args)) return;
   const marker = link!.synsem.cont.coordinationMarker!;
   const separators = [edge, marker];
-  if (ownsSignedMembers(actions, edges, { members, separators, polarity: AdvicePolarity.Negate })) return selected;
+  if (ownsActionMembership(actions, edges, { members, separators, polarity: AdvicePolarity.Negate })) return selected;
 }
 
 /** Finish the original selected cadence inside a negative Action before the
@@ -29905,7 +29905,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       (!clock || valence.temporal?.clocks?.[0]?.sourceRange.end === clock.end &&
         closedSignedSentenceMember(sign.synsem, { start: clock.start,
           end: context.tokens[sign.span.end - 1].sourceEnd }, context)) &&
-      ownsSignedMembers(actions, edges, scope, scope.tail, clock);
+      ownsActionMembership(actions, edges, scope, scope.tail, clock);
   };
   // A grouped signed Action closes as a full independent body.
   // A run of single instruction adjuncts keeps its established
@@ -32516,6 +32516,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   independentMembers(context, starts, grammar, partial, offer) {
     const native = nativePhraseGrammar(context, grammar);
     if (native && canPlanNativeUnification(context.deps)) {
+      const care = !partial && closedCoordinations.get(context)?.positiveRoot;
+      if (care) return care;
       const eventProduct = !partial && (groundedDirectionalEventChoices(context, starts) ??
         groundedPostposedQualifiedEvents(context, starts));
       if (eventProduct) return eventProduct;
@@ -32992,7 +32994,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     if (tail && !v.instructionDirectives?.some(directive =>
         selectedActionOrigin(directive.frame) === cut.membership.members[actions.length - 1] &&
         equalStructuredValues(selectedOpaqueActionEnd(v, directive, tail.sourceRange.end), tail))) return false;
-    return ownsSignedMembers(actions, edges, cut.membership);
+    return ownsActionMembership(actions, edges, cut.membership);
     };
   },
   closedEnding(entries) {
@@ -33016,8 +33018,12 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       coordinatedObjectCoverage(context, starts, coverage);
     const coordination = actionCoordinationDomain(context, starts);
     const region = coordination ? undefined : independentlyObservedActionRegion(context, starts);
-    if (coordination && !coordination.membership.continuationOnly) closedCoordinations.set(context, coordination);
-    else if (region && !region.continuationOnly) closedProcedureRegions.set(context, region);
+    if (coordination && !coordination.membership.continuationOnly) {
+      // Complete the original typed local product before its certified
+      // interval cuts replace equivalent partial chart associations.
+      const positiveRoot = positiveClosedActionProduct(context, starts, coordination.membership);
+      closedCoordinations.set(context, { ...coordination, positiveRoot });
+    } else if (region && !region.continuationOnly) closedProcedureRegions.set(context, region);
     const proof = coordination?.membership ?? region;
     if (proof?.polarity)
       publishSignedActionContinuations(context.deps, proof.members, proof.separators, proof.opaqueEnd);
@@ -37729,7 +37735,64 @@ function conditionalCutTargets(context: HpsgClauseContext, starts: LexicalBounda
   return targets;
 }
 
-const closedCoordinations = new WeakMap<HpsgClauseContext, NonNullable<ReturnType<typeof actionCoordinationDomain>>>();
+const closedCoordinations = new WeakMap<HpsgClauseContext,
+  NonNullable<ReturnType<typeof actionCoordinationDomain>> & { positiveRoot?: HpsgSign }>();
+
+/** Reuse the original closed Action membership and its actual Boolean
+ * markers. No Method or medication timing may survive this construction. */
+function positiveClosedActionProduct(context: HpsgClauseContext, starts: LexicalBoundaries, proof: ClosedActionMembership) {
+  if (proof.polarity || proof.scope || proof.opaqueEnd || proof.directiveBody ||
+      proof.continuationOnly || proof.entry !== 0) return;
+  const terminal = sole(starts[context.limit - 1], terminalDelimiter);
+  const end = terminal?.span.start ?? context.limit;
+  const rows: HpsgSign[] = [], links: HpsgSign[] = [];
+  let from = 0;
+  for (let i = 0; i < proof.members.length; i++) {
+    const action = proof.members[i], edge = proof.separators[i];
+    if (!frameActionDefinition(action, context.options)?.procedural || action.polarity || action.modality ||
+        action.force !== AdviceForce.Sequence || action.args.some(arg => arg.role === AdviceArgumentRole.Amount ||
+          arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Duration)) return;
+    const at = edge?.sourceRange && exactSourceTokenIndex(context.tokens, "starts", edge.sourceRange.start);
+    const mark = edge && at !== undefined && at >= 0 ? sole(starts[at], sign =>
+      sign.type === "connector-sign" && !edge.implicit &&
+      (edge.coordination === "conjunction" || edge.coordination === "disjunction") &&
+      sign.synsem.cont.coordinationMarker === edge) : undefined;
+    if (edge && !mark) return;
+    const stop = mark?.span.start ?? end;
+    const owns = (sign: HpsgSign) => {
+      const { head, valence, cont } = sign.synsem, frame = valence.instructionActions?.[0];
+      return sign.span.start === from && sign.span.end === stop &&
+        sign.consumedTokenIndices.length === stop - from && !sign.warnings?.length &&
+        !head.dose && !head.schedule && !head.method && !head.route && !valence.prn &&
+        !cont.clinicalAdjunct && !cont.utterance && valence.instructionActions?.length === 1 && !!frame &&
+        selectedActionOrigin(frame) === selectedActionOrigin(action) &&
+        equalStructuredValues(frame.args, action.args) && selectedDirectiveClosure(sign).closed;
+    };
+    const operand = sole(starts[from], sign => sign.type === "instruction-sign" && owns(sign)) ??
+      closedLocalProcedurePrefix(context, starts, from, stop);
+    if (!operand || !owns(operand)) return;
+    rows.push(operand);
+    if (mark) links.push(mark);
+    from = mark?.span.end ?? stop;
+  }
+  if (from !== end || links.length + 1 !== rows.length) return;
+  const unify = (left: HpsgSign, right: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, left, right);
+  let product = joinIndependentOperands(rows, (left, i, right) => {
+    const marked = unify(left, links[i - 1]);
+    return marked && unify(marked, right);
+  });
+  if (terminal && product) product = unify(product, terminal) ??
+    registeredNativeDaughter(UTTERANCE_RULE, context, product, terminal);
+  const value = product?.synsem, actions = value?.valence.instructionActions, edges = value?.valence.instructionCoordinations;
+  if (!product || product.span.end !== context.limit || product.consumedTokenIndices.length !== context.limit ||
+      product.warnings?.length || !value || value.head.dose || value.head.schedule || value.head.method ||
+      value.valence.prn || !selectedDirectiveClosure(product).closed || actions?.length !== proof.members.length ||
+      edges?.length !== proof.separators.length) return;
+  if (!ownsActionMembership(actions, edges, proof) ||
+      !actions.every((action, i) => !action.modality && action.force === proof.members[i].force &&
+        equalStructuredValues(action.args, proof.members[i].args))) return;
+  return product;
+}
 
 /** A region with only closed Action members has no outward observer of
  * administration Method aliases. The actual actions and their locally owned
@@ -37818,7 +37881,7 @@ function closedActionProgramHead(value: HpsgSynsem, proof: ClosedActionMembershi
   return { ...observed, head: observedHead };
 }
 
-function ownsSignedMembers(actions: readonly AdviceFrame[],
+function ownsActionMembership(actions: readonly AdviceFrame[],
   edges: NonNullable<HpsgSynsem["valence"]["instructionCoordinations"]>,
   proof: { readonly members: readonly AdviceFrame[]; readonly polarity: ClosedActionMembership["polarity"];
     readonly separators: Readonly<ClosedActionMembership["separators"]> },
@@ -37916,7 +37979,7 @@ function retainedSitePrefix(sign: HpsgSign | NativeUnificationSource, next: Hpsg
   const range = site.range;
   if (!owner.args.some(arg => arg.role === AdviceArgumentRole.Site && arg.span?.start === range.start &&
       arg.span.end === range.end && equalStructuredValues(arg.coding, site.coding))) return false;
-  if (!ownsSignedMembers(actions, valence.instructionCoordinations, proof) ||
+  if (!ownsActionMembership(actions, valence.instructionCoordinations, proof) ||
       !actions.some(frame => selectedActionOrigin(frame) === owner)) return false;
   const via = route?.sourceRange;
   const priorSite = via && via.end <= range.start;
