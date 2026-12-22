@@ -7,7 +7,7 @@ import { isCadenceArgument } from "../timing-coding";
 import { hasAdviceArgumentFacts } from "../advice";
 import { getMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { AdviceForce, AdviceArgumentRole, AdviceRelation, type AdviceFrame } from "../types";
-import { selectedActionAttachment, selectedLexicalActionDefinition, selectedActionOwnsMethod, hasOpenActionDose, ownsProcedureIndication, ownsProcedureSite, selectedRelativeClockChoice, selectedActionOccurrences, procedureWithoutSelectedDose, selectedMaterialEvent } from "./action-binding";
+import { selectedActionAttachment, selectedLexicalActionDefinition, selectedActionOwnsMethod, hasOpenActionDose, ownsProcedureIndication, ownsProcedureSite, selectedRelativeClockChoice, selectedActionOccurrences, procedureWithoutSelectedDose, selectedMaterialEvent, selectedEventBindingClosed } from "./action-binding";
 import { hasOpenInstructionDirective } from "./action-directives";
 import { reviewOnlyTimedMedication, timedCounselObject } from "./action-scope";
 import { hasOpenInstructionRelation } from "./instruction-relations";
@@ -269,8 +269,8 @@ export function selectedInstructionOnlyCare(sign: HpsgSign): AdviceFrame | undef
   if (!frame.args.some(arg => arg.role === AdviceArgumentRole.Amount) && closedIndependentProcedure(sign) &&
       (!cont.eventSelections?.length && closedGovernedActivitySeries(s) === frame ||
       cont.eventSelections?.some(event => event.owner && occurrences.current(event.owner) === frame &&
-        event.representation === "instruction" && !event.administration && !event.inheritedAdministration &&
-        !event.condition && !event.daughters.some(daughter => daughter.unresolved || daughter.nominal.actionSynsem?.head.dose) &&
+        event.representation === "instruction" && selectedEventBindingClosed(event.owner, event) &&
+        !event.administration && !event.inheritedAdministration && !event.condition && !event.daughters.some(daughter => daughter.unresolved || daughter.nominal.actionSynsem?.head.dose) &&
         event.arguments?.some(arg => frame.args.indexOf(arg) >= 0 && arg.role === AdviceArgumentRole.Activity &&
           (arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After))))) return frame;
   if (frame.predicate.semanticClass !== "cleanse") return;
@@ -412,6 +412,8 @@ export function closedGovernedActivitySeries(synsem: HpsgSynsem): AdviceFrame | 
     end = arg.span.end;
   }
   if (end === frame.span.end && activity && (!nonActivity || material && procedureWithoutSelectedDose(frame, definition) &&
+      origin.span.start === frame.span.start && origin.span.end === frame.span.end &&
+      frame.args.every(arg => origin.args.indexOf(arg) >= 0) &&
       frame.args.some(arg => arg.role === AdviceArgumentRole.Activity &&
         (arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After)))) return frame;
 }
