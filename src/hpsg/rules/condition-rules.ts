@@ -1,3 +1,4 @@
+import { markDetachedWithholdingSense } from "../withholding-source";
 import { conditionInputToken, type HpsgConditionInput } from "../condition-input";
 import { preserveSelectedActionOrigin } from "../../action-origin";
 import {
@@ -1247,6 +1248,7 @@ export function selectedWithholdingDaughter(
   if (!candidate) {
     candidate = preserveSelectedActionOrigin(frame, { ...selected,
       polarity: frame.polarity, predicate: { ...selected.predicate } });
+    markDetachedWithholdingSense(candidate);
     if (!pendingNegation) refineMedicationInstructionWithholdingSense(candidate, definition);
     if (shared) {
       if (!senses) withholdingSenses.set(context, senses = new WeakMap());

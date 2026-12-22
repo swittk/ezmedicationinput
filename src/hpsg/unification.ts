@@ -23,7 +23,7 @@ import { completeConditionInput, conditionInputToken, conditionInputCoverage, ty
 import { weekdayListLabels } from "../weekday-wording";
 import { NativePortIndex, nativeDaughterPorts, observedOwners,
   type NativeDaughterObserver, type NativePortClass, type NativeObservedPort } from "./native-relation-admission";
-import { wholeMedicationNominal, completeWithholdingSign, selectsWithholdingTime } from "./withholding-source";
+import { wholeMedicationNominal, completeWithholdingSign, selectsWithholdingTime, withholdingSenseOwner } from "./withholding-source";
 import { signedAdministrationClocks } from "./signed-clock-support";
 import { convertQuantityValue, sameConvertedQuantityValue } from "../utils/units";
 import { doseDefiningAccompaniment, parseQuantityArgument, recurringWeekdayLabels } from "../instruction-action-parser";
@@ -4305,18 +4305,25 @@ export function scopeInstructionCondition(
   };
 }
 
-/** A pending lexical target becomes withholding only under the actual negative
- * selected action and after its complete nominal daughter has composed. */
-function selectWithholdingTarget(
-  member: HpsgInstructionWithholdingDaughter, actions: readonly AdviceFrame[] | undefined,
-  calendarAdvice = false,
-  owner?: AdviceFrame
-): HpsgInstructionWithholdingDaughter | undefined {
+/** A target binds to a selected occurrence, never the first same-origin
+ * Action in the mother. The lexical sense may be an explicitly registered
+ * detached view; a previously selected branch must retain its own lineage. */
+function selectedWithholdingOccurrence(
+  member: HpsgInstructionWithholdingDaughter, occurrences: ReturnType<typeof selectedActionOccurrences>,
+  calendarAdvice: boolean
+): AdviceFrame | undefined {
   if (member.adviceOnly || member.calendarAdviceOnly && !calendarAdvice) return undefined;
-  const selected = owner ?? actions?.find(action => selectedActionOrigin(action) === selectedActionOrigin(member.frame));
-  if (!selected) return undefined;
-  if (member.requiresNegation && (!member.targetComplete ||
+  let selected = occurrences.current(member.frame);
+  if (!selected) {
+    const source = withholdingSenseOwner(member.frame);
+    if (source) selected = occurrences.current(source);
+  }
+  if (!selected || member.requiresNegation && (!member.targetComplete ||
       selected.polarity !== AdvicePolarity.Negate || selected.modality === AdviceModality.Need)) return undefined;
+  return selected;
+}
+
+function bindWithholdingTarget(member: HpsgInstructionWithholdingDaughter, selected: AdviceFrame): HpsgInstructionWithholdingDaughter {
   const target = { ...member.target, sourceActionRanges: [{ ...selected.span }] };
   if (selected.args.some(argument => argument.role === AdviceArgumentRole.Duration))
     target.durationBounded = true;
@@ -4325,6 +4332,14 @@ function selectWithholdingTarget(
     ...(target.durationBounded ? { durationBounded: true as const } : {})
   }));
   return { ...member, ...(member.requiresNegation ? { frame: selected } : {}), target };
+}
+
+function selectWithholdingTarget(
+  member: HpsgInstructionWithholdingDaughter, actions: readonly AdviceFrame[] | undefined,
+  calendarAdvice = false
+): HpsgInstructionWithholdingDaughter | undefined {
+  const selected = actions?.length && selectedWithholdingOccurrence(member, selectedActionOccurrences(actions), calendarAdvice);
+  return selected ? bindWithholdingTarget(member, selected) : undefined;
 }
 
 /** Completion uses the exact intrinsic target tokens and actual daughter tokens.
@@ -4390,32 +4405,28 @@ function selectedWithholdingCalendar(
   actions: readonly AdviceFrame[] | undefined,
   dose: HpsgSynsem["head"]["dose"]
 ): { adjunct?: HpsgClinicalAdjunctFeature; frames: AdviceFrame[]; fronted?: ReadonlyMap<AdviceFrame, AdviceFrame> } | undefined {
-  if (!members?.length || !constraints?.length) return undefined;
+  if (!members?.length || !constraints?.length || !actions?.length) return undefined;
+  const occurrences = selectedActionOccurrences(actions);
   type Constraint = NonNullable<typeof constraints>[number];
-  // Select each actual Calendar incidence once. As the signed program
-  // grows, another Action cannot reacquire an earlier owner's Time.
-  const byOwner = members.length > 1 ? new Map<AdviceFrame, Constraint[]>() : undefined;
-  if (byOwner) for (const constraint of constraints) {
+  // Select each actual Calendar incidence once, using the same exact
+  // Action occurrence that the target constructor can select.
+  const byOwner = new Map<AdviceFrame, Constraint[]>();
+  for (const constraint of constraints) {
     if (!constraint.owner || constraint.selectedScope !== "procedure" || !constraint.value.dayOfWeek?.length) continue;
-    const owner = selectedActionOrigin(constraint.owner);
+    const owner = occurrences.current(constraint.owner);
+    if (!owner) continue;
     const row = byOwner.get(owner);
     if (row) row.push(constraint); else byOwner.set(owner, [constraint]);
   }
+  if (!byOwner.size) return undefined;
   const values: HpsgClinicalAdjunctFeature[] = [], frames: AdviceFrame[] = [];
   let fronted: Map<AdviceFrame, AdviceFrame> | undefined;
-  const byOccurrence = byOwner ? new Map<AdviceFrame, AdviceFrame>() : undefined;
-  if (byOccurrence) for (const action of actions ?? []) {
-    const origin = selectedActionOrigin(action);
-    if (!byOccurrence.has(origin)) byOccurrence.set(origin, action);
-  }
   for (const candidate of members) {
-    const owner = selectedActionOrigin(candidate.frame);
-    const member = selectWithholdingTarget(candidate, byOccurrence ? undefined : actions, true, byOccurrence?.get(owner));
-    if (!member) continue;
-    const selected = byOwner ? byOwner.get(owner) :
-      constraints.filter(constraint => constraint.owner && constraint.selectedScope === "procedure" &&
-        constraint.value.dayOfWeek?.length && selectedActionOrigin(constraint.owner) === owner);
+    const owner = selectedWithholdingOccurrence(candidate, occurrences, true);
+    if (!owner) continue;
+    const selected = byOwner.get(owner);
     if (!selected?.length) continue;
+    const member = bindWithholdingTarget(candidate, owner);
     const complete = governedCalendarArguments(member.frame, selected);
     if (!complete.length) continue;
     frames.push(member.frame);

@@ -1,10 +1,22 @@
-import { selectedActionDescendsFrom, selectedActionOrigin } from "../action-origin";
+import { selectedActionDescendsFrom, selectedActionOrigin, selectedActionPredecessor } from "../action-origin";
 import { equalStructuredValues } from "../stable-structure";
 import { AdviceArgumentRole, AdvicePolarity, type AdviceArgument, type AdviceFrame, type TextRange } from "../types";
 import { conditionInputCoverage, type HpsgConditionInput } from "./condition-input";
 import { SourceCursor, type SourceToken, type SourceVector } from "./source-history";
 import { isCadenceArgument } from "../timing-coding";
 import type { HpsgClinicalAdjunctFeature, HpsgInstructionWithholdingDaughter, HpsgSelectedScheduleDaughter, HpsgSign } from "./signature";
+
+/** A registered lexical withholding sense is a detached view of one
+ * selected Action, not a second Action occurrence in that reading. */
+const detachedWithholdingSenses = new WeakSet<AdviceFrame>();
+
+export function markDetachedWithholdingSense(sense: AdviceFrame): void {
+  detachedWithholdingSenses.add(sense);
+}
+
+export function withholdingSenseOwner(sense: AdviceFrame): AdviceFrame | undefined {
+  return detachedWithholdingSenses.has(sense) ? selectedActionPredecessor(sense) : undefined;
+}
 
 /** Both constructions ask whether some eligible Time ends with a selected
  * slot and starts inside it. At each exact end only the earliest qualifying
