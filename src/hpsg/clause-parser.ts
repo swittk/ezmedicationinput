@@ -11,7 +11,7 @@ import { closedGovernedActivitySeries, closedIndependentProcedure, closedTimedCo
 import {
   selectedActionOrigin, selectedActionPredecessor, selectedActionDescendsFrom
 } from "../action-origin";
-import { doseAllocationForTargets } from "../body-site-selection";
+import { doseAllocationForTargets, disjointBodySiteSelections } from "../body-site-selection";
 import { isFollowUpAction, publishSignedActionContinuations, requiresSharedNegativeCoordination, selectedOpaqueActionEnd } from "./action-directives";
 import { registeredNativeDaughter } from "./daughter-relation";
 import { procedureMethodInputConstraint, type ProcedureMethodInputConstraint, type ProcedureAtomConstraint } from "./procedure-method-domains";
@@ -11053,6 +11053,12 @@ function resolvedLocatedObject(context: HpsgClauseContext, starts: LexicalBounda
   return true;
 }
 
+// These source facts still distinguish which member a surrounding predicate governs.
+function hasMemberScope({ valence, cont, nonlocal }: HpsgSynsem): boolean {
+  return !!(valence.instructionCondition || valence.instructionConditionAntecedents?.length ||
+    cont.clinicalAdjunct || cont.guard || cont.condition || nonlocal?.scopeRequirements?.length);
+}
+
 /** Stage an earlier explicitly headed sequence only while its signed
  * prefix owns both the preceding action and the following step. */
 function withEarlierNativeSequencePrefix<T extends {
@@ -11069,9 +11075,7 @@ function withEarlierNativeSequencePrefix<T extends {
   // selected its actual owner. The original chart continues unchanged.
   for (const row of starts) for (const { sign } of row ?? []) {
     if (!sign) continue;
-    const { cont, valence, nonlocal } = sign.synsem;
-    if (valence.instructionCondition || valence.instructionConditionAntecedents?.length ||
-        cont.clinicalAdjunct || cont.guard || cont.condition || nonlocal?.scopeRequirements?.length) return domain;
+    if (hasMemberScope(sign.synsem)) return domain;
   }
   const earlier = earlierSequenceLink(starts, context.tokens, before);
   if (!earlier) return domain;
@@ -30258,6 +30262,71 @@ function witnessedMeasuredEventPositions(context: HpsgClauseContext, starts: Lex
   return review ? undefined : closedArgumentConstituents([plain], limit, starts);
 }
 
+// The original dated measured Action can select a coded locative before its
+// own position and a different measured recipient. Index the actual daughters;
+// this does not copy the position or declare the enclosing phase complete.
+const datedRecipientDaughters = new WeakMap<HpsgSign, { amount: AdviceArgument; site?: TextRange }>();
+// A local Amount/Site position does not close a condition, a signed
+// directive, or an unknown stretch of the surrounding program. Issue this
+// extra offer only within a completely covered affirmative medication source.
+function affirmativeMedicationInventory(context: HpsgClauseContext, starts: LexicalBoundaries): boolean {
+  const reached = new Uint8Array(context.limit + 1);
+  reached[0] = 1;
+  for (let i = 0; i < context.limit; i++) for (const { sign } of starts[i] ?? []) {
+    if (!sign) continue;
+    const { head, valence, cont } = sign.synsem;
+    if (hasMemberScope(sign.synsem) || sign.type === "guard-marker-sign" || sign.warnings?.length ||
+        valence.prn || valence.instructionReferences?.length || cont.regimenAdjustment ||
+        cont.coordinationMarker?.coordination === "disjunction" ||
+        valence.instructionWithholding?.some(d => !d.requiresNegation) ||
+        valence.instructionActions?.some(a => a.polarity || a.modality)) return false;
+    if (reached[i] && (head.dose || head.schedule || valence.site ||
+        head.method?.headClass === "administration" || sign.type === "connector-sign"))
+      reached[sign.span.end] = 1;
+  }
+  return !!reached[context.limit];
+}
+
+function observeDatedRecipientDaughters(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  if (!context.clinicalCache.explicitPhaseSequence || !context.clinicalCache.explicitConjunction) return;
+  let affirmative: boolean | undefined;
+  for (const source of context.dateSpans) {
+    if (source.unresolved || source.relation !== "start-inclusive" || source.events.length !== 1) continue;
+    const at = exactSourceTokenIndex(context.tokens, "starts", source.start);
+    const date = sole(starts[at], d => d.type === "schedule-sign" &&
+      d.synsem.head.schedule?.boundsStart === source.events[0].isoDate && d.tokens[d.tokens.length - 1]?.sourceEnd === source.end);
+    const actor = date && selectedMeasuredAction(starts, date.span.end);
+    const measured = date && actor && selectedMeasure(starts, date.span.end, actor);
+    const arg = measured?.synsem.head.dose?.actionBinding?.argument;
+    if (!measured || !arg?.span || !actor || actor.args.length !== 2) continue;
+    const site = sole(starts[measured.span.end], d => d.type === "site-sign" && !!d.synsem.valence.site?.locativeGovernor);
+    const place = site?.synsem.valence.site, nominal = actor.args[0] === arg ? actor.args[1] : actor.args[0];
+    if (!site || !place?.range || !place.coding?.code || place.spatialRelation || place.restrictions?.length || place.coordination ||
+        nominal.role !== AdviceArgumentRole.Site || nominal.relation !== place.locativeGovernor || !nominal.span ||
+        !codingEquivalent(nominal.coding, place.coding) || nominal.span.start < arg.span.end ||
+        nominal.span.start > place.range.start || nominal.span.end !== place.range.end) continue;
+    const position = sole(starts[site.span.end], d => {
+      const clocks = d.synsem.valence.temporal?.clocks, clock = clocks?.[0];
+      return d.type === "schedule-sign" && clocks?.length === 1 && !!clock && !clock.relation &&
+        clock.values.length === 1 && d.synsem.head.schedule?.timeOfDay === clock.values &&
+        clock.arguments?.length === 1 && clock.arguments[0].relation === AdviceRelation.On;
+    });
+    const edge = position && sole(starts[position.span.end], d => d.type === "connector-sign" &&
+      d.synsem.cont.coordinationMarker?.coordination === "conjunction" && !d.synsem.cont.coordinationMarker.implicit);
+    const other = edge && sole(starts[edge.span.end], d => d.type === "dose-sign" && !d.synsem.head.dose?.actionBinding &&
+      !!d.synsem.head.dose?.unit && d.synsem.head.dose.unit === measured.synsem.head.dose!.unit);
+    const peer = other && sole(starts[other.span.end], d => d.type === "site-sign" &&
+      !!d.synsem.valence.site?.coding?.code && d.synsem.valence.site.locativeGovernor === place.locativeGovernor);
+    if (position && peer?.synsem.valence.site?.range?.end === actor.span.end &&
+        disjointBodySiteSelections(place, peer.synsem.valence.site, "ellipsis")) {
+      affirmative ??= affirmativeMedicationInventory(context, starts);
+      if (!affirmative) return;
+      datedRecipientDaughters.set(site, { amount: arg });
+      datedRecipientDaughters.set(position, { amount: arg, site: place.range });
+    }
+  }
+}
+
 const occlusiveSources = new WeakMap<HpsgClauseContext, OcclusiveSourceWitness>();
 
 /** The early Cover receiver uses the original lexical relation and its
@@ -30496,6 +30565,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     }
     certifyAuthoredText(context, starts);
     observeOcclusiveSources(context, starts);
+    observeDatedRecipientDaughters(context, starts);
   },
   nativeDependencyCut(context, grammar, starts) {
     if (canPlanNativeUnification(context.deps) && nativeProductions(grammar)) {
@@ -37837,6 +37907,11 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
     // coordinated times, then one meal or event adjunct after them.
     seed(context, left, right, acceptMother): HpsgSign | undefined {
       if (left.span.end !== right.span.start) return;
+      const binding = left.synsem.head.dose?.actionBinding;
+      const dated = binding && datedRecipientDaughters.get(right);
+      if (binding && dated && dated.amount === binding.argument && left.synsem.head.method?.headClass === "administration" &&
+          !left.synsem.head.schedule && left.synsem.valence.site?.range === dated.site)
+        return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
       if (ownsAdjacentMeasuredNominal(left, right)) {
         const selected = registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
         if (selected && isSelectedPairedMeasuredNominal(right)) selectedPairedDoseHeads.add(selected);
