@@ -1434,9 +1434,13 @@ export function lexicalSign(args: {
   // A real weekday producer declares its inferred frequency before the generic
   // constructor records any other lexical frequency contribution.
   const weekdayCadenceDefault = args.synsem.valence.temporal?.weeklySelectorFrequency;
+  // A weekday producer's declared default cannot certify an authored
+  // interval. An explicit recurrence for those same days can.
   const independentRecurrence = scheduleContribution &&
-    !scheduleContribution.dayOfWeek?.length &&
-    hasRecurringSchedule(scheduleContribution, false);
+    hasRecurringSchedule(scheduleContribution, false) &&
+    (!scheduleContribution.dayOfWeek?.length || (!weekdayCadenceDefault &&
+      (scheduleContribution.frequency !== undefined || scheduleContribution.frequencyMax !== undefined ||
+        scheduleContribution.period !== undefined || scheduleContribution.periodMax !== undefined)));
   const methodSource = args.type === "method-sign" && args.synsem.head.method;
   const doseSource = args.type === "dose-sign";
   const needsSource = methodSource || doseSource || Boolean(args.synsem.head.route) || Boolean(scheduleContribution);
