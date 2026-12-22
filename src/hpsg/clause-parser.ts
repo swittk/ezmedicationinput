@@ -28061,29 +28061,50 @@ function closedMeasuredMaterialProcedure(context: HpsgClauseContext, starts: Lex
     const method = head?.synsem.head.method, action = head?.synsem.valence.instructionActions?.[0];
     if (!head || head.type !== "method-sign" || !method?.procedureHead || !action || action.polarity ||
         action.modality || action.args.length !== 2 || !selectedActionOwnsMethod(action, method)) continue;
-    const [material, duration] = action.args;
+    const first = action.args[0], second = action.args[1];
+    const elapsedFirst = first.role === AdviceArgumentRole.Duration;
+    const material = elapsedFirst ? second : first, duration = elapsedFirst ? first : second;
     if (!material.quantity?.unit || !material.span || material.relation !== AdviceRelation.With ||
         (material.role !== AdviceArgumentRole.Substance && material.role !== AdviceArgumentRole.Material) ||
         duration.role !== AdviceArgumentRole.Duration || !duration.quantity || !duration.span ||
-        duration.span.end !== action.span.end) continue;
-    for (const { sign: complement } of starts[head.span.end] ?? []) {
-      const event = complement && directUnownedEventDaughter(complement);
-      const after = complement && context.tokens[complement.span.end]?.sourceStart;
-      if (!complement || !event || event.daughter.nominal.argument !== material || after !== duration.span.start) continue;
-      const amount = registeredNativeDaughter(UNIFY_ADJACENT, context, head, complement);
-      const dose = amount?.synsem.head.dose;
-      if (!amount || dose?.actionBinding?.nominal !== material || !dose.unit || amount.synsem.head.schedule) continue;
-      for (const { sign: elapsed } of starts[complement.span.end] ?? []) {
-        if (!elapsed || elapsed.type !== "procedure-duration-sign" ||
-            elapsed.synsem.valence.nominalArgument !== duration || elapsed.span.end > end) continue;
-        const local = registeredNativeDaughter(PROCEDURE_DURATION_RULE, context, amount, elapsed);
-        if (!local || local.synsem.head.dose !== dose || local.synsem.head.schedule) continue;
-        const root = completed(local, dose);
-        if (!root) continue;
-        if (selected && !equalSynsemMeaning(selected.synsem, root.synsem)) return;
-        selected = root;
+        (elapsedFirst ? duration.span.end > material.span.start || material.span.end !== action.span.end :
+          material.span.end > duration.span.start || duration.span.end !== action.span.end)) continue;
+    // The two exact original operands may be authored in either order.
+    // Duration on an owned Material has its dedicated registered procedure
+    // operation; Duration on the still-unmeasured Method uses Adjacent.
+    const elapsed = (body: HpsgSign, take: (result: HpsgSign) => void) => {
+      for (const { sign } of starts[body.span.end] ?? []) {
+        if (!sign || sign.type !== "procedure-duration-sign" || sign.synsem.valence.nominalArgument !== duration ||
+            sign.span.end > end) continue;
+        const result = registeredNativeDaughter(elapsedFirst ? UNIFY_ADJACENT : PROCEDURE_DURATION_RULE, context, body, sign);
+        if (result && result.synsem.head.dose === body.synsem.head.dose && !result.synsem.head.schedule) take(result);
       }
-    }
+    };
+    const withMaterial = (body: HpsgSign, take: (result: HpsgSign) => void) => {
+      for (const { sign } of starts[body.span.end] ?? []) {
+        const event = sign && directUnownedEventDaughter(sign);
+        const after = sign && context.tokens[sign.span.end]?.sourceStart;
+        if (!sign || !event || event.daughter.nominal.argument !== material || sign.span.end > end ||
+            !elapsedFirst && after !== duration.span!.start) continue;
+        const result = registeredNativeDaughter(UNIFY_ADJACENT, context, body, sign);
+        const dose = result?.synsem.head.dose;
+        if (result && dose?.actionBinding?.nominal === material && dose.unit && !result.synsem.head.schedule) take(result);
+      }
+    };
+    let conflict = false;
+    const closed = (local: HpsgSign) => {
+      if (conflict) return;
+      const dose = local.synsem.head.dose;
+      const owner = local.synsem.valence.instructionActions?.[0];
+      if (!dose || !owner || owner.args.indexOf(duration) < 0) return;
+      const root = completed(local, dose);
+      if (!root) return;
+      if (selected && !equalSynsemMeaning(selected.synsem, root.synsem)) conflict = true;
+      else selected = root;
+    };
+    if (elapsedFirst) elapsed(head, local => withMaterial(local, closed));
+    else withMaterial(head, local => elapsed(local, closed));
+    if (conflict) return;
   }
   return selected;
 }
