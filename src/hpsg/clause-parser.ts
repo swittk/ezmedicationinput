@@ -11716,16 +11716,25 @@ function selectedRecipientProduct(context: HpsgClauseContext, starts: LexicalBou
     incoming.span.end === firstStep.start && transferMarker?.kind === AdviceRelation.Then && !transferMarker.implicit);
   const step = !transfer && stepStart !== undefined && !!spans[1]?.owner && !!spans[2]?.event &&
     localActivity(starts, spans[1].end)?.phrase === spans[2].event;
-  if (!disjunction && !run && !bare && !step && !transfer) return;
   const ending = soleSequenceLink(starts[context.limit - 1]);
   const terminal = ending && terminalDelimiter(ending) ? ending : undefined;
   const last = spans[spans.length - 1];
   // An independently timed support follows the whole choice.
   // Each selected Site must remain in its own branch, even when
   // the preparation and support use implicit sequence markers.
-  const timed = (!!entrance || bare) && !run && last.end === (terminal?.span.start ?? context.limit) &&
+  const timedSupport = !run && last.end === (terminal?.span.start ?? context.limit) &&
     last.owner?.args[0]?.role === AdviceArgumentRole.Time &&
     !!starts[last.start]?.some(d => d.sign?.synsem.head.method?.supportVerb);
+  // A direct procedure between a preparation and additive recipients
+  // has no Activity. Its Site opens the local step only with independent
+  // timed support and at least two subsequent application heads.
+  const localIndex = possibleStep && !disjunction && transferIndex < 0 && timedSupport ?
+    spans.findIndex((span, i) => i > 0 && span.owner?.args.length === 1 &&
+      span.owner.args[0].role === AdviceArgumentRole.Site) : -1;
+  const direct = localIndex > 0 && localIndex + 3 < spans.length &&
+    !!starts[spans[localIndex].start]?.some(({ sign }) => sign?.synsem.head.method?.procedureHead);
+  if (!disjunction && !run && !bare && !step && !transfer && !direct) return;
+  const timed = (!!entrance || bare || direct) && timedSupport;
   if (!bare && !timed && !context.clinicalCache.explicitConjunction &&
       !starts[entrance!.span.end]?.some(d => d.sign?.synsem.head.method?.procedureHead)) return;
   let initial = run?.initial ?? preparation, edge = run?.edge ?? entrance, firstSite = run?.firstSite ?? (bare ? 0 : 1);
@@ -11743,11 +11752,12 @@ function selectedRecipientProduct(context: HpsgClauseContext, starts: LexicalBou
         range.start === branchCourse!.tokens[0].sourceStart &&
         range.end === branchCourse!.tokens[branchCourse!.tokens.length - 1].sourceEnd);
   }
-  if (transfer && preparation && binding && transferIndex > 1) {
+  const procedureIndex = direct ? localIndex : transferIndex;
+  if ((direct || transfer) && preparation && binding && procedureIndex > 1) {
     // An earlier Material step transports the unbound Amount only
     // after its own registered relation has actually closed.
     let carried = preparation;
-    for (let i = 1; i < transferIndex; i++) {
+    for (let i = 1; i < procedureIndex; i++) {
       const part = spans[i], owner = part.owner;
       if (!owner || owner.polarity || owner.modality || owner.force !== AdviceForce.Sequence ||
           !owner.args.length || owner.args.some(arg =>
@@ -11762,10 +11772,11 @@ function selectedRecipientProduct(context: HpsgClauseContext, starts: LexicalBou
           !joined.synsem.valence.instructionActions?.some(frame => selectedActionOrigin(frame) === owner)) return;
       carried = joined;
     }
-    if (!incoming || carried.span.end !== incoming.span.start) return;
+    edge = direct ? soleSequenceLink(starts[carried.span.end]) : incoming;
+    if (!edge && !direct || (edge ?? carried).span.end !== spans[procedureIndex].start ||
+        edge && carried.span.end !== edge.span.start) return;
     initial = carried;
-    edge = incoming;
-    firstSite = transferIndex;
+    firstSite = procedureIndex;
   }
   // A preparation can close on a local procedure with several
   // governed complements before a separate choice selects its Sites.
@@ -11841,7 +11852,7 @@ function selectedRecipientProduct(context: HpsgClauseContext, starts: LexicalBou
   let localProcedureAlternative = false;
   for (let i = firstSite; i < spans.length; i++) {
     const { owner, start, end } = spans[i];
-    const amount = (disjunction && run || transfer && i > transferIndex) ?
+    const amount = (disjunction && run || (transfer || direct) && i > firstSite) ?
       owner?.args.find(a => a.role === AdviceArgumentRole.Amount) : undefined;
     if (!owner || owner.args.length !== (amount ? 2 : 1) || owner.modality || owner.polarity ||
         owner.force !== AdviceForce.Sequence) return;
@@ -12135,6 +12146,31 @@ function selectedRecipientProduct(context: HpsgClauseContext, starts: LexicalBou
           graph.members.every((member, i) => !member.choice && !member.allowance &&
             (!i || equalSynsemMeaning(member.synsem, members[i].synsem)))) return result;
     }
+  }
+  if (direct) {
+    // Saturate the local procedure at its own boundary before attaching
+    // the recipient group. Its first application must remain unmeasured.
+    if (!initial || !support || !separator || !binding || !additive || alternative ||
+        members.length < 3 || markers.length !== members.length - 1 || members[1].synsem.head.dose ||
+        !members[0].synsem.head.method?.procedureHead || members[0].synsem.head.dose ||
+        !members.every((m, i) => !i || m.synsem.head.method?.applicationVerb)) return;
+    const local = attach(initial, edge, members[0]);
+    if (!local) return;
+    const applications = joinIndependentOperands(members.slice(1), (left, i, right) => attach(left, markers[i], right));
+    const prepared = applications && attach(local, markers[0], applications);
+    let root = prepared && attach(prepared, separator, support);
+    if (root && terminal) root = registeredNativeDaughter(UTTERANCE_RULE, context, root, terminal);
+    const value = root?.synsem.cont.utterance;
+    if (root && closedRoot(root, context.limit) && !root.warnings?.length && value && !value.pending &&
+        value.members.length === members.length + 2 && coordinatedPreparation(root) === 2 &&
+        value.members[0].synsem.head.dose?.actionBinding?.argument === binding.argument &&
+        !value.members[1].synsem.head.dose && !value.members[1].synsem.head.schedule &&
+        value.members[1].synsem.valence.site?.actionOwner &&
+        selectedActionOrigin(value.members[1].synsem.valence.site.actionOwner) === owners[0] &&
+        equalStructuredValues(value.members[1].synsem.valence.site.range, members[0].synsem.valence.site?.range) &&
+        members.every((m, i) => !i || equalSynsemMeaning(value.members[i + 1].synsem, m.synsem)) &&
+        equalSynsemMeaning(value.members[value.members.length - 1].synsem, support.synsem)) return root;
+    return;
   }
   const preparedScope = !bare && (alternative || run) && (additive || initial !== preparation || timed) &&
     (!repeatedAlternative || timed || run);
