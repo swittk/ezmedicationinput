@@ -767,6 +767,24 @@ export function directUnownedEventDaughter(sign: HpsgSign) {
   return { event, daughter: event.daughters[0] };
 }
 
+/** A recommendation's marked Method still selects its own Time. The
+ * instruction-only sibling names the same event but cannot license the
+ * medication's schedule. Match the original argument, including coding and
+ * source, before publishing the registered Method + Event deduction. */
+export function selectedRecommendationEvent(left: HpsgSign, right: HpsgSign) {
+  const { head, valence } = left.synsem;
+  if (left.type !== "head-marker-phrase" || head.method?.headClass !== "administration" || head.method.doseReference ||
+      head.dose || head.schedule || valence.instructionActions?.length !== 1) return;
+  const owner = valence.instructionActions[0], expected = owner.args[0];
+  if (owner.modality !== AdviceModality.Should || owner.polarity || !selectedActionOwnsMethod(owner, head.method) ||
+      owner.args.length !== 1 || expected.role !== AdviceArgumentRole.Time || !expected.span || expected.quantity) return;
+  const point = directUnownedEventDaughter(right);
+  if (!point || point.daughter.unresolved) return;
+  const { event } = point, arg = event.timing?.arguments.length === 1 && event.timing.arguments[0];
+  if (event.representation === "schedule" && !event.condition && !event.initialActivity && !event.administration &&
+      arg && sameCoordinatedTime(arg, expected)) return { owner, event };
+}
+
 /** The selected registered meal Event, not a similarly worded Material.
  * This is a single unbound Time daughter; conditioned and quantified Events
  * retain their own ordinary attachments. */
