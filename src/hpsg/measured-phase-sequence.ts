@@ -1521,6 +1521,17 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
     return selectedBound;
   }
   const referenceBounds = parts.map(selectReferenceBound);
+  /** A resolved exception precedes this phase's own finite Course.
+   * An independently selected indication after that bound is a property
+   * of the new Amount, not of the excluded timing position. */
+  function indicationAfterResolvedException(part: PhaseExtent, bound?: HpsgSign): HpsgSign | undefined {
+    const excluded = part.exception?.synsem.cont.clinicalAdjunct?.excludedPosition;
+    const selected = part.indicated;
+    if (!excluded || (!excluded.timeOfDay && !excluded.when.length) || !bound || !selected ||
+        part.exception!.span.end !== bound.span.start || bound.span.end !== selected.span.start ||
+        selected.span.end !== part.end) return;
+    return selected;
+  }
   function selectSingleDayOrigin(at: number, end: number): HpsgSign | undefined {
     let origin: HpsgSign | undefined;
     for (const { sign } of starts[at] ?? []) {
@@ -1554,7 +1565,8 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
         : !part.amount.synsem.head.dose?.actionBinding && part.amount.span.start === part.start) &&
       (part.amount.span.end <= part.reference.span.start || refOrigin) &&
       (refComplete || part.timings.length > 1 || !!part.exception) &&
-      (!(part.bounds.length || part.allowance) || refBound) && !part.indicated);
+      (!(part.bounds.length || part.allowance) || refBound) &&
+      (!part.indicated || indicationAfterResolvedException(part, refBound)));
   };
   const boundReferencePhases = parts.map((part, i) => isBoundReferencePhase(part, referenceBounds[i], referenceOrigins[i]));
   const boundTailReference = !parallel && !multi && !opening && boundReferencePhases.some(Boolean) &&
@@ -2590,6 +2602,7 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
           measured = located;
         }
         let referring: HpsgSign | undefined = measured;
+        const indicated = indicationAfterResolvedException(part, refBound);
         const allowed = new Set(part.timings);
         const plan = partners(adjacent);
         let calendarEnd = 0;
@@ -2627,6 +2640,11 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
               if (!selected || selected.score < candidate.score) selected = candidate;
             }
             selectedWeekdayChoice = referring = selected;
+          } else if (indicated?.span.start === at) {
+            const selected = plan.combine(referring, indicated);
+            if (!selected || selected.span.end !== indicated.span.end ||
+                !ownsSealedIndication(indicated, selected.synsem)) return;
+            referring = selected;
           } else if (part.exception?.span.start === at) {
             const actual = part.exception, evidence = actual.synsem.cont.clinicalAdjunct!.evidence[0];
             const selected = plan.combine(referring, actual);
