@@ -11397,16 +11397,18 @@ function completeSelectedProcedureCoordination(
     const terminalEnd = conditionInputToken(right.tokens, right.tokens.length - 1)?.sourceEnd;
     const localEnd = coordinated ? actions![1].span.end : Math.max(frame.span.end, guard?.sourceEnd ?? 0);
     if (localEnd === terminalEnd) return dischargeCoordinationMarker(synsem);
-    // A separately selected total can close the same conjunction after
-    // the elapsed Action or its guard. Neither a new cadence nor an
-    // unfinished later procedure can discharge its pending connector.
+    // The same selected medication ceiling can close the conjunction after
+    // the elapsed Action or its guard, whether it bounds the whole course or
+    // each period. Neither a cadence nor an unfinished later action can.
+    const bound = b.head.schedule, retained = synsem.head.schedule;
     if (!coordinated && !b.valence.temporal?.independentCadence && elapsedRepeatHead(frame) &&
-        b.head.schedule?.countMax !== undefined && synsem.head.schedule?.countMax === b.head.schedule.countMax) {
-      const counted = selectedOccurrenceBoundRange(b);
-      const selectedCount = counted && selectedOccurrenceBoundRange(synsem);
-      if (counted && selectedCount && counted.start === selectedCount.start && counted.end === selectedCount.end &&
-          localEnd <= counted.start && counted.end === terminalEnd &&
-          !conditionTokenSome(right.tokens, token => localEnd <= token.sourceStart && token.sourceEnd <= counted.start))
+        bound && retained && bound.countMax === retained.countMax &&
+        sameOccurrenceCap(bound.occurrenceCap, retained.occurrenceCap)) {
+      const source = selectedOccurrenceBoundRange(b);
+      const owned = source && selectedOccurrenceBoundRange(synsem);
+      if (source && owned && source.start === owned.start && source.end === owned.end &&
+          localEnd <= source.start && source.end === terminalEnd &&
+          !conditionTokenSome(right.tokens, token => localEnd <= token.sourceStart && token.sourceEnd <= source.start))
         return dischargeCoordinationMarker(synsem);
     }
   }

@@ -760,6 +760,8 @@ it.each([
   { lead: "1 tablet now and", tail: "after 6 hours up to 3 doses", count: 3 },
   { lead: "1 tablet now and", tail: "in 30 minutes up to 2 doses", count: 2, minutes: true },
   { lead: "1 tablet now and", tail: "after 6 hours maximum 3 doses per day", daily: true },
+  { lead: "1 tablet now and", tail: "after 6 hours if needed maximum 3 doses per day", daily: true, guard: "if" },
+  { lead: "1 tablet now and", tail: "if needed after 6 hours maximum 3 doses per day", daily: true, guard: "if" },
   { lead: "1 tablet now and", tail: "after 6 hours if needed up to 3 doses", count: 3, guard: "if" },
   { lead: "1 tablet now and", tail: "if needed after 6 hours up to 3 doses", count: 3, guard: "if" },
   { lead: "Take 1 tablet now and", tail: "after 6 hours if needed up to 3 doses", count: 3, guard: "if" },
