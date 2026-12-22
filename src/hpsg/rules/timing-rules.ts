@@ -2888,6 +2888,19 @@ function closedPeriodCadence(context: HpsgClauseContext, action: ActionValenceSe
     hardConditionDelimiter(tokens[cadenceEnd]);
 }
 
+/** The final labelled stage owns the rest of the sentence only when no
+ * further delimited phase follows it. A trailing phase is observed by the
+ * successor-aware series reader instead, which can close it independently. */
+function stageIsFinalPhase(context: HpsgClauseContext): boolean {
+  const series = ordinalPeriodStageSequence(context.tokens);
+  const last = series[series.length - 1];
+  if (!last) return false;
+  for (let i = last.tokenEnd; i < context.tokens.length - 1; i++) {
+    if (hardConditionDelimiter(context.tokens[i])) return false;
+  }
+  return true;
+}
+
 export function observeMeasuredPeriods(context: HpsgClauseContext, successor?: number): void {
   const cache = context.clinicalCache;
   if (!cache.periodSeries) {
@@ -3454,8 +3467,12 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
       start > 1 && treatmentRelativePeriodStartAt(context.tokens, start - 2)
         ?.tokenEnd === ordinalPeriodStage.tokenEnd
     );
+    // A weekly label is licensed on its own. Observing the registered series
+    // first lets a connector-less final stage keep its own measured command.
+    const weekStage = ordinalPeriodStage?.unit === FhirPeriodUnit.Week;
+    if (weekStage && stageIsFinalPhase(context)) inPeriodSeries(context, start);
     if (ordinalPeriodStage && !prefixedRelativePeriod &&
-        (ordinalPeriodStage.unit === FhirPeriodUnit.Week || inPeriodSeries(context, start)) &&
+        (weekStage || inPeriodSeries(context, start)) &&
         ordinalPeriodStage.tokenEnd <= context.limit) {
       const members = context.tokens.slice(start, ordinalPeriodStage.tokenEnd);
       if (members.every(member => !context.state.consumed.has(member.index))) {
