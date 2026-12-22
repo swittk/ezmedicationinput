@@ -177,7 +177,8 @@ import {
   projectAdministrationTargetClauses
 } from "./hpsg/projection";
 import { formatCanonicalClause, formatNativeCanonicalClause, independentTimingText } from "./format";
-import { dailyClockConflict, preferredTimingCoding } from "./timing-summary";
+import { preferredTimingCoding } from "./timing-summary";
+import { dailyPositionConflict } from "./execution/engine";
 import { canonicalFromFhir, canonicalToFhir, createEmptyCanonicalClause, getTimingSharedCount, INFUSION_CARRIER_VOLUME_EXTENSION_URL } from "./fhir";
 import { shiftCanonicalSigClauses } from "./ir";
 import { resolveSigLocalization, resolveSigWordingLocale, hasClauseFormatOverride, resolveCourseLanguage, formatDailyPositionConflict, type CourseLanguage } from "./i18n";
@@ -2154,7 +2155,7 @@ function buildParseResult(
   // count conflict needs its native schedule here, using the same rules
   // as lint and execution (including PRN and explicit-event exemptions).
   const timing = clause.schedule;
-  const clockConflict = dailyClockConflict(administration ?? (timing?.frequency &&
+  const clockConflict = dailyPositionConflict(administration ?? (timing?.frequency &&
     (timing.timeOfDay?.length ?? 0) + (timing.when?.length ?? 0) > timing.frequency
     ? administrationFromClause(clause, longText, sequence, state.relativePhaseStart, !customLong) : undefined));
   return {
@@ -2372,7 +2373,7 @@ function buildSemanticLintIssues(
     : input;
   const trimmedText = text.trim() || text;
   const tokens = trimmedText ? trimmedText.split(/\s+/).filter((part) => part.length > 0) : [];
-  const conflict = dailyClockConflict(result.meta.canonical.administration);
+  const conflict = dailyPositionConflict(result.meta.canonical.administration);
   if (conflict) issues.push({
     message: formatDailyPositionConflict(conflict, resolveCourseLanguage(options?.locale, options?.i18n,
       resolveSigLocalization(options?.locale, options?.i18n))),

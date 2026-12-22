@@ -849,7 +849,7 @@ function previewChoiceGroups(
       repeatedShared.set(index, sharedGroups);
     }
     for (const member of stage.administrations) {
-      const repeat = member.schedule?.recurrence, shared = repeat?.sharedCount, choice = member.choice;
+      const repeat = (member.schedule ?? member.provisionalSchedule)?.recurrence, shared = repeat?.sharedCount, choice = member.choice;
       const sharedGroup = shared && previewAllowanceKey(shared);
       if (sharedGroups) {
         const count = repeat?.countMax ?? repeat?.count;
@@ -2643,7 +2643,7 @@ function formatCourseStages(
     let rendered = formatCourseChoices(
       step.administrations,
       (component, sharedCountAlreadyDisplayed) => {
-        const shared = component.schedule?.recurrence?.sharedCount;
+        const shared = (component.schedule ?? component.provisionalSchedule)?.recurrence?.sharedCount;
         const groupId = shared ? previewAllowanceKey(shared) : component.sourceMember;
         const sharedGroup = groupId === undefined ? undefined : (localGroups ?? sharedGroups)?.get(groupId);
         const sourceAllowance = typeof groupId === "number" && sharedGroup !== undefined &&
@@ -2797,7 +2797,7 @@ function formatCourseStages(
       options?.separator,
       labels,
       sharedGroups && !(localGroups ?? sharedGroups).size ? undefined : member => {
-        const shared = member.schedule?.recurrence?.sharedCount;
+        const shared = (member.schedule ?? member.provisionalSchedule)?.recurrence?.sharedCount;
         return shared && stageSharedLabels?.has(previewAllowanceKey(shared)) ? undefined : shared;
       },
       customFormatter,

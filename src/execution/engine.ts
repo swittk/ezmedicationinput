@@ -2,7 +2,7 @@ import { equalStructuredValues } from "../stable-structure";
 import { formatDailyPositionConflict } from "../i18n";
 import { selectMedicationInstructionMethodCoding, resolveMedicationInstructionActionByMethod, resolveMedicationInstructionActionForMethod } from "../instruction-action-terminology";
 import type { AdviceClockLimit } from "../types";
-import { dailyClockConflict, preferredTimingCoding as executionTimingCoding, timingCodeMeaning, timingPreviewDescriptor,
+import { dailyClockConflict, type DailyPositionConflict, preferredTimingCoding as executionTimingCoding, timingCodeMeaning, timingPreviewDescriptor,
   isStandardTimingCoding as isRegisteredTimingCoding, hasStandardTimingSystem, signedTimingEventOffset as signedEventOffset, wholeWeekPeriod } from "../timing-summary";
 /** Version-neutral medication execution kernel. All interchange decoding
  * happens in adapters/canonical-course. Calendar, count, phase and supply
@@ -1922,8 +1922,12 @@ function codedDailyPositions(member: CanonicalAdministration, repeat: CanonicalR
   if (frequency !== undefined) return { ...repeat, frequency, period: 1, periodUnit: DurationUnit.Day };
 }
 
-function requireConsistentPositions(member: CanonicalAdministration, options?: NextDueDoseOptions): void {
-  const recurrence = member.schedule?.recurrence;
+/** Resolve daily event anchors before reporting a frequency/position conflict. */
+export function dailyPositionConflict(
+  member: CanonicalAdministration | undefined,
+  options?: NextDueDoseOptions
+): DailyPositionConflict | undefined {
+  const recurrence = member?.schedule?.recurrence;
   let config: NextDueDoseConfig | undefined;
   let datedOffset = false;
   const conflict = dailyClockConflict(member, recurrence?.anchors?.length
@@ -1941,7 +1945,12 @@ function requireConsistentPositions(member: CanonicalAdministration, options?: N
         if (entry.elapsedOffsetMinutes && !Number.isInteger(entry.elapsedOffsetMinutes * SECONDS_PER_MINUTE)) return undefined;
         return entry.time;
       } : undefined);
-  if (conflict && !(datedOffset && conflict === "mixed")) throw new MedicationQuantityCalculationError("frequency-clock-count-conflict", formatDailyPositionConflict(conflict));
+  return conflict && !(datedOffset && conflict === "mixed") ? conflict : undefined;
+}
+
+function requireConsistentPositions(member: CanonicalAdministration, options?: NextDueDoseOptions): void {
+  const conflict = dailyPositionConflict(member, options);
+  if (conflict) throw new MedicationQuantityCalculationError("frequency-clock-count-conflict", formatDailyPositionConflict(conflict));
 }
 /** Standard codes must agree with one another and overlap a complete repeat.
  * A disjoint frequency/period range cannot make contradictory facts executable. */

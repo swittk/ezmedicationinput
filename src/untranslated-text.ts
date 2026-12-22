@@ -624,7 +624,8 @@ function untranslatedAmountRole(role: Wording | undefined, locale: string): bool
   // An independent qualification may live on a local Coding beside the standard role.
   for (const item of role.coding ?? []) {
     const coding = item as FhirCoding;
-    if (amountRoleCodingApplies(text, coding) &&
+    if ((amountRoleCodingApplies(text, coding) ||
+        standard !== undefined && amountRoleCodingApplies(text, standard)) &&
         missingCompanionWording(coding._display, locale, standard)) return true;
   }
   if (standard) {
