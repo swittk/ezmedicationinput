@@ -5440,7 +5440,7 @@ function accompanimentDose(frame: AdviceFrame, candidate: AccompanimentAmount): 
   const quantity = candidate.amount.quantity!;
   return { value: quantity.value, range: quantity.range, unit: quantity.unit,
     comparator: quantity.comparator, attachmentClass: "administration",
-    actionBinding: { frame: selectedActionOrigin(frame), argument: candidate.amount, nominal: candidate.nominal } };
+    actionBinding: { frame, argument: candidate.amount, nominal: candidate.nominal } };
 }
 
 /** The WITH daughter and the original declared Material share this exact
@@ -5449,7 +5449,7 @@ function accompanimentDose(frame: AdviceFrame, candidate: AccompanimentAmount): 
 function originalWithMaterial(event: HpsgEventSelection, daughter: HpsgEventComplement, owner: AdviceFrame) {
   const nominal = daughter.nominal.argument;
   return event.representation === "instruction" &&
-    (!event.owner || selectedActionOrigin(event.owner) === selectedActionOrigin(owner)) &&
+    (!event.owner || selectedActionDescendsFrom(owner, event.owner)) &&
     daughter.relation === AdviceRelation.With && !daughter.nominal.action && !daughter.nominal.actionSynsem &&
     !daughter.quantity && !daughter.unresolved && nominal?.span &&
     (nominal.role === AdviceArgumentRole.Material || nominal.role === AdviceArgumentRole.Substance) ? nominal : undefined;
@@ -5488,24 +5488,39 @@ export function measuredAccompanimentDaughters(
     const method = target.head.method, actions = target.valence.instructionActions;
     if (!method?.sourceRange || !actions?.length || target.head.dose || adjunct.head.dose || adjunct.head.method)
       return undefined;
-    const index = actions.findIndex(frame => selectedActionOwnsMethod(frame, method));
+    const occurrences = selectedActionOccurrences(actions);
+    let index = -1;
+    if (method.actionOwner) index = occurrences.get(method.actionOwner) ?? -1;
+    else for (let i = 0; i < actions.length; i++) {
+      if (!selectedActionOwnsMethod(actions[i], method)) continue;
+      if (index >= 0) return undefined;
+      index = i;
+    }
     if (index < 0) return undefined;
-    const owner = actions[index], origin = selectedActionOrigin(owner);
+    const owner = actions[index];
     if (owner.polarity === AdvicePolarity.Negate || owner.force === AdviceForce.Warning ||
         owner.force === AdviceForce.Caution || adjunct.valence.instructionActions?.some(frame =>
-          selectedActionOrigin(frame) !== origin)) return undefined;
-    const directive = target.valence.instructionDirectives?.find(value => selectedActionOrigin(value.frame) === origin);
-    if (!directive?.accompanimentAmounts?.length) return undefined;
+          occurrences.current(frame) !== owner)) return undefined;
+    let candidates: readonly AccompanimentAmount[] | undefined;
+    for (const directive of target.valence.instructionDirectives ?? []) {
+      const original = directive.accompanimentAmounts;
+      if (!original?.length || occurrences.current(directive.frame) !== owner) continue;
+      if (candidates && candidates !== original) return undefined;
+      candidates = original;
+    }
+    if (!candidates) return undefined;
     const events = [...target.cont.eventSelections ?? [], ...adjunct.cont.eventSelections ?? []];
-    const candidate = soleOriginalWithAmount(owner, directive.accompanimentAmounts, events, false);
+    const candidate = soleOriginalWithAmount(owner, candidates, events, false);
     if (!candidate) return;
-    const dose = accompanimentDose(owner, candidate);
-    const frame = preserveSelectedActionOrigin(owner, { ...owner, args: [...owner.args, candidate.amount] });
+    const frame = owner.args.indexOf(candidate.amount) >= 0 ? owner :
+      preserveSelectedActionOrigin(owner, { ...owner, args: [...owner.args, candidate.amount] });
+    const dose = accompanimentDose(frame, candidate);
     const selected = actions.slice(); selected[index] = frame;
-    return { ...target, head: { ...target.head, dose, method: { ...method, headClass: "administration" } },
-      valence: { ...target.valence, instructionActions: selected,
-        instructions: target.valence.instructions?.map(row => row.frames?.some(value => value === owner || value === origin)
-          ? { ...row, frames: row.frames.map(value => value === owner || value === origin ? frame : value) } : row) } };
+    // The original WITH proof selects this Amount on the completed Action.
+    // Publish it through the same reentrant carriers as every other
+    // selected nominal, not a second row/lexical-origin substitution.
+    return publishSelectedActionOccurrences({ ...target, head: { ...target.head, dose } },
+      { ...method, headClass: "administration" }, selected);
   };
   const selectedLeft = close(left, right);
   if (selectedLeft) return { left: selectedLeft, right };
@@ -5564,7 +5579,7 @@ export function measuredWithAccompanimentDose(frame: AdviceFrame, event: HpsgEve
   if (lexicalDose) {
     const binding = lexicalDose.actionBinding, amount = binding?.argument;
     if (lexicalDose.attachmentClass === "administration" && binding && !binding.preparation &&
-        amount && frame.args.indexOf(nominal) >= 0 && frame.args.indexOf(amount) >= 0 &&
+        selectedActionDescendsFrom(frame, binding.frame) && amount && frame.args.indexOf(nominal) >= 0 && frame.args.indexOf(amount) >= 0 &&
         argumentContainsAmountOccurrence(nominal, amount)) return lexicalDose;
     return;
   }
