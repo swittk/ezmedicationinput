@@ -17902,6 +17902,46 @@ function selectedSuccessorClock(member: HpsgUtteranceMember | undefined): HpsgSi
   return source;
 }
 
+/** An overt conjunct can select a genuinely repeat-headed application whose
+ * measured product is still supplied by the earlier guarded application.
+ * Its independently selected Activity does not end that original guard. */
+function scopeConjoinedReapplication(before: HpsgUtteranceMember, after: HpsgUtteranceMember,
+  connector: HpsgSign, context: HpsgClauseContext): HpsgUtteranceMember | undefined {
+  const a = before.synsem, b = after.synsem, binding = a.head.dose?.actionBinding;
+  const marker = connector.synsem.cont.coordinationMarker;
+  const antecedents = a.valence.instructionConditionAntecedents, guard = antecedents?.[0];
+  if (marker?.coordination !== "conjunction" || marker.implicit || !marker.sourceRange ||
+      before.choice || after.choice || before.allowance || after.allowance || before.phase !== after.phase ||
+      antecedents?.length !== 1 || !guard?.restrictive || guard.sourceStart !== before.sourceRange.start ||
+      guard.targetEnd !== before.sourceRange.end || !frontedPrimaryCondition(a, guard) ||
+      !a.head.method?.applicationVerb || !binding || binding.preparation || a.head.dose?.defaulted ||
+      !a.head.dose?.unit || !a.head.schedule || !b.head.method?.applicationVerb ||
+      b.head.dose || b.valence.site || b.valence.prn || b.valence.instructionCondition ||
+      b.valence.instructionConditionAntecedents?.length || b.valence.instructionReferences?.length ||
+      b.cont.clinicalAdjunct || b.cont.condition || b.cont.guard || b.nonlocal?.scopeRequirements?.length) return;
+  const original = memberSigns.get(after), predicate = selectedConditionPredicateSign(guard);
+  const authored = predicate?.synsem.valence.instructionCondition;
+  const repeat = measuredRepeat(b, context.options), event = b.cont.eventSelections?.[0];
+  if (!original || !predicate || !authored || authored.predicate !== guard.predicate ||
+      !repeat || repeat.force !== AdviceForce.Sequence || repeat.polarity || repeat.modality ||
+      repeat.span.start !== after.sourceRange.start || repeat.span.end !== after.sourceRange.end ||
+      before.sourceRange.end > marker.sourceRange.start || marker.sourceRange.end > repeat.span.start ||
+      event?.owner !== repeat || event.condition || !event.timing?.arguments.some(a => a.role === AdviceArgumentRole.Activity) ||
+      !b.head.schedule?.activityTiming?.length || !repeat.args.every(a =>
+        a.role === AdviceArgumentRole.Duration || a.role === AdviceArgumentRole.Activity)) return;
+  const selected = scopedRecipient(original, predicate,
+    composeSharedAdjunct(original, predicate, context, "right", undefined, false, false, false, true));
+  const qualified = selected?.synsem.valence.instructionConditionAntecedents?.[0];
+  if (!selected || !qualified || selectedConditionPredicateSign(qualified) !== predicate ||
+      qualified.sourceStart !== guard.sourceStart || qualified.sourceEnd !== authored.sourceEnd ||
+      qualified.targetStart !== repeat.span.start || qualified.targetEnd !== repeat.span.end ||
+      qualified.frames.length !== 1 || selectedActionOrigin(qualified.frames[0]) !== selectedActionOrigin(repeat) ||
+      qualified.clinicalCondition !== guard.clinicalCondition ||
+      selected.synsem.head.schedule !== b.head.schedule || selected.synsem.head.dose ||
+      selected.synsem.valence.prn || selected.synsem.cont.eventSelections !== b.cont.eventSelections) return;
+  return changedMember(after, selected.synsem, selected);
+}
+
 function join(
   left: HpsgSign, right: HpsgSign, connective: NonNullable<HpsgUtterance["pending"]>,
   context: HpsgClauseContext,
@@ -19548,6 +19588,11 @@ function join(
     }
   }
   const leftMembers = edited ?? (finalLeft === siteDonor ? a.members : editLeft());
+  if (connector && !separate && !condition && !connective.implicit && connective.kind === "coordination" &&
+      leftMembers.length === 1 && rightMembers.length === 1 && !a.adjuncts?.length && !b.adjuncts?.length) {
+    const selected = scopeConjoinedReapplication(leftMembers[0], rightMembers[0], connector, context);
+    if (selected) rightMembers[0] = selected;
+  }
   const members = leftMembers.concat(rightMembers);
   if (leftMembers === a.members && connective.kind === "sequence" && !a.adjuncts && !b.adjuncts)
     phasePrefixes.set(members, leftMembers);
