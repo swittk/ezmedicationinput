@@ -466,7 +466,16 @@ export function closedIndependentProcedure(sign: HpsgSign, independent?: HpsgCla
   }
   // A quantity and its own material can be one selected lexical complement.
   // The next actual Activity is separate and closes on that same finite head.
-  if (activity && !material && selectedQualifiedMaterialEnd(frame) === selectedActionOrigin(frame).span.end &&
+  const origin = selectedActionOrigin(frame), lexical = origin.args[0];
+  // An unmeasured lexical Substance (rather than a separate With Event)
+  // keeps the same original argument when its finite Action receives Activity.
+  const lexicalMaterial = !head.dose && origin.args.length === 1 && frame.args.length === 2 &&
+    frame.args[0] === lexical && lexical.role === AdviceArgumentRole.Substance &&
+    lexical.relation === AdviceRelation.With && !!lexical.conceptId && !lexical.quantity &&
+    !lexical.medicationReferenceI18n && !lexical.administrationSiteReference &&
+    lexical.span?.end === origin.span.end && lexical.span.start >= origin.span.start &&
+    !!selectedLexicalActionDefinition(origin)?.procedural;
+  if (activity && !material && (selectedQualifiedMaterialEnd(frame) === origin.span.end || lexicalMaterial) &&
       valence.instructionDirectives?.length === 1 && valence.instructionDirectives[0].frame === frame &&
       !valence.instructionDirectives[0].dependent && valence.instructionDirectives[0].activityForm !== "nonfinite" &&
       !valence.instructionReferences?.length && !sign.synsem.nonlocal?.scopeRequirements?.length) {

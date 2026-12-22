@@ -44,6 +44,34 @@ describe("original standing medication and selected local cleansing counsel", ()
     }
   });
 
+  it.each([
+    ["รับประทาน 1 เม็ดหลังอาหาร; ล้างด้วยน้ำสะอาดก่อนใช้", "before", "ก่อนใช้"],
+    ["รับประทาน 1 เม็ดหลังอาหาร. ล้างด้วยน้ำสะอาดก่อนใช้", "before", "ก่อนใช้"],
+    ["รับประทาน 1 เม็ดหลังอาหาร; ล้างด้วยน้ำสะอาดหลังใช้", "after", "หลังใช้"],
+  ] as const)("keeps localized lexical Substance and Activity on their own Rinse: %s", (source, relation, wording) => {
+    for (const input of forms(source)) {
+      const course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      const amounts = members.flatMap(member => member.amounts ?? []);
+      const actions = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
+      expect(amounts).toHaveLength(1);
+      expect(amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(actions).toHaveLength(1);
+      expect(actions[0].predicate.lemma).toBe("rinse");
+      expect(actions[0].args).toEqual([
+        expect.objectContaining({ role: "substance", conceptId: "clean_water" }),
+        expect.objectContaining({ role: "activity", relation, conceptId: "use" })
+      ]);
+      const normalized = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(normalized).toContain("ล้างด้วยน้ำสะอาด" + wording);
+      expect(normalized.split(wording)).toHaveLength(2);
+      expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 6, unit: "tab" });
+      expect(nextDueDosesDetailed(input, { ...query, limit: 3 }).map(entry => entry.time.slice(11, 19)))
+        .toEqual(["08:30:00", "13:00:00", "19:00:00"]);
+    }
+  });
+
   it("retains the procedural material and activity without inventing an unspecified amount", () => {
     for (const input of forms("Use after meals; rinse with clean water after use")) {
       for (const stage of importCanonicalCourse(input).stages)

@@ -1,4 +1,4 @@
-import { recordSoleOpaqueBoundary } from "./instruction-occurrences";
+import { instructionOccurrenceSpan, recordSoleOpaqueBoundary } from "./instruction-occurrences";
 import { observePositionedCourseInventory, positionedCourseDaughters } from "./positioned-course-receipt";
 import { targetSelectsClock } from "../timing-summary";
 import { isClockTimeArgument, selectedActionSiteRelation } from "../action-complements";
@@ -22857,18 +22857,47 @@ function groundedMeasuredCounselPrograms(context: HpsgClauseContext, starts: Lex
       !!frame.args[0].conceptId && !frame.args[0].quantity && !sign.warnings?.length;
   }
   function localActivity(start: number, end: number) {
-    let selected: HpsgSign | undefined, conflict = false;
+    let selected: { source: HpsgSign; result: HpsgSign } | undefined, conflict = false;
+    function lexicalPreviewAlias(full: typeof selected, reduced: HpsgSign): boolean {
+      if (!full) return false;
+      const complete = full.result.synsem, other = reduced.synsem, original = full.source.synsem;
+      const action = complete.valence.instructionActions?.[0];
+      const source = original.valence.instructionActions?.[0];
+      const events = complete.cont.eventSelections, rival = other.cont.eventSelections;
+      const event = events?.[0];
+      if (!action || !source || other.valence.instructionActions?.[0] !== action ||
+          events?.length !== 1 || rival?.length !== 1 || !event ||
+          event.source !== rival[0].source || event.daughters.length !== rival[0].daughters.length ||
+          !event.daughters.every((daughter, i) => daughter === rival[0].daughters[i])) return false;
+      const ours = complete.valence.instructions, theirs = other.valence.instructions;
+      const lexical = original.valence.instructions?.[0], row = ours?.[0];
+      if (!row || !lexical || original.valence.instructions?.length !== 1 || !theirs ||
+          ours?.length !== theirs.length + 1 || lexical.frames?.length !== 1 || lexical.frames[0] !== source ||
+          row.frames?.length !== 1 || row.frames[0] !== action || row.attachment !== "independent" ||
+          !onlyPresentFields(row, ["text", "attachment", "evidence", "frames"]) ||
+          row.evidence !== lexical.evidence || row.text !== lexical.text) return false;
+      const span = instructionOccurrenceSpan(row);
+      if (!span || span.start !== full.source.tokens[0].sourceStart ||
+          span.end !== full.source.tokens[full.source.tokens.length - 1].sourceEnd ||
+          row.text !== context.state.input.slice(span.start, span.end)) return false;
+      return equalSynsemMeaning({ ...complete,
+        valence: { ...complete.valence, instructions: ours.slice(1) } }, other);
+    }
     for (const source of activitySources?.get(start) ?? []) {
       const frame = source.synsem.valence.instructionActions![0];
       if (source.span.end >= end || frame.span.start !== context.tokens[start].sourceStart ||
           frame.span.end !== context.tokens[source.span.end - 1].sourceEnd) continue;
       visitLocalProcedureActivity(context, starts, source, stop => stop === end, result => {
-        if (selected && !equalSynsemMeaning(selected.synsem, result.synsem)) conflict = true;
-        selected ??= result;
+        if (conflict) return;
+        if (!selected) { selected = { source, result }; return; }
+        if (equalSynsemMeaning(selected.result.synsem, result.synsem) || lexicalPreviewAlias(selected, result)) return;
+        const richer = { source, result };
+        if (lexicalPreviewAlias(richer, selected.result)) { selected = richer; return; }
+        conflict = true;
       });
       if (conflict) return;
     }
-    return selected;
+    return selected?.result;
   }
   let kinds: Map<HpsgSign, "effect" | "timed" | "companion"> | undefined;
   for (const row of starts) for (const { sign } of row ?? []) {
