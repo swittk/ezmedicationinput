@@ -27250,10 +27250,7 @@ function offerLocatedApplicationAftercare(context: HpsgClauseContext, starts: Le
         frame.args[0].role !== AdviceArgumentRole.Site || !frame.args[0].span || frame.args[0].span.end !== frame.span.end) continue;
     const at = exactSourceTokenIndex(context.tokens, "ends", frame.span.end) + 1;
     if (at <= head.span.end || at >= end) continue;
-    const location = sole(starts[head.span.end], sign => sign.type === "site-sign" &&
-      sign.span.end === at && !!sign.synsem.valence.site &&
-      boundProcedureSiteArgument(frame.args[0], sign.synsem.valence.site));
-    const outer = location && registeredNativeDaughter(UNIFY_ADJACENT, context, head, location);
+    const outer = selectedProcedureMedication(context, starts, head, frame, at);
     const local = outer?.synsem.valence.instructionActions?.[0];
     if (!outer || !local || outer.span.end !== at || outer.synsem.head.method?.procedureHead !== true ||
         outer.synsem.head.dose || outer.synsem.head.schedule || !outer.synsem.valence.site?.coding ||
@@ -27319,6 +27316,91 @@ function offerLocatedApplicationAftercare(context: HpsgClauseContext, starts: Le
   }
 }
 
+/** Close a cadenced original located Method before its independently
+ * authored care Action. The existing Activity relation does not add a
+ * dose, source boundary or separate scheduling owner. */
+function postposedLocatedApplicationAftercare(context: HpsgClauseContext, starts: LexicalBoundaries,
+  offer: (product: HpsgSign) => void) {
+  const terminal = sole(starts[context.limit - 1], mark => mark.span.end === context.limit && terminalDelimiter(mark));
+  const end = terminal?.span.start ?? context.limit;
+  const adjacent = (left: HpsgSign, right: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, left, right);
+  for (const { sign: head } of starts[0] ?? []) {
+    const method = head?.synsem.head.method, owner = head?.synsem.valence.instructionActions?.[0];
+    if (!head || !method?.applicationVerb || method.procedureHead || method.headClass !== "administration" ||
+        !owner || owner.polarity || owner.modality || head.synsem.head.dose || head.synsem.head.schedule ||
+        !selectedActionOwnsMethod(owner, method)) continue;
+    const source = owner.args.find(arg => arg.role === AdviceArgumentRole.Site)?.span;
+    if (!source) continue;
+    const afterSite = exactSourceTokenIndex(context.tokens, "ends", source.end) + 1;
+    if (afterSite <= head.span.end || afterSite >= end) continue;
+    const cadence = sole(starts[afterSite], s => s.type === "schedule-sign" && s.span.end < end &&
+      !!s.synsem.valence.temporal?.independentCadence && !!s.synsem.head.schedule?.frequency);
+    const lead = cadence && selectedProcedureMedication(context, starts, head, owner, cadence.span.end);
+    if (!lead || lead.synsem.head.method !== method || !lead.synsem.head.schedule || lead.synsem.head.dose ||
+        !lead.synsem.valence.site?.coding || !selectedDirectiveClosure(lead).closed) continue;
+    const prior = lead.synsem.valence.instructionActions?.[0];
+    if (!prior || !selectedActionDescendsFrom(prior, owner)) continue;
+    for (const { sign: aftercare } of starts[lead.span.end] ?? []) {
+      const care = aftercare?.synsem.valence.instructionActions?.[0];
+      if (!aftercare || !care || aftercare.type !== "method-sign" || !aftercare.synsem.head.method?.procedureHead ||
+          care.polarity || care.modality || care.args.length < 1 || care.args.length > 2 ||
+          care.args[0].role !== AdviceArgumentRole.Site ||
+          care.args[1] && (care.args[1].role !== AdviceArgumentRole.Activity || care.args[1].relation !== AdviceRelation.After)) continue;
+      const careSite = care.args[0].span;
+      if (!careSite) continue;
+      const through = exactSourceTokenIndex(context.tokens, "ends", careSite.end) + 1;
+      if (through <= aftercare.span.end || through >= end) continue;
+      const located = selectedProcedureMedication(context, starts, aftercare, care, through);
+      if (!located || located.span.end !== through || !located.synsem.valence.site?.coding ||
+          located.synsem.head.dose || located.synsem.head.schedule) continue;
+      const receive = (event: HpsgSign | undefined) => {
+        const original = event && directUnownedEventDaughter(event)?.event;
+        if (!event || event.span.end !== end || !original) return;
+        const daughter = original?.daughters[0];
+        const reference = daughter?.nominal.actionSynsem;
+        const referredMethod = reference?.head.method;
+        if (original?.daughters.length !== 1 || daughter?.relation !== AdviceRelation.After ||
+            !daughter.nominal.argument?.span || !daughter.nominal.argument?.span || !referredMethod || !referredMethod.applicationVerb || referredMethod.coding?.code !== method.coding?.code ||
+            referredMethod.coding?.system !== method.coding?.system || reference?.head.dose || reference?.head.schedule ||
+            reference?.valence.site || reference?.valence.instructionActions?.[0]?.args.length !== 0) return;
+        const closed = adjacent(located, event);
+        const own = closed?.synsem.valence.instructionActions?.[0];
+        if (!closed || !own || !selectedDirectiveClosure(closed).closed ||
+            selectedActionOccurrences([own]).current(care) !== own ||
+            own.args.length !== 2 || own.args[1].role !== AdviceArgumentRole.Activity ||
+            own.args[1].relation !== AdviceRelation.After ||
+            !equalStructuredValues(own.args[1].span, daughter.nominal.argument.span) ||
+            !closed.synsem.cont.eventSelections?.some(selection => selection.owner === own &&
+              selection.daughters === original.daughters)) return;
+        const body = adjacent(lead, closed);
+        const frames = body?.synsem.valence.instructionActions;
+        const selected = frames && selectedActionOccurrences(frames);
+        const caret = closed.synsem.valence.instructionActions?.[0];
+        if (!body || !selected || !frames || frames.length !== 2 || !caret ||
+            selected.current(prior) !== frames[0] || selected.current(caret) !== frames[1] ||
+            body.synsem.head.method !== method || !equalStructuredValues(body.synsem.head.schedule, lead.synsem.head.schedule) ||
+            !equalStructuredValues(body.synsem.valence.site, lead.synsem.valence.site) || body.synsem.head.dose ||
+            !selectedDirectiveClosure(body).closed) return;
+        const result = terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, body, terminal) : body;
+        if (result && result.span.end === context.limit && result.consumedTokenIndices.length === context.limit) offer(result);
+      };
+      for (const { sign: event } of starts[located.span.end] ?? []) {
+        if (!event) continue;
+        if (event.span.end === end) {
+          receive(event);
+          continue;
+        }
+        const syntax = event.synsem.cont.eventSyntax;
+        if (syntax?.kind !== "head" || syntax.heads.length !== 1 ||
+            syntax.heads[0].relation !== AdviceRelation.After) continue;
+        for (const { sign: noun } of starts[event.span.end] ?? [])
+          if (noun?.span.end === end && noun.synsem.head.method?.applicationVerb)
+            receive(registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, event, noun));
+      }
+    }
+  }
+}
+
 /** A closed procedure can link to another closed directive even when neither
  * supplies a medication. Offer the original marked procedure sequence; its
  * other syntax and any competing attachments remain ordinary chart readings. */
@@ -27351,6 +27433,7 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
     const measured = closedMeasuredMaterialProcedure(context, starts);
     if (measured) offer(measured);
     offerLocatedApplicationAftercare(context, starts, offer);
+    postposedLocatedApplicationAftercare(context, starts, offer);
   }
   const origin = predicate?.span.end ?? 0;
   const marks: (HpsgSign | undefined)[] = [], leaves: HpsgSign[] = [], owners: AdviceFrame[] = [];

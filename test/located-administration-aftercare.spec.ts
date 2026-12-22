@@ -50,3 +50,22 @@ it("does not make the administered quantity part of the aftercare Action", () =>
     expect(calculateTotalUnits({ ...query, dosage: input })).toMatchObject({ totalUnits: 4, unit: "FTU" });
   }
 });
+
+it("retains the original located application before a complete anaphoric Thai After Activity", () => {
+  for (const input of views("ทายาที่แขนซ้าย วันละ 2 ครั้ง ล้างมือหลังทา")) {
+    const rows = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(1);
+    const [row] = rows;
+    const actions = row.syntax?.instructionGraph?.actions ?? [];
+    expect(row.operation?.coding?.[0]?.code ?? row.syntax?.method?.coding?.code).toBe("738991002");
+    expect(actions.map(a => a.predicate.lemma)).toEqual(["wash"]);
+    expect(row.target?.coding?.[0].code).toBe("53120007:272741003=7771000");
+    expect(actions[0].args).toMatchObject([
+      { role: AdviceArgumentRole.Site, text: "มือ" },
+      { role: AdviceArgumentRole.Activity, relation: "after", text: "ทา" },
+    ]);
+    expect(row.amounts?.length ?? 0).toBe(0);
+    expect(nextDueDoses(input, query)).toEqual(due);
+    expect(() => calculateTotalUnits({ ...query, dosage: input })).toThrowError(expect.objectContaining({ code: "missing-dose" }));
+  }
+});
