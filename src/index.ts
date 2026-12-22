@@ -174,7 +174,8 @@ import {
 import { formatCanonicalClause, formatNativeCanonicalClause, independentTimingText } from "./format";
 import { canonicalWithholdingOccurrence } from "./instruction-graph";
 import { derivedTimingCode, preferredPreviewTimingCoding, preferredTimingCoding } from "./timing-summary";
-import { canonicalFromFhir, canonicalToFhir, createEmptyCanonicalClause, getTimingSharedCount, INFUSION_CARRIER_VOLUME_EXTENSION_URL } from "./fhir";
+import { canonicalFromFhir, canonicalToFhir, createEmptyCanonicalClause, getTimingSharedCount, INFUSION_CARRIER_VOLUME_EXTENSION_URL,
+  conditionAllocationTargetFromExtension } from "./fhir";
 import { formatCycleScheduleWarning, resolveSigLocalization, hasClauseFormatOverride, resolveCourseLanguage, type CourseLanguage } from "./i18n";
 import { ParserState } from "./parser-state";
 import {
@@ -1179,7 +1180,8 @@ function needsNativeR5Preview(dosage: EzDosage, options?: FormatOptions): boolea
        primary?.doseExpression || primary?.rateExpression || dosage.maxDosePerPeriod?.length ||
        dosage.maxDosePerAdministration || dosage.maxDosePerLifetime || dosage.safety ||
        dosage.condition?.length || dosage.modifierExtension?.some(extension =>
-         extension.url === DOSAGE_CONDITION_R5_URL))) return true;
+         extension.url === DOSAGE_CONDITION_R5_URL ||
+         conditionAllocationTargetFromExtension(extension)?.incompleteClockWindow))) return true;
   // The calendar belongs to the native course. Its row text can be a
   // generated exception summary, so reconcile saved directions there in
   // source mode too. Keep independent row wording and divided weight doses.

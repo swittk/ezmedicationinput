@@ -20203,7 +20203,15 @@ function localStandingSignedAlternative(context: HpsgClauseContext, starts: Lexi
   standing: HpsgSign, marker: HpsgSign | undefined, end: number): HpsgSign | undefined {
   const plan = orderedRightOperands(UNIFY_ADJACENT, context, "port");
   const warningStart = marker?.span.end ?? standing.span.end;
-  function timedPeer(start: number, stop: number): { rhs: HpsgSign; peer: AdviceFrame; source: WithholdingTargetSource } | undefined {
+  function timedPeer(start: number, stop: number): { rhs: HpsgSign; peer: AdviceFrame; source?: WithholdingTargetSource } | undefined {
+    const positive = witnessedStandingHead(context, starts, start, stop, true);
+    const owner = positive?.synsem.valence.instructionActions?.[0];
+    if (positive && owner && positive.synsem.valence.instructionActions?.length === 1 &&
+        positive.synsem.head.schedule?.when?.length && positive.synsem.head.schedule.dayOfWeek?.length &&
+        positive.synsem.valence.temporal?.constraints?.some(term =>
+          term.selectedScope === "administration" && term.owner && selectedActionDescendsFrom(owner, term.owner) &&
+          term.value.dayOfWeek?.length))
+      return { rhs: positive, peer: owner };
     let published: { source: HpsgSign; completed: HpsgSign } | undefined;
     const rhs = closedIndependentDirective(context, starts, start, stop, () => plan, undefined, true,
       (source, completed) => { published = { source, completed }; });
@@ -20358,12 +20366,14 @@ function localStandingSignedAlternative(context: HpsgClauseContext, starts: Lexi
     return proof.sign;
 }
 
-function witnessedStandingHead(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number, allowGrouped = false) {
+function witnessedStandingHead(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number,
+  allowGrouped = false, presented = false) {
   const method = sole(starts[start], s => s.type === "method-sign");
   const owner = method?.synsem.valence.instructionActions?.[0];
   if (!method || !owner || owner.polarity || owner.modality) return;
   const nominal = selectedMeasure(starts, start, owner);
-  const measured = nominal && witnessedSentenceAmount(context, method, nominal, selectedActionOrigin(owner), false);
+  const measured = nominal ? witnessedSentenceAmount(context, method, nominal, selectedActionOrigin(owner), false)
+    : presented ? witnessedIntroducedSentenceAmount(context, starts, method, selectedActionOrigin(owner), end) : undefined;
   function completeClockHost(measured: HpsgSign): HpsgSign | undefined {
     const actualAmount = measured.synsem.head.dose?.actionBinding;
     if (!actualAmount) return;
@@ -20407,7 +20417,7 @@ function witnessedStandingHead(context: HpsgClauseContext, starts: LexicalBounda
     }
     return selected;
   }
-  const host = measured && (completeLocalSchedule(context, starts, measured, end) ??
+  const host = measured && (completeLocalSchedule(context, starts, measured, end, presented) ??
     (allowGrouped ? groupedStandingSchedule(context, starts, measured, end) ?? completeClockHost(measured) : undefined));
   const amount = host?.synsem.head.dose?.actionBinding;
   if (!host || !amount || amount.preparation || host.synsem.cont.utterance || host.synsem.cont.clinicalAdjunct ||
@@ -20590,7 +20600,16 @@ function localStandingWindow(context: HpsgClauseContext, starts: LexicalBoundari
   if (cut === undefined) return;
   const from = marker?.span.end ?? cut;
   if (prior && (!prior.continuation || prior.sign.span.end !== cut || !marker)) return;
-  const host = prior?.continuation?.host ?? witnessedStandingHead(context, starts, start, cut, true);
+  const ordinary = prior?.continuation?.host ?? witnessedStandingHead(context, starts, start, cut, true);
+  if (!ordinary && marker && !prior && starts[from]?.some(({ sign }) => sign?.type === "instruction-sign" &&
+      sign.synsem.valence.instructionWithholding?.some(member => member.target.hasUnconsumedSource && member.target.dose))) {
+    const presented = witnessedStandingHead(context, starts, start, cut, false, true);
+    if (presented?.synsem.head.schedule?.timeOfDay?.length === 1) {
+      const sign = localStandingSignedAlternative(context, starts, presented, marker, end);
+      if (sign) return { sign };
+    }
+  }
+  const host = ordinary;
   const priorMembers = prior?.sign.synsem.cont.utterance?.members;
   // The literal boundary can also select a single authored, fully
   // consumed external Day predicate. The original A→MARK→U chooses

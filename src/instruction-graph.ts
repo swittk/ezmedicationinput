@@ -4863,6 +4863,33 @@ function calendarClockPair(day: AdviceArgument, clock: AdviceArgument): boolean 
     !!day.normalized && isClockTimeArgument(clock) && !!localizedWeekdayArgument(day.normalized, undefined);
 }
 
+/** A non-executable signed Clock review can preserve its exact original
+ * phrasing, but cannot turn its selected OR into two independent clauses.
+ * Wire execution can omit the recipient's source range. The graph's
+ * authored connector still controls the display, never the recipient. */
+function authoredClockReviewPair(graph: CanonicalInstructionGraph, preview: ClauseInstructionContext | undefined) {
+  const review = preview?.clause.clinicalAdjuncts?.conditionTarget;
+  if (!review?.incompleteClockWindow || !review.allocationUnresolved ||
+      review.members || review.condition || graph.actions.length !== 2) return;
+  const [left, right] = graph.actions;
+  const namedDay = (action: AdviceFrame) => action.args.find(argument =>
+    argument.role === AdviceArgumentRole.Time && argument.normalized &&
+    (!argument.relation || argument.relation === AdviceRelation.On || argument.relation === AdviceRelation.In) &&
+    localizedWeekdayArgument(argument.normalized, undefined));
+  const first = namedDay(left), second = namedDay(right);
+  if (!first || !second || first.normalized === second.normalized ||
+      left.polarity !== AdvicePolarity.Negate || left.polaritySource === "shared" ||
+      right.polarity !== AdvicePolarity.Negate || right.polaritySource !== "shared" ||
+      left.modality || right.modality || ![left, right].some(action =>
+        action.args.some(argument => argument.role === AdviceArgumentRole.Time &&
+          argument.authoredPhrase && !argument.normalized && !argument.quantity && !!argument.span &&
+          argument.text === graph.sourceText.slice(argument.span.start, argument.span.end))) ||
+      ![left, right].every(action => action.sourceText &&
+         action.sourceText === graph.sourceText.slice(action.span.start, action.span.end)) ||
+      selectedCoordinationBetween(graph, left.span.end, right.span.start, 0, 1) !== "disjunction") return;
+  return graph.sourceText.slice(left.span.end, right.span.start).trim();
+}
+
 function selectedCoordinationBetween(
   graph: CanonicalInstructionGraph, start: number, end: number, leftAction?: number, rightAction?: number
 ): CanonicalSourceSpan["coordination"] {
@@ -5267,6 +5294,7 @@ function realizeInstructionGraphInternal(
     .filter(Boolean);
   const position = options?.position ?? "all";
   const primary = graph.primaryAdministrationSpan;
+  const reviewConnector = authoredClockReviewPair(graph, preview);
   // Only a real administration can express withholding as its own qualifier.
   // With a standalone warning the graph must still speak the actual command.
   const standaloneGuard = !primary && preview?.clause.clinicalAdjuncts?.condition &&
@@ -5654,7 +5682,9 @@ function realizeInstructionGraphInternal(
         localized !== undefined && argument.text.includes(localized);
       return localized !== undefined && localized !== argument.text && localized !== argument.normalized && !measuredLabel;
     });
-    const sourceFaithful = !registeredAdviceWording && !editedPrimary && frame.modality === undefined && (
+    const reviewedSource = reviewConnector && !registeredAdviceWording && !editedPrimary
+      ? trimSemanticText(frame.sourceText) : undefined;
+    const sourceFaithful = reviewedSource ?? (!registeredAdviceWording && !editedPrimary && frame.modality === undefined && (
       options?.preferSourceText || secondarySource ||
       frame.polarity === AdvicePolarity.Negate
     ) && frame.polaritySource !== "shared" &&
@@ -5662,7 +5692,7 @@ function realizeInstructionGraphInternal(
       (sourceScopedActions?.has(actionIndex) || hasRegisteredInstructionActionWording(actionLocale, frame.polarity === AdvicePolarity.Negate) ||
         !hasTranslatedActionArgument(frame, actionLocale, targetLanguage))
       ? trimSemanticText(frame.sourceText)
-      : undefined;
+      : undefined);
     const bindings = rowByAction?.get(actionIndex);
     const binding = bindings?.[0];
     const composedManner = !editedPrimary && bindings &&
@@ -6348,11 +6378,12 @@ function realizeInstructionGraphInternal(
               ? selectedKind
               : explicitPair || previous.warning && node.warning && selectedKind === "disjunction" ? selectedKind : undefined;
             const connector = kind === "conjunction" ? "and" : kind === "disjunction" ? "or" : undefined;
-            if (connector) actionConnector = localizedValue(ACTION_COORDINATION_CONNECTOR_I18N[connector], locale) ?? connector;
+            if (connector) actionConnector = reviewConnector && previous.actionIndex === 0 && ownerIndex === 1
+              ? reviewConnector : localizedValue(ACTION_COORDINATION_CONNECTOR_I18N[connector], locale) ?? connector;
             // The selected shared prefix prohibits both adjacent actions.
             // Each complete emitted Action owns that prohibition, whether its
             // wording came from a direct row or the typed graph.
-            completeSharedNegativeRow = kind === "disjunction" &&
+            completeSharedNegativeRow = !reviewConnector && kind === "disjunction" &&
               ownerIndex === previous.actionIndex + 1 &&
               left.polarity === AdvicePolarity.Negate && right.polarity === AdvicePolarity.Negate &&
               right.polaritySource === "shared" && previous.completeAction === true && node.completeAction === true;

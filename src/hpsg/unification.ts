@@ -23,7 +23,7 @@ import { completeConditionInput, conditionInputToken, conditionInputCoverage, ty
 import { weekdayListLabels } from "../weekday-wording";
 import { NativePortIndex, nativeDaughterPorts, observedOwners,
   type NativeDaughterObserver, type NativePortClass, type NativeObservedPort } from "./native-relation-admission";
-import { wholeMedicationNominal, completeWithholdingSign, selectsWithholdingTime, withholdingSenseOwner, originalMixedWithholdingCalendar, publishWithholdingCalendarOccurrence } from "./withholding-source";
+import { wholeMedicationNominal, completeWithholdingSign, selectsWithholdingTime, withholdingSenseOwner, originalMixedWithholdingCalendar, publishWithholdingCalendarOccurrence, withholdingCalendarOccurrence } from "./withholding-source";
 import { signedAdministrationClocks } from "./signed-clock-support";
 import { convertQuantityValue, sameConvertedQuantityValue } from "../utils/units";
 import { doseDefiningAccompaniment, parseQuantityArgument, recurringWeekdayLabels } from "../instruction-action-parser";
@@ -4515,12 +4515,15 @@ function selectedWithholdingCalendar(
   constraints: NonNullable<HpsgSynsem["valence"]["temporal"]>["constraints"],
   actions: readonly AdviceFrame[] | undefined,
   dose: HpsgSynsem["head"]["dose"]
-): { adjunct?: HpsgClinicalAdjunctFeature; frames: AdviceFrame[]; fronted?: ReadonlyMap<AdviceFrame, AdviceFrame> } | undefined {
+): { adjunct?: HpsgClinicalAdjunctFeature; frames: AdviceFrame[]; fronted?: ReadonlyMap<AdviceFrame, AdviceFrame>;
+  pendingMeasured?: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]> } | undefined {
   if (!members?.length || !constraints?.length || !actions?.length) return undefined;
   const { occurrences, byOwner } = selectedProcedureCalendars(actions, constraints);
   if (!byOwner.size) return undefined;
   const values: HpsgClinicalAdjunctFeature[] = [], frames: AdviceFrame[] = [];
   let fronted: Map<AdviceFrame, AdviceFrame> | undefined;
+  let pendingMeasured: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]> | undefined;
+  let competingPending = false;
   for (const candidate of members) {
     const owner = selectedWithholdingOccurrence(candidate, occurrences, true);
     if (!owner) continue;
@@ -4549,6 +4552,8 @@ function selectedWithholdingCalendar(
       if (!dose?.actionBinding || sameScalarTargetDose(target.dose, dose) !== true ||
           !measuredPendingWindow(member, complete)) continue;
       target.incompleteClockWindow = true;
+      if (pendingMeasured) competingPending = true;
+      else pendingMeasured = target;
     }
     // The selected calendar scopes over every member of this actual target.
     // Preserve each selector and its source owner when exposing recipient leaves.
@@ -4567,7 +4572,7 @@ function selectedWithholdingCalendar(
     adjunct = mergeClinicalAdjunct(adjunct, value);
     if (!adjunct) return undefined;
   }
-  return { adjunct, frames, fronted };
+  return { adjunct, frames, fronted, pendingMeasured: competingPending ? undefined : pendingMeasured };
 }
 
 /** A direct Object can complete an independent directive without
@@ -7950,6 +7955,35 @@ function unifyClinicalAdjunctsAndCoordination(
       (!pending.dose || sameScalarTargetDose(pending.dose, dose) === true) &&
       !dose.defaulted && dose.attachmentClass !== "procedure" && !prn && !condition)
     clinicalAdjunct = { ...clinicalAdjunct!, conditionTarget: { ...pending, allocationUnresolved: true } };
+  // A locally inherited negation can close a second Calendar selector
+  // without selecting this standing medication. The matched incomplete
+  // interval carries its original receiver proof before the shared
+  // member merge can hide its missing allocation.
+  const selectedPending = calendarWithholding?.pendingMeasured;
+  const alternatives = calendarWithholding?.adjunct?.conditionTarget?.members;
+  const originalLink = right.valence.instructionCoordinations;
+  if (pending?.members?.length === 2 && !pending.allocationUnresolved && !pending.condition &&
+      selectedPending && alternatives?.length === 2 && dose?.actionBinding &&
+      left.head.dose === dose && !right.head.dose &&
+      !dose.defaulted && !dose.comparator && dose.attachmentClass !== "procedure" && !prn && !condition &&
+      originalLink?.length === 1 && originalLink[0].coordination === "disjunction" && !originalLink[0].implicit &&
+      originalLink[0].left.polarity === AdvicePolarity.Negate && originalLink[0].right.polarity === AdvicePolarity.Negate) {
+    const first = alternatives[0] === selectedPending;
+    const other = first ? alternatives[1] : alternatives[0];
+    const matchesSource = (part: NonNullable<typeof pending>, frame: AdviceFrame) => {
+      const proof = withholdingCalendarOccurrence(part);
+      return !!proof && selectedActionDescendsFrom(frame, proof.owner) &&
+        part.sourceActionRanges?.length === 1 && equalStructuredValues(part.sourceActionRanges[0], frame.span) &&
+        frame.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity === part.dose);
+    };
+    if ((first || alternatives[1] === selectedPending) && other.dose && sameScalarTargetDose(other.dose, dose) === false &&
+        !other.condition && !other.hasUnconsumedSource && !other.allocationUnresolved &&
+        (matchesSource(selectedPending, originalLink[0].left) && matchesSource(other, originalLink[0].right) ||
+          matchesSource(selectedPending, originalLink[0].right) && matchesSource(other, originalLink[0].left)) &&
+        alternatives.every(part => pending.members!.some(member =>
+          member.dose === part.dose && equalStructuredValues(member, part))))
+      clinicalAdjunct = { ...clinicalAdjunct!, conditionTarget: { ...selectedPending, allocationUnresolved: true } };
+  }
   let conflictFrame: AdviceFrame | undefined;
   if (dose && (schedule?.timeOfDay?.length ||
       right.valence.instructionWithholding?.some(w => w.target.incompleteClockWindow || w.target.clockWindow || w.target.clockLimit ||
