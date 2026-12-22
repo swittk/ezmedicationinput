@@ -39,7 +39,7 @@ import { procedureMethodInputConstraint, composeProcedureMethodConstraint, pendi
   type ProcedureMethodInputConstraint, type ProcedureAtomConstraint } from "./procedure-method-domains";
 import { independentActionTechnique, composeIndependentActionTechnique, type IndependentActionTechnique } from "./administration-technique";
 import { EventTiming, AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceArgument, type AdviceFrame, type BodySiteSpatialRelation, type FhirCoding, type ParseOptions, type RouteCode, type TextRange } from "../types";
-import { selectedBareMethodTime, matchesBareMethodTime, directPreparationNominal, directAvoidanceNominal, selectedBoundedAvoidanceNominal, selectedMaterialEvent, measuredWithAccompanimentDose, mealCounselAction, standaloneWarningArguments, closedProcedureTimeFrame, selectedLexicalActionDefinition, nominalContainsSelectedAmount, selectedActionDoseArgument, ownsProcedureIndication, selectedArgumentHeads, selectedMaterialAdvice, selectedLocatedMaterialProcedure, inheritedOrderedEvents, selectedActionOccurrences, selectedActionOwnsMethod, lexicalMethodAmountOwner, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, selectsCompleteSite, typedMeasuredSiteArgument, type ExplicitProcedureNominalRoute } from "./action-binding";
+import { selectedBareMethodTime, matchesBareMethodTime, directPreparationNominal, directAvoidanceNominal, selectedBoundedAvoidanceNominal, selectedMaterialEvent, measuredWithAccompanimentDose, mealCounselAction, standaloneWarningArguments, closedProcedureTimeFrame, selectedLexicalActionDefinition, nominalContainsSelectedAmount, selectedActionDoseArgument, ownsProcedureIndication, selectedArgumentHeads, selectedMaterialAdvice, selectedLocatedMaterialProcedure, inheritedOrderedEvents, selectedActionOccurrences, selectedActionOwnsMethod, unannotatedCoordinatedArgument, lexicalMethodAmountOwner, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, selectsCompleteSite, typedMeasuredSiteArgument, type ExplicitProcedureNominalRoute } from "./action-binding";
 
 
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction, selectedOpaqueActionEnd, selectedSignedActionContinuations } from "./action-directives";
@@ -1769,6 +1769,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly pendingSignedResult?: TextRange;
   readonly pendingCourseResult?: TextRange;
   readonly directCourseResult?: true | "selected" | "pending-start" | "marked-start";
+  readonly pendingMeasuredEndOwner?: number;
   readonly directiveScope?: DirectiveScope;
   readonly signedNegative?: true;
   /** Intrinsic Hold owns a named measured target without syntactic negation. */
@@ -4599,7 +4600,36 @@ function courseResultArgument(argument: AdviceArgument): argument is AdviceArgum
   return argument.role === AdviceArgumentRole.Result && argument.relation === AdviceRelation.Until && !!argument.span;
 }
 
-function courseResultConstraint(sign: HpsgSign): ScalarUnificationConstraint | undefined {
+/** A complete lexical deadline may cover a still-open argument on its own
+ * measured Method. A separate Action, signed target or qualified Object
+ * cannot donate its extent to this boundary. */
+function measuredEndingOwner(context: HpsgClauseContext, boundary: TextRange): number | undefined {
+  let owner: AdviceFrame | undefined;
+  for (const { frame, attachmentClass, dose } of actionValencesEndingAtSource(context, boundary.end)) {
+    if (frame.span.start >= boundary.start) continue;
+    const binding = dose?.actionBinding, amount = binding?.argument, span = amount?.span;
+    if (attachmentClass !== "administration" || !dose || dose.defaulted || !binding || binding.preparation || binding.administration ||
+        binding.nominal || !span || span.end > boundary.start || !amount?.quantity ||
+        frame.force !== AdviceForce.Sequence || frame.polarity || frame.modality ||
+        frame.args.indexOf(amount) < 0 || selectedActionOrigin(binding.frame) !== selectedActionOrigin(frame)) return;
+    let covered = false;
+    for (const argument of frame.args) {
+      const at = argument.span;
+      if (!at) return;
+      if (at.end <= boundary.start) continue;
+      if (argument.role === AdviceArgumentRole.Time && boundary.start <= at.start ||
+          argument.role === AdviceArgumentRole.Object && at.start === span.start && !argument.relation &&
+            !argument.quantity && unannotatedCoordinatedArgument(argument)) {
+        if (at.end === boundary.end) covered = true;
+      } else return;
+    }
+    if (!covered || owner && selectedActionOrigin(owner) !== selectedActionOrigin(frame)) return;
+    owner = frame;
+  }
+  return owner?.span.start;
+}
+
+function courseResultConstraint(sign: HpsgSign, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
   if (sign.type !== "instruction-sign") return;
   const range = directCourseResultRange(sign);
   const { valence, cont } = sign.synsem;
@@ -4607,9 +4637,14 @@ function courseResultConstraint(sign: HpsgSign): ScalarUnificationConstraint | u
     const owned = scalarSourceOwned(sign);
     if (owned === undefined) return;
     const selected = valence.instructions?.[0].frames?.[0]?.args[0].span;
-    return retainCourseResult(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
+    const value = retainCourseResult(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
       cont.clauseKind, 0, owned, false, sign.tokens.length, false), selected ?? range,
       selected ? "selected" : cont.clinicalAdjunct?.courseStart && !cont.clinicalAdjunct.courseEnd ? "pending-start" : true);
+    if (!context || selected || !cont.clinicalAdjunct?.unresolved || cont.clinicalAdjunct.courseEnd?.anchor !== "unresolved") return value;
+    const owner = measuredEndingOwner(context, range);
+    if (owner === undefined) return value;
+    const key = value.key + "|measured-end-owner:" + owner;
+    return { ...value, pendingMeasuredEndOwner: owner, key, countFreeKey: key };
   }
   if (evidenceAt(sign, 0)?.rule !== "hpsg.lex.action.resultComplement") return;
   const owned = scalarSourceOwned(sign), actions = valence.instructionActions;
@@ -4930,7 +4965,7 @@ export function scalarUnificationConstraint(sign: HpsgSign, context?: HpsgClause
   let result = interruption ?? measuredCalendarTarget(sign, context) ?? readScalarConstraint(sign, false, context) ??
     activityDayOperand(sign) ?? siteRelativeScalar(sign) ?? withholdingScopeTarget(sign) ??
     authoredRelativeDirectiveTime(sign) ?? governedActivityOperand(sign) ?? localProcedureActivity(sign, context) ??
-    selectedProcedureSiteConstraint(sign, context) ?? courseResultConstraint(sign) ?? lateralSiteOperand(sign);
+    selectedProcedureSiteConstraint(sign, context) ?? courseResultConstraint(sign, context) ?? lateralSiteOperand(sign);
   const marker = sign.synsem.cont.coordinationMarker;
   // A marked schedule alone still needs its recipient. It does not
   // supply the leading marker of a medication condition target.
@@ -8803,7 +8838,7 @@ export function composeScalarScopeConstraint(
       !(left.traits & SIGN_TRAIT_BITS.dose) || !left.scopeOwner || left.preparationBinding || left.signedNegative ||
       direct === "selected" && (left.pendingCourseResult?.start !== right.courseResult.start ||
         left.pendingCourseResult.end !== right.courseResult.end) ||
-      left.pendingEnd !== undefined && direct !== "selected" ||
+      left.pendingEnd !== undefined && direct !== "selected" && !(sourceStart === right.pendingMeasuredEndOwner && left.pendingEnd === right.courseResult.end) ||
       left.directiveScope || left.traits & (SIGN_TRAIT_BITS.marker | SIGN_TRAIT_BITS.marked))) return;
   const result = left.kind === "guarded-scalar" || right.kind === "guarded-scalar"
     ? composeGuardedScalarConstraint(left, right, sourceStart, sourceEnd, independentlyLicensed)
