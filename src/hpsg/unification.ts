@@ -4389,7 +4389,7 @@ function selectedWithholdingCalendar(
   constraints: NonNullable<HpsgSynsem["valence"]["temporal"]>["constraints"],
   actions: readonly AdviceFrame[] | undefined,
   dose: HpsgSynsem["head"]["dose"]
-): { adjunct?: HpsgClinicalAdjunctFeature; frames: AdviceFrame[] } | undefined {
+): { adjunct?: HpsgClinicalAdjunctFeature; frames: AdviceFrame[]; fronted?: ReadonlyMap<AdviceFrame, AdviceFrame> } | undefined {
   if (!members?.length || !constraints?.length) return undefined;
   type Constraint = NonNullable<typeof constraints>[number];
   // Select each actual Calendar incidence once. As the signed program
@@ -4402,6 +4402,7 @@ function selectedWithholdingCalendar(
     if (row) row.push(constraint); else byOwner.set(owner, [constraint]);
   }
   const values: HpsgClinicalAdjunctFeature[] = [], frames: AdviceFrame[] = [];
+  let fronted: Map<AdviceFrame, AdviceFrame> | undefined;
   const byOccurrence = byOwner ? new Map<AdviceFrame, AdviceFrame>() : undefined;
   if (byOccurrence) for (const action of actions ?? []) {
     const origin = selectedActionOrigin(action);
@@ -4425,6 +4426,10 @@ function selectedWithholdingCalendar(
       (constraint.value.sourceRanges?.length ? constraint.value.sourceRanges : [constraint.sourceRange])
         .every(range => argument.span!.start <= range.start && range.end <= argument.span!.end)));
     if (!recurring.length) continue;
+    const predecessor = selectedActionPredecessor(member.frame);
+    if (predecessor && recurring.some(constraint => constraint.sourceRange.start === member.frame.span.start &&
+        constraint.sourceRange.end <= predecessor.span.start))
+      (fronted ??= new Map()).set(member.frame, predecessor);
     const days = Array.from(new Set(recurring.reduce<NonNullable<HpsgScheduleFeature["dayOfWeek"]>>(
       (values, constraint) => values.concat(constraint.value.dayOfWeek ?? []), [])));
     const ranges = recurring.map(constraint => constraint.sourceRange);
@@ -4459,7 +4464,7 @@ function selectedWithholdingCalendar(
     adjunct = mergeClinicalAdjunct(adjunct, value);
     if (!adjunct) return undefined;
   }
-  return { adjunct, frames };
+  return { adjunct, frames, fronted };
 }
 
 /** A direct Object can complete an independent directive without
@@ -6573,7 +6578,8 @@ function withholdingOccurrence(frame: AdviceFrame, attachment: HpsgInstructionFe
 function applySelectedWithholdingUpdate(
   selectedWithholding: readonly AdviceFrame[],
   instructionActions: HpsgSynsem["valence"]["instructionActions"],
-  rows: HpsgSynsem["valence"]["instructions"]
+  rows: HpsgSynsem["valence"]["instructions"],
+  frontedCalendar?: ReadonlyMap<AdviceFrame, AdviceFrame>
 ): {
   actions: HpsgSynsem["valence"]["instructionActions"];
   instructions: HpsgSynsem["valence"]["instructions"];
@@ -6594,12 +6600,21 @@ function applySelectedWithholdingUpdate(
     const currentFrames = frames ?? row.frames;
     // The selected constructor, not a repeated text search, owns this row's
     // complete occurrence. Retain independent translations, coding and evidence.
+    const current = currentFrames[0], original = row.frames[0];
+    const predecessor = frontedCalendar?.get(current);
+    // A selected Calendar may have refined the Action before the existing
+    // instruction row arrives. Keep the row attached to that exact occurrence,
+    // not to the shorter pre-Calendar wording of its construction predecessor.
+    const existingText = row.text === original.sourceText && original.sourceText === current.sourceText ||
+      predecessor?.sourceText !== undefined && row.text === predecessor.sourceText;
     const completeSelectedRow = row.frames.length === 1 && row.evidence === undefined &&
-      !row.coding && !row.i18n && selectedOccurrences.current(row.frames[0]) === currentFrames[0] &&
-      row.text === row.frames[0].sourceText && row.text === currentFrames[0].sourceText;
+      !row.coding && !row.i18n && selectedOccurrences.current(original) === current &&
+      current.sourceText !== undefined && existingText;
     if (frames || completeSelectedRow) (selectedRows ??= rows.slice())[index] = {
       ...row, frames: currentFrames,
-      ...(completeSelectedRow ? withholdingOccurrence(currentFrames[0], row.attachment) : {})
+      ...(completeSelectedRow ? {
+        text: currentFrames[0].sourceText, ...withholdingOccurrence(currentFrames[0], row.attachment)
+      } : {})
     };
   }
   if (selectedRows) instructions = selectedRows;
@@ -7774,7 +7789,7 @@ function unifyClinicalAdjunctsAndCoordination(
     ? [...scopedWithholding ?? [], ...conflictFrame ? [conflictFrame] : [], ...adviceWithholding ?? []]
     : scopedWithholding;
   if (selectedWithholding?.length) {
-    const updated = applySelectedWithholdingUpdate(selectedWithholding, instructionActions, instructions);
+    const updated = applySelectedWithholdingUpdate(selectedWithholding, instructionActions, instructions, calendarWithholding?.fronted);
     instructionActions = updated.actions;
     instructions = updated.instructions;
   }

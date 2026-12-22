@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { calculateTotalUnits, FhirPeriodUnit, importCanonicalCourse, nextDueDosesDetailed, parseSig, toFhirR5Dosages } from "../src";
+import { calculateTotalUnits, FhirPeriodUnit, getMedicationInstructionAction, importCanonicalCourse, nextDueDosesDetailed, parseSig, toFhirR5Dosages } from "../src";
 
 const from = "2027-01-04T00:00:00Z";
 const query = { orderedAt: from, from, timeZone: "UTC", limit: 60,
@@ -52,5 +52,60 @@ it("does not consume a standing dose as the physical object of a clocked bottle 
     expect(doses.every(dose => dose.amounts?.[0].quantity?.value === 1 && !dose.conditionTarget)).toBe(true);
     expect(nextDueDosesDetailed(view, query).map(a => new Date(a.time).toISOString())).toContain("2027-01-08T21:00:00.000Z");
     expect(calculateTotalUnits({ ...query, dosage: view })).toMatchObject({ totalUnits: 14, unit: "tab" });
+  }
+});
+
+it.each([true, false])("keeps each selected weekday and omission on its original standing amount (fronted=%s)", fronted => {
+  const source = rows.map(({ amount, weekday }) =>
+    "Take " + amount + " tablets at 08:00 and 20:00 every day. " +
+    (fronted ? "On " + weekday + "s omit the 20:00 dose" : "Do not take the evening tablet on " + weekday + "s"))
+    .join(". ") + (fronted ? "." : "");
+  const parsed = parseSig(source, { locale: "en" });
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const view of persistence(parsed)) {
+    const all = importCanonicalCourse(view).stages[0].administrations;
+    expect(all.length).toBe(rows.length * 2);
+    const due = nextDueDosesDetailed(view, query);
+    for (const { amount, omitted, weekday } of rows) {
+      const local = all.filter(row => row.amounts?.[0]?.quantity?.value === amount);
+      expect(local.map(row => row.schedule?.recurrence?.clocks)).toEqual([["08:00:00"], ["20:00:00"]]);
+      const actions = local[1].syntax?.instructionGraph?.actions ?? [];
+      expect(actions.map(action => action.sourceText)).toEqual([
+        fronted ? "On " + weekday + "s omit the 20:00 dose" : "Do not take the evening tablet on " + weekday + "s"
+      ]);
+      expect(local[0].syntax?.instructionGraph?.actions ?? []).toEqual([]);
+      const times = due.filter(dose => dose.administration.amounts?.[0].quantity?.value === amount)
+        .map(dose => new Date(dose.time).toISOString()).filter(time => time < "2027-01-11");
+      expect(times).toHaveLength(13);
+      expect(times).toContain(omitted + "T08:00:00.000Z");
+      expect(times).not.toContain(omitted + "T20:00:00.000Z");
+    }
+    expect(calculateTotalUnits({ ...query, dosage: view })).toMatchObject({ totalUnits: 130, unit: "tab" });
+  }
+});
+
+it("does not adopt an unmatched absolute-clock omission as a nearby evening clock", () => {
+  const parsed = parseSig("Take 1 tablet at 08:00 and 20:00 every day. On Sundays omit the 21:00 dose.");
+  for (const view of persistence(parsed)) {
+    const due = nextDueDosesDetailed(view, query);
+    expect(due.map(dose => new Date(dose.time).toISOString())).toContain("2027-01-10T20:00:00.000Z");
+    expect(calculateTotalUnits({ ...query, dosage: view })).toMatchObject({ totalUnits: 14, unit: "tab" });
+  }
+});
+
+it.each([true, false])("uses the registered medication target and not a physical action named the same way (%s)", withhold => {
+  const hold = getMedicationInstructionAction("hold")!;
+  const source = "Take 1 tablet at 08:00 and 20:00 every day. On Sundays suspendx the 20:00 dose.";
+  const parsed = parseSig(source, { locale: "en", instructionActionMap: {
+    suspendx: { ...hold, code: "clinic-suspend-x", display: "Suspendx",
+      semanticClass: withhold ? "withhold-administration" : "retain",
+      argumentParserConfig: { ...hold.argumentParserConfig, medicationConditionEffect: withhold ? "withhold" : undefined } }
+  } });
+  if (withhold) expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const view of persistence(parsed)) {
+    const sunday = nextDueDosesDetailed(view, query).map(dose => new Date(dose.time).toISOString())
+      .filter(time => time.startsWith("2027-01-10")).map(time => time.slice(11, 16));
+    expect(sunday).toEqual(withhold ? ["08:00"] : ["08:00", "20:00"]);
+    expect(calculateTotalUnits({ ...query, dosage: view })).toMatchObject({ totalUnits: withhold ? 13 : 14, unit: "tab" });
   }
 });

@@ -1,4 +1,5 @@
 import { selectedActionOrigin } from "../action-origin";
+import { equalStructuredValues } from "../stable-structure";
 import { AdviceArgumentRole, AdvicePolarity, type AdviceArgument, type AdviceFrame, type TextRange } from "../types";
 import { conditionInputCoverage, type HpsgConditionInput } from "./condition-input";
 import { SourceCursor, type SourceToken, type SourceVector } from "./source-history";
@@ -37,6 +38,16 @@ export function selectsWithholdingTime(
     }
   }
   return false;
+}
+
+/** Lexical and completed carriers can advertise the same selected target
+ * before or after its exact nominal tokens bind. A different authored
+ * Action, argument, role or pending target remains a distinct candidate. */
+export function sameWithholdingSource(left: HpsgInstructionWithholdingDaughter | undefined,
+  right: HpsgInstructionWithholdingDaughter | undefined): boolean {
+  return left === right || !!left && !!right &&
+    selectedActionOrigin(left.frame) === selectedActionOrigin(right.frame) &&
+    equalStructuredValues(left, right);
 }
 
 /** An explicit negative Method can emit its own empty target without

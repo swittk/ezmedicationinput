@@ -51,7 +51,7 @@ import { procedureSequenceConstraint, procedureSequenceMarkerConstraint, type Pr
 import { referencedContinuationProduct } from "./reference-continuation";
 import { SignedTimeScopeRole, RepeatMarker, RepeatAnchor, RepeatModifier, positionedRepeatAmountUnit, guardedDirectiveDomains, postposedConditionDomains, independentActionConstraint, markedIndependentActionConstraint, implicitThenConstraint, scalarScopeConstraint, signedLocalAdjunctOperand, completeExplicitProhibition, signedClockArgumentOwner, signedLocalCadenceSource, closedSignedSequenceRoles, type MarkedIndependentActionConstraint, independentActionProduction } from "./guarded-directive-domains";
 import { completeSelectedActivityCover, directiveDomains, measuredProcedurePair, selectedDirectiveDomains, selectedSiteRepeat } from "./directive-domains";
-import { displacedTime, calendarPositions, calendarPositionAt, positionTimeAt, governedWeekdayOperand, listedWeekdayAdministrations, calendarPositionDomains, calendarPositionRoot, composeCalendarPositions } from "./calendar-position-domains";
+import { displacedTime, calendarPositions, calendarPositionAt, positionTimeAt, governedWeekdays, governedWeekdayOperand, listedWeekdayAdministrations, calendarPositionDomains, calendarPositionRoot, composeCalendarPositions } from "./calendar-position-domains";
 import { ownsSealedIndication } from "./sealed-indication";
 import { conditionalDirectives } from "./conditional-directives";
 import type { CanonicalInstructionCondition, FhirDayOfWeek, PrnReasonLookupRequest } from "../types";
@@ -155,7 +155,7 @@ import { TokenWordClass } from "../lexer/meaning";
 import { LexKind } from "../lexer/token-types";
 import { isSentenceBoundaryChar } from "../lexer/surface";
 import { containingRanges, exactSourceTokenIndex } from "./source-ranges";
-import { emptyNegativeWithholding, WithholdingSources } from "./withholding-source";
+import { sameWithholdingSource, emptyNegativeWithholding, WithholdingSources } from "./withholding-source";
 import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
 import { type AdviceArgument, AdviceArgumentRole, AdviceForce, type AdviceFrame, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, type TextRange } from "../types";
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
@@ -15866,7 +15866,8 @@ function groundedSentenceRegion(
         for (const target of valence.instructionWithholding) {
           // The closed guard on this member already bound this exact
           // signed lexical target. An unbound or distinct warning is exterior.
-          if (witnessedLocal && (target === complete?.boundHold || complete?.boundClockHold?.has(target))) continue;
+          if (witnessedLocal && (sameWithholdingSource(target, complete?.boundHold) ||
+              complete?.boundClockHold?.has(target))) continue;
           const alternative = witnessedLocal && complete?.alternative?.scope;
           if (alternative && !target.requiresNegation && !target.adviceOnly && !Object.keys(target.target).length &&
               alternative.targetStart <= target.frame.span.start && target.frame.span.end <= alternative.targetEnd &&
@@ -17212,6 +17213,25 @@ function selectedWindowCalendarDaughter(owner: HpsgSign, slot: ScheduleSlot): bo
     slot.sourceRange.start <= argument.span.start && argument.span.end === slot.sourceRange.end);
 }
 
+/** Nominate only an original medication position, never transferable
+ * physical-object advice. The actual registered Calendar join owns the
+ * day, which can be selected on either side of this completed noun. */
+function selectedStandingNominalHold(sign: HpsgSign): WithholdingTargetSource | undefined {
+  const {instructionActions: actions, instructionWithholding: holds} = sign.synsem.valence;
+  const action = actions?.length === 1 ? actions[0] : undefined;
+  const hold = holds?.length === 1 ? holds[0] : undefined, target = hold?.target;
+  if (!hold || !action || !target || action.modality || hold.adviceOnly || hold.requiresNegation ||
+      target.members?.length || target.hasUnconsumedSource || target.incompleteClockWindow ||
+      selectedActionOrigin(hold.frame) !== selectedActionOrigin(action) ||
+      !(action.predicate.semanticClass === "withhold-administration" && !action.polarity ||
+        action.predicate.semanticClass === "administration" && action.polarity === AdvicePolarity.Negate) ||
+      !(target.timeOfDay?.length === 1 || target.clockRanges?.length === 1 && target.when?.length)) return;
+  const object = action.args[0];
+  if (!object || object.role !== AdviceArgumentRole.Object ||
+      object.span?.end !== sign.tokens[sign.tokens.length - 1]?.sourceEnd) return;
+  return hold;
+}
+
 function localStandingWindow(context: HpsgClauseContext, starts: LexicalBoundaries, start: number,
   marker: HpsgSign, end: number): HpsgSign | undefined {
   const method = sole(starts[start], s => s.type === "method-sign");
@@ -17225,50 +17245,58 @@ function localStandingWindow(context: HpsgClauseContext, starts: LexicalBoundari
       host.synsem.cont.utterance || host.synsem.cont.clinicalAdjunct || !selectedDirectiveClosure(host).closed ||
       host.consumedTokenIndices.length !== marker.span.start - start) return;
   let proof: HpsgSign | undefined;
+  function receive(warning: HpsgSign, selection: WithholdingTargetSource, calendar: HpsgSign,
+    fronted: boolean): boolean {
+    const days = calendar.synsem.head.schedule?.dayOfWeek;
+    if (!days?.length) return true;
+    const local = fronted ? registeredNativeDaughter(UNIFY_ADJACENT, context, calendar, warning)
+      : registeredNativeDaughter(UNIFY_ADJACENT, context, warning, calendar);
+    const marked = local && registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, marker, local);
+    const result = marked && registeredNativeDaughter(UTTERANCE_RULE, context, host!, marked);
+    const members = result?.synsem.cont.utterance?.members;
+    if (!result || members?.length !== 2 || result.span.start !== start || result.span.end !== end ||
+        result.consumedTokenIndices.length !== end - start) return true;
+    const actualWarning = selectedActionOrigin(selection.frame);
+    const calendarRange = { start: calendar.tokens[0].sourceStart, end: calendar.tokens[calendar.tokens.length - 1].sourceEnd };
+    let restricted = 0;
+    for (let i = 0; i < members.length; i++) {
+      const value = members[i].synsem, chosen = value.head.schedule?.timeOfDay;
+      const exclusion = value.cont.clinicalAdjunct?.excludedWeekdays;
+      if (chosen?.length !== 1 || chosen[0] !== clocks![i] || value.head.dose?.actionBinding?.argument !== amount!.argument) return true;
+      if (!exclusion?.length) continue;
+      if (!equalStructuredValues(exclusion, days) || !value.valence.instructionActions?.some(a =>
+            selectedActionOrigin(a) === actualWarning) || !value.valence.temporal?.constraints?.some(c =>
+            c.owner && selectedActionOrigin(c.owner) === actualWarning &&
+            equalStructuredValues(c.sourceRange, calendarRange) &&
+            equalStructuredValues(c.value.dayOfWeek, days))) return true;
+      restricted++;
+    }
+    if (restricted !== 1 || !groundedSentenceRegion(context, starts, start, end, true, true, true, true,
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+      { sign: result, receives: selectedLocalConnectives(result), boundHold: selection })) return true;
+    if (proof && !equalSynsemMeaning(proof.synsem, result.synsem)) return false;
+    if (!proof || proof.score < result.score) proof = result;
+    return true;
+  }
   for (const { sign: warning } of starts[marker.span.end] ?? []) {
     const slots = warning?.selectedScheduleDaughters;
     const slot = slots?.length === 1 ? slots[0] : undefined;
-    if (!warning || !slot || slot.span.end !== end || !selectedWindowCalendarDaughter(warning, slot)) continue;
-    const selection = warning.synsem.valence.instructionWithholding![0];
-    for (const { sign: governor } of starts[slot.span.start] ?? []) {
-      if (!governor || governor.span.end >= end) continue;
-      const relation = governor.synsem.cont.eventSyntax;
-      const rule = relation?.kind === "head" ? EVENT_CONSTITUENT_PHRASE_RULE :
-        governor.type === "connector-sign" ? UNIFY_ADJACENT : undefined;
-      if (!rule) continue;
-      for (const { sign: day } of starts[governor.span.end] ?? []) {
-        if (!day || day.span.end !== end || !day.synsem.head.schedule?.dayOfWeek?.length) continue;
-        const calendar = registeredNativeDaughter(rule, context, governor, day);
-        const days = calendar?.synsem.head.schedule?.dayOfWeek;
-        if (!calendar || !days?.length || !equalStructuredValues(calendar.consumedTokenIndices, slot.tokenIndices)) continue;
-        const local = registeredNativeDaughter(UNIFY_ADJACENT, context, warning, calendar);
-        const marked = local && registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, marker, local);
-        const result = marked && registeredNativeDaughter(UTTERANCE_RULE, context, host, marked);
-        const members = result?.synsem.cont.utterance?.members;
-        if (!result || members?.length !== 2 || result.span.start !== start || result.span.end !== end ||
-            result.consumedTokenIndices.length !== end - start) continue;
-        const actualWarning = selectedActionOrigin(selection.frame);
-        let restricted = 0, aligned = true;
-        for (let i = 0; i < members.length; i++) {
-          const s = members[i].synsem, chosen = s.head.schedule?.timeOfDay;
-          const exclusion = s.cont.clinicalAdjunct?.excludedWeekdays;
-          if (chosen?.length !== 1 || chosen[0] !== clocks[i] || s.head.dose?.actionBinding?.argument !== amount.argument) aligned = false;
-          if (exclusion?.length) {
-            if (!equalStructuredValues(exclusion, days) || !s.valence.instructionActions?.some(a =>
-                  selectedActionOrigin(a) === actualWarning) || !s.valence.temporal?.constraints?.some(c =>
-                  c.owner && selectedActionOrigin(c.owner) === actualWarning &&
-                  equalStructuredValues(c.sourceRange, slot.sourceRange) &&
-                  equalStructuredValues(c.value.dayOfWeek, days))) aligned = false;
-            restricted++;
-          }
-        }
-        if (!aligned || restricted !== 1 || !groundedSentenceRegion(context, starts, start, end, true, true, true, true,
-          undefined, undefined, undefined, undefined, undefined, undefined, undefined,
-          { sign: result, receives: selectedLocalConnectives(result), boundHold: selection })) continue;
-        if (proof && !equalSynsemMeaning(proof.synsem, result.synsem)) return;
-        if (!proof || proof.score < result.score) proof = result;
-      }
-    }
+    if (!warning || !slot || slot.span.end !== end || slot.span.start !== warning.span.end) continue;
+    const selection = selectedWindowCalendarDaughter(warning, slot) ? warning.synsem.valence.instructionWithholding![0] :
+      selectedStandingNominalHold(warning);
+    if (!selection) continue;
+    const calendar = governedWeekdayOperand(context, starts, slot.span.start, end, UNIFY_ADJACENT);
+    if (calendar && equalStructuredValues(calendar.consumedTokenIndices, slot.tokenIndices) &&
+        !receive(warning, selection, calendar, false)) return;
+  }
+  // The same registered Day constituent can close before its Action.
+  // Use its actual end to ask only for the immediately following owner.
+  const fronted = governedWeekdays(starts, marker.span.end, end - 1);
+  const calendar = fronted && governedWeekdayOperand(context, starts, marker.span.end, fronted.last, UNIFY_ADJACENT);
+  if (calendar) for (const { sign: warning } of starts[calendar.span.end] ?? []) {
+    if (!warning || warning.span.end !== end || warning.selectedScheduleDaughters?.length) continue;
+    const selection = selectedStandingNominalHold(warning);
+    if (selection && !receive(warning, selection, calendar, true)) return;
   }
   return proof;
 }
@@ -20120,7 +20148,7 @@ function measuredRestrictionScopes(context: HpsgClauseContext, starts: LexicalBo
     let selected: WithholdingTargetSource | undefined;
     const entries = !start ? first : entrances?.get(start) ?? measuredRestrictionEntrances(context, starts, start);
     visitMeasuredRestrictionScope(context, starts, entries, end, adjacent, (sign, hold) => {
-      if (local && (selected !== hold || !equalSynsemMeaning(local.synsem, sign.synsem))) conflict = true;
+      if (local && (!sameWithholdingSource(selected, hold) || !equalSynsemMeaning(local.synsem, sign.synsem))) conflict = true;
       else if (!local || sign.score > local.score) { local = sign; selected = hold; }
     });
     let plain = false;
