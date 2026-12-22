@@ -4849,12 +4849,14 @@ function localProcedureActivity(sign: HpsgSign, context?: HpsgClauseContext): Sc
     0, owned, true, sign.tokens.length, false);
   const arguments_ = event.daughters.length === 1 ? event.arguments : undefined;
   const argument = arguments_?.length === 1 ? arguments_[0] : undefined;
-  // A registered activity noun can also start a longer measured Action.
-  // Keep that Action open rather than donating only its head to a material.
+  // The original Activity head may still own an argument beyond this
+  // Event's source. Do not donate bare medication use from a longer
+  // Action merely because the selected argument is unmeasured.
   const openNominal = context && argument?.span && argument.role === AdviceArgumentRole.Activity &&
     framesStartingAt(context, argument.span.start).some(frame => frame.args.some(arg =>
-      arg.span && arg.span.end > event.source.end && !!arg.quantity));
-  const preparationActivity = argument?.role === AdviceArgumentRole.Activity && argument.relation === AdviceRelation.Before &&
+      arg.span && arg.span.end > event.source.end && (!!arg.quantity || isPreparedProductUse(argument))));
+  const preparationActivity = argument?.role === AdviceArgumentRole.Activity &&
+    (argument.relation === AdviceRelation.Before || argument.relation === AdviceRelation.After) &&
     isPreparedProductUse(argument) && !openNominal
     ? "operand" as const : undefined;
   const postposedMedicationAdvice = arguments_?.some(value => value.role === AdviceArgumentRole.Activity &&
@@ -10845,11 +10847,11 @@ function localConsumptionCandidate(context: HpsgClauseContext, at: number): bool
   return heads.some(sign => {
     const syntax = sign.synsem.cont.eventSyntax;
     return syntax?.kind === "head" && syntax.heads.length === 1 &&
-      syntax.heads[0].relation === AdviceRelation.Before;
+      (syntax.heads[0].relation === AdviceRelation.Before || syntax.heads[0].relation === AdviceRelation.After);
   });
 }
 
-function localPreparationActivityOwner(sign: HpsgSign, context: HpsgClauseContext | undefined,
+export function localPreparationActivityOwner(sign: HpsgSign, context: HpsgClauseContext | undefined,
   existing?: ScalarUnificationConstraint): ScalarUnificationConstraint | undefined {
   const { head, valence, cont } = sign.synsem, frame = valence.instructionActions?.[0];
   if (!frame || valence.instructionActions?.length !== 1 || frame.predicate.semanticClass !== "prepare" ||
@@ -10859,7 +10861,7 @@ function localPreparationActivityOwner(sign: HpsgSign, context: HpsgClauseContex
       frame.span.start !== sign.tokens[0].sourceStart || frame.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd)
     return;
   const final = frame.args.find(arg => (arg.role === AdviceArgumentRole.Material || arg.role === AdviceArgumentRole.Substance) &&
-    (arg.relation === AdviceRelation.In || arg.relation === AdviceRelation.With) && arg.span?.end === frame.span.end);
+    (arg.relation === AdviceRelation.In || arg.relation === AdviceRelation.With || arg.relation === AdviceRelation.Without) && arg.span?.end === frame.span.end);
   const dose = head.dose?.actionBinding;
   if (!final || head.dose && (!dose?.preparation || dose.administration || dose.frame !== frame)) return;
   if (!localConsumptionCandidate(context, sign.span.end)) return;

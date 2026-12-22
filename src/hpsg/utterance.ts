@@ -25,7 +25,7 @@ import type { ProcedureAtomConstraint, ProcedureMethodConstraint } from "./proce
 import { completedProcedureScope, type ProcedureSequenceConstraint, type ProcedureSequenceMarkerConstraint } from "./procedure-sequence-domains";
 import type { IndependentActionSource, NativeUnificationSource } from "./unification";
 import { orderedRightOperands } from "./selected-operands";
-import { closedSignedSequencePair, ownsOpenMeasuredAmount, ownsPriorAmountComplement, closedAuthoredAdministrationAdjunct, detachedInstructionSource, isDetachedInstructionRole, type DetachedInstructionRole, ownsAdministrationNote, boundProcedureAdvice, mannerBeforeSelectedSite, inheritsLocalProcedureScope, independentScopeOperand, timedFollowUp, procedureSequenceHead, hasSelectedQualifiedProduct, markedScheduleObservation, RepeatFields, guardedSequenceAdvice, directCourseResultRange, closedLiteralActionObject, closedInstructionEvent, closedProcedureActionObservation, selectedProcedureStep, closedSelectedProcedureSite, independentActionConstraint, ownedCadenceCourseOperand, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, measuredFollowUpAction, materialActivityAnchor, selectedMaterialActivityAnchor, siteRepeatChoiceObservation, measuredPreparationRecipient, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, type PreparedUnificationInput, scalarActivityTime, scalarAuthoredEventTime, scalarAuthoredEvent, scalarScopeConstraint, localScalarActionBinding, ownsPredicateNumericOperand, selectedWithholdingFollowUpGroup, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, localCalendarExclusion } from "./guarded-directive-domains";
+import { closedSignedSequencePair, ownsOpenMeasuredAmount, ownsPriorAmountComplement, closedAuthoredAdministrationAdjunct, detachedInstructionSource, isDetachedInstructionRole, type DetachedInstructionRole, ownsAdministrationNote, boundProcedureAdvice, mannerBeforeSelectedSite, inheritsLocalProcedureScope, independentScopeOperand, timedFollowUp, procedureSequenceHead, hasSelectedQualifiedProduct, markedScheduleObservation, RepeatFields, guardedSequenceAdvice, directCourseResultRange, closedLiteralActionObject, closedInstructionEvent, closedProcedureActionObservation, selectedProcedureStep, closedSelectedProcedureSite, independentActionConstraint, ownedCadenceCourseOperand, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, measuredFollowUpAction, materialActivityAnchor, selectedMaterialActivityAnchor, siteRepeatChoiceObservation, measuredPreparationRecipient, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, type PreparedUnificationInput, scalarActivityTime, scalarAuthoredEventTime, scalarAuthoredEvent, scalarScopeConstraint, localPreparationActivityOwner, localScalarActionBinding, ownsPredicateNumericOperand, selectedWithholdingFollowUpGroup, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, localCalendarExclusion } from "./guarded-directive-domains";
 import { JoinedVector, SourceCursor, sourceLast, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } from "./evidence-history";
@@ -26409,6 +26409,7 @@ function projectIndependentActions(context: HpsgClauseContext, input: HpsgActive
   }
   if ((scalar.kind === "scalar-unification" || scalar.kind === "guarded-scalar") &&
       (scalar.signedAlternative === "closed-action" || scalar.independentLimit ||
+       scalar.localProcedureActivity === "bound" && !!scalar.localProcedureAnchor ||
        scalar.kind === "scalar-unification" && scalar.nestedAdministration?.selectedManner ||
        scalar.directiveCoordination === "marked-ancillary" && scalar.independentAdvice && scalar.members === 1))
     return projectScalarReceiving(context, scalar, undefined, start);
@@ -31289,8 +31290,11 @@ function currentScalarSource(sign: HpsgSign, context?: HpsgClauseContext): Utter
     !sign.synsem.head.dose.actionBinding.administration && preparedTransferConstraint(sign);
   const markedSource = markedScheduleObservation(sign, context);
   const marked = markedSource || sign.type === "utterance-adjunct-phrase" && sign.construction?.rightType === "schedule-sign";
+  const scalarScope = !marked && scalarScopeConstraint(sign, context?.options, context);
+  const preparedActivity = (!scalarScope || scalarScope.kind === "scalar-unification") &&
+    localPreparationActivityOwner(sign, context, scalarScope || undefined);
   const source = marked ? markedSource : preparation && preparedScalarUnificationConstraint(preparation) ||
-    (scalarScopeConstraint(sign, context?.options, context) ??
+    (preparedActivity || scalarScope ||
       (!independentActionConstraint(sign) ? selectedMaterialActivityAnchor(sign) : undefined));
   if (source?.kind === "scope-predicate") return { stage: "scope-predicate", source, receiving: scalarScopeReceivingRead(sign) };
   if (source?.kind === "scalar-unification" && source.amountOwner?.indicatedAmount)

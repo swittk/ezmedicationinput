@@ -245,7 +245,7 @@ export function selectedInstructionOnlyCare(sign: HpsgSign): AdviceFrame | undef
   const actions = valence.instructionActions, frame = actions?.[0], directive = valence.instructionDirectives?.[0];
   if (!frame || actions?.length !== 1 || valence.instructionDirectives?.length !== 1 ||
       !directive || directive.frame !== frame || directive.dependent || directive.activityForm === "nonfinite" ||
-      frame.force !== AdviceForce.Sequence || frame.predicate.semanticClass !== "cleanse" || frame.polarity || frame.modality ||
+      frame.force !== AdviceForce.Sequence || frame.polarity || frame.modality ||
       head.dose || head.route || valence.prn || valence.instructionReferences?.length ||
       valence.instructionCondition || valence.instructionConditionAntecedents?.length ||
       cont.utterance || cont.guard || cont.clinicalAdjunct || sign.warnings?.length ||
@@ -262,6 +262,17 @@ export function selectedInstructionOnlyCare(sign: HpsgSign): AdviceFrame | undef
       if (key !== "activityTiming" && key !== "sourceRanges" && key !== "attachmentClass") return;
   }
   const occurrences = selectedActionOccurrences(actions);
+  // A registered complete local Activity is a positive procedure-only
+  // receipt, not a new medicinal occurrence. The original independent
+  // closure proves the other local arguments; nested measured medicine
+  // and any actual Amount remain outside this unmeasured publication.
+  if (closedIndependentProcedure(sign) && !frame.args.some(arg => arg.role === AdviceArgumentRole.Amount) &&
+      cont.eventSelections?.some(event => event.owner && occurrences.current(event.owner) === frame &&
+        event.representation === "instruction" && !event.administration && !event.inheritedAdministration &&
+        !event.condition && !event.daughters.some(daughter => daughter.unresolved || daughter.nominal.actionSynsem?.head.dose) &&
+        event.arguments?.some(arg => frame.args.indexOf(arg) >= 0 && arg.role === AdviceArgumentRole.Activity &&
+          (arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After)))) return frame;
+  if (frame.predicate.semanticClass !== "cleanse") return;
   let fluid = false, use = false;
   for (const argument of frame.args) {
     if (argument.quantity) return;
@@ -509,9 +520,15 @@ export function closedIndependentProcedure(sign: HpsgSign, independent?: HpsgCla
   if (frame.force !== AdviceForce.Sequence || frame.polarity || frame.modality ||
       frame.span.start !== sign.tokens[offset]?.sourceStart) return false;
   const end = sign.tokens[sign.tokens.length - 1].sourceEnd;
-  if (frame.span.end !== end) return !sign.warnings?.length &&
+  // A registered terminal Utterance closure consumes its connector without
+  // extending the selected Action's own authored extent. Its original
+  // local argument ownership remains the independent closure proof.
+  const terminalClosure = sign.construction?.operation === "compose-utterance" &&
+    sign.construction.rightType === "connector-sign" &&
+    frame.span.end === sign.tokens[sign.tokens.length - 2]?.sourceEnd;
+  if (frame.span.end !== end && !terminalClosure) return !sign.warnings?.length &&
     sign.consumedTokenIndices.length === sign.span.end - sign.span.start && independentNestedProcedureEvent(sign.synsem)?.source.end === end;
-  let activity = false, material = false, amountClosed = false;
+  let activity = false, material = false, scopedMaterial = false, amountClosed = false;
   const arguments_ = new Set(frame.args);
   for (const event of cont.eventSelections) {
     if (event.owner !== frame || event.representation !== "instruction") continue;
@@ -519,25 +536,30 @@ export function closedIndependentProcedure(sign: HpsgSign, independent?: HpsgCla
       if (!arguments_.has(arg)) continue;
       if (arg.role === AdviceArgumentRole.Activity &&
           (arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After)) activity = true;
-      if ((arg.role === AdviceArgumentRole.Material || arg.role === AdviceArgumentRole.Substance) &&
-          arg.relation === AdviceRelation.With) {
-        material = true;
-        if (localAmount?.frame === frame && argumentContainsAmountOccurrence(arg, localAmount.argument))
-          amountClosed = true;
+      if ((arg.role === AdviceArgumentRole.Material || arg.role === AdviceArgumentRole.Substance) && arg.relation) {
+        // Local procedure closure observes the original selected material,
+        // independent of accompaniment, location or exclusion. Only the
+        // existing With equation can discharge a physical Amount.
+        scopedMaterial = true;
+        if (arg.relation === AdviceRelation.With) {
+          material = true;
+          if (localAmount?.frame === frame && argumentContainsAmountOccurrence(arg, localAmount.argument))
+            amountClosed = true;
+        }
       }
     }
   }
   // A quantity and its own material can be one selected lexical complement.
   // The next actual Activity is separate and closes on that same finite head.
-  const origin = selectedActionOrigin(frame), lexical = origin.args[0];
-  // An unmeasured lexical Substance (rather than a separate With Event)
-  // keeps the same original argument when its finite Action receives Activity.
-  const lexicalMaterial = !head.dose && origin.args.length === 1 && frame.args.length === 2 &&
-    frame.args[0] === lexical && lexical.role === AdviceArgumentRole.Substance &&
-    lexical.relation === AdviceRelation.With && !!lexical.conceptId && !lexical.quantity &&
-    !lexical.medicationReferenceI18n && !lexical.administrationSiteReference &&
-    lexical.span?.end === origin.span.end && lexical.span.start >= origin.span.start &&
-    !!selectedLexicalActionDefinition(origin)?.procedural;
+  const origin = selectedActionOrigin(frame);
+  // The lexical material may not have a separately published Event row.
+  // It is still the original argument on this exact closed procedure.
+  const lexicalMaterial = !head.dose && !!selectedLexicalActionDefinition(origin)?.procedural &&
+    origin.args.some(arg => arguments_.has(arg) && !!arg.relation && !!arg.span &&
+      arg.span.end === origin.span.end && arg.span.start >= origin.span.start &&
+      (arg.role === AdviceArgumentRole.Material || arg.role === AdviceArgumentRole.Substance) &&
+      !arg.quantity && !arg.medicationReferenceI18n && !arg.administrationSiteReference &&
+      selectedActionAttachment(frame, undefined, head.method, arg) === "procedure");
   if (activity && !material && (selectedQualifiedMaterialEnd(frame) === origin.span.end || lexicalMaterial) &&
       valence.instructionDirectives?.length === 1 && valence.instructionDirectives[0].frame === frame &&
       !valence.instructionDirectives[0].dependent && valence.instructionDirectives[0].activityForm !== "nonfinite" &&
@@ -548,7 +570,7 @@ export function closedIndependentProcedure(sign: HpsgSign, independent?: HpsgCla
         !localAmount.administration && localAmount.frame === frame && theme?.role === AdviceArgumentRole.Theme &&
         arguments_.has(theme) && theme.quantity?.value === head.dose.value && theme.quantity?.unit === head.dose.unit) return true;
   }
-  if (!head.dose && activity && material) return true;
+  if (!head.dose && activity && (material || scopedMaterial)) return true;
   // A selected local Site can close the same independent procedure as
   // material. Both arguments must belong to this exact finite Action.
   const ownSite = valence.site, directive = valence.instructionDirectives?.[0];

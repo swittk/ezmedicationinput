@@ -1863,7 +1863,13 @@ describe("orthogonal material and clinical event valence survives strict FHIR", 
     { source: "Mix powder with water",
       verb: "mix", material: "with", event: undefined, entailed: false },
     { source: "Mix powder without water before taking",
-      verb: "mix", material: "without", event: "before", entailed: false }
+      verb: "mix", material: "without", event: "before", entailed: false },
+    { source: "Mix powder without water after taking",
+      verb: "mix", material: "without", event: "after", entailed: false },
+    { source: "Dissolve tablet in water after taking",
+      verb: "dissolve", material: "in", event: "after", entailed: false },
+    { source: "ผสมผงยากับน้ำหลังรับประทาน",
+      verb: "mix", material: "with", event: "after", entailed: false }
   ] as const;
   const code = "417995008";
   const specified = (dosage: FhirDosage): boolean =>
@@ -1901,6 +1907,63 @@ describe("orthogonal material and clinical event valence survives strict FHIR", 
       expect(specified(dosage)).toBe(entailed);
     }
     expect(strict[0].text).toBeTruthy();
+    if (event) for (const dosage of [parsed.fhirNext, strict, toDosageDetails(strict)]) {
+      const from = "2027-01-01T00:00:00Z";
+      expect(calculateTotalUnits({ dosage, from, orderedAt: from, timeZone: "UTC", durationValue: 2, durationUnit: "d" }).totalUnits).toBe(0);
+    }
+  });
+
+  it.each([
+    ["Mix powder with water before taking", "before", "with", false],
+    ["Mix powder with water after taking", "after", "with", true],
+    ["Mix powder without water before taking", "before", "without", true],
+    ["Mix powder without water after taking", "after", "without", false],
+    ["Dissolve tablet in water after taking", "after", "in", true],
+    ["ผสมผงยากับน้ำหลังรับประทาน", "after", "with", false]
+  ] as const)("keeps the material and its local Activity separate from the independently timed prescription: %s", (advice, relation, material, doseFirst) => {
+    const medication = "Take 2 tablets at 22:00";
+    const parsed = parseSig(doseFirst ? medication + "; " + advice : advice + "; " + medication);
+    const strict = toFhirR5Dosages(parsed.fhirNext);
+    const from = "2027-01-01T00:00:00Z";
+    const clock = { from, orderedAt: from, timeZone: "UTC", limit: 2 };
+    function verify(result: ReturnType<typeof parseSig>) {
+      const action = result.meta.canonical.clauses.flatMap(clause => clause.instructionGraph?.actions ?? [])
+        .find(frame => frame.predicate.lemma === "mix" || frame.predicate.lemma === "dissolve");
+      expect(action?.args.some(arg => arg.role === AdviceArgumentRole.Substance && arg.conceptId === "water" &&
+        (arg.relation ?? action.relation) === material)).toBe(true);
+      expect(action?.args.some(arg => arg.role === AdviceArgumentRole.Activity &&
+        arg.conceptId === "medication-administration" && arg.relation === relation)).toBe(true);
+      expect(nextDueDoses(result.fhirNext, clock).map(value => new Date(value).toISOString())).toEqual([
+        "2027-01-01T22:00:00.000Z", "2027-01-02T22:00:00.000Z"
+      ]);
+      expect(calculateTotalUnits({ dosage: result.fhirNext, ...clock, durationValue: 2, durationUnit: "d" }).totalUnits).toBe(4);
+    }
+    verify(parsed);
+    verify(fromFhir(toDosageDetails(strict)));
+    for (const dosage of [parsed.fhirNext, parsed.fhir, strict, toDosageDetails(strict)]) {
+      expect(calculateTotalUnits({ dosage, ...clock, durationValue: 2, durationUnit: "d" }).totalUnits).toBe(4);
+      for (const locale of ["en", "th"] as const) verify(parseSig(formatSig(dosage, "long", { locale, realizationMode: "normalized" })));
+    }
+  });
+
+  it("recognizes an independent unmeasured care Activity without inventing another medication", () => {
+    const parsed = parseSig("Wash hands before taking medication. Take 2 tablets at 22:00.");
+    const strict = toFhirR5Dosages(parsed.fhirNext);
+    const from = "2027-01-01T00:00:00Z";
+    for (const dosage of [parsed.fhirNext, parsed.fhir, strict, toDosageDetails(strict)]) {
+      expect(calculateTotalUnits({ dosage, from, orderedAt: from, timeZone: "UTC", durationValue: 2, durationUnit: "d" }).totalUnits).toBe(4);
+      expect(nextDueDoses(dosage, { from, orderedAt: from, timeZone: "UTC", limit: 2 }).map(value => new Date(value).toISOString())).toEqual([
+        "2027-01-01T22:00:00.000Z", "2027-01-02T22:00:00.000Z"
+      ]);
+    }
+  });
+
+  it("does not invent medication use from an incomplete longer Activity", () => {
+    const source = "Mix powder with water after taking blood pressure";
+    const parsed = parseSig(source);
+    expect(parsed.meta.canonical.clauses.flatMap(clause => clause.instructionGraph?.actions ?? [])
+      .some(frame => frame.args.some(arg => arg.conceptId === "medication-administration"))).toBe(false);
+    expect(parsed.fhirNext.renderedInstruction).toBe(source);
   });
 });
 
