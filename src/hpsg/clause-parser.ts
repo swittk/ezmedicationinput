@@ -20363,9 +20363,9 @@ function independentlyOwnedApplication(sign: HpsgSign): boolean {
     selectedDirectiveClosure(sign).closed;
 }
 
-/** An authored same-product conjunction can close a measured repeat
- * before its actual independent exterior. The register selects the
- * Site, Activity and inherited Amount; a period alone proves none. */
+/** An authored conjunction closes a Repeat with its own Site or Route
+ * and Activity before its independent exterior. Only the original join
+ * may inherit a measured Amount; an incompatible Route cannot. */
 function groundedMeasuredReapplication(context: HpsgClauseContext, starts: LexicalBoundaries,
   start: number, end: number): HpsgSign | undefined {
   const method = sole(starts[start], sign => sign.type === "method-sign" && !!sign.synsem.head.method?.applicationVerb);
@@ -20389,15 +20389,22 @@ function groundedMeasuredReapplication(context: HpsgClauseContext, starts: Lexic
   if (!operator || !repeated) return;
   const measure = witnessedSentenceAmount(context, method, amount, selectedActionOrigin(owner), false);
   const standing = measure && completeLocalSchedule(context, starts, measure, operator.span.start, true);
-  if (!standing?.synsem.valence.site?.coding || !standing.synsem.valence.temporal?.independentCadence ||
+  if (!standing?.synsem.valence.temporal?.independentCadence ||
       !standing.synsem.head.schedule?.period || standing.synsem.head.dose !== measure?.synsem.head.dose ||
       standing.synsem.valence.prn || standing.synsem.cont.clinicalAdjunct) return;
-  const site = sole(starts[repeated.span.end], sign => sign.type === "site-sign" && sign.span.end < end);
-  const located = site && registeredNativeDaughter(UNIFY_ADJACENT, context, repeated, site);
+  const nominal = sole(starts[repeated.span.end], sign => sign.span.end < end &&
+    (sign.type === "site-sign" && !!standing.synsem.valence.site?.coding ||
+     sign.type === "route-sign" && !!standing.synsem.head.route?.sourceRange));
+  const located = nominal && registeredNativeDaughter(UNIFY_ADJACENT, context, repeated, nominal);
   const action = located?.synsem.valence.instructionActions?.[0];
   const selectedSite = located?.synsem.valence.site;
-  if (!located || !action || !selectedSite?.coding || selectedSite.actionOwner !== action ||
-      located.synsem.head.dose || located.synsem.head.schedule) return;
+  const route = nominal?.type === "route-sign" ? nominal.synsem.head.route : undefined;
+  if (!nominal || !located || !action || located.synsem.head.dose || located.synsem.head.schedule ||
+      (route ? located.synsem.head.route?.code !== route.code ||
+        located.synsem.head.route?.sourceRange !== route.sourceRange ||
+        route.sourceRange?.start !== nominal.tokens[0].sourceStart ||
+        route.sourceRange?.end !== nominal.tokens[nominal.tokens.length - 1].sourceEnd :
+        !selectedSite?.coding || selectedSite.actionOwner !== action)) return;
   const duration = action.args.find(arg => arg.role === AdviceArgumentRole.Duration && !!arg.quantity)?.span;
   const activity = action.args.find(arg => arg.role === AdviceArgumentRole.Activity)?.span;
   if (!duration || !activity || action.span.end !== context.tokens[end - 1].sourceEnd) return;
@@ -20424,10 +20431,14 @@ function groundedMeasuredReapplication(context: HpsgClauseContext, starts: Lexic
         members[0].synsem !== standing.synsem) continue;
     const next = members[1].synsem, copied = next.head.dose?.actionBinding;
     const target = selectedSiteOwnerView(next.valence);
-    if (!target.site || !target.tail || !target.ownerAtTail || !selectedActionDescendsFrom(target.tail, head) ||
-        !equalStructuredValues({ ...target.site, actionOwner: selectedSite.actionOwner }, selectedSite) ||
-        !copied || copied.argument !== standing.synsem.head.dose?.actionBinding?.argument ||
-        copied.administration !== target.tail || next.head.schedule?.period ||
+    const owner = route ? next.cont.eventSelections?.[0]?.owner : target.tail;
+    if (!owner || !selectedActionDescendsFrom(owner, head) ||
+        (route ? !equalStructuredValues(next.head.route, located.synsem.head.route) :
+          !target.site || !target.ownerAtTail ||
+          !equalStructuredValues({ ...target.site, actionOwner: selectedSite?.actionOwner }, selectedSite)) ||
+        (route && route.code !== standing.synsem.head.route?.code ? !!next.head.dose :
+          !copied || copied.argument !== standing.synsem.head.dose?.actionBinding?.argument || copied.administration !== owner) ||
+        next.head.schedule?.period ||
         !equalStructuredValues(next.head.schedule?.activityTiming, selected.event.timing!.schedule.activityTiming)) continue;
     if (proof && !equalSynsemMeaning(proof.synsem, exact.synsem)) return;
     proof = exact;
