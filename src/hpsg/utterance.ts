@@ -18675,10 +18675,12 @@ function join(
   // final phase closure. Explicit counts retain their own domain.
   const replacement = sequential && separate && !additionEllipsis &&
     successor.synsem.cont.regimenAdjustment === "replace-target" &&
-    successor.synsem.head.schedule?.timeOfDay?.some(clock =>
-      predecessor.synsem.head.schedule?.timeOfDay?.some(value => value === clock) &&
-      predecessor.synsem.valence.temporal?.clocks?.some(daughter =>
-        daughter.selectedScope === "administration" && daughter.values.indexOf(clock) >= 0));
+    successor.synsem.head.schedule?.timeOfDay?.some(clock => {
+      if (predecessor.synsem.head.schedule?.timeOfDay?.some(value => value === clock) &&
+          predecessor.synsem.valence.temporal?.clocks?.some(daughter =>
+            daughter.selectedScope === "administration" && daughter.values.indexOf(clock) >= 0)) return true;
+      return projectedFixedClockTarget(a, predecessor, clock);
+    });
   // Leave a possible ordinary day open until both daughters have all
   // their adjuncts. A late boundary still closes the Clock at utterance end.
   // A left-open predecessor can still take a fronted Course. Leave
@@ -20735,6 +20737,31 @@ function preparedChoiceOwner(value: HpsgUtterance, index: number, adjunct: HpsgS
     }
   }
   if (matched) return initial;
+}
+
+/** A replacement names the fixed Clock next to the Event alternatives of one
+ * measured Action. The last projected branch is not itself that Clock. */
+function projectedFixedClockTarget(value: HpsgUtterance, predecessor: HpsgUtteranceMember, clock: string): boolean {
+  const choice = measuredChoiceSubject(predecessor);
+  if (!choice || predecessor.choice?.nested) return false;
+  let at = value.members.length - 1;
+  while (at >= 0 && value.members[at].phase === predecessor.phase && value.members[at].choice) {
+    if (!sameMeasuredChoiceSubject(choice, value.members[at]) || value.members[at].choice!.nested) return false;
+    at--;
+  }
+  const fixed = value.members[at], donor = fixed?.synsem;
+  if (!fixed || fixed.phase !== predecessor.phase || fixed.choice || !donor ||
+      donor.head.dose?.actionBinding?.argument !== choice.amount || measuredAdministrationOwner(donor) !== choice.owner ||
+      !donor.head.schedule?.timeOfDay?.some(time => time === clock) ||
+      !donor.valence.temporal?.clocks?.some(d => d.selectedScope === "administration" && d.owner &&
+        selectedActionOrigin(d.owner) === choice.owner && d.values.indexOf(clock) >= 0)) return false;
+  const event = donor.cont.eventSelections?.find(e => e.representation === "schedule" && e.owner &&
+    eventChoiceGroup(e) === choice.group && selectedActionOrigin(e.owner) === choice.owner &&
+    e.timing?.schedule.eventAlternatives?.length === value.members.length - at - 1);
+  if (!event) return false;
+  for (let i = at + 1; i < value.members.length; i++) if (value.members[i].choice?.branchId !== eventChoiceBranch(i - at - 1) ||
+      !value.members[i].synsem.cont.eventSelections?.some(e => e.source === event.source)) return false;
+  return true;
 }
 
 /** A postposed guard can take all clock positions of the same measured

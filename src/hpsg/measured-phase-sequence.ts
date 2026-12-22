@@ -1078,6 +1078,7 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
   const admitsReferencedMeasure = adjacent && context.clinicalCache.scalarTimeReference
     ? (method: HpsgSign, dose: HpsgSign) => !!registeredNativeDaughter(adjacent, context, method, dose) : undefined;
   let opening: ReturnType<typeof openingPositions>;
+  let selectedClockChange = false;
   for (let i = 0; i <= links.length; i++) {
     const previous = links[i - 1], start = previous?.span.end ?? scopeStart, end = links[i]?.span.start ?? context.limit;
     const dated = alternativesAt !== undefined && i >= alternativesAt;
@@ -1102,7 +1103,16 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
     // even when the transition date remains open.
     if (!parallel && i) {
       const donor = parts[i - 1];
-      if (!donor.bounds.length && !donor.allowance && !donor.need && !donor.terminalGuard && !(part.reference && donor.method && donor.amount &&
+      const selector = part.replacement, wanted = selector?.synsem.head.schedule?.timeOfDay;
+      const governor = donor.amount?.synsem.head.dose?.actionBinding, action = donor.method?.synsem.valence.instructionActions?.[0];
+      if (links.length === 1 && selector && clockPosition(selector) && part.bounds.length &&
+          equalStructuredValues(selector.synsem.valence.temporal!.clocks![0].values, wanted) && governor && action &&
+          !action.polarity && !action.modality && !governor.preparation &&
+          selectedActionOrigin(governor.frame) === selectedActionOrigin(action) && !donor.amounts && !donor.reference && !donor.replacement && !donor.terminalGuard &&
+          !donor.need && !donor.modifier && !donor.exception && !donor.sites.length && !donor.routes.length &&
+          donor.timings.some(time => clockPosition(time) && equalStructuredValues(time.synsem.head.schedule?.timeOfDay, wanted)))
+        selectedClockChange = true;
+      if (!selectedClockChange && !donor.bounds.length && !donor.allowance && !donor.need && !donor.terminalGuard && !(part.reference && donor.method && donor.amount &&
           donor.timings.some(d => d.synsem.head.schedule?.dayOfWeek?.length)) &&
           !(closedPointPhase(donor) && closedPointPhase(part))) return;
     }
@@ -1293,7 +1303,7 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
   // An explicit count can limit the selected reference without creating
   // a second group of local Event constituents.
   const counted = parts.some(part => part.allowance && !part.reference);
-  if (counted && (dependent || multi || localChoice)) return;
+  if (counted && !selectedClockChange && (dependent || multi || localChoice)) return;
   // A final bare reference has no competing local Time or Course.
   // Resolve it only against a closed measured predecessor. Keep the
   // ordinary scope competition for later modifiers and replacements.
@@ -2259,7 +2269,17 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
     let result: HpsgSign | undefined;
     for (const bound of part.bounds) {
       if (bound.span.end !== part.end) continue;
-      const time = localEventProduct(part);
+      let time = localEventProduct(part);
+      // A selected target can carry its own cadence before the finite Course.
+      // Only a complete original, contiguous temporal daughter can fill this gap.
+      if (!time && selectedClockChange && local.span.end < bound.span.start) {
+        for (const candidate of part.timings) {
+          if (candidate.span.start !== local.span.end || candidate.span.end !== bound.span.start ||
+              !referenceQualifier(candidate)) continue;
+          if (time && !equalStructuredValues(time.synsem, candidate.synsem)) return;
+          time = candidate;
+        }
+      }
       if (time && time.span.end !== bound.span.start || !time && local.span.end !== bound.span.start) continue;
       const timed = time && plan.combine(local, time);
       if (time && (!timed || !ownsTime(time, timed.synsem))) continue;
@@ -2731,8 +2751,8 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
   // new Amount and Course. The antecedent still has to win in its own
   // chart: a lexical daypart alone cannot identify which meal to replace.
   const finalEventChange = utterance && adjacent && !parallel && !multi && parts.length === 2 &&
-    parts[0].method && parts[0].amount && parts[0].bounds.length && !parts[0].alternatives?.length &&
-    tail.replacement?.synsem.head.schedule?.when?.length === 1 && tail.bounds.length
+    parts[0].method && parts[0].amount && (selectedClockChange || parts[0].bounds.length && !parts[0].alternatives?.length &&
+    tail.replacement?.synsem.head.schedule?.when?.length === 1) && tail.bounds.length
     ? closedReplacement(tail, adjacent) : undefined;
   const localRecipients = !dependent || !!finalEventChange;
   let local = !!utterance && localRecipients;
@@ -2763,7 +2783,9 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
       }
       return true;
     },
-    completeProduct: utterance && !parallel && localRecipients && (!multi || openLocalNeeds) ? (inventory: Lexicon, uniqueMaximum: (signs: HpsgSign[]) => HpsgSign | undefined) => {
+    completeProduct: utterance && !parallel && localRecipients && (!multi || openLocalNeeds) ? (inventory: Lexicon,
+      uniqueMaximum: (signs: HpsgSign[]) => HpsgSign | undefined,
+      rankOperand?: (signs: HpsgSign[], end: number) => HpsgSign | undefined) => {
       local = false;
       const operands: HpsgSign[] = [];
       const fullSources: { sign: HpsgSign; width: number }[] = [];
@@ -2801,6 +2823,26 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
         if (openLocalNeeds && i < links.length)
           candidates = candidates.filter(sign => admitsSequenceCadence(sign, context));
         const member = uniqueMaximum(candidates);
+        if (!member && rankOperand && selectedClockChange && i === 0 && finalEventChange && candidates.length) {
+          // Two derivations can own the same displaced Event and independent Clock.
+          // Rank complete native joins, not isolated left shapes or a guessed tie.
+          const ranked: HpsgSign[] = [];
+          for (const candidate of candidates) {
+            if (!candidate.synsem.head.schedule?.eventAlternatives?.length ||
+                !phaseReading(part, candidate.synsem)) return;
+            const complete = closePhaseProduct([candidate, finalEventChange], utterance);
+            if (!complete || !domain.owns(complete) || selectedFullSource &&
+                sourceLength(ownedClinicalSourceRanges(complete), candidate.tokens) !== width) return;
+            ranked.push(complete);
+          }
+          // A different complete reading of the lexical replacement remains
+          // exterior competition. Only the original, single selected right can close.
+          const right = parts[1];
+          for (const { sign } of inventory[right.start] ?? []) if (sign?.span.end === right.end &&
+              sign.consumedTokenIndices.length === right.end - right.start &&
+              !equalStructuredValues(sign.synsem, finalEventChange.synsem)) return;
+          return rankOperand(ranked, context.limit);
+        }
         if (!member || part.replacement && finalEventChange && !equalStructuredValues(member.synsem, finalEventChange.synsem) ||
             (openLocalNeeds ? !member.synsem.cont.utterance ||
             !ownsNativeLocalNeedPart(part, member.synsem.cont.utterance.members) : !phaseReading(part, member.synsem))) return;
@@ -2980,11 +3022,15 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
           const times = countedTimes.get(part);
           if (part.allowance && !part.reference) {
             const expected = part.allowance.synsem.head.schedule!, binding = part.amount?.synsem.head.dose?.actionBinding;
-            if (!group || times?.length !== group.length || !binding || !member.administrationGroup ||
+            const localCount = selectedClockChange && i === 0 && !group && !member.choice &&
+              !member.administrationGroup && member.synsem.head.dose?.actionBinding?.argument === binding?.argument &&
+              !!binding && member.synsem.head.schedule?.count === expected.count &&
+              member.synsem.head.schedule?.countMax === expected.countMax && ownsTime(part.allowance, member.synsem);
+            if (!localCount && (!group || times?.length !== group.length || !binding || !member.administrationGroup ||
                 !group.some(m => ownsTime(part.allowance!, m.synsem)) ||
                 !group.every(m => m.allowance?.sameAdministration && m.allowance.groupId === member.administrationGroup &&
                   m.allowance.count === expected.count && m.allowance.countMax === expected.countMax &&
-                  m.synsem.head.dose?.actionBinding?.argument === binding.argument)) return false;
+                  m.synsem.head.dose?.actionBinding?.argument === binding.argument))) return false;
           }
           const groupedAlternative = localChoice && !!group?.every(m => m.choice);
           let sharedReferenceAllowance = false;
@@ -3117,6 +3163,6 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
       parts.some(p => p.onset && (p.priorPoint || civilInterval(p.onset)) ||
       p.bounds.some(b => b.synsem.head.schedule?.boundsEnd)))) return;
   // An unresolved local choice has not proved any narrower access.
-  if ((localChoice || multi || counted) && !product && !openLocalNeeds) return;
+  if ((localChoice || multi || counted) && !product && !openLocalNeeds && !(selectedClockChange && finalEventChange)) return;
   return { ...domain, product, openLocalNeeds };
 }
