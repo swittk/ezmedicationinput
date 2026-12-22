@@ -50,6 +50,28 @@ it.each([
   }
 });
 
+it("withholds only the authored bedtime position without narrowing its morning alternative", () => {
+  const text = "Mix 1 packet with water every day then drink in the morning or at bedtime, hold the bedtime dose on Friday.";
+  const parsed = parseSig(text);
+  const serialized = [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)];
+  for (const input of serialized) {
+    const dosage = structuredClone(input);
+    const rows = importCanonicalCourse(dosage).stages[0].administrations;
+    expect(rows.map(a => [a.schedule?.recurrence?.anchors, a.excludedWeekdays])).toEqual([
+      [["MORN"], undefined], [["HS"], ["fri"]]
+    ]);
+    expect(() => calculateTotalUnits({ ...week, dosage })).toThrow(expect.objectContaining({ code: "alternative-choice-required" }));
+    for (const [i, row] of rows.entries()) {
+      const choice = row.choice!;
+      const q = { ...week, dosage, alternativeChoices: { [choice.groupId]: choice.branchId } };
+      expect(calculateTotalUnits(q)).toMatchObject({ totalUnits: i ? 6 : 7, unit: "packet" });
+      const due = nextDueDoses(dosage, { ...q, limit: 7 });
+      expect(due.includes("2027-01-08T" + (i ? "22:00:00" : "08:00:00") + "+00:00")).toBe(!i);
+    }
+  }
+});
+
+
 it("preserves an independent measured application following a daily tablet", () => {
   for (const view of views("Take 1 tablet every day, then apply 1 mL to the wound twice daily.")) {
     const stages = importCanonicalCourse(view).stages;

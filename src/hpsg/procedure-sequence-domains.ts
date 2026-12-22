@@ -14,6 +14,7 @@ import { selectedUtteranceClauseSigns } from "./utterance-model";
 import { calendarPositions, composeCalendarPositions, governedWeekdays, governedWeekdayOperand, governedWeekdayTimeOperand, standaloneWithholdingCalendar } from "./calendar-position-domains";
 import { EVENT_CONSTITUENT_PHRASE_RULE, isCalendarGovernor, selectedLeadingEventDisplacement } from "./event-constituents";
 import { selectedUnitPeriod } from "./quantity-lexicon";
+import { selectCalendarRestriction } from "./calendar-restriction";
 import { acceptsElidedRepeatDose, getMedicationInstructionAction, resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { ownsSealedIndication } from "./sealed-indication";
 import { selectedEventInterval } from "./directive-domains";
@@ -2646,10 +2647,68 @@ function preparedCalendarRestriction(context: HpsgClauseContext, starts: Invento
   const hold = selectedMarkedWeekdayHold(context, starts, stop, adjacent);
   const prepared = hold && preparedIngestion(context, starts, transfer, adjacent, utterance, stop);
   const before = prepared?.root.synsem.head.schedule;
-  if (!hold || !prepared || before?.when?.length !== 1 || !before.dayOfWeek?.length ||
-      before.dayOfWeek.indexOf(hold.weekday) < 0) return;
+  if (!hold || !prepared || !before) return;
+  const positions = before.when ?? before.eventAlternatives?.map(event => event.when?.length === 1 ? event.when[0] : undefined);
+  if (!positions?.length || positions.some(point => !point) ||
+      (before.dayOfWeek?.length ? before.dayOfWeek.indexOf(hold.weekday) < 0 :
+        !transfer.priorCadence || before.period !== 1 || before.periodUnit !== "d")) return;
   const result = applyPreparedWeekdayHold(context, prepared.root, hold, utterance);
-  const u = result?.synsem.cont.utterance, actual = u?.members[0]?.synsem, binding = actual?.head.dose?.actionBinding;
+  const u = result?.synsem.cont.utterance;
+  if (positions.length > 1) {
+    // Only the original marked receiver decides which member a weekday
+    // restriction selects. Its completed group must retain local cadence
+    // and every real choice relation, with one original withholding owner.
+    if (!transfer.priorCadence || !transfer.preparer.args.some(arg =>
+          (arg.role === AdviceArgumentRole.Substance || arg.role === AdviceArgumentRole.Material) &&
+          !!arg.relation && !!arg.span && (arg.coding?.code || arg.conceptId)) ||
+        !result || result.warnings?.length || !closedRoot(result, context.limit) ||
+        !u || u.pending || u.members.length !== positions.length || u.links.length + 1 !== positions.length) return;
+    const choice = before.eventAlternatives?.length ? u.members[0].choice : undefined;
+    if (before.eventAlternatives?.length && !choice ||
+        u.links.some(link => link.kind !== (choice ? "alternative" : "coordination"))) return;
+    const branches = new Set<string>();
+    const signed = hold.marked.synsem;
+    const adjunct = signed.cont.clinicalAdjunct, target = adjunct?.conditionTarget;
+    if (!adjunct || !target) return;
+    // The projected row already excludes the Day. Check its original
+    // position independently, then compare the selected Day complement.
+    const positionTarget = { ...target, excludedWeekdays: undefined };
+    const original = prepared.root.synsem;
+    const excluded = [hold.weekday];
+    const remaining = selectCalendarRestriction(before, { ...adjunct, excludedWeekdays: excluded },
+      original.valence.temporal?.constraints)?.dayOfWeek;
+    let held = 0;
+    for (let i = 0; i < u.members.length; i++) {
+      const row = u.members[i], s = row.synsem, time = s.head.schedule, amount = s.head.dose;
+      const binding = amount?.actionBinding, actions = s.valence.instructionActions;
+      const scope = s.cont.clinicalAdjunct;
+      const selected = eventCalendarTargetMatches(positionTarget, row, false, signed);
+      const signedAction = actions?.[2];
+      if (row.allowance || (choice ? !row.choice || row.choice.groupId !== choice.groupId ||
+        branches.has(row.choice.branchId) : !!row.choice)) return;
+      if (row.choice) branches.add(row.choice.branchId);
+      if (!binding?.administration || binding.argument !== transfer.binding.argument ||
+          selectedActionOrigin(binding.frame) !== transfer.preparer ||
+          selectedActionOrigin(binding.administration) !== transfer.consumer ||
+          !amount || amount.value !== transfer.dose.value || amount.unit !== transfer.dose.unit ||
+          !equalStructuredValues(amount.range, transfer.dose.range) ||
+          !time || time.when?.length !== 1 || time.when[0] !== positions[i] ||
+          time.period !== before.period || time.periodUnit !== before.periodUnit || time.frequency !== 1 ||
+          !equalStructuredValues(time.dayOfWeek, selected ? remaining : before.dayOfWeek) ||
+          !equalStructuredValues(time.sourceRanges, before.sourceRanges) ||
+          !equalStructuredValues(s.head.route, original.head.route) ||
+          !equalStructuredValues(s.valence.site, original.valence.site) ||
+          !equalStructuredValues(scope?.excludedWeekdays, selected ? excluded : undefined) ||
+          !actions || actions.length !== (signedAction ? 3 : 2) ||
+          selectedActionOrigin(actions[0]) !== transfer.preparer || selectedActionOrigin(actions[1]) !== transfer.consumer ||
+          (selected && !signedAction || signedAction && (selectedActionOrigin(signedAction) !== hold.owner ||
+            !equalStructuredValues(scope?.conditionTarget, target)))) return;
+      if (selected) held++;
+    }
+    return held === 1 ? result : undefined;
+  }
+  if (before.when?.length !== 1 || !before.dayOfWeek?.length) return;
+  const actual = u?.members[0]?.synsem, binding = actual?.head.dose?.actionBinding;
   if (!result || result.warnings?.length || result.consumedTokenIndices.length !== context.limit ||
       !u || u.pending || u.members.length !== 1 || !actual || !binding?.administration ||
       binding.argument !== transfer.binding.argument || selectedActionOrigin(binding.frame) !== transfer.preparer ||
@@ -3987,6 +4046,8 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
     if (opening?.priorCadence) {
       const closed = preparedIngestion(context, starts, opening, adjacent, utterance);
       if (closed) return closed.root;
+      const restricted = preparedCalendarRestriction(context, starts, opening, adjacent, utterance);
+      if (restricted) return restricted;
     }
     const local = adjacentTimedPreparedUse(context, starts, adjacent) ?? locallyTimedPreparation(context, starts, adjacent);
     if (local) return local;
