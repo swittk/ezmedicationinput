@@ -1608,6 +1608,9 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly originalCoordinationMarker?: HpsgSynsem["cont"]["coordinationMarker"];
   readonly signedAlternative?: "governor" | "connector" | "list-connector" | "marked" | "right-marked" | "action" | "peer" | "explicit-peer" | "closed-action";
   readonly boundedEventMeasure?: BoundedEventMeasure;
+  /** A bare cadence just selected by this measured Action permits only
+   * the adjacent original unresolved bounded Event, not another owner. */
+  readonly localBoundedCadence?: BoundedEventMeasure;
   readonly localProcedureActivity?: "open" | "bound" | "marked";
   readonly localPreparationMeal?: {
     role: "owner" | "operand" | "vehicle-owner" | "vehicle-operand";
@@ -12241,7 +12244,18 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           ? start === 0 || afterSentenceBoundary(context, start)
           : rightScalar.kind === "scope-predicate" && (start === 0 ||
             isSentenceBoundaryChar(context.state.input, context.tokens[start - 1].sourceStart));
-        const result = composeScalarScopeConstraint(leftScalar, rightScalar,
+        let scalarLeft = leftScalar;
+        // Only an actual complete Event can exercise the selected cadence
+        // owner's port. A continuing temporal conjunction remains with its
+        // authored coordinator, not a second execution of this Amount.
+        if (leftScalar.kind === "scalar-unification" && leftScalar.localBoundedCadence &&
+            rightScalar.kind === "scalar-unification" && rightScalar.type === "event-complement-phrase" &&
+            rightScalar.eventTail === "whole" && rightScalar.boundedEventMeasure?.kind === "supply" &&
+            !rightScalar.boundedEventMeasure.compoundEventEnd && !rightScalar.schedule && !rightScalar.members &&
+            leftScalar.localBoundedCadence.start === context.tokens[_split].sourceStart &&
+            (end === context.limit || isSentenceBoundaryChar(context.state.input, context.tokens[end].sourceStart)))
+          scalarLeft = withBoundedEventMeasure(leftScalar, leftScalar.localBoundedCadence);
+        const result = composeScalarScopeConstraint(scalarLeft, rightScalar,
           context.tokens[start].sourceStart, context.tokens[end - 1].sourceEnd,
           initial,
           leftScalar.kind !== "scope-predicate" && !!leftScalar.localProcedureAnchor &&
@@ -12263,6 +12277,27 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
               rightScalar.courseQualifier)
             return measuredNeedCourse(result, "body", leftScalar.repeatNominal,
               { start: context.tokens[_split].sourceStart, end: context.tokens[end - 1].sourceEnd });
+        }
+        // After the original join selects a bare cadence on one measured
+        // owner, expose a single optional receiving port at the immediately
+        // adjacent measure. Until a full original Event exercises it, the
+        // Action has not acquired a new argument or scheduling constraint.
+        if (result?.kind === "scalar-unification" && result.type === "head-adjunct-phrase" &&
+            independentMeasuredRecipient(result) && leftScalar.kind === "scalar-unification" &&
+            independentMeasuredRecipient(leftScalar) && !leftScalar.schedule && !leftScalar.prn &&
+            !leftScalar.signedNegative && !leftScalar.boundedEventMeasure &&
+            rightScalar.kind === "scalar-unification" && rightScalar.type === "schedule-sign" &&
+            rightScalar.procedureCadence === "operand" && !rightScalar.localCalendarSlots &&
+            end < context.limit && resolveActionRelationSurface(normalizeTokenLower(context.tokens[end])) === AdviceRelation.Within) {
+          const quantity = eventOffsetQuantityAt(context, end);
+          if (quantity?.bound === "maximum" && quantity.minutes !== undefined) {
+            const start = context.tokens[end].sourceStart;
+            const through = context.tokens[quantity.next - 1].sourceEnd;
+            const key = result.key + "|local-bounded-cadence:" + start + ":" + through;
+            return { ...result, key, countFreeKey: key, localBoundedCadence: {
+              kind: "demand", start, end: through, value: quantity.value, unit: quantity.unit
+            } };
+          }
         }
         if (frontedWarning && result?.kind === "guarded-scalar" && result.localProcedureScope) {
           return withTerminalStandaloneWarning(result, { start: context.tokens[start].sourceStart,

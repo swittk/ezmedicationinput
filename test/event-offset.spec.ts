@@ -785,6 +785,65 @@ describe("opaque bounded-event adjunct boundaries", () => {
     expect(JSON.stringify(parsed)).toBe(saved);
   });
 
+  const boundedCadenceQuery = {
+    from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 4,
+    frequencyDefaults: { byFrequency: { "freq:2/d": ["08:00", "20:00"] } }
+  };
+  it.each([
+    { source: "Apply 1 g to left knee BID within 30 minutes of waking", unit: "g", site: "82169009",
+      phrase: "within 30 minutes of waking" },
+    { source: "Take 1 tablet orally BID within 30 minutes of waking", unit: "tab", route: RouteCode["Oral route"],
+      phrase: "within 30 minutes of waking" },
+    { source: "ทายา 1 กรัม ที่เข่าซ้าย วันละ 2 ครั้ง ภายใน 30 นาทีหลังตื่นนอน", unit: "g", site: "82169009",
+      phrase: "ภายใน 30 นาทีหลังตื่นนอน" },
+    { source: "Take 1 tablet orally BID within 2 hours of headache onset", unit: "tab", route: RouteCode["Oral route"],
+      phrase: "within 2 hours of headache onset" }
+  ])("keeps post-cadence unresolved timing with its measured dose: $source", ({ source, unit, site, route, phrase }) => {
+    const parsed = parsePublicSig(source);
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    for (const dosage of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const course = importCanonicalCourse(dosage);
+      const administrations = course.stages.flatMap(stage => stage.administrations);
+      expect(administrations).toHaveLength(1);
+      const row = projectCanonicalCourse(course).fhir[0];
+      expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit });
+      if (site) expect(row.site?.coding?.[0]?.code).toBe(site);
+      if (route) expect(row.route?.coding?.[0]?.code).toBe(route);
+      expect(row.timing?.repeat?.boundsDuration).toBeUndefined();
+      const preview = formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
+      expect(preview).toContain("twice daily");
+      expect(preview).toContain(phrase);
+      expect(nextDueDoses(dosage, boundedCadenceQuery)).toEqual([]);
+      expect(() => calculateTotalUnits({ dosage, ...boundedCadenceQuery, durationValue: 2, durationUnit: "d" }))
+        .toThrow(expect.objectContaining({ code: "timing-required" }));
+    }
+  });
+  it("keeps a separate explicit dose due after unresolved post-cadence timing", () => {
+    const parsed = parsePublicSig("Apply 1 g to left knee BID within 30 minutes of waking. Take 2 tablets at 20:00 daily.");
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    for (const dosage of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const administrations = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+      expect(administrations.map(member => member.amounts?.[0]?.quantity.value)).toEqual([1, 2]);
+      expect(nextDueDoses(dosage, { ...boundedCadenceQuery, limit: 2 }))
+        .toEqual(["2027-01-01T20:00:00+00:00", "2027-01-02T20:00:00+00:00"]);
+      expect(() => calculateTotalUnits({ dosage, ...boundedCadenceQuery, durationValue: 2, durationUnit: "d" }))
+        .toThrow(expect.objectContaining({ code: "timing-required" }));
+    }
+  });
+
+  it.each([
+    [1, 2, 3, 4].map(g => `Apply ${g} g to left knee BID within 30 minutes of waking.`).join(" "),
+    [1, 2, 3, 4].map(g => `ทายา ${g} กรัม ที่เข่าซ้าย วันละ 2 ครั้ง ภายใน 30 นาทีหลังตื่นนอน.`).join(" ")
+  ])("keeps each independently written post-cadence unresolved timing with its own Amount: %s", source => {
+    const parsed = parsePublicSig(source);
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    for (const dosage of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const administrations = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+      expect(administrations.map(member => member.amounts?.[0]?.quantity.value)).toEqual([1, 2, 3, 4]);
+      expect(nextDueDoses(dosage, boundedCadenceQuery)).toEqual([]);
+    }
+  });
+
   it("keeps a following typed administration site outside the opaque nominal", () => {
     const source = "Apply 1 g within 30 minutes of waking to left knee BID", parsed = parsePublicSig(source);
     for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {

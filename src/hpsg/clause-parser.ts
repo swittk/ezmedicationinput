@@ -14551,10 +14551,11 @@ function groundedSentenceBoundaries(
   for (const mark of marks) boundaries.push(mark.span.start);
   for (let k = 0; k <= boundaries.length; k++) {
     const start = k ? marks[k - 1].span.end : 0, end = boundaries[k] ?? limit;
-    // The closed original graph can prove a whole operand even though its
-    // nested measured Material has no independent scope receipt.
+    // A closed original Event can prove a whole operand even when its
+    // nested Material or unresolved Time has no independent scope receipt.
     if (observeOperand && marks.length && !retainPhaseDependencies) {
-      const prepared = governedMeasuredActivity(context, starts, start, end);
+      const prepared = governedMeasuredActivity(context, starts, start, end) ??
+        groundedBoundedCadenceEvent(context, starts, start, end);
       const program = prepared?.synsem.cont.utterance;
       if (prepared && (!program || program.members.length === 1 && !program.pending)) {
         observeOperand(prepared);
@@ -16103,6 +16104,89 @@ function locallyNamedWeekdays(member: HpsgUtteranceMember): boolean {
     (c.value.dayOfWeek?.indexOf(day) ?? -1) >= 0 && span.start <= c.sourceRange.start && c.sourceRange.end <= span.end));
 }
 
+/** One exact unresolved bounded Event and original affirmative measured
+ * cadence can close a local sentence before independent sentence joining. */
+function groundedBoundedCadenceEvent(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number) {
+  const isBound = (at: number) => resolveActionRelationSurface(normalizeTokenLower(context.tokens[at])) === AdviceRelation.Within;
+  let offset = start + 1;
+  while (offset < end && !isBound(offset)) offset++;
+  if (offset === end) return;
+  const method = sole(starts[start], sign => sign.type === "method-sign" &&
+    sign.synsem.head.method?.headClass === "administration" && !sign.synsem.head.method.doseReference);
+  const frame = method?.synsem.valence.instructionActions?.[0];
+  if (!method || !frame || frame.polarity || frame.modality) return;
+  const origin = selectedActionOrigin(frame);
+  let measured: HpsgSign | undefined;
+  for (const { sign: candidate } of starts[method.span.end] ?? []) {
+    if (!candidate || candidate.span.end >= end || !candidate.synsem.head.dose?.actionBinding) continue;
+    const selected = witnessedSentenceAmount(context, method, candidate, origin, false);
+    if (!selected) continue;
+    if (measured && !equalSynsemMeaning(measured.synsem, selected.synsem)) return;
+    measured = selected;
+  }
+  const amount = measured?.synsem.head.dose?.actionBinding?.argument;
+  if (!measured || !amount) return;
+  const terminal = end === context.limit && sole(starts[end - 1], sign => terminalDelimiter(sign) && sign.span.end === end);
+  const through = terminal ? terminal.span.start : end;
+  let result: HpsgSign | undefined;
+  for (let at = Math.max(offset, measured.span.end + 1); at < through; at++) {
+    if (!isBound(at)) continue;
+    const host = completeLocalSchedule(context, starts, measured, at, true);
+    if (!host?.synsem.head.schedule?.frequency || host.synsem.cont.eventSelections?.length ||
+        host.synsem.valence.prn || !selectedDirectiveClosure(host).closed) continue;
+    const ranges = host.synsem.head.schedule.sourceRanges;
+    if (ranges?.length !== 1 || ranges[0].end !== context.tokens[at - 1].sourceEnd) continue;
+    const cadenceStart = exactSourceTokenIndex(context.tokens, "starts", ranges[0].start);
+    const cadence = cadenceStart >= measured.span.end && sole(starts[cadenceStart], sign => {
+      if (sign.type !== "schedule-sign" || sign.span.end !== at) return false;
+      const state = scalarScopeConstraint(sign, context.options, context);
+      return state?.kind === "scalar-unification" && state.procedureCadence === "operand" && !state.localCalendarSlots;
+    });
+    if (!cadence || !equalStructuredValues(host.synsem.head.schedule, cadence.synsem.head.schedule)) continue;
+    if (host.synsem.head.dose?.actionBinding?.argument !== amount) continue;
+    const receive = (candidate: HpsgSign | undefined): boolean => {
+      if (!candidate) return true;
+      const selected = closedInstructionEvent(candidate);
+      if (!selected || selected.daughters.length !== 1 ||
+          selected.daughters[0].quantity?.bound !== "maximum" || !selected.daughters[0].unresolved) return true;
+      const joined = registeredNativeDaughter(UNIFY_ADJACENT, context, host, candidate);
+      const actions = joined?.synsem.valence.instructionActions;
+      const local = joined?.synsem.cont.eventSelections?.[0];
+      if (!joined || joined.span.end !== through || joined.consumedTokenIndices.length !== through - start ||
+          actions?.length !== 1 || selectedActionOrigin(actions[0]) !== origin || local?.owner !== actions[0] ||
+          joined.synsem.head.dose?.actionBinding?.argument !== amount ||
+          !equalStructuredValues(local.source, selected.source) || !equalStructuredValues(local.arguments, selected.arguments) ||
+          !equalStructuredValues(joined.synsem.head.schedule, host.synsem.head.schedule) ||
+          !equalStructuredValues(joined.synsem.valence.site?.coding, host.synsem.valence.site?.coding) ||
+          !equalStructuredValues(joined.synsem.valence.site?.range, host.synsem.valence.site?.range) ||
+          !equalStructuredValues(joined.synsem.valence.site?.restrictions, host.synsem.valence.site?.restrictions) ||
+          !equalStructuredValues(joined.synsem.head.route, host.synsem.head.route) ||
+          !selectedDirectiveClosure(joined).closed) return true;
+      if (result && !equalSynsemMeaning(result.synsem, joined.synsem)) return false;
+      result = joined;
+      return true;
+    };
+    for (const { sign: measure } of starts[at] ?? []) {
+      if (!measure || measure.span.end >= through ||
+          measure.synsem.cont.eventSyntax?.kind !== "measure" ||
+          measure.synsem.cont.eventSyntax.quantity.bound !== "maximum") continue;
+      for (const { sign: next } of starts[measure.span.end] ?? []) {
+        if (!next || next.span.end > through) continue;
+        if (next.span.end === through && next.synsem.cont.eventSyntax?.kind === "nominal") {
+          if (!receive(registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, measure, next))) return;
+        }
+        if (next.span.end >= through || next.synsem.cont.eventSyntax?.kind !== "head") continue;
+        const head = registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, measure, next);
+        if (!head) continue;
+        for (const { sign: noun } of starts[next.span.end] ?? [])
+          if (noun?.span.end === through && noun.synsem.cont.eventSyntax?.kind === "nominal" &&
+              !receive(lexicalEventComplement(context, head, noun))) return;
+      }
+    }
+  }
+  return terminal && result ? registeredNativeDaughter(UTTERANCE_RULE, context, result, terminal) : result;
+}
+
 /** The independently grounded medication and the complete quantity ceiling
  * are original daughters. Keep the selected amount, route and safety source
  * in their own sentence rather than reopening every pair of sentences. */
@@ -16775,14 +16859,16 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
   const { limit } = context;
   const groups: HpsgSign[] = [], markers: HpsgSign[] = [];
   let start = 0, selectedCalendar = !boundaries && !!calendar;
-  let enclosedProducts = 0, governedPreparation = false;
+  let enclosedProducts = 0, ownedLocalEvent = false;
   for (let i = 0; i <= stops.length; i++) {
     const end = stops[i] ?? limit;
     const observed = operands?.get(start);
     const observedScope = observed?.synsem.cont.utterance?.members[0]?.synsem ?? observed?.synsem;
     const prepared = observed?.span.end === end &&
-      observedScope?.cont.eventSelections?.some(selectedMeasuredActivityMaterial) ? observed : undefined;
-    governedPreparation ||= !!prepared;
+      observedScope?.cont.eventSelections?.some(event => selectedMeasuredActivityMaterial(event) ||
+        event.owner && event.representation === "instruction" && event.daughters.length === 1 &&
+        event.daughters[0].unresolved && event.daughters[0].quantity?.bound === "maximum") ? observed : undefined;
+    ownedLocalEvent ||= !!prepared;
     let local = prepared ?? measuredPhaseDomains({ ...context, limit: end }, starts, UTTERANCE_RULE, UNIFY_ADJACENT, start)?.product;
     if (!local && boundaries && !context.clinicalCache.explicitPhaseSequence) local = groundedMeasuredLimit(context, starts, start, end);
     if (!local && boundaries) local = measuredWithUnresolvedCeiling(context, starts, start, end);
@@ -16846,11 +16932,11 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
     if (i < stops.length) markers.push(!boundaries && sourceMarkers ? sourceMarkers[i] : starts[end]![0].sign!);
     start = end + 1;
   }
-  const joined = joinIndependentOperands(referred || selectedCalendar || enclosedProducts || governedPreparation ? groups.slice() : groups, (left, i, right) => {
+  const joined = joinIndependentOperands(referred || selectedCalendar || enclosedProducts || ownedLocalEvent ? groups.slice() : groups, (left, i, right) => {
     const pending = registeredNativeDaughter(UTTERANCE_RULE, context, markers[i - 1], right);
     return pending && registeredNativeDaughter(UTTERANCE_RULE, context, left, pending);
   });
-  if (joined && governedPreparation) {
+  if (joined && ownedLocalEvent) {
     // Admit only the original independent join for these closed singleton
     // programs. Their actual Event, medication Amount, cadence and exact
     // authored boundary must survive the same ordinary Utterance fold.
