@@ -266,12 +266,13 @@ export function selectedInstructionOnlyCare(sign: HpsgSign): AdviceFrame | undef
   // receipt, not a new medicinal occurrence. The original independent
   // closure proves the other local arguments; nested measured medicine
   // and any actual Amount remain outside this unmeasured publication.
-  if (closedIndependentProcedure(sign) && !frame.args.some(arg => arg.role === AdviceArgumentRole.Amount) &&
+  if (!frame.args.some(arg => arg.role === AdviceArgumentRole.Amount) && closedIndependentProcedure(sign) &&
+      (!cont.eventSelections?.length && closedGovernedActivitySeries(s) === frame ||
       cont.eventSelections?.some(event => event.owner && occurrences.current(event.owner) === frame &&
         event.representation === "instruction" && !event.administration && !event.inheritedAdministration &&
         !event.condition && !event.daughters.some(daughter => daughter.unresolved || daughter.nominal.actionSynsem?.head.dose) &&
         event.arguments?.some(arg => frame.args.indexOf(arg) >= 0 && arg.role === AdviceArgumentRole.Activity &&
-          (arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After)))) return frame;
+          (arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After))))) return frame;
   if (frame.predicate.semanticClass !== "cleanse") return;
   let fluid = false, use = false;
   for (const argument of frame.args) {
@@ -388,17 +389,31 @@ export function closedGovernedActivitySeries(synsem: HpsgSynsem): AdviceFrame | 
       directive.frame !== frames[0] || directive.dependent || directive.activityForm === "nonfinite" ||
       head.method || head.dose || head.schedule || head.route || valence.prn || valence.site ||
       valence.instructionReferences?.length || synsem.nonlocal?.scopeRequirements?.length) return;
-  const frame = frames[0];
+  const frame = frames[0], definition = selectedLexicalActionDefinition(frame);
   if (frame.args.length < 2 || frame.force !== AdviceForce.Sequence || frame.polarity || frame.modality ||
-      !selectedLexicalActionDefinition(frame)?.procedural) return;
-  let end = directive.head.end;
+      !definition?.procedural) return;
+  let end = directive.head.end, activity = false, nonActivity = false, material = false;
+  const origin = selectedActionOrigin(frame);
   for (const arg of frame.args) {
-    if (arg.role !== AdviceArgumentRole.Activity || !arg.relation || !arg.span ||
-        arg.span.start < end || arg.span.end <= arg.span.start ||
+    if (!arg.span || arg.span.start < end || arg.span.end <= arg.span.start ||
         arg.medicationReferenceI18n || arg.administrationSiteReference) return;
+    if (arg.role === AdviceArgumentRole.Activity && arg.relation) {
+      activity = true;
+    } else {
+      // The originating lexical production can select Material before an
+      // Activity without posting a separate Event daughter. Verify all
+      // original arguments, not a relation inferred from their display.
+      if (arg.quantity || origin.args.indexOf(arg) < 0) return;
+      if ((arg.role === AdviceArgumentRole.Material || arg.role === AdviceArgumentRole.Substance) && arg.relation)
+        material = true;
+      else if (arg.role !== AdviceArgumentRole.Object && arg.role !== AdviceArgumentRole.Theme || arg.relation) return;
+      nonActivity = true;
+    }
     end = arg.span.end;
   }
-  if (end === frame.span.end) return frame;
+  if (end === frame.span.end && activity && (!nonActivity || material && procedureWithoutSelectedDose(frame, definition) &&
+      frame.args.some(arg => arg.role === AdviceArgumentRole.Activity &&
+        (arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After)))) return frame;
 }
 
 /** The original ordered operation alone supplies the endpoints. All
@@ -417,6 +432,16 @@ export function selectedOrderedProcedureActions(sign: HpsgSign): readonly Advice
           edge.sourceRange.end > frame.span.start)) return;
   }
   return frames;
+}
+
+/** A registered terminal Utterance closure consumes its connector without
+ * extending the selected Action's own authored extent. Both lexical and
+ * Event-based procedure closure read that same original terminal. */
+function closedProcedureSourceEnd(sign: HpsgSign, frame: AdviceFrame): boolean {
+  return frame.span.end === sign.tokens[sign.tokens.length - 1]?.sourceEnd ||
+    sign.construction?.operation === "compose-utterance" &&
+    sign.construction.rightType === "connector-sign" &&
+    frame.span.end === sign.tokens[sign.tokens.length - 2]?.sourceEnd;
 }
 
 /** Check the original Event/Action owners; a local procedure remains
@@ -507,7 +532,7 @@ export function closedIndependentProcedure(sign: HpsgSign, independent?: HpsgCla
       !valence.instructionCondition && !valence.instructionConditionAntecedents?.length && !sign.warnings?.length) {
     const direct = closedGovernedActivitySeries(sign.synsem);
     if (direct && direct.span.start === sign.tokens[offset]?.sourceStart &&
-        direct.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
+        closedProcedureSourceEnd(sign, direct) &&
         closedOperand(sign) && selectedDirectiveClosure(sign).closed) return true;
   }
   const localAmount = head.dose?.actionBinding;
@@ -520,13 +545,7 @@ export function closedIndependentProcedure(sign: HpsgSign, independent?: HpsgCla
   if (frame.force !== AdviceForce.Sequence || frame.polarity || frame.modality ||
       frame.span.start !== sign.tokens[offset]?.sourceStart) return false;
   const end = sign.tokens[sign.tokens.length - 1].sourceEnd;
-  // A registered terminal Utterance closure consumes its connector without
-  // extending the selected Action's own authored extent. Its original
-  // local argument ownership remains the independent closure proof.
-  const terminalClosure = sign.construction?.operation === "compose-utterance" &&
-    sign.construction.rightType === "connector-sign" &&
-    frame.span.end === sign.tokens[sign.tokens.length - 2]?.sourceEnd;
-  if (frame.span.end !== end && !terminalClosure) return !sign.warnings?.length &&
+  if (!closedProcedureSourceEnd(sign, frame)) return !sign.warnings?.length &&
     sign.consumedTokenIndices.length === sign.span.end - sign.span.start && independentNestedProcedureEvent(sign.synsem)?.source.end === end;
   let activity = false, material = false, scopedMaterial = false, amountClosed = false;
   const arguments_ = new Set(frame.args);
