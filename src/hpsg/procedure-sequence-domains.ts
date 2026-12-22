@@ -11,7 +11,7 @@ import { hasAdviceArgumentFacts, registeredMedicationMaterialReference } from ".
 import { orderedRightOperands } from "./selected-operands";
 import { compileDaughterPlan, registeredNativeDaughter } from "./daughter-relation";
 import { selectedUtteranceClauseSigns } from "./utterance-model";
-import { calendarPositions, composeCalendarPositions, governedWeekdays, governedWeekdayOperand, governedWeekdayTimeOperand } from "./calendar-position-domains";
+import { calendarPositions, composeCalendarPositions, governedWeekdays, governedWeekdayOperand, governedWeekdayTimeOperand, standaloneWithholdingCalendar } from "./calendar-position-domains";
 import { EVENT_CONSTITUENT_PHRASE_RULE, isCalendarGovernor, selectedLeadingEventDisplacement } from "./event-constituents";
 import { selectedUnitPeriod } from "./quantity-lexicon";
 import { acceptsElidedRepeatDose, getMedicationInstructionAction, resolveMedicationInstructionAction } from "../instruction-action-terminology";
@@ -25,7 +25,7 @@ import { equalStructuredValues } from "../stable-structure";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, type AdviceFrame } from "../types";
 import { selectedMeasuredComplement, selectedTimeAction, selectActionArguments, publishSelectedActionOccurrences, unannotatedCoordinatedArgument, directIngestionObject, intrinsicActionDirective, selectedActionOwnsMethod, selectedPreparedUseImmediateArgument, selectedReciprocalPreparation, selectedSiteOwnerView, selectedLexicalActionDefinition, ownsProcedureSite } from "./action-binding";
 import { prepareInstructionCandidates } from "./procedural-context";
-import { procedureRecurrence, selectedDirectiveClosure, selectsHoldCalendar } from "./unification";
+import { procedureRecurrence, selectedDirectiveClosure, selectsHoldCalendar, selectedBareWithholdingTime } from "./unification";
 import { exactSourceTokenIndex } from "./source-ranges";
 import { frameActionDefinition } from "../instruction-graph-ownership";
 import type { HpsgClauseContext } from "./rule-context";
@@ -3561,13 +3561,19 @@ function preparedCalendarCourse(context: HpsgClauseContext, starts: Inventory, h
   // The exact selected consumer closes at the terminal boundary. An
   // earlier prepared course in a longer program is not this terminal
   // product; don't read its Calendar candidates again to discover that.
-  if (consumer.span.end !== context.tokens[(closing?.span.start ?? context.limit) - 1]?.sourceEnd) return;
   const site = head.synsem.valence.site;
+  const end = closing?.span.start ?? context.limit;
+  const authoredEnd = consumer.span.end === context.tokens[end - 1]?.sourceEnd ? end :
+    site ? exactSourceTokenIndex(context.tokens, "ends", consumer.span.end) + 1 : 0;
   const times = consumer.args.filter(a => a.role === AdviceArgumentRole.Time && !!a.span);
   const duration = consumer.args.find(a => a.role === AdviceArgumentRole.Duration);
   if (!times.length || !duration && !site || consumer.args.length !== times.length + Number(!!duration) + Number(!!site)) return;
   if (site && (!site.actionOwner || selectedActionOrigin(site.actionOwner) !== consumer)) return;
-  const positions = calendarPositions(context, starts, head.span.end, {
+  if (!authoredEnd) return;
+  const guard = authoredEnd < end && preparedWeekdayPredicate(context, starts, authoredEnd, end, adjacent);
+  if (authoredEnd !== end && !guard) return;
+  const localContext = guard ? { ...context, limit: authoredEnd } : context;
+  const positions = calendarPositions(localContext, starts, head.span.end, {
     requireDisjoint: true, allowExtension: true, administration: true, sharedGovernor: true,
     preparedTimes: times.map(a => a.span!), terminalBoundary: true
   });
@@ -3580,13 +3586,14 @@ function preparedCalendarCourse(context: HpsgClauseContext, starts: Inventory, h
       const link = position.link?.synsem.cont.coordinationMarker;
       return link?.coordination === "conjunction" && !link.implicit;
     });
-  if (!orderedSites && (!positions.alternative || !course || !source ||
+  const localChoice = !!site && positions.alternative && !duration && !course;
+  if (!orderedSites && !localChoice && (!positions.alternative || !course || !source ||
       duration && (duration.span?.start !== source.start || duration.span.end !== source.end))) return;
   let opening: HpsgSign | undefined;
-  const result = composeCalendarPositions(context, starts, head, positions, amount, adjacent,
+  const result = composeCalendarPositions(localContext, starts, head, positions, amount, adjacent,
     EVENT_CONSTITUENT_PHRASE_RULE, utterance, local => opening = bind(local));
   const original = opening?.synsem.valence.instructionActions, binding = amount.actionBinding;
-  if (!result || result.warnings?.length || !closedRoot(result, context.limit) || !original?.length || !binding) return;
+  if (!result || result.warnings?.length || !closedRoot(result, localContext.limit) || !original?.length || !binding) return;
   for (const { synsem } of result.synsem.cont.utterance!.members) {
     const selected = synsem.head.dose?.actionBinding, actual = synsem.valence.instructionActions;
     if (!selected?.administration || selected.argument !== binding.argument ||
@@ -3599,7 +3606,80 @@ function preparedCalendarCourse(context: HpsgClauseContext, starts: Inventory, h
     if (site && (!local?.actionOwner || selectedActionOrigin(local.actionOwner) !== consumer ||
         !equalStructuredValues(local.range, site.range) || !equalStructuredValues(local.coding, site.coding))) return;
   }
-  return result;
+  return guard ? closePreparedWeekdayPredicate(context, utterance, result, guard, closing) : result;
+}
+
+/** Close the same signed Day and guard daughters before asking the
+ * registered receiver to refine a completed local calendar program. */
+function preparedWeekdayPredicate(context: HpsgClauseContext, starts: Inventory, at: number, end: number,
+  adjacent: HpsgPhraseRule<HpsgClauseContext>) {
+  const marker = sole(starts[at], terminalDelimiter);
+  const start = marker?.span.end ?? at;
+  let cut: number | undefined;
+  for (const { sign } of starts[start] ?? []) {
+    const day = sign && selectedBareWithholdingTime(sign);
+    if (!day?.span || sign?.warnings?.length) continue;
+    const ownEnd = exactSourceTokenIndex(context.tokens, "ends", day.span.end) + 1;
+    if (!ownEnd || ownEnd >= end || cut !== undefined && cut !== ownEnd) return;
+    cut = ownEnd;
+  }
+  if (!cut) return;
+  const guard = sole(starts[cut], sign => sign.span.end === end && sign.type === "medication-guard-phrase" &&
+    !!sign.synsem.valence.instructionCondition?.clinicalCondition && sign.synsem.valence.instructionCondition.relation === AdviceRelation.If);
+  const targeted = guard && standaloneWithholdingCalendar(context, starts, start, cut, adjacent);
+  const named = targeted?.synsem.cont.clinicalAdjunct?.conditionTarget?.excludedWeekdays;
+  const frame = targeted?.synsem.valence.instructionActions?.[0];
+  if (!guard || !targeted || !frame || named?.length !== 1) return;
+  const scoped = registeredNativeDaughter(adjacent, context, targeted, guard);
+  const clinical = scoped?.synsem.cont.clinicalAdjunct, owner = selectedActionOrigin(frame);
+  if (!scoped || clinical?.condition?.kind !== "not" || clinical.withholding?.frames.length !== 1 ||
+      selectedActionOrigin(clinical.withholding.frames[0]) !== owner ||
+      !equalStructuredValues(clinical.condition.condition, guard.synsem.valence.instructionCondition?.clinicalCondition) ||
+      !equalStructuredValues(clinical.conditionTarget?.excludedWeekdays, named)) return;
+  return { marker, scoped, owner, weekday: named[0], predicate: clinical.condition };
+}
+
+function closePreparedWeekdayPredicate(context: HpsgClauseContext, utterance: HpsgPhraseRule<HpsgClauseContext>, local: HpsgSign,
+  guard: NonNullable<ReturnType<typeof preparedWeekdayPredicate>>, closing: HpsgSign | undefined) {
+  const before = local.synsem.cont.utterance;
+  if (!before || before.pending) return;
+  const right = guard.marker ? compileDaughterPlan(markedAdjunctRule(), context)
+    .combine(guard.marker, guard.scoped, undefined, "port") : guard.scoped;
+  const join = orderedRightOperands(utterance, context, "ordinal").combine;
+  const joined = right && join(local, right);
+  const result = joined && closing ? join(joined, closing) : joined;
+  const after = result?.synsem.cont.utterance;
+  if (!result || !closedRoot(result, context.limit) || !after || after.pending ||
+      after.members.length !== before.members.length || !equalStructuredValues(after.links, before.links)) return;
+  let restricted = 0;
+  const matched = before.members.some(({ synsem }) => (synsem.head.schedule?.dayOfWeek?.indexOf(guard.weekday) ?? -1) !== -1);
+  for (let i = 0; i < after.members.length; i++) {
+    const { synsem: source, choice } = before.members[i], actual = after.members[i], value = actual.synsem;
+    const prior = source.valence.instructionActions, actions = value.valence.instructionActions;
+    if (!prior || !actions || actions.length < prior.length || actions.length > prior.length + 1 ||
+        !equalStructuredValues(choice, actual.choice) || !equalStructuredValues(source.valence.site, value.valence.site) ||
+        !equalStructuredValues(source.head.schedule, value.head.schedule) ||
+        source.head.dose?.actionBinding?.argument !== value.head.dose?.actionBinding?.argument ||
+        source.head.dose?.actionBinding?.administration !== value.head.dose?.actionBinding?.administration) return;
+    for (let n = 0; n < prior.length; n++) if (selectedActionOrigin(prior[n]) !== selectedActionOrigin(actions[n])) return;
+    const warning = actions.length > prior.length && selectedActionOrigin(actions[prior.length]) === guard.owner;
+    const matches = (source.head.schedule?.dayOfWeek?.indexOf(guard.weekday) ?? -1) !== -1;
+    const clinical = value.cont.clinicalAdjunct;
+    if (actions.length > prior.length && !warning) return;
+    if (matched && matches) {
+      if (!warning || !equalStructuredValues(clinical?.condition, guard.predicate)) return;
+      restricted++;
+    } else {
+      if (clinical?.condition) return;
+      const target = clinical?.conditionTarget;
+      if (target) {
+        if (matched || !warning || !target.allocationUnresolved ||
+            !equalStructuredValues(target.condition, guard.predicate)) return;
+        restricted++;
+      }
+    }
+  }
+  if (restricted === 1) return result;
 }
 
 /** The separator introduces the vehicle step. Its unmeasured Material

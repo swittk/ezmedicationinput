@@ -57,7 +57,7 @@ import { procedureSequenceConstraint, procedureSequenceMarkerConstraint, type Pr
 import { referencedContinuationProduct } from "./reference-continuation";
 import { SignedTimeScopeRole, RepeatMarker, RepeatAnchor, RepeatModifier, positionedRepeatAmountUnit, guardedDirectiveDomains, postposedConditionDomains, independentActionConstraint, markedIndependentActionConstraint, implicitThenConstraint, scalarScopeConstraint, signedLocalAdjunctOperand, completeRelativeClockOperand, completeExplicitProhibition, signedClockArgumentOwner, signedLocalCadenceSource, closedSignedSequenceRoles, type MarkedIndependentActionConstraint, independentActionProduction } from "./guarded-directive-domains";
 import { completeSelectedActivityCover, directiveDomains, measuredProcedurePair, selectedDirectiveDomains, selectedSiteRepeat } from "./directive-domains";
-import { displacedTime, calendarPositions, calendarPositionAt, positionTimeAt, governedWeekdays, governedWeekdayOperand, listedWeekdayAdministrations, calendarPositionDomains, calendarPositionRoot, composeCalendarPositions } from "./calendar-position-domains";
+import { displacedTime, calendarPositions, calendarPositionAt, positionTimeAt, governedWeekdays, governedWeekdayOperand, standaloneWithholdingCalendar, listedWeekdayAdministrations, calendarPositionDomains, calendarPositionRoot, composeCalendarPositions } from "./calendar-position-domains";
 import { ownsSealedIndication } from "./sealed-indication";
 import { conditionalDirectives } from "./conditional-directives";
 import type { CanonicalInstructionCondition, FhirDayOfWeek, PrnReasonLookupRequest } from "../types";
@@ -20391,52 +20391,6 @@ function localStandingWindow(context: HpsgClauseContext, starts: LexicalBoundari
   return proof;
 }
 
-/** A recognized signed Calendar with no administration source is a
- * complete warning. Reuse the original Day attachment, not the unmatched
- * standalone Calendar that would issue reminders on the prohibited days. */
-function standaloneWithholdingCalendar(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number) {
-  let result: HpsgSign | undefined;
-  for (const { sign: opening } of starts[start] ?? []) {
-    const held = opening?.synsem.valence.instructionWithholding, actions = opening?.synsem.valence.instructionActions;
-    if (!opening || opening.type !== "instruction-sign" || opening.span.end >= end ||
-        held?.length !== 1 || actions?.length !== 1) continue;
-    const original = actions[0], hold = held[0];
-    if (original.modality || hold.requiresNegation || hold.adviceOnly ||
-        Object.keys(hold.target).length ||
-        !selectedActionDescendsFrom(hold.frame, original) || !original.args.length) continue;
-    const first = original.args[0], relation = first.relation;
-    const directional = hold.calendarAdviceOnly;
-    if (original.args.some(arg => arg.role !== AdviceArgumentRole.Time ||
-        !arg.span || (directional ? arg.relation !== relation :
-          arg.relation !== AdviceRelation.On && arg.relation !== AdviceRelation.In))) continue;
-    const governor = directional && sole(starts[opening.span.end], sign => {
-      const marks = sign.synsem.cont.instructionRelationMarkers;
-      return sign.type === "connector-sign" && marks?.length === 1 && marks[0].kind === relation &&
-        marks[0].sourceRange.end <= first.span!.start;
-    });
-    if (directional && !governor) continue;
-    const dates = governedWeekdayOperand(context, starts,
-      governor ? governor.span.end : opening.span.end, end, UNIFY_ADJACENT, true);
-    const days = dates?.synsem.head.schedule?.dayOfWeek;
-    if (!dates || !days?.length || directional && days.length < 2) continue;
-    const calendar = governor ? registeredNativeDaughter(UNIFY_ADJACENT, context, governor, dates) : dates;
-    const proof = calendar && registeredNativeDaughter(UNIFY_ADJACENT, context, opening, calendar);
-    const actual = proof?.synsem.valence.instructionActions?.[0];
-    const scope = proof?.synsem.cont.clinicalAdjunct?.conditionTarget;
-    if (!proof || proof.span.end !== end || proof.consumedTokenIndices.length !== end - start ||
-        !actual || proof.synsem.valence.instructionActions?.length !== 1 ||
-        !selectedActionDescendsFrom(actual, original) || actual.polarity !== original.polarity ||
-        proof.synsem.head.dose || proof.synsem.head.schedule || proof.synsem.head.method ||
-        hasOpenInstructionRelation(proof.synsem) || (directional ? !!scope || !proof.synsem.valence.instructionWithholding?.[0]?.calendarAdviceOnly ||
-          actual.args.length !== original.args.length || actual.args.some((arg, i) => arg !== original.args[i]) :
-          !scope || !equalStructuredValues(scope.excludedWeekdays, days) ||
-          scope.sourceActionRanges?.length !== 1 || !equalStructuredValues(scope.sourceActionRanges[0], actual.span))) continue;
-    if (result && !equalSynsemMeaning(result.synsem, proof.synsem)) return;
-    if (!result || result.score < proof.score) result = proof;
-  }
-  return result;
-}
-
 function plainInstructionPrefix(sign: HpsgSign, from: number, to: number): boolean {
   const { head, valence, cont, nonlocal } = sign.synsem, row = valence.instructions?.[0];
   const evidence = row?.evidence?.[0], source = evidence?.spans[0];
@@ -20492,7 +20446,7 @@ function groundedStandaloneWithholdingCalendars(context: HpsgClauseContext, star
   let start = 0;
   for (let i = 0; i <= cuts.length; i++) {
     const edge = cuts[i], stop = edge?.span.start ?? end;
-    const local = cuts.length ? standaloneWithholdingCalendar(context, starts, start, stop) : undefined;
+    const local = cuts.length ? standaloneWithholdingCalendar(context, starts, start, stop, UNIFY_ADJACENT) : undefined;
     if (local) {
       if (!groundedSentenceRegion(context, starts, start, stop, true, true, true, true,
           undefined, undefined, undefined, undefined, undefined, undefined, undefined,
@@ -33649,7 +33603,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         const complete = last ? registeredNativeDaughter(UTTERANCE_RULE, context, signed, last) : signed;
         if (complete) offer(complete);
       }
-      const warning = standaloneWithholdingCalendar(context, starts, 0, last?.span.start ?? context.limit);
+      const warning = standaloneWithholdingCalendar(context, starts, 0, last?.span.start ?? context.limit, UNIFY_ADJACENT);
       const completeWarning = warning && (last ? registeredNativeDaughter(UTTERANCE_RULE, context, warning, last) : warning);
       if (completeWarning) offer(completeWarning);
       const cadence = unanchoredRepeatCadence(context, starts, last?.span.start ?? context.limit, UNIFY_ADJACENT);
