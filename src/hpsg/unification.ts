@@ -3599,6 +3599,38 @@ export function elapsedDoseOperand(
       !!selectedRepeatAmount(action, sign, context));
 }
 
+/** A guard selects an actual occurrence, including a refinement made
+ * by the original condition constructor. A sibling of the same lexical
+ * head cannot satisfy that selection. */
+function currentConditionOccurrences(
+  actions: readonly AdviceFrame[] | undefined, frames: AdviceFrame[]
+): AdviceFrame[] | undefined {
+  if (!frames.length) return frames;
+  if (!actions?.length) return;
+  const current = selectedActionOccurrences(actions);
+  let selected: AdviceFrame[] | undefined;
+  for (let i = 0; i < frames.length; i++) {
+    const frame = current.current(frames[i]);
+    if (!frame) return;
+    if (frame !== frames[i] || selected) (selected ??= frames.slice(0, i)).push(frame);
+  }
+  return selected ?? frames;
+}
+
+/** A scope operation retains every target Action outside its own refinement
+ * and publishes an accepted descendant through the original selected carriers. */
+function publishConditionOccurrences(target: HpsgSynsem, frames: readonly AdviceFrame[]): HpsgSynsem {
+  const actions = target.valence.instructionActions;
+  if (!actions?.length || !frames.length) return target;
+  const scoped = selectedActionOccurrences(frames);
+  let selected: AdviceFrame[] | undefined;
+  for (let i = 0; i < actions.length; i++) {
+    const original = actions[i], replacement = scoped.current(original) ?? original;
+    if (replacement !== original || selected) (selected ??= actions.slice(0, i)).push(replacement);
+  }
+  return selected ? publishSelectedActionOccurrences(target, target.head.method, selected) : target;
+}
+
 /** Close the selected predicate on its actual target. Selection is an
  * explicit input so native producers retain the original predicate source
  * without manufacturing a condition Sign to carry the selected scope. */
@@ -3608,16 +3640,12 @@ export function scopeInstructionCondition(
 ): HpsgSynsem | undefined {
   const options = context.options;
   if (!condition) return undefined;
-  let boundWithholdingActions: readonly AdviceFrame[] | undefined;
-  let target = targetSign.synsem;
-  if (target.valence.instructionActions?.length) {
-    const origins = selectedActionOccurrences(condition.frames).origins;
-    target = { ...target, valence: { ...target.valence,
-      instructionActions: target.valence.instructionActions.map(action =>
-        origins.get(selectedActionOrigin(action))?.[0] ?? action) } };
-  }
+  let boundWithholdingActions: AdviceFrame[] | undefined;
+  let target = publishConditionOccurrences(targetSign.synsem, condition.frames);
   const initialActions = target.valence.instructionActions;
-  const initialOrigins = initialActions?.length ? selectedActionOccurrences(initialActions).origins : undefined;
+  const initialFrames = currentConditionOccurrences(initialActions, condition.frames);
+  if (!initialFrames) return undefined;
+  if (initialFrames !== condition.frames) condition = { ...condition, frames: initialFrames };
   const targetRequirements = target.nonlocal?.scopeRequirements;
   // A main-chart event phrase selects its procedural target after lexical
   // condition discovery. Its actual head/Activity daughters and identical
@@ -3631,12 +3659,10 @@ export function scopeInstructionCondition(
     (event.selection.daughters[0].nominal.temporalActivity ||
       event.selection.representation === "condition" && condition.predicateTiming?.role === AdviceArgumentRole.Activity) &&
     event.selection.daughters[0].relation === condition.relation &&
-    condition.frames.length && condition.frames.every(frame =>
-      initialOrigins?.has(selectedActionOrigin(frame))));
+    condition.frames.length);
   let predicateDaughter = conditionSign.synsem.valence.instructionCondition;
   if (predicateDaughter && predicateDaughter.sourceStart === condition.sourceStart &&
-      predicateDaughter.predicate === condition.predicate && predicateDaughter.sourceEnd <= condition.sourceEnd &&
-      condition.frames.every(frame => initialOrigins?.has(selectedActionOrigin(frame))))
+      predicateDaughter.predicate === condition.predicate && predicateDaughter.sourceEnd <= condition.sourceEnd)
     closedScope = true;
   if (!targetRequirements?.length && !closedScope) return undefined;
   let remainingRequirements: HpsgConditionFeature[] | undefined;
@@ -4085,11 +4111,12 @@ export function scopeInstructionCondition(
     // sense when its directional complement keeps it as advice. Its
     // predicate closes locally without a clinical dose restriction.
     const actions = target.valence.instructionActions;
+    const conditionOccurrences = selectedActionOccurrences(condition.frames);
     if (actions && readings.some(member => member.adviceOnly && !member.requiresNegation &&
         member.frame.predicate.semanticClass === "withhold-administration")) {
       const refined = actions.map(action => {
         if (action.predicate.semanticClass === "withhold-administration" ||
-            !condition!.frames.some(frame => selectedActionOrigin(frame) === selectedActionOrigin(action))) return action;
+            !conditionOccurrences.has(action)) return action;
         return readings.find(member => member.adviceOnly && !member.requiresNegation &&
           member.frame.predicate.semanticClass === "withhold-administration" &&
           selectedActionPredecessor(member.frame) === action)?.frame ?? action;
@@ -4100,37 +4127,53 @@ export function scopeInstructionCondition(
     // A condition over the same withholding head retains its complete
     // weekday restriction, including the selected position or quantifier.
     const prior = target.cont.clinicalAdjunct?.conditionTarget;
-    const selected = readings
-      .map(member => {
-        const owner = selectWithholdingTarget(member, condition!.frames);
-        // A conjunct can have its own weekday. Restore the calendar of
-        // this actual nominal only, including when another has one too.
-        let calendar = prior;
-        if (owner?.target.dose && prior?.members) {
-          // An open weekday list and its completed form can refer to
-          // the same action. Neither is an independent second selector.
-          const matching = prior.members.filter(item => item.dose === owner.target.dose &&
-            equalStructuredValues(item.sourceActionRanges, owner.target.sourceActionRanges));
-          if (matching.length !== 1) return owner;
-          calendar = matching[0];
+    const guardedOwners = new Map<AdviceFrame, AdviceFrame>();
+    const selected: HpsgInstructionWithholdingDaughter[] = [];
+    for (const member of readings) {
+      const occurrence = selectedWithholdingOccurrence(member, conditionOccurrences, false);
+      if (!occurrence) continue;
+      const owner = bindWithholdingTarget(member, occurrence);
+      // Consume the original lexical sense against its exact occurrence.
+      // Only a refinement of that occurrence can replace the Action; a
+      // detached view selected for the target is not a substitute owner.
+      const frame = selectedActionDescendsFrom(owner.frame, occurrence) ? owner.frame : occurrence;
+      const priorFrame = guardedOwners.get(occurrence);
+      if (priorFrame && priorFrame !== frame) return undefined;
+      guardedOwners.set(occurrence, frame);
+      const ownedTarget = owner.frame === frame ? owner : { ...owner, frame };
+      // A conjunct can have its own weekday. Restore the calendar of
+      // this actual nominal only, including when another has one too.
+      let calendar = prior;
+      if (owner.target.dose && prior?.members) {
+        // An open weekday list and its completed form can refer to
+        // the same action. Neither is an independent second selector.
+        const candidates = prior.members.filter(item => item.dose === owner.target.dose &&
+          equalStructuredValues(item.sourceActionRanges, owner.target.sourceActionRanges));
+        calendar = candidates.length === 1 ? candidates[0] : undefined;
+      }
+      if (!calendar?.excludedWeekdays?.length || owner.target.dose !== calendar.dose ||
+          !equalStructuredValues(calendar.sourceActionRanges, owner.target.sourceActionRanges)) {
+        selected.push(ownedTarget);
+        continue;
+      }
+      if (!calendar.dose) {
+        // A preceding administration may own a separate calendar. Require
+        // the selected Hold's own single, complete weekday argument.
+        const targetActions = target.valence.instructionActions;
+        const occurrences = targetActions && selectedActionOccurrences(targetActions);
+        const timeOwner = occurrences?.current(occurrence);
+        const clocks = ownedTarget.target.timeOfDay;
+        const { excludedWeekdays, excludedDates, ...selector } = calendar;
+        if (!occurrences || !timeOwner ||
+            !selectedActionWeekdayTime(timeOwner, target.valence.temporal?.constraints, occurrences,
+              clocks?.length === 1 ? clocks[0] : undefined) ||
+            !equalStructuredValues(selector, ownedTarget.target)) {
+          selected.push(ownedTarget);
+          continue;
         }
-        if (!owner || !calendar?.excludedWeekdays?.length || owner.target.dose !== calendar.dose ||
-            !equalStructuredValues(calendar.sourceActionRanges, owner.target.sourceActionRanges)) return owner;
-        if (!calendar.dose) {
-          // A preceding administration may own a separate calendar. Require
-          // the selected Hold's own single, complete weekday argument.
-          if (!target.valence.instructionActions) return owner;
-          const occurrences = selectedActionOccurrences(target.valence.instructionActions);
-          const frame = occurrences.current(owner.frame);
-          const clocks = owner.target.timeOfDay;
-          if (!frame || !selectedActionWeekdayTime(frame, target.valence.temporal?.constraints, occurrences,
-              clocks?.length === 1 ? clocks[0] : undefined)) return owner;
-          const { excludedWeekdays, excludedDates, ...selector } = calendar;
-          if (!equalStructuredValues(selector, owner.target)) return owner;
-        }
-        return { ...owner, target: calendar };
-      })
-      .filter((value): value is HpsgInstructionWithholdingDaughter => Boolean(value));
+      }
+      selected.push({ ...ownedTarget, target: calendar });
+    }
     if (selected.length) {
       // A postfix withholding predicate closes its actual action daughter.
       // An earlier independently selected cadence or instruction remains outside;
@@ -4151,8 +4194,7 @@ export function scopeInstructionCondition(
         // guard without an actual selected overt coordination.
         if (condition.frames.length > selected.length &&
             !target.valence.instructionCoordinations?.some(edge => !edge.implicit) &&
-            condition.frames.some(frame => frame.span.end <= firstAction && !selected.some(member =>
-              selectedActionOrigin(member.frame) === selectedActionOrigin(frame)))) return undefined;
+            condition.frames.some(frame => frame.span.end <= firstAction && !guardedOwners.has(frame))) return undefined;
         if (condition.targetStart < firstAction && (
           target.head.schedule?.sourceRanges?.some(range => range.end <= firstAction &&
             !selectedActionScope(range, condition!.frames, target.head.dose, target.head.method).owner) ||
@@ -4167,14 +4209,13 @@ export function scopeInstructionCondition(
       let alternatives: Set<AdviceFrame> | undefined;
       for (const edge of target.valence.instructionCoordinations ?? []) {
         if (edge.coordination !== "disjunction" || edge.implicit) continue;
-        const occurrences = selectedActionOccurrences(condition.frames);
-        const left = occurrences.current(edge.left), right = occurrences.current(edge.right);
+        const left = conditionOccurrences.current(edge.left), right = conditionOccurrences.current(edge.right);
         // Only an inherited prohibition closes the list. A second
         // explicit negative is an independent alternative in its own right.
         if (!left || !right || right.polaritySource === "shared") continue;
         alternatives ??= new Set();
-        alternatives.add(selectedActionOrigin(left));
-        alternatives.add(selectedActionOrigin(right));
+        alternatives.add(guardedOwners.get(left) ?? left);
+        alternatives.add(guardedOwners.get(right) ?? right);
       }
       let windowCalendars: ReturnType<typeof selectedProcedureCalendars> | undefined;
       const temporal = target.valence.temporal?.constraints;
@@ -4195,7 +4236,7 @@ export function scopeInstructionCondition(
         }
         const pending = member.target.incompleteClockWindow || measuredPendingWindow(member,
           calendarArgs?.length ? calendarArgs : undefined);
-        if (!pending && !alternatives?.has(selectedActionOrigin(member.frame))) continue;
+        if (!pending && !alternatives?.has(member.frame)) continue;
         const unresolved = { ...member.target, allocationUnresolved: true as const,
           ...(pending ? { ...calendar?.exclusion, incompleteClockWindow: true as const } : {}) };
         if (unresolved.members) unresolved.members = unresolved.members.map(part =>
@@ -4203,12 +4244,8 @@ export function scopeInstructionCondition(
         selected[index] = { ...member, target: unresolved };
       }
       boundWithholdingActions = selected.map(member => member.frame);
-      const selectedOrigins = selectedActionOccurrences(boundWithholdingActions).origins;
-      condition = { ...condition, frames: condition.frames.map(frame =>
-        selectedOrigins.get(selectedActionOrigin(frame))?.[0] ?? frame) };
-      const conditionOrigins = selectedActionOccurrences(condition.frames).origins;
-      target = { ...target, valence: { ...target.valence, instructionActions: target.valence.instructionActions?.map(action =>
-        conditionOrigins.get(selectedActionOrigin(action))?.[0] ?? action) } };
+      condition = { ...condition, frames: condition.frames.map(frame => guardedOwners.get(frame) ?? frame) };
+      target = publishConditionOccurrences(target, condition.frames);
       const antecedent = predicateDaughter.clinicalCondition;
       const value = antecedent.kind === "not" ? antecedent.condition : { kind: "not" as const, condition: antecedent };
       const range = { start: Math.min(condition.sourceStart, condition.targetStart),
@@ -4265,13 +4302,14 @@ export function scopeInstructionCondition(
   // Scope closes over the actual selected action daughters, including their
   // completed event complements. The lexical condition's original candidate
   // frames establish ownership, not a second argument interpretation.
-  const actionOrigins = selectedActionOccurrences(instructionActions).origins;
-  const frames = condition.frames.map(frame => actionOrigins.get(selectedActionOrigin(frame))?.[0] ?? frame);
-  if (frames.some((frame, index) => frame !== condition!.frames[index])) condition = { ...condition, frames };
+  const frames = currentConditionOccurrences(instructionActions, condition.frames);
+  if (!frames) return undefined;
+  if (frames !== condition.frames) condition = { ...condition, frames };
   if (boundWithholdingActions) {
-    const boundOrigins = selectedActionOccurrences(boundWithholdingActions).origins;
-    condition = { ...condition,
-      boundWithholdingActions: frames.filter(frame => boundOrigins.has(selectedActionOrigin(frame))) };
+    const selected = currentConditionOccurrences(frames, boundWithholdingActions);
+    if (!selected) return undefined;
+    const bound = new Set(selected);
+    condition = { ...condition, boundWithholdingActions: frames.filter(frame => bound.has(frame)) };
   }
   const localPause = target.cont.clinicalAdjunct?.treatmentPause &&
     target.cont.clinicalAdjunct.localRanges.some(range =>
