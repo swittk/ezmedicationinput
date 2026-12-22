@@ -228,3 +228,41 @@ it("only applies the definite signed weekday exclusion, not the alternative", ()
     }
   }
 });
+
+it("keeps the exact clinical predicate with an unresolved signed weekday choice in all views", () => {
+  for (const [source, text, actions] of [
+    ["Take 1 tablet daily. Do not take 1 tablet daily on Monday or Thursday if dizzy.", "on Monday or Thursday", ["take"]],
+    ["Take 1 tablet daily. Do not crush or take 1 tablet daily on Monday or Thursday if dizzy.", "on Monday or Thursday", ["crush", "take"]],
+    ["รับประทาน 1 เม็ด วันละครั้ง. ห้ามรับประทาน 1 เม็ด วันละครั้ง วันจันทร์หรือวันพฤหัสบดี ถ้าเวียนศีรษะ.", "วันจันทร์หรือวันพฤหัสบดี", ["take"]],
+  ] as const) {
+    const p = parseSig(source);
+    expect(p.meta.leftoverText).toBeUndefined();
+    for (const input of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhirNext)]) {
+      const [member] = importCanonicalCourse(input).stages[0].administrations;
+      expect(member.conditionTarget).toBeUndefined();
+      expect(member.excludedWeekdays).toBeUndefined();
+      const graph = member.syntax!.instructionGraph!;
+      expect(graph.actions.map(a => [a.predicate.lemma, a.polarity])).toEqual(actions.map(lemma => [lemma, "negate"]));
+      expect(graph.actions[graph.actions.length - 1].args.at(-1)?.text).toBe(text);
+      expect(graph.relations).toMatchObject(actions.map((_, toActionIndex) => ({
+        kind: "if", toActionIndex, condition: { normalized: "Dizziness" }
+      })));
+      for (const state of [true, false]) {
+        const opts = { ...query, evaluateCondition: () => state };
+        expect(nextDueDoses(input, opts)).toEqual(["2027-01-04T08:00:00+00:00", "2027-01-05T08:00:00+00:00"]);
+        expect(calculateTotalUnits({ dosage: input, ...opts, ...week })).toMatchObject({ totalUnits: 7 });
+      }
+    }
+  }
+});
+
+it("still owns a definite guarded Monday exclusion on its measured target", () => {
+  const p = parseSig("Take 1 tablet daily. Do not take 1 tablet daily on Monday if dizzy.");
+  for (const input of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhirNext)]) {
+    const [member] = importCanonicalCourse(input).stages[0].administrations;
+    expect(member.conditionTarget).toMatchObject({ excludedWeekdays: ["mon"], dose: { value: 1, unit: "tab" } });
+    expect(member.syntax?.instructionGraph?.relations[0]).toMatchObject({
+      kind: "if", toActionIndex: 0, condition: { normalized: "Dizziness" }
+    });
+  }
+});

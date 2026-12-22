@@ -18690,14 +18690,23 @@ function localSignedWeekdayChoice(context: HpsgClauseContext, starts: LexicalBou
   const day = (s: HpsgSign) => s.type === "schedule-sign" && !s.warnings?.length &&
     s.synsem.head.schedule?.dayOfWeek?.length === 1 &&
     s.synsem.valence.temporal?.constraints?.length === 1;
-  let proof: HpsgSign | undefined;
-  for (let at = start + 1; at < end; at++) {
+  let guard: HpsgSign | undefined, proof: HpsgSign | undefined;
+  for (let at = start + 1; at < end; at++) for (const { sign } of starts[at] ?? []) {
+    const selected = sign?.synsem.valence.instructionCondition;
+    if (!sign || sign.span.end !== end || !scopePredicateConstraint(sign)?.localPredicate ||
+        !selected?.clinicalCondition || !selected.predicate || selected.alternative ||
+        selected.antecedent || selected.prnReading || selected.relation !== AdviceRelation.If) continue;
+    if (guard && !equalSynsemMeaning(guard.synsem, sign.synsem)) return;
+    guard ??= sign;
+  }
+  const calendarEnd = guard?.span.start ?? end;
+  for (let at = start + 1; at < calendarEnd; at++) {
     const on = sole(starts[at], s => isCalendarGovernor(s.synsem.cont.eventSyntax));
     const left = sole(starts[on?.span.end ?? at], day);
     const link = left && sole(starts[left.span.end], authoredSignedCadenceMarker);
     if (!left || !link) continue;
     const other = sole(starts[link.span.end], s => isCalendarGovernor(s.synsem.cont.eventSyntax));
-    const leaf = sole(starts[other?.span.end ?? link.span.end], s => s.span.end === end && day(s));
+    const leaf = sole(starts[other?.span.end ?? link.span.end], s => s.span.end === calendarEnd && day(s));
     const right = leaf && (other ? registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, other, leaf) : leaf);
     if (!right) continue;
     const before = localSignedSentence(context, starts, start, at, plan, boundary, "unpositioned", undefined, true);
@@ -18721,7 +18730,7 @@ function localSignedWeekdayChoice(context: HpsgClauseContext, starts: LexicalBou
     const actual = actions?.[actions.length - 1], time = actual?.args[actual.args.length - 1];
     if (!closed || !choice || !actual || actions?.length !== owned.length ||
         choice.synsem.cont.coordinationMarker?.sourceRange !== link.synsem.cont.coordinationMarker?.sourceRange ||
-        closed.consumedTokenIndices.length !== end - start || !selectedDirectiveClosure(closed).closed ||
+        closed.consumedTokenIndices.length !== calendarEnd - start || !selectedDirectiveClosure(closed).closed ||
         closed.synsem.head.dose || closed.synsem.head.schedule || closed.synsem.cont.clinicalAdjunct ||
         closed.synsem.head.method && (closed.synsem.head.method.headClass !== "procedure" ||
           !selectedActionOwnsMethod(actual, closed.synsem.head.method)) ||
@@ -18730,8 +18739,22 @@ function localSignedWeekdayChoice(context: HpsgClauseContext, starts: LexicalBou
         time.span.end !== right.tokens[right.tokens.length - 1].sourceEnd ||
         !owned.every((frame, i) => selectedActionDescendsFrom(actions[i], frame) && actions[i].polarity === AdvicePolarity.Negate) ||
         own.args.some((arg, i) => !equalStructuredValues(actual.args[i], arg))) continue;
-    if (proof && !equalSynsemMeaning(proof.synsem, closed.synsem)) return;
-    if (!proof || proof.score < closed.score) proof = closed;
+    const scoped = guard ? plan().combine(closed, guard) : closed;
+    if (!scoped || scoped.consumedTokenIndices.length !== end - start) continue;
+    if (guard) {
+      const scopes = scoped.synsem.valence.instructionConditionAntecedents;
+      const predicate = guard.synsem.valence.instructionCondition!;
+      const selected = scopes?.[0];
+      if (scopes?.length !== 1 || !selected || selected.sourceStart !== predicate.sourceStart ||
+          selected.sourceEnd !== predicate.sourceEnd || !equalStructuredValues(selected.predicate, predicate.predicate) ||
+          selected.targetStart !== actions[0].span.start || selected.targetEnd !== actual.span.end ||
+          selected.frames.length !== actions.length ||
+          !selected.frames.every((frame, i) => frame === actions[i]) ||
+          scoped.synsem.head.dose || scoped.synsem.head.schedule || scoped.synsem.cont.clinicalAdjunct ||
+          scoped.synsem.valence.prn || !selectedDirectiveClosure(scoped).closed) continue;
+    }
+    if (proof && !equalSynsemMeaning(proof.synsem, scoped.synsem)) return;
+    if (!proof || proof.score < scoped.score) proof = scoped;
   }
   return proof;
 }
