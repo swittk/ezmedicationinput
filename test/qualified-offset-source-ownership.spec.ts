@@ -10,14 +10,15 @@ describe("qualified event-offset source ownership", () => {
   ("keeps %s as one complete authored offset without an exact event", qualifier => {
     const phrase = qualifier + " minutes before breakfast";
     const source = "Take 1 tablet " + phrase + " daily", parsed = parseSig(source), original = JSON.stringify(parsed);
-    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
-      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+    const r5 = structuredClone(parsed.fhir), r6 = structuredClone(parsed.fhirNext), regenerated = toFhirR5Dosages(r6);
+    const projected = [];
+    for (const input of [parsed.meta.canonical.course!, r5, r6, regenerated]) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input), rows = projectCanonicalCourse(course).fhir;
+      projected.push(...rows);
       expect(course.stages).toHaveLength(1);
       expect(rows).toHaveLength(1);
       expect(rows[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
       expect(rows[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
-      expect(rows[0].timing?.repeat?.when).toBeUndefined();
       expect(rows[0].timing?.repeat?.offset).toBeUndefined();
       expect(rows[0].timing?.repeat?.boundsDuration).toBeUndefined();
       expect(rows[0].timing?.repeat?.extension?.some(extension => extension.url.includes("timing-offset"))).not.toBe(true);
@@ -25,15 +26,22 @@ describe("qualified event-offset source ownership", () => {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase();
         expect(text.split(phrase.toLowerCase())).toHaveLength(2);
       }
-      expect(nextDueDoses(input, { ...query, limit: 2 })).toEqual([
-        "2027-01-01T09:00:00+00:00", "2027-01-02T09:00:00+00:00"
-      ]);
-      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
-        .toMatchObject({ totalUnits: 2, unit: "tab", quantityKind: "scheduled" });
+      // Neither a known breakfast clock nor a daily default resolves an
+      // authored open/compound qualifier to one executable minute.
+      expect(nextDueDoses(input, { ...query, limit: 2 })).toEqual([]);
+      expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+        .toThrow(expect.objectContaining({ code: "timing-required" }));
       expect(course.instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
     }
     expect(JSON.stringify(parsed)).toBe(original);
+    // FHIR JSON must omit an empty repeating element rather than serialize [].
+    for (const component of r6.step?.flatMap(step => step.component ?? []) ?? []) {
+      expect(component.timing?.repeat?.when).toBeUndefined();
+    }
+    for (const row of [...r5, ...regenerated, ...projected]) {
+      expect(row.timing?.repeat?.when).toBeUndefined();
+    }
   });
 
   it.each([
