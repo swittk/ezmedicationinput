@@ -24260,7 +24260,7 @@ function groundedIndependentWarnings(context: HpsgClauseContext, starts: Lexical
         // A stored wording row does not nominate a different lexical
         // Action after this occurrence has already selected its meaning.
         if (valence.instructions?.some(row => !row.frames?.length ||
-            row.frames.some(frame => !frames.includes(frame)))) continue;
+            row.frames.some(frame => frames.indexOf(frame) < 0))) continue;
         const marker = sign.span.end < stop ? sole(starts[sign.span.end], candidate =>
           candidate.type === "connector-sign" && candidate.synsem.cont.coordinationMarker?.coordination === "conjunction" &&
           !candidate.synsem.cont.coordinationMarker.implicit && candidate.span.end < stop) : undefined;
