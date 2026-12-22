@@ -20911,6 +20911,27 @@ function sameMeasuredChoiceSubject(
     source.head.dose?.actionBinding?.argument === subject.amount &&
     measuredAdministrationOwner(source) === subject.owner;
 }
+/** Adding its own guarded follow-up must not reopen the elided
+ * administration of a selected Time view. The original alternative
+ * edges identify which authored Amount can close those views. */
+function measuredChoiceAdviceOwner(value: HpsgUtterance, edge: number, adjunct: HpsgSign, context: HpsgClauseContext) {
+  const view = value.members[edge], subject = measuredChoiceSubject(view);
+  const actions = adjunct.synsem.valence.instructionActions;
+  if (!subject || !edge || value.pending || view.choice?.nested || !actions?.length ||
+      !actions.every(isFollowUpAction) || scopedAdviceAttachment(adjunct, context, true) !== "recipient") return;
+  let first = edge;
+  while (first > 0) {
+    const link = value.links[first - 1], earlier = value.members[first - 1];
+    if (link?.kind !== "alternative" || link.from !== first - 1 || link.to !== first || link.condition ||
+        earlier.choice?.nested || earlier.phase !== view.phase || !sameMeasuredChoiceSubject(subject, earlier) ||
+        earlier.synsem.head.dose !== view.synsem.head.dose || earlier.synsem.head.method !== view.synsem.head.method) break;
+    first--;
+  }
+  const owner = value.members[first], amount = subject.amount.span;
+  if (first < edge && amount && owner.sourceRange.start <= amount.start && amount.end <= owner.sourceRange.end &&
+      closed(memberSigns.get(owner)!)) return { first, synsem: owner.synsem };
+}
+
 /** Opposite views of one authored Event choice keep one selected Amount.
  * A named weekday prohibition can pick one of those views even when the
  * standing choice has no weekday list of its own. */
@@ -21899,6 +21920,7 @@ function extendCore(
   const localEdge = mannerStart === undefined && !deferredPosition && (ownsTailCondition || deferredSchedule || !distribute ||
     !entirePhrase && sequence);
   const firstRequest = mannerStart ?? (localEdge ? edge : 0), afterRequest = localEdge ? edge + 1 : memberCount;
+  const choiceAdvice = headSide === "left" && measuredChoiceAdviceOwner(value, edge, adjunct, context);
   for (let request = demandEdge ? -1 : firstRequest; request < afterRequest;
       request = request < 0 ? firstRequest : request + 1) {
     const index = request < 0 ? edge : request;
@@ -22052,7 +22074,14 @@ function extendCore(
         if (before.attachmentClass !== after.attachmentClass) selected = memberWithSynsem(selected,
           { ...synsem, valence: { ...synsem.valence, site: { ...after, attachmentClass: before.attachmentClass } } });
       }
-      if (!closed(selected, false, index === edge && preparedOwner ? preparedOwner : owner ?? repeatOwner?.donor) ||
+      const priorChoice = choiceAdvice && index >= choiceAdvice.first ? choiceAdvice.synsem : undefined;
+      const local = original.synsem, after = selected.synsem;
+      const sameChoice = priorChoice && after.head.schedule === local.head.schedule &&
+        after.valence.prn === local.valence.prn && after.cont.guard === local.cont.guard &&
+        after.cont.clinicalAdjunct?.condition === local.cont.clinicalAdjunct?.condition &&
+        after.cont.clinicalAdjunct?.conditionTarget === local.cont.clinicalAdjunct?.conditionTarget &&
+        after.cont.clinicalAdjunct?.withholding === local.cont.clinicalAdjunct?.withholding ? priorChoice : undefined;
+      if (!closed(selected, false, index === edge && preparedOwner ? preparedOwner : owner ?? repeatOwner?.donor ?? sameChoice) ||
           patternHead && !selectedDirectiveClosure(selected).closed) return undefined;
       if (owner) extendedTime = true;
     }

@@ -233,3 +233,40 @@ it("uses a registered list separator inside a month and leaves the next measured
     registerMedicationLexerLocalePack(pack);
   }
 });
+
+it.each([
+  ["en", "Take 2 tablets on 2 or 3 January if vomiting, call the clinic.", "vomiting"],
+  ["en", "Take 2 tablets on 2 or 3 January. If vomiting, call the clinic.", "vomiting"],
+  ["th", "กิน 2 เม็ด วันที่ 2 หรือ 3 มกราคม หากอาเจียน ให้โทรหาคลินิก.", "อาเจียน"],
+  ["th", "กิน 2 เม็ด วันที่ 2 หรือ 3 มกราคม. หากอาเจียน ให้โทรหาคลินิก.", "อาเจียน"],
+] as const)("preserves the original date choice and a separate guarded call in %s: %s", (locale, source, symptom) => {
+  const parsed = parseSig(source, { ...options, locale });
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  const r6 = structuredClone(parsed.fhirNext);
+  for (const view of [parsed.meta.canonical.course!, parsed.fhir, r6,
+    toFhirR5Dosages(parsed.fhir, parsed.course), toFhirR5Dosages(r6)]) {
+    const dosage = structuredClone(view);
+    const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => [row.amounts?.[0]?.quantity?.value, row.schedule?.explicitEvents])).toEqual([
+      [2, ["2027-01-02"]], [2, ["2027-01-03"]]
+    ]);
+    expect(rows.every(row => !row.asNeeded && !row.predicate && !row.conditionTarget)).toBe(true);
+    const calls = rows.flatMap(row => row.syntax?.instructionGraph?.actions ?? []);
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls.every(call => call.predicate.lemma === "call")).toBe(true);
+    expect(new Set(calls.map(call => call.authoredOccurrenceId)).size).toBe(1);
+    for (const row of rows) {
+      const graph = row.syntax?.instructionGraph;
+      if (graph?.actions.length) expect(graph.relations).toContainEqual(expect.objectContaining({
+        kind: "if", toActionIndex: 0, condition: expect.objectContaining({ text: symptom })
+      }));
+    }
+    expect(() => nextDueDoses(dosage, query)).toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
+    for (const [i, row] of rows.entries()) for (const allowed of [false, true]) {
+      const choice = row.choice!;
+      const q = { ...query, alternativeChoices: { [choice.groupId]: choice.branchId }, evaluateCondition: () => allowed };
+      expect(nextDueDoses(dosage, q)).toEqual(["2027-01-0" + (i + 2) + "T00:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage, ...q }).totalUnits).toBe(2);
+    }
+  }
+});

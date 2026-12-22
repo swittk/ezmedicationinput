@@ -18826,7 +18826,7 @@ type DeclaredDate = HpsgClauseContext["dateSpans"][number];
  * registered link supplies the shared Amount. Grounding this program
  * locally closes its native dependencies before another can receive it. */
 function groundedDeclaredDateChoice(context: HpsgClauseContext, starts: LexicalBoundaries,
-  start: number, end: number, dates: readonly DeclaredDate[]): HpsgSign | undefined {
+  start: number, end: number, dates: readonly DeclaredDate[], followUpBoundary?: HpsgSign): HpsgSign | undefined {
   const local = { ...context, limit: end };
   const method = sole(starts[start], s => s.type === "method-sign" && s.synsem.head.method?.headClass === "administration");
   const owner = method?.synsem.valence.instructionActions?.[0];
@@ -18860,17 +18860,32 @@ function groundedDeclaredDateChoice(context: HpsgClauseContext, starts: LexicalB
     const right = mark && registeredNativeDaughter(UTTERANCE_RULE, local, mark, date);
     body = right && registeredNativeDaughter(UTTERANCE_RULE, local, body, right);
   }
-  if (!body || !point && body.span.end >= end) return;
+  if (!body || !point && body.span.end >= end ||
+      followUpBoundary && body.span.end !== followUpBoundary.span.start) return;
   let proof: HpsgSign | undefined;
-  function publish(sign: HpsgSign | undefined) {
+  function publish(sign: HpsgSign | undefined, advice?: HpsgSign) {
     if (!sign || !groundedSentenceRegion(context, starts, start, end, true, true, true, true,
         undefined, undefined, undefined, undefined, undefined, undefined, undefined,
         { sign, receives: selectedLocalConnectives(sign) })) return true;
     const closed = completeLocalUtterance(sign, context), program = closed?.synsem.cont.utterance;
     if (!closed || program?.members.length !== daughters.length || program.links.length !== daughters.length - 1 ||
         closed.span.end !== end || closed.consumedTokenIndices.length !== end - start) return true;
+    const antecedent = advice?.synsem.valence.instructionConditionAntecedents?.[0];
+    const choice = body!.synsem.cont.utterance;
+    let retainedFollowUp = false;
     for (let i = 0; i < program.members.length; i++) {
       const member = program.members[i];
+      if (antecedent) {
+        const original = choice?.members[i], actual = member.synsem;
+        if (!original || !equalStructuredValues(member.choice, original.choice) ||
+            !equalStructuredValues(actual.head.schedule, original.synsem.head.schedule) ||
+            actual.valence.prn !== original.synsem.valence.prn ||
+            actual.cont.clinicalAdjunct?.condition !== original.synsem.cont.clinicalAdjunct?.condition ||
+            actual.cont.clinicalAdjunct?.conditionTarget !== original.synsem.cont.clinicalAdjunct?.conditionTarget) return true;
+        retainedFollowUp ||= actual.valence.instructionConditionAntecedents?.some(guard =>
+          guard.predicate === antecedent.predicate && guard.frames.length === antecedent.frames.length &&
+          guard.frames.every((frame, index) => selectedActionDescendsFrom(frame, antecedent.frames[index]))) === true;
+      }
       if (!member.choice || member.choice.groupId !== program.members[0].choice?.groupId ||
           member.synsem.head.dose?.actionBinding?.argument !== original ||
           !equalStructuredValues(member.synsem.head.schedule?.calendarEvents, daughters[i].synsem.head.schedule?.calendarEvents))
@@ -18881,14 +18896,27 @@ function groundedDeclaredDateChoice(context: HpsgClauseContext, starts: LexicalB
             equalStructuredValues(position.arguments, point.arguments) && equalStructuredValues(position.values, point.values))))
         return true;
     }
+    if (antecedent && !retainedFollowUp) return true;
     if (proof && !equalSynsemMeaning(proof.synsem, closed.synsem)) return false;
     proof = closed;
     return true;
   }
   if (point && body.span.end === end) publish(body);
-  else for (const { sign } of starts[body.span.end] ?? []) {
-    if (sign?.type !== "medication-guard-phrase" || sign.span.end !== end) continue;
-    if (!publish(registeredNativeDaughter(UTTERANCE_RULE, local, body, sign))) return;
+  else {
+    if (!followUpBoundary) for (const { sign } of starts[body.span.end] ?? []) {
+      if (sign?.type !== "medication-guard-phrase" || sign.span.end !== end) continue;
+      if (!publish(registeredNativeDaughter(UTTERANCE_RULE, local, body, sign))) return;
+    }
+    let plan: ReturnType<typeof orderedRightOperands<HpsgClauseContext>> | undefined, conflict = false;
+    visitSelectedLocalScopes(starts, followUpBoundary?.span.end ?? body.span.end, end,
+      () => plan ??= orderedRightOperands(UNIFY_ADJACENT, local, "ordinal"), sign => {
+        if (conflict || !sign || sign.span.end !== end || !closedScopedInstruction(sign) ||
+            scopedAdviceAttachment(sign, local, true) !== "recipient" ||
+            !sign.synsem.valence.instructionActions?.every(isFollowUpAction)) return;
+        const selected = followUpBoundary ? registeredNativeDaughter(MARKED_ADJUNCT_RULE, local, followUpBoundary, sign) : sign;
+        if (selected && !publish(registeredNativeDaughter(UTTERANCE_RULE, local, body!, selected), sign)) conflict = true;
+      });
+    if (conflict) return;
   }
   return proof;
 }
@@ -18927,21 +18955,32 @@ function groundedDeclaredDatePrograms(context: HpsgClauseContext, starts: Lexica
   const groups = [...grouped].sort(([a], [b]) => a.start - b.start);
   const markers = authoredSentenceDelimiters(context, starts, true, true) ?? [];
   const terminal = markers[markers.length - 1]?.span.end === context.limit ? markers.pop() : undefined;
-  if (groups.length !== markers.length + 1) return;
-  let start = 0;
-  const members: HpsgSign[] = [];
+  if (groups.length > markers.length + 1) return;
+  let start = 0, boundary = 0;
+  const members: HpsgSign[] = [], exterior: HpsgSign[] = [];
+  const stop = (at: number) => markers[at]?.span.start ?? terminal?.span.start ?? context.limit;
   for (let i = 0; i < groups.length; i++) {
-    const end = markers[i]?.span.start ?? terminal?.span.start ?? context.limit, [range, dates] = groups[i];
+    let end = stop(boundary);
+    const [range, dates] = groups[i];
     if (end <= start || range.start < context.tokens[start].sourceStart ||
         range.end > context.tokens[end - 1].sourceEnd || dates.length < 2) return;
     dates.sort((a, b) => a.start - b.start);
-    const body = groundedDeclaredDateChoice(context, starts, start, end, dates) ??
+    let body = groundedDeclaredDateChoice(context, starts, start, end, dates) ??
       groundedImmediateBeforeDateChoice(context, starts, start, end, dates);
+    const marker = markers[boundary], next = groups[i + 1]?.[0];
+    const after = marker && stop(boundary + 1);
+    if (!body && marker && after && (!next || context.tokens[after]?.sourceStart <= next.start)) {
+      body = groundedDeclaredDateChoice(context, starts, start, after, dates, marker);
+      if (body) { boundary++; end = after; }
+    }
     if (!body) return;
     members.push(body);
-    start = markers[i]?.span.end ?? end;
+    const front = markers[boundary++];
+    if (front) exterior.push(front);
+    start = front?.span.end ?? end;
   }
-  return foldGroundedSentencePrograms(context, members, markers, true, terminal);
+  if (boundary !== markers.length + 1) return;
+  return foldGroundedSentencePrograms(context, members, exterior, true, terminal);
 }
 
 /** A measured cadence and its marked, undosed Result/Activity advice
