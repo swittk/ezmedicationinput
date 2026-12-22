@@ -15812,6 +15812,47 @@ function completeLocalSchedule(context: HpsgClauseContext, starts: LexicalBounda
   }
   return current.consumedTokenIndices.length === current.span.end - initial.span.start && !current.warnings?.length ? current : undefined;
 }
+/** Offer the original complete replacement across an overt phase boundary.
+ * Each half must supply its own measured Amount and all authored scheduling
+ * daughters. A partial, negated or conditional prescription is not completed
+ * by copying positions or inferring an earlier course. */
+function offerMeasuredCourseReplacement(context: HpsgClauseContext, starts: LexicalBoundaries,
+  offer: (sign: HpsgSign) => void) {
+  const owner = independentSuccessor(starts, 0);
+  if (!owner || owner.polarity || owner.modality) return;
+  const method = sole(starts[0], s => s.type === "method-sign" && s.synsem.head.method?.headClass === "administration" &&
+    selectedActionOwnsMethod(owner, s.synsem.head.method));
+  const amount = method && selectedMeasure(starts, 0, owner);
+  const initial = amount && method && witnessedSentenceAmount(context, method, amount, selectedActionOrigin(owner), false);
+  if (!initial) return;
+  const extent = context.limit, source = adjustmentSentenceGround(context, starts, 0, extent);
+  if (!source || source.phases.size !== 1 || source.operands.size !== 1 || source.warnings.size) return;
+  for (const operator of source.operands) {
+    for (let at = initial.span.end; at < operator.span.start; at++) {
+      const mark = alignedSequenceLink(starts, at), marker = mark?.synsem.cont.instructionRelationMarkers?.[0];
+      if (!mark || mark.span.end !== operator.span.start || !marker || marker.implicit) continue;
+      const nextAmount = source.phases.get(marker.sourceRange.end);
+      if (!nextAmount || nextAmount.synsem.head.dose?.actionBinding || nextAmount.synsem.head.dose?.clinicalQuantity) continue;
+      const first = completeLocalSchedule(context, starts, initial, at);
+      const next = registeredNativeDaughter(UNIFY_ADJACENT, context, operator, nextAmount);
+      const last = next && completeLocalSchedule(context, starts, next, extent);
+      if (!first?.synsem.head.schedule?.duration || !first.synsem.head.schedule.timeOfDay?.length ||
+          !last?.synsem.head.schedule?.timeOfDay?.length || last.synsem.cont.regimenAdjustment !== "replace") continue;
+      const marked = registeredNativeDaughter(UTTERANCE_RULE, context, mark, last);
+      const joined = marked && registeredNativeDaughter(UTTERANCE_RULE, context, first, marked);
+      const body = joined?.synsem.cont.utterance;
+      if (!joined || joined.span.start !== 0 || joined.span.end !== extent || joined.consumedTokenIndices.length !== extent ||
+          !body || body.pending || body.members.length !== 2 || body.links.length !== 1 ||
+          !realizesAdjustmentGround(body, source.phases, source.warnings)) continue;
+      const [prior, following] = body.members;
+      if (prior.synsem.head.dose !== first.synsem.head.dose || following.synsem.head.dose !== last.synsem.head.dose ||
+          !equalStructuredValues(prior.synsem.head.schedule, first.synsem.head.schedule) ||
+          !equalStructuredValues(following.synsem.head.schedule, last.synsem.head.schedule)) continue;
+      offer(joined);
+    }
+  }
+}
+
 /** One measured Action can lend its Amount to an OR arm, not its clock.
  * Offer the original choice only when both actual Time daughters survive
  * with their distinct scope: absolute on the left, directional on the right. */
@@ -24997,6 +25038,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (bounded) return bounded;
     }
     if (native && !partial) {
+      if (context.clinicalCache.explicitPhaseSequence) offerMeasuredCourseReplacement(context, starts, offer);
       offerMeasuredClockChoice(context, starts, 0, context.limit, offer);
       const workflow = closedPreparedWorkflow(context, starts);
       if (workflow) return workflow;
