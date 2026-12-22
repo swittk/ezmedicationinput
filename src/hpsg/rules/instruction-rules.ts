@@ -13,13 +13,13 @@ import { intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, otherwiseCo
 import { adjacentMedicationAmountStart, precedingMedicationAmountEnd, quantityTokenAvailable, plainClinicalNumberAt, doseUnitIndexAfter, dottedDoseUnitAt } from "../quantity-lexicon";
 import { completeNominalCadence, eventComplementCandidatesAt, eventConstituentLexicalRule, opaqueNominalWord, unownedQuantifiedDirectionalEvent } from "../event-constituents";
 import { isMedicationDosageFormConcept } from "../../instruction-concept-terminology";
-import { postposedLimitWeekday, publishLexicalWithholdingDaughters, selectedWithholdingDaughter, terminalWithholdingClock } from "./condition-rules";
+import { completeWithholdingCalendar, postposedLimitWeekday, publishLexicalWithholdingDaughters, selectedWithholdingDaughter, terminalWithholdingClock } from "./condition-rules";
 import { isFirstAdministrationReference } from "../../instruction-concept-terminology";
 import { isInstructionSeparator, registeredStyleAtSpan } from "./advice-nominal-rules";
 import { measuredWordingObject, selectedProcedureAmount, selectedActionOccurrences, selectedWarningSite, bindSelectedActionEvents, selectActionArguments, extendLocalDuration, selectedActionOwnsMethod, selectedActionDoseArgument, registerIntrinsicActionDirective, intrinsicActionDirective, publishSelectedActionOccurrences, refineSelectedAction, selectedCalendarArgument } from "../action-binding";
 import { observedOwners, sourceDaughterPort } from "../native-relation-admission";
 import { unificationDaughterPorts, combineSigns, directRepeatAmount, unifySynsem, positiveModalAdvice, selectedWithholdingOccurrence } from "../unification";
-import { completeWithholdingSign, registerMeasuredTargetClock } from "../withholding-source";
+import { completeWithholdingSign, registerMeasuredTargetClock, withholdingSenseOwner } from "../withholding-source";
 import { isCadenceArgument, isLocalRepeatEvent } from "../cadence-argument";
 import { exactSourceTokenIndex } from "../source-ranges";
 import { countedProcedureObject, durationArgumentAt, nativeDeclaredMaterial, negativeLocativeAt, preposedActionDaughters, referenceClockNominal, repeatPositionTail, signedLocalIndicationAlternative } from "../../instruction-action-parser";
@@ -459,14 +459,35 @@ function selectedWithholdingClockEnd(context: HpsgClauseContext, start: number, 
 /** A withholding instruction that stands alone or after a semicolon and closes the authored
  * input has no following constituent to receive a detached Time daughter.
  * Its local clock, weekday or interval stays on the selected instruction. */
-function terminalSentenceWithholding(context: HpsgClauseContext, frame: AdviceFrame): boolean {
+function terminalSentenceWithholding(context: HpsgClauseContext, frame: AdviceFrame,
+  withholding: HpsgInstructionWithholdingDaughter | undefined): boolean {
   const members = frameTokens(context, frame);
   const first = members[0], last = members[members.length - 1];
   if (!first || !last) return false;
   const preceding = first.index > 0 ? context.tokens[first.index - 1] : undefined;
   if (preceding && preceding.original !== ";") return false;
-  // Coordinated Times or targets still distribute through detached daughters.
-  if (members.some(member => /^(?:and|และ)$/u.test(normalizeTokenLower(member)))) return false;
+  const coordinated = members.filter(member => /^(?:and|และ)$/u.test(normalizeTokenLower(member)));
+  if (coordinated.length) {
+    // A selected anatomical nominal may contain its own conjunction.
+    // A list of actual clocks can also be worded as an Object, but those
+    // selected clock daughters still need to receive their own weekday.
+    const target = withholding?.target;
+    if (!target || target.timeOfDay?.length || target.members?.some(member => member.timeOfDay?.length) ||
+        !target.site?.coding?.code && !target.members?.some(member => member.site?.coding?.code)) return false;
+    const calendar = frame.args[frame.args.length - 1], range = calendar?.span;
+    if (!withholding || withholding.requiresNegation || withholding.adviceOnly ||
+        withholding.calendarAdviceOnly || withholding.target.hasUnconsumedSource ||
+        withholdingSenseOwner(withholding.frame) !== frame ||
+        calendar?.role !== AdviceArgumentRole.Time || !range || range.end !== last.sourceEnd ||
+        calendar.relation !== AdviceRelation.On && calendar.relation !== AdviceRelation.In ||
+        frame.args.some(argument => argument !== calendar && argument.role === AdviceArgumentRole.Time) ||
+        !completeWithholdingCalendar(context,
+          members.filter(token => range.start <= token.sourceStart && token.sourceEnd <= range.end), calendar.relation) ||
+        coordinated.some(token => !frame.args.some(argument => argument.span &&
+          argument.span.start <= token.sourceStart && token.sourceEnd <= argument.span.end &&
+          (argument === calendar || argument.role === AdviceArgumentRole.Site ||
+            argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme)))) return false;
+  }
   for (let index = last.index + 1; index < context.limit; index++) {
     const token = context.tokens[index];
     if (!isPunctuation(normalizeTokenLower(token)) && !context.state.consumed.has(token.index)) return false;
@@ -1870,7 +1891,7 @@ function matchProceduralActionAt(
       // Its Time cannot become an independently executable daughter merely
       // because the head has a medication-withholding sense.
       const retainWithholdingTime = withholdingDaughters.length > 0 &&
-        terminalSentenceWithholding(context, frame);
+        terminalSentenceWithholding(context, frame, withholdingDaughters.length === 1 ? withholdingDaughters[0] : undefined);
       if (frame.predicate.semanticClass === "course" || frame.predicate.semanticClass === "prepare" ||
           withholdingDaughters.some(daughter => !daughter.target.hasUnconsumedSource)) for (const argument of frame.args) {
         if (argument.role !== AdviceArgumentRole.Time || !argument.span || !argument.relation) continue;
