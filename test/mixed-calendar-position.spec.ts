@@ -104,3 +104,23 @@ it.each([
     expect(calculateTotalUnits({ ...query, dosage: wire }).totalUnits).toBe(36);
   }
 });
+
+it.each(["at 08:00 and at bedtime", "at bedtime and at 08:00"])(
+  "a later measured Action inherits two Times but neither the earlier Hold nor its Course: %s", times => {
+    const p = parseSig(instruction + times + hold + "; then take 3 tablets at the same times for 2 days");
+    expect(p.meta.leftoverText).toBeFalsy();
+    for (const input of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhirNext)]) {
+      const wire = structuredClone(input), stages = importCanonicalCourse(wire).stages;
+      expect(stages).toHaveLength(2);
+      const [a, b] = stages.map(stage => stage.administrations);
+      expect(a.map(x => x.syntax?.instructionGraph?.actions?.length ?? 0).sort()).toEqual([0, 1]);
+      expect(b).toHaveLength(1);
+      expect(b[0].amounts?.[0].quantity).toMatchObject({ value: 3, unit: "tab" });
+      expect(b[0].conditionTarget).toBeUndefined();
+      expect(b[0].excludedWeekdays).toBeUndefined();
+      expect(b[0].syntax?.instructionGraph?.actions ?? []).toHaveLength(0);
+      const opts = { ...query, durationValue: 14 };
+      expect(nextDueDoses(wire, opts)).toHaveLength(16);
+      expect(calculateTotalUnits({ ...opts, dosage: wire }).totalUnits).toBe(24);
+    }
+  });
