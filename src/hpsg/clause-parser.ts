@@ -43,7 +43,7 @@ import { dependentRepeatLimit, isCadenceArgument } from "./cadence-argument";
 import { equalSynsemMeaning, NativePortIndex, rankedInterfaceWitnesses, sourceDaughterPorts } from "./native-relation-admission";
 import { closedOwnerIncidence, earlierSequenceLink, sharesDisjointScope, signedBranchScopeFrontier, signedDependencyPrefixDomain, signedPrefixSpanFrontier, soleSequenceLink } from "./signed-dependency-domain";
 import { memberSigns, selectedUtteranceClauseSigns, type HpsgUtteranceMember } from "./utterance-model";
-import { closedMeasuredCondition, measuredPhaseDomains } from "./measured-phase-sequence";
+import { closedMeasuredCondition, measuredPhaseDomains, datedRuntimePhase } from "./measured-phase-sequence";
 import { clinicalMemberInputs, localMeasuredActivity, localPreparedMaterialActivity, clinicalDaughterDomains, coordinatedDaughterDomains, measuredConsequent, selectedSiteDaughter } from "./clinical-daughter-domains";
 import { signedMemberFactors, selectedActivityDuration, recordInternalAlternativeCourse, conjunctEvent, type ActivityPair, type SignedArgumentSpan } from "./signed-member-factors";
 import { factorNativeOperands, completeClosedNativeProduct, joinIndependentOperands, joinLinkedOperands, type ClosedNativeScope } from "./closed-native-product";
@@ -26638,6 +26638,9 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (bounded) return bounded;
     }
     if (native && !partial) {
+      const timed = context.clinicalCache.explicitPhaseSequence && datedRuntimePhase(context, starts,
+        UNIFY_ADJACENT, UTTERANCE_RULE, completeLocalSchedule);
+      if (timed) offer(timed);
       if (context.clinicalCache.explicitPhaseSequence) offerMeasuredCourseReplacement(context, starts, offer);
       offerLabelledMeasuredReplacement(context, starts, offer);
       offerMeasuredClockChoice(context, starts, 0, context.limit, offer);
