@@ -1,7 +1,5 @@
-import { expect, it, vi } from "vitest";
-import { parseSig } from "../src/index";
-import { tokenize } from "../src/parser";
-import * as chart from "../src/hpsg/chart";
+import { expect, it } from "vitest";
+import { formatSig, importCanonicalCourse, nextDueDosesDetailed, parseSig, toFhirR5Dosages } from "../src/index";
 
 it.each([
   ["Wash hands before and after use", "en", "before", "after", "use"],
@@ -10,22 +8,32 @@ it.each([
   ["ล้างมือก่อนและหลังใช้ยา แล้วล้างด้วยน้ำสะอาดหลังใช้", "th", "before", "after", "ใช้ยา"]
 ] as const)("requires both governors of the shared activity in every full reading of %s",
   (source, locale, first, second, object) => {
-    const probe = vi.spyOn(chart, "parseHpsgChart");
-    try {
-      parseSig(source, { locale });
-      const tokens = tokenize(source, { locale });
-      const roots = probe.mock.results.flatMap(result => result.type === "return"
-        ? result.value.signs.filter(s => s.span.start === 0 && s.span.end === tokens.length) : []);
-      expect(roots.length).toBeGreaterThan(0);
-      for (const { synsem } of roots) {
-        const pair = synsem.cont.eventSelections?.find(e => e.kind === "relation-coordination");
-        expect(pair?.daughters.map(d => d.relation)).toEqual([first, second]);
-        for (const { nominal } of pair!.daughters) {
-          expect(source.slice(tokens[nominal.start].sourceStart, tokens[nominal.end - 1].sourceEnd)).toBe(object);
-        }
+    const result = parseSig(source, { locale }), r6 = structuredClone(result.fhirNext);
+    for (const wire of [structuredClone(result.meta.canonical.course!), structuredClone(result.fhir),
+      r6, structuredClone(toFhirR5Dosages(r6))]) {
+      const course = importCanonicalCourse(wire);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      const actions = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
+      const sequenced = /\bthen\b|แล้ว/u.test(source);
+      expect(actions.map(action => action.predicate.lemma)).toEqual(sequenced ? ["wash", "rinse"] : ["wash"]);
+      const wash = actions[0];
+      expect(wash.args.find(arg => arg.role === "site")?.coding?.code).toBe("85562004");
+      const activities = wash.args.filter(arg => arg.role === "activity");
+      expect(activities.map(arg => arg.relation)).toEqual([first, second]);
+      for (const activity of activities) expect(activity.text).toBe(object);
+      if (sequenced) {
+        expect(actions[1].args).toContainEqual(expect.objectContaining({
+          role: "substance", relation: "with", text: locale === "th" ? "น้ำสะอาด" : "water"
+        }));
+        const preview = formatSig(wire, "long", { locale, realizationMode: "normalized" });
+        const linked = members.some(member => member.syntax?.instructionGraph?.relations?.some(r => r.kind === "then"));
+        expect(linked || /\bthen\b|แล้ว|จากนั้น/iu.test(preview)).toBe(true);
       }
-    } finally {
-      probe.mockRestore();
+      expect(members.some(member => member.amounts?.length)).toBe(false);
+      expect(nextDueDosesDetailed(wire, {
+        from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 2
+      })).toEqual([]);
+      expect(course.instruction).toBe(source);
     }
   });
 
