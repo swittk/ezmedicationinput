@@ -2519,6 +2519,10 @@ function preparedIngestion(context: HpsgClauseContext, starts: Inventory,
           if (days?.dayOfWeek?.length === tail.length && ranges?.length === tail.length &&
               ranges.every((range, index) => equalStructuredValues(tail[index].span, range)))
             followingCalendar = calendar;
+        } else {
+          // A governed Calendar is an original exterior daughter of the
+          // closed Time conjunction, not another lexical Action argument.
+          followingCalendar = governedWeekdayOperand(context, starts, at, closed, adjacent);
         }
       }
       if (followingCalendar) at = followingCalendar.span.end;
