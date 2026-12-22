@@ -17722,23 +17722,36 @@ function standaloneWithholdingCalendar(context: HpsgClauseContext, starts: Lexic
     if (!opening || opening.type !== "instruction-sign" || opening.span.end >= end ||
         held?.length !== 1 || actions?.length !== 1) continue;
     const original = actions[0], hold = held[0];
-    if (original.modality || hold.requiresNegation || hold.adviceOnly || hold.calendarAdviceOnly ||
+    if (original.modality || hold.requiresNegation || hold.adviceOnly ||
         Object.keys(hold.target).length ||
-        !selectedActionDescendsFrom(hold.frame, original) || !original.args.length ||
-        original.args.some(arg => arg.role !== AdviceArgumentRole.Time ||
-          arg.relation !== AdviceRelation.On && arg.relation !== AdviceRelation.In)) continue;
-    const dates = governedWeekdayOperand(context, starts, opening.span.end, end, UNIFY_ADJACENT, true);
-    if (!dates?.synsem.head.schedule?.dayOfWeek?.length) continue;
-    const proof = registeredNativeDaughter(UNIFY_ADJACENT, context, opening, dates);
+        !selectedActionDescendsFrom(hold.frame, original) || !original.args.length) continue;
+    const first = original.args[0], relation = first.relation;
+    const directional = hold.calendarAdviceOnly;
+    if (original.args.some(arg => arg.role !== AdviceArgumentRole.Time ||
+        !arg.span || (directional ? arg.relation !== relation :
+          arg.relation !== AdviceRelation.On && arg.relation !== AdviceRelation.In))) continue;
+    const governor = directional && sole(starts[opening.span.end], sign => {
+      const marks = sign.synsem.cont.instructionRelationMarkers;
+      return sign.type === "connector-sign" && marks?.length === 1 && marks[0].kind === relation &&
+        marks[0].sourceRange.end <= first.span!.start;
+    });
+    if (directional && !governor) continue;
+    const dates = governedWeekdayOperand(context, starts,
+      governor ? governor.span.end : opening.span.end, end, UNIFY_ADJACENT, true);
+    const days = dates?.synsem.head.schedule?.dayOfWeek;
+    if (!dates || !days?.length || directional && days.length < 2) continue;
+    const calendar = governor ? registeredNativeDaughter(UNIFY_ADJACENT, context, governor, dates) : dates;
+    const proof = calendar && registeredNativeDaughter(UNIFY_ADJACENT, context, opening, calendar);
     const actual = proof?.synsem.valence.instructionActions?.[0];
     const scope = proof?.synsem.cont.clinicalAdjunct?.conditionTarget;
     if (!proof || proof.span.end !== end || proof.consumedTokenIndices.length !== end - start ||
         !actual || proof.synsem.valence.instructionActions?.length !== 1 ||
         !selectedActionDescendsFrom(actual, original) || actual.polarity !== original.polarity ||
         proof.synsem.head.dose || proof.synsem.head.schedule || proof.synsem.head.method ||
-        !scope?.excludedWeekdays?.length ||
-        !equalStructuredValues(scope.excludedWeekdays, dates.synsem.head.schedule.dayOfWeek) ||
-        scope.sourceActionRanges?.length !== 1 || !equalStructuredValues(scope.sourceActionRanges[0], actual.span)) continue;
+        hasOpenInstructionRelation(proof.synsem) || (directional ? !!scope || !proof.synsem.valence.instructionWithholding?.[0]?.calendarAdviceOnly ||
+          actual.args.length !== original.args.length || actual.args.some((arg, i) => arg !== original.args[i]) :
+          !scope || !equalStructuredValues(scope.excludedWeekdays, days) ||
+          scope.sourceActionRanges?.length !== 1 || !equalStructuredValues(scope.sourceActionRanges[0], actual.span))) continue;
     if (result && !equalSynsemMeaning(result.synsem, proof.synsem)) return;
     if (!result || result.score < proof.score) result = proof;
   }

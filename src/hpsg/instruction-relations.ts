@@ -1,4 +1,4 @@
-import { selectedActionOrigin } from "../action-origin";
+import { selectedActionDescendsFrom, selectedActionOrigin } from "../action-origin";
 import { conditionInputCoverage, conditionInputToken, type HpsgConditionInput } from "./condition-input";
 import { JoinedCoverage, SourceCursor } from "./source-history";
 import type { HpsgInstructionRelationView } from "./native-relation-projection";
@@ -707,6 +707,48 @@ class NativeInstructionRelationView implements HpsgInstructionRelationView {
   }
 }
 
+/** The original non-executable warning owns every selected Day argument. */
+export function selectedCalendarAdviceBody(synsem: HpsgSynsem): AdviceFrame | undefined {
+  const { head, valence } = synsem, actions = valence.instructionActions, holds = valence.instructionWithholding;
+  const constraints = valence.temporal?.constraints;
+  if (head.dose || head.method || head.schedule || actions?.length !== 1 || holds?.length !== 1 ||
+      !holds[0].calendarAdviceOnly || holds[0].adviceOnly || holds[0].requiresNegation || !constraints?.length) return;
+  const action = actions[0], direction = action.args[0]?.relation;
+  if (!direction || !action.args.every(arg => arg.role === AdviceArgumentRole.Time &&
+      arg.relation === direction && arg.span && action.span.start <= arg.span.start && arg.span.end <= action.span.end) ||
+      constraints.some(day => day.selectedScope !== "procedure" || day.owner !== action || !day.value.dayOfWeek?.length) ||
+      constraints[0].sourceRange.start !== action.args[0].span!.start ||
+      constraints[constraints.length - 1].sourceRange.end !== action.args[action.args.length - 1].span!.end) return;
+  return action;
+}
+
+/** A directional Calendar governor already bound its Time inside one
+ * warning. It is not another open relation between two Actions. Both
+ * compact and ordinary relation composition discharge that same marker. */
+function selectedCalendarAdviceGovernor(left: HpsgConditionInput, right: HpsgConditionInput,
+  synsem: HpsgSynsem, marker: HpsgInstructionRelationMarker): boolean {
+  const prospective = right.synsem.cont.instructionRelationMarkers;
+  const received = right.synsem.valence.temporal?.constraints;
+  const holds = left.synsem.valence.instructionWithholding;
+  const owner = selectedCalendarAdviceBody(synsem), selected = synsem.valence.temporal?.constraints;
+  if (marker.implicit || prospective?.length !== 1 || prospective[0] !== marker ||
+      conditionInputToken(right.tokens, 0)?.sourceStart !== marker.sourceRange.start ||
+      !received?.length || received.length !== selected?.length ||
+      right.synsem.valence.instructionActions?.length || holds?.length !== 1 || !holds[0].calendarAdviceOnly ||
+      holds[0].adviceOnly || holds[0].requiresNegation || !owner) return false;
+  const original = left.synsem.valence.instructionActions?.[0];
+  if (!original || !selectedActionDescendsFrom(owner, original) ||
+      !selectedActionDescendsFrom(holds[0].frame, original) ||
+      owner.args[0].relation !== marker.kind || owner.args[0].span!.start < marker.sourceRange.end ||
+      owner.args[owner.args.length - 1].span!.end !== owner.span.end ||
+      owner.span.end !== conditionInputToken(right.tokens, right.tokens.length - 1)?.sourceEnd) return false;
+  for (let i = 0; i < received.length; i++) {
+    const from = received[i], actual = selected[i];
+    if (actual.value !== from.value || actual.sourceRange !== from.sourceRange) return false;
+  }
+  return true;
+}
+
 /** Solve the native single-boundary relation domain without materializing its
  * parent lists. Undefined leaves other shapes with the original operator;
  * null is the original measured-administration constraint refusal. */
@@ -753,6 +795,11 @@ export function prepareInstructionRelationView(
   let edge: HpsgInstructionRelation | undefined;
   if (markers) for (let index = 0; index < markers.length; index++) {
     const marker = markers[index];
+    if (selectedCalendarAdviceGovernor(left, right, synsem, marker)) {
+      if (removedMarker >= 0) return undefined;
+      removedMarker = index;
+      continue;
+    }
     const from = selectedBoundaryEndpoint(left, marker.sourceRange.start, true);
     const to = selectedBoundaryEndpoint(right, marker.sourceRange.end, false);
     if (!from || !to || nativeEndpointsEqual(from, to)) continue;
@@ -885,6 +932,7 @@ export function composeInstructionRelations(
     // A cover across an unresolved gap cannot manufacture the missing daughter.
     if (left.span.end < right.span.start) continue;
     if (left.span.end !== right.span.start) { remaining.push(marker); continue; }
+    if (selectedCalendarAdviceGovernor(left, right, synsem, marker)) continue;
     const fromSource = selectedBoundaryEndpoint(left, marker.sourceRange.start, true);
     const toSource = selectedBoundaryEndpoint(right, marker.sourceRange.end, false);
     if (!fromSource || !toSource || nativeEndpointsEqual(fromSource, toSource)) {

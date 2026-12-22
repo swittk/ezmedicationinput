@@ -81,7 +81,7 @@ import { exactSourceTokenIndex } from "./source-ranges";
 import { datedAndWeekdayClocks, exactPointSchedule, fitsNumberedWeek, lexicalCompanionTime, hasRecurringSchedule, hasRecurringTiming, selectedOccurrenceBoundRange, unresolvedAuthoredTime } from "./schedule-recurrence";
 import { licensesTrailingEventOffset } from "./event-lexicon";
 import { EVENT_CONSTITUENT_PHRASE_RULE, measuredClockOf, lexicalEventComplement, openEventDisplacement, eventMeasureArgument, timedAccompaniment, sharedDaypartMeal, isCalendarGovernor, selectedRegimenEventNominal, type HpsgEventSelection } from "./event-constituents";
-import { selectedInstructionBoundaryRelation, guardedRepeatTime, endsInImmediateDoseGuard, composeInstructionRelations, hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
+import { selectedCalendarAdviceBody, selectedInstructionBoundaryRelation, guardedRepeatTime, endsInImmediateDoseGuard, composeInstructionRelations, hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
 import { singleDurationComplement, elapsedComplement, hasGenericMealAnchor, frontedElapsedComplement, bindAdministrationDuration, bindCivilDayOnset, closeRelativeAdministrationPoint, relativeDayOffset, RELATIVE_ADMINISTRATION_POINT_RULE, selectClauseDurationValence, selectClauseDurationSynsem, selectedNextDayEventCount, selectedRelativePhaseInterval, civilPhaseIntervalDaughter, selectedElapsedStart } from "./duration-valence";
 import { selectCalendarRestriction } from "./calendar-restriction";
 import { eventAlternativeScheduleProjections } from "../event-alternatives";
@@ -22439,6 +22439,9 @@ function closedTerminalInstruction(sign: HpsgSign): boolean {
   if (terminalInstruction(sign) || closedSelectedProcedureSite(sign) || closedIndependentProcedure(sign) ||
       closedLocalSiteQualifier(sign) || closedIndependentScopedAdvice(sign) ||
       sign.synsem.cont.clinicalAdjunct?.withholding && closedScopedInstruction(sign)) return true;
+  const calendar = selectedCalendarAdviceBody(sign.synsem);
+  if (calendar && calendar.span.start === sign.tokens[0]?.sourceStart &&
+      selectedActionEnd(sign, calendar) && closed(sign) && selectedDirectiveClosure(sign).closed) return true;
   const { head, valence } = sign.synsem;
   const timed = !head.method && !head.dose && ownedPreparationClock(sign.synsem);
   if (timed && valence.instructionActions?.length === 1 && closed(sign) && selectedDirectiveClosure(sign).closed) return true;
