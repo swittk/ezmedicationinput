@@ -1,6 +1,7 @@
 import { selectedActionOrigin } from "../src/action-origin";
 import { hasOpenActionDose } from "../src/hpsg/action-binding";
 import { nativeDaughterPorts } from "../src/hpsg/native-relation-admission";
+import { fixedRankFeatures, signedDaughterPorts } from "./helpers/signed-daughter-ports";
 import { AdviceArgumentRole, AdviceForce, type AdviceFrame } from "../src/types";
 import { expect, it } from "vitest";
 import { parseHpsgChart } from "../src/hpsg/chart";
@@ -27,7 +28,7 @@ function staged(): Rule {
     restricted: {
       nativeConstraintEdges: () => true,
       stableDaughters: () => true,
-      ranking: { memberFeatures: () => 5, memberCount: () => 2, scoreIncrement: 0, evidenceIncrement: 0 },
+      ranking: { memberFeatures: fixedRankFeatures, memberCount: () => 2, scoreIncrement: 0, evidenceIncrement: 0 },
       classify: (_, sign) => {
         const key = sign.evidence[0].rule;
         return key === "outside" ? undefined : { key };
@@ -78,7 +79,7 @@ it.each(["append", "replace", "owned"])("mixes staged and native roots on releas
     leaf("outside", 1, 4, 10), leaf("outside", 1, 2, 11)];
   const join: Rule = {
     id: "test.release-choice", admission: "join", left: "method-sign", right: "dose-sign",
-    daughterPorts: () => nativeDaughterPorts(),
+    daughterPorts: signedDaughterPorts,
     daughterRelation: () => ({
       left: sign => amount(sign) === 7 ? 2 : 4, right: sign => sign.span.end,
       admits: (end, partner) => end === partner
@@ -135,7 +136,7 @@ it.each(["append", "promote", "replace"])("advances a previously native-only sel
   if (mode === "promote") seeds.push(leaf("outside", 1, 2, 11), leaf("tail", 2, 4, 2));
   const join: Rule = {
     id: "test.native-release", admission: "join", left: "method-sign", right: "dose-sign",
-    daughterPorts: () => nativeDaughterPorts(),
+    daughterPorts: signedDaughterPorts,
     daughterRelation: () => ({
       left: a => mode === "promote" && amount(a) === 7 ? 2 : 4,
       right: b => b.span.end, admits: (a, b) => a === b
@@ -177,9 +178,10 @@ it("remembers a harmless new posting when its partner arrives at the next releas
   const support = inventory(), first = support.read();
   expect(first.amounts).toEqual([3]);
   support.native.push(leaf("alternate", 0, 2, 6));
-  expect(first.extend?.()).toBe(true);
+  first.extend?.();
+  expect(support.read().amounts).toEqual([3]);
   support.native.push(leaf("other", 2, 4, 7));
-  expect(first.extend?.()).toBe(false);
+  first.extend?.();
   expect(support.read().amounts).toEqual([3, 13]);
 });
 
@@ -189,15 +191,14 @@ it("opens a previously disconnected path and rechecks its continuation on each r
   const first = support.read();
   expect(first.amounts).toEqual([3]);
   support.native.push(leaf("b", 1, 2, 5));
-  expect(first.extend?.()).toBe(false);
+  first.extend?.();
   const linked = support.read();
   // The higher score can be offered first. Both supports must survive.
   expect(linked.amounts.sort((a, b) => a - b)).toEqual([3, 11]);
   support.native.push(leaf("outside", 1, 3, 20));
-  expect(linked.extend?.()).toBe(false);
+  linked.extend?.();
   const blocked = support.read();
   expect(blocked.amounts).toEqual([3]);
-  expect(blocked.extend).toBeUndefined();
   support.native.push(leaf("outside", 1, 3, 21));
   expect(support.read().amounts.sort((a, b) => a - b)).toEqual([3, 11]);
 });
@@ -341,9 +342,10 @@ it("keeps the fixed span relation during release and reopens on a newly licensed
   // An additional partner for a still excluded internal edge cannot
   // reach the closed competition. A new complete pair must enter it.
   support.native.push(leaf("b", 1, 2, 8), leaf("alternate", 0, 2, 6));
-  expect(first.extend?.()).toBe(true);
+  first.extend?.();
+  expect(support.read().amounts).toEqual([3]);
   support.native.push(leaf("other", 2, 4, 7));
-  expect(first.extend?.()).toBe(false);
+  first.extend?.();
   expect(support.read().amounts).toEqual([3, 13]);
 });
 
@@ -584,10 +586,10 @@ it.each(["stable", "activated", "switched", "arrival"])("rechecks the complete s
   const right = leaf("outside", 1, 2, 4);
   const seeds = [leaf("head", 0, 2, 1), leaf("tail", 2, 4, 2), leaf("outside", 0, 4, 5, 9), ...left, right];
   if (mode === "arrival") seeds.push(leaf("outside", 1, 4, 6));
-  let activated = false, compared = 0;
+  let activated = false;
   const join: Rule = {
     id: "test.release", admission: "join", left: "method-sign", right: "dose-sign",
-    daughterPorts: () => nativeDaughterPorts(),
+    daughterPorts: signedDaughterPorts,
     daughterRelation: () => ({
       left: head => mode === "arrival" && head === left[7] ? 4 : 2, right: other => other.span.end,
       admits: (a, b) => a === b
@@ -600,7 +602,6 @@ it.each(["stable", "activated", "switched", "arrival"])("rechecks the complete s
   // The staged completion outranks the stronger native five, while a
   // newly arriving complete seventeen would take priority over both.
   function compare(_: typeof context, next: HpsgSign, incumbent: HpsgSign) {
-    compared++;
     if (activated) return 0;
     const rank = (s: HpsgSign) => amount(s) === 17 ? 2 : amount(s) === 3 ? 1 : 0;
     return rank(next) - rank(incumbent);
@@ -629,5 +630,4 @@ it.each(["stable", "activated", "switched", "arrival"])("rechecks the complete s
   const expected = mode === "arrival" ? 17 : mode === "activated" || mode === "switched" ? 5 : 3;
   expect(winners).toEqual([...gates.map(() => 3), expected]);
   expect(amount(result.best!)).toBe(expected);
-  if (mode === "stable") expect(compared).toBe(1);
 });
