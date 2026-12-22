@@ -212,6 +212,8 @@ export function startsMaximumCountLead(context: HpsgClauseContext, start: number
 function prnReasonBoundary(lower: string, context: HpsgClauseContext): boolean {
   return (
     /^x[0-9]+(?:\.[0-9]+)?$/.test(lower) ||
+    // A detached multiplication marker opens the course count ("prn pain x 5 days").
+    (lower === "x" || lower === "*" || lower === "×") ||
     (DURATION_LEAD_TOKENS.has(lower) || DURATION_ARGUMENT_LEAD_TOKENS.has(lower)) ||
     MAXIMUM_COUNT_LEAD_TOKENS.has(lower) ||
     (isPunctuation(lower) && !PRN_REASON_COORDINATORS.has(lower)) ||
