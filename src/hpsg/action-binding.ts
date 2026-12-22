@@ -7248,10 +7248,10 @@ export function selectedRelativeClockChoice(argument: AdviceArgument, clocks: re
 
 /** One selected Time must retain both Clock arguments and the particular
  * connective between them. A shared head by itself is not an OR owner. */
-export function ownsClockAlternative(
+function selectedClockAlternativeArgument(
   owner: AdviceFrame, range: TextRange, clocks: readonly HpsgClockDaughter[]
-): boolean {
-  return owner.args.some(argument => {
+): AdviceArgument | undefined {
+  return owner.args.find(argument => {
     const span = argument.span;
     return argument.role === AdviceArgumentRole.Time && !!span &&
       span.start < range.start && range.end < span.end && clocks.every(clock =>
@@ -7260,9 +7260,15 @@ export function ownsClockAlternative(
   });
 }
 
+export function ownsClockAlternative(
+  owner: AdviceFrame, range: TextRange, clocks: readonly HpsgClockDaughter[]
+): boolean {
+  return !!selectedClockAlternativeArgument(owner, range, clocks);
+}
+
 /** The right Action can still be executable before a governing directive
  * is selected. Only its own local Time can close a second, inner marker. */
-export function clockAlternativeOwner(operand: HpsgSynsem): AdviceFrame | undefined {
+export function clockAlternativeSelection(operand: HpsgSynsem) {
   const marker = operand.cont.coordinationMarker, range = marker?.sourceRange;
   const temporal = operand.valence.temporal, clocks = temporal?.clocks;
   if (!range || marker?.implicit || marker?.coordination !== "disjunction" ||
@@ -7273,7 +7279,12 @@ export function clockAlternativeOwner(operand: HpsgSynsem): AdviceFrame | undefi
         (clock.sourceRange.end <= range.start || range.end <= clock.sourceRange.start)) ||
       !clocks.some(clock => clock.sourceRange.end <= range.start) ||
       !clocks.some(clock => range.end <= clock.sourceRange.start)) return;
-  return ownsClockAlternative(owner, range, clocks) ? owner : undefined;
+  const argument = selectedClockAlternativeArgument(owner, range, clocks);
+  if (argument) return { owner, argument };
+}
+
+export function clockAlternativeOwner(operand: HpsgSynsem): AdviceFrame | undefined {
+  return clockAlternativeSelection(operand)?.owner;
 }
 
 /** An overt count can coincide with the end of a registered noun.

@@ -29,7 +29,7 @@ import { closedSignedSequencePair, ownsOpenMeasuredAmount, ownsPriorAmountComple
 import { JoinedVector, SourceCursor, sourceLast, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } from "./evidence-history";
-import { refineSelectedEvent, mealCounselAction, sameMedicationMeal, permissiveAction, closedProcedureTimeFrame, selectedActionDoseArgument, selectedPreparationArgument, directPreparationNominal, selectedMaterialAdvice, standaloneWarningArguments, localSignedMeasure, applicationSupportDaughters, inheritedOrderedEvents, selectedSiteOwnerView, appendIndependentSiteOwnerViews, selectedMeasuredAmountNominal, owesSelectedMeasuredNominal, measuredMaterialReapplication, selectedDoseObjectEnd, coveredDoseComplementEnd, typedMeasuredSiteArgument, retainsExplicitProcedureNominalRoute, type SelectedSiteOwnerView } from "./action-binding";
+import { refineSelectedEvent, mealCounselAction, sameMedicationMeal, permissiveAction, closedProcedureTimeFrame, selectedActionDoseArgument, selectedPreparationArgument, directPreparationNominal, selectedMaterialAdvice, standaloneWarningArguments, localSignedMeasure, ownsClockAlternative, applicationSupportDaughters, inheritedOrderedEvents, selectedSiteOwnerView, appendIndependentSiteOwnerViews, selectedMeasuredAmountNominal, owesSelectedMeasuredNominal, measuredMaterialReapplication, selectedDoseObjectEnd, coveredDoseComplementEnd, typedMeasuredSiteArgument, retainsExplicitProcedureNominalRoute, type SelectedSiteOwnerView } from "./action-binding";
 import { selectedMaterialNominal } from "./nominal-coordination";
 import { medicationLimit } from "./condition-source";
 import { signedAdministrationClocks } from "./signed-clock-support";
@@ -421,7 +421,7 @@ function leadingProcedureOperand(sign: HpsgSign, link: HpsgUtterance["pending"],
       ownedPreparationClock(sign.synsem) && closedLocalProcedureBody(sign, context)) return true;
   if (closedLiteralInstructionOperand(sign) || link.kind === "independent" && link.implicit &&
       (independentDirectiveSentence(sign, context) || closedIndependentScopedAdvice(sign) || indicatedLimit(sign) ||
-       isSentenceBoundaryChar(context.state.input, link.sourceRange.start) && signedSentenceOperand(sign, context))) return true;
+       signedSentencePredecessor(sign, context, link.sourceRange.start))) return true;
   // A methodless procedure inside a temporal complement is the
   // governor's Activity, not an independent head of the next sequence.
   const prior = !sign.synsem.head.method && sign.span.start > 0
@@ -3028,6 +3028,17 @@ export function signedSentenceQualifier(argument: AdviceArgument): boolean {
   return isCadenceArgument(argument) || argument.role === AdviceArgumentRole.Activity || argument.role === AdviceArgumentRole.Result;
 }
 
+function signedSentenceOwnsClockChoice(synsem: HpsgSynsem, owner = localSignedMeasure(synsem, true)): boolean {
+  const { head, valence } = synsem;
+  const schedule = head.schedule, actions = valence.instructionActions;
+  const clocks = valence.temporal?.clocks, ranges = valence.temporal?.coordinationRanges;
+  return !!owner && !!actions?.length && owner === actions[actions.length - 1] &&
+    schedule?.attachmentClass === "procedure" && schedule.timeOfDay?.length === 2 && clocks?.length === 2 &&
+    clocks.every(clock => clock.owner === owner && clock.selectedScope === "procedure") &&
+    ranges?.length === 1 && ranges[0].coordination === "disjunction" && !ranges[0].implicit &&
+    ownsClockAlternative(owner, ranges[0], clocks);
+}
+
 /** A hard sentence starts one independent directive. Its later signed
  * peers only belong to it when the original overt links retain them. */
 export function closedSignedSentenceMember(synsem: HpsgSynsem, source: TextRange, context: HpsgClauseContext,
@@ -3042,20 +3053,21 @@ export function closedSignedSentenceMember(synsem: HpsgSynsem, source: TextRange
   const start = exactSourceTokenIndex(context.tokens, "starts", source.start);
   // A selected antecedent may supply this internal onset without a period.
   if (boundary?.span.end !== start && !beginsIndependentDirective(context, start)) return false;
+  const owner = localSignedMeasure(synsem, true);
   if (head.dose || head.method) {
-    const owner = localSignedMeasure(synsem, true);
     if (!owner || head.method && (head.method.headClass !== "procedure" || !selectedActionOwnsMethod(owner, head.method)))
       return false;
   }
-  const fronted = head.schedule && frontedSignedClockArguments(synsem, source.start);
-  if (head.schedule && !fronted) return false;
+  const schedule = head.schedule, fronted = schedule && frontedSignedClockArguments(synsem, source.start);
+  const ownedChoice = signedSentenceOwnsClockChoice(synsem, owner);
+  if (schedule && !fronted && !ownedChoice) return false;
   const members = links.length ? selectedActionOccurrences(actions) : undefined;
   let shared = fronted ? new Set(fronted) : undefined;
   // Under one shared prohibition the list can still be an adjunct of a
   // measured recipient. Only an original independent qualifier, another
   // authored directive or a proven signed-only product supplies its
   // independent sentence receiving role.
-  let independent = !!fronted || groundedSignedSentences.get(context)?.get(start)?.end === source.end;
+  let independent = !!fronted || !!ownedChoice || groundedSignedSentences.get(context)?.get(start)?.end === source.end;
   if (links.length) {
     if (valence.instructionWithholding?.length) return false;
     const last = actions[actions.length - 1];
@@ -3097,6 +3109,12 @@ function groundedSignedObject(synsem: HpsgSynsem, context: HpsgClauseContext): b
   const actions = synsem.valence.instructionActions;
   return !!owners && actions?.length === 1 && owners.has(selectedActionOrigin(actions[0])) &&
     independentWarnings(synsem, "unpositioned");
+}
+
+/** Only a true independent punctuation boundary receives this closed
+ * signed clause, in both the original operation and its ordinary index. */
+function signedSentencePredecessor(sign: HpsgSign, context: HpsgClauseContext, offset?: number): boolean {
+  return offset !== undefined && isSentenceBoundaryChar(context.state.input, offset) && signedSentenceOperand(sign, context);
 }
 
 function signedSentenceOperand(sign: HpsgSign, context: HpsgClauseContext): boolean {
@@ -20976,7 +20994,7 @@ function frontedPendingCalendar(sign: HpsgSign): boolean {
 /** A completed negative preparation can precede a separately measured
  * administration under AND. It must have its own governed argument.
  * A bare coordinated head still requires the directive construction. */
-function independentPreparationWarning(sign: HpsgSign): boolean {
+export function independentPreparationWarning(sign: HpsgSign): boolean {
   const owner = sign.synsem.valence.instructionActions?.[0];
   return !!owner && owner.polarity === AdvicePolarity.Negate &&
     (owner.predicate.semanticClass === "prepare" || owner.predicate.semanticClass === "prepare_device") &&
@@ -24033,6 +24051,7 @@ function frontedSlots(sign: HpsgSign, guarded: boolean, context: HpsgClauseConte
   if (closedIndicatedProcedureSequence(sign))
     slots |= UtteranceRole.BeforeIndependent | UtteranceRole.BeforeImplicitCoordination;
   if (orderedSiteProcedures(sign) || independentDirectiveSentence(sign, context) ||
+      signedSentencePredecessor(sign, context, context.tokens[sign.span.end]?.sourceStart) ||
       ownedPreparationClock(sign.synsem) && closedLocalProcedureBody(sign, context)) slots |= UtteranceRole.BeforeIndependent;
   if (guarded || independentPreparationWarning(sign)) slots |= UtteranceRole.BeforeConjunction;
   if (completedSequenceWarning(sign, context)) slots |= UtteranceRole.BeforeSequence;
@@ -38095,7 +38114,9 @@ export function utterancePhraseRule(
     const firstMember = right.synsem.cont.utterance?.members[0];
     const closedAdvice = pending?.kind === "independent" && !pending.condition && firstMember &&
       measuredAdministrationOwner(firstMember.synsem) &&
-      groundedSignedSentences.get(context)?.get(left.span.start)?.independentScope?.(left);
+      (groundedSignedSentences.get(context)?.get(left.span.start)?.independentScope?.(left) ||
+       signedSentenceOwnsClockChoice(left.synsem) &&
+       signedSentencePredecessor(left, context, pending.sourceRange.start));
     if (pending?.kind === "independent" && pending.implicit && (frontedMeasuredWarning(left, context) || closedAdvice)) {
       const marker = connectiveSigns.get(pending);
       const delimiters = marker?.synsem.cont.instructionRelationMarkers;

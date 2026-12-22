@@ -10279,6 +10279,7 @@ function actionCoordinationSynsem(
   pending = coordinatedConditionDependency(left, first, second),
   links?: HpsgSynsem["valence"]["instructionCoordinations"]
 ): HpsgSynsem | undefined {
+  let closedClock: TemporalCoordination[number] | undefined;
   if (first.cont.coordinationMarker && second.cont.coordinationMarker) {
     const owner = clockAlternativeOwner(second);
     // Discharge the inner OR only for a signed recipient. An executable
@@ -10287,6 +10288,7 @@ function actionCoordinationSynsem(
         !selectClockDaughters(second.valence.temporal?.clocks, second.valence.instructionActions,
           second.head.dose, second.head.method, second.valence.instructionWithholding)?.every(
             clock => clock.owner === owner && clock.selectedScope === "procedure")) return;
+    closedClock = { ...second.cont.coordinationMarker.sourceRange!, coordination: "disjunction" };
   }
   const outgoing = first.cont.coordinationMarker;
   const incoming = second.cont.coordinationMarker;
@@ -10302,9 +10304,13 @@ function actionCoordinationSynsem(
     ? closeEarlierSignedMeasure(first, second, selectedLink) : first;
   const leftRecipient = independentlyGroundedProcedureSites(previous, completed)
     ? { ...previous, valence: { ...previous.valence, site: undefined } } : previous;
-  const combined = unifySynsem(dischargeCoordinationMarker(leftRecipient), complement, context,
+  let combined = unifySynsem(dischargeCoordinationMarker(leftRecipient), complement, context,
     pending ? second.valence.instructionActions : undefined);
   if (!combined) return undefined;
+  const temporal = combined.valence.temporal;
+  if (closedClock && temporal) combined = { ...combined, valence: { ...combined.valence, temporal: {
+    ...temporal, coordinationRanges: insertTemporalCoordination(temporal.coordinationRanges, closedClock)
+  } } };
   if (!pending) return closeCoordinatedProcedureFeatures(combined, context);
   const { scope, antecedent, predicate } = pending;
   const instructionCoordinations = links

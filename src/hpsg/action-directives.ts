@@ -14,7 +14,7 @@ import { argumentEventTiming } from "../instruction-graph-ownership";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, type AdviceArgument, type AdviceFrame, type CanonicalSourceSpan, type TextRange, type CanonicalAdditionalInstructionExpr } from "../types";
 import { relationHasGrammarFeature, relationHasSemanticClass } from "../relation-terminology";
 import type { HpsgUnificationContext, NativeUnificationSource } from "./unification";
-import { refineSelectedAction, intrinsicActionDirective, originPosition, selectedEventBindingClosed, selectedActionOwnsMethod, selectedActionOccurrences, publishSelectedActionOccurrences, type SelectedEventChange } from "./action-binding";
+import { refineSelectedAction, intrinsicActionDirective, originPosition, selectedEventBindingClosed, selectedActionOwnsMethod, selectedActionOccurrences, publishSelectedActionOccurrences, clockAlternativeSelection, type SelectedEventChange } from "./action-binding";
 import { coordinationConnectorKind } from "./lexical-classes";
 import { exactSourceTokenIndex } from "./source-ranges";
 import type { HpsgConditionFeature, HpsgInstructionCoordination, HpsgInstructionDirective, HpsgInstructionFeature, HpsgInstructionRelationMarker, HpsgSign, HpsgSynsem } from "./signature";
@@ -2255,6 +2255,13 @@ export function completeDirectiveArguments(left: HpsgConditionInput, right: Hpsg
     }
     return signedClocks.get(receiver);
   }
+  // A genuine inner Clock OR belongs to the measured Action that
+  // selected both original Clock daughters. Sharing polarity at the
+  // outer coordinator supplies neither a second owner nor another Time.
+  const earlierClockChoice = clockAlternativeSelection(left.synsem);
+  const laterClockChoice = clockAlternativeSelection(right.synsem);
+  const earlierClockOwner = earlierClockChoice && occurrence(earlierClockChoice.owner);
+  const laterClockOwner = laterClockChoice && occurrence(laterClockChoice.owner);
   let changed = false, changedArguments = false;
   const edges = coordinations.length > 1
     ? coordinations.slice().sort((a, b) => b.sourceRange.start - a.sourceRange.start)
@@ -2281,6 +2288,9 @@ export function completeDirectiveArguments(left: HpsgConditionInput, right: Hpsg
       const argument = to.args[j];
       if (!ownsSpan(argument.span) || directive.head.end > argument.span!.start || !temporalArgument(argument, to)) continue;
       if (measured && isCadenceArgument(argument)) continue;
+      if (argument.role === AdviceArgumentRole.Time &&
+          (earlierClockOwner === toSource && earlierClockChoice?.argument === argument ||
+           laterClockOwner === toSource && laterClockChoice?.argument === argument)) continue;
       if (localClocks && argument.role === AdviceArgumentRole.Time &&
           localClocks.some(clock => clock.owner && occurrence(clock.owner) === toSource &&
             clock.arguments?.some(a => a === argument || a.role === argument.role && a.normalized === argument.normalized &&
