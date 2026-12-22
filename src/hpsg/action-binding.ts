@@ -675,6 +675,13 @@ export function procedureWithoutSelectedDose(frame: AdviceFrame, definition: Med
   return true;
 }
 
+/** An earlier preparation can retain its selected Amount even
+ * after the primary dose has been filled by a later Action. */
+export function selectedPreparationArgument(frame: AdviceFrame): AdviceArgument | undefined {
+  const binding = actionLexicalValences.get(selectedActionOrigin(frame))?.dose?.actionBinding;
+  if (binding?.preparation && !binding.administration && frame.args.indexOf(binding.argument) >= 0) return binding.argument;
+}
+
 /** A lexical Dose only belongs to this selected Action if its
  * actual Amount is still present after complement selection. */
 export function selectedActionDoseArgument(frame: AdviceFrame): AdviceArgument | undefined {

@@ -29,7 +29,7 @@ import { closedSignedSequencePair, ownsOpenMeasuredAmount, ownsPriorAmountComple
 import { JoinedVector, SourceCursor, sourceLast, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } from "./evidence-history";
-import { mealCounselAction, sameMedicationMeal, permissiveAction, closedProcedureTimeFrame, selectedActionDoseArgument, directPreparationNominal, selectedMaterialAdvice, standaloneWarningArguments, localSignedMeasure, applicationSupportDaughters, inheritedOrderedEvents, selectedSiteOwnerView, appendIndependentSiteOwnerViews, selectedMeasuredAmountNominal, owesSelectedMeasuredNominal, measuredMaterialReapplication, selectedDoseObjectEnd, coveredDoseComplementEnd, typedMeasuredSiteArgument, retainsExplicitProcedureNominalRoute, type SelectedSiteOwnerView } from "./action-binding";
+import { mealCounselAction, sameMedicationMeal, permissiveAction, closedProcedureTimeFrame, selectedActionDoseArgument, selectedPreparationArgument, directPreparationNominal, selectedMaterialAdvice, standaloneWarningArguments, localSignedMeasure, applicationSupportDaughters, inheritedOrderedEvents, selectedSiteOwnerView, appendIndependentSiteOwnerViews, selectedMeasuredAmountNominal, owesSelectedMeasuredNominal, measuredMaterialReapplication, selectedDoseObjectEnd, coveredDoseComplementEnd, typedMeasuredSiteArgument, retainsExplicitProcedureNominalRoute, type SelectedSiteOwnerView } from "./action-binding";
 import { selectedMaterialNominal } from "./nominal-coordination";
 import { medicationLimit } from "./condition-source";
 import { signedAdministrationClocks } from "./signed-clock-support";
@@ -384,8 +384,23 @@ export function closedIndicatedProcedureSequence(sign: HpsgSign): boolean {
   return true;
 }
 
+/** A closed series can carry the terminal procedure's Method and
+ * Site even when each Activity belongs to a different procedure. */
+function orderedSiteProcedures(sign: HpsgSign): boolean {
+  const s = sign.synsem, method = s.head.method;
+  if (sign.type !== "procedure-sequence-phrase" || sign.span.start || !method?.procedureHead || method.headClass !== "procedure" ||
+      s.head.dose || !s.head.schedule || s.valence.prn || s.valence.instructionCondition ||
+      s.cont.guard || s.cont.condition || s.cont.utterance || sign.warnings?.length ||
+      sign.consumedTokenIndices.length !== sign.span.end - sign.span.start) return false;
+  const owner = selectedLocalSite(s), actions = s.valence.instructionActions, links = s.cont.instructionRelations;
+  return !!owner && !!actions && !!links && actions[actions.length - 1] === owner &&
+    selectedActionOwnsMethod(owner, method) && orderedActivityPrefix(s, actions, links) &&
+    closed(sign) && selectedDirectiveClosure(sign).closed;
+}
+
 function leadingProcedureOperand(sign: HpsgSign, link: HpsgUtterance["pending"], context: HpsgClauseContext): boolean {
   if (!link || link.condition) return false;
+  if (link.implicit && link.kind === "independent" && orderedSiteProcedures(sign)) return true;
   if (link.implicit && (link.kind === "independent" || link.kind === "coordination") &&
       closedIndicatedProcedureSequence(sign)) return true;
   if (link.kind === "independent" && link.implicit &&
@@ -12550,16 +12565,17 @@ function selectedPreparationList(
 
 /** A procedure-local Activity belongs to its selected instruction.
  * It cannot supply an independent medication cadence. */
-function orderedActivityPrefix(source: HpsgSynsem, index: ProcedureOccurrences): boolean {
-  if (!selectedProcedureActivities(source) || index.then.length !== index.actions.length - 1) return false;
-  for (let i = 0; i < index.actions.length; i++) {
-    const action = index.actions[i];
+function orderedActivityPrefix(source: HpsgSynsem, actions: readonly AdviceFrame[],
+  links: readonly HpsgInstructionRelation[]): boolean {
+  if (!selectedProcedureActivities(source) || links.length !== actions.length - 1) return false;
+  for (let i = 0; i < actions.length; i++) {
+    const action = actions[i];
     if (action.force !== AdviceForce.Sequence || action.polarity || action.modality ||
         !action.args.length || action.predicate.semanticClass === "administration") return false;
     for (const arg of action.args) if (!arg.span || arg.quantity) return false;
     if (!i) continue;
-    const edge = index.then[i - 1];
-    if (edge.from.action !== index.actions[i - 1] || !edge.to.action ||
+    const edge = links[i - 1];
+    if (edge.kind !== AdviceRelation.Then || edge.from.action !== actions[i - 1] || !edge.to.action ||
         selectedActionOrigin(edge.to.action) !== selectedActionOrigin(action)) return false;
   }
   return true;
@@ -12683,12 +12699,17 @@ function selectedMeasuredProcedure(
   // local Site stays with its Action and only the application controls
   // the medication Site. Check the selected arguments again on the mother.
   const target = a.valence.site;
-  const transfer = independent && completeSource && binding?.preparation && binding.administration === owner &&
+  const firstAction = primaryIndex.actions[0];
+  // With an independently measured application the first Action
+  // still owns its original preparation Amount. The crossing edge
+  // ends there, while the application keeps its separate dose.
+  const transfer = independent && completeSource && binding && firstAction &&
     target?.treatmentLocus && target.actionOwner && target.administrationOwner === owner &&
-    selectedLocalSite(b) === action &&
-    a.head.method?.applicationVerb && primaryIndex.actions[0] === binding.frame &&
+    selectedLocalSite(b) === action && a.head.method?.applicationVerb &&
+    (binding.preparation ? binding.administration === owner && firstAction === binding.frame :
+      binding.frame === owner && firstAction !== owner && !!selectedPreparationArgument(firstAction)) &&
     binding.frame.args.indexOf(binding.argument) >= 0 && localActions.length === localIndex.actions.length &&
-    orderedActivityPrefix(b, localIndex) ? binding.frame : undefined;
+    orderedActivityPrefix(b, localIndex.actions, localIndex.then) ? firstAction : undefined;
   const preparationList = transfer ?? (completeSource && fronted && (comma || sequence || independent) && owner && localActions[0] === action
     ? selectedPreparationList(localIndex, localActions, primaryIndex, owner, b) : undefined);
   if (!preparationList) {
@@ -23750,7 +23771,7 @@ function frontedSlots(sign: HpsgSign, guarded: boolean, context: HpsgClauseConte
   // A new sentence cannot inherit that predicate as a medication indication.
   if (closedIndicatedProcedureSequence(sign))
     slots |= UtteranceRole.BeforeIndependent | UtteranceRole.BeforeImplicitCoordination;
-  if (independentDirectiveSentence(sign, context) ||
+  if (orderedSiteProcedures(sign) || independentDirectiveSentence(sign, context) ||
       ownedPreparationClock(sign.synsem) && closedLocalProcedureBody(sign, context)) slots |= UtteranceRole.BeforeIndependent;
   if (guarded || independentPreparationWarning(sign)) slots |= UtteranceRole.BeforeConjunction;
   if (completedSequenceWarning(sign, context)) slots |= UtteranceRole.BeforeSequence;

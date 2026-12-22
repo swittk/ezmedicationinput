@@ -3049,11 +3049,25 @@ function preparedTreatmentLocusProduct(context: HpsgClauseContext, starts: Inven
   const apply = edge && sole(starts[edge.span.end], s => s.type === "method-sign" && !!s.synsem.head.method?.applicationVerb);
   const consumer = apply?.synsem.valence.instructionActions?.[0], closing = sole(starts[limit - 1], terminalDelimiter);
   const end = closing?.span.start ?? limit;
+  const amount = consumer?.args.find(a => a.role === AdviceArgumentRole.Amount);
   if (!edge || !apply || !consumer || consumer.polarity || consumer.modality ||
-      consumer.force !== AdviceForce.Sequence || consumer.args.some(a => a.role !== AdviceArgumentRole.Manner) ||
-      !consumer.args.every(a => !!a.span)) return;
+      consumer.force !== AdviceForce.Sequence || consumer.args.some(a =>
+        !a.span || a !== amount && a.role !== AdviceArgumentRole.Manner)) return;
+  // An application with its own Amount selects the very same locus,
+  // but its dose is already saturated before the preparation attaches.
+  let head = apply;
+  if (amount) {
+    const dose = sole(starts[apply.span.end], s => {
+      const b = s.synsem.head.dose?.actionBinding;
+      return s.type === "dose-sign" && b?.argument === amount && !b.preparation &&
+        selectedActionOrigin(b.frame) === selectedActionOrigin(consumer);
+    });
+    const measured = dose && plan.combine(apply, dose);
+    if (!measured || measured.synsem.head.dose?.actionBinding?.argument !== amount) return;
+    head = measured;
+  }
   const times: HpsgSign[] = [];
-  const use = appendPreparedQualifiers(context, plan, starts, apply, end, times, undefined, selectedActionOrigin(consumer));
+  const use = appendPreparedQualifiers(context, plan, starts, head, end, times, undefined, selectedActionOrigin(consumer));
   if (!use || !times.length || !use.synsem.valence.temporal?.recurrenceRanges?.length || !selectedDirectiveClosure(use).closed) return;
   const marked = plan.combine(clean, edge);
   const receiver = marked && plan.combine(marked, use);
@@ -3062,24 +3076,45 @@ function preparedTreatmentLocusProduct(context: HpsgClauseContext, starts: Inven
       !equalStructuredValues(selectedSite.range, site.range) || !equalStructuredValues(selectedSite.coding, site.coding) ||
       receiver.consumedTokenIndices.length !== end - cleanAt) return;
   const join = orderedRightOperands(utterance, context, "port").combine;
-  const pending = join(incident, receiver);
-  const joined = pending && join(preparation, pending);
-  const u = joined?.synsem.cont.utterance;
-  if (!u || u.pending || u.members.length !== 1 || u.links.length || u.adjuncts?.length) return;
-  let root = selectedUtteranceClauseSigns(joined)?.[0];
+  let root: HpsgSign | undefined;
+  if (amount) {
+    const lead = plan.combine(preparation, incident);
+    root = lead && plan.combine(lead, receiver);
+  } else {
+    const pending = join(incident, receiver);
+    const joined = pending && join(preparation, pending);
+    const u = joined?.synsem.cont.utterance;
+    if (!u || u.pending || u.members.length !== 1 || u.links.length || u.adjuncts?.length) return;
+    root = selectedUtteranceClauseSigns(joined)?.[0];
+  }
   if (!root) return;
   const prefix: { sign: HpsgSign; edge: HpsgSign }[] = [];
+  let localMethod = false;
   for (let at = 0; at < preparation.span.start;) {
     let member: HpsgSign | undefined, edge: HpsgSign | undefined;
-    for (const { sign } of starts[at] ?? []) {
+    // A final procedural Method owns its local Site. Keep the
+    // headed reading so the whole ordered prefix can be scoped
+    // against the separately bound application.
+    const readings = starts[at];
+    const method = prefix.length ? sole(readings, s => s.type === "method-sign" &&
+      !!s.synsem.head.method?.procedureHead && s.synsem.valence.instructionActions?.length === 1 &&
+      s.synsem.valence.instructionActions[0].args.some(a => a.role === AdviceArgumentRole.Site)) : undefined;
+    for (const { sign } of readings ?? []) {
       const a = sign?.synsem.valence.instructionActions?.[0];
       if (!sign || !a || sign.synsem.head.dose || sign.warnings?.length || sign.span.end >= preparation.span.start ||
           a.polarity || a.modality || a.force !== AdviceForce.Sequence ||
           sign.synsem.valence.instructionActions?.length !== 1 ||
-          sign.type !== "instruction-sign" && sign.type !== "head-complement-phrase") continue;
+          (method ? sign !== method : sign.type !== "instruction-sign" && sign.type !== "head-complement-phrase")) continue;
       let source: HpsgSign | undefined = sign;
       const siteArgument = a.args.find(arg => arg.role === AdviceArgumentRole.Site);
       if (siteArgument?.span && siteArgument.span.end > sign.tokens[sign.tokens.length - 1].sourceEnd) {
+        // A complete lexical instruction already owns its object.
+        // Its local Site must not compete with the later treatment Site.
+        if (!method && readings?.some(({ sign: full }) => full?.type === "instruction-sign" &&
+            full.tokens[full.tokens.length - 1].sourceEnd === siteArgument.span!.end &&
+            full.synsem.valence.instructionActions?.length === 1 &&
+            selectedActionOrigin(full.synsem.valence.instructionActions[0]) === selectedActionOrigin(a) &&
+            selectedDirectiveClosure(full).closed)) continue;
         const site = localSite(sign.span.end, siteArgument, false);
         source = site && plan.combine(sign, site);
       }
@@ -3089,34 +3124,53 @@ function preparedTreatmentLocusProduct(context: HpsgClauseContext, starts: Inven
       const head = sole(starts[at], s => s.type === "event-head-sign");
       const phrase = sole(starts[at], s => s.type === "event-complement-phrase");
       const activity = selectedActivity(head, phrase);
-      const local = activity && plan.combine(source, activity.phrase);
+      const local = activity ? plan.combine(source, activity.phrase) : method ? source : undefined;
       const link = local && marker(local.span.end), timing = local?.synsem.head.schedule;
       if (!local || !link || link.span.end > preparation.span.start || local.synsem.head.dose ||
           timing && (timing.attachmentClass !== "procedure" || timing.activityTiming?.length !== 1 ||
             !onlyProcedureSourceFields(timing, ["attachmentClass", "activityTiming", "sourceRanges"])) ||
           local.consumedTokenIndices.length !== local.span.end - sign.span.start ||
           !selectedDirectiveClosure(local).closed ||
-          !local.synsem.cont.eventSelections?.some(x => x.owner && selectedActionOrigin(x.owner) === selectedActionOrigin(a) &&
-            x.source.start === activity!.event.source.start && x.source.end === activity!.event.source.end)) continue;
+          method && (link.span.end !== preparation.span.start || !local.synsem.valence.site?.actionOwner ||
+            selectedActionOrigin(local.synsem.valence.site.actionOwner) !== selectedActionOrigin(a)) ||
+          activity && !local.synsem.cont.eventSelections?.some(x => x.owner && selectedActionOrigin(x.owner) === selectedActionOrigin(a) &&
+            x.source.start === activity.event.source.start && x.source.end === activity.event.source.end)) continue;
       if (member && (link !== edge || !equalStructuredValues(member.synsem.valence.site, local.synsem.valence.site) ||
           !equalSynsemMeaning(procedureEventView(member.synsem), procedureEventView(local.synsem)))) return;
       if (!member || local.score > member.score) { member = local; edge = link; }
     }
     if (!member || !edge) return;
+    localMethod = !!method;
     prefix.push({ sign: member, edge });
     at = edge.span.end;
   }
-  for (let i = prefix.length - 1; i >= 0; i--) {
+  if (localMethod) {
+    const body = joinIndependentOperands(prefix.map(p => p.sign), (left, i, right) => {
+      const marked = plan.combine(left, prefix[i - 1].edge);
+      return marked && plan.combine(marked, right);
+    });
+    // Scope the local procedure on the complete source, including
+    // any terminal punctuation owned by the following recipient.
+    const complete = closing ? join(root, closing) : root;
+    const tail = complete && join(prefix[prefix.length - 1].edge, complete);
+    const linked = body && tail && join(body, tail);
+    const selected = selectedUtteranceClauseSigns(linked);
+    if (!linked || selected?.length !== 1) return;
+    root = linked;
+  } else for (let i = prefix.length - 1; i >= 0; i--) {
     const part = prefix[i], lead = plan.combine(part.sign, part.edge);
     root = lead && plan.combine(lead, root);
     if (!root) return;
   }
-  const before = root.synsem, b = before.head.dose?.actionBinding, result = closing ? join(root, closing) : root;
+  const before = root.synsem, b = before.head.dose?.actionBinding;
+  const result = closing && !localMethod ? join(root, closing) : root;
   const occurrence = before.valence.instructionActions;
+  const transfer = occurrence?.[prefix.length];
+  if (!transfer || selectedActionOrigin(transfer) !== origin || transfer.args.indexOf(binding.argument) < 0) return;
   if (!result || result.warnings?.length || !closedRoot(result, limit) ||
-      !b?.administration || selectedActionOrigin(b.administration) !== selectedActionOrigin(consumer) ||
-      selectedActionOrigin(b.frame) !== origin ||
-      b.argument !== preparation.synsem.head.dose?.actionBinding?.argument ||
+      !b || selectedActionOrigin(b.administration ?? b.frame) !== selectedActionOrigin(consumer) ||
+      selectedActionOrigin(b.frame) !== (amount ? selectedActionOrigin(consumer) : origin) ||
+      b.argument !== (amount ?? binding.argument) ||
       !equalStructuredValues(before.valence.site?.range, site.range) ||
       !equalStructuredValues(before.valence.site?.coding, site.coding) ||
       !occurrence || occurrence.length !== prefix.length + 3 ||
