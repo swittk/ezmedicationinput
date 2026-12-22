@@ -1,6 +1,6 @@
 import { selectedActionOrigin } from "../action-origin";
 import { nativeSourceMeaning } from "./source-history";
-import type { NativeUnificationSource } from "./unification";
+import { dailyCountFromPositions, type NativeUnificationSource } from "./unification";
 import { AdviceArgumentRole, AdviceForce, AdviceRelation, EventTiming, type TextRange } from "../types";
 import { orderedRightOperands } from "./selected-operands";
 import { joinIndependentOperands } from "./closed-native-product";
@@ -733,12 +733,36 @@ function weekdayExclusionClockDaughters(context: HpsgClauseContext, starts: Daug
   if (!cadence || excluded?.type !== "clinical-adjunct-sign" || !restriction?.excludedWeekdays?.length ||
       restriction.condition || restriction.conditionTarget || excluded.warnings?.length ||
       excluded.synsem.valence.instructionActions?.length || excluded.synsem.nonlocal?.scopeRequirements?.length) return;
-  const time = positionTimeAt(starts, excluded.span.end);
-  if (!time?.clock || !ownsClock(starts, time.time, time.clock)) return;
-  const terminal = time.time.span.end !== context.limit ? starts[time.time.span.end] : undefined;
+  const clocks: { sign: HpsgSign; clock: string; marker?: HpsgSign;
+    position?: NonNullable<ReturnType<typeof calendarPositionAt>> }[] = [];
+  const seen = new Set<string>();
+  let at = excluded.span.end, marker: HpsgSign | undefined, local = false;
+  while (at < context.limit) {
+    const time = positionTimeAt(starts, at);
+    if (!time?.clock || seen.has(time.clock) || !ownsClock(starts, time.time, time.clock)) return;
+    // A later position with its own stated Day must keep that Day.
+    // A plain Clock after such a position has unresolved shared scope.
+    const position = marker ? calendarPositionAt(starts, at, context.limit) : undefined;
+    if (position && position.time !== time.time || local && !position) return;
+    local ||= !!position;
+    clocks.push({ sign: time.time, clock: time.clock, marker, position });
+    seen.add(time.clock);
+    at = position?.end ?? time.time.span.end;
+    marker = undefined;
+    for (const { sign } of starts[at] ?? []) {
+      if (sign?.type !== "connector-sign" || sign.synsem.cont.coordinationMarker?.coordination !== "conjunction" ||
+          sign.synsem.cont.coordinationMarker.implicit) continue;
+      if (marker) return;
+      marker = sign;
+    }
+    if (!marker) break;
+    if (!dailyCountFromPositions(cadence.synsem.head.schedule!, cadence.synsem.valence.temporal) || marker.span.end >= context.limit) return;
+    at = marker.span.end;
+  }
+  const terminal = at !== context.limit ? starts[at] : undefined;
   const closing = terminal?.length === 1 ? terminal[0].sign : undefined;
-  if (closing ? closing.span.end !== context.limit || !terminalDelimiter(closing) : time.time.span.end !== context.limit) return;
-  return { cadence, excluded, time, closing };
+  if (!clocks.length || (closing ? closing.span.end !== context.limit || !terminalDelimiter(closing) : at !== context.limit)) return;
+  return { cadence, excluded, clocks, closing };
 }
 
 /** Complete a measured parallel product directly from its lexical arguments.
@@ -797,14 +821,52 @@ export function calendarPositionRoot(context: HpsgClauseContext, starts: Daughte
     const standing = combineAdjacent(administration, exclusion.cadence);
     const restricted = standing && combineAdjacent(standing, exclusion.excluded);
     const original = restricted?.synsem.head.schedule;
-    const result = restricted && combineAdjacent(restricted, exclusion.time.time);
+    if (!restricted || !original?.dayOfWeek?.length) return;
+    const clocks = exclusion.clocks, sameCalendar: HpsgSign[] = [], localClocks: typeof clocks = [];
+    let commonCount = 0;
+    for (const clock of clocks) {
+      if (clock.position) localClocks.push(clock);
+      else { sameCalendar.push(clock.sign); commonCount++; }
+    }
+    const common = joinIndependentOperands(sameCalendar, (left, i, right) => {
+      const marked = combineAdjacent(clocks[i].marker!, right);
+      return marked && combineAdjacent(left, marked);
+    });
+    let result = common && combineAdjacent(restricted, common);
     const selected = result?.synsem.head, calendar = selected?.schedule;
-    if (!result || !original?.dayOfWeek?.length || !calendar ||
+    if (!result || !calendar ||
         selected?.dose?.actionBinding?.argument !== dose.actionBinding!.argument ||
         selected.method !== signature.head.method || selected.route !== signature.head.route ||
-        calendar.timeOfDay?.length !== 1 || calendar.timeOfDay[0] !== exclusion.time.clock ||
+        calendar.timeOfDay?.length !== commonCount ||
         !equalStructuredValues(calendar.dayOfWeek, original.dayOfWeek) ||
-        !equalStructuredValues(result.synsem.cont.clinicalAdjunct, restricted?.synsem.cont.clinicalAdjunct)) return;
+        !equalStructuredValues(result.synsem.cont.clinicalAdjunct, restricted.synsem.cont.clinicalAdjunct)) return;
+    for (let i = 0; i < commonCount; i++) if (calendar.timeOfDay[i] !== clocks[i].clock) return;
+    if (localClocks.length) {
+      const combineEvent = orderedRightOperands(event, context, "ordinal").combine;
+      const combineUtterance = orderedRightOperands(utterance, context, "ordinal").combine;
+      for (const clock of localClocks) {
+        const { day, daySign, time } = clock.position!;
+        if (original.dayOfWeek.indexOf(day) < 0) return;
+        const governor = starts[time.span.end]?.find(({ sign }) => isCalendarGovernor(sign?.synsem.cont.eventSyntax) &&
+          sign?.span.end === daySign.span.start)?.sign;
+        const nominal = governor && combineEvent(governor, daySign);
+        const local = nominal && combineAdjacent(time, nominal);
+        const tail = local && combineUtterance(clock.marker!, local);
+        result = tail && combineUtterance(result, tail);
+        if (!result) return;
+      }
+      const members = result.synsem.cont.utterance?.members;
+      if (!members || members.length !== localClocks.length + 1 ||
+          !equalStructuredValues(members[0].synsem.head.schedule, calendar)) return;
+      for (let i = 0; i < members.length; i++) {
+        const member = members[i], h = member.synsem.head;
+        if (member.choice || h.dose?.actionBinding?.argument !== dose.actionBinding!.argument) return;
+        if (!i) continue;
+        const expected = localClocks[i - 1], point = h.schedule;
+        if (point?.dayOfWeek?.length !== 1 || point.dayOfWeek[0] !== expected.position!.day ||
+            point.timeOfDay?.length !== 1 || point.timeOfDay[0] !== expected.clock) return;
+      }
+    }
     const closing = exclusion.closing;
     const root = closing ? orderedRightOperands(utterance, context, "ordinal").combine(result, closing) : result;
     if (root?.span.end === context.limit && root.consumedTokenIndices.length === context.limit) return root;
