@@ -19,7 +19,7 @@ import { isInstructionSeparator, registeredStyleAtSpan } from "./advice-nominal-
 import { measuredWordingObject, selectedProcedureAmount, selectedActionOccurrences, selectedWarningSite, bindSelectedActionEvents, selectActionArguments, extendLocalDuration, selectedActionOwnsMethod, selectedActionDoseArgument, registerIntrinsicActionDirective, intrinsicActionDirective, publishSelectedActionOccurrences } from "../action-binding";
 import { observedOwners, sourceDaughterPort } from "../native-relation-admission";
 import { unificationDaughterPorts, combineSigns, directRepeatAmount, unifySynsem, positiveModalAdvice } from "../unification";
-import { completeWithholdingSign } from "../withholding-source";
+import { completeWithholdingSign, registerMeasuredTargetClock } from "../withholding-source";
 import { isCadenceArgument, isLocalRepeatEvent } from "../cadence-argument";
 import { exactSourceTokenIndex } from "../source-ranges";
 import { countedProcedureObject, durationArgumentAt, nativeDeclaredMaterial, negativeLocativeAt, preposedActionDaughters, referenceClockNominal, repeatPositionTail } from "../../instruction-action-parser";
@@ -449,7 +449,10 @@ function selectedWithholdingClockEnd(context: HpsgClauseContext, start: number, 
           own.normalized !== point.normalized || times[n] !== point.normalized) continue candidates;
       n++;
     }
-    if (n === times.length) return context.tokens[clock.span.end - 1].sourceEnd;
+    if (n === times.length) {
+      registerMeasuredTargetClock(withholding, frame);
+      return context.tokens[clock.span.end - 1].sourceEnd;
+    }
   }
 }
 

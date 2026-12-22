@@ -35,7 +35,7 @@ import { medicationLimit } from "./condition-source";
 import { signedAdministrationClocks } from "./signed-clock-support";
 import { equalSynsemMeaning, NativePortIndex, nativeDaughterPorts, sourceDaughterPort, type NativeObservedPort } from "./native-relation-admission";
 import { overlapKeys } from "./daughter-relation";
-import { WithholdingSources, withholdingCalendarOccurrence, retainsWithholdingCalendarOwner } from "./withholding-source";
+import { WithholdingSources, ownsMeasuredTargetClock, withholdingCalendarOccurrence, retainsWithholdingCalendarOwner } from "./withholding-source";
 import { getDoseUnitKind, getDoseUnitSemantics } from "../unit-lexicon";
 import { resolveAdviceRelationSurface } from "../relation-terminology";
 import { hasProcedureSpan, procedureRun, selectedLocalSite } from "./procedure-spans";
@@ -20802,6 +20802,12 @@ function frontedSignedClockArguments(synsem: HpsgSynsem, sourceStart?: number): 
 function completedSequenceWarning(sign: HpsgSign, context: HpsgClauseContext): boolean {
   const { cont, valence } = sign.synsem;
   const local = cont.clinicalAdjunct, guards = valence.instructionConditionAntecedents;
+  const held = valence.instructionWithholding;
+  if (!local && !guards?.length && !valence.instructionCondition && !cont.guard && !cont.condition &&
+      !cont.utterance && held?.length === 1 && valence.instructionActions?.length === 1 &&
+      ownsMeasuredTargetClock(held[0], valence.instructionActions[0]) &&
+      beginsIndependentDirective(context, sign.span.start) && localWithholdingDirective(sign, true) && closed(sign) &&
+      sign.consumedTokenIndices.length === sign.span.end - sign.span.start && selectedDirectiveClosure(sign).closed) return true;
   if (!local && !guards?.length && beginsIndependentDirective(context, sign.span.start) &&
       frontedSignedClockArguments(sign.synsem)) return selectedDirectiveClosure(sign).closed;
   // An independent sentence boundary opens a new directive domain. A comma

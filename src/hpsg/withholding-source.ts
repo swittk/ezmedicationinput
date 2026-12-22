@@ -121,6 +121,18 @@ export function selectedWithholdingClockGroup(target: Target): readonly Target[]
   return members;
 }
 
+/** Original Clock that was proved to fill all positions of one measured
+ * withholding target. A different occurrence with the same values is not
+ * this receipt. The terminal lexical and joined forms share this target. */
+const measuredTargetClocks = new WeakMap<Target, AdviceFrame>();
+export function registerMeasuredTargetClock(target: HpsgInstructionWithholdingDaughter, owner: AdviceFrame): void {
+  measuredTargetClocks.set(target.target, selectedActionOrigin(owner));
+}
+export function ownsMeasuredTargetClock(target: HpsgInstructionWithholdingDaughter, owner: AdviceFrame): boolean {
+  return measuredTargetClocks.get(target.target) === selectedActionOrigin(owner) &&
+    selectedActionOrigin(target.frame) === selectedActionOrigin(owner);
+}
+
 interface Occurrence {
   positions?: number[];
   cadence?: AdviceArgument;

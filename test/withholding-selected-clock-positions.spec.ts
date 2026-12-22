@@ -51,3 +51,46 @@ describe("coordinated clock positions on a measured withholding target", () => {
     for (const d of views(text, options)) expect(nextDueDoses(d, query)).toEqual([]);
   });
 });
+
+describe("a separately measured administration after the complete warning", () => {
+  it.each([warning, "Omit " + target, warning.replace("right", "left"), warning.replace("08:00 and 20:00", "20:00 and 08:00")])(
+    "retains the actual warning, not a positive ocular precursor: %s", signed => {
+      for (const d of views(signed + ", then " + tablet)) {
+        const c = importCanonicalCourse(d);
+        const rows = c.stages.flatMap(s => s.administrations);
+        expect(rows.filter(a => a.amounts?.length).map(a => a.amounts?.[0].quantity)).toEqual([
+          expect.objectContaining({ value: 2, unit: "tab" })]);
+        expect(rows.flatMap(a => a.syntax?.instructionGraph?.actions ?? []).some(a => a.predicate.semanticClass === "withhold-administration")).toBe(true);
+        expect(nextDueDoses(d, query)).toEqual(["2026-12-04T11:40:00+00:00", "2026-12-05T11:40:00+00:00"]);
+        expect(calculateTotalUnits({ dosage: d, ...query }).totalUnits).toBe(4);
+      }
+    });
+
+  it("preserves the following administration's own explicit three-day delay", () => {
+    for (const d of views(warning + ", then after 3 days " + tablet.toLowerCase())) {
+      expect(nextDueDoses(d, query)).toEqual(["2026-12-07T11:40:00+00:00", "2026-12-08T11:40:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: d, ...query }).totalUnits).toBe(4);
+    }
+  });
+  it("does not remove the clinical qualification from the later measured command", () => {
+    for (const d of views(warning + ", then if dizzy, " + tablet.toLowerCase())) {
+      const rows = importCanonicalCourse(d).stages.flatMap(s => s.administrations).filter(a => a.amounts?.length);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+      expect(rows[0].asNeeded || rows[0].predicate).toBeTruthy();
+    }
+  });
+  it("keeps the two explicit measured follow-ups, not the withheld drops in either command", () => {
+    const text = warning + ", then " + tablet + ". " + warning.replace("right", "left") + ", then take 3 capsules at 16:00 for 3 days.";
+    for (const d of views(text)) {
+      const rows = importCanonicalCourse(d).stages.flatMap(s => s.administrations).filter(a => a.amounts?.length);
+      expect(rows.map(a => a.amounts?.[0].quantity)).toEqual([
+        expect.objectContaining({ value: 2, unit: "tab" }), expect.objectContaining({ value: 3, unit: "cap" })]);
+      const due = nextDueDoses(d, query);
+      expect(due.filter(t => t.includes("T11:40:"))).toHaveLength(2);
+      expect(due.filter(t => t.includes("T16:00:"))).toHaveLength(3);
+      expect(due).toHaveLength(5);
+      expect(() => calculateTotalUnits({ dosage: d, ...query })).toThrow(expect.objectContaining({ code: "incompatible-dose-units" }));
+    }
+  });
+});
