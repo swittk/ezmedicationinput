@@ -22094,6 +22094,94 @@ function groundedBoundedWithholding(context: HpsgClauseContext, starts: LexicalB
   }
 }
 
+/** Close the selected opaque Object on its measured Action before
+ * admitting the original whole program. A short Event proof cannot replace
+ * a later cadence or a separately authored Amount. */
+function groundedMeasuredOpaqueExclusion(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const method = sole(starts[0], source => source.type === "method-sign");
+  const frame = method?.synsem.valence.instructionActions?.[0];
+  const demand = frame && governedOpaqueArgument(frame, AdviceArgumentRole.Amount);
+  if (!method || !frame || !demand) return;
+  const origin = selectedActionOrigin(frame);
+  const amount = selectedMeasure(starts, 0, frame);
+  const measured = amount && witnessedSentenceAmount(context, method, amount, origin, false);
+  if (!measured) return;
+  const binding = measured.synsem.head.dose?.actionBinding;
+  if (!binding) return;
+  let local: HpsgSign | undefined;
+  for (const { sign: governor } of starts[measured.span.end] ?? []) {
+    if (!governor || governor.synsem.cont.eventSyntax?.kind !== "head") continue;
+    for (const { sign: nominal } of starts[governor.span.end] ?? []) {
+      const noun = nominal?.synsem.cont.eventSyntax;
+      if (!nominal || noun?.kind !== "nominal" || noun.nominal.kind !== "opaque" ||
+          noun.nominal.argument?.span?.start !== demand.start ||
+          noun.nominal.argument.span.end !== demand.end) continue;
+      // A coordinator inside this lexical span retains its own Event
+      // program; an opaque singleton cannot discharge that structure.
+      let coordinated = false;
+      for (let at = nominal.span.start + 1; at < nominal.span.end && !coordinated; at++) {
+        for (const { sign: candidate } of starts[at] ?? []) {
+          if (!candidate || candidate.span.end > nominal.span.end) continue;
+          if (candidate.synsem.cont.eventSyntax?.kind === "connector" ||
+              candidate.synsem.cont.coordinationMarker && !candidate.synsem.cont.coordinationMarker.implicit) {
+            coordinated = true;
+            break;
+          }
+        }
+      }
+      if (coordinated) continue;
+      const source = lexicalEventComplement(context, governor, nominal);
+      const event = source && closedInstructionEvent(source);
+      if (!source || !event || event.daughters.length !== 1 ||
+          event.daughters[0].relation !== AdviceRelation.Without ||
+          event.daughters[0].nominal.argument !== noun.nominal.argument) continue;
+      const closed = registeredNativeDaughter(UNIFY_ADJACENT, context, measured, source);
+      const received = closed?.synsem.cont.eventSelections;
+      if (!closed || closed.warnings?.length || closed.consumedTokenIndices.length !== closed.span.end ||
+          closed.synsem.head.dose?.actionBinding?.argument !== binding.argument ||
+          !selectedDirectiveClosure(closed).closed || received?.length !== 1 ||
+          !received[0].owner || selectedActionOrigin(received[0].owner) !== origin ||
+          received[0].daughters !== event.daughters) continue;
+      if (local && !equalSynsemMeaning(local.synsem, closed.synsem)) return;
+      if (!local || local.score < closed.score) local = closed;
+    }
+  }
+  if (!local) return;
+  const terminal = sole(starts[context.limit - 1], source => source.span.end === context.limit && terminalDelimiter(source));
+  const end = terminal?.span.start ?? context.limit;
+  const edge = local.span.end === end ? undefined :
+    sole(starts[local.span.end], terminalDelimiter) ?? alignedSequenceLink(starts, local.span.end);
+  if (local.span.end === end) return foldGroundedSentencePrograms(context, [local], [], true, terminal);
+  if (!edge || edge.span.end >= end) return;
+  const successor = independentSuccessor(starts, edge, !terminalDelimiter(edge));
+  if (!successor || successor.span.start !== context.tokens[edge.span.end].sourceStart ||
+      successor.span.end !== context.tokens[end - 1].sourceEnd ||
+      !selectedMeasure(starts, edge, successor)) return;
+  const peer = measuredPhaseDomains({ ...context, limit: end }, starts,
+    UTTERANCE_RULE, UNIFY_ADJACENT, edge.span.end)?.product;
+  const own = peer?.synsem.head.dose?.actionBinding;
+  if (!peer || peer.span.end !== end || peer.span.start !== edge.span.end ||
+      peer.consumedTokenIndices.length !== peer.span.end - peer.span.start ||
+      peer.warnings?.length || peer.synsem.cont.utterance || !peer.synsem.head.schedule ||
+      !own || own.preparation || selectedActionOrigin(own.administration ?? own.frame) !== selectedActionOrigin(successor) ||
+      selectedActionOrigin(successor) === origin ||
+      !selectedDirectiveClosure(peer).closed) return;
+  if (terminalDelimiter(edge)) return foldGroundedSentencePrograms(context, [local, peer], [edge], true, terminal);
+  const source = edge.synsem.cont.instructionRelationMarkers?.[0];
+  if (!source || source.implicit || !source.sourceRange) return;
+  const marked = registeredNativeDaughter(UTTERANCE_RULE, context, edge, peer);
+  let root = marked && registeredNativeDaughter(UTTERANCE_RULE, context, local, marked);
+  if (root && terminal) root = registeredNativeDaughter(UTTERANCE_RULE, context, root, terminal);
+  const program = root?.synsem.cont.utterance, link = program?.links[0];
+  if (root?.span.end === context.limit && root.consumedTokenIndices.length === context.limit &&
+      !root.warnings?.length && !program?.pending && !program?.adjuncts?.length &&
+      program?.members.length === 2 && program.links.length === 1 && link?.kind === "sequence" &&
+      !link.implicit && link.phaseBoundary && !link.condition && link.from === 0 && link.to === 1 &&
+      equalStructuredValues(link.sourceRange, source.sourceRange) &&
+      equalSynsemMeaning(program.members[0].synsem, local.synsem) &&
+      equalSynsemMeaning(program.members[1].synsem, peer.synsem)) return root;
+}
+
 function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const orderedMeal = groundedOrderedSignedMealProgram(context, starts);
   if (orderedMeal) return orderedMeal;
@@ -22103,6 +22191,8 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
   if (clockedChoices) return clockedChoices;
   const signedTemporalAdvice = groundedSharedSignedTemporalAdvice(context, starts);
   if (signedTemporalAdvice) return signedTemporalAdvice;
+  const exclusion = groundedMeasuredOpaqueExclusion(context, starts);
+  if (exclusion) return exclusion;
   const alternative = groundedHardMarkedMeasuredAlternatives(context, starts);
   if (alternative) return alternative;
   const bounded = groundedBoundedWithholding(context, starts);
