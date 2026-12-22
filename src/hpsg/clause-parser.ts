@@ -4341,7 +4341,7 @@ function procedureRestriction(context: HpsgClauseContext, starts: LexicalBoundar
   if (split > cut || split < cut && !days) return;
   const prefix = selectedDirectiveDomains(context, starts, split, true);
   if (!prefix) return;
-  const { final, prior } = prefix;
+  const { final, prior, selected: steps } = prefix;
   // Distinct patient arguments close separate actions. A repeated
   // Site can keep a common treatment and must retain both readings.
   const left = prior.origin.args.find(a => a.role === AdviceArgumentRole.Site);
@@ -4366,7 +4366,8 @@ function procedureRestriction(context: HpsgClauseContext, starts: LexicalBoundar
     if (!binding?.preparation || !recipient || !a.head.method?.applicationVerb ||
         selectedActionOrigin(recipient) !== prior.origin || !selectedActionOwnsMethod(recipient, a.head.method) ||
         site?.actionOwner !== recipient || a.valence.instructionActions?.[a.valence.instructionActions.length - 1] !== recipient ||
-        !site.coding?.code || !target?.coding?.code || codingEquivalent(site.coding, target.coding) ||
+        !site.coding?.code || !(target?.coding?.code || target?.treatmentLocus && target.range) ||
+        codingEquivalent(site.coding, target.coding) ||
         b.head.dose || !b.head.method?.procedureHead || local?.length !== 2 ||
         target.actionOwner !== local[0] || !selectedActionOwnsMethod(local[0], b.head.method) ||
         selectedActionOrigin(local[0]) !== final.origin || selectedActionOrigin(local[1]) !== origin ||
@@ -4384,10 +4385,16 @@ function procedureRestriction(context: HpsgClauseContext, starts: LexicalBoundar
           r.sourceRange.start === edge.start && r.sourceRange.end === edge.end))) return false;
     if (guard) {
       const w = clinical?.withholding ?? marked?.synsem.cont.clinicalAdjunct?.withholding;
-      if (!b.valence.instructionConditionAntecedents?.some(c => c.sourceStart === guard.sourceStart &&
-          c.sourceEnd === guard.sourceEnd && (w ? c.clinicalCondition === w.antecedent :
-            signed.allocationUnresolved && signed.condition)) ||
-          !signed.allocationUnresolved || !signed.condition || day && (w?.frames.length !== 1 || w.frames[0] !== local[1])) return false;
+      // A marked adjunct keeps its withholding daughter. Direct
+      // attachment consumes it, leaving the original predicate and
+      // selected frame on the closed condition itself.
+      const condition = signed.condition;
+      if (!signed.allocationUnresolved || !condition ||
+          !b.valence.instructionConditionAntecedents?.some(c => c.sourceStart === guard.sourceStart &&
+            c.sourceEnd === guard.sourceEnd && (w ? c.clinicalCondition === w.antecedent &&
+              (!day || w.frames.length === 1 && w.frames[0] === local[1]) :
+              condition.kind === "not" && c.clinicalCondition === condition.condition &&
+              c.frames.length === 1 && c.frames[0] === local[1]))) return false;
     }
     if (day && !guard) {
       // The selected calendar rule can already have subtracted the
@@ -4402,15 +4409,57 @@ function procedureRestriction(context: HpsgClauseContext, starts: LexicalBoundar
     }
     return true;
   };
+  /** A preparation chain can select its application by an implicit
+   * sequence or by adjacency. Finish all local manner arguments before
+   * the measured transfer, and leave its destination on that transfer. */
+  function preparedPrefix() {
+    if (prior.conjunction)
+      return preparedRecipientDomains(context, starts, prior.end)?.assembleSingle(UNIFY_ADJACENT);
+    const count = steps.length - 2;
+    if (!count) return;
+    const adjacent = orderedRightOperands(UNIFY_ADJACENT, context, "port").combine;
+    const utter = orderedRightOperands(UTTERANCE_RULE, context, "port").combine;
+    const terms: HpsgSign[] = [], links: (HpsgSign | undefined)[] = [];
+    for (let i = 0; i < count; i++) {
+      const { start, end, origin } = steps[i];
+      const term = sole(starts[start], sign => {
+        const actions = sign.synsem.valence.instructionActions;
+        if (sign.span.end !== end || actions?.length !== 1 || selectedActionOrigin(actions[0]) !== origin ||
+            sign.warnings?.length || !selectedDirectiveClosure(sign).closed) return false;
+        const binding = sign.synsem.head.dose?.actionBinding;
+        return i + 1 === count ? !!binding?.preparation && !binding.administration &&
+          selectedActionOrigin(binding.frame) === origin : origin.predicate.semanticClass === "prepare" &&
+          closedProcedure(context, sign);
+      });
+      if (!term) return;
+      terms.push(term);
+      const next = steps[i + 1].start;
+      const link = end === next ? undefined : sole(starts[end], s => s.span.end === next && terminalDelimiter(s));
+      if (!link && end !== next) return;
+      links.push(link);
+    }
+    const preparation = joinLinkedOperands(terms, () => "procedure", (left, j, right) => {
+      const link = links[j - 1];
+      const marked = link ? adjacent(left, link) : left;
+      return marked && adjacent(marked, right);
+    });
+    const method = sole(starts[prior.start], s => s.type === "method-sign" && !!s.synsem.head.method?.applicationVerb);
+    const site = method && sole(starts[method.span.end], s => s.span.end === prior.end && !!s.synsem.valence.site);
+    const local = method && site && adjacent(method, site);
+    if (!local || !preparation) return;
+    const link = links[count - 1];
+    if (!link) return adjacent(preparation, local);
+    const marked = utter(link, local);
+    return marked && utter(preparation, marked);
+  }
   // Realize the exact daughters certified above through the existing
   // registered operations. The same ownership proof remains the
   // acceptance boundary; no calendar interpretation is added here.
   function assemble() {
-    if (!boundary || !day || !prior.conjunction || !seam || !final.cadence) return;
+    if (!seam || !final.cadence) return;
     const { after, guardSign, rule, terminal } = actual!;
     const cadence = final.cadence;
-    const recipient = preparedRecipientDomains(context, starts, prior.end);
-    const prepared = recipient?.assembleSingle(UNIFY_ADJACENT);
+    const prepared = preparedPrefix();
     if (!prepared) return;
     const adjacent = orderedRightOperands(UNIFY_ADJACENT, context, "port");
     const utterance = orderedRightOperands(UTTERANCE_RULE, context, "port");
@@ -4420,26 +4469,27 @@ function procedureRestriction(context: HpsgClauseContext, starts: LexicalBoundar
       procedure = calendar && adjacent.combine(procedure, calendar);
     }
     if (!procedure || procedure.span.end !== cut) return;
-    let restriction: HpsgSign | undefined;
+    const marker = boundary && compileDaughterPlan(markedAdjunctRule(), context);
+    const readings: HpsgSign[] = [];
     for (const { sign: candidate } of starts[after] ?? []) {
       const withheld = candidate?.synsem.valence.instructionWithholding?.[0];
       if (candidate?.type !== "instruction-sign" || !withheld ||
           selectedActionOrigin(withheld.frame) !== origin) continue;
       const through = guardSign?.span.start ?? end;
-      const calendar = rule?.span.start === candidate.span.end ? rule :
-        governedWeekdayOperand(context, starts, candidate.span.end, through, UNIFY_ADJACENT);
-      const dated = calendar && adjacent.combine(candidate, calendar);
+      const calendar = day && (rule?.span.start === candidate.span.end ? rule :
+        governedWeekdayOperand(context, starts, candidate.span.end, through, UNIFY_ADJACENT));
+      const dated = day ? calendar && adjacent.combine(candidate, calendar) : candidate;
       const bound = dated && guardSign ? adjacent.combine(dated, guardSign) : dated;
       if (!bound || bound.span.end !== end) continue;
-      if (restriction && !equalSynsemMeaning(restriction.synsem, bound.synsem)) return;
-      restriction = bound;
+      const marked = marker ? marker.combine(boundary!, bound, undefined, "port") : bound;
+      const scheduled = marked && utterance.combine(procedure, marked);
+      const successor = scheduled && utterance.combine(seam, scheduled);
+      const joint = successor && utterance.combine(prepared, successor);
+      const root = joint && terminal ? utterance.combine(joint, terminal) : joint;
+      if (root?.span.end === context.limit && !root.warnings?.length && closedRoot(root, context.limit) && owns(root))
+        readings.push(root);
     }
-    const marked = restriction && compileDaughterPlan(markedAdjunctRule(), context).combine(boundary, restriction, undefined, "port");
-    const scheduled = marked && utterance.combine(procedure, marked);
-    const successor = scheduled && utterance.combine(seam, scheduled);
-    const joint = successor && utterance.combine(prepared, successor);
-    const root = joint && terminal ? utterance.combine(joint, terminal) : joint;
-    if (root?.span.end === context.limit && !root.warnings?.length && closedRoot(root, context.limit) && owns(root)) return root;
+    return readings.length === 1 ? readings[0] : uniqueIndependentMaximum(readings, context.limit);
   }
   return {
     assemble,

@@ -1,3 +1,4 @@
+import { codingEquivalent } from "../instruction-graph-ownership";
 import { selectedActionOrigin } from "../action-origin";
 import { coordinationConnectorKind } from "./lexical-classes";
 import { closedRoot, uniqueIndependentMaximum } from "./chart";
@@ -3294,7 +3295,11 @@ function explicitlyLocatedPreparedApplication(context: HpsgClauseContext, starts
         if (complete && closedRoot(complete, context.limit) && !complete.warnings?.length) return complete;
       }
     }
-    if (!lead) return joinPreparedSiteCadence(context, root, owns, sequel.link, sequel.body, closing, utterance);
+    // An earlier preparation step cannot collapse two different Sites.
+    const target = sequel.body.synsem.valence.site;
+    if (!lead || authoredSite.coding?.code && target?.range &&
+        (target.treatmentLocus || target.coding?.code && !codingEquivalent(authoredSite.coding, target.coding)))
+      return joinPreparedSiteCadence(context, root, owns, sequel.link, sequel.body, closing, utterance);
     return;
   }
   if (signedChoice && hold && events) {
