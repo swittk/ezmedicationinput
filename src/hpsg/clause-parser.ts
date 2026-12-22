@@ -24154,7 +24154,7 @@ function sharedWarningNominalTime(event: HpsgEventSelection | undefined): Advice
     return arg;
 }
 
-function localSharedSignedNominalTime(context: HpsgClauseContext, starts: LexicalBoundaries,
+function localSharedSignedTerminalArgument(context: HpsgClauseContext, starts: LexicalBoundaries,
   start: number, end: number): HpsgSign | undefined {
   let selected: HpsgSign | undefined;
   const plan = orderedRightOperands(UNIFY_ADJACENT, context, "port");
@@ -24164,25 +24164,35 @@ function localSharedSignedNominalTime(context: HpsgClauseContext, starts: Lexica
         first.force !== AdviceForce.Warning || sign.synsem.valence.instructionActions?.length !== 1 ||
         sign.synsem.head.dose || sign.synsem.head.schedule || sign.synsem.head.method || sign.warnings?.length ||
         first.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd) continue;
-    const marker = sole(starts[sign.span.end], authoredSignedCadenceMarker);
+    const marker = sole(starts[sign.span.end], source => {
+      const coordination = source.synsem.cont.coordinationMarker;
+      return source.type === "connector-sign" && !!coordination?.sourceRange && !coordination.implicit;
+    });
     const left = marker && plan.combine(sign, marker);
-    if (!left) continue;
+    if (!left || !marker) continue;
     for (const { sign: peer } of starts[left.span.end] ?? []) {
       const d = peer?.synsem.valence.instructionDirectives?.[0];
       if (!peer || !d || d.explicit || d.frame.polarity || d.frame.modality ||
           peer.synsem.head.schedule || peer.synsem.head.dose || peer.warnings?.length || peer.span.end >= end) continue;
-      const governor = sole(starts[peer.span.end], event => event.span.end === end &&
-        event.synsem.cont.eventSelections?.length === 1 && !!sharedWarningNominalTime(event.synsem.cont.eventSelections[0]));
-      if (!governor) continue;
-      const event = governor.synsem.cont.eventSelections![0], time = sharedWarningNominalTime(event)!;
-      const selectsTime = (arg: AdviceArgument) => arg.role === AdviceArgumentRole.Time &&
-        arg.relation === time.relation && arg.normalized === time.normalized &&
-        equalStructuredValues(arg.span, time.span);
-      if (!d.frame.args.some(selectsTime)) continue;
-      const timed = plan.combine(peer, governor), original = timed?.synsem.cont.eventSelections?.[0];
-      const complete = timed && plan.combine(left, timed);
+      const modifier = sole(starts[peer.span.end], source => source.span.end === end &&
+        (source.type === "procedure-duration-sign" && source.synsem.valence.nominalArgument?.role === AdviceArgumentRole.Duration &&
+          !!source.synsem.valence.nominalArgument.quantity?.unit ||
+          authoredSignedCadenceMarker(marker) && source.synsem.cont.eventSelections?.length === 1 &&
+          !!sharedWarningNominalTime(source.synsem.cont.eventSelections[0])));
+      if (!modifier) continue;
+      const event = modifier.synsem.cont.eventSelections?.[0];
+      const argument = event ? sharedWarningNominalTime(event) : modifier.synsem.valence.nominalArgument;
+      if (!argument) continue;
+      // The lexical Duration is a procedural nominal, not a Schedule's
+      // course. Only the selected right Action may supply this argument.
+      const ownsArgument = (arg: AdviceArgument) => arg.role === argument.role && arg.relation === argument.relation &&
+        arg.normalized === argument.normalized && equalStructuredValues(arg.span, argument.span) &&
+        equalStructuredValues(arg.quantity, argument.quantity);
+      if (!d.frame.args.some(ownsArgument)) continue;
+      const local = plan.combine(peer, modifier), original = local?.synsem.cont.eventSelections?.[0];
+      const complete = local && plan.combine(left, local);
       const actions = complete?.synsem.valence.instructionActions, resolved = complete?.synsem.valence.instructionCoordinations;
-      if (!timed || !original || original.daughters !== event.daughters || !complete || actions?.length !== 2 ||
+      if (!local || event && original?.daughters !== event.daughters || !complete || actions?.length !== 2 ||
           complete.synsem.head.dose || complete.synsem.head.schedule || complete.synsem.cont.utterance ||
           complete.consumedTokenIndices.length !== end - start || complete.warnings?.length ||
           !selectedDirectiveClosure(complete).closed || resolved?.length !== 1 ||
@@ -24190,7 +24200,7 @@ function localSharedSignedNominalTime(context: HpsgClauseContext, starts: Lexica
           selectedActionOrigin(actions[0]) !== selectedActionOrigin(first) ||
           selectedActionOrigin(actions[1]) !== selectedActionOrigin(d.frame) ||
           !actions.every(frame => frame.polarity === AdvicePolarity.Negate && frame.modality === first.modality &&
-            frame.args.some(selectsTime))) continue;
+            frame.args.some(ownsArgument))) continue;
       if (selected && !equalSynsemMeaning(selected.synsem, complete.synsem)) return;
       if (!selected || selected.score < complete.score) selected = complete;
     }
@@ -24300,13 +24310,16 @@ function localSharedSignedActivityList(context: HpsgClauseContext, starts: Lexic
 }
 
 function groundedSharedSignedTemporalAdvice(context: HpsgClauseContext, starts: LexicalBoundaries) {
-  if (!starts.some(row => row?.some(({ sign }) => sign?.synsem.cont.eventSelections?.length === 1 &&
+  if (!starts.some(row => row?.some(({ sign }) => sign?.type === "procedure-duration-sign" ||
+      sign?.synsem.cont.eventSelections?.length === 1 &&
       (!!sharedWarningNominalTime(sign.synsem.cont.eventSelections[0]) ||
         sign.synsem.cont.eventSelections[0].representation === "instruction")))) return;
   const terminal = sole(starts[context.limit - 1], sign => sign.span.end === context.limit && terminalDelimiter(sign));
   const marks = authoredSentenceDelimiters(context, starts, false, true, true);
   if (!marks?.length) {
-    const warning = localSharedSignedActivityList(context, starts, 0, terminal?.span.start ?? context.limit);
+    const end = terminal?.span.start ?? context.limit;
+    const warning = localSharedSignedTerminalArgument(context, starts, 0, end) ??
+      localSharedSignedActivityList(context, starts, 0, end);
     if (warning) return foldGroundedSentencePrograms(context, [warning], [], true, terminal);
     return;
   }
@@ -24320,7 +24333,7 @@ function groundedSharedSignedTemporalAdvice(context: HpsgClauseContext, starts: 
     const nominal = frame && !frame.polarity && !frame.modality ? selectedMeasure(starts, start, frame) : undefined;
     const measured = head && frame && nominal && witnessedSentenceAmount(context, head, nominal, selectedActionOrigin(frame), false);
     const host = measured && completeLocalSchedule(context, starts, measured, local.span.start);
-    const warning = host && (localSharedSignedNominalTime(context, starts, local.span.end, end) ??
+    const warning = host && (localSharedSignedTerminalArgument(context, starts, local.span.end, end) ??
       localSharedSignedActivityList(context, starts, local.span.end, end));
     const group = warning && frame && closeGroundedMeasuredAdvice(context, host, frame, local, warning, start, end,
       undefined, warning.synsem.head.schedule ?? true);
