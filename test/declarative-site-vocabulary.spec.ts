@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
-import { formatSig, getInstructionActionLocaleAdapter, importCanonicalCourse, parseSig, registerInstructionActionLocaleAdapter } from "../src";
+import { calculateTotalUnits, FhirPeriodUnit, formatSig, getInstructionActionLocaleAdapter, importCanonicalCourse,
+  nextDueDoses, parseSig, registerInstructionActionLocaleAdapter, toFhirR5Dosages } from "../src";
 import { AdviceArgumentRole } from "../src/types";
 import { parseClauseSign } from "../src/parser";
 
@@ -35,19 +36,56 @@ it("preserves the registered resolver boundary", () => {
 
 it("keeps both declared codes and the selected second site when two dictionaries disagree", () => {
   const noun = "external intimate area";
-  const source = "Clean external intimate area before rinse with clean water before shake bottle and " +
-    "Clean external intimate area before rinse with clean water before shake bottle then take 1 tablet daily";
+  const activity = "rinse with clean water before shake bottle";
+  const procedure = "Clean " + noun + " before " + activity;
+  const source = procedure + " and " + procedure + " then take 1 tablet daily";
   const entry = { system: "urn:clinic", code: "external", display: noun };
-  const { valence } = parseClauseSign(source, {
-    locale, siteCodeMap: { [noun]: { coding: entry } },
-    instructionConceptMap: { [noun]: { role: AdviceArgumentRole.Site, code: "preferred", display: noun } }
-  })!.synsem;
-  expect(valence.instructionActions?.[0].args[0].conceptId).toBe("preferred");
-  const site = valence.site;
-  expect(site?.coding).toMatchObject(entry);
-  expect(site?.actionOwner?.span.start).toBe(source.lastIndexOf("Clean"));
-  expect(site?.attachmentClass).toBe("procedure");
-  expect(valence.instructionActions?.[0].args[1].text).toBe("rinse with clean water before shake bottle");
+  const anatomy = { locale, siteCodeMap: { [noun]: { coding: entry } } };
+  const concepts = { [noun]: { role: AdviceArgumentRole.Site, code: "preferred", display: noun } };
+  const second = source.lastIndexOf("Clean");
+  const start = "2027-01-04T00:00:00Z";
+  const query = { from: start, orderedAt: start, timeZone: "UTC", limit: 2,
+    durationValue: 2, durationUnit: FhirPeriodUnit.Day };
+  const forms = (parsed: ReturnType<typeof parseSig>) => [
+    parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)
+  ].map(value => JSON.parse(JSON.stringify(value)));
+
+  for (const withConcept of [true, false]) {
+    const parsed = parseSig(source, withConcept ? { ...anatomy, instructionConceptMap: concepts } : anatomy);
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    for (const input of forms(parsed)) {
+      const rows = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(rows[0].target).toBeUndefined();
+      expect(rows[0].route?.coding?.[0]?.code).toBe("26643006");
+      const actions = rows[0].syntax?.instructionGraph?.actions;
+      expect(actions).toHaveLength(2);
+      for (const [index, offset] of [0, second].entries()) {
+        const item = actions?.[index];
+        expect(item?.predicate.lemma).toBe("clean");
+        expect(item?.span).toEqual({ start: offset, end: offset + procedure.length });
+        expect(item?.args).toMatchObject([
+          { role: AdviceArgumentRole.Site, text: noun,
+            span: { start: offset + 6, end: offset + 6 + noun.length },
+            ...(withConcept ? { conceptId: "preferred", coding: { code: "preferred" } } : { coding: entry }) },
+          { role: AdviceArgumentRole.Activity, text: activity, relation: "before" }
+        ]);
+      }
+      expect(nextDueDoses(input, query)).toHaveLength(2);
+      expect(calculateTotalUnits({ dosage: input, ...query })).toMatchObject({ totalUnits: 2, unit: "tab" });
+    }
+  }
+
+  const topical = parseSig("Apply 1 g to " + noun + " twice daily",
+    { ...anatomy, instructionConceptMap: concepts });
+  for (const input of forms(topical)) {
+    const rows = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].target?.coding?.[0]).toMatchObject(entry);
+    expect(rows[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "g" });
+    expect(rows[0].schedule?.recurrence?.frequency).toBe(2);
+  }
 });
 
 it("uses the registered anatomical alias on each action without introducing an oral site", () => {
