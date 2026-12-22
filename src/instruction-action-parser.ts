@@ -6510,8 +6510,22 @@ const DURATION_ACTIVITY_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       activity = knownTemporalActivity(c.parts, activityStart, c.relationTargetEnd, c.input, c.options);
       if (activity) activityEnd = c.relationTargetEnd;
     }
-    activity ??= knownTemporalActivity(c.parts, activityStart, activityEnd, c.input, c.options) ??
-      argumentFromParts(c.parts, activityStart, activityEnd, c.input, AdviceArgumentRole.Activity, c.options);
+    activity ??= knownTemporalActivity(c.parts, activityStart, activityEnd, c.input, c.options);
+    const relation = intervalTail ? tailRelation : c.relation;
+    if (!activity && (relation === AdviceRelation.Before || relation === AdviceRelation.After)) {
+      // A complete registered position (a meal or a daypart) is the
+      // selected Time of this procedure, not its unresolved Activity.
+      // Keep a provider's declared nominal and a real Activity intact.
+      const bounds = semanticArgumentBounds(c.parts, activityStart, activityEnd);
+      const position = recurringPositionAt(c.parts, bounds.start, bounds.endExclusive, c.input, c.options);
+      if (position && bounds.start + position.length === bounds.endExclusive) {
+        const time = timeArgumentFromParts(c.parts, bounds.start, bounds.endExclusive,
+          c.input, true, c.options, true, relation);
+        if (time?.role === AdviceArgumentRole.Time)
+          activity = { ...time, relation };
+      }
+    }
+    activity ??= argumentFromParts(c.parts, activityStart, activityEnd, c.input, AdviceArgumentRole.Activity, c.options);
   }
   if (activity && activityStart !== undefined) {
     const bounds = semanticArgumentBounds(c.parts, activityStart, activityEnd);
