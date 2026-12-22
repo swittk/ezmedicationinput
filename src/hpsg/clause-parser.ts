@@ -30543,11 +30543,12 @@ function frontedRateEvent(context: HpsgClauseContext, starts: LexicalBoundaries,
   return picked;
 }
 
-/** Distinct, fully selected dimensional administrations can each fill an
- * authored OR arm without inventing a scalar dosage. Offer the original
- * choice; its ordinary validator checks every branch, edge and predicate. */
-function offerRoutedRateChoice(context: HpsgClauseContext, starts: LexicalBoundaries, offer: (s: HpsgSign) => void) {
+/** Distinct, fully selected dimensional administrations can fill an authored
+ * choice or sequence without inventing a scalar dosage. The actual marker
+ * and registered group validator decide the relation and preserve each scope. */
+function offerRoutedRateProgram(context: HpsgClauseContext, starts: LexicalBoundaries, offer: (s: HpsgSign) => void) {
   const groups: HpsgSign[] = [], marks: HpsgSign[] = [];
+  let sequence: boolean | undefined;
   let at = 0, last: HpsgSign | undefined;
   while (at < context.limit) {
     const head = sole(starts[at], s => s.type === "method-sign" && !!unmeasuredRuntimeArgument(s.synsem));
@@ -30556,21 +30557,28 @@ function offerRoutedRateChoice(context: HpsgClauseContext, starts: LexicalBounda
     groups.push(independentRuntimeReading(local));
     at = local.span.end;
     if (at === context.limit) break;
-    const mark = sole(starts[at], s => s.type === "connector-sign" &&
-      s.synsem.cont.coordinationMarker?.coordination === "disjunction" && !s.synsem.cont.coordinationMarker.implicit);
+    const mark = sole(starts[at], s => s.type === "connector-sign" && (
+      s.synsem.cont.coordinationMarker?.coordination === "disjunction" && !s.synsem.cont.coordinationMarker.implicit ||
+      s.synsem.cont.instructionRelationMarkers?.length === 1 && s.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then &&
+      !s.synsem.cont.instructionRelationMarkers[0].implicit));
     if (!mark) {
       last = sole(starts[at], s => s.span.end === context.limit && terminalDelimiter(s));
       if (!last) return;
       break;
     }
+    const ordered = !!mark.synsem.cont.instructionRelationMarkers?.length;
+    if (sequence !== undefined && sequence !== ordered) return;
+    sequence = ordered;
     marks.push(mark);
     at = mark.span.end;
   }
   if (!marks.length || groups.length !== marks.length + 1) return;
-  const choice = joinIndependentOperands(groups.slice(), (a, i, b) => joinMeasuredChoice(context, a, marks[i - 1], b));
-  if (!choice || choice.warnings?.length || !preservesIndependentScopedGroups(context, choice, groups, marks, undefined, true)) return;
-  const complete = last ? registeredNativeDaughter(UTTERANCE_RULE, context, choice, last) : choice;
-  if (complete?.span.end === context.limit && complete.consumedTokenIndices.length === context.limit) offer(complete);
+  const product = joinIndependentOperands(groups.slice(), (a, i, b) => joinMeasuredChoice(context, a, marks[i - 1], b));
+  if (!product || product.warnings?.length || (sequence ? !retainsGroundedPrograms(product, groups, marks, true, undefined, "sequence") :
+      !preservesIndependentScopedGroups(context, product, groups, marks, undefined, true))) return;
+  const complete = last ? registeredNativeDaughter(UTTERANCE_RULE, context, product, last) : product;
+  if (complete?.span.end === context.limit && complete.consumedTokenIndices.length === context.limit &&
+      (!last || !sequence || retainsGroundedPrograms(complete, groups, marks, true, last, "sequence"))) offer(complete);
 }
 
 /** A fronted comparison or indication can select an entire measured
@@ -31886,7 +31894,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (context.clinicalCache.explicitPhaseSequence) offerMeasuredCourseReplacement(context, starts, offer);
       offerLabelledMeasuredReplacement(context, starts, offer);
       offerMeasuredClockChoice(context, starts, 0, context.limit, offer);
-      offerRoutedRateChoice(context, starts, offer);
+      offerRoutedRateProgram(context, starts, offer);
       const addition = offerSelectedMeasuredAddition(context, starts, offer);
       if (addition) return addition;
       const workflow = closedPreparedWorkflow(context, starts);
