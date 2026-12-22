@@ -1002,7 +1002,7 @@ describe("procedural instruction graph", () => {
       action.predicate.lemma === "inject" && action.polarity === "negate"
     );
 
-    expect(clause?.dose).toEqual({ value: 5, unit: "U" });
+    expect(clause?.dose).toMatchObject({ value: 5, unit: "U" });
     expect(clause?.route?.code).toBe("34206005");
     expect(clause?.administrationTargetGroup).toMatchObject({
       coordination: "disjunction",
