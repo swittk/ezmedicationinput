@@ -161,9 +161,13 @@ it("observes only the actual dependent-fragment membership", () => {
     valence: { ...pair.left.synsem.valence, instructionManners: [] } };
   const left = { ...pair.left, synsem,
     fs: { ...pair.left.fs, features: { ...pair.left.fs.features, SYNSEM: synsemFeatureStructure(synsem) } } };
+  expect(rule.combine(context, left, right)).toBeDefined();
+  context.clinicalCache.leftDependentFragments = new Set([right]);
   const watching = liveReadCollector();
   expect(rule.combine(context, left, right, watching.accept)).toBeDefined();
-  context.clinicalCache.leftDependentFragments = new Set([right]);
+  // An unrelated entry in the current registry does not change the
+  // original dependent-fragment membership for this combine.
+  context.clinicalCache.leftDependentFragments.add(pair.left);
   expect(watching.changed()).toBe(false);
   context.clinicalCache.leftDependentFragments.add(left);
   expect(watching.changed()).toBe(true);

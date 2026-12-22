@@ -261,15 +261,18 @@ function compiledEventPair() {
 
 it("keeps actual Event Activity admission live across compiled invocations", () => {
   const { context, head, right, candidate } = compiledEventPair();
+  const plan = compileDaughterPlan(event, context);
+  expect(plan.combine(head, right)).toBeDefined();
+  // Installing the source table is a different observation from changing
+  // the already-bound source cell. Re-observe the actual current table.
+  context.clinicalCache.activityComplements = new Map([[right, candidate]]);
   const reads = new Map<() => unknown, unknown>();
   const accept: HpsgMotherAcceptance = Object.assign(() => true, {
     observeLive(read: () => unknown) { reads.set(read, read()); }
   });
   const changed = () => [...reads].some(([read, before]) => !Object.is(read(), before));
-  const plan = compileDaughterPlan(event, context);
   expect(plan.combine(head, right, accept)).toBeDefined();
-  expect(changed()).toBe(false);
-  context.clinicalCache.activityComplements = new Map([[right, candidate]]);
+  context.clinicalCache.activityComplements.set(candidate, candidate);
   expect(changed()).toBe(false);
   context.clinicalCache.activityComplements.set(head, candidate);
   expect(changed()).toBe(true);
