@@ -3,17 +3,23 @@ import { readFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import ts from "typescript";
 
-// These two ports record actual Action lineage in the private Action map.
+// The direct ports and the shared cached refiner record actual Action lineage.
 // Unclassified sources are existing debt, not a proof of their semantic rule.
 // Changes to a source or copied owner require an explicit registry entry.
-const capacities = new Map([["preserveSelectedActionOrigin", 2], ["recordSelectedActionRefinement", 3]]);
+const capacities = new Map([["preserveSelectedActionOrigin", 2], ["recordSelectedActionRefinement", 3], ["refineSelectedAction", 3]]);
 const declarationsFile = new URL("./native-action-refinement-sources.json", import.meta.url);
 const roles = new Set(["lexical", "argument", "event", "condition", "coordination", "phase", "presentation", "transport", "unclassified"]);
 // Frozen source exceptions from the first executable inventory. Auditing a
 // source can remove its exception; a new source must declare a real role.
 const existingDebt = new Set([
+  "f6b96e5222d9eaef8612c981771789c17f1d5e3cef17fb0ec9164ac644377e98", // Existing cached refiner: selectPositionBesideReminder
+  "2222fcff903e45f1795c87099dad1e18c0f5d4080dc5be4327731a906bc678ff", // Existing cached refiner: actionDirectiveDaughters
+  "93f4491015f77278c522e8fd4dbdca8429f7bd14b17546c9e9fa5c7c057372c2", // Existing cached refiner: completeDirectiveArguments
+  "74a2b67bd0f30d4a5f3829c944998e3e00cd92d9965dc138439bfb56c64b8988", // Existing cached refiner: selectedActionCalendarDaughters/bind
+  "ffb88ddba2454ddccf09cbf818b5515fd585d562dc5fb8ff9bc908d56947a027", // Existing cached refiner: selectedActionCalendarDaughters/bind
+  "0dc12b1e6e197a83c0be2d51c100d50b2cbf571b913f9edd99a36f6573655e44", // Existing cached refiner: procedureCadenceArgument
+  "5c8640b2452fe97f1162d0587d664182a456008cc51d052c8e8fb66ce61466ee", // Existing cached refiner: selectedHeldCount
   "33c805e18c10fe28b4cd9249b534d258cd7fd468c11f1dc0ce2437c2264071f5", // preparationUseDaughters
-  "f1ee69f6d983a59f8700083fbbf9f2ca3ccf7f1a79c2ee57936d76a3e7e06fa0", // refineSelectedAction
   "0b89557803730bf8665891d08156d6a4c30ac4d97f4d3dbe08c5cfbcce73b281", // selectPreparedApplicationSite
   "0272d0f95339028533c71ccaee231e5f9ead8ff1b69abe91c2d0926a973a473a", // selectedReferenceSites/finish
   "d5d31305cef5429bc3f1cf2b96a9f4e9518fa37fc11d41ab2e01c888649e77c2", // completeConjunctiveEventHeads/complete
@@ -42,9 +48,10 @@ function namedDeclaration(node) {
 }
 
 function ownerSource(call, checker, file, root) {
-  const source = call.arguments[0], copy = call.arguments[1];
+  const cached = call.expression.text === "refineSelectedAction";
+  const source = call.arguments[cached ? 1 : 0], copy = call.arguments[cached ? 2 : 1];
   const fields = copy && unparenthesize(copy);
-  const copiedBases = fields && ts.isObjectLiteralExpression(fields)
+  const copiedBases = cached ? [tokens(fields)] : fields && ts.isObjectLiteralExpression(fields)
     ? fields.properties.filter(ts.isSpreadAssignment).map(p => tokens(p.expression))
     : [tokens(fields)];
   const fieldsSources = new Map();
@@ -65,7 +72,8 @@ function ownerSource(call, checker, file, root) {
     ts.forEachChild(node, observeNames);
   };
   if (source) observeNames(source);
-  if (fields && ts.isObjectLiteralExpression(fields)) {
+  if (cached && fields) observeNames(fields);
+  else if (fields && ts.isObjectLiteralExpression(fields)) {
     for (const property of fields.properties) if (ts.isSpreadAssignment(property)) observeNames(property.expression);
   } else if (fields) observeNames(fields);
   const containers = new Set();
@@ -95,17 +103,19 @@ function ownerSource(call, checker, file, root) {
 }
 
 export function nativeActionRefinementInventory(program, root, unalias, literalProperty) {
-  const checker = program.getTypeChecker(), src = resolve(root, "src"), actionOrigin = resolve(src, "action-origin.ts");
+  const checker = program.getTypeChecker(), src = resolve(root, "src"), actionOrigin = resolve(src, "action-origin.ts"),
+    actionBinding = resolve(src, "hpsg/action-binding.ts");
   const rows = [], violations = [];
   function source(moduleSpecifier) {
     return moduleSpecifier && checker.getSymbolAtLocation(moduleSpecifier)?.declarations?.some(d =>
-      resolve(d.getSourceFile().fileName) === actionOrigin);
+      [actionOrigin, actionBinding].includes(resolve(d.getSourceFile().fileName)));
   }
   const sameCapability = symbol => unalias(symbol, checker)?.declarations?.some(d =>
-    ts.isFunctionDeclaration(d) && capacities.has(d.name?.text) && resolve(d.getSourceFile().fileName) === actionOrigin);
+    ts.isFunctionDeclaration(d) && capacities.has(d.name?.text) &&
+      resolve(d.getSourceFile().fileName) === (d.name.text === "refineSelectedAction" ? actionBinding : actionOrigin));
   for (const file of program.getSourceFiles()) {
     if (file.isDeclarationFile || relative(src, file.fileName).startsWith("..") ||
-        !file.text.includes("action-origin") && ![...capacities.keys()].some(name => file.text.includes(name))) continue;
+        !file.text.includes("action-origin") && !file.text.includes("action-binding") && ![...capacities.keys()].some(name => file.text.includes(name))) continue;
     const location = node => {
       const { line, character } = file.getLineAndCharacterOfPosition(node.getStart(file));
       return relative(root, file.fileName) + ":" + (line + 1) + ":" + (character + 1);
@@ -126,7 +136,7 @@ export function nativeActionRefinementInventory(program, root, unalias, literalP
           if (ts.isImportSpecifier(parent) && !parent.propertyName ||
               ts.isFunctionDeclaration(parent) && parent.name === node) {
             // Names alone do not publish or consume an owner.
-          } else if (ts.isCallExpression(parent) && parent.expression === node && parent.arguments.length >= 2 &&
+          } else if (ts.isCallExpression(parent) && parent.expression === node && parent.arguments.length >= (node.text === "refineSelectedAction" ? 3 : 2) &&
               parent.arguments.length <= capacities.get(node.text)) {
             rows.push({ source: ownerSource(parent, checker, file, root), at: location(node) });
           } else report(node);

@@ -382,6 +382,16 @@ test("Action lineage writers require their original declared owner source", () =
       return preserveSelectedActionOrigin(older, { ...peer });
     }
     void escaped; void saved; void origins[prop];
+    import { refineSelectedAction } from "./action-binding";
+    import { refineSelectedAction as escapedRefiner } from "./action-binding";
+    function newlyRegisteredCachedWrongCaller(context: never, older: AdviceFrame, peer: AdviceFrame) {
+      return refineSelectedAction(context, peer, { args: older.args });
+    }
+    void escapedRefiner;
+  `], [resolve("src/hpsg/__native_cached_refiner_namespace.ts"), `
+    import * as binding from "./action-binding";
+    const name = "refine" + "SelectedAction";
+    void binding[name];
   `]]);
   const violations = unregisteredNativeCombinationReferences(nativeCombinationAuditProgram(fixtures));
   assert.equal(violations.filter(value => /hpsg\/action-binding.ts.*unregistered Action refinement role\/source in selectedTimeAction/.test(value)).length, 1);
@@ -393,6 +403,12 @@ test("Action lineage writers require their original declared owner source", () =
   for (const line of [4, 5, 6, 7, 10, 12]) assert.ok(denialLines.has(line), String(line) + ": " + JSON.stringify(violations));
   assert.ok(violations.some(value => value.includes("__native_action_refinement_cross.ts:10:") &&
     value.includes("newlyRegisteredWrongCaller")));
+  assert.ok(violations.some(value => value.includes("__native_action_refinement_cross.ts") &&
+    value.includes("newlyRegisteredCachedWrongCaller")));
+  assert.ok(violations.some(value => value.includes("__native_action_refinement_cross.ts:14:") &&
+    value.includes("cannot alias")));
+  assert.ok(violations.some(value => value.includes("__native_cached_refiner_namespace.ts:2:") &&
+    value.includes("cannot alias")));
 });
 
 // Existing source exceptions may shrink, never authorize another writer.
