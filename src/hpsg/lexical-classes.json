@@ -3536,7 +3536,7 @@
   },
   "cycleWords": {
     "name": "(?:menstrual\\s+)?cycle\\b",
-    "dayLead": "(?:\\b(?:starting(?:\\s+on)?|from)\\s+days?\\s+|\\bon\\s+days?\\s+|\\bdays?\\s+|\\bD(?=\\d)|(?:เริ่ม\\s*|ตั้งแต่\\s*)?วันที่(?:ของรอบ)?\\s*)",
+    "dayLead": "(?:\\b(?:starting(?:\\s+on)?|from)\\s+days?\\s+|\\bon\\s+days?\\s+|\\bdays?\\s+|\\bD(?=\\d)|(?:เริ่ม\\s*|ตั้งแต่\\s*|ใช้\\s*ใน\\s*)?วันที่(?:ของรอบ)?\\s*)",
     "dayPart": "\\d{1,3}(?:\\s*(?:[-–]|\\bto\\b|\\bthrough\\b|ถึง)\\s*(?:days?\\s+|วันที่\\s*)?\\d{1,3})?",
     "listSeparator": "\\s*(?:,\\s*(?:and\\s+|และ\\s*)?|and\\s+|และ\\s*)",
     "periodLead": "(?:each\\s+|every\\s+|q\\s*|ทุก\\s*)",

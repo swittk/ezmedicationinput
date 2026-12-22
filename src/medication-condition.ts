@@ -71,7 +71,7 @@ export interface MedicationConditionLexicalFeatures {
       cue: RegExp; frame: string; startLead: RegExp; repeatCount: RegExp;
       dayPart?: string;
       identifyNamedCycle?(surface: string): { conceptId: string; startsOnDay?: boolean } | undefined;
-      treatmentMaximum?: { cue: RegExp; frame: string };
+      treatmentMaximum?: { cue: RegExp; frame: string; governor?: string };
       dayOneDefinitions?: readonly { frame: string; cycleConceptId: string; eventConceptId: string }[];
     };
     cue: RegExp;
@@ -214,12 +214,18 @@ export function* namedCycleTreatmentMaxima(
   if (!maximum || !cycle.identifyNamedCycle) return;
   const fragment = start === 0 && end === source.length ? source : source.slice(start, end);
   if (!maximum.cue.test(fragment)) return;
-  const pattern = new RegExp(maximum.frame, "giu");
+  // The complete headed modifier and its independently licensed headless
+  // complement occupy different spans. A signed governor may still select
+  // the shorter complement even when the positive surface overlaps it.
+  const governor = maximum.governor, daysAt = governor ? 2 : 1;
+  const pattern = new RegExp(governor ? `(${governor})?${maximum.frame}` : maximum.frame, "giu");
   for (let match = pattern.exec(fragment); match; match = pattern.exec(fragment)) {
-    const days = Number(match[1]);
-    const named = cycle.identifyNamedCycle(match[2]);
-    if (named && Number.isInteger(days) && days >= 1 && days <= 366)
-      yield { start: start + match.index, end: start + match.index + match[0].length, days, conceptId: named.conceptId };
+    const days = Number(match[daysAt]);
+    const named = cycle.identifyNamedCycle(match[daysAt + 1]);
+    if (!named || !Number.isInteger(days) || days < 1 || days > 366) continue;
+    const begin = start + match.index, end = begin + match[0].length;
+    yield { start: begin, end, days, conceptId: named.conceptId };
+    if (governor && match[1]) yield { start: begin + match[1].length, end, days, conceptId: named.conceptId };
   }
 }
 

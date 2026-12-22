@@ -26771,12 +26771,20 @@ interface UtterancePendingScopedScalarsCurrent {
 /** Fixed observations of a closed scalar modifier in the original receiver.
  * The current relation retains predicate facts and ranges, never a Sign. */
 const enum ScalarModifierDimension { Day = 1, Time = 2, Cadence = 4, Prn = 8, Course = 16, AuthoredTime = 32, ActivityTime = 64, OccurrenceBound = 128, StatedCount = 256, DosePeriodMax = 512, DoseAdminMax = 1024, Division = 2048,
-  MonthDay = 4096, CalendarDate = 8192, ClockWindow = 16384, ActivityWindow = 32768, UnresolvedClock = 65536, OpenOccurrence = 131072, PhaseOrigin = 262144, AdminDuration = 524288, CycleDay = 1048576, RepeatCycle = 2097152, PeriodHeader = 4194304, RelativeStart = 8388608 }
+  MonthDay = 4096, CalendarDate = 8192, ClockWindow = 16384, ActivityWindow = 32768, UnresolvedClock = 65536, OpenOccurrence = 131072, PhaseOrigin = 262144, AdminDuration = 524288, CycleDay = 1048576, RepeatCycle = 2097152, PeriodHeader = 4194304, RelativeStart = 8388608, CycleDefinition = 16777216, CycleMaximum = 33554432 }
 
 // Retain separate occupancy for restrictions that can accompany a cadence.
 // Their actual dates, intervals and interpretation stay on the selected sign.
 function scalarRestrictionDimensions(schedule: HpsgSynsem["head"]["schedule"]): number {
   if (!schedule) return 0;
+  // The original schedule equation merges calendar ordinals, the definition
+  // of day one, and the treatment-day cap independently. A cap is neither a
+  // new course nor a second date. Domain/value compatibility stays in UNIFY.
+  const cycle = schedule.cycleDayConstraint;
+  const definition = cycle?.cycleConcept && cycle.dayOneEvent ? ScalarModifierDimension.CycleDefinition : 0;
+  const maximum = cycle?.cycleConcept && cycle.maxTreatmentDays !== undefined ? ScalarModifierDimension.CycleMaximum : 0;
+  const calendar = cycle && ((!definition && !maximum) || cycle.days.length || cycle.startDay !== undefined ||
+    cycle.anchor !== undefined || cycle.cycles !== undefined || cycle.periodDays !== undefined) ? ScalarModifierDimension.CycleDay : 0;
   return (schedule.dayOfMonth?.length ? ScalarModifierDimension.MonthDay : 0) |
     (schedule.calendarEvents?.length ? ScalarModifierDimension.CalendarDate : 0) |
     (schedule.clockWindow ? ScalarModifierDimension.ClockWindow : 0) |
@@ -26786,14 +26794,15 @@ function scalarRestrictionDimensions(schedule: HpsgSynsem["head"]["schedule"]): 
       ? ScalarModifierDimension.PhaseOrigin : 0) |
     (schedule.administrationDuration !== undefined || schedule.administrationDurationRange !== undefined
       ? ScalarModifierDimension.AdminDuration : 0) |
-    (schedule.cycleDayConstraint ? ScalarModifierDimension.CycleDay : 0) |
+    (calendar | definition | maximum) |
     (schedule.repeatCycle !== undefined || schedule.repeatCount !== undefined
       ? ScalarModifierDimension.RepeatCycle : 0);
 }
 const scalarRestrictions = ScalarModifierDimension.MonthDay | ScalarModifierDimension.CalendarDate |
   ScalarModifierDimension.ClockWindow | ScalarModifierDimension.ActivityWindow | ScalarModifierDimension.UnresolvedClock |
   ScalarModifierDimension.PhaseOrigin | ScalarModifierDimension.AdminDuration |
-  ScalarModifierDimension.CycleDay | ScalarModifierDimension.RepeatCycle | ScalarModifierDimension.PeriodHeader |
+  ScalarModifierDimension.CycleDay | ScalarModifierDimension.CycleDefinition | ScalarModifierDimension.CycleMaximum |
+  ScalarModifierDimension.RepeatCycle | ScalarModifierDimension.PeriodHeader |
   ScalarModifierDimension.RelativeStart;
 
 /** Receiving occupancy for the two different registered Time sources.
@@ -27716,7 +27725,9 @@ function scalarModifierReceivingAt(context: HpsgClauseContext, read: ScalarModif
       read.timeFrontier.event.end === range.end ? 4 : 0) : 0;
   const treatmentIndexStart = read.treatmentIndexStart === range.start ? range.start : undefined;
   const selectedPhaseIndexStart = read.selectedPhaseIndexStart ?? read.treatmentIndexStart;
-  const slots = (closed && initialModifierCoversRange(start, read.initialCadenceRange, range)
+  // Match the registered frontedSlots port of a stand-alone day-one definition.
+  const slots = (closed && read.dimensions === ScalarModifierDimension.CycleDefinition ? UtteranceRole.BeforeIndependent : 0) |
+    (closed && initialModifierCoversRange(start, read.initialCadenceRange, range)
     ? UtteranceRole.BeforeIndependent | UtteranceRole.BeforeImplicitCoordination : 0) |
     ((!schedule && initialModifierCoversRange(start, read.initialIndicationRange, range) || (read.frontedCourse || treatmentIndexStart !== undefined || read.civilPhase?.start === range.start || read.relativeStart) && closed)
       ? UtteranceRole.BeforeImplicitCoordination : 0);

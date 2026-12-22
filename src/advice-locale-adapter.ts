@@ -372,7 +372,7 @@ const CIRCUMSTANTIAL_GUARD_LEAD = new RegExp(
           if (MENSTRUAL_CYCLE_CUE.test(surface))
             return { conceptId: "menstrual-cycle", startsOnDay: CYCLE_ORDINAL_START.test(surface) };
         },
-        treatmentMaximum: { cue: MENSTRUAL_CYCLE_CUE, frame: CYCLE_TREATMENT_MAXIMUM_FRAME },
+        treatmentMaximum: { cue: MENSTRUAL_CYCLE_CUE, frame: CYCLE_TREATMENT_MAXIMUM_FRAME, governor: String.raw`ใช้\s*` },
         dayOneDefinitions: [{
           frame: String.raw`(?:\bcount\s+(?:the\s+)?first\s+day\s+of\s+(?:menstruation|menstrual\s+bleeding|(?:your|the)\s+period)\s+as\s+day\s*1\b|\bday\s*1\s+(?:is|means)\s+(?:the\s+)?first\s+day\s+of\s+(?:menstruation|menstrual\s+bleeding|(?:your|the)\s+period)\b|นับ\s*วันแรกที่\s*(?:มี\s*)?ประจำเดือน(?:เริ่มมา|มา)?\s*เป็น\s*วันที่\s*1(?!\d))`,
           cycleConceptId: "menstrual-cycle",

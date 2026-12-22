@@ -1004,15 +1004,18 @@ export function retainedNamedCycleText(
     ? getMedicationInstructionConcept(cycle.cycleConcept.code, cycle.cycleConcept.system) : undefined,
   days = cycleDayLabels(cycle.days)
 ): string | undefined {
-  const source = cycle.sourceText.trim();
+  const authored = cycle.sourceText.trim();
+  let source = authored;
   if (!named || !source) return undefined;
   // The selected day-one definition can also start a longer source note.
   // Keep any independent text beyond its complete occurrence.
   const definition = cycle.dayOneSourceText?.trim();
   if (definition && source.startsWith(definition)) {
     const rest = source.slice(definition.length);
-    if (!rest || /^[\s,;:.。]/u.test(rest) || /[.。]$/u.test(definition))
-      return rest.replace(/^[\s,;:.。]+|[.。]$/gu, "").trim() || undefined;
+    if (!rest || /^[\s,;:.。]/u.test(rest) || /[.。]$/u.test(definition)) {
+      source = rest.replace(/^[\s,;:.。]+|[.。]$/gu, "").trim();
+      if (!source) return undefined;
+    }
   }
   const normalized = source.replace(/[–—]/gu, "-");
   for (const locale of ["en", "th"]) {
@@ -1033,7 +1036,7 @@ export function retainedNamedCycleText(
     return extra;
   }
   // A count alone does not cover an independently supplied day frame.
-  return cycle.cycles === undefined ? undefined : source;
+  return source !== authored || cycle.cycles !== undefined ? source : undefined;
 }
 
 export function selectedCycleDayOneWording(
