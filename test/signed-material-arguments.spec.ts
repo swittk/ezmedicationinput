@@ -43,8 +43,53 @@ it("retains the material inside the negative action in both languages", () => {
 });
 
 it("preserves a separate following warning without detaching the mixing medium", () => {
-  checkWarning("Do not mix 1 sachet twice daily with milk or take 1 tablet daily. Do not crush the tablets.",
-    "Do not mix 1 sachet twice daily with milk", "once daily. Do not crush the tablets.");
+  const source = "Do not mix 1 sachet twice daily with milk or take 1 tablet daily. Do not crush the tablets.";
+  const result = parseSig(source);
+  expect(result.meta.leftoverText).toBeFalsy();
+  for (const input of views(result)) {
+    const [en, th] = labels(input);
+    expect(en).toContain("Do not mix 1 sachet twice daily with milk");
+    expect(en).toContain("do not take 1 tablet once daily");
+    expect(en).toContain("Do not crush the tablets");
+    expect(th).toContain("ห้ามผสม");
+    expect(th).toContain("ห้ามรับประทาน");
+    expect(th).toContain("ห้ามบด");
+    const graphs = [];
+    for (const stage of importCanonicalCourse(input).stages) {
+      for (const administration of stage.administrations) {
+        expect(administration.amounts ?? []).toEqual([]);
+        expect(administration.schedule).toBeUndefined();
+        if (administration.syntax?.instructionGraph?.actions.length) {
+          graphs.push(administration.syntax.instructionGraph);
+        }
+      }
+    }
+    expect(graphs.map(graph => graph.actions.map(action => [action.predicate.lemma, action.polarity]))).toEqual([
+      [["mix", AdvicePolarity.Negate], ["take", AdvicePolarity.Negate]], [["crush", AdvicePolarity.Negate]]
+    ]);
+    const [choice, warning] = graphs;
+    const [mix, take] = choice.actions;
+    const [crush] = warning.actions;
+    const authoredArgument = (action: typeof mix, role: AdviceArgumentRole) => {
+      const span = action.args.find(argument => argument.role === role)?.span;
+      return span && source.slice(span.start, span.end);
+    };
+    expect(authoredArgument(mix, AdviceArgumentRole.Theme)).toBe("1 sachet");
+    expect(authoredArgument(mix, AdviceArgumentRole.Time)).toBe("twice daily");
+    expect(authoredArgument(mix, AdviceArgumentRole.Material)).toBe("milk");
+    expect(authoredArgument(take, AdviceArgumentRole.Amount)).toBe("1 tablet");
+    expect(authoredArgument(take, AdviceArgumentRole.Time)).toBe("daily");
+    expect(authoredArgument(crush, AdviceArgumentRole.Object)).toBe("the tablets");
+    const [or] = choice.connectorSpans ?? [];
+    expect(or).toMatchObject({
+      coordination: "disjunction", actionEndpoints: { leftActionIndex: 0, rightActionIndex: 1 }
+    });
+    expect(source.slice(or.start, or.end)).toBe("or");
+    expect(warning.connectorSpans ?? []).toEqual([]);
+    expect(nextDueDoses(input, week)).toEqual([]);
+    expect(() => calculateTotalUnits({ dosage: input, ...week })).toThrowError(
+      expect.objectContaining({ code: expect.stringMatching(/^(?:missing-dose|timing-required)$/) }));
+  }
 });
 
 it("closes the second signed schedule before the full stop following its medium", () => {
