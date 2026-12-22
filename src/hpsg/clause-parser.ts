@@ -17448,7 +17448,7 @@ function closedFrontedTime(context: HpsgClauseContext, starts: LexicalBoundaries
  * local native program. Ambiguous local continuations stay in the chart. */
 function completeLocalSchedule(context: HpsgClauseContext, starts: LexicalBoundaries,
   initial: HpsgSign, end: number, keepRegimenAdjuncts = false, beforeLink?: (at: number) => boolean,
-  closedEventGroup = false): HpsgSign | undefined {
+  closedEventGroup = false, terminalSource?: (result: HpsgSign, daughter: HpsgSign) => boolean): HpsgSign | undefined {
   let current = initial;
   const members = initial.synsem.cont.utterance?.members.length;
   while (current.span.end < end && !beforeLink?.(current.span.end)) {
@@ -17457,7 +17457,8 @@ function completeLocalSchedule(context: HpsgClauseContext, starts: LexicalBounda
     const visit = (candidate: HpsgSign) => {
       const value = registeredNativeDaughter(relation, context, current, candidate);
       if (!value || value.span.end <= current.span.end || value.synsem.cont.utterance?.members.length !== members ||
-          value.synsem.cont.utterance?.pending) return false;
+          value.synsem.cont.utterance?.pending ||
+          value.span.end === end && terminalSource && !terminalSource(value, candidate)) return false;
       if (selected && (selected.span.end !== value.span.end || !equalStructuredValues(selected.synsem, value.synsem))) {
         incompatible = true;
         return true;
@@ -28846,10 +28847,11 @@ function selectedBoundedProcedureActivity(sign: HpsgSign): AdviceFrame | undefin
 /** Complete one original administration against its own cadence, after
  * either a directly selected Amount or its typed per-dose introducer. */
 function witnessedCadencedProcedureRecipient(context: HpsgClauseContext, starts: LexicalBoundaries,
-  start: number, end: number) {
+  start: number, end: number, requireDistributive = false) {
   let selected: HpsgSign | undefined, conflict = false;
   const visit = (local: HpsgSign | undefined) => {
-    const measured = local && completeLocalSchedule(context, starts, local, end, true);
+    const measured = local && completeLocalSchedule(context, starts, local, end, true, undefined, false,
+      requireDistributive ? selectedDistributiveAdministration : undefined);
     if (!measured?.synsem.head.schedule?.frequency || !measured.synsem.head.dose?.actionBinding ||
         measured.synsem.head.dose.actionBinding !== local?.synsem.head.dose?.actionBinding ||
         measured.synsem.valence.instructionActions?.length !== 1 || measured.synsem.cont.utterance ||
@@ -28865,6 +28867,16 @@ function witnessedCadencedProcedureRecipient(context: HpsgClauseContext, starts:
       if (!arg || arg.span.end >= end) continue;
       if (arg.type === "dose-sign")
         visit(witnessedSentenceAmount(context, method, arg, owner, false));
+      // A distributive Site before the Amount can be local to any complete
+      // recipient, not just an opening clause in a separate input.
+      if (arg.type !== "site-sign" || !arg.synsem.valence.site?.distributive) continue;
+      const located = registeredNativeDaughter(UNIFY_ADJACENT, context, method, arg);
+      if (!located || !located.synsem.valence.site?.distributive) continue;
+      for (const { sign: amount } of starts[located.span.end] ?? []) {
+        if (amount?.type !== "dose-sign" || amount.span.end >= end) continue;
+        const bound = witnessedSentenceAmount(context, located, amount, owner, false);
+        if (bound && selectedDistributiveAdministration(bound)) visit(bound);
+      }
     }
     visit(witnessedIntroducedSentenceAmount(context, starts, method, owner, end - 1));
   }
@@ -29355,6 +29367,8 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
       registeredNativeDaughter(UNIFY_ADJACENT, context, left, right);
   });
   const directionalPreparers = new WeakSet<HpsgSign>();
+  const linkedLocatedMaterials = new WeakSet<HpsgSign>();
+  let terminalCare: { body: HpsgSign; recipient: HpsgSign } | undefined;
   let independentMeasure: { prefix: HpsgSign; marker: HpsgSign } | undefined;
   while (from < limit) {
     let selected: HpsgSign | undefined, pendingManner = false;
@@ -29381,6 +29395,10 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
       selected = source;
       pendingManner = manner;
     };
+    const locatedPrevious = preceding && previous && !measured && closedProcedure(context, previous) &&
+      previous.synsem.valence.instructionActions?.[0]?.args.length === 1 &&
+      previous.synsem.valence.instructionActions[0].args[0].role === AdviceArgumentRole.Site &&
+      preceding.synsem.cont.instructionRelationMarkers?.[0]?.kind === AdviceRelation.Then;
     const selectedElapsed = previous && preceding && localMaterialOwner(previous) &&
       elapsedMaterialSuccessor(preceding);
     if (selectedElapsed) remember(selectedElapsed);
@@ -29427,9 +29445,11 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
       const localAmount = sign.synsem.head.dose && (closedIndependentProcedure(sign, context) || initialPreparation);
       const material = declaredMaterialSource(sign), declared = material === "owned";
       const conjunction = marks[marks.length - 1]?.synsem.cont.coordinationMarker?.coordination === "conjunction";
+      const linkedMaterial = locatedPrevious && !!localMaterialOwner(sign);
+      if (linkedMaterial) linkedLocatedMaterials.add(sign);
       const localMaterial = !sign.synsem.head.dose && ((declared || conjunction) && closedIndependentProcedure(sign, context) ||
         material !== "shadowed" && localSelectedProcedure(sign,
-          marks[marks.length - 1] ?? (outgoing || undefined), false));
+          marks[marks.length - 1] ?? (outgoing || undefined), false) || linkedMaterial);
       const declaredConjunction = declared && closedProcedure(context, sign) && !!localLink(sign, true)?.synsem.cont.coordinationMarker;
       const command = independentHandlingCommand(context, sign);
       const finite = (localSignedEvent || localBoundActivity) && independentInstructionHead(sign, false);
@@ -29476,6 +29496,37 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
     if (!predicate && !leaves.length) selected ??= governedClockProcedurePrefix(context, starts, from, limit);
     if (!predicate) selected ??= clocked.get(from) ?? closedLocalProcedurePrefix(context, starts, from, limit) ??
       (localSignedEvent && !preceding.synsem.cont.instructionRelationMarkers?.[0]?.implicit ? measuredSuccessor(preceding) : undefined);
+    if (!selected && !predicate && !measured && !terminalCare && leaves.length === 2 && preceding &&
+        previous && linkedLocatedMaterials.has(previous)) {
+      const prefix = local(leaves.slice(), 0);
+      const terminal = sole(starts[limit - 1], mark => terminalDelimiter(mark) && mark.span.end === limit);
+      const end = terminal?.span.start ?? limit;
+      const recipient = witnessedCadencedProcedureRecipient(context, starts, from, end, true);
+      const binding = recipient?.synsem.head.dose?.actionBinding;
+      if (prefix && recipient && binding && !binding.preparation && recipient.span.start === from &&
+          recipient.span.end === end && recipient.synsem.head.schedule &&
+          recipient.synsem.valence.instructionActions?.length === 1 &&
+          recipient.synsem.head.method?.headClass === "administration") {
+        let joined = joinMarkedProcedure(context, prefix, preceding, recipient);
+        // A separator can be selected by the finished care on the left.
+        // This is the original left-marked UNIFY, not an inferred Then.
+        if (!joined && implicitSequenceDelimiter(preceding)) {
+          const owned = registeredNativeDaughter(UNIFY_ADJACENT, context, prefix, preceding);
+          joined = owned && registeredNativeDaughter(UNIFY_ADJACENT, context, owned, recipient);
+        }
+        const target = joined?.synsem.head, original = recipient.synsem.head;
+        if (joined && target && target.dose?.actionBinding === binding &&
+            target.method === original.method &&
+            equalStructuredValues(target.route, original.route) &&
+            equalStructuredValues(target.schedule, original.schedule) &&
+            equalStructuredValues(joined.synsem.valence.site, recipient.synsem.valence.site) &&
+            joined.synsem.valence.prn === recipient.synsem.valence.prn &&
+            selectedDirectiveClosure(joined).closed) {
+          terminalCare = { body: joined, recipient };
+          selected = recipient;
+        }
+      }
+    }
     if (!selected && !predicate && !measured && leaves.length > 0 && preceding && terminalDelimiter(preceding)) {
       // The closed local care program can be the original left daughter of
       // an independently scheduled administration, not its dose donor.
@@ -29539,13 +29590,14 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
       !closedProcedure(context, leaves[0]) || !closedIndependentProcedure(leaves[1], context))) return;
   // A hard independent sentence must be joined by the Utterance owner,
   // not folded into the measured procedure or assigned its quantity.
-  if (measured && !independentMeasure && marks.some(mark => mark && terminalDelimiter(mark) &&
+  if (measured && !independentMeasure && !terminalCare && marks.some(mark => mark && terminalDelimiter(mark) &&
       isSentenceBoundaryChar(context.state.input, mark.tokens[0].sourceStart))) return;
   let root: HpsgSign | undefined;
   // An actual Method retaining a coded medication Object remains the head
   // of its sentence. A separate such sentence takes the registered Utterance
   // delimiter, not an action-level Then selecting another medication's Method.
-  if (independentMeasure && measured) {
+  if (terminalCare && measured === terminalCare.recipient) root = terminalCare.body;
+  else if (independentMeasure && measured) {
     const marked = registeredNativeDaughter(UTTERANCE_RULE, context, independentMeasure.marker, measured);
     root = marked && registeredNativeDaughter(UTTERANCE_RULE, context, independentMeasure.prefix, marked);
     const current = root?.synsem, intended = measured.synsem;
@@ -43212,21 +43264,27 @@ function ownsAdjacentMeasuredNominal(left: HpsgSign, right: HpsgSign): boolean {
 /** One closed measured Action owns the selected distributive Site.
  * A suffix attestation is evidence for the same receipt, not a
  * requirement when the original Site already selected the allocation. */
-function selectedDistributiveAdministration(sign: HpsgSign): boolean {
+function selectedDistributiveAdministration(sign: HpsgSign, terminalSite?: HpsgSign): boolean {
   const { head, valence, cont } = sign.synsem, site = valence.site, dose = head.dose;
   const binding = dose?.actionBinding, owner = valence.instructionActions?.[0];
   if (!site?.distributive || !site.administrationTargetCount || site.administrationTargetCount < 2 ||
       !site.range || !head.method || head.method.headClass !== "administration" ||
       !dose?.unit || dose.allocation !== "per-target" || !binding || binding.preparation ||
       !owner || valence.instructionActions?.length !== 1 || owner.polarity || owner.modality ||
-      !site.actionOwner || !selectedActionDescendsFrom(owner, site.actionOwner) ||
       !selectedActionDescendsFrom(owner, binding.frame) || !selectedActionOwnsMethod(owner, head.method) ||
       valence.prn || valence.instructionCondition || cont.utterance || cont.guard ||
       sign.consumedTokenIndices.length !== sign.span.end - sign.span.start ||
       !selectedDirectiveClosure(sign).closed) return false;
-  return owner.args.indexOf(binding.argument) >= 0 && owner.args.some(argument =>
-    argument.role === AdviceArgumentRole.Site && argument.administrationTargetCount === site.administrationTargetCount &&
-    equalStructuredValues(argument.span, site.range));
+  if (site.actionOwner) return selectedActionDescendsFrom(owner, site.actionOwner) &&
+    owner.args.indexOf(binding.argument) >= 0 && owner.args.some(argument =>
+      argument.role === AdviceArgumentRole.Site && argument.administrationTargetCount === site.administrationTargetCount &&
+      equalStructuredValues(argument.span, site.range));
+  // If the Site follows a complete cadence, that lexical constituent is
+  // itself the final registered daughter of the same measured Method.
+  // Only its actual distributive form authorizes this reading.
+  return terminalSite?.type === "site-sign" && terminalSite.span.end === sign.span.end &&
+    terminalSite.synsem.valence.site === site &&
+    owner.args.length === 1 && owner.args[0] === binding.argument;
 }
 
 /** The existing opaque workflow Event remains on its actual measured
