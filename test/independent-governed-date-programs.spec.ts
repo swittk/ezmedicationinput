@@ -29,3 +29,25 @@ it.each([
       alternativeChoices: { [a.groupId]: b.branchId, [c.groupId]: c.branchId } }).totalUnits).toBe(3);
   }
 });
+
+it.each([
+  "Take 2 tablets on 2 or 3 or 4 January at 08:00. Take 5 tablets on 5 or 6 or 7 January at 20:00.",
+  "กิน 2 เม็ด วันที่ 2 หรือ 3 หรือ 4 มกราคม เวลา 08:00. กิน 5 เม็ด วันที่ 5 หรือ 6 หรือ 7 มกราคม เวลา 20:00."
+])("keeps the shared clock within each chosen date list: %s", source => {
+  const parsed = parseSig(source, { datePolicy: { referenceDate: "2027-01-01" } });
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  const r6 = fresh(parsed.fhirNext);
+  for (const dosage of [parsed.meta.canonical.course!, fresh(parsed.meta.canonical.course!),
+      fresh(parsed.fhir), r6, fresh(toFhirR5Dosages(r6))]) {
+    const members = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+    expect(members.map(member => member.amounts?.[0]?.quantity?.value)).toEqual([2, 2, 2, 5, 5, 5]);
+    expect(members.map(member => member.schedule?.recurrence?.clocks?.[0])).toEqual([
+      "08:00:00", "08:00:00", "08:00:00", "20:00:00", "20:00:00", "20:00:00"
+    ]);
+    const a = members[1].choice!, b = members[5].choice!;
+    expect(a.groupId).not.toBe(b.groupId);
+    const selected = { ...query, alternativeChoices: { [a.groupId]: a.branchId, [b.groupId]: b.branchId } };
+    expect(nextDueDoses(dosage, selected)).toEqual(["2027-01-03T08:00:00+00:00", "2027-01-07T20:00:00+00:00"]);
+    expect(calculateTotalUnits({ ...selected, dosage }).totalUnits).toBe(7);
+  }
+});

@@ -18314,17 +18314,24 @@ function groundedDeclaredDateChoice(context: HpsgClauseContext, starts: LexicalB
     if (!sign || sign.span.end > end) return;
     daughters.push(sign);
   }
-  const first = daughters[0];
+  const first = daughters[0], last = daughters[daughters.length - 1];
+  // The authored Clock is a daughter of the final Date before the
+  // ordinary alternative operation can select that shared position.
+  const clock = sole(starts[last.span.end], sign => sign.type === "schedule-sign" && sign.span.end === end &&
+    sign.synsem.head.schedule?.timeOfDay?.length === 1 && sign.synsem.valence.temporal?.clocks?.length === 1);
+  const point = clock?.synsem.valence.temporal?.clocks?.[0];
+  const timed = clock && registeredNativeDaughter(UNIFY_ADJACENT, local, last, clock);
+  if (clock && !timed) return;
   const standing = completeLocalSchedule(local, starts, measured, first.span.start);
   let body = standing && registeredNativeDaughter(UNIFY_ADJACENT, local, standing, first);
   for (let i = 1; body && i < daughters.length; i++) {
-    const date = daughters[i];
+    const date = i + 1 === daughters.length ? timed ?? daughters[i] : daughters[i];
     const mark = sole(starts[body.span.end], sign => sign.span.end === date.span.start &&
       sign.synsem.cont.coordinationMarker?.coordination === "disjunction" && !sign.synsem.cont.coordinationMarker.implicit);
     const right = mark && registeredNativeDaughter(UTTERANCE_RULE, local, mark, date);
     body = right && registeredNativeDaughter(UTTERANCE_RULE, local, body, right);
   }
-  if (!body || body.span.end >= end) return;
+  if (!body || !point && body.span.end >= end) return;
   let proof: HpsgSign | undefined;
   function publish(sign: HpsgSign | undefined) {
     if (!sign || !groundedSentenceRegion(context, starts, start, end, true, true, true, true,
@@ -18339,12 +18346,18 @@ function groundedDeclaredDateChoice(context: HpsgClauseContext, starts: LexicalB
           member.synsem.head.dose?.actionBinding?.argument !== original ||
           !equalStructuredValues(member.synsem.head.schedule?.calendarEvents, daughters[i].synsem.head.schedule?.calendarEvents))
         return true;
+      if (point && (!equalStructuredValues(member.synsem.head.schedule?.timeOfDay, point.values) ||
+          !member.synsem.valence.temporal?.clocks?.some(position => position.selectedScope === "administration" &&
+            equalStructuredValues(position.sourceRange, point.sourceRange) &&
+            equalStructuredValues(position.arguments, point.arguments) && equalStructuredValues(position.values, point.values))))
+        return true;
     }
     if (proof && !equalSynsemMeaning(proof.synsem, closed.synsem)) return false;
     proof = closed;
     return true;
   }
-  for (const { sign } of starts[body.span.end] ?? []) {
+  if (point && body.span.end === end) publish(body);
+  else for (const { sign } of starts[body.span.end] ?? []) {
     if (sign?.type !== "medication-guard-phrase" || sign.span.end !== end) continue;
     if (!publish(registeredNativeDaughter(UTTERANCE_RULE, local, body, sign))) return;
   }
