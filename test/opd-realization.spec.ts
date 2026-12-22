@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { calculateTotalUnits, formatSig, hasUntranslatedText, fromFhir, fromFhirDosage, FhirPeriodUnit, getTimingOccurrenceCap, importCanonicalCourse, nextDueDoses, parseSig as parseCompleteSig, toFhirR5Dosages, TIMING_ACTIVITY_WINDOW_EXTENSION_URL, TIMING_OCCURRENCE_CAP_EXTENSION_URL } from "../src";
 import type { FhirDosage, FhirR6DosageInstruction } from "../src";
 import { parseSig } from "./helpers/r5-parser";
+import { expectClockedDilution } from "./helpers/expect-clocked-dilution";
 import { BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL } from "../src/body-site-target";
 import { BODY_SITE_RESTRICTION_EXTENSION_URL, deserializeCanonicalContext } from "../src/fhir";
 import { TIMING_ADMINISTRATION_DURATION_EXTENSION_URL } from "../src/fhir";
@@ -2676,11 +2677,10 @@ describe("round46 authored concept metadata and terminal action clocks", () => {
       span: { start: 15, end: 20 } });
     expect(source.slice(time.span!.start, time.span!.end)).toBe("08:00");
     const before = JSON.stringify(parsed.fhirNext);
-    for (const input of [parsed.fhir, parsed.fhirNext, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhirNext)))]) {
-      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
-        .toBe("Dilute 1 mL at 08:00:00.");
-      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toBe("เจือจาง 1 มิลลิลิตร เวลา 08:00:00.");
+    const r6 = structuredClone(parsed.fhirNext);
+    expect(["", punctuation === "!" ? "!" : ""]).toContain(parsed.meta.leftoverText ?? "");
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), r6, toFhirR5Dosages(r6)]) {
+      expectClockedDilution(input, source);
     }
     expect(JSON.stringify(parsed.fhirNext)).toBe(before);
   });
