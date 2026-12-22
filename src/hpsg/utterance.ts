@@ -14644,6 +14644,7 @@ function composeUtteranceDaughters(
     const selected = closeCoordinationCadence(value, context);
     if (!selected) return undefined;
     value = closeSequenceCadence(selected, context);
+    value = closeObservedTreatmentOrigin(value, context);
     if (!value.pending) {
       let scoped: HpsgUtteranceMember[] | undefined;
       for (let i = 0; i < value.members.length; i++) {
@@ -17401,6 +17402,73 @@ function frontedCivilPhaseSelection(
         value.sourceRange.start === next.sourceRange.start && value.sourceRange.end <= amount.start) return value;
 }
 
+function locallyCadencedObservation(frame: AdviceFrame): boolean {
+  return frame.predicate.semanticClass === "observe" && frame.args.some(isCadenceArgument);
+}
+
+/** A detached observation occupies its own member, not a new treatment
+ * phase. Its cadence/duration cannot supply a phase start. Follow only
+ * the explicit same-phase sequence from the original Immediate dose. */
+function closeObservedTreatmentOrigin(group: HpsgUtterance, context: HpsgClauseContext): HpsgUtterance {
+  const last = group.members.length - 1;
+  if (last < 2 || group.pending || group.adjuncts?.length || group.links.length !== last) return group;
+  const next = group.members[last], before = group.members[last - 1], edge = group.links[last - 1];
+  if (!next.synsem.head.schedule?.relativeAdministrationInterval || before.synsem.head.dose ||
+      edge.from !== last - 1 || edge.to !== last || edge.kind !== "sequence" || !edge.phaseBoundary ||
+      edge.implicit || edge.condition || next.choice || next.allowance || next.authored === false ||
+      next.synsem.cont.clinicalAdjunct) return group;
+  const start = group.members[0], body = memberSigns.get(next);
+  if (start.phase || start.choice || start.allowance || start.authored === false ||
+      memberSigns.get(start)?.span.start !== 0 || !immediateMeasuredAntecedent(start.synsem) ||
+      !body || body.consumedTokenIndices.length !== body.span.end - body.span.start) return group;
+  // A prefix before an unanalysed qualifier cannot decide the onset.
+  // The only material after the original final daughter may be punctuation.
+  for (let i = body.span.end; i < context.tokens.length; i++) {
+    if (context.tokens[i].kind !== LexKind.Punctuation) return group;
+  }
+  // An Immediate inside a later phase is not the origin of the treatment.
+  // A permission or a conditional Amount does not license a mandatory start.
+  for (const item of [start, next]) {
+    const owner = unguardedMeasuredOwner(item.synsem), actions = item.synsem.valence.instructionActions;
+    const binding = item.synsem.head.dose?.actionBinding;
+    if (!owner || !binding || actions?.length !== 1 || selectedActionOrigin(actions[0]) !== owner ||
+        actions[0].force !== AdviceForce.Sequence || actions[0].polarity || actions[0].modality ||
+        item.synsem.valence.instructions?.length || item.synsem.head.method?.sourceRange?.start !== actions[0].span.start ||
+        actions[0].args.some(arg => arg !== binding.argument && arg.role !== AdviceArgumentRole.Time)) return group;
+  }
+  for (let i = 1; i < last; i++) {
+    const member = group.members[i], s = member.synsem, edge = group.links[i - 1];
+    if (edge.from !== i - 1 || edge.to !== i || edge.kind !== "sequence" || edge.phaseBoundary ||
+        edge.implicit || edge.condition || member.phase !== start.phase || member.choice ||
+        member.allowance || member.authored === false || s.head.dose || s.head.schedule ||
+        s.cont.guard || s.cont.condition || s.cont.clinicalAdjunct || s.valence.prn ||
+        s.valence.instructionCondition || s.valence.instructions?.length || group.members[i - 1].sourceRange.end > edge.sourceRange.start) return group;
+    const actions = s.valence.instructionActions, relations = s.cont.instructionRelations;
+    if (!actions?.length || (relations?.length ?? 0) + 1 !== actions.length) return group;
+    let bound = edge.sourceRange.end;
+    for (let j = 0; j < actions.length; j++) {
+      const frame = actions[j];
+      if (!locallyCadencedObservation(frame) || frame.polarity || frame.modality ||
+          frame.force !== AdviceForce.Sequence || frame.span.end > member.sourceRange.end) return group;
+      if (j) {
+        const link = relations![j - 1];
+        if (link.kind !== AdviceRelation.Then || link.implicit || !link.from.action || !link.to.action ||
+            selectedActionOrigin(link.from.action) !== selectedActionOrigin(actions[j - 1]) ||
+            selectedActionOrigin(link.to.action) !== selectedActionOrigin(frame) ||
+            bound > link.sourceRange.start) return group;
+        bound = link.sourceRange.end;
+      }
+      if (bound > frame.span.start) return group;
+      bound = frame.span.end;
+    }
+  }
+  const located = frontedCivilPhaseInterval(start, next, edge);
+  if (!located) return group;
+  const members = group.members.slice();
+  members[last] = located;
+  return { ...group, members };
+}
+
 function frontedCivilPhaseInterval(
   prior: HpsgUtteranceMember, next: HpsgUtteranceMember,
   connective: NonNullable<HpsgUtterance["pending"]>
@@ -18959,10 +19027,9 @@ function join(
     (connective.kind === "independent" && connective.implicit &&
       (closedIndependentProcedure(procedureOperand) || localTimedAdvice && ownedPreparationClock(successor.synsem)) ||
      connective.kind === "coordination" && !connective.implicit && coordinatedDurationProcedure(procedureOperand, context.options));
-  const timedLocalProcedure = procedureInPhase && !connective.implicit &&
-    successor.synsem.valence.instructionActions?.length === 1 &&
-    successor.synsem.valence.instructionActions[0].predicate.semanticClass === "observe" &&
-    successor.synsem.valence.instructionActions[0].args.some(isCadenceArgument);
+  const procedureActions = successor.synsem.valence.instructionActions;
+  const timedLocalProcedure = procedureInPhase && !connective.implicit && procedureActions?.length === 1 &&
+    locallyCadencedObservation(procedureActions[0]);
   // Two warning subtrees in one measured interval must remain one
   // attachable member. A standalone run has no such recipient.
   const dependents = context.clinicalCache.dependentWarningStarts;
