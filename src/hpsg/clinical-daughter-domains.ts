@@ -1500,7 +1500,7 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
     let dose: HpsgSign | undefined, time: HpsgSign | undefined, homograph: HpsgSign | undefined;
     let date = false;
     let medium: HpsgSign | undefined;
-    let duration = false, days = false, site = false, route = false;
+    let duration = false, days = false, site = false, route = false, localDay = false;
     let cadence: HpsgSign | undefined, exclusion: HpsgSign | undefined;
     const priorExclusion = inputs && members.length && members[members.length - 1].daughters.some(d => d.synsem.cont.clinicalAdjunct);
     const priorCalendar = calendar || priorExclusion && relation === "coordination";
@@ -1665,14 +1665,25 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
               starts[actual.span.end]?.some(({ sign }) => sign?.type === "connector-sign" &&
                 memberBoundary(sign) === relation && opensMember(sign.span.end))))
           member.accompaniment = accompanyingArgument(starts, time);
+        // A fronted position can take the weekday selected by its own
+        // Site command. Leave any unselected final Calendar open.
+        const frontedSite = !priorCalendar && unify && relation === "coordination" && !dose && site &&
+          member.daughters[0] === time && member.owner;
+        if (frontedSite && schedule?.dayOfWeek) {
+          const ranges = schedule.sourceRanges, days = schedule.dayOfWeek;
+          if (ranges?.length !== 1 || days.length !== 1 || !frontedSite.args.some(a =>
+              a.role === AdviceArgumentRole.Time && a.normalized === days[0] &&
+              a.span?.start === ranges[0].start && a.span.end === ranges[0].end)) return;
+          localDay = groupedCalendar = true;
+        }
         // A right-edge Course can close a complete coordination at
         // a phase boundary. It is not a daughter of the last dose.
         if (actual && schedule?.duration && !bounded && !duration &&
             (partition || opensMember(actual.span.end) || starts[actual.span.end]?.some(({ sign }) =>
               sign?.synsem.cont.instructionRelationMarkers?.[0].kind === AdviceRelation.Then &&
               opensMember(sign.span.end)))) member.groupBound = actual;
-        else if (schedule && !(member.accompaniment || priorCalendar && schedule.dayOfWeek || bounded && schedule.duration) ||
-            !priorCalendar && !actual && starts[at + 1]?.some(d => d.sign?.synsem.head.schedule?.dayOfWeek) ||
+        else if (schedule && !(member.accompaniment || (priorCalendar || localDay) && schedule.dayOfWeek || bounded && schedule.duration) ||
+            !priorCalendar && !frontedSite && !actual && starts[at + 1]?.some(d => d.sign?.synsem.head.schedule?.dayOfWeek) ||
             actual?.synsem.valence.prn && !member.owner && !independentCadence) break;
       }
       // A separate weekday introducer is consumed by the same native
@@ -2133,7 +2144,8 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
       (member.antecedent.time?.synsem.valence.temporal?.clocks?.length ||
         member.antecedent.time?.synsem.valence.temporal?.eventAnchors?.length);
     // A single trailing bound or day can range over the full coordination.
-    if (bounded !== undefined && duration !== bounded || calendar !== undefined && days !== calendar && !independentTime && !pairedCalendars) return;
+    if (bounded !== undefined && duration !== bounded ||
+        calendar !== undefined && days !== calendar && !independentTime && !pairedCalendars && !localDay) return;
     bounded = duration; calendar = days;
     const binding = dose?.synsem.head.dose!.actionBinding;
     if (dose && (binding ? selectedActionOrigin(binding.frame) !== member.owner : member.owner)) return;
@@ -2303,17 +2315,23 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
     }
   }
   const phases = relation === "independent" || relation === "sequence";
-  // The following measured action selects its own fronted position.
-  // Close only a complete series of positive, locally measured Sites.
+  // The following Action selects its own fronted position. An
+  // explicit conjunction also licenses separate positive Site commands
+  // without an Amount. No measured donor can cross that boundary.
   const fronted = !!unify && members.some(m => m.owner && m.daughters[0] === m.time && preposedTime(m.start));
+  const separateSites = relation === "coordination";
   if (fronted && (begin || mixed || !atClauseEnd(starts, at, limit) ||
-      at < limit && starts[at]!.length !== 1 || members.some(m =>
-        !m.owner || m.owner.modality || m.owner.polarity || m.prn || openArgument(m) ||
-        m.link && m.link !== "adjacent" && m.link !== "independent" ||
-        !m.daughters.some(d => d.synsem.head.dose?.actionBinding) ||
-        !m.daughters.some(d => d.synsem.valence.site) ||
-        m.daughters.some(d => d !== m.time && d.synsem.head.schedule) ||
-        !m.time?.synsem.head.schedule?.when?.length))) return;
+      at < limit && starts[at]!.length !== 1 || members.some(m => {
+        if (!m.owner || m.owner.modality || m.owner.polarity || m.prn || openArgument(m) ||
+            !m.time?.synsem.head.schedule?.when?.length) return true;
+        const site = m.daughters.find(d => d.synsem.valence.site)?.synsem.valence.site?.range;
+        if (!site || m.daughters.some(d => d !== m.time && d.synsem.head.schedule &&
+            !(separateSites && d.synsem.head.schedule.dayOfWeek))) return true;
+        if (separateSites) return m.daughters.some(d => d.synsem.head.dose) ||
+          !m.owner.args.some(a => a.role === AdviceArgumentRole.Site && a.span?.end === site.end);
+        return m.link && m.link !== "adjacent" && m.link !== "independent" ||
+          !m.daughters.some(d => d.synsem.head.dose?.actionBinding);
+      }))) return;
   // A marker between closed, separately measured commands only reads
   // the two facing members. No argument, modifier or choice can cross
   // it. The native rule can therefore join independent intervals in
