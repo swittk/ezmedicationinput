@@ -1668,6 +1668,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly localRepeatCourseEnd?: number;
   /** Ends the selected Site+cadence Repeat before an independently authored peer. */
   readonly localSiteRepeatEnd?: number;
+  readonly antecedentElapsedRepeatEnd?: number;
   readonly independentSignedPeer?: true;
   /** Registered route of an open signed receiver or its source-complete daughter. */
   readonly signedRouteCode?: RouteCode;
@@ -9432,6 +9433,16 @@ function withLocalSiteRepeat(value: ScalarUnificationConstraint, end: number): S
   return { ...value, localSiteRepeatEnd: end, key: value.key + suffix, countFreeKey: value.countFreeKey + suffix };
 }
 
+function withAntecedentElapsedRepeat(value: ScalarUnificationConstraint, end: number): ScalarUnificationConstraint {
+  const suffix = "|antecedent-elapsed-repeat:" + end;
+  return { ...value, antecedentElapsedRepeatEnd: end, key: value.key + suffix, countFreeKey: value.countFreeKey + suffix };
+}
+
+function attachedElapsedRepeat(source: ScalarUnificationConstraint | GuardedScalarConstraint): boolean {
+  return source.antecedentElapsedRepeatEnd !== undefined && source.members === 1 && source.scopeOwner &&
+    !!source.repeatSlots && !!(source.repeatSlots & RepeatFields.Attached) && !(source.repeatSlots & RepeatFields.Peer);
+}
+
 function attachedSiteRepeat(source: ScalarUnificationConstraint | GuardedScalarConstraint): boolean {
   return source.localSiteRepeatEnd !== undefined && !!attachedLocalRepeat(source);
 }
@@ -9962,6 +9973,22 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
     return { ...course, elapsedClosed: true, key, countFreeKey: key };
   }
   if (a.repeatSlots && a.repeatSlots & RepeatFields.Peer) return;
+  // The original attached elapsed Action has already consumed the
+  // antecedent Amount. Its explicitly coordinated Follow-up can close once
+  // without re-opening the Repeat as a second independent schedule.
+  if (attachedElapsedRepeat(a) && split !== undefined &&
+      a.antecedentElapsedRepeatEnd === context.tokens[split - 1].sourceEnd &&
+      b.kind === "scalar-unification" && b.followUp && b.members === 1 && !b.signedNegative &&
+      b.directiveCoordination === "marked-ancillary" && b.pendingActionOperator === "conjunction" &&
+      b.originalCoordinationMarker?.sourceRange?.start === context.tokens[split].sourceStart &&
+      !b.originalCoordinationMarker.implicit &&
+      (terminal || rightEnd + 1 === context.limit && afterSentenceBoundary(context, rightEnd + 1))) {
+    const schema = selectSchema(a.traits, b.traits | SIGN_TRAIT_BITS["marked-action"], undefined, undefined, false);
+    if (schema?.construction.operation !== "coordinate-actions") return;
+    return repeatState(scalarConstraint(schema, (a.traits | b.traits) & ~SIGN_TRAIT_BITS.marked,
+      a.route, a.schedule, a.prn, a.cycle, a.clause, a.members + b.members,
+      a.owned + b.owned, true, a.sourceWidth + b.sourceWidth, false), a.repeatSlots! | RepeatFields.Peer);
+  }
   // The completed Repeat keeps the Immediate above the authored OR.
   // Its signed peer cannot become the Repeat's dose or borrow its Site.
   if (a.repeatSlots && attachedSiteRepeat(a) && split !== undefined &&
@@ -10226,8 +10253,11 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
       a.traits | b.traits, a.route, !!a.immediate || !!markedModalObject && a.schedule || a.prn && !!(b.repeatSlots & RepeatFields.Cadence), a.prn, false,
       a.clause, a.members + b.members, a.owned + b.owned, true, a.sourceWidth + b.sourceWidth, false),
       RepeatFields.Attached | (b.repeatSlots & RepeatFields.Peer) | (sequence ? RepeatFields.Sequence : 0));
+    const elapsed = a.immediate && !a.members && b.repeatSlots & RepeatFields.Elapsed &&
+      !(b.repeatSlots & (RepeatFields.Peer | RepeatFields.Need | repeatLimits))
+      ? withAntecedentElapsedRepeat(attached, end) : attached;
     const local = a.immediate && b.repeatSlots & RepeatFields.Need && b.localRepeatCourseEnd !== undefined
-      ? withLocalRepeatCourse(attached, b.localRepeatCourseEnd) : attached;
+      ? withLocalRepeatCourse(elapsed, b.localRepeatCourseEnd) : elapsed;
     const indexed = start && a.immediate && b.repeatOrdinalDuration && b.repeatSlots & RepeatFields.Need
       ? withRepeatOrdinalDuration(local, b.repeatOrdinalDuration) : local;
     return a.immediate && b.localSiteRepeatEnd !== undefined ? withLocalSiteRepeat(indexed, b.localSiteRepeatEnd) : indexed;
@@ -10959,7 +10989,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
   function repeatRoles(state: ScalarUnificationConstraint | GuardedScalarConstraint, slots: number) {
     return {
       left: (attachedIndicatedCourse(state) ? ScheduledDirectiveRecipient : 0) |
-        (attachedSiteRepeat(state) ? DirectiveConjunctLeft : 0) || (state.pendingMeasuredNeedChoice ? RepeatModifier :
+        (attachedSiteRepeat(state) || attachedElapsedRepeat(state) ? DirectiveConjunctLeft : 0) || (state.pendingMeasuredNeedChoice ? RepeatModifier :
         slots === RepeatFields.SelectAmount || slots === standaloneElapsedNominal || slots === RepeatFields.Measured ||
         slots & RepeatFields.Head && !(slots & RepeatFields.Marked) ? RepeatModifier | DirectiveConjunctLeft : 0),
       right: !(slots & RepeatFields.Head) ? 0 : slots & RepeatFields.Marked
