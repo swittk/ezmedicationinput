@@ -96,3 +96,24 @@ it("preserves the separate provider-authorized dose with its own bounds", () => 
     expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(25);
   }
 });
+
+it("does not dispense an unlicensed indicated Repeat in either language", () => {
+  for (const source of [
+    "Take 1 tablet now, repeat 2 tablets every 6 hours PRN for 2 to 4 days, then wash hands",
+    "กิน 1 เม็ดทันที, กินซ้ำ 2 เม็ด ทุก 6 ชั่วโมง PRN เป็นเวลา 3 วัน แล้วล้างมือ"
+  ]) for (const input of views(source)) {
+    const course = importCanonicalCourse(input);
+    const actions = course.stages.flatMap(stage => stage.administrations.flatMap(row => row.syntax?.instructionGraph?.actions ?? []));
+    const repeat = actions.find(action => action.predicate.semanticClass === "repeat");
+    expect(repeat?.args).toEqual(expect.arrayContaining([
+      expect.objectContaining({ role: "amount", quantity: { value: 2, unit: "tab" } }),
+      expect.objectContaining({ role: "time", normalized: "Q6H" }),
+      expect.objectContaining({ role: "manner", text: "PRN" }),
+      expect.objectContaining({ role: "duration", quantity: source.startsWith("Take") ?
+        { range: { low: 2, high: 4 }, unit: "d" } : { value: 3, unit: "d" } })
+    ]));
+    expect(actions.some(action => action.predicate.lemma === "wash")).toBe(true);
+    expect(nextDueDoses(input, query)).toEqual([immediate]);
+    expect(() => calculateTotalUnits({ ...query, dosage: input })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+  }
+});

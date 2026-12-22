@@ -12277,6 +12277,7 @@ function hasActionAdjunctOperands(left: HpsgSynsem, right: HpsgSynsem): boolean 
   return Boolean(a.prn || b.prn || a.temporal?.constraints?.length || b.temporal?.constraints?.length ||
     a.instructionActions?.length && (b.temporal?.independentCadence || b.temporal?.durations?.length &&
       (a.instructionActions[0].predicate.semanticClass === "repeat" ||
+        a.instructionActions.length === 2 && a.instructionActions[1].predicate.semanticClass === "repeat" ||
         procedureObjectHead(a.instructionActions[0]))) ||
     a.instructionReferences?.length && (b.temporal?.recurrenceRanges?.length || b.temporal?.durations?.length || b.temporal?.clocks?.length) ||
     b.instructionReferences?.length && (a.temporal?.recurrenceRanges?.length || a.temporal?.durations?.length || a.temporal?.clocks?.length));

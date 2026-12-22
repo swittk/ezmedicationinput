@@ -40,7 +40,7 @@ import { amountDaughterRelation } from "./amount-relation";
 import { eventPositionRelation, scheduleDaughterRelation } from "./schedule-relation";
 import { signedLocalIndicationAlternative, previousTimeOfAmount } from "../instruction-action-parser";
 import { configuredInstructionConcept, isDirectElapsedRepeat, isElapsedRepeatReference, repeatMedicationReference } from "../instruction-concept-terminology";
-import { dependentRepeatLimit, isCadenceArgument } from "./cadence-argument";
+import { dependentRepeatLimit, isCadenceArgument, repeatCourse } from "./cadence-argument";
 import { equalSynsemMeaning, NativePortIndex, rankedInterfaceWitnesses, sourceDaughterPorts } from "./native-relation-admission";
 import { closedOwnerIncidence, earlierSequenceLink, sharesDisjointScope, signedBranchScopeFrontier, signedDependencyPrefixDomain, signedPrefixSpanFrontier, soleSequenceLink } from "./signed-dependency-domain";
 import { memberSigns, selectedUtteranceClauseSigns, type HpsgUtteranceMember } from "./utterance-model";
@@ -23553,9 +23553,76 @@ function groundedOpaqueProhibitionPrograms(context: HpsgClauseContext, starts: L
   }
 }
 
+/** Author the complete dependent Repeat before offering its optional
+ * procedural sequel. Its selected nominal is not a second dose. */
+function groundedDependentIndicationCourse(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const method = sole(starts[0], sign => sign.type === "method-sign");
+  const amount = method && sole(starts[method.span.end], sign => sign.type === "dose-sign");
+  const host = lexicalMeasuredRepeatHost(context, method, amount);
+  const marker = host && sole(starts[host.end], implicitCoordinationDelimiter);
+  if (!host || !marker) return;
+  const head = sole(starts[marker.span.end], sign => {
+    const a = sign.synsem.valence.instructionActions, frame = a?.[0];
+    return sign.type === "head-complement-phrase" && a?.length === 1 && !!frame &&
+      affirmativeSequenceRepeat(frame) && frame.args.length === 1 && !!directRepeatNominal(frame)?.span &&
+      !frameActionDefinition(frame, context.options)?.definesDose && !sign.synsem.head.dose && !sign.warnings?.length;
+  });
+  const repeat = head?.synsem.valence.instructionActions?.[0];
+  const time = head && sole(starts[head.span.end], sign => sign.type === "schedule-sign" &&
+    completeCadence(sign, starts, true));
+  const need = time && sole(starts[time.span.end], sign => {
+    const prn = sign.synsem.valence.prn;
+    return sign.type === "prn-sign" && !!prn?.enabled && !prn.conditional && !prn.reasonText &&
+      prn.instructionArguments?.length === 1 && prn.instructionArguments[0].role === AdviceArgumentRole.Manner;
+  });
+  const course = need && sole(starts[need.span.end], sign => {
+    const duration = sign.synsem.valence.temporal?.durations?.[0];
+    return sign.type === "schedule-sign" && duration?.relation === AdviceRelation.For &&
+      duration.sourceRange.start === sign.tokens[0].sourceStart &&
+      duration.sourceRange.end === sign.tokens[sign.tokens.length - 1].sourceEnd;
+  });
+  if (!head || !repeat || !time || !need || !course) return;
+  const terminal = sole(starts[context.limit - 1], sign => sign.span.end === context.limit && terminalDelimiter(sign));
+  const end = terminal?.span.start ?? context.limit;
+  const edge = alignedSequenceLink(starts, course.span.end);
+  const sequel = edge && closedLocalProcedurePrefix(context, starts, edge.span.end, end, true);
+  if (course.span.end !== end && (!edge || !sequel || sequel.synsem.head.dose || sequel.synsem.head.schedule ||
+      sequel.synsem.valence.instructionActions?.length !== 1)) return;
+  const U = (a?: HpsgSign, b?: HpsgSign) => a && b && registeredNativeDaughter(UNIFY_ADJACENT, context, a, b);
+  const T = (a?: HpsgSign, b?: HpsgSign) => a && b && registeredNativeDaughter(UTTERANCE_RULE, context, a, b);
+  const initial = selectedImmediateMeasurement(context, starts, 0, host.end);
+  const local = U(U(head, time), need);
+  const dependent = U(U(initial, U(marker, local)), course);
+  if (!dependent || !initial) return;
+  const selected = dependent.synsem.valence.instructionActions?.[1], args = selected?.args;
+  const basis = initial.synsem.head, duration = course.synsem.valence.temporal?.durations?.[0]?.sourceRange;
+  const authoredNeed = need.synsem.valence.prn?.instructionArguments?.[0]?.span;
+  if (!selected || selectedActionOrigin(selected) !== selectedActionOrigin(repeat) || args?.length !== 4 ||
+      args[0].role !== AdviceArgumentRole.Amount || !args[0].quantity?.unit || !isCadenceArgument(args[1]) ||
+      args[2].role !== AdviceArgumentRole.Manner || !equalStructuredValues(args[2].span, authoredNeed) ||
+      !repeatCourse(args[3]) || !equalStructuredValues(args[3].span, duration) ||
+      dependent.synsem.head.dose !== basis.dose ||
+      !equalStructuredValues(dependent.synsem.head.schedule, basis.schedule) || dependent.synsem.valence.prn ||
+      dependent.synsem.cont.utterance) return;
+  const product = edge && sequel ? T(dependent, U(edge, sequel)) : dependent;
+  const root = terminal ? T(product, terminal) : product;
+  const scopes = root?.synsem.cont.utterance, owner = scopes?.members[0]?.synsem ?? root?.synsem;
+  if (root?.span.end !== context.limit || root.span.start !== 0 || root.consumedTokenIndices.length !== context.limit ||
+      root.warnings?.length || scopes?.pending || scopes && scopes.members.length !== 1 ||
+      owner?.head.dose !== basis.dose || !equalStructuredValues(owner?.head.schedule, basis.schedule) ||
+      owner?.valence.prn || owner?.valence.instructionActions?.length !== (sequel ? 3 : 2) ||
+      owner.valence.instructionActions[1] !== selected) return;
+  if (sequel && !owner.cont.instructionRelations?.some(link =>
+      link.kind === AdviceRelation.Then && !link.implicit && link.from.action === selected && !!link.to.action &&
+      selectedActionOrigin(link.to.action) === selectedActionOrigin(sequel.synsem.valence.instructionActions![0]))) return;
+  return root;
+}
+
 function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const opaque = groundedOpaqueProhibitionPrograms(context, starts);
   if (opaque) return opaque;
+  const dependentCourse = groundedDependentIndicationCourse(context, starts);
+  if (dependentCourse) return dependentCourse;
   const orderedMeal = groundedOrderedSignedMealProgram(context, starts);
   if (orderedMeal) return orderedMeal;
   const opposite = groundedOtherwiseMedication(context, starts);

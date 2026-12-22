@@ -1259,6 +1259,31 @@ function adjunctOwnsGap(
   return !sourceText(cursor, to).trim();
 }
 
+/** An already selected local PRN on a dependent measured Repeat is
+ * also the owner of its following For duration. This cannot promote
+ * the Repeat to a new administration or bound the earlier Immediate. */
+function dependentIndicatedRepeatCourse(target: HpsgSynsem, options?: ParseOptions): AdviceFrame | undefined {
+  const actions = target.valence.instructionActions, { dose, schedule } = target.head;
+  const binding = dose?.actionBinding;
+  if (actions?.length !== 2 || !binding || !!binding.preparation ||
+      dose.defaulted || schedule?.when?.length !== 1 || schedule.when[0] !== EventTiming.Immediate ||
+      target.valence.prn || target.valence.instructionCondition || target.cont.utterance) return;
+  const [initial, repeat] = actions, link = target.cont.instructionRelations?.[0];
+  if (repeat.predicate.semanticClass !== "repeat" || repeat.force !== AdviceForce.Sequence || repeat.modality ||
+      repeat.polarity || repeat.args.length !== 3 || frameActionDefinition(repeat, options)?.definesDose ||
+      target.cont.instructionRelations?.length !== 1 || !link?.implicit || link.kind !== AdviceRelation.Then ||
+      !link.from.action || !link.to.action || initial.span.end > link.sourceRange.start ||
+      link.sourceRange.end > repeat.span.start ||
+      selectedActionOrigin(link.from.action) !== selectedActionOrigin(initial) ||
+      selectedActionOrigin(link.to.action) !== selectedActionOrigin(repeat) ||
+      selectedActionOrigin(binding.administration ?? binding.frame) !== selectedActionOrigin(initial)) return;
+  const [amount, cadence, need] = repeat.args;
+  if (amount.role === AdviceArgumentRole.Amount && amount.quantity?.unit && amount.span &&
+      isCadenceArgument(cadence) && cadence.span && cadence.span.start >= amount.span.end &&
+      need.role === AdviceArgumentRole.Manner && selectedActionBinding(repeat)?.localPrn === need &&
+      need.span?.end === repeat.span.end && need.span.start >= cadence.span.end) return repeat;
+}
+
 export function selectedActionAdjunctDaughters(
   left: HpsgConditionInput, right: HpsgConditionInput, leftSynsem: HpsgSynsem, rightSynsem: HpsgSynsem,
   sourceText?: (start: number, end: number) => string, indicationMarker?: TextRange, options?: ParseOptions
@@ -1316,12 +1341,16 @@ export function selectedActionAdjunctDaughters(
     const eventCourse = repeat && (activity ||
       (need || selectedPrnRepeatTime(repeat)) && repeat.args.some(isIndicatedRepeatEvent) ||
       repeat.args.some(isCadenceArgument) && (need || repeat.args.some(isLocalRepeatEvent))) ? repeat : scheduledObject;
+    const indicatedCourse = duration && !schedule?.timeOfDay?.length && !schedule?.when?.length &&
+      !schedule?.period && !prn && !constraints?.length && !references?.length &&
+      !adjunct.valence.instructionActions?.length ? dependentIndicatedRepeatCourse(target, options) : undefined;
     const localCourse = courseClaim && procedure && indication?.span &&
       procedure.args.indexOf(indication) >= 0 && courseClaim.selectedScope === "procedure" &&
       courseClaim.argument && procedure.args.indexOf(courseClaim.argument) >= 0 &&
       (indication.span.end === procedure.span.end && courseClaim.sourceRange.end <= indication.span.start ||
        courseClaim.sourceRange.end === procedure.span.end && indication.span.end <= courseClaim.sourceRange.start) &&
-      courseClaim.value.period !== undefined && courseClaim.value.periodUnit !== undefined ? procedure : eventCourse;
+      courseClaim.value.period !== undefined && courseClaim.value.periodUnit !== undefined ? procedure :
+      eventCourse ?? indicatedCourse;
     const bound = (references?.length || localCourse) && duration?.kind === "duration" && !duration.selectedScope && !duration.followsCourse &&
       !duration.phaseOrigin && !duration.treatmentOrigin && (duration.relation === AdviceRelation.For || need && !duration.relation) &&
       schedule?.duration !== undefined && schedule.durationUnit !== undefined &&
