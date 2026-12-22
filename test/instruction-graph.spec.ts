@@ -5280,7 +5280,37 @@ describe("round59 stored action codes keep their selected lexical meaning", () =
 
 
 describe("round61 independent Time relation coverage", () => {
-  it.each([AdviceRelation.Until, AdviceRelation.During, AdviceRelation.In, AdviceRelation.On, undefined])(
+  it.each([AdviceRelation.Until, AdviceRelation.During])(
+    "retains the scheduled morning beside an independent %s relation", relation => {
+      const warning = `Do not drive ${relation} the morning`;
+      const source = `Take 1 tablet every morning. ${warning}.`;
+      const parsed = parsePublicSig(source), r6 = structuredClone(parsed.fhirNext);
+      const query = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z",
+        timeZone: "UTC", eventClock: { MORN: "08:00" }, limit: 2 };
+      for (const wire of [structuredClone(parsed.meta.canonical.course!), structuredClone(parsed.fhir), r6, structuredClone(toFhirR5Dosages(r6))]) {
+        const before = JSON.stringify(wire), course = importCanonicalCourse(wire);
+        const members = course.stages.flatMap(stage => stage.administrations);
+        const medications = members.filter(member => member.amounts?.length);
+        expect(medications).toHaveLength(1);
+        expect(medications[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(medications[0].schedule?.recurrence).toMatchObject({ anchors: [EventTiming.Morning], period: 1, periodUnit: "d" });
+        const actions = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
+        expect(actions).toMatchObject([{
+          predicate: { lemma: "drive" }, polarity: AdvicePolarity.Negate, sourceText: warning,
+          args: [{ role: AdviceArgumentRole.Time, relation, text: "the morning" }],
+        }]);
+        expect(nextDueDoses(wire, query)).toEqual(["2027-01-04T08:00:00+00:00", "2027-01-05T08:00:00+00:00"]);
+        expect(calculateTotalUnits({ ...query, dosage: wire, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: 2, unit: "tab" });
+        expect(formatSig(wire, "long", { locale: "en", realizationMode: "normalized" })).toContain(warning);
+        const thai = formatSig(wire, "long", { locale: "th", realizationMode: "normalized" });
+        expect(thai).toMatch(relation === AdviceRelation.Until ? /ห้ามขับรถจน(?:ถึง|กว่า)ตอนเช้า/u : /ห้ามขับรถระหว่างตอนเช้า/u);
+        expect(course.instruction).toBe(source);
+        expect(JSON.stringify(wire)).toBe(before);
+      }
+    });
+
+  it.each([AdviceRelation.In, AdviceRelation.On, undefined])(
     "retains the scheduled morning beside an independent %s relation", relation => {
       const original = parseInstructionActions("Hold the eyelid")[0];
       const frame = { ...original, args: [...original.args, {
@@ -5293,24 +5323,13 @@ describe("round61 independent Time relation coverage", () => {
         sourceHasStructuredEvents: false, instructionGraph: graph };
       expect(instructionGraphRichPrimaryAction(clause)).toBe(frame);
       const before = JSON.stringify(graph);
-      const coversPoint = relation === undefined || relation === AdviceRelation.In || relation === AdviceRelation.On;
       for (const locale of ["en", "th"]) {
         const coverage = { singleScheduledEvent: false };
         const text = realizeRichPrimaryWithCanonicalDose(frame, clause, locale, undefined, coverage);
         expect(text).toContain(locale === "en" ? "morning" : "เช้า");
-        expect(coverage.singleScheduledEvent).toBe(coversPoint);
+        expect(coverage.singleScheduledEvent).toBe(true);
         const preview = formatCanonicalClause(clause, "long", resolveSigLocalization(locale), { realizationMode: "normalized" });
-        expect(preview.match(locale === "en" ? /morning/gu : /เช้า/gu)).toHaveLength(coversPoint ? 1 : 2);
-        if (relation === AdviceRelation.Until) expect(text).toContain(locale === "en" ? "until" : "จนกว่า");
-        if (relation === AdviceRelation.During) expect(text).toContain(locale === "en" ? "during" : "ระหว่าง");
-        if (!coversPoint) {
-          const directional = relation === AdviceRelation.Until
-            ? locale === "en" ? "until the morning" : "จนกว่าตอนเช้า"
-            : locale === "en" ? "during the morning" : "ระหว่างตอนเช้า";
-          expect(preview.split(directional)).toHaveLength(2);
-          const scheduled = preview.replace(directional, "");
-          expect(scheduled.match(locale === "en" ? /in the morning/gu : /ตอนเช้า/gu)).toHaveLength(1);
-        }
+        expect(preview.match(locale === "en" ? /morning/gu : /เช้า/gu)).toHaveLength(1);
       }
       expect(JSON.stringify(graph)).toBe(before);
     });
