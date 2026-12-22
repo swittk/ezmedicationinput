@@ -16304,16 +16304,17 @@ function groundedSentenceBoundaries(
       }
       const rate = frontedRateEvent(context, starts, start, end);
       if (rate) {
-        // Utterance retains a scalar through its ordinary local duration
-        // valence. Observe that same daughter, without closing a run-time
-        // allowance or transporting the duration to an exterior member.
-        observeOperand(selectClauseDurationValence(rate, false), true);
+        // An Event already selects its recurrence. A complete standalone
+        // rate with no such Event instead closes its own elapsed port exactly
+        // as the ordinary Utterance rule does on its independent operand.
+        observeOperand(independentRuntimeReading(rate), true);
         continue;
       }
       const advice = groundedResultActivityProgram(context, starts, start, end) ?? runtimeScopes?.get(start) ??
         (runtimeScopes && measuredRuntimeMember(context, starts, start, end, true));
       if (advice) {
-        observeOperand(advice, true);
+        const closed = durationBoundRateOwner(advice) ? independentRuntimeReading(advice) : advice;
+        observeOperand(closed, true);
         continue;
       }
     }
@@ -16999,6 +17000,13 @@ function completeLocalSchedule(context: HpsgClauseContext, starts: LexicalBounda
   }
   return current.consumedTokenIndices.length === current.span.end - initial.span.start && !current.warnings?.length ? current : undefined;
 }
+/** An independently completed dimensional rate closes its own run time at
+ * Utterance. Compare that same original local reading at a sentence edge;
+ * an Event with separate timing must keep its open recurrence. */
+function independentRuntimeReading(sign: HpsgSign) {
+  return selectClauseDurationValence(sign, !sign.synsem.head.schedule && !!durationBoundRateOwner(sign));
+}
+
 /** A headed rate can have an intervening Route rather than a scalar Amount.
  * Its measured runtime and the selected Method's elapsed argument must be the
  * same source; the two registered joins retain the route and dimensional dose. */
@@ -17042,7 +17050,7 @@ function measuredRuntimeMember(context: HpsgClauseContext, starts: LexicalBounda
   if (finish === undefined) return;
   if (head) {
     const routed = routedRuntimeMember(context, starts, head, stop);
-    if (routed) return last ? registeredNativeDaughter(UTTERANCE_RULE, context, routed, last) : routed;
+    if (routed) return last ? registeredNativeDaughter(UTTERANCE_RULE, context, independentRuntimeReading(routed), last) : routed;
     if (!headedPeer) return;
     const frame = head.synsem.valence.instructionActions?.[0];
     const amount = frame && selectedMeasure(starts, start, frame);
@@ -30454,7 +30462,7 @@ function frontedRateEvent(context: HpsgClauseContext, starts: LexicalBoundaries,
     }
     if (!scoped) continue;
     const last = end !== undefined && sole(starts[scoped.span.end], s => terminalDelimiter(s) && s.span.end === end);
-    const complete = last ? registeredNativeDaughter(UTTERANCE_RULE, context, scoped, last) : scoped;
+    const complete = last ? registeredNativeDaughter(UTTERANCE_RULE, context, event ? scoped : independentRuntimeReading(scoped), last) : scoped;
     if (!complete || end !== undefined && complete.span.end !== end || complete.warnings?.length ||
         complete.consumedTokenIndices.length !== complete.span.end - start) continue;
     if (picked && !equalSynsemMeaning(picked.synsem, complete.synsem)) return;
