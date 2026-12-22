@@ -731,7 +731,15 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
   const relation = removedFrameRelationOwner || removedFrameRelation && !frameRelationOwner && !retainedUnmarkedFrameTime ||
     removedFrameTime && !retainedFrameTime && relationHasSemanticClass(frame.relation, "locative")
       ? undefined : frame.relation;
-  return { ...frame, relation, sourceText: "", args: changed ? args : frame.args };
+  // Preserve a surviving Time argument's originally inherited relation when
+  // its consumed owner forces the frame-level governor to be cleared.
+  const inheritedRelation = changed && relation === undefined && retainedUnmarkedFrameTime
+    ? inheritedFrameTimeRelation(frame) : undefined;
+  const finalArgs = !changed ? frame.args : inheritedRelation
+    ? args.map(arg => arg.role === AdviceArgumentRole.Time && !arg.relation
+      ? { ...arg, relation: inheritedRelation } : arg)
+    : args;
+  return { ...frame, relation, sourceText: "", args: finalArgs };
 }
 
 /**
