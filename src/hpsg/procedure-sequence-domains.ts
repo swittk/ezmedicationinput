@@ -1665,8 +1665,7 @@ function selectedPreparedMethod(starts: Inventory, at: number) {
  * must select one signed transfer. Keep the actual endpoints and marker
  * together so an alternative cannot substitute an equal Amount. */
 function preparedTransfer(context: HpsgClauseContext, starts: Inventory, leading: number,
-  adjacent?: HpsgPhraseRule<HpsgClauseContext>) {
-  let preparation = selectedPreparation(starts, leading);
+  adjacent?: HpsgPhraseRule<HpsgClauseContext>, preparation = selectedPreparation(starts, leading)) {
   const dose = preparation?.synsem.head.dose, binding = dose?.actionBinding;
   if (!preparation || !dose?.unit || !binding) return;
   const preparer = selectedActionOrigin(binding.frame);
@@ -3461,13 +3460,65 @@ function preparedCalendarCourse(context: HpsgClauseContext, starts: Inventory, h
   return result;
 }
 
+/** The separator introduces the vehicle step. Its unmeasured Material
+ * closes on that step before the same Amount reaches the consuming head. */
+function measuredVehicleTransfer(context: HpsgClauseContext, starts: Inventory,
+  source: HpsgSign, adjacent: HpsgPhraseRule<HpsgClauseContext>) {
+  const binding = source.synsem.head.dose?.actionBinding;
+  if (!binding?.preparation || binding.administration || !source.synsem.head.dose?.unit ||
+      binding.frame.force !== AdviceForce.Sequence || binding.frame.polarity || binding.frame.modality) return;
+  const ordered = (s: HpsgSign) => s.type === "connector-sign" &&
+    (s.synsem.cont.coordinationMarker?.coordination === "conjunction" ||
+      s.synsem.cont.instructionRelationMarkers?.[0]?.kind === AdviceRelation.Then);
+  const edge = sole(starts[source.span.end], ordered);
+  const plan = orderedRightOperands(adjacent, context, "ordinal");
+  let selected: HpsgSign | undefined;
+  for (const { sign: step } of plan(edge ?? source, starts[edge?.span.end ?? source.span.end])) {
+    const mixer = step.synsem.valence.instructionActions?.[0];
+    if (mixer?.predicate.semanticClass !== "prepare" || mixer.force !== AdviceForce.Sequence || mixer.polarity || mixer.modality ||
+        step.synsem.head.dose || step.synsem.head.schedule || !mixer.args.length ||
+        !mixer.args.every(a => !a.quantity && (a.role === AdviceArgumentRole.Substance ||
+          a.role === AdviceArgumentRole.Material))) continue;
+    const link = sole(starts[step.span.end], ordered);
+    const head = link && selectedPreparedMethod(starts, link.span.end);
+    const use = head?.synsem.valence.instructionActions?.[0];
+    if (!head || !link || use?.predicate.semanticClass !== "ingest" || use.force !== AdviceForce.Sequence ||
+        use.polarity || use.modality || use.args.some(a => a.role !== AdviceArgumentRole.Time)) continue;
+    const marked = edge ? plan.combine(edge, step) : step;
+    const carried = marked && plan.combine(source, marked);
+    const pending = carried && plan.combine(carried, link);
+    const recipient = pending && plan.combine(pending, head);
+    if (!recipient) continue;
+    const times: HpsgSign[] = [];
+    const local = appendPreparedQualifiers(context, plan, starts, recipient, context.limit, times, undefined);
+    const amount = local?.synsem.head.dose?.actionBinding, actions = local?.synsem.valence.instructionActions;
+    if (!local || local.warnings?.length || !closedRoot(local, context.limit) || actions?.length !== 3 ||
+        !amount?.administration || amount.argument !== binding.argument ||
+        selectedActionOrigin(amount.frame) !== selectedActionOrigin(binding.frame) ||
+        selectedActionOrigin(actions[0]) !== selectedActionOrigin(binding.frame) || actions[0].args.indexOf(binding.argument) < 0 ||
+        selectedActionOrigin(amount.administration) !== selectedActionOrigin(use) ||
+        selectedActionOrigin(actions[1]) !== selectedActionOrigin(mixer) ||
+        !mixer.args.every(arg => actions[1].args.indexOf(arg) >= 0) ||
+        selectedActionOrigin(actions[2]) !== selectedActionOrigin(use) ||
+        !times.every(t => ownsPreparedTiming(t, local.synsem) || ownsPreparationImmediacy(t, local.synsem, actions[2]))) continue;
+    if (selected && !equalSynsemMeaning(selected.synsem, local.synsem)) return;
+    if (!selected || local.score > selected.score) selected = local;
+  }
+  return selected;
+}
+
 export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inventory,
   adjacent: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>,
   measuredAt: (start: number, end: number) => { end: number; assemble(): HpsgSign | undefined } | undefined,
   cadencedAt?: (marker: HpsgSign, end: number) => HpsgSign | undefined) {
   let qualifiers: ProcedurePartners | undefined;
   let leading = 0, trailing: HpsgSign | undefined;
-  const opening = preparedTransfer(context, starts, 0, adjacent);
+  const source = selectedPreparation(starts, 0);
+  if (source?.synsem.head.dose?.actionBinding?.frame.predicate.semanticClass === "measure") {
+    const chain = measuredVehicleTransfer(context, starts, source, adjacent);
+    if (chain) return chain;
+  }
+  const opening = source && preparedTransfer(context, starts, 0, adjacent, source);
   const initial = opening?.priorCadence ? undefined : opening;
   if (initial) {
     // An exterior connective needs the already closed prepared recipient,
