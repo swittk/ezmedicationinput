@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { AdviceArgumentRole, FhirPeriodUnit, calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, nextDueDosesDetailed, parseSig, toFhirR5Dosages, type ParseOptions } from "../src";
+import { AdviceArgumentRole, AdviceRelation, FhirPeriodUnit, calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, nextDueDosesDetailed, parseSig, toFhirR5Dosages, type ParseOptions } from "../src";
 
 function views(result: ReturnType<typeof parseSig>) {
   return [result.meta.canonical.course!, result.fhir, result.fhirNext, toFhirR5Dosages(result.fhir, result.course)];
@@ -147,5 +147,38 @@ it.each([
       .toEqual(Array.from({ length: 7 }, () => ["08:00", 5]));
     expect(calculateTotalUnits({ ...week, dosage: input, durationUnit: FhirPeriodUnit.Day }))
       .toMatchObject({ totalUnits: 35, unit: "mL", quantityKind: "scheduled" });
+  }
+});
+
+it("retains an authored Thai removal interval and cadence without dosing the patch", () => {
+  const parsed = parseSig("เอาแผ่นแปะออกหลัง 12 ชั่วโมง วันละ 2 ครั้ง และรับประทาน 1 เม็ดวันละครั้ง");
+  for (const view of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
+    const input = JSON.parse(JSON.stringify(view)) as typeof view;
+    const owners = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+    const actions = owners.flatMap(administration => administration.syntax?.instructionGraph?.actions ?? []);
+    expect(actions).toContainEqual(expect.objectContaining({
+      predicate: expect.objectContaining({ lemma: "remove" }),
+      args: expect.arrayContaining([
+        expect.objectContaining({ role: AdviceArgumentRole.Object, conceptId: "patch" }),
+        expect.objectContaining({ role: AdviceArgumentRole.Duration, relation: AdviceRelation.After,
+          quantity: { value: 12, unit: "h" } }),
+        expect.objectContaining({ role: AdviceArgumentRole.Time, normalized: "BID" })
+      ])
+    }));
+    expect(owners.flatMap(administration => administration.amounts ?? []).map(amount => amount.quantity))
+      .toEqual([expect.objectContaining({ value: 1, unit: "tab" })]);
+    expect(nextDueDoses(input, { ...week, limit: 2 })).toEqual([
+      "2027-01-04T08:00:00+00:00", "2027-01-05T08:00:00+00:00"
+    ]);
+    expect(calculateTotalUnits({ ...week, durationUnit: FhirPeriodUnit.Day, dosage: input }))
+      .toMatchObject({ totalUnits: 7, unit: "tab", quantityKind: "scheduled" });
+  }
+});
+
+it("does not commit a tablet dose through an unresolved alternative to removal", () => {
+  const parsed = parseSig("Remove the patch after 12 hours twice daily or take 1 tablet daily.");
+  for (const view of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
+    const input = JSON.parse(JSON.stringify(view)) as typeof view;
+    expect(nextDueDoses(input, { ...week, limit: 2 })).toEqual([]);
   }
 });

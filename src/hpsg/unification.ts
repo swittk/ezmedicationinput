@@ -91,7 +91,7 @@ import {
   HpsgSynsem
 } from "./signature";
 import { combineSignFeatureStructures, deferSelectedSynsem } from "./feature-structure";
-import { selectPositionBesideReminder, selectedLexicalActionDefinition, selectedMaterialEvent, procedureWithoutSelectedDose, refineSelectedAction, selectedCalendarArgument, selectedDoseObjectEnd, retainsExplicitProcedureNominalRoute } from "./action-binding";
+import { selectPositionBesideReminder, selectedLexicalActionDefinition, selectedMaterialEvent, selectedElapsedManipulation, procedureWithoutSelectedDose, refineSelectedAction, selectedCalendarArgument, selectedDoseObjectEnd, retainsExplicitProcedureNominalRoute } from "./action-binding";
 import { selectHpsgConstruction, selectNativeActionConstruction, selectSchema } from "./constructions";
 import type { IndependentActionConstraint, MarkedIndependentActionConstraint, PreparedTransferConstraint, ProcedureEventInputConstraint, ScalarUnificationConstraint, ScopePredicateConstraint, GuardedScalarConstraint } from "./guarded-directive-domains";
 import { eventOffsetQuantityAt, licensesTrailingEventOffset, qualifiesDaypartEvent } from "./event-lexicon";
@@ -5043,10 +5043,18 @@ export function localProcedureEventCadenceAction(value: HpsgSynsem, action: Advi
       procedureWithoutSelectedDose(action, definition) && selectedProcedureHead(value, action, cadence)) return action;
 }
 
+export function elapsedManipulationCadenceOwner(value: HpsgSynsem, bound = false): AdviceFrame | undefined {
+  const { head, valence, cont } = value, actions = valence.instructionActions, action = actions?.[0];
+  if (actions?.length === 1 && action && !head.method && !head.route && !head.dose && !head.schedule &&
+      !valence.site && !valence.prn && !valence.instructionCondition && !valence.instructionConditionAntecedents?.length &&
+      !cont.utterance && !cont.eventSelections?.length && !cont.condition && !cont.guard && !cont.clinicalAdjunct &&
+      selectedElapsedManipulation(action, bound) && selectedProcedureHead(value, action, bound ? action.args[action.args.length - 1] : undefined)) return action;
+}
+
 function selectsActionCadence(value: HpsgSynsem, options?: ParseOptions): boolean {
   return Boolean(value.valence.instructionActions?.some(modalRepeat) || postposedActionCondition(value) ||
     nominalRepeatTarget(value) || independentNominalDirective(value, options) || selectedProcedureEventCadenceOwner(value) ||
-    unmeasuredCleansingCadenceOwner(value, options) ||
+    unmeasuredCleansingCadenceOwner(value, options) || elapsedManipulationCadenceOwner(value) ||
     value.valence.instructionWithholding?.some(member => !member.requiresNegation ||
       member.frame.polarity === AdvicePolarity.Negate) ||
     value.valence.instructionDirectives?.some(d => d.explicit && !d.dependent && prohibitiveHead(d.frame)));
@@ -5824,7 +5832,8 @@ function selectedActionCalendarDaughters(
     const independent = timeRange && !member && (localObject ||
       point && restricted && procedureObjectHead(restricted) && restricted ||
       independentNominalDirective(target, context.options) || recurrence &&
-        (selectedProcedureEventCadenceOwner(target) || unmeasuredCleansingCadenceOwner(target, context.options)) ||
+        (selectedProcedureEventCadenceOwner(target) || unmeasuredCleansingCadenceOwner(target, context.options) ||
+          elapsedManipulationCadenceOwner(target)) ||
       course && localCleanse);
     // Scope identifies a single signed source even inside a measured
     // wrapper. It is that Action, not the wrapper's dose, taking Time.

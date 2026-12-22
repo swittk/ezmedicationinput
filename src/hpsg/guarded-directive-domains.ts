@@ -43,7 +43,7 @@ import { selectedBareMethodTime, matchesBareMethodTime, directPreparationNominal
 
 
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction, selectedOpaqueActionEnd, selectedSignedActionContinuations } from "./action-directives";
-import { avoidanceObject, nominalRepeatTarget, unmeasuredCleansingCadenceOwner, administrationMeasure, localAdministrationMeasureDelimiter, unboundAdministrationFlow, groundedProcedureSite, elapsedSiteProcedure, independentNominalDirective, standaloneProcedureCount, procedureDurationRange, procedureRecurrence, selectedActionElapsedComplement, selectedIndexedProcedureDuration, signedEventTime, governedCalendarArguments, measuredPendingWindow, incompleteWithholdingWindow, selectedWithholdingOccurrence, selectsHoldCalendar, selectedSignedNominalCalendar, selectedNegativeNecessityCalendar, commandRole, BoundaryRole, selectedProcedureEventCadenceOwner, directionalCareCadenceArgument, durationProcedure, selectedDirectiveClosure, unheadedAdviceAction, scopedModalAdvice, permissiveSafetyAdvice, selectedAdviceCadenceSource, localUnboundAdviceCadence, mergeCoordinationMarker, type NativeUnificationSource } from "./unification";
+import { avoidanceObject, nominalRepeatTarget, unmeasuredCleansingCadenceOwner, elapsedManipulationCadenceOwner, administrationMeasure, localAdministrationMeasureDelimiter, unboundAdministrationFlow, groundedProcedureSite, elapsedSiteProcedure, independentNominalDirective, standaloneProcedureCount, procedureDurationRange, procedureRecurrence, selectedActionElapsedComplement, selectedIndexedProcedureDuration, signedEventTime, governedCalendarArguments, measuredPendingWindow, incompleteWithholdingWindow, selectedWithholdingOccurrence, selectsHoldCalendar, selectedSignedNominalCalendar, selectedNegativeNecessityCalendar, commandRole, BoundaryRole, selectedProcedureEventCadenceOwner, directionalCareCadenceArgument, durationProcedure, selectedDirectiveClosure, unheadedAdviceAction, scopedModalAdvice, permissiveSafetyAdvice, selectedAdviceCadenceSource, localUnboundAdviceCadence, mergeCoordinationMarker, type NativeUnificationSource } from "./unification";
 import { resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { argumentEventTiming, frameActionDefinition, terminalDirectionalClock } from "../instruction-graph-ownership";
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
@@ -5241,26 +5241,9 @@ function selectedProcedureSiteConstraint(sign: HpsgSign, context?: HpsgClauseCon
     const eventEnd = !method && context && !sign.span.start && action.args.length === 1 &&
       directionalCareCadenceArgument(action) === first ? exactSourceTokenIndex(context.tokens, "ends", action.span.end) : -1;
     const cadenceEnd = eventEnd >= sign.span.end && context ? closedCadenceNominalEnd(context, eventEnd + 1) : undefined;
-    const connector = cadenceEnd !== undefined && context && context.tokens[cadenceEnd];
-    let pending = head;
-    if (context && cadenceEnd !== undefined && connector && coordinationConnectorKind(normalizeTokenLower(connector)) === "conjunction") {
-      const successor = context.tokens[cadenceEnd + 1];
-      const terminal = afterSentenceBoundary(context, context.limit) ? context.limit - 1 : context.limit;
-      // Only the observed lexical dose license can nominate this port.
-      // The registered construction still consumes the actual two daughters.
-      if (successor) for (const { frame, dose } of coveringActionValences(context, successor.sourceStart, successor.sourceEnd)) {
-        const binding = dose?.actionBinding, amount = binding?.argument.span;
-        if (frame.span.start !== successor.sourceStart || frame.polarity || frame.modality ||
-            dose?.attachmentClass !== "administration" || binding?.frame !== frame || binding.preparation ||
-            !amount || amount.start <= frame.span.start) continue;
-        const at = exactSourceTokenIndex(context.tokens, "ends", amount.end);
-        if (at > cadenceEnd && closedCadenceNominalEnd(context, at + 1) === terminal) {
-          const key = head.key + "|local-procedure-anchor";
-          pending = procedureCadenceState({ ...head, localProcedureAnchor: true, key, countFreeKey: key }, "owner");
-          break;
-        }
-      }
-    }
+    const key = head.key + "|local-procedure-anchor";
+    const pending = context && hasTerminalMeasuredCadenceConjunct(context, cadenceEnd)
+      ? procedureCadenceState({ ...head, localProcedureAnchor: true, key, countFreeKey: key }, "owner") : head;
     return procedureAdjunctExtent(withLocalTimeIdentity(pending, time), action.span.end);
   }
   if (!finiteProcedure) return;
@@ -6197,6 +6180,26 @@ function adjoiningProcedureActivity(context: HpsgClauseContext | undefined, end:
   return false;
 }
 
+/** Non-ranking incidence proof shared by local care cadence readers.
+ * The registered receiver still consumes the actual connective and independently measured daughter. */
+function hasTerminalMeasuredCadenceConjunct(context: HpsgClauseContext, at?: number): boolean {
+  const connector = at === undefined ? undefined : context.tokens[at];
+  if (at === undefined || !connector || coordinationConnectorKind(normalizeTokenLower(connector)) !== "conjunction")
+    return false;
+  const successor = context.tokens[at + 1];
+  if (!successor) return false;
+  const terminal = afterSentenceBoundary(context, context.limit) ? context.limit - 1 : context.limit;
+  for (const { frame, dose } of coveringActionValences(context, successor.sourceStart, successor.sourceEnd)) {
+    const binding = dose?.actionBinding, amount = binding?.argument.span;
+    if (frame.span.start !== successor.sourceStart || frame.polarity || frame.modality ||
+        dose?.attachmentClass !== "administration" || binding?.frame !== frame || binding.preparation ||
+        !amount || amount.start <= frame.span.start) continue;
+    const end = exactSourceTokenIndex(context.tokens, "ends", amount.end);
+    if (end > at && closedCadenceNominalEnd(context, end + 1) === terminal) return true;
+  }
+  return false;
+}
+
 function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
   const { head, valence, cont, nonlocal } = sign.synsem;
   const frame = valence.instructionActions?.[0], directive = valence.instructionDirectives?.[0];
@@ -6246,10 +6249,14 @@ function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions, conte
     measure?.role === AdviceArgumentRole.Duration && measure.quantity && measure.span &&
     event?.role === AdviceArgumentRole.Activity && event.span && measure.span.end <= event.span.start &&
     event.span.end === frame.span.end && (event.relation === AdviceRelation.Before || event.relation === AdviceRelation.After);
-  const localCleanse = sequence && context && sign.span.end < context.limit &&
-    closedCadenceNominalEnd(context, sign.span.end) !== undefined ? unmeasuredCleansingCadenceOwner(sign.synsem, options) : undefined;
+  const cadenceEnd = sequence && context && sign.span.end < context.limit
+    ? closedCadenceNominalEnd(context, sign.span.end) : undefined;
+  const localCleanse = cadenceEnd !== undefined ? unmeasuredCleansingCadenceOwner(sign.synsem, options) : undefined;
+  const localElapsed = context && !sign.span.start && cadenceEnd !== undefined &&
+    elapsedManipulationCadenceOwner(sign.synsem);
+  const elapsedCadence = localElapsed && context && hasTerminalMeasuredCadenceConjunct(context, cadenceEnd) ? localElapsed : undefined;
   const independent = !!lexicalWarning || !!(sequence && !followUp &&
-    (relativeProcedure || locatedMeasuredMedium || localProcedure || localClockWindow || localCleanse || definition?.argumentParserConfig?.medicationConditionEffect ||
+    (elapsedCadence || relativeProcedure || locatedMeasuredMedium || localProcedure || localClockWindow || localCleanse || definition?.argumentParserConfig?.medicationConditionEffect ||
       // A measured Duration keeps a material procedure in its sequence
       // so that it can still receive the next authored Action.
       selectedMaterialAdvice(sign.synsem, frame, options) &&
@@ -6323,7 +6330,7 @@ function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions, conte
     const closed = procedureCadenceState(advice, "bound", LocalProcedureCalendar.Clock);
     return retainAuthoredProcedureWindow(closed);
   }
-  const owner = localProcedure ?? localCleanse ?? independentNominalDirective(sign.synsem, options);
+  const owner = localProcedure ?? localCleanse ?? elapsedCadence ?? independentNominalDirective(sign.synsem, options);
   if (!owner) {
     // The registered instruction selected a qualitative Amount, not a
     // separate measurable dose. The coded independent row belongs to this
@@ -8371,6 +8378,10 @@ function independentNominalOperand(sign: HpsgSign, options?: ParseOptions, conte
       onlyProcedureFields(sign.synsem.valence, ["instructionActions", "instructionDirectives", "temporal"]) &&
       selectedDirectiveClosure(sign).closed) {
     let frame = independentNominalDirective(sign.synsem, options, true);
+    if (!frame && context && !sign.span.start) {
+      const owner = elapsedManipulationCadenceOwner(sign.synsem, true);
+      if (owner && hasTerminalMeasuredCadenceConjunct(context, sign.span.end)) frame = owner;
+    }
     let selected: ProcedureSequenceConstraint | undefined;
     if (!frame && context && sign.synsem.valence.instructionActions?.length === 1) {
       const action = sign.synsem.valence.instructionActions[0];

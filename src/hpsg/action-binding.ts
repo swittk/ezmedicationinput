@@ -84,6 +84,27 @@ export function sameMedicationMeal(action: AdviceFrame): boolean {
   return meal;
 }
 
+/** The registered separable operation has already selected an elapsed
+ * After argument, which times the action rather than prescribing a course. */
+export function selectedElapsedManipulation(action: AdviceFrame, withCadence = false): AdviceArgument | undefined {
+  const original = selectedActionOrigin(action), definition = selectedLexicalActionDefinition(original);
+  if (definition?.realizer !== "separable-object-relation" || !definition.procedural ||
+      definition.definesDose || definition.primaryAdministrationHead || definition.administrationMethod ||
+      action.force !== AdviceForce.Sequence || action.polarity || action.modality ||
+      original.args.length < 1 || original.args.length > 2) return;
+  const duration = original.args[original.args.length - 1], object = original.args.length === 2 ? original.args[0] : undefined;
+  if (duration.role !== AdviceArgumentRole.Duration || duration.relation !== AdviceRelation.After ||
+      !duration.quantity?.unit || duration.span?.end !== original.span.end ||
+      object && (object.role !== AdviceArgumentRole.Object || !object.span || object.quantity ||
+        object.administrationSiteReference || object.medicationReferenceI18n || object.span.end > duration.span.start)) return;
+  if (withCadence ? action.args.length !== original.args.length + 1 : action.args.length !== original.args.length) return;
+  if (action.args[0] !== original.args[0] || object && action.args[1] !== duration) return;
+  const cadence = withCadence ? action.args[action.args.length - 1] : undefined;
+  if (cadence ? !isCadenceArgument(cadence) || !cadence.span || cadence.span.start < original.span.end ||
+      cadence.span.end !== action.span.end : duration.span.end !== action.span.end) return;
+  return duration;
+}
+
 /** A procedure can close on its own clock, registered Event or selected object
  * duration. Both chart receivers use the original frame, not its wording. */
 export function closedProcedureTimeFrame(action: AdviceFrame, options?: ParseOptions): boolean {
