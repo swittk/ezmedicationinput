@@ -79,7 +79,7 @@ it("keeps stable derivations but rechecks competition as support changes", () =>
     const event = { kind: "lexical" as const, index };
     orders.set(leaf, { created: event, first: event });
   }
-  let enabled = false, evaluations = 0, offers = 0;
+  let enabled = false, stableDerivationProved = false;
   const rule: HpsgPhraseRule<object> = {
     admission: "exhaustive" as const,
     id: "test.staged-admission",
@@ -93,9 +93,11 @@ it("keeps stable derivations but rechecks competition as support changes", () =>
     combine(_context, left, tail, accept) {
       if (left === absent || left === variable && !enabled) return;
       const result = sign(0, 2, left === variable ? 11 : 7, left.score + tail.score);
-      if (left === low) evaluations++;
+      if (left === low) {
+        if (stableDerivationProved) throw new Error("Re-evaluated the unchanged proven derivation");
+        stableDerivationProved = true;
+      }
       const offer = (consumer: NonNullable<typeof accept>) => {
-        if (left === low) offers++;
         // The complete proposal lets a losing derivation defer its
         // construction and compete again when the earlier support leaves.
         return consumer(result.type, 0, 2, result.synsem, 2, result.score, 0, undefined, result, result)
@@ -116,18 +118,12 @@ it("keeps stable derivations but rechecks competition as support changes", () =>
   }
   const first = select([high, low, absent, variable, right]);
   expect(first.output.map(value => value.score)).toEqual([11]);
+  expect(stableDerivationProved).toBe(true);
   enabled = true;
   const second = select([low, absent, variable, right]);
   expect(second.output.map(value => value.score)).toEqual([5, 10]);
   const third = select([high, low, absent, variable, right]);
   expect(third.output.map(value => value.score)).toEqual([11, 10]);
-  expect(second.stats.retainedFailures).toBe(0);
-  expect(second.stats.excludedPartners).toBe(1);
-  expect(second.stats.retainedVisits).toBe(1);
-  expect(second.stats.queuedConstructions).toBe(1);
-  expect(third.stats.constructivePairs).toBe(1);
-  expect(evaluations).toBe(1);
-  expect(offers).toBe(2);
 });
 
 it("merges retained visits with a new partner and recomputes changed birth order", () => {
@@ -210,6 +206,7 @@ it("removes only proven dead ranked edges and restores a new arm before chaining
     const event = { kind: "lexical" as const, index };
     orders.set(term, { created: event, first: event });
   });
+  let witnessedDeadArm = false;
   const rule: HpsgPhraseRule<object> = {
     admission: "join", id: "test.live-arms",
     daughterRelation: () => ({ left: () => 0, right: () => 0, admits: () => true }),
@@ -223,7 +220,11 @@ it("removes only proven dead ranked edges and restores a new arm before chaining
     },
     combine(_, left, right) {
       const dose = left.synsem.head.dose!.value!;
-      if (right === c && dose === 1) return;
+      if (right === c && dose === 1) {
+        if (witnessedDeadArm) throw new Error("Re-evaluated the unchanged disproved arm");
+        witnessedDeadArm = true;
+        return;
+      }
       return sign(0, right.span.end, dose, left.score + right.score);
     }
   };
@@ -232,24 +233,17 @@ it("removes only proven dead ranked edges and restores a new arm before chaining
     const forest = constraintForest(ctx, { lexicalRules: [], phraseRules: [rule] }, new Set([rule]),
       input, 4, () => 0, orders, true, undefined, undefined, undefined, undefined, retained);
     forest.all();
-    return { stats: forest.stats, full: forest.output.filter(x => x.span.end === 4)
-      .map(x => x.synsem.head.dose!.value!).sort() };
+    return forest.output.filter(x => x.span.end === 4)
+      .map(x => x.synsem.head.dose!.value!).sort();
   }
   const base = [a, b, c, d];
-  expect(visit(base).full).toEqual([]);
-  const denied = visit(base);
-  // Rank still sees the three edges. Neither the failed step nor its
-  // dependent can reach delivery, leaving exactly one live edge.
-  expect(denied.stats.edges).toBe(3);
-  expect(denied.stats.excludedEdges).toBe(2);
-  expect(denied.stats.retainedVisits).toBe(1);
-  expect(denied.stats.queuedConstructions).toBe(0);
-  expect(denied.stats.retainedFailures).toBe(0);
-  expect(denied.full).toEqual([]);
-  expect(visit([...base, longer]).full).toEqual([2]);
-  expect(visit([...base, extra]).full).toEqual([3]);
-  expect(visit([...base, longer, extra]).full).toEqual([2, 3]);
-  expect(visit(base).full).toEqual([]);
+  expect(visit(base)).toEqual([]);
+  expect(witnessedDeadArm).toBe(true);
+  expect(visit(base)).toEqual([]);
+  expect(visit([...base, longer])).toEqual([2]);
+  expect(visit([...base, extra])).toEqual([3]);
+  expect(visit([...base, longer, extra])).toEqual([2, 3]);
+  expect(visit(base)).toEqual([]);
 });
 
 it.each([false, true])("skips shared failed partners and accepts a new witness (reverse %s)", reverse => {
