@@ -28097,16 +28097,32 @@ function groundedStandingConditionalFollowUp(context: HpsgClauseContext, starts:
     const range = cadence.synsem.head.schedule?.sourceRanges?.[0];
     if (guarded && range && !retain(guarded, range, !!provider)) return;
   }
-  // A postfix predicate can close a selected undosed test whose
-  // original complete Activity includes its own measured After/In.
-  const test = sole(starts[marker.span.end], sign => {
+  const closedElapsedTest = (at: number, terminalBody: boolean) => sole(starts[at], sign => {
     const own = sign.synsem.valence.instructionActions, action = own?.[0], arg = action?.args[0];
     return sign.type === "instruction-sign" && own?.length === 1 && !!action &&
       action.force === AdviceForce.Sequence && !action.polarity && !action.modality && action.args.length === 1 &&
       !!arg && arg.span?.end === sign.tokens[sign.tokens.length - 1].sourceEnd && isElapsedRepeatReference(arg) &&
       isUndosedTestProcedure(selectedLexicalActionDefinition(action)) &&
-      !sign.synsem.head.dose && !sign.synsem.head.schedule && sign.span.end < end;
+      !sign.synsem.head.dose && !sign.synsem.head.schedule && (terminalBody ? sign.span.end === end : sign.span.end < end);
   });
+  const localPredicate = (sign: HpsgSign) => {
+    const condition = sign.synsem.valence.instructionCondition;
+    return !!condition?.predicate && !condition.alternative && !condition.prnReading &&
+      condition.relation === AdviceRelation.If && condition.sourceStart === sign.tokens[0].sourceStart &&
+      condition.sourceEnd === sign.tokens[sign.tokens.length - 1].sourceEnd;
+  };
+  // A test's own elapsed Activity closes under its original predicate,
+  // whether the actual registered predicate precedes or follows it.
+  // The original consequent, not the position of the condition, determines
+  // whether the predecessor has a separate medicinal continuation.
+  for (const { sign: predicate } of starts[marker.span.end] ?? []) {
+    if (!predicate || !localPredicate(predicate)) continue;
+    const body = closedElapsedTest(predicate.span.end, true);
+    const guarded = body && join(predicate, body);
+    const range = body?.synsem.valence.instructionActions![0].args[0].span;
+    if (guarded && range && !retain(guarded, range, true, true)) return;
+  }
+  const test = closedElapsedTest(marker.span.end, false);
   const predicates = test && starts[test.span.end];
   // A longer opaque predicate is not a license to swallow an actual
   // separate Boolean peer available after a completed shorter predicate.
@@ -28121,11 +28137,7 @@ function groundedStandingConditionalFollowUp(context: HpsgClauseContext, starts:
         }) && selectedDirectiveClosure(peer).closed);
     }));
   if (test && !hasPeer) for (const { sign: predicate } of predicates ?? []) {
-    const condition = predicate?.synsem.valence.instructionCondition;
-    if (!predicate || predicate.span.end !== end || !condition?.predicate || condition.alternative ||
-        condition.prnReading || condition.relation !== AdviceRelation.If ||
-        condition.sourceStart !== predicate.tokens[0].sourceStart ||
-        condition.sourceEnd !== predicate.tokens[predicate.tokens.length - 1].sourceEnd) continue;
+    if (!predicate || predicate.span.end !== end || !localPredicate(predicate)) continue;
     const guarded = join(test, predicate), range = test.synsem.valence.instructionActions![0].args[0].span;
     if (guarded && range && !retain(guarded, range, true, true)) return;
   }

@@ -98,13 +98,26 @@ describe("dependent Repeat guard and cadence", () => {
     for (const semanticClass of ["repeat", "test"]) {
       const options = { instructionActionMap: { retake: { code: "retry", display: "Retake",
         semanticClass, procedural: true, realizer: "relation-duration" as const } } };
-      for (const input of views(head + "if Zorbix flares retake after 2 hours", options)) {
-        const m = importCanonicalCourse(input).stages[0].administrations[0], g = m.syntax?.instructionGraph;
+      const source = head + "if Zorbix flares retake after 2 hours";
+      const result = parseSig(source, options);
+      const freshR6 = JSON.parse(JSON.stringify(result.fhirNext));
+      for (const payload of [result.meta.canonical.course!, result.fhir, freshR6, toFhirR5Dosages(freshR6)]) {
+        const input = JSON.parse(JSON.stringify(payload));
+        const [m, ...extra] = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+        expect(extra).toEqual([]);
+        expect(m.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
         expect(m.asNeeded).not.toBe(true);
+        const g = m.syntax?.instructionGraph;
         expect(g?.actions[0].predicate.lemma).toBe("retry");
         expect(g?.relations?.find(edge => edge.kind === "if")?.condition?.text).toBe("Zorbix flares");
         expect(!!m.unresolvedFollowUpDose).toBe(semanticClass === "repeat");
-        expect(nextDueDoses(input, query)).toEqual([start]);
+        for (const condition of [undefined, false, true]) {
+          const scoped = condition === undefined ? query : { ...query, evaluateCondition: () => condition };
+          expect(nextDueDoses(input, scoped)).toEqual([start]);
+          if (semanticClass === "test") expect(calculateTotalUnits({ ...scoped, dosage: input }).totalUnits).toBe(1);
+          else expect(() => calculateTotalUnits({ ...scoped, dosage: input }))
+            .toThrowError(expect.objectContaining({ code: "timing-required" }));
+        }
       }
     }
   });
