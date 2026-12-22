@@ -22147,11 +22147,63 @@ function closedPreparationDisposition(context: HpsgClauseContext, starts: Lexica
     equalStructuredValues(closed.synsem.valence.instructionActions, complete.synsem.valence.instructionActions) ? closed : undefined;
 }
 
+/** Offer an independent signed Action followed by a separately licensed
+ * Action whose unresolved alternative belongs to that same original directive.
+ * The marked procedure equation, not the later opaque words, decides polarity. */
+function offerIndependentDirectiveWithOpaqueTail(context: HpsgClauseContext, starts: LexicalBoundaries,
+  offer: (sign: HpsgSign) => void) {
+  const { limit } = context;
+  const opening = sole(starts[0], sign => completeExplicitProhibition(sign) !== undefined &&
+    !sign.synsem.head.dose && !sign.synsem.head.schedule &&
+    sign.consumedTokenIndices.length === sign.span.end);
+  if (!opening) return;
+  const terminal = sole(starts[limit - 1], sign => sign.span.end === limit && terminalDelimiter(sign));
+  const bodyEnd = terminal?.span.start ?? limit;
+  for (const { sign: link } of starts[opening.span.end] ?? []) {
+    if (!link || link.type !== "connector-sign" || link.span.end >= bodyEnd ||
+        link.synsem.cont.instructionRelationMarkers?.length !== 1 ||
+        link.synsem.cont.instructionRelationMarkers[0].kind !== AdviceRelation.Then) continue;
+    const edge = link.synsem.cont.instructionRelationMarkers[0], coordination = link.synsem.cont.coordinationMarker;
+    for (const { sign: next } of starts[link.span.end] ?? []) {
+      if (!next || next.span.end !== bodyEnd || next.warnings?.length ||
+          next.consumedTokenIndices.length !== bodyEnd - next.span.start) continue;
+      const { head, valence } = next.synsem;
+      const directives = valence.instructionDirectives;
+      if (head.dose || head.schedule || head.method || directives?.length !== 1 ||
+          valence.instructionActions?.length !== 1 || valence.instructionCondition || valence.prn ||
+          valence.instructionReferences?.length || next.synsem.cont.guard ||
+          next.synsem.nonlocal?.scopeRequirements?.length) continue;
+      const directive = directives[0], original = valence.instructionActions[0];
+      if (directive.frame !== original || directive.dependent || original.polarity || original.args.length ||
+          coordination && (!coordination.implicit || edge.implicit && !(directive.explicit && original.modality))) continue;
+      const tail = selectedOpaqueActionEnd(valence, directive, context.tokens[bodyEnd - 1].sourceEnd);
+      if (!tail) continue;
+      const body = joinMarkedProcedure(context, opening, link, next);
+      const whole = body && (terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, body, terminal) : body);
+      const reading = whole?.synsem.cont.utterance;
+      if (!whole || whole.consumedTokenIndices.length !== limit || whole.synsem.head.dose ||
+          whole.synsem.head.schedule || reading && (reading.members.length !== 1 || reading.pending ||
+          reading.members[0].choice || reading.members[0].synsem.head.dose ||
+          reading.members[0].synsem.head.schedule) || !selectedDirectiveClosure(whole).closed) continue;
+      const results = whole.synsem.valence.instructionActions, selected = whole.synsem.valence.instructionDirectives?.[1];
+      const first = opening.synsem.valence.instructionActions![0];
+      if (results?.length !== 2 || !selected ||
+          !selectedActionDescendsFrom(results[0], first) ||
+          results[0].polarity !== first.polarity || !equalStructuredValues(results[0].args, first.args) ||
+          !selectedActionDescendsFrom(results[1], original) ||
+          results[1].polarity || results[1].modality !== original.modality || results[1].args.length ||
+          !selectedOpaqueActionEnd(whole.synsem.valence, selected, tail.sourceRange.end)) continue;
+      offer(whole);
+    }
+  }
+}
+
 /** A closed procedure can link to another closed directive even when neither
  * supplies a medication. Offer the original marked procedure sequence; its
  * other syntax and any competing attachments remain ordinary chart readings. */
 function offerClosedProcedureSequence(context: HpsgClauseContext, starts: LexicalBoundaries,
   offer: (sign: HpsgSign) => void, predicate?: HpsgSign, limit = context.limit) {
+  if (!predicate && limit === context.limit) offerIndependentDirectiveWithOpaqueTail(context, starts, offer);
   const origin = predicate?.span.end ?? 0;
   const marks: (HpsgSign | undefined)[] = [], leaves: HpsgSign[] = [], owners: AdviceFrame[] = [];
   let from = origin, last: HpsgSign | undefined, measured: HpsgSign | undefined;
