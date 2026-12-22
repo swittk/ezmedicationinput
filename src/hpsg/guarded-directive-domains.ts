@@ -4821,8 +4821,8 @@ export function scalarUnificationConstraint(sign: HpsgSign, context?: HpsgClause
   return source?.type === "connector-sign" ? retainOriginalCoordinationMarker(source, marker) : source;
 }
 
-function retainOriginalCoordinationMarker(value: ScalarUnificationConstraint,
-  marker: HpsgSynsem["cont"]["coordinationMarker"]): ScalarUnificationConstraint {
+function retainOriginalCoordinationMarker<T extends Pick<ScalarUnificationConstraint, "originalCoordinationMarker" | "key" | "countFreeKey">>(
+  value: T, marker: HpsgSynsem["cont"]["coordinationMarker"]): T {
   if (!marker?.sourceRange || value.originalCoordinationMarker === marker) return value;
   const key = value.key + "|coordinator:" + marker.coordination + ":" + Number(!!marker.implicit) + ":" +
     marker.sourceRange.start + ":" + marker.sourceRange.end;
@@ -6236,7 +6236,10 @@ function scopedProcedureJoin(a: IndependentActionInput, b: IndependentActionInpu
     if (marked?.type !== "head-marker-phrase" || !marked.localProcedureScope) return;
     const link = b.outgoingScopedProcedureLink;
     const key = marked.key + "|separate-scope-link" + (link ? "|next-scope:" + link.start + ":" + link.end : "");
-    return { ...marked, key, countFreeKey: key, scopedProcedureLink: true, outgoingScopedProcedureLink: link };
+    const scoped = { ...marked, key, countFreeKey: key, scopedProcedureLink: true as const, outgoingScopedProcedureLink: link };
+    const source = leftMarker.originalCoordinationMarker;
+    return marked.followUp && source?.coordination === "conjunction" && !source.implicit
+      ? retainOriginalCoordinationMarker(scoped, source) : scoped;
   }
   if (a.kind !== "guarded-scalar" || !a.localProcedureScope || a.scopedProcedureLink || a.outgoingScopedProcedureLink ||
       !b.scopedProcedureLink || b.outgoingScopedProcedureLink) return;
@@ -9439,7 +9442,7 @@ function withAntecedentElapsedRepeat(value: ScalarUnificationConstraint, end: nu
 }
 
 function attachedElapsedRepeat(source: ScalarUnificationConstraint | GuardedScalarConstraint): boolean {
-  return source.antecedentElapsedRepeatEnd !== undefined && source.members === 1 && source.scopeOwner &&
+  return source.antecedentElapsedRepeatEnd !== undefined && (source.members === 1 || source.members === 2) && source.scopeOwner &&
     !!source.repeatSlots && !!(source.repeatSlots & RepeatFields.Attached) && !(source.repeatSlots & RepeatFields.Peer);
 }
 
@@ -9978,8 +9981,10 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
   // without re-opening the Repeat as a second independent schedule.
   if (attachedElapsedRepeat(a) && split !== undefined &&
       a.antecedentElapsedRepeatEnd === context.tokens[split - 1].sourceEnd &&
-      b.kind === "scalar-unification" && b.followUp && b.members === 1 && !b.signedNegative &&
-      b.directiveCoordination === "marked-ancillary" && b.pendingActionOperator === "conjunction" &&
+      (b.kind === "scalar-unification" || b.kind === "guarded-scalar") && b.followUp && b.members === 1 && !b.signedNegative &&
+      (b.kind === "scalar-unification" ? a.members === 1 && b.directiveCoordination === "marked-ancillary" &&
+        b.pendingActionOperator === "conjunction" : b.scopedProcedureLink && !b.outgoingScopedProcedureLink && b.localProcedureScope) &&
+      b.originalCoordinationMarker?.coordination === "conjunction" &&
       b.originalCoordinationMarker?.sourceRange?.start === context.tokens[split].sourceStart &&
       !b.originalCoordinationMarker.implicit &&
       (terminal || rightEnd + 1 === context.limit && afterSentenceBoundary(context, rightEnd + 1))) {
@@ -10253,7 +10258,7 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
       a.traits | b.traits, a.route, !!a.immediate || !!markedModalObject && a.schedule || a.prn && !!(b.repeatSlots & RepeatFields.Cadence), a.prn, false,
       a.clause, a.members + b.members, a.owned + b.owned, true, a.sourceWidth + b.sourceWidth, false),
       RepeatFields.Attached | (b.repeatSlots & RepeatFields.Peer) | (sequence ? RepeatFields.Sequence : 0));
-    const elapsed = a.immediate && !a.members && b.repeatSlots & RepeatFields.Elapsed &&
+    const elapsed = a.immediate && !a.signedNegative && !a.directiveScope && b.repeatSlots & RepeatFields.Elapsed &&
       !(b.repeatSlots & (RepeatFields.Peer | RepeatFields.Need | repeatLimits))
       ? withAntecedentElapsedRepeat(attached, end) : attached;
     const local = a.immediate && b.repeatSlots & RepeatFields.Need && b.localRepeatCourseEnd !== undefined
