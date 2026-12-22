@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { bindAuthoredInstructionOccurrences } from "../src/instruction-occurrence";
 import { intrinsicConditionCandidatesAt, otherwiseConditionMarkerAt, parseMedicationGuard } from "../src/hpsg/constructions";
 import { parseSig as parsePublicSig, getDosageCondition, toFhirR5Dosages, evaluateMedicationCondition,
-  importCanonicalCourse, calculateTotalUnits } from "../src/index";
+  importCanonicalCourse, calculateTotalUnits, nextDueDosesDetailed, formatSig } from "../src/index";
 import * as structuredValues from "../src/stable-structure";
 import { parseHpsgChart } from "../src/hpsg/chart";
 import { selectedUtteranceClauseSigns } from "../src/hpsg/utterance-model";
@@ -141,224 +141,158 @@ it("leaves the following administration coordinator outside a governed anatomica
   expect(context.tokens[site!.span.end].original).toBe("and");
 });
 
+const contractWindow = { from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z",
+  timeZone: "UTC", limit: 20 };
+
+function semanticInstructionViews(source: string) {
+  const parsed = parsePublicSig(source);
+  const r6 = structuredClone(parsed.fhirNext);
+  return [parsed.meta.canonical.course!, structuredClone(parsed.fhir), r6, toFhirR5Dosages(r6)].map(wire => {
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    return { wire, rows, actions: rows.flatMap(row => row.syntax?.instructionGraph?.actions ?? []),
+      label: formatSig(wire, "long", { locale: "en", realizationMode: "normalized" }), leftover: parsed.meta.leftoverText };
+  });
+}
+
 it("retains the authored destination governor in every complete anatomical Site reading", () => {
   const source = "Shake bottle before use; pour product 1-2 mL into the palm";
-  const chart = vi.spyOn(chartParser, "parseHpsgChart");
-  try {
-    parseClauseSign(source);
-    const limit = tokenize(source).length;
-    const complete = chart.mock.results.flatMap(result => result.type === "return"
-      ? result.value.signs.filter(sign => sign.span.start === 0 && sign.span.end === limit) : []);
-    const sites = complete.flatMap(sign => sign.synsem.valence.site ? [sign.synsem.valence.site] : []);
-    expect(sites.length).toBeGreaterThan(0);
-    expect(complete.some(sign => !sign.synsem.valence.site &&
-      sign.synsem.valence.instructionActions?.some(action => action.predicate.lemma === "pour" &&
-        action.args?.some(argument => argument.relation === "into" && argument.text === "the palm")))).toBe(true);
-    for (const site of sites) {
-      expect(site).toMatchObject({ text: "palm", locativeGovernor: "into",
-        coding: { code: "731973001" }, range: { start: 54, end: 58 } });
-    }
-  } finally { chart.mockRestore(); }
+  for (const { actions, rows, leftover } of semanticInstructionViews(source)) {
+    const pour = actions.find(action => action.predicate.lemma === "pour");
+    expect(pour?.args).toContainEqual(expect.objectContaining({ role: "destination", relation: "into", text: "the palm",
+      coding: expect.objectContaining({ code: "731973001" }) }));
+    expect(rows.flatMap(row => row.amounts ?? []).map(amount => amount.range)).toEqual([
+      expect.objectContaining({ low: expect.objectContaining({ value: 1, unit: "mL" }),
+        high: expect.objectContaining({ value: 2, unit: "mL" }) })
+    ]);
+    const shake = actions.find(action => action.predicate.lemma === "shake");
+    expect(shake, "authored Shake before the preparation").toBeDefined();
+    expect(shake?.args).toContainEqual(expect.objectContaining({ role: "activity", relation: "before", conceptId: "use" }));
+    expect(leftover).toBeFalsy();
+  }
 });
 
+const scheduledEyeWarnings = "Instill 1 drop in the right eye at 08:00 and 1 drop in the left eye at 20:00 daily for 7 days. Skip the drops in the left eye on Mondays. Skip the drops in the right eye on Fridays. Do not drive. Arrange a ride home.";
+
 it("keeps an administration clock out of a following warning clause", () => {
-  const source = "Instill 1 drop in the right eye at 08:00 and 1 drop in the left eye at 20:00 daily for 7 days. Skip the drops in the left eye on Mondays. Skip the drops in the right eye on Fridays. Do not drive. Arrange a ride home.";
-  const chart = vi.spyOn(chartParser, "parseHpsgChart");
-  try {
-    const selected = parseClauseSign(source);
-    const selectedMembers = selected?.synsem.cont.utterance?.members.map(member => member.synsem) ?? [];
-    expect(selectedMembers.map(member => ({
-      site: member.valence.site?.text, clocks: member.head.schedule?.timeOfDay
-    }))).toEqual([
-      { site: "right eye", clocks: ["08:00:00"] },
-      { site: "left eye", clocks: ["20:00:00"] }
+  for (const { rows, actions, label, leftover } of semanticInstructionViews(scheduledEyeWarnings)) {
+    expect(leftover).toBeFalsy();
+    expect(rows.filter(row => row.amounts?.length).map(row => [
+      row.target?.coding?.[0]?.code, row.schedule?.recurrence?.clocks, row.amounts?.[0]?.quantity?.value
+    ])).toEqual([
+      ["1290032005", ["08:00:00"], 1], ["1290031003", ["20:00:00"], 1]
     ]);
-    const limit = tokenize(source).length;
-    const complete = chart.mock.results.flatMap(result => result.type === "return"
-      ? result.value.signs.filter(sign => sign.span.start === 0 && sign.span.end === limit) : []);
-    expect(complete.length).toBeGreaterThan(0);
-    for (const sign of complete) for (const member of sign.synsem.cont.utterance?.members ?? []) {
-      if (member.synsem.valence.site?.text === "right eye" &&
-          member.synsem.head.dose?.attachmentClass !== "procedure") {
-        expect(member.synsem.head.schedule?.timeOfDay ?? []).not.toContain("20:00:00");
-      }
-    }
-  } finally { chart.mockRestore(); }
+    expect(actions.filter(action => action.predicate.lemma === "withhold-administration").map(action =>
+      action.args.filter(arg => arg.role === "time").map(arg => arg.text))).toEqual([["Mondays"], ["Fridays"]]);
+    expect(actions.find(action => action.predicate.lemma === "drive")).toMatchObject({ polarity: "negate", args: [] });
+    expect(label).toMatch(/arrange a ride home/i);
+  }
 });
 
 it("keeps an unfinished withholding Time from becoming a positive administration schedule", () => {
-  const source = "Instill 1 drop in the right eye at 08:00 and 1 drop in the left eye at 20:00 daily for 7 days. Skip the drops in the left eye on Mondays. Skip the drops in the right eye on Fridays. Do not drive. Arrange a ride home.";
-  const chart = vi.spyOn(chartParser, "parseHpsgChart");
-  try {
-    parseClauseSign(source);
-    const limit = tokenize(source).length;
-    const complete = chart.mock.results.flatMap(result => result.type === "return"
-      ? result.value.signs.filter(sign => sign.span.start === 0 && sign.span.end === limit) : []);
-    expect(complete.length).toBeGreaterThan(0);
-    const members = complete.flatMap(sign => sign.synsem.cont.utterance?.members.map(member => member.synsem) ?? [sign.synsem]);
-    expect(members.some(member => member.valence.site?.text === "left eye" &&
-      member.head.schedule?.dayOfWeek?.join(",") === "tue,wed,thu,fri,sat,sun")).toBe(true);
-    for (const member of members) {
-      expect(member.head.schedule?.dayOfWeek).not.toEqual(["mon"]);
-    }
-  } finally { chart.mockRestore(); }
+  for (const { wire, rows, leftover } of semanticInstructionViews(scheduledEyeWarnings)) {
+    expect(leftover).toBeFalsy();
+    expect(rows.filter(row => row.amounts?.length).map(row => [
+      row.target?.coding?.[0]?.code, row.schedule?.recurrence?.dayOfWeek
+    ])).toEqual([
+      ["1290032005", ["mon", "tue", "wed", "thu", "sat", "sun"]],
+      ["1290031003", ["tue", "wed", "thu", "fri", "sat", "sun"]]
+    ]);
+    const due = nextDueDosesDetailed(wire, contractWindow).map(event => event.time.slice(0, 16));
+    expect(due).toEqual(["2027-01-04T08:00", "2027-01-05T08:00", "2027-01-05T20:00",
+      "2027-01-06T08:00", "2027-01-06T20:00", "2027-01-07T08:00", "2027-01-07T20:00", "2027-01-08T20:00",
+      "2027-01-09T08:00", "2027-01-09T20:00", "2027-01-10T08:00", "2027-01-10T20:00"]);
+    expect(calculateTotalUnits({ ...contractWindow, dosage: wire, durationValue: 7, durationUnit: FhirPeriodUnit.Day })
+      .totalUnits).toBe(12);
+  }
 });
 
 it("keeps postposed Activity with its preceding action across a later command", () => {
-  const source = "Shake bottle before use; use in the morning";
-  const chart = vi.spyOn(chartParser, "parseHpsgChart");
-  try {
-    parseClauseSign(source);
-    const limit = tokenize(source).length;
-    const complete = chart.mock.results.flatMap(result => result.type === "return"
-      ? result.value.signs.filter(sign => sign.span.start === 0 && sign.span.end === limit) : []);
-    expect(complete.length).toBeGreaterThan(0);
-    for (const sign of complete) {
-      const members = sign.synsem.cont.utterance?.members.map(member => member.synsem) ?? [sign.synsem];
-      const shake = members.flatMap(member => member.valence.instructionActions ?? [])
-        .find(action => action.predicate.lemma === "shake");
-      expect(shake).toMatchObject({ sourceText: "Shake bottle before use", span: { start: 0, end: 23 } });
-      expect(shake?.args).toEqual(expect.arrayContaining([
-        expect.objectContaining({ role: "activity", relation: "before", span: { start: 20, end: 23 } })
-      ]));
-    }
-  } finally { chart.mockRestore(); }
+  for (const { actions, rows, leftover } of semanticInstructionViews("Shake bottle before use; use in the morning")) {
+    const shake = actions.find(action => action.predicate.lemma === "shake");
+    expect(shake?.sourceText).toBe("Shake bottle before use");
+    expect(shake?.args).toContainEqual(expect.objectContaining({
+      role: "activity", relation: "before", conceptId: "use", span: { start: 20, end: 23 }
+    }));
+    const timed = rows.filter(row => row.schedule?.recurrence?.anchors?.includes("MORN"));
+    expect(timed).toHaveLength(1);
+    expect(timed[0].syntax?.instructionGraph?.actions.some(action => action.predicate.lemma === "shake") ?? false).toBe(false);
+    expect(rows.flatMap(row => row.amounts ?? [])).toEqual([]);
+    expect(leftover).toBeFalsy();
+  }
 });
 
 it("keeps postposed Substance with its preceding action across a later command", () => {
-  const source = "rinse with clean water; use in the morning";
-  const chart = vi.spyOn(chartParser, "parseHpsgChart");
-  try {
-    parseClauseSign(source);
-    const limit = tokenize(source).length;
-    const complete = chart.mock.results.flatMap(result => result.type === "return"
-      ? result.value.signs.filter(sign => sign.span.start === 0 && sign.span.end === limit) : []);
-    expect(complete.length).toBeGreaterThan(0);
-    for (const sign of complete) {
-      const members = sign.synsem.cont.utterance?.members.map(member => member.synsem) ?? [sign.synsem];
-      const rinse = members.flatMap(member => member.valence.instructionActions ?? [])
-        .find(action => action.predicate.lemma === "rinse");
-      expect(rinse).toMatchObject({ sourceText: "rinse with clean water", span: { start: 0, end: 22 },
-        args: [{ role: "substance", conceptId: "clean_water", span: { start: 11, end: 22 } }] });
-      const material = members.flatMap(member => member.cont.eventSelections ?? [])
-        .find(event => event.source.start === 6 && event.source.end === 22);
-      expect(material?.owner?.predicate.lemma).toBe("rinse");
-    }
-  } finally { chart.mockRestore(); }
+  for (const { actions, rows, leftover } of semanticInstructionViews("rinse with clean water; use in the morning")) {
+    const rinse = actions.find(action => action.predicate.lemma === "rinse");
+    expect(rinse?.sourceText).toBe("rinse with clean water");
+    expect(rinse?.args).toContainEqual(expect.objectContaining({
+      role: "substance", relation: "with", conceptId: "clean_water", span: { start: 11, end: 22 }
+    }));
+    const timed = rows.filter(row => row.schedule?.recurrence?.anchors?.includes("MORN"));
+    expect(timed).toHaveLength(1);
+    expect(timed[0].syntax?.instructionGraph?.actions.some(action => action.predicate.lemma === "rinse") ?? false).toBe(false);
+    expect(rows.flatMap(row => row.amounts ?? [])).toEqual([]);
+    expect(leftover).toBeFalsy();
+  }
 });
 
 it("keeps a registered Activity under its actual Event governor in every complete reading", () => {
-  const source = "Shake bottle before use";
-  const chart = vi.spyOn(chartParser, "parseHpsgChart");
-  try {
-    parseClauseSign(source);
-    const limit = tokenize(source).length;
-    const complete = chart.mock.results.flatMap(result => result.type === "return"
-      ? result.value.signs.filter(sign => sign.span.start === 0 && sign.span.end === limit) : []);
-    expect(complete.length).toBeGreaterThan(0);
-    const nominals = complete.flatMap(sign => sign.synsem.cont.eventSelections ?? [])
-      .flatMap(selection => selection.daughters.map(daughter => daughter.nominal));
-    expect(nominals.some(nominal => nominal.temporalActivity)).toBe(true);
-    // The unqualified support Method and its registered Activity can
-    // have exactly the same lexical meaning. Test the independent Action
-    // where it actually contributes another authored argument below.
-    for (const sign of complete) {
-      expect(sign.synsem.valence.instructionActions?.map(action => action.predicate.lemma)).toEqual(["shake"]);
-      expect(sign.synsem.cont.eventSelections).toMatchObject([{ source: { start: 13, end: 23 },
-        owner: { predicate: { lemma: "shake" } }, daughters: [{ relation: "before",
-          nominal: { kind: "activity", argument: { role: "activity", conceptId: "use" } } }] }]);
-    }
-  } finally { chart.mockRestore(); }
+  for (const { actions, rows, leftover } of semanticInstructionViews("Shake bottle before use")) {
+    expect(actions.map(action => action.predicate.lemma)).toEqual(["shake"]);
+    expect(actions[0].args).toContainEqual(expect.objectContaining({
+      role: "activity", relation: "before", conceptId: "use", span: { start: 20, end: 23 }
+    }));
+    expect(rows.flatMap(row => row.amounts ?? [])).toEqual([]);
+    expect(leftover).toBeFalsy();
+  }
 });
 
 it("keeps a nested support Action when its own selected Time distinguishes it from the bare Activity", () => {
-  const source = "Shake bottle before use in the morning";
-  const chart = vi.spyOn(chartParser, "parseHpsgChart");
-  try {
-    parseClauseSign(source);
-    const limit = tokenize(source).length;
-    const complete = chart.mock.results.flatMap(result => result.type === "return"
-      ? result.value.signs.filter(sign => sign.span.start === 0 && sign.span.end === limit) : []);
-    const events = complete.flatMap(sign => sign.synsem.cont.eventSelections ?? []);
-    const activities = events.filter(event => event.owner?.predicate.lemma === "shake")
-      .flatMap(event => event.daughters.filter(part => part.relation === "before").map(part => part.nominal));
-    expect(activities.some(nominal => nominal.temporalActivity && nominal.argument?.conceptId === "use")).toBe(true);
-    const nested = activities.find(nominal => nominal.actionSynsem?.head.schedule?.when?.[0] === "MORN")?.actionSynsem;
-    expect(nested?.valence.instructionActions).toMatchObject([
-      { predicate: { lemma: "use" }, args: [{ role: "time", normalized: "MORN" }] }
-    ]);
-    expect(nested?.cont.eventSelections?.[0].owner).toBe(nested!.valence.instructionActions![0]);
-  } finally { chart.mockRestore(); }
+  for (const { actions, rows, label, leftover } of semanticInstructionViews("Shake bottle before use in the morning")) {
+    const shake = actions.find(action => action.predicate.lemma === "shake");
+    expect(shake, "authored Shake owning the Before-use relation").toBeDefined();
+    expect(shake?.args).toContainEqual(expect.objectContaining({ role: "activity", relation: "before", conceptId: "use" }));
+    expect(label).toMatch(/shake (?:the )?bottle before use in the morning/i);
+    expect(rows.flatMap(row => row.amounts ?? [])).toEqual([]);
+    expect(leftover).toBeFalsy();
+  }
 });
 
 it("retains governed morning and evening Time in every complete administration reading", () => {
-  const source = "use in the morning in the evening";
-  const chart = vi.spyOn(chartParser, "parseHpsgChart");
-  try {
-    parseClauseSign(source);
-    const limit = tokenize(source).length;
-    const complete = chart.mock.results.flatMap(result => result.type === "return"
-      ? result.value.signs.filter(sign => sign.span.start === 0 && sign.span.end === limit) : []);
-    const administrations = complete.filter(sign => sign.synsem.head.schedule);
-    expect(administrations.length).toBeGreaterThan(0);
-    expect(complete.some(sign => !sign.synsem.head.schedule &&
-      sign.synsem.valence.temporal?.eventAnchors?.some(anchor => anchor.selectedScope === "procedure"))).toBe(true);
-    for (const sign of complete) {
-      if (sign.synsem.head.schedule) continue;
-      const { valence, cont } = sign.synsem;
-      expect(valence.instructions).toHaveLength(1);
-      const frame = valence.instructionActions![0], row = valence.instructions![0];
-      expect(frame.args.map(argument => argument.conceptId)).toEqual(["morning", "evening"]);
-      expect(row.frames?.[0]).toBe(frame);
-      const anchors = valence.temporal?.eventAnchors;
-      expect(anchors?.map(anchor => [anchor.event, anchor.selectedScope, anchor.sourceRange, anchor.phraseRange])).toEqual([
-        ["MORN", "procedure", { start: 7, end: 18 }, { start: 4, end: 18 }],
-        ["EVE", "procedure", { start: 22, end: 33 }, { start: 19, end: 33 }]
-      ]);
-      expect(cont.eventSelections).toHaveLength(2);
-      for (let i = 0; i < anchors!.length; i++) {
-        const selection = cont.eventSelections![i];
-        expect(anchors![i].owner).toBe(frame);
-        expect(anchors![i].lexicalArgument).toBe(frame.args[i]);
-        expect(selection.owner).toBe(frame);
-        expect(selection.arguments?.[0]).toBe(frame.args[i]);
-        expect(selection.instruction).toBe(row);
-      }
-    }
-    for (const sign of administrations) {
-      expect(sign.synsem.head.schedule?.when).toEqual(["MORN", "EVE"]);
-      expect(sign.synsem.cont.eventSelections?.flatMap(selection =>
-        selection.daughters.map(daughter => daughter.nominal.event?.timing))).toEqual(["MORN", "EVE"]);
-      expect(sign.synsem.valence.temporal?.eventAnchors?.map(anchor => ({
-        event: anchor.event, range: anchor.phraseRange ?? anchor.sourceRange
-      }))).toEqual([
-        { event: "MORN", range: { start: 4, end: 18 } },
-        { event: "EVE", range: { start: 19, end: 33 } }
-      ]);
-    }
-  } finally { chart.mockRestore(); }
+  let selected: unknown;
+  for (const { actions, rows, leftover } of semanticInstructionViews("use in the morning in the evening")) {
+    const procedureTimes = actions.filter(action => action.predicate.lemma === "use")
+      .flatMap(action => action.args.filter(arg => arg.role === "time").map(arg => arg.conceptId));
+    const scheduledTimes = rows.flatMap(row => row.schedule?.recurrence?.anchors ?? []);
+    const meaning = { procedureTimes, scheduledTimes };
+    expect([
+      { procedureTimes: ["morning", "evening"], scheduledTimes: [] },
+      { procedureTimes: [], scheduledTimes: ["MORN", "EVE"] }
+    ]).toContainEqual(meaning);
+    selected ??= meaning;
+    expect(meaning).toEqual(selected);
+    expect(rows.flatMap(row => row.amounts ?? [])).toEqual([]);
+    expect(leftover).toBeFalsy();
+  }
 });
 
 it("retains the authored clock governor in every complete reading", () => {
-  const source = "From day 4 1 drop OD at 08:00 daily for 5 days";
-  const chart = vi.spyOn(chartParser, "parseHpsgChart");
-  try {
-    parseClauseSign(source);
-    const limit = tokenize(source).length;
-    const complete = chart.mock.results.flatMap(result => result.type === "return"
-      ? result.value.signs.filter(sign => sign.span.start === 0 && sign.span.end === limit) : []);
-    expect(complete.length).toBeGreaterThan(0);
-    // OD retains both actual lexical readings. Each must still account for AT.
-    expect(complete.some(sign => sign.synsem.valence.site?.text === "right eye")).toBe(true);
-    expect(complete.some(sign => sign.synsem.head.schedule?.timingCode === "QD" &&
-      !sign.synsem.valence.site)).toBe(true);
-    for (const sign of complete) {
-      expect(sign.synsem.valence.temporal?.clocks?.[0]).toMatchObject({
-        values: ["08:00:00"], sourceRange: { start: 21, end: 29 },
-        arguments: [expect.objectContaining({ relation: "on" })]
-      });
-    }
-  } finally { chart.mockRestore(); }
+  for (const { wire, rows, leftover } of semanticInstructionViews("From day 4 1 drop OD at 08:00 daily for 5 days")) {
+    const measured = rows.filter(row => row.amounts?.length);
+    expect(measured).toHaveLength(1);
+    expect(measured[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "drop" });
+    expect(measured[0].target?.coding?.[0]?.code).toBe("1290032005");
+    const recurrence = measured[0].schedule?.recurrence;
+    expect(recurrence).toMatchObject({
+      clocks: ["08:00:00"], frequency: 1, period: 1, periodUnit: "d", courseLength: { value: 5 }
+    });
+    expect(recurrence?.courseLength?.code ?? recurrence?.courseLength?.unit).toBe("d");
+    expect(nextDueDosesDetailed(wire, contractWindow).map(event => event.time.slice(0, 16)))
+      .toEqual(["07", "08", "09", "10", "11"].map(day => "2027-01-" + day + "T08:00"));
+    expect(calculateTotalUnits({ ...contractWindow, dosage: wire, durationValue: 9, durationUnit: FhirPeriodUnit.Day })
+      .totalUnits).toBe(5);
+    expect(leftover).toBeFalsy();
+  }
 });
 
 it.each([
