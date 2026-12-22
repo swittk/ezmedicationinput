@@ -22173,25 +22173,33 @@ function selectedDirectionalNominals(starts: LexicalBoundaries, at: number, end:
   while (coordinated.span.end < end) {
     const connector = sole(starts[coordinated.span.end], sign => sign.type === "event-coordinator-sign");
     const cue = connector?.synsem.cont.eventSyntax;
-    if (!connector || cue?.kind !== "connector") break;
-    if (coordination && coordination !== cue.coordination) return;
-    const nominal = sole(starts[connector.span.end], sign => sign.synsem.cont.eventSyntax?.kind === "nominal");
+    if (connector && cue?.kind !== "connector") return;
+    const nominal = sole(starts[connector?.span.end ?? coordinated.span.end], sign => sign.synsem.cont.eventSyntax?.kind === "nominal");
+    if (!connector && !nominal) break;
     const noun = nominal?.synsem.cont.eventSyntax;
     if (!nominal || noun?.kind === "nominal" && noun.nominal.kind === "qualified-meal") {
+      if (!connector) break;
       return coordinated === first ? { coordinated, selected, initial, reviewMarker: connector } : undefined;
     }
-    const tail = combine(connector, nominal);
+    const tail = connector ? combine(connector, nominal) : nominal;
     const full = tail && combine(coordinated, tail);
     const value = full?.synsem.cont.eventSelections?.[0], last = value?.daughters[selected.daughters.length];
-    if (!full || !value || value.representation !== "schedule" || value.daughters.length !== selected.daughters.length + 1 ||
-        !last?.nominal.event || !last.bare || last.relation !== initial.daughters[0].relation || !openEventDisplacement(value)) return;
+    // An adjacent nominal may itself satisfy the registered coordinated-meal
+    // equation. It does not supply an invented coordinator or a second head.
+    if (!connector && !full) break;
+    if (!full || !value || !value.coordination || coordination && coordination !== value.coordination ||
+        cue?.kind === "connector" && cue.coordination !== value.coordination ||
+        !connector && value.coordination !== "conjunction" || value.representation !== "schedule" || value.daughters.length !== selected.daughters.length + 1 ||
+        !last?.nominal.event || connector && !last.bare ||
+        noun?.kind !== "nominal" || selectedEventNominalOrigin(last.nominal) !== selectedEventNominalOrigin(noun.nominal) ||
+        last.relation !== initial.daughters[0].relation || !openEventDisplacement(value)) return;
     const known = last.timing ?? value.timing?.schedule.when?.[value.daughters.length - 1] ??
       value.timing?.schedule.eventAlternatives?.[value.daughters.length - 1]?.when?.[0];
     if (!known || positions.has(known)) return;
     positions.add(known);
     coordinated = full;
     selected = value;
-    coordination = cue.coordination;
+    coordination = value.coordination;
   }
   if (!coordination || selected.daughters.length < 2 || selected.coordination !== coordination) return;
   return { coordinated, selected, initial };
@@ -22355,6 +22363,43 @@ function measuredReviewedMealCadence(context: HpsgClauseContext, starts: Lexical
   return terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, full, terminal) : full;
 }
 
+/** Close the registered coordinated Event before attaching a following
+ * offset or a separately governed course to the measured medication. */
+function postposedMeasuredEventOperand(starts: LexicalBoundaries, at: number, stop: number,
+  combine: (left: HpsgSign, right: HpsgSign) => HpsgSign | undefined): HpsgSign | undefined {
+  const group = selectedDirectionalNominals(starts, at, stop, combine);
+  if (!group || group.reviewMarker || !group.selected.coordination || group.coordinated.span.end >= stop) return;
+  const qualifier = sole(starts[group.coordinated.span.end], sign => {
+    const actual = sign.synsem.cont.eventSyntax;
+    return actual?.kind === "measure" && sign.span.end <= stop && actual.quantity.next === sign.span.end &&
+      licensesTrailingEventOffset(actual.quantity) && eventOffsetMinutes(actual.quantity.value, actual.quantity.unit) !== undefined &&
+      (actual.quantity.minutes === undefined ? !!actual.quantity.ranged || !!actual.quantity.comparator :
+        group.selected.coordination === "conjunction" && !actual.quantity.bound && !actual.quantity.comparator && !actual.quantity.ranged);
+  });
+  const syntax = qualifier?.synsem.cont.eventSyntax;
+  if (!qualifier || syntax?.kind !== "measure") {
+    // An overt course governor owns its own quantity. It cannot also supply
+    // the shared Event offset, even when both have the same time unit.
+    const course = reviewedEventCourseAt(starts, group.coordinated.span.end, stop);
+    const bounds = course?.synsem.valence.temporal?.durations;
+    if (group.selected.coordination === "conjunction" && bounds?.length === 1 &&
+        bounds[0].kind === "duration" && bounds[0].relation === AdviceRelation.For &&
+        !bounds[0].selectedScope && !group.selected.timing?.schedule.offset) return group.coordinated;
+    return;
+  }
+  const event = combine(group.coordinated, qualifier);
+  const receipt = event?.synsem.cont.eventSelections?.[0];
+  if (!event || !receipt || receipt.owner || (syntax.quantity.minutes !== undefined ?
+      receipt.representation !== "schedule" || receipt.timing?.schedule.offset !== syntax.quantity.minutes ||
+        !equalStructuredValues(receipt.timing?.schedule.when, group.selected.timing?.schedule.when) :
+      !receipt.instruction || receipt.representation !== "instruction" || !!receipt.timing) ||
+      receipt.daughters.length !== group.selected.daughters.length ||
+      !receipt.daughters.every((member, index) =>
+        member.quantity === syntax.quantity && member.relation === group.selected.daughters[index].relation &&
+        selectedEventNominalOrigin(member.nominal) === selectedEventNominalOrigin(group.selected.daughters[index].nominal))) return;
+  return event;
+}
+
 /** A displacement belongs to the selected Event, not the medication's
  * course. The registered Event's original representation determines whether
  * the time is executable or provisional; a separate course may bind either. */
@@ -22372,31 +22417,13 @@ function closedMeasuredDirectionalEvent(context: HpsgClauseContext, starts: Lexi
   const at = cadence?.span.end ?? amount.span.end;
   const plan = orderedRightOperands(EVENT_CONSTITUENT_PHRASE_RULE, context, "port");
   const selected = cadence && selectedOffsetPairNominal(starts, at, stop, plan.combine);
-  let event = selected;
-  if (!event) {
-    const group = selectedDirectionalNominals(starts, at, stop, plan.combine);
-    if (!group || group.reviewMarker || group.selected.coordination !== "disjunction" ||
-        group.coordinated.span.end >= stop) return;
-    const qualifier = sole(starts[group.coordinated.span.end], sign => {
-      const actual = sign.synsem.cont.eventSyntax;
-      return actual?.kind === "measure" && sign.span.end <= stop && actual.quantity.next === sign.span.end &&
-        actual.quantity.minutes === undefined && (!!actual.quantity.ranged || !!actual.quantity.comparator) &&
-        licensesTrailingEventOffset(actual.quantity) && eventOffsetMinutes(actual.quantity.value, actual.quantity.unit) !== undefined;
-    });
-    const syntax = qualifier?.synsem.cont.eventSyntax;
-    if (!qualifier || syntax?.kind !== "measure") return;
-    event = plan.combine(group.coordinated, qualifier);
-    const receipt = event?.synsem.cont.eventSelections?.[0];
-    if (!event || !receipt?.instruction || receipt.representation !== "instruction" || receipt.owner || receipt.timing ||
-        receipt.daughters.length !== group.selected.daughters.length ||
-        !receipt.daughters.every((member, index) =>
-          member.quantity === syntax.quantity && member.relation === group.selected.daughters[index].relation &&
-          selectedEventNominalOrigin(member.nominal) === selectedEventNominalOrigin(group.selected.daughters[index].nominal))) return;
-  }
+  const event = selected ?? postposedMeasuredEventOperand(starts, at, stop, plan.combine);
+  if (!event) return;
   const receipt = event.synsem.cont.eventSelections?.[0];
   if (!receipt || receipt.owner || receipt.representation === "instruction" && (!receipt.instruction || receipt.timing) ||
-      receipt.representation !== "instruction" && (!selected || receipt.representation !== "schedule" ||
-        receipt.timing?.schedule.eventAlternatives?.length !== receipt.daughters.length)) return;
+      receipt.representation !== "instruction" && (receipt.representation !== "schedule" ||
+        (selected ? receipt.timing?.schedule.eventAlternatives?.length !== receipt.daughters.length :
+          receipt.timing?.schedule.when?.length !== receipt.daughters.length))) return;
   const owned = witnessedSentenceAmount(context, method, amount, selectedActionOrigin(owner), false);
   const binding = owned?.synsem.head.dose?.actionBinding;
   if (!owned || !binding || binding.administration || binding.preparation) return;
@@ -22413,7 +22440,9 @@ function closedMeasuredDirectionalEvent(context: HpsgClauseContext, starts: Lexi
       valence.instructionActions?.length !== 1 || selectedActionOrigin(valence.instructionActions[0]) !== selectedActionOrigin(owner) ||
       cadence && (schedule?.frequency !== cadence.synsem.head.schedule?.frequency ||
         schedule?.period !== cadence.synsem.head.schedule?.period || schedule?.periodUnit !== cadence.synsem.head.schedule?.periodUnit) ||
-      schedule?.when?.length || schedule?.timeOfDay?.length || schedule?.timingReference ||
+      schedule?.timeOfDay?.length || schedule?.timingReference ||
+      !equalStructuredValues(schedule?.when, receipt.timing?.schedule.when) ||
+      schedule?.offset !== receipt.timing?.schedule.offset ||
       !equalStructuredValues(schedule?.eventAlternatives, alternatives) ||
       !cont.eventSelections?.some(e => e.source === receipt.source && e.daughters === receipt.daughters &&
         e.representation === receipt.representation && e.instruction?.text === receipt.instruction?.text) ||

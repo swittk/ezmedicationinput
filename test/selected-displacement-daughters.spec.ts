@@ -110,3 +110,57 @@ describe("An original displacement pair selects its complete Event nominal", () 
     }
   });
 });
+
+describe("The same measured dose owns a governed list of meal positions", () => {
+  const thai = "รับประทาน 2 เม็ดก่อนอาหารเช้า กลางวัน และเย็น", en = "Take 2 tablets before breakfast lunch and dinner";
+  const at = { ...q, limit: 3, durationValue: 1, eventClock: { ACM: "07:30", ACD: "12:00", ACV: "18:30" } };
+  it.each([thai + " 30 นาที", en + " 30 minutes"])("retains the dose and shifts all three actual meals: %s", text => {
+    for (const v of views(text)) {
+      const c = importCanonicalCourse(v), rows = c.stages.flatMap(s => s.administrations);
+      expect(c.instruction).toBe(text);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+      expect(rows[0].schedule?.recurrence).toMatchObject({ anchors: ["ACM", "ACD", "ACV"], offset: 30 });
+      expect(nextDueDoses(v, at).map(t => t.slice(11, 16))).toEqual(["07:00", "11:30", "18:00"]);
+      expect(calculateTotalUnits({ dosage: v, ...at })).toMatchObject({ totalUnits: 6, unit: "tab" });
+    }
+  });
+
+  it.each([thai + " 30 ถึง 45 นาที", en + " 30 to 45 minutes"])("does not execute three unshifted doses for a range: %s", text => {
+    for (const v of views(text)) {
+      const c = importCanonicalCourse(v), rows = c.stages.flatMap(s => s.administrations);
+      expect(c.instruction).toBe(text);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+      expect(rows[0].schedule?.recurrence?.anchors?.length ?? 0).toBe(0);
+      expect(rows[0].choice).toBeUndefined();
+      expect(formatSig(v, "long", { locale: "en", realizationMode: "normalized" })).toContain("45");
+      expect(nextDueDoses(v, at)).toEqual([]);
+      expect(() => calculateTotalUnits({ dosage: v, ...at })).toThrow();
+    }
+  });
+
+  it.each([thai + " เป็นเวลา 30 นาที", en + " for 30 minutes"])("retains an explicitly governed treatment duration, not an offset: %s", text => {
+    for (const v of views(text)) {
+      const row = importCanonicalCourse(v).stages[0].administrations[0];
+      expect(row.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+      expect(duration(row.schedule?.recurrence?.courseLength)).toEqual([30, "min"]);
+      expect(row.schedule?.recurrence?.offset).toBeUndefined();
+      expect(nextDueDoses(v, at)).toEqual([]);
+      expect(calculateTotalUnits({ dosage: v, ...at })).toMatchObject({ totalUnits: 0, unit: "tab" });
+    }
+  });
+
+  it.each([false, true])("keeps a separate independently timed capsule, first=%s", first => {
+    const tab = thai + " 30 ถึง 45 นาที", cap = "กิน 3 แคปซูล เวลา 22:30";
+    const text = (first ? [cap, tab] : [tab, cap]).join(". ") + ".";
+    for (const v of views(text)) {
+      const c = importCanonicalCourse(v), rows = c.stages.flatMap(s => s.administrations);
+      expect(c.instruction).toBe(text);
+      expect(rows.map(a => [a.amounts?.[0].quantity?.value, a.amounts?.[0].quantity?.unit]))
+        .toEqual(first ? [[3,"cap"], [2,"tab"]] : [[2,"tab"], [3,"cap"]]);
+      expect(nextDueDosesDetailed(v, at).map(d => [d.time.slice(11, 16),d.administration.amounts?.[0].quantity?.value]))
+        .toEqual([["22:30",3],["22:30",3],["22:30",3]]);
+    }
+  });
+});
