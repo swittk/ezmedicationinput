@@ -980,6 +980,36 @@ describe("Direct clock intervals and independent amounts", () => {
     }
   });
 
+  it("never executes a measured-looking operand of repeated independently signed weekday warnings", () => {
+    const source = "ถ้าเวียนศีรษะ ห้ามบดหรือรับประทาน 20 เม็ด วันละสองครั้ง วันจันทร์. " +
+      "ถ้าคลื่นไส้ ห้ามบดหรือรับประทาน 21 เม็ด วันละสองครั้ง วันอังคาร.";
+    expect(parseSig(source).meta.leftoverText).toBeUndefined();
+    for (const order of orders(source)) {
+      const rows = importCanonicalCourse(order).stages.reduce((all, stage) => all.concat(stage.administrations),
+        [] as ReturnType<typeof importCanonicalCourse>["stages"][number]["administrations"]);
+      expect(rows).toHaveLength(2);
+      for (let i = 0; i < rows.length; i++) {
+        expect(rows[i].amounts).toBeUndefined();
+        expect(rows[i].schedule?.recurrence).toBeUndefined();
+        const graph = rows[i].syntax?.instructionGraph;
+        expect(graph?.actions).toHaveLength(2);
+        for (const action of graph!.actions) {
+          expect(action.polarity).toBe("negate");
+          expect(action.args.some(arg => arg.normalized === "BID")).toBe(true);
+          expect(action.args.some(arg => arg.normalized === (i ? "tue" : "mon"))).toBe(true);
+          expect(action.args.some(arg => arg.normalized === (i ? "mon" : "tue"))).toBe(false);
+        }
+        expect(graph?.actions[1].args.find(arg => arg.quantity)?.quantity?.value).toBe(20 + i);
+        expect(graph?.relations).toMatchObject([{ kind: "if", toActionIndex: 0 }, { kind: "if", toActionIndex: 1 }]);
+      }
+      const options = { ...query, evaluateCondition: () => true };
+      expect(nextDueDoses(order, options)).toEqual([]);
+      expect(nextDueDosesDetailed(order, options)).toEqual([]);
+      expect(() => calculateTotalUnits({ ...options, dosage: order }))
+        .toThrow(expect.objectContaining({ code: "timing-required" }));
+    }
+  });
+
   it.each([
     "If dizzy, do not crush or take 2 tablets twice daily on Fridays. Take 1 tablet at noon.",
     "Take 1 tablet at noon. If dizzy, do not crush or take 2 tablets twice daily on Fridays."

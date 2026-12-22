@@ -18214,24 +18214,76 @@ function standaloneWithholdingCalendar(context: HpsgClauseContext, starts: Lexic
   return result;
 }
 
+function plainInstructionPrefix(sign: HpsgSign, from: number, to: number): boolean {
+  const { head, valence, cont, nonlocal } = sign.synsem, row = valence.instructions?.[0];
+  const evidence = row?.evidence?.[0], source = evidence?.spans[0];
+  return sign.type === "instruction-sign" && !sign.warnings?.length &&
+    valence.instructions?.length === 1 && row?.attachment === "administration" && !row.frames?.length && !row.coding &&
+    row.evidence?.length === 1 && evidence?.spans.length === 1 && !!source &&
+    source.start === from && source.end === to && !row.wordingIntent &&
+    onlyPresentFields(head, []) && onlyPresentFields(valence, ["instructions"]) &&
+    onlyPresentFields(cont, ["clauseKind"]) && onlyPresentFields(nonlocal ?? {}, []);
+}
+
+/** A bare prefix is not an Action on the other side of a hard boundary
+ * if the next local program has already consumed its exact source. */
+function ownsOpaqueTimedWarningPrefix(context: HpsgClauseContext, starts: LexicalBoundaries,
+  prefix: HpsgSign, qualifiedSignedPrograms: Map<number, GuardedSentenceSource<LocalSignedScope>>,
+  localSignedPlan: () => ReturnType<typeof orderedRightOperands<HpsgClauseContext>>): boolean {
+    const from = prefix.span.start + 1;
+    const boundary = sole(starts[prefix.span.start], sign => sign.span.end === from && terminalDelimiter(sign));
+    const begin = context.tokens[from]?.sourceStart, finish = prefix.tokens[prefix.tokens.length - 1]?.sourceEnd;
+    if (!boundary || begin === undefined || finish === undefined || !plainInstructionPrefix(prefix, begin, finish)) return false;
+    let scope = qualifiedSignedPrograms.get(from);
+    if (!scope) {
+      let end = prefix.span.end;
+      while (end < context.limit && !sole(starts[end], sign => sign.span.end === end + 1 && terminalDelimiter(sign))) end++;
+      scope = guardedSentenceSource(starts, from, end, (start, stop, marker, guard) => {
+        const local = localSignedSentence(context, starts, start, stop, localSignedPlan, marker, "unpositioned", guard);
+        return local && "qualified" in local && local.qualified ? local : undefined;
+      }, boundary);
+      if (!scope) return false;
+      qualifiedSignedPrograms.set(from, scope);
+    }
+    // This source only spells a prefix of the next already proved scope.
+    // It cannot provide a different typed owner, Amount, or Program link.
+    const receipt = "qualified" in scope.body && scope.body.qualified;
+    return !!receipt && receipt.selected.span.start === from && prefix.span.end <= receipt.selected.span.end;
+  }
+
 /** Entire independently authored Calendar warnings can use the same
  * original independent-scope receipt as other closed signed programs.
  * A bare Day or a measured sibling owns a different construction. */
 function groundedStandaloneWithholdingCalendars(context: HpsgClauseContext, starts: LexicalBoundaries,
   terminal: HpsgSign | undefined) {
-  const cuts = authoredSentenceDelimiters(context, starts, false, true);
-  if (!cuts?.length) return;
+  const qualified = new Map<number, GuardedSentenceSource<LocalSignedScope>>();
+  let adjacent: ReturnType<typeof orderedRightOperands<HpsgClauseContext>> | undefined;
+  const plan = () => adjacent ??= orderedRightOperands(UNIFY_ADJACENT, context, "port");
+  const cuts = authoredSentenceDelimiters(context, starts, false, true, false, undefined,
+    prefix => ownsOpaqueTimedWarningPrefix(context, starts, prefix, qualified, plan)) ?? [];
   const end = terminal?.span.start ?? context.limit;
   const groups: HpsgSign[] = [];
   let start = 0;
   for (let i = 0; i <= cuts.length; i++) {
     const edge = cuts[i], stop = edge?.span.start ?? end;
-    const local = standaloneWithholdingCalendar(context, starts, start, stop);
-    if (!local || !groundedSentenceRegion(context, starts, start, stop, true, true, true, true,
-        undefined, undefined, undefined, undefined, undefined, undefined, undefined,
-        { sign: local, boundHold: local.synsem.valence.instructionWithholding![0],
-          receives: selectedLocalConnectives(local) })) return;
-    groups.push(local);
+    const local = cuts.length ? standaloneWithholdingCalendar(context, starts, start, stop) : undefined;
+    if (local) {
+      if (!groundedSentenceRegion(context, starts, start, stop, true, true, true, true,
+          undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+          { sign: local, boundHold: local.synsem.valence.instructionWithholding![0],
+            receives: selectedLocalConnectives(local) })) return;
+      groups.push(local);
+    } else {
+      const existing = qualified.get(start);
+      const scope = existing?.to === stop ? existing : guardedSentenceSource(starts, start, stop, (from, to, marker, guard) => {
+        const selected = localSignedSentence(context, starts, from, to, plan, marker, "unpositioned", guard);
+        return selected && "qualified" in selected && selected.qualified?.weekdayOnly ? selected : undefined;
+      }, cuts[i - 1]);
+      const selected = scope && "qualified" in scope.body ? scope.body.qualified : undefined;
+      if (!selected?.weekdayOnly || selected.selected.span.start !== start || selected.selected.span.end !== stop ||
+          selected.selected.consumedTokenIndices.length !== stop - start) return;
+      groups.push(selected.selected);
+    }
     if (!edge) break;
     start = edge.span.end;
   }
@@ -21709,10 +21761,25 @@ function witnessedSignedDateSentence(context: HpsgClauseContext, starts: Lexical
 function witnessedGuardedTimedSignedSentence(context: HpsgClauseContext, starts: LexicalBoundaries,
   start: number, qualifierStart: number, end: number, guard: HpsgSign,
   proof: Pick<ClosedActionMembership, "members" | "separators" | "polarity">,
-  selected: ReturnType<typeof orderedRightOperands<HpsgClauseContext>>) {
-  if (guard.span.start !== end || proof.members.some(frame =>
+  selected: ReturnType<typeof orderedRightOperands<HpsgClauseContext>>, boundary?: HpsgSign) {
+  const fronted = guard.span.end <= start;
+  const measuredPeer = fronted && proof.members.length === 2 && proof.separators.length === 1 &&
+    proof.separators[0].coordination === "disjunction" && !proof.separators[0].implicit &&
+    !selectedActionDoseArgument(proof.members[0]) && selectedActionDoseArgument(proof.members[1]);
+  if (fronted ? !measuredPeer : guard.span.start !== end || proof.members.some(frame =>
       frame.predicate.semanticClass === "administration" || selectedActionDoseArgument(frame))) return;
-  let result: { body: HpsgSign; selected: HpsgSign } | undefined;
+  let predicate: HpsgSign | undefined = guard;
+  if (fronted && guard.span.end !== start) {
+    predicate = undefined;
+    for (const { sign } of selected(guard, starts[guard.span.end])) {
+      if (sign !== boundary || sign.span.end !== start) continue;
+      predicate = selected.combine(guard, sign);
+      break;
+    }
+  }
+  if (!predicate) return;
+  const selectedPredicate = predicate;
+  let result: { body: HpsgSign; selected: HpsgSign; weekdayOnly?: true } | undefined;
   function observe(body: HpsgSign | undefined, through: HpsgSign, day: HpsgSign) {
     const actions = body?.synsem.valence.instructionActions, edges = body?.synsem.valence.instructionCoordinations;
     if (!body || !actions || actions.length !== proof.members.length || edges?.length !== proof.separators.length ||
@@ -21735,20 +21802,32 @@ function witnessedGuardedTimedSignedSentence(context: HpsgClauseContext, starts:
           !selectedActionDescendsFrom(actions[i], edges[i].left) ||
           !selectedActionDescendsFrom(actions[i + 1], edges[i].right) ||
           !equalStructuredValues(edges[i].sourceRange, proof.separators[i].sourceRange)) return true;
-    const guarded = selected.combine(body, guard);
+    const guarded = fronted ? selected.combine(selectedPredicate, body) : selected.combine(body, selectedPredicate);
     const antecedent = guarded?.synsem.valence.instructionConditionAntecedents;
-    if (!guarded || guarded.warnings?.length || guarded.span.end !== guard.span.end ||
+    const guardedActions = guarded?.synsem.valence.instructionActions;
+    if (!guarded || guarded.warnings?.length || guarded.span.end !== (fronted ? end : guard.span.end) ||
         !closedScopedInstruction(guarded) || antecedent?.length !== 1 ||
         antecedent[0].frames.length !== actions.length ||
         antecedent[0].frames.some((frame, i) => !selectedActionDescendsFrom(frame, actions[i]))) return true;
+    if (fronted && (guardedActions?.length !== actions.length || guarded.synsem.head.dose ||
+        guarded.synsem.head.schedule || antecedent[0].predicate !== guard.synsem.valence.instructionCondition?.predicate ||
+        guardedActions.some((action, i) => !selectedActionDescendsFrom(action, actions[i]) ||
+          !equalStructuredValues(action.args, actions[i].args)))) return true;
     if (result && !equalSynsemMeaning(result.selected.synsem, guarded.synsem)) return false;
-    result ??= { body, selected: guarded };
+    result ??= { body, selected: guarded, weekdayOnly: fronted ? true : undefined };
     return true;
   }
   for (const { sign: cadence } of starts[qualifierStart] ?? []) {
     if (!cadence || cadence.span.end >= end || !signedLocalCadenceSource(context, cadence)) continue;
     const group = witnessedSignedSentenceHead(context, starts, start, end, proof, cadence, selected);
     if (!group) continue;
+    if (fronted) {
+      const day = sole(starts[cadence.span.end], sign => sign.span.end === end &&
+        sign.type === "schedule-sign" && !!sign.synsem.head.schedule?.dayOfWeek?.length &&
+        !sign.synsem.head.schedule?.timeOfDay?.length && !sign.synsem.head.schedule?.when?.length);
+      if (day && !observe(selected.combine(group, day), cadence, day)) return;
+      continue;
+    }
     function bind(operand: HpsgSign, interval: boolean) {
       const day = governedWeekdayOperand(context, starts, operand.span.end, end, UNIFY_ADJACENT);
       if (!day) return true;
@@ -21932,7 +22011,7 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
       const tail = signedSentenceTail(context, starts, cursor, end);
       if (!tail) {
         const qualified = guard && !pointHead && witnessedGuardedTimedSignedSentence(context, starts, start, cursor, end, guard,
-          proof, plan());
+          proof, plan(), boundary);
         return qualified ? { ...proof, tail: undefined, closed: qualified.body, timing: "cadence", qualified } as const : undefined;
       }
       const localDate = scope === "unpositioned" && !guard && !pointHead && !tail.event && tail.ending?.role === AdviceArgumentRole.Time
@@ -22749,16 +22828,6 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   const attachedAnnexes = new Map<HpsgSign, Annex>();
   const sharedInstructions = new Map<number, HpsgSign>();
   let eventOperands: ReturnType<typeof orderedRightOperands<HpsgClauseContext>> | undefined;
-  function plainInstructionPrefix(sign: HpsgSign, from: number, to: number): boolean {
-    const { head, valence, cont, nonlocal } = sign.synsem, row = valence.instructions?.[0];
-    const evidence = row?.evidence?.[0], source = evidence?.spans[0];
-    return sign.type === "instruction-sign" && !sign.warnings?.length &&
-      valence.instructions?.length === 1 && row?.attachment === "administration" && !row.frames?.length && !row.coding &&
-      row.evidence?.length === 1 && evidence?.spans.length === 1 && !!source &&
-      source.start === from && source.end === to && !row.wordingIntent &&
-      onlyPresentFields(head, []) && onlyPresentFields(valence, ["instructions"]) &&
-      onlyPresentFields(cont, ["clauseKind"]) && onlyPresentFields(nonlocal ?? {}, []);
-  }
   function ownsOpaqueRelationPrefix(prefix: HpsgSign): boolean {
     const start = prefix.span.start + 1, from = context.tokens[start]?.sourceStart, to = context.tokens[prefix.span.end - 1].sourceEnd;
     if (from === undefined || !plainInstructionPrefix(prefix, from, to)) return false;
@@ -22798,26 +22867,6 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     return true;
   }
   const qualifiedSignedPrograms = new Map<number, GuardedSentenceSource<LocalSignedScope>>();
-  function ownsOpaqueTimedWarningPrefix(prefix: HpsgSign): boolean {
-    const from = prefix.span.start + 1;
-    const boundary = sole(starts[prefix.span.start], sign => sign.span.end === from && terminalDelimiter(sign));
-    const begin = context.tokens[from]?.sourceStart, finish = prefix.tokens[prefix.tokens.length - 1]?.sourceEnd;
-    if (!boundary || begin === undefined || finish === undefined || !plainInstructionPrefix(prefix, begin, finish)) return false;
-    let scope = qualifiedSignedPrograms.get(from);
-    if (!scope) {
-      let end = prefix.span.end;
-      while (end < context.limit && !sole(starts[end], sign => sign.span.end === end + 1 && terminalDelimiter(sign))) end++;
-      scope = guardedSentenceSource(starts, from, end, (start, stop, marker, guard) => {
-        const local = localSignedSentence(context, starts, start, stop, localSignedPlan, marker, "unpositioned", guard);
-        return local && "qualified" in local && local.qualified ? local : undefined;
-      }, boundary);
-      if (!scope) return false;
-      qualifiedSignedPrograms.set(from, scope);
-    }
-    // This source only spells a prefix of the next already proved scope.
-    // It cannot provide a different typed owner, Amount, or Program link.
-    return scope.from === from && prefix.span.end <= scope.to;
-  }
   let cuts = authoredSentenceDelimiters(context, starts, false, true, (preceding, sequence, measured) => {
     // An independently headed Action can own a Time but no Amount. The
     // marker nominates a cut only; groundedSentenceRegion and ownsLocalEvent
@@ -22837,7 +22886,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     if (!annex) return false;
     attachedAnnexes.set(preceding, annex);
     return true;
-  }, undefined, prefix => ownsOpaqueRelationPrefix(prefix) || ownsOpaqueTimedWarningPrefix(prefix));
+  }, undefined, prefix => ownsOpaqueRelationPrefix(prefix) || ownsOpaqueTimedWarningPrefix(context, starts, prefix, qualifiedSignedPrograms, localSignedPlan));
   // A measured head alone does not establish the extent of a phase.
   // For a series of independently guarded doses, require the actual
   // predicate daughter at each Amount before proposing this product.
