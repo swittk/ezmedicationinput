@@ -29538,6 +29538,15 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   observeLexicalInventory(context, starts) {
     context.clinicalCache.frontedDirectiveAt = undefined;
     context.clinicalCache.governedMarkerRelation = undefined;
+    context.clinicalCache.afterOvertSequence = undefined;
+    if (context.clinicalCache.explicitPhaseSequence) {
+      for (const at of starts) for (const { sign } of at ?? []) {
+        const edge = sign?.synsem.cont.instructionRelationMarkers;
+        if (sign?.type !== "connector-sign" || sign.synsem.cont.coordinationMarker ||
+            edge?.length !== 1 || edge[0].kind !== AdviceRelation.Then || edge[0].implicit) continue;
+        (context.clinicalCache.afterOvertSequence ??= new Map()).set(sign.span.end, sign);
+      }
+    }
     certifyAuthoredText(context, starts);
     observeOcclusiveSources(context, starts);
   },
@@ -36202,6 +36211,23 @@ function adjacentMeasuredAction(sign: HpsgSign): AdviceFrame | undefined {
   return owner;
 }
 
+/** The Action's actual PRN reading closes before its enclosing phase takes
+ * the amount. The antecedent, if any, still belongs to the Utterance. */
+function localUnmeasuredApplicationNeed(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign) {
+  const link = context.clinicalCache.afterOvertSequence?.get(left.span.start);
+  if (!link || left.type !== "method-sign" || right.type !== "medication-guard-phrase") return;
+  const { head, valence, cont } = left.synsem, method = head.method;
+  const frame = valence.instructionActions?.[0], p = right.synsem.valence.instructionCondition;
+  if (!method?.applicationVerb || method.headClass !== "administration" || method.doseReference ||
+      method.productFormKey || head.dose || head.schedule || valence.site || valence.prn ||
+      valence.instructionActions?.length !== 1 || !frame || !selectedActionOwnsMethod(frame, method) ||
+      frame.polarity || frame.modality || frame.args.length || cont.utterance || !p?.predicate ||
+      !p.prnReading?.conditional || !p.prnReading.enabled || !p.prnReading.reasonText ||
+      p.alternative || p.restrictive || p.clinicalGuard ||
+      p.sourceStart !== right.tokens[0].sourceStart || p.sourceEnd !== right.tokens[right.tokens.length - 1].sourceEnd) return;
+  return { frame, p };
+}
+
 /** A complete local Event group and the following finite course belong to
  * the same explicitly measured Action. Fragmented scalar views can carry
  * the two Event positions but do not open the final duration receiver. */
@@ -36845,6 +36871,16 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
         return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
       if (selectedCourseEventDaughters(context, left, right))
         return registeredNativeDaughter(courseEventReceiver(right), context, left, right, acceptMother);
+      const applicationNeed = localUnmeasuredApplicationNeed(context, left, right);
+      if (applicationNeed) {
+        const selected = registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
+        const result = selected?.synsem, guard = result?.valence.instructionConditionAntecedents?.[0];
+        if (result && result.head.method === left.synsem.head.method && !result.head.dose && !result.head.schedule &&
+            result.valence.prn?.reasonText === applicationNeed.p.prnReading?.reasonText &&
+            guard && guard.predicate === applicationNeed.p.predicate && guard.frames.length === 1 &&
+            selectedActionOrigin(guard.frames[0]) === selectedActionOrigin(applicationNeed.frame))
+          return selected;
+      }
       const eventCourse = ownsAdjacentGroupedEventCourse(left, right);
       if (eventCourse) {
         const selected = registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);

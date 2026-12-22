@@ -157,6 +157,8 @@ export interface HpsgClauseContext extends HpsgChartContext {
     weekdayComplementReference?: true;
     /** Source ends immediately preceding a lexical overt Then daughter. */
     beforeOvertSequence?: Set<number>;
+    /** Original overt Then daughters indexed by the immediately following source position. */
+    afterOvertSequence?: Map<number, HpsgSign>;
     explicitConjunction?: true;
     /** Actual distributive Site daughters indexed by the adjacent Amount position. */
     distributionSites?: Map<number, HpsgSign[]>;
