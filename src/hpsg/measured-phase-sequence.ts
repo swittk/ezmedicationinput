@@ -930,6 +930,7 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
   // A measured governor can select one complete coordinated Event
   // list. The Event grammar owns the head, scalar displacement, nominal
   // ellipsis and every link; do not enumerate those views again as doses.
+  const eventCalendars = new WeakMap<PhaseExtent, HpsgSign>();
   const localEventProducts = new WeakMap<PhaseExtent, HpsgSign | false>();
   type Partners = ReturnType<typeof orderedRightOperands<HpsgClauseContext>>;
   const plans = new Map<Production, Partners>();
@@ -978,6 +979,12 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
       // daughters as well. Its Event choice still closes at its own edge;
       // the same native measured receiver selects the remaining daughters.
       let first = start, last = end;
+      const daysEnd = weekdayEnd(starts, part, start);
+      // A complete Calendar beside an Event is another daughter of the same
+      // measured head. The weekday list is not the beginning of a meal Event.
+      const calendar = adjacent && daysEnd > start && daysEnd < links[0].span.start
+        ? governedCalendar(adjacent, new Set(part.timings), start, daysEnd, true) : undefined;
+      if (calendar) first = daysEnd;
       const left = links[0].span.start, right = links[links.length - 1].span.end;
       for (const time of part.timings) {
         const schedule = time.synsem.head.schedule;
@@ -991,7 +998,10 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
       }
       if (first > start || last < end) {
         const selected = closedEventHeadList(first, last, links);
-        if (selected) return selected;
+        if (selected) {
+          if (calendar && first === daysEnd) eventCalendars.set(part, calendar);
+          return selected;
+        }
       }
     }
     return buildLocalEventProductAt(start, end);
@@ -1655,19 +1665,30 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
    * conjunctions join typed weekdays with or without a governor. A
    * connector selecting the next Amount stays outside the Calendar. */
   function governedCalendar(adjacent: Production, schedules: ReadonlySet<HpsgSign>,
-    start: number, end: number): HpsgSign | undefined {
+    start: number, end: number, adjacentDays = false): HpsgSign | undefined {
     // A full lexical selector already includes its introducing governor.
     // Keep it among the signed candidates. Rebuilding a shorter nominal
     // under the same governor would lose part of its source support.
-    let head: HpsgSign | undefined;
+    let head: HpsgSign | undefined, days: HpsgSign | undefined;
     for (const { sign } of starts[start] ?? []) {
-      if (sign?.span.end === end && schedules.has(sign) && calendarPosition(sign)) return;
+      if (sign?.span.end === end && schedules.has(sign) && calendarPosition(sign)) {
+        if (!adjacentDays || !referenceQualifier(sign) || days) return;
+        days = sign;
+      } else if (adjacentDays && sign && schedules.has(sign) && sign.span.end < end &&
+          referenceQualifier(sign) && sign.synsem.head.schedule?.dayOfWeek?.length === 1) {
+        if (days) return;
+        days = sign;
+      }
       if (!sign || !isCalendarGovernor(sign.synsem.cont.eventSyntax)) continue;
       if (head) return;
       head = sign;
     }
-    let days: HpsgSign | undefined, at = head?.span.end ?? start;
-    const nominalDays = head ? undefined : new Set<string>();
+    if (days?.span.end === end) return days;
+    // A lexical weekday (including its governor) may already be a complete
+    // first daughter. Only the registered join can license an adjacent day.
+    if (days) head = undefined;
+    let at = days?.span.end ?? head?.span.end ?? start;
+    const nominalDays = head ? undefined : new Set<string>(days?.synsem.head.schedule?.dayOfWeek);
     while (at < end) {
       let connector: HpsgSign | undefined;
       if (days) {
@@ -1677,8 +1698,8 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
           if (connector) return;
           connector = sign;
         }
-        if (!connector) return;
-        at = connector.span.end;
+        if (!connector && !adjacentDays) return;
+        if (connector) at = connector.span.end;
       }
       let day: HpsgSign | undefined;
       for (const { sign } of starts[at] ?? []) if (sign && schedules.has(sign) &&
@@ -2495,13 +2516,27 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
     return group;
   }
 
-  function closedReplacement(part: PhaseExtent, adjacent: Production): HpsgSign | undefined {
+  function closedReplacement(part: PhaseExtent, adjacent: Production, antecedent?: HpsgSign): HpsgSign | undefined {
     const selector = part.replacement, amount = part.amount;
     if (!selector || !amount || selector.span.end !== amount.span.start || part.alternatives ||
         part.indicated || part.exception || part.reference || part.sites.length || part.routes.length) return;
     const plan = partners(adjacent);
     const local = plan.combine(selector, amount);
     if (!local) return;
+    const target = selector.synsem.head.schedule?.when;
+    const prior = antecedent?.synsem, branches = prior?.head.schedule?.eventAlternatives;
+    // The changed Event can own a new Calendar of its own. Prove its
+    // selected anchor against the measured predecessor's actual options.
+    let selectedEvent = false;
+    const binding = prior?.head.dose?.actionBinding;
+    if (binding && !binding.preparation && target?.length === 1 && branches &&
+        prior.cont.eventSelections?.some(event => event.representation === "schedule" && event.owner &&
+          selectedActionOrigin(event.owner) === selectedActionOrigin(binding.administration ?? binding.frame) &&
+          event.timing?.schedule.eventAlternatives === branches)) {
+      let matches = 0;
+      for (const branch of branches) if ((branch.when?.indexOf(target[0]) ?? -1) >= 0) matches++;
+      selectedEvent = matches === 1;
+    }
     // A final explicit replacement need not author a new Course. It
     // still closes through its original selector+Amount production.
     if (!part.bounds.length && (local.span.end === part.end || starts[local.span.end]?.some(({ sign }) =>
@@ -2515,10 +2550,10 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
       let time = localEventProduct(part);
       // A selected target can carry its own cadence before the finite Course.
       // Only a complete original, contiguous temporal daughter can fill this gap.
-      if (!time && selectedClockChange && local.span.end < bound.span.start) {
+      if (!time && (selectedClockChange || selectedEvent) && local.span.end < bound.span.start) {
         for (const candidate of part.timings) {
           if (candidate.span.start !== local.span.end || candidate.span.end !== bound.span.start ||
-              !referenceQualifier(candidate)) continue;
+              !referenceQualifier(candidate) || !selectedClockChange && !candidate.synsem.head.schedule?.dayOfWeek?.length) continue;
           if (time && !equalStructuredValues(time.synsem, candidate.synsem)) return;
           time = candidate;
         }
@@ -2579,7 +2614,7 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
       }
       if (part.cadenceChange) { operands.push(part.cadenceChange); continue; }
       if (part.replacement) {
-        const change = part === tail && finalEventChange ? finalEventChange : closedReplacement(part, adjacent);
+        const change = part === tail && finalEventChange ? finalEventChange : closedReplacement(part, adjacent, operands[i - 1]);
         if (!change) return;
         operands.push(change);
         finalDelimiter = change.span.end === part.end ? undefined : starts[change.span.end]?.find(({ sign }) =>
@@ -2828,7 +2863,9 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
         }
         let next: HpsgSign | undefined, completeBound = false;
         if (member.span.end < calendarStop) {
-          const calendar = governedCalendar(adjacent, schedules, member.span.end, calendarStop);
+          const attached = eventCalendars.get(part);
+          const calendar = attached?.span.start === member.span.end && attached.span.end === calendarStop
+            ? attached : governedCalendar(adjacent, schedules, member.span.end, calendarStop);
           if (calendar) {
             next = registeredNativeDaughter(adjacent, context, member, calendar);
             if (!next || !ownsTime(calendar, next.synsem) ||
