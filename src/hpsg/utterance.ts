@@ -1,7 +1,7 @@
 import { parseClockParts } from "../civil-clock";
 import { HPSG_TYPE_SYSTEM } from "./type-system";
 import { literalPortKey } from "./port-key";
-import { closedOperand as closed, closedIndependentProcedure, closedLocalSiteQualifier, selectedElapsedCareSource, closedTimedCounselOperand, closedTimedReviewOnlyOperand, closedScope, closedScopeMarker, closedValence, closedWithholding } from "./operand-closure";
+import { closedOperand as closed, closedIndependentProcedure, closedLocalSiteQualifier, selectedElapsedCareOwner, selectedElapsedCareSource, closedTimedCounselOperand, closedTimedReviewOnlyOperand, closedScope, closedScopeMarker, closedValence, closedWithholding } from "./operand-closure";
 import { retainSiteNominalWording } from "./argument-presentation";
 import {
   preserveSelectedActionOrigin, selectedActionDescendsFrom, selectedActionOrigin, selectedActionPredecessor
@@ -19048,7 +19048,7 @@ function join(
   // An intrinsic Site duration remains on this care step even when an
   // implicit sentence link supplies its measured host.
   const ownCare = selectedElapsedCareSource(procedureOperand);
-  const elapsedSite = !condition && !!medication && (elapsedSiteProcedure(successor.synsem) || ownCare);
+  const elapsedSite = !condition && !!medication && (elapsedSiteProcedure(successor.synsem) || selectedElapsedCareOwner(successor.synsem));
   const localTimedAdvice = !condition && connective.kind === "independent" && connective.implicit &&
     (elapsedSite || closedLocalProcedureBody(procedureOperand, context));
   const independentAction = !condition && connective.kind === "independent" && connective.implicit &&

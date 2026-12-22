@@ -151,12 +151,18 @@ function ownsLocalClockLimits(sign: HpsgSign, owner: AdviceFrame): boolean {
   return true;
 }
 
-/** The same complete anatomical elapsed-care occurrence is carried
- * from original closure through ordinary links and public projection. */
+/** Original Site and cadence refer to the exact current Action.
+ * Outer punctuation may wrap that proof but cannot change its owner. */
+export function selectedElapsedCareOwner(synsem: HpsgSynsem): AdviceFrame | undefined {
+  const owner = synsem.valence.site?.actionOwner;
+  return owner && unmeasuredCleansingCadenceOwner(synsem, undefined, true) === owner ? owner : undefined;
+}
+
+/** Only its full original source may serve as a standalone operand. */
 export function selectedElapsedCareSource(sign: HpsgSign): AdviceFrame | undefined {
-  const owner = sign.synsem.valence.site?.actionOwner;
-  if (owner && unmeasuredCleansingCadenceOwner(sign.synsem, undefined, true) === owner &&
-      owner.span.start === sign.tokens[0].sourceStart && owner.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
+  const owner = selectedElapsedCareOwner(sign.synsem);
+  if (owner && owner.span.start === sign.tokens[0].sourceStart &&
+      owner.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
       sign.consumedTokenIndices.length === sign.span.end - sign.span.start && !sign.warnings?.length &&
       closedOperand(sign) && selectedDirectiveClosure(sign).closed) return owner;
 }
