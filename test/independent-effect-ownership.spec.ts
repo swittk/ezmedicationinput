@@ -105,3 +105,45 @@ it.each([
       frequencyDefaults: { 1: ["09:00"] } })).toEqual([]);
   }
 });
+
+it.each([
+  {
+    text: "Take 1 tablet at 07:00 for 3 days. Causes drowsiness if taken with alcohol. " +
+      "Take 2 tablets at 08:00 for 3 days. Use caution at 9 pm.",
+    locale: "en" as const, condition: "if taken with alcohol",
+    occurrence: "Causes drowsiness", following: "Use caution at 9 pm"
+  },
+  {
+    text: "รับประทาน 1 เม็ด เวลา 07:00 เป็นเวลา 3 วัน. หากรับประทานร่วมกับแอลกอฮอล์ ทำให้เกิดอาการง่วงซึม. " +
+      "รับประทาน 2 เม็ด เวลา 08:00 เป็นเวลา 3 วัน. ทำให้คลื่นไส้.",
+    locale: "th" as const, condition: "หากรับประทานร่วมกับแอลกอฮอล์",
+    occurrence: "ทำให้เกิดอาการง่วงซึม", following: "ทำให้คลื่นไส้"
+  }
+])("keeps an asserted Effect's own guard beside independent timed counsel: $locale", ({
+  text, locale, condition, occurrence, following
+}) => {
+  const parsed = parseSig(text, { locale }), r6 = fresh(parsed.fhirNext);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const input of [fresh(parsed.meta.canonical.course!), fresh(parsed.fhir), r6, fresh(toFhirR5Dosages(r6))]) {
+    const course = importCanonicalCourse(input);
+    const members = course.stages.flatMap(stage => stage.administrations);
+    expect(members.map(member => [member.amounts?.[0]?.quantity?.value, member.schedule?.recurrence?.clocks?.[0],
+      member.predicate, member.syntax?.instructionGraph?.actions.map(frame => frame.sourceText)]))
+      .toEqual([[1, "07:00:00", undefined, [occurrence]], [2, "08:00:00", undefined, [following]]]);
+    expect(members[0].syntax?.instructionGraph?.relations?.map(relation => [
+      relation.kind, relation.text, relation.toActionIndex
+    ])).toEqual([["if", condition, 0]]);
+    const advice = projectCanonicalCourse(course).fhir[0].additionalInstruction ?? [];
+    expect(advice.some(row => row.text?.includes(condition) && row.text.includes(occurrence))).toBe(true);
+    expect(advice.flatMap(row => row.coding?.map(coding => coding.code) ?? [])).not.toContain("418639000");
+    for (const enabled of [false, true]) {
+      const due = nextDueDosesDetailed(input, { from, orderedAt: from, timeZone: "UTC", limit: 8,
+        evaluateCondition: () => enabled });
+      expect(due.map(row => [row.time, row.administration.amounts?.[0]?.quantity?.value])).toEqual([
+        ["2027-01-01T07:00:00+00:00", 1], ["2027-01-01T08:00:00+00:00", 2],
+        ["2027-01-02T07:00:00+00:00", 1], ["2027-01-02T08:00:00+00:00", 2],
+        ["2027-01-03T07:00:00+00:00", 1], ["2027-01-03T08:00:00+00:00", 2]
+      ]);
+    }
+  }
+});
