@@ -92,7 +92,7 @@ import { selectClauseDurationValence, elapsedComplement, ownedUnmeasuredRuntime,
 import { eventTimingExpressionAt } from "../event-timing-expression";
 import { HpsgGrammar, lexicalSign, HpsgLexicalRule, HpsgNativePhraseRule, HpsgDaughterJoin, HpsgDaughterRelation, HpsgSign, HpsgSynsem, HpsgInstructionManner, HpsgTemporalValence, ProhibitionSlot } from "./signature";
 import { combineSignFeatureStructures, signFeatureStructure, synsemFeatureStructure } from "./feature-structure";
-import { governedCalendarArguments, nominalRepeatTarget, measuredIndication, measuredPendingWindow, selectsHoldCalendar, independentActionPayload, retainsPreposedAdministrationClock, durationProcedure, procedureRecurrence, selectsProcedureSiteArgument, independentNominalDirective, independentProcedureNominal, nativeMarkerSource, leadingIndependentActionSource, unificationDaughterPorts, qualifiesDaypartEvent, procedureOwnsScopedHead, selectedAdviceCadenceSource, combineSigns, selectedGovernedMaterialPair, detachedProcedureActivity, incompatibleProcedureSites, generalConstructionDaughter, selectedDirectiveClosure, selectedBareWithholdingTime, selectedSignedNominalCalendar, selectedNegativeNecessityCalendar, fixedCoordinationSource, measuredIndicationRelation, selectedCourseEndResult, selectedConditionPredicateSign, selectedWithholdingOccurrence } from "./unification";
+import { governedCalendarArguments, deferredMeasuredWindow, nominalRepeatTarget, measuredIndication, measuredPendingWindow, selectsHoldCalendar, independentActionPayload, retainsPreposedAdministrationClock, durationProcedure, procedureRecurrence, selectsProcedureSiteArgument, independentNominalDirective, independentProcedureNominal, nativeMarkerSource, leadingIndependentActionSource, unificationDaughterPorts, qualifiesDaypartEvent, procedureOwnsScopedHead, selectedAdviceCadenceSource, combineSigns, selectedGovernedMaterialPair, detachedProcedureActivity, incompatibleProcedureSites, generalConstructionDaughter, selectedDirectiveClosure, selectedBareWithholdingTime, selectedSignedNominalCalendar, selectedNegativeNecessityCalendar, fixedCoordinationSource, measuredIndicationRelation, selectedCourseEndResult, selectedConditionPredicateSign, selectedWithholdingOccurrence } from "./unification";
 import { selectHpsgConstruction, constructionDaughterJoin, generalEventOperandClosed, otherwiseConditionMarkerAt } from "./constructions";
 import {
   compactIntervalRule,
@@ -13550,6 +13550,139 @@ function frontedWarningDomains(context: HpsgClauseContext, starts: LexicalBounda
       }
     };
   }
+}
+
+/** A displaced Time is the result of its original Measure and its
+ * directional Clock, whether the signed recipient is single or grouped. */
+function visitMeasuredRelativeClockDaughters(context: HpsgClauseContext, starts: LexicalBoundaries,
+  at: number, end: number, visit: (sign: HpsgSign) => boolean): boolean {
+  for (const { sign: measure } of starts[at] ?? []) {
+    if (measure?.type !== "event-measure-sign") continue;
+    for (const { sign: clock } of starts[measure.span.end] ?? []) {
+      if (!clock || clock.span.end > end || !clock.synsem.head.schedule?.timeOfDay?.length) continue;
+      const scalar = scalarScopeConstraint(clock, context.options, context);
+      if (scalar?.kind !== "scalar-unification" || scalar.displacedClock !== "argument") continue;
+      const original = registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, measure, clock);
+      if (original && completeRelativeClockOperand(original) && visit(original)) return true;
+    }
+  }
+  return false;
+}
+
+/** The registered signed Time/Day and finding are one local warning.
+ * Closing that original constituent first prevents its complete unguarded
+ * prefix from displacing the actual predicate in the standing program. */
+function groundedMeasuredCalendarProhibitions(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  if (!starts.some(row => row?.some(({ sign }) => sign?.type === "medication-guard-phrase"))) return;
+  const adjacent = (left: HpsgSign, right: HpsgSign) =>
+    registeredNativeDaughter(UNIFY_ADJACENT, context, left, right);
+  function visitTime(at: number, visit: (sign: HpsgSign) => void) {
+    localScheduleDaughters(context, starts, at, context.limit, sign => { visit(sign); return false; });
+    visitMeasuredRelativeClockDaughters(context, starts, at, context.limit, sign => { visit(sign); return false; });
+  }
+  function local(start: number): HpsgSign | undefined {
+    const method = sole(starts[start], s => s.type === "method-sign" && s.synsem.head.method?.headClass === "administration");
+    const owner = method?.synsem.valence.instructionActions?.[0];
+    if (!method || !owner || owner.polarity || owner.modality) return;
+    const measure = selectedMeasure(starts, start, owner);
+    if (!measure) return;
+    let answer: HpsgSign | undefined, competing = false;
+    function receive(standing: HpsgSign, head: HpsgSign, warning: HpsgSign, finding: HpsgSign, marker?: HpsgSign) {
+      const origin = head.synsem.valence.instructionActions![0];
+      const selected = adjacent(warning, finding);
+      const frame = selected?.synsem.valence.instructionActions?.[0];
+      const scope = selected?.synsem.valence.instructionConditionAntecedents?.[0];
+      const original = selected?.synsem.cont.clinicalAdjunct?.conditionTarget;
+      if (!selected || !frame || !scope || !original?.dose || !original.excludedWeekdays?.length ||
+          !(original.clockLimit || original.timeOfDay?.length === 1) || original.members || original.condition ||
+          selected.synsem.head.dose || selected.synsem.head.method ||
+          selected.synsem.valence.instructionActions?.length !== 1 ||
+          selected.synsem.valence.instructionConditionAntecedents?.length !== 1 ||
+          selected.consumedTokenIndices.length !== finding.span.end - head.span.start ||
+          scope.targetStart !== frame.span.start || scope.targetEnd !== frame.span.end ||
+          selectedConditionPredicateSign(scope) !== finding ||
+          !selectedActionDescendsFrom(frame, origin)) return;
+      const marked = marker ? registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, marker, selected) : selected;
+      const result = marked && registeredNativeDaughter(UTTERANCE_RULE, context, standing, marked);
+      const member = result?.synsem.cont.utterance;
+      const final = member?.members[0]?.synsem, target = final?.cont.clinicalAdjunct?.conditionTarget;
+      const finalScope = final?.valence.instructionConditionAntecedents?.[0];
+      if (!result || member?.pending || member?.members.length !== 1 || member.links.length ||
+          result.span.start !== start || result.span.end !== finding.span.end ||
+          result.consumedTokenIndices.length !== finding.span.end - start ||
+          !final || final.head.dose !== standing.synsem.head.dose ||
+          !equalStructuredValues(final.head.schedule, standing.synsem.head.schedule) ||
+          !target?.condition || target.members ||
+          target.allocationUnresolved && !deferredMeasuredWindow(original, standing.synsem, frame) ||
+          !equalStructuredValues(target.excludedWeekdays, original.excludedWeekdays) ||
+          !equalStructuredValues(target.timeOfDay, original.timeOfDay) ||
+          !equalStructuredValues(target.clockLimit, original.clockLimit) ||
+          !equalStructuredValues(target.sourceActionRanges, original.sourceActionRanges) ||
+          !finalScope || selectedConditionPredicateSign(finalScope) !== finding ||
+          !final.valence.instructionActions?.some(actual =>
+            selectedActionDescendsFrom(actual, frame) && actual.polarity === AdvicePolarity.Negate)) return;
+      if (answer && !equalSynsemMeaning(answer.synsem, result.synsem)) competing = true;
+      else answer ??= result;
+    }
+    for (const { sign: cadence } of starts[measure.span.end] ?? []) {
+      if (!cadence || !completeCadence(cadence, starts)) continue;
+      const standing = witnessedStandingHead(context, starts, start, cadence.span.end);
+      const dose = standing?.synsem.head.dose;
+      if (!standing || !dose?.actionBinding || !dose.unit || dose.value === undefined ||
+          dose.range || dose.comparator || standing.synsem.head.schedule?.dayOfWeek?.length) continue;
+      const at = standing.span.end;
+      const marker = sole(starts[at], sign => terminalDelimiter(sign) && sign.span.end < context.limit);
+      for (const { sign: head } of starts[marker?.span.end ?? at] ?? []) {
+        const flags = head?.synsem.valence.instructionWithholding;
+        const action = head?.synsem.valence.instructionActions?.[0], target = flags?.[0]?.target.dose;
+        if (!head || head.type !== "instruction-sign" || !action || action.polarity !== AdvicePolarity.Negate ||
+            action.modality || flags?.length !== 1 || flags[0].requiresNegation || flags[0].adviceOnly ||
+            target?.value !== dose.value || target.unit !== dose.unit || target.range || target.comparator ||
+            head.synsem.valence.instructionActions?.length !== 1 || head.synsem.head.dose || head.warnings?.length) continue;
+        for (const { sign: ownCadence } of starts[head.span.end] ?? []) {
+          if (!ownCadence || !completeCadence(ownCadence, starts)) continue;
+          const initial = adjacent(head, ownCadence);
+          if (!initial) continue;
+          visitTime(initial.span.end, first => visitTime(first.span.end, second => {
+            const day = first.synsem.head.schedule?.dayOfWeek?.length ? first : second;
+            const time = day === first ? second : first;
+            if (!day.synsem.head.schedule?.dayOfWeek?.length || day.synsem.valence.temporal?.clocks?.length ||
+                time.synsem.head.schedule?.dayOfWeek?.length || time.synsem.valence.temporal?.clocks?.length !== 1) return;
+            const half = adjacent(initial, first);
+            const combined = adjacent(first, second);
+            for (const body of [half && adjacent(half, second), combined && adjacent(initial, combined)]) {
+              if (!body || body.span.end !== second.span.end || body.warnings?.length) continue;
+              for (const { sign: finding } of starts[body.span.end] ?? []) {
+                const guard = finding?.synsem.valence.instructionCondition;
+                if (finding?.type !== "medication-guard-phrase" || !guard?.clinicalCondition ||
+                    !guard.predicate || guard.alternative || guard.restrictive ||
+                    guard.sourceStart !== finding.tokens[0].sourceStart ||
+                    guard.sourceEnd !== finding.tokens[finding.tokens.length - 1].sourceEnd ||
+                    finding.span.end < context.limit && !starts[finding.span.end]?.some(({ sign }) =>
+                      sign && terminalDelimiter(sign))) continue;
+                receive(standing, head, body, finding, marker);
+              }
+            }
+          }));
+        }
+      }
+    }
+    return competing ? undefined : answer;
+  }
+  const programs: HpsgSign[] = [], boundaries: HpsgSign[] = [];
+  let start = 0, terminal: HpsgSign | undefined;
+  while (start < context.limit) {
+    const program = local(start);
+    if (!program) return;
+    programs.push(program);
+    if (program.span.end === context.limit) break;
+    const marker = sole(starts[program.span.end], sign => terminalDelimiter(sign));
+    if (!marker) return;
+    if (marker.span.end === context.limit) { terminal = marker; break; }
+    boundaries.push(marker);
+    start = marker.span.end;
+  }
+  return foldGroundedSentencePrograms(context, programs, boundaries, true, terminal);
 }
 
 /** A separately signed prohibition selects its own cadence and Clock.
@@ -27363,15 +27496,8 @@ function witnessedGuardedTimedSignedSentence(context: HpsgClauseContext, starts:
         const window = scalarScopeConstraint(time, context.options, context);
         if (window?.kind === "scalar-unification" && window.clockIntervalOperand && !bind(time, true)) return;
       }
-      if (time.type !== "event-measure-sign") continue;
-      for (const { sign: clock } of starts[time.span.end] ?? []) {
-        if (!clock || clock.span.end >= end || !clock.synsem.head.schedule?.timeOfDay?.length) continue;
-        const scalar = scalarScopeConstraint(clock, context.options, context);
-        if (scalar?.kind !== "scalar-unification" || scalar.displacedClock !== "argument") continue;
-        const event = registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, time, clock);
-        if (event && completeRelativeClockOperand(event) && !bind(event, false)) return;
-      }
     }
+    if (visitMeasuredRelativeClockDaughters(context, starts, cadence.span.end, end - 1, time => !bind(time, false))) return;
   }
   return result;
 }
@@ -32369,7 +32495,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     if (measured?.rankedPartition) return measured.product ?? measured;
     if (native) {
       if (!partial && starts[0]?.[0]?.sign?.synsem.head.method) {
-        const restricted = measuredProhibitions(context, starts);
+        const restricted = groundedMeasuredCalendarProhibitions(context, starts) ?? measuredProhibitions(context, starts);
         if (restricted) return restricted;
       }
       let singleton: HpsgSign | undefined;

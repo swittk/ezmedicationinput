@@ -1455,3 +1455,34 @@ describe("separately governed nonmedication warnings", () => {
     });
   }
 });
+
+it.each([
+  ["en", "Take 1 tablet daily. Do not take 1 tablet daily at 08:00 on Mondays if dizzy. " +
+    "Take 2 tablets daily. Do not take 2 tablets daily at 09:00 on Thursdays if dizzy."],
+  ["th", "รับประทาน 1 เม็ด วันละครั้ง ห้ามรับประทาน 1 เม็ด วันละครั้ง เวลา 08:00 น. ทุกวันจันทร์ หากเวียนศีรษะ. " +
+    "รับประทาน 2 เม็ด วันละครั้ง ห้ามรับประทาน 2 เม็ด วันละครั้ง ทุกวันพฤหัสบดี เวลา 09:00 น. หากเวียนศีรษะ."]
+] as const)("keeps separately authored weekday clock findings on their own measured order (%s)", (locale, source) => {
+  const result = parseSig(source, { locale });
+  expect(result.meta.leftoverText).toBeFalsy();
+  for (const input of [result.meta.canonical.course!, structuredClone(result.fhir), structuredClone(result.fhirNext),
+    structuredClone(toFhirR5Dosages(result.fhirNext))]) {
+    const rows = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(2);
+    expect(rows.map(row => row.amounts?.[0]?.quantity?.value)).toEqual([1, 2]);
+    expect(rows.map(row => row.conditionTarget)).toMatchObject([
+      { dose: { value: 1, unit: "tab" }, timeOfDay: ["08:00:00"], excludedWeekdays: ["mon"], condition: { kind: "not" } },
+      { dose: { value: 2, unit: "tab" }, timeOfDay: ["09:00:00"], excludedWeekdays: ["thu"], condition: { kind: "not" } }
+    ]);
+    for (const [clock, total, day] of [["08:00", 20, "04"], ["09:00", 19, "07"]] as const) {
+      const options = { ...timing, frequencyDefaults: { byFrequency: { "freq:1/d": [clock] } } };
+      const at = "2027-01-" + day + "T" + clock + ":00+00:00";
+      for (const cleared of [true, false]) {
+        const check = { ...options, evaluateCondition: (_: unknown, time: string) => {
+          expect(time).toBe(at);
+          return cleared;
+        } };
+        expect(calculateTotalUnits({ dosage: input, ...check, ...week }).totalUnits).toBe(cleared ? 21 : total);
+      }
+    }
+  }
+});
