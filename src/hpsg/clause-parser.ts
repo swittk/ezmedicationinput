@@ -16607,6 +16607,7 @@ function groundedSentenceBoundaries(
         continue;
       }
       const advice = groundedResultActivityProgram(context, starts, start, end) ?? measuredRecommendationMember(context, starts, start, end) ??
+        closedMeasuredDirectionalEvent(context, starts, start, end) ??
         measuredReviewedMealCadence(context, starts, start, end) ?? runtimeScopes?.get(start) ??
         (runtimeScopes && measuredRuntimeMember(context, starts, start, end, true));
       if (advice) {
@@ -22096,6 +22097,16 @@ function closeGroundedMeasuredAdvice(context: HpsgClauseContext, standing: HpsgS
   return joined;
 }
 
+/** The original directional head can govern both actual Measure daughters.
+ * Preserve the authored coordinator so the Event decides whether the whole
+ * is an executable choice or a single review-only instruction. */
+function sharedMeasuredEventHeads(first: HpsgSign, or: HpsgSign, last: HpsgSign, governor: HpsgSign,
+  combine: (left: HpsgSign, right: HpsgSign) => HpsgSign | undefined) {
+  const right = combine(last, governor);
+  const tail = right && combine(or, right);
+  return tail && combine(first, tail);
+}
+
 /** A registered review-only nominal cannot donate a shorter executable
  * Time. The original quantified heads select the full conjunctive noun. */
 function reviewedDirectionalOffsetChoice(starts: LexicalBoundaries,
@@ -22128,9 +22139,7 @@ function reviewedDirectionalOffsetChoice(starts: LexicalBoundaries,
   const or = sole(starts[list.quantity.next], sign => sign.synsem.cont.eventSyntax?.kind === "connector" &&
     sign.synsem.cont.eventSyntax.coordination === "disjunction" && sign.span.end === lastMeasure?.span.start);
   if (!governor || !bare || !firstMeasure || !lastMeasure || !or) return;
-  const last = combine(lastMeasure, governor);
-  const other = last && combine(or, last);
-  const heads = other && combine(firstMeasure, other);
+  const heads = sharedMeasuredEventHeads(firstMeasure, or, lastMeasure, governor, combine);
   const rest = combine(and, noun);
   const nouns = rest && combine(bare, rest);
   const event = heads && nouns && combine(heads, nouns);
@@ -22188,6 +22197,34 @@ function selectedDirectionalNominals(starts: LexicalBoundaries, at: number, end:
   return { coordinated, selected, initial };
 }
 
+/** An independent cadence does not separate the governed offsets from
+ * their nominal. Observe only one complete lexical reading for each operand
+ * and verify the original daughter identities in the completed Event. */
+function selectedOffsetPairNominal(starts: LexicalBoundaries, at: number, end: number,
+  combine: (left: HpsgSign, right: HpsgSign) => HpsgSign | undefined) {
+  const first = sole(starts[at], s => s.synsem.cont.eventSyntax?.kind === "measure");
+  const or = first && sole(starts[first.span.end], s => s.synsem.cont.eventSyntax?.kind === "connector" &&
+    s.synsem.cont.eventSyntax.coordination === "disjunction");
+  const last = or && sole(starts[or.span.end], s => s.synsem.cont.eventSyntax?.kind === "measure");
+  const governor = last && sole(starts[last.span.end], s => s.synsem.cont.eventSyntax?.kind === "head");
+  const noun = governor && sole(starts[governor.span.end], s => {
+    const syntax = s.synsem.cont.eventSyntax;
+    return syntax?.kind === "nominal" && (s.span.end === end || s.span.end < end && !!reviewedEventCourseAt(starts, s.span.end, end)) &&
+      (!!syntax.nominal.event || syntax.nominal.kind === "qualified-meal" &&
+        syntax.nominal.argument?.role === AdviceArgumentRole.MealState && !!syntax.nominal.argument.coding);
+  });
+  if (!first || !or || !last || !governor || !noun) return;
+  const head = sharedMeasuredEventHeads(first, or, last, governor, combine);
+  const event = head && combine(head, noun), selection = event?.synsem.cont.eventSelections?.[0];
+  const left = first.synsem.cont.eventSyntax, right = last.synsem.cont.eventSyntax, target = noun.synsem.cont.eventSyntax;
+  if (!event || left?.kind !== "measure" || right?.kind !== "measure" || target?.kind !== "nominal" ||
+      selection?.coordination !== "disjunction" || selection.daughters.length !== 2 ||
+      selection.daughters[0].quantity !== left.quantity || selection.daughters[1].quantity !== right.quantity ||
+      !selection.daughters.every(d => selectedEventNominalOrigin(d.nominal) === selectedEventNominalOrigin(target.nominal)) ||
+      event.warnings?.length) return;
+  return event;
+}
+
 /** Consume a fully witnessed measured Event product at its original
  * recipient. Each optional offset and each nominal still come from the
  * registered Event equation; no agenda release orders or timings are
@@ -22234,11 +22271,8 @@ function groundedDirectionalEventChoices(context: HpsgClauseContext, starts: Lex
   return root;
 }
 
-/** Append only an actual independent course bound to the complete Event-bearing medication. */
-function finishReviewedEventCourse(context: HpsgClauseContext, starts: LexicalBoundaries, local: HpsgSign, end: number) {
-  if (local.span.end === end) return local;
-  if (local.span.end > end) return;
-  const course = sole(starts[local.span.end], sign => {
+function reviewedEventCourseAt(starts: LexicalBoundaries, at: number, end: number) {
+  return sole(starts[at], sign => {
     const durations = sign.synsem.valence.temporal?.durations;
     const calendar = sign.synsem.head.schedule;
     return sign.type === "schedule-sign" && sign.span.end === end && durations?.length === 1 &&
@@ -22246,6 +22280,13 @@ function finishReviewedEventCourse(context: HpsgClauseContext, starts: LexicalBo
       durations[0].sourceRange.end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
       !!calendar?.duration && !!calendar.durationUnit && !sign.warnings?.length;
   });
+}
+
+/** Append only an actual independent course bound to the complete Event-bearing medication. */
+function finishReviewedEventCourse(context: HpsgClauseContext, starts: LexicalBoundaries, local: HpsgSign, end: number) {
+  if (local.span.end === end) return local;
+  if (local.span.end > end) return;
+  const course = reviewedEventCourseAt(starts, local.span.end, end);
   const result = course && registeredNativeDaughter(UNIFY_ADJACENT, context, local, course);
   if (!result || result.synsem.head.schedule?.duration !== course.synsem.head.schedule!.duration ||
       result.synsem.head.schedule?.durationUnit !== course.synsem.head.schedule!.durationUnit) return;
@@ -22314,10 +22355,10 @@ function measuredReviewedMealCadence(context: HpsgClauseContext, starts: Lexical
   return terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, full, terminal) : full;
 }
 
-/** A qualified displacement that cannot denote an exact Time is part
- * of the selected Event, not a short course. A separately authored
- * duration can still bind the same medication's provisional schedule. */
-function closedPostposedQualifiedEvent(context: HpsgClauseContext, starts: LexicalBoundaries,
+/** A displacement belongs to the selected Event, not the medication's
+ * course. The registered Event's original representation determines whether
+ * the time is executable or provisional; a separate course may bind either. */
+function closedMeasuredDirectionalEvent(context: HpsgClauseContext, starts: LexicalBoundaries,
   start: number, end: number): HpsgSign | undefined {
   const method = sole(starts[start], sign => sign.type === "method-sign" &&
     sign.synsem.head.method?.headClass === "administration");
@@ -22326,25 +22367,36 @@ function closedPostposedQualifiedEvent(context: HpsgClauseContext, starts: Lexic
   if (!owner || !method || !amount || owner.polarity || owner.modality || amount.span.end >= end) return;
   const cadence = sole(starts[amount.span.end], sign => sign.type === "schedule-sign" &&
     sign.span.end < end && completeCadence(sign, starts));
+  const terminal = end === context.limit && sole(starts[end - 1], s => s.span.end === end && terminalDelimiter(s));
+  const stop = terminal ? terminal.span.start : end;
   const at = cadence?.span.end ?? amount.span.end;
   const plan = orderedRightOperands(EVENT_CONSTITUENT_PHRASE_RULE, context, "port");
-  const group = selectedDirectionalNominals(starts, at, end, plan.combine);
-  if (!group || group.reviewMarker || group.selected.coordination !== "disjunction" ||
-      group.coordinated.span.end >= end) return;
-  const qualifier = sole(starts[group.coordinated.span.end], sign => {
-    const actual = sign.synsem.cont.eventSyntax;
-    return actual?.kind === "measure" && sign.span.end <= end && actual.quantity.next === sign.span.end &&
-      actual.quantity.minutes === undefined && (!!actual.quantity.ranged || !!actual.quantity.comparator) &&
-      licensesTrailingEventOffset(actual.quantity) && eventOffsetMinutes(actual.quantity.value, actual.quantity.unit) !== undefined;
-  });
-  const syntax = qualifier?.synsem.cont.eventSyntax;
-  if (!qualifier || syntax?.kind !== "measure") return;
-  const event = plan.combine(group.coordinated, qualifier), receipt = event?.synsem.cont.eventSelections?.[0];
-  if (!event || !receipt?.instruction || receipt.representation !== "instruction" || receipt.owner || receipt.timing ||
-      receipt.daughters.length !== group.selected.daughters.length ||
-      !receipt.daughters.every((member, index) =>
-        member.quantity === syntax.quantity && member.relation === group.selected.daughters[index].relation &&
-        selectedEventNominalOrigin(member.nominal) === selectedEventNominalOrigin(group.selected.daughters[index].nominal))) return;
+  const selected = cadence && selectedOffsetPairNominal(starts, at, stop, plan.combine);
+  let event = selected;
+  if (!event) {
+    const group = selectedDirectionalNominals(starts, at, stop, plan.combine);
+    if (!group || group.reviewMarker || group.selected.coordination !== "disjunction" ||
+        group.coordinated.span.end >= stop) return;
+    const qualifier = sole(starts[group.coordinated.span.end], sign => {
+      const actual = sign.synsem.cont.eventSyntax;
+      return actual?.kind === "measure" && sign.span.end <= stop && actual.quantity.next === sign.span.end &&
+        actual.quantity.minutes === undefined && (!!actual.quantity.ranged || !!actual.quantity.comparator) &&
+        licensesTrailingEventOffset(actual.quantity) && eventOffsetMinutes(actual.quantity.value, actual.quantity.unit) !== undefined;
+    });
+    const syntax = qualifier?.synsem.cont.eventSyntax;
+    if (!qualifier || syntax?.kind !== "measure") return;
+    event = plan.combine(group.coordinated, qualifier);
+    const receipt = event?.synsem.cont.eventSelections?.[0];
+    if (!event || !receipt?.instruction || receipt.representation !== "instruction" || receipt.owner || receipt.timing ||
+        receipt.daughters.length !== group.selected.daughters.length ||
+        !receipt.daughters.every((member, index) =>
+          member.quantity === syntax.quantity && member.relation === group.selected.daughters[index].relation &&
+          selectedEventNominalOrigin(member.nominal) === selectedEventNominalOrigin(group.selected.daughters[index].nominal))) return;
+  }
+  const receipt = event.synsem.cont.eventSelections?.[0];
+  if (!receipt || receipt.owner || receipt.representation === "instruction" && (!receipt.instruction || receipt.timing) ||
+      receipt.representation !== "instruction" && (!selected || receipt.representation !== "schedule" ||
+        receipt.timing?.schedule.eventAlternatives?.length !== receipt.daughters.length)) return;
   const owned = witnessedSentenceAmount(context, method, amount, selectedActionOrigin(owner), false);
   const binding = owned?.synsem.head.dose?.actionBinding;
   if (!owned || !binding || binding.administration || binding.preparation) return;
@@ -22352,17 +22404,21 @@ function closedPostposedQualifiedEvent(context: HpsgClauseContext, starts: Lexic
   const host = cadence ? combine(owned, cadence) : owned;
   const local = host && combine(host, event);
   if (!local) return;
-  const completed = finishReviewedEventCourse(context, starts, local, end);
+  const completed = finishReviewedEventCourse(context, starts, local, stop);
   if (!completed) return;
   const { head, valence, cont } = completed.synsem, schedule = head.schedule;
-  if (completed.span.start !== start || completed.span.end !== end || completed.consumedTokenIndices.length !== end - start ||
+  const alternatives = receipt.timing?.schedule.eventAlternatives;
+  if (completed.span.start !== start || completed.span.end !== stop || completed.consumedTokenIndices.length !== stop - start ||
       completed.warnings?.length || head.dose?.actionBinding?.argument !== binding.argument ||
       valence.instructionActions?.length !== 1 || selectedActionOrigin(valence.instructionActions[0]) !== selectedActionOrigin(owner) ||
-      schedule?.when?.length || schedule?.timeOfDay?.length || schedule?.eventAlternatives?.length ||
-      schedule?.timingReference || !cont.eventSelections?.some(e => e.source === receipt.source &&
-        e.daughters === receipt.daughters && e.representation === "instruction" && e.instruction?.text === receipt.instruction?.text) ||
+      cadence && (schedule?.frequency !== cadence.synsem.head.schedule?.frequency ||
+        schedule?.period !== cadence.synsem.head.schedule?.period || schedule?.periodUnit !== cadence.synsem.head.schedule?.periodUnit) ||
+      schedule?.when?.length || schedule?.timeOfDay?.length || schedule?.timingReference ||
+      !equalStructuredValues(schedule?.eventAlternatives, alternatives) ||
+      !cont.eventSelections?.some(e => e.source === receipt.source && e.daughters === receipt.daughters &&
+        e.representation === receipt.representation && e.instruction?.text === receipt.instruction?.text) ||
       !selectedDirectiveClosure(completed).closed) return;
-  return completed;
+  return terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, completed, terminal) : completed;
 }
 
 /** The original complete local review instruction can cross only an
@@ -22376,7 +22432,7 @@ function groundedPostposedQualifiedEvents(context: HpsgClauseContext, starts: Le
   let start = 0, terminal: HpsgSign | undefined;
   for (let i = 0; i <= (marks?.length ?? 0); i++) {
     const cut = marks?.[i], end = cut?.span.start ?? context.limit;
-    const part = start < end && (closedPostposedQualifiedEvent(context, starts, start, end) ??
+    const part = start < end && (closedMeasuredDirectionalEvent(context, starts, start, end) ??
       measuredReviewedMealCadence(context, starts, start, end));
     if (!part) return;
     parts.push(part);
