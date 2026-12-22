@@ -224,6 +224,9 @@ export interface ConstraintProducer {
   admits(left: HpsgSign, right: HpsgSign): boolean;
   port(sign: HpsgSign, left: boolean): object;
   needsNativeLeft?(right: HpsgSign): boolean;
+  /** Sign replay cannot cross the native payload publication boundary. */
+  realize(left: HpsgSign, right: HpsgSign, accept: HpsgMotherAcceptance,
+    pendingAccept?: { called: boolean }, order?: AgendaOrder): HpsgSign | undefined;
   realize(left: HpsgSign | Operand, right: HpsgSign | Operand, accept: HpsgMotherAcceptance,
     pendingAccept?: { called: boolean }, order?: AgendaOrder): HpsgSign | NativeUnificationSource | undefined;
 }
@@ -4523,6 +4526,15 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     let continueSource: ConstraintProducer["continues"];
     let deferSource: HpsgMotherAcceptance["deferMother"];
     const finish = () => finished ?? (finished = finishFamily());
+    function realize(left: HpsgSign, right: HpsgSign, accept: HpsgMotherAcceptance,
+      pending?: { called: boolean }, order?: AgendaOrder): HpsgSign | undefined;
+    function realize(left: HpsgSign | Operand, right: HpsgSign | Operand, accept: HpsgMotherAcceptance,
+      pending?: { called: boolean }, order?: AgendaOrder): HpsgSign | NativeUnificationSource | undefined;
+    function realize(left: HpsgSign | Operand, right: HpsgSign | Operand, accept: HpsgMotherAcceptance,
+      pending?: { called: boolean }, order?: AgendaOrder) {
+      finish();
+      return realizeSource(left, right, accept, pending, order);
+    }
     producer = {
       plan, rule: ruleIndex, ranking: production.ranking, output, publishOutput,
       currentSources: receivingQuery ? (node, partial) => producingSources(node, !!partial) : undefined,
@@ -4549,10 +4561,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       admits: (left, right) => delivery.admits(left, right),
       port: (sign, left) => delivery.port(sign, left),
       needsNativeLeft: production.needsNativeLeft ? right => production.needsNativeLeft!(right) : undefined,
-      realize(left, right, accept, pending, order) {
-        finish();
-        return realizeSource(left, right, accept, pending, order);
-      }
+      realize
     };
     for (const leaf of leaves) leaf.producer = producer;
     // Active daughter terms of this native family completely determine
@@ -5974,6 +5983,10 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       }
       return false;
     }
+    function derive(leftSource: HpsgSign, rightSource: HpsgSign, accept: HpsgMotherAcceptance,
+      pendingAccept?: { called: boolean }, order?: AgendaOrder): HpsgSign | undefined;
+    function derive(leftSource: HpsgSign | Operand, rightSource: HpsgSign | Operand, accept: HpsgMotherAcceptance,
+      pendingAccept?: { called: boolean }, order?: AgendaOrder): HpsgSign | NativeUnificationSource | undefined;
     function derive(leftSource: HpsgSign | Operand, rightSource: HpsgSign | Operand, accept: HpsgMotherAcceptance,
       pendingAccept?: { called: boolean }, order?: AgendaOrder): HpsgSign | NativeUnificationSource | undefined {
       const operation = binding?.nativePayload;
@@ -7160,8 +7173,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         if (existing !== undefined) return existing;
         const left = realize(plan.left!), right = realize(plan.right!);
         const allowed = left && right && canDeliver(plan, left, right);
-        const result = allowed && left && right && (plan.node.producer!.realize(left, right, nativeAcceptance) ?? false);
-        const sign = result && ("synsem" in result ? result : payloadSign(result, plan.node.producer!.plan.constraint!.nativePayload!));
+        const sign = allowed && left && right && (plan.node.producer!.realize(left, right, nativeAcceptance) ?? false);
         material.set(plan, sign);
         return sign;
       }
