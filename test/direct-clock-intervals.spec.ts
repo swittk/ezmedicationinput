@@ -806,11 +806,11 @@ describe("Direct clock intervals and independent amounts", () => {
   });
 
   it.each([
-    "Take 1 tablet at 9 pm. Do not take 1 tablet before 8 pm to 10 pm on Friday or take 2 tablets if dizzy.",
-    "Take 1 tablet at 9 pm. Do not take 1 tablet before 8 pm to 10 pm or take 2 tablets if dizzy.",
-    "รับประทาน 1 เม็ด เวลา 21:00 ห้ามรับประทาน 1 เม็ด ก่อน 20:00 ถึง 22:00 วันศุกร์ หรือรับประทาน 2 เม็ด ถ้าเวียนศีรษะ",
-    "รับประทาน 1 เม็ด เวลา 21:00 ห้ามรับประทาน 1 เม็ด ก่อน 20:00 ถึง 22:00 หรือรับประทาน 2 เม็ด ถ้าเวียนศีรษะ"
-  ])("keeps the unallocated interval with the guarded prohibition in %s", source => {
+    ["Take 1 tablet at 9 pm. Do not take 1 tablet before 8 pm to 10 pm on Friday or take 2 tablets if dizzy.", true],
+    ["Take 1 tablet at 9 pm. Do not take 1 tablet before 8 pm to 10 pm or take 2 tablets if dizzy.", false],
+    ["รับประทาน 1 เม็ด เวลา 21:00 ห้ามรับประทาน 1 เม็ด ก่อน 20:00 ถึง 22:00 วันศุกร์ หรือรับประทาน 2 เม็ด ถ้าเวียนศีรษะ", true],
+    ["รับประทาน 1 เม็ด เวลา 21:00 ห้ามรับประทาน 1 เม็ด ก่อน 20:00 ถึง 22:00 หรือรับประทาน 2 เม็ด ถ้าเวียนศีรษะ", false]
+  ] as const)("keeps the unallocated interval with the guarded prohibition in %s", (source, fridayOnly) => {
     for (const order of orders(source)) {
       const rows = importCanonicalCourse(order).stages[0].administrations;
       expect(rows).toHaveLength(1);
@@ -826,10 +826,17 @@ describe("Direct clock intervals and independent amounts", () => {
       });
       expect(nextDueDoses(order, options(false))).toEqual(["2027-01-04T21:00:00+00:00"]);
       expect(calculateTotalUnits({ ...options(false), dosage: order }).totalUnits).toBe(7);
+      if (fridayOnly) {
+        expect(row.conditionTarget?.excludedWeekdays).toEqual(["fri"]);
+        expect(row.conditionTarget?.members?.[0]?.excludedWeekdays).toEqual(["fri"]);
+        expect(row.conditionTarget?.members?.[1]?.excludedWeekdays).toBeUndefined();
+        expect(nextDueDoses(order, options(true))).toEqual(["2027-01-04T21:00:00+00:00"]);
+      }
+      const effective = fridayOnly ? { ...options(true), from: "2027-01-08T00:00:00Z" } : options(true);
       const error = expect.objectContaining({ code: "condition-allocation-unresolved" });
-      expect(() => nextDueDoses(order, options(true))).toThrowError(error);
-      expect(() => nextDueDosesDetailed(order, options(true))).toThrowError(error);
-      expect(() => calculateTotalUnits({ ...options(true), dosage: order })).toThrowError(error);
+      expect(() => nextDueDoses(order, effective)).toThrowError(error);
+      expect(() => nextDueDosesDetailed(order, effective)).toThrowError(error);
+      expect(() => calculateTotalUnits({ ...effective, dosage: order })).toThrowError(error);
     }
   });
 
