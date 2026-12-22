@@ -69,3 +69,33 @@ describe("bounded review advice about a generic medication", () => {
     }
   });
 });
+
+describe("normalized placement of a selected member-local warning", () => {
+  it.each([
+    ["Take 1 tablet at noon; Avoid medication for 2 days. Take 2 tablets daily at 16:00.",
+      [[1, "tab", 1], [2, "tab", 0]], [["12:00", 1], ["16:00", 2]], 6],
+    ["Insert 5 g vaginally at bedtime for 7 days. Avoid medication for 2 days. Take 1 tablet at noon. Avoid medication for 2 days.",
+      [[5, "g", 1], [1, "tab", 1]], [["12:00", 1], ["22:00", 5]], undefined],
+  ] as const)("keeps the original warning recipient through generated text: %s", (source, owners, due, supply) => {
+    function verify(dosage: ReturnType<typeof views>[number]) {
+      const members = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+      const selected = members.flatMap(member => (member.amounts ?? []).map(amount => [
+        amount.quantity?.value, amount.quantity?.unit,
+        member.syntax?.instructionGraph?.actions.filter(action => action.predicate.lemma === "avoid").length ?? 0,
+      ]));
+      expect(selected).toEqual(owners);
+      expect(nextDueDosesDetailed(dosage, query).map(v =>
+        [v.time.slice(11, 16), v.administration.amounts?.[0].quantity?.value])).toEqual(due);
+      const calculate = () => calculateTotalUnits({ ...query, dosage, durationValue: 2, durationUnit: FhirPeriodUnit.Day });
+      if (supply === undefined)
+        expect(calculate).toThrow(expect.objectContaining({ code: "incompatible-dose-units" }));
+      else expect(calculate()).toMatchObject({ totalUnits: supply, unit: "tab" });
+    }
+    for (const dosage of views(parseSig(source, { locale: "en" }))) {
+      verify(dosage);
+      const generated = parseSig(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" }), { locale: "en" });
+      expect(generated.meta.leftoverText).toBeUndefined();
+      for (const wire of views(generated)) verify(wire);
+    }
+  });
+});

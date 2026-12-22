@@ -2102,6 +2102,36 @@ export function formatCanonicalCourse(
   // active/rest cycle. The native renderer keeps attached directions and
   // explicit sequences local. Do not merge a graph argument with the pause.
   const deferAdvice = style === "long" && !customFormatter && options?.separator === undefined;
+  // An authored warning selected by just one verified member is not a
+  // stage-wide suffix. Deferring it would place it after a different dose
+  // in the normalized preview; shared occurrences still render only once.
+  const localWarnings = new Map<string, CanonicalAdministration | null>();
+  const authoredSource = oneOrCourse.provenance?.sourceTextAgreed === true ? oneOrCourse.instruction : undefined;
+  if (deferAdvice && authoredSource) for (const stage of oneOrCourse.stages) for (const member of stage.administrations) {
+    const graph = member.syntax?.instructionGraph;
+    if (!graph || graph.sourceText !== authoredSource) continue;
+    for (const action of graph.actions) {
+      const id = authoredWarningOccurrence(action);
+      if (id === undefined) continue;
+      const prior = localWarnings.get(id);
+      if (prior !== member)
+        localWarnings.set(id, prior === undefined && member.provenance?.sourceTextAgreed !== false ? member : null);
+    }
+  }
+  const retainsLocalWarningOrder = (member: CanonicalAdministration) => {
+    const graph = member.syntax?.instructionGraph, primary = graph?.primaryAdministrationSpan;
+    const head = graph?.primaryOwnership?.administrationActionIndex;
+    if (!primary || !graph?.actions.length || graph.opaqueSpans?.length) return false;
+    let warnings = 0;
+    for (let i = 0; i < graph.actions.length; i++) {
+      if (i === head) continue;
+      const action = graph.actions[i], id = authoredWarningOccurrence(action);
+      if (id === undefined || localWarnings.get(id) !== member || !action.span ||
+          action.span.start < primary.end || action.sourceText !== authoredSource?.slice(action.span.start, action.span.end)) return false;
+      warnings++;
+    }
+    return warnings > 0;
+  };
   const graph = pauseDays !== undefined && deferAdvice ? administration?.syntax?.instructionGraph : undefined;
   const cycleInstructions = graph?.relations?.some(link => link.administrationSource && link.implicit &&
     link.kind === AdviceRelation.Then && graph.actions[link.toActionIndex]) ? [] as string[] : undefined;
@@ -2253,8 +2283,9 @@ export function formatCanonicalCourse(
           // Action that could license moving it past a second administration.
           const localWording = postInstructions && sequence?.primaryAdministrationSpan &&
             !sequence.actions.length && sequence.opaqueSpans?.length;
+          const localWarning = postInstructions && !cycleInstructions && retainsLocalWarningOrder(component);
           let deferredDirections: { text?: string; current?: string; postInstructions?: string[] } | undefined =
-            postInstructions && !linked && !localWording ? { postInstructions } : component.text ? {} : undefined;
+            postInstructions && !linked && !localWording && !localWarning ? { postInstructions } : component.text ? {} : undefined;
           const expressions: string[] = [];
           if (hasOffsets && repeat) {
             const period = formatRecurrencePeriod(repeat, words);
@@ -2513,7 +2544,8 @@ export function formatCanonicalCourse(
         const patient = getPrimitiveTranslation(member.provenance?.data._patientInstruction as FhirR6PrimitiveElement | undefined,
           environment.locale) ?? member.patientInstruction;
         return Boolean(patient?.trim() && text.endsWith(patient.trim()) ||
-          beforeAuthoredSentence?.has(member) && /[.!?]$/u.test(text));
+          (beforeAuthoredSentence?.has(member) || postInstructions && !cycleInstructions && retainsLocalWarningOrder(member)) &&
+            /[.!?]$/u.test(text));
       } : undefined,
       deferAdvice ? member => {
         const graph = member.syntax?.instructionGraph;
