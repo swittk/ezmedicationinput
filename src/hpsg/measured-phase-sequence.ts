@@ -131,9 +131,9 @@ function clockPosition(sign: HpsgSign): boolean {
 }
 
 /** A fixed administered amount and the runtime selected by its lexical
- * constituent are one measured daughter, not a second Course. The reference
- * must follow its complete interval and still be selected by the phase rule. */
-function previouslyTimedQuantity(sign: HpsgSign, method: HpsgSign | undefined, starts: Lexicon) {
+ * constituent are one measured daughter, not a second Course. The phase
+ * rule must still close both the measured owner and its timing reference. */
+function measuredRuntimeSource(sign: HpsgSign, method: HpsgSign | undefined) {
   const dose = sign.synsem.head.dose, q = dose?.clinicalQuantity, runtime = q?.administrationDuration;
   const range = sign.synsem.head.schedule?.sourceRanges?.[0];
   if (method?.span.end !== sign.span.start || !runtime || !range || !q || !dose || sign.synsem.head.route ||
@@ -141,8 +141,7 @@ function previouslyTimedQuantity(sign: HpsgSign, method: HpsgSign | undefined, s
       q.status !== "resolved" || !q.projectedDose || dose.value !== q.projectedDose.value || dose.unit !== q.projectedDose.unit ||
       q.denominators.length !== 1 || q.denominators[0].dimension !== "time" || q.denominators[0].value !== runtime.value ||
       q.denominators[0].unit !== runtime.unit || runtime.comparator || q.rateNumerator || q.carrierVolume ||
-      range.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
-      !starts[sign.span.end]?.some(entry => entry.sign?.synsem.head.schedule?.timingReference === "previous")) return;
+      range.end !== sign.tokens[sign.tokens.length - 1].sourceEnd) return;
   return { range, runtime };
 }
 
@@ -340,7 +339,7 @@ function phaseExtent(starts: Lexicon, start: number, end: number, last: boolean,
       selectedTime && scalarOwner.args.indexOf(selectedTime) >= 0;
     if (sign.type === "dose-sign" && head.dose && (head.dose.unit || referencedAmount)) {
       if (head.dose.actionBinding?.preparation || head.dose.unresolvedAmount || head.dose.clinicalQuantity &&
-          (!last || !start || !previouslyTimedQuantity(sign, method, starts))) return;
+          !measuredRuntimeSource(sign, method)) return;
       const prior = amounts?.[amounts.length - 1] ?? amount;
       if (!prior) amount = sign;
       else if (prior.span.end === sign.span.end) {
@@ -363,7 +362,7 @@ function phaseExtent(starts: Lexicon, start: number, end: number, last: boolean,
         replacement && replacement !== sign && sign.span.end <= replacement.span.end) continue;
     if (schedule.duration !== undefined || schedule.boundsEnd || dated && schedule.boundsStart) {
       const owned = amount && i > amount.span.start && sign.span.end === amount.span.end &&
-        previouslyTimedQuantity(amount, method, starts);
+        measuredRuntimeSource(amount, method);
       // Do not treat the interior bare time measure of that exact lexical
       // runtime as a new end date. Other units or independent ranges remain.
       const range = schedule.sourceRanges[0], span = sign.synsem.valence.temporal?.durations?.[0];
@@ -990,8 +989,8 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
     const dose = part.amount.synsem.head.dose?.actionBinding;
     if (part.method) {
       const head = part.method.synsem.valence.instructionActions?.[0];
-      if (!dose || !head || dose.preparation ||
-          selectedActionOrigin(dose.frame) !== selectedActionOrigin(head)) return false;
+      if (!head || (dose ? dose.preparation || selectedActionOrigin(dose.frame) !== selectedActionOrigin(head) :
+          !measuredRuntimeSource(part.amount, part.method))) return false;
     } else if (!allowInherited || !part.start || dose || part.amount.span.start !== part.start ||
         !part.amount.synsem.head.dose?.unit || part.amount.synsem.head.dose.unresolvedAmount ||
         !part.bounds.length && !followsBoundedPhase || part.onset || part.modifier || part.allowance ||
@@ -3273,9 +3272,10 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
     (admitted === selected.synsem || domain.owns(selected)) ? selected : undefined;
   // A clinical runtime is not a generic scalar or an independent Course.
   // Only the complete registered pair may use this new local reading.
-  const timedQuantity = parts.find(part => part.amount?.synsem.head.dose?.clinicalQuantity);
-  if (timedQuantity && (!product || timedQuantity !== tail || !tail.reference || parts.length !== 2 ||
-      !parts[0].method || !parts[0].amount || !parts[0].bounds.length || parts[0].alternatives || parts[0].need)) return;
+  const timedQuantity = parts.some(part => !!part.amount?.synsem.head.dose?.clinicalQuantity);
+  if (timedQuantity && (!product || !tail.reference || !tail.amount?.synsem.head.dose?.clinicalQuantity ||
+      parts.length !== 2 || !parts[0].method || !parts[0].amount || !parts[0].bounds.length ||
+      parts[0].alternatives || parts[0].need)) return;
   if (!product && (single || cadenceChange || parts.some(p => p.amount && !p.amount.synsem.head.dose?.unit))) return;
   if (parts.some(part => part.terminalGuard || part.modifier) && !product) return;
   // A distinct typed predicate first requires a complete native proof.

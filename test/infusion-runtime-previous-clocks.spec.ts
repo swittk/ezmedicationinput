@@ -45,3 +45,24 @@ it("an explicitly changed clock outranks the original infusion clocks without co
     expect(calculateTotalUnits({ ...options, dosage }).totalUnits).toBe(440);
   }
 });
+
+const timedFirst = "Infuse 60 mL over 1 hour at 09:00 and 17:00 daily for 3 days";
+const nextDay = "infuse 40 mL over 30 minutes the next day at the same times";
+it.each([timedFirst, first])("inherits both clocks for one next day, not one infusion: %s", prior => {
+  for (const dosage of views(prior + ", then " + nextDay)) {
+    const rows = importCanonicalCourse(dosage).stages.map(s => s.administrations[0]);
+    expect(rows).toHaveLength(2);
+    expect(rows[0].amounts?.[0]?.quantity?.value).toBe(60);
+    expect(rows[1].schedule?.recurrence).toMatchObject({ clocks: ["09:00:00","17:00:00"],
+      courseLength: { value: 1 }, occurrenceDuration: 30, occurrenceDurationUnit: "min" });
+    expect(rows[1].schedule?.recurrence?.count).toBeUndefined();
+    expect(nextDueDosesDetailed(dosage, options).slice(-2).map(d => [d.time.slice(0,16),d.administration.amounts?.[0]?.quantity?.value]))
+      .toEqual([["2026-01-04T09:00",40],["2026-01-04T17:00",40]]);
+    expect(calculateTotalUnits({ ...options, dosage }).totalUnits).toBe(440);
+  }
+});
+
+it("refuses to infer a day or clocks when the earlier infusion has no authored end", () => {
+  for (const dosage of views(timedFirst.replace(" for 3 days", "") + ", then " + nextDay))
+    expect(() => calculateTotalUnits({ ...options, dosage })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+});
