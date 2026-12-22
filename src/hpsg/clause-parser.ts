@@ -288,7 +288,6 @@ function splitDistributionAction(context: HpsgClauseContext, action: AdviceFrame
   return nominal || !action.args.length && action.span.end === marker.tokens[0].sourceEnd;
 }
 
-const selectedPairedDoseHeads = new WeakSet<HpsgSign>();
 
 /** A lexical distribution suffix closes a paired Site and its adjacent
  * discrete Amount. Keep every constituent as a daughter, including the
@@ -40668,6 +40667,26 @@ function ownsAdjacentMeasuredNominal(left: HpsgSign, right: HpsgSign): boolean {
     amount.span.start === right.tokens[0]?.sourceStart && amount.span.end === right.tokens[right.tokens.length - 1]?.sourceEnd;
 }
 
+/** One closed measured Action owns the selected distributive Site.
+ * A suffix attestation is evidence for the same receipt, not a
+ * requirement when the original Site already selected the allocation. */
+function selectedDistributiveAdministration(sign: HpsgSign): boolean {
+  const { head, valence, cont } = sign.synsem, site = valence.site, dose = head.dose;
+  const binding = dose?.actionBinding, owner = valence.instructionActions?.[0];
+  if (!site?.distributive || !site.administrationTargetCount || site.administrationTargetCount < 2 ||
+      !site.range || !head.method || head.method.headClass !== "administration" ||
+      !dose?.unit || dose.allocation !== "per-target" || !binding || binding.preparation ||
+      !owner || valence.instructionActions?.length !== 1 || owner.polarity || owner.modality ||
+      !site.actionOwner || !selectedActionDescendsFrom(owner, site.actionOwner) ||
+      !selectedActionDescendsFrom(owner, binding.frame) || !selectedActionOwnsMethod(owner, head.method) ||
+      valence.prn || valence.instructionCondition || cont.utterance || cont.guard ||
+      sign.consumedTokenIndices.length !== sign.span.end - sign.span.start ||
+      !selectedDirectiveClosure(sign).closed) return false;
+  return owner.args.includes(binding.argument) && owner.args.some(argument =>
+    argument.role === AdviceArgumentRole.Site && argument.administrationTargetCount === site.administrationTargetCount &&
+    equalStructuredValues(argument.span, site.range));
+}
+
 /** The existing opaque workflow Event remains on its actual measured
  * Action when the following anatomy or schedule arrives. The seed only
  * offers the original pair; the native producer decides that attachment. */
@@ -41234,11 +41253,8 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
         return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
       if (positionedCourseDaughters(context, left, right))
         return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
-      if (ownsAdjacentMeasuredNominal(left, right)) {
-        const selected = registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
-        if (selected && isSelectedPairedMeasuredNominal(right)) selectedPairedDoseHeads.add(selected);
-        return selected;
-      }
+      if (ownsAdjacentMeasuredNominal(left, right))
+        return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
       if (right.type === "event-complement-phrase" &&
           selectedRepeatedApplicationActivity(left.synsem, right.synsem, context.options,
             left.tokens[left.tokens.length - 1]?.sourceEnd, context.tokens))
@@ -41355,7 +41371,7 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
       const closesDistribution = left.span.start === 0 && !!left.synsem.head.dose &&
         left.synsem.valence.site?.distributive &&
         (right.type === "instruction-sign" || (right.span.end === context.limit ||
-          selectedPairedDoseHeads.has(left) && right.span.end + 1 === context.limit &&
+          right.span.end + 1 === context.limit && selectedDistributiveAdministration(left) &&
             isSentenceBoundaryChar(context.state.input, context.tokens[right.span.end].sourceStart)) &&
           (right.type === "schedule-sign" || right.type === "event-complement-phrase"));
       // The opening administration verb and the organ written onto it without
