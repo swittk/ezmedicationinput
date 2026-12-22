@@ -6161,6 +6161,16 @@ function independentProcedureRegimen(context: HpsgClauseContext, starts: Lexical
   if (edge && !left && selectedMeasuredAction(starts, edge)) {
     const prefix = selectedDirectiveDomains(context, starts, edge.span.start);
     if (prefix) left = selectedIndicatedProcedurePair(context, starts, prefix, edge.span.start);
+    if (!left && boundaries?.[0] === edge) {
+      // A closed standalone procedural Site stays outside the following
+      // medication's original restricted positions, even without a Need.
+      const local = closedLocalProcedurePrefix(context, starts, 0, edge.span.start);
+      const site = local?.synsem.valence.site, action = local?.synsem.valence.instructionActions?.[0];
+      if (local?.span.end === edge.span.start && local.consumedTokenIndices.length === edge.span.start &&
+          action?.args.length === 1 && site && selectsCompleteSite(action, site) &&
+          !local.synsem.head.dose && !local.synsem.head.schedule && !local.synsem.valence.prn &&
+          !local.synsem.cont.utterance && selectedDirectiveClosure(local).closed) left = local;
+    }
   }
   if (!edge) for (let at = 1; at < authored.cut; at++) {
     const candidate = sole(starts[at], sign => sign.type === "connector-sign" && implicitCoordinationDelimiter(sign));
