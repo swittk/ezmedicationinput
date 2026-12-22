@@ -4646,6 +4646,104 @@ function lexicalMeasuredRepeatHost(context: HpsgClauseContext, method: HpsgSign 
     return { dose, frame, method, amount, end: span.end };
 }
 
+/** The registered Repeat already owns a measured Amount, cadence and
+ * finite occurrence bound. Admit its own terminal cessation without
+ * making that advice an independent dose or forwarding the bound. */
+function closedCountedRepeatSequel(context: HpsgClauseContext, starts: LexicalBoundaries,
+  initialEnd: number, marker: HpsgSign, frame: AdviceFrame, extent: HpsgSign["span"]): HpsgSign | undefined {
+  const object = frame.args.length === 1 && frame.args[0];
+  const argument = object && object.role === AdviceArgumentRole.Object && object.span;
+  const nominal = argument && tokenSpanForSource(context, argument);
+  if (!nominal || nominal.end !== extent.end ||
+      !acceptsElidedRepeatDose(frameActionDefinition(frame, context.options))) return;
+  const head = sole(starts[extent.start], s => s.type === "instruction-sign" && s.span.end === nominal.start &&
+    s.synsem.valence.instructionActions?.length === 1 &&
+    selectedActionOrigin(s.synsem.valence.instructionActions[0]) === selectedActionOrigin(frame));
+  const amount = sole(starts[nominal.start], s => s.type === "dose-sign" && s.span.end === nominal.end);
+  const dose = amount?.synsem.head.dose;
+  if (!head || !amount || !dose?.unit || dose.defaulted || dose.unresolvedAmount || dose.actionBinding ||
+      amount.warnings?.length) return;
+  const bound = sole(starts[extent.end], s => {
+    const a = s.synsem.valence.temporal?.constraints;
+    const limit = s.synsem.head.schedule;
+    return s.type === "schedule-sign" && a?.length === 1 && !a[0].owner &&
+      (limit?.count !== undefined || limit?.countMax !== undefined || !!limit?.occurrenceCap);
+  });
+  if (!bound) return;
+  const separator = sole(starts[bound.span.end], implicitCoordinationDelimiter);
+  const interval = sole(starts[separator?.span.end ?? bound.span.end], s => s.type === "schedule-sign" &&
+    completeCadence(s, starts, true));
+  if (!interval) return;
+  const link = alignedSequenceLink(starts, interval.span.end) ?? sole(starts[interval.span.end], s =>
+    s.type === "connector-sign" && s.synsem.cont.coordinationMarker?.coordination === "conjunction" &&
+    !s.synsem.cont.coordinationMarker.implicit);
+  if (!link) return;
+  const stop = sole(starts[link.span.end], s => {
+    const as = s.synsem.valence.instructionActions;
+    const action = as?.length === 1 && as[0];
+    return s.type === "instruction-sign" && !!action && action.predicate.semanticClass === "stop" &&
+      !action.polarity && !action.modality && !action.args.length &&
+      action.span.end === s.tokens[s.tokens.length - 1].sourceEnd && selectedDirectiveClosure(s).closed;
+  });
+  if (!stop) return;
+  const end = context.limit;
+  const terminal = sole(starts[end - 1], terminalDelimiter);
+  const contentEnd = terminal?.span.start ?? end;
+  const U = (a?: HpsgSign, b?: HpsgSign) => a && b ? registeredNativeDaughter(UNIFY_ADJACENT, context, a, b) : undefined;
+  const T = (a?: HpsgSign, b?: HpsgSign) => a && b ? registeredNativeDaughter(UTTERANCE_RULE, context, a, b) : undefined;
+  let closure: HpsgSign | undefined = stop.span.end === contentEnd ? stop : undefined;
+  if (!closure) for (const { sign } of starts[stop.span.end] ?? []) {
+    const guard = sign?.synsem.valence.instructionCondition;
+    if (sign?.span.end !== contentEnd || guard?.relation !== AdviceRelation.If || !guard.predicate || guard.alternative) continue;
+    const selected = U(stop, sign);
+    if (!selected || selected.synsem.valence.instructionConditionAntecedents?.[0]?.predicate !== guard.predicate) continue;
+    if (closure && !equalSynsemMeaning(closure.synsem, selected.synsem)) return;
+    closure = selected;
+  }
+  if (!closure) return;
+  const initial = selectedImmediateMeasurement(context, starts, 0, initialEnd);
+  if (dose.unit !== initial?.synsem.head.dose?.unit) return;
+  const predicate = closure.synsem.valence.instructionConditionAntecedents?.[0]?.predicate;
+  const counted = U(bound, separator ? U(separator, interval) : interval);
+  const measured = U(amount, counted);
+  const local = U(head, measured);
+  const result = T(initial, T(marker, U(local, U(link, closure))));
+  const root = terminal ? T(result, terminal) : result;
+  const program = root?.synsem.cont.utterance;
+  if (!root || root.span.start || root.span.end !== end || root.consumedTokenIndices.length !== end ||
+      root.warnings?.length || program?.pending || program?.members.length !== 2 ||
+      program.links.length !== 1 || program.adjuncts?.length) return;
+  const [first, second] = program.members, boundary = program.links[0];
+  const origin = marker.synsem.cont.instructionRelationMarkers?.[0]?.sourceRange;
+  const s = second.synsem, rows = s.valence.instructionActions, course = s.head.schedule;
+  const rec = interval.synsem.head.schedule, cap = bound.synsem.head.schedule;
+  const owner = stop.synsem.valence.instructionActions![0];
+  const scopes = s.valence.instructionConditionAntecedents, relation = link.synsem.cont.instructionRelationMarkers?.[0];
+  const coordinated = link.synsem.cont.coordinationMarker;
+  const retainsActions = (a: AdviceFrame | undefined, b: AdviceFrame | undefined) =>
+    !!a && !!b && selectedActionOrigin(a) === selectedActionOrigin(frame) && selectedActionOrigin(b) === selectedActionOrigin(owner);
+  if (!initial || first.synsem.head.dose !== initial.synsem.head.dose ||
+      !equalStructuredValues(first.synsem.head.schedule, initial.synsem.head.schedule) ||
+      first.choice || second.choice || boundary.condition || boundary.kind !== "sequence" ||
+      !boundary.phaseBoundary || !origin || !equalStructuredValues(boundary.sourceRange, origin) ||
+      s.head.dose !== dose || rows?.length !== 2 || !retainsActions(rows[0], rows[1]) ||
+      !course || course.period !== rec?.period ||
+      course.periodUnit !== rec?.periodUnit || course.count !== cap?.count || course.countMax !== cap?.countMax ||
+      !equalStructuredValues(course.occurrenceCap, cap?.occurrenceCap) ||
+      s.valence.temporal?.constraints?.length !== 1 ||
+      s.valence.temporal.constraints[0].sourceRange !== bound.synsem.valence.temporal?.constraints?.[0].sourceRange ||
+      s.valence.temporal.recurrenceRanges?.length !== 1 ||
+      s.valence.temporal.recurrenceRanges[0] !== interval.synsem.valence.temporal?.recurrenceRanges?.[0] ||
+      (relation ? !s.cont.instructionRelations?.some(r => r.kind === relation.kind &&
+        equalStructuredValues(r.sourceRange, relation.sourceRange) && retainsActions(r.from.action, r.to.action)) :
+        !coordinated || !s.valence.instructionCoordinations?.some(r => r.coordination === coordinated.coordination &&
+        equalStructuredValues(r.sourceRange, coordinated.sourceRange) && retainsActions(r.left, r.right))) ||
+      s.valence.prn || s.cont.condition || s.cont.guard ||
+      (predicate ? scopes?.length !== 1 || scopes[0].predicate !== predicate || scopes[0].frames.length !== 1 ||
+        selectedActionOrigin(scopes[0].frames[0]) !== selectedActionOrigin(owner) : !!scopes?.length)) return;
+  return root;
+}
+
 function measuredRepeatDomains(context: HpsgClauseContext, starts: LexicalBoundaries, staged = false) {
   const measured = (at: number) => {
     const row = starts[at], method = row?.length === 1 ? row[0].sign : undefined;
@@ -4673,6 +4771,14 @@ function measuredRepeatDomains(context: HpsgClauseContext, starts: LexicalBounda
     (definition.acceptsAmount === false || definition.definesDose === false);
   const extent = tokenSpanForSource(context, repeat.span);
   if (!extent) return;
+  if (!staged && !local) {
+    const result = closedCountedRepeatSequel(context, starts, first.end, link, repeat, extent);
+    if (result) return {
+      closedReadings: [result],
+      admits: (a: number, b: number) => b <= first.end || a >= first.end || !a && b === context.limit,
+      owns: (candidate: HpsgSign) => candidate === result
+    };
+  }
   // An overt Amount and its own Site close the Repeat's two argument
   // slots. Only Method is shared. The incident marker selects that
   // measured head before its Site and independent interval attach.
