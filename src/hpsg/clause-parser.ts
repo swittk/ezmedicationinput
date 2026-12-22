@@ -92,7 +92,7 @@ import { selectClauseDurationValence, elapsedComplement, ownedUnmeasuredRuntime,
 import { eventTimingExpressionAt } from "../event-timing-expression";
 import { HpsgGrammar, lexicalSign, HpsgLexicalRule, HpsgNativePhraseRule, HpsgDaughterJoin, HpsgDaughterRelation, HpsgSign, HpsgSynsem, HpsgInstructionManner, HpsgTemporalValence, ProhibitionSlot } from "./signature";
 import { combineSignFeatureStructures, signFeatureStructure, synsemFeatureStructure } from "./feature-structure";
-import { governedCalendarArguments, nominalRepeatTarget, measuredIndication, measuredPendingWindow, selectsHoldCalendar, independentActionPayload, retainsPreposedAdministrationClock, durationProcedure, procedureRecurrence, selectsProcedureSiteArgument, independentNominalDirective, independentProcedureNominal, nativeMarkerSource, leadingIndependentActionSource, unificationDaughterPorts, qualifiesDaypartEvent, procedureOwnsScopedHead, selectedAdviceCadenceSource, combineSigns, selectedGovernedMaterialPair, detachedProcedureActivity, incompatibleProcedureSites, generalConstructionDaughter, selectedDirectiveClosure, selectedBareWithholdingTime, selectedSignedNominalCalendar, selectedNegativeNecessityCalendar, fixedCoordinationSource, measuredIndicationRelation, selectedCourseEndResult, selectedConditionPredicateSign } from "./unification";
+import { governedCalendarArguments, nominalRepeatTarget, measuredIndication, measuredPendingWindow, selectsHoldCalendar, independentActionPayload, retainsPreposedAdministrationClock, durationProcedure, procedureRecurrence, selectsProcedureSiteArgument, independentNominalDirective, independentProcedureNominal, nativeMarkerSource, leadingIndependentActionSource, unificationDaughterPorts, qualifiesDaypartEvent, procedureOwnsScopedHead, selectedAdviceCadenceSource, combineSigns, selectedGovernedMaterialPair, detachedProcedureActivity, incompatibleProcedureSites, generalConstructionDaughter, selectedDirectiveClosure, selectedBareWithholdingTime, selectedSignedNominalCalendar, selectedNegativeNecessityCalendar, fixedCoordinationSource, measuredIndicationRelation, selectedCourseEndResult, selectedConditionPredicateSign, selectedWithholdingOccurrence } from "./unification";
 import { selectHpsgConstruction, constructionDaughterJoin, generalEventOperandClosed, otherwiseConditionMarkerAt } from "./constructions";
 import {
   compactIntervalRule,
@@ -21621,6 +21621,15 @@ function attachSelectedCounsel(context: HpsgClauseContext, host: HpsgSign, edge:
     if (selected.current(source) !== target || source.polarity !== target.polarity ||
         source.modality !== target.modality || !equalStructuredValues(source.args, target.args)) return;
   }
+  for (const edge of advice.synsem.cont.instructionRelations ?? []) {
+    if (edge.implicit || !edge.from.action || !edge.to.action) continue;
+    const from = selected.current(edge.from.action);
+    const to = selected.current(edge.to.action);
+    if (!from || !to || !current.cont.instructionRelations?.some(actual =>
+      actual.kind === edge.kind && !actual.implicit && actual.sourceRange === edge.sourceRange &&
+      actual.from.action && selected.current(actual.from.action) === from &&
+      actual.to.action && selected.current(actual.to.action) === to)) return;
+  }
   const source = [...initial.valence.instructionConditionAntecedents ?? [], ...guarded ?? []];
   const retained = current.valence.instructionConditionAntecedents ?? [];
   if (source.length !== retained.length) return;
@@ -21629,6 +21638,7 @@ function attachSelectedCounsel(context: HpsgClauseContext, host: HpsgSign, edge:
     if (old.predicate !== next.predicate || old.sourceStart !== next.sourceStart || old.sourceEnd !== next.sourceEnd ||
         old.targetStart !== next.targetStart || old.targetEnd !== next.targetEnd || old.frames.length !== next.frames.length) return;
     for (let j = 0; j < old.frames.length; j++) {
+      if (old.frames[j] === next.frames[j]) continue;
       const frame = selected.current(old.frames[j]);
       if (!frame || frame !== selected.current(next.frames[j])) return;
     }
@@ -21682,6 +21692,75 @@ function selectedScopedEffect(starts: LexicalBoundaries, context: HpsgClauseCont
   return conflict ? undefined : selected;
 }
 
+/** A fully authored Hold→Follow-up belongs to its actual fronted
+ * predicate before either instruction can be handed to a standing dose. */
+function selectedScopedWithholdingSequence(starts: LexicalBoundaries, context: HpsgClauseContext, start: number, end: number) {
+  type Scope = NonNullable<HpsgSynsem["valence"]["instructionConditionAntecedents"]>[number];
+  let selected: { advice: HpsgSign; scope: Scope; predicate: HpsgSign } | undefined;
+  const unify = (left: HpsgSign, right: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, left, right);
+  function withoutRepeatedPreview(sign: HpsgSign): HpsgSynsem {
+    const synsem = sign.synsem, { valence } = synsem, actions = valence.instructionActions!;
+    const rows = valence.instructions, row = rows?.[0];
+    if (!row || rows?.length !== 1 || !onlyPresentFields(row, ["text", "frames"]) ||
+        row.frames?.length !== actions.length || row.text !== context.state.input.slice(
+          sign.tokens[0].sourceStart, sign.tokens[sign.tokens.length - 1].sourceEnd)) return synsem;
+    const current = selectedActionOccurrences(actions);
+    // A duplicate source preview is not a second predicate, instruction
+    // edge or Action. Compare only when each actual displayed Action agrees.
+    for (let i = 0; i < actions.length; i++)
+      if (current.current(row.frames[i]) !== actions[i]) return synsem;
+    return { ...synsem, valence: { ...valence, instructions: undefined } };
+  }
+  for (const { sign: guard } of starts[start] ?? []) {
+    const original = guard?.synsem.valence.instructionCondition;
+    if (!guard || guard.type !== "medication-guard-phrase" || guard.span.end >= end ||
+        original?.relation !== AdviceRelation.If || !original.clinicalCondition || original.alternative) continue;
+    const comma = sole(starts[guard.span.end], implicitCoordinationDelimiter);
+    const predicate = comma ? unify(guard, comma) : guard;
+    if (!predicate) continue;
+    for (const { sign: hold } of starts[predicate.span.end] ?? []) {
+      const valence = hold?.synsem.valence, source = valence?.instructionWithholding, action = valence?.instructionActions?.[0];
+      // The lexical daughter nominates a scope, not an equivalence to the
+      // separately materialized display Action. The original constructor binds it.
+      if (!hold || hold.type !== "instruction-sign" || !action || source?.length !== 1 ||
+          source[0].requiresNegation || source[0].adviceOnly || Object.keys(source[0].target).length ||
+          action.span.end !== hold.tokens[hold.tokens.length - 1].sourceEnd) continue;
+      const link = sole(starts[hold.span.end], sign => sign.type === "connector-sign" &&
+        sign.synsem.cont.instructionRelationMarkers?.length === 1 &&
+        sign.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then &&
+        !sign.synsem.cont.instructionRelationMarkers[0].implicit);
+      if (!link) continue;
+      for (const { sign: call } of starts[link.span.end] ?? []) {
+        const follow = call?.synsem.valence.instructionActions?.[0];
+        if (!call || call.type !== "instruction-sign" || call.span.end !== end ||
+            !follow || call.synsem.valence.instructionActions?.length !== 1 ||
+            !isFollowUpAction(follow) || follow.polarity || follow.modality || !selectedDirectiveClosure(call).closed) continue;
+        const body = joinMarkedProcedure(context, hold, link, call);
+        const advice = body && unify(predicate, body), result = advice?.synsem.valence;
+        const actions = result?.instructionActions, scope = result?.instructionConditionAntecedents?.[0];
+        const edge = advice?.synsem.cont.instructionRelations?.[0];
+        if (!advice || !scope || !edge || advice.span.end !== end ||
+            advice.consumedTokenIndices.length !== end - start || advice.warnings?.length ||
+            advice.synsem.head.dose || advice.synsem.head.schedule || result?.instructionConditionAntecedents?.length !== 1 ||
+            actions?.length !== 2 || scope.frames.length !== 2 || scope.predicate !== original.predicate ||
+            scope.targetStart !== actions[0].span.start || scope.targetEnd !== actions[1].span.end ||
+            !selectedActionDescendsFrom(actions[0], action) || !selectedActionDescendsFrom(actions[1], follow) ||
+            edge.kind !== AdviceRelation.Then || edge.implicit ||
+            edge.sourceRange !== link.synsem.cont.instructionRelationMarkers![0].sourceRange ||
+            edge.from.action !== actions[0] || edge.to.action !== actions[1]) continue;
+        const targets = selectedActionOccurrences(actions), withholding = source[0];
+        if (targets.current(scope.frames[1]) !== actions[1] ||
+            targets.current(scope.frames[0]) !== actions[0] &&
+            (scope.frames[0] !== withholding.frame && !selectedActionDescendsFrom(scope.frames[0], withholding.frame) ||
+             selectedWithholdingOccurrence(withholding, targets, false) !== actions[0])) continue;
+        if (selected && !equalSynsemMeaning(withoutRepeatedPreview(selected.advice), withoutRepeatedPreview(advice))) return;
+        selected ??= { advice, scope, predicate: guard };
+      }
+    }
+  }
+  return selected;
+}
+
 function closeMeasuredCounselTail(context: HpsgClauseContext, starts: LexicalBoundaries,
   host: HpsgSign, edge: HpsgSign, end: number): HpsgSign | undefined {
   let chosen: HpsgSign | undefined;
@@ -21697,10 +21776,11 @@ function closeMeasuredCounselTail(context: HpsgClauseContext, starts: LexicalBou
 function groundedMeasuredCounselPrograms(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const { limit } = context;
 
-  let witnessed = false;
+  let witnessed = false, withholding = false;
   let kinds: Map<HpsgSign, "effect" | "timed"> | undefined;
   for (const row of starts) for (const { sign } of row ?? []) {
     if (!sign) continue;
+    withholding ||= !!context.clinicalCache.explicitPhaseSequence && !!sign.synsem.valence.instructionWithholding?.length;
     if (closedTimedCounselOperand(sign)) { (kinds ??= new Map()).set(sign, "timed"); witnessed = true; continue; }
     const effect = closedEffectCounselOperand(sign, context);
     if (effect) {
@@ -21708,7 +21788,7 @@ function groundedMeasuredCounselPrograms(context: HpsgClauseContext, starts: Lex
       witnessed ||= !effect.modality;
     }
   }
-  if (!witnessed || !kinds) return;
+  if (!witnessed && !withholding) return;
   const operandsBySign = kinds;
   // A local counsel scope can have the original implicit hard marker
   // without being a separate overt phase. The registered attachment
@@ -21726,9 +21806,11 @@ function groundedMeasuredCounselPrograms(context: HpsgClauseContext, starts: Lex
     if (!internal || internal.span.start <= start || internal.span.end >= limit) return;
     const adviceEnd = boundary?.span.start ?? limit;
     const lexical = sole(starts[internal.span.end], candidate =>
-      candidate.span.end === adviceEnd && operandsBySign.has(candidate));
+      candidate.span.end === adviceEnd && !!operandsBySign?.has(candidate));
     const scopedEffect = lexical ? undefined : selectedScopedEffect(starts, context, internal.span.end, adviceEnd);
-    const advice = lexical ?? scopedEffect?.advice;
+    const ordered = !lexical && !scopedEffect && withholding ?
+      selectedScopedWithholdingSequence(starts, context, internal.span.end, adviceEnd) : undefined;
+    const advice = lexical ?? scopedEffect?.advice ?? ordered?.advice;
     if (!advice) return;
     const method = sole(starts[start], candidate => candidate.type === "method-sign");
     const frame = method?.synsem.valence.instructionActions?.[0];
@@ -21737,7 +21819,7 @@ function groundedMeasuredCounselPrograms(context: HpsgClauseContext, starts: Lex
     const measured = witnessedSentenceAmount(context, method, amount, selectedActionOrigin(frame), false);
     const standing = measured && completeLocalSchedule(context, starts, measured, internal.span.start);
     if (!standing?.synsem.head.schedule || !standing.synsem.head.dose) return;
-    const kind = lexical ? operandsBySign.get(lexical) : "effect";
+    const kind = lexical ? operandsBySign?.get(lexical) : ordered ? "ordered" : "effect";
     const tails: { marker: HpsgSign; end: number }[] = [];
     while (kind === "effect" && boundary && boundary.span.end < limit &&
         !selectedMeasuredAction(starts, boundary)) {
@@ -21748,7 +21830,7 @@ function groundedMeasuredCounselPrograms(context: HpsgClauseContext, starts: Lex
     const terminal = boundary?.span.end === limit ? boundary : undefined;
     pairs.push({ standing, frame, marker: internal, advice, start,
       end: terminal && !tails.length ? limit : adviceEnd, terminal,
-      opening: scopedEffect ?? (kind === "effect" ? "lexical-effect" : "marked"), tails });
+      opening: scopedEffect ?? ordered ?? (kind === "effect" ? "lexical-effect" : "marked"), tails });
     if (kind === "timed") sources.add(advice);
     if (!boundary || terminal) {
       if (at < marks.length) return;
@@ -21764,8 +21846,7 @@ function groundedMeasuredCounselPrograms(context: HpsgClauseContext, starts: Lex
     let actual: HpsgSign | undefined;
     if (typeof pair.opening === "object") {
       actual = attachSelectedCounsel(scoped, pair.standing, pair.marker, pair.advice);
-      const scopes = actual?.synsem.valence.instructionConditionAntecedents;
-      if (!actual || !scopes || scopes.indexOf(pair.opening.scope) < 0) return;
+      if (!actual) return;
       if (pair.terminal && !pair.tails.length)
         actual = registeredNativeDaughter(UTTERANCE_RULE, scoped, actual, pair.terminal);
     } else {
