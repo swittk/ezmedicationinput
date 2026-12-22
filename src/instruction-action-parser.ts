@@ -4118,6 +4118,13 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const terminalInterval = c.boundedDose?.end === objectEnd ? c.boundedDose.object : undefined;
   let object = terminalInterval ?? argumentFromParts(parts, argumentStart, objectEnd, input, undefined, options,
     c.definition.argumentParserConfig?.directObjectRole);
+  // A declared direct continuation may select a qualified medium without
+  // an article. Its complete registered nominal, if present, still wins.
+  if (object && unresolvedObjectArgument(object) && !hasAdviceArgumentFacts(object) && !c.amount &&
+      c.definition.continuationLicenses?.length && argumentStart < objectEnd) {
+    const material = modifiedMaterial(parts, argumentStart, objectEnd, input, options, c.definition);
+    if (material) object = { ...material, span: rangeFor(parts, argumentStart, objectEnd, offset) };
+  }
   // A complete registered nominal retains its whole span. A head licensing
   // an independent Duration can instead close an unresolved object before
   // that selected measure. Governed complements keep their own boundaries.
@@ -5381,7 +5388,8 @@ export function nativeDeclaredMaterial(argument: AdviceArgument | undefined): bo
 /** Resolve the two selected words as a modifier and its medium. A
  * supplied whole nominal or a wider unresolved description always wins. */
 function modifiedMaterial(
-  parts: Lexeme[], start: number, end: number, input: string, options?: ParseOptions
+  parts: Lexeme[], start: number, end: number, input: string, options?: ParseOptions,
+  governor?: ActionDefinition
 ): AdviceArgument | undefined {
   if (end !== start + 2) return undefined;
   const text = sourceFor(parts, start, end, input), locale = inferMedicationLocale(text);
@@ -5391,10 +5399,15 @@ function modifiedMaterial(
   const word = parts[before ? start : end - 1], head = parts[before ? end - 1 : start];
   const modifier = resolveMedicationInstructionAction(word.original, options) ??
     resolveMedicationInstructionAction(key(word), options);
-  if (!modifier?.materialModifier) return undefined;
+  if (!modifier || (governor ? !governor.continuationLicenses?.length : !modifier.materialModifier)) return;
   const nominal = directNominalArgument(key(head), head.original, options) ??
     resolveAdviceNominalArgument(key(head), head.original);
-  if (!nominal || nominal.role !== AdviceArgumentRole.Substance && !nativeDeclaredMaterial(nominal)) return undefined;
+  if (!nominal || nominal.role !== AdviceArgumentRole.Substance && !nativeDeclaredMaterial(nominal)) return;
+  const concept = nominal.conceptId;
+  if (governor && (!before || !concept ||
+      !governor.continuationLicenses?.some(license => license.candidateAction === modifier.code &&
+        !license.previousKinds?.length && !license.previousConcepts?.length &&
+        (license.nextConcepts?.indexOf(concept) ?? -1) >= 0))) return;
   const labels = { en: modifier.display, ...modifier.i18n };
   if (!nominal.i18n) return undefined;
   // The registered modifier and typed medium license the construction.
@@ -7951,6 +7964,14 @@ function actionCandidateIsNominalComplement(
           ACTION_SEQUENCE_MARKERS.has(token) || coordinationConnectorKind(token) !== "unknown") break;
     }
   }
+  // The registered owner can select the whole direct Substance, without
+  // excluding the same surface word's independently authored Action.
+  if (input !== undefined && governor?.continuationLicenses?.length && index === argumentStart &&
+      candidateEnd === index + 1 && candidateEnd < end && parts[candidateEnd].kind === LexKind.Word &&
+      !actionAtDirectiveBoundary(parts, candidateEnd) &&
+      (candidateEnd + 1 === end || isPunctuation(key(parts[candidateEnd + 1])) ||
+        actionArgumentRelation(key(parts[candidateEnd + 1]))) &&
+      modifiedMaterial(parts, index, candidateEnd + 1, input, options, governor)) return true;
   // The direct nominal's article needs a head. A word that also names
   // a procedure can fill this slot before a boundary or a governed
   // relation. A fresh directive or a head taking its own amount cannot.

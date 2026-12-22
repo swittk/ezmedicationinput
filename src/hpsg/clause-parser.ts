@@ -21348,7 +21348,7 @@ function offerMarkedCleansingActivity(context: HpsgClauseContext, starts: Lexica
   const end = context.limit;
   const terminal = sole(starts[end - 1], sign => sign.span.end === end && terminalDelimiter(sign));
   const stop = terminal?.span.start ?? end;
-  function care(sign: HpsgSign, signed: boolean) {
+  function care(sign: HpsgSign, signed: boolean, activity = false) {
     const { head, valence, cont } = sign.synsem;
     const frame = valence.instructionActions?.[0], directive = valence.instructionDirectives?.[0];
     return frame && valence.instructionActions?.length === 1 && directive?.frame === frame &&
@@ -21356,36 +21356,63 @@ function offerMarkedCleansingActivity(context: HpsgClauseContext, starts: Lexica
       frame.predicate.semanticClass === "cleanse" && !frame.modality &&
       frame.polarity === (signed ? AdvicePolarity.Negate : undefined) &&
       !head.dose && !head.schedule && !valence.prn && !valence.instructionCondition && !cont.guard &&
-      frame.args.length && frame.args.every(arg => !arg.quantity &&
+      frame.args.every(arg => !arg.quantity &&
         (arg.role === AdviceArgumentRole.Site || arg.role === AdviceArgumentRole.Substance ||
-         arg.role === AdviceArgumentRole.Material));
+         arg.role === AdviceArgumentRole.Material || activity && arg.role === AdviceArgumentRole.Activity));
   }
   const edgeAt = (at: number) => at < stop ? sole(starts[at], terminalDelimiter) : undefined;
   for (const { sign: left } of starts[0] ?? []) {
-    if (!left || !care(left, false) || left.span.end >= stop) continue;
-    visitLocalProcedureActivity(context, starts, left, at => !!edgeAt(at), earlier => {
+    if (!left || left.span.end >= stop) continue;
+    const receive = (earlier: HpsgSign) => {
       const edge = edgeAt(earlier.span.end)!;
+      const received = (signed: HpsgSign, sequence: boolean) => {
+        const marked = sequence ? undefined : registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, edge, signed);
+        const sequenceSource = sequence ? registeredNativeDaughter(UNIFY_ADJACENT, context, earlier, edge) : undefined;
+        const product = sequence ? sequenceSource && registeredNativeDaughter(UNIFY_ADJACENT, context, sequenceSource, signed) :
+          marked && registeredNativeDaughter(UTTERANCE_RULE, context, earlier, marked);
+        const full = product && terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, product, terminal) : product;
+        const program = full?.synsem.cont.utterance, frames = full?.synsem.valence.instructionActions;
+        const timing = full?.synsem.head.schedule;
+        if (!full || full.span.start || full.span.end !== end || full.consumedTokenIndices.length !== end ||
+            (program ? program.pending : !sequence || full.type !== "procedure-sequence-phrase") ||
+            frames?.length !== 2 || full.synsem.head.dose || full.synsem.head.method?.headClass === "administration" ||
+            timing && (timing.attachmentClass !== "procedure" || Object.keys(timing).some(key =>
+              key !== "activityTiming" && key !== "sourceRanges" && key !== "attachmentClass")) ||
+            frames[0].polarity || frames[1].polarity !== AdvicePolarity.Negate) return;
+        const selected = selectedActionOccurrences(frames);
+        const a = earlier.synsem.valence.instructionActions![0], b = signed.synsem.valence.instructionActions![0];
+        if (selected.current(a) === frames[0] && selected.current(b) === frames[1] &&
+            equalStructuredValues(a.args, frames[0].args) && equalStructuredValues(b.args, frames[1].args)) offer(full);
+      };
       for (const { sign: right } of starts[edge.span.end] ?? []) {
-        if (!right || !care(right, true) || right.span.end >= stop) continue;
-        visitLocalProcedureActivity(context, starts, right, at => at === stop, signed => {
-          const marked = registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, edge, signed);
-          const product = marked && registeredNativeDaughter(UTTERANCE_RULE, context, earlier, marked);
-          const full = product && terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, product, terminal) : product;
-          const program = full?.synsem.cont.utterance, frames = full?.synsem.valence.instructionActions;
-          const timing = full?.synsem.head.schedule;
-          if (!full || full.span.start || full.span.end !== end || full.consumedTokenIndices.length !== end ||
-              !program || program.pending || frames?.length !== 2 || full.synsem.head.dose ||
-              full.synsem.head.method?.headClass === "administration" ||
-              timing && (timing.attachmentClass !== "procedure" || Object.keys(timing).some(key =>
-                key !== "activityTiming" && key !== "sourceRanges" && key !== "attachmentClass")) ||
-              frames[0].polarity || frames[1].polarity !== AdvicePolarity.Negate) return;
-          const selected = selectedActionOccurrences(frames);
-          const a = earlier.synsem.valence.instructionActions![0], b = signed.synsem.valence.instructionActions![0];
-          if (selected.current(a) === frames[0] && selected.current(b) === frames[1] &&
-              equalStructuredValues(a.args, frames[0].args) && equalStructuredValues(b.args, frames[1].args)) offer(full);
-        });
+        if (!right || right.span.end > stop) continue;
+        if (right.span.end < stop && care(right, true)) {
+          visitLocalProcedureActivity(context, starts, right, at => at === stop, signed => received(signed, false));
+          continue;
+        }
+        const { head, valence } = right.synsem;
+        const direct = valence.instructionActions?.[0], target = direct?.args[0];
+        if (right.span.end === stop && direct?.predicate.semanticClass === "ingest" &&
+            valence.instructionActions?.length === 1 && direct?.polarity === AdvicePolarity.Negate && !direct.modality &&
+            valence.instructionDirectives?.length === 1 && valence.instructionDirectives[0].frame === direct &&
+            !valence.instructionDirectives[0].dependent && direct.args.length === 1 &&
+            target?.role === AdviceArgumentRole.Substance && !!target.conceptId && !target.quantity &&
+            target.span?.end === right.tokens[right.tokens.length - 1].sourceEnd &&
+            !head.dose && !head.method && !head.schedule && !valence.prn && !valence.instructionCondition &&
+            selectedDirectiveClosure(right).closed) received(right, true);
       }
-    });
+    };
+    if (care(left, false)) visitLocalProcedureActivity(context, starts, left, at => !!edgeAt(at), receive);
+    else if (left.type === "instruction-sign" && care(left, false, true) && !left.warnings?.length &&
+        left.consumedTokenIndices.length === left.span.end &&
+        selectedDirectiveClosure(left).closed && edgeAt(left.span.end)) {
+      const frame = left.synsem.valence.instructionActions![0], endpoint = left.tokens[left.tokens.length - 1].sourceEnd;
+      const activity = frame.args[frame.args.length - 1];
+      if (frame.force === AdviceForce.Sequence && frame.span.start === left.tokens[0].sourceStart &&
+          frame.span.end === endpoint && activity?.role === AdviceArgumentRole.Activity &&
+          activity.span?.end === endpoint &&
+          (activity.relation === AdviceRelation.Before || activity.relation === AdviceRelation.After)) receive(left);
+    }
   }
 }
 
