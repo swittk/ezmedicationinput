@@ -4643,8 +4643,9 @@ function runChartAgenda<TContext extends HpsgChartContext>(
 
   const deduceRule = (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign, issuance?: Issuance) => {
     if (!canCombine(rule, left, right)) return;
+    const daughters = joins.get(rule)!;
     const immutable = rule.immutableDaughters && !observe && !stagedRules.has(rule);
-    const known = immutable && joins.get(rule)!.deduction(left, right);
+    const known = immutable && daughters.deduction(left, right);
     if (known && completed.has(known)) return;
     if (!admitsSealedPair(rule, left, right)) return;
     if (!admitDaughters(rule, left, right, acceptMother)) {
@@ -4667,7 +4668,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     // Mutable ownership, dominance and outside checks precede the
     // deduction. Only the production can retain a smaller pure step
     // when other parts read the current admitted inventory.
-    const deduction = known || joins.get(rule)!.deduction(left, right);
+    const deduction = known || daughters.deduction(left, right);
     nominations?.delete(deduction);
     delayedMother = false;
     offeredMother = false;
@@ -4677,7 +4678,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       // Local native work belongs to this producer's declared seed.
       // Rank availability cannot license an additional operation.
       combined = rule.restricted!.seed?.(context, left, right, acceptMother);
-    } else combined = publishAdmittedChartDaughter(rule, context, left, right, acceptMother, deduction);
+    } else combined = publishAdmittedChartDaughter(daughters, left, right, acceptMother, deduction);
     if (delayedMother && !combined) postpone(rule, left, right);
     // A published equivalent cannot improve its own chart slot. The
     // only possible replacement of that slot has already beaten it.

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { compileDaughterPlan, DaughterRelationIndex } from "../src/hpsg/daughter-relation";
+import { compileDaughterPlan, DaughterRelationIndex, publishAdmittedChartDaughter } from "../src/hpsg/daughter-relation";
 import { orderedRightOperands } from "../src/hpsg/selected-operands";
 import { lexicalSign, type HpsgPhraseRule, type HpsgSign, type HpsgMotherAcceptance, type HpsgDaughterProjectionInputs } from "../src/hpsg/signature";
 import { tokenize } from "../src/parser";
@@ -105,6 +105,33 @@ it("passes current acceptance on every call without retaining a mother decision"
 it("requires a compiled producer for relation-index invocation", () => {
   const relation = new DaughterRelationIndex({ left: () => 1, right: () => 1, admits: () => true });
   expect(() => relation.combine(make(0, 1, 1), make(1, 2, 2))).toThrow("Missing compiled daughter invocation");
+});
+
+it("publishes an already admitted pair only through its compiled owner", () => {
+  // Equal-valued tokens are still different authored daughters.
+  const left = make(0, 1, 1), right = make(1, 2, 1), sibling = make(2, 3, 1);
+  const selected = make(0, 2, 1, "clause-sign");
+  const rule: HpsgPhraseRule<{ tokens: typeof tokens; selected: HpsgSign }> = {
+    id: "test.bound-original-publication", admission: "join",
+    daughterPorts: () => ({ left: sign => sign, right: sign => sign }),
+    daughterRelation: () => ({ left: () => 1, right: () => 1, admits: () => true }),
+    combine(context, _left, _right, accept) {
+      const actual = context.selected;
+      return !accept || accept(actual.type, 0, 2, actual.synsem, 2, 1, 0) ? actual : undefined;
+    }
+  };
+  const context = { tokens, selected };
+  const bound = compileDaughterPlan(rule, context), source = new DaughterRelationIndex(bound);
+  const distinct = new DaughterRelationIndex(compileDaughterPlan(rule, { ...context, selected: sibling }));
+  const falseAuthority = new DaughterRelationIndex({ left: () => 1, right: () => 1, admits: () => true });
+  const accept: HpsgMotherAcceptance = () => true;
+  expect(source.admits(left, right)).toBe(true);
+  const proof = source.deduction(left, right);
+  expect(publishAdmittedChartDaughter(source, left, right, accept, proof)).toBe(bound.combine(left, right, accept));
+  expect(() => publishAdmittedChartDaughter(source, left, sibling, accept, proof)).toThrow(TypeError);
+  expect(() => publishAdmittedChartDaughter(distinct, left, right, accept, proof)).toThrow(TypeError);
+  expect(() => publishAdmittedChartDaughter(falseAuthority, left, right, accept, proof)).toThrow(TypeError);
+  expect(publishAdmittedChartDaughter(source, left, right, () => false, proof)).toBeUndefined();
 });
 
 it("re-evaluates the actual native Utterance live guard on named calls", () => {

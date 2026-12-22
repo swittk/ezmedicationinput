@@ -87,14 +87,20 @@ class Deductions {
 }
 
 type CheckedGuard = HpsgRestrictedProduction<unknown>["liveAdmits"];
-type DaughterInvocation = (index: Pick<DaughterRelationIndex<Operand>, "admits" | "deduction">,
-  left: HpsgSign, right: HpsgSign, acceptMother?: HpsgMotherAcceptance,
-  checkedGuard?: CheckedGuard) => HpsgSign | undefined;
+type DaughterPublication = (left: HpsgSign, right: HpsgSign, acceptance: HpsgMotherAcceptance | undefined,
+  deduction: HpsgDaughterDeduction, checkedGuard?: CheckedGuard) => HpsgSign | undefined;
+interface DaughterInvocation {
+  readonly combine: (index: Pick<DaughterRelationIndex<Operand>, "admits" | "deduction">,
+    left: HpsgSign, right: HpsgSign, acceptMother?: HpsgMotherAcceptance,
+    checkedGuard?: CheckedGuard) => HpsgSign | undefined;
+  readonly publish: DaughterPublication;
+}
 
 // The compiler binds the existing producer and lexical context. Its
 // method survives the chart's signed-port plan refinement. Each index
 // retains the refined ports and support of its actual receiving plan.
 const invocations = new WeakMap<CompiledDaughterPlan["combine"], DaughterInvocation>();
+const chartPublications = new WeakMap<object, DaughterPublication>();
 
 /** The grammar's existing open-interface relation, bound to this parse.
  * Actual native daughters are used only by classification and realization. */
@@ -293,13 +299,18 @@ export function compileDaughterPlan<TContext>(
       return lookup.combine(left, right, acceptMother);
     }
   };
-  invocations.set(plan.combine, (lookup, left, right, acceptMother, checkedGuard) => {
-    if (rule.left && !HPSG_TYPE_SYSTEM.isSubtype(left.type, rule.left) ||
-        rule.right && !HPSG_TYPE_SYSTEM.isSubtype(right.type, rule.right)) return;
-    if (rule.selectedDaughters && !rule.selectedDaughters(context, left).some(span =>
-        span.start === right.span.start && span.end === right.span.end)) return;
-    if (lookup.admits(left, right))
-      return rule.combine(context, left, right, acceptMother, lookup.deduction(left, right), checkedGuard);
+  const publish: DaughterPublication = (left, right, acceptance, deduction, checkedGuard) =>
+    rule.combine(context, left, right, acceptance, deduction, checkedGuard);
+  invocations.set(plan.combine, {
+    publish,
+    combine(lookup, left, right, acceptMother, checkedGuard) {
+      if (rule.left && !HPSG_TYPE_SYSTEM.isSubtype(left.type, rule.left) ||
+          rule.right && !HPSG_TYPE_SYSTEM.isSubtype(right.type, rule.right)) return;
+      if (rule.selectedDaughters && !rule.selectedDaughters(context, left).some(span =>
+          span.start === right.span.start && span.end === right.span.end)) return;
+      if (lookup.admits(left, right))
+        return publish(left, right, acceptMother, lookup.deduction(left, right), checkedGuard);
+    }
   });
   return plan;
 }
@@ -456,7 +467,7 @@ export class DaughterRelationIndex<T extends Operand> {
     new WeakMap<object, WeakMap<object, DaughterFactor<T>>>()];
   private readonly rows = [new WeakMap<T[], PortRow<T>>(), new WeakMap<T[], PortRow<T>>()];
 
-  private readonly invoke?: DaughterInvocation;
+  private readonly invoke?: DaughterInvocation["combine"];
 
   constructor(plan: CompiledDaughterPlan | HpsgDaughterRelation | readonly HpsgDaughterRelation[],
     observation: "port" | "ordinal" = "port") {
@@ -469,7 +480,15 @@ export class DaughterRelationIndex<T extends Operand> {
       if (plan.production) this.primary = this.relations[0];
       this.ports = observation === "ordinal" ? undefined : plan.ports;
       this.nativePayload = plan.constraint?.nativePayload;
-      this.invoke = invocations.get(plan.combine);
+      const invocation = invocations.get(plan.combine);
+      if (invocation) {
+        this.invoke = invocation.combine;
+        chartPublications.set(this, (left, right, acceptance, deduction) => {
+          if (this.deductions.get(this.port(left, true), this.port(right, false)) !== deduction)
+            throw new TypeError("Chart daughter deduction belongs to a different compiled source pair");
+          return invocation.publish(left, right, acceptance, deduction);
+        });
+      }
     } else this.relations = "admits" in plan ? [plan] : plan;
     const facts = this.deductions.observations(this.relations, !!this.primary);
     this.left = facts.left;
@@ -1061,13 +1080,15 @@ export function registeredNativeDaughter<C extends object>(rule: HpsgPhraseRule<
 }
 
 
-/** The chart has already evaluated this rule's compiled lookup, lifecycle
- * checks and the actual live admission. Consume that occurrence's exact
- * deduction receipt without exposing the producer as a general row join. */
-export function publishAdmittedChartDaughter<C>(rule: HpsgPhraseRule<C>, context: C,
+/** The ordinary chart has already admitted the actual pair. Consume its
+ * bound index and deduction without selecting another producer or lexical
+ * context, or repeating the index's source and lifecycle observations. */
+export function publishAdmittedChartDaughter<T extends Operand>(index: DaughterRelationIndex<T>,
   left: HpsgSign, right: HpsgSign, acceptance: HpsgMotherAcceptance,
   deduction: HpsgDaughterDeduction): HpsgSign | undefined {
-  return rule.combine(context, left, right, acceptance, deduction);
+  const publish = chartPublications.get(index);
+  if (!publish) throw new TypeError("Missing original compiled chart daughter publication");
+  return publish(left, right, acceptance, deduction);
 }
 
 /** An original lexical nomination binds exactly two actual constituents.
