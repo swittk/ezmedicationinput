@@ -156,7 +156,7 @@ import { TokenWordClass } from "../lexer/meaning";
 import { LexKind } from "../lexer/token-types";
 import { isSentenceBoundaryChar } from "../lexer/surface";
 import { containingRanges, exactSourceTokenIndex } from "./source-ranges";
-import { sameWithholdingSource, selectedWithholdingClockGroup, emptyNegativeWithholding, WithholdingSources } from "./withholding-source";
+import { wholeMedicationNominal, sameWithholdingSource, selectedWithholdingClockGroup, emptyNegativeWithholding, WithholdingSources } from "./withholding-source";
 import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
 import { type AdviceArgument, AdviceArgumentRole, AdviceForce, type AdviceFrame, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, type TextRange } from "../types";
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
@@ -17345,7 +17345,8 @@ function selectedStandingNominalHold(sign: HpsgSign): WithholdingTargetSource | 
       selectedActionOrigin(hold.frame) !== selectedActionOrigin(action) ||
       !(action.predicate.semanticClass === "withhold-administration" && !action.polarity ||
         action.predicate.semanticClass === "administration" && action.polarity === AdvicePolarity.Negate) ||
-      !(target.timeOfDay?.length === 1 || target.clockRanges?.length === 1 && target.when?.length)) return;
+      !(target.timeOfDay?.length === 1 || target.clockRanges?.length === 1 && target.when?.length ||
+        wholeMedicationNominal(hold, action, sign.tokens[sign.tokens.length - 1].sourceEnd))) return;
   const object = action.args[0];
   if (!object || object.role !== AdviceArgumentRole.Object ||
       object.span?.end !== sign.tokens[sign.tokens.length - 1]?.sourceEnd) return;
@@ -17392,14 +17393,16 @@ function localStandingWindow(context: HpsgClauseContext, starts: LexicalBoundari
     const result = marked && registeredNativeDaughter(UTTERANCE_RULE, context, host!, marked);
     const members = result?.synsem.cont.utterance?.members;
     const aggregate = selectedWithholdingClockGroup(selection.target);
-    if (!result || !members?.length || !aggregate && members.length !== 2 || result.span.start !== start || result.span.end !== end ||
+    const whole = !!aggregate || wholeMedicationNominal(selection,
+      warning.synsem.valence.instructionActions?.[0], warning.tokens[warning.tokens.length - 1].sourceEnd);
+    if (!result || !members?.length || !whole && members.length !== 2 || result.span.start !== start || result.span.end !== end ||
         result.consumedTokenIndices.length !== end - start) return true;
     const actualWarning = selectedActionOrigin(selection.frame);
     const calendarRange = { start: calendar.tokens[0].sourceStart, end: calendar.tokens[calendar.tokens.length - 1].sourceEnd };
     let restricted = 0, clock = 0;
     for (const { synsem: value } of members) {
       const chosen = value.head.schedule?.timeOfDay, exclusion = value.cont.clinicalAdjunct?.excludedWeekdays;
-      if (!chosen?.length || !aggregate && chosen.length !== 1 ||
+      if (!chosen?.length || !whole && chosen.length !== 1 ||
           value.head.dose?.actionBinding?.argument !== amount!.argument) return true;
       for (const time of chosen) {
         if (time !== clocks![clock++]) return true;
@@ -17413,7 +17416,7 @@ function localStandingWindow(context: HpsgClauseContext, starts: LexicalBoundari
             equalStructuredValues(c.value.dayOfWeek, days))) return true;
       restricted += chosen.length;
     }
-    if (clock !== clocks!.length || restricted !== (aggregate ? clocks!.length : 1) ||
+    if (clock !== clocks!.length || restricted !== (whole ? clocks!.length : 1) ||
         aggregate?.some(position => !clocks!.some(time => targetSelectsClock(position, time))) ||
         !groundedSentenceRegion(context, starts, start, end, true, true, true, true,
       undefined, undefined, undefined, undefined, undefined, undefined, undefined,

@@ -146,3 +146,34 @@ it.each(["Hold 08:00 or 20:00 on Monday", "Hold 08:00 and 21:00 on Monday"])(
       expect(times).not.toContain("2027-01-04T21:00:00.000Z");
     }
   });
+
+it("holds the whole original medication noun rather than only one nearby clock", () => {
+  const sources = rows.map(({ amount, weekday }, index) =>
+    `Take ${amount} ${amount === 1 ? "tablet" : "tablets"} at 08:0${index} and 20:0${index} daily for 7 days. Hold dose on ${weekday}.`);
+  const parsed = parseSig(sources.join(" "), { locale: "en" });
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const view of persistence(parsed)) {
+    const actual = importCanonicalCourse(view).stages[0].administrations;
+    expect(actual).toHaveLength(rows.length);
+    const due = nextDueDosesDetailed(view, query);
+    for (let i = 0; i < rows.length; i++) {
+      const { amount, omitted, weekday } = rows[i], member = actual[i];
+      expect(member.amounts?.[0].quantity?.value).toBe(amount);
+      expect(member.schedule?.recurrence?.clocks).toEqual([`08:0${i}:00`, `20:0${i}:00`]);
+      expect(member.syntax?.instructionGraph?.actions?.map(a => a.sourceText)).toEqual([`Hold dose on ${weekday}`]);
+      const times = due.filter(d => d.administration.amounts?.[0]?.quantity?.value === amount).map(d => d.time);
+      expect(times).toHaveLength(12);
+      expect(times.some(time => time.startsWith(omitted))).toBe(false);
+    }
+    expect(calculateTotalUnits({ ...query, dosage: view })).toMatchObject({ totalUnits: 120, unit: "tab" });
+  }
+});
+
+it("does not exclude the weekday of an independently authored physical bottle instruction", () => {
+  const parsed = parseSig("Take 1 tablet at 08:00 and 20:00 daily for 7 days. Hold the medication bottle on Monday.");
+  for (const view of persistence(parsed)) {
+    expect(nextDueDosesDetailed(view, query).filter(d => d.time.startsWith("2027-01-04")).map(d => d.time.slice(11, 16)))
+      .toEqual(["08:00", "20:00"]);
+    expect(calculateTotalUnits({ ...query, dosage: view })).toMatchObject({ totalUnits: 14, unit: "tab" });
+  }
+});

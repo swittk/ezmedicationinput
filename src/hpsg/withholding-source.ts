@@ -1,4 +1,4 @@
-import { selectedActionOrigin } from "../action-origin";
+import { selectedActionDescendsFrom, selectedActionOrigin } from "../action-origin";
 import { equalStructuredValues } from "../stable-structure";
 import { AdviceArgumentRole, AdvicePolarity, type AdviceArgument, type AdviceFrame, type TextRange } from "../types";
 import { conditionInputCoverage, type HpsgConditionInput } from "./condition-input";
@@ -48,6 +48,19 @@ export function sameWithholdingSource(left: HpsgInstructionWithholdingDaughter |
   return left === right || !!left && !!right &&
     selectedActionOrigin(left.frame) === selectedActionOrigin(right.frame) &&
     equalStructuredValues(left, right);
+}
+
+/** The original completed medication-dose Object selects its standing
+ * administration without choosing an amount, clock, or anatomical site. */
+export function wholeMedicationNominal(hold: HpsgInstructionWithholdingDaughter | undefined,
+  action: AdviceFrame | undefined, end: number): boolean {
+  const object = action?.args[0];
+  return !!hold && !!action && !hold.adviceOnly && !hold.calendarAdviceOnly && !hold.requiresNegation &&
+    !Object.keys(hold.target).length &&
+    !action.modality && !action.polarity && action.predicate.semanticClass === "withhold-administration" &&
+    selectedActionDescendsFrom(hold.frame, action) && hold.frame.args[0] === object &&
+    object?.role === AdviceArgumentRole.Object && object.conceptId === "medication-dose" &&
+    !object.relation && !object.quantity && object.span?.end === end;
 }
 
 /** An explicit negative Method can emit its own empty target without

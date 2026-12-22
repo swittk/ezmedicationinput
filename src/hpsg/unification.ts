@@ -23,7 +23,7 @@ import { completeConditionInput, conditionInputToken, conditionInputCoverage, ty
 import { weekdayListLabels } from "../weekday-wording";
 import { NativePortIndex, nativeDaughterPorts, observedOwners,
   type NativeDaughterObserver, type NativePortClass, type NativeObservedPort } from "./native-relation-admission";
-import { completeWithholdingSign, selectsWithholdingTime } from "./withholding-source";
+import { wholeMedicationNominal, completeWithholdingSign, selectsWithholdingTime } from "./withholding-source";
 import { signedAdministrationClocks } from "./signed-clock-support";
 import { convertQuantityValue, sameConvertedQuantityValue } from "../utils/units";
 import { doseDefiningAccompaniment, parseQuantityArgument, recurringWeekdayLabels } from "../instruction-action-parser";
@@ -10785,11 +10785,13 @@ export function selectsHoldCalendar(sign: HpsgConditionInput): boolean {
     object.coding.system === target.site?.coding?.system && object.coding.code === target.site?.coding?.code;
   const nominalSite = !amount && !!target.site?.coding?.code && Object.keys(target).length === 1 &&
     action.args.length === 2 && (object.role === AdviceArgumentRole.Object || directSite) && object.span?.end === end;
+  const whole = action.args.length === 2 && isWeekdayTimeArgument(local) &&
+    wholeMedicationNominal(hold, action, end);
   const dottedMeasured = !!measured && object?.role === AdviceArgumentRole.Object &&
     object.span !== undefined && selectedUnitPeriod(sign, amount!.unit, object.span.end, end);
   if (sign.type !== "head-complement-phrase" && !((reference || nominalSite || dottedMeasured) && sign.type === "instruction-sign") ||
       hold.adviceOnly || hold.requiresNegation || target.hasUnconsumedSource ||
-      !(amount ? measured || reference : nominalSite || target.quantifier === "both" || target.when?.length || target.timeOfDay?.length === 1) ||
+      !(amount ? measured || reference : whole || nominalSite || target.quantifier === "both" || target.when?.length || target.timeOfDay?.length === 1) ||
       (action.force !== AdviceForce.Sequence && !(measured && action.force === AdviceForce.Warning && action.predicate.semanticClass === "avoidance")) || action.polarity || action.modality ||
       selectedActionOrigin(hold.frame) !== selectedActionOrigin(action) ||
       action.args.length !== (localSite ? 3 : 2)) return false;
