@@ -1,5 +1,5 @@
 import { registeredRelationAlternativeCoding } from "../advice";
-import { closedTimedReviewOnlyOperand } from "./operand-closure";
+import { closedTimedReviewOnlyOperand, closedBoundedProductAvoidance } from "./operand-closure";
 import { AUTHORED_PROHIBITION_RULE, administrationStyleNominalEnd } from "./rules/instruction-rules";
 import { explicitDoseLexicalEnd, explicitRouteEnd } from "./rules/core-rules";
 import { AUTHORED_QUALIFIED_MATERIAL_RULE } from "./instruction-occurrences";
@@ -5658,6 +5658,11 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
   // With no Object the calendar is the only argument. Its withholding
   // reading must already belong to this exact selected action.
   const hold = withholding[0];
+  if (closedBoundedProductAvoidance(sign)) {
+    const source = scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
+      cont.clauseKind, 1, owned, false, sign.tokens.length, false);
+    return ownedAvoidanceWarning(retainIndependentAdvice(withDirectiveCoordination(source, "ancillary"), true), action.span);
+  }
   const bare = sign.type === "instruction-sign" && action.args.length === 1 &&
     !hold.adviceOnly && hold.frame.predicate.semanticClass === "withhold-administration" &&
     !Object.keys(hold.target).length;

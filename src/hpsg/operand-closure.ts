@@ -62,6 +62,34 @@ export function closedMedicationCompanionAdvice(sign: HpsgSign, offset: number,
       independent && rows?.length === 2 && rows.indexOf(event.instruction!) >= 0) return action;
 }
 
+/** The original selected generic medication Theme owns bounded review
+ * wording, not a resolved withholding target or another administration. */
+export function closedBoundedProductAvoidance(sign: HpsgSign): AdviceFrame | undefined {
+  const { head, valence, cont, nonlocal } = sign.synsem;
+  const action = valence.instructionActions?.[0], directive = valence.instructionDirectives?.[0];
+  const hold = valence.instructionWithholding?.[0];
+  if (sign.type !== "instruction-sign" || sign.warnings?.length ||
+      sign.consumedTokenIndices.length !== sign.span.end - sign.span.start ||
+      !sign.tokens.length || head.dose || head.method || head.route || head.schedule ||
+      valence.prn || valence.site || valence.instructionCondition || valence.instructionConditionAntecedents?.length ||
+      cont.utterance || cont.clinicalAdjunct || cont.guard || cont.condition || nonlocal?.scopeRequirements?.length ||
+      !action || valence.instructionActions?.length !== 1 || !directive || valence.instructionDirectives?.length !== 1 ||
+      !hold || valence.instructionWithholding?.length !== 1 || hold.adviceOnly || hold.targetComplete ||
+      hold.requiresNegation || Object.keys(hold.target).length ||
+      selectedActionOrigin(hold.frame) !== selectedActionOrigin(action) || directive.frame !== action ||
+      !directive.explicit || directive.dependent || action.polarity || action.modality ||
+      action.force !== AdviceForce.Warning || action.predicate.semanticClass !== "avoidance" ||
+      action.relation !== AdviceRelation.For || action.args.length !== 2 ||
+      action.span.start !== sign.tokens[0].sourceStart || action.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
+      !selectedDirectiveClosure(sign).closed) return;
+  const [theme, duration] = action.args;
+  if (theme.role === AdviceArgumentRole.Theme && theme.conceptId === "product" &&
+      theme.span && !theme.quantity && !theme.relation && !theme.medicationReferenceI18n &&
+      duration.role === AdviceArgumentRole.Duration && duration.relation === AdviceRelation.For &&
+      duration.quantity && duration.span && theme.span.end <= duration.span.start && duration.span.end === action.span.end)
+    return action;
+}
+
 /** A finite amount-free follow-up retains its own typed product and Time.
  * This is an attached review instruction, not a second executable regimen. */
 export function closedTimedReviewOnlyOperand(sign: HpsgSign, context?: HpsgClauseContext): AdviceFrame | undefined {
