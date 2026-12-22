@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { formatSig, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
+import { calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
 
 const query = { from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z",
   timeZone: "UTC", limit: 4 };
@@ -44,3 +44,32 @@ it.each([
       }
     }
   });
+
+it.each([
+  ["en", "Rinse with warm water then rinse with clean water for 30 seconds. Take 1 tablet at noon for 7 days."],
+  ["th", "ล้างด้วยน้ำอุ่น จากนั้นล้างด้วยน้ำสะอาดเป็นเวลา 30 วินาที. กิน 1 เม็ดตอนเที่ยงเป็นเวลา 7 วัน."],
+] as const)("keeps the complete care group and the separately authored noon tablet (%s)", (locale, text) => {
+  const parsed = parseSig(text, { locale });
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  const inputs = [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)];
+  for (const input of inputs) {
+    const wire = structuredClone(input);
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    const actions = rows.flatMap(row => row.syntax?.instructionGraph?.actions ?? []);
+    const rinse = actions.filter(action => action.predicate.lemma === "rinse");
+    expect(rinse.map(action => [action.args.find(arg => arg.role === "substance")?.conceptId,
+      action.args.find(arg => arg.role === "duration")?.quantity?.value ?? null])).toEqual([
+      ["water", null], ["clean_water", 30],
+    ]);
+    expect(rinse.every(action => action.args.every(arg => arg.role !== "amount"))).toBe(true);
+    expect(rows.flatMap(row => (row.syntax?.instructionGraph?.relations ?? []).filter(edge => edge.kind === "then")))
+      .toHaveLength(1);
+    expect(nextDueDoses(wire, { ...query, limit: 9 })).toEqual([
+      "2027-01-04T12:00:00+00:00", "2027-01-05T12:00:00+00:00", "2027-01-06T12:00:00+00:00",
+      "2027-01-07T12:00:00+00:00", "2027-01-08T12:00:00+00:00", "2027-01-09T12:00:00+00:00",
+      "2027-01-10T12:00:00+00:00",
+    ]);
+    expect(calculateTotalUnits({ ...query, dosage: wire, durationValue: 7, durationUnit: "d" }))
+      .toMatchObject({ totalUnits: 7, unit: "tab" });
+  }
+});

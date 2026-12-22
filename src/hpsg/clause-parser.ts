@@ -10,7 +10,7 @@ import { datedAndWeekdayClocks, lexicalCompanionTime, selectedOccurrenceBoundRan
 import { selectedMaterialNominal } from "./nominal-coordination";
 import { associativeArgumentFrontiers, closedArgumentConstituents, closedEventCoordination, witnessedPositionArgument,
   witnessedSiteArgument, witnessedSelectedEventArgument, selectedSiteOperands } from "./associative-operand-domains";
-import { closedGovernedActivitySeries, closedIndependentProcedure, closedMedicationCompanionAdvice, closedTimedCounselOperand, selectedElapsedCareSource, unmeasuredProcedureRecipient } from "./operand-closure";
+import { closedGovernedActivitySeries, closedIndependentProcedure, closedMedicationCompanionAdvice, closedTimedCounselOperand, selectedElapsedCareSource, selectedOrderedProcedureActions, unmeasuredProcedureRecipient } from "./operand-closure";
 import {
   selectedActionOrigin, selectedActionPredecessor, selectedActionDescendsFrom, selectedQualifiedMaterialEnd
 } from "../action-origin";
@@ -27550,6 +27550,12 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
         argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Material)) &&
       closedProcedure(context, sign, false, !!separateThermalCommand) && selectedDirectiveClosure(sign).closed;
   }
+  const local = (group: HpsgSign[], offset: number) => joinIndependentOperands(group, (left, index, right) => {
+    const marker = marks[offset + index - 1];
+    return marker ? joinMarkedProcedure(context, left, marker, right) :
+      registeredNativeDaughter(UNIFY_ADJACENT, context, left, right);
+  });
+  let independentMeasure: { prefix: HpsgSign; marker: HpsgSign } | undefined;
   while (from < limit) {
     let selected: HpsgSign | undefined, pendingManner = false;
     const withoutLink = leaves.length > 0 && marks[marks.length - 1] === undefined;
@@ -27649,6 +27655,21 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
     if (conflict) return;
     if (!predicate) selected ??= clocked.get(from) ?? closedLocalProcedurePrefix(context, starts, from, limit) ??
       (localSignedEvent && !preceding.synsem.cont.instructionRelationMarkers?.[0]?.implicit ? measuredSuccessor(preceding) : undefined);
+    if (!selected && !predicate && !measured && leaves.length > 1 && preceding && terminalDelimiter(preceding)) {
+      // The closed local care program can be the original left daughter of
+      // an independently scheduled administration, not its dose donor.
+      const prefix = local(leaves.slice(), 0);
+      if (prefix && !prefix.synsem.head.dose && !prefix.synsem.head.schedule && !prefix.synsem.valence.prn &&
+          !prefix.synsem.cont.guard && !prefix.synsem.valence.instructionConditionAntecedents?.length &&
+          selectedOrderedProcedureActions(prefix) && selectedDirectiveClosure(prefix).closed) {
+        const successor = measuredSuccessor(preceding), head = successor?.synsem.head;
+        if (successor && head?.dose?.actionBinding && head.schedule &&
+            head.method?.headClass === "administration") {
+          independentMeasure = { prefix, marker: preceding };
+          selected = successor;
+        }
+      }
+    }
     if (selected && !predicate && !selected.synsem.head.dose && !selected.synsem.head.schedule &&
         selected.span.end < limit && !alignedSequenceLink(starts, selected.span.end) && closedProcedure(context, selected)) {
       const prefix = selected;
@@ -27692,18 +27713,22 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
       !closedProcedure(context, leaves[0]) || !closedIndependentProcedure(leaves[1], context))) return;
   // A hard independent sentence must be joined by the Utterance owner,
   // not folded into the measured procedure or assigned its quantity.
-  if (measured && marks.some(mark => mark && terminalDelimiter(mark) &&
+  if (measured && !independentMeasure && marks.some(mark => mark && terminalDelimiter(mark) &&
       isSentenceBoundaryChar(context.state.input, mark.tokens[0].sourceStart))) return;
-  const local = (group: HpsgSign[], offset: number) => joinIndependentOperands(group, (left, index, right) => {
-    const marker = marks[offset + index - 1];
-    return marker ? joinMarkedProcedure(context, left, marker, right) :
-      registeredNativeDaughter(UNIFY_ADJACENT, context, left, right);
-  });
   let root: HpsgSign | undefined;
   // An actual Method retaining a coded medication Object remains the head
   // of its sentence. A separate such sentence takes the registered Utterance
   // delimiter, not an action-level Then selecting another medication's Method.
-  if (leaves.some(sign => ownedPreparationClock(sign.synsem) || sign.synsem.head.method?.headClass === "administration" &&
+  if (independentMeasure && measured) {
+    const marked = registeredNativeDaughter(UTTERANCE_RULE, context, independentMeasure.marker, measured);
+    root = marked && registeredNativeDaughter(UTTERANCE_RULE, context, independentMeasure.prefix, marked);
+    const current = root?.synsem, intended = measured.synsem;
+    if (!current || current.cont.utterance?.members.length !== 1 || current.cont.utterance.links.length ||
+        current.head.dose !== intended.head.dose || current.head.method !== intended.head.method ||
+        !equalStructuredValues(current.head.route, intended.head.route) ||
+        !equalStructuredValues(current.head.schedule, intended.head.schedule) || current.valence.prn !== intended.valence.prn ||
+        !equalStructuredValues(current.valence.instructionConditionAntecedents, intended.valence.instructionConditionAntecedents)) return;
+  } else if (leaves.some(sign => ownedPreparationClock(sign.synsem) || sign.synsem.head.method?.headClass === "administration" &&
       sign.synsem.valence.instructionManners?.length)) {
     const groups: HpsgSign[] = [], separators: HpsgSign[] = [];
     let start = 0;
@@ -27736,8 +27761,9 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
     if (!frames?.length) return;
     for (const frame of frames) {
       const owner = owners[current++];
-      if (frame !== owner && (!owner || selectedActionOrigin(frame) !== selectedActionOrigin(owner) ||
-          !equalStructuredValues(frame.args, owner.args))) return;
+      if (frame !== owner && (!owner ||
+          (independentMeasure ? !selectedActionDescendsFrom(frame, owner) :
+            selectedActionOrigin(frame) !== selectedActionOrigin(owner)) || !equalStructuredValues(frame.args, owner.args))) return;
     }
   }
   if (current !== owners.length || measured && root.synsem.head.dose?.actionBinding !== measured.synsem.head.dose?.actionBinding) return;
