@@ -1,6 +1,7 @@
-import { expect, it } from "vitest";
-import { constraintForest, type ConstraintPairAdmission, type ForestDeductions } from "../src/hpsg/constraint-forest";
-import { emptySynsem, type HpsgPhraseRule, type HpsgSign } from "../src/hpsg/signature";
+import { expect, it, onTestFinished } from "vitest";
+import { chartObservations, type HpsgChartContext } from "../src/hpsg/chart";
+import { constraintForest, type ConstraintPairAdmission, type ForestDeductions, type ForestSpanAdmission } from "../src/hpsg/constraint-forest";
+import { emptySynsem, type HpsgMotherAcceptance, type HpsgPhraseRule, type HpsgSign } from "../src/hpsg/signature";
 import { signFeatureStructure } from "../src/hpsg/feature-structure";
 import type { SignAgendaOrder } from "../src/hpsg/agenda-order";
 
@@ -59,29 +60,43 @@ function fixture(mode: Rank = "absent", continuation = false, zeroRoles = false,
       return native(left.span.start, right.span.end, amount(left) + amount(right));
     }
   };
-  const context = {}, grammar = { lexicalRules: [], phraseRules: [rule] }, rules = new Set([rule]);
+  const context: HpsgChartContext = { tokens: [] };
+  const grammar = { lexicalRules: [], phraseRules: [rule] }, rules = new Set([rule]);
   const deductions: ForestDeductions<object> = new Map();
   const compare = () => 0;
-  const span = () => state.span;
+  const owner = chartObservations(context);
+  onTestFinished(owner.close);
+  const span: ForestSpanAdmission = (_start, _end, observe) => {
+    observe?.(() => state.span, state, "span");
+    return state.span;
+  };
+  const accept: HpsgMotherAcceptance = () => true;
   let published = new Set(leaves);
+  const current: ConstraintPairAdmission<object> = (actual, left, right) => {
+    expect(actual).toBe(rule);
+    expect(published.has(left)).toBe(true);
+    expect(published.has(right)).toBe(true);
+    state.gates++;
+    return state.allowed;
+  };
+  current.observeSpan = (actual, source, start, end, changed) => {
+    const observation = owner.observeRule(actual, source);
+    const unsubscribe = observation.onChange(changed);
+    return { read: () => observation.run(() => span(start, end, accept.observeLive), accept),
+      close() { unsubscribe(); observation.close(); } };
+  };
+  let priorSpan = state.span;
   function open(input = leaves) {
-    // This fixture is the source publisher; it emits the actual membership
-    // changes before asking the same graph for another live selection.
+    // Publish real changes to the original source the chart is observing.
+    context.writeLiveProperty?.(state, "span", priorSpan, state.span);
+    priorSpan = state.span;
     const previousGraph = deductions.graph;
+    const next = new Set(input);
     if (previousGraph) {
-      const next = new Set(input);
       for (const sign of published) if (!next.has(sign)) previousGraph.nativeChanged(sign, undefined);
       for (const sign of input) if (!published.has(sign)) previousGraph.nativeChanged(undefined, sign);
-      published = next;
     }
-    const current: ConstraintPairAdmission<object> = (actual, left, right, accept) => {
-      expect(actual).toBe(rule);
-      expect(input).toContain(left);
-      expect(input).toContain(right);
-      expect(typeof accept).toBe("function");
-      state.gates++;
-      return state.allowed;
-    };
+    published = next;
     const previous = deductions.graph;
     // The optional call lets the unchanged preimage run the same control:
     // it must reconstruct, so the pure-work assertions below distinguish it.
