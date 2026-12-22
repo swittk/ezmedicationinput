@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, parseSig } from "../src/index";
+import { calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses, nextDueDosesDetailed, parseSig, toFhirR5Dosages } from "../src/index";
 
 const pair = "Instill 1 drop in the right eye at 08:00 and 1 drop in the left eye at 20:00";
 
@@ -21,7 +21,7 @@ it("keeps the individual clocks and weekday holds when a warning closes the cour
     expect(due).toHaveLength(12);
     expect(due.filter(t => t.startsWith("2026-11-23"))).toEqual(["2026-11-23T08:00:00+00:00"]);
     expect(due.filter(t => t.startsWith("2026-11-27"))).toEqual(["2026-11-27T20:00:00+00:00"]);
-    expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: "d" }))
+    expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
       .toMatchObject({ totalUnits: 12, unit: "drop" });
     expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("May cause drowsiness");
     expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("อาจทำให้ง่วงซึม");
@@ -87,7 +87,57 @@ it.each([
     const actions = members.flatMap(m => m.syntax?.instructionGraph?.actions ?? []);
     expect(actions.map(action => source.slice(action.span.start, action.span.end))).toEqual([first, second, warning]);
     expect(nextDueDoses(input, query)).toEqual(expected);
-    expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: "d" }))
+    expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
       .toMatchObject({ totalUnits: expected.length, unit: "drop" });
   }
 }, 30000);
+
+const singleDay = { from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z",
+  timeZone: "UTC", durationValue: 1, durationUnit: FhirPeriodUnit.Day } as const;
+
+function recipientViews(source: string, locale: "en" | "th") {
+  const parsed = parseSig(source, { locale });
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  const r5 = structuredClone(parsed.fhir), r6 = structuredClone(parsed.fhirNext);
+  return [parsed.meta.canonical.course!, r5, r6, toFhirR5Dosages(r6)];
+}
+
+it.each([
+  ["en", pair.replace("and 1 drop", "and 2 drops") + " and at 22:00 daily.", 2],
+  ["th", "หยอดตาขวา 1 หยด เวลา 08:00 และตาซ้าย 1 หยด เวลา 20:00 และเวลา 22:00 ทุกวัน", 1]
+] as const)("keeps both independently measured eye doses through a final Clock in %s", (locale, source, left) => {
+  for (const dosage of recipientViews(source, locale)) {
+    const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => [row.target?.text, row.amounts?.[0]?.quantity?.value, row.schedule?.recurrence?.clocks, row.choice])).toEqual([
+      ["right eye", 1, ["08:00:00"], undefined],
+      ["left eye", left, ["20:00:00", "22:00:00"], undefined]
+    ]);
+    expect(nextDueDosesDetailed(dosage, { ...singleDay, limit: 3 }).map(due =>
+      [due.time, due.administration.target?.text, due.administration.amounts?.[0]?.quantity?.value])).toEqual([
+      ["2027-01-04T08:00:00+00:00", "right eye", 1],
+      ["2027-01-04T20:00:00+00:00", "left eye", left],
+      ["2027-01-04T22:00:00+00:00", "left eye", left]
+    ]);
+    expect(calculateTotalUnits({ ...singleDay, dosage })).toMatchObject({ totalUnits: 1 + left * 2, unit: "drop" });
+  }
+});
+
+it("extends only the second recipient of an authored Clock OR", () => {
+  const source = pair.replace("and 1 drop", "or 1 drop") + " and at 22:00 daily.";
+  for (const dosage of recipientViews(source, "en")) {
+    const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => [row.target?.text, row.amounts?.[0]?.quantity?.value, row.schedule?.recurrence?.clocks])).toEqual([
+      ["right eye", 1, ["08:00:00"]], ["left eye", 1, ["20:00:00", "22:00:00"]]
+    ]);
+    expect(rows[0].choice?.groupId).toBe(rows[1].choice?.groupId);
+    expect(rows[0].choice?.branchId).not.toBe(rows[1].choice?.branchId);
+    expect(() => calculateTotalUnits({ ...singleDay, dosage })).toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
+    for (const [i, row] of rows.entries()) {
+      const alternativeChoices = { [row.choice!.groupId]: row.choice!.branchId };
+      expect(nextDueDoses(dosage, { ...singleDay, alternativeChoices, limit: i + 1 }))
+        .toEqual((i ? ["20:00:00", "22:00:00"] : ["08:00:00"]).map(t => "2027-01-04T" + t + "+00:00"));
+      expect(calculateTotalUnits({ ...singleDay, dosage, alternativeChoices }))
+        .toMatchObject({ totalUnits: i + 1, unit: "drop" });
+    }
+  }
+});

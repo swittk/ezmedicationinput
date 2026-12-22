@@ -5,7 +5,7 @@ import { foldPhaseRow, SourceCursor, nativeSourceMeaning } from "./source-histor
 import { fillLateralSite, retainsScheduleContribution } from "./unification";
 import type { IndependentActionSource, NativeProcedureSequenceSource, NativeUnificationSource } from "./unification";
 import { completeExplicitProhibition, directCourseResultRange, indicationSelectsConsequent, withholdingBounds } from "./guarded-directive-domains";
-import { coordinatedClockHead, preparedMaterialUse } from "./action-scope";
+import { coordinatedClockHead, preparedMaterialUse, unboundConjunctiveClockPositions } from "./action-scope";
 import { coordinatedTime, selectedEventPart, sole, terminalInstruction } from "./procedure-sequence-domains";
 import { displacedTime } from "./calendar-position-domains";
 import { orderedRightOperands } from "./selected-operands";
@@ -1499,7 +1499,7 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
   let selectedMedium = false, markedAmount = false;
   let dated = false, indicated = false, independentCadence = false, bounded: boolean | undefined, calendar: boolean | undefined;
   let mixed = false, groupedCalendar = false, partition = false, sharedAmount = false;
-  let openCourse: HpsgSign | undefined, selectedJuxtaposedClock = false;
+  let openCourse: HpsgSign | undefined, selectedJuxtaposedClock = false, closedClockContinuation: HpsgSign | undefined;
   let at = begin, marker: HpsgSign | undefined, relation: Boundary | undefined;
   let competingOpaque: HpsgSign[] | undefined;
   let unanchoredSite = false;
@@ -2270,6 +2270,56 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
     if (allowSingle && at === limit) break;
     if (member.prn || member.daughters.some(d => d.synsem.valence.temporal?.recurrenceRanges?.length ||
         d.synsem.head.schedule?.frequency)) independentCadence = true;
+    // A Clock-only conjunction can complete this member, not start
+    // another measured operand. Accept the original scalar equations
+    // only at a fully closed right edge, never install a partial domain.
+    if (unify && allowSingle && !inputs && !positionedClocks && !begin && !mixed &&
+        members.length === 2 && site && dose && time === member.daughters[member.daughters.length - 1] &&
+        time && unboundConjunctiveClockPositions(time.synsem)) {
+      let local: HpsgSign | undefined, stop = at;
+      for (;;) {
+        const edge = sole(starts[stop], d => d.type === "connector-sign" &&
+          d.synsem.cont.coordinationMarker?.coordination === "conjunction" &&
+          !d.synsem.cont.coordinationMarker.implicit);
+        if (!edge || opensMember(edge.span.end) || preposedTime(edge.span.end)) break;
+        const next = sole(starts[edge.span.end], d => !!unboundConjunctiveClockPositions(d.synsem));
+        const current = next && (local ?? assembleMeasuredClockMember(context, unify, member));
+        if (!next || !current) break;
+        // Preserve the original daughter order: the new Clock attaches
+        // to the marked, already measured recipient, not to a new Arm.
+        const marked = registeredNativeDaughter(unify, context, current, edge);
+        const joined = marked && registeredNativeDaughter(unify, context, marked, next);
+        const recurrence = joined?.synsem.head.schedule;
+        if (!joined || !recurrence || joined.span.end !== next.span.end ||
+            joined.consumedTokenIndices.length !== next.span.end - member.start ||
+            joined.warnings?.length || !realizesAmount(dose.synsem.head.dose!, joined.synsem.head.dose) ||
+            joined.synsem.valence.site?.range !== current.synsem.valence.site?.range ||
+            !retainsScheduleContribution(recurrence, current.synsem.head.schedule!) ||
+            !retainsScheduleContribution(recurrence, next.synsem.head.schedule!)) break;
+        local = joined;
+        stop = joined.span.end;
+      }
+      if (local) {
+        const cadence = sole(starts[stop], d => {
+          const f = d.synsem.head.schedule;
+          return d.type === "schedule-sign" && f?.frequency !== undefined && !!f.period && !!f.periodUnit &&
+            Object.keys(f).every(key => key === "frequency" || key === "period" || key === "periodUnit" || key === "sourceRanges") &&
+            !d.warnings?.length;
+        });
+        const end = cadence?.span.end ?? stop;
+        if (atClauseEnd(starts, end, limit)) {
+          const whole = cadence ? registeredNativeDaughter(unify, context, local, cadence) : local;
+          if (whole && whole.span.end === end && whole.consumedTokenIndices.length === end - member.start &&
+              !whole.warnings?.length && whole.synsem.valence.site?.range === local.synsem.valence.site?.range &&
+              realizesAmount(dose.synsem.head.dose!, whole.synsem.head.dose) &&
+              equalStructuredValues(local.synsem.head.schedule?.timeOfDay, whole.synsem.head.schedule?.timeOfDay)) {
+            member.end = at = end;
+            closedClockContinuation = whole;
+            break;
+          }
+        }
+      }
+    }
     const measuredSite = dose && site && member.owner;
     marker = undefined;
     for (const { sign } of starts[at] ?? []) {
@@ -2475,7 +2525,7 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
       m.link === "alternative" && members[i + 1]?.link === "coordination" ||
       m.link === "coordination" && members[i + 1]?.link === "alternative")) return;
   return { members, relation, mixed, partition, openAttachments, competingChoices, fronted, independent, intervening, clockNeed,
-    closedClocks: clockList && sourceClosed, selectedJuxtaposedClock, end: at };
+    closedClocks: clockList && sourceClosed, selectedJuxtaposedClock, closedClockContinuation, end: at };
 }
 
 // A patient Method with a Site may select a verbal Activity whose
@@ -3251,48 +3301,57 @@ function groundedJuxtaposedClockCourse(context: HpsgClauseContext, starts: Daugh
   if (selection.relation) {
     if (selection.members.length !== 2 || selection.mixed ||
         selection.relation !== "coordination" && selection.relation !== "alternative") return;
-    const [left, right] = selection.members;
-    const edge = right.marker, bound = sole(starts[selection.end], sign => sign.type === "schedule-sign" &&
+    const bound = sole(starts[selection.end], sign => sign.type === "schedule-sign" &&
       !!sign.synsem.head.schedule?.duration && !!sign.synsem.head.schedule.durationUnit);
-    if (!edge || !bound || !atClauseEnd(starts, bound.span.end, limit)) return;
-    const a = left.daughters.find(d => d.synsem.head.dose?.unit), b = right.daughters.find(d => d.synsem.head.dose?.unit);
-    const sites = selection.members.map(m => m.daughters.find(d => d.synsem.valence.site)?.synsem.valence.site);
-    if (!a?.synsem.head.dose?.unit || a.synsem.head.dose.unit !== b?.synsem.head.dose?.unit ||
-        !sites[0]?.coding?.code || !sites[1]?.coding?.code ||
-        equalStructuredValues(sites[0].coding, sites[1].coding)) return;
-    const leftSign = assembleMeasuredClockMember(context, unify, left);
-    const rightSign = assembleMeasuredClockMember(context, unify, right);
-    if (!leftSign || !rightSign || rightSign.span.end !== bound.span.start) return;
-    const qualified = registeredNativeDaughter(unify, context, rightSign, bound);
-    const tail = qualified && registeredNativeDaughter(utterance, context, edge, qualified);
-    let group = tail && registeredNativeDaughter(utterance, context, leftSign, tail);
-    const program = group?.synsem.cont.utterance, link = program?.links[0];
-    if (!group || group.warnings?.length || !program || program.pending || program.members.length !== 2 ||
-        program.links.length !== 1 || link?.kind !== selection.relation || link.sourceRange !== edge.synsem.cont.coordinationMarker?.sourceRange) return;
-    for (let i = 0; i < program.members.length; i++) {
-      const m = selection.members[i], row = program.members[i], local = i ? rightSign : leftSign;
-      const expectedDose = i ? b.synsem.head.dose! : a.synsem.head.dose!;
-      if (!realizesAmount(expectedDose, row.synsem.head.dose) ||
-          row.sourceRange.start !== context.tokens[m.start].sourceStart ||
-          row.synsem.valence.site?.range !== local.synsem.valence.site?.range ||
-          !realizes(context, m.time!.synsem, row.synsem, m.owner, true, false) ||
-          !realizes(context, bound.synsem, row.synsem, m.owner, true, false) ||
-          selection.relation === "alternative" && (!row.choice || row.choice.nested) ||
-          selection.relation !== "alternative" && row.choice) return;
-    }
-    if (selection.relation === "alternative" &&
-        (program.members[0].choice!.groupId !== program.members[1].choice!.groupId ||
-         program.members[0].choice!.branchId === program.members[1].choice!.branchId)) return;
-    if (bound.span.end < limit) {
-      const stop = sole(starts[bound.span.end], terminalDelimiter);
-      if (!stop) return;
-      group = registeredNativeDaughter(utterance, context, group, stop);
-    }
-    return group?.span.end === limit && group.consumedTokenIndices.length === limit ? group : undefined;
+    return bound && closeMeasuredClockPair(context, starts, unify, utterance, selection, bound);
   }
   if (!atClauseEnd(starts, selection.end, limit)) return;
   const product = closedMeasuredClockCourse(context, unify, selection.members[0]);
   return finishMeasuredMember(context, starts, utterance, product, selection.end);
+}
+
+/** Reuse the original timed Site/Amount receiver for a proved Clock list,
+ * whether one lexical daughter or a closed scalar continuation supplied it. */
+function closeMeasuredClockPair(context: HpsgClauseContext, starts: Daughters,
+  unify: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>,
+  selection: NonNullable<ReturnType<typeof lexicalArguments>>, bound?: HpsgSign): HpsgSign | undefined {
+  const [left, right] = selection.members;
+  if (selection.members.length !== 2 || selection.mixed ||
+      selection.relation !== "coordination" && selection.relation !== "alternative") return;
+  const edge = right.marker, end = bound?.span.end ?? selection.end;
+  if (!edge || !atClauseEnd(starts, end, context.limit)) return;
+  const a = left.daughters.find(d => d.synsem.head.dose?.unit), b = right.daughters.find(d => d.synsem.head.dose?.unit);
+  const sites = selection.members.map(m => m.daughters.find(d => d.synsem.valence.site)?.synsem.valence.site);
+  if (!a?.synsem.head.dose?.unit || a.synsem.head.dose.unit !== b?.synsem.head.dose?.unit ||
+      !sites[0]?.coding?.code || !sites[1]?.coding?.code ||
+      equalStructuredValues(sites[0].coding, sites[1].coding)) return;
+  const leftSign = assembleMeasuredClockMember(context, unify, left);
+  const rightSign = selection.closedClockContinuation ?? assembleMeasuredClockMember(context, unify, right);
+  if (!leftSign || !rightSign || bound && rightSign.span.end !== bound.span.start) return;
+  const qualified = bound ? registeredNativeDaughter(unify, context, rightSign, bound) : rightSign;
+  const tail = qualified && registeredNativeDaughter(utterance, context, edge, qualified);
+  const group = tail && registeredNativeDaughter(utterance, context, leftSign, tail);
+  const program = group?.synsem.cont.utterance, link = program?.links[0];
+  if (!group || group.warnings?.length || !program || program.pending || program.members.length !== 2 ||
+      program.links.length !== 1 || link?.kind !== selection.relation || link.sourceRange !== edge.synsem.cont.coordinationMarker?.sourceRange) return;
+  for (let i = 0; i < program.members.length; i++) {
+    const m = selection.members[i], row = program.members[i], local = i ? rightSign : leftSign;
+    const expectedDose = i ? b.synsem.head.dose! : a.synsem.head.dose!;
+    if (!realizesAmount(expectedDose, row.synsem.head.dose) ||
+        row.sourceRange.start !== context.tokens[m.start].sourceStart ||
+        row.synsem.valence.site?.range !== local.synsem.valence.site?.range ||
+        !realizes(context, m.time!.synsem, row.synsem, m.owner, true, false, bound ? undefined : "timeOfDay") ||
+        bound && !realizes(context, bound.synsem, row.synsem, m.owner, true, false) ||
+        selection.relation === "alternative" && (!row.choice || row.choice.nested) ||
+        selection.relation !== "alternative" && row.choice) return;
+    // The original local Clock/cadence equation already determined the
+    // daily count from its points. Do not re-unify the resolved schedule.
+    if (!bound && !equalStructuredValues(row.synsem.head.schedule, local.synsem.head.schedule)) return;
+  }
+  if (selection.relation === "alternative" &&
+      (program.members[0].choice!.groupId !== program.members[1].choice!.groupId ||
+       program.members[0].choice!.branchId === program.members[1].choice!.branchId)) return;
+  return finishMeasuredMember(context, starts, utterance, group, end);
 }
 
 export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: Daughters,
@@ -3347,7 +3406,12 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
   }
   if (!starts[begin]?.some(({ sign }) => sign?.synsem.head.method || sign?.synsem.head.dose)) return;
   if (unify && begin > scopeStart && siteMeasureEntrance(starts, scopeStart)?.span.end === begin) begin = intro = scopeStart;
-  const selection = lexicalArguments(context, starts, begin, unify, undefined, !!completeSingle && begin === scopeStart);
+  let selection = lexicalArguments(context, starts, begin, unify, undefined, !!completeSingle && begin === scopeStart);
+  if (selection?.closedClockContinuation && unify && completeSingle) {
+    const closed = closeMeasuredClockPair(context, starts, unify, completeSingle.utterance, selection);
+    if (closed) { completeSingle.receive(closed); return; }
+    selection = undefined;
+  }
   if (selection && !selection.relation && unify && completeSingle && begin === scopeStart && selection.members.length === 1) {
     const closed = closedMeasuredActivity(context, starts, unify, completeSingle.utterance, selection.members[0], selection.end);
     if (closed) { completeSingle.receive(closed); return; }
