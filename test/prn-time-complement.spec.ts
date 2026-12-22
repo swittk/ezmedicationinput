@@ -74,8 +74,13 @@ describe("PRN time complements", () => {
     ["กิน 1 เม็ด หลังมีเพศสัมพันธ์ เมื่อจำเป็น", "after", "intercourse", undefined],
     ["กิน 1 เม็ด เมื่อจำเป็น ก่อนออกกำลังกาย", "before", "exercise", undefined]
   ] as const)("separates the Activity from the indication in %s", (source, relation, activity, reason) => {
-    for (const input of views(source)) {
+    const parsed = parseSig(source);
+    const r6 = structuredClone(parsed.fhirNext);
+    for (const input of [structuredClone(parsed.meta.canonical.course!), structuredClone(parsed.fhir), r6,
+      structuredClone(toFhirR5Dosages(r6))]) {
       const row = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(row.amounts?.map(amount => amount.quantity))
+        .toEqual([expect.objectContaining({ value: 1, unit: "tab" })]);
       expect(row.asNeeded).toBe(true);
       expect(row.syntax?.prn?.reason?.text).toBe(reason);
       expect(row.schedule?.recurrence?.activityTiming).toEqual([
@@ -86,8 +91,7 @@ describe("PRN time complements", () => {
       expect(text.split("as needed")).toHaveLength(2);
       expect(nextDueDoses(input, query)).toEqual([]);
       expect(() => calculateTotalUnits({ ...query, dosage: input, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
-        .toThrow(source.includes("30 minutes") ? "The measured activity has no resolved administration times."
-          : "The dosage has no executable frequency or dosing time for supply calculation.");
+        .toThrowError(expect.objectContaining({ code: "timing-required" }));
     }
   });
 
