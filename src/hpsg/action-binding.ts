@@ -27,12 +27,13 @@ import { argumentEventTiming, codingEquivalent, frameActionDefinition, isClockTi
 import { acceptsElidedRepeatDose, isRepeatedAdministrationAction } from "../instruction-action-terminology";
 import { registeredMethodFeature } from "./method-lexicon";
 import type { MedicationInstructionActionDefinition, AdviceArgument, AdviceFrame, CanonicalAdditionalInstructionExpr, CanonicalSourceSpan, ParseOptions, TextRange } from "../types";
-import type { HpsgClockDaughter, HpsgClosedInstructionCondition, HpsgInstructionFeature, HpsgInstructionDirective, HpsgInstructionAmount, HpsgClinicalAdjunctFeature, HpsgDurationComplement, HpsgInstructionManner, HpsgInstructionSupport, HpsgDoseFeature, HpsgMethodFeature, HpsgRouteFeature, HpsgScheduleFeature, HpsgScheduleConstraintDaughter, HpsgSign, HpsgSiteFeature, HpsgSynsem } from "./signature";
+import type { HpsgClockDaughter, HpsgClosedInstructionCondition, HpsgConditionFeature, HpsgInstructionFeature, HpsgInstructionDirective, HpsgInstructionAmount, HpsgClinicalAdjunctFeature, HpsgDurationComplement, HpsgInstructionManner, HpsgInstructionSupport, HpsgDoseFeature, HpsgMethodFeature, HpsgRouteFeature, HpsgScheduleFeature, HpsgScheduleConstraintDaughter, HpsgSign, HpsgSiteFeature, HpsgSynsem } from "./signature";
 import type { HpsgEventComplement, HpsgEventNominal, HpsgEventSelection } from "./event-constituents";
 import type { HpsgUnificationContext, IndependentActionSource, NativeProcedureSequenceSource, NativeUnificationSource } from "./unification";
 import { canPlanNativeUnification } from "./native-unification-context";
 import { JoinedVector, SourceCursor, materialize, phasePrefixes, type SourceVector, type PhaseList, foldPhaseRow, nativeSourceMeaning } from "./source-history";
 import { conditionInputCoverage, conditionInputToken, type HpsgConditionInput } from "./condition-input";
+import { withholdingSenseOwner } from "./withholding-source";
 
 /** This quantitative vehicle is the actual final complement of the
  * selected preparation, distinct from its earlier product Amount. */
@@ -6702,6 +6703,123 @@ export function inheritedOrderedEvents(
   return true;
 }
 
+const measuredSchedulePair = Symbol("selected measured schedule pair");
+interface MeasuredScheduleEventTransfer {
+  readonly [measuredSchedulePair]: true;
+  readonly event: HpsgEventSelection;
+  readonly recipient: AdviceFrame;
+}
+
+/** The original binary join can hold two independently completed local
+ * Time readings of the same measured Action. In that join only, the
+ * registered daughters license the selected recipient even before the
+ * schedule-only Event has an Action argument binding. */
+export function complementaryMeasuredScheduleEvent(
+  left: HpsgSynsem, right: HpsgSynsem, actions: readonly AdviceFrame[] | undefined,
+  dose: HpsgDoseFeature | undefined, method: HpsgMethodFeature | undefined
+): MeasuredScheduleEventTransfer | undefined {
+  if (left.cont.eventSelections?.length !== 1 || right.cont.eventSelections?.length !== 1) return;
+  const recipient = actions?.[0], binding = dose?.actionBinding;
+  if (!recipient || actions?.length !== 1 || recipient.polarity || recipient.modality || !binding || binding.preparation ||
+      method?.headClass !== "administration" || !selectedActionOwnsMethod(recipient, method) ||
+      recipient.args.indexOf(binding.argument) < 0) return;
+  function local(source: HpsgSynsem) {
+    const own = source.valence.instructionActions?.[0];
+    const chosen = source.head.dose?.actionBinding, event = source.cont.eventSelections?.[0];
+    const clock = event?.timing?.schedule, time = event?.timing?.arguments[0], daughter = event?.daughters[0];
+    if (!own || source.valence.instructionActions?.length !== 1 || own.polarity || own.modality ||
+        !chosen || chosen.preparation || chosen.argument !== binding!.argument ||
+        own.args.length !== 2 || own.args.indexOf(chosen.argument) < 0 ||
+        selectedActionOrigin(own) !== selectedActionOrigin(recipient!) ||
+        !selectedActionDescendsFrom(own, chosen.administration ?? chosen.frame) ||
+        source.cont.utterance || source.cont.guard || source.cont.condition || source.valence.prn ||
+        source.valence.instructionConditionAntecedents?.length || source.cont.clinicalAdjunct ||
+        source.valence.instructionCoordinations?.length || source.cont.coordinationMarker ||
+        !event || event.owner !== own || event.condition ||
+        event.kind !== "complement" || event.representation !== "schedule" || event.coordination ||
+        event.daughters.length !== 1 || !daughter?.nominal.event || daughter.unresolved ||
+        !time?.span || time.role !== AdviceArgumentRole.Time || event.timing?.arguments.length !== 1 ||
+        own.args.indexOf(time) < 0 || time.span.start < event.source.start || time.span.end !== event.source.end ||
+        !chosen.argument.span || chosen.argument.span.end > event.source.start ||
+        clock?.when?.length !== 1 || clock.timeOfDay?.length || clock.eventAlternatives?.length ||
+        !clock.sourceRanges?.some(range => range === event.source)) return;
+    return { own, event, time, clock, daughter };
+  }
+  const a = local(left), b = local(right);
+  if (!a || !b || a.own === b.own || overlaps(a.event.source, b.event.source)) return;
+  const first = a.daughter.quantity ? a : b, companion = first === a ? b : a;
+  const measure = first.daughter.quantity;
+  if (!measure || measure.ranged || measure.bound || measure.comparator ||
+      (first.daughter.relation !== AdviceRelation.Before && first.daughter.relation !== AdviceRelation.After) ||
+      typeof first.clock.offset !== "number" || first.clock.offset !== measure.minutes ||
+      first.clock.when![0] === companion.clock.when![0] || companion.daughter.quantity || companion.clock.offset !== undefined || !companion.time.normalized ||
+      companion.time.normalized !== companion.clock.when![0]) return;
+  const hasDisplacement = selectedActionDescendsFrom(recipient, first.own);
+  const hasCompanion = selectedActionDescendsFrom(recipient, companion.own);
+  if (hasDisplacement === hasCompanion) return;
+  return { [measuredSchedulePair]: true, event: hasDisplacement ? companion.event : first.event, recipient };
+}
+
+/** Carry a named Event only along its actual occurrence or an original
+ * selected transfer with a receipt for that Event and its recipient. */
+export function selectedEventRecipient(
+  event: HpsgEventSelection, actions: readonly AdviceFrame[],
+  condition: HpsgConditionFeature | undefined = event.condition,
+  occurrences: SelectedActionOccurrenceIndex = selectedActionOccurrences(actions),
+  paired?: MeasuredScheduleEventTransfer
+): { index: number; source: HpsgEventSelection } | undefined {
+  const source = event.owner;
+  if (!source) return;
+  const exact = occurrences.get(source);
+  if (exact !== undefined) return { index: exact, source: event };
+  if (paired?.[measuredSchedulePair] && paired.event === event) {
+    const index = occurrences.get(paired.recipient);
+    if (index !== undefined && actions[index] === paired.recipient) return { index, source: event };
+  }
+  const boundEvents = selectedActionBinding(source)?.events;
+  if (!boundEvents || boundEvents.indexOf(event) < 0) return;
+  const args = event.arguments ?? event.timing?.arguments;
+  if (!args?.length) return;
+  // Origin only bounds the search to this lexical occurrence. It never
+  // licenses a transfer between its selected readings.
+  let selected: { index: number; source: HpsgEventSelection } | undefined;
+  for (const action of occurrences.origins.get(selectedActionOrigin(source)) ?? []) {
+    const index = occurrences.get(action);
+    if (index === undefined) continue;
+    const bound = selectedActionBinding(action)?.events.find(previous => {
+      const priorArgs = previous.arguments ?? previous.timing?.arguments;
+      return previous.owner && occurrences.current(previous.owner) === action &&
+        previous.source === event.source && previous.daughters === event.daughters &&
+        previous.representation === event.representation && previous.timing === event.timing &&
+        previous.condition === event.condition &&
+        priorArgs && sameArguments(priorArgs, args) && args.every(argument => action.args.indexOf(argument) >= 0);
+    });
+    if (!bound) {
+      const sense = withholdingSenseOwner(action);
+      if (!sense || !selectedActionDescendsFrom(source, sense) ||
+          event.representation !== "instruction" || !event.timing ||
+          !condition?.frames.some(frame => occurrences.current(frame) === action)) continue;
+      // A detached lexical sense can complete its already selected local
+      // Time/Activity, not overwrite that port with a rival Material.
+      let compatible = true;
+      for (const argument of args) {
+        if (!argument.span || argument.quantity ||
+            argument.role !== AdviceArgumentRole.Time && argument.role !== AdviceArgumentRole.Activity ||
+            action.args.some(local => local.span && overlaps(local.span, argument.span!) &&
+              (local.role !== argument.role || local.quantity ||
+               local.relation && argument.relation && local.relation !== argument.relation))) {
+          compatible = false;
+          break;
+        }
+      }
+      if (!compatible) continue;
+    }
+    if (selected !== undefined) return;
+    selected = { index, source: bound ?? event };
+  }
+  return selected;
+}
+
 /** Discharge completed event valence against the selected enclosing command.
  * Bare event instructions retain their adjunct carrier; they create no head. */
 export function bindSelectedActionEvents(
@@ -6736,7 +6854,7 @@ export function bindSelectedActionEvents(
       if (event.owner) unresolvedOwner = true;
       continue;
     }
-    let ownerIndex = -1;
+    let ownerIndex = -1, localEvent = event;
     if (event.owner) {
       // A unique actual member is authoritative even when another
       // constructor refers to it as a predecessor. Always consult the
@@ -6748,20 +6866,24 @@ export function bindSelectedActionEvents(
         const exact = actions.indexOf(event.owner);
         if (exact >= 0 && actions.indexOf(event.owner, exact + 1) < 0) ownerIndex = exact;
       }
-      if (ownerIndex < 0) ownerIndex = (occurrences ??= selectedActionOccurrences(actions)).get(event.owner) ?? -1;
-    }
-    if (event.owner && actions[ownerIndex] !== event.owner) unresolvedOwner = true;
-    const hasSelectedOwner = ownerIndex >= 0;
-    for (let index = 0; !hasSelectedOwner && index < selected.length; index++) {
-      const frame = selected[index];
-      if (frame.span.start > event.source.start || event.source.end > frame.span.end) continue;
-      if (ownerIndex < 0 || frame.span.end - frame.span.start <
-          selected[ownerIndex].span.end - selected[ownerIndex].span.start) ownerIndex = index;
+      if (ownerIndex < 0) {
+        const recipient = selectedEventRecipient(event, actions, event.condition,
+          occurrences ??= selectedActionOccurrences(actions));
+        if (recipient) { ownerIndex = recipient.index; localEvent = recipient.source; }
+      }
+      if (actions[ownerIndex] !== event.owner) unresolvedOwner = true;
+    } else {
+      for (let index = 0; index < selected.length; index++) {
+        const frame = selected[index];
+        if (frame.span.start > event.source.start || event.source.end > frame.span.end) continue;
+        if (ownerIndex < 0 || frame.span.end - frame.span.start <
+            selected[ownerIndex].span.end - selected[ownerIndex].span.start) ownerIndex = index;
+      }
     }
     if (ownerIndex < 0) continue;
     const owner = selected[ownerIndex];
-    const closedBinding = selectedEventBindingClosed(owner, event);
-    const reading = closedBinding ? event : selectEventTimeReading(owner, event);
+    const closedBinding = selectedEventBindingClosed(owner, localEvent);
+    const reading = closedBinding ? localEvent : selectEventTimeReading(owner, localEvent);
     const measuredDose = measuredComplementDose(owner, reading, selectedAmounts);
     if (measuredDose && (!doses || doses.indexOf(measuredDose) < 0)) (doses ??= []).push(measuredDose);
     let ownerInstruction: CanonicalAdditionalInstructionExpr | undefined;

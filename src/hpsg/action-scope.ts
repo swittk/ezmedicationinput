@@ -29,7 +29,7 @@ import { equalStructuredValues } from "../stable-structure";
 import { hasAdviceArgumentFacts, registeredMedicationMaterialReference } from "../advice";
 import { relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, type AdviceFrame, type AdviceArgument, type ParseOptions, type TextRange } from "../types";
-import { originOwnsSourceRange, refineSelectedEvent, ActionArgumentIndex, selectedRelativeClockChoice, ownsProcedureIndication, selectedProcedureAmount, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectsCompleteSite, isMaterialQuantity, publishSelectedActionOccurrences, hasOrderedActionOrigins, orderedOriginPosition, methodOwnerPosition, selectedActionOwnsMethod, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, selectedActionOccurrences, selectedPreparedUseImmediateArgument } from "./action-binding";
+import { originOwnsSourceRange, refineSelectedEvent, ActionArgumentIndex, selectedRelativeClockChoice, ownsProcedureIndication, selectedProcedureAmount, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectsCompleteSite, isMaterialQuantity, publishSelectedActionOccurrences, methodOwnerPosition, selectedActionOwnsMethod, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, selectedActionOccurrences, complementaryMeasuredScheduleEvent, selectedEventRecipient, selectedPreparedUseImmediateArgument } from "./action-binding";
 import type { HpsgClockDaughter, HpsgInstructionAmount, HpsgInstructionReference, HpsgDoseFeature, HpsgMethodFeature, HpsgScheduleFeature, HpsgSiteFeature, HpsgRouteFeature, HpsgSign, HpsgSynsem } from "./signature";
 
 /** A postfix condition selects the last independently signed group.
@@ -1095,42 +1095,49 @@ export interface SelectedActionScope {
   attachmentClass: "administration" | "procedure";
 }
 
-/** The actual selected head and its exact complement license attachment.
- * No candidate program, source wording, or distant head is consulted. */
+/** Read the selected Action's own local argument; a covering lexical
+ * envelope is not an argument or a second owner. */
+function selectedScopeArgument(source: TextRange, action: AdviceFrame,
+  role?: AdviceArgumentRole, previous?: AdviceArgument): AdviceArgument | undefined {
+  let selected = previous;
+  for (const candidate of action.args) {
+    if (role && candidate.role !== role) continue;
+    const span = candidate.span;
+    if (!span || span.start >= source.end || source.start >= span.end) continue;
+    if (!selected?.span || span.end - span.start < selected.span.end - selected.span.start)
+      selected = candidate;
+  }
+  return selected;
+}
+
+/** Resolve an unbound local complement, or carry its named selected owner. */
 export function selectedActionScope(
   sourceRange: TextRange, actions: readonly AdviceFrame[] | undefined,
   dose: HpsgDoseFeature | undefined, method: HpsgMethodFeature | undefined,
   expectedOwner?: AdviceFrame, role?: AdviceArgumentRole
 ): SelectedActionScope {
-  if (!actions?.length) return { attachmentClass: expectedOwner ? "procedure" : "administration" };
+  if (expectedOwner) return selectedDaughterScope(sourceRange, actions, dose, method, expectedOwner, role);
   let owner: AdviceFrame | undefined, argument: AdviceArgument | undefined;
-  const expectedOrigin = expectedOwner ? selectedActionOrigin(expectedOwner) : undefined;
-  // All three owner tests agree on one column only when the named
-  // origin is itself stable. The argument may extend beyond that Action,
-  // so a range by itself cannot restrict the owner search.
-  const ordered = expectedOrigin && hasOrderedActionOrigins(actions);
-  const at = ordered && expectedOrigin &&
-    (expectedOrigin === expectedOwner || selectedActionOrigin(expectedOrigin) === expectedOrigin)
-    ? orderedOriginPosition(actions, expectedOrigin) : undefined;
-  if (at === -1) return { attachmentClass: "procedure" };
-  const limit = at === undefined ? actions.length : at + 1;
-  for (let i = at ?? 0; i < limit; i++) {
-    const action = actions[i];
-    if (at === undefined && expectedOwner && action !== expectedOwner &&
-        action !== expectedOrigin && selectedActionOrigin(action) !== expectedOrigin) continue;
-    const args = action.args;
-    for (let j = 0; j < args.length; j++) {
-      const candidate = args[j];
-      if (role && candidate.role !== role) continue;
-      const span = candidate.span;
-      if (!span || span.start >= sourceRange.end || sourceRange.start >= span.end) continue;
-      if (!argument?.span || span.end - span.start < argument.span.end - argument.span.start) {
-        owner = action; argument = candidate;
-      }
-    }
-    if (expectedOwner && !owner) owner = action;
+  for (const action of actions ?? []) {
+    const selected = selectedScopeArgument(sourceRange, action, role, argument);
+    if (selected !== argument) { owner = action; argument = selected; }
   }
-  if (!owner) return { attachmentClass: expectedOwner ? "procedure" : "administration" };
+  return owner ? { owner, argument, attachmentClass: selectedActionAttachment(owner, dose, method, argument) }
+    : { attachmentClass: "administration" };
+}
+
+/** Site, Calendar and direct anchor daughters arrive with their exact
+ * selected owner. Carry it through its actual refinement, without
+ * searching other readings of the same head. */
+function selectedDaughterScope(
+  source: TextRange, actions: readonly AdviceFrame[] | undefined,
+  dose: HpsgDoseFeature | undefined, method: HpsgMethodFeature | undefined,
+  selectedOwner: AdviceFrame | undefined, role?: AdviceArgumentRole
+): SelectedActionScope {
+  if (!selectedOwner) return selectedActionScope(source, actions, dose, method, undefined, role);
+  const owner = actions && selectedActionOccurrences(actions).current(selectedOwner);
+  if (!owner) return { attachmentClass: "procedure" };
+  const argument = selectedScopeArgument(source, owner, role);
   return { owner, argument, attachmentClass: selectedActionAttachment(owner, dose, method, argument) };
 }
 
@@ -1142,7 +1149,7 @@ export function selectScheduleConstraintDaughters(
 ): HpsgScheduleConstraintDaughter[] | undefined {
   if (!constraints) return undefined;
   return mapEventValues(constraints, constraint => {
-    const scope = selectedActionScope(constraint.sourceRange, actions, dose, method, constraint.owner);
+    const scope = selectedDaughterScope(constraint.sourceRange, actions, dose, method, constraint.owner);
     const argument = scope.argument?.span, source = constraint.sourceRange;
     const completeArgument = argument && (argument.start <= source.start && source.end <= argument.end ||
       source.start <= argument.start && argument.end <= source.end);
@@ -1169,8 +1176,9 @@ export function selectScheduleConstraintDaughters(
       }
       if (site && !measured) selectedScope = "procedure";
     }
-    return constraint.owner === scope.owner && constraint.selectedScope === selectedScope
-      ? constraint : { ...constraint, owner: scope.owner, selectedScope };
+    const owner = scope.owner ?? constraint.owner;
+    return constraint.owner === owner && constraint.selectedScope === selectedScope
+      ? constraint : { ...constraint, owner, selectedScope };
   });
 }
 
@@ -1789,7 +1797,7 @@ export function scopeSelectedSite(
   if (!site.actionOwner) return scopeSelectedSiteRoute(site, route);
   const sourceRange = site.range ?? site.actionOwner.args.find(argument =>
     argument.role === AdviceArgumentRole.Site)?.span ?? site.actionOwner.span;
-  const scope = selectedActionScope(sourceRange, actions, dose, method, site.administrationOwner ?? site.actionOwner);
+  const scope = selectedDaughterScope(sourceRange, actions, dose, method, site.administrationOwner ?? site.actionOwner);
   return site.attachmentClass === scope.attachmentClass ? site : Object.assign({}, site, { attachmentClass: scope.attachmentClass });
 }
 
@@ -2194,11 +2202,27 @@ export function preparedMaterialUse(owner: AdviceFrame, event: HpsgEventSelectio
   return false;
 }
 
+/** Binding and scope realization consult the same named Event
+ * recipient. Unowned Event valence still selects a local argument. */
+function selectedEventScope(
+  event: HpsgEventSelection, actions: readonly AdviceFrame[] | undefined,
+  dose: HpsgDoseFeature | undefined, method: HpsgMethodFeature | undefined,
+  condition: HpsgConditionFeature | undefined, paired?: ReturnType<typeof complementaryMeasuredScheduleEvent>
+): SelectedActionScope & { carriedEvent?: HpsgEventSelection } {
+  if (!event.owner) return selectedActionScope(event.source, actions, dose, method);
+  const receipt = actions && selectedEventRecipient(event, actions, condition, undefined, paired);
+  const owner = receipt && actions?.[receipt.index];
+  if (!owner || !receipt) return { attachmentClass: "procedure" };
+  const argument = selectedScopeArgument(event.source, owner);
+  return { owner, argument, attachmentClass: selectedActionAttachment(owner, dose, method, argument),
+    ...(receipt.source !== event ? { carriedEvent: receipt.source } : {}) };
+}
+
 export function selectEventDaughters(
   source: HpsgSynsem, actions: readonly AdviceFrame[] | undefined,
   dose: HpsgDoseFeature | undefined, method: HpsgMethodFeature | undefined,
   condition?: HpsgConditionFeature, sibling?: HpsgSynsem, localTimes?: AdviceArgument[],
-  context?: HpsgUnificationContext
+  context?: HpsgUnificationContext, paired?: ReturnType<typeof complementaryMeasuredScheduleEvent>
 ): HpsgSynsem {
   const events = source.cont.eventSelections;
   if (!events?.length) return source;
@@ -2216,7 +2240,9 @@ export function selectEventDaughters(
       if (selected) selected[idx] = event;
       continue;
     }
-    let scope = selectedActionScope(event.source, actions, dose, method, event.owner);
+    let scopeActions = actions;
+    const selectedCondition = condition ?? previousEvent.condition;
+    let scope = selectedEventScope(event, scopeActions, dose, method, selectedCondition, paired);
     // A selected support has been discharged from the list of
     // independent Actions. Its Time still belongs to that same
     // occurrence when a later adjunct closes over the application.
@@ -2227,9 +2253,11 @@ export function selectEventDaughters(
       if (target && target === source.valence.site?.actionOwner && selectedActionOwnsMethod(target, method) &&
           selectedActionOrigin(support.frame) === selectedActionOrigin(event.owner) &&
           selectedActionOwnsMethod(support.frame, method)) {
-        scope = selectedActionScope(event.source, [support.frame], dose, method, event.owner);
+        scopeActions = [support.frame];
+        scope = selectedEventScope(event, scopeActions, dose, method, selectedCondition);
       }
     }
+    if (scope.carriedEvent) event = scope.carriedEvent;
     // A local Immediate and its contiguous directional Activity form
     // one temporal argument. An unbound anchor cannot instead supply a
     // medication time across the procedure that owns Immediate.
@@ -2238,7 +2266,7 @@ export function selectEventDaughters(
         event.daughters.length === 1 && !event.daughters[0].quantity &&
         (event.daughters[0].relation === AdviceRelation.Before ||
           event.daughters[0].relation === AdviceRelation.After) &&
-        event.timing.arguments.length === 1 && event.timing.arguments[0].role === AdviceArgumentRole.Activity) {
+        event.timing?.arguments.length === 1 && event.timing.arguments[0].role === AdviceArgumentRole.Activity) {
       for (const candidate of actions) {
         if (candidate.span.end !== event.source.start) continue;
         const immediate = candidate.args.find(arg => arg.role === AdviceArgumentRole.Time &&
@@ -2274,15 +2302,12 @@ export function selectEventDaughters(
       }
     }
     const ownerOrigin = owner ? selectedActionOrigin(owner) : undefined;
-    const selectedCondition = condition ?? previousEvent.condition;
+    // Reuse the selected Action occurrence of the original condition.
+    // A rival timing or Material branch of its lexical head owns no guard here.
     let conditional = false;
-    if (ownerOrigin && selectedCondition?.frames.length) {
-      for (let i = 0; i < selectedCondition.frames.length; i++) {
-        if (selectedActionOrigin(selectedCondition.frames[i]) === ownerOrigin) {
-          conditional = true;
-          break;
-        }
-      }
+    if (owner && selectedCondition?.frames.length && scopeActions) {
+      const occurrences = selectedActionOccurrences(scopeActions);
+      conditional = selectedCondition.frames.some(frame => occurrences.current(frame) === owner);
     }
     let isInstruction = conditional || scope.attachmentClass === "procedure";
     if (!isInstruction && ownerOrigin && binding?.preparation && binding.administration &&
@@ -2392,7 +2417,7 @@ export function selectEventDaughters(
     }
     const change: Pick<HpsgEventSelection, "owner" | "representation" | "arguments" | "instruction" | "administration"> &
       Partial<Pick<HpsgEventSelection, "condition" | "inheritedAdministration">> = {
-      owner,
+      owner: owner ?? event.owner,
       representation,
       arguments: representation === "instruction" ? event.timing!.arguments : undefined,
       instruction: representation === "instruction" ? event.instruction ?? event.timing!.instruction : undefined,
@@ -2634,9 +2659,10 @@ export function selectDirectEventAnchors(
     // The closed main-chart phrase already selected its exact representation.
     if (events?.some(event => event.timing?.anchors?.some(value =>
         value.event === anchor.event && sameRange(value.sourceRange, anchor.sourceRange)))) return anchor;
-    const scope = selectedActionScope(anchor.sourceRange, actions, dose, method, anchor.owner);
-    return anchor.owner === scope.owner && anchor.selectedScope === scope.attachmentClass ? anchor
-      : Object.assign({}, anchor, { owner: scope.owner, selectedScope: scope.attachmentClass });
+    const scope = selectedDaughterScope(anchor.sourceRange, actions, dose, method, anchor.owner);
+    const owner = scope.owner ?? anchor.owner;
+    return anchor.owner === owner && anchor.selectedScope === scope.attachmentClass ? anchor
+      : Object.assign({}, anchor, { owner, selectedScope: scope.attachmentClass });
   });
 }
 

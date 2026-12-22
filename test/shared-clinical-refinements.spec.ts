@@ -390,3 +390,23 @@ describe("shared provisional Timing transport", () => {
   });
 
 });
+
+it.each([
+  ["Take 1 tablet once daily 12 hours before breakfast, in the morning", ["ACM", "MORN"], "12 hours before breakfast"],
+  ["Take 1 tablet once daily in the morning, 4 hours after breakfast", ["MORN", "PCM"], "4 hours after breakfast"]
+] as const)("preserves both original times of one counted dose in %s", (source, anchors, displacement) => {
+  const parsed = parseSig(source);
+  for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext),
+    structuredClone(toFhirR5Dosages(parsed.fhirNext))]) {
+    const rows = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(rows[0].schedule?.recurrence?.anchors).toEqual(anchors);
+    expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain(displacement);
+    const exact = { ...query, eventClock: { ...query.eventClock, PCM: "08:30" },
+      durationValue: 2, durationUnit: FhirPeriodUnit.Day };
+    const review = expect.objectContaining({ code: "frequency-clock-count-conflict" });
+    expect(() => nextDueDoses(input, { ...exact, limit: 2 })).toThrow(review);
+    expect(() => calculateTotalUnits({ ...exact, dosage: input })).toThrow(review);
+  }
+});
