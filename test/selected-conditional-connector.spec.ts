@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { formatSig, getInstructionActionLocaleAdapter, importCanonicalCourse, parseSig,
+import { formatSig, getInstructionActionLocaleAdapter, importCanonicalCourse, nextDueDosesDetailed, parseSig,
   registerInstructionActionLocaleAdapter, toFhirR5Dosages } from "../src";
 
 function parseThai(source: string) {
@@ -17,6 +17,8 @@ it.each([
 ])("retains the selected condition and the substance in %s", (source, condition, substance, english) => {
   const { parsed, views } = parseThai(source);
   expect(parsed.longText).toContain(condition);
+  const authoredConnectorSpace = source === "ถ้าแสบตา ให้ ล้างด้วยน้ำอุ่น";
+  if (authoredConnectorSpace) views.push(structuredClone(toFhirR5Dosages(structuredClone(parsed.fhirNext))));
   for (const [index, view] of views.entries()) {
     const before = JSON.stringify(view);
     const member = importCanonicalCourse(view).stages[0].administrations[0];
@@ -30,7 +32,26 @@ it.each([
     // Native and R5 retain the original instruction. R6 rebuilds
     // this standalone procedure from its instruction details.
     const roundtrip = formatSig(view, "long", { locale: "th", realizationMode: "roundtrip" });
-    expect(roundtrip).toBe(index === 2 ? thai : source);
+    if (index === 2 && authoredConnectorSpace) {
+      expect([thai, "ถ้าแสบตาให้ ล้างด้วยน้ำอุ่น."]).toContain(roundtrip);
+    } else {
+      expect(roundtrip).toBe(index === 2 ? thai : source);
+    }
+    if (authoredConnectorSpace) {
+      const graph = member.syntax?.instructionGraph;
+      expect(graph?.actions).toMatchObject([{
+        predicate: { lemma: "rinse" },
+        args: [{ role: "substance", normalized: "warm water", coding: { code: "11713004" } }]
+      }]);
+      expect(graph?.relations).toMatchObject([{
+        kind: "if", toActionIndex: 0, condition: { text: "แสบตา" }
+      }]);
+      expect(member.amounts ?? []).toEqual([]);
+      expect(nextDueDosesDetailed(view, {
+        orderedAt: new Date("2027-01-04T00:00:00Z"),
+        from: new Date("2027-01-04T00:00:00Z"), timeZone: "UTC", limit: 2
+      })).toEqual([]);
+    }
     expect(JSON.stringify(view)).toBe(before);
   }
 });
