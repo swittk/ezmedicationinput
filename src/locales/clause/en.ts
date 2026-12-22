@@ -788,6 +788,14 @@ function renderSpatialSiteEnglish(
 }
 
 /** Complete authored wording stays intact; an omitted coded site remains visible. */
+/** A reason that already opens with its own preposition keeps that
+ * relation: "in pain" is a state ("when in pain"), not a nominal "for" object. */
+function prnReasonLead(reason: string): string {
+  if (/^in\s/i.test(reason)) return "as needed when ";
+  if (/^(with|during|after|before|on|at)\s/i.test(reason)) return "as needed ";
+  return "as needed for ";
+}
+
 function realizeGeneratedPrnReasonEnglish(
   reason: CanonicalPrnReasonExpr, localizedText: string | undefined,
   locale = "en", continuingSite?: RenderedBodySite
@@ -1605,7 +1613,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
       });
     const asNeededPart = clause.prn?.enabled
       ? onset ? reason : !reason ? "as needed" : mixed ? "as needed " + reason
-        : (predicates ? "as needed if " : "as needed for ") + reason
+        : (predicates ? "as needed if " : prnReasonLead(reason)) + reason
       : undefined;
 
     const timingParts: LongAdministrationTimingParts = {
