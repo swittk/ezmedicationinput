@@ -10622,6 +10622,38 @@ export function instructionActionLexicalCandidates(
         const next = nextStart < end ? medicationAmountAt({ tokens: parts, options, limit: end }, nextStart) : undefined;
         const lead = primaryAmount.end, leftRelation = actionArgumentRelation(key(parts[lead]));
         const right = next?.end ?? end, rightRelation = actionArgumentRelation(key(parts[right]));
+        // A whole primary can repeat its selected Manner on independently
+        // measured, timed conjuncts. Retain the wider nominal reading. An
+        // exterior governor needs its own scope proof before the shorter
+        // Action can expose a headless second dose.
+        if (start === 0 && !prefix && (end === parts.length ||
+            end + 1 === parts.length && isPunctuation(key(parts[end]))) &&
+            !measuredTimeBeforeEllipsis && next?.unit === primaryAmount.unit && !punctuated &&
+            !wholeNominal && definition.methodBoundMannerConcepts?.length) {
+          const positionedManner = (first: number, stop: number) => {
+            const max = Math.min(stop - 1, first + medicationInstructionConceptSpanLimit(key(parts[first]), options));
+            for (let at = first + 1; at <= max; at++) {
+              if (governedTimeOperand(parts, at, end, sourceText, options)?.end !== stop) continue;
+              const manner = terminalMannerArgument(parts, first, at, sourceText, 0, options, true);
+              if (manner?.argument.conceptId && definition.methodBoundMannerConcepts!.indexOf(manner.argument.conceptId) >= 0)
+                return manner.argument;
+            }
+          };
+          const manner = positionedManner(lead, index);
+          if (manner && positionedManner(right, end)?.conceptId === manner.conceptId) {
+            // A configured nominal anywhere inside this equation can select
+            // an operand of its own, even when it begins inside the first
+            // Time or the second unit. Leave those competing readings alone.
+            let supplied = false;
+            if (options?.instructionConceptMap) for (let part = start; part < end; part++) {
+              if (registeredArgumentEnd(parts, part, end, sourceText, options) === part) continue;
+              supplied = true;
+              break;
+            }
+            if (!supplied) measuredTimeBeforeEllipsis = buildActionFrame(parts, start, index, argumentStart, sourceText, 0, 0,
+              options, prefix, measuredReference, undefined, elapsed, match, routeEndAt);
+          }
+        }
         // A bare scalar with its own governed Time can supply an
         // independent dose daughter. Publish the closed left Action alongside
         // the wider nominal; the native chart decides attachment and units.
