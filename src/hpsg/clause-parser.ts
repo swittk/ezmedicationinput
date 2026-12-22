@@ -162,7 +162,7 @@ import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/a
 import { eventCalendarTargetMatches, indexedAdministrationPair, independentlyPositionedMeasuredPair, continuedMeasureSource, localWeekdayReference, displacedEventConflict, closedPositionNeeds,
   completeLocalUtterance, indicatedAdministrationHead, postposedLimitObservation, closedScopedInstruction, terminalInstructionBody, independentInstructionOperand, regimenAdjustmentObservation, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner, refinesClosedScheduleEvidence,
   independentWarningAdvice, ownedPreparationClock, sourceClosedProcedure, independentWarnings, independentWarningRecipient, selectedTimeDaughter, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
-  sharedRecipientPosition, coordinatedPreparation, governedMannerOccurrence, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardReadings, guardedMemberDomains, admittedMeasuredMembers, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
+  sharedRecipientPosition, coordinatedPreparation, governedMannerOccurrence, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardReadings, guardedMemberDomains, admittedMeasuredMembers, scalarEventAt, crossesProcedureIndication, retainedLocalProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
   beginsIndependentDirective, beginsMeasuredConjunct, closedSignedSentenceMember, frontedWarningRecipient, groundedSignedSentences, localTerminalAlternative, signedSentenceQualifier, certifyAuthoredText, postposedAuthoredText, separatedInstructionText, authoredTextEndingAt, implicitSequenceDelimiter,
   selectedDetachedCourse, selectedCourseEventDaughters, markedCourseEventOperand, selectedCourseConditionDaughters, positionedCourseOperand, coursePositionOwner, scopedAdviceAttachment,
 } from "./utterance";
@@ -6460,14 +6460,23 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
         actions?.length !== 2 || selectedActionOrigin(actions[0]) !== prior.origin ||
         selectedActionOrigin(actions[1]) !== final.origin ||
         relations?.length !== 1 || relations[0].kind !== AdviceRelation.Then || relations[0].implicit) return;
+    return joinIndependentWeekdayProgram(local, link);
+  }
+  function joinIndependentWeekdayProgram(local: HpsgSign, delimiter: HpsgSign): HpsgSign | undefined {
     const right = selectedWeekdayProgram(), members = right?.synsem.cont.utterance?.members;
-    const marked = right && registeredNativeDaughter(UTTERANCE_RULE, context, link, right);
+    const marked = right && registeredNativeDaughter(UTTERANCE_RULE, context, delimiter, right);
     const result = marked && registeredNativeDaughter(UTTERANCE_RULE, context, local, marked);
     const program = result?.synsem.cont.utterance;
-    if (!result || !program || !members || program.pending || program.members.length !== members.length + 1 ||
+    const left = local.synsem.cont.utterance?.members;
+    const localSource = left?.length === 1 ? left[0].synsem : !left ? local.synsem : undefined;
+    if (!result || !program || !members || !localSource || program.pending ||
+        program.members.length !== members.length + 1 ||
         result.consumedTokenIndices.length !== context.limit || result.warnings?.length ||
-        !equalSynsemMeaning(program.members[0].synsem, local.synsem) ||
-        program.links[0]?.kind !== "independent" || !program.links[0].implicit ||
+        !(equalSynsemMeaning(program.members[0].synsem, localSource) ||
+          left && retainedLocalProcedureIndication(left[0], program.members[0])) ||
+        !program.links.some(edge => edge.from === 0 && edge.to === 1 && edge.kind === "independent" &&
+          edge.implicit && edge.sourceRange.start === delimiter.tokens[0].sourceStart &&
+          edge.sourceRange.end === delimiter.tokens[delimiter.tokens.length - 1].sourceEnd) ||
         !ownsWeekdayChoice(program, 1) ||
         members.some((member, i) => !equalSynsemMeaning(program.members[i + 1].synsem, member.synsem))) return;
     return result;
@@ -6559,7 +6568,8 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
     return !coordinated || admitsProcedureJoin(left, right);
   };
   return {
-    product: joinIndicatedWeekdaySequence(),
+    product: supplied && link && terminalDelimiter(link)
+      ? joinIndependentWeekdayProgram(supplied, link) : joinIndicatedWeekdaySequence(),
     provisional: supplied ? { signs: [supplied], discard() { supplied = undefined; } } : undefined,
     rankedPartition: !!restriction || !!weekdays,
     compareRoots: fronted ? (a: HpsgSign, b: HpsgSign) =>

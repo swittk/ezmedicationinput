@@ -13839,6 +13839,12 @@ function displacedMeasuredIndication(sign: HpsgSign | NativeUnificationSource,
  * An explicit relation, distinct owners, identical Sites and exact local
  * authored ranges make this a dependent procedural Time, not a new Dose. */
 const closedProcedureIndications = new WeakMap<HpsgUtteranceMember, HpsgUtteranceMember>();
+/** The previously selected local normalization can change the placement
+ * of cadence/Need without donating either fact to another member. */
+export function retainedLocalProcedureIndication(before: HpsgUtteranceMember, after: HpsgUtteranceMember): boolean {
+  const selected = closedProcedureIndications.get(before);
+  return !!selected && (selected === after || equalSynsemMeaning(selected.synsem, after.synsem));
+}
 function closeProcedureIndication(member: HpsgUtteranceMember, context: HpsgClauseContext): HpsgUtteranceMember {
   const prior = closedProcedureIndications.get(member);
   if (prior) { context.clinicalCache.procedureIndication = true; return prior; }
