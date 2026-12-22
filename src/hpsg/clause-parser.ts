@@ -21587,18 +21587,29 @@ function groundedElapsedActivityAdvice(context: HpsgClauseContext, starts: Lexic
   const stop = terminal ? terminal.span.start : end;
   if (stop <= start) return;
 
-  // Read this family's original marker and complete local daughter before
-  // opening any measured composition, even when ordinary Actions are around it.
-  function receive(head: HpsgSign, endpoint: number, amount?: HpsgSign) {
+  // The local procedure must have its own exact Duration and Activity.
+  // An administration Route or cadence is not a proxy for this source.
+  if (!prepareInstructionCandidates(context).actions.some(({ frame }) =>
+      frame.predicate.semanticClass === "wait" && frame.args.some(argument => argument.role === AdviceArgumentRole.Duration) &&
+      frame.span.start > context.tokens[start].sourceStart && frame.span.end <= context.tokens[stop - 1].sourceEnd)) return;
+
+  function receive(head: HpsgSign, amount?: HpsgSign) {
     const original = head.synsem.valence.instructionActions?.[0];
     if (!original || original.polarity || original.modality || head.synsem.valence.instructionActions?.length !== 1) return;
-    const cadence = sole(starts[endpoint], sign => sign.type === "schedule-sign" &&
-      sign.span.end < stop && completeCadence(sign, starts));
-    const edge = cadence && sole(starts[cadence.span.end], terminalDelimiter);
-    if (!cadence || !edge || edge.span.end >= stop) return;
+    const measured = amount ? registeredNativeDaughter(UNIFY_ADJACENT, context, head, amount) : head;
+    const dose = measured?.synsem.head.dose?.actionBinding;
+    const frame = measured?.synsem.valence.instructionActions?.[0];
+    if (!measured || !dose || !frame || dose.preparation || (dose.administration ?? dose.frame) !== frame ||
+        selectedActionOccurrences([frame]).current(original) !== frame) return;
+    const readLink = (at: number) => {
+      const mark = alignedSequenceLink(starts, at) ?? sole(starts[at], terminalDelimiter);
+      return mark && mark.span.end < stop ? mark : undefined;
+    };
+    const standing = completeLocalSchedule(context, starts, measured, stop, true, at => !!readLink(at));
+    const edge = standing?.synsem.head.schedule?.frequency && readLink(standing.span.end);
+    if (!standing || !edge || standing.synsem.head.dose?.actionBinding?.argument !== dose.argument ||
+        !selectedDirectiveClosure(standing).closed) return;
 
-    let standing: HpsgSign | undefined;
-    let read = false;
     for (const { sign: local } of starts[edge.span.end] ?? []) {
       if (!local || local.span.end >= stop || local.synsem.head.dose || local.synsem.head.schedule) continue;
       const action = local.synsem.valence.instructionActions?.[0], duration = action?.args[0];
@@ -21607,33 +21618,19 @@ function groundedElapsedActivityAdvice(context: HpsgClauseContext, starts: Lexic
           !duration.quantity || !duration.span || duration.span.end !== local.tokens[local.tokens.length - 1].sourceEnd) continue;
       visitLocalProcedureActivity(context, starts, local, at => at === stop, advice => {
         if (advice.synsem.head.dose) return;
-        if (!read) {
-          read = true;
-          const measured = amount ? registeredNativeDaughter(UNIFY_ADJACENT, context, head, amount) : head;
-          const dose = measured?.synsem.head.dose?.actionBinding;
-          const frame = measured?.synsem.valence.instructionActions?.[0];
-          if (measured && frame && dose && !dose.preparation && (dose.administration ?? dose.frame) === frame &&
-              selectedActionOccurrences([frame]).current(original) === frame) {
-            const product = registeredNativeDaughter(UNIFY_ADJACENT, context, measured, cadence);
-            if (product?.synsem.head.dose?.actionBinding?.argument === dose.argument &&
-                selectedDirectiveClosure(product).closed) standing = product;
-          }
-        }
-        if (standing) {
-          const product = closeGroundedMeasuredAdvice(context, standing, original, edge, advice, start, end,
-            terminal || undefined, false, true);
-          if (product) accept(product);
-        }
+        const product = closeGroundedMeasuredAdvice(context, standing, original, edge, advice, start, end,
+          terminal || undefined, false, true);
+        if (product) accept(product);
       });
     }
   }
   for (const { sign: head } of starts[start] ?? []) {
     if (!head || head.span.end >= stop) continue;
-    if (head.synsem.head.dose?.actionBinding) { receive(head, head.span.end); continue; }
+    if (head.synsem.head.dose?.actionBinding) { receive(head); continue; }
     const method = head.synsem.head.method;
     if (head.type !== "method-sign" || method?.headClass !== "administration" || method.doseReference) continue;
     for (const { sign: amount } of starts[head.span.end] ?? [])
-      if (amount?.type === "dose-sign" && amount.span.end < stop) receive(head, amount.span.end, amount);
+      if (amount?.type === "dose-sign" && amount.span.end < stop) receive(head, amount);
   }
 }
 
