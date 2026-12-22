@@ -1,3 +1,4 @@
+import { selectedDirectionalNominals } from "./directional-event-product";
 import { sole } from "./procedure-sequence-domains";
 import { selectedMeasuredAmountNominal } from "./action-binding";
 import { selectedActionOrigin } from "../action-origin";
@@ -16,7 +17,7 @@ import { equalStructuredValues } from "../stable-structure";
 import { joinIndependentOperands, orderedIntervals } from "./closed-native-product";
 import { ownedClinicalSourceRanges, sourceLength } from "./chart";
 import { INSTRUCTION_LEADING_SEPARATORS, MEAL_TIMING_BY_RELATION } from "./lexical-classes";
-import { EVENT_CONSTITUENT_PHRASE_RULE, isCalendarGovernor } from "./event-constituents";
+import { EVENT_CONSTITUENT_PHRASE_RULE, eventMeasureArgument, isCalendarGovernor, sharedDisplacementTarget } from "./event-constituents";
 import { coordinatedClockAdjustment, continuedMeasureSource, datedReplacementPair, defersScheduleAtBoundary, inheritedPosition, admitsSequenceCadence, blocksTimeInheritance, postposedNeed, regimenAdjustmentObservation, sameConditionMarkerPrefix, terminalDelimiter, utteranceLink } from "./utterance";
 import type { HpsgUtteranceMember } from "./utterance-model";
 import type { HpsgClauseContext } from "./rule-context";
@@ -1317,6 +1318,33 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
       if (opening) part = { ...opening.positions[0], end, bounds: [opening.bound] };
     }
     if (!part) return;
+    // When an actual choice of displacement measures already belongs to one
+    // conjunctive Event, its internal measure words are not extra Courses.
+    // Let the same registered Event producer used by the standalone dose
+    // receive them before offering this predecessor to a named adjustment.
+    if (!i && mixedThen && adjacent && part.method && part.amount && !part.amounts &&
+        part.alternatives?.length && !part.need && !part.terminalGuard &&
+        starts[links[0].span.end]?.some(v => v.sign?.synsem.cont.regimenAdjustment === "replace-target")) {
+      const offsets = eventMeasureArgument(context, starts, part.amount.span.end);
+      if (offsets?.synsem.cont.eventSyntax?.kind === "measure-choice") {
+        const group = selectedDirectionalNominals(starts, offsets.span.end, end, composeLocalEvent);
+        const event = group && !group.reviewMarker && group.selected.coordination === "conjunction" &&
+          composeLocalEvent(offsets, group.coordinated);
+        const reading = event && event.synsem.cont.eventSelections?.[0];
+        const course = event && part.bounds.find(s => s.span.start === event.span.end && s.span.end === end &&
+          singleDurationComplement(s.synsem.valence.temporal, "duration")?.relation === AdviceRelation.For);
+        const target = sole(starts[links[0].span.end], s => s.synsem.cont.regimenAdjustment === "replace-target");
+        const wanted = target?.synsem.head.schedule?.when;
+        if (event && course && reading && reading.representation === "schedule" && !reading.owner &&
+            wanted?.length === 1 && sharedDisplacementTarget(reading, wanted[0]) !== undefined &&
+            part.bounds.every(s => s.span.start >= event.span.start && s.span.end <= event.span.end ||
+              s.span.start >= course.span.start && s.span.end === course.span.end && s.synsem.head.schedule?.duration === course.synsem.head.schedule?.duration) &&
+            part.timings.every(s => s.span.start >= event.span.start && s.span.end <= event.span.end)) {
+          part = { ...part, bounds: [course], timings: [event] };
+          localEventProducts.set(part, event);
+        }
+      }
+    }
     // A signed reference can relate separately measured weekday phases
     // even when the transition date remains open.
     if (!parallel && i) {
@@ -2625,6 +2653,19 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
       if (bound.span.end !== part.end && !(closedClockOpening && part === tail && starts[bound.span.end]?.some(({ sign }) =>
           sign?.span.end === part.end && terminalDelimiter(sign)))) continue;
       let time = localEventProduct(part);
+      if (!time && target?.length === 1 && local.span.end < bound.span.start) {
+        const immediate = sole(starts[local.span.end], sign => {
+          const syntax = sign.synsem.cont.eventSyntax;
+          return syntax?.kind === "nominal" && syntax.nominal.event?.timing === EventTiming.Immediate;
+        });
+        const event = immediate && sole(starts[immediate.span.end], sign =>
+          sign.span.end === bound.span.start && sign.synsem.cont.eventSyntax?.kind === "phrase");
+        const qualified = immediate && event && composeLocalEvent(immediate, event);
+        const selected = qualified?.synsem.cont.eventSelections?.[0];
+        if (qualified && selected?.daughters.length === 1 && selected.daughters[0].immediateSource &&
+            selected.representation === "schedule" && qualified.synsem.head.schedule?.offset === 0 &&
+            equalStructuredValues(qualified.synsem.head.schedule?.when, target)) time = qualified;
+      }
       // A selected target can carry its own cadence before the finite Course.
       // Only a complete original, contiguous temporal daughter can fill this gap.
       if (!time && (selectedClockChange || selectedEvent) && local.span.end < bound.span.start) {

@@ -208,6 +208,34 @@ export interface HpsgEventSelection {
   /** Proved regimen-governor inheritance survives later phrase composition. */
   inheritedAdministration?: true;
 }
+/** True/false only for a complete named position whose original nominal and
+ * relation are identical across every displacement option. Distinct meals
+ * traded across branches, bare contextual aliases and incomplete anchors are
+ * not evidence that a named target is absent. */
+export function sharedDisplacementTarget(event: HpsgEventSelection, wanted: EventTiming): boolean | undefined {
+  const options = event.timing?.schedule.eventAlternatives, groups = event.alternativeDaughters;
+  const anchors = event.timing?.anchors;
+  if (event.representation !== "schedule" || !groups || groups.length < 2 || options?.length !== groups.length ||
+      !anchors?.length || groups[0].length < 2) return;
+  const first = groups[0];
+  let index = 0, matched = false;
+  for (let i = 0; i < groups.length; i++) {
+    const daughters = groups[i], times = options[i].when;
+    if (times?.length !== first.length || daughters.length !== first.length) return;
+    for (let j = 0; j < daughters.length; j++) {
+      const d = daughters[j], prior = first[j], anchor = anchors[index++];
+      if (!d.quantity || d.quantity !== daughters[0].quantity || d.quantity.minutes !== options[i].offset ||
+          !d.relation || !d.nominal.event || d.unresolved || d.relation !== prior.relation || times[j] !== options[0].when?.[j] ||
+          selectedEventNominalOrigin(d.nominal) !== selectedEventNominalOrigin(prior.nominal) ||
+          !anchor || anchor.event !== times[j] || anchor.relation !== d.relation ||
+          anchor.nominalEvent !== d.nominal.event.timing) return;
+      if (anchor.event === wanted) matched = true;
+      else if (anchor.nominalEvent === wanted || anchor.nominalEllipsis?.[wanted] === anchor.nominalEvent) return;
+    }
+  }
+  return index === anchors.length ? matched : undefined;
+}
+
 /** Original direction plus its own measured Event nominal, before any Action binds it. */
 export function unownedQuantifiedDirectionalEvent(event: HpsgEventSelection | undefined): boolean {
   if (!event || event.kind !== "complement" || event.owner || event.condition || event.initialActivity ||

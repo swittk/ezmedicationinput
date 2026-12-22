@@ -80,7 +80,7 @@ import { affirmativeSequenceRepeat, signedPostfixIndex, selectedActionEnd, unbou
 import { exactSourceTokenIndex } from "./source-ranges";
 import { datedAndWeekdayClocks, exactPointSchedule, fitsNumberedWeek, lexicalCompanionTime, hasRecurringSchedule, hasRecurringTiming, selectedOccurrenceBoundRange, unresolvedAuthoredTime } from "./schedule-recurrence";
 import { licensesTrailingEventOffset } from "./event-lexicon";
-import { EVENT_CONSTITUENT_PHRASE_RULE, measuredClockOf, lexicalEventComplement, openEventDisplacement, eventMeasureArgument, timedAccompaniment, sharedDaypartMeal, isCalendarGovernor, selectedRegimenEventNominal, type HpsgEventSelection } from "./event-constituents";
+import { EVENT_CONSTITUENT_PHRASE_RULE, measuredClockOf, lexicalEventComplement, openEventDisplacement, eventMeasureArgument, timedAccompaniment, sharedDaypartMeal, isCalendarGovernor, selectedRegimenEventNominal, sharedDisplacementTarget, type HpsgEventSelection } from "./event-constituents";
 import { selectedCalendarAdviceBody, selectedInstructionBoundaryRelation, guardedRepeatTime, endsInImmediateDoseGuard, composeInstructionRelations, hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
 import { singleDurationComplement, elapsedComplement, hasGenericMealAnchor, frontedElapsedComplement, keepMeasuredWithoutUnlicensedDuration, bindAdministrationDuration, bindCivilDayOnset, closeRelativeAdministrationPoint, relativeDayOffset, RELATIVE_ADMINISTRATION_POINT_RULE, selectClauseDurationValence, selectClauseDurationSynsem, selectedNextDayEventCount, selectedRelativePhaseInterval, civilPhaseIntervalDaughter, selectedElapsedStart } from "./duration-valence";
 import { selectCalendarRestriction } from "./calendar-restriction";
@@ -17472,6 +17472,17 @@ function absentFromSelectedPositions(course: HpsgUtterance, previous: HpsgUttera
   for (const member of course.members) {
     if (member.phase !== previous.phase) continue;
     const s = member.synsem, prior = s.head.schedule;
+    const binding = s.head.dose?.actionBinding;
+    if (when?.length === 1 && binding && !binding.preparation && prior?.eventAlternatives?.length &&
+        !prior.when?.length && !prior.timeOfDay?.length && s.cont.eventSelections?.length === 1) {
+      const event = s.cont.eventSelections[0];
+      if (event.owner && selectedActionOrigin(event.owner) === selectedActionOrigin(binding.administration ?? binding.frame) &&
+          event.timing?.schedule.eventAlternatives === prior.eventAlternatives &&
+          sharedDisplacementTarget(event, when[0]) === false) {
+        specified = true;
+        continue;
+      }
+    }
     if (!s.head.dose?.unit || !prior?.when?.length && !prior?.timeOfDay?.length) return false;
     const temporal = s.valence.temporal;
     for (const event of prior.when ?? []) {
