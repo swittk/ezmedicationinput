@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import {
-  formatSig, getInstructionActionLocaleAdapter, parseSig, registerInstructionActionLocaleAdapter,
+  formatSig, getInstructionActionLocaleAdapter, importCanonicalCourse, nextDueDoses, parseSig, registerInstructionActionLocaleAdapter,
   toFhirR5Dosages, withPrimitiveTranslation
 } from "../src";
 import { AdviceArgumentRole, AdviceForce, AdviceRelation, type AdviceFrame, type FhirDosage } from "../src/types";
@@ -80,4 +80,52 @@ it("keeps the subsequent action's own time separate from the rinsing material", 
     "Rinse thoroughly with water; shake thoroughly after use.", "ล้างให้ทั่วด้วยน้ำ; เขย่าให้ทั่วหลังใช้.");
   check("Do not rinse thoroughly with water after use.",
     "Do not rinse thoroughly with water after use.", "ห้ามล้างให้ทั่วด้วยน้ำหลังใช้.");
+});
+
+it.each([
+  ["en", "Rinse thoroughly with water; then shake well after use.", "rinse", "; then"],
+  ["en", "Rinse the mouth with water. Shake well after use.", "rinse", "."],
+  ["th", "บ้วนปากให้ทั่วด้วยน้ำ. เขย่าขวดหลังใช้.", "rinse_mouth", "."],
+] as const)("retains the original material and independently governed local activity: %s %s", (locale, source, cleanser, marker) => {
+  const parsed = parseSig(source, { locale });
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
+    const wire = structuredClone(input);
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    const graphs = rows.flatMap(row => row.syntax?.instructionGraph ? [row.syntax.instructionGraph] : []);
+    const acts = graphs.flatMap(graph => graph.actions);
+    expect(acts.map(action => action.predicate.lemma)).toEqual([cleanser, "shake"]);
+    expect(acts[0].args).toContainEqual(expect.objectContaining({ role: "substance", relation: "with" }));
+    expect(acts[0].args.some(argument => argument.role === "activity")).toBe(false);
+    expect(acts[1].args).toContainEqual(expect.objectContaining({ role: "activity", relation: "after" }));
+    expect(acts[1].args.some(argument => argument.role === "substance")).toBe(false);
+    expect(graphs.flatMap(graph => graph.relations ?? [])).toContainEqual(expect.objectContaining({
+      kind: "then", fromActionIndex: 0, toActionIndex: 1,
+      ...(marker === "." ? { implicit: true } : {}),
+      span: { start: source.indexOf(marker), end: source.indexOf(marker) + marker.length },
+    }));
+    expect(rows.every(row => !row.amounts?.length && !row.schedule?.recurrence)).toBe(true);
+    expect(nextDueDoses(wire, {
+      from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 7,
+    })).toEqual([]);
+  }
+});
+
+it("does not use a connector inside a complete declared Material to split the local procedure", () => {
+  const parsed = parseSig("Rinse thoroughly with water then shake well after use", {
+    locale: "en",
+    instructionConceptMap: {
+      "water then shake well after use": {
+        role: AdviceArgumentRole.Material, code: "whole-material", display: "clinic preparation",
+      },
+    },
+  });
+  for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
+    const wire = structuredClone(input);
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    const graphs = rows.flatMap(row => row.syntax?.instructionGraph ? [row.syntax.instructionGraph] : []);
+    expect(graphs.some(graph => graph.actions.some(action => action.predicate.lemma === "shake"))).toBe(false);
+    expect(graphs.some(graph => graph.relations?.some(link => link.kind === AdviceRelation.Then))).toBe(false);
+    expect(rows.every(row => !row.amounts?.length)).toBe(true);
+  }
 });

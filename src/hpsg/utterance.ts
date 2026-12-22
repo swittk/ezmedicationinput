@@ -24639,9 +24639,13 @@ function dependentUtteranceManner(sign: HpsgSign, context: HpsgClauseContext): b
   const local = manner[0], values = sign.synsem.valence.instructionActions;
   const first = sign.tokens[0].sourceStart, last = sign.tokens[sign.tokens.length - 1].sourceEnd;
   const following = context.tokens[sign.span.end];
-  return local.argument.role === AdviceArgumentRole.Manner &&
-    local.argument.span?.start === first && local.argument.span.end === last &&
-    local.frame.span.start < first && !!following && local.frame.span.end <= following.sourceStart &&
+  if (local.argument.role !== AdviceArgumentRole.Manner || local.argument.span?.start !== first ||
+      local.argument.span.end !== last || local.frame.span.start >= first) return false;
+  // An original Manner daughter remains dependent when its actual
+  // Action also owns a following Material, Site, or Time. Its lexical
+  // prefix does not become a phrase before the next independent command.
+  if (values?.length === 1 && values[0] === local.frame && local.frame.args.indexOf(local.argument) >= 0) return true;
+  return !!following && local.frame.span.end <= following.sourceStart &&
     (!values?.length || values.length === 1 && selectedActionOrigin(values[0]) === selectedActionOrigin(local.frame));
 }
 

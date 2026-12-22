@@ -21762,14 +21762,18 @@ function offerMarkedCleansingActivity(context: HpsgClauseContext, starts: Lexica
   const edgeAt = (at: number) => at < stop ? sole(starts[at], terminalDelimiter) : undefined;
   for (const { sign: left } of starts[0] ?? []) {
     if (!left || left.span.end >= stop) continue;
-    const receive = (earlier: HpsgSign) => {
-      const edge = edgeAt(earlier.span.end)!;
-      const received = (signed: HpsgSign, sequence: boolean) => {
-        const marked = sequence ? undefined : registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, edge, signed);
+    const receive = (earlier: HpsgSign, positive = false, original?: HpsgSign) => {
+      const edge = original ?? edgeAt(earlier.span.end)!;
+      const received = (following: HpsgSign, sequence: boolean) => {
+        const marked = sequence ? undefined : registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, edge, following);
         const sequenceSource = sequence ? registeredNativeDaughter(UNIFY_ADJACENT, context, earlier, edge) : undefined;
-        const product = sequence ? sequenceSource && registeredNativeDaughter(UNIFY_ADJACENT, context, sequenceSource, signed) :
+        // An independently selected Activity seals on its original local
+        // Action before that Action joins the procedure sequence. The
+        // terminal marker cannot extend an already composed procedure.
+        const body = positive && terminal ? registeredNativeDaughter(UNIFY_ADJACENT, context, following, terminal) : following;
+        const product = sequence ? sequenceSource && body && registeredNativeDaughter(UNIFY_ADJACENT, context, sequenceSource, body) :
           marked && registeredNativeDaughter(UTTERANCE_RULE, context, earlier, marked);
-        const full = product && terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, product, terminal) : product;
+        const full = product && terminal && !positive ? registeredNativeDaughter(UTTERANCE_RULE, context, product, terminal) : product;
         const program = full?.synsem.cont.utterance, frames = full?.synsem.valence.instructionActions;
         const timing = full?.synsem.head.schedule;
         if (!full || full.span.start || full.span.end !== end || full.consumedTokenIndices.length !== end ||
@@ -21777,14 +21781,31 @@ function offerMarkedCleansingActivity(context: HpsgClauseContext, starts: Lexica
             frames?.length !== 2 || full.synsem.head.dose || full.synsem.head.method?.headClass === "administration" ||
             timing && (timing.attachmentClass !== "procedure" || Object.keys(timing).some(key =>
               key !== "activityTiming" && key !== "sourceRanges" && key !== "attachmentClass")) ||
-            frames[0].polarity || frames[1].polarity !== AdvicePolarity.Negate) return;
+            frames[0].polarity || frames[1].polarity !== (positive ? undefined : AdvicePolarity.Negate)) return;
+        if (positive) {
+          const links = full.synsem.cont.instructionRelations, authored = edge.synsem.cont.instructionRelationMarkers?.[0];
+          if (program || links?.length !== 1 || links[0].kind !== AdviceRelation.Then ||
+              links[0].from.action !== frames[0] || links[0].to.action !== frames[1] ||
+              !!links[0].implicit !== (authored ? !!authored.implicit : terminalDelimiter(edge)) ||
+              links[0].sourceRange.start !== edge.tokens[0].sourceStart ||
+              links[0].sourceRange.end !== edge.tokens[edge.tokens.length - 1].sourceEnd) return;
+        }
         const selected = selectedActionOccurrences(frames);
-        const a = earlier.synsem.valence.instructionActions![0], b = signed.synsem.valence.instructionActions![0];
+        const a = earlier.synsem.valence.instructionActions![0], b = following.synsem.valence.instructionActions![0];
         if (selected.current(a) === frames[0] && selected.current(b) === frames[1] &&
             equalStructuredValues(a.args, frames[0].args) && equalStructuredValues(b.args, frames[1].args)) offer(full);
       };
       for (const { sign: right } of starts[edge.span.end] ?? []) {
         if (!right || right.span.end > stop) continue;
+        if (positive) {
+          const { head, valence, cont } = right.synsem, frame = valence.instructionActions?.[0];
+          if (right.span.end < stop && frame && valence.instructionActions?.length === 1 &&
+              frame.force === AdviceForce.Sequence && !frame.polarity && !frame.modality &&
+              !head.method && !head.dose && !head.schedule && !valence.prn && !valence.instructionCondition &&
+              !cont.guard && frameActionDefinition(frame, context.options)?.procedural)
+            visitLocalProcedureActivity(context, starts, right, at => at === stop, selected => received(selected, true));
+          continue;
+        }
         if (right.span.end < stop && care(right, true)) {
           visitLocalProcedureActivity(context, starts, right, at => at === stop, signed => received(signed, false));
           continue;
@@ -21801,7 +21822,32 @@ function offerMarkedCleansingActivity(context: HpsgClauseContext, starts: Lexica
             selectedDirectiveClosure(right).closed) received(right, true);
       }
     };
-    if (care(left, false)) visitLocalProcedureActivity(context, starts, left, at => !!edgeAt(at), receive);
+    const owned = left.synsem.valence.instructionActions?.[0], events = left.synsem.cont.eventSelections;
+    const withMaterial = events?.length === 1 ? selectedMaterialEvent(events[0], owned) : undefined;
+    const link = alignedSequenceLink(starts, left.span.end) ?? edgeAt(left.span.end);
+    // A completed local Material/Site Action can precede a separately
+    // selected Activity. Its exact dependent Manner is not a third input.
+    if (link && link.span.end < stop && owned && left.synsem.valence.instructionActions?.length === 1 &&
+        owned.predicate.semanticClass === "cleanse" && owned.force === AdviceForce.Sequence && !owned.polarity && !owned.modality &&
+        !left.synsem.head.method && !left.synsem.head.dose && !left.synsem.head.schedule &&
+        !left.synsem.valence.prn && !left.synsem.valence.instructionCondition && !left.synsem.cont.guard &&
+        owned.span.start === left.tokens[0].sourceStart &&
+        owned.span.end === left.tokens[left.tokens.length - 1].sourceEnd &&
+        withMaterial && owned.args.every(a => !a.quantity && !a.medicationReferenceI18n) &&
+        selectedDirectiveClosure(left).closed) {
+      // A longer registered With daughter can own the apparent connective.
+      // Keep that original reading in the ordinary chart; the shorter
+      // Material cannot certify an independent continuation in this fold.
+      const nominalStart = withMaterial.daughters[0].nominal.start;
+      const overlaps = starts[withMaterial.start]?.some(({ sign: other }) => {
+        if (!other || other.span.end < link.span.end) return false;
+        const original = directUnownedEventDaughter(other), nominal = original?.daughter.nominal;
+        return original?.daughter.relation === AdviceRelation.With && nominal?.start === nominalStart &&
+          nominal.kind === "material" && !!original.event.arguments?.[0]?.conceptId;
+      });
+      if (!overlaps) receive(left, true, link);
+    }
+    if (care(left, false)) visitLocalProcedureActivity(context, starts, left, at => !!edgeAt(at), earlier => receive(earlier));
     else if (left.type === "instruction-sign" && care(left, false, true) && !left.warnings?.length &&
         left.consumedTokenIndices.length === left.span.end &&
         selectedDirectiveClosure(left).closed && edgeAt(left.span.end)) {
