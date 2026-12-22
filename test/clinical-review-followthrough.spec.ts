@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { formatSig, importCanonicalCourse, parseSig, projectCanonicalCourse, toFhirR5Dosages, type FhirDosage } from "../src";
+import { calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDosesDetailed,
+  parseSig, projectCanonicalCourse, toFhirR5Dosages, type FhirDosage } from "../src";
 import { cycleDayConstraintExtension, getCycleDayConstraint } from "../src/fhir";
 import { createBoundaryPlan } from "../src/regimen/planner";
 
@@ -74,7 +75,7 @@ describe("clinical review follow-through", () => {
     const event = { system: "urn:clinic:event", code: "withdrawal-onset",
       display: "the first day of withdrawal bleeding" };
     const wire: FhirDosage = {
-      timing: { repeat: { frequency: 1, period: 1, periodUnit: "d" } },
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } },
       doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
       modifierExtension: [cycleDayConstraintExtension({ days: [1, 2, 3, 4, 5], cycleConcept,
         dayOneEvent: event, reason: "missing-or-unresolved-cycle-anchor",
@@ -112,8 +113,31 @@ describe("clinical review follow-through", () => {
     "uses the counted noun for %s without changing the condition", (quantity, wording) => {
       const source = `Take 1 tablet daily. หากลืมยาเม็ดฮอร์โมนตั้งแต่ ${quantity} เม็ดติดต่อกัน ให้กินเม็ดที่ลืมล่าสุดทันที.`;
       const parsed = parseSig(source);
-      for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const r6 = fresh(parsed.fhirNext);
+      const query = { from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 2 };
+      for (const input of [fresh(parsed.meta.canonical.course!), fresh(parsed.fhir), r6, fresh(toFhirR5Dosages(r6))]) {
         const before = JSON.stringify(input);
+        const course = importCanonicalCourse(input);
+        const members = course.stages.flatMap(stage => stage.administrations);
+        const doses = members.filter(member => member.amounts?.length);
+        expect(doses).toHaveLength(1);
+        expect(doses[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(doses[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+        expect(doses[0].asNeeded).not.toBe(true);
+        const graphs = members.flatMap(member => member.syntax?.instructionGraph ? [member.syntax.instructionGraph] : []);
+        expect(graphs.flatMap(graph => graph.actions)).toMatchObject([{
+          predicate: { lemma: "take" },
+          args: [{ role: "object", conceptId: "latest-missed-tablet" }, { role: "time", conceptId: "immediacy" }]
+        }]);
+        expect(graphs.flatMap(graph => (graph.relations ?? []).filter(relation => relation.kind === "if")))
+          .toMatchObject([{ toActionIndex: 0, condition: {
+            conceptId: "missed-hormone-tablet", quantity: { value: quantity, unit: "tab", comparator: ">=" }
+          } }]);
+        expect(nextDueDosesDetailed(input, query).map(dose =>
+          [dose.time.slice(0, 10), dose.administration.amounts?.[0].quantity?.value]))
+          .toEqual([["2027-01-04", 1], ["2027-01-05", 1]]);
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: 2, unit: "tab" });
         const text = normalized(input);
         expect(text).toContain(wording);
         if (quantity === 1) expect(text).not.toContain("1 consecutive hormone tablets");

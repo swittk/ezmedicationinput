@@ -25765,7 +25765,9 @@ function groundedCountedAdvice(context: HpsgClauseContext, starts: LexicalBounda
       parts.push(next);
       cursor = next.span.end;
     }
-    if (cursor !== end || parts.length < 2) continue;
+    // A sole complete recovery Action also closes here. Leaving it open
+    // lets the condition's count compete as an unrelated medication Amount.
+    if (cursor !== end) continue;
     const body = joinIndependentOperands(parts.slice(), (a, i, b) => {
       const link = links[i - 1];
       return link ? joinMarkedProcedure(context, a, link, b) : join(a, b);
