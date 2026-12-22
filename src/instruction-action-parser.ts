@@ -29,7 +29,7 @@ import { dottedDoseUnitAt, lexInput, tokenBoundaryAtOrAfter } from "./lexer/lex"
 import { LexKind } from "./lexer/token-types";
 import { SHORT_DECIMAL } from "./unicode-patterns";
 import { type AnnotatedLexToken, getPrimarySiteMeaningCandidate, hasEventTimingMeaning, hasRouteMeaning, hasSiteMeaningCandidate } from "./lexer/meaning";
-import { enforceHouseholdUnitPolicy, normalizeUnit } from "./unit-lexicon";
+import { enforceHouseholdUnitPolicy, getDoseUnitKind, normalizeUnit } from "./unit-lexicon";
 import { productRouteHint } from "./hpsg/rules/product-route";
 import { inferRouteFromContext } from "./context";
 import { additionalDoseCoordinationAt, explicitDoseLexicalEnd, hasGovernedRouteAt, phaseAdjustmentAt } from "./hpsg/rules/core-rules";
@@ -7709,9 +7709,20 @@ function buildActionFrame(
     if (object?.role === AdviceArgumentRole.Object && !object.relation && object.span &&
         !hasAdviceArgumentFacts(object) && !object.sourceId && !object.sourceExtensions?.length &&
         object.span.start === offset + parts[argumentStart]?.sourceStart &&
-        object.span.start < amount.span.start && object.span.end === amount.span.end) {
+        object.span.start < amount.span.start && object.span.end >= amount.span.end) {
       const at = partIndexForAbsoluteSourceStart(parts, amount.span.start, offset);
       let supportsNoun = at !== undefined && unregisteredMediumNoun(parts, argumentStart, at, options, routeEndAt);
+      // A complete registered Route following the Amount is a separate
+      // daughter; it is not part of the measured direct nominal.
+      if (supportsNoun && object.span.end > amount.span.end) {
+        const after = partIndexAfterAbsoluteSourceEnd(parts, amount.span.end, offset, argumentStart);
+        const routeEnd = after === undefined ? undefined : routeEndAt?.(after, false);
+        // A registered dosage form still owns its original Method/Amount
+        // path. It is not an opaque named Object followed by its own dose.
+        const form = canonicalTokenRange(parts, argumentStart, at!);
+        supportsNoun = routeEnd !== undefined && offset + parts[routeEnd - 1]?.sourceEnd === object.span.end &&
+          getDoseUnitKind(normalizeUnit(form, options)) !== "counted_presentation" && !productRouteHint(form);
+      }
       let hasHead = false;
       for (let index = argumentStart; supportsNoun && index < at!; index++) {
         const word = key(parts[index]);

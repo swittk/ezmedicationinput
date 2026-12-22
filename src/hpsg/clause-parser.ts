@@ -28360,24 +28360,36 @@ function selectedFiniteRecommendation(sign: HpsgSign, context: HpsgClauseContext
  * administration. Its own Time remains a procedural argument. The two
  * original Actions supply both extents before constructing any prefix. */
 function selectedSiteReferenceRecommendation(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number) {
-  const method = sole(starts[start], s => s.type === "method-sign" && s.synsem.head.method?.headClass === "administration");
-  const source = method?.synsem.valence.instructionActions?.[0];
-  if (!method || !source || source.polarity || source.modality || !selectedActionOwnsMethod(source, method.synsem.head.method!)) return;
+  const lexical = sole(starts[start], s => s.type === "method-sign" && s.synsem.head.method?.headClass === "administration");
+  const source = lexical?.synsem.valence.instructionActions?.[0];
+  if (!lexical || !source || source.polarity || source.modality || !selectedActionOwnsMethod(source, lexical.synsem.head.method!)) return;
   const siteArg = source.args.find(arg => arg.role === AdviceArgumentRole.Site);
   if (!siteArg?.span || siteArg.span.end !== source.span.end ||
       source.args.some(arg => arg !== siteArg && arg.role === AdviceArgumentRole.Site)) return;
   const boundary = exactSourceTokenIndex(context.tokens, "ends", source.span.end) + 1;
-  if (boundary < method.span.end || boundary >= end) return;
+  if (boundary < lexical.span.end || boundary > end) return;
+  const nominal = intrinsicActionDirective(source)?.directDoseNominal;
+  const method = nominal ? sole(starts[start], s => s.type === "head-complement-phrase" &&
+    s.synsem.head.method === lexical.synsem.head.method && s.selectedNominalDaughter === nominal.object) : lexical;
+  if (!method) return;
   const edge = sole(starts[boundary], s => s.type === "connector-sign" && implicitCoordinationDelimiter(s));
+  const terminalWarning = (at: number) => sole(starts[at], sign => completeWarning(sign, end) &&
+    sign.synsem.valence.instructionActions?.[0]?.polarity === AdvicePolarity.Negate);
   const recommendation = sole(starts[edge?.span.end ?? boundary], s => {
-    if (s.type !== "instruction-sign" || s.span.end !== end) return false;
+    if (s.type !== "instruction-sign" || s.span.end > end ||
+        s.span.end < end && (edge || !terminalWarning(s.span.end))) return false;
     const action = selectedFiniteRecommendation(s, context, true);
     return action?.args.length === 2 && action.args[0].administrationSiteReference === true &&
       action.args[1].role === AdviceArgumentRole.Time && !!action.args[1].conceptId &&
       s.synsem.valence.instructionDirectives?.[0].frame === action;
   });
-  if (!recommendation) return;
-  const amount = sole(starts[method.span.end], s => !!s.synsem.head.dose?.actionBinding);
+  const directWarning = !recommendation && !edge && terminalWarning(boundary);
+  if (!recommendation && !directWarning && (!nominal || boundary !== end)) return;
+  const amount = sole(starts[method.span.end], s => {
+    const dose = s.synsem.head.dose;
+    return !!dose?.actionBinding && (!nominal || dose.actionBinding.argument === nominal.amount &&
+      dose.attachmentClass !== "procedure");
+  });
   const prefix = amount && witnessedSentenceAmount(context, method, amount, selectedActionOrigin(source), false);
   if (!prefix) return;
   const join = (a: HpsgSign, b: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, a, b);
@@ -28386,8 +28398,17 @@ function selectedSiteReferenceRecommendation(context: HpsgClauseContext, starts:
   if (!routed) return;
   const atom = (at: number) => sole(starts[at], s => s.type === "site-sign" &&
     !!s.synsem.valence.site?.coding && s.span.end <= boundary);
-  const first = atom(routed.span.end);
-  if (!first || first.synsem.valence.site?.range?.start !== siteArg.span.start) return;
+  const first = atom(routed.span.end), site = first?.synsem.valence.site;
+  if (!first || !site?.range) return;
+  if (site.range.start !== siteArg.span.start) {
+    // The selected locative Site already includes this registered article
+    // in its surface support, not in its anatomical lookup range.
+    const at = exactSourceTokenIndex(context.tokens, "starts", siteArg.span.start);
+    const article = sole(starts[at], sign => sign.synsem.cont.eventSyntax?.kind === "modifier" &&
+      !!sign.synsem.cont.eventSyntax.article);
+    if (!article || site.locativeGovernor !== siteArg.relation || article.span.start < first.span.start ||
+        article.span.end >= first.span.end || context.tokens[article.span.end].sourceStart !== site.range.start) return;
+  }
   const parts = [first], marks: HpsgSign[] = [];
   let at = first.span.end;
   while (at < boundary) {
@@ -28405,22 +28426,31 @@ function selectedSiteReferenceRecommendation(context: HpsgClauseContext, starts:
   const owner = host && adjacentMeasuredAction(host);
   if (!host || !owner || !selectedDirectiveClosure(host).closed || selectedActionOrigin(owner) !== selectedActionOrigin(source) ||
       host.synsem.valence.site?.actionOwner !== owner || owner.args.indexOf(siteArg) < 0) return;
+  function keepsHost(result: HpsgSign | undefined, expected: readonly AdviceFrame[]) {
+    const actions = result?.synsem.valence.instructionActions;
+    return result && actions?.length === expected.length && expected.every((frame, index) => actions[index] === frame) &&
+      result.synsem.head.dose === host?.synsem.head.dose && result.synsem.valence.site === host?.synsem.valence.site &&
+      result.synsem.head.schedule === host?.synsem.head.schedule ? result : undefined;
+  }
+  if (directWarning) return keepsHost(join(host, directWarning), [owner, directWarning.synsem.valence.instructionActions![0]]);
+  if (!recommendation) return route ? host : undefined;
   const marked = edge ? join(edge, recommendation) : recommendation;
-  const root = marked && join(host, marked), actions = root?.synsem.valence.instructionActions;
-  if (!root || actions?.length !== 2 || actions[0] !== owner ||
-      actions[1] !== recommendation.synsem.valence.instructionActions![0] ||
-      root.synsem.head.dose !== host.synsem.head.dose || root.synsem.valence.site !== host.synsem.valence.site ||
-      root.synsem.head.schedule !== host.synsem.head.schedule) return;
-  return root;
+  const second = recommendation.synsem.valence.instructionActions![0];
+  const root = marked && keepsHost(join(host, marked), [owner, second]);
+  if (!root || root.span.end === end) return root;
+  const warning = terminalWarning(root.span.end);
+  return warning && keepsHost(join(root, warning), [owner, second, warning.synsem.valence.instructionActions![0]]);
 }
 
 /** A neighboring medication keeps its own Amount, schedule, and procedure
  * identities. A source-incomplete or ambiguous region remains on the chart. */
 function siteReferencePrograms(context: HpsgClauseContext, starts: LexicalBoundaries, offer: (s: HpsgSign) => void) {
   if (!starts.some(row => row?.some(({ sign }) => {
-    const args = sign?.synsem.valence.instructionActions?.[0]?.args;
+    const action = sign?.synsem.valence.instructionActions?.[0], args = action?.args;
     return sign?.type === "instruction-sign" && args?.length === 2 &&
-      args[0].administrationSiteReference && args[1].role === AdviceArgumentRole.Time;
+      args[0].administrationSiteReference && args[1].role === AdviceArgumentRole.Time ||
+      sign?.type === "head-complement-phrase" && action &&
+      !!intrinsicActionDirective(action)?.directDoseNominal && args?.some(arg => arg.role === AdviceArgumentRole.Site);
   }))) return;
   const marks = authoredSentenceDelimiters(context, starts, true, true) ?? [];
   const groups: (HpsgSign | undefined)[] = [];
