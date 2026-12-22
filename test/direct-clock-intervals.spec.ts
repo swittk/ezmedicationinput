@@ -244,7 +244,7 @@ describe("Direct clock intervals and independent amounts", () => {
     "Take 1 tablet at 8 am and 9 pm. Call the clinic 8 pm to 10 pm if dizzy.",
     "รับประทาน 1 เม็ด เวลา 08:00 และ 21:00. โทรหาแพทย์ตั้งแต่ 20:00 ถึง 22:00 หากเวียนศีรษะ"
   ])("keeps the local dizziness predicate only on its authored timed call: %s", source => {
-    for (const order of orders(source)) {
+    const check = (order: ReturnType<typeof orders>[number]) => {
       const rows = importCanonicalCourse(order).stages.flatMap(stage => stage.administrations);
       expect(rows).toHaveLength(1);
       const [standing] = rows;
@@ -267,6 +267,15 @@ describe("Direct clock intervals and independent amounts", () => {
           "2027-01-04T08:00:00+00:00", "2027-01-04T21:00:00+00:00", "2027-01-05T08:00:00+00:00"
         ]);
         expect(calculateTotalUnits({ ...clinical, dosage: order })).toMatchObject({ totalUnits: 14, unit: "tab" });
+      }
+    };
+    for (const order of orders(source)) {
+      check(order);
+      for (const locale of ["en", "th"] as const) {
+        const generated = formatSig(order, "long", { realizationMode: "normalized", locale });
+        const fresh = parseSig(generated, { locale });
+        expect(fresh.meta.leftoverText).toBeFalsy();
+        check(fresh.meta.canonical.course!);
       }
     }
   });

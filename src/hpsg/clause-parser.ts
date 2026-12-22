@@ -18051,6 +18051,24 @@ function witnessedIntroducedAmount(context: HpsgClauseContext, method: HpsgSign,
   return witnessedSentenceAmount(context, method, introduced, owner, false);
 }
 
+/** Close an original clause Amount introduced by its own registered
+ * per-dose marker. All bounded readings must keep the same selected body. */
+function witnessedIntroducedSentenceAmount(context: HpsgClauseContext, starts: LexicalBoundaries,
+  method: HpsgSign, owner: AdviceFrame, end: number): HpsgSign | undefined {
+  let body: HpsgSign | undefined;
+  for (const { sign: intro } of starts[method.span.end] ?? []) {
+    if (!intro || intro.type !== "connector-sign" || intro.span.end >= end) continue;
+    for (const { sign: dose } of starts[intro.span.end] ?? []) {
+      if (!dose || dose.type !== "dose-sign" || dose.span.end > end) continue;
+      const licensed = witnessedIntroducedAmount(context, method, intro, dose, owner);
+      if (!licensed) continue;
+      if (body && !equalSynsemMeaning(body.synsem, licensed.synsem)) return;
+      body = licensed;
+    }
+  }
+  return body;
+}
+
 function groundedSentenceRegion(
   context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number,
   proveSplitHead: boolean | IndependentSentenceTrial, requireIndependentSupport: boolean,
@@ -23233,18 +23251,7 @@ function groundedMeasuredApplicationCare(context: HpsgClauseContext, starts: Lex
   const amount = sole(starts[method.span.end], candidate => candidate.type === "dose-sign" &&
     selectedAmountGovernor(candidate) === origin);
   let body = amount && witnessedSentenceAmount(context, method, amount, origin, false);
-  if (!body) {
-    for (const { sign: intro } of starts[method.span.end] ?? []) {
-      if (!intro || intro.type !== "connector-sign" || intro.span.end >= after.span.start) continue;
-      for (const { sign: dose } of starts[intro.span.end] ?? []) {
-        if (!dose || dose.type !== "dose-sign" || dose.span.end > after.span.start) continue;
-        const licensed = witnessedIntroducedAmount(context, method, intro, dose, origin);
-        if (!licensed) continue;
-        if (body && !equalSynsemMeaning(body.synsem, licensed.synsem)) return;
-        body = licensed;
-      }
-    }
-  }
+  body ??= witnessedIntroducedSentenceAmount(context, starts, method, origin, after.span.start);
   const originalSite = owner.args.find(arg => arg.role === AdviceArgumentRole.Site)?.span;
   if (!body) return;
   let standing: HpsgSign | undefined;
@@ -23495,11 +23502,18 @@ function groundedMeasuredCounselPrograms(context: HpsgClauseContext, starts: Lex
     const method = sole(starts[start], candidate => candidate.type === "method-sign");
     const frame = method?.synsem.valence.instructionActions?.[0];
     const amount = frame && selectedMeasure(starts, start, frame);
-    if (!method || !frame || amount && amount.span.end >= internal.span.start || !amount && !activity) return;
-    const body = amount ? witnessedSentenceAmount(context, method, amount, selectedActionOrigin(frame), false) :
+    if (!method || !frame || amount && amount.span.end >= internal.span.start ||
+        !amount && !activity && !window) return;
+    const owner = selectedActionOrigin(frame);
+    let body = amount ? witnessedSentenceAmount(context, method, amount, owner, false) :
       !frame.polarity && !frame.modality && method.synsem.head.method?.headClass === "administration" &&
       !method.synsem.head.method.doseReference && !frame.args.some(a => a.role === AdviceArgumentRole.Amount) ? method : undefined;
-    const standing = body && completeLocalSchedule(context, starts, body, internal.span.start);
+    if (!amount && window && !frame.polarity && !frame.modality) {
+      const candidate = witnessedIntroducedSentenceAmount(context, starts, method, owner, internal.span.start);
+      if (!candidate) return;
+      body = candidate;
+    }
+    const standing = body && completeLocalSchedule(context, starts, body, internal.span.start, !!window);
     if (!standing?.synsem.head.schedule || (!standing.synsem.head.dose && !activity)) return;
     const kind = lexical ? operandsBySign?.get(lexical) : ordered ? "ordered" : activity ? "activity" : window ? "guarded-window" : "effect";
     const tails: { marker: HpsgSign; end: number }[] = [];
