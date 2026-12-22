@@ -9149,6 +9149,11 @@ function juxtaposedEvents(left: HpsgSign, right: HpsgSign, context: HpsgClauseCo
 }
 
 function juxtaposed(left: HpsgSign, right: HpsgSign, context: HpsgClauseContext): boolean {
+  const incoming = right.synsem.cont.utterance?.members[0];
+  if (!left.synsem.cont.utterance && !right.synsem.cont.utterance?.pending && incoming &&
+      left.span.end === right.span.start && left.synsem.valence.temporal?.independentCadence &&
+      independentlyTimedProcedure(utterance(left).members[0], incoming,
+        { start: sourceRange(left).end, end: sourceRange(right).start }, true)) return true;
   if (!administration(left)) return false;
   // A direct object closes its own procedure after the last
   // preparation Action. Composition still requires the following
@@ -12564,7 +12569,7 @@ function orderedActivityPrefix(source: HpsgSynsem, index: ProcedureOccurrences):
  * local timing domain before an independently measured administration.
  * Neither an inherited head nor a shared trailing PRN establishes it. */
 function independentlyTimedProcedure(
-  left: HpsgUtteranceMember, right: HpsgUtteranceMember, boundary: TextRange
+  left: HpsgUtteranceMember, right: HpsgUtteranceMember, boundary: TextRange, nominal = false
 ): boolean {
   const a = left.synsem, b = right.synsem, method = a.head.method;
   const { prn, temporal, site } = a.valence;
@@ -12577,8 +12582,19 @@ function independentlyTimedProcedure(
   // owns the Site and its original sequence owns the cadence and Need.
   if (!method) {
     const source = memberSigns.get(left);
-    return !!source && prn.sourceRange.end <= boundary.start && boundary.end <= b.head.method.sourceRange.start &&
-      !!measuredAdministrationOwner(b) && independentlyScheduledRecipient(b) && closedIndicatedProcedureSequence(source);
+    if (!source || prn.sourceRange.end > boundary.start || boundary.end > b.head.method.sourceRange.start ||
+        !measuredAdministrationOwner(b) || !independentlyScheduledRecipient(b)) return false;
+    if (closedIndicatedProcedureSequence(source)) return true;
+    if (!nominal) return false;
+    const actions = a.valence.instructionActions;
+    const local = actions?.length === 1 ? actions[0] : undefined;
+    return !!local && localPreparation(local) && selectedLocalSite(a) === local &&
+      site.range.end === local.span.end && prn.authoredNeed !== undefined &&
+      prn.sourceRange.end === left.sourceRange.end && !a.valence.instructionConditionAntecedents?.length &&
+      !a.cont.clinicalAdjunct && closed(source) && selectedDirectiveClosure(source).closed &&
+      source.consumedTokenIndices.length === source.span.end - source.span.start &&
+      temporal.recurrenceRanges.length === 1 &&
+      local.span.end <= temporal.recurrenceRanges[0].start && temporal.recurrenceRanges[0].end <= prn.sourceRange.start;
   }
   if (!method.procedureHead || method.doseReference) return false;
   const action = selectedMethodAction(a.valence.instructionActions ?? [], method);
@@ -14318,15 +14334,46 @@ function closeProcedureIndication(member: HpsgUtteranceMember, context: HpsgClau
     context.deps.sourceText(recurrence.start, recurrence.end));
   const frame = selectLocalActionAdjuncts(target, [time, manner], range.end, context.deps.sourceText, prn);
   const selected = publishSelectedAdministrationAction(s, method, frame, actions!.slice(0, -1).concat(frame));
-  const result = changedMember(member, { ...selected, head: { ...selected.head, schedule: undefined },
-    valence: { ...selected.valence, prn: undefined, temporal: { ...temporal,
-      recurrenceRanges: undefined, independentCadence: undefined, independentFrequency: undefined,
-      dailyFrequencyDefault: undefined, countCadences: undefined,
-      constraints: [...(temporal.constraints ?? []), { sourceRange: recurrence, value: schedule, owner: frame, argument: time,
-        selectedScope: "procedure" }] } } });
+  const result = closeProcedureLocalTime(member, selected, temporal, frame, time, recurrence, schedule);
   closedProcedureIndications.set(member, result);
   context.clinicalCache.procedureIndication = true;
   return result;
+}
+
+/** Both original procedure receivers store the selected cadence and
+ * indication on their actual Action; neither contributes a medication Time. */
+function closeProcedureLocalTime(member: HpsgUtteranceMember, selected: HpsgSynsem,
+  temporal: HpsgSynsem["valence"]["temporal"], frame: AdviceFrame, time: AdviceArgument,
+  recurrence: TextRange, schedule: NonNullable<HpsgSynsem["head"]["schedule"]>): HpsgUtteranceMember {
+  return changedMember(member, { ...selected, head: { ...selected.head, schedule: undefined },
+    valence: { ...selected.valence, prn: undefined, temporal: { ...temporal,
+      recurrenceRanges: undefined, independentCadence: undefined, independentFrequency: undefined,
+      dailyFrequencyDefault: undefined, countCadences: undefined,
+      constraints: [...(temporal?.constraints ?? []), { sourceRange: recurrence, value: schedule, owner: frame, argument: time,
+        selectedScope: "procedure" }] } } });
+}
+
+/** Keep the original isolated, non-medication procedure and its own
+ * cadence and plain indication. Typed Time/Manner, not a medication row. */
+function closeUndosedIndication(member: HpsgUtteranceMember, context: HpsgClauseContext): HpsgUtteranceMember {
+  const s = member.synsem, { instructionActions, prn, temporal } = s.valence;
+  const action = instructionActions?.length === 1 ? instructionActions[0] : undefined;
+  const definition = action && frameActionDefinition(action, context.options);
+  const need = prn?.instructionArguments?.length === 1 ? prn.instructionArguments[0] : undefined;
+  const when = temporal?.recurrenceRanges?.length === 1 ? temporal.recurrenceRanges[0] : undefined;
+  const schedule = s.head.schedule, span = prn?.sourceRange, source = context.deps.sourceText;
+  if (!definition?.procedural || definition.definesDose || !action || !source || !need || !when || !schedule || !span ||
+      s.head.dose || s.head.method || s.head.route || !selectedLocalSite(s) || prn?.conditional || prn?.reasonText ||
+      prn?.reasons?.length || prn?.lookupRequest || need.role !== AdviceArgumentRole.Manner ||
+      need.span?.start !== span.start || need.span.end !== span.end ||
+      schedule.sourceRanges?.length !== 1 || schedule.sourceRanges[0].start !== when.start ||
+      schedule.sourceRanges[0].end !== when.end || Object.keys(schedule).some(key =>
+        schedule[key as keyof typeof schedule] !== undefined && key !== "sourceRanges" && key !== "attachmentClass" &&
+        !CADENCE.some(field => field === key))) return member;
+  const time = selectedCadenceTimeArgument(s, when, action.args, source(when.start, when.end));
+  const frame = selectLocalActionAdjuncts(action, [time, need], span.end, source, prn);
+  const selected = publishSelectedActionOccurrences(s, s.head.method, [frame]);
+  return closeProcedureLocalTime(member, selected, selected.valence.temporal, frame, time, when, schedule);
 }
 
 /** Close the same registered procedural indication on an already
@@ -18452,13 +18499,23 @@ function join(
   const separateRecipient = connective.kind === "coordination" && connective.implicit && !connective.condition &&
     administered && occurrence && separateNeedRecipient(memberSigns.get(prior)!, memberSigns.get(next)!, context,
       connectiveSigns.get(connective));
+  const unmarked = !connectiveSigns.get(connective) && !left.synsem.cont.utterance && !!right.synsem.cont.utterance;
   if (connective.kind === "coordination" && connective.implicit && !connective.condition &&
-      (separateRecipient || prior.synsem.valence.prn && independentlyTimedProcedure(prior, next, connective.sourceRange) ||
+      (separateRecipient || prior.synsem.valence.prn && independentlyTimedProcedure(prior, next, connective.sourceRange, unmarked) ||
         independentlyScheduledActions(prior.synsem, next.synsem, connective.sourceRange))) {
     const delimiter = connectiveSigns.get(connective);
     if (!delimiter) connective = { ...connective, kind: "independent" };
     else if (implicitCoordinationDelimiter(delimiter))
       connective = selectedConnective(delimiter, { ...connective, kind: "independent" });
+  }
+  if (connective.kind === "independent" && connective.implicit && !connective.condition &&
+      unmarked && leftValue.members.length === 1 && !leftValue.adjuncts?.length && !prior.synsem.head.method &&
+      independentlyTimedProcedure(prior, next, connective.sourceRange, true)) {
+    const local = closeUndosedIndication(prior, context);
+    if (local !== prior) {
+      prior = local;
+      leftValue = { ...leftValue, members: [prior] };
+    }
   }
   if (connective.kind === "sequence" || connective.kind === "independent") {
     const selected = closeCoordinationCadence(leftValue, context);

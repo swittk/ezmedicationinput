@@ -5886,7 +5886,7 @@ function offerMixedPositionContinuation(context: HpsgClauseContext, starts: Lexi
 
 /** A finite procedure must discharge its own Site, cadence and Need
  * before its authored sentence boundary can join a medication. */
-function closedProcedureNeed(context: HpsgClauseContext, starts: LexicalBoundaries, end: number) {
+function closedProcedureNeed(context: HpsgClauseContext, starts: LexicalBoundaries, end: number, nominalOnly = false) {
   const instruction = sole(starts[0], sign => sign.type === "instruction-sign" && sign.span.end < end &&
     sign.synsem.valence.instructionActions?.length === 1 && !sign.synsem.head.dose &&
     sign.synsem.valence.instructionActions[0].span.start === sign.tokens[0].sourceStart &&
@@ -5900,7 +5900,7 @@ function closedProcedureNeed(context: HpsgClauseContext, starts: LexicalBoundari
     sign.span.end === instruction.span.end && sign.synsem.valence.instructionActions?.length === 1 &&
     selectedActionOrigin(sign.synsem.valence.instructionActions[0]) === selectedActionOrigin(action) &&
     selectedActionOwnsMethod(action, sign.synsem.head.method));
-  const head = method ?? (definition.primaryAdministrationHead ? undefined : instruction);
+  const head = (!nominalOnly ? method : undefined) ?? (definition.primaryAdministrationHead || nominalOnly && definition.definesDose ? undefined : instruction);
   if (!head) return;
   const location: { selected?: HpsgSign } = {};
   for (const { sign: argument } of starts[head.span.end] ?? []) {
@@ -6167,6 +6167,41 @@ function independentProcedureRegimen(context: HpsgClauseContext, starts: Lexical
     if (!equalSynsemMeaning(members[i].synsem, value.members[i + 1].synsem)) return;
   }
   return result;
+}
+
+/** An unmarked continuation can still present an authored oral calendar.
+ * The existing local procedure and the original selected restriction must
+ * each account for their own operand before ordinary Utterance assembles them. */
+function unmarkedProcedureRegimen(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const needs = context.clinicalCache.prnLookahead?.byStart;
+  if (needs?.size !== 1 || authoredSentenceDelimiters(context, starts, false, true)) return;
+  const authored = sourceTerminalRestriction(context, starts, true, true);
+  if (!authored?.target?.length || !authored.rule || authored.boundary || authored.guard) return;
+  const need = sole(starts[needs.keys().next().value!], completeIndication);
+  if (!need || need.span.end >= authored.cut) return;
+  const start = need.span.end, nominated = selectedMeasuredAction(starts, start);
+  if (!nominated) return;
+  const procedure = closedProcedureNeed(context, starts, start, true);
+  if (!procedure || procedure.synsem.head.method || procedure.synsem.valence.prn !== need.synsem.valence.prn) return;
+  const measured = restrictedMeasuredProgram(context, starts, undefined, { start, authored, phase: true });
+  const prior = measured?.synsem.cont.utterance, binding = prior?.members[0]?.synsem.head.dose?.actionBinding;
+  if (!measured || !prior?.members.length || prior.pending || !binding ||
+      selectedActionOrigin(binding.frame) !== nominated) return;
+  const root = registeredNativeDaughter(UTTERANCE_RULE, context, procedure, measured);
+  const joined = root?.synsem.cont.utterance;
+  if (!root || !joined || joined.pending || root.span.start || root.span.end !== context.limit ||
+      root.consumedTokenIndices.length !== context.limit || root.warnings?.length ||
+      joined.members.length !== prior.members.length + 1 || joined.links[0]?.kind !== "independent" || !joined.links[0].implicit) return;
+  const actual = joined.members[0].synsem, frame = actual.valence.instructionActions?.[0];
+  const earlier = procedure.synsem.valence.instructionActions?.[0];
+  if (!earlier || !frame || actual.head.dose || actual.head.schedule || actual.head.method ||
+      !selectedActionDescendsFrom(frame, earlier) || !frame.args.some(isCadenceArgument) ||
+      !frame.args.some(arg => arg.role === AdviceArgumentRole.Manner &&
+        equalStructuredValues(arg.span, need.synsem.valence.prn?.sourceRange))) return;
+  for (let i = 0; i < prior.members.length; i++) {
+    if (!equalSynsemMeaning(prior.members[i].synsem, joined.members[i + 1].synsem)) return;
+  }
+  return root;
 }
 
 // A connector can have a second lexical reading. Keep the readings
@@ -30390,7 +30425,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       offerRestrictedPhase(context, starts, offer);
       offerMixedPositionRestriction(context, starts, offer);
       offerMixedPositionContinuation(context, starts, offer);
-      const independentRegimen = independentProcedureRegimen(context, starts);
+      const independentRegimen = independentProcedureRegimen(context, starts) ?? unmarkedProcedureRegimen(context, starts);
       if (independentRegimen) return independentRegimen;
       const mixedDirective = closedMixedDirectiveSequence(context, starts);
       if (mixedDirective) return mixedDirective;
