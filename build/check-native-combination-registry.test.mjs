@@ -8,6 +8,7 @@ import {
   nativeCombinationStrategyInventory,
   unregisteredNativeCombinationReferences
 } from "./check-native-combination-registry.mjs";
+import { nativeOwnershipConsumerInventory } from "./native-ownership-consumers.mjs";
 
 test("raw pairing cannot be imported, aliased, destructured or passed to a callback", () => {
   const name = resolve("src/hpsg/__native_combination_negative_fixture.ts");
@@ -62,6 +63,25 @@ test("raw grammar constructors cannot escape the registered named-pair compiler"
   assert.deepEqual([...lines].sort((a,b)=>a-b), [4,5,6,7,10,11,12]);
 });
 
+
+test("ordinary publication cannot replace either of its already admitted daughter sources", () => {
+  const file = resolve("src/hpsg/chart.ts");
+  const original = readFileSync(file, "utf8");
+  const changed = original.replace("publishAdmittedChartDaughter(daughters, left, right,",
+    "publishAdmittedChartDaughter(daughters, { ...left }, right,");
+  assert.notEqual(changed, original);
+  const violations = unregisteredNativeCombinationReferences(nativeCombinationAuditProgram(new Map([[file, changed]])));
+  assert.ok(violations.some(value => value.includes("publication must use the admitted original left and right")));
+});
+
+test("a new current ownership transport must explicitly declare its authority", () => {
+  const file = resolve("src/hpsg/signature.ts"), original = readFileSync(file, "utf8");
+  const changed = original.replace("readonly operation: object;",
+    "readonly operation: object; reassignedOwner?(source: TCurrent): TCurrent;");
+  assert.notEqual(changed, original);
+  const result = nativeOwnershipConsumerInventory(nativeCombinationAuditProgram(new Map([[file, changed]])), { scan: false });
+  assert.ok(result.violations.some(value => value.includes("HpsgCurrentDaughterQuery.reassignedOwner")));
+});
 
 test("the registered Time relation cannot be deleted or bypassed in a real receiver", () => {
   const grammar = resolve("src/hpsg/native-combination-registry.ts");

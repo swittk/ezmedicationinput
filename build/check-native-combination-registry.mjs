@@ -1,6 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { relative, resolve } from "node:path";
 import ts from "typescript";
+import { nativeOwnershipConsumerInventory } from "./native-ownership-consumers.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const app = resolve(root, "src");
@@ -10,7 +11,7 @@ const signature = resolve(app, "hpsg/signature.ts");
 const daughterCompiler = resolve(app, "hpsg/daughter-relation.ts");
 const selectedOperands = resolve(app, "hpsg/selected-operands.ts");
 const growthSpec = resolve(root, "test/native-combination-growth.spec.ts");
-const trustedDaughterDispatchers = new Set(["compileDaughterPlan", "publishAdmittedChartDaughter", "publishNominatedDaughter", "sameRegisteredDaughterProduction"]);
+const trustedDaughterDispatchers = new Set(["compileDaughterPlan", "publishNominatedDaughter", "sameRegisteredDaughterProduction"]);
 
 function literalProperty(node, checker) {
   if (ts.isStringLiteralLike(node)) return node.text;
@@ -1286,14 +1287,27 @@ export function unregisteredNativeCombinationReferences(program) {
         // then smuggled to another collection or re-exported as a callback.
         const imports = ts.isImportSpecifier(node.parent);
         const call = ts.isCallExpression(node.parent) && node.parent.expression === node;
-        let within = false;
+        let dispatcher;
         if (call) for (let p = node.parent; p; p = p.parent) {
           if ((ts.isFunctionDeclaration(p) || ts.isVariableDeclaration(p)) && p.name?.getText(file) === caller) {
-            within = true; break;
+            dispatcher = ts.isVariableDeclaration(p) ? p.initializer : p;
+            break;
           }
         }
-        if (local !== expected || !imports && (!call || !within))
+        if (local !== expected || !imports && (!call || !dispatcher))
           fail(node, "the chart/nominated dispatch capability is only valid at its original registered producer");
+        else if (capability === "publishAdmittedChartDaughter" && call) {
+          const args = node.parent.arguments, params = dispatcher.parameters;
+          // The selected pair has already passed checks on these actual
+          // sources. A structurally assignable replacement is not that pair.
+          const original = (i) => {
+            const arg = args[i] && unwrapInventoryExpression(args[i]), parameter = params?.[i];
+            return arg && parameter && ts.isIdentifier(arg) &&
+              checker.getSymbolAtLocation(arg) === checker.getSymbolAtLocation(parameter.name);
+          };
+          if (!original(1) || !original(2))
+            fail(node, "ordinary publication must use the admitted original left and right daughter parameters");
+        }
       }
       if (isRawDaughter(symbol) && !ts.isMethodSignature(node.parent) && !trustedDispatch(node))
         fail(node, "use registeredNativeDaughter instead of extracting the raw grammar producer");
@@ -1326,10 +1340,15 @@ export function nativeCombinationAuditProgram(fixtures = new Map()) {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const program = nativeCombinationAuditProgram();
+  const ownershipReport = process.argv.includes("--ownership-consumers");
+  const consumers = nativeOwnershipConsumerInventory(program, { scan: ownershipReport });
   const violations = [
     ...unregisteredNativeCombinationReferences(program),
-    ...nativeCombinationGrowthCoverageViolations(program)
+    ...nativeCombinationGrowthCoverageViolations(program),
+    ...consumers.violations
   ];
+  if (ownershipReport)
+    console.log(JSON.stringify({ combinations: nativeCombinationStrategyInventory(program), consumers }, null, 2));
   for (const line of violations) console.error(line);
   if (violations.length) process.exitCode = 1;
 }
