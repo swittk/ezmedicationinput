@@ -3035,14 +3035,15 @@ export function ownsPredicateNumericOperand(sign: HpsgSign, context?: HpsgClause
     !head.method && !valence.instructionActions?.length;
 }
 
-/** A period total and a cardinality are separate original grammar daughters.
- * Keep the positive target open over their exact authored extent. This does
- * not read quantity words or select a division: ordinary clinical unification
- * still binds the period, count and route and checks their agreement. */
-function pendingPeriodDivision(sign: HpsgSign, action: AdviceFrame, context: HpsgClauseContext): boolean {
+/** An amount and a fixed cardinality are original grammar daughters.
+ * Keep the positive target open over their exact authored extent. Only
+ * the quantity unifier can divide an amount with an actual period. */
+function pendingAmountDivision(sign: HpsgSign, action: AdviceFrame, context: HpsgClauseContext): boolean {
   const boundary = sign.span.end;
   if (isPeriodAmount(sign.synsem))
     return periodDivisionClosesAction(context, boundary, action.span.end);
+  if (sign.synsem.head.dose?.actionBinding && periodDivisionClosesAction(context, boundary, action.span.end) &&
+      standaloneDivisionAmount(sign, action, context)) return true;
   for (const total of context.clinicalCache.quantityLookahead?.get(boundary) ?? [])
     if (isPeriodAmount(total.synsem) && periodDivisionClosesAction(context, total.span.end, action.span.end))
       return true;
@@ -3066,6 +3067,23 @@ function selectedDivisionEnd(context: HpsgClauseContext, boundary: number, end: 
       if (route.synsem.head.route && route.tokens[route.tokens.length - 1]?.sourceEnd === end) return true;
   }
   return false;
+}
+
+/** Without a period the fixed count remains an instruction. Require
+ * the original bound Amount and the entire standalone Action so no
+ * independent timing can be applied to the undivided total. */
+function standaloneDivisionAmount(amount: HpsgSign, action: AdviceFrame, context: HpsgClauseContext): boolean {
+  const { dose, schedule } = amount.synsem.head;
+  const binding = dose?.actionBinding;
+  if (!dose || !binding || binding.preparation || binding.administration || !dose.unit ||
+      dose.defaulted || dose.clinicalQuantity || dose.unresolvedAmount || dose.divisionCount ||
+      dose.attachmentClass === "procedure" || dose.value === undefined && !dose.range ||
+      schedule || amount.span.start || action.polarity || action.modality ||
+      selectedActionOrigin(binding.frame) !== selectedActionOrigin(action)) return false;
+  const end = context.tokens.length;
+  return (action.span.end === context.tokens[end - 1].sourceEnd ||
+    end > 1 && action.span.end === context.tokens[end - 2].sourceEnd && afterSentenceBoundary(context, end)) &&
+    !action.args.some(a => a.role === AdviceArgumentRole.Time);
 }
 
 function isPeriodAmount(synsem: HpsgSynsem): boolean {
@@ -3757,7 +3775,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       if (!method || !target?.length || target[0].start !== action.span.start ||
           target[target.length - 1].end !== action.span.end || action.span.end <= end) return;
       if (!guarded && context && method.headClass === "administration" &&
-          pendingPeriodDivision(sign, action, context)) continue;
+          pendingAmountDivision(sign, action, context)) continue;
       // The unsigned Method's lexical withholding target is only latent.
       // Carry its original exposed Amount as a receiving requirement; it
       // cannot supply a prohibition or a completed dose on its own.
