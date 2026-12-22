@@ -22106,7 +22106,15 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
       const command = independentHandlingCommand(context, sign);
       const nominalTime = predicate && selectedTimedDirective(sign, context);
       if (predicate && !nominalTime) continue;
-      const localSigned = withoutLink && completeExplicitProhibition(sign) !== undefined;
+      const explicitlySigned = completeExplicitProhibition(sign) !== undefined;
+      const next = explicitlySigned && !predicate && !leaves.length && alignedSequenceLink(starts, sign.span.end);
+      // The original Then can connect a closed prohibition and a
+      // separately authored, undosed handling command. It does not
+      // open the prohibition to the command's Object or Manner.
+      const localSigned = explicitlySigned && (withoutLink ||
+        next && !next.synsem.cont.instructionRelationMarkers![0].implicit && next.span.end < limit &&
+        starts[next.span.end]?.some(({ sign: right }) =>
+          right && right.span.end <= limit && independentHandlingCommand(context, right)));
       // Even without a marker, the next complete signed directive owns its
       // own polarity and is not a complement of this closed handling Method.
       let followedBySigned = false;
