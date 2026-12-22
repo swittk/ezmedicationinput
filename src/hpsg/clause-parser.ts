@@ -16392,8 +16392,51 @@ function offerMeasuredClockChoice(context: HpsgClauseContext, starts: LexicalBou
   }
 }
 
-/** A completed nonfinite procedure with its own measured Material is
- * one original Event daughter of the independently measured recipient. */
+/** Close the Activity's own Site and Material before the temporal head
+ * selects it. Only the original Event daughters can license these slots.
+ * In particular a With selected here is not an accompaniment of the dose. */
+function localMaterialActivity(context: HpsgClauseContext, starts: LexicalBoundaries,
+  governor: HpsgSign, end: number) {
+  const rule = EVENT_CONSTITUENT_PHRASE_RULE;
+  const activity = sole(starts[governor.span.end], sign => {
+    const syntax = sign.synsem.cont.eventSyntax;
+    return sign.span.end < end && syntax?.kind === "nominal" && syntax.nominal.kind === "activity";
+  });
+  if (!activity) return;
+  const site = sole(starts[activity.span.end], sign => sign.type === "site-sign" && sign.span.end < end);
+  const located = site ? registeredNativeDaughter(rule, context, activity, site) : activity;
+  if (!located) return;
+  const material = sole(starts[located.span.end], sign => {
+    const syntax = sign.synsem.cont.eventSyntax;
+    return sign.span.end <= end && syntax?.kind === "phrase" && syntax.selection.daughters.length === 1 &&
+      syntax.selection.daughters[0].relation === AdviceRelation.With;
+  });
+  if (!material) return;
+  let complement = material;
+  const row = starts[material.span.end];
+  const link = !row?.some(({ sign }) => implicitCoordinationDelimiter(sign)) && sole(row, sign => {
+    const syntax = sign.synsem.cont.eventSyntax;
+    return sign.span.end < end && syntax?.kind === "connector" && syntax.coordination === "conjunction";
+  });
+  if (link) {
+    const noun = sole(starts[link.span.end], sign => sign.span.end <= end &&
+      sign.synsem.cont.eventSyntax?.kind === "nominal");
+    const tail = noun && registeredNativeDaughter(rule, context, link, noun);
+    const coordinated = tail && registeredNativeDaughter(rule, context, material, tail);
+    if (!coordinated) return;
+    complement = coordinated;
+  }
+  const nominal = registeredNativeDaughter(rule, context, located, complement);
+  const phrase = nominal && registeredNativeDaughter(rule, context, governor, nominal);
+  const event = phrase?.synsem.cont.eventSelections?.[0];
+  if (phrase && event?.representation === "instruction" && event.daughters.length === 1 &&
+      event.daughters[0].nominal.kind === "activity" && event.daughters[0].nominal.adjuncts?.length)
+    return { phrase, event };
+}
+
+/** The temporal governor selects a nonfinite Action with measured Material
+ * or an Activity nominal with its own complement. Both attach as one Event
+ * to an independently measured prescription. */
 function governedMeasuredActivity(context: HpsgClauseContext, starts: LexicalBoundaries,
   start: number, end: number): HpsgSign | undefined {
   const { tokens } = context;
@@ -16401,17 +16444,18 @@ function governedMeasuredActivity(context: HpsgClauseContext, starts: LexicalBou
   for (let at = start; at < end; at++) for (const { sign: governor } of starts[at] ?? []) {
     const syntax = governor?.synsem.cont.eventSyntax;
     if (!governor || syntax?.kind !== "head" || syntax.heads.length !== 1 ||
-        syntax.heads[0].relation !== AdviceRelation.Before && syntax.heads[0].relation !== AdviceRelation.After ||
-        !starts[governor.span.end]?.some(({ sign }) =>
-          sign?.synsem.head.method?.procedureHead &&
-          sign.synsem.valence.instructionActions?.some(action => intrinsicActionDirective(action)?.activityForm === "nonfinite" &&
-            action.args.some(argument => argument.quantity &&
-              (argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Material))))) continue;
-    const closed = localAdministrationEvent(context, starts, governor, end);
-    if (!closed || !selectedMeasuredActivityMaterial(closed.event)) continue;
-    const { phrase: event, nested, relation } = closed, front = at === start;
+        syntax.heads[0].relation !== AdviceRelation.Before && syntax.heads[0].relation !== AdviceRelation.After) continue;
+    const measuredAction = starts[governor.span.end]?.some(({ sign }) =>
+      sign?.synsem.head.method?.procedureHead &&
+      sign.synsem.valence.instructionActions?.some(action => intrinsicActionDirective(action)?.activityForm === "nonfinite" &&
+        action.args.some(argument => argument.quantity &&
+          (argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Material))));
+    const verbal = measuredAction ? localAdministrationEvent(context, starts, governor, end) : undefined;
+    const closed = measuredAction ? verbal : localMaterialActivity(context, starts, governor, end);
+    if (!closed || verbal && !selectedMeasuredActivityMaterial(verbal.event)) continue;
+    const { phrase: event, event: selection } = closed, front = at === start;
     const comma = front ? sole(starts[event.span.end], implicitCoordinationDelimiter) : undefined;
-    if (front && (!comma || !closed.event.initialActivity)) continue;
+    if (front && (!comma || !selection.initialActivity)) continue;
     const left = comma?.span.end ?? start;
     const last = sole(starts[end - 1], sign => sign.span.end === end && terminalDelimiter(sign));
     const right = front ? last?.span.start ?? end : at;
@@ -16425,17 +16469,26 @@ function governedMeasuredActivity(context: HpsgClauseContext, starts: LexicalBou
     for (const { sign: amount } of starts[method.span.end] ?? []) {
       if (!amount || amount.span.end > right) continue;
       const measured = witnessedSentenceAmount(context, method, amount, owner, false);
-      const head = measured && completeLocalSchedule(context, starts, measured, right, true);
+      if (!measured) continue;
+      // An abbreviated Site can also post a cadence or text reading.
+      // The full measured recipient must license its independent cadence.
+      const place = front && !verbal && sole(starts[measured.span.end], sign =>
+        sign.type === "site-sign" && sign.synsem.valence.site?.source === "abbreviation" &&
+        sign.span.end < right && !!starts[sign.span.end]?.some(row => row.sign?.synsem.head.schedule?.frequency));
+      const recipient = place ? registeredNativeDaughter(UNIFY_ADJACENT, context, measured, place) : measured;
+      const head = recipient && completeLocalSchedule(context, starts, recipient, right, true);
       const selectedAmount = head?.synsem.head.dose?.actionBinding?.argument;
       if (!head || !selectedAmount) continue;
       const adjunct = comma ? registeredNativeDaughter(UNIFY_ADJACENT, context, event, comma) : event;
       const local = adjunct && registeredNativeDaughter(UNIFY_ADJACENT, context,
         front ? adjunct : head, front ? head : adjunct);
       function retains(root: HpsgSign | undefined): root is HpsgSign {
-        return !!root && root.synsem.head.dose?.actionBinding?.argument === selectedAmount &&
-          !!root.synsem.cont.instructionRelations?.some(link => link.kind === relation &&
-            link.from.action && selectedActionOrigin(link.from.action) === owner &&
-            link.to.action && selectedActionOrigin(link.to.action) === nested);
+        if (!root || root.synsem.head.dose?.actionBinding?.argument !== selectedAmount) return false;
+        if (verbal) return !!root.synsem.cont.instructionRelations?.some(link =>
+          link.kind === verbal.relation && link.from.action && selectedActionOrigin(link.from.action) === owner &&
+          link.to.action && selectedActionOrigin(link.to.action) === verbal.nested);
+        return !!root.synsem.cont.eventSelections?.some(actual => actual.daughters === selection.daughters &&
+          (front ? actual.initialActivity : actual.owner && selectedActionOrigin(actual.owner) === owner));
       }
       if (!retains(local) || !equalStructuredValues(local.synsem.head.schedule, head.synsem.head.schedule) ||
           local.synsem.valence.instructionActions?.length !== 1) continue;

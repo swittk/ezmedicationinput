@@ -5024,7 +5024,12 @@ export function eventHeadDaughters(
     conditionInputToken(adjunctSign.tokens, adjunctSign.tokens.length - 1)?.sourceEnd === comma.end;
   const delimited = marked && event.timing &&
     (event.timing.schedule.activityTiming?.length || event.timing.schedule.when?.length);
-  if (delimited) {
+  // A fronted nominal Activity can retain its complete authored Material
+  // as an instruction. Discharge the delimiter without assigning its
+  // internal Site or With to the following prescription.
+  const preparation = marked && event.initialActivity && actions?.length === 1 &&
+    !actions[0].modality && !actions[0].polarity && opaqueWorkflowArgument(event);
+  if (delimited || preparation) {
     const dose = head.head.dose, method = head.head.method;
     const recipient = dose?.actionBinding?.administration ?? dose?.actionBinding?.frame;
     const first = conditionInputToken(headSign.tokens, 0)?.sourceStart;
@@ -5037,7 +5042,8 @@ export function eventHeadDaughters(
             method?.headClass === "administration" && method.sourceRange?.start === first &&
             selectedActionOwnsMethod(actions[0], method) && actions[0].polarity !== AdvicePolarity.Negate)) {
       return { left: { ...adjunct, cont: { ...adjunct.cont,
-        coordinationMarker: undefined, instructionRelationMarkers: undefined } }, right: head };
+        coordinationMarker: undefined, instructionRelationMarkers: undefined } }, right: head,
+        ...(preparation ? { dischargedDelimiter: true as const } : {}) };
     }
   }
   if (!actions?.length) return undefined;
@@ -5619,7 +5625,11 @@ function boundMaterialComplement(frame: AdviceFrame, event: HpsgEventSelection):
  * Material does not turn the opaque nominal into another administration. */
 export function opaqueWorkflowArgument(event: HpsgEventSelection): boolean {
   const nominal = event.daughters.length === 1 ? event.daughters[0].nominal : undefined;
-  return nominal?.kind === "opaque" && !nominal.argument && !!nominal.adjuncts?.length &&
+  // A fronted Activity with a governed Material also supplies a single
+  // authored Time. Its nominal remains typed, but the full instruction
+  // has no independent Action or separate medication argument.
+  return !!nominal?.adjuncts?.length && (nominal.kind === "opaque" && !nominal.argument ||
+      !!event.initialActivity && nominal.kind === "activity" && !nominal.action && !nominal.actionSynsem) &&
     !event.timing && !event.instruction?.coding && event.arguments?.length === 1 &&
     event.arguments[0].role === AdviceArgumentRole.Time && !!event.arguments[0].authoredPhrase;
 }
