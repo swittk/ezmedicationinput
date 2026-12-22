@@ -27,6 +27,14 @@ export function definitionCanRepresentPrimaryAdministration(
   return Boolean(definition && (!definition.procedural || definition.primaryAdministrationHead));
 }
 
+/** The registered test's Time and Need belong to its procedure, never
+ * to the prescription it follows. An unspecified dose capability does
+ * not supply this authority. */
+export function isExplicitlyUndosedTest(definition: MedicationInstructionActionDefinition | undefined): boolean {
+  return !!definition?.procedural && definition.semanticClass === "test" && definition.definesDose === false &&
+    !definition.primaryAdministrationHead && !definition.administrationMethod;
+}
+
 /** A provider-owned Object or a purely procedural action cannot
  * receive a medication Amount through Repeat ellipsis. */
 export function acceptsElidedRepeatDose(definition: MedicationInstructionActionDefinition | undefined): boolean {

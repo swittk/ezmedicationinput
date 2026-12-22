@@ -62,7 +62,7 @@ import { fixedScheduleFrequency, ScheduleConstituents } from "./schedule-constit
 import { admittedSelectedProcedure, recordSelectedProcedure, selectedLocalSite, hasProcedureSpan, procedureRun, deferProcedurePair, resolveProcedurePairs } from "./procedure-spans";
 import { equalStructuredValues } from "../stable-structure";
 import { hasAdviceArgumentFacts } from "../advice";
-import { acceptsElidedRepeatDose, licensesAdministrationDuration, getMedicationInstructionAction, definitionCanRepresentPrimaryAdministration, medicationInstructionActionTypedWithholdingTarget } from "../instruction-action-terminology";
+import { isExplicitlyUndosedTest, acceptsElidedRepeatDose, licensesAdministrationDuration, getMedicationInstructionAction, definitionCanRepresentPrimaryAdministration, medicationInstructionActionTypedWithholdingTarget } from "../instruction-action-terminology";
 import { reviewOnlyTimedMedication, repeatEventPosition, modalObjectRepeat, affirmativeSequenceRepeat, signedPostfixIndex, elapsedRepeatHead, directRepeatNominal, selectedRepeatObjectMeasure, timedNominalRepeat, proceduralRepeatObject, procedureOperand, measuredRepeatMethod, singleMeasuredEventDaughter, unownedRelativeClock, implicitCoordinationDelimiter, independentlyGuardedConjunct, markedRepeatIndication, selectedActivityCondition, unboundConjunctiveClockPositions, completeIndicationManner, unmeasuredRepeat } from "./action-scope";
 import { visitConditionSyntax } from "./guard-support";
 import { hardConditionDelimiter } from "./condition-source";
@@ -70,7 +70,7 @@ import { crossesPendingCalendar, hasDirectiveGovernor, hasOpenInstructionDirecti
 import { adviceNominalLexicalRule, isInstructionSeparator } from "./rules/advice-nominal-rules";
 import { hasOpenInstructionRelation, measuredSequenceRelation } from "./instruction-relations";
 import { occurrenceCountLabels } from "../locale-realization";
-import { selectedActionDoseArgument } from "./action-binding";
+import { selectedLexicalActionDefinition, selectedActionDoseArgument } from "./action-binding";
 import { DURATION_LEAD_TOKENS, OCCURRENCE_COUNT_WORDS, previousTimeConcept } from "./lexical-classes";
 import { FREQUENCY_TIMES_WORDS } from "./timing-lexicon";
 import { selectedBareMethodTime, matchesBareMethodTime, selectedUnboundMealTime, selectedSiteOwnerView, opaqueWorkflowArgument, selectsCompleteSite, selectedRelativeClockChoice, publishSelectedActionOccurrences, refineSelectedAction, typedMeasuredSiteArgument, selectedMeasuredAmountNominal, selectedMaterialEvent, directUnownedEventDaughter, measuredWithAccompanimentDose, selectedVerbalAdviceReference, selectedMeasuredActivityMaterial, selectedCalendarArgument as boundTimeArgument, selectedApplicationCompanionEvent, selectedCadencedApplication } from "./action-binding";
@@ -26217,26 +26217,29 @@ function procedureCadenceBeforeDose(context: HpsgClauseContext, starts: LexicalB
   return terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, result, terminal) : result;
 }
 
-/** An authored standing dose and the later bare guarded Repeat
- * are two source roles on one prescription. Form both original daughters
- * and retain their selected dependency without nominating another Dose. */
-function groundedClockedConditionalRepeat(context: HpsgClauseContext, starts: LexicalBoundaries) {
+/** A standing prescription precedes a guarded bare recurrence. Its
+ * registered Action determines medication review versus an undosed
+ * procedure; neither can replace the antecedent's exact timing. */
+function groundedStandingConditionalCadence(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const method = sole(starts[0], s => s.type === "method-sign" && s.synsem.head.method?.headClass === "administration");
   const frame = method?.synsem.valence.instructionActions?.[0];
   const amount = frame && selectedMeasure(starts, 0, frame);
   if (!method || !frame || !amount || frame.polarity || frame.modality) return;
-  const clock = sole(starts[amount.span.end], s => s.type === "schedule-sign" &&
-    s.synsem.head.schedule?.timeOfDay?.length === 1 && !s.synsem.head.schedule?.when?.length &&
-    !s.synsem.head.schedule?.duration && !s.synsem.valence.prn);
-  const marker = clock && sole(starts[clock.span.end], s => s.type === "connector-sign" &&
+  const position = sole(starts[amount.span.end], s => {
+    const time = s.synsem.head.schedule;
+    return s.type === "schedule-sign" && !time?.duration && !s.synsem.valence.prn &&
+      (time?.timeOfDay?.length === 1 && !time?.when?.length ||
+        time?.when?.length === 1 && time.when[0] === EventTiming.Immediate && !time.timeOfDay?.length);
+  });
+  const marker = position && sole(starts[position.span.end], s => s.type === "connector-sign" &&
     (!!s.synsem.cont.instructionRelationMarkers?.some(r => r.kind === AdviceRelation.Then) ||
       implicitCoordinationDelimiter(s)));
-  if (!clock || !marker) return;
+  if (!position || !marker) return;
   const terminal = sole(starts[context.limit - 1], s => s.span.end === context.limit && terminalDelimiter(s));
   const end = terminal?.span.start ?? context.limit;
   const join = (l: HpsgSign, r: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, l, r);
   const statement = witnessedSentenceAmount(context, method, amount, selectedActionOrigin(frame), false);
-  const standing = statement && join(statement, clock);
+  const standing = statement && join(statement, position);
   const binding = standing?.synsem.head.dose?.actionBinding;
   if (!standing || !binding || binding.preparation || standing.synsem.valence.prn ||
       standing.synsem.head.dose?.defaulted || standing.synsem.cont.guard) return;
@@ -26250,9 +26253,13 @@ function groundedClockedConditionalRepeat(context: HpsgClauseContext, starts: Le
         cond.sourceStart !== pred.tokens[0].sourceStart || cond.sourceEnd !== pred.tokens[pred.tokens.length - 1].sourceEnd) continue;
     const head = sole(starts[pred.span.end], s => {
       const a = s.synsem.valence.instructionActions?.[0];
-      return s.type === "instruction-sign" && !!a && !a.args.length && unmeasuredRepeat(a) &&
-        affirmativeSequenceRepeat(a) && a.span.end === s.tokens[s.tokens.length - 1].sourceEnd;
+      return s.type === "instruction-sign" && !!a && !a.args.length && a.force === AdviceForce.Sequence &&
+        !a.polarity && !a.modality && a.span.end === s.tokens[s.tokens.length - 1].sourceEnd &&
+        (position.synsem.head.schedule?.timeOfDay?.length && unmeasuredRepeat(a) && affirmativeSequenceRepeat(a) ||
+          isExplicitlyUndosedTest(selectedLexicalActionDefinition(a)));
     });
+    const provider = head && isExplicitlyUndosedTest(
+      selectedLexicalActionDefinition(head.synsem.valence.instructionActions![0]));
     const cadence = head && sole(starts[head.span.end], s => s.type === "schedule-sign" && s.span.end === end &&
       !!procedureRecurrence(s.synsem) && !s.synsem.head.dose && !s.synsem.valence.prn);
     if (!head || !cadence) continue;
@@ -26260,7 +26267,10 @@ function groundedClockedConditionalRepeat(context: HpsgClauseContext, starts: Le
     const action = guarded?.synsem.valence.instructionActions?.[0];
     const scope = guarded?.synsem.cont.scopedAdministrations?.[0]?.condition;
     const range = cadence.synsem.head.schedule?.sourceRanges?.[0];
-    if (!guarded || !action || !scope || guarded.synsem.head.dose || guarded.synsem.head.schedule ||
+    if (!guarded || !action || !scope || guarded.synsem.head.dose ||
+        (provider ? guarded.synsem.head.schedule?.attachmentClass !== "procedure" ||
+          guarded.synsem.cont.scopedAdministrations?.[0]?.head.schedule?.attachmentClass !== "procedure" :
+          !!guarded.synsem.head.schedule) ||
         scope.frames.length !== 1 || selectedActionOrigin(scope.frames[0]) !== selectedActionOrigin(action) ||
         action.args.length !== 1 || action.args[0].role !== AdviceArgumentRole.Time ||
         !range || !equalStructuredValues(action.args[0].span, range)) continue;
@@ -26268,12 +26278,16 @@ function groundedClockedConditionalRepeat(context: HpsgClauseContext, starts: Le
     const root = marked && join(standing, marked);
     const u = root?.synsem.cont.utterance, local = u?.members[0]?.synsem ?? root?.synsem;
     const edge = marker.synsem.cont.instructionRelationMarkers?.[0];
+    const endpoints = (left: AdviceFrame | undefined, right: AdviceFrame | undefined) =>
+      !!left && !!right && selectedActionOrigin(left) === selectedActionOrigin(frame) &&
+      selectedActionOrigin(right) === selectedActionOrigin(action);
+    const linked = edge && (local?.cont.instructionRelations?.some(link => link.kind === AdviceRelation.Then &&
+      link.sourceRange === edge.sourceRange && endpoints(link.from.action, link.to.action)) ||
+      provider && edge.implicit && local?.valence.instructionCoordinations?.some(link =>
+        link.implicit && link.coordination === "conjunction" && equalStructuredValues(link.sourceRange, edge.sourceRange) &&
+        endpoints(link.left, link.right)));
     if (!root || !local || u && (u.members.length !== 1 || u.pending) || root.consumedTokenIndices.length !== end ||
-        local.head.dose?.actionBinding?.argument !== binding.argument || local.valence.prn ||
-        !edge || !local.cont.instructionRelations?.some(link => link.kind === AdviceRelation.Then &&
-          link.sourceRange === edge.sourceRange && link.from.action && link.to.action &&
-          selectedActionOrigin(link.from.action) === selectedActionOrigin(frame) &&
-          selectedActionOrigin(link.to.action) === selectedActionOrigin(action)) ||
+        local.head.dose?.actionBinding?.argument !== binding.argument || local.valence.prn || !linked ||
         !equalStructuredValues(local.head.schedule, standing.synsem.head.schedule) ||
         !local.cont.scopedAdministrations?.some(s => s.condition === scope ||
           s.condition.predicateDaughter === scope.predicateDaughter && s.condition.targetStart === scope.targetStart &&
@@ -31764,9 +31778,9 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       const guardedChoice = groundedDelimitedNestedAdvice(context, starts) ?? groundedIndependentGuardedChoice(context, starts);
       if (guardedChoice) return guardedChoice;
     }
-    const clockNeed = native && !partial && canPlanNativeUnification(context.deps) &&
-      groundedClockedConditionalRepeat(context, starts);
-    if (clockNeed) return clockNeed;
+    const standingNeed = native && !partial && canPlanNativeUnification(context.deps) &&
+      groundedStandingConditionalCadence(context, starts);
+    if (standingNeed) return standingNeed;
     const datedNeed = native && !partial && groundedDatedNeedAlternatives(context, starts);
     if (datedNeed) return datedNeed;
     // A weekly label is itself licensed without observing an entire series.

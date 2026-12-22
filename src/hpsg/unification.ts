@@ -52,7 +52,7 @@ import { timedAccompaniment, type HpsgEventSelection } from "./event-constituent
 import { directPreparationNominal, localSignedMeasure, directIngestionObject, selectedIngestionTime, recurringInstructionTime, selectPreparedApplicationSite, selectedProcedureAmount, selectedActionDoseArgument, preparationDayChoice, clockAlternativeOwner, ownsClockAlternative, detachedVerbalTreatmentSite, prnRepeatChoice, indicatedRepeatHead, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, intrinsicActionDirective, intrinsicPreparationAmount, directProcedureIndication, selectedVerbalActivitySite, completeSelectedAdministrationNominal, selectedLocalEventInstruction, selectedActionAttachment, selectedActionOccurrences, selectedActionWeekdayTime, selectLocalActionAdjuncts, publishSelectedActionOccurrences, type SelectedEventChange, measuredAccompanimentDaughters, selectedMeasuredActivityMaterial, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, closedPreparationConsumerConflict, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, selectedMannerActionsCompatible, bindSelectedDoseArgument, bindSelectedLocativeArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, inheritedOrderedEvents, orderedActionMembers, joinOrderedActionSources, materializeOrderedActionSource, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, selectedActionOwnsMethod, selectedActionLocalDuration, sourceHasAction, permissiveAction } from "./action-binding";
 import { sameBodySiteSpatialRelation as sameSpatialRelation } from "../body-site-spatial";
 import { registeredMedicationMaterialReference, hasAdviceArgumentFacts, preservesAdviceFrameFacts, boundAdviceMaterialReferenceArguments, repeatedMedicationMaterial, matchComposedAdviceCodings, composedCodedAdviceActions } from "../advice";
-import { briefPhysicalRetentionDuration, resolveMedicationInstructionAction } from "../instruction-action-terminology";
+import { isExplicitlyUndosedTest, briefPhysicalRetentionDuration, resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { bindAdministrationDuration, bindCivilDayOnset, closeRelativeAdministrationPoint, intrinsicElapsedPoint, refineSingleDayDefault, RELATIVE_ADMINISTRATION_POINT_RULE } from "./duration-valence";
 import { normalizeLoosePhraseKey } from "../utils/text";
 import { formBodySiteRestriction, lookupBodySiteDefinition, resolveBodySiteLexemeMeaning } from "../body-site-grammar";
@@ -4717,7 +4717,10 @@ export function positiveModalAdvice(action: AdviceFrame): boolean {
 export function selectedAdviceCadenceSource(value: HpsgSynsem) {
   const { head, valence } = value, schedule = head.schedule;
   if (!schedule) return;
-  const action = independentModalAdviceAction(value);
+  const candidate = unheadedAdviceAction(value);
+  const test = candidate?.force === AdviceForce.Sequence && !candidate.polarity && !candidate.modality &&
+    isExplicitlyUndosedTest(selectedLexicalActionDefinition(candidate)) ? candidate : undefined;
+  const action = independentModalAdviceAction(value) ?? test;
   if (!action) return;
   const temporal = valence.temporal, recurrences = temporal?.recurrenceRanges, sources = schedule.sourceRanges;
   if (recurrences?.length !== 1 || sources?.length !== 1 || !temporal?.independentCadence) return;

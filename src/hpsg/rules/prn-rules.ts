@@ -32,7 +32,7 @@ import { LexKind } from "../../lexer/token-types";
 import {
   eventTimingExpressionAt, eventTimingNominalFacts, isExplicitPrnClauseLead, isMedicationDoseSlotNominal
 } from "../../event-timing-expression";
-import { medicationInstructionActionIsSafetyScopeTarget, resolveMedicationInstructionAction } from "../../instruction-action-terminology";
+import { isExplicitlyUndosedTest, medicationInstructionActionIsSafetyScopeTarget, resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { frameActionDefinition } from "../../instruction-graph-ownership";
 import { getProceduralFrames } from "../procedural-context";
 import { Token } from "../../parser-state";
@@ -1144,14 +1144,15 @@ function durationAfterNeed(context: HpsgClauseContext, start: number,
 /** A registered predicate with its own selected complement can
  * follow a complete PRN. A bare ambiguous noun cannot establish this
  * boundary, and an exact configured indication retains precedence. */
-function needConsequentAt(context: HpsgClauseContext, next: number): boolean {
+function needConsequentAt(context: HpsgClauseContext, next: number, markedTest = false): boolean {
   const head = context.tokens[next];
   if (!head || !quantityTokenAvailable(context, next)) return false;
   const match = actionMatchAt(context.tokens, next, context.options);
   if (!match?.definition.procedural || isKnownPrnReasonText(context, head.original)) return false;
   const repeat = match.definition.semanticClass === "repeat";
   const restriction = match.definition.argumentParserConfig?.medicationConditionEffect === "withhold";
-  if (!repeat && !restriction && match.definition.argumentParserConfig?.directObjectCategory !== "recipient") return false;
+  const test = markedTest && isExplicitlyUndosedTest(match.definition);
+  if (!repeat && !restriction && !test && match.definition.argumentParserConfig?.directObjectCategory !== "recipient") return false;
   if (selectedPrnReasonEnd(context, [], next, true) !== undefined) return false;
   for (const action of prepareInstructionCandidates(context).actions) {
     const frame = action.frame;
@@ -1173,7 +1174,14 @@ function needConsequentAt(context: HpsgClauseContext, next: number): boolean {
           sign.synsem.valence.instructionCondition?.predicate && sign.span.end > after)) return true;
       continue;
     }
-    if (!repeat) {
+    if (test) {
+      // The actual typed cadence at this verb's end makes this a
+      // consequent, not a reason noun on an administration elsewhere.
+      const body = next + match.length;
+      const end = cadenceNominalEnd(context, body);
+      if (frame.args.length || frame.span.end !== context.tokens[body - 1].sourceEnd || !end ||
+          end !== context.limit && (end + 1 !== context.limit || !/^[;.!?]$/u.test(context.tokens[end].original))) continue;
+    } else if (!repeat) {
       if (!hasNeedRecipient(frame)) continue;
     } else if (!time || !isElapsedRepeatReference(time) && !isRepeatTime(time)) {
       const argument = next + match.length;
@@ -1196,7 +1204,9 @@ function preposedNeedCondition(
       EVENT_TIMING_TOKENS[normalizeTokenLower(context.tokens[start - 1])] !== EventTiming.Immediate &&
       !/^[,;.!?]$/u.test(context.tokens[start - 1].original)) return;
   if (context.tokens[next]?.original === "," && quantityTokenAvailable(context, next)) next++;
-  if (!needConsequentAt(context, next)) return;
+  const marker = context.tokens[start - 1];
+  const markedTest = ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(marker)) || /^[,;.!?]$/u.test(marker.original);
+  if (!needConsequentAt(context, next, markedTest)) return;
   const range = rangeFromTokens(tokens)!;
   const text = context.state.input.slice(range.start, range.end);
   const definition = resolveMedicationInstructionConcept(text, context.options) ??
