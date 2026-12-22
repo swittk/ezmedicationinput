@@ -8,15 +8,15 @@ import type { NativeUnificationSource } from "./unification";
 import { nativeSourceMeaning, nativeSourceIdentity } from "./source-history";
 import { hasAdviceArgumentFacts, registeredMedicationMaterialReference } from "../advice";
 import { orderedRightOperands } from "./selected-operands";
-import { compileDaughterPlan } from "./daughter-relation";
+import { compileDaughterPlan, registeredNativeDaughter } from "./daughter-relation";
 import { selectedUtteranceClauseSigns } from "./utterance-model";
 import { calendarPositions, composeCalendarPositions, governedWeekdays, governedWeekdayOperand, governedWeekdayTimeOperand } from "./calendar-position-domains";
 import { EVENT_CONSTITUENT_PHRASE_RULE, isCalendarGovernor, selectedLeadingEventDisplacement } from "./event-constituents";
 import { selectedUnitPeriod } from "./quantity-lexicon";
-import { getMedicationInstructionAction, resolveMedicationInstructionAction } from "../instruction-action-terminology";
+import { acceptsElidedRepeatDose, getMedicationInstructionAction, resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { ownsSealedIndication } from "./sealed-indication";
 import { selectedEventInterval } from "./directive-domains";
-import { implicitCoordinationDelimiter, unlocatedCleansingAction } from "./action-scope";
+import { affirmativeSequenceRepeat, implicitCoordinationDelimiter, unlocatedCleansingAction } from "./action-scope";
 import { coordinatedActionSign, selectedTimeDaughter, markedAdjunctRule, independentlyTimedAction, postposedNeed, terminalDelimiter, utteranceLink, selectedLocalProcedureIndication } from "./utterance";
 import { completeClosedNativeProduct, joinIndependentOperands, joinLinkedOperands } from "./closed-native-product";
 import { equalSynsemMeaning } from "./native-relation-admission";
@@ -24,7 +24,7 @@ import { equalStructuredValues } from "../stable-structure";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, type AdviceFrame } from "../types";
 import { selectedMeasuredComplement, selectedTimeAction, selectActionArguments, publishSelectedActionOccurrences, unannotatedCoordinatedArgument, directIngestionObject, intrinsicActionDirective, selectedActionOwnsMethod, selectedPreparedUseImmediateArgument, selectedReciprocalPreparation, selectedSiteOwnerView, selectedLexicalActionDefinition, ownsProcedureSite } from "./action-binding";
 import { prepareInstructionCandidates } from "./procedural-context";
-import { selectedDirectiveClosure, selectsHoldCalendar } from "./unification";
+import { procedureRecurrence, selectedDirectiveClosure, selectsHoldCalendar } from "./unification";
 import { exactSourceTokenIndex } from "./source-ranges";
 import { frameActionDefinition } from "../instruction-graph-ownership";
 import type { HpsgClauseContext } from "./rule-context";
@@ -40,6 +40,59 @@ import type { ProcedureMethodInterface } from "./procedure-method-interface";
 
 type Inventory = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
 interface Step { start: number; end: number; origin: AdviceFrame; cadence?: HpsgSign; link?: HpsgSign }
+
+/** An unpositioned administration and an unmeasured Repeat can share the
+ * Repeat's original cadence. Unlike a measured or time-anchored sequel,
+ * this registered coordination closes one scalar, not two phases. */
+export function unanchoredRepeatCadence(context: HpsgClauseContext, starts: Inventory, end: number,
+  adjacent: HpsgPhraseRule<HpsgClauseContext>) {
+  const pick = (at: number, matches: (s: HpsgSign) => boolean) => sole(starts[at], s => s.span.end <= end && matches(s));
+  const method = pick(0, s => s.type === "method-sign" && s.synsem.head.method?.headClass === "administration");
+  const owner = method?.synsem.valence.instructionActions?.[0], head = method?.synsem.head.method;
+  if (!method || !head || !owner || method.synsem.valence.instructionActions?.length !== 1 ||
+      owner.force !== AdviceForce.Sequence || owner.modality || owner.polarity || head.doseReference ||
+      !selectedActionOwnsMethod(owner, head) || !owner.args.length || owner.args.length > 2) return;
+  const [arg, runtime] = owner.args;
+  if (arg.role !== AdviceArgumentRole.Amount || !arg.quantity || arg.quantity.comparator || !arg.span) return;
+  const { quantity, span } = arg;
+  const amount = pick(method.span.end, s => {
+    const dose = s.synsem.head.dose, numeric = dose?.clinicalQuantity;
+    if (s.type !== "dose-sign" || !dose?.unit || dose.value === undefined || dose.comparator ||
+        dose.range || dose.defaulted || dose.unresolvedAmount) return false;
+    const duration = numeric?.administrationDuration;
+    if (runtime && (runtime.role !== AdviceArgumentRole.Duration || !head.durationValence ||
+        runtime.span?.end !== s.tokens[s.tokens.length - 1].sourceEnd || !runtime.quantity ||
+        runtime.quantity.comparator || !duration || duration.value !== runtime.quantity.value ||
+        duration.unit !== runtime.quantity.unit)) return false;
+    const bound = dose.actionBinding;
+    return bound ? bound.argument === arg && !bound.preparation && selectedActionOrigin(bound.frame) === selectedActionOrigin(owner) :
+      numeric?.status === "resolved" && numeric.representation === "dose-with-rate-ratio" &&
+      !!duration && !duration.comparator && !numeric.rateNumerator && !numeric.carrierVolume &&
+      span.start === s.tokens[0].sourceStart && numeric.projectedDose?.value === quantity.value &&
+      numeric.projectedDose?.unit === quantity.unit;
+  });
+  const marker = amount && pick(amount.span.end, s => s.type === "connector-sign" && implicitCoordinationDelimiter(s));
+  const bare = marker && pick(marker.span.end, s => {
+    const frames = s.synsem.valence.instructionActions;
+    return s.type === "instruction-sign" && !s.synsem.head.dose && !s.synsem.head.method &&
+      frames?.length === 1 && affirmativeSequenceRepeat(frames[0]) && !frames[0].args.length &&
+      acceptsElidedRepeatDose(frameActionDefinition(frames[0], context.options));
+  });
+  if (!amount || !marker || !bare) return;
+  const cadence = pick(bare.span.end, s => s.type === "schedule-sign" && s.span.end === end && !!procedureRecurrence(s.synsem));
+  if (!cadence) return;
+  const join = (a: HpsgSign, b: HpsgSign) => registeredNativeDaughter(adjacent, context, a, b);
+  const host = join(method, amount), right = join(bare, cadence), marked = right && join(marker, right);
+  const result = host && marked && join(host, marked), edge = result?.synsem.valence.instructionCoordinations;
+  const recurrence = result?.synsem.valence.temporal?.recurrenceRanges;
+  if (result && !result.synsem.cont.utterance && result.synsem.head.method === head &&
+      result.synsem.head.dose === amount.synsem.head.dose && result.consumedTokenIndices.length === end &&
+      edge?.length === 1 && edge[0].implicit && edge[0].coordination === "conjunction" &&
+      edge[0].left === owner && edge[0].right === bare.synsem.valence.instructionActions![0] &&
+      edge[0].sourceRange === marker.synsem.cont.coordinationMarker?.sourceRange &&
+      recurrence?.length === 1 && recurrence[0] === cadence.synsem.valence.temporal?.recurrenceRanges?.[0] &&
+      selectedDirectiveClosure(result).closed) return result;
+}
 
 function programLink(row: Inventory[number]): HpsgSign | undefined {
   const sign = row?.length === 1 ? row[0].sign : undefined;
