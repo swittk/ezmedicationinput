@@ -24201,7 +24201,76 @@ function groundedOpaqueHydrationPrograms(context: HpsgClauseContext, starts: Lex
   if (local) return foldGroundedSentencePrograms(context, groups, exterior, true, terminal);
 }
 
+/** A hard boundary between independently closed, unmeasured warnings
+ * has the original adjacent Action receiver, not a new medication program.
+ * Read each real local operand once and retain its exact Action and arguments
+ * through the registered marker and composition. */
+function groundedIndependentWarnings(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const first = starts[0]?.some(({ sign }) => sign?.synsem.valence.instructionActions?.some(
+    frame => frame.polarity === AdvicePolarity.Negate));
+  if (!first) return;
+  const cuts = authoredSentenceDelimiters(context, starts, true, true, true);
+  if (!cuts?.length) return;
+  const terminal = cuts[cuts.length - 1].span.end === context.limit ? cuts.pop() : undefined;
+  if (!cuts.length) return;
+  const end = terminal?.span.start ?? context.limit;
+  const parts: HpsgSign[] = [];
+  const actions: AdviceFrame[] = [];
+  let start = 0;
+  const local = (at: number, stop: number) => {
+    let selected: HpsgSign | undefined;
+    for (const { sign } of starts[at] ?? []) {
+      if (!sign || sign.type !== "instruction-sign" || sign.span.end !== stop || sign.warnings?.length ||
+          sign.consumedTokenIndices.length !== stop - at) continue;
+      const { head, valence, cont, nonlocal } = sign.synsem;
+      const frames = valence.instructionActions;
+      if (head.dose || head.method || head.schedule || cont.utterance || cont.guard || cont.condition ||
+          cont.clinicalAdjunct || cont.coordinationMarker || valence.prn || valence.instructionReferences?.length ||
+          valence.instructionCondition || valence.instructionConditionAntecedents?.length ||
+          nonlocal?.scopeRequirements?.length || !frames?.length || !selectedDirectiveClosure(sign).closed ||
+          frames[0].span.start !== sign.tokens[0].sourceStart ||
+          frames[frames.length - 1].span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd) continue;
+      if (selected && !equalSynsemMeaning(selected.synsem, sign.synsem)) return;
+      if (!selected || selected.score < sign.score) selected = sign;
+    }
+    return selected;
+  };
+  for (let i = 0; i <= cuts.length; i++) {
+    const edge = cuts[i], stop = edge?.span.start ?? end;
+    const part = local(start, stop);
+    if (!part) return;
+    const frames = part.synsem.valence.instructionActions!;
+    if (!frames.every(frame => frame.force === AdviceForce.Warning ||
+        !!frame.polarity && frame.polarity === AdvicePolarity.Negate)) return;
+    for (const frame of frames) actions.push(frame);
+    parts.push(part);
+    if (edge) start = edge.span.end;
+  }
+  if (parts.length < 2 || actions[0].polarity !== AdvicePolarity.Negate ||
+      !actions.some(selectedBoundedAvoidanceNominal)) return;
+  const result = joinIndependentOperands(parts, (left, i, right) => {
+    const marked = registeredNativeDaughter(UNIFY_ADJACENT, context, cuts[i - 1], right);
+    return marked && registeredNativeDaughter(UNIFY_ADJACENT, context, left, marked);
+  });
+  const root = terminal && result ? registeredNativeDaughter(UTTERANCE_RULE, context, result, terminal) : result;
+  const program = root?.synsem.cont.utterance;
+  const member = program?.members.length === 1 && !program.pending && !program.links.length && !program.adjuncts?.length
+    ? program.members[0].synsem : undefined;
+  const actual = member?.valence.instructionActions ?? root?.synsem.valence.instructionActions;
+  if (!root || root.span.start !== 0 || root.span.end !== context.limit ||
+      root.consumedTokenIndices.length !== context.limit || root.warnings?.length ||
+      program && !member || member?.head.dose || member?.head.method || member?.head.schedule ||
+      root.synsem.head.dose || root.synsem.head.method || root.synsem.head.schedule ||
+      !selectedDirectiveClosure(root).closed || actual?.length !== actions.length ||
+      !actual.every((frame, i) => selectedActionDescendsFrom(frame, actions[i]) &&
+        frame.polarity === actions[i].polarity && frame.force === actions[i].force &&
+        frame.modality === actions[i].modality && equalStructuredValues(frame.args, actions[i].args))) return;
+  return root;
+}
+
 function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const warnings = groundedIndependentWarnings(context, starts);
+  if (warnings) return warnings;
   const opaque = groundedOpaqueProhibitionPrograms(context, starts);
   if (opaque) return opaque;
   const dependentCourse = groundedDependentIndicationCourse(context, starts);
