@@ -50,3 +50,24 @@ it("preserves ordinary daily due times when no treatment start was authored", ()
     expect(calculateTotalUnits({ ...query, dosage: input }).totalUnits).toBe(15);
   }
 });
+
+it.each([
+  { authored: "from dialysis", field: "phaseStart" },
+  { authored: "from the dialysis session", field: "phaseStart" },
+  { authored: "until the dialysis session", field: "phaseEnd" }
+] as const)("retains the actual event boundary in $authored across independent punctuation", ({ authored, field }) => {
+  for (const separator of [".", ";"]) {
+    for (const input of views(`Take 3 tablets at 07:00${separator} take 2 tablets daily ${authored}`)) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members.map(member => member.amounts?.[0]?.quantity?.value)).toEqual([3, 2]);
+      expect(members[0].schedule?.recurrence?.clocks).toEqual(["07:00:00"]);
+      expect(members[0].phaseStart).toBeUndefined();
+      expect(members[0].phaseEnd).toBeUndefined();
+      expect(members[1][field]).toMatchObject({ anchor: "coded-event", description: authored,
+        contextCode: { coding: [expect.objectContaining({ code: "108241001" })] } });
+      expect(members[1][field === "phaseStart" ? "phaseEnd" : "phaseStart"]).toBeUndefined();
+      expect(() => nextDueDoses(input, query)).toThrow(/requires a treatment-start offset/);
+      expect(() => calculateTotalUnits({ ...query, dosage: input })).toThrow(/requires a treatment-start offset/);
+    }
+  }
+});

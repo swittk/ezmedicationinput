@@ -1215,10 +1215,31 @@ function opaqueLocalInstruction(sign: HpsgSign, at: number): boolean {
       frames: text.frames });
 }
 
-/** A lexical onset is not an independent directive. Keep its exact
- * original sign available to the local measured receiver. */
-function localCourseStart(starts: Daughters, at: number, closesMember: (end: number) => boolean): HpsgSign | undefined {
-  const sign = sole(starts[at], candidate => !!candidate.synsem.cont.clinicalAdjunct?.courseStart &&
+function courseBoundary(sign: HpsgSign) {
+  const clinical = sign.synsem.cont.clinicalAdjunct;
+  return clinical?.courseStart ?? clinical?.courseEnd;
+}
+
+/** A local course boundary owns its actual lexical head. A connector
+ * for just that head is neither another Argument nor an exterior edge. */
+function boundaryHead(rival: HpsgSign, boundary: HpsgSign): boolean {
+  if (rival.type !== "connector-sign" || rival.tokens.length !== 1 || rival.tokens[0] !== boundary.tokens[0] ||
+      rival.span.end >= boundary.span.end || rival.warnings?.length) return false;
+  const { head, valence, cont, nonlocal } = rival.synsem;
+  if (!equalStructuredValues(head, {}) || !equalStructuredValues(valence, {}) ||
+      nonlocal && !equalStructuredValues(nonlocal, {})) return false;
+  if (equalStructuredValues(cont, {})) return true;
+  const markers = cont.instructionRelationMarkers, marker = markers?.[0], token = rival.tokens[0];
+  return boundary.synsem.cont.clinicalAdjunct?.courseEnd?.anchor === "coded-event" &&
+    markers?.length === 1 && marker?.kind === AdviceRelation.Until && !marker.implicit &&
+    marker.sourceRange.start === token.sourceStart && marker.sourceRange.end === token.sourceEnd &&
+    equalStructuredValues(cont, { instructionRelationMarkers: markers });
+}
+
+/** Keep the complete original sign available to the local measured
+ * receiver; never let a covered lexical head stand for its whole bound. */
+function localCourseBoundary(starts: Daughters, at: number, closesMember: (end: number) => boolean): HpsgSign | undefined {
+  const sign = sole(starts[at], candidate => !!courseBoundary(candidate) &&
     candidate.span.start === at && candidate.consumedTokenIndices.length === candidate.span.end - at &&
     !!directCourseResultRange(candidate));
   if (!sign || !closesMember(sign.span.end)) return;
@@ -1226,16 +1247,18 @@ function localCourseStart(starts: Daughters, at: number, closesMember: (end: num
   // A separately licensed daughter at this edge keeps ordinary selection.
   for (const { sign: rival } of starts[at] ?? []) {
     if (!rival || rival === sign) continue;
-    if (rival.span.end !== sign.span.end || !opaqueLocalInstruction(rival, at)) return;
+    if (!boundaryHead(rival, sign) &&
+        (rival.span.end !== sign.span.end || !opaqueLocalInstruction(rival, at))) return;
   }
   return sign;
 }
 
-function ownsLocalCourseStart(original: HpsgSign, selected: HpsgSynsem): boolean {
-  const onset = original.synsem.cont.clinicalAdjunct;
+function ownsLocalCourseBoundary(original: HpsgSign, selected: HpsgSynsem): boolean {
+  const bound = original.synsem.cont.clinicalAdjunct;
   const actual = selected.cont.clinicalAdjunct;
-  return !!onset?.courseStart && actual?.courseStart === onset.courseStart &&
-    actual.localRanges.some(range => equalStructuredValues(range, onset.localRanges[0]));
+  return !!bound && !!actual && (bound.courseStart
+    ? actual.courseStart === bound.courseStart : !!bound.courseEnd && actual.courseEnd === bound.courseEnd) &&
+    actual.localRanges.some(range => equalStructuredValues(range, bound.localRanges[0]));
 }
 
 /** A marked conditional following a measured command can select its
@@ -2117,7 +2140,7 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
     if (unify && !begin && !inputs && member.owner && (!relation || relation === "independent")) {
       const edge = starts[at]?.find(d => d.sign?.synsem.cont.coordinationMarker?.implicit && terminalDelimiter(d.sign))?.sign;
       const post = postposedModifier(context, starts, edge, unify, !!relation, predicates) ?? localInstruction(starts, at) ??
-        (member.link === "independent" && time && binding ? localCourseStart(starts, at, end =>
+        (member.link === "independent" && time && binding ? localCourseBoundary(starts, at, end =>
           atClauseEnd(starts, end, limit) || !!sole(starts[end], sign =>
             memberBoundary(sign) === "independent" && opensMember(sign.span.end))) : undefined);
       if (post) {
@@ -4934,11 +4957,11 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
         }
         if (member.postposed) {
           const rule = member.postposed.type === "instruction-sign" ? unify : utterance;
-          const onset = member.postposed.synsem.cont.clinicalAdjunct?.courseStart;
+          const boundary = courseBoundary(member.postposed);
           const measured = local.synsem.head.dose;
           local = registeredNativeDaughter(rule, context, local, member.postposed);
-          if (!local || onset && (!measured?.actionBinding ||
-              !realizesAmount(measured, local.synsem.head.dose) || !ownsLocalCourseStart(member.postposed, local.synsem))) return;
+          if (!local || boundary && (!measured?.actionBinding ||
+              !realizesAmount(measured, local.synsem.head.dose) || !ownsLocalCourseBoundary(member.postposed, local.synsem))) return;
         }
         // Give an omitted Amount and Time their actual donor before
         // either can take part in the outer coordination.
@@ -5566,8 +5589,8 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
         if (member.instruction && !equalStructuredValues(member.instruction.synsem.valence.instructions,
             selected.synsem.valence.instructions)) return false;
         if (member.postposed?.type === "instruction-sign") {
-          if (member.postposed.synsem.cont.clinicalAdjunct?.courseStart) {
-            if (!ownsLocalCourseStart(member.postposed, selected.synsem)) return false;
+          if (courseBoundary(member.postposed)) {
+            if (!ownsLocalCourseBoundary(member.postposed, selected.synsem)) return false;
           } else if (!equalStructuredValues(member.postposed.synsem.valence.instructions,
               selected.synsem.valence.instructions)) return false;
         } else if (member.postposed && !sameLocalCondition(member.postposed, selected.synsem)) return false;
