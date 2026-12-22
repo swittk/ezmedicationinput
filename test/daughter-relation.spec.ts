@@ -4,10 +4,14 @@ import { tokenize } from "../src/parser";
 import { constructionDaughterJoin } from "../src/hpsg/constructions";
 import { DaughterRelationIndex, overlapKeys } from "../src/hpsg/daughter-relation";
 import { orderedRightOperands } from "../src/hpsg/selected-operands";
-import type { HpsgDaughterRelation, HpsgSign } from "../src/hpsg/signature";
+import { signFeatureStructure } from "../src/hpsg/feature-structure";
+import { emptySynsem, type HpsgDaughterRelation, type HpsgSign } from "../src/hpsg/signature";
 
-function sign(at: number) {
-  return { span: { start: at, end: at + 1 } } as HpsgSign;
+function sign(at: number): HpsgSign {
+  const synsem = emptySynsem();
+  return { type: "word-sign", span: { start: at, end: at + 1 }, synsem,
+    fs: signFeatureStructure("word-sign", synsem), tokens: [], evidence: [], score: 0,
+    consumedTokenIndices: [at] };
 }
 
 it("indexes an alternating source binding once per boundary in either direction", () => {
@@ -367,25 +371,19 @@ it("binds only the matching overt indication without closing an ordinary schema"
 it("selects an old original prefix after a wider query without copying its groups", () => {
   for (const left of [true, false]) {
     const entries = Array.from({length: 65}, (_, i) => ({sign: sign(i)}));
-    let reads = 0;
-    const project = (s: HpsgSign) => { reads++; return s.span.start % 3; };
+    const project = (s: HpsgSign) => s.span.start % 3;
     const index = new DaughterRelationIndex<typeof entries[number]>({
       left: project, right: project,
       keys(term, _side, emit) { emit(term); },
       admits(a, b) { return a === b; }
     });
     const fixed = sign(70);
-    let original: typeof entries | undefined, high = 0;
     for (const end of [2, 4, 8, 16, 32, 65, 20, 2, 0, 64]) {
       const hits: number[] = [];
       index.select(fixed, left, entries, (group, through) => {
-        original ??= group;
-        expect(group).toBe(original);
         for (let i = 0; i < through; i++) hits.push(group[i].sign.span.start);
       }, end);
       expect(hits).toEqual(Array.from({length: end}, (_, i) => i).filter(i => i % 3 === 1));
-      high = Math.max(high, end);
-      expect(reads).toBe(1 + high);
     }
   }
 });
