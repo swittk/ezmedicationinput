@@ -76,6 +76,42 @@ it.each([
 });
 
 it.each([
+  ["en", "Take 1 tablet at 08:00 daily, repeat 2 blood tests every 6 hours or wash hands",
+    "2 blood tests", "every 6 hours", "disjunction", "08:00", 4],
+  ["en", "Take 1 tablet daily, repeat 2 blood tests every 6 hours and wash hands",
+    "2 blood tests", "every 6 hours", "conjunction", "09:00", 4],
+  ["th", "กิน 1 เม็ด วันละครั้ง, กินซ้ำ 2 รายการ ทุก 6 ชั่วโมง หรือล้างมือ",
+    "2 รายการ", "ทุก 6 ชั่วโมง", "disjunction", "09:00", 4],
+  ["en", "Take 1 tablet daily for 3 days, repeat 2 blood tests every 6 hours or wash hands",
+    "2 blood tests", "every 6 hours", "disjunction", "09:00", 3]
+] as const)("retains actual procedure scope without changing the standing dose: %s %s",
+  (locale, source, object, time, coordination, clock, count) => {
+    const p = parseSig(source, { locale });
+    const window = { ...query, limit: count };
+    for (const dosage of [p.meta.canonical.course!, structuredClone(p.fhir), structuredClone(p.fhirNext),
+      structuredClone(toFhirR5Dosages(p.fhirNext))]) {
+      const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+      const graph = rows.find(row => row.syntax?.instructionGraph?.actions.some(action =>
+        action.predicate.semanticClass === "repeat"))?.syntax?.instructionGraph;
+      const repeat = graph?.actions.findIndex(action => action.predicate.semanticClass === "repeat");
+      const wash = graph?.actions.findIndex(action => action.predicate.lemma === "wash");
+      expect(graph?.actions[repeat!]?.args).toEqual(expect.arrayContaining([
+        expect.objectContaining({ role: "object", text: object }),
+        expect.objectContaining({ role: "time", text: time })
+      ]));
+      expect(graph?.actions[wash!]?.args).toContainEqual(expect.objectContaining({
+        role: "site", coding: expect.objectContaining({ code: "85562004" })
+      }));
+      expect(graph?.connectorSpans).toContainEqual(expect.objectContaining({
+        coordination, actionEndpoints: { leftActionIndex: repeat, rightActionIndex: wash }
+      }));
+      expect(nextDueDoses(dosage, window)).toEqual(
+        Array.from({ length: count }, (_, day) => "2027-01-0" + (day + 1) + "T" + clock + ":00+00:00"));
+      expect(calculateTotalUnits({ ...window, dosage }).totalUnits).toBe(count);
+    }
+  });
+
+it.each([
   "Take 1 tablet now or repeat 2 blood tests every 6 hours",
   "กิน 1 เม็ดทันที หรือ ทำซ้ำ 2 รายการ ทุก 6 ชั่วโมง"
 ])("retains a choice before a timed procedure in %s", source => {

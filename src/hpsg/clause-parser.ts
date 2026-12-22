@@ -24793,7 +24793,8 @@ function selectedNominalRepeatCadence(context: HpsgClauseContext, starts: Lexica
         context.clinicalCache.lexicalAmountEnd?.get(nominal.span.start) === nominal.span.end ||
         context.clinicalCache.lexicalAmountAlternativeEnds?.has(nominal.span.end)) continue;
     const material = body.synsem.cont.eventSelections;
-    if (body.type !== "instruction-sign" && (body.type !== "head-adjunct-phrase" || material?.length !== 1 ||
+    if (body.type !== "instruction-sign" && body.construction?.kind !== "head-complement" &&
+        (body.type !== "head-adjunct-phrase" || material?.length !== 1 ||
         material[0].owner !== owner || material[0].representation !== "instruction" ||
         material[0].daughters.length !== 1 || material[0].daughters[0].relation !== AdviceRelation.With ||
         material[0].daughters[0].nominal.kind !== "substance" && material[0].daughters[0].nominal.kind !== "material")) continue;
@@ -24866,10 +24867,51 @@ function groundedNominalRepeatPrograms(context: HpsgClauseContext, starts: Lexic
         intrinsicActionDirective(action)?.explicit === true && selectedDirectiveClosure(sign).closed;
     });
   }
+  function localChoice(start: number, end: number) {
+    let delimiter: HpsgSign | undefined, operator: HpsgSign | undefined;
+    for (let i = start + 1; i < end; i++) {
+      const sign = sole(starts[i], s => s.type === "connector-sign" && !!s.synsem.cont.coordinationMarker);
+      if (!sign) continue;
+      const edge = sign.synsem.cont.coordinationMarker!;
+      if (implicitCoordinationDelimiter(sign) && !delimiter && !operator) delimiter = sign;
+      else if (!edge.implicit && delimiter && !operator) operator = sign;
+      else return;
+    }
+    if (!delimiter || !operator || operator.span.end >= end) return;
+    const initial = witnessedStandingHead(context, starts, start, delimiter.span.start);
+    const repeat = initial && selectedNominalRepeatCadence(context, starts, delimiter.span.end, operator.span.start);
+    const action = repeat?.synsem.valence.instructionActions?.[0];
+    if (!initial || !initial.synsem.head.schedule || initial.synsem.valence.prn || !repeat || !action ||
+        !proceduralRepeatObject(repeat.synsem, action, context)) return;
+    const peer = closedLocalProcedurePrefix(context, starts, operator.span.end, end) ??
+      sole(starts[operator.span.end], sign => sign.span.end === end && closedProcedure(context, sign));
+    if (!peer || peer.span.end !== end || !closedProcedure(context, peer)) return;
+    const pending = unify(operator, peer), local = pending && unify(repeat, pending);
+    const marked = local && unify(delimiter, local), whole = marked && unify(initial, marked);
+    const actions = whole?.synsem.valence.instructionActions, links = whole?.synsem.valence.instructionCoordinations;
+    if (!whole || whole.construction?.kind !== "coordination" || whole.warnings?.length ||
+        whole.consumedTokenIndices.length !== end - start || whole.span.end !== end ||
+        whole.synsem.cont.utterance || whole.synsem.valence.prn || !selectedDirectiveClosure(whole).closed ||
+        whole.synsem.head.dose !== initial.synsem.head.dose || whole.synsem.head.schedule !== initial.synsem.head.schedule ||
+        actions?.length !== 3 || links?.length !== 2) return;
+    const authored = [initial.synsem.valence.instructionActions![0], action, peer.synsem.valence.instructionActions![0]];
+    for (let i = 0; i < authored.length; i++) {
+      if (!selectedActionDescendsFrom(actions[i], authored[i]) ||
+          !equalStructuredValues(actions[i].args, authored[i].args)) return;
+      if (i) {
+        const source = (i === 1 ? delimiter : operator).synsem.cont.coordinationMarker!;
+        const link = links[i - 1];
+        if (link.left !== actions[i - 1] || link.right !== actions[i] ||
+            link.coordination !== source.coordination || link.implicit !== source.implicit ||
+            link.sourceRange !== source.sourceRange) return;
+      }
+    }
+    return whole;
+  }
   let ordered: ReturnType<typeof orderedRightOperands<HpsgClauseContext>> | undefined;
   for (let i = 0; at < stop; i++) {
     let boundary = marks[i], end = boundary?.span.start ?? stop;
-    let local = selectedNominalRepeatCadence(context, starts, at, end);
+    let local = selectedNominalRepeatCadence(context, starts, at, end) ?? localChoice(at, end);
     let ownsRepeat = !!local;
     if (!local && boundary) {
       const right = selectedNominalRepeatCadence(context, starts, boundary.span.end, marks[i + 1]?.span.start ?? stop);
