@@ -1,119 +1,79 @@
-import { expect, it, vi } from "vitest";
-import { parseSig } from "../src";
-import type { ParseOptions } from "../src/types";
-import type { HpsgClauseContext } from "../src/hpsg/rule-context";
-import type { HpsgDaughterDeduction, HpsgPhraseRule, HpsgSign } from "../src/hpsg/signature";
+import { expect, it } from "vitest";
+import { AdviceRelation, FhirPeriodUnit, calculateTotalUnits, nextDueDoses } from "../src";
+import { expectNoMedicineSupply, isolationQuery, registeredSourceMeaning } from "./helpers/registered-source-meaning";
 
-type Rule = HpsgPhraseRule<HpsgClauseContext>;
-interface Probe {
-  index: 2 | 3 | 4;
-  replace(rule: Rule): Rule;
-  complete(root: HpsgSign | undefined): void;
-}
-const observed = vi.hoisted(() => ({
-  calendar: undefined as Probe | undefined,
-  conditional: undefined as Probe | undefined,
-  activity: undefined as Probe | undefined
-}));
+const mon = "2027-01-04T08:00:00+00:00";
+const thurs = "2027-01-07T20:00:00+00:00";
 
-vi.mock("../src/hpsg/calendar-position-domains", async original => {
-  const module = await original<typeof import("../src/hpsg/calendar-position-domains")>();
-  return { ...module, calendarPositionRoot(...args: Parameters<typeof module.calendarPositionRoot>) {
-    const probe = observed.calendar;
-    if (probe) args[probe.index] = probe.replace(args[probe.index]);
-    const root = module.calendarPositionRoot(...args);
-    probe?.complete(root);
-    return root;
-  } };
-});
-
-vi.mock("../src/hpsg/conditional-directives", async original => {
-  const module = await original<typeof import("../src/hpsg/conditional-directives")>();
-  return { ...module, conditionalDirectives(...args: Parameters<typeof module.conditionalDirectives>) {
-    const probe = observed.conditional;
-    if (probe && args[2]) args[2] = probe.replace(args[2]);
-    const domain = module.conditionalDirectives(...args);
-    if (probe && domain && "completeProduct" in domain && domain.completeProduct) {
-      const complete = domain.completeProduct;
-      domain.completeProduct = (inventory, unique) => {
-        const root = complete(inventory, unique);
-        probe.complete(root);
-        return root;
-      };
-    }
-    return domain;
-  } };
-});
-
-vi.mock("../src/hpsg/directive-domains", async original => {
-  const module = await original<typeof import("../src/hpsg/directive-domains")>();
-  return { ...module, completeSelectedActivityCover(...args: Parameters<typeof module.completeSelectedActivityCover>) {
-    const probe = observed.activity;
-    if (probe) args[2] = probe.replace(args[2]);
-    const domain = module.completeSelectedActivityCover(...args);
-    if (probe && domain?.completeProduct) {
-      const complete = domain.completeProduct;
-      domain.completeProduct = (inventory, unique) => {
-        const root = complete(inventory, unique);
-        probe.complete(root);
-        return root;
-      };
-    }
-    return domain;
-  } };
-});
-
-function check(key: keyof typeof observed, index: Probe["index"], source: string, options?: ParseOptions) {
-  function run(reject: boolean, calls: (HpsgDaughterDeduction | undefined)[]) {
-    let result: HpsgSign | undefined, declarations = 0;
-    const finished = new Error("Domain invocation observed");
-    observed[key] = {
-      index,
-      replace(rule) {
-        if (rule.admission !== "join") throw new Error("This domain requires a registered local join");
-        return {
-          ...rule,
-          daughterRelation: reject ? () => ({
-            left: sign => sign.span.end, right: sign => sign.span.start,
-            admits() { declarations++; return false; }
-          }) : rule.daughterRelation,
-          combine(context, left, right, accept, deduction, guard) {
-            calls.push(deduction);
-            return rule.combine(context, left, right, accept, deduction, guard);
-          }
-        };
-      },
-      complete(root) {
-        if (!calls.length && !declarations) return;
-        result = root;
-        // Observe the live synchronous domain before its chart releases
-        // the reader. A rejected test declaration needs no agenda replay.
-        throw finished;
+it.each(["Adjacent", "Event", "Utterance"] as const)(
+  "honors the registered %s declaration on actual calendar operands", name => {
+    const source = "Take 1 tablet at 08:00 on Monday and at 20:00 on Thursday.";
+    const { originalMembers, forms } = registeredSourceMeaning(source);
+    const schedules = originalMembers.map(member => member.head.schedule);
+    if (name === "Adjacent") {
+      expect(originalMembers.map(member => [member.head.dose?.value, member.head.dose?.unit]))
+        .toEqual([[1, "tab"], [1, "tab"]]);
+      for (const { members } of forms) expect(members.flatMap(member => member.amounts?.map(amount => amount.quantity) ?? []))
+        .toEqual([expect.objectContaining({ value: 1, unit: "tab" }), expect.objectContaining({ value: 1, unit: "tab" })]);
+    } else if (name === "Event") {
+      expect(schedules.map(schedule => [schedule?.timeOfDay, schedule?.dayOfWeek]))
+        .toEqual([[["08:00:00"], ["mon"]], [["20:00:00"], ["thu"]]]);
+      for (const { members } of forms) expect(members.map(member =>
+        [member.schedule?.recurrence?.clocks, member.schedule?.recurrence?.dayOfWeek]))
+        .toEqual([[["08:00:00"], ["mon"]], [["20:00:00"], ["thu"]]]);
+    } else {
+      for (const { input, members } of forms) {
+        expect(members.some(member => member.choice !== undefined)).toBe(false);
+        expect(nextDueDoses(input, { ...isolationQuery, limit: 2 })).toEqual([mon, thurs]);
+        expect(calculateTotalUnits({ dosage: input, ...isolationQuery, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: 2, unit: "tab" });
       }
-    };
-    try { expect(() => parseSig(source, options)).toThrow(finished); }
-    finally { observed[key] = undefined; }
-    return result;
-  }
-  const accepted: (HpsgDaughterDeduction | undefined)[] = [];
-  const denied: (HpsgDaughterDeduction | undefined)[] = [];
-  expect(run(false, accepted)).toBeDefined();
-  const rejected = run(true, denied);
-  expect(denied).toHaveLength(0);
-  expect(rejected).toBeUndefined();
-  expect(accepted.length).toBeGreaterThan(0);
-  for (const deduction of accepted) expect(deduction).toBeDefined();
-}
-
-it.each([["Adjacent", 2], ["Event", 3], ["Utterance", 4]] as const)(
-  "honors the registered %s declaration on actual calendar operands", (_name, index) => {
-    check("calendar", index, "Take 1 tablet at 08:00 on Monday and at 20:00 on Thursday.");
+      const alternative = registeredSourceMeaning(source.replace(" and ", " or "));
+      for (const { input, members } of alternative.forms) {
+        const choices = members.map(member => member.choice!);
+        expect(choices[0]?.groupId).toBe(choices[1]?.groupId);
+        expect(choices[0]?.branchId).not.toBe(choices[1]?.branchId);
+        expect(() => nextDueDoses(input, isolationQuery))
+          .toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
+        for (const [i, choice] of choices.entries()) {
+          expect(nextDueDoses(input, { ...isolationQuery, limit: 1,
+            alternativeChoices: { [choice.groupId]: choice.branchId } })).toEqual([i ? thurs : mon]);
+        }
+      }
+    }
   });
 
 it("honors the declared Adjacent admission while joining independently guarded Thai directives", () => {
-  check("conditional", 2, "ถ้าระคายเคือง ล้างหน้า ถ้าผิวแดง ล้างมือ", { locale: "th" });
+  const source = "ถ้าระคายเคือง ล้างหน้า ถ้าผิวแดง ล้างมือ";
+  const { originalMembers, forms } = registeredSourceMeaning(source, "th");
+  expect(originalMembers.flatMap(member => member.valence.instructionActions ?? []).map(action => action.sourceText))
+    .toEqual(["ล้างหน้า", "ล้างมือ"]);
+  for (const { input, members } of forms) {
+    expect(members.flatMap(member => member.amounts ?? [])).toEqual([]);
+    const conditions = members.flatMap(member => {
+      const graph = member.syntax?.instructionGraph;
+      return (graph?.relations ?? []).filter(relation => relation.kind === AdviceRelation.If)
+        .map(relation => [relation.condition?.text, graph?.actions[relation.toActionIndex]?.sourceText]);
+    });
+    expect(conditions).toEqual([["ระคายเคือง", "ล้างหน้า"], ["ผิวแดง", "ล้างมือ"]]);
+    expectNoMedicineSupply(input);
+  }
 });
 
 it("honors the declared Utterance admission of independently punctuated applications", () => {
-  check("activity", 2, "Apply to the wound with gauze daily.; Apply to the arm with cotton once daily.");
+  const source = "Apply to the wound with gauze daily.; Apply to the arm with cotton once daily.";
+  const { originalMembers, forms } = registeredSourceMeaning(source);
+  expect(originalMembers.flatMap(member => member.valence.instructionActions ?? []).map(action => action.sourceText))
+    .toEqual(["Apply to the wound with gauze", "Apply to the arm with cotton"]);
+  for (const { input, members } of forms) {
+    expect(members.flatMap(member => member.amounts ?? [])).toEqual([]);
+    for (const [site, material, other] of [["wound", "gauze", "cotton"], ["arm", "cotton", "gauze"]]) {
+      const recipient = members.find(member => member.target?.text === site);
+      expect(recipient?.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      const advice = (recipient?.additionalInstructions ?? []).map(item => item.text).join(" ");
+      expect(advice).toContain(material);
+      expect(advice).not.toContain(other);
+    }
+    expectNoMedicineSupply(input);
+  }
 });
