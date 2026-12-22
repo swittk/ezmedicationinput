@@ -2406,8 +2406,16 @@ function preparedIngestion(context: HpsgClauseContext, starts: Inventory,
   const body = reference.span.end;
   if (overt && (!object?.span || object.span.end !== context.tokens[body - 1].sourceEnd)) return;
   const first = sole(starts[body], s => s.type === "event-complement-phrase" && s.synsem.head.schedule?.when?.length === 1) ??
-    (priorCadence && sole(starts[body], s => s.type === "schedule-sign" && s.synsem.head.schedule?.when?.length === 1 &&
-      !!selectedEventPart(starts, s)));
+    sole(starts[body], sign => {
+      if (sign.type !== "schedule-sign" || sign.synsem.head.schedule?.when?.length !== 1 ||
+          !selectedEventPart(starts, sign)) return false;
+      // A bare position is also a daughter of the original selected
+      // multi-Time consumer, even without a separate cadence on its preparation.
+      const lead = consumer.args[0];
+      return !!priorCadence || consumer.args.length >= 2 && lead?.role === AdviceArgumentRole.Time &&
+        lead.span?.start === context.tokens[body].sourceStart &&
+        lead.span?.end === context.tokens[sign.span.end - 1].sourceEnd;
+    });
   // Every weekday and its shared Daypart are one actual Time argument.
   const ownedCalendar = !first && consumer.args.length === 1
     ? selectedPreparedCalendarTime(context, starts, consumer, body, end, adjacent) : undefined;
@@ -2435,11 +2443,24 @@ function preparedIngestion(context: HpsgClauseContext, starts: Inventory,
   }
   const timeEnd = at;
   let followingCalendar: HpsgSign | undefined;
-  if (first && members.length === 1 && consumer.args.length > 1 &&
+  if (first && (members.length === 1 || kind === "conjunction") && consumer.args.length > 1 &&
       consumer.args.every(a => a.role === AdviceArgumentRole.Time && !!a.span)) {
     const closed = exactSourceTokenIndex(context.tokens, "ends", consumer.span.end) + 1;
     if (closed > at && closed <= end) {
-      followingCalendar = governedWeekdayOperand(context, starts, at, closed, adjacent);
+      if (members.length === 1)
+        followingCalendar = governedWeekdayOperand(context, starts, at, closed, adjacent);
+      else {
+        // Bare weekdays already selected by this consumer can close the
+        // conjunction, but no unowned Calendar or OR arm can donate a Day.
+        const tail = consumer.args.filter(a => a.span!.start >= context.tokens[at].sourceStart);
+        if (tail.length) {
+          const calendar = governedWeekdayOperand(context, starts, at, closed, adjacent, true);
+          const days = calendar?.synsem.head.schedule, ranges = days?.sourceRanges;
+          if (days?.dayOfWeek?.length === tail.length && ranges?.length === tail.length &&
+              ranges.every((range, index) => equalStructuredValues(tail[index].span, range)))
+            followingCalendar = calendar;
+        }
+      }
       if (followingCalendar) at = followingCalendar.span.end;
     }
   }
