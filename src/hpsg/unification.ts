@@ -9721,7 +9721,7 @@ function daypartEventAdjunctSynsem(
     for (const sign of [daypartSign, eventSign])
       for (const instruction of sign.synsem.valence.instructions ?? [])
         for (const frame of instruction.frames ?? [])
-          if (frame.args.some(argument => argument.role === AdviceArgumentRole.MealState))
+          if (measuredOffset || frame.args.some(argument => argument.role === AdviceArgumentRole.MealState))
             mealStateSpans.push(frame.span);
     if (!mealStateSpans.length) return undefined;
     let sawBridge = false;
