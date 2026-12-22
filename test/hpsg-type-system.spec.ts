@@ -664,7 +664,12 @@ describe("HPSG structural equality hygiene", () => {
             memberFeatures: () => 0, memberCount: () => 1, ownedSourceBound: () => 0,
             scoreIncrement: 0, evidenceIncrement: 0
           },
-          classify: (_, sign, id) => sign === incumbent ? undefined : { key: String(id) },
+          classify: (_, sign, id) => sign === incumbent ? undefined :
+            { key: (sign.span.start === 0 ? "left:" : "right:") + id },
+          daughterRoles: active => ({ left: active.key.startsWith("left:") ? 1 : 0,
+            right: active.key.startsWith("right:") ? 1 : 0 }),
+          // The synthetic full result is terminal, not another legal operand.
+          constructedRoles: () => ({ left: 0, right: 0 }),
           compose: () => ({ key: "root" })
         },
         combine: (_, l, r) => l === low && r === right ? winner : undefined
