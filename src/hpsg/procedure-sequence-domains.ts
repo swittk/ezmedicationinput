@@ -3497,6 +3497,17 @@ export function explicitlyLocatedPreparedApplication(context: HpsgClauseContext,
       !!registeredMedicationMaterialReference(argument);
   });
   let link = marker(preparation.span.end) ?? (referenceHead ? transfer?.edge : undefined);
+  // A complete independent prelude can precede a located preparation
+  // whose own recurrence closes before its explicitly authored Then.
+  const selected = !link && lead && leadLink && terminalDelimiter(leadLink) &&
+    preparedTransfer(context, starts, preparation.span.start, adjacent, preparation);
+  const timed = selected && selected.priorCadence && selected.sequence &&
+    !selected.sequence.synsem.cont.instructionRelationMarkers?.[0]?.implicit
+    ? { transfer: selected, cadence: selected.priorCadence, sequence: selected.sequence } : undefined;
+  if (timed) {
+    preparation = timed.transfer.preparation;
+    link = timed.sequence;
+  }
   const support: { action: AdviceFrame; sign: HpsgSign; link: HpsgSign }[] = [];
   let sequel: { link: HpsgSign; body: HpsgSign } | undefined;
   while (link && link.span.end < stop) {
@@ -3540,6 +3551,7 @@ export function explicitlyLocatedPreparedApplication(context: HpsgClauseContext,
   const jointTransfer = ownsLocatedPreparationRoute(context, starts, preparation, original, useHead?.synsem.valence.site);
   if (reference && !jointTransfer) return;
   const preparedDose = preparation.synsem.head.dose!;
+  if (timed && !jointTransfer) return;
   function locusOf(use: HpsgSign) {
     const locus = selectedSiteOwnerView(use.synsem.valence);
     if (!locus.site || !locus.tail || !locus.ownerAtTail || selectedActionOrigin(locus.tail) !== consumer) return;
@@ -3548,6 +3560,22 @@ export function explicitlyLocatedPreparedApplication(context: HpsgClauseContext,
     return locus.site;
   }
   function bindUse(use: HpsgSign, precedent: HpsgSign, edge: HpsgSign) {
+    if (timed) {
+      // The original local prelude joins first; that whole recipient is
+      // what the registered sequence combines with the located Use.
+      if (!lead || !leadLink || support.length || ownAmount) return;
+      const join = orderedRightOperands(utterance, context, "port").combine;
+      const base = join(leadLink, precedent);
+      const preceding = base && join(lead, base);
+      const next = join(edge, use);
+      const program = preceding && next && join(preceding, next);
+      const bodies = program?.synsem.cont.utterance;
+      if (!program || !bodies || bodies.pending || bodies.members.length !== 1 || bodies.links.length ||
+          bodies.adjuncts?.length) return;
+      const root = selectedUtteranceClauseSigns(program)?.[0];
+      if (root && ownsPreparedTiming(timed.cadence, root.synsem)) return root;
+      return;
+    }
     // An intervening procedure carries the preparation on its original
     // registered link; it does not contribute another Amount.
     let left = precedent;

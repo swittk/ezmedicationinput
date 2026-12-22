@@ -101,6 +101,26 @@ it("retains the alternating interval across both prepared event choices", () => 
   }
 });
 
+it("skips the actual first Tuesday without reanchoring either prepared alternative", () => {
+  const parsed = parseSig("Shake well. Pour 2 mL into the palm every other day, then apply to the wound " +
+    "in the morning or at bedtime, hold the morning dose on Tuesday.");
+  const start = "2027-01-05T00:00:00Z";
+  for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
+    const dosage = structuredClone(input);
+    const rows = importCanonicalCourse(dosage).stages[0].administrations;
+    expect(rows).toHaveLength(2);
+    for (const [i, row] of rows.entries()) {
+      const choice = row.choice!;
+      const q = { ...week, from: start, orderedAt: start, dosage,
+        alternativeChoices: { [choice.groupId]: choice.branchId } };
+      expect(calculateTotalUnits(q)).toMatchObject({ totalUnits: i ? 8 : 6, unit: "mL" });
+      expect(nextDueDoses(dosage, { ...q, limit: 2 })).toEqual(i
+        ? ["2027-01-05T22:00:00+00:00", "2027-01-07T22:00:00+00:00"]
+        : ["2027-01-07T08:00:00+00:00", "2027-01-09T08:00:00+00:00"]);
+    }
+  }
+});
+
 it("retains the measured interval before a consuming action", () => {
   for (const dosage of views("Dissolve 1 tablet in water every 8 hours, then drink.")) {
     const members = importCanonicalCourse(dosage).stages[0].administrations;
