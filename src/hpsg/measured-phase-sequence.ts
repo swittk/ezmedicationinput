@@ -8,7 +8,7 @@ import type { NativeUnificationSource } from "./unification";
 import { intrinsicElapsedPoint, singleDurationComplement, relativeDayOffset, selectedRelativePhaseInterval, type NativeElapsedPoint } from "./duration-valence";
 import { ownsSealedIndication } from "./sealed-indication";
 import { orderedRightOperands, sharedDaughterViews } from "./selected-operands";
-import { hardConditionDelimiter, implicitCoordinationDelimiter, nominalRepeat, predicateSelectsRepeat } from "./action-scope";
+import { hardConditionDelimiter, implicitCoordinationDelimiter, nominalRepeat, predicateSelectsRepeat, unboundConjunctiveClockPositions } from "./action-scope";
 import { hasAdviceArgumentFacts } from "../advice";
 import { AdviceArgumentRole, AdviceRelation, EventTiming, type TextRange } from "../types";
 import { equalStructuredValues } from "../stable-structure";
@@ -16,7 +16,7 @@ import { joinIndependentOperands, orderedIntervals } from "./closed-native-produ
 import { ownedClinicalSourceRanges, sourceLength } from "./chart";
 import { INSTRUCTION_LEADING_SEPARATORS, MEAL_TIMING_BY_RELATION } from "./lexical-classes";
 import { EVENT_CONSTITUENT_PHRASE_RULE, isCalendarGovernor } from "./event-constituents";
-import { continuedMeasureSource, datedReplacementPair, defersScheduleAtBoundary, inheritedPosition, admitsSequenceCadence, blocksTimeInheritance, postposedNeed, sameConditionMarkerPrefix, terminalDelimiter } from "./utterance";
+import { continuedMeasureSource, datedReplacementPair, defersScheduleAtBoundary, inheritedPosition, admitsSequenceCadence, blocksTimeInheritance, postposedNeed, regimenAdjustmentObservation, sameConditionMarkerPrefix, terminalDelimiter } from "./utterance";
 import type { HpsgUtteranceMember } from "./utterance-model";
 import type { HpsgClauseContext } from "./rule-context";
 import type { HpsgInstructionConditionDaughter, HpsgMotherAcceptance, HpsgPhraseRule, HpsgSign, HpsgSynsem } from "./signature";
@@ -86,6 +86,7 @@ interface PhaseExtent {
   modifier?: HpsgSign;
   allowance?: HpsgSign;
   replacement?: HpsgSign;
+  cadenceChange?: HpsgSign;
   reference?: HpsgSign;
   exception?: HpsgSign;
   indicated?: HpsgSign;
@@ -543,6 +544,12 @@ function phaseReading(part: PhaseExtent, synsem: HpsgSynsem, previous?: HpsgSyns
         actual[0].sourceEnd !== guard.sourceEnd || !synsem.valence.instructionActions?.some(frame =>
           selectedActionOrigin(frame) === selectedActionOrigin(guard.frames[0]) &&
           predicateSelectsRepeat(frame, actual[0]))) return false;
+  }
+  if (part.cadenceChange && previous) {
+    const own = part.cadenceChange.synsem.head.schedule, actual = synsem.head.schedule;
+    if (!own || !actual || actual.timeOfDay?.length || actual.when?.length ||
+        actual.frequency !== own.frequency || actual.period !== own.period || actual.periodUnit !== own.periodUnit ||
+        !equalStructuredValues(actual.sourceRanges, own.sourceRanges)) return false;
   }
   if (part.indicated && !ownsSealedIndication(part.need ?? part.indicated, synsem)) return false;
   if (part.exception) {
@@ -1097,6 +1104,36 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
       !Object.keys(marker.synsem.valence).length && !Object.keys(marker.synsem.head).length ? marker : undefined;
     let part = phaseExtent(starts, prefix?.span.end ?? start, end, i === links.length, parallel, dated,
       admitsReferencedMeasure, afterClosedMixedPhase);
+    if (!part && i > 0 && i === links.length && !parallel && !dated && adjacent &&
+        previous?.synsem.cont.instructionRelationMarkers?.length === 1 &&
+        !previous.synsem.cont.instructionRelationMarkers[0].implicit) {
+      // A genuine untargeted change can govern a cadence without a new
+      // Amount. Keep its own typed operand; the sequence production alone
+      // decides whether a preceding positive administration can lend a dose.
+      for (const { sign: change } of starts[start] ?? []) {
+        if (!change || change.synsem.cont.regimenAdjustment !== "replace" ||
+            !regimenAdjustmentObservation(change)) continue;
+        if (starts[start]?.some(entry => entry.sign && entry.sign !== change &&
+            (entry.sign.synsem.head.method || entry.sign.synsem.head.dose || entry.sign.synsem.cont.regimenAdjustment ||
+             entry.sign.synsem.valence.instructionCondition || entry.sign.synsem.valence.instructionActions?.length))) return;
+        const next = phaseExtent(starts, change.span.end, end, true, false);
+        if (!next || next.method || next.amount || next.onset || next.need || next.alternatives ||
+            next.routes.length || next.sites.length || next.timings.length !== 1) continue;
+        const time = next.timings[0], timing = time.synsem.head.schedule;
+        if (time.span.start !== change.span.end || !timing?.frequency || !timing.period ||
+            !signedLocalSchedule(time) || timing.when || timing.timeOfDay) continue;
+        for (const bound of next.bounds) {
+          if (bound.span.start !== time.span.end || bound.span.end !== end || !bound.synsem.head.schedule?.duration) continue;
+          const original = registeredNativeDaughter(adjacent, context, change, time);
+          const selected = original && registeredNativeDaughter(adjacent, context, original, bound);
+          if (!selected || selected.synsem.head.dose || selected.synsem.head.method ||
+              selected.synsem.cont.regimenAdjustment !== "replace" || !phaseReading(next, selected.synsem) ||
+              selected.consumedTokenIndices.length !== end - start) continue;
+          if (part) return;
+          part = { ...next, start, cadenceChange: selected };
+        }
+      }
+    }
     if (dated) {
       if (part && prefix) part = { ...part, start, prefix };
       if (!part || !closedPointPhase(part) || !part.bounds.some(sign => sign.synsem.head.schedule?.boundsStart) ||
@@ -1408,7 +1445,12 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
     parts.every((part, i) => part.bounds.length && (closedPointPhase(part) || !!part.replacement) ||
       part === tail && !!part.replacement ||
       part === tail && (replacementWeekdayReference || !!boundTailReference && boundReferencePhases[i]));
-  const pointOnly = !parallel && !dependent && !multi && parts.every((part, i) => closedPointPhase(part, i !== 0));
+  const cadenceChange = parts.length === 2 && tail.cadenceChange && parts[0].bounds.length &&
+    parts[0].method && parts[0].amount && !parts[0].alternatives && !parts[0].need &&
+    parts[0].timings.every(t => !!unboundConjunctiveClockPositions(t.synsem));
+  if (tail.cadenceChange && !cadenceChange) return;
+  const pointOnly = !parallel && !dependent && !multi && parts.every((part, i) =>
+    part === tail && !!cadenceChange || closedPointPhase(part, i !== 0));
   // The finite mixed-position phase supplies only the Method to an
   // independently measured successor. Leave its open head for the original
   // Then; the resulting successor must retain its own Time or no Time.
@@ -2335,6 +2377,7 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
         operands.push(member);
         continue;
       }
+      if (part.cadenceChange) { operands.push(part.cadenceChange); continue; }
       if (part.replacement) {
         const change = part === tail && finalEventChange ? finalEventChange : closedReplacement(part, adjacent);
         if (!change) return;
@@ -2704,6 +2747,28 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
       end = Math.max(end, sign.span.end);
     }
     if (widest === end) return true;
+    if (part.method && part.amount?.span.end === first && !part.alternatives &&
+        part.timings.every(time => !time.synsem.cont.eventSyntax && !!unboundConjunctiveClockPositions(time.synsem))) {
+      let previous: HpsgSign | undefined, at = first;
+      for (const time of part.timings) {
+        const clock = unboundConjunctiveClockPositions(time.synsem);
+        if (clock?.length !== 1) break;
+        if (previous && time.span.start < at) {
+          // An overt Clock introducer and its inner bare point may
+          // name the same value, but not two different original spans.
+          const prior = previous.synsem.valence.temporal!.clocks![0];
+          if (time.span.end !== at || !equalStructuredValues(clock[0].values, prior.values) ||
+              clock[0].arguments!.length !== prior.arguments!.length ||
+              !clock[0].arguments!.every((a, i) => equalStructuredValues(a.span, prior.arguments![i].span)))
+            return false;
+          continue;
+        }
+        if (time.span.start !== at) break;
+        previous = time;
+        at = time.span.end;
+      }
+      if (at === end) return true;
+    }
     // Adjacent positional words alone do not prove separate operands:
     // a registered Event may govern all of them. Require its complete
     // original relation before allowing the enclosing recipient to close.
@@ -3178,7 +3243,7 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
   });
   const product = selected?.span.end === context.limit &&
     (admitted === selected.synsem || domain.owns(selected)) ? selected : undefined;
-  if (!product && (single || parts.some(p => p.amount && !p.amount.synsem.head.dose?.unit))) return;
+  if (!product && (single || cadenceChange || parts.some(p => p.amount && !p.amount.synsem.head.dose?.unit))) return;
   if (parts.some(part => part.terminalGuard || part.modifier) && !product) return;
   // A distinct typed predicate first requires a complete native proof.
   // A missing or competing local witness must not narrow ordinary scope.
