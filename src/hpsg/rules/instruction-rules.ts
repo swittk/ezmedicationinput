@@ -897,7 +897,10 @@ export const PROCEDURE_DURATION_RULE: HpsgNativePhraseRule<HpsgClauseContext> = 
       if (course?.span.end === right.span.end && bound?.duration !== undefined &&
           bound.duration === duration.quantity.value && bound.durationUnit === duration.quantity.unit &&
           bound.durationComparator === undefined && bound.durationMax === undefined &&
-          proof?.length === 1 && proof[0].kind === "duration" && proof[0].relation === duration.relation &&
+          proof?.length === 1 && proof[0].kind === "duration" &&
+          // A bare measure ("7 วัน") carries no relation marker of its own;
+          // the Amount's argument supplies the default For relation.
+          (proof[0].relation === duration.relation || proof[0].relation === undefined) &&
           proof[0].sourceRange.start === duration.span.start && proof[0].sourceRange.end === duration.span.end) {
         const selected = combineSigns(left, course, context.deps, this.id);
         if (selected?.synsem.head.schedule?.duration === bound.duration && selected.synsem.head.dose === target.head.dose)
