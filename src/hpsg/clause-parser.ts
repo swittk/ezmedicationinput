@@ -47,7 +47,7 @@ import { clinicalMemberInputs, localMeasuredActivity, localPreparedMaterialActiv
 import { signedMemberFactors, selectedActivityDuration, recordInternalAlternativeCourse, conjunctEvent, type ActivityPair, type SignedArgumentSpan } from "./signed-member-factors";
 import { factorNativeOperands, completeClosedNativeProduct, joinIndependentOperands, joinLinkedOperands, type ClosedNativeScope } from "./closed-native-product";
 import { independentNestedProcedureEvent } from "./operand-closure";
-import { procedureSequenceConstraint, procedureSequenceMarkerConstraint, type ProcedureSequenceConstraint, type ProcedureSequenceMarkerConstraint, incidentActivity, measuredSupport, selectedActivity, sole, preparedRecipientDomains, preparedApplicationProduct, preparedProcedureProduct, procedureSequenceDomains, scheduledProcedureRoot, serialProcedureCoverage, anchoredSiteCoverage } from "./procedure-sequence-domains";
+import { procedureSequenceConstraint, procedureSequenceMarkerConstraint, type ProcedureSequenceConstraint, type ProcedureSequenceMarkerConstraint, incidentActivity, coordinatedTime, measuredSupport, selectedActivity, sole, preparedRecipientDomains, preparedApplicationProduct, preparedProcedureProduct, procedureSequenceDomains, scheduledProcedureRoot, serialProcedureCoverage, anchoredSiteCoverage } from "./procedure-sequence-domains";
 import { referencedContinuationProduct } from "./reference-continuation";
 import { SignedTimeScopeRole, RepeatMarker, RepeatAnchor, RepeatModifier, positionedRepeatAmountUnit, guardedDirectiveDomains, postposedConditionDomains, independentActionConstraint, markedIndependentActionConstraint, implicitThenConstraint, scalarScopeConstraint, signedLocalAdjunctOperand, completeExplicitProhibition, signedClockArgumentOwner, signedLocalCadenceSource, closedSignedSequenceRoles, type MarkedIndependentActionConstraint, independentActionProduction } from "./guarded-directive-domains";
 import { completeSelectedActivityCover, directiveDomains, measuredProcedurePair, selectedDirectiveDomains, selectedSiteRepeat } from "./directive-domains";
@@ -4990,8 +4990,88 @@ function closedClockRecipient(context: HpsgClauseContext, starts: LexicalBoundar
   return closed;
 }
 
-/** Test whether the actual terminal restriction consumes a complete
- * native measured program without changing any of its positions. */
+/** A genuine procedural Action can own the same position and weekday
+ * daughters as an administration. Deliver those original operands without
+ * assigning an Amount or giving a following restriction the whole list. */
+function closedProcedureWeekdays(context: HpsgClauseContext, starts: LexicalBoundaries, from: number, end: number) {
+  const { tokens } = context;
+  const combine = (left: HpsgSign, right: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, left, right);
+  let method: HpsgSign | undefined, instruction: HpsgSign | undefined, origin: AdviceFrame | undefined;
+  for (const { sign } of starts[from] ?? []) {
+    if (!sign || sign.span.end >= end || sign.type !== "method-sign" && sign.type !== "instruction-sign") continue;
+    const { head, valence } = sign.synsem, action = valence.instructionActions?.[0];
+    if (head.dose || head.schedule || valence.prn || valence.instructionActions?.length !== 1 || !action ||
+        action.polarity || action.modality || action.force !== AdviceForce.Sequence ||
+        action.predicate.semanticClass !== "cleanse" || action.span.start !== tokens[from].sourceStart ||
+        action.span.end !== tokens[end - 1].sourceEnd) continue;
+    const selected = selectedActionOrigin(action);
+    if (origin && origin !== selected) return;
+    origin = selected;
+    if (sign.type === "method-sign") {
+      if (method || !head.method?.procedureHead || !selectedActionOwnsMethod(action, head.method)) return;
+      method = sign;
+    } else {
+      if (instruction) return;
+      instruction = sign;
+    }
+  }
+  const lexical = method ?? instruction;
+  if (!lexical || !origin) return;
+  const action = lexical.synsem.valence.instructionActions![0];
+  // The original non-Time arguments precede the Event group. Count only
+  // the authored Time arguments, never the width of another Action.
+  const temporal = action.args.filter(arg => arg.role === AdviceArgumentRole.Time && arg.span);
+  if (temporal.length < 2) return;
+  const first = temporal[0].span!, last = temporal[temporal.length - 1].span!;
+  const timeEnd = exactSourceTokenIndex(tokens, "ends", last.end) + 1;
+  if (!timeEnd || timeEnd >= end) return;
+  const calendar = governedWeekdayOperand(context, starts, timeEnd, end, UNIFY_ADJACENT);
+  const days = calendar?.synsem.head.schedule?.dayOfWeek;
+  if (!calendar || !days?.length) return;
+  const eventAt = exactSourceTokenIndex(tokens, "starts", first.start);
+  let point: HpsgSign | undefined;
+  for (let at = lexical.span.end; at <= eventAt; at++) {
+    const leaf = sole(starts[at], candidate => {
+      const event = candidate.synsem.cont.eventSelections?.[0];
+      return candidate.type === "event-complement-phrase" && event?.kind === "complement" &&
+        event.representation === "schedule" && !event.owner && candidate.synsem.head.schedule?.when?.length === 1 &&
+        event.daughters.length === 1 && event.timing?.arguments.length === 1 &&
+        equalStructuredValues(event.timing.arguments[0].span, first);
+    });
+    if (leaf) {
+      if (point) return;
+      point = leaf;
+    }
+  }
+  if (!point) return;
+  const at = point.span.start;
+  const governor = sole(starts[at], candidate => candidate.type === "event-head-sign");
+  const nominal = governor && sole(starts[governor.span.end], candidate =>
+    candidate.type === "event-nominal-sign" && candidate.span.end === point!.span.end &&
+    candidate.synsem.cont.eventSyntax?.kind === "nominal" && candidate.synsem.cont.eventSyntax.nominal.kind === "event");
+  const time = coordinatedTime(context, starts, nominal ?? point, action, last.end);
+  if (!time || time.span.end !== timeEnd || time.synsem.head.schedule?.when?.length !== temporal.length) return;
+  const product = combine(time, calendar);
+  const timed = product && nominal && governor
+    ? registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, governor, product) : product;
+  if (!timed) return;
+  const remainder = at > lexical.span.end ? sole(starts[lexical.span.end], sign =>
+    sign.span.end === at && (sign.type === "site-sign" ||
+      !!sign.synsem.cont.eventSelections?.some(event => event.representation === "instruction"))) : undefined;
+  const right = at === lexical.span.end ? timed : remainder && combine(remainder, timed);
+  const proof = right && combine(lexical, right), domain = proof?.synsem;
+  if (!proof || !domain || proof.span.end !== end || proof.warnings?.length ||
+      proof.consumedTokenIndices.length !== end - from || domain.head.dose || domain.valence.prn ||
+      !equalStructuredValues(domain.head.schedule?.dayOfWeek, days) || !selectedDirectiveClosure(proof).closed ||
+      domain.valence.instructionActions?.length !== 1 ||
+      selectedActionOrigin(domain.valence.instructionActions[0]) !== origin) return;
+  const event = domain.cont.eventSelections?.find(value => value.coordination === "conjunction" &&
+    value.owner && selectedActionOrigin(value.owner) === origin && value.timing?.schedule.when?.length === temporal.length);
+  if (event) return { sign: proof, origin, event };
+}
+
+/** Check whether the actual terminal restriction can refine one complete
+ * scheduled program without changing the unaffected positions. */
 function restrictedMeasuredProgram(context: HpsgClauseContext, starts: LexicalBoundaries,
   fronted?: ReturnType<typeof selectedFrontedCourse>,
   local?: { start: number; authored: NonNullable<ReturnType<typeof sourceTerminalRestriction>>; phase?: boolean; prelude?: HpsgSign }
@@ -5001,6 +5081,7 @@ function restrictedMeasuredProgram(context: HpsgClauseContext, starts: LexicalBo
   const { after, boundary, cut, terminal, target, clockTarget, anatomy, rule: day } = actual;
   let mixed: HpsgSign | undefined;
   let recipient: HpsgSign | undefined, restriction = actual.guardSign;
+  let procedure: ReturnType<typeof closedProcedureWeekdays>;
   if (day) {
     const start = day.span.start - 1;
     if (!emptyCalendarMarker(starts[start], day.span.start)) return;
@@ -5016,21 +5097,30 @@ function restrictedMeasuredProgram(context: HpsgClauseContext, starts: LexicalBo
     const entry = fronted?.marker.span.end ?? local?.start ?? 0;
     const method = starts[entry]?.length === 1 ? starts[entry]![0].sign : undefined;
     const action = method?.synsem.valence.instructionActions?.[0];
-    if (!method || method.synsem.head.method?.headClass !== "administration" || !action ||
-        method.synsem.head.method.procedureHead || action.polarity || action.modality || action.force !== AdviceForce.Sequence) return;
-    // A measured head can end after its Amount. Its selected mixed Time
-    // and Course still constitute a complete original operand for a guard.
-    if (actual.guard?.clinicalCondition && target && !fronted && !local &&
-        selectedMeasuredAction(starts, 0) === selectedActionOrigin(action)) {
-      const host = measuredPhaseDomains({ ...context, limit: cut }, starts, UTTERANCE_RULE, UNIFY_ADJACENT, 0)?.product;
-      const schedule = host?.synsem.head.schedule;
-      if (host?.span.end === cut && host.consumedTokenIndices.length === cut &&
-          !host.synsem.cont.utterance && !host.synsem.cont.guard && !host.synsem.valence.prn && !host.warnings?.length &&
-          schedule?.when?.length === 1 && schedule.timeOfDay?.length === 1 && schedule.frequency === 2 &&
-          host.synsem.head.dose?.actionBinding && selectedActionOrigin(host.synsem.head.dose.actionBinding.frame) === selectedActionOrigin(action))
-        mixed = host;
+    const measured = method && method.synsem.head.method?.headClass === "administration" && action &&
+      !method.synsem.head.method.procedureHead && !action.polarity && !action.modality &&
+      action.force === AdviceForce.Sequence;
+    if (measured) {
+      // A measured head can end after its Amount. Its selected mixed Time
+      // and Course still constitute a complete original operand for a guard.
+      if (actual.guard?.clinicalCondition && target && !fronted && !local &&
+          selectedMeasuredAction(starts, 0) === selectedActionOrigin(action)) {
+        const host = measuredPhaseDomains({ ...context, limit: cut }, starts, UTTERANCE_RULE, UNIFY_ADJACENT, 0)?.product;
+        const schedule = host?.synsem.head.schedule;
+        if (host?.span.end === cut && host.consumedTokenIndices.length === cut &&
+            !host.synsem.cont.utterance && !host.synsem.cont.guard && !host.synsem.valence.prn && !host.warnings?.length &&
+            schedule?.when?.length === 1 && schedule.timeOfDay?.length === 1 && schedule.frequency === 2 &&
+            host.synsem.head.dose?.actionBinding &&
+            selectedActionOrigin(host.synsem.head.dose.actionBinding.frame) === selectedActionOrigin(action))
+          mixed = host;
+      }
+      if (!mixed && action.span.end !== context.tokens[cut - 1]?.sourceEnd) return;
+    } else if (!local && !fronted && target?.length && day && !actual.guard) {
+      procedure = closedProcedureWeekdays(context, starts, entry, cut);
+      const days = procedure?.sign.synsem.head.schedule?.dayOfWeek;
+      if (!days || !actual.weekdays?.every(value => days.indexOf(value) >= 0)) procedure = undefined;
     }
-    if (!mixed && action.span.end !== context.tokens[cut - 1]?.sourceEnd) return;
+    if (!measured && !procedure) return;
     if (!day && (!actual.guard?.clinicalCondition || actual.guard.alternative || actual.guard.antecedent)) return;
     if (!restriction) return;
     const at = restriction.span.start;
@@ -5041,15 +5131,17 @@ function restrictedMeasuredProgram(context: HpsgClauseContext, starts: LexicalBo
           !(sign.type === "schedule-sign" && (target && sign.synsem.head.schedule?.when?.every(t => target.indexOf(t) >= 0) ||
             clockTarget && sign.synsem.head.schedule?.timeOfDay?.length === 1 && sign.synsem.head.schedule.timeOfDay[0] === clockTarget))) return;
     }
-    if (clockTarget) {
-      if (entry) return;
+    if (procedure) recipient = procedure.sign;
+    else if (clockTarget) {
+      if (entry || !method || !action) return;
       recipient = closedClockRecipient(context, starts, method, action, cut);
     } else recipient = mixed ?? (local ? undefined : completeSelectedSharedCourse(context, starts, cut, fronted)) ??
       measuredPhaseDomains({ ...context, limit: cut }, starts, UTTERANCE_RULE, UNIFY_ADJACENT, local?.start)?.product ??
-      measuredSupport(context, starts, UNIFY_ADJACENT, method, action, cut);
+      (method && action ? measuredSupport(context, starts, UNIFY_ADJACENT, method, action, cut) : undefined);
     if (!mixed && !recipient?.synsem.cont.utterance) {
       if (fronted) return;
-      const times = clockTarget ? recipient?.synsem.head.schedule?.timeOfDay : recipient?.synsem.head.schedule?.when;
+      const times = clockTarget ? recipient?.synsem.head.schedule?.timeOfDay :
+        procedure?.event.timing?.schedule.when ?? recipient?.synsem.head.schedule?.when;
       if (!times || times.length < (local?.phase ? 1 : 2) || new Set(times).size !== times.length ||
           times.filter(t => clockTarget ? clockTarget === t : target!.indexOf(t as EventTiming) >= 0).length !== 1) return;
     }
@@ -5157,8 +5249,9 @@ function restrictedMeasuredProgram(context: HpsgClauseContext, starts: LexicalBo
     // A single restriction selects just its matching position. The
     // other positions keep the Amount and the same coordinated Event.
     if (target || clockTarget) {
-      const measured = prefix.synsem, times = clockTarget ? measured.head.schedule?.timeOfDay : measured.head.schedule?.when;
-      const event = measured.cont.eventSelections?.[0];
+      const measured = prefix.synsem, times = clockTarget ? measured.head.schedule?.timeOfDay :
+        procedure?.event.timing?.schedule.when ?? measured.head.schedule?.when;
+      const event = procedure?.event ?? measured.cont.eventSelections?.[0];
       if (!times || !event && !clockTarget) return false;
       const authoredDays = measured.head.schedule?.dayOfWeek;
       if (local?.phase && (!authoredDays || !actual.weekdays?.every(day => authoredDays.indexOf(day) >= 0))) return false;
@@ -5176,7 +5269,14 @@ function restrictedMeasuredProgram(context: HpsgClauseContext, starts: LexicalBo
         // Adjacent partitions may both export the same selected Event.
         // The repeated reference is one authored daughter, not a new
         // position, role or attachment. A distinct Event still competes.
-        for (const selected of cont.eventSelections ?? []) if (selected !== event) return false;
+        if (procedure) {
+          if (head.dose || !head.method?.procedureHead ||
+              !valence.instructionActions?.some(action => selectedActionOrigin(action) === procedure!.origin) ||
+              !cont.eventSelections?.some(selected => selected.owner &&
+                selectedActionOrigin(selected.owner) === procedure!.origin &&
+                equalStructuredValues(selected.source, event?.source) &&
+                equalStructuredValues(selected.timing?.anchors, event?.timing?.anchors))) return false;
+        } else for (const selected of cont.eventSelections ?? []) if (selected !== event) return false;
         for (const point of local) {
           if (!pending.delete(point)) return false;
           const held = clockTarget ? point === clockTarget : target!.indexOf(point as EventTiming) >= 0;
@@ -23178,7 +23278,11 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         const alternative = measuredRepeatDomains(context, starts);
         if (alternative) return alternative;
       }
-      if (!partial && (phaseRead || frontedCourse || starts[0]?.[0]?.sign?.synsem.head.method)) {
+      if (!partial && (phaseRead || frontedCourse || starts[0]?.[0]?.sign?.synsem.head.method ||
+          starts[0]?.some(({ sign }) => sign?.type === "instruction-sign" &&
+            sign.synsem.valence.instructionActions?.length === 1 &&
+            sign.synsem.valence.instructionActions[0].predicate.semanticClass === "cleanse" &&
+            sign.synsem.valence.instructionActions[0].args.some(arg => arg.role === AdviceArgumentRole.Time)))) {
         const restrictedMeasured = restrictedMeasuredProgram(context, starts, frontedCourse);
         if (restrictedMeasured) return restrictedMeasured;
       }

@@ -3548,12 +3548,12 @@ function extendSelectedTime(combineEvent: ProcedurePartners["combine"], phrase: 
 
 /** Extend a Time only through the owner's selected conjuncts.
  * The caller closes the domain on its own right boundary. */
-export function coordinatedTime(context: HpsgClauseContext, starts: Inventory, first: HpsgSign, owner: AdviceFrame) {
-  if (owner.polarity || owner.modality || owner.span.end <= context.tokens[first.span.end - 1].sourceEnd ||
+export function coordinatedTime(context: HpsgClauseContext, starts: Inventory, first: HpsgSign, owner: AdviceFrame, end = owner.span.end) {
+  if (owner.polarity || owner.modality || end > owner.span.end || end <= context.tokens[first.span.end - 1].sourceEnd ||
       !starts[first.span.end]?.some(d => d.sign?.type === "event-coordinator-sign")) return;
   let phrase = first;
   const combineEvent = orderedRightOperands(EVENT_CONSTITUENT_PHRASE_RULE, context, "ordinal").combine;
-  while (context.tokens[phrase.span.end - 1].sourceEnd < owner.span.end) {
+  while (context.tokens[phrase.span.end - 1].sourceEnd < end) {
     const marker = starts[phrase.span.end]?.find(d => d.sign?.type === "event-coordinator-sign")?.sign;
     const link = marker?.synsem.cont.eventSyntax;
     if (!marker || link?.kind !== "connector" || link.coordination !== "conjunction") return;
@@ -3563,7 +3563,7 @@ export function coordinatedTime(context: HpsgClauseContext, starts: Inventory, f
     if (!group?.synsem.head.schedule?.when?.length) return;
     phrase = group;
   }
-  if (context.tokens[phrase.span.end - 1].sourceEnd === owner.span.end) return phrase;
+  if (context.tokens[phrase.span.end - 1].sourceEnd === end) return phrase;
 }
 
 
