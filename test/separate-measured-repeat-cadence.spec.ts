@@ -74,3 +74,86 @@ it("keeps a real morning cadence alongside the separately measured follow-up", (
     expect(calculateTotalUnits({ ...query, dosage: w }).totalUnits).toBe(12);
   }
 });
+
+function expectDays(length: { value?: number; unit?: string; code?: string } | undefined, days: number) {
+  expect(length?.value).toBe(days);
+  expect(length?.code ?? length?.unit).toBe("d");
+}
+
+it.each([
+  "Give 80 mL over 1 hour, repeat 40 mL twice daily for 3 days",
+  "Give 80 mL over 1 hour, repeat 40 mL for 3 days twice daily"
+])("keeps the duration with the separately measured Repeat in either order: %s", s => {
+  const sevenDays = { ...query, durationValue: 7 };
+  for (const w of persisted(s)) {
+    const [a, b] = importCanonicalCourse(w).stages[0].administrations;
+    expect(a.schedule?.recurrence).toMatchObject({ count: 1, occurrenceDuration: 1, occurrenceDurationUnit: "h" });
+    expect(a.schedule?.recurrence?.courseLength).toBeUndefined();
+    expect(b.schedule?.recurrence?.frequency).toBe(2);
+    expectDays(b.schedule?.recurrence?.courseLength, 3);
+    expect(nextDueDosesDetailed(w, sevenDays).map(hit => hit.administration.amounts?.[0]?.quantity?.value))
+      .toEqual([80, 40, 40, 40, 40, 40, 40]);
+    expect(calculateTotalUnits({ ...sevenDays, dosage: w }).totalUnits).toBe(320);
+  }
+});
+
+it.each([
+  "Take 2 tablets, repeat 1 tablet twice daily for 3 days",
+  "กิน 2 เม็ด, กินซ้ำ 1 เม็ด วันละ 2 ครั้ง เป็นเวลา 3 วัน"
+])("does not backfill a course or cadence into an untimed initial measured tablet: %s", s => {
+  for (const w of persisted(s)) {
+    const [a, b] = importCanonicalCourse(w).stages[0].administrations;
+    expect(a.amounts?.[0]?.quantity?.value).toBe(2);
+    expect(a.schedule?.recurrence).toBeUndefined();
+    expect(b.schedule?.recurrence?.frequency).toBe(2);
+    expectDays(b.schedule?.recurrence?.courseLength, 3);
+    const due = nextDueDosesDetailed(w, query);
+    expect(due.map(x => x.administration.amounts?.[0]?.quantity?.value)).toEqual([1, 1, 1, 1, 1, 1]);
+    expect(() => calculateTotalUnits({ ...query, dosage: w })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+  }
+});
+
+it("keeps an independently prescribed daily tablet beyond the shorter measured Repeat", () => {
+  for (const w of persisted("Take 2 tablets at 09:00 daily, repeat 1 tablet twice daily for 3 days")) {
+    const sevenDays = { ...query, durationValue: 7 };
+    const [a, b] = importCanonicalCourse(w).stages[0].administrations;
+    expect(a.schedule?.recurrence).toMatchObject({ frequency: 1, clocks: ["09:00:00"] });
+    expect(a.schedule?.recurrence?.courseLength).toBeUndefined();
+    expectDays(b.schedule?.recurrence?.courseLength, 3);
+    expect(calculateTotalUnits({ ...sevenDays, dosage: w }).totalUnits).toBe(20);
+  }
+});
+
+it("preserves independently authored treatment lengths on both medicines", () => {
+  for (const w of persisted("Take 2 tablets daily for 2 days, repeat 1 tablet twice daily for 4 days")) {
+    const [a, b] = importCanonicalCourse(w).stages[0].administrations;
+    expectDays(a.schedule?.recurrence?.courseLength, 2);
+    expectDays(b.schedule?.recurrence?.courseLength, 4);
+    expect(calculateTotalUnits({ ...query, durationValue: 7, dosage: w }).totalUnits).toBe(12);
+  }
+});
+
+it("does not turn an explicitly shared duration into a Repeat-only duration", () => {
+  for (const w of persisted("Give 80 mL over 1 hour, repeat 40 mL twice daily, both for 3 days")) {
+    const [a, b] = importCanonicalCourse(w).stages[0].administrations;
+    expectDays(a.schedule?.recurrence?.courseLength, 3);
+    expectDays(b.schedule?.recurrence?.courseLength, 3);
+  }
+});
+
+it("an unresolved signed alternative does not license extra visits from a positive suffix", () => {
+  const s = "Do not give 80 mL over 1 hour or give 5 mL at 06:00, repeat 40 mL twice daily for 3 days";
+  for (const w of persisted(s)) {
+    // A future complete alternative is allowed to require selection. A partial
+    // positive reading must not acquire seven days of new 5 mL visits.
+    const due = (() => {
+      try { return nextDueDosesDetailed(w, { ...query, durationValue: 7 }); }
+      catch (e) {
+        expect(e).toMatchObject({ code: "alternative-choice-required" });
+        return [];
+      }
+    })();
+    expect(due.some(d => d.administration.amounts?.[0]?.quantity?.value === 80)).toBe(false);
+    expect(due.filter(d => d.administration.amounts?.[0]?.quantity?.value === 5).length).toBeLessThanOrEqual(3);
+  }
+});

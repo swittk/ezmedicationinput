@@ -5202,7 +5202,8 @@ function courseAfterChoice(prior: HpsgUtteranceMember, next: HpsgUtteranceMember
 
 /** A measured Repeat can inherit the previous Method without making
  * its separately authored Amount and trailing recurrence shared. */
-function locallyMeasuredRepeatCadence(first: HpsgUtteranceMember, next: HpsgUtteranceMember): boolean {
+function locallyMeasuredRepeatCadence(first: HpsgUtteranceMember, next: HpsgUtteranceMember,
+  boundedContext?: HpsgClauseContext): boolean {
   const original = first.synsem, following = next.synsem;
   const lead = original.valence.instructionActions, owner = lead?.[0], method = original.head.method;
   if (method?.headClass !== "administration" || method.procedureHead || !owner || lead?.length !== 1 ||
@@ -5215,11 +5216,24 @@ function locallyMeasuredRepeatCadence(first: HpsgUtteranceMember, next: HpsgUtte
   const argument = repeatCadenceNominal(action)?.span;
   const amount = doseSource(following), prior = doseSource(original);
   const recurrence = following.valence.temporal?.recurrenceRanges;
-  return !!prior && !!argument && !!amount && prior.end <= action.span.start &&
-    argument.start === amount.start && argument.end === amount.end &&
-    recurrence?.length === 1 && recurrence[0].end === next.sourceRange.end &&
-    !hasScheduleKeys(following.head.schedule, COURSE) && !hasAnchors(following.head.schedule) &&
-    ownsMeasuredCadence(following, amount, next.sourceRange.end);
+  if (!prior || !argument || !amount || prior.end > action.span.start ||
+      argument.start !== amount.start || argument.end !== amount.end || recurrence?.length !== 1 ||
+      hasAnchors(following.head.schedule) || !ownsMeasuredCadence(following, amount, next.sourceRange.end)) return false;
+  const time = following.head.schedule;
+  if (!hasScheduleKeys(time, COURSE)) return recurrence[0].end === next.sourceRange.end;
+  // A selected treatment Course can follow or precede the local recurrence.
+  // An additional word or a distinct connector is not evidence of that scope.
+  const durations = following.valence.temporal?.durations, course = durations?.[0];
+  // A partial suffix of an unconsumed antecedent (including a signed
+  // alternative) cannot establish that the positive dose is independently open.
+  if (!boundedContext || first.sourceRange.start !== boundedContext.tokens[0]?.sourceStart ||
+      owner.span.start !== first.sourceRange.start || !time?.duration || !time.durationUnit || time.durationComparator || time.durationMax ||
+      time.boundsStart || time.boundsEnd || durations?.length !== 1 || course?.kind !== "duration" ||
+      course.relation !== "for" || following.valence.instructions?.length ||
+      action.span.start !== next.sourceRange.start || action.span.end !== amount.end ||
+      amount.end > course.sourceRange.start || Math.max(course.sourceRange.end, recurrence[0].end) !== next.sourceRange.end) return false;
+  const ranges = [action.span, course.sourceRange, recurrence[0]];
+  return evidenceTokens(boundedContext, ranges).length === evidenceTokens(boundedContext, [next.sourceRange]).length;
 }
 
 /** A repeated lexical Method has a new source identity; an inherited head
@@ -18870,7 +18884,10 @@ function join(
     let donorIndex = rightMembers.length - 1;
     while (rightMembers[donorIndex].phase !== phaseOffset) donorIndex--;
     const donor = rightMembers[donorIndex];
-    if (hasScheduleKeys(donor.synsem.head.schedule, COURSE)) {
+    const repeatOwnsTime = connective.kind === "coordination" && connective.implicit &&
+      locallyMeasuredRepeatCadence(predecessor, donor,
+        a.members.length === 1 && rightMembers.length === 1 ? context : undefined);
+    if (!repeatOwnsTime && hasScheduleKeys(donor.synsem.head.schedule, COURSE)) {
       const leftMembers = editLeft();
       const tokenIndices = evidenceIndices(context, [connective.sourceRange]);
       const courseProof = { rule: "hpsg.cx.coordination.trailing-shared-course-duration", tokenIndices };
@@ -18892,7 +18909,7 @@ function join(
     // A Repeat alternative can select a following cadence for its
     // own predicate, even when both branches omit their Method.
     if (!condition && !alternativeSlot && !calendarAmountEllipsis && !instructionChoice &&
-        !(connective.kind === "coordination" && connective.implicit && locallyMeasuredRepeatCadence(predecessor, donor)) &&
+        !repeatOwnsTime &&
         sharedCadenceHead(predecessor, donor) &&
         !(connective.kind === "alternative" && indicationBetweenAmounts(predecessor, rightMembers[0])))
       cadenceDonor = donorIndex;
@@ -21436,7 +21453,21 @@ function extendCore(
         ? sharedWeekdayPosition(value, edge, conditionalTargets[0], adjunct.synsem) : undefined) ??
       frontedMealWeekdayRecipient(value, edge, eventTargets[0], adjunct.synsem)
     : undefined;
-  const localCourse = localStep && adjunct.synsem.head.schedule?.duration !== undefined &&
+  // Binding the Course after the two members have joined must agree with
+  // binding it to the measured Repeat before the same conjunction.
+  let repeatCourseEdge: HpsgSign | undefined;
+  if (headSide === "left" && !value.pending && !phaseTail && memberCount === 2 && scope === composeSharedAdjunct &&
+      !completedCourseEdge && !targets && !conditional && !mealRelation &&
+      adjunct.synsem.head.schedule?.duration !== undefined && scheduleAdjunct(adjunct) &&
+      value.links.length === 1 && value.links[0].kind === "coordination" && value.links[0].implicit &&
+      !value.links[0].condition && !value.links[0].phaseBoundary &&
+      memberSigns.get(edgeMember)!.span.end === adjunct.span.start && locallyMeasuredRepeatCadence(value.members[0], edgeMember)) {
+    const selected = scope(memberSigns.get(edgeMember)!, adjunct, context, "left",
+      undefined, false, false, false, true, undefined, true);
+    if (selected && locallyMeasuredRepeatCadence(value.members[0],
+      { ...edgeMember, synsem: selected.synsem, sourceRange: sourceRange(selected) }, context)) repeatCourseEdge = selected;
+  }
+  const localCourse = repeatCourseEdge || localStep && adjunct.synsem.head.schedule?.duration !== undefined &&
     !!adjunct.synsem.valence.temporal?.durations?.some(t => t.kind === "duration" && !t.selectedScope);
   // A marked ceiling and the selected position of a measured
   // Repeat close together. The earlier immediate Amount supplies
@@ -22094,7 +22125,7 @@ function extendCore(
       !adjunct.synsem.head.schedule && adjunct.synsem.valence.instructionActions?.length &&
       canPlanNativeUnification(context.deps) &&
       negativeAdjunct(adjunct) && administration(original) ? "administration" : undefined;
-    const boundEdge = index === edge && (recipientSelection ?? completedCourseEdge ?? selectedCalendar);
+    const boundEdge = index === edge && (recipientSelection ?? completedCourseEdge ?? repeatCourseEdge ?? selectedCalendar);
     // A proven Event view selects the exact same direct Manner daughter.
     // It is not inherited calendar/schedule or conditional advice.
     let selected = boundEdge || ((anatomical || linkedAmount) && index !== edge ? inheritCalendarAdjunct(original, adjunct, selectedTargets!, context)
