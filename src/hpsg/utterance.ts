@@ -10225,7 +10225,11 @@ function composeAdjunct(
   // its Before/After edge stays on the measured procedure.
   if (!composingProgramBoundary && !inherited && headSide === "left" && head.span.end === adjunct.span.start &&
       !targetDaughter.cont.instructionRelationMarkers) {
-    const markers = connectiveSigns.get(adjunct)?.synsem.cont.instructionRelationMarkers;
+    const boundary = adjunct.synsem.cont.clinicalAdjunct?.programBoundary;
+    const signedScope = boundary?.kind === AdviceRelation.Then && !boundary.implicit &&
+      markedClosedAdviceScope(adjunct, boundary);
+    const delimiter = connectiveSigns.get(adjunct) ?? (signedScope ? connectiveSigns.get(boundary) : undefined);
+    const markers = delimiter?.synsem.cont.instructionRelationMarkers;
     const marker = markers?.length === 1 ? markers[0] : undefined;
     if (marker?.kind === AdviceRelation.Then) {
       const { dose, method, schedule } = head.synsem.head;
@@ -10239,7 +10243,11 @@ function composeAdjunct(
       const weekday = marker.implicit && method?.procedureHead && schedule?.frequency && !dose &&
         owners?.length === 1 && head.synsem.valence.site?.actionOwner === owners[0] &&
         actions?.length === 1 && actions[0].predicate.semanticClass === "withhold-administration";
-      if (governed || weekday) {
+      // The original marked advice already owns its predicate. Its overt
+      // connector still needs the adjacent measured Action's exact endpoint.
+      const guarded = !conditional && marker === boundary && signedScope && owner && schedule && binding &&
+        owners?.length === 1 && selectedActionDescendsFrom(owners[0], binding.administration ?? binding.frame);
+      if (governed || weekday || guarded) {
         targetDaughter = { ...targetDaughter, cont: { ...targetDaughter.cont, instructionRelationMarkers: markers } };
         composingProgramBoundary = true;
       }
@@ -30252,11 +30260,12 @@ function markedDirectiveObservation(sign: HpsgSign): MarkedDirectiveObservation 
 /** A clause boundary can mark an already selected safety condition whose own
  * consequent Actions are complete. It carries those original actions and
  * IF targets; it does not publish a new executable withholding recipient. */
-function markedClosedAdviceScope(sign: HpsgSign): boolean {
+function markedClosedAdviceScope(sign: HpsgSign, authoredSequence?: HpsgClinicalAdjunctFeature["programBoundary"]): boolean {
   const { head, valence, cont, nonlocal } = sign.synsem, clinical = cont.clinicalAdjunct;
   const boundary = clinical?.programBoundary, guards = valence.instructionConditionAntecedents;
   const scopes = cont.scopedAdministrations, actions = valence.instructionActions;
-  if (!cont.scopeClosed || !clinical || !boundary?.implicit || clinical.withholding || clinical.conditionTarget ||
+  if (!cont.scopeClosed || !clinical || !boundary || !boundary.implicit && boundary !== authoredSequence ||
+      clinical.withholding || clinical.conditionTarget ||
       clinical.condition || clinical.unresolved || !onlyDefinedFields(head, []) ||
       nonlocal?.scopeRequirements?.length || valence.instructionCondition || valence.instructionWithholding?.length ||
       valence.prn || valence.temporal || scopes?.length !== 1 || guards?.length !== 1 || !actions?.length) return false;
