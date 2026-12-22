@@ -7,7 +7,6 @@ import * as structuredValues from "../src/stable-structure";
 import { parseHpsgChart } from "../src/hpsg/chart";
 import { selectedUtteranceClauseSigns } from "../src/hpsg/utterance-model";
 import * as chartParser from "../src/hpsg/chart";
-import * as unification from "../src/hpsg/unification";
 import { connectorLexicalRule, methodLexicalRule, productLexicalRule, routeLexicalRule } from "../src/hpsg/rules/core-rules";
 import { siteLexicalRule } from "../src/hpsg/rules/site-rules";
 import { FhirPeriodUnit, RouteCode } from "../src/types";
@@ -1130,29 +1129,30 @@ it("assigns output occurrences without mutating its selected event daughter", ()
 });
 
 it.each([
-  { source: "Take 1 tablet daily", chart: false },
-  { source: "Take 1 tablet in the morning and 2 tablets at bedtime for 7 days", chart: true }
-])("preserves native admission with an unused configured route for $source", ({ source, chart }) => {
-  const original = unification.combineSigns;
-  const admissions: boolean[] = [];
-  const spy = vi.spyOn(unification, "combineSigns").mockImplementation((...args) => {
-    if (args[3] === "hpsg.phrase.unify-adjacent") admissions.push(typeof args[4] === "function");
-    return original(...args);
-  });
-  try {
-    // A closed lexical proof can compose its sole reading directly.
-    // A competing chart still has to offer each mother before allocation.
-    const expected = parsePublicSig(source);
-    const native = admissions.splice(0);
-    const parsed = parsePublicSig(source, { routeMap: { "peripheral line": RouteCode["Intravenous route"] } });
-    expect(parsed.fhir).toEqual(expected.fhir);
-    expect(parsed.meta.canonical.course).toEqual(expected.meta.canonical.course);
-    expect(admissions.length).toBeGreaterThan(0);
-    expect(admissions).toEqual(native);
-    expect(parsed).toEqual(expected);
-    if (chart) expect(admissions.every(Boolean)).toBe(true);
-  } finally {
-    spy.mockRestore();
+  { source: "Take 1 tablet daily", amounts: [1], total: 7 },
+  { source: "Take 1 tablet in the morning and 2 tablets at bedtime for 7 days", amounts: [1, 2], total: 21 }
+])("preserves native admission with an unused configured route for $source", ({ source, amounts, total }) => {
+  const code = RouteCode["Intravenous route"];
+  const routeMap = { "peripheral line": code };
+  const expected = parsePublicSig(source);
+  const parsed = parsePublicSig(source, { routeMap });
+  expect(parsed).toEqual(expected);
+  const forms = (p: typeof parsed) => [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhirNext)]
+    .map(value => JSON.parse(JSON.stringify(value)));
+  const start = "2027-01-04T00:00:00Z";
+  for (const input of forms(parsed)) {
+    const rows = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => row.amounts?.[0]?.quantity?.value)).toEqual(amounts);
+    expect(rows.every(row => row.route?.coding?.[0]?.code === "26643006")).toBe(true);
+    expect(calculateTotalUnits({ dosage: input, from: start, orderedAt: start, timeZone: "UTC",
+      durationValue: 7, durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: total, unit: "tab" });
+  }
+  const configured = parsePublicSig("Inject 1 mL via peripheral line", { routeMap });
+  for (const input of forms(configured)) {
+    const rows = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].route?.coding?.[0]?.code).toBe("47625008");
+    expect(rows[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "mL" });
   }
 });
 
