@@ -3602,7 +3602,8 @@ function preparedCalendarCourse(context: HpsgClauseContext, starts: Inventory, h
   const result = composeCalendarPositions(localContext, starts, head, positions, amount, adjacent,
     EVENT_CONSTITUENT_PHRASE_RULE, utterance, local => opening = bind(local));
   const original = opening?.synsem.valence.instructionActions, binding = amount.actionBinding;
-  if (!result || result.warnings?.length || !closedRoot(result, localContext.limit) || !original?.length || !binding) return;
+  if (!result || result.warnings?.length || !closedRoot(result, localContext.limit, preparation.span.start) ||
+      !original?.length || !binding) return;
   for (const { synsem } of result.synsem.cont.utterance!.members) {
     const selected = synsem.head.dose?.actionBinding, actual = synsem.valence.instructionActions;
     if (!selected?.administration || selected.argument !== binding.argument ||
@@ -3658,7 +3659,7 @@ function closePreparedWeekdayPredicate(context: HpsgClauseContext, utterance: Hp
   const joined = right && join(local, right);
   const result = joined && closing ? join(joined, closing) : joined;
   const after = result?.synsem.cont.utterance;
-  if (!result || !closedRoot(result, context.limit) || !after || after.pending ||
+  if (!result || !closedRoot(result, context.limit, local.span.start) || !after || after.pending ||
       after.members.length !== before.members.length || !equalStructuredValues(after.links, before.links)) return;
   let restricted = 0;
   const matched = before.members.some(({ synsem }) => (synsem.head.schedule?.dayOfWeek?.indexOf(guard.weekday) ?? -1) !== -1);
@@ -3738,6 +3739,24 @@ function measuredVehicleTransfer(context: HpsgClauseContext, starts: Inventory,
   return selected;
 }
 
+/** Select one original measured preparation and the registered consuming
+ * Calendar product at the same local boundary, wherever that product occurs. */
+export function linkedPreparedCalendarProgram(context: HpsgClauseContext, starts: Inventory,
+  adjacent: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>, leading: number,
+  transfer = preparedTransfer(context, starts, leading, adjacent), independent = false) {
+  if (!transfer || transfer.priorCadence || !transfer.consumer.args.some(arg =>
+      arg.role === AdviceArgumentRole.Duration || arg.role === AdviceArgumentRole.Site)) return;
+  const plan = orderedRightOperands(adjacent, context, "port");
+  const site = sole(starts[transfer.head.span.end], sign => sign.type === "site-sign" && !!sign.synsem.valence.site?.range);
+  const head = site ? plan.combine(transfer.head, site) : transfer.head;
+  if (head && (!independent || ownsLocatedPreparationRoute(context, starts, transfer.preparation, transfer.preparer,
+      head.synsem.valence.site))) return preparedCalendarCourse(context, starts, head, transfer.consumer, transfer.preparation,
+    transfer.dose, local => {
+      const marked = plan.combine(transfer.preparation, transfer.edge);
+      return marked && plan.combine(marked, local);
+    }, adjacent, utterance);
+}
+
 export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inventory,
   adjacent: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>,
   measuredAt: (start: number, end: number) => { end: number; assemble(): HpsgSign | undefined } | undefined,
@@ -3770,19 +3789,9 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
         joinPreparedSiteCadence(context, local, selected.owns, link, body, closing, utterance);
       if (joined) return joined;
     }
+    const calendar = linkedPreparedCalendarProgram(context, starts, adjacent, utterance, 0, initial);
+    if (calendar) return calendar;
     const times = initial.consumer.args;
-    if (times.some(a => a.role === AdviceArgumentRole.Duration || a.role === AdviceArgumentRole.Site)) {
-      const plan = qualifiers ??= orderedRightOperands(adjacent, context, "port");
-      const site = sole(starts[initial.head.span.end], sign => sign.type === "site-sign" && !!sign.synsem.valence.site?.range);
-      const head = site ? plan.combine(initial.head, site) : initial.head;
-      if (head) {
-        const calendar = preparedCalendarCourse(context, starts, head, initial.consumer, initial.preparation, initial.dose, local => {
-          const marked = plan.combine(initial.preparation, initial.edge);
-          return marked && plan.combine(marked, local);
-        }, adjacent, utterance);
-        if (calendar) return calendar;
-      }
-    }
     if (times.length >= 2 && times.every(a => a.role === AdviceArgumentRole.Time && !!a.span)) {
       const positions = calendarPositions(context, starts, initial.head.span.end, {
         requireDisjoint: true, allowExtension: true, administration: true, sharedGovernor: true,

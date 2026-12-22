@@ -152,6 +152,19 @@ function placeSequenceLink(link: HpsgUtteranceLink, offset: number): HpsgUtteran
     link.cadenceDonor === undefined ? undefined : link.cadenceDonor + offset);
 }
 
+/** Check an authored link against its original placement. A pending
+ * cadence dependency can disappear only when the original receiver
+ * closed that actual relocated donor. The caller still proves custody
+ * and unchanged meaning of every received member. */
+export function retainsPlacedUtteranceLink(actual: HpsgUtteranceLink, original: HpsgUtteranceLink,
+  offset: number, members: readonly HpsgUtteranceMember[]): boolean {
+  const placed = placeSequenceLink(original, offset);
+  if (equalStructuredValues(actual, placed)) return true;
+  const donor = placed.cadenceDonor;
+  return donor !== undefined && actual.cadenceDonor === undefined && donor < members.length &&
+    cadenceDomainClosed(members[donor]) && equalStructuredValues(actual, movedLink(placed, placed.from, placed.to, null));
+}
+
 function sourceRange(sign: HpsgSign): TextRange {
   return { start: sign.tokens[0].sourceStart, end: sign.tokens[sign.tokens.length - 1].sourceEnd };
 }

@@ -53,7 +53,7 @@ import { signedMemberFactors, selectedActivityDuration, recordInternalAlternativ
 import { factorNativeOperands, completeClosedNativeProduct, joinIndependentOperands, joinLinkedOperands,
   registeredLocalProduct, coverRegisteredLocalProduct, type ClosedNativeScope, type RegisteredLocalProduct } from "./closed-native-product";
 import { independentNestedProcedureEvent } from "./operand-closure";
-import { procedureSequenceConstraint, procedureSequenceMarkerConstraint, type ProcedureSequenceConstraint, type ProcedureSequenceMarkerConstraint, incidentActivity, coordinatedTime, conjunctiveTimePrefix, selectedMarkedWeekdayHold, applyPreparedWeekdayHold, measuredSupport, selectedActivity, sole, preparedRecipientDomains, preparedApplicationProduct, explicitlyLocatedPreparedApplication, preparedProcedureProduct, procedureSequenceDomains, serialProcedureCoverage, anchoredSiteCoverage, unanchoredRepeatCadence } from "./procedure-sequence-domains";
+import { procedureSequenceConstraint, procedureSequenceMarkerConstraint, type ProcedureSequenceConstraint, type ProcedureSequenceMarkerConstraint, incidentActivity, coordinatedTime, conjunctiveTimePrefix, selectedMarkedWeekdayHold, applyPreparedWeekdayHold, measuredSupport, selectedActivity, sole, preparedRecipientDomains, preparedApplicationProduct, explicitlyLocatedPreparedApplication, linkedPreparedCalendarProgram, preparedProcedureProduct, procedureSequenceDomains, serialProcedureCoverage, anchoredSiteCoverage, unanchoredRepeatCadence } from "./procedure-sequence-domains";
 import { referencedContinuationProduct } from "./reference-continuation";
 import { SignedTimeScopeRole, RepeatMarker, RepeatAnchor, RepeatModifier, positionedRepeatAmountUnit, guardedDirectiveDomains, postposedConditionDomains, independentActionConstraint, markedIndependentActionConstraint, implicitThenConstraint, scalarScopeConstraint, signedLocalAdjunctOperand, completeRelativeClockOperand, completeExplicitProhibition, signedClockArgumentOwner, signedLocalCadenceSource, closedSignedSequenceRoles, type MarkedIndependentActionConstraint, independentActionProduction } from "./guarded-directive-domains";
 import { completeSelectedActivityCover, directiveDomains, measuredProcedurePair, selectedDirectiveDomains, selectedSiteRepeat } from "./directive-domains";
@@ -167,7 +167,7 @@ import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
 import { selectedUnitPeriod } from "./quantity-lexicon";
 import { type AdviceArgument, AdviceArgumentRole, AdviceForce, type AdviceFrame, AdviceModality, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, type TextRange } from "../types";
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
-import { eventCalendarTargetMatches, indexedAdministrationPair, independentlyPositionedMeasuredPair, continuedMeasureSource, localWeekdayReference, displacedEventConflict, closedPositionNeeds,
+import { retainsPlacedUtteranceLink, eventCalendarTargetMatches, indexedAdministrationPair, independentlyPositionedMeasuredPair, continuedMeasureSource, localWeekdayReference, displacedEventConflict, closedPositionNeeds,
   completeLocalUtterance, indicatedAdministrationHead, indicatedLimit, postposedLimitObservation, closedScopedInstruction, terminalInstructionBody, independentInstructionOperand, regimenAdjustmentObservation, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner, refinesClosedScheduleEvidence,
   independentInstructionHead, independentWarningAdvice, ownedPreparationClock, sourceClosedProcedure, independentWarnings, independentWarningRecipient, selectedTimeDaughter, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
   sharedRecipientPosition, coordinatedPreparation, governedMannerOccurrence, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardReadings, guardedMemberDomains, admittedMeasuredMembers, measuredCounselContext, scalarEventAt, crossesProcedureIndication, retainedLocalProcedureIndication, markedAdjunctRule, completeResultActivityAdvice, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
@@ -19736,7 +19736,7 @@ function retainsGroundedPrograms(root: HpsgSign, groups: readonly HpsgSign[], ma
       // sole original sequence can be 0→2. Keep its actual index relative
       // to the local group, not an invented edge to each adjacent member.
       const selected = program.links[originalLinkOrder ? edgeAt++ : at + original.from];
-      if (!selected || !equalStructuredValues(selected, { ...original, from: at + original.from, to: at + original.to })) return false;
+      if (!selected || !retainsPlacedUtteranceLink(selected, original, at, program.members)) return false;
     }
     for (const original of local?.adjuncts ?? []) {
       const selected = program.adjuncts?.[scopes++];
@@ -21061,22 +21061,50 @@ function groundedContextualNominalCalendars(context: HpsgClauseContext, starts: 
  * reuse the same registered fold, with every selected position intact. */
 function groundedLocatedPreparationPrograms(context: HpsgClauseContext, starts: LexicalBoundaries,
   terminal: HpsgSign | undefined) {
-  if (!context.clinicalCache.preparationDestinations?.size) return;
+  if (!prepareInstructionCandidates(context).actions.some(({ dose }) =>
+    dose?.actionBinding?.preparation && dose.actionBinding.frame.args.some(a =>
+      a.role === AdviceArgumentRole.Destination && !!a.span && !!a.coding?.code))) return;
   const cuts = authoredSentenceDelimiters(context, starts, false, true);
-  if (!cuts || cuts.length < 2) return;
+  if (!cuts?.length) return;
   const programs: HpsgSign[] = [], marks: HpsgSign[] = [];
   const stop = terminal?.span.start ?? context.limit;
-  let start = 0, transferred = false;
+  let start = 0, transferred = false, exteriorTerminal = terminal;
   for (let i = 0; i <= cuts.length; i++) {
     let edge = cuts[i], end = edge?.span.start ?? stop;
-    const prepared = edge && starts[start]?.some(({ sign }) => sign?.span.end === end &&
+    const preparation = starts[start]?.some(({ sign }) => sign &&
       sign.synsem.head.dose?.actionBinding?.preparation && !sign.synsem.head.dose.actionBinding.administration);
     let local: HpsgSign | undefined;
-    if (prepared) {
-      edge = cuts[++i];
-      end = edge?.span.start ?? stop;
-      local = explicitlyLocatedPreparedApplication({ ...context, limit: end }, starts,
-        UNIFY_ADJACENT, UTTERANCE_RULE, () => undefined, undefined, start);
+    if (preparation) {
+      const internal = edge && starts[start]?.some(({ sign }) => sign?.span.end === end &&
+        sign.synsem.head.dose?.actionBinding?.preparation && !sign.synsem.head.dose.actionBinding.administration);
+      if (internal) {
+        edge = cuts[++i];
+        end = edge?.span.start ?? terminal?.span.end ?? stop;
+        if (!edge) exteriorTerminal = undefined;
+        local = explicitlyLocatedPreparedApplication({ ...context, limit: end }, starts,
+          UNIFY_ADJACENT, UTTERANCE_RULE, () => undefined, undefined, start);
+      } else {
+        // A signed Calendar adjunct can close inside the located program.
+        // The same local construction consumes it before the independent
+        // receiver sees the following measured Amount.
+        const next = edge && cuts[i + 1];
+        const localGuard = next && linkedPreparedCalendarProgram({ ...context, limit: next.span.start },
+          starts, UNIFY_ADJACENT, UTTERANCE_RULE, start, undefined, true);
+        if (next && localGuard) {
+          local = localGuard;
+          edge = next;
+          end = next.span.start;
+          i++;
+        } else {
+          // If this is the final group, the registered terminal can settle
+          // its own pending cadence before any exterior placement.
+          if (!edge && terminal) {
+            end = terminal.span.end;
+            exteriorTerminal = undefined;
+          }
+          local = linkedPreparedCalendarProgram({ ...context, limit: end }, starts, UNIFY_ADJACENT, UTTERANCE_RULE, start, undefined, true);
+        }
+      }
       const value = local?.synsem.cont.utterance;
       const members = value?.members ?? (local ? [{ synsem: local.synsem }] : []);
       if (!members.length || members.some(member => !member.synsem.head.dose?.actionBinding?.administration) ||
@@ -21095,7 +21123,7 @@ function groundedLocatedPreparationPrograms(context: HpsgClauseContext, starts: 
     marks.push(edge);
     start = edge.span.end;
   }
-  return transferred && programs.length > 1 ? foldGroundedSentencePrograms(context, programs, marks, true, terminal) : undefined;
+  return transferred && programs.length > 1 ? foldGroundedSentencePrograms(context, programs, marks, true, exteriorTerminal) : undefined;
 }
 
 /** A mark is internal only after the actual standing and Clock/Day
