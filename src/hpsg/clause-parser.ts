@@ -157,7 +157,7 @@ import { emptyNegativeWithholding, WithholdingSources } from "./withholding-sour
 import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
 import { type AdviceArgument, AdviceArgumentRole, AdviceForce, type AdviceFrame, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, type TextRange } from "../types";
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
-import { indexedAdministrationPair, independentlyPositionedMeasuredPair, continuedMeasureSource, localWeekdayReference, displacedEventConflict, closedPositionNeeds,
+import { eventCalendarTargetMatches, indexedAdministrationPair, independentlyPositionedMeasuredPair, continuedMeasureSource, localWeekdayReference, displacedEventConflict, closedPositionNeeds,
   completeLocalUtterance, indicatedAdministrationHead, postposedLimitObservation, closedScopedInstruction, terminalInstructionBody, independentInstructionOperand, regimenAdjustmentObservation, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner, refinesClosedScheduleEvidence,
   independentWarningAdvice, ownedPreparationClock, sourceClosedProcedure, independentWarnings, independentWarningRecipient, selectedTimeDaughter, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
   sharedRecipientPosition, coordinatedPreparation, governedMannerOccurrence, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardReadings, guardedMemberDomains, admittedMeasuredMembers, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
@@ -4998,6 +4998,7 @@ function restrictedMeasuredProgram(context: HpsgClauseContext, starts: LexicalBo
   const actual = local?.authored ?? sourceTerminalRestriction(context, starts, true);
   if (!actual || !actual.boundary && !local?.phase) return;
   const { after, boundary, cut, terminal, target, clockTarget, anatomy, rule: day } = actual;
+  let mixed: HpsgSign | undefined;
   let recipient: HpsgSign | undefined, restriction = actual.guardSign;
   if (day) {
     const start = day.span.start - 1;
@@ -5015,8 +5016,20 @@ function restrictedMeasuredProgram(context: HpsgClauseContext, starts: LexicalBo
     const method = starts[entry]?.length === 1 ? starts[entry]![0].sign : undefined;
     const action = method?.synsem.valence.instructionActions?.[0];
     if (!method || method.synsem.head.method?.headClass !== "administration" || !action ||
-        method.synsem.head.method.procedureHead || action.polarity || action.modality ||
-        action.span.end !== context.tokens[cut - 1]?.sourceEnd || action.force !== AdviceForce.Sequence) return;
+        method.synsem.head.method.procedureHead || action.polarity || action.modality || action.force !== AdviceForce.Sequence) return;
+    // A measured head can end after its Amount. Its selected mixed Time
+    // and Course still constitute a complete original operand for a guard.
+    if (actual.guard?.clinicalCondition && target && !fronted && !local &&
+        selectedMeasuredAction(starts, 0) === selectedActionOrigin(action)) {
+      const host = measuredPhaseDomains({ ...context, limit: cut }, starts, UTTERANCE_RULE, UNIFY_ADJACENT, 0)?.product;
+      const schedule = host?.synsem.head.schedule;
+      if (host?.span.end === cut && host.consumedTokenIndices.length === cut &&
+          !host.synsem.cont.utterance && !host.synsem.cont.guard && !host.synsem.valence.prn && !host.warnings?.length &&
+          schedule?.when?.length === 1 && schedule.timeOfDay?.length === 1 && schedule.frequency === 2 &&
+          host.synsem.head.dose?.actionBinding && selectedActionOrigin(host.synsem.head.dose.actionBinding.frame) === selectedActionOrigin(action))
+        mixed = host;
+    }
+    if (!mixed && action.span.end !== context.tokens[cut - 1]?.sourceEnd) return;
     if (!day && (!actual.guard?.clinicalCondition || actual.guard.alternative || actual.guard.antecedent)) return;
     if (!restriction) return;
     const at = restriction.span.start;
@@ -5030,10 +5043,10 @@ function restrictedMeasuredProgram(context: HpsgClauseContext, starts: LexicalBo
     if (clockTarget) {
       if (entry) return;
       recipient = closedClockRecipient(context, starts, method, action, cut);
-    } else recipient = (local ? undefined : completeSelectedSharedCourse(context, starts, cut, fronted)) ??
+    } else recipient = mixed ?? (local ? undefined : completeSelectedSharedCourse(context, starts, cut, fronted)) ??
       measuredPhaseDomains({ ...context, limit: cut }, starts, UTTERANCE_RULE, UNIFY_ADJACENT, local?.start)?.product ??
       measuredSupport(context, starts, UNIFY_ADJACENT, method, action, cut);
-    if (!recipient?.synsem.cont.utterance) {
+    if (!mixed && !recipient?.synsem.cont.utterance) {
       if (fronted) return;
       const times = clockTarget ? recipient?.synsem.head.schedule?.timeOfDay : recipient?.synsem.head.schedule?.when;
       if (!times || times.length < (local?.phase ? 1 : 2) || new Set(times).size !== times.length ||
@@ -5092,6 +5105,28 @@ function restrictedMeasuredProgram(context: HpsgClauseContext, starts: LexicalBo
   const preservesPositions = (result: HpsgSign): boolean => {
     const course = result.synsem.cont.utterance;
     if (!course || course.pending) return false;
+    if (mixed && actual.guard?.clinicalCondition) {
+      const original = mixed.synsem.head.schedule!, binding = mixed.synsem.head.dose!.actionBinding!;
+      const selector = starts[after]?.[0]?.sign?.synsem.valence.instructionWithholding?.[0]?.target;
+      if (!selector || course.members.length !== 2 || course.links.length !== 1 || course.links[0].kind !== "coordination") return false;
+      let clocks = 0, anchors = 0, restricted = 0;
+      for (const member of course.members) {
+        const s = member.synsem, time = s.head.schedule, condition = s.cont.clinicalAdjunct?.condition;
+        if (member.choice || member.phase || s.head.dose?.actionBinding?.argument !== binding.argument ||
+            time?.frequency !== 1 || time.duration !== original.duration || time.durationUnit !== original.durationUnit ||
+            s.valence.prn || s.cont.clinicalAdjunct?.excludedWeekdays?.length) return false;
+        if (time.when?.length === 1 && time.when[0] === original.when![0] && !time.timeOfDay?.length) anchors++;
+        else if (time.timeOfDay?.length === 1 && time.timeOfDay[0] === original.timeOfDay![0] && !time.when?.length) clocks++;
+        else return false;
+        const covered = eventCalendarTargetMatches(selector, member, false);
+        if (covered !== !!s.valence.instructionActions?.some(a => selectedActionOrigin(a) === actual.origin)) return false;
+        if (covered) {
+          if (condition?.kind !== "not" || !equalStructuredValues(condition.condition, actual.guard.clinicalCondition)) return false;
+          restricted++;
+        } else if (condition || s.cont.clinicalAdjunct?.conditionTarget) return false;
+      }
+      return clocks === 1 && anchors === 1 && restricted === 1;
+    }
     if (target && preceding && actual.guard?.clinicalCondition) {
       if (course.members.length !== preceding.members.length ||
           course.links.length !== preceding.links.length) return false;
