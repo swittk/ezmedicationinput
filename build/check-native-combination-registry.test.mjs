@@ -350,3 +350,36 @@ test("an uncovered strategy caller and a dynamic strategy access are flagged", (
 });
 
 import "./native-ownership-publication.test.mjs";
+// These are compiler-checker tests. The parser's public semantics do not
+// depend on a particular internal Action representation or call count.
+test("Action lineage writers require their original declared owner source", () => {
+  const path = resolve("src/hpsg/action-binding.ts");
+  const text = readFileSync(path, "utf8");
+  const healthy = "const result = preserveSelectedActionOrigin(base, next);";
+  assert.ok(text.includes(healthy), "the selected Time mutation needs its actual constructor");
+  const moved = "base = source; const result = preserveSelectedActionOrigin(base, next);";
+  const changed = text.replace(healthy, moved)
+    .replace("return preserveSelectedActionOrigin(base, next);", "return   preserveSelectedActionOrigin( base , next );");
+  const crossing = resolve("src/hpsg/__native_action_refinement_cross.ts");
+  const fixtures = new Map([[path, changed], [crossing, `
+    import type { AdviceFrame } from "../types";
+    import { preserveSelectedActionOrigin } from "../action-origin";
+    import { recordSelectedActionRefinement as escaped } from "../action-origin";
+    import * as origins from "../action-origin";
+    export { preserveSelectedActionOrigin as reexported } from "../action-origin";
+    const saved = preserveSelectedActionOrigin as unknown;
+    const prop = "preserveSelectedActionOrigin";
+    function newlyRegisteredWrongCaller(older: AdviceFrame, peer: AdviceFrame) {
+      return preserveSelectedActionOrigin(older, { ...peer });
+    }
+    void escaped; void saved; void origins[prop];
+  `]]);
+  const violations = unregisteredNativeCombinationReferences(nativeCombinationAuditProgram(fixtures));
+  assert.equal(violations.filter(value => /hpsg\/action-binding.ts.*unregistered Action refinement role\/source in selectedTimeAction/.test(value)).length, 1);
+  assert.ok(violations.some(value => value.includes("Stale registered Action refinement role/source") && value.includes("selectedTimeAction")));
+  const denialLines = new Set(violations.filter(value => value.includes("__native_action_refinement_cross.ts"))
+    .map(value => Number(value.split(":")[1])));
+  for (const line of [4, 5, 6, 7, 10, 12]) assert.ok(denialLines.has(line), String(line) + ": " + JSON.stringify(violations));
+  assert.ok(violations.some(value => value.includes("__native_action_refinement_cross.ts:10:") &&
+    value.includes("newlyRegisteredWrongCaller")));
+});

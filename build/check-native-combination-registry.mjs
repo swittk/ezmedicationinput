@@ -1,6 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { relative, resolve } from "node:path";
 import ts from "typescript";
+import { nativeActionRefinementInventory, nativeActionRefinementOwnershipViolations } from "./check-native-action-refinement-ownership.mjs";
 import { nativeOwnershipConsumerInventory } from "./native-ownership-consumers.mjs";
 import { nativeOwnershipPublicationInventory } from "./native-ownership-publication.mjs";
 
@@ -1444,7 +1445,12 @@ export function unregisteredNativeCombinationReferences(program) {
     }
     inspect(file);
   }
+  rejected.push(...nativeActionRefinementOwnershipViolations(program, root, unalias, literalProperty));
   return rejected;
+}
+
+export function nativeActionRefinementSourceInventory(program) {
+  return nativeActionRefinementInventory(program, root, unalias, literalProperty);
 }
 
 export function nativeCombinationAuditProgram(fixtures = new Map()) {
