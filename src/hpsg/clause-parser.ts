@@ -22303,6 +22303,78 @@ function groundedMeasuredOpaqueExclusion(context: HpsgClauseContext, starts: Lex
       equalSynsemMeaning(program.members[1].synsem, peer.synsem)) return root;
 }
 
+/** A measured PRN and a guarded recommendation can be authored
+ * alternatives without prescribing a second dose. Close both original
+ * operands before offering their registered Action coordinator. */
+function groundedPrnFollowUpChoice(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const method = sole(starts[0], sign => sign.type === "method-sign" && sign.synsem.head.method?.headClass === "administration");
+  const action = method?.synsem.valence.instructionActions?.[0];
+  const amount = action && selectedMeasure(starts, 0, action);
+  if (!method || !action || !amount) return;
+  const origin = selectedActionOrigin(action);
+  const measure = witnessedSentenceAmount(context, method, amount, origin, false);
+  const binding = measure?.synsem.head.dose?.actionBinding;
+  if (!measure || !binding) return;
+  const combine = (left: HpsgSign, right: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, left, right);
+  const terminal = sole(starts[context.limit - 1], sign => sign.span.end === context.limit && terminalDelimiter(sign));
+  const end = terminal?.span.start ?? context.limit;
+  let selected: HpsgSign | undefined;
+  let plan: ReturnType<typeof orderedRightOperands<HpsgClauseContext>> | undefined;
+  for (const { sign: need } of starts[measure.span.end] ?? []) {
+    const prn = need?.synsem.valence.prn;
+    if (!need || need.type !== "prn-sign" || !prn?.enabled || prn.conditional || !prn.reasonText ||
+        prn.sourceRange?.start !== need.tokens[0].sourceStart ||
+        prn.sourceRange.end !== need.tokens[need.tokens.length - 1].sourceEnd) continue;
+    const marker = sole(starts[need.span.end], sign => sign.type === "connector-sign" &&
+      sign.synsem.cont.coordinationMarker?.coordination === "disjunction" &&
+      !sign.synsem.cont.coordinationMarker.implicit && sign.span.end < end);
+    const link = marker?.synsem.cont.coordinationMarker?.sourceRange;
+    const left = link && combine(measure, need);
+    if (!marker || !link || !left || left.warnings?.length ||
+        left.synsem.head.dose?.actionBinding?.argument !== binding.argument ||
+        left.synsem.head.schedule || left.synsem.cont.utterance ||
+        !equalStructuredValues(left.synsem.valence.prn, prn) ||
+        !selectedDirectiveClosure(left).closed) continue;
+    const outcome: { right?: HpsgSign; conflict?: true } = {};
+    visitSelectedLocalScopes(starts, marker.span.end, end,
+      () => plan ??= orderedRightOperands(UNIFY_ADJACENT, context, "port"), sign => {
+        const actions = sign?.synsem.valence.instructionActions, scope = sign?.synsem.valence.instructionConditionAntecedents;
+        const target = actions?.[0], predicate = scope?.[0];
+        if (outcome.conflict || !sign || sign.span.end !== end || sign.warnings?.length || !closedScopedInstruction(sign) ||
+            sign.synsem.head.schedule || actions?.length !== 1 || !target || !isFollowUpAction(target) ||
+            target.polarity || target.modality || scope?.length !== 1 || !predicate?.predicate ||
+            predicate.relation !== AdviceRelation.If || predicate.alternative || predicate.frames.length !== 1 ||
+            selectedActionOrigin(predicate.frames[0]) !== selectedActionOrigin(target) ||
+            predicate.sourceStart < predicate.targetEnd || predicate.sourceEnd !== sign.tokens[sign.tokens.length - 1].sourceEnd) return;
+        const known = outcome.right;
+        if (known && !equalStructuredValues(known.synsem, sign.synsem) &&
+            !equivalentScopedFollowUpPreview(known, sign)) { outcome.conflict = true; return; }
+        if (!known || known.score < sign.score) outcome.right = sign;
+      });
+    const peer = outcome.right;
+    if (!peer || outcome.conflict) continue;
+    const marked = combine(marker, peer), whole = marked && combine(left, marked);
+    const actions = whole?.synsem.valence.instructionActions, scopes = whole?.synsem.valence.instructionConditionAntecedents;
+    const edge = whole?.synsem.valence.instructionCoordinations?.[0];
+    const follow = peer.synsem.valence.instructionActions![0], predicate = peer.synsem.valence.instructionConditionAntecedents![0];
+    if (whole?.type !== "coordination-phrase" || whole.span.start !== 0 || whole.span.end !== end ||
+        whole.consumedTokenIndices.length !== end || whole.warnings?.length ||
+        whole.synsem.head.dose !== left.synsem.head.dose || whole.synsem.head.schedule ||
+        whole.synsem.cont.utterance || !equalStructuredValues(whole.synsem.valence.prn, prn) ||
+        actions?.length !== 2 || selectedActionOrigin(actions[0]) !== origin ||
+        selectedActionOrigin(actions[1]) !== selectedActionOrigin(follow) ||
+        scopes?.length !== 1 || !equalStructuredValues(scopes[0], predicate) ||
+        whole.synsem.valence.instructionCoordinations?.length !== 1 || edge?.coordination !== "disjunction" ||
+        !equalStructuredValues(edge.sourceRange, link) ||
+        selectedActionOrigin(edge.left) !== origin || selectedActionOrigin(edge.right) !== selectedActionOrigin(follow)) continue;
+    const complete = terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, whole, terminal) : whole;
+    if (!complete || complete.span.end !== context.limit || complete.consumedTokenIndices.length !== context.limit) continue;
+    if (selected && !equalSynsemMeaning(selected.synsem, complete.synsem)) return;
+    if (!selected || selected.score < complete.score) selected = complete;
+  }
+  return selected;
+}
+
 function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const orderedMeal = groundedOrderedSignedMealProgram(context, starts);
   if (orderedMeal) return orderedMeal;
@@ -22314,6 +22386,8 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
   if (signedTemporalAdvice) return signedTemporalAdvice;
   const exclusion = groundedMeasuredOpaqueExclusion(context, starts);
   if (exclusion) return exclusion;
+  const referral = groundedPrnFollowUpChoice(context, starts);
+  if (referral) return referral;
   const alternative = groundedHardMarkedMeasuredAlternatives(context, starts);
   if (alternative) return alternative;
   const bounded = groundedBoundedWithholding(context, starts);
