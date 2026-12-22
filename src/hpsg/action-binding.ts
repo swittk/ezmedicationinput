@@ -4,8 +4,8 @@ import type { Token } from "../parser-state";
 import { hardConditionDelimiter } from "./condition-source";
 import { measuredParticipantRole } from "../action-complements";
 import { selectedMaterialNominal } from "./nominal-coordination";
-import { isSelectedProductPurpose, bindings, preserveSelectedActionOrigin, selectedActionDescendsFrom,
-  selectedActionOrigin, type BoundAction } from "../action-origin";
+import { isSelectedProductPurpose, selectedActionBinding, recordSelectedActionRefinement, replaceSelectedActionEvents, publishSelectedActionIndication, preserveSelectedActionOrigin, selectedActionDescendsFrom,
+  selectedActionOrigin, selectedActionPredecessor, type BoundAction } from "../action-origin";
 import { codingSystemWithSnomedDefault } from "../snomed";
 import { localAsNeededLabels, recurringEventLabels } from "../locale-realization";
 import { defaultSymptomForWording } from "../symptom-terminology";
@@ -712,7 +712,7 @@ function originOwnsMethod(origin: AdviceFrame, method: HpsgMethodFeature): boole
 /** Only the binding that actually consumed this lexical argument
  * can account for its absence on the selected action. */
 export function dischargedActionArgument(action: AdviceFrame, argument: AdviceArgument): boolean {
-  return (bindings.get(action)?.dischargedArguments?.indexOf(argument) ?? -1) >= 0;
+  return (selectedActionBinding(action)?.dischargedArguments?.indexOf(argument) ?? -1) >= 0;
 }
 
 export function selectedActionOwnsMethod(frame: AdviceFrame, method: HpsgMethodFeature): boolean {
@@ -1000,7 +1000,7 @@ export function selectedActionAttachment(
 /** A composed procedure can retain the very Manner selected by
  * its PRN daughter even after projection into a measured member. */
 export function ownsProcedureIndication(frame: AdviceFrame, manner: AdviceArgument): boolean {
-  return bindings.get(frame)?.localPrn === manner;
+  return selectedActionBinding(frame)?.localPrn === manner;
 }
 
 /** A selected procedure owns two adjacent complements. Its cadence
@@ -1059,7 +1059,7 @@ export function repeatIndicationWithCadence(
   const { prn, temporal } = target.valence;
   // The PRN can already have joined this exact occurrence when a
   // following meal Event closes. It still selects the intervening Time.
-  const local = bindings.get(action)?.localPrn;
+  const local = selectedActionBinding(action)?.localPrn;
   if (local?.span && action.args.indexOf(local) >= 0) {
     const end = local.span.end, start = local.span.start, nominal = action.args[0].span;
     // A cadence inside the locally indicated action is no more
@@ -1109,7 +1109,7 @@ export function repeatIndicationWithCadence(
  * complement. A generic Manner cannot license that complement. */
 export function indicatedRepeatHead(frame?: AdviceFrame): AdviceFrame | undefined {
   if (frame?.predicate.semanticClass !== "repeat") return;
-  const indication = bindings.get(frame)?.localPrn;
+  const indication = selectedActionBinding(frame)?.localPrn;
   if (indication?.span?.end === frame.span.end && frame.args[frame.args.length - 1] === indication &&
       (frame.args.length === 1 || frame.args.length === 2 &&
         (repeatObject(frame.args[0]) || frame.args[0].role === AdviceArgumentRole.Amount))) return frame;
@@ -1131,7 +1131,7 @@ export function selectedPrnRepeatMaterial(action: AdviceFrame): AdviceArgument |
   if (action.predicate.semanticClass !== "repeat" || action.args.length !== 3 ||
       action.force !== AdviceForce.Sequence || action.polarity === AdvicePolarity.Negate || action.modality) return;
   const [first, second, manner] = action.args;
-  if (bindings.get(action)?.localPrn !== manner || !manner.span) return;
+  if (selectedActionBinding(action)?.localPrn !== manner || !manner.span) return;
   const material = repeatAccompaniment(second) ? second : repeatAccompaniment(first) ? first : undefined;
   const nominal = material === second ? first : selectedProcedureAmount(action);
   if (material?.span && nominal?.span && (nominal.role === AdviceArgumentRole.Amount ||
@@ -1143,7 +1143,7 @@ export function selectedPrnRepeatMaterial(action: AdviceFrame): AdviceArgument |
  * A generic manner or a separate object is not evidence of a dose. */
 export function selectedPrnRepeatTime(action: AdviceFrame): AdviceArgument | undefined {
   if (action.predicate.semanticClass !== "repeat") return;
-  const binding = bindings.get(action);
+  const binding = selectedActionBinding(action);
   if (!binding?.localPrn) return;
   const indication = binding.localPrn;
   const index = action.args.indexOf(indication);
@@ -1230,9 +1230,9 @@ export function selectLocalActionAdjuncts(
     // A reason after the cadence refines the preceding PRN. The
     // original indication still licenses that cadence on this Repeat.
     if (manner) {
-      const binding = bindings.get(frame)!;
+      const binding = selectedActionBinding(frame)!;
       if (owner.predicate.semanticClass !== "repeat" || !binding.localPrn ||
-          owner.args.indexOf(binding.localPrn) < 0) binding.localPrn = manner;
+          owner.args.indexOf(binding.localPrn) < 0) publishSelectedActionIndication(frame, manner);
     }
   }
   return frame;
@@ -1275,7 +1275,7 @@ export function selectedActionAdjunctDaughters(
     // adjacent recurrence. Both daughters must share the actual owner.
     const cadences = temporal?.independentCadence && schedule?.period !== undefined &&
       (references?.length || prn?.instructionArguments?.length ||
-        target.valence.instructionActions?.some(action => bindings.get(action)?.localPrn)) &&
+        target.valence.instructionActions?.some(action => selectedActionBinding(action)?.localPrn)) &&
       schedule.periodUnit !== undefined && !schedule.when?.length && (!schedule.timeOfDay?.length || clocks)
       ? temporal.recurrenceRanges : undefined;
     const duration = temporal?.durations?.length === 1 ? temporal.durations[0] : undefined;
@@ -1286,7 +1286,7 @@ export function selectedActionAdjunctDaughters(
       !adjunct.valence.instructionActions?.length && target.valence.temporal?.constraints?.length === 1
       ? target.valence.temporal.constraints[0] : undefined;
     const procedure = courseClaim?.owner;
-    const indication = procedure && bindings.get(procedure)?.localPrn;
+    const indication = procedure && selectedActionBinding(procedure)?.localPrn;
     // A recurrence or a measured Activity can already be local to
     // Repeat. Its offset and the prospective course occupy distinct slots.
     const timed = duration && !prn && !references?.length && !cadences && !clocks && !constraints?.length &&
@@ -1417,7 +1417,7 @@ export function selectedActionAdjunctDaughters(
       }
       if (bound && owner === localCourse) selected = true;
       if (!selected && localNeed && cadences?.length && !bound && !clocks) {
-        const prior = bindings.get(owner)?.localPrn;
+        const prior = selectedActionBinding(owner)?.localPrn;
         selected = Boolean(prior && prior.span?.end === owner.span.end && owner.args.indexOf(prior) >= 0 ||
           prn?.instructionArguments?.some(arg => arg.role === AdviceArgumentRole.Manner && arg.span &&
             arg.span.end <= cadences[0].start));
@@ -1442,7 +1442,7 @@ export function selectedActionAdjunctDaughters(
           value.value.periodUnit !== undefined);
       // The same modifier may already have joined this exact Action,
       // or it can arrive with its Duration as one daughter.
-      const prior = bound && bindings.get(owner)?.localPrn;
+      const prior = bound && selectedActionBinding(owner)?.localPrn;
       const ownsPrn = bound && (prior && prior.span?.end === owner.span.end && owner.args.indexOf(prior) >= 0 ||
         prn?.enabled && !prn.conditional && prn.instructionArguments?.some(argument =>
           argument.role === AdviceArgumentRole.Manner && argument.span && argument.span.end <= boundary.start));
@@ -1640,8 +1640,8 @@ export function extendLocalDuration(
   const frame = preserveSelectedActionOrigin(owner, { ...owner, args: owner.args.concat(duration),
     span: { start: owner.span.start, end: duration.span!.end }, sourceText });
   const selected = { ...event, owner: frame };
-  const prior = bindings.get(frame)!;
-  bindings.set(frame, { ...prior, events: prior.events.map(value => value.source === event.source ? selected : value) });
+  const prior = selectedActionBinding(frame)!;
+  replaceSelectedActionEvents(frame, prior.events.map(value => value.source === event.source ? selected : value));
   return { frame, selected };
 }
 
@@ -1859,7 +1859,7 @@ export function selectedTimeAction(
   source: AdviceFrame, base: AdviceFrame, next: AdviceFrame, time: AdviceArgument | undefined,
   removed?: readonly AdviceArgument[]
 ): AdviceFrame {
-  if (!time || time.role !== AdviceArgumentRole.Time || bindings.get(base)?.events.length)
+  if (!time || time.role !== AdviceArgumentRole.Time || selectedActionBinding(base)?.events.length)
     return preserveSelectedActionOrigin(base, next);
   let times = timedRefinements.get(source);
   if (!times) timedRefinements.set(source, times = new WeakMap());
@@ -1881,8 +1881,8 @@ export function selectActionArguments(frame: AdviceFrame, discharged: readonly A
   const excluded = new Set(discharged);
   const args = frame.args.filter(argument => !excluded.has(argument));
   if (args.length === frame.args.length) return frame;
-  const prior = bindings.get(frame), next = { ...frame, args };
-  bindings.set(next, { origin: prior?.origin ?? frame, predecessor: frame, events: prior?.events ?? [],
+  const prior = selectedActionBinding(frame), next = { ...frame, args };
+  recordSelectedActionRefinement(frame, next, { events: prior?.events ?? [],
     sourceText: prior?.sourceText, selectedArguments: prior?.selectedArguments,
     dischargedArguments: [...(prior?.dischargedArguments ?? []), ...discharged] });
   return next;
@@ -1897,7 +1897,7 @@ interface ActionSelectionFact { frame?: AdviceFrame; binding?: BoundAction }
 function selectedArgumentFact(context: HpsgUnificationContext | undefined,
   frame: AdviceFrame, selected: AdviceArgument): ActionSelectionFact | undefined {
   if (!context) return undefined;
-  const table = refinementIndex(context), prior = bindings.get(frame);
+  const table = refinementIndex(context), prior = selectedActionBinding(frame);
   const key = table.ports.intern([
     { kind: "value", value: "argument-selection" },
     { kind: "nominal", origin: frame }, { kind: "nominal", origin: selected },
@@ -1910,12 +1910,12 @@ export function selectActionArgument(frame: AdviceFrame, selected: AdviceArgumen
   context?: HpsgUnificationContext): AdviceFrame {
   if (!selected.span) return frame;
   const fact = selectedArgumentFact(context, frame, selected);
-  if (fact?.frame && bindings.get(fact.frame) === fact.binding) return fact.frame;
+  if (fact?.frame && selectedActionBinding(fact.frame) === fact.binding) return fact.frame;
   const matches = (argument: AdviceArgument) => argument.role === selected.role && argument.span &&
     argument.span.start === selected.span!.start && argument.span.end === selected.span!.end;
   const index = frame.args.findIndex(matches);
   if (index < 0) return frame;
-  const prior = bindings.get(frame);
+  const prior = selectedActionBinding(frame);
   const argument = frame.args[index];
   const args = frame.args.slice();
   args[index] = selected;
@@ -1927,10 +1927,10 @@ export function selectActionArgument(frame: AdviceFrame, selected: AdviceArgumen
     ? undefined : frame.relation;
   if (argument === selected && relation === frame.relation) return frame;
   const next = { ...frame, args, relation };
-  bindings.set(next, { origin: prior?.origin ?? frame, predecessor: frame, events: prior?.events ?? [],
+  recordSelectedActionRefinement(frame, next, { events: prior?.events ?? [],
     sourceText: prior?.sourceText, dischargedArguments: prior?.dischargedArguments,
     selectedArguments: [...(prior?.selectedArguments ?? []).filter(value => !matches(value)), selected] });
-  if (fact) { fact.frame = next; fact.binding = bindings.get(next); }
+  if (fact) { fact.frame = next; fact.binding = selectedActionBinding(next); }
   return next;
 }
 
@@ -3404,7 +3404,7 @@ export function publishSelectedActionOccurrences(
     // Never replace an independently supplied label.
     if (frames !== value.frames && frames?.length === 1 && value.attachment === "independent" &&
         !value.coding && !value.i18n && value.text && frames[0].modality &&
-        frames[0].predicate.semanticClass === "repeat" && bindings.get(frames[0])?.localPrn &&
+        frames[0].predicate.semanticClass === "repeat" && selectedActionBinding(frames[0])?.localPrn &&
         frames[0].span.end > value.frames![0].span.end && frames[0].sourceText &&
         !hasRegisteredReferenceWording(false) &&
         (value.wordingIntent || value.text === value.frames![0].sourceText)) {
@@ -3418,12 +3418,12 @@ export function publishSelectedActionOccurrences(
         !value.coding && !value.i18n && value.text) {
       const frame = frames[0], prior = value.frames![0];
       const measured = frame.span.end > prior.span.end &&
-        bindings.get(frame)?.events.some(event => event.owner === frame &&
+        selectedActionBinding(frame)?.events.some(event => event.owner === frame &&
           event.representation === "instruction" && event.arguments?.length === 2 &&
           event.arguments[0].role === AdviceArgumentRole.Duration && event.arguments[1].role === AdviceArgumentRole.Activity &&
           frame.args.indexOf(event.arguments[0]) >= 0 && frame.args.indexOf(event.arguments[1]) >= 0);
       const fronted = frame.span.start < prior.span.start && frame.span.end === prior.span.end &&
-        bindings.get(frame)?.events.some(event => event.owner === frame && event.source.end <= prior.span.start &&
+        selectedActionBinding(frame)?.events.some(event => event.owner === frame && event.source.end <= prior.span.start &&
           selectedVerbalActivity(event) && event.arguments?.length === 1 && frame.args.indexOf(event.arguments[0]) >= 0) &&
         !hasRegisteredReferenceWording(frame.polarity === AdvicePolarity.Negate);
       if ((measured || fronted) && value.evidence?.some(proof => proof.lexicalCategory === "instruction" &&
@@ -3438,7 +3438,7 @@ export function publishSelectedActionOccurrences(
         value.coding?.code && !value.i18n) {
       const warning = frames[0], prior = value.frames![0];
       if (warning.force === AdviceForce.Warning && !prior.relation && warning.relation && warning.sourceText &&
-          bindings.get(warning)?.events.some(event => event.owner === warning &&
+          selectedActionBinding(warning)?.events.some(event => event.owner === warning &&
             event.arguments?.some(argument => argument.role === AdviceArgumentRole.Activity &&
               argument.relation === warning.relation && warning.args.indexOf(argument) >= 0))) {
         const rule = composedAdviceCodingDefinition(value.coding.system ?? "http://snomed.info/sct", value.coding.code);
@@ -5253,9 +5253,9 @@ export function completePreparedMaterialClock(
     const selectedEvents = events.map(event => event.owner && selectedActionOrigin(event.owner) === origin
       ? { ...event, owner: frame } : event);
     const syntax = synsem.cont.eventSyntax;
-    const prior = bindings.get(frame)!;
-    bindings.set(frame, { ...prior, events: prior.events.map(event =>
-      selectedEvents.find(selected => selected.source === event.source) ?? event) });
+    const prior = selectedActionBinding(frame)!;
+    replaceSelectedActionEvents(frame, prior.events.map(event =>
+      selectedEvents.find(selected => selected.source === event.source) ?? event));
     return { ...synsem, head: { ...synsem.head, dose: selectedDose }, valence: { ...synsem.valence,
       instructionActions: [frame],
       instructionAmounts: synsem.valence.instructionAmounts?.map(amount => {
@@ -5680,7 +5680,7 @@ function completeEventValue(
   // its extended source on the existing row; coded/localized rows are not
   // provisional. The earlier lexical frame alone ends before the anchor.
   if (ownerInstruction && original && original === event.owner &&
-      bindings.get(frame)?.predecessor === original && frame.sourceText &&
+      selectedActionPredecessor(frame) === original && frame.sourceText &&
       event.daughters[0]?.unresolved && event.arguments?.length === 1 &&
       frame.args.indexOf(event.arguments[0]) >= 0 && frame.span.end === event.source.end)
     return { ...event, owner: frame,
@@ -5690,7 +5690,7 @@ function completeEventValue(
   // echo follow the extended span. Independent translations stay local.
   if (ownerInstruction && original && event.arguments?.length === 1 &&
       event.arguments[0].role === AdviceArgumentRole.Activity && frame.args.indexOf(event.arguments[0]) >= 0 &&
-      bindings.get(frame)?.predecessor === original && frame.span.start === original.span.start &&
+      selectedActionPredecessor(frame) === original && frame.span.start === original.span.start &&
       original.span.end <= event.source.start && frame.span.end === event.source.end &&
       original.sourceText && ownerInstruction.text === original.sourceText &&
       frame.sourceText.length === frame.span.end - frame.span.start &&
@@ -5875,10 +5875,10 @@ function bindEvent(
   const actionEvent = event.daughters.some(daughter => daughter.nominal.action || daughter.nominal.administrationRange);
   const registeredAdvice = !event.arguments?.length && hasRegisteredEventAdvice(event);
   if (!actionEvent && !event.arguments?.length && event.representation !== "schedule" && !registeredAdvice) return frame;
-  const prior = bindings.get(frame);
+  const prior = selectedActionBinding(frame);
   if (prior && prior.events.indexOf(event) >= 0) return frame;
   const fact = selectedEventBindingFact(context, frame, event, prior, sourceText, ownerInstruction);
-  if (fact?.frame && bindings.get(fact.frame) === fact.binding) return fact.frame;
+  if (fact?.frame && selectedActionBinding(fact.frame) === fact.binding) return fact.frame;
   const withoutActivity = actionEvent && event.daughters.every(daughter => daughter.relation === "without") &&
     (frame.polarity === AdvicePolarity.Negate || event.daughters.some(daughter => !daughter.nominal.action));
   let selected = actionEvent && !withoutActivity ? [] : event.arguments ?? [];
@@ -6046,7 +6046,7 @@ function bindEvent(
   const selectedEvents = (prior?.events ?? []).filter(value => value !== previous);
   // An additional Event (for example, a meal) leaves an already
   // selected indication bound while its argument remains present.
-  bindings.set(next, { origin: prior?.origin ?? frame, predecessor: frame, events: selectedEvents,
+  recordSelectedActionRefinement(frame, next, { events: selectedEvents,
     localPrn: prior?.localPrn && args.indexOf(prior.localPrn) >= 0 ? prior.localPrn : undefined,
     sourceText: provenance, dischargedArguments: prior?.dischargedArguments, selectedArguments: prior?.selectedArguments });
   // The row and actual Action retain the same completed Event identity.
@@ -6100,7 +6100,7 @@ function bindEvent(
       selectedEvents[i] = completeRetainedEvent(next, retained, context);
     }
     fact.frame = next;
-    fact.binding = bindings.get(next);
+    fact.binding = selectedActionBinding(next);
   }
   return next;
 }
@@ -6121,9 +6121,9 @@ export function mergeSelectedActionReadings(left: AdviceFrame, right: AdviceFram
     args[index] = { ...args[index], medicationReferenceI18n: selected.medicationReferenceI18n };
     result = preserveSelectedActionOrigin(result, { ...result, args });
   }
-  for (const event of bindings.get(right)?.events ?? []) result = bindEvent(result, event, bindings.get(right)?.sourceText);
-  for (const argument of bindings.get(right)?.selectedArguments ?? []) result = selectActionArgument(result, argument);
-  return selectActionArguments(result, bindings.get(right)?.dischargedArguments ?? []);
+  for (const event of selectedActionBinding(right)?.events ?? []) result = bindEvent(result, event, selectedActionBinding(right)?.sourceText);
+  for (const argument of selectedActionBinding(right)?.selectedArguments ?? []) result = selectActionArgument(result, argument);
+  return selectActionArguments(result, selectedActionBinding(right)?.dischargedArguments ?? []);
 }
 
 /** A completed event cannot cut a complete selected typed nominal. The chart
@@ -6562,7 +6562,7 @@ export function selectedActionEventsCompatible(
  * clock reading remains open only where the original Time selector can refine it. */
 export function selectedEventBindingClosed(frame: AdviceFrame, event: HpsgEventSelection): boolean {
   if (event.owner !== frame) return false;
-  const prior = bindings.get(frame);
+  const prior = selectedActionBinding(frame);
   if (!prior || prior.events.indexOf(event) < 0) return false;
   if (event.representation === "instruction" && event.arguments?.length === event.daughters.length) {
     for (let index = 0; index < event.arguments.length; index++) {
@@ -6723,7 +6723,7 @@ export function bindSelectedActionEvents(
     const bound = closedBinding ? owner : bindEvent(owner, reading, sourceText, ownerInstruction,
       reading === event ? context : undefined);
     // A changed or cached frame ends with the event completed by bindEvent.
-    const boundEvents = bound !== owner ? bindings.get(bound)!.events : undefined;
+    const boundEvents = bound !== owner ? selectedActionBinding(bound)!.events : undefined;
     const boundReading = boundEvents ? boundEvents[boundEvents.length - 1] : reading;
     if (reading !== event) selectedEvents = replaceSelectedEvent(selectedEvents, event, reading, changes);
     if (bound !== owner) {
@@ -6859,7 +6859,7 @@ export function bindSelectedActionEvents(
     for (let position = 0; position < selected.length; position++) {
       const owner = selected[position];
       if (actions[position] === owner) continue;
-      const binding = bindings.get(owner)!;
+      const binding = selectedActionBinding(owner)!;
       let revised: HpsgEventSelection[] | undefined;
       for (const { before, after } of changes) {
         if (after.owner !== owner || !after.arguments?.length || before.arguments !== after.arguments ||
@@ -6868,7 +6868,7 @@ export function bindSelectedActionEvents(
         if (prior >= 0 && after.arguments.every(argument => owner.args.indexOf(argument) >= 0))
           (revised ??= binding.events.slice())[prior] = after;
       }
-      if (revised) bindings.set(owner, { ...binding, events: revised });
+      if (revised) replaceSelectedActionEvents(owner, revised);
     }
   }
   return { actions: selected, instructions: rows, doses, events: selectedEvents,

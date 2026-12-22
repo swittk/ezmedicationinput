@@ -8,6 +8,13 @@ const app = resolve(root, "src");
 const registry = resolve(app, "hpsg/native-combination-registry.ts");
 const incidence = resolve(app, "hpsg/daughter-role-incidence.ts");
 const signature = resolve(app, "hpsg/signature.ts");
+const actionOrigin = resolve(app, "action-origin.ts");
+const actionBinding = resolve(app, "hpsg/action-binding.ts");
+const actionAuthorityConstructors = new Map([
+  ["recordSelectedActionRefinement", new Set(["selectActionArguments", "selectActionArgument", "bindEvent"])],
+  ["replaceSelectedActionEvents", new Set(["extendLocalDuration", "completePreparedMaterialClock", "bindSelectedActionEvents"])],
+  ["publishSelectedActionIndication", new Set(["selectLocalActionAdjuncts"])]
+]);
 const daughterCompiler = resolve(app, "hpsg/daughter-relation.ts");
 const selectedOperands = resolve(app, "hpsg/selected-operands.ts");
 const growthSpec = resolve(root, "test/native-combination-growth.spec.ts");
@@ -1206,7 +1213,9 @@ export function unregisteredNativeCombinationReferences(program) {
     const namesCombine = file.text.includes("combine") || file.text.includes("publishAdmittedChartDaughter") ||
       file.text.includes("publishNominatedDaughter") || file.text.includes("registeredNativeDaughter");
     const canExposeModule = file.text.includes("daughter-role-incidence");
-    if (!namesRaw && !canExposeModule && !namesCombine) continue;
+    const actionAuthority = file.text.includes("action-origin") ||
+      [...actionAuthorityConstructors.keys()].some(name => file.text.includes(name));
+    if (!namesRaw && !canExposeModule && !namesCombine && !actionAuthority) continue;
     function fail(node, message = "use the registered receiverRoleDelta combination strategy instead of the raw iterator") {
       const { line, character } = file.getLineAndCharacterOfPosition(node.getStart(file));
       rejected.push(relative(root, name) + ":" + (line + 1) + ":" + (character + 1) +
@@ -1214,20 +1223,28 @@ export function unregisteredNativeCombinationReferences(program) {
     }
     const privateModule = specifier => specifier &&
       checker.getSymbolAtLocation(specifier)?.declarations?.some(d => resolve(d.getSourceFile().fileName) === incidence);
+    const actionOriginModule = specifier => specifier &&
+      checker.getSymbolAtLocation(specifier)?.declarations?.some(d => resolve(d.getSourceFile().fileName) === actionOrigin);
+    const actionAuthorityMessage = "name original Action constructors directly; namespace or reflective access cannot export their authority";
     for (const declaration of file.statements) {
       if (ts.isImportDeclaration(declaration) &&
-          declaration.importClause?.namedBindings && ts.isNamespaceImport(declaration.importClause.namedBindings) &&
-          privateModule(declaration.moduleSpecifier)) fail(declaration.importClause.namedBindings);
+          declaration.importClause?.namedBindings && ts.isNamespaceImport(declaration.importClause.namedBindings)) {
+        if (privateModule(declaration.moduleSpecifier)) fail(declaration.importClause.namedBindings);
+        if (actionOriginModule(declaration.moduleSpecifier)) fail(declaration.importClause.namedBindings, actionAuthorityMessage);
+      }
       if (ts.isExportDeclaration(declaration) && (!declaration.exportClause ||
-          ts.isNamespaceExport(declaration.exportClause)) && privateModule(declaration.moduleSpecifier)) fail(declaration);
+          ts.isNamespaceExport(declaration.exportClause))) {
+        if (privateModule(declaration.moduleSpecifier)) fail(declaration);
+        if (actionOriginModule(declaration.moduleSpecifier)) fail(declaration, actionAuthorityMessage);
+      }
     }
-    if (!namesRaw && !namesCombine) continue;
+    if (!namesRaw && !namesCombine && !actionAuthority) continue;
     const isRawDaughter = symbol => unalias(symbol, checker)?.declarations?.some(d =>
       resolve(d.getSourceFile().fileName) === signature && ts.isMethodSignature(d) &&
       d.name.getText() === "combine" && ts.isInterfaceDeclaration(d.parent) && d.parent.name.text === "PhraseBody");
     const compilerCapabilities = new Set(["publishAdmittedChartDaughter", "publishNominatedDaughter"]);
     const calledName = value => value === "visitDaughterRoleDelta" || value === "combine" ||
-      value === "registeredNativeDaughter" || compilerCapabilities.has(value);
+      value === "registeredNativeDaughter" || compilerCapabilities.has(value) || actionAuthorityConstructors.has(value);
     function trustedDispatch(node) {
       if (name !== daughterCompiler) return false;
       for (let p = node.parent; p; p = p.parent)
@@ -1236,8 +1253,10 @@ export function unregisteredNativeCombinationReferences(program) {
     }
     function inspect(node) {
       let symbol;
-      if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword &&
-          node.arguments[0] && privateModule(node.arguments[0])) fail(node);
+      if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword && node.arguments[0]) {
+        if (privateModule(node.arguments[0])) fail(node);
+        if (actionOriginModule(node.arguments[0])) fail(node, actionAuthorityMessage);
+      }
       if (ts.isIdentifier(node) && calledName(node.text)) {
         symbol = checker.getSymbolAtLocation(node);
         if (node.parent && ts.isShorthandPropertyAssignment(node.parent))
@@ -1279,6 +1298,17 @@ export function unregisteredNativeCombinationReferences(program) {
       if (symbol?.getName() === "visitDaughterRoleDelta" &&
           symbol.declarations?.some(d => resolve(d.getSourceFile().fileName) === incidence)) fail(node);
       const capability = symbol?.getName();
+      const constructors = actionAuthorityConstructors.get(capability);
+      if (constructors && name !== actionOrigin &&
+          symbol.declarations?.some(d => resolve(d.getSourceFile().fileName) === actionOrigin)) {
+        const parent = node.parent, imported = ts.isImportSpecifier(parent) && !parent.propertyName;
+        let caller;
+        if (ts.isCallExpression(parent) && parent.expression === node) for (let p = parent.parent; p; p = p.parent) {
+          if (ts.isFunctionDeclaration(p)) { caller = p.name?.text; break; }
+        }
+        if (name !== actionBinding || !imported && !constructors.has(caller))
+          fail(node, capability + " is only callable by the original Action binding constructors");
+      }
       if (compilerCapabilities.has(capability) && name !== daughterCompiler &&
           symbol.declarations?.some(d => resolve(d.getSourceFile().fileName) === daughterCompiler)) {
         const expected = capability === "publishAdmittedChartDaughter" ? "hpsg/chart.ts" : "hpsg/constructions.ts";

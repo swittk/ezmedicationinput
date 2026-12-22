@@ -3,16 +3,54 @@
 import type { AdviceArgument, AdviceFrame } from "./types";
 import type { HpsgEventSelection } from "./hpsg/event-constituents";
 
+/** Evidence that a registered Action construction may refine; lineage
+ * itself is always provided by that construction's exact predecessor. */
 export interface BoundAction {
-  origin: AdviceFrame;
-  predecessor?: AdviceFrame;
-  localPrn?: AdviceArgument;
-  events: readonly HpsgEventSelection[];
-  dischargedArguments?: readonly AdviceArgument[];
-  selectedArguments?: readonly AdviceArgument[];
-  sourceText?: (start: number, end: number) => string;
+  readonly localPrn?: AdviceArgument;
+  readonly events: readonly HpsgEventSelection[];
+  readonly dischargedArguments?: readonly AdviceArgument[];
+  readonly selectedArguments?: readonly AdviceArgument[];
+  readonly sourceText?: (start: number, end: number) => string;
 }
-export const bindings = new WeakMap<AdviceFrame, BoundAction>();
+type MutableLocalIndication = Omit<BoundAction, "localPrn"> & { localPrn?: AdviceArgument };
+interface ActionBindingRecord {
+  readonly origin: AdviceFrame;
+  readonly predecessor: AdviceFrame;
+  evidence: MutableLocalIndication;
+}
+const bindings = new WeakMap<AdviceFrame, ActionBindingRecord>();
+
+/** The read port cannot expose or mutate the lineage record. */
+export function selectedActionBinding(frame: AdviceFrame): BoundAction | undefined {
+  return bindings.get(frame)?.evidence;
+}
+
+/** Called only by original Action constructors. Evidence cannot supply a
+ * different lexical origin or predecessor, even when re-seating a value. */
+export function recordSelectedActionRefinement(source: AdviceFrame, next: AdviceFrame,
+  evidence?: BoundAction): AdviceFrame {
+  if (next === source || bindings.has(next)) return next;
+  const prior = bindings.get(source);
+  const selected = evidence ?? prior?.evidence;
+  bindings.set(next, { origin: prior?.origin ?? source, predecessor: source,
+    evidence: { events: selected?.events ?? [], localPrn: selected?.localPrn,
+      dischargedArguments: selected?.dischargedArguments, selectedArguments: selected?.selectedArguments,
+      sourceText: selected?.sourceText } });
+  return next;
+}
+
+/** Publishing already selected Events cannot write an Action lineage. */
+export function replaceSelectedActionEvents(frame: AdviceFrame, events: readonly HpsgEventSelection[]): void {
+  const prior = bindings.get(frame);
+  if (prior) prior.evidence = { ...prior.evidence, events };
+}
+
+/** Publish the exact local PRN without changing the source binding's
+ * identity. Other completed refinements already refer to that binding. */
+export function publishSelectedActionIndication(frame: AdviceFrame, localPrn: AdviceArgument): void {
+  const prior = bindings.get(frame);
+  if (prior) prior.evidence.localPrn = localPrn;
+}
 
 // The lexical material operation selects an actual quantity and nominal
 // in either authored order. It is not a medication Amount port.
@@ -122,8 +160,6 @@ export function selectedActionDescendsFrom(frame: AdviceFrame, owner: AdviceFram
 
 /** Preserve the selected authored head when compiling a detached output shell. */
 export function preserveSelectedActionOrigin(source: AdviceFrame, copy: AdviceFrame): AdviceFrame {
-  if (copy !== source) bindings.set(copy, { ...(bindings.get(source) ?? { origin: source, events: [] }),
-    predecessor: source });
-  return copy;
+  return recordSelectedActionRefinement(source, copy);
 }
 
