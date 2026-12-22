@@ -7,7 +7,9 @@ import { isSentenceBoundaryChar } from "../lexer/surface";
 import { coordinatedRightSiteTokens, selectedAnchoredSites, independentSite, timedSiteNominal } from "./rules/site-rules";
 import { emptyNegativeWithholding } from "./withholding-source";
 import { unmeasuredProcedureRecipient, closedIndependentProcedure, closedOperand } from "./operand-closure";
-import { getDoseQuantityUnit } from "../maps";
+import { getDoseQuantityUnit, normalizeBodySiteKey } from "../maps";
+import { resolveBodySiteAnatomyDefinition } from "../body-site-grammar";
+import { SNOMED_SYSTEM } from "../snomed";
 import { unresolvedAuthoredTime, selectedOccurrenceBoundRange, selectedProcedureDate } from "./schedule-recurrence";
 import { tokenBoundaryAtOrAfter } from "../lexer/lex";
 import { LexKind } from "../lexer/token-types";
@@ -2711,6 +2713,35 @@ function authoredTimedSitePort(context: HpsgClauseContext, at: number, action: A
   }
 }
 
+/** The same original coded Sites must license the separately registered
+ * closing Route. An incompatible route beside a Count cannot resurrect a
+ * medication that the authored anatomical program did not select. */
+function matchesOccurrenceRoute(
+  context: HpsgClauseContext, after: number, extent: number,
+  target: HpsgInstructionWithholdingDaughter["target"]
+): boolean {
+  let routeCode: string | undefined;
+  for (const daughter of context.clinicalCache.routeLookahead?.get(after) ?? []) {
+    const route = daughter.synsem.head.route;
+    if (daughter.type !== "route-sign" || daughter.warnings?.length || !route?.code || route.productFormKey ||
+        route.sourceRange?.start !== context.tokens[after]?.sourceStart || route.sourceRange?.end !== extent) continue;
+    if (routeCode && routeCode !== route.code) return false;
+    routeCode = route.code;
+  }
+  if (!routeCode) return false;
+  // The target's selected coding must agree with its registered anatomical
+  // definition before that definition's route hint can participate.
+  const matches = (site: typeof target.site): boolean => {
+    if (!site?.text || !site.coding?.code) return false;
+    const definition = resolveBodySiteAnatomyDefinition(normalizeBodySiteKey(site.text), context.options?.siteCodeMap);
+    return definition?.coding?.code === site.coding.code && definition.routeHint === routeCode &&
+      (definition.coding.system ?? SNOMED_SYSTEM) === (site.coding.system ?? SNOMED_SYSTEM);
+  };
+  if (target.site && !matches(target.site)) return false;
+  if (target.members?.length) return target.members.every(member => matches(member.site));
+  return !!target.site;
+}
+
 function pendingSelectedSite(action: AdviceFrame, end: number, bound: boolean, expectsAmount: boolean,
   target: HpsgInstructionWithholdingDaughter["target"], context: HpsgClauseContext | undefined,
   methodRange: TextRange | undefined): boolean | NonNullable<ScalarUnificationConstraint["pendingSiteTime"]> {
@@ -2800,7 +2831,8 @@ function pendingSelectedSite(action: AdviceFrame, end: number, bound: boolean, e
   if (!affirmative()) return false;
   // A complete occurrence bound can extend the authored covering range
   // without changing the local Site or the last selected Time argument.
-  if (expectsAmount && pendingOccurrenceExtent(context, at, action.span.end)) return true;
+  if (expectsAmount && pendingOccurrenceExtent(context, at, action.span.end,
+    after => matchesOccurrenceRoute(context, after, action.span.end, target))) return true;
   // A selected Event may leave a course suffix outside its argument.
   // Retain this exact outstanding headed duration on the same Action;
   // the original timing and course daughters must still discharge it.

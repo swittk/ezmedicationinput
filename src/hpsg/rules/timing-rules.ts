@@ -3352,7 +3352,8 @@ export function authoredOccurrenceMaximumAt(context: QuantityLexicalContext, sta
 /** Reads only the source dependencies of executable occurrence adjuncts.
  * Each occupied port can close once: exact/upper total or period cap.
  * The actual Schedule sign remains the only producer of numeric values. */
-export function pendingOccurrenceExtent(context: HpsgClauseContext, first: number, extent: number): boolean {
+export function pendingOccurrenceExtent(context: HpsgClauseContext, first: number, extent: number,
+  terminal?: (after: number) => boolean): boolean {
   let total = false, period = false, at = first;
   for (let token = context.tokens[at]; token && token.sourceStart < extent; token = context.tokens[at]) {
     // A list separator can connect two adjuncts; a sentence boundary
@@ -3379,6 +3380,7 @@ export function pendingOccurrenceExtent(context: HpsgClauseContext, first: numbe
     const end = context.tokens[next - 1]?.sourceEnd;
     if (end === extent) return true;
     if (end === undefined || end > extent) return false;
+    if (!maximum && total && !period && terminal?.(next)) return true;
     at = next;
   }
   return false;
