@@ -18279,16 +18279,70 @@ function localUnmarkedStandingWindow(context: HpsgClauseContext, starts: Lexical
     if (result && !equalSynsemMeaning(result.synsem, proof.synsem)) return;
     result ??= proof;
   }
-  return result;
+  return result ?? unmarkedStandingWeekdayProof(context, starts, start, end);
+}
+
+interface FrontedStandingWeekday {
+  warning: HpsgSign;
+  calendar: HpsgSign;
+  closed: HpsgSign;
+}
+
+/** A bare fronted list has no invented mark. Ask the registered Weekday
+ * and Action daughters to close first, then use the same standing-scope
+ * proof as the overtly marked body. */
+function unmarkedStandingWeekdayProof(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number) {
+  // Only an original complete finite course can end at an unmarked
+  // adjacent calendar. Do not search other positions as candidate cuts.
+  const finiteEnds = new Set<number>();
+  for (let at = start + 1; at < end; at++) for (const { sign } of starts[at] ?? []) {
+    const schedule = sign?.synsem.head.schedule;
+    if (sign?.type === "schedule-sign" && sign.span.end < end && schedule?.duration !== undefined &&
+        schedule.durationUnit && sign.consumedTokenIndices.length === sign.span.end - at)
+      finiteEnds.add(sign.span.end);
+  }
+  let selected: FrontedStandingWeekday | undefined;
+  for (let at = end - 1; at > start; at--) for (const { sign: warning } of starts[at] ?? []) {
+    const own = warning?.synsem.valence.instructionWithholding?.[0];
+    const frame = warning?.synsem.valence.instructionActions?.[0];
+    const object = frame?.args[0];
+    if (!warning || warning.type !== "instruction-sign" || warning.span.end !== end ||
+        !frame || frame.predicate.semanticClass !== "withhold-administration" || frame.modality ||
+        !object || object.role !== AdviceArgumentRole.Object || object.conceptId !== "medication-dose" ||
+        object.span?.end !== warning.tokens[warning.tokens.length - 1].sourceEnd ||
+        warning.synsem.valence.instructionActions?.length !== 1 ||
+        warning.synsem.valence.instructionWithholding?.length !== 1 || !own?.target.when?.length ||
+        own.requiresNegation || own.adviceOnly || own.calendarAdviceOnly ||
+        !selectedActionDescendsFrom(own.frame, frame) ||
+        own.target.when.length !== 1 || own.target.timeOfDay?.length || warning.selectedScheduleDaughters?.length ||
+        warning.synsem.valence.instructionActions?.[0]?.polarity || warning.synsem.head.dose || warning.synsem.head.method) continue;
+    for (const cut of finiteEnds) {
+      if (cut >= at || !starts[cut]?.some(({sign}) => sign?.synsem.head.schedule?.dayOfWeek?.length)) continue;
+      const calendar = governedWeekdayOperand(context, starts, cut, at, UNIFY_ADJACENT, true);
+      if (!calendar || calendar.span.start !== cut || calendar.span.end !== at ||
+          calendar.consumedTokenIndices.length !== at - cut ||
+          calendar.synsem.head.schedule?.dayOfWeek?.length !== 2) continue;
+      const closed = registeredNativeDaughter(UNIFY_ADJACENT, context, calendar, warning);
+      if (!closed || closed.span.start !== cut || closed.span.end !== end ||
+          closed.consumedTokenIndices.length !== end - cut) continue;
+      if (selected && !equalSynsemMeaning(selected.closed.synsem, closed.synsem)) return;
+      selected ??= { warning, calendar, closed };
+    }
+  }
+  return selected && localStandingWindow(context, starts, start, undefined, end, selected);
 }
 
 function localStandingWindow(context: HpsgClauseContext, starts: LexicalBoundaries, start: number,
-  marker: HpsgSign, end: number): HpsgSign | undefined {
-  const host = witnessedStandingHead(context, starts, start, marker.span.start, true);
+  marker: HpsgSign | undefined, end: number, unmarked?: FrontedStandingWeekday): HpsgSign | undefined {
+  const cut = marker?.span.start ?? unmarked?.calendar.span.start;
+  if (cut === undefined) return;
+  const from = marker?.span.end ?? cut;
+  const host = witnessedStandingHead(context, starts, start, cut, true);
   const schedule = host?.synsem.head.schedule, literal = !!schedule?.timeOfDay?.length;
   if (literal && schedule?.when?.length) return;
   const clocks = literal ? schedule?.timeOfDay : schedule?.when, amount = host?.synsem.head.dose?.actionBinding;
-  if (!host || !amount || !clocks?.length) return;
+  if (!host || !amount || !clocks?.length || unmarked &&
+      (literal || schedule?.duration === undefined || !schedule.durationUnit || schedule.dayOfWeek?.length)) return;
   if (literal && clocks.length === 1) return localStandingSignedAlternative(context, starts, host, marker, end);
   if (clocks.length !== 2 || clocks[0] === clocks[1]) return;
   let proof: HpsgSign | undefined;
@@ -18298,7 +18352,7 @@ function localStandingWindow(context: HpsgClauseContext, starts: LexicalBoundari
     if (!days?.length) return true;
     const local = alreadyClosed ?? (fronted ? registeredNativeDaughter(UNIFY_ADJACENT, context, calendar, warning)
       : registeredNativeDaughter(UNIFY_ADJACENT, context, warning, calendar));
-    const marked = local && registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, marker, local);
+    const marked = local && (marker ? registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, marker, local) : local);
     const result = marked && registeredNativeDaughter(UTTERANCE_RULE, context, host!, marked);
     const members = result?.synsem.cont.utterance?.members;
     const aggregate = literal && selectedWithholdingClockGroup(selection.target);
@@ -18351,6 +18405,10 @@ function localStandingWindow(context: HpsgClauseContext, starts: LexicalBoundari
     if (!proof || proof.score < result.score) proof = result;
     return true;
   }
+  if (!marker) {
+    if (unmarked) offer(unmarked.warning, unmarked.calendar, unmarked.closed, true);
+    return proof;
+  }
   for (const { sign: warning } of starts[marker.span.end] ?? []) {
     const slots = warning?.selectedScheduleDaughters;
     const slot = slots?.length === 1 ? slots[0] : undefined;
@@ -18371,7 +18429,6 @@ function localStandingWindow(context: HpsgClauseContext, starts: LexicalBoundari
     const selection = selectedStandingNominalHold(warning);
     if (selection && !receive(warning, selection, calendar, true)) return;
   }
-  const from = marker.span.end;
   const join = (left: HpsgSign, right: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, left, right);
   function offer(warning: HpsgSign, calendar: HpsgSign, local: HpsgSign | undefined, fronted: boolean) {
     const actual = local?.synsem.valence.instructionActions;
