@@ -27,14 +27,30 @@ function fixture(mode: Rank = "absent", continuation = false, zeroRoles = false,
   leaves.forEach(born);
   const state = { allowed: true, live: true, span: true, gates: 0, guards: 0,
     classify: 0, compose: 0, bodies: 0, continuations: 0, features: mode === "ranked" ? 1 : undefined as number | undefined };
-  const rule: HpsgPhraseRule<object> = {
+  let observedRank: number | undefined;
+  function readRank(): number | undefined {
+    observedRank = state.features;
+    return observedRank;
+  }
+  const rule: HpsgPhraseRule<HpsgChartContext> = {
     id: "test.reopened-original-graph", admission: "join",
     daughterRelation: () => ({ left: () => 0, right: () => 0, admits: () => true }),
     daughterPorts: () => ({ left: sign => sign, right: sign => sign }),
     restricted: {
       nativeConstraintEdges: () => true, stableDaughters: () => true,
       ranking: mode === "absent" ? undefined : {
-        memberFeatures: () => state.features, memberCount: () => 1,
+        memberFeatures(_context, _inventory, retain) {
+          const bound = readRank();
+          // This fixture declares one rank result over its original source,
+          // independent of which leaf identities are visible. Availability
+          // is an explicit live setting, not a new grammar or inventory.
+          retain?.(() => state.features === bound, {
+            get bound() { return readRank(); },
+            publish() { /* Native leaf replacements do not change this constant bound. */ }
+          });
+          return bound;
+        },
+        memberCount: () => 1,
         scoreIncrement: 0, evidenceIncrement: 0
       },
       daughterRoles: active => active.key === "idle" ? { left: 0, right: 0 } : { left: 1, right: 1 },
@@ -62,7 +78,7 @@ function fixture(mode: Rank = "absent", continuation = false, zeroRoles = false,
   };
   const context: HpsgChartContext = { tokens: [] };
   const grammar = { lexicalRules: [], phraseRules: [rule] }, rules = new Set([rule]);
-  const deductions: ForestDeductions<object> = new Map();
+  const deductions: ForestDeductions<HpsgChartContext> = new Map();
   const compare = () => 0;
   const owner = chartObservations(context);
   onTestFinished(owner.close);
@@ -72,7 +88,8 @@ function fixture(mode: Rank = "absent", continuation = false, zeroRoles = false,
   };
   const accept: HpsgMotherAcceptance = () => true;
   let published = new Set(leaves);
-  const current: ConstraintPairAdmission<object> = (actual, left, right) => {
+  const originalInventory: HpsgSign[] = [...leaves];
+  const current: ConstraintPairAdmission<HpsgChartContext> = (actual, left, right) => {
     expect(actual).toBe(rule);
     expect(published.has(left)).toBe(true);
     expect(published.has(right)).toBe(true);
@@ -97,12 +114,16 @@ function fixture(mode: Rank = "absent", continuation = false, zeroRoles = false,
       for (const sign of input) if (!published.has(sign)) previousGraph.nativeChanged(undefined, sign);
     }
     published = next;
+    // Deliver the original owner and its published changes, not a replacement
+    // array with no relationship to the inventory that issued the rank.
+    if (originalInventory.length !== input.length || originalInventory.some((sign, index) => sign !== input[index]))
+      originalInventory.splice(0, originalInventory.length, ...input);
     const previous = deductions.graph;
     // The optional call lets the unchanged preimage run the same control:
     // it must reconstruct, so the pure-work assertions below distinguish it.
-    const forest = previous?.reopen?.(context, grammar, rules, input, 2, compare, orders,
+    const forest = previous?.reopen?.(context, grammar, rules, originalInventory, 2, compare, orders,
       true, span, undefined, undefined, undefined, current) ? previous
-      : constraintForest(context, grammar, rules, input, 2, compare, orders,
+      : constraintForest(context, grammar, rules, originalInventory, 2, compare, orders,
         true, span, undefined, undefined, undefined, deductions, current);
     deductions.graph = forest;
     return forest;
@@ -112,7 +133,7 @@ function fixture(mode: Rank = "absent", continuation = false, zeroRoles = false,
     forest.selectComplete(sign => result.push(sign), () => false);
     return result;
   }
-  return { state, leaves, born, open, roots, rule };
+  return { state, leaves, born, open, roots, rule, get observedRank() { return observedRank; } };
 }
 
 for (const mode of ["absent", "declined", "ranked"] as const) {
@@ -207,13 +228,19 @@ for (const change of ["append", "withdraw", "replace"] as const) {
 
 it("rechecks actual rank input when a declined strategy becomes available", () => {
   const f = fixture("declined"), first = f.open();
-  expect(f.roots(first).map(amount)).toEqual([3, 12]);
+  const before = f.roots(first);
+  expect(before.map(amount)).toEqual([3, 12]);
+  expect(f.observedRank).toBeUndefined();
   const classified = f.state.classify;
   f.state.features = 1;
   const second = f.open();
-  expect(second).not.toBe(first);
-  expect(f.state.classify).toBeGreaterThan(classified);
-  expect(f.roots(second).map(amount)).toEqual([3, 12]);
+  expect(second).toBe(first);
+  expect(f.observedRank).toBe(1);
+  expect(f.state.classify).toBe(classified);
+  const after = f.roots(second);
+  expect(after.map(sign => [amount(sign), sign.score])).toEqual([[3, 2], [12, 2]]);
+  expect(after[0]).toBe(before[0]);
+  expect(after[1]).toBe(before[1]);
   expect(f.open()).toBe(second);
 });
 
