@@ -16450,6 +16450,11 @@ function groundedSentenceBoundaries(
     // A closed original Event can prove a whole operand even when its
     // nested Material or unresolved Time has no independent scope receipt.
     if (observeOperand && marks.length && !retainPhaseDependencies) {
+      const scopedProcedure = guardedRepeatCourseWithLocalProcedure(context, starts, start, end);
+      if (scopedProcedure) {
+        observeOperand(scopedProcedure, true);
+        continue;
+      }
       const prepared = governedMeasuredActivity(context, starts, start, end) ??
         groundedBoundedCadenceEvent(context, starts, start, end);
       const program = prepared?.synsem.cont.utterance;
@@ -24871,9 +24876,98 @@ function groundedIndependentWarnings(context: HpsgClauseContext, starts: Lexical
   return root;
 }
 
+/** Close the original local Need and Course before a separately authored
+ * Site action can receive their overt conjunction. The signed / modal
+ * Action never supplies the affirmative operand. */
+function guardedRepeatCourseWithLocalProcedure(context: HpsgClauseContext, starts: LexicalBoundaries,
+  start: number, end: number): HpsgSign | undefined {
+  if (!context.clinicalCache.explicitConjunction) return;
+  const opening = selectedImmediateMeasurement(context, starts, start);
+  const boundary = opening && sole(starts[opening.span.end], implicitCoordinationDelimiter);
+  if (!opening || !boundary || boundary.span.end >= end) return;
+  const join = (a: HpsgSign, b: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, a, b);
+  let result: HpsgSign | undefined;
+  for (const { sign: command } of starts[boundary.span.end] ?? []) {
+    const frames = command?.synsem.valence.instructionActions, frame = frames?.[0];
+    if (command?.type !== "instruction-sign" || frames?.length !== 1 || !frame || !affirmativeSequenceRepeat(frame) ||
+        frame.span.start !== command.tokens[0].sourceStart || frame.span.end !== command.tokens[command.tokens.length - 1].sourceEnd ||
+        command.synsem.head.dose || command.synsem.head.schedule || !selectedDirectiveClosure(command).closed) continue;
+    const definition = frameActionDefinition(frame, context.options);
+    const nominal = directRepeatNominal(frame), range = nominal?.span;
+    const position = frame.args[1];
+    if (!acceptsElidedRepeatDose(definition) || frame.args.length !== 2 || !range ||
+        position?.role !== AdviceArgumentRole.Time || position.span?.end !== frame.span.end) continue;
+    const at = exactSourceTokenIndex(context.tokens, "starts", range.start);
+    if (at === undefined) continue;
+    const ownDose = sole(starts[at], s => s.type === "dose-sign" && !!s.synsem.head.dose?.unit &&
+      !s.synsem.head.dose.defaulted && !s.synsem.head.dose.unresolvedAmount &&
+      s.tokens[s.tokens.length - 1].sourceEnd === range.end);
+    if (!ownDose) continue;
+    for (const { sign: predicate } of starts[command.span.end] ?? []) {
+      const condition = predicate?.synsem.valence.instructionCondition;
+      const courseRange = condition?.followingCourse;
+      if (!predicate || !condition?.predicate || !courseRange || condition.alternative ||
+          condition.prnExpression?.kind !== "predicate") continue;
+      const course = sole(starts[predicate.span.end], s => s.type === "schedule-sign" &&
+        s.synsem.valence.temporal?.durations?.length === 1 &&
+        equalStructuredValues(s.synsem.valence.temporal.durations[0].sourceRange, courseRange));
+      if (!course || course.span.end >= end) continue;
+      const marker = sole(starts[course.span.end], s => s.type === "connector-sign" &&
+        s.synsem.cont.coordinationMarker?.coordination === "conjunction" && !s.synsem.cont.coordinationMarker.implicit);
+      if (!marker || marker.span.end >= end) continue;
+      const care = closedLocalProcedurePrefix(context, starts, marker.span.end, end, true);
+      const action = care?.synsem.valence.instructionActions?.[0];
+      const site = care?.synsem.valence.site;
+      if (!care || care.span.end !== end || !action || !site?.actionOwner ||
+          selectedActionOrigin(site.actionOwner) !== selectedActionOrigin(action) ||
+          care.synsem.head.method || care.synsem.valence.prn || !closedProcedure(context, care)) continue;
+      const guarded = join(command, predicate);
+      const finite = guarded && join(guarded, course);
+      if (!finite) continue;
+      const left = joinMarkedProcedure(context, opening, boundary, finite);
+      if (!left) continue;
+      const whole = joinMarkedProcedure(context, left, marker, care);
+      const selected = whole?.synsem.valence.instructionActions;
+      const local = selected?.[1];
+      const need = whole?.synsem.valence.instructionConditionAntecedents;
+      const authored = marker.synsem.cont.coordinationMarker!;
+      const links = whole?.synsem.valence.instructionCoordinations;
+      const final = links?.[links.length - 1];
+      const initial = opening.synsem.valence.instructionActions![0];
+      const amount = local?.args.find(a => a.role === AdviceArgumentRole.Amount);
+      if (!whole || local === undefined || !selected || selected.length !== 3 ||
+          whole.consumedTokenIndices.length !== end - start || whole.warnings?.length || whole.synsem.cont.utterance ||
+          whole.synsem.head.dose !== opening.synsem.head.dose ||
+          !equalStructuredValues(whole.synsem.head.schedule, opening.synsem.head.schedule) ||
+          !selectedActionDescendsFrom(selected[0], initial) || !selectedActionDescendsFrom(local, frame) ||
+          !selectedActionDescendsFrom(selected[2], action) || selected[2].polarity || selected[2].modality ||
+          !equalStructuredValues(selected[2].args, action.args) || !selected[2].args.some(a => a.role === AdviceArgumentRole.Site) ||
+          !equalStructuredValues(amount?.span, range) || amount?.quantity?.value !== ownDose.synsem.head.dose!.value ||
+          amount?.quantity?.unit !== ownDose.synsem.head.dose!.unit || !affirmativeSequenceRepeat(local) ||
+          !equalStructuredValues(local.args.find(a => a.role === AdviceArgumentRole.Time), position) ||
+          !local.args.some(a => a.role === AdviceArgumentRole.Duration && equalStructuredValues(a.span, courseRange) &&
+            a.quantity?.value === course.synsem.head.schedule?.duration && a.quantity?.unit === course.synsem.head.schedule?.durationUnit) ||
+          need?.length !== 1 || need[0].predicate !== condition.predicate || need[0].relation !== condition.relation ||
+          need[0].sourceStart !== condition.sourceStart || need[0].sourceEnd !== condition.sourceEnd ||
+          need[0].frames.length !== 1 || need[0].frames[0] !== local ||
+          !final || final.sourceRange !== authored.sourceRange || final.implicit ||
+          final.coordination !== authored.coordination || final.left !== local || final.right !== selected[2]) continue;
+      if (result && !equalSynsemMeaning(result.synsem, whole.synsem)) return;
+      result ??= whole;
+    }
+  }
+  return result;
+}
+
 function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const warnings = groundedIndependentWarnings(context, starts);
   if (warnings) return warnings;
+  if (context.clinicalCache.explicitConjunction) {
+    const terminal = sole(starts[context.limit - 1], s => s.span.end === context.limit && terminalDelimiter(s));
+    const guardedRepeat = guardedRepeatCourseWithLocalProcedure(context, starts, 0, terminal?.span.start ?? context.limit);
+    const closed = guardedRepeat && (terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, guardedRepeat, terminal) : guardedRepeat);
+    if (closed) return closed;
+  }
   const opaque = groundedOpaqueProhibitionPrograms(context, starts);
   if (opaque) return opaque;
   const dependentCourse = groundedDependentIndicationCourse(context, starts);
@@ -27404,20 +27498,20 @@ function explicitPhaseLinks(context: HpsgClauseContext, starts: LexicalBoundarie
 /** One already authored reference can close an otherwise complete
  * measured head before a separate procedure's local Time is observed. */
 function selectedImmediateMeasurement(context: HpsgClauseContext, starts: LexicalBoundaries,
-  at: number, stop: number) {
+  at: number, stop?: number) {
   const head = sole(starts[at], sign => sign.type === "method-sign" &&
     sign.synsem.valence.instructionActions?.length === 1);
   const owner = head?.synsem.valence.instructionActions?.[0];
   if (!head || !owner || owner.polarity || owner.modality) return;
   const amount = selectedMeasure(starts, at, owner);
-  const time = amount && sole(starts[amount.span.end], sign => sign.span.end === stop &&
+  const time = amount && sole(starts[amount.span.end], sign => (stop === undefined || sign.span.end === stop) &&
     sign.synsem.head.schedule?.when?.length === 1 && sign.synsem.head.schedule.when[0] === EventTiming.Immediate);
   if (!amount || !time) return;
   const measured = registeredNativeDaughter(UNIFY_ADJACENT, context, head, amount);
   const result = measured && registeredNativeDaughter(UNIFY_ADJACENT, context, measured, time);
   if (result && !result.warnings?.length && result.synsem.head.dose === amount.synsem.head.dose &&
       result.synsem.head.schedule?.when?.[0] === EventTiming.Immediate &&
-      result.consumedTokenIndices.length === stop - at && selectedDirectiveClosure(result).closed) return result;
+      result.consumedTokenIndices.length === time.span.end - at && selectedDirectiveClosure(result).closed) return result;
 }
 
 /** Only a proved independent interval separates two measured operands.

@@ -184,3 +184,65 @@ it("keeps the range and interval on a registered procedure with no independent d
     expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(expect.objectContaining({ code: "timing-required" }));
   }
 });
+
+it.each([
+  ["Take 1 tablet now, repeat 2 tablets before breakfast if needed for 2 days and wash hands.",
+    "Take 3 capsules at 22:00."],
+  ["กิน 1 เม็ดทันที, กินซ้ำ 2 เม็ดก่อนอาหารเช้า ถ้าจำเป็น เป็นเวลา 2 วันและล้างมือ.",
+    "รับประทาน 3 แคปซูล เวลา 22:00."]
+])("preserves separate administration after a complete conjoined instruction: %s", (prefix, successor) => {
+  for (const dosage of views(prefix + " " + successor)) {
+    const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+    const first = rows.find(row => row.schedule?.recurrence?.anchors?.includes("IMD"));
+    const separate = rows.find(row => row.schedule?.recurrence?.clocks?.includes("22:00:00"));
+    expect(first?.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(separate?.amounts?.[0].quantity).toMatchObject({ value: 3, unit: "cap" });
+    expect(first?.asNeeded).toBeFalsy();
+    expect(separate?.asNeeded).toBeFalsy();
+    expect(first?.schedule?.recurrence?.courseLength).toBeUndefined();
+    expect(separate?.schedule?.recurrence?.courseLength).toBeUndefined();
+    const graph = first?.syntax?.instructionGraph;
+    expect(graph?.relations?.find(item => item.kind === "if")).toMatchObject({
+      toActionIndex: 0, condition: { conceptId: "needed" }
+    });
+    expect(graph?.actions.map(action => action.predicate.lemma)).toEqual(["repeat", "wash"]);
+    expect(graph?.actions[0].args).toMatchObject([
+      { role: "amount", quantity: { value: 2, unit: "tab" } },
+      { role: "time", relation: "before" },
+      { role: "duration", quantity: { value: 2, unit: "d" } }
+    ]);
+    expect(graph?.actions[1].args[0]).toMatchObject({ role: "site", coding: { code: "85562004" } });
+    expect(graph?.connectorSpans).toMatchObject([{ coordination: "conjunction",
+      actionEndpoints: { leftActionIndex: 0, rightActionIndex: 1 } }]);
+    const due = nextDueDoses(dosage, { ...query, limit: 3,
+      eventClock: { ACM: "07:30", CM: "08:00" }, evaluateCondition: () => true });
+    expect(due).toEqual([immediate, "2027-01-01T22:00:00+00:00", "2027-01-02T22:00:00+00:00"]);
+    expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+  }
+});
+
+it("does not import the repeat's negative polarity to independently authored care", () => {
+  for (const dosage of views(start + "do not repeat before breakfast if needed for 2 days and wash hands")) {
+    const first = importCanonicalCourse(dosage).stages[0].administrations[0];
+    const graph = first.syntax?.instructionGraph;
+    const repeat = graph?.actions.find(action => action.predicate.semanticClass === "repeat");
+    const wash = graph?.actions.find(action => action.predicate.lemma === "wash");
+    expect(repeat?.polarity).toBe("negate");
+    expect(wash).toBeDefined();
+    expect(wash?.polarity).not.toBe("negate");
+    expect(first.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+    expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(1);
+  }
+});
+
+it("does not consume duration from a longer condition to form a treatment course", () => {
+  for (const dosage of views(start + "repeat 2 tablets before breakfast if dizzy for 2 days and wash hands")) {
+    const first = importCanonicalCourse(dosage).stages[0].administrations[0];
+    const graph = first.syntax?.instructionGraph;
+    expect(graph?.relations?.find(item => item.kind === "if")?.condition?.text).toBe("dizzy for 2 days");
+    expect(graph?.actions.find(action => action.predicate.semanticClass === "repeat")?.args
+      .some(argument => argument.role === "duration")).toBe(false);
+    expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+  }
+});
