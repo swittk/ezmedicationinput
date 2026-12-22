@@ -791,7 +791,7 @@ function renderSpatialSiteEnglish(
 /** A reason that already opens with its own preposition keeps that
  * relation: "in pain" is a state ("when in pain"), not a nominal "for" object. */
 function prnReasonLead(reason: string): string {
-  if (/^in\s/i.test(reason)) return "as needed when ";
+  if (/^(in|it|short of|having|feeling|unable)\s/i.test(reason)) return "as needed when ";
   if (/^(with|during|after|before|on|at)\s/i.test(reason)) return "as needed ";
   return "as needed for ";
 }
