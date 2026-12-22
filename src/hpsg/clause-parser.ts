@@ -15018,7 +15018,8 @@ function closedCalendarCoverage(context: HpsgClauseContext, starts: LexicalBound
 function authoredSentenceDelimiters(context: HpsgClauseContext, starts: LexicalBoundaries,
   includeTerminal = false, keepClosedDependents = false,
   includeClosedSequence: boolean | ((previous: HpsgSign | undefined, link: HpsgSign, measured?: AdviceFrame) => boolean) = false,
-  localProcedureLinks?: Set<HpsgSign>, closedPrefix?: (sign: HpsgSign) => boolean
+  localProcedureLinks?: Set<HpsgSign>, closedPrefix?: (sign: HpsgSign) => boolean,
+  localOperandAtBoundary?: (start: number, boundary: number) => boolean
 ): HpsgSign[] | undefined {
   const { limit, tokens } = context, marks: HpsgSign[] = [];
   const stop = includeTerminal ? limit : limit - 1;
@@ -15081,8 +15082,9 @@ function authoredSentenceDelimiters(context: HpsgClauseContext, starts: LexicalB
         }
       }
     }
-    if (!sentence && (!includeClosedSequence || !hardConditionDelimiter(token) ||
-        !row?.some(({ sign }) => sign && implicitSequenceDelimiter(sign)))) continue;
+    if (!sentence && (!hardConditionDelimiter(token) ||
+        !row?.some(({ sign }) => sign && implicitSequenceDelimiter(sign)) ||
+        !includeClosedSequence && !localOperandAtBoundary?.(marks.length ? marks[marks.length - 1].span.end : 0, i))) continue;
     let link: HpsgSign | undefined, dependentEnd: number | undefined;
     for (const { sign } of row ?? []) {
       if (!sign) return;
@@ -15276,10 +15278,12 @@ type IndependentSentenceTrial = { usedBoundAdvice?: true; exteriorPhase?: true }
 function groundedSentenceBoundaries(
   context: HpsgClauseContext, starts: LexicalBoundaries, proveSplitHead: boolean | IndependentSentenceTrial, requireIndependentSupport = false,
   selectedMarks?: readonly HpsgSign[], retainPhaseDependencies = false,
-  observeOperand?: (actual: HpsgSign, ownedResultAdvice?: true) => void
+  observeOperand?: (actual: HpsgSign, ownedLocalScope?: true) => void
 ): number[] | undefined {
   const { limit } = context;
-  const marks = selectedMarks ?? authoredSentenceDelimiters(context, starts, false, requireIndependentSupport);
+  const marks = selectedMarks ?? authoredSentenceDelimiters(context, starts, false, requireIndependentSupport,
+    false, undefined, undefined, observeOperand && !retainPhaseDependencies ? (start, at) =>
+      !!frontedRateEvent(context, starts, start, at) || !!frontedRateEvent(context, starts, at + 1) : undefined);
   if (!marks) return;
   const boundaries: number[] = [];
   for (const mark of marks) boundaries.push(mark.span.start);
@@ -15293,6 +15297,14 @@ function groundedSentenceBoundaries(
       const program = prepared?.synsem.cont.utterance;
       if (prepared && (!program || program.members.length === 1 && !program.pending)) {
         observeOperand(prepared);
+        continue;
+      }
+      const rate = frontedRateEvent(context, starts, start, end);
+      if (rate) {
+        // Utterance retains a scalar through its ordinary local duration
+        // valence. Observe that same daughter, without closing a run-time
+        // allowance or transporting the duration to an exterior member.
+        observeOperand(selectClauseDurationValence(rate, false), true);
         continue;
       }
       const advice = groundedResultActivityProgram(context, starts, start, end);
@@ -21138,16 +21150,16 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
   const procedureChoices = groundedProcedureCadenceChoices(context, starts);
   if (procedureChoices) return procedureChoices;
   const counsel = groundedTimedCounselPrograms(context, starts);
-  let operands: Map<number, HpsgSign | null> | undefined, resultAdvice: Set<HpsgSign> | undefined;
+  let operands: Map<number, HpsgSign | null> | undefined, ownedScopes: Set<HpsgSign> | undefined;
   if (counsel) {
     operands = new Map();
-    resultAdvice = new Set(counsel.groups);
+    ownedScopes = new Set(counsel.groups);
     for (const local of counsel.groups) operands.set(local.span.start, local);
   }
   const boundaries = counsel ? counsel.exterior.map(mark => mark.span.start) :
     groundedSentenceBoundaries(context, starts, true, !context.clinicalCache.explicitPhaseSequence,
-    undefined, false, (actual, ownedResultAdvice) => {
-      if (ownedResultAdvice) (resultAdvice ??= new Set()).add(actual);
+    undefined, false, (actual, ownedLocalScope) => {
+      if (ownedLocalScope) (ownedScopes ??= new Set()).add(actual);
       const previous = (operands ??= new Map()).get(actual.span.start);
       if (previous === undefined || previous && equalSynsemMeaning(previous.synsem, actual.synsem)) operands.set(actual.span.start, actual);
       else operands.set(actual.span.start, null);
@@ -21174,7 +21186,7 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
     const observed = operands?.get(start);
     const observedScope = observed?.synsem.cont.utterance?.members[0]?.synsem ?? observed?.synsem;
     const prepared = observed?.span.end === end &&
-      (resultAdvice?.has(observed) || observedScope?.cont.eventSelections?.some(event => selectedMeasuredActivityMaterial(event) ||
+      (ownedScopes?.has(observed) || observedScope?.cont.eventSelections?.some(event => selectedMeasuredActivityMaterial(event) ||
         event.owner && event.representation === "instruction" && event.daughters.length === 1 &&
         event.daughters[0].unresolved && event.daughters[0].quantity?.bound === "maximum")) ? observed : undefined;
     ownedLocalEvent ||= !!prepared;
@@ -26369,6 +26381,34 @@ function offerScopedPositionConjuncts(context: HpsgClauseContext, starts: Lexica
   }
 }
 
+function frontedRateEvent(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end?: number) {
+  // A governed Event between the predicate and its measured recipient is
+  // not part of the predicate. Feed the selected lexical daughters to the
+  // same original consequent production, which owns scope and rate valence.
+  let picked: HpsgSign | undefined;
+  for (const { sign: guard } of starts[start] ?? []) {
+    if (guard?.type !== "medication-guard-phrase" || end !== undefined && guard.span.end >= end) continue;
+    const event = sole(starts[guard.span.end], s => s.type === "event-complement-phrase" &&
+      !!frontedEventAtComma(s.synsem, context.tokens[s.span.end]));
+    const marker = event && sole(starts[event.span.end], s => s.type === "connector-sign" && implicitCoordinationDelimiter(s));
+    if (!event || !marker) continue;
+    const rate = sole(starts[marker.span.end], s => !!s.synsem.head.method &&
+      s.synsem.head.dose?.clinicalQuantity?.representation === "rate-quantity");
+    if (!rate || end !== undefined && rate.span.end > end) continue;
+    const marked = registeredNativeDaughter(UNIFY_ADJACENT, context, event, marker);
+    const consequent = marked && registeredNativeDaughter(UNIFY_ADJACENT, context, marked, rate);
+    const scoped = consequent && registeredNativeDaughter(UNIFY_ADJACENT, context, guard, consequent);
+    if (!scoped) continue;
+    const last = end !== undefined && sole(starts[scoped.span.end], s => terminalDelimiter(s) && s.span.end === end);
+    const complete = last ? registeredNativeDaughter(UTTERANCE_RULE, context, scoped, last) : scoped;
+    if (!complete || end !== undefined && complete.span.end !== end || complete.warnings?.length ||
+        complete.consumedTokenIndices.length !== complete.span.end - start) continue;
+    if (picked && !equalSynsemMeaning(picked.synsem, complete.synsem)) return;
+    picked = complete;
+  }
+  return picked;
+}
+
 /** A fronted comparison or indication can select an entire measured
  * coordination. Feed the original predicate the original linked group;
  * never copy its condition onto a neighboring row. */
@@ -26385,26 +26425,8 @@ function offerSharedMeasuredIndication(context: HpsgClauseContext, starts: Lexic
   };
   const first = guardsAt(0);
   if (!first.length) return;
-  // A governed Event between the predicate and its measured recipient is
-  // not part of the predicate. Feed the selected lexical daughters to the
-  // same original consequent production, which owns scope and rate valence.
-  for (const guard of first) {
-    const event = sole(starts[guard.span.end], s => s.type === "event-complement-phrase" &&
-      !!frontedEventAtComma(s.synsem, context.tokens[s.span.end]));
-    const marker = event && sole(starts[event.span.end], implicitCoordinationDelimiter);
-    if (!event || !marker) continue;
-    const rate = sole(starts[marker.span.end], s => !!s.synsem.head.method &&
-      s.synsem.head.dose?.clinicalQuantity?.representation === "rate-quantity");
-    if (!rate) continue;
-    const marked = registeredNativeDaughter(UNIFY_ADJACENT, context, event, marker);
-    const consequent = marked && registeredNativeDaughter(UNIFY_ADJACENT, context, marked, rate);
-    const scoped = consequent && registeredNativeDaughter(UNIFY_ADJACENT, context, guard, consequent);
-    if (!scoped) continue;
-    const last = sole(starts[scoped.span.end], s => terminalDelimiter(s) && s.span.end === context.limit);
-    const complete = last ? registeredNativeDaughter(UTTERANCE_RULE, context, scoped, last) : scoped;
-    if (complete?.span.end === context.limit) offer(complete);
-  }
-
+  const rate = frontedRateEvent(context, starts, 0, context.limit);
+  if (rate) offer(rate);
   const marks = authoredSentenceDelimiters(context, starts, true, true) ?? [];
   const scopes: HpsgSign[] = [], edges: (HpsgSign | undefined)[] = [];
   let guards = first, start = 0, m = 0, grounded = true;

@@ -12,7 +12,7 @@ import type { ProcedureMethodInputConstraint, ProcedureAtomConstraint, Procedure
 import type { ProcedureSequenceConstraint, ProcedureSequenceMarkerConstraint } from "./procedure-sequence-domains";
 import { procedureSequenceSource, joinDisjointProcedureSequenceSources, materializeProcedureSequenceSource,
   type ProcedureSequenceSource, type MaterializedProcedureSequence } from "./procedure-sequence-source";
-import { conditionEvidenceSource, recordConditionInput, recordConditionSource } from "./condition-source";
+import { conditionCommandStart, conditionEvidenceSource, recordConditionInput, recordConditionSource } from "./condition-source";
 import { authoredQualifiedMaterialSpan, InstructionOccurrenceIndex, joinDisjointInstructionSources } from "./instruction-occurrences";
 export { instructionOccurrenceSpan, sameInstructionSourceOccurrence } from "./instruction-occurrences";
 import { EvidenceHistory, evidenceHistory, evidenceLength, evidenceAt, routeMembership,
@@ -11841,7 +11841,7 @@ export interface PreselectedInstructionConditionDaughters<
 }
 
 /** A clause-initial predicate and a fronted Event can share a single
- * delimited consequent when they constitute the whole utterance.
+ * delimited consequent when they constitute a complete local command.
  * A postfix guard on an earlier instruction keeps its recipient. A
  * further predicate or alternative requires its own scope construction. */
 function frontedEventConsequent<T extends HpsgConditionInput>(
@@ -11852,17 +11852,18 @@ function frontedEventConsequent<T extends HpsgConditionInput>(
   const marker = cont.coordinationMarker, range = marker?.sourceRange;
   const tokens = context.sourceTokens;
   if (!predicate || predicate.alternative || !predicate.prnReading && !predicate.clinicalGuard ||
-      !tokens || predicate.sourceStart !== tokens[0]?.sourceStart ||
+      !tokens || predicate.sourceStart !== tokens[left.span.start]?.sourceStart ||
+      !conditionCommandStart(left.span.start, true, tokens) ||
       !range || !marker?.implicit || marker.coordination !== "conjunction" ||
       valence.prn || cont.guard || cont.condition || valence.instructionConditionAntecedents?.length ||
       head.method?.headClass !== "administration" || !head.method.sourceRange ||
       head.dose?.clinicalQuantity?.representation !== "rate-quantity" ||
       head.dose.clinicalQuantity.status !== "resolved" || valence.instructionActions?.length !== 1 ||
       valence.temporal?.eventAnchors?.length !== 1 || head.schedule?.when?.length !== 1) return undefined;
-  // Sentence punctuation does not introduce a second argument.
-  for (let index = right.span.end; index < tokens.length; index++) {
-    if (tokens[index].kind !== LexKind.Separator || !/^[.!?]$/u.test(tokens[index].original)) return undefined;
-  }
+  // A complete local predicate can be enclosed by an authored command
+  // boundary. This only licenses the local scalar; a separate command
+  // still needs its own original Method, schedule and an Utterance edge.
+  if (right.span.end < tokens.length && !conditionCommandStart(right.span.end + 1, true, tokens)) return undefined;
   const action = valence.instructionActions[0], event = valence.temporal.eventAnchors[0];
   if (predicate.sourceEnd > event.sourceRange.start || event.sourceRange.end > range.start ||
       range.end > head.method.sourceRange.start || !selectedActionOwnsMethod(action, head.method) ||
