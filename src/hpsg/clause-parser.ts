@@ -167,7 +167,7 @@ import { eventCalendarTargetMatches, indexedAdministrationPair, independentlyPos
   sharedRecipientPosition, coordinatedPreparation, governedMannerOccurrence, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardReadings, guardedMemberDomains, admittedMeasuredMembers, measuredCounselContext, scalarEventAt, crossesProcedureIndication, retainedLocalProcedureIndication, markedAdjunctRule, completeResultActivityAdvice, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
   beginsIndependentDirective, beginsMeasuredConjunct, closedSignedSentenceMember, frontedWarningRecipient, groundedSignedSentences, localTerminalAlternative, signedSentenceQualifier, certifyAuthoredText, postposedAuthoredText, separatedInstructionText, authoredTextEndingAt, implicitSequenceDelimiter,
   selectedDetachedCourse, selectedCourseEventDaughters, markedCourseEventOperand, selectedCourseConditionDaughters, positionedCourseOperand, coursePositionOwner, scopedAdviceAttachment,
-  selectedActivityChoice
+  selectedActivityChoice, scopedMeasuredAdviceSource, countedAdministrationSource, compareCountedWarningAmount, retainsScopedAdviceAttachment
 } from "./utterance";
 
 /** The original native operand retains either its actual Sign or its owned
@@ -18668,7 +18668,10 @@ function groundedStandaloneWithholdingCalendars(context: HpsgClauseContext, star
   const cuts = authoredSentenceDelimiters(context, starts, false, true, false, undefined,
     prefix => ownsOpaqueTimedWarningPrefix(context, starts, prefix, qualified, plan)) ?? [];
   const end = terminal?.span.start ?? context.limit;
-  const groups: HpsgSign[] = [];
+  let groups: HpsgSign[] = [];
+  let exterior = cuts;
+  const advice = new Map<HpsgSign, NonNullable<ReturnType<typeof scopedMeasuredAdviceSource>>>();
+  const recipients = new Map<HpsgSign, NonNullable<ReturnType<typeof countedAdministrationSource>>>();
   let start = 0;
   for (let i = 0; i <= cuts.length; i++) {
     const edge = cuts[i], stop = edge?.span.start ?? end;
@@ -18686,28 +18689,99 @@ function groundedStandaloneWithholdingCalendars(context: HpsgClauseContext, star
         return selected && "qualified" in selected && selected.qualified?.weekdayOnly ? selected : undefined;
       }, cuts[i - 1]);
       const selected = scope && "qualified" in scope.body ? scope.body.qualified : undefined;
-      if (!selected?.weekdayOnly || selected.selected.span.start !== start || selected.selected.span.end !== stop ||
-          selected.selected.consumedTokenIndices.length !== stop - start) return;
-      groups.push(selected.selected);
+      if (selected?.weekdayOnly) {
+        if (selected.selected.span.start !== start || selected.selected.span.end !== stop ||
+            selected.selected.consumedTokenIndices.length !== stop - start) return;
+        const scoped = scopedMeasuredAdviceSource(selected.selected.synsem);
+        if (scoped) advice.set(selected.selected, scoped);
+        groups.push(selected.selected);
+      } else {
+        const host = cuts.length && witnessedStandingHead(context, starts, start, stop);
+        const schedule = host && host.synsem.head.schedule;
+        const receipt = host && schedule && (schedule.timeOfDay?.length || schedule.when?.length) &&
+          countedAdministrationSource(host.synsem);
+        if (!receipt || !host) return;
+        recipients.set(host, receipt);
+        groups.push(host);
+      }
     }
     if (!edge) break;
     start = edge.span.end;
   }
+  if (recipients.size && (!advice.size || groups.length !== advice.size + recipients.size)) return;
   const prior = groundedSignedSentences.get(context);
   const signed = new Map(prior);
-  for (const proof of groups) signed.set(proof.span.start, {
+  for (const proof of groups) if (!recipients.has(proof)) signed.set(proof.span.start, {
     end: proof.tokens[proof.tokens.length - 1].sourceEnd, independentScope: value => value === proof
   });
   groundedSignedSentences.set(context, signed);
   try {
-    const group = joinIndependentOperands(groups.slice(), (left, i, right) => {
-      const marked = registeredNativeDaughter(UTTERANCE_RULE, context, cuts[i - 1], right);
-      return marked && registeredNativeDaughter(UTTERANCE_RULE, context, left, marked);
-    });
-    const root = group && terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, group, terminal) : group;
-    if (root?.span.start === 0 && root.span.end === context.limit &&
-        root.consumedTokenIndices.length === context.limit &&
-        retainsGroundedPrograms(root, groups, cuts, true, terminal)) return root;
+    if (recipients.size) {
+      const occurrences = new Map<HpsgSign, { index: number; host: HpsgSign }[]>();
+      for (let i = 0; i < cuts.length; i++) {
+        const left = groups[i], right = groups[i + 1], warning = advice.has(left) ? left : right, host = warning === left ? right : left;
+        const scope = advice.get(warning), amount = recipients.get(host);
+        if (!scope || !amount) continue;
+        // Do not treat two candidates of different measured roles as one
+        // unique recipient. Unknown or actually compatible targets stay
+        // with the ordinary HPSG selection.
+        if (compareCountedWarningAmount(scope.amount, amount) !== "disjoint") return;
+        const candidates = occurrences.get(warning);
+        if (candidates) candidates.push({ index: i, host });
+        else occurrences.set(warning, [{ index: i, host }]);
+      }
+      const oneUse = new Set<HpsgSign>(), plan = new Map<number, HpsgSign>();
+      let independent = false;
+      for (const warning of advice.keys()) {
+        const candidates = occurrences.get(warning);
+        if (!candidates?.length) return;
+        if (candidates.length !== 1 || oneUse.has(candidates[0].host)) independent = true;
+        oneUse.add(candidates[0].host);
+        plan.set(candidates[0].index, warning);
+      }
+      if (independent) {
+        // Every candidate was definitively disproved. Do not assign a
+        // display owner by left/right proximity when more than one original
+        // incident continuation exists. Only the original independent
+        // sentence receipt can preserve these separate warning members.
+        for (const [warning, scope] of advice) {
+          const stop = warning.tokens[warning.tokens.length - 1].sourceEnd;
+          const from = exactSourceTokenIndex(context.tokens, "starts",
+            warning.synsem.valence.instructionConditionAntecedents![0].targetStart);
+          if (from <= warning.span.start || from >= warning.span.end ||
+              scope.conditionStart !== warning.tokens[0].sourceStart) return;
+          signed.set(warning.span.start, { end: stop, guard: { from, to: warning.span.end },
+            independentlyScoped: true });
+        }
+      } else {
+        const pairs = new Map<number, HpsgSign>();
+        for (const [i, warning] of plan) {
+          const left = groups[i], right = groups[i + 1], host = warning === left ? right : left;
+          const amount = recipients.get(host)!, scope = advice.get(warning)!, marker = cuts[i];
+          const selected = signed.get(warning.span.start);
+          if (!selected || scope.conditionStart !== warning.tokens[0].sourceStart) return;
+          signed.set(warning.span.start, { ...selected, onlyAdviceFor: { source: scope, recipient: amount } });
+          const marked = registeredNativeDaughter(warning === right ? MARKED_ADJUNCT_RULE : UTTERANCE_RULE, context, marker, right);
+          const pair = marked && registeredNativeDaughter(UTTERANCE_RULE, context, left, marked);
+          const result = pair?.synsem.cont.utterance;
+          if (!pair || result?.members.length !== 1 || result.pending || result.links.length ||
+              pair.span.start !== left.span.start || pair.span.end !== right.span.end ||
+              pair.consumedTokenIndices.length !== right.span.end - left.span.start ||
+              !retainsScopedAdviceAttachment(result.members[0].synsem, scope, amount)) return;
+          pairs.set(i, pair);
+        }
+        const retained: HpsgSign[] = [], boundaries: HpsgSign[] = [];
+        for (let i = 0; i < groups.length; i++) {
+          const pair = pairs.get(i);
+          retained.push(pair ?? groups[i]);
+          if (pair) i++;
+          if (cuts[i]) boundaries.push(cuts[i]);
+        }
+        groups = retained;
+        exterior = boundaries;
+      }
+    }
+    return foldGroundedSentencePrograms(context, groups, exterior, true, terminal);
   } finally {
     if (prior) groundedSignedSentences.set(context, prior);
     else groundedSignedSentences.delete(context);
@@ -23429,9 +23503,9 @@ function witnessedGuardedTimedSignedSentence(context: HpsgClauseContext, starts:
     const group = witnessedSignedSentenceHead(context, starts, start, end, proof, cadence, selected);
     if (!group) continue;
     if (fronted) {
-      const day = sole(starts[cadence.span.end], sign => sign.span.end === end &&
-        sign.type === "schedule-sign" && !!sign.synsem.head.schedule?.dayOfWeek?.length &&
-        !sign.synsem.head.schedule?.timeOfDay?.length && !sign.synsem.head.schedule?.when?.length);
+      // The same original calendar daughter can close a naked local
+      // Day or the explicitly governed nominal. Keep its actual range.
+      const day = governedWeekdayOperand(context, starts, cadence.span.end, end, UNIFY_ADJACENT, true);
       if (day && !observe(selected.combine(group, day), cadence, day)) return;
       continue;
     }

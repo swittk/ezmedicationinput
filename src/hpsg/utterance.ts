@@ -2919,17 +2919,30 @@ function closedSignedSentenceRun(body: HpsgUtterance, context: HpsgClauseContext
       !isSentenceBoundaryChar(context.state.input, link.sourceRange.start)) return false;
   for (const member of body.members) {
     if (member.choice) return false;
-    const sign = memberSigns.get(member);
     if (!closedSignedSentenceMember(member.synsem, member.sourceRange, context) &&
-        (!sign || sign.synsem !== member.synsem || !closedScopedSignedAction(sign, context))) return false;
+        !groundedScopedSignedMember(member, context)) return false;
   }
   return body.members.length > 0;
 }
 
+/** A later outer receiver needs the same selected member, not a
+ * scoped-refinement sibling of the same original Action. */
+function groundedScopedSignedMember(member: HpsgUtteranceMember, context: HpsgClauseContext): boolean {
+  const sign = memberSigns.get(member);
+  return !!sign && sign.synsem === member.synsem && closedScopedSignedAction(sign, context);
+}
+
 /** Original local signed daughters closed by the current utterance
  * application. One receipt serves both bare and guarded sentence roles. */
-export const groundedSignedSentences = new WeakMap<HpsgClauseContext,
-  ReadonlyMap<number, { end: number; guard?: { from: number; to: number }; independentScope?: (sign: HpsgSign) => boolean }>>();
+export interface GroundedSignedSentence {
+  readonly end: number;
+  readonly guard?: { from: number; to: number };
+  readonly independentScope?: (sign: HpsgSign) => boolean;
+  readonly onlyAdviceFor?: { source: ScopedMeasuredAdviceSource; recipient: CountedAmountSource };
+  readonly independentlyScoped?: true;
+}
+
+export const groundedSignedSentences = new WeakMap<HpsgClauseContext, ReadonlyMap<number, GroundedSignedSentence>>();
 
 export function signedSentenceQualifier(argument: AdviceArgument): boolean {
   return isCadenceArgument(argument) || argument.role === AdviceArgumentRole.Activity || argument.role === AdviceArgumentRole.Result;
@@ -9295,6 +9308,149 @@ function bindConditionalTargetReferences(
   return selected === actions ? adjunct
     : publishSelectedActionOccurrences(adjunct, adjunct.head.method, selected);
 }
+interface CountedAmountSource {
+  readonly frame: AdviceFrame;
+  readonly argument: AdviceArgument;
+  readonly value: number;
+  readonly unit: string;
+}
+
+function exactCountedAmount(frame: AdviceFrame, argument: AdviceArgument): CountedAmountSource | undefined {
+  const q = argument.quantity;
+  if (!argument.span || !q?.unit || q.value === undefined || q.range || q.comparator ||
+      getDoseUnitSemantics(q.unit)?.kind !== "counted_presentation" ||
+      argument.role !== AdviceArgumentRole.Amount || frame.args.indexOf(argument) < 0) return;
+  return { frame, argument, value: q.value, unit: q.unit };
+}
+
+/** Only the registered positive Method + its selected Amount can be a
+ * counted recipient. A same-valued preparation or sibling is not this
+ * medication; a range/approximation supplies no disjointness proof. */
+export function countedAdministrationSource(synsem: HpsgSynsem): CountedAmountSource | undefined {
+  const { dose, method } = synsem.head;
+  const binding = dose?.actionBinding;
+  if (!dose || !binding || binding.preparation || dose.attachmentClass === "procedure" || dose.defaulted ||
+      dose.range || dose.comparator || dose.clinicalQuantity || dose.unresolvedAmount || dose.divisionCount !== undefined ||
+      !method || method.headClass !== "administration") return;
+  const owner = binding.administration ?? binding.frame;
+  let actual: AdviceFrame | undefined;
+  for (const frame of synsem.valence.instructionActions ?? []) {
+    if (!selectedActionDescendsFrom(frame, owner) || frame.args.indexOf(binding.argument) < 0 ||
+        frame.polarity || frame.modality || !selectedActionOwnsMethod(frame, method)) continue;
+    if (actual && actual !== frame) return;
+    actual = frame;
+  }
+  if (!actual) return;
+  const selected = exactCountedAmount(actual, binding.argument);
+  if (selected && selected.unit === dose.unit && selected.value === dose.value) return selected;
+}
+
+interface ScopedMeasuredAdviceSource {
+  readonly conditionStart: number;
+  readonly amount: CountedAmountSource;
+  readonly target: SelectedCalendarTarget;
+  readonly actions: ReadonlySet<AdviceFrame>;
+}
+
+/** A complete authored guard can own advice and separately name a
+ * medication target. Keep both identities: availability of a displayed
+ * warning does not establish its medication recipient. */
+export function scopedMeasuredAdviceSource(synsem: HpsgSynsem): ScopedMeasuredAdviceSource | undefined {
+  const clinical = pendingConditionalTarget(synsem);
+  const target = clinical?.conditionTarget, span = target?.sourceActionRanges?.[0];
+  const scopes = synsem.cont.scopedAdministrations, facts = synsem.valence.instructionConditionAntecedents;
+  const actions = synsem.valence.instructionActions, held = clinical?.withholding?.frames;
+  const scope = scopes?.[0], condition = scope?.condition, fact = facts?.[0], owner = held?.[0];
+  if (!target?.dose || target.members || target.site || target.quantifier || target.durationBounded ||
+      target.hasUnconsumedSource || target.allocationUnresolved || target.sourceActionRanges?.length !== 1 ||
+      !synsem.cont.scopeClosed || scopes?.length !== 1 || facts?.length !== 1 || !actions?.length || !span ||
+      !condition?.safety || condition.relation !== AdviceRelation.If || !condition.predicateDaughter?.clinicalCondition ||
+      !fact || fact.predicate !== condition.predicate || fact.targetStart !== condition.targetStart ||
+      fact.targetEnd !== condition.targetEnd || fact.frames.length !== actions.length ||
+      condition.frames.length !== actions.length || !scope?.instructions?.length ||
+      held?.length !== 1 || !owner || condition.boundWithholdingActions?.length !== 1 ||
+      condition.boundWithholdingActions[0] !== owner || owner.polarity !== AdvicePolarity.Negate ||
+      owner.modality || owner.span.start !== span.start || owner.span.end !== span.end ||
+      actions.indexOf(owner) < 0) return;
+  const argument = selectedActionDoseArgument(owner);
+  const amount = argument && argument.quantity === target.dose && exactCountedAmount(owner, argument);
+  if (!amount) return;
+  const owned = new Set<AdviceFrame>();
+  for (const row of scope.instructions) {
+    if (row.attachment !== "independent" || !row.frames?.length) return;
+    for (const frame of row.frames) owned.add(frame);
+  }
+  if (owned.size !== actions.length) return;
+  for (let i = 0; i < actions.length; i++) {
+    const action = actions[i];
+    if (action !== condition.frames[i] || action !== fact.frames[i] || !owned.has(action) ||
+        action.polarity !== AdvicePolarity.Negate || action.modality) return;
+  }
+  return { amount, target, actions: owned, conditionStart: condition.sourceStart };
+}
+
+/** Compatibility is not the selection of calendar or clinical scope. The
+ * original recipient construction must still bind those exact daughters. */
+export function compareCountedWarningAmount(warning: CountedAmountSource, recipient: CountedAmountSource):
+  "compatible" | "disjoint" | "unresolved" {
+  return warning.unit !== recipient.unit || warning.frame === recipient.frame ? "unresolved" :
+    warning.value === recipient.value ? "compatible" : "disjoint";
+}
+
+type ScopedWarningDisposition =
+  | { readonly kind: "advice" | "eligible"; readonly source: ScopedMeasuredAdviceSource; readonly recipient: CountedAmountSource }
+  | { readonly kind: "unresolved"; readonly source: ScopedMeasuredAdviceSource };
+
+type AppliedScopedAdvice = {
+  readonly disposition: Extract<ScopedWarningDisposition, { recipient: CountedAmountSource }>;
+  readonly head: HpsgSynsem["head"];
+  readonly clinical: HpsgSynsem["cont"]["clinicalAdjunct"];
+};
+// Utterance realization can replace the outer SYNSEM envelope. Its
+// original scoped Action group is the retained valence, not that envelope.
+const scopedAdviceAttachments = new WeakMap<HpsgSynsem["valence"], AppliedScopedAdvice>();
+
+function appliedScopedAdvice(synsem: HpsgSynsem): AppliedScopedAdvice | undefined {
+  const proof = scopedAdviceAttachments.get(synsem.valence), clinical = synsem.cont.clinicalAdjunct;
+  return proof && synsem.head.dose === proof.head.dose && synsem.head.schedule === proof.head.schedule &&
+    clinical?.condition === proof.clinical?.condition && clinical?.conditionTarget === proof.clinical?.conditionTarget
+    ? proof : undefined;
+}
+
+export function retainsScopedAdviceAttachment(synsem: HpsgSynsem,
+  warning: ScopedMeasuredAdviceSource, recipient: CountedAmountSource): boolean {
+  const proof = appliedScopedAdvice(synsem)?.disposition;
+  return proof?.kind === "advice" && proof.source.target === warning.target && proof.source.amount.frame === warning.amount.frame &&
+    proof.recipient.argument === recipient.argument && proof.recipient.frame === recipient.frame;
+}
+
+function selectedScopedWarningDisposition(head: HpsgSign, adjunct: HpsgSign, context: HpsgClauseContext,
+  side: "left" | "right", targets: readonly SelectedCalendarTarget[] | undefined, inherited: boolean):
+  ScopedWarningDisposition | undefined {
+  const program = adjunct.synsem.cont.clinicalAdjunct?.programBoundary;
+  const token = side === "left" ? adjunct.tokens[0] : head.tokens[0];
+  if (inherited || !program?.implicit || program.kind !== AdviceRelation.Then ||
+      token?.sourceStart !== program.sourceRange.start || token.sourceEnd !== program.sourceRange.end ||
+      !isSentenceBoundaryChar(context.state.input, program.sourceRange.start) ||
+      (side === "left" ? head.span.end !== adjunct.span.start : adjunct.span.end !== head.span.start)) return;
+  const source = scopedMeasuredAdviceSource(adjunct.synsem);
+  if (!source) return;
+  const recipient = countedAdministrationSource(head.synsem);
+  const compatibility = recipient && compareCountedWarningAmount(source.amount, recipient);
+  if (recipient && compatibility === "compatible") return { kind: "eligible", source, recipient };
+  // A selected recipient elsewhere is not revoked by an incompatible
+  // adjacency. Only this unresolved request can become advice-only.
+  const start = exactSourceTokenIndex(context.tokens, "starts", source.conditionStart);
+  const chosen = groundedSignedSentences.get(context)?.get(start)?.onlyAdviceFor;
+  if (recipient && compatibility === "disjoint" && chosen?.source.target === source.target &&
+      chosen.source.amount.frame === source.amount.frame && chosen.recipient.frame === recipient.frame &&
+      chosen.recipient.argument === recipient.argument && (!targets?.length || targets.length === 1 &&
+        targets[0].allocationUnresolved && targets[0].dose === source.target.dose &&
+        targets[0].sourceActionRanges === source.target.sourceActionRanges))
+    return { kind: "advice", source, recipient };
+  return { kind: "unresolved", source };
+}
+
 // A coordinated safety instruction can own its Actions independently of
 // the standing doses. A nonrecipient inherits that advice only. The
 // target daughter still binds a restriction solely to a matched Action.
@@ -9367,7 +9523,7 @@ function guardedMeasuredClockAlternative(adjunct: HpsgSynsem):
  * independently attached warning and its selected condition/source. */
 function conditionalTargetDaughter(
   adjunct: HpsgSynsem, targets: readonly SelectedCalendarTarget[], unresolved: boolean, incompatible = false,
-  inherited = false
+  inherited = false, ownedAdvice?: ScopedMeasuredAdviceSource
 ): HpsgSynsem {
   adjunct = bindConditionalTargetReferences(adjunct, targets);
   const clinical = pendingConditionalTarget(adjunct)!;
@@ -9431,8 +9587,8 @@ function conditionalTargetDaughter(
     }
   }
   const selectAdviceFrame = (frame: AdviceFrame): AdviceFrame | undefined =>
-    selectFrame(frame) ?? (independent.has(selectedActionOrigin(frame))
-      ? withheldOccurrences.current(frame) ?? frame : undefined);
+    selectFrame(frame) ?? (ownedAdvice ? ownedAdvice.actions.has(frame) ? frame : undefined :
+      independent.has(selectedActionOrigin(frame)) ? withheldOccurrences.current(frame) ?? frame : undefined);
   const boundFrames = (values: readonly AdviceFrame[] | undefined, advice = false): AdviceFrame[] | undefined => {
     if (!values) return undefined;
     const frames: AdviceFrame[] = [];
@@ -9704,8 +9860,14 @@ function composeAdjunct(
       !(headSide === "left" ? adjunct : head).synsem.cont.clinicalAdjunct?.programBoundary &&
       hasExplicitSequencePort(adjunct.synsem) && canPlanNativeUnification(context.deps)) return undefined;
 
+  const disposition = conditional && selectedScopedWarningDisposition(head, adjunct, context, headSide, eventTargets, inherited);
+  const advice = disposition?.kind === "advice" ? disposition : undefined;
+  // Project both the scoped row and its eventual condition from one
+  // selection. The clinical publisher cannot reuse the rejected target.
+  if (advice) { eventTargets = []; unresolved = false; }
   let targetDaughter = conditional
-    ? conditionalTargetDaughter(adjunct.synsem, eventTargets ?? [], unresolved, incompatible, inherited) : adjunct.synsem;
+    ? conditionalTargetDaughter(adjunct.synsem, eventTargets ?? [], unresolved, incompatible || !!advice,
+        inherited, advice?.source) : adjunct.synsem;
   const anatomical = conditional ? undefined : anatomicalCalendarTargets(adjunct);
   // A complete authored predicate still owns the shorter dated warning.
   if (headSide === "left" && anatomical && intrinsicConditionCandidatesAt(context, adjunct.span.end).some(sign => {
@@ -9934,6 +10096,10 @@ function composeAdjunct(
     const synsem: HpsgSynsem = Object.assign({}, selected.synsem, {
       cont: Object.assign({}, selected.synsem.cont, { clinicalAdjunct: clinical })
     });
+    if (advice && synsem.head.dose === head.synsem.head.dose && synsem.head.schedule === head.synsem.head.schedule &&
+        clinical.condition === head.synsem.cont.clinicalAdjunct?.condition &&
+        clinical.conditionTarget === head.synsem.cont.clinicalAdjunct?.conditionTarget)
+      scopedAdviceAttachments.set(synsem.valence, { disposition: advice, head: synsem.head, clinical });
     return Object.assign({}, selected, { synsem,
       fs: Object.assign({}, selected.fs, {
         features: Object.assign({}, selected.fs.features, { SYNSEM: synsemFeatureStructure(synsem) })
@@ -18451,8 +18617,10 @@ function join(
     dependents.has(left.span.start) && dependents.has(connector.span.end);
   // Keep the selected warning on its host without inheriting a Dose as
   // an elliptical Event or introducing another dose phase.
+  const signedSource = successorSign && groundedSignedSentences.get(context)?.get(successorSign.span.start);
+  const independentSigned = signedSource?.independentlyScoped && groundedScopedSignedMember(successor, context);
   if (connector && (medication || linkedWarnings) && predecessor === a.members[a.members.length - 1] &&
-      !predecessor.choice && !successor.choice && independentClosedWarningBody(connector, right, context)) {
+      !predecessor.choice && !successor.choice && !independentSigned && independentClosedWarningBody(connector, right, context)) {
     const previous = memberSigns.get(predecessor), warning = memberSigns.get(successor);
     if (previous && warning) {
       const marked = markedClauseAdjunct(connector, warning, undefined, context);
@@ -18483,9 +18651,10 @@ function join(
   const independentWarning = connective.implicit && connective.kind === "independent" && !condition &&
     isSentenceBoundaryChar(context.state.input, connective.sourceRange.start) &&
     (closedSignedSentenceRun(b, context) ||
-      !b.members[0].choice && (b.members[0].synsem.valence.instructionCoordinations?.length ||
-        groundedSignedObject(b.members[0].synsem, context)) &&
-      closedSignedSentenceMember(b.members[0].synsem, b.members[0].sourceRange, context));
+      !b.members[0].choice && (groundedScopedSignedMember(b.members[0], context) ||
+        (b.members[0].synsem.valence.instructionCoordinations?.length ||
+          groundedSignedObject(b.members[0].synsem, context)) &&
+          closedSignedSentenceMember(b.members[0].synsem, b.members[0].sourceRange, context)));
   const independentSource = connective.implicit && connective.kind === "independent" && !condition;
   const independentAdvice = independentSource && closedIndependentScopedAdvice(memberSigns.get(successor)!);
   const eventEllipsis = !closedProcedure && !(procedureInPhase && selectedRelation) &&
@@ -34885,6 +35054,8 @@ export function utteranceCurrentQuery(
   utteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>,
   context: HpsgClauseContext
 ): HpsgCurrentDaughterQuery<UtteranceCurrent> {
+  const scopedAdviceKeys = new WeakMap<AppliedScopedAdvice, number>();
+  let nextAdviceKey = 0;
   const localTimeWitnesses = new WeakMap<AdviceFrame, {
     byStart: Map<number, number>; byEnd: Map<number, number>; course: Map<number, number>; courseAtEnd?: number;
   }>();
@@ -35082,6 +35253,19 @@ export function utteranceCurrentQuery(
       const markedSource = currentMarkedSource(sign);
       if (markedSource) return markedSource;
       const value = sign.synsem.cont.utterance;
+      if (value && !value.pending && value.members.length === 1 && !value.links.length &&
+          !value.members[0].choice && !value.members[0].allowance) {
+        const applied = appliedScopedAdvice(value.members[0].synsem);
+        if (applied) {
+          // This receiver gets the original closed positive Amount and the
+          // attached, nonallocating warning. A standalone signed-target
+          // flag cannot reconstruct that decision from either daughter.
+          let key = scopedAdviceKeys.get(applied);
+          if (key === undefined) scopedAdviceKeys.set(applied, key = nextAdviceKey++);
+          return { stage: "closed-directive-pair", hasAmountSource: true, memberCount: 1,
+            key: "closed-directive-pair:scoped-advice:" + key };
+        }
+      }
       if (value?.pending && value.members.length === 1 && !value.links.length && !value.adjuncts?.length) {
         const member = value.members[0], selected = memberSigns.get(member);
         const connector = connectiveSigns.get(value.pending);
