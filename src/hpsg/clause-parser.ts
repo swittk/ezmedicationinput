@@ -44143,7 +44143,13 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
         right.synsem.cont.eventSelections?.length === 1 && selected?.representation === "schedule" &&
         !selected.coordination && selected.source.start === right.tokens[0]?.sourceStart &&
         selected.source.end === right.tokens[right.tokens.length - 1]?.sourceEnd;
-      let localGroup = localEventTime || right.type === "event-coordination-phrase" &&
+      // A distributed daypart relation ("เช้า เย็น ก่อนอาหาร") is one complete
+      // local Time group; the Amount it follows may be introduced by a per-dose marker.
+      const daypartRelationGroup = right.type === "event-complement-phrase" &&
+        right.synsem.cont.eventSelections?.length === 1 && selected?.kind === "daypart-relation" &&
+        selected.representation === "schedule" && selected.source.start === right.tokens[0]?.sourceStart &&
+        selected.source.end === right.tokens[right.tokens.length - 1]?.sourceEnd;
+      let localGroup = localEventTime || daypartRelationGroup || right.type === "event-coordination-phrase" &&
         right.synsem.cont.eventSelections?.length === 1 &&
         selected?.coordination === "conjunction" && selected.representation === "schedule" &&
         selected.start === right.span.start && selected.end === right.span.end;
@@ -44179,7 +44185,7 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
            (right.synsem.head.schedule?.frequency !== undefined || right.synsem.head.schedule?.period !== undefined ||
             right.synsem.head.schedule?.duration !== undefined)) ||
          right.type === "event-complement-phrase" &&
-           (!!left.synsem.head.schedule ||
+           (!!left.synsem.head.schedule || daypartRelationGroup ||
            localEventTime && !!right.synsem.head.schedule?.when?.length &&
              beginsMeasuredConjunct(context, right.span.end) && measuredActionBeforeEvent(left, selected.source.start) ||
            selected?.representation === "schedule" &&
