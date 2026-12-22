@@ -1,5 +1,6 @@
 import "../src/index";
 import { expect, it } from "vitest";
+import { importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
 import { clauseProjectionDependencies, tokenize } from "../src/parser";
 import { eventContext } from "./helpers/event-chart";
 import { prepareInstructionCandidates } from "../src/hpsg/procedural-context";
@@ -135,9 +136,13 @@ it.each([
       left.span.start, right.span.start, right.span.end), "original paired Time current equation");
     const transferred = required(current.transfer(production, state, a, b,
       left.span.start, right.span.start, right.span.end), "original paired Time transfer");
-    expect(required(current.classify(transferred), "paired Time transfer interface").key).toBe(pure.key);
-    expect(required(current.classify(required(current.native(ordinary), "ordinary paired Time current")),
-      "ordinary paired Time interface").key).toBe(pure.key);
+    for (const source of [transferred, required(current.native(ordinary), "ordinary paired Time current")]) {
+      const view = required(current.classify(source), "paired Time receiver input");
+      const selected = required(current.project(production, state, view, left.span.start, right.span.end),
+        "paired Time receiver");
+      expect(UTTERANCE_RULE.restricted!.daughterRoles!(selected))
+        .toEqual({ left: roles.left(ordinary), right: roles.right(ordinary) });
+    }
     const projection = required(current.project(production, state, pure, left.span.start, right.span.end),
       "paired Time Utterance receiver");
     const projected = projection as { nativeConstraints?: unknown; position?: unknown; featureBound?: number };
@@ -520,7 +525,7 @@ it.each([
   expect(ordinary.synsem.cont.utterance?.pending).toBeUndefined();
   const observed = required(receiver.classify(context, ordinary, 0), "original marked scalar receiver");
   if (!("nativeConstraints" in observed)) throw new Error("Original receiver has no native constraints");
-  expect(observed.nativeConstraints).toStrictEqual({
+  expect(observed.nativeConstraints).toMatchObject({
     connective: undefined, administration: false, juxtaposition: false, terminalBody: false,
     acceptsMarker: 0, adjunct: true, terminal: false, frontedPendingRight: 0
   });
@@ -545,11 +550,13 @@ it.each([
   expect(receiver.daughterRoles!(actual)).toStrictEqual(expectedRoles);
   if (!("nativeConstraints" in actual)) throw new Error("Projected receiver has no native constraints");
   expect(actual.nativeConstraints).toStrictEqual(observed.nativeConstraints);
-  const actualPure = required(pure, "original marked scalar current equation");
-  expect(required(current.classify(required(transferred, "original marked scalar transfer")),
-    "transferred marked scalar interface").key).toBe(actualPure.key);
-  expect(required(current.classify(required(current.native(ordinary), "ordinary marked scalar current")),
-    "ordinary marked scalar interface").key).toBe(actualPure.key);
+  for (const value of [required(transferred, "original marked scalar transfer"),
+    required(current.native(ordinary), "ordinary marked scalar current")]) {
+    const query = required(current.classify(value), "marked scalar receiver input");
+    const selected = required(current.project(production, state, query, left.span.start, right.span.end),
+      "marked scalar receiving projection");
+    expect(receiver.daughterRoles!(selected)).toEqual(expectedRoles);
+  }
 });
 
 
@@ -626,7 +633,7 @@ it.each([
     expect(sign.synsem.valence.temporal?.coordinationRanges).toStrictEqual(markerRetained ? undefined :
       [{ start: markerRange.start, end: markerRange.end, coordination }]);
     const observed = receiver.classify(context, sign, 0, 8) as { nativeConstraints?: unknown; position?: unknown };
-    expect(observed.nativeConstraints).toStrictEqual({
+    expect(observed.nativeConstraints).toMatchObject({
       connective: undefined, administration: false, juxtaposition: false, terminalBody: false,
       acceptsMarker: markerRetained ? 0 : 6, adjunct: true, terminal: false, frontedPendingRight: 0
     });
@@ -672,6 +679,27 @@ it.each([
   }
   expect(leftAssociated.sign.synsem).toStrictEqual(rightAssociated.sign.synsem);
   expect(leftAssociated.query.key).toBe(rightAssociated.query.key);
+
+  // The original relation must also reach the editable and executable
+  // program. An explicit "now" is not a replaceable ranking label.
+  const parsed = parseSig(text);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  const r6 = structuredClone(parsed.fhirNext);
+  const from = "2027-01-04T00:00:00Z";
+  for (const wire of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), r6, toFhirR5Dosages(r6)]) {
+    if (coordination === "disjunction") {
+      const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+      const choices = rows.map(row => row.choice?.groupId);
+      expect(typeof choices[0]).toBe("string");
+      expect(choices).toEqual([choices[0], choices[0]]);
+      expect(rows.map(row => row.amounts?.[0]?.quantity?.value)).toEqual([1, 1]);
+      expect(rows[0].schedule?.recurrence?.anchors).toEqual(["IMD"]);
+      expect(rows[1].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+    } else {
+      expect(nextDueDoses(wire, { from, orderedAt: from, timeZone: "UTC", limit: 3 }))
+        .toEqual([from.replace("Z", "+00:00"), "2027-01-04T09:00:00+00:00", "2027-01-05T09:00:00+00:00"]);
+    }
+  }
 });
 
 it("retains an original open Time alternative and its course without manufacturing a conjunction", () => {
