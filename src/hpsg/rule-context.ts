@@ -1103,9 +1103,11 @@ export function maximumConstituentAt(
   // the medication's occurrence cap; the omitted noun is the administration.
   const barePeriod = !explicitOccurrence && fusedCount === undefined && valueToken?.kind === LexKind.Number &&
     occurrenceToken && MAXIMUM_PERIOD_PREPOSITIONS.has(normalizeTokenLower(occurrenceToken))
-    ? maximumDosePeriodAt(context, cursor + 1) : undefined;
+    ? maximumDosePeriodAt(context, cursor + 1)
+    : !explicitOccurrence && fusedCount === undefined && valueToken?.kind === LexKind.Number && occurrenceToken
+      ? occurrenceCapPeriodAt(context, cursor + 1) : undefined;
   if (valueToken && quantityTokenAvailable(context, cursor) && count !== undefined &&
-      (explicitOccurrence || fusedCount !== undefined || barePeriod && barePeriod.tokens.length > 1)) {
+      (explicitOccurrence || fusedCount !== undefined || barePeriod)) {
     const countTokens = explicitOccurrence ? [valueToken, occurrenceToken] : [valueToken];
     const trailing = countPeriod?.period ?? maximumDosePeriodAt(context, cursor + countTokens.length);
     if (periodFirst && trailing) return;

@@ -21,4 +21,10 @@ describe("a bare maximum count with its own period", () => {
   it("leaves a typed tablet maximum untouched", () => {
     expect(parseSig("Take 1 tablet as needed for pain, max 4 tablets per day").fhir.extension?.length).toBeGreaterThan(0);
   });
+
+  it("accepts a period adverb as the bare count's denominator", () => {
+    const adverb = parseSig("Take 1 tablet as needed for pain, max 4 daily");
+    expect(adverb.meta.leftoverText).toBeUndefined();
+    expect(adverb.longText).toBe(parseSig("Take 1 tablet as needed for pain, max 4 per day").longText);
+  });
 });
