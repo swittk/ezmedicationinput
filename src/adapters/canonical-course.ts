@@ -1344,7 +1344,10 @@ function timingToWire(t: CanonicalTiming | undefined, target: "r5" | "r6"): Fhir
       unresolvedMarkerDuration ? prior?.durationUnit : r.occurrenceDurationUnit;
     // Imported native facts retain the original primitive slots and annotations.
     const dayOfWeek = prior?.dayOfWeek ?? r.dayOfWeek;
-    const when = prior?.when ?? r.anchors;
+    const sourceWhen = prior?.when ?? r.anchors;
+    // An empty internal selection has no JSON repeat.when element. Keep
+    // authored primitive positions (including nulls with metadata) intact.
+    const when = sourceWhen?.length ? sourceWhen : undefined;
     // Both wire writers use the same eligibility rule. A code-derived anchor
     // does not invent repeat.when or displace its supplied exact-offset carrier.
     const offset = canUseCoreTimingOffset(when, r.offset, prior?._when?.some(element => element !== null))
