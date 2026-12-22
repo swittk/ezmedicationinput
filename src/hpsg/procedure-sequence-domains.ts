@@ -3355,10 +3355,25 @@ export function explicitlyLocatedPreparedApplication(context: HpsgClauseContext,
   if (!preparation || !binding || binding.administration || !selectedDirectiveClosure(preparation).closed) return;
   const original = selectedActionOrigin(binding.frame), prepArgument = binding.argument;
   const plan = orderedRightOperands(adjacent, context, "port");
-  let link = marker(preparation.span.end);
+  // The registered material reference is the longer consuming Method.
+  // It stays open until the original measured preparation selects it.
+  const transfer = !lead && !binding.administration
+    ? preparedTransfer(context, starts, leading, undefined, preparation) : undefined;
+  const referenceHead = transfer && sole(starts[transfer.head.span.start], sign => {
+    const method = sign.synsem.head.method, frame = sign.synsem.valence.instructionActions?.[0];
+    const argument = frame?.args[0];
+    return sign.type === "head-complement-phrase" && !sign.warnings?.length &&
+      !!method?.requiresPreparation && !!method.applicationVerb &&
+      !!frame && selectedActionOrigin(frame) === transfer.consumer &&
+      argument?.role === AdviceArgumentRole.Object && !!argument.span &&
+      argument.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
+      !!registeredMedicationMaterialReference(argument);
+  });
+  let link = marker(preparation.span.end) ?? (referenceHead ? transfer?.edge : undefined);
   const support: { action: AdviceFrame; sign: HpsgSign; link: HpsgSign }[] = [];
   let sequel: { link: HpsgSign; body: HpsgSign } | undefined;
   while (link && link.span.end < stop) {
+    if (referenceHead && link === transfer?.edge) break;
     const sign = step(link.span.end);
     if (!sign) break;
     const nextLink = marker(sign.span.end);
@@ -3380,7 +3395,9 @@ export function explicitlyLocatedPreparedApplication(context: HpsgClauseContext,
   }
   if (!link || link.span.end >= stop) return;
   const start = link.span.end;
-  const method = sole(starts[start], sign => sign.type === "method-sign" && !!sign.synsem.head.method?.applicationVerb);
+  const reference = link === transfer?.edge ? referenceHead : undefined;
+  const referenceArgument = reference?.synsem.valence.instructionActions?.[0]?.args[0];
+  const method = reference ?? sole(starts[start], sign => sign.type === "method-sign" && !!sign.synsem.head.method?.applicationVerb);
   const authored = method?.synsem.valence.instructionActions?.[0];
   if (!method || !authored) return;
   const consumer = selectedActionOrigin(authored);
@@ -3394,6 +3411,7 @@ export function explicitlyLocatedPreparedApplication(context: HpsgClauseContext,
   // opaque receptacle that might be disposal. Keep the already licensed
   // explicit alternatives on their own original selection.
   const jointTransfer = ownsLocatedPreparationRoute(context, starts, preparation, original, useHead?.synsem.valence.site);
+  if (reference && !jointTransfer) return;
   const preparedDose = preparation.synsem.head.dose!;
   function locusOf(use: HpsgSign) {
     const locus = selectedSiteOwnerView(use.synsem.valence);
@@ -3415,7 +3433,11 @@ export function explicitlyLocatedPreparedApplication(context: HpsgClauseContext,
     }
     const marked = plan.combine(edge, use);
     let root = marked && plan.combine(left, marked);
-    if (!root && !support.length && (!lead || sequel) && edge.synsem.cont.instructionRelationMarkers![0].implicit &&
+    if (!root && reference && edge === transfer?.edge) {
+      const following = plan.combine(left, edge);
+      root = following && plan.combine(following, use);
+    }
+    if (!root && !support.length && (!lead || sequel) && edge.synsem.cont.instructionRelationMarkers?.[0]?.implicit &&
         original.args.some(argument => argument.role === AdviceArgumentRole.Destination && !!argument.span)) {
       const join = orderedRightOperands(utterance, context, "port").combine;
       const pending = join(edge, use);
@@ -3477,6 +3499,9 @@ export function explicitlyLocatedPreparedApplication(context: HpsgClauseContext,
     if (selectedActionOrigin(prep) !== original || prep.args.indexOf(prepArgument) < 0) return false;
     for (const { action } of support) if (selectedActionOrigin(actions[pos++]) !== action) return false;
     if (selectedActionOrigin(actions[pos]) !== consumer ||
+        referenceArgument && (value.head.method?.doseReference?.argument !== referenceArgument ||
+          !actions[pos].args.some(a => a.role === AdviceArgumentRole.Object &&
+            equalStructuredValues(a.span, referenceArgument.span) && !!registeredMedicationMaterialReference(a))) ||
         calendar && actions[pos].args.indexOf(calendar.selected) < 0 ||
         projected?.held && selectedActionOrigin(actions[pos + 1]) !== projected.held) return false;
     return ownAmount ? !amount.preparation && selectedActionOrigin(amount.frame) === consumer &&
