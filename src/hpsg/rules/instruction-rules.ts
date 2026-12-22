@@ -5,7 +5,7 @@ import { isSelectedProductPurpose, preserveSelectedActionOrigin, selectedActionO
 import { mapIntervalUnit } from "../../timing-period";
 import { recurringEventLabels } from "../../locale-realization";
 import { canPlanNativeUnification } from "../native-unification-context";
-import { affirmativeSequenceRepeat, selectedDirectionalStop, selectDirectEventAnchors, selectEventDaughters } from "../action-scope";
+import { unboundConjunctiveClockPositions, affirmativeSequenceRepeat, selectedDirectionalStop, selectDirectEventAnchors, selectEventDaughters } from "../action-scope";
 import { directActionNominalSign, phaseAdjustmentAt } from "./core-rules";
 import { ingredientUnitPeriod } from "./product-strength";
 import { hasOpenInstructionDirective } from "../action-directives";
@@ -115,7 +115,7 @@ import {
   tokensAvailable,
   startsMedicationGuard
 } from "../rule-context";
-import { HpsgLexicalRule, type HpsgInstructionDirective, type HpsgInstructionFeature, type HpsgNativePhraseRule, type HpsgSign, type HpsgSynsem, type HpsgSelectedScheduleDaughter, lexicalSign } from "../signature";
+import { HpsgLexicalRule, type HpsgInstructionDirective, type HpsgInstructionWithholdingDaughter, type HpsgInstructionFeature, type HpsgNativePhraseRule, type HpsgSign, type HpsgSynsem, type HpsgSelectedScheduleDaughter, lexicalSign } from "../signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "../feature-structure";
 import { calendarDateListRule, CLOCK_WINDOW_HEADS, coordinatedTimedDuration, weekdayNominalAt, pendingClockRange, timeOfDayRule, independentActivityMaximumAt, cadenceNominalEnd, closedCadenceNominalEnd, durationNominalAt, prefixOfSelectedTreatmentIndex, finiteTreatmentPauseAt, isScheduleLead, eventOffsetQuantityAt, semanticActivityWindowAt, openEndedScheduleRule, countAndDurationRule, eventTimingPhraseRule, timingLexicalRule, cadenceFirstFrequencyRule, countFrequencyRule, separatedIntervalRule, compactIntervalRule } from "./timing-rules";
 import { ACTION_DISCOURSE_CONNECTORS, CLOCK_LEAD_TOKENS } from "../lexical-classes";
@@ -427,6 +427,30 @@ function frameTokens(context: HpsgClauseContext, frame: Pick<AdviceFrame, "span"
     if (token.sourceEnd <= end) result.push(token);
   }
   return result;
+}
+
+/** The target records the time at each position separately. Its lexical
+ * Clock daughter may own all those positions in a single conjunction. */
+function selectedWithholdingClockEnd(context: HpsgClauseContext, start: number, frame: AdviceFrame,
+  first: AdviceArgument, withholding: HpsgInstructionWithholdingDaughter): number | undefined {
+  const target = withholding.target, times = target.timeOfDay;
+  if (withholding.requiresNegation || withholding.adviceOnly || target.hasUnconsumedSource ||
+      !target.dose || !target.site || !times || times.length < 2 || first.relation !== AdviceRelation.On ||
+      selectedActionOrigin(withholding.frame) !== selectedActionOrigin(frame)) return;
+  const firstIndex = frame.args.indexOf(first);
+  candidates: for (const clock of CLOCK_COMPLEMENT_RULE.match(context, start)) {
+    const positions = unboundConjunctiveClockPositions(clock.synsem);
+    if (!positions) continue;
+    let n = 0;
+    for (const position of positions) for (const point of position.arguments!) {
+      const own = frame.args[firstIndex + n];
+      if (!own || !point.span || !own.span || own.role !== point.role || own.relation !== point.relation ||
+          own.span.start !== point.span.start || own.span.end !== point.span.end ||
+          own.normalized !== point.normalized || times[n] !== point.normalized) continue candidates;
+      n++;
+    }
+    if (n === times.length) return context.tokens[clock.span.end - 1].sourceEnd;
+  }
 }
 
 /** A withholding instruction that stands alone or after a semicolon and closes the authored
@@ -1896,15 +1920,21 @@ function matchProceduralActionAt(
           if (withholdingDaughters.length && (argument.relation === AdviceRelation.Until ||
               (pendingHour || terminalClock) && (argument.relation === AdviceRelation.On || argument.relation === AdviceRelation.In)))
             temporalStart = nominalStart;
+          const wholeClock = withholdingDaughters.length === 1
+            ? selectedWithholdingClockEnd(context, tokens[temporalStart].index, frame, argument, withholdingDaughters[0])
+            : undefined;
+          // A terminal target already contains the complete local Clock.
+          if (wholeClock !== undefined && wholeClock === frame.span.end) break;
+          const temporalEnd = wholeClock ?? argument.span.end;
           const followingComplement = frame.args.some(candidate => candidate !== argument &&
             (candidate.role !== AdviceArgumentRole.Time || candidate === terminalClock || candidate === pendingHour ||
               candidate.span && withholdingDaughters.some(({ clockWindowRange }) =>
                 clockWindowRange?.start === candidate.span!.start && clockWindowRange.end === candidate.span!.end)) &&
             candidate.span &&
-            argument.span!.end <= candidate.span.start);
+            temporalEnd <= candidate.span.start);
           if (withholdingDaughters.length || followingComplement) {
             let temporal: SelectedScheduleDaughterBuilder | undefined;
-            for (const member of tokens.slice(temporalStart)) if (member.sourceEnd <= argument.span.end)
+            for (const member of tokens.slice(temporalStart)) if (member.sourceEnd <= temporalEnd)
               temporal = appendSelectedScheduleDaughterToken(temporal, member);
             if (temporal) (selectedScheduleDaughters ??= []).push(temporal);
           }
@@ -1912,7 +1942,7 @@ function matchProceduralActionAt(
           // action still owns a later complete local argument, such as Material.
           const temporalSourceStart = tokens[temporalStart].sourceStart;
           tokens = followingComplement
-            ? tokens.filter(token => token.sourceEnd <= temporalSourceStart || token.sourceStart >= argument.span!.end)
+            ? tokens.filter(token => token.sourceEnd <= temporalSourceStart || token.sourceStart >= temporalEnd)
             : tokens.slice(0, temporalStart);
           break;
         }
