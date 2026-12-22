@@ -372,7 +372,7 @@ export function phaseAdjustmentLexicalRule(): HpsgLexicalRule<HpsgClauseContext>
       },
       score: 8 + tokens.length
     });
-    return [head];
+    return [publishLexicalWithholdingDaughters(context, head)];
   });
 }
 
@@ -437,7 +437,7 @@ export function directiveMarkerLexicalRule(): HpsgLexicalRule<HpsgClauseContext>
       const head = method.synsem.head.method?.sourceRange;
       if (!head || head.start !== directive.head.start || head.end !== directive.head.end) continue;
       const selected = combineSigns(prefix, method, context.deps, "hpsg.cx.directive-method");
-      if (selected) signs.push(selected);
+      if (selected) signs.push(publishLexicalWithholdingDaughters(context, selected));
     }
     return signs;
   });
@@ -1283,6 +1283,8 @@ export function productLexicalRule(cacheLookahead = false): HpsgLexicalRule<Hpsg
         })
       );
     }
+    for (let i = 0; i < signs.length; i++)
+      signs[i] = publishLexicalWithholdingDaughters(context, signs[i]);
     if (cacheLookahead) (context.clinicalCache.productLookahead ??= new Map()).set(start, signs);
     return signs;
   });

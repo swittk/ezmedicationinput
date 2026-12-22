@@ -1,3 +1,4 @@
+import { publishLexicalWithholdingDaughters } from "./condition-rules";
 import { selectedSymptomOnset, symptomOnsetLead } from "../symptom-onset-lexicon";
 import { mapIntervalUnit } from "../../timing-period";
 import { conditionInputToken, type HpsgConditionInput } from "../condition-input";
@@ -896,7 +897,7 @@ export function symptomAdjustmentLexicalRule(): HpsgLexicalRule<HpsgClauseContex
       frame.span.start === range.start && frame.span.end === range.end) : undefined;
 
     return [
-      lexicalSign({
+      publishLexicalWithholdingDaughters(context, lexicalSign({
         type: "adjustment-sign",
         rule: "hpsg.lex.symptomAdjustment",
         tokens: body,
@@ -917,7 +918,7 @@ export function symptomAdjustmentLexicalRule(): HpsgLexicalRule<HpsgClauseContex
           cont: { clauseKind: "administration" }
         },
         score: 24 + body.length + (canonical ? 4 : 0)
-      })
+      }))
     ];
   });
 }

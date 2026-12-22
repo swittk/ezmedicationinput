@@ -3111,7 +3111,7 @@ export function isAuthoredActionDiscourseNote(sign: HpsgSign): boolean {
 }
 
 export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
-  return lexicalRule("hpsg.lex.instruction", (context, start) => {
+  function match(context: HpsgClauseContext, start: number): HpsgSign[] {
     const first = context.tokens[start];
     if (!first || context.state.consumed.has(first.index)) {
       return [];
@@ -3299,6 +3299,12 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       registeredAdvice, bodyRelation, boundedTemporalNominal, boundedTemporalOwner,
       licensedBody, unresolvedCircumstance, unresolvedTail
     );
+  }
+  return lexicalRule("hpsg.lex.instruction", (context, start) => {
+    const readings = match(context, start);
+    for (let i = 0; i < readings.length; i++)
+      readings[i] = publishLexicalWithholdingDaughters(context, readings[i]);
+    return readings;
   });
 }
 

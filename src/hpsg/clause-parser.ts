@@ -132,8 +132,7 @@ import {
   calendarExclusionLexicalRule,
   weekdayComplementReferenceLexicalRule,
   containsCalendarExclusionSourceCue,
-  conditionLexicalRule, crossesGuardedAction,
-  publishLexicalWithholdingDaughters
+  conditionLexicalRule, crossesGuardedAction
 } from "./rules/condition-rules";
 import { actionValencesEndingAtHead, actionValencesEndingAtSource, framesStartingAt, prepareInstructionCandidates, terminalPreparedUse } from "./procedural-context";
 import { bareSiteLexicalRule, independentSite, siteLexicalRule } from "./rules/site-rules";
@@ -433,10 +432,8 @@ function withLexicalArguments(
           head = Object.assign({}, head);
           head.dose = dose;
         }
-        if (rule !== METHOD_RULE && rule !== PROCEDURAL_RULE)
-          sign = publishLexicalWithholdingDaughters(context, sign);
-        const synsem = head === original.head ? sign.synsem : { ...sign.synsem, head };
-        if (synsem === sign.synsem) return sign;
+        if (head === original.head) return sign;
+        const synsem = { ...original, head };
         // Lexical constructions may already contain a typed phrase. Rebind
         // its SYNSEM while retaining its daughters; rebuilding it as a bare
         // word would erase the grammatical derivation and headed constraints.
@@ -478,13 +475,12 @@ const CALENDAR_EXCLUSION_RULE = calendarExclusionLexicalRule();
 const WEEKDAY_COMPLEMENT_RULE = weekdayComplementReferenceLexicalRule();
 const BOUND_WEEKDAY_COMPLEMENT_RULE = withLexicalArguments(WEEKDAY_COMPLEMENT_RULE);
 const PROCEDURAL_RULE = proceduralActionLexicalRule();
-const METHOD_RULE = methodLexicalRule();
 const ROUTE_RULE = routeLexicalRule();
 const MEAL_PATTERN_RULE = mealPatternLexicalRule();
 const LEXICAL_RULES = [
   directiveMarkerLexicalRule(),
   phaseAdjustmentLexicalRule(),
-  METHOD_RULE,
+  methodLexicalRule(),
   ROUTE_RULE,
   productLexicalRule(),
   clinicalQuantityLexicalRule(),
