@@ -939,31 +939,30 @@ describe("round 27: partial parallel authored onset", () => {
 
 
 it("round 27: resolves next-day onset against a typed nonzero phase origin", () => {
-  const source = "Take 1 tablet at 22:00 then 2 tablets at 06:00 the next morning then 3 tablets at 07:00 the following morning";
-  const clockStart = source.indexOf("at 22:00");
-  const { plan, states } = observeSelectedRegimen(source, undefined, args => {
-    const schedule = args.synsem.head.schedule;
-    return schedule?.timeOfDay?.length === 1 && schedule.timeOfDay[0] === "22:00:00" &&
-      args.tokens[0].sourceStart >= clockStart &&
-      args.tokens[args.tokens.length - 1].sourceEnd <= clockStart + "at 22:00".length
-      ? { ...schedule, treatmentStartOffsetDays: 4 } : undefined;
-  });
-  expect(states.map(state => state.primaryClause.schedule?.treatmentStartOffsetDays)).toEqual([4, undefined, undefined]);
-  expect(states.slice(1).map(state => state.primaryClause.schedule?.phaseStartReference))
-    .toEqual(["previous-phase-next-day", "previous-phase-next-day"]);
-  expect(states.map(state => state.primaryClause.schedule?.timeOfDay)).toEqual([
-    ["22:00:00"], ["06:00:00"], ["07:00:00"]
-  ]);
-  const course = courseFromAdministrations(states.map((state, index) =>
-    administrationFromClause(state.primaryClause, plan.segments[index].text, index + 1)), source);
-  expect(nextDueDoses(course, { orderedAt: "2026-11-21T00:00:00Z",
-    from: "2026-11-21T00:00:00Z", timeZone: "UTC", limit: 3 })).toEqual([
-    "2026-11-25T22:00:00+00:00", "2026-11-26T06:00:00+00:00", "2026-11-27T07:00:00+00:00"
-  ]);
-  expect(nextDueDoses(course, { orderedAt: "2026-11-21T23:00:00Z",
-    from: "2026-11-21T23:00:00Z", timeZone: "UTC", limit: 3 })).toEqual([
-    "2026-11-26T22:00:00+00:00", "2026-11-27T06:00:00+00:00", "2026-11-28T07:00:00+00:00"
-  ]);
+  const following = "1 tablet at 22:00 then 2 tablets at 06:00 the next morning then 3 tablets at 07:00 the following morning";
+  for (const fixture of [
+    { source: "From day 5 take " + following, early: [25, 26, 27], late: [25, 26, 27] },
+    { source: "Take " + following, early: [21, 22, 23], late: [22, 23, 24] }
+  ]) {
+    const parsed = parsePublicSig(fixture.source), r6 = structuredClone(parsed.fhirNext);
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    const clocks = ["22:00", "06:00", "07:00"];
+    for (const wire of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), r6, toFhirR5Dosages(r6)]) {
+      const amounts = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations)
+        .flatMap(row => row.amounts ?? []).map(amount => amount.quantity?.value);
+      expect(amounts).toEqual([1, 2, 3]);
+      for (const [orderedAt, days] of [
+        ["2026-11-21T00:00:00Z", fixture.early], ["2026-11-21T23:00:00Z", fixture.late]
+      ] as const) {
+        const query = { from: orderedAt, orderedAt, timeZone: "UTC", limit: 6 };
+        expect(nextDueDosesDetailed(wire, query).map(due => [
+          due.time, due.administration.amounts?.[0]?.quantity?.value
+        ])).toEqual(days.map((day, i) => ["2026-11-" + day + "T" + clocks[i] + ":00+00:00", i + 1]));
+        expect(calculateTotalUnits({ ...query, dosage: wire, durationValue: 10, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: 6, unit: "tab" });
+      }
+    }
+  }
 });
 
 
