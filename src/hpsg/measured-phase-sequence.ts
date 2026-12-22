@@ -2297,7 +2297,7 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
         continue;
       }
       if (part.replacement) {
-        const change = closedReplacement(part, adjacent);
+        const change = part === tail && finalEventChange ? finalEventChange : closedReplacement(part, adjacent);
         if (!change) return;
         operands.push(change);
         finalDelimiter = change.span.end === part.end ? undefined : starts[change.span.end]?.find(({ sign }) =>
@@ -2727,9 +2727,18 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
     const meaning = nativeSourceMeaning(left);
     return !("procedure" in meaning ? meaning.procedure.head : meaning.head)?.dose?.actionBinding;
   };
-  let local = !!utterance && !dependent;
+  // The existing replacement rule already binds its selected Time slot,
+  // new Amount and Course. The antecedent still has to win in its own
+  // chart: a lexical daypart alone cannot identify which meal to replace.
+  const finalEventChange = utterance && adjacent && !parallel && !multi && parts.length === 2 &&
+    parts[0].method && parts[0].amount && parts[0].bounds.length && !parts[0].alternatives?.length &&
+    tail.replacement?.synsem.head.schedule?.when?.length === 1 && tail.bounds.length
+    ? closedReplacement(tail, adjacent) : undefined;
+  const localRecipients = !dependent || !!finalEventChange;
+  let local = !!utterance && localRecipients;
   const domain = {
-    rankedPartition: !!opening,
+    rankedPartition: !!opening || !!finalEventChange,
+    localOperandSpans: finalEventChange ? parts : undefined,
     admitsDaughters: courseEnd.length ? Object.assign(admitsCourseDaughters, { native: admitsCourseDaughters }) : undefined,
 
     coversArguments: conflict && ((root: HpsgSign) =>
@@ -2754,12 +2763,13 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
       }
       return true;
     },
-    completeProduct: utterance && !parallel && !dependent && (!multi || openLocalNeeds) ? (inventory: Lexicon, uniqueMaximum: (signs: HpsgSign[]) => HpsgSign | undefined) => {
+    completeProduct: utterance && !parallel && localRecipients && (!multi || openLocalNeeds) ? (inventory: Lexicon, uniqueMaximum: (signs: HpsgSign[]) => HpsgSign | undefined) => {
       local = false;
       const operands: HpsgSign[] = [];
       const fullSources: { sign: HpsgSign; width: number }[] = [];
       for (let i = 0; i < parts.length; i++) {
         const part = parts[i], alternatives: HpsgSign[] = [];
+        if (part.replacement && finalEventChange) alternatives.push(finalEventChange);
         const tail = openLocalNeeds && i === parts.length - 1
           ? starts[part.end - 1]?.find(({sign}) => sign?.span.end === part.end && terminalDelimiter(sign))?.sign : undefined;
         for (const { sign } of inventory[part.start] ?? []) {
@@ -2791,7 +2801,8 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
         if (openLocalNeeds && i < links.length)
           candidates = candidates.filter(sign => admitsSequenceCadence(sign, context));
         const member = uniqueMaximum(candidates);
-        if (!member || (openLocalNeeds ? !member.synsem.cont.utterance ||
+        if (!member || part.replacement && finalEventChange && !equalStructuredValues(member.synsem, finalEventChange.synsem) ||
+            (openLocalNeeds ? !member.synsem.cont.utterance ||
             !ownsNativeLocalNeedPart(part, member.synsem.cont.utterance.members) : !phaseReading(part, member.synsem))) return;
         if (selectedFullSource) fullSources.push({ sign: member, width });
         operands.push(member);
