@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses, parseSig,
   toFhirR5Dosages, type ParseOptions } from "../src";
+import { expectNoMedicationSupply } from "./helpers/expect-no-medication-supply";
 
 const from = "2027-01-01T00:00:00Z", immediate = "2027-01-01T00:00:00+00:00";
 const query = { from, orderedAt: from, timeZone: "UTC", limit: 6, durationValue: 4, durationUnit: FhirPeriodUnit.Day };
@@ -55,7 +56,8 @@ it.each([
       }
     }
     expect(nextDueDoses(dosage, query)).toEqual([]);
-    expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(expect.objectContaining({ code: "missing-dose" }));
+    expect(first.amounts ?? []).toEqual([]);
+    expectNoMedicationSupply(() => calculateTotalUnits({ ...query, dosage }));
   }
 });
 
@@ -190,7 +192,8 @@ it("keeps a provider-defined monitoring count without creating a medication even
       { role: "time", quantity: { value: 1 } }
     ]);
     expect(nextDueDoses(dosage, query)).toEqual([]);
-    expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(expect.objectContaining({ code: "missing-dose" }));
+    expect(row.amounts ?? []).toEqual([]);
+    expectNoMedicationSupply(() => calculateTotalUnits({ ...query, dosage }));
   }
 });
 
