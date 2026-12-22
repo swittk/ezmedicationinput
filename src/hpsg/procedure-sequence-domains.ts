@@ -2447,7 +2447,7 @@ function preparedIngestion(context: HpsgClauseContext, starts: Inventory,
 /** A completed prepared consumer can receive an original marked Calendar
  * exclusion. The Hold is a distinct Action; neither its Day nor its
  * condition may be taken as an unqualified recipient Time. */
-function selectedMarkedWeekdayHold(context: HpsgClauseContext, starts: Inventory, stop: number,
+export function selectedMarkedWeekdayHold(context: HpsgClauseContext, starts: Inventory, stop: number,
   adjacent: HpsgPhraseRule<HpsgClauseContext>) {
   if (!stop || stop >= context.limit - 1) return;
   const edge = sole(starts[stop], sign => terminalDelimiter(sign) && !!sign.synsem.cont.coordinationMarker?.implicit);
@@ -2473,7 +2473,7 @@ function selectedMarkedWeekdayHold(context: HpsgClauseContext, starts: Inventory
   if (marked) return { marked, closing, weekday, owner: selectedActionOrigin(held.frame) };
 }
 
-function applyPreparedWeekdayHold(context: HpsgClauseContext, source: HpsgSign,
+export function applyPreparedWeekdayHold(context: HpsgClauseContext, source: HpsgSign,
   hold: NonNullable<ReturnType<typeof selectedMarkedWeekdayHold>>, utterance: HpsgPhraseRule<HpsgClauseContext>) {
   const join = orderedRightOperands(utterance, context, "ordinal").combine;
   const joined = join(source, hold.marked);

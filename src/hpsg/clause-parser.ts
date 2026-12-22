@@ -47,7 +47,7 @@ import { clinicalMemberInputs, localMeasuredActivity, localPreparedMaterialActiv
 import { signedMemberFactors, selectedActivityDuration, recordInternalAlternativeCourse, conjunctEvent, type ActivityPair, type SignedArgumentSpan } from "./signed-member-factors";
 import { factorNativeOperands, completeClosedNativeProduct, joinIndependentOperands, joinLinkedOperands, type ClosedNativeScope } from "./closed-native-product";
 import { independentNestedProcedureEvent } from "./operand-closure";
-import { procedureSequenceConstraint, procedureSequenceMarkerConstraint, type ProcedureSequenceConstraint, type ProcedureSequenceMarkerConstraint, incidentActivity, coordinatedTime, measuredSupport, selectedActivity, sole, preparedRecipientDomains, preparedApplicationProduct, preparedProcedureProduct, procedureSequenceDomains, scheduledProcedureRoot, serialProcedureCoverage, anchoredSiteCoverage } from "./procedure-sequence-domains";
+import { procedureSequenceConstraint, procedureSequenceMarkerConstraint, type ProcedureSequenceConstraint, type ProcedureSequenceMarkerConstraint, incidentActivity, coordinatedTime, selectedMarkedWeekdayHold, applyPreparedWeekdayHold, measuredSupport, selectedActivity, sole, preparedRecipientDomains, preparedApplicationProduct, preparedProcedureProduct, procedureSequenceDomains, scheduledProcedureRoot, serialProcedureCoverage, anchoredSiteCoverage } from "./procedure-sequence-domains";
 import { referencedContinuationProduct } from "./reference-continuation";
 import { SignedTimeScopeRole, RepeatMarker, RepeatAnchor, RepeatModifier, positionedRepeatAmountUnit, guardedDirectiveDomains, postposedConditionDomains, independentActionConstraint, markedIndependentActionConstraint, implicitThenConstraint, scalarScopeConstraint, signedLocalAdjunctOperand, completeExplicitProhibition, signedClockArgumentOwner, signedLocalCadenceSource, closedSignedSequenceRoles, type MarkedIndependentActionConstraint, independentActionProduction } from "./guarded-directive-domains";
 import { completeSelectedActivityCover, directiveDomains, measuredProcedurePair, selectedDirectiveDomains, selectedSiteRepeat } from "./directive-domains";
@@ -6299,10 +6299,10 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   // The independently selected Amount must reach every Event in
   // every weekday branch. A hold may split a branch into several
   // positions without creating another alternative.
-  function ownsWeekdayChoice(u: NonNullable<HpsgSynsem["cont"]["utterance"]>, from: number): boolean {
+  function ownsWeekdayChoice(u: NonNullable<HpsgSynsem["cont"]["utterance"]>, from: number, ownProcedure = false): boolean {
     if (!choice || !following || !choicePositions?.length) return false;
     const rows = u.members, initial = rows[from], group = initial.choice?.groupId;
-    if (!group || initial.sourceRange.start !== (from || opening ? source : fronted?.span.start)) return false;
+    if (!group || initial.sourceRange.start !== (from || opening || ownProcedure ? source : fronted?.span.start)) return false;
     const branches = new Set<string>();
     let day = -1, held = false;
     let position = 0;
@@ -6313,7 +6313,7 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
           selectedActionOrigin(binding.administration ?? binding.frame) !== owner ||
           b.valence.prn || !b.head.method || !selectedActionOwnsMethod(owner, b.head.method) ||
           !ownsRoute(b) || !ownsTimes(row, row.synsem)) return false;
-      if (!from && !opening) {
+      if (!from && !opening && !ownProcedure) {
         const actions = b.valence.instructionActions, prior = actions?.[0], recipient = actions?.[1];
         if (!prior || !recipient || !untimedProcedureStep(prior) || selectedActionOrigin(prior) !== fronted ||
             b.valence.site?.actionOwner !== prior || selectedActionOrigin(recipient) !== owner ||
@@ -6381,10 +6381,102 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
     link?.synsem.cont.instructionRelationMarkers?.[0].implicit && sameProcedureSite(prefix.prior.origin, procedure) &&
     (!prefix.prior.start || transfer && prefix.before !== undefined);
   const weekdays = opening || paired ? weekdayPartition() : undefined;
+  /** Deliver the original first calendar branch before the same Amount
+   * receives an overt weekday alternative. The original marked Hold,
+   * rather than this proof builder, decides which positions it governs. */
+  function selectedWeekdayProgram(): HpsgSign | undefined {
+    if (!choice || !times?.atomic || !weekdays || !following || !head || !amount || !owner ||
+        times.end !== choice.start || route && !explicit &&
+          (route.span.start < amount.span.start || route.span.end > amount.span.end)) return;
+    const mark = sole(starts[times.end], sign => isCalendarGovernor(sign.synsem.cont.eventSyntax));
+    const timeDay = mark && sole(starts[mark.span.end], sign =>
+      sign.synsem.head.schedule?.dayOfWeek?.length === 1 && sign.synsem.head.schedule.dayOfWeek[0] === choice!.days[0]);
+    const combine = (left: HpsgSign, right: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, left, right);
+    const groupStart = sole(starts[first], sign => sign.type === "event-complement-phrase" &&
+      sign.synsem.cont.eventSelections?.length === 1 && sign.synsem.head.schedule?.when?.length === 1);
+    const group = groupStart && coordinatedTime(context, starts, groupStart, owner, context.tokens[times.end - 1].sourceEnd);
+    const calendar = mark && timeDay && registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, mark, timeDay);
+    const complete = group && calendar && combine(group, calendar);
+    const amountHead = combine(head, amount);
+    const governedHead = amountHead && explicit ? combine(amountHead, explicit) : amountHead;
+    let root = governedHead && complete && combine(governedHead, complete);
+    for (let index = 1; root && index < choice.days.length; index++) {
+      const marker = sole(starts[root.span.end], sign => sign.type === "connector-sign" &&
+        sign.synsem.cont.coordinationMarker?.coordination === "disjunction" &&
+        equalStructuredValues(sign.synsem.cont.coordinationMarker.sourceRange, choice!.links[index - 1]));
+      const day = marker && sole(starts[marker.span.end], sign=>sign.synsem.head.schedule?.dayOfWeek?.length === 1 &&
+        sign.synsem.head.schedule.dayOfWeek[0] === choice!.days[index]);
+      const tail = marker && day && registeredNativeDaughter(UTTERANCE_RULE, context, marker, day);
+      root = tail && registeredNativeDaughter(UTTERANCE_RULE, context, root, tail);
+    }
+    if (!root || root.span.start !== next || root.span.end !== choice.end) return;
+    const hold = selectedMarkedWeekdayHold(context, starts, root.span.end, UNIFY_ADJACENT);
+    if (!hold || hold.owner !== following) return;
+    const result = applyPreparedWeekdayHold(context, root, hold, UTTERANCE_RULE);
+    const program = result?.synsem.cont.utterance;
+    if (result && program && !program.pending && result.span.end === context.limit &&
+        result.consumedTokenIndices.length === context.limit - next && !result.warnings?.length &&
+        ownsWeekdayChoice(program, 0, !!paired)) return result;
+  }
+  function joinIndicatedWeekdaySequence(): HpsgSign | undefined {
+    if (!paired || !prefix || !link || transfer || prefix.selected.length !== 2 ||
+        prefix.prior.start !== 0 || !terminalDelimiter(link)) return;
+    const { prior, final } = prefix;
+    const cadence = final.cadence, need = final.indication;
+    if (!cadence || !need || !need.synsem.valence.prn) return;
+    const physical = sole(starts[prior.start], s => s.type === "instruction-sign" &&
+      s.span.end === prior.end && s.synsem.valence.instructionActions?.length === 1 &&
+      selectedActionOrigin(s.synsem.valence.instructionActions[0]) === prior.origin &&
+      !s.synsem.head.dose && !s.synsem.head.schedule && !s.synsem.valence.prn && selectedDirectiveClosure(s).closed);
+    const marker = sole(starts[prior.end], s => s.type === "connector-sign" &&
+      s.span.end === final.start && s.synsem.cont.instructionRelationMarkers?.length === 1 &&
+      s.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then &&
+      !s.synsem.cont.instructionRelationMarkers[0].implicit);
+    const instruction = sole(starts[final.start], s => s.type === "instruction-sign" &&
+      s.span.end < cadence.span.start && s.synsem.valence.instructionActions?.length === 1 &&
+      selectedActionOrigin(s.synsem.valence.instructionActions[0]) === final.origin &&
+      !s.synsem.head.dose && !s.synsem.head.method && !s.synsem.head.schedule && !s.synsem.valence.prn);
+    if (!physical || !marker || !instruction) return;
+    // Keep the terminal Action's original Site daughter, not just the
+    // coextensive frame with a rendered anatomical argument.
+    const modifier = sole(starts[instruction.span.end], s => s.type === "event-modifier-sign");
+    const site = modifier && sole(starts[modifier.span.end], s => s.type === "site-sign" &&
+      s.span.end === cadence.span.start && !!s.synsem.valence.site?.coding?.code);
+    const nominal = modifier && site && registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, modifier, site);
+    const finalSite = nominal && registeredNativeDaughter(UNIFY_ADJACENT, context, instruction, nominal);
+    const selectedSite = finalSite?.synsem.valence.site;
+    if (!finalSite || !selectedSite?.actionOwner || selectedActionOrigin(selectedSite.actionOwner) !== final.origin ||
+        !selectedDirectiveClosure(finalSite).closed) return;
+    const timed = registeredNativeDaughter(UNIFY_ADJACENT, context, finalSite, cadence);
+    const indicated = timed && registeredNativeDaughter(UNIFY_ADJACENT, context, timed, need);
+    if (!indicated || indicated.synsem.valence.prn !== need.synsem.valence.prn ||
+        !indicated.synsem.head.schedule || indicated.synsem.head.dose) return;
+    const local = joinMarkedProcedure(context, physical, marker, indicated);
+    const actions = local?.synsem.valence.instructionActions, relations = local?.synsem.cont.instructionRelations;
+    if (!local || local.span.end !== end || local.consumedTokenIndices.length !== end || local.warnings?.length ||
+        local.synsem.head.dose || local.synsem.valence.prn !== indicated.synsem.valence.prn ||
+        local.synsem.valence.site !== indicated.synsem.valence.site ||
+        !equalStructuredValues(local.synsem.head.schedule, indicated.synsem.head.schedule) ||
+        actions?.length !== 2 || selectedActionOrigin(actions[0]) !== prior.origin ||
+        selectedActionOrigin(actions[1]) !== final.origin ||
+        relations?.length !== 1 || relations[0].kind !== AdviceRelation.Then || relations[0].implicit) return;
+    const right = selectedWeekdayProgram(), members = right?.synsem.cont.utterance?.members;
+    const marked = right && registeredNativeDaughter(UTTERANCE_RULE, context, link, right);
+    const result = marked && registeredNativeDaughter(UTTERANCE_RULE, context, local, marked);
+    const program = result?.synsem.cont.utterance;
+    if (!result || !program || !members || program.pending || program.members.length !== members.length + 1 ||
+        result.consumedTokenIndices.length !== context.limit || result.warnings?.length ||
+        !equalSynsemMeaning(program.members[0].synsem, local.synsem) ||
+        program.links[0]?.kind !== "independent" || !program.links[0].implicit ||
+        !ownsWeekdayChoice(program, 1) ||
+        members.some((member, i) => !equalSynsemMeaning(program.members[i + 1].synsem, member.synsem))) return;
+    return result;
+  }
   if (opening) {
     if (!weekdays) return;
+    const product = selectedWeekdayProgram();
     return {
-      ...weekdays, rankedPartition: true, unrestricted: () => false,
+      ...weekdays, product, rankedPartition: true, unrestricted: () => false,
       owns(root: HpsgSign): boolean {
         const u = root.synsem.cont.utterance;
         return !!u && !u.pending && !u.mealPattern && ownsWeekdayChoice(u, 0);
@@ -6467,6 +6559,7 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
     return !coordinated || admitsProcedureJoin(left, right);
   };
   return {
+    product: joinIndicatedWeekdaySequence(),
     provisional: supplied ? { signs: [supplied], discard() { supplied = undefined; } } : undefined,
     rankedPartition: !!restriction || !!weekdays,
     compareRoots: fronted ? (a: HpsgSign, b: HpsgSign) =>
@@ -23522,7 +23615,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     const measured = !partial && (indicated?.procedure ||
       (context.clinicalCache.measuredEntrance || opening) && canPlanNativeUnification(context.deps))
       ? independentMeasuredMember(context, starts, indicated, native) : undefined;
-    if (measured?.rankedPartition) return measured;
+    if (measured?.rankedPartition) return measured.product ?? measured;
     if (native) {
       if (!partial && starts[0]?.[0]?.sign?.synsem.head.method) {
         const restricted = measuredProhibitions(context, starts);

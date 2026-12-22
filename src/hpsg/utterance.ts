@@ -53,7 +53,7 @@ import { directPurposeAt, pendingRepeatIndication, prnAt } from "./rules/prn-rul
 import { bareWithholdingAction, generalEventOperandClosed, intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, isGuardMeasurementEndpoint, precedingConditionHead, registeredGuardOwnsScalarLink, SIGN_TRAIT_BITS } from "./constructions";
 import type { HpsgDurationComplement, HpsgActiveConstraint, HpsgCurrentDaughterQuery, HpsgDaughterProjectionInputs, HpsgSourceBoundProof, HpsgNativeRankSource, HpsgDaughterDeduction, HpsgDaughterPorts, HpsgRestrictedProduction } from "./signature";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
-import { avoidanceObject, localMaterialCadenceAction, procedureRecurrence, fillLateralSite, scopedModalAdvice, independentModalAdviceAction, selectedScopedAdviceCadence, scopeInstructionCondition, BoundaryRole, deferredMeasuredWindow, sameScalarTargetDose, statedWindowClocks, warningRepeatAdjuncts } from "./unification";
+import { avoidanceObject, localMaterialCadenceAction, procedureRecurrence, selectsProcedureSiteArgument, fillLateralSite, scopedModalAdvice, independentModalAdviceAction, selectedScopedAdviceCadence, scopeInstructionCondition, BoundaryRole, deferredMeasuredWindow, sameScalarTargetDose, statedWindowClocks, warningRepeatAdjuncts } from "./unification";
 import { repeatAccompaniment, cadenceTimeArgument, isCadenceArgument, isLocalRepeatEvent, modalRepeatCadence } from "./cadence-argument";
 import { measuredModalRepeat, isDirectElapsedRepeat, isElapsedRepeatReference } from "../instruction-concept-terminology";
 import { readDefaultSymptomDefinition } from "../symptom-terminology";
@@ -329,11 +329,46 @@ function independentDirectiveSentence(sign: HpsgSign, context: HpsgClauseContext
   return independentDirectiveStarts.get(context)?.get(sign.span.end + 1)?.predicate === true && sourceClosedProcedure(sign, context);
 }
 
+/** An ordered, undosed procedure may own its trailing cadence and Need.
+ * The original sequence and both selected qualifiers must close before
+ * an independent recipient; neither qualifier belongs to that recipient. */
+export function closedIndicatedProcedureSequence(sign: HpsgSign): boolean {
+  const { head, valence, cont, nonlocal } = sign.synsem;
+  const frames = valence.instructionActions, links = cont.instructionRelations;
+  const recurrence = procedureRecurrence(sign.synsem), need = valence.prn?.sourceRange, site = valence.site;
+  const terminal = frames?.[frames.length - 1];
+  if (sign.type !== "procedure-sequence-phrase" || sign.construction?.kind !== "procedure-sequence" ||
+      head.method || head.dose || head.route || cont.utterance || cont.clinicalAdjunct || cont.guard || cont.condition ||
+      valence.instructionCondition || valence.instructionConditionAntecedents?.length || valence.instructionWithholding?.length ||
+      valence.instructionReferences?.length || valence.instructionCoordinations?.length || nonlocal?.scopeRequirements?.length ||
+      !valence.prn?.enabled || !valence.prn.authoredNeed || !need || !recurrence || !frames?.length || !links?.length ||
+      links.length + 1 !== frames.length || frames[0].span.start !== sign.tokens[0].sourceStart ||
+      !terminal || site?.actionOwner !== terminal || site.attachmentClass !== "procedure" ||
+      site.administrationOwner || site.destination || site.coordination || site.restrictions?.length ||
+      !selectsProcedureSiteArgument(terminal, site) ||
+      terminal.span.end > recurrence.start || recurrence.end > need.start ||
+      need.end !== sign.tokens[sign.tokens.length - 1].sourceEnd || sign.warnings?.length ||
+      sign.consumedTokenIndices.length !== sign.span.end - sign.span.start ||
+      !closed(sign) || !selectedDirectiveClosure(sign).closed) return false;
+  for (let i = 0; i < frames.length; i++) {
+    const frame = frames[i], edge = i ? links[i - 1] : undefined;
+    if (!selectedLexicalActionDefinition(frame)?.procedural || frame.polarity || frame.modality ||
+        frame.force !== AdviceForce.Sequence || selectedActionDoseArgument(frame) ||
+        valence.instructionDirectives?.[i]?.frame !== frame ||
+        edge && (edge.kind !== AdviceRelation.Then || edge.implicit || edge.from.action !== frames[i - 1] ||
+          edge.to.action !== frame || !sameProcedureSite(frames[i - 1], frame) ||
+          frames[i - 1].span.end > edge.sourceRange.start ||
+          edge.sourceRange.end > frame.span.start)) return false;
+  }
+  return true;
+}
+
 function leadingProcedureOperand(sign: HpsgSign, link: HpsgUtterance["pending"], context: HpsgClauseContext): boolean {
   if (!link || link.condition) return false;
   if (link.kind === "independent" && link.implicit &&
       isSentenceBoundaryChar(context.state.input, link.sourceRange.start) &&
-      ownedPreparationClock(sign.synsem) && closedLocalProcedureBody(sign, context)) return true;
+      (ownedPreparationClock(sign.synsem) && closedLocalProcedureBody(sign, context) ||
+       closedIndicatedProcedureSequence(sign))) return true;
   if (closedLiteralInstructionOperand(sign) || link.kind === "independent" && link.implicit &&
       (independentDirectiveSentence(sign, context) || closedIndependentScopedAdvice(sign) || indicatedLimit(sign) ||
        isSentenceBoundaryChar(context.state.input, link.sourceRange.start) && signedSentenceOperand(sign, context))) return true;
@@ -22659,7 +22694,7 @@ function frontedSlots(sign: HpsgSign, guarded: boolean, context: HpsgClauseConte
     slots |= UtteranceRole.BeforeIndependent;
   // A saturated predicate belongs to its original procedural consequent.
   // A new sentence cannot inherit that predicate as a medication indication.
-  if (independentDirectiveSentence(sign, context) ||
+  if (independentDirectiveSentence(sign, context) || closedIndicatedProcedureSequence(sign) ||
       ownedPreparationClock(sign.synsem) && closedLocalProcedureBody(sign, context)) slots |= UtteranceRole.BeforeIndependent;
   if (guarded || independentPreparationWarning(sign)) slots |= UtteranceRole.BeforeConjunction;
   if (completedSequenceWarning(sign, context)) slots |= UtteranceRole.BeforeSequence;

@@ -22,6 +22,7 @@ import { selectedRelativePhaseInterval, singleDurationComplement } from "./durat
 import { mergeSelectedActionReadings, selectedActionOccurrences,
   unannotatedCoordinatedArgument } from "./action-binding";
 import { closedLocalSiteQualifier } from "./operand-closure";
+import { closedIndicatedProcedureSequence } from "./utterance";
 import { exactPointSchedule } from "./schedule-recurrence";
 export { hasEventScheduleAnchor, hasRecurringSchedule, hasRecurringAdministrationSchedule } from "./schedule-recurrence";
 import { equalStructuredValues } from "../stable-structure";
@@ -1072,7 +1073,9 @@ export function projectHpsgSignToState(
     selectedActions.length === 1 && site.actionOwner === selectedActions[0] && closedLocalSiteQualifier(sign)
     ? selectedActions[0] : undefined;
   const procedureOwner = localProcedure ?? scheduledProcedureOwner(sign, selectedActions);
-  const rowSite = site?.attachmentClass !== "procedure" || !!procedureOwner;
+  // The independent ordered procedure has one expressly shared locus.
+  // Project its selected terminal Site without publishing a medication head.
+  const rowSite = site?.attachmentClass !== "procedure" || !!procedureOwner || closedIndicatedProcedureSequence(sign);
   if (site && rowSite) {
     if (site.destination) state.siteLookupRequest = selectedSiteRequest(site.lookupRequest);
     else projectSiteToState(site, state);
