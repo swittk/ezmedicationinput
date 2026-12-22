@@ -16769,11 +16769,42 @@ function adjustmentEventTargets(
   return results;
 }
 
+/** A named adjustment cannot acquire a new daily position merely from
+ * its own target word. If the preceding measured phase explicitly owns
+ * its positions, retain only an actual matching position. A governed
+ * meal or licensed ellipsis was already checked by adjustmentEventTargets. */
+function absentFromSelectedPositions(course: HpsgUtterance, previous: HpsgUtteranceMember,
+  target: HpsgUtteranceMember): boolean {
+  const schedule = target.synsem.head.schedule, when = schedule?.when, times = schedule?.timeOfDay;
+  if ((when?.length ?? 0) + (times?.length ?? 0) !== 1) return false;
+  let specified = false;
+  for (const member of course.members) {
+    if (member.phase !== previous.phase) continue;
+    const s = member.synsem, prior = s.head.schedule;
+    if (!s.head.dose?.unit || !prior?.when?.length && !prior?.timeOfDay?.length) return false;
+    const temporal = s.valence.temporal;
+    for (const event of prior.when ?? []) {
+      if (!temporal?.eventAnchors?.some(a => a.event === event && a.selectedScope === "administration") &&
+          !s.cont.eventSelections?.some(e => e.representation === "schedule" &&
+            e.timing?.anchors?.some(a => a.event === event))) return false;
+      specified = true;
+      if (when?.[0] === event && s.head.dose.unit === target.synsem.head.dose?.unit) return false;
+    }
+    for (const clock of prior.timeOfDay ?? []) {
+      if (!temporal?.clocks?.some(d => d.selectedScope === "administration" && d.values.indexOf(clock) >= 0))
+        return false;
+      specified = true;
+      if (times?.[0] === clock && s.head.dose.unit === target.synsem.head.dose?.unit) return false;
+    }
+  }
+  return specified;
+}
+
 function applyJoinRegimenAdjustment(
   a: HpsgUtterance, predecessor: HpsgUtteranceMember, leftMembers: HpsgUtteranceMember[],
   rightMembers: HpsgUtteranceMember[], operation: NonNullable<HpsgSynsem["cont"]["regimenAdjustment"]>,
   phaseOffset: number, context: HpsgClauseContext
-): { members: HpsgUtteranceMember[]; named: boolean; ends?: number[] } {
+): { members: HpsgUtteranceMember[]; named: boolean; ends?: number[] } | undefined {
   let ends: number[] | undefined;
   let replacementWhen: readonly EventTiming[] | undefined;
   const nextRight: HpsgUtteranceMember[] = [];
@@ -16799,6 +16830,16 @@ function applyJoinRegimenAdjustment(
       }
     }
     const targets = operation === "replace-target" ? adjustmentEventTargets(a, predecessor, selected, context) : undefined;
+    if (operation === "replace-target" && !targets && a.members.length === 1 && !a.links.length &&
+        !a.adjuncts?.length && !predecessor.choice && predecessor.sourceRange.start === context.tokens[0].sourceStart &&
+        absentFromSelectedPositions(a, predecessor, selected)) {
+      // Missing a named target is negative evidence. A partial antecedent
+      // cannot exclude an earlier independent prescription or a still-open
+      // scope. Only the source-complete initial measured operand can do so.
+      const source = memberSigns.get(predecessor)!;
+      if (source.span.start === 0 && source.consumedTokenIndices.length === source.span.end &&
+          source.tokens[source.tokens.length - 1].sourceEnd === predecessor.sourceRange.end) return;
+    }
     if (i === 0 && targets?.length) replacementWhen = targets[0].synsem.head.schedule?.when;
     if (targets && targets.length > 1) ends ??= nextRight.map((_, index) => index);
     for (const target of targets ?? [selected])
@@ -18734,6 +18775,7 @@ function join(
   let named = false, ends: number[] | undefined;
   if (operation) {
     const result = applyJoinRegimenAdjustment(a, predecessor, editLeft(), rightMembers, operation, phaseOffset, context);
+    if (!result) return;
     rightMembers = result.members;
     named = result.named;
     ends = result.ends;

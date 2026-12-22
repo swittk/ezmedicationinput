@@ -950,6 +950,9 @@ function groundsCoordinatedDaughters(sign: HpsgSign, other: HpsgSign): boolean {
 
 function openSelection(sign: HpsgSign): boolean {
   const { head, valence, cont } = sign.synsem;
+  // Only an actual preceding phase discharges a targeted replacement.
+  // A terminal delimiter can close its local Amount/Course, not that target.
+  if (cont.regimenAdjustment === "replace-target") return true;
   // A procedure plus its overt trailing relation is a daughter waiting
   // for the second endpoint, not a longer completed clinical fragment.
   // Implicit sentence delimiters can still terminate the first member.
