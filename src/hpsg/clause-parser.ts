@@ -162,7 +162,7 @@ import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/a
 import { eventCalendarTargetMatches, indexedAdministrationPair, independentlyPositionedMeasuredPair, continuedMeasureSource, localWeekdayReference, displacedEventConflict, closedPositionNeeds,
   completeLocalUtterance, indicatedAdministrationHead, postposedLimitObservation, closedScopedInstruction, terminalInstructionBody, independentInstructionOperand, regimenAdjustmentObservation, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner, refinesClosedScheduleEvidence,
   independentWarningAdvice, ownedPreparationClock, sourceClosedProcedure, independentWarnings, independentWarningRecipient, selectedTimeDaughter, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
-  sharedRecipientPosition, coordinatedPreparation, governedMannerOccurrence, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardReadings, guardedMemberDomains, admittedMeasuredMembers, scalarEventAt, crossesProcedureIndication, retainedLocalProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
+  sharedRecipientPosition, coordinatedPreparation, governedMannerOccurrence, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardReadings, guardedMemberDomains, admittedMeasuredMembers, scalarEventAt, crossesProcedureIndication, retainedLocalProcedureIndication, markedAdjunctRule, completeResultActivityAdvice, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
   beginsIndependentDirective, beginsMeasuredConjunct, closedSignedSentenceMember, frontedWarningRecipient, groundedSignedSentences, localTerminalAlternative, signedSentenceQualifier, certifyAuthoredText, postposedAuthoredText, separatedInstructionText, authoredTextEndingAt, implicitSequenceDelimiter,
   selectedDetachedCourse, selectedCourseEventDaughters, markedCourseEventOperand, selectedCourseConditionDaughters, positionedCourseOperand, coursePositionOwner, scopedAdviceAttachment,
 } from "./utterance";
@@ -14747,7 +14747,7 @@ type IndependentSentenceTrial = { usedBoundAdvice?: true; exteriorPhase?: true }
 function groundedSentenceBoundaries(
   context: HpsgClauseContext, starts: LexicalBoundaries, proveSplitHead: boolean | IndependentSentenceTrial, requireIndependentSupport = false,
   selectedMarks?: readonly HpsgSign[], retainPhaseDependencies = false,
-  observeOperand?: (actual: HpsgSign) => void
+  observeOperand?: (actual: HpsgSign, ownedResultAdvice?: true) => void
 ): number[] | undefined {
   const { limit } = context;
   const marks = selectedMarks ?? authoredSentenceDelimiters(context, starts, false, requireIndependentSupport);
@@ -14764,6 +14764,11 @@ function groundedSentenceBoundaries(
       const program = prepared?.synsem.cont.utterance;
       if (prepared && (!program || program.members.length === 1 && !program.pending)) {
         observeOperand(prepared);
+        continue;
+      }
+      const advice = groundedResultActivityProgram(context, starts, start, end);
+      if (advice) {
+        observeOperand(advice, true);
         continue;
       }
     }
@@ -17559,6 +17564,42 @@ function independentlyOwnedApplication(sign: HpsgSign): boolean {
     selectedDirectiveClosure(sign).closed;
 }
 
+/** A measured cadence and its marked, undosed Result/Activity advice
+ * may serve as one complete operand of the ordinary sentence fold. */
+function groundedResultActivityProgram(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number) {
+  const method = sole(starts[start], sign => sign.type === "method-sign");
+  const frame = method?.synsem.valence.instructionActions?.[0];
+  const amount = frame && selectedMeasure(starts, start, frame);
+  if (!method || !frame || !amount || frame.args.length !== 1) return;
+  const cadence = sole(starts[amount.span.end], sign => sign.type === "schedule-sign" &&
+    sign.span.end + 2 < end && completeCadence(sign, starts));
+  const delimiter = cadence && sole(starts[cadence.span.end], terminalDelimiter);
+  if (!cadence || !delimiter || delimiter.span.end !== cadence.span.end + 1) return;
+  const tail = end === context.limit && sole(starts[end - 1], sign => sign.span.end === end && terminalDelimiter(sign));
+  const stop = tail ? tail.span.start : end;
+  const candidates = starts[delimiter.span.end];
+  const advice = sole(candidates, sign => sign.span.end === stop && sign.type === "instruction-sign" &&
+    sign.synsem.valence.instructionActions?.length === 1 &&
+    completeResultActivityAdvice(sign, sign.synsem.valence.instructionActions[0]));
+  if (!advice) return;
+  const measured = witnessedSentenceAmount(context, method, amount, selectedActionOrigin(frame), false);
+  const standing = measured && registeredNativeDaughter(UNIFY_ADJACENT, context, measured, cadence);
+  if (!standing?.synsem.head.dose || !standing.synsem.head.schedule ||
+      standing.synsem.valence.prn || standing.synsem.cont.clinicalAdjunct) return;
+  const marked = registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, delimiter, advice);
+  const complete = marked && registeredNativeDaughter(UTTERANCE_RULE, context, standing, marked);
+  const joined = complete && tail ? registeredNativeDaughter(UTTERANCE_RULE, context, complete, tail) : complete;
+  const body = joined?.synsem.cont.utterance, actions = joined?.synsem.valence.instructionActions;
+  if (!joined || joined.span.end !== end || joined.consumedTokenIndices.length !== end - start ||
+      !body || body.pending || body.members.length !== 1 || body.links.length || body.adjuncts?.length ||
+      joined.synsem.head.dose !== standing.synsem.head.dose ||
+      !equalStructuredValues(joined.synsem.head.route, standing.synsem.head.route) ||
+      !equalStructuredValues(joined.synsem.head.schedule, standing.synsem.head.schedule) ||
+      !selectedDirectiveClosure(joined).closed || actions?.length !== 2 || selectedActionOrigin(actions[0]) !== selectedActionOrigin(frame) ||
+      selectedActionOrigin(actions[1]) !== selectedActionOrigin(advice.synsem.valence.instructionActions![0])) return;
+  return joined;
+}
+
 function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const clockRestrictions = groundedClockRestrictions(context, starts);
   if (clockRestrictions) return clockRestrictions;
@@ -17568,9 +17609,10 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
   if (headedTime) return headedTime;
   const replacements = resolvedReplacementPrograms(context, starts);
   if (replacements) return replacements;
-  let operands: Map<number, HpsgSign | null> | undefined;
+  let operands: Map<number, HpsgSign | null> | undefined, resultAdvice: Set<HpsgSign> | undefined;
   const boundaries = groundedSentenceBoundaries(context, starts, true, !context.clinicalCache.explicitPhaseSequence,
-    undefined, false, actual => {
+    undefined, false, (actual, ownedResultAdvice) => {
+      if (ownedResultAdvice) (resultAdvice ??= new Set()).add(actual);
       const previous = (operands ??= new Map()).get(actual.span.start);
       if (previous === undefined || previous && equalSynsemMeaning(previous.synsem, actual.synsem)) operands.set(actual.span.start, actual);
       else operands.set(actual.span.start, null);
@@ -17597,9 +17639,9 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
     const observed = operands?.get(start);
     const observedScope = observed?.synsem.cont.utterance?.members[0]?.synsem ?? observed?.synsem;
     const prepared = observed?.span.end === end &&
-      observedScope?.cont.eventSelections?.some(event => selectedMeasuredActivityMaterial(event) ||
+      (resultAdvice?.has(observed) || observedScope?.cont.eventSelections?.some(event => selectedMeasuredActivityMaterial(event) ||
         event.owner && event.representation === "instruction" && event.daughters.length === 1 &&
-        event.daughters[0].unresolved && event.daughters[0].quantity?.bound === "maximum") ? observed : undefined;
+        event.daughters[0].unresolved && event.daughters[0].quantity?.bound === "maximum")) ? observed : undefined;
     ownedLocalEvent ||= !!prepared;
     let local = prepared ?? measuredPhaseDomains({ ...context, limit: end }, starts, UTTERANCE_RULE, UNIFY_ADJACENT, start)?.product;
     if (!local && boundaries && !context.clinicalCache.explicitPhaseSequence) local = groundedMeasuredLimit(context, starts, start, end);
@@ -17670,7 +17712,7 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
   });
   if (joined && ownedLocalEvent) {
     // Admit only the original independent join for these closed singleton
-    // programs. Their actual Event, medication Amount, cadence and exact
+    // programs. Their actual Arguments, medication Amount, cadence and exact
     // authored boundary must survive the same ordinary Utterance fold.
     const program = joined.synsem.cont.utterance;
     if (!program || program.pending || program.members.length !== groups.length ||

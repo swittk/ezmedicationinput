@@ -6224,9 +6224,10 @@ const RESULT_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     }
     return { args };
   }
-  const part = parts[resultIndex];
-  return { args: parsedArgs(retainResultGovernor(
-    internalArgument(key(part), part.sourceText ?? part.original, options))) };
+  const part = parts[resultIndex], result = retainResultGovernor(
+    internalArgument(key(part), part.sourceText ?? part.original, options));
+  if (result && !result.span) result.span = rangeFor(parts, resultIndex, resultIndex + 1, c.offset);
+  return { args: parsedArgs(result) };
 };
 const SITE_ARGUMENT_PARSER: ActionArgumentParser = (c) => ({
   args: parsedArgs(argumentFromParts(
@@ -9207,7 +9208,8 @@ function governedNominalOwnsHead(
  * already marks them as a governed finite predicate. */
 function governedResultOwnsHead(
   frame: AdviceFrame, parts: Lexeme[], argumentStart: number, start: number, end: number,
-  prefix: ReturnType<typeof prefixedActionAt> | undefined, input: string, options?: ParseOptions, objectResult?: boolean
+  prefix: ReturnType<typeof prefixedActionAt> | undefined, input: string, options?: ParseOptions,
+  objectResult?: boolean, formationResult?: boolean
 ): boolean {
   if (prefix && !((prefix.modality === AdviceModality.Can || prefix.modality === AdviceModality.Could) &&
       actionDirectiveLicenseAt(parts, prefix.actionIndex) === false)) return false;
@@ -9218,25 +9220,27 @@ function governedResultOwnsHead(
     if (objectResult && !prefix && !result.relation &&
         result.span.start <= parts[start].sourceStart && result.span.end === parts[end - 1].sourceEnd &&
         hasAdviceArgumentFacts(result)) return true;
-    if (result.relation !== AdviceRelation.Until) continue;
-    if (result.span.start <= parts[start].sourceStart && parts[end - 1].sourceEnd <= result.span.end) return true;
-    // The second governor can select a registered Activity whose entire
-    // nominal also spells an imperative. Require both adjacent daughters
-    // to cover the valence. A direct Site or Material needs its own owner.
-    if (prefix || start < argumentStart + 3 || frame.args.length !== 2 ||
+    const until = result.relation === AdviceRelation.Until;
+    if (until && result.span.start <= parts[start].sourceStart && parts[end - 1].sourceEnd <= result.span.end) return true;
+    if (!until && !(formationResult && !result.relation && hasAdviceArgumentFacts(result))) continue;
+    // An independently governed Activity follows the complete Result.
+    // The earlier Manner or nominal does not invalidate those two daughters.
+    const first = partIndexForAbsoluteSourceStart(parts, result.span.start, 0);
+    if (prefix || first === undefined || start < first + 2 ||
         ACTION_COORDINATION_CONNECTORS.has(key(parts[start - 2])) ||
-        result.span.start !== parts[argumentStart + 1].sourceStart) continue;
-    const bounds = semanticArgumentBounds(parts, argumentStart + 1, start - 1);
+        until && (first <= argumentStart || actionArgumentRelation(key(parts[first - 1])) !== AdviceRelation.Until)) continue;
+    const bounds = semanticArgumentBounds(parts, first, start - 1);
     if (bounds.endExclusive <= bounds.start || result.span.end !== parts[bounds.endExclusive - 1].sourceEnd) continue;
     const event = frame.args.find(argument => argument.role === AdviceArgumentRole.Activity);
     if (event?.conceptId &&
         (event.relation === AdviceRelation.Before || event.relation === AdviceRelation.After) &&
         actionArgumentRelation(key(parts[start - 1])) === event.relation &&
         event.span?.start === parts[start].sourceStart && event.span.end === parts[end - 1].sourceEnd &&
-        event.span.end === frame.span.end) {
-      // A single registered nominal can include the second governor. Its
-      // own role takes precedence over the two separate nominal readings.
-      const first = argumentStart + 1;
+        event.span.end === frame.span.end &&
+        frame.args.every(argument => argument === result || argument === event ||
+          argument.span && argument.span.end <= result.span!.start ||
+          !argument.span && argument.role === AdviceArgumentRole.Manner)) {
+      // A caller-declared whole nominal still wins over the two daughters.
       return !resolveMedicationInstructionConcept(sourceFor(parts, first, end, input), options) &&
         !resolveMedicationInstructionConcept(canonicalTokenRange(parts, first, end), options);
     }
@@ -9849,6 +9853,7 @@ export function instructionActionLexicalCandidates(
     // procedure cannot absorb a separate medication maximum as an Object.
     const governingRelation = !measured && start > 0 ? actionArgumentRelation(key(parts[start - 1])) : undefined;
     let activityRelationStart: number | undefined;
+    let resultRelationStart: number | undefined;
     let purpose: ReturnType<typeof timedActivityNominalAt>;
     let measuredProductNominal: ReturnType<typeof buildActionFrame>;
     let accompanimentRelationStart: number | undefined;
@@ -10908,15 +10913,23 @@ export function instructionActionLexicalCandidates(
         // Reuse the same head's actual governed argument construction. MIX
         // retains its nominal alternative; a direct Object/accompaniment or
         // Until Result keeps its selected extent. Independent heads remain.
+        const additionalResultActivity = definition.procedural &&
+          !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate && !primaryAmount?.unit &&
+          (resultRelationStart !== undefined || definition.argumentParser === "result") &&
+          !nextHead.prefix && nextHead.argumentStart === end &&
+          activityRelationStart === index - 1 &&
+          (actionArgumentRelation(key(parts[index - 1])) === AdviceRelation.Before ||
+           actionArgumentRelation(key(parts[index - 1])) === AdviceRelation.After);
         if (leadingCoordination === "unknown" &&
-            (definition.argumentParserConfig?.objectResult || definition.argumentParser === "mix-substance" ||
+            (additionalResultActivity ||
+             (definition.argumentParserConfig?.objectResult || definition.argumentParser === "mix-substance" ||
              accompanimentRelationStart !== undefined &&
                (!definition.argumentParser || definition.argumentParser === "default" ||
                 definition.argumentParser === "site-relation" ||
                 definition.argumentParser === "amount-duration") ||
              activityRelationStart !== undefined &&
                actionArgumentRelation(key(parts[activityRelationStart])) === AdviceRelation.Until) &&
-            canOwnDirective(index, argumentStart, end, definition)) {
+            canOwnDirective(index, argumentStart, end, definition))) {
           // A selected state can end at a coordinator introducing an
           // independent command. Require the complete local argument and
           // keep a registered longer complement intact.
@@ -10995,7 +11008,8 @@ export function instructionActionLexicalCandidates(
             if (localResult) break;
             const owned = ownsObjectHead ||
               governedResultOwnsHead(complete.frame, parts, argumentStart,
-                other.start, other.argumentStart, other.prefix, sourceText, options, definition.argumentParserConfig?.objectResult) ||
+                other.start, other.argumentStart, other.prefix, sourceText, options,
+                definition.argumentParserConfig?.objectResult, definition.argumentParser === "result") ||
               (definition.argumentParser === "mix-substance" || accompanimentRelationStart !== undefined) &&
                 governedNominalOwnsHead(complete.frame, definition, parts,
                   other.start, other.argumentStart, sourceText, options, Boolean(other.prefix));
@@ -11224,6 +11238,7 @@ export function instructionActionLexicalCandidates(
         }
       }
       if (relationHasSemanticClass(argumentRelation, "temporal")) activityRelationStart = index;
+      if (argumentRelation === AdviceRelation.Until) resultRelationStart = index;
       if (relationHasSemanticClass(argumentRelation, "accompaniment") ||
           relationHasGrammarFeature(argumentRelation, "accompanimentComplement"))
         accompanimentRelationStart = index;

@@ -2512,6 +2512,29 @@ function locallyOwnedScopedAdvice(sign: HpsgSign): boolean {
   return true;
 }
 
+/** A complete lexical Result and Event are carried as procedure advice,
+ * never as a new unscheduled administration or an open Activity. */
+export function completeResultActivityAdvice(sign: HpsgSign, action: AdviceFrame): boolean {
+  const directive = sign.synsem.valence.instructionDirectives?.[0], definition = selectedLexicalActionDefinition(action);
+  if (!directive || directive.frame !== action || directive.dependent || directive.activityForm === "nonfinite" ||
+      sign.synsem.valence.instructionDirectives?.length !== 1 || !definition?.procedural || action.args.length < 2) return false;
+  const activity = action.args[action.args.length - 1], result = action.args[action.args.length - 2];
+  if (result.role !== AdviceArgumentRole.Result || !result.span || result.span.start < directive.head.end ||
+      result.span.end <= result.span.start || result.quantity || result.medicationReferenceI18n ||
+      !(result.relation === AdviceRelation.Until ||
+        !result.relation && definition.argumentParser === "result" && hasAdviceArgumentFacts(result)) ||
+      activity.role !== AdviceArgumentRole.Activity || !activity.conceptId || !activity.span ||
+      !(activity.relation === AdviceRelation.Before || activity.relation === AdviceRelation.After) ||
+      result.span.end >= activity.span.start || activity.span.end !== action.span.end ||
+      activity.quantity || activity.medicationReferenceI18n || activity.administrationSiteReference) return false;
+  for (let i = 0; i < action.args.length - 2; i++) {
+    const earlier = action.args[i];
+    if (earlier.role !== AdviceArgumentRole.Manner || !hasAdviceArgumentFacts(earlier) ||
+        earlier.span && earlier.span.end > result.span.start) return false;
+  }
+  return true;
+}
+
 /** A non-dosing follow-up or complete local instruction stays on its own
  * Action when attached as advice to an existing medication. */
 function closedRecipientAdvice(sign: HpsgSign, offset = 0, slot = AdjunctSlot.Independent, context?: HpsgClauseContext): boolean {
@@ -2534,7 +2557,10 @@ function closedRecipientAdvice(sign: HpsgSign, offset = 0, slot = AdjunctSlot.In
   return action.force === AdviceForce.Sequence && !action.polarity && !action.modality &&
     ((slot === AdjunctSlot.Independent || slot === AdjunctSlot.ImplicitSequence && context &&
        localAdjunctStarts.get(context)?.has(sign.span.start) && !measuredObjectDuration(action)) &&
-      isFollowUpAction(action) || selectedMaterialAdvice(sign.synsem, action, context?.options)) &&
+      isFollowUpAction(action) || selectedMaterialAdvice(sign.synsem, action, context?.options) ||
+      // Intrinsic Result valence already owns this whole-advice port.
+      slot === AdjunctSlot.Independent && selectedLexicalActionDefinition(action)?.argumentParser !== "result" &&
+      completeResultActivityAdvice(sign, action)) &&
     action.span.start === sign.tokens[offset]?.sourceStart &&
     action.span.end === sign.tokens[sign.tokens.length - 1]?.sourceEnd &&
     selectedDirectiveClosure(sign).closed;
