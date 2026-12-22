@@ -2654,6 +2654,7 @@ function scopedInstruction(
   // local Event view stays in that scope; publishing it again as another
   // instruction would detach those arguments from their selected guard.
   let localRows: Set<HpsgInstructionFeature> | undefined;
+  let localEventOwners: Set<AdviceFrame> | undefined;
   let timedRows: Set<HpsgInstructionFeature> | undefined;
   for (const event of target.cont.eventSelections ?? []) {
     if (newScope && event.instruction && !event.instruction.coding && !event.instruction.i18n &&
@@ -2664,8 +2665,10 @@ function scopedInstruction(
     if (!row || row.coding || row.i18n || !event.owner) continue;
     const owner = occurrences.current(event.owner);
     if (owner && ownedFrames.has(owner) &&
-        event.arguments?.every(argument => owner.args.indexOf(argument) >= 0))
+        event.arguments?.every(argument => owner.args.indexOf(argument) >= 0)) {
       (localRows ??= new Set()).add(row);
+      (localEventOwners ??= new Set()).add(owner);
+    }
   }
   const opaqueRows = new Set<HpsgInstructionFeature>();
   let independentOpaque = false;
@@ -2721,10 +2724,11 @@ function scopedInstruction(
     if (localRows?.has(instruction) || timedRows?.has(instruction)) continue;
     const frame = instruction.frames?.length === 1 ? instruction.frames[0] : undefined;
     const current = frame && occurrences.current(frame);
-    // The conditioned Action and its complete authored warning are distinct
-    // carriers. Retain the original warning, not a newly prefixed condition
-    // row, when the exact bound occurrence owns the entire target wording.
-    if (bound && frame && current && bound.indexOf(current) >= 0 &&
+    // Only the accepted original local Event can require its complete
+    // earlier warning view to survive alongside the refined Action. A
+    // plain current Hold/Skip or a nested guarded scope still owns the
+    // full conditioned wording through the ordinary scope row below.
+    if (bound && frame && current && frame !== current && localEventOwners?.has(current) && bound.indexOf(current) >= 0 &&
         current.span.start === condition.targetStart && current.span.end === condition.targetEnd &&
         frame.span.start === current.span.start && frame.span.end === current.span.end &&
         instruction.attachment === undefined && instruction.evidence === undefined && !instruction.coding && !instruction.i18n &&
