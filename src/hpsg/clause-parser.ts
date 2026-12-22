@@ -28572,9 +28572,9 @@ function groundedStandingConditionalFollowUp(context: HpsgClauseContext, starts:
   return terminal && picked ? registeredNativeDaughter(UTTERANCE_RULE, context, picked, terminal) : picked;
 }
 
-/** An Immediate closes its measured head. A second overt administration
- * with its own elapsed point can take a local guard on either side. */
-function guardedElapsedSuccessor(context: HpsgClauseContext, starts: LexicalBoundaries) {
+/** An Immediate closes its measured head. The second overt administration
+ * first selects its own elapsed point, then its local Need or occurrence. */
+function qualifiedElapsedSuccessor(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const opening = starts[0]?.[0]?.sign;
   if (opening?.type !== "method-sign") return;
   const amount = starts[opening.span.end]?.[0]?.sign;
@@ -28595,7 +28595,16 @@ function guardedElapsedSuccessor(context: HpsgClauseContext, starts: LexicalBoun
   if (!first) return;
   const guard = (sign: HpsgSign) => sign.type === "prn-sign" && !!sign.synsem.valence.prn?.enabled ||
     sign.type === "medication-guard-phrase" && !!sign.synsem.valence.instructionCondition?.predicate;
-  const start = now.span.end;
+  const link = selectedProcedureLink(starts, now.span.end, end);
+  const authored = link?.synsem.cont.instructionRelationMarkers?.[0];
+  const edge = authored && !authored.implicit ? link : undefined;
+  const occurrence = (sign: HpsgSign) => {
+    const schedule = sign.synsem.head.schedule, source = schedule?.sourceRanges;
+    return sign.type === "schedule-sign" && schedule?.count === 1 && source?.length === 1 &&
+      source[0].start === sign.tokens[0].sourceStart && source[0].end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
+      onlyPresentFields(schedule, ["count", "sourceRanges"]);
+  };
+  const start = edge?.span.end ?? now.span.end;
   let at = start;
   for (const { sign } of starts[start] ?? []) {
     if (!sign || !guard(sign) || starts[sign.span.end]?.[0]?.sign?.type !== "method-sign") continue;
@@ -28603,7 +28612,12 @@ function guardedElapsedSuccessor(context: HpsgClauseContext, starts: LexicalBoun
     at = sign.span.end;
   }
   const second = measured(at);
-  if (!second) return;
+  const affirmative = (sign: HpsgSign) => {
+    const action = sign.synsem.valence.instructionActions?.[0];
+    return sign.type === "method-sign" && sign.synsem.head.method?.headClass === "administration" &&
+      !!action && !action.polarity && !action.modality;
+  };
+  if (!second || edge && (!affirmative(first.head) || !affirmative(second.head))) return;
   const point = sole(starts[second.dose.span.end], sign => sign.type === "schedule-sign" &&
     !!sign.synsem.valence.relativeInterval && sign.synsem.head.schedule?.administrationOffsetMinutes !== undefined);
   if (!point || (at !== start ? point.span.end !== end : point.span.end >= end)) return;
@@ -28613,18 +28627,29 @@ function guardedElapsedSuccessor(context: HpsgClauseContext, starts: LexicalBoun
   let next: HpsgSign | undefined;
   const fronted = at !== start;
   for (const { sign } of starts[fronted ? start : point.span.end] ?? []) {
-    if (!sign || sign.span.end !== (fronted ? at : end) || !guard(sign)) continue;
+    if (!sign || sign.span.end !== (fronted ? at : end)) continue;
+    const count = !fronted && !!edge && occurrence(sign);
+    if (!count && !guard(sign)) continue;
     const selected = fronted ? registeredNativeDaughter(UNIFY_ADJACENT, context, sign, timed) :
       registeredNativeDaughter(UNIFY_ADJACENT, context, timed, sign);
-    if (!selected) continue;
+    if (!selected || count && selected.synsem.head.schedule?.count !== 1) continue;
     if (next) return;
     next = selected;
   }
   if (!next) return;
   const initial = registeredNativeDaughter(UNIFY_ADJACENT, context, first.head, first.dose);
   const prior = initial && registeredNativeDaughter(UNIFY_ADJACENT, context, initial, now);
-  const root = prior && registeredNativeDaughter(UTTERANCE_RULE, context, prior, next);
-  const members = root?.synsem.cont.utterance?.members;
+  const marked = edge ? registeredNativeDaughter(UTTERANCE_RULE, context, edge, next) : next;
+  const root = prior && marked && registeredNativeDaughter(UTTERANCE_RULE, context, prior, marked);
+  const joined = root?.synsem.cont.utterance, members = joined?.members;
+  if (edge && (!root || !closedRoot(root, end) || root.warnings?.length ||
+      !joined || joined.pending || joined.links.length !== 1 || joined.links[0].kind !== "sequence" ||
+      joined.links[0].sourceRange !== authored?.sourceRange || !joined.links[0].phaseBoundary ||
+      joined.links[0].implicit || joined.links[0].from !== 0 || joined.links[0].to !== 1 ||
+      !equalStructuredValues(members?.[0]?.synsem.head.schedule, prior?.synsem.head.schedule) ||
+      !equalStructuredValues(members?.[1]?.synsem.head.schedule, next.synsem.head.schedule) ||
+      members?.[0]?.synsem.valence.prn !== prior?.synsem.valence.prn ||
+      members?.[1]?.synsem.valence.prn !== next.synsem.valence.prn)) return;
   if (root && members?.length === 2 && members[0].synsem.head.dose === first.dose.synsem.head.dose &&
       members[1].synsem.head.dose === second.dose.synsem.head.dose &&
       members[1].synsem.valence.relativeInterval === point.synsem.valence.relativeInterval)
@@ -34219,7 +34244,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (localGuard) return localGuard;
       const sharedGuard = offerSharedMeasuredIndication(context, starts, offer);
       if (sharedGuard) return sharedGuard;
-      const pair = procedureCadenceBeforeDose(context, starts) ?? guardedElapsedSuccessor(context, starts);
+      const pair = procedureCadenceBeforeDose(context, starts) ?? qualifiedElapsedSuccessor(context, starts);
       if (pair) return pair;
       const signedNeed = groundedSignedNeedBound(context, starts);
       if (signedNeed) return signedNeed;

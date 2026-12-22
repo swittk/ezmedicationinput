@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calculateTotalUnits, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
+import { calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
 
 const start = "2026-10-21T01:00:00+00:00";
 const query = { from: "2026-10-21T01:00:00Z", orderedAt: "2026-10-21T01:00:00Z",
@@ -9,7 +9,7 @@ function freshViews(text: string) {
   const parsed = parseSig(text);
   expect(parsed.meta.leftoverText ?? "").toBe("");
   return [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
-    JSON.parse(JSON.stringify(parsed.fhirNext))];
+    JSON.parse(JSON.stringify(parsed.fhirNext)), JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhirNext)))];
 }
 
 describe("the selected elapsed dependency owns its independently measured successor", () => {
@@ -32,6 +32,32 @@ describe("the selected elapsed dependency owns its independently measured succes
       expect(successor.delayMinutes).toBe(delay);
       expect(nextDueDoses(view, query)).toEqual([start, "2026-10-21T" + clock + ":00+00:00"]);
       if (unit === "tab") expect(calculateTotalUnits({ dosage: view, ...query }).totalUnits).toBe(3);
+    }
+  });
+  it.each([
+    ["as needed", true, "as needed"],
+    ["for pain", true, "pain"],
+    ["once", false, "once"]
+  ] as const)("keeps a postposed %s on the independently measured elapsed successor", (tail, optional, wording) => {
+    for (const view of freshViews("Take 2 tablets immediately, then take 1 tablet after 1 hour " + tail)) {
+      const course = importCanonicalCourse(view);
+      expect(course.stages).toHaveLength(2);
+      const [first, successor] = course.stages.map(stage => stage.administrations[0]);
+      expect(first.amounts?.[0]?.quantity).toMatchObject({ value: 2, unit: "tab" });
+      expect(first.asNeeded).not.toBe(true);
+      expect(first.delayMinutes).toBeUndefined();
+      expect(successor.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(successor.delayMinutes).toBe(60);
+      expect(successor.schedule?.recurrence?.count).toBe(optional ? undefined : 1);
+      expect(Boolean(successor.asNeeded)).toBe(optional);
+      if (optional) {
+        expect(formatSig(view, "long", { locale: "en", realizationMode: "normalized" })).toContain(wording);
+        expect(nextDueDoses(view, query)).toEqual([start]);
+        expect(() => calculateTotalUnits({ dosage: view, ...query })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+      } else {
+        expect(nextDueDoses(view, query)).toEqual([start, "2026-10-21T02:00:00+00:00"]);
+        expect(calculateTotalUnits({ dosage: view, ...query }).totalUnits).toBe(3);
+      }
     }
   });
 });
