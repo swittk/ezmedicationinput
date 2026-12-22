@@ -22874,6 +22874,80 @@ function groundedLocatedProcedureSequel(context: HpsgClauseContext, starts: Lexi
   return terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, root, terminal) : root;
 }
 
+/** Preserve the original removal and local rotation around one
+ * selected, independently cadenced replacement application. */
+function groundedReplacementApplicationCare(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const terminal = sole(starts[context.limit - 1], sign => sign.span.end === context.limit && terminalDelimiter(sign));
+  const end = terminal?.span.start ?? context.limit;
+  const opening = sole(starts[0], sign => {
+    const { head, valence } = sign.synsem, actions = valence.instructionActions, frame = actions?.[0], object = frame?.args[0];
+    return sign.type === "instruction-sign" && sign.span.end + 3 < end && !head.dose && !head.method && !head.schedule &&
+      actions?.length === 1 && frame?.predicate.lemma === "remove" && frame.force === AdviceForce.Sequence &&
+      !frame.modality && !frame.polarity && frame.args.length === 1 && object?.role === AdviceArgumentRole.Object &&
+      !object.quantity && object.span?.end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
+      selectedDirectiveClosure(sign).closed;
+  });
+  if (!opening) return;
+  const edge = (at: number) => alignedSequenceLink(starts, at) ?? sole(starts[at], implicitSequenceDelimiter);
+  const first = edge(opening.span.end);
+  if (!first || first.span.end >= end) return;
+  const method = sole(starts[first.span.end], sign => sign.type === "method-sign" &&
+    !!sign.synsem.head.method?.applicationVerb && sign.synsem.valence.instructionActions?.length === 1);
+  const owner = method?.synsem.valence.instructionActions?.[0], object = owner?.args[0];
+  if (!method || !owner || owner.polarity || owner.modality || owner.args.length !== 2 ||
+      object?.role !== AdviceArgumentRole.Object || !!object.quantity || !object.span ||
+      owner.args[1].role !== AdviceArgumentRole.Site || !owner.args[1].span) return;
+  const nominal = sole(starts[method.span.end], sign => {
+    const route = sign.synsem.head.route;
+    return sign.type === "phrase-sign" && route?.productFormKey === "patch" &&
+      equalStructuredValues(route.sourceRange, object.span);
+  });
+  if (!nominal) return;
+  const join = (a: HpsgSign, b: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, a, b);
+  const source = join(method, nominal), origin = selectedActionOrigin(owner);
+  if (!source || source.synsem.head.dose || source.synsem.head.route?.productFormKey !== "patch") return;
+  const site = sole(starts[source.span.end], sign => sign.type === "site-sign" && sign.span.end < end &&
+    !!sign.synsem.valence.site && !sign.synsem.valence.site.coordination && selectsProcedureSiteArgument(owner, sign.synsem.valence.site));
+  const time = site && sole(starts[site.span.end], sign => sign.type === "schedule-sign" && sign.span.end < end &&
+    !!sign.synsem.head.schedule?.frequency && completeCadence(sign, starts));
+  const last = time && edge(time.span.end);
+  if (!site || !time || !last || last.span.end >= end) return;
+  const rotate = sole(starts[last.span.end], sign => {
+    const { head, valence } = sign.synsem, actions = valence.instructionActions, a = actions?.[0];
+    return sign.type === "instruction-sign" && sign.span.end === end && !head.dose && !head.method && !head.schedule &&
+      actions?.length === 1 && a?.predicate.semanticClass === "administration_pattern" && a.force === AdviceForce.Sequence &&
+      !a.polarity && !a.modality && a.args.length === 1 && !!a.args[0].administrationSiteReference &&
+      !a.args[0].quantity && a.args[0].span?.end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
+      selectedDirectiveClosure(sign).closed;
+  });
+  if (!rotate) return;
+  const located = join(source, site), middle = located && join(located, time);
+  const apply = middle?.synsem.valence.instructionActions?.[0], target = middle?.synsem.valence.site;
+  if (!located || !middle || !apply || middle.synsem.head.dose || middle.synsem.head.route?.productFormKey !== "patch" ||
+      !equalStructuredValues(middle.synsem.head.schedule, time.synsem.head.schedule) ||
+      selectedActionOrigin(apply) !== origin || !target?.actionOwner || selectedActionOrigin(target.actionOwner) !== origin ||
+      !selectedDirectiveClosure(middle).closed) return;
+  const marked = join(last, rotate), withCadence = marked && join(time, marked);
+  const care = withCadence && join(located, withCadence);
+  const prefix = join(opening, first);
+  const whole = prefix && care && join(prefix, care);
+  const actions = whole?.synsem.valence.instructionActions, relations = whole?.synsem.cont.instructionRelations;
+  const initial = opening.synsem.valence.instructionActions![0], final = rotate.synsem.valence.instructionActions![0];
+  if (!whole || whole.span.end !== end || whole.consumedTokenIndices.length !== end || whole.warnings?.length ||
+      whole.synsem.cont.utterance || whole.synsem.valence.prn || whole.synsem.valence.instructionConditionAntecedents?.length ||
+      !equalStructuredValues(whole.synsem.head, middle.synsem.head) ||
+      !equalStructuredValues(whole.synsem.valence.site, target) || actions?.length !== 3 ||
+      !equalStructuredValues(actions[0], initial) || !equalStructuredValues(actions[1], apply) ||
+      !equalStructuredValues(actions[2], final) || relations?.length !== 2) return;
+  for (let i = 0; i < 2; i++) {
+    const relation = relations[i], marker = (i ? last : first).synsem.cont.instructionRelationMarkers![0];
+    if (relation.kind !== AdviceRelation.Then || relation.implicit !== marker.implicit || relation.sourceRange !== marker.sourceRange ||
+        !relation.from.action || selectedActionOrigin(relation.from.action) !== selectedActionOrigin(actions[i]) ||
+        !relation.to.action || selectedActionOrigin(relation.to.action) !== selectedActionOrigin(actions[i + 1])) return;
+  }
+  return terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, whole, terminal) : whole;
+}
+
 function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const orderedMeal = groundedOrderedSignedMealProgram(context, starts);
   if (orderedMeal) return orderedMeal;
@@ -22893,6 +22967,8 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
   if (materialEffect) return materialEffect;
   const locatedSequel = groundedLocatedProcedureSequel(context, starts);
   if (locatedSequel) return locatedSequel;
+  const replacementCare = groundedReplacementApplicationCare(context, starts);
+  if (replacementCare) return replacementCare;
   const alternative = groundedHardMarkedMeasuredAlternatives(context, starts);
   if (alternative) return alternative;
   const bounded = groundedBoundedWithholding(context, starts);
