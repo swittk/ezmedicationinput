@@ -22639,6 +22639,71 @@ function groundedPrnFollowUpChoice(context: HpsgClauseContext, starts: LexicalBo
   return selected;
 }
 
+/** A measured procedural Amount and its physical Duration can be
+ * fully selected before separately fronted counsel. Preserve its actual
+ * nominated recurrence and close the original predicate on the advice. */
+function groundedElapsedProcedureFollowUp(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const { limit } = context;
+  const terminal = sole(starts[limit - 1], sign => sign.span.end === limit && terminalDelimiter(sign));
+  const end = terminal?.span.start ?? limit;
+  let selected: HpsgSign | undefined;
+  let plan: ReturnType<typeof orderedRightOperands<HpsgClauseContext>> | undefined;
+  const combine = (left: HpsgSign, right: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, left, right);
+  for (const { sign: lexical } of starts[0] ?? []) {
+    if (!lexical?.selectedScheduleDaughters?.length || lexical.span.end >= end) continue;
+    const elapsed = measuredProcedureElapsed(lexical), amount = lexical.synsem.head.dose?.actionBinding;
+    if (!elapsed?.span || !elapsed.quantity || amount?.preparation !== "amount" || amount.administration ||
+        elapsed.span.end !== lexical.tokens[lexical.tokens.length - 1].sourceEnd) continue;
+    const edge = sole(starts[lexical.span.end], terminalDelimiter);
+    const from = edge?.span.end ?? lexical.span.end;
+    if (from >= end) continue;
+    const source = dischargeNominatedSchedules(context, starts, lexical)?.local;
+    if (!source || source.span.end !== lexical.span.end || !source.synsem.head.schedule?.frequency ||
+        source.synsem.head.dose?.actionBinding?.argument !== amount.argument ||
+        measuredProcedureElapsed(source) !== elapsed || source.synsem.valence.prn || source.synsem.cont.utterance ||
+        source.synsem.valence.instructionConditionAntecedents?.length || !selectedDirectiveClosure(source).closed) continue;
+    const left = source.synsem.valence.instructionActions![0], origin = selectedActionOrigin(left);
+    const outcome: { local?: HpsgSign; conflict?: true } = {};
+    visitSelectedLocalScopes(starts, from, end,
+      () => plan ??= orderedRightOperands(UNIFY_ADJACENT, context, "port"), sign => {
+        const actions = sign?.synsem.valence.instructionActions, conditions = sign?.synsem.valence.instructionConditionAntecedents;
+        const target = actions?.[0], condition = conditions?.[0];
+        if (outcome.conflict || !sign || sign.span.end !== end || !closedScopedInstruction(sign) || sign.synsem.head.schedule ||
+            actions?.length !== 1 || !target || target.polarity || target.modality || !isFollowUpAction(target) ||
+            conditions?.length !== 1 || !condition?.predicate || condition.alternative ||
+            condition.sourceStart !== sign.tokens[0].sourceStart || condition.sourceEnd >= condition.targetStart ||
+            condition.frames.length !== 1 || selectedActionOrigin(condition.frames[0]) !== selectedActionOrigin(target) ||
+            condition.relation !== AdviceRelation.If && condition.relation !== AdviceRelation.When) return;
+        // Without a hard boundary the original comma belongs to the
+        // fronted When clause, not to a later dependent procedure.
+        if (!edge && (condition.relation !== AdviceRelation.When || !starts[from]?.some(({ sign: guard }) =>
+          guard && guard.synsem.valence.instructionCondition?.predicate === condition.predicate &&
+          !!sole(starts[guard.span.end], implicitCoordinationDelimiter)))) return;
+        const local = outcome.local;
+        if (local && !equalStructuredValues(local.synsem, sign.synsem)) { outcome.conflict = true; return; }
+        if (!local || local.score < sign.score) outcome.local = sign;
+      }, undefined, !!edge);
+    const follow = outcome.local;
+    if (!follow || outcome.conflict) continue;
+    const marked = edge ? combine(edge, follow) : follow;
+    const root = marked && combine(source, marked);
+    const actions = root?.synsem.valence.instructionActions, conditions = root?.synsem.valence.instructionConditionAntecedents;
+    const right = follow.synsem.valence.instructionActions![0], predicate = follow.synsem.valence.instructionConditionAntecedents![0];
+    if (!root || root.span.start || root.span.end !== end || root.consumedTokenIndices.length !== end ||
+        root.warnings?.length || root.synsem.head.dose !== source.synsem.head.dose ||
+        !equalStructuredValues(root.synsem.head.schedule, source.synsem.head.schedule) ||
+        root.synsem.valence.prn || root.synsem.cont.utterance || root.synsem.cont.clinicalAdjunct?.condition ||
+        actions?.length !== 2 || selectedActionOrigin(actions[0]) !== origin ||
+        !equalStructuredValues(actions[0].args, left.args) || selectedActionOrigin(actions[1]) !== selectedActionOrigin(right) ||
+        conditions?.length !== 1 || !equalStructuredValues(conditions[0], predicate)) continue;
+    const complete = terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, root, terminal) : root;
+    if (!complete || complete.span.end !== limit || complete.consumedTokenIndices.length !== limit) continue;
+    if (selected && !equalSynsemMeaning(selected.synsem, complete.synsem)) return;
+    if (!selected || selected.score < complete.score) selected = complete;
+  }
+  return selected;
+}
+
 function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const orderedMeal = groundedOrderedSignedMealProgram(context, starts);
   if (orderedMeal) return orderedMeal;
@@ -22652,6 +22717,8 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
   if (exclusion) return exclusion;
   const referral = groundedPrnFollowUpChoice(context, starts);
   if (referral) return referral;
+  const oralCounsel = groundedElapsedProcedureFollowUp(context, starts);
+  if (oralCounsel) return oralCounsel;
   const alternative = groundedHardMarkedMeasuredAlternatives(context, starts);
   if (alternative) return alternative;
   const bounded = groundedBoundedWithholding(context, starts);
@@ -26470,7 +26537,7 @@ function measuredRestrictionScopes(context: HpsgClauseContext, starts: LexicalBo
  * same relation; neither predicts a predicate or changes its recipient. */
 function visitSelectedLocalScopes(starts: LexicalBoundaries, start: number, limit: number,
   plan: () => ReturnType<typeof orderedRightOperands<HpsgClauseContext>>, propose: (sign?: HpsgSign) => void,
-  complete?: () => boolean) {
+  complete?: () => boolean, explicitConsequent = false) {
   for (const { sign: first } of starts[start] ?? []) {
     if (!first || first.span.end >= limit) continue;
     const predicate = scopePredicateConstraint(first);
@@ -26482,7 +26549,10 @@ function visitSelectedLocalScopes(starts: LexicalBoundaries, start: number, limi
           propose(plan().combine(first, target));
           if (complete?.()) return;
         }
-        else if (implicitCoordinationDelimiter(target)) {
+        else if (implicitCoordinationDelimiter(target) || explicitConsequent &&
+            target.synsem.cont.instructionRelationMarkers?.length === 1 &&
+            target.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then &&
+            !target.synsem.cont.instructionRelationMarkers[0].implicit) {
           const marked = plan().combine(first, target);
           if (marked) for (const { sign: head } of plan()(marked, starts[marked.span.end])) {
             if (head.span.end <= limit && head.synsem.valence.instructionActions?.length === 1) {
