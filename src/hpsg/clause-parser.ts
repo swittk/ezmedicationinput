@@ -24241,6 +24241,80 @@ function closedMannerApplication(context: HpsgClauseContext, starts: LexicalBoun
   return last ? registeredNativeDaughter(UTTERANCE_RULE, context, current, last) : current;
 }
 
+/** A closed unmeasured procedure can select its own local
+ * recurrence. Close this adjunct before an overt link reaches a different
+ * measured head. The original productions decide whether the procedure
+ * is a separate alternative or a step of that administration. */
+function procedureCadenceBeforeDose(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const choiceMarker = (s: HpsgSign) => s.synsem.cont.coordinationMarker?.coordination === "disjunction" &&
+    !s.synsem.cont.coordinationMarker.implicit && !s.synsem.cont.instructionRelationMarkers?.length;
+  const guard = starts[0]?.[0]?.sign?.type === "medication-guard-phrase"
+    ? guardReadings(starts, 0, true)?.find(sign => sign.synsem.valence.instructionCondition?.prnReading?.conditional)
+    : undefined;
+  const delimiter = guard && sole(starts[guard.span.end], implicitCoordinationDelimiter);
+  const start = delimiter?.span.end ?? guard?.span.end ?? 0;
+  const first = sole(starts[start], s => s.type === "instruction-sign" && s.span.end < context.limit &&
+    !s.synsem.head.schedule && !s.synsem.head.dose && !s.synsem.head.method &&
+    s.synsem.valence.instructionActions?.length === 1 &&
+    s.synsem.valence.instructionActions[0].span.end === context.tokens[s.span.end - 1].sourceEnd &&
+    selectedDirectiveClosure(s).closed);
+  const action = first?.synsem.valence.instructionActions?.[0];
+  if (!first || !action || action.force !== AdviceForce.Sequence || action.polarity || action.modality) return;
+  const cadence = sole(starts[first.span.end], s => s.type === "schedule-sign" && !!procedureRecurrence(s.synsem));
+  const edge = cadence && sole(starts[cadence.span.end], s => s.type === "connector-sign" &&
+    (choiceMarker(s) || s.synsem.cont.instructionRelationMarkers?.length === 1 &&
+      s.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then &&
+      !s.synsem.cont.instructionRelationMarkers[0].implicit));
+  if (!edge || !cadence || selectedActionDoseArgument(action)) return;
+  const alternative = choiceMarker(edge);
+  if (alternative ? guard || !durationProcedure(first.synsem) : !frameActionDefinition(action, context.options)?.procedural) return;
+  const owner = independentSuccessor(starts, edge);
+  const head = starts[edge.span.end]?.[0]?.sign;
+  const amount = owner && selectedMeasure(starts, edge, owner);
+  if (!head || !amount || !owner) return;
+  const local = registeredNativeDaughter(UNIFY_ADJACENT, context, first, cadence);
+  const measured = witnessedSentenceAmount(context, head, amount, selectedActionOrigin(owner), false);
+  const recurrence = procedureRecurrence(cadence.synsem);
+  if (!local || !measured || !recurrence) return;
+  const terminal = sole(starts[context.limit - 1], terminalDelimiter);
+  const end = terminal?.span.start ?? context.limit;
+  // A selected Time argument must meet its own Method before the
+  // boundary. A free cadence instead modifies the completed sequence.
+  const owesTime = !selectedDirectiveClosure(measured).closed;
+  const recipient = owesTime
+    ? measuredPhaseDomains({ ...context, limit: end }, starts, UTTERANCE_RULE, UNIFY_ADJACENT, edge.span.end)?.product
+    : alternative ? completeLocalSchedule(context, starts, measured, end) : measured;
+  if (!recipient || recipient.synsem.cont.utterance || recipient.warnings?.length ||
+      recipient.synsem.head.dose?.actionBinding?.argument !== measured.synsem.head.dose?.actionBinding?.argument ||
+      !selectedDirectiveClosure(recipient).closed) return;
+  const joined = alternative ? joinMeasuredChoice(context, local, edge, recipient)
+    : joinMarkedProcedure(context, local, edge, recipient);
+  let result = joined && joined.span.end < end ? completeLocalSchedule(context, starts, joined, end) : joined;
+  if (!result || result.span.end !== end || result.warnings?.length || result.consumedTokenIndices.length !== end - start) return;
+  const program = result.synsem.cont.utterance;
+  if (alternative ? program?.members.length !== 2 || program.pending ||
+      program.links[0]?.kind !== "alternative" : !!program) return;
+  const prior = program ? program.members[0].synsem : result.synsem;
+  const next = program ? program.members[1].synsem : result.synsem;
+  const step = prior.valence.instructionActions?.[0];
+  if (!step || !selectedActionDescendsFrom(step, action) ||
+      !step.args.some(a => isCadenceArgument(a) && equalStructuredValues(a.span, recurrence)) ||
+      next.head.dose?.actionBinding?.argument !== measured.synsem.head.dose?.actionBinding?.argument) return;
+  if (guard) {
+    const predicate = delimiter ? registeredNativeDaughter(UNIFY_ADJACENT, context, guard, delimiter) : guard;
+    const scoped = predicate && registeredNativeDaughter(UNIFY_ADJACENT, context, predicate, result);
+    const conditions = scoped?.synsem.valence.instructionConditionAntecedents;
+    if (!scoped || conditions?.length !== 1 || conditions[0].predicate !== guard.synsem.valence.instructionCondition?.predicate ||
+        conditions[0].frames.length !== 2 || selectedActionOrigin(conditions[0].frames[0]) !== selectedActionOrigin(action) ||
+        selectedActionOrigin(conditions[0].frames[1]) !== selectedActionOrigin(owner) ||
+        conditions[0].targetStart !== action.span.start ||
+        conditions[0].targetEnd !== context.tokens[end - 1].sourceEnd || !conditions[0].clinicalCondition ||
+        scoped.synsem.head.dose?.actionBinding?.argument !== next.head.dose?.actionBinding?.argument) return;
+    result = scoped;
+  }
+  return terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, result, terminal) : result;
+}
+
 /** An Immediate closes its measured head. A second overt administration
  * with its own elapsed point can take a local guard on either side. */
 function guardedElapsedSuccessor(context: HpsgClauseContext, starts: LexicalBoundaries) {
@@ -29357,7 +29431,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (localGuard) return localGuard;
       const sharedGuard = offerSharedMeasuredIndication(context, starts, offer);
       if (sharedGuard) return sharedGuard;
-      const pair = guardedElapsedSuccessor(context, starts);
+      const pair = procedureCadenceBeforeDose(context, starts) ?? guardedElapsedSuccessor(context, starts);
       if (pair) return pair;
       const boundedRepeat = guardedBoundedRepeat(context, starts);
       if (boundedRepeat) return boundedRepeat;
