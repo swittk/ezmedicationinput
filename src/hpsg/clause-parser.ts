@@ -23106,6 +23106,32 @@ function measuredRegimenRecommendations(context: HpsgClauseContext, starts: Lexi
   const end = terminal?.span.start ?? context.limit;
   const edge = (sign: HpsgSign) => sign.type === "connector-sign" &&
     (terminalDelimiter(sign) || sign.synsem.cont.coordinationMarker?.coordination === "conjunction");
+  // The registered recommendation receiver also accepts a complete
+  // modal procedure with its own selected Material. No open reference,
+  // conditional target, or medication Amount can supply that daughter.
+  const recommendation = (sign: HpsgSign) => {
+    const ordinary = selectedFiniteRecommendation(sign, context);
+    if (ordinary) return ordinary;
+    const { head, valence, cont, nonlocal } = sign.synsem;
+    const action = independentModalAdviceAction(sign.synsem, true);
+    const material = action?.args[0], directive = valence.instructionDirectives?.[0];
+    const definition = action && frameActionDefinition(action, context.options);
+    if (!action?.modality || action.polarity || action.args.length !== 1 ||
+        !definition?.procedural || definition.primaryAdministrationHead || definition.administrationMethod ||
+        !directive?.explicit || directive.dependent || directive.activityForm === "nonfinite" || directive.frame !== action ||
+        valence.instructionDirectives?.length !== 1 || valence.instructionCondition ||
+        valence.instructionConditionAntecedents?.length || valence.instructionReferences?.length || head.schedule ||
+        cont.guard || cont.condition || cont.clinicalAdjunct || cont.coordinationMarker ||
+        cont.instructionRelationMarkers?.length || nonlocal?.scopeRequirements?.length || sign.warnings?.length ||
+        material?.role !== AdviceArgumentRole.Material || material.relation !== AdviceRelation.With ||
+        !(material.conceptId || material.coding?.code) || !material.span || material.quantity ||
+        material.medicationReferenceI18n || material.administrationSiteReference ||
+        material.span.start <= action.span.start || material.span.end !== action.span.end ||
+        action.span.start !== sign.tokens[0]?.sourceStart || action.span.end !== sign.tokens[sign.tokens.length - 1]?.sourceEnd ||
+        sign.consumedTokenIndices.length !== sign.span.end - sign.span.start || !selectedDirectiveClosure(sign).closed)
+      return;
+    return action;
+  };
   // A competing chart owns its Method/Amount admission. Only attempt
   // the closed lexical composition after seeing an actual procedural
   // recommendation on the far side of its own authored delimiter.
@@ -23114,7 +23140,7 @@ function measuredRegimenRecommendations(context: HpsgClauseContext, starts: Lexi
     const link = sole(starts[at], sign => terminalDelimiter(sign) && sign.span.end < end);
     if (!link) continue;
     for (const { sign } of starts[link.span.end] ?? []) {
-      if (sign && selectedFiniteRecommendation(sign, context)) { witnessedTail = true; break; }
+      if (sign && recommendation(sign)) { witnessedTail = true; break; }
     }
   }
   if (!witnessedTail) return;
@@ -23135,7 +23161,7 @@ function measuredRegimenRecommendations(context: HpsgClauseContext, starts: Lexi
   for (let at = prefix.span.end; at < end && !delimiter; at++)
     delimiter = sole(starts[at], sign => terminalDelimiter(sign) && sign.span.end < end);
   if (!delimiter || !starts[delimiter.span.end]?.some(({ sign }) =>
-      sign && selectedFiniteRecommendation(sign, context))) return;
+      sign && recommendation(sign))) return;
   const regimen = completeLocalSchedule(context, starts, prefix, delimiter.span.start, true);
   if (!regimen?.synsem.head.schedule?.frequency ||
       !adjacentMeasuredAction(regimen) || !selectedDirectiveClosure(regimen).closed) return;
@@ -23144,11 +23170,22 @@ function measuredRegimenRecommendations(context: HpsgClauseContext, starts: Lexi
     const begin = delimiter.span.end;
     const outcome: { selected?: HpsgSign } = {};
     const nominate = (step: HpsgSign) => {
-      if (!selectedFiniteRecommendation(step, context) || step.span.end > end ||
+      const owner = recommendation(step);
+      if (!owner || step.span.end > end ||
           step.span.end < end && !sole(starts[step.span.end], edge)) return true;
       const marked = registeredNativeDaughter(UNIFY_ADJACENT, context, delimiter!, step);
       const received = marked && registeredNativeDaughter(UNIFY_ADJACENT, context, current, marked);
       const sameDose = received?.synsem.head.dose;
+      if (owner.modality) {
+        const actions = received?.synsem.valence.instructionActions;
+        const action = actions?.[actions.length - 1];
+        if (!received || !action || !selectedActionDescendsFrom(action, owner) ||
+            action.modality !== owner.modality || action.force !== owner.force ||
+            !equalStructuredValues(action.args, owner.args) ||
+            !equalStructuredValues(received.synsem.head.schedule, regimen.synsem.head.schedule) ||
+            received.synsem.valence.instructionCondition || received.synsem.valence.prn ||
+            received.synsem.valence.instructionConditionAntecedents?.length) return true;
+      }
       if (!received || sameDose !== regimen.synsem.head.dose || received.synsem.valence.instructionActions?.length !==
           (current.synsem.valence.instructionActions?.length ?? 0) + 1) return true;
       const selected = outcome.selected;
