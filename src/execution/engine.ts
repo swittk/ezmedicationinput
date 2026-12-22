@@ -2896,13 +2896,9 @@ function executableQuantityCaps(
     const equivalentDose = perTargetDose * getAdministrationTargetMultiplier(dosage, context);
     const doseCapacity = maximum / equivalentDose;
     const max = asQuantity ? doseCapacity * dose.value
-      : maximumOperator === "<" ? Math.ceil(doseCapacity - 1e-9) - 1
-      : Math.floor(doseCapacity + 1e-9);
-    // A stated ceiling below the authored dose is contradictory. Preserve
-    // the clinician's editable schedule rather than turning a suggestion
-    // conflict into a universal zero-dose veto; supply will retain the
-    // unevaluable limit as a maximum instead.
-    if (asQuantity ? max <= 0 : max < 1) continue;
+      : Math.max(0, maximumOperator === "<" ? Math.ceil(doseCapacity - 1e-9) - 1
+        : Math.floor(doseCapacity + 1e-9));
+    if (asQuantity && max <= 0) continue;
     const cap: ExecutableQuantityCap = { max, period, periodUnit: periodUnit as DurationUnit };
     if (asQuantity && maximumOperator === "<") cap.strict = true;
     caps.push(cap);
@@ -6802,13 +6798,22 @@ function commonPositionClock(member: CanonicalAdministration): string | undefine
 
 /** An unqualified clock repeats daily. More specific calendar selections
  * cannot inherit a counted completion from a different set of days. */
+function sameScalarSet<T>(left: readonly T[] | undefined, right: readonly T[] | undefined): boolean {
+  if (!left?.length && !right?.length) return true;
+  if (!left?.length || !right?.length) return false;
+  const a = new Set(left), b = new Set(right);
+  if (a.size !== b.size) return false;
+  for (const item of a) if (!b.has(item)) return false;
+  return true;
+}
+
 function samePositionCalendar(left: CanonicalAdministration, right: CanonicalAdministration): boolean {
   const a = left.schedule?.recurrence, b = right.schedule?.recurrence;
   return (a?.period ?? 1) === (b?.period ?? 1) && (a?.periodUnit ?? "d") === (b?.periodUnit ?? "d") &&
     a?.periodMax === b?.periodMax && a?.weekdayOrdinal === b?.weekdayOrdinal &&
-    equalStructuredValues(a?.dayOfWeek, b?.dayOfWeek) && equalStructuredValues(a?.monthDays, b?.monthDays) &&
-    equalStructuredValues(left.excludedWeekdays, right.excludedWeekdays) &&
-    equalStructuredValues(left.excludedDates, right.excludedDates) &&
+    sameScalarSet(a?.dayOfWeek, b?.dayOfWeek) && sameScalarSet(a?.monthDays, b?.monthDays) &&
+    sameScalarSet(left.excludedWeekdays, right.excludedWeekdays) &&
+    sameScalarSet(left.excludedDates, right.excludedDates) &&
     equalStructuredValues(left.calendarPredicate, right.calendarPredicate);
 }
 

@@ -6864,3 +6864,25 @@ describe("PR #16 0.3.2 clock-qualified meal choice", () => {
     ]);
   });
 });
+
+describe("AgentBoard #58330 cumulative maximum enforcement", () => {
+  it.each([
+    { max: 6, expectedSupply: 0, expectedDueCount: 0 },
+    { max: 20, expectedSupply: 20, expectedDueCount: 2 },
+    { max: 60, expectedSupply: 30, expectedDueCount: 3 }
+  ])("enforces no more than $max mg/48h consistently across canonical, R5, and R6", ({ max, expectedSupply, expectedDueCount }) => {
+    const start = "2027-01-01T00:00:00Z";
+    const parsed = parseSig(`Give 30 mg/48h by mouth in 3 divided doses, no more than ${max} mg/48h.`);
+    const r6 = parsed.fhir;
+    const r5 = toFhirR5Dosages(r6);
+    const canonical = parsed.meta.canonical.course ?? parsed.meta.canonical.administration;
+    for (const input of [canonical, r6, r5]) {
+      const supply = calculateTotalUnits({ dosage: input as any, from: start, durationValue: 48, durationUnit: FhirPeriodUnit.Hour, timeZone: "UTC" });
+      expect(supply.totalUnits).toBe(expectedSupply);
+      expect(supply.unit).toBe("mg");
+      const due = nextDueDoses(input as any, { from: start, start, until: "2027-01-03T00:00:00Z", count: 10, timeZone: "UTC" } as any);
+      const inFirst48h = due.filter((iso: string) => Date.parse(iso) < Date.parse("2027-01-03T00:00:00Z"));
+      expect(inFirst48h).toHaveLength(expectedDueCount);
+    }
+  });
+});
