@@ -1348,7 +1348,10 @@ function timingToWire(t: CanonicalTiming | undefined, target: "r5" | "r6"): Fhir
     const occurrenceDurationUnit = markerDuration ? undefined :
       unresolvedMarkerDuration ? prior?.durationUnit : r.occurrenceDurationUnit;
     // Imported native facts retain the original primitive slots and annotations.
-    const dayOfWeek = prior?.dayOfWeek ?? r.dayOfWeek;
+    const sourceDayOfWeek = prior?.dayOfWeek ?? r.dayOfWeek;
+    // A provisional cadence may have no selected weekday. Omit only the
+    // empty wire element; authored primitive slots still round-trip intact.
+    const dayOfWeek = sourceDayOfWeek?.length ? sourceDayOfWeek : undefined;
     const sourceWhen = prior?.when ?? r.anchors;
     // An empty internal selection has no JSON repeat.when element. Keep
     // authored primitive positions (including nulls with metadata) intact.
