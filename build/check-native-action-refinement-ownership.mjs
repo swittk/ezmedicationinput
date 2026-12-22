@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import ts from "typescript";
@@ -8,6 +9,23 @@ import ts from "typescript";
 const capacities = new Map([["preserveSelectedActionOrigin", 2], ["recordSelectedActionRefinement", 3]]);
 const declarationsFile = new URL("./native-action-refinement-sources.json", import.meta.url);
 const roles = new Set(["lexical", "argument", "event", "condition", "coordination", "phase", "presentation", "transport", "unclassified"]);
+// Frozen source exceptions from the first executable inventory. Auditing a
+// source can remove its exception; a new source must declare a real role.
+const existingDebt = new Set([
+  "97ee3163e8828ca0d826b3edc3a7a5c639c4df5417919d05bb43a95173573915", // measuredAccompanimentDaughters/close
+  "33c805e18c10fe28b4cd9249b534d258cd7fd468c11f1dc0ce2437c2264071f5", // preparationUseDaughters
+  "f1ee69f6d983a59f8700083fbbf9f2ca3ccf7f1a79c2ee57936d76a3e7e06fa0", // refineSelectedAction
+  "0b89557803730bf8665891d08156d6a4c30ac4d97f4d3dbe08c5cfbcce73b281", // selectPreparedApplicationSite
+  "0272d0f95339028533c71ccaee231e5f9ead8ff1b69abe91c2d0926a973a473a", // selectedReferenceSites/finish
+  "b987c4150c102f2432da028f59b2bce0bc5031cad4e87d8deb764b867398868b", // localRepeatTime
+  "bc3608cba1a11cdb37fcc759af96b12efb9cfcbf6935e165b278f1c2d89103f7", // localRepeatTime
+  "244bcf9a032d0976fd7841b5397b29d7d2beecf9e9244f5a30af14c8f03a8e89", // sharedWarningRoute
+  "2627025aff3bad6c8b95fe1fe6b2db38db4b8344f08330a1a696d50cc7237312", // warningRepeatAdjuncts
+  "d5d31305cef5429bc3f1cf2b96a9f4e9518fa37fc11d41ab2e01c888649e77c2", // completeConjunctiveEventHeads/complete
+  "ff0934544aee802832f4006501c578ca374dcda183eaf57c27ca0b5f1b85f867", // composeUtteranceDaughters
+  "d5f9e6ace85919bce102d63c28a8ab7f71ec5ea3436612235c92a6adf13a3707", // selectNextDayEllipsis/select
+  "e6a633b4827ba5f233e247bb80156b16be5a40e79ad88236d13e0e5a471785be", // selectedArgumentPresenter/frame
+]);
 const unparenthesize = node => ts.isParenthesizedExpression(node) ? unparenthesize(node.expression) : node;
 
 function tokens(node) {
@@ -131,9 +149,21 @@ export function nativeActionRefinementInventory(program, root, unalias, literalP
   return { rows, violations };
 }
 
+export function unclassifiedActionRefinementViolations(receipts) {
+  const violations = [];
+  for (const [role, count, ...source] of receipts) {
+    if (role !== "unclassified") continue;
+    const key = createHash("sha256").update(JSON.stringify(source)).digest("hex");
+    if (count !== 1 || !existingDebt.has(key))
+      violations.push("New Action refinement " + source[1] + " cannot be registered as unclassified");
+  }
+  return violations;
+}
+
 export function nativeActionRefinementOwnershipViolations(program, root, unalias, literalProperty) {
   const { rows, violations } = nativeActionRefinementInventory(program, root, unalias, literalProperty);
   const registered = JSON.parse(readFileSync(declarationsFile, "utf8"));
+  violations.push(...unclassifiedActionRefinementViolations(registered));
   const sources = new Map();
   for (const [role, count, ...source] of registered) {
     const key = JSON.stringify(source);

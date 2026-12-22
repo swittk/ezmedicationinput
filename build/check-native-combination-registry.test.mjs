@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { resolve } from "node:path";
 import { readFileSync } from "node:fs";
+import { unclassifiedActionRefinementViolations } from "./check-native-action-refinement-ownership.mjs";
 import {
   nativeCombinationAuditProgram,
   nativeCombinationGrowthCoverageViolations,
@@ -382,4 +383,15 @@ test("Action lineage writers require their original declared owner source", () =
   for (const line of [4, 5, 6, 7, 10, 12]) assert.ok(denialLines.has(line), String(line) + ": " + JSON.stringify(violations));
   assert.ok(violations.some(value => value.includes("__native_action_refinement_cross.ts:10:") &&
     value.includes("newlyRegisteredWrongCaller")));
+});
+
+// Existing source exceptions may shrink, never authorize another writer.
+test("unclassified Action lineage sources cannot grow", () => {
+  const entries = JSON.parse(readFileSync(new URL("./native-action-refinement-sources.json", import.meta.url), "utf8"));
+  const first = entries.find(entry => entry[0] === "unclassified");
+  assert.ok(first);
+  assert.deepEqual(unclassifiedActionRefinementViolations(entries.filter(entry => entry !== first)), []);
+  const moved = first.slice(); moved[3] = "newlyUnclassifiedCaller";
+  const doubled = first.slice(); doubled[1] = 2;
+  assert.equal(unclassifiedActionRefinementViolations(entries.concat([moved, doubled])).length, 2);
 });
