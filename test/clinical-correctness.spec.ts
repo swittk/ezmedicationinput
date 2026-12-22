@@ -2387,21 +2387,40 @@ describe("clinical rate durations admit shared number-word morphology", () => {
     ["Administer 250 mL over five minutes IV", 250, 5, "min"],
     ["Infuse 100 mL over thirty minutes IV", 100, 30, "min"],
     ["Give 50 mL IV over fifteen minutes", 50, 15, "min"]
-  ])("retains the dose AND ratio for a word-numbered carrier duration: %s",
+  ] as const)("retains the dose AND ratio for a word-numbered carrier duration: %s",
     (source, amount, duration, unit) => {
-      const parsed = parseSig(source);
-      expect(parsed.fhir.doseAndRate?.[0]).toMatchObject({
-        doseQuantity: { value: amount, code: "mL" },
-        rateRatio: {
-          numerator: { value: amount, code: "mL" },
-          denominator: { value: duration, code: unit }
-        }
-      });
+      const parsed = parseBatch(source);
       expect(parsed.meta.canonical.clauses[0].clinicalQuantity).toMatchObject({
         representation: "dose-with-rate-ratio",
         administrationDuration: { value: duration, unit }
       });
-      expect(parsed.meta.leftoverText).toBeUndefined();
+      const query = { from: "2026-01-01T00:00:00Z", orderedAt: "2026-01-01T00:00:00Z",
+        timeZone: "UTC", limit: 2 };
+      const fresh = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
+      for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir),
+        fresh(toFhirR5Dosages(parsed.fhirNext)), fresh(parsed.fhirNext)]) {
+        const before = JSON.stringify(input), course = importCanonicalCourse(input);
+        expect(course.instruction).toBe(source);
+        const measured = projectCanonicalCourse(course).fhir.filter(row => row.doseAndRate?.length);
+        expect(measured).toHaveLength(1);
+        expect(measured[0].route?.coding).toContainEqual(expect.objectContaining({ code: "47625008" }));
+        expect(measured[0].doseAndRate?.[0]).toMatchObject({
+          doseQuantity: { value: amount, code: "mL" },
+          rateRatio: {
+            numerator: { value: amount, code: "mL" },
+            denominator: { value: duration, code: unit }
+          }
+        });
+        expect(measured[0].timing?.repeat).toMatchObject({ count: 1, duration, durationUnit: unit });
+        // An explicit specific infusion method must survive. A generic
+        // Administer/Give verb need not take a particular internal slot.
+        if (source.startsWith("Infuse")) expect(measured[0].method?.coding)
+          .toContainEqual(expect.objectContaining({ code: "764794000" }));
+        expect(nextDueDoses(input, query)).toEqual(["2026-01-01T00:00:00+00:00"]);
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: amount, unit: "mL" });
+        expect(JSON.stringify(input)).toBe(before);
+      }
     });
   it("keeps active drug quantity separate from the carrier infusion rate", () => {
     const parsed = parseSig("Infuse 20 mg in 500 mL over four hours IV");
@@ -2550,14 +2569,29 @@ describe("cessation conditions own their safety action rather than dosing PRN", 
 
 describe("prescribed but unspecified adjuncts remain editable", () => {
   it("retains as-directed wording without replacing the executable BID dose", () => {
-    const parsed = parseSig("Take 1 tab PO BID as directed");
-    expect(parsed.fhir.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "tab" });
-    expect(parsed.fhir.timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
-    expect(parsed.fhir.additionalInstruction?.some(value =>
-      /as directed/iu.test(value.text ?? "")
-    )).toBe(true);
-    expect(parsed.fhir.asNeeded).not.toBe(true);
-    expect(parsed.meta.leftoverText).toBeUndefined();
+    const source = "Take 1 tab PO BID as directed";
+    const parsed = parseBatch(source);
+    const query = { from: "2026-01-01T00:00:00Z", orderedAt: "2026-01-01T00:00:00Z",
+      timeZone: "UTC", limit: 4 };
+    const expectedDue = nextDueDoses(parseBatch("Take 1 tab PO BID").fhirNext, query);
+    expect(expectedDue).toHaveLength(4);
+    const fresh = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir),
+      fresh(toFhirR5Dosages(parsed.fhirNext)), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.instruction).toBe(source);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toMatch(/as directed/iu);
+      const measured = projectCanonicalCourse(course).fhir.filter(row => row.doseAndRate?.length);
+      expect(measured).toHaveLength(1);
+      expect(measured[0].doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(measured[0].timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      expect(measured[0].asNeeded).not.toBe(true);
+      expect(nextDueDoses(input, query)).toEqual(expectedDue);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 4, unit: "tab" });
+      expect(JSON.stringify(input)).toBe(before);
+    }
   });
   it("does not mistake 'as needed for pain' for non-executable directions", () => {
     const parsed = parseSig("Take 1 tab BID as needed for pain");
