@@ -155,3 +155,28 @@ it.each([
     expect(JSON.stringify(input)).toBe(before);
   }
 });
+
+it("keeps the original Thai pain instruction and the separate signed elapsed warning", () => {
+  const source = "ถ้าปวดกิน 1 เม็ดทันที ถ้ายังปวดห้ามกินซ้ำหลัง 6 ชั่วโมง";
+  for (const dosage of views(source)) {
+    const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+    const measured = rows.find(row => row.amounts?.length);
+    expect(measured?.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(measured?.syntax?.prn?.reason?.text).toBe("ปวด");
+    expect(measured?.unresolvedFollowUpDose).toBeUndefined();
+    const graphs = rows.flatMap(row => row.syntax?.instructionGraph ? [row.syntax.instructionGraph] : []);
+    const graph = graphs.find(g => g.actions.some(a => a.predicate.semanticClass === "repeat"));
+    const repeat = graph?.actions.findIndex(a => a.predicate.semanticClass === "repeat");
+    expect(repeat).toBeGreaterThanOrEqual(0);
+    const warning = graph?.actions[repeat!];
+    expect(warning?.polarity).toBe("negate");
+    expect(warning?.args).toContainEqual(expect.objectContaining({
+      role: "duration", relation: "after", quantity: { value: 6, unit: "h" }
+    }));
+    expect(graph?.relations).toContainEqual(expect.objectContaining({
+      kind: "if", toActionIndex: repeat, condition: expect.objectContaining({ text: "ยังปวด" })
+    }));
+    expect(nextDueDoses(dosage, query)).toEqual(immediate);
+    expect(calculateTotalUnits({ ...query, dosage, durationValue: 1, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(1);
+  }
+});

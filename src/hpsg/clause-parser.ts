@@ -23342,6 +23342,81 @@ function groundedNominalRepeatPrograms(context: HpsgClauseContext, starts: Lexic
   }
 }
 
+/** The two selected condition daughters have disjoint original recipients.
+ * A local need on the antecedent and a guarded Repeat are not one OR. */
+function groundedIndicatedImmediateRepeat(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const terminal = sole(starts[context.limit - 1], sign => sign.span.end === context.limit && terminalDelimiter(sign));
+  const end = terminal?.span.start ?? context.limit;
+  const finish = context.tokens[end - 1]?.sourceEnd;
+  if (finish === undefined) return;
+  const firstGuard = sole(starts[0], sign => sign.type === "medication-guard-phrase" &&
+    !!sign.synsem.valence.instructionCondition?.prnReading?.reasonText &&
+    !sign.synsem.valence.instructionCondition.alternative && !!scopePredicateConstraint(sign)?.localPredicate);
+  if (!firstGuard) return;
+  const comma = sole(starts[firstGuard.span.end], implicitCoordinationDelimiter);
+  const from = comma?.span.end ?? firstGuard.span.end;
+  const method = sole(starts[from], sign => sign.type === "method-sign" &&
+    sign.synsem.head.method?.headClass === "administration");
+  const original = method?.synsem.valence.instructionActions?.[0];
+  const amount = original && selectedMeasure(starts, from, original);
+  const immediate = amount && sole(starts[amount.span.end], sign => sign.type === "schedule-sign" &&
+    sign.synsem.head.schedule?.when?.length === 1 && sign.synsem.head.schedule.when[0] === EventTiming.Immediate);
+  const at = immediate?.span.end;
+  // An independently marked consequent already has its ordinary receiver.
+  if (at === undefined || at >= end || !starts[at]?.some(({ sign }) =>
+    sign?.type === "medication-guard-phrase" && !!scopePredicateConstraint(sign)?.localPredicate)) return;
+  const combine = (a: HpsgSign, b: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, a, b);
+  let selected: HpsgSign | undefined;
+  for (const { sign: guard } of starts[at] ?? []) {
+    const predicate = guard?.synsem.valence.instructionCondition;
+    if (!guard || guard.type !== "medication-guard-phrase" || guard.span.end >= end ||
+        !predicate?.predicate || !predicate.clinicalCondition || predicate.prnReading || predicate.alternative ||
+        predicate.relation !== AdviceRelation.If || !scopePredicateConstraint(guard)?.localPredicate) continue;
+    const tail = sole(starts[guard.span.end], sign => {
+      const { head, valence, cont } = sign.synsem, frame = valence.instructionActions?.[0];
+      return sign.type === "instruction-sign" && sign.span.end === end && !sign.warnings?.length &&
+        valence.instructionActions?.length === 1 && !!frame && frame.predicate.semanticClass === "repeat" &&
+        !frame.modality && !head.dose && !head.schedule && !valence.prn && !cont.clinicalAdjunct &&
+        frame.span.end === finish && frame.polarity === AdvicePolarity.Negate &&
+        frame.args.some(a => a.role === AdviceArgumentRole.Duration && a.relation === AdviceRelation.After &&
+          !!a.quantity && a.span?.end === finish) && selectedDirectiveClosure(sign).closed;
+    });
+    if (!tail) continue;
+    const later = combine(guard, tail);
+    const target = later?.synsem.valence.instructionActions?.[0];
+    const warning = later?.synsem.valence.instructionConditionAntecedents?.[0];
+    if (!later || !target || warning?.predicate !== predicate.predicate || warning.frames.length !== 1 ||
+        warning.frames[0] !== target || later.synsem.valence.prn || later.synsem.head.dose ||
+        later.synsem.head.schedule || later.warnings?.length || !closedScopedInstruction(later)) continue;
+    const standing = selectedImmediateMeasurement(context, starts, from, at);
+    const g = comma ? combine(firstGuard, comma) : firstGuard;
+    const earlier = g && standing && combine(g, standing);
+    const first = earlier?.synsem.valence.instructionConditionAntecedents?.[0];
+    const initial = earlier?.synsem.valence.instructionActions?.[0];
+    if (!earlier || !initial || first?.frames.length !== 1 || first.frames[0] !== initial ||
+        first.predicate !== firstGuard.synsem.valence.instructionCondition?.predicate ||
+        !earlier.synsem.valence.prn || !earlier.synsem.head.dose?.actionBinding ||
+        first.sourceEnd > warning.sourceStart || first.targetEnd > warning.sourceStart) continue;
+    const joined = combine(earlier, later);
+    const s = joined?.synsem, scopes = s?.valence.instructionConditionAntecedents;
+    const actions = s?.valence.instructionActions;
+    if (!joined || !s || joined.span.start !== 0 || joined.span.end !== end ||
+        joined.consumedTokenIndices.length !== end || joined.warnings?.length ||
+        actions?.length !== 2 || scopes?.length !== 2 ||
+        !selectedActionDescendsFrom(actions[0], initial) || !selectedActionDescendsFrom(actions[1], target) ||
+        actions[1].polarity !== target.polarity || scopes[0].predicate !== first.predicate ||
+        scopes[1].predicate !== warning.predicate || scopes[0].frames.length !== 1 ||
+        scopes[0].frames[0] !== actions[0] || scopes[1].frames.length !== 1 || scopes[1].frames[0] !== actions[1] ||
+        s.head.dose !== earlier.synsem.head.dose || !equalStructuredValues(s.head.schedule, earlier.synsem.head.schedule) ||
+        !equalStructuredValues(s.valence.prn, earlier.synsem.valence.prn) || s.cont.utterance ||
+        !actions[1].args.some(a => a.role === AdviceArgumentRole.Duration && a.relation === AdviceRelation.After &&
+          a.span?.end === finish)) continue;
+    if (selected && !equalSynsemMeaning(selected.synsem, s)) return;
+    selected ??= joined;
+  }
+  return selected && terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, selected, terminal) : selected;
+}
+
 function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const orderedMeal = groundedOrderedSignedMealProgram(context, starts);
   if (orderedMeal) return orderedMeal;
@@ -23363,6 +23438,8 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
   if (locatedSequel) return locatedSequel;
   const replacementCare = groundedReplacementApplicationCare(context, starts);
   if (replacementCare) return replacementCare;
+  const signedRepeat = groundedIndicatedImmediateRepeat(context, starts);
+  if (signedRepeat) return signedRepeat;
   const alternative = groundedHardMarkedMeasuredAlternatives(context, starts);
   if (alternative) return alternative;
   const bounded = groundedBoundedWithholding(context, starts);
