@@ -29624,6 +29624,21 @@ function qualifiedMealVector(context: HpsgClauseContext, starts: LexicalBoundari
   offer(root);
 }
 
+/** A local modifier that extends a selected Immediate administration
+ * without starting another administration. The successor index must cross
+ * it so a following connector or Repeat still attaches to the same point. */
+function immediateAdministrationAdjunct(sign: HpsgSign): boolean {
+  const { head, valence, cont, nonlocal } = sign.synsem;
+  if (head.method || head.dose || valence.prn || valence.instructionActions?.length ||
+      valence.instructionCondition || cont.condition || cont.guard ||
+      cont.coordinationMarker || nonlocal?.scopeRequirements?.length) return false;
+  if (sign.type === "schedule-sign")
+    return !!head.schedule && head.schedule.attachmentClass !== "procedure";
+  if (sign.type === "route-sign") return !!head.route;
+  if (sign.type === "site-sign") return !!valence.site;
+  return sign.type === "event-complement-phrase" && !!cont.eventSelections?.length;
+}
+
 const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   observeLexicalInventory(context, starts) {
     context.clinicalCache.frontedDirectiveAt = undefined;
@@ -31037,6 +31052,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
             (repeatImmediateRoutes ??= new Map()).set(sign.span.end, repeatSourceRoute);
           (successors ??= new Set()).add(sign.span.end);
         }
+        if (successors?.has(start) && sign && immediateAdministrationAdjunct(sign))
+          successors.add(sign.span.end);
         if (observeRepeat && sign && frame && frame.predicate.semanticClass !== "repeat" &&
             frame.span.start === sign.tokens[0].sourceStart &&
             frame.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
