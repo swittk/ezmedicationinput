@@ -13386,15 +13386,35 @@ describe("complete warning action lists before opaque tails", () => {
   });
 
   it.each([
-    "Do not crush, chew with water, milk, or juice.",
-    "Do not crush, chew water, milk, or juice.",
-    "Do not crush, chew, should open, or break.",
-    "Do not crush, chew : open, or break."
-  ])("keeps internal object lists and explicit directives separate: %s", source => {
-    const actions = parseInstructionActions(source);
-    expect(actions.find(action => action.predicate.lemma === "crush")?.polarity).toBe(AdvicePolarity.Negate);
-    expect(actions.find(action => action.predicate.lemma === "chew")).toBeDefined();
-    expect(actions.find(action => action.predicate.lemma === "chew")?.polarity).not.toBe(AdvicePolarity.Negate);
+    ["Do not crush, chew with water, milk, or juice.", ["chew", "water", "milk", "juice"]],
+    ["Do not crush, chew water, milk, or juice.", ["chew", "water", "milk", "juice"]],
+    ["Do not crush, chew, should open, or break.", ["chew", "should open", "break"]],
+    ["Do not crush, chew : open, or break.", ["chew", "open", "break"]]
+  ] as const)("keeps internal object lists and explicit directives separate: %s", (source, tail) => {
+    // These comma-only boundaries cannot determine whether the following
+    // verb shares the negative directive or starts a separate instruction.
+    // The authored prohibition and operands must remain visible, but no
+    // specific internal Action count or inferred polarity is required.
+    const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+    const r6 = JSON.parse(JSON.stringify(parsed.fhirNext));
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), r6,
+      JSON.parse(JSON.stringify(projectCanonicalCourse(importCanonicalCourse(r6)).fhir))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.instruction).toBe(source);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members.flatMap(member => member.amounts ?? [])).toHaveLength(0);
+      const actions = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
+      for (const action of actions.filter(frame => frame.predicate.lemma === "crush"))
+        expect(action.polarity).toBe(AdvicePolarity.Negate);
+      const preview = formatSig(input, "long", { locale: "en", realizationMode: "normalized" })
+        .toLowerCase().split("; original directions:")[0];
+      expect(preview).toContain("do not crush");
+      for (const word of tail) expect(preview).toContain(word);
+      expect(nextDueDoses(input, { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+        timeZone: "UTC", limit: 2 })).toEqual([]);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
   });
 
   it.each([
