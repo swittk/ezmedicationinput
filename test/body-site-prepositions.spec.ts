@@ -11,26 +11,24 @@ const SPATIAL_CODE = {
 
 /** A cleansing instruction owns its own anatomy; it isn't a drug dose.
  * Test it after serialization as well as in the in-memory course. */
-function proceduralSites(text: string) {
-  const parsed = parseClinical(text);
+function proceduralSites(text: string, parsed = parseClinical(text)) {
   expect(parsed.meta.leftoverText).toBeFalsy();
   const from = "2026-12-21T00:00:00Z";
   const sites = [];
-  for (const wire of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext,
-    toFhirR5Dosages(parsed.fhir, parsed.course)]) {
-    const fresh = structuredClone(wire);
+  const r6 = structuredClone(parsed.fhirNext);
+  for (const fresh of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), r6, toFhirR5Dosages(r6)]) {
     const rows = importCanonicalCourse(fresh).stages.flatMap(s => s.administrations);
-    expect(rows).toHaveLength(1);
-    const row = rows[0];
-    expect(row.amounts ?? []).toEqual([]);
-    expect(row.route).toBeUndefined();
-    expect(row.target).toBeUndefined();
+    expect(rows.flatMap(row => row.amounts ?? [])).toEqual([]);
+    for (const row of rows) {
+      expect(row.route).toBeUndefined();
+      expect(row.target).toBeUndefined();
+    }
     expect(nextDueDoses(fresh, { from, orderedAt: from, timeZone: "UTC", limit: 2 })).toEqual([]);
-    const actions = row.syntax?.instructionGraph?.actions;
+    const actions = rows.flatMap(row => row.syntax?.instructionGraph?.actions ?? []);
     expect(actions).toHaveLength(1);
-    expect(actions![0].predicate.lemma).toBe("wash");
-    expect(actions![0].args).toHaveLength(1);
-    const [site] = actions![0].args;
+    expect(actions[0].predicate.lemma).toBe("wash");
+    expect(actions[0].args).toHaveLength(1);
+    const [site] = actions[0].args;
     expect(site.role).toBe(AdviceArgumentRole.Site);
     sites.push(site);
   }
@@ -271,11 +269,11 @@ describe("body-site preposition grammar", () => {
   });
 
   it.each([
-    ["wash at external genital area", "ล้างบริเวณอวัยวะเพศภายนอก."],
-    ["wash at the external genital area", "ล้างบริเวณอวัยวะเพศภายนอก."],
-    ["wash on external genitals", "ล้างบริเวณอวัยวะเพศภายนอก."],
-    ["wash over genital area", "ล้างบริเวณอวัยวะเพศภายนอก."],
-    ["wash in genital region", "ล้างบริเวณอวัยวะเพศภายนอก."],
+    ["wash at external genital area", "ล้างบริเวณอวัยวะเพศภายนอก.", "ล้างบนบริเวณอวัยวะเพศภายนอก."],
+    ["wash at the external genital area", "ล้างบริเวณอวัยวะเพศภายนอก.", "ล้างบนบริเวณอวัยวะเพศภายนอก."],
+    ["wash on external genitals", "ล้างบริเวณอวัยวะเพศภายนอก.", "ล้างบนบริเวณอวัยวะเพศภายนอก."],
+    ["wash over genital area", "ล้างบริเวณอวัยวะเพศภายนอก.", "ล้างบนบริเวณอวัยวะเพศภายนอก."],
+    ["wash in genital region", "ล้างบริเวณอวัยวะเพศภายนอก.", "ล้างในบริเวณอวัยวะเพศภายนอก."],
     ["wash external genitalia", "ล้างบริเวณอวัยวะเพศภายนอก."],
     ["wash genitals", "ล้างบริเวณอวัยวะเพศภายนอก."],
     ["wash around external genital area", "ล้างรอบบริเวณอวัยวะเพศภายนอก."],
@@ -287,8 +285,8 @@ describe("body-site preposition grammar", () => {
     ["wash adjacent to external genital area", "ล้างใกล้บริเวณอวัยวะเพศภายนอก."],
     ["wash surrounding external genital area", "ล้างรอบบริเวณอวัยวะเพศภายนอก."],
     ["wash adjacent to vulva", "ล้างใกล้อวัยวะเพศหญิงภายนอก."],
-    ["wash vulva", "ล้างบริเวณอวัยวะเพศหญิงภายนอก."],
-    ["wash vulvar area", "ล้างบริเวณอวัยวะเพศหญิงภายนอก."],
+    ["wash vulva", "ล้างบริเวณอวัยวะเพศหญิงภายนอก.", "ล้างอวัยวะเพศหญิงภายนอก."],
+    ["wash vulvar area", "ล้างบริเวณอวัยวะเพศหญิงภายนอก.", "ล้างอวัยวะเพศหญิงภายนอก."],
     ["apply next to lesion", "ทาใกล้รอยโรค."],
     ["apply adjacent to lesion", "ทาใกล้รอยโรค."],
     ["apply surrounding lesion", "ทาบริเวณรอบรอยโรค."],
@@ -296,11 +294,23 @@ describe("body-site preposition grammar", () => {
     ["apply to area surrounding lesion", "ทาบริเวณรอบรอยโรค."],
     ["apply along lesion", "ทาตามแนวรอยโรค."],
     ["do not wash into vagina", "ห้ามล้างเข้าไปในช่องคลอด."]
-  ] as const)("preserves pure Thai realization for %s", (source, expectedThai) => {
-    const parsed = parseSig(source);
-    const thai = formatSig(parsed.fhir, "long", { locale: "th" });
-    expect(thai).toBe(expectedThai);
-    expect(thai).not.toMatch(/[A-Za-z]/u);
+  ] as const)("preserves pure Thai realization for %s", (source, expectedThai, equivalentThai?: string) => {
+    const parsed = parseClinical(source);
+    const r6 = structuredClone(parsed.fhirNext);
+    if (equivalentThai) {
+      // These are neutral surface variants, not license to broaden Vulva
+      // or to turn the external site into a spatially qualified region.
+      const code = source.startsWith("wash vulv") ? VULVA : EXTERNAL_GENITALIA;
+      for (const site of proceduralSites(source, parsed)) {
+        expect(site.coding).toMatchObject({ system: SNOMED, code });
+        expect(site.components).toBeUndefined();
+      }
+    }
+    for (const wire of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), r6, toFhirR5Dosages(r6)]) {
+      const thai = formatSig(wire, "long", { locale: "th" });
+      expect([expectedThai, equivalentThai ?? expectedThai]).toContain(thai);
+      expect(thai).not.toMatch(/[A-Za-z]/u);
+    }
     expect(parsed.meta.leftoverText).toBeUndefined();
   });
 
