@@ -12,7 +12,7 @@ import { orderedRightOperands } from "./selected-operands";
 import { compileDaughterPlan, registeredNativeDaughter } from "./daughter-relation";
 import { selectedUtteranceClauseSigns } from "./utterance-model";
 import { calendarPositions, composeCalendarPositions, governedWeekdays, governedWeekdayOperand, governedWeekdayTimeOperand, standaloneWithholdingCalendar } from "./calendar-position-domains";
-import { EVENT_CONSTITUENT_PHRASE_RULE, isCalendarGovernor, selectedLeadingEventDisplacement } from "./event-constituents";
+import { crossesDeclaredProcedureMaterial, EVENT_CONSTITUENT_PHRASE_RULE, isCalendarGovernor, selectedLeadingEventDisplacement } from "./event-constituents";
 import { selectedUnitPeriod } from "./quantity-lexicon";
 import { selectCalendarRestriction } from "./calendar-restriction";
 import { acceptsElidedRepeatDose, getMedicationInstructionAction, resolveMedicationInstructionAction } from "../instruction-action-terminology";
@@ -4153,9 +4153,15 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
     // preparer's Amount remains an argument of the preparer alone.
     const amount = consumer.args.find(a => a.role === AdviceArgumentRole.Amount);
     let measured: HpsgSign | undefined;
+    const paths = head.span.end < at ? starts[head.span.end]?.filter(({sign}) => sign?.type === "route-sign" &&
+      sign.span.end <= at && sign.synsem.head.route?.sourceRange) : undefined;
+    const route = paths?.length === 1 ? paths[0].sign : undefined;
+    if (paths && paths.length > 1) return;
+    const selectedRoute = route?.synsem.head.route ?? head.synsem.head.route;
+    const suffixStart = route?.span.end ?? head.span.end;
     const localManner = sequence && !binding.administration && !priorClock && qualifiedIngestionManner(consumer);
     const implicitAmount = !amount && sequence && consumer.args.length === 0 && !binding.administration &&
-      sole(starts[head.span.end], s => s.type === "schedule-sign" && s.span.end <= at &&
+      sole(starts[suffixStart], s => s.type === "schedule-sign" && s.span.end <= at &&
         !!s.synsem.valence.temporal?.independentCadence && !!s.synsem.head.schedule?.sourceRanges?.length);
     if (amount) {
       if (!sequence || consumer.args.length !== 1 || !amount.span || !amount.quantity) return;
@@ -4168,12 +4174,6 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
         return;
       measured = sign;
     } else if (sequence && !implicitAmount && !localManner && !overtTimedConsumption(consumer)) return;
-    const paths = head.span.end < at ? starts[head.span.end]?.filter(({sign}) => sign?.type === "route-sign" &&
-      sign.span.end <= at && sign.synsem.head.route?.sourceRange) : undefined;
-    const route = paths?.length === 1 ? paths[0].sign : undefined;
-    if (paths && paths.length > 1) return;
-    const selectedRoute = route?.synsem.head.route ?? head.synsem.head.route;
-    const suffixStart = route?.span.end ?? head.span.end;
     const getQualifiers = () => qualifiers ??= orderedRightOperands(adjacent, context, "port");
     const clocks = !route && !measured && !localManner && !priorClock
       ? selectedPreparedClockList(context, starts, consumer, suffixStart, at, getQualifiers) : undefined;
@@ -4303,6 +4303,44 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
       if (!base) continue;
       const times: HpsgSign[] = [];
       if (!retains(appendPreparedQualifiers(context, plan, starts, base, at, times, need, undefined, clocks?.sign), times)) return;
+    }
+    // The explicit Route and its complete cadence are one original
+    // consuming daughter before the implicit boundary transfers Amount.
+    if (route && implicitAmount && implicitAmount.span.end === at && implicitCoordinationDelimiter(edge) &&
+        !measured && !need && !crossesDeclaredProcedureMaterial(context, starts, preparation, edge)) {
+      let originalPending = pending;
+      if (!originalPending) {
+        const actual = preparation.synsem.cont.eventSelections?.[0], instrument = actual?.arguments?.[0];
+        const original = binding.frame;
+        if (actual?.owner === original && instrument?.role === AdviceArgumentRole.Material &&
+            instrument.relation === AdviceRelation.With && !instrument.quantity && actual.arguments?.length === 1 &&
+            actual.end === preparation.span.end && original.predicate.semanticClass === "measure") {
+          const lexical = sole(starts[preparation.span.start], sign => {
+            const owner = sign.synsem.valence.instructionActions?.[0];
+            return sign.type === "instruction-sign" && !sign.synsem.head.dose && !!owner &&
+              selectedActionOrigin(owner) === preparer;
+          });
+          const amount = lexical && sole(starts[lexical.span.end], sign => sign.type === "dose-sign" &&
+            sign.span.end === actual.start && sign.synsem.head.dose?.actionBinding?.argument === binding.argument);
+          const event = amount && sole(starts[amount.span.end], sign => sign.type === "event-complement-phrase" &&
+            sign.span.end === preparation.span.end && sign.synsem.cont.eventSelections?.some(e => !e.owner &&
+              e.source === actual.source && e.daughters === actual.daughters) === true);
+          const marked = event && plan.combine(event, edge);
+          const qualified = amount && marked && plan.combine(amount, marked);
+          const closed = lexical && qualified && plan.combine(lexical, qualified);
+          if (closed?.synsem.head.dose?.actionBinding?.argument === binding.argument &&
+              closed.synsem.cont.eventSelections?.some(e => e.daughters === actual.daughters &&
+                !!e.owner && selectedActionOrigin(e.owner) === preparer)) originalPending = closed;
+        }
+      }
+      const adjunct = plan.combine(route, implicitAmount);
+      const local = adjunct && plan.combine(recipient, adjunct);
+      if (local && local.synsem.valence.instructionActions?.[0] === head.synsem.valence.instructionActions?.[0] &&
+          local.synsem.head.route?.code === selectedRoute?.code && !local.synsem.head.dose) {
+        const marked = plan.combine(edge, local);
+        if (!retains(originalPending && plan.combine(originalPending, local), [implicitAmount]) ||
+            !retains(marked && plan.combine(preparation, marked), [implicitAmount])) return;
+      }
     }
     // An open consuming Method may need to discharge its own Time and
     // Course daughters before either registered marked transfer can bind.
