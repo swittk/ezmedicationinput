@@ -63,3 +63,37 @@ it("keeps each Thai face Object and contingent dose's own interval", () => {
     expect(nextDueDoses(view, query)).toEqual(nextDueDoses(measuredOnly.meta.canonical.course!, query));
   }
 });
+
+it("preserves two separate signed handling and medication guards without transferring negation", () => {
+  const input = "If red, do not wash face or if red, stop and call a doctor. " +
+    "If red, do not wash face and if dizzy, take 2 tablets.";
+  const parsed = parseSig(input);
+  expect(parsed.meta.leftoverText).toBeUndefined();
+  for (const view of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
+    const course = importCanonicalCourse(JSON.parse(JSON.stringify(view)));
+    const rows = course.stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => row.amounts?.[0]?.quantity.value)).toEqual([undefined, 2]);
+    const [handling, medicine] = rows.map(row => row.syntax!.instructionGraph!);
+    expect(handling.actions.map(action => [action.predicate.lemma, action.polarity])).toEqual([
+      ["wash", "negate"], ["stop", undefined], ["call", undefined]
+    ]);
+    expect(handling.connectorSpans).toMatchObject([
+      { coordination: "disjunction", actionEndpoints: { leftActionIndex: 0, rightActionIndex: 1 } },
+      { coordination: "conjunction", actionEndpoints: { leftActionIndex: 1, rightActionIndex: 2 } }
+    ]);
+    const relations = handling.relations!;
+    expect(relations.map(edge => [edge.kind, edge.toActionIndex, edge.condition?.text])).toEqual([
+      ["if", 0, "red"], ["if", 1, "red"], ["if", 2, "red"]
+    ]);
+    expect(relations[1].span).toEqual(relations[2].span);
+    expect(relations[0].span).not.toEqual(relations[1].span);
+    expect(medicine.actions.map(action => [action.predicate.lemma, action.polarity])).toEqual([
+      ["wash", "negate"], ["take", undefined]
+    ]);
+    expect(medicine.primaryOwnership?.dose?.actionIndex).toBe(1);
+    expect(rows[1].syntax?.prn?.reason?.text).toBe("dizziness");
+    expect(nextDueDoses(view, {
+      orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 3
+    })).toEqual([]);
+  }
+});

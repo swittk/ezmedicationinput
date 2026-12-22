@@ -24323,32 +24323,47 @@ function groundedIndependentGuardedChoice(context: HpsgClauseContext, starts: Le
         action.args.length === 1 && action.args[0].role === AdviceArgumentRole.Object && !action.args[0].relation &&
         action.args[0].span?.end === action.span.end && action.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd;
       let selected: HpsgSign | undefined, conflict = false;
-      const prove = (body: HpsgSign, requiredEvent?: NonNullable<HpsgSynsem["cont"]["eventSelections"]>[0]) => {
+      const prove = (body: HpsgSign, requiredEvent?: NonNullable<HpsgSynsem["cont"]["eventSelections"]>[0],
+        closedHandling = false) => {
+        const actions = body.synsem.valence.instructionActions;
         if (conflict || body.span.start !== from || body.span.end !== to || body.warnings?.length ||
-            body.consumedTokenIndices.length !== to - from || body.synsem.valence.instructionActions?.length !== 1 ||
+            body.consumedTokenIndices.length !== to - from || !actions?.length ||
+            !closedHandling && actions.length !== 1 ||
             body.synsem.valence.instructionCondition || body.synsem.valence.prn || body.synsem.cont.utterance) return;
-        const action = body.synsem.valence.instructionActions[0], owner = selectedActionOrigin(action);
+        const action = actions[0];
         const binding = body.synsem.head.dose?.actionBinding;
         // The medication Action's frame can stop at its Amount while
         // that very recipient's selected cadence closes the guarded body.
-        const targetEnd = binding && body.synsem.head.schedule ? body.tokens[body.tokens.length - 1].sourceEnd : action.span.end;
+        const targetEnd = actions.length > 1 || binding && body.synsem.head.schedule
+          ? body.tokens[body.tokens.length - 1].sourceEnd : action.span.end;
         const predicate = binding ? indication : guard, marked = binding ? guardedMedication : guardedProcedure;
         const joined = marked && combine(marked, body);
         const antecedents = joined?.synsem.valence.instructionConditionAntecedents, condition = antecedents?.[0];
         if (!joined || joined.warnings?.length || antecedents?.length !== 1 || !condition ||
             condition.predicate !== predicate?.synsem.valence.instructionCondition?.predicate ||
             condition.targetStart !== action.span.start || condition.targetEnd !== targetEnd ||
-            condition.frames.length !== 1 || selectedActionOrigin(condition.frames[0]) !== owner ||
+            condition.frames.length !== actions.length ||
+            !actions.every((selected, index) => selectedActionOrigin(condition.frames[index]) === selectedActionOrigin(selected)) ||
             (binding ? !joined.synsem.valence.prn?.enabled || joined.synsem.head.dose?.actionBinding?.argument !== binding.argument :
               requiredEvent ? joined.synsem.cont.eventSelections?.indexOf(requiredEvent) !== 0 :
-              !selectedObject(body, action) || !!joined.synsem.cont.eventSelections?.length)) return;
+              !closedHandling && !selectedObject(body, action) || !!joined.synsem.cont.eventSelections?.length)) return;
         if (selected && !equalSynsemMeaning(selected.synsem, joined.synsem)) { conflict = true; return; }
         if (!selected || selected.score < joined.score) selected = joined;
       };
       for (const { sign: head } of starts[from] ?? []) {
         const action = head?.synsem.valence.instructionActions?.[0];
-        if (!head || head.span.end > to || !action || action.polarity || action.modality ||
+        if (!head || head.span.end > to || !action || action.modality ||
             head.synsem.valence.instructionActions?.length !== 1) continue;
+        if (action.polarity) {
+          const directive = head.synsem.valence.instructionDirectives?.[0];
+          if (head.type === "instruction-sign" && head.span.end === to && !head.synsem.head.method &&
+              !head.synsem.head.dose && !head.synsem.head.schedule && directive?.explicit &&
+              !directive.dependent && action.polarity === AdvicePolarity.Negate && action.force === AdviceForce.Warning &&
+              action.args.length === 1 && action.args[0].role === AdviceArgumentRole.Site &&
+              action.args[0].span?.end === head.tokens[head.tokens.length - 1].sourceEnd)
+            prove(head, undefined, true);
+          continue;
+        }
         const owner = selectedActionOrigin(action);
         if (head.type === "method-sign" && head.synsem.head.method?.headClass === "administration") {
           for (const { sign: quantity } of starts[head.span.end] ?? []) {
@@ -24360,6 +24375,20 @@ function groundedIndependentGuardedChoice(context: HpsgClauseContext, starts: Le
           continue;
         }
         if (head.synsem.head.method || head.synsem.head.dose || head.synsem.head.schedule) continue;
+        if (head.type === "instruction-sign" && action.predicate.semanticClass === "stop" && !action.args.length) {
+          const and = sole(starts[head.span.end], sign => sign.type === "connector-sign" && sign.span.end < to &&
+            sign.synsem.cont.coordinationMarker?.coordination === "conjunction" && !sign.synsem.cont.coordinationMarker.implicit);
+          if (and) for (const { sign: advice } of starts[and.span.end] ?? []) {
+            const follow = advice?.synsem.valence.instructionActions?.[0];
+            if (!advice || !follow || advice.span.end !== to || advice.synsem.valence.instructionActions?.length !== 1 ||
+                advice.synsem.head.dose || advice.synsem.head.schedule || follow.polarity || follow.modality ||
+                !isFollowUpAction(follow) || follow.args.length !== 1 || follow.args[0].role !== AdviceArgumentRole.Object) continue;
+            const tail = combine(and, advice), group = tail && combine(head, tail);
+            if (group?.synsem.valence.instructionActions?.length === 2 &&
+                group.synsem.valence.instructionCoordinations?.length === 1)
+              prove(group, undefined, true);
+          }
+        }
         const procedures: HpsgSign[] = [];
         // The pre-combined Object is also a real local Action recipient;
         // it need not be recast as an anatomical Site to own this Event.
@@ -24410,28 +24439,50 @@ function groundedIndependentGuardedChoice(context: HpsgClauseContext, starts: Le
     if (!edge) return;
     const marker = edge;
     const left = local(from, marker.span.start), right = left && local(marker.span.end, to);
-    if (!left || !right || !!left.synsem.head.dose === !!right.synsem.head.dose) return;
-    const medical = left.synsem.head.dose ? left : right, procedure = medical === left ? right : left;
-    const tail = combine(marker, right);
-    const combined = tail && combine(left, tail);
-    const source = marker.synsem.cont.coordinationMarker, custody = combined?.synsem.valence.instructionCoordinations;
+    if (!left || !right) return;
+    const leftActions = left.synsem.valence.instructionActions!, rightActions = right.synsem.valence.instructionActions!;
+    const firstSigned = leftActions[0].polarity === AdvicePolarity.Negate;
+    const medical = left.synsem.head.dose ? left : right.synsem.head.dose ? right : undefined;
+    if (medical ? left.synsem.head.dose && right.synsem.head.dose ||
+          leftActions.length !== 1 || rightActions.length !== 1 || rightActions[0].polarity :
+          !firstSigned || leftActions.length !== 1 || rightActions.length !== 2) return;
+    const procedure = medical === left ? right : left;
+    const tail = combine(marker, right), combined = tail && combine(left, tail);
+    const relation = marker.synsem.cont.coordinationMarker, links = combined?.synsem.valence.instructionCoordinations;
     const conditions = combined?.synsem.valence.instructionConditionAntecedents;
+    const actions = combined?.synsem.valence.instructionActions;
     const events = procedure.synsem.cont.eventSelections;
-    if (!combined || combined.warnings?.length || combined.synsem.head.dose?.actionBinding?.argument !== medical.synsem.head.dose?.actionBinding?.argument ||
-        !equalStructuredValues(combined.synsem.head.schedule, medical.synsem.head.schedule) ||
-        !equalStructuredValues(combined.synsem.valence.prn, medical.synsem.valence.prn) ||
-        !source || custody?.length !== 1 || custody[0].coordination !== source.coordination || custody[0].implicit ||
-        !equalStructuredValues(custody[0].sourceRange, source.sourceRange) ||
-        selectedActionOrigin(custody[0].left) !== selectedActionOrigin(left.synsem.valence.instructionActions![0]) ||
-        selectedActionOrigin(custody[0].right) !== selectedActionOrigin(right.synsem.valence.instructionActions![0]) ||
-        combined.synsem.valence.instructionActions?.length !== 2 ||
-        conditions?.length !== 2 || ![left, right].every((part, i) => {
-          const action = part.synsem.valence.instructionActions![0], condition = part.synsem.valence.instructionConditionAntecedents![0];
-          return selectedActionOrigin(combined.synsem.valence.instructionActions![i]) === selectedActionOrigin(action) &&
-            conditions[i].predicate === condition.predicate && conditions[i].targetStart === condition.targetStart &&
-            conditions[i].targetEnd === condition.targetEnd;
-        }) || (events?.length ? events.length !== 1 || combined.synsem.cont.eventSelections?.indexOf(events[0]) !== 0 :
+    const interior = right.synsem.valence.instructionCoordinations;
+    if (!combined || combined.warnings?.length || combined.synsem.head.dose?.actionBinding?.argument !== medical?.synsem.head.dose?.actionBinding?.argument ||
+        !equalStructuredValues(combined.synsem.head.schedule, medical?.synsem.head.schedule) ||
+        !equalStructuredValues(combined.synsem.valence.prn, medical?.synsem.valence.prn) ||
+        !relation || links?.length !== 1 + (interior?.length ?? 0) || links[0].coordination !== relation.coordination || links[0].implicit ||
+        !equalStructuredValues(links[0].sourceRange, relation.sourceRange) ||
+        selectedActionOrigin(links[0].left) !== selectedActionOrigin(leftActions[0]) ||
+        selectedActionOrigin(links[0].right) !== selectedActionOrigin(rightActions[0]) ||
+        actions?.length !== leftActions.length + rightActions.length || conditions?.length !== 2 ||
+        (events?.length ? events.length !== 1 || combined.synsem.cont.eventSelections?.indexOf(events[0]) !== 0 :
           !!combined.synsem.cont.eventSelections?.length) || combined.consumedTokenIndices.length !== to - from) return;
+    let i = 0;
+    for (const part of [left, right]) {
+      const original = part.synsem.valence.instructionConditionAntecedents![0];
+      const selected = conditions[i];
+      if (selected.predicate !== original.predicate || selected.sourceStart !== original.sourceStart ||
+          selected.sourceEnd !== original.sourceEnd || selected.targetStart !== original.targetStart ||
+          selected.targetEnd !== original.targetEnd || selected.frames.length !== original.frames.length) return;
+      i++;
+    }
+    let index = 0;
+    for (const part of [leftActions, rightActions]) for (const original of part) {
+      const retained = actions[index++];
+      if (selectedActionOrigin(retained) !== selectedActionOrigin(original) ||
+          retained.polarity !== original.polarity || retained.modality !== original.modality ||
+          !equalStructuredValues(retained.args, original.args)) return;
+    }
+    if (interior?.length && (interior.length !== 1 || links[1].implicit || links[1].coordination !== interior[0].coordination ||
+        !equalStructuredValues(links[1].sourceRange, interior[0].sourceRange) ||
+        selectedActionOrigin(links[1].left) !== selectedActionOrigin(interior[0].left) ||
+        selectedActionOrigin(links[1].right) !== selectedActionOrigin(interior[0].right))) return;
     return combined;
   }
   const delimiters = authoredSentenceDelimiters(context, starts, false, true) ?? [];
