@@ -15,7 +15,7 @@ import { additionalInstructionFallbackText, selectAdditionalInstructionCoding, f
 import { isRegisteredMeasurementUnitSymbol } from "./advice-locale-adapter";
 import { firstTranslationContent, getPrimitiveLanguage, getPrimitiveTranslation, getPrimitiveTranslations, siteReferenceWording } from "./fhir-translations";
 import { inferMedicationLocale } from "./locale-detection";
-import { baseLanguageTag, localizedValue, normalizeLocaleTag } from "./localization";
+import { baseLanguageTag, localizedConfig, localizedValue, normalizeLocaleTag } from "./localization";
 import { isEnglishMetricUnitName, DEFAULT_BODY_SITE_SNOMED, DEFAULT_ROUTE_SYNONYMS, normalizeBodySiteKey, routeCodeFromCodings, routeDisplayForFormat, routeWordingCode, routeCodingForDisplay, retainedRouteQualification, routePrimitiveQualification, stockRouteLabel, getStandardDoseUnitCoding, HOUSEHOLD_VOLUME_UNITS, isMetricDoseUnitAbbreviation } from "./maps";
 import { getBodySiteText } from "./body-site-lookup";
 import { realizeBodySiteRestriction } from "./body-site-grammar";
@@ -335,7 +335,8 @@ function untranslatedInstructionQuantity(quantity: AdviceArgument["quantity"], l
       quantity.range?.low === undefined && quantity.range?.high === undefined) return false;
   // The graph renderer uses exact instruction unit keys. An alias that
   // the dose vocabulary can normalize may still be printed verbatim.
-  if (INSTRUCTION_QUANTITY_UNIT_LABELS.has(quantity.unit)) return false;
+  const labels = INSTRUCTION_QUANTITY_UNIT_LABELS.get(quantity.unit);
+  if (labels && localizedConfig(labels.locales, locale) !== undefined) return false;
   if (getPrimitiveTranslation(quantity.fieldMetadata?.unit?._valueString, locale)) return false;
   return !compatibleLocale(getPrimitiveLanguage(quantity.fieldMetadata?.unit?._valueString), locale) &&
     untranslatedVerbatimUnitLabel(quantity.unit, locale);

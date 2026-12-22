@@ -81,10 +81,10 @@ export async function applyPrnReasonCodingAsync(
  * Apply this before inference, which preserves reason text separately from the
  * newly located Coding and must never acquire a bare-focus translation. */
 function selectedDefinitionCodingTranslation(
-  definition: PrnReasonDefinition | undefined
-): PrnReasonDefinition | undefined {
+  definition: (PrnReasonDefinition & { reasonTextOnly?: boolean }) | undefined
+): (PrnReasonDefinition & { reasonTextOnly?: boolean }) | undefined {
   const coding = definition?.coding;
-  if (!definition?.i18n || coding?.i18n || !coding?.code ||
+  if (!definition?.i18n || definition.reasonTextOnly || coding?.i18n || !coding?.code ||
       codingSystemWithSnomedDefault(coding) !== SNOMED_SYSTEM ||
       !hasSnomedFindingSitePostcoordination(coding.code) ||
       !coding.display ||

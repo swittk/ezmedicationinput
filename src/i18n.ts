@@ -1131,7 +1131,13 @@ function resolveThaiMethodVerb(
   const translatedDisplay = display?.retained ? undefined : display?.text;
   const manner = registeredMethodManner(clause.method, resolvedMethod);
   const localizedManner = manner && localizedValue(manner.i18n, locale);
-  if (localizedManner) return translatedDisplay ?? localizedManner;
+  const normalizedDisplay = display?.retained ? display.text.trim().toLowerCase() : undefined;
+  const retainedQualifiedDisplay = normalizedDisplay && manner &&
+    normalizedDisplay !== manner.text?.trim().toLowerCase() &&
+    normalizedDisplay !== manner.coding?.display?.trim().toLowerCase() &&
+    !resolveMedicationInstructionAction(display!.text)
+    ? display!.text : undefined;
+  if (localizedManner) return translatedDisplay ?? retainedQualifiedDisplay ?? localizedManner;
 
   const unit = clause.dose?.unitIdentity ?? clause.dose?.unit;
   const methodText = clause.method?.text?.trim();
