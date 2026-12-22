@@ -22726,9 +22726,43 @@ function groundedMeasuredCounselPrograms(context: HpsgClauseContext, starts: Lex
   const { limit } = context;
 
   let witnessed = false, withholding = false;
+  let activitySources: Map<number, HpsgSign[]> | undefined;
+  function procedureSource(sign: HpsgSign) {
+    const { head, valence, cont } = sign.synsem, frame = valence.instructionActions?.[0];
+    const own = valence.instructionDirectives?.[0];
+    return !!frame && valence.instructionActions?.length === 1 && valence.instructionDirectives?.length === 1 &&
+      own?.frame === frame && !own.dependent && !own.complementRelation && own.activityForm !== "nonfinite" &&
+      frame.force === AdviceForce.Sequence && frame.predicate.semanticClass === "cleanse" &&
+      !frame.polarity && !frame.modality && !head.dose && !head.schedule &&
+      (!head.method || selectedActionOwnsMethod(frame, head.method)) &&
+      (!head.route || !!head.method && head.route.sourceRange === head.method.sourceRange) &&
+      !valence.prn && !valence.instructionCondition && !cont.guard && !cont.condition &&
+      frame.args.length === 1 && frame.args[0].role === AdviceArgumentRole.Substance &&
+      !!frame.args[0].conceptId && !frame.args[0].quantity && !sign.warnings?.length;
+  }
+  function localActivity(start: number, end: number) {
+    let selected: HpsgSign | undefined, conflict = false;
+    for (const source of activitySources?.get(start) ?? []) {
+      const frame = source.synsem.valence.instructionActions![0];
+      if (source.span.end >= end || frame.span.start !== context.tokens[start].sourceStart ||
+          frame.span.end !== context.tokens[source.span.end - 1].sourceEnd) continue;
+      visitLocalProcedureActivity(context, starts, source, stop => stop === end, result => {
+        if (selected && !equalSynsemMeaning(selected.synsem, result.synsem)) conflict = true;
+        selected ??= result;
+      });
+      if (conflict) return;
+    }
+    return selected;
+  }
   let kinds: Map<HpsgSign, "effect" | "timed"> | undefined;
   for (const row of starts) for (const { sign } of row ?? []) {
     if (!sign) continue;
+    if (procedureSource(sign) && sign.span.end < limit) {
+      const all = activitySources ??= new Map();
+      const row = all.get(sign.span.start);
+      if (row) row.push(sign);
+      else all.set(sign.span.start, [sign]);
+    }
     withholding ||= !!context.clinicalCache.explicitPhaseSequence && !!sign.synsem.valence.instructionWithholding?.length;
     if (closedTimedCounselOperand(sign)) { (kinds ??= new Map()).set(sign, "timed"); witnessed = true; continue; }
     const effect = closedEffectCounselOperand(sign, context);
@@ -22737,7 +22771,7 @@ function groundedMeasuredCounselPrograms(context: HpsgClauseContext, starts: Lex
       witnessed ||= !effect.modality;
     }
   }
-  if (!witnessed && !withholding) return;
+  if (!witnessed && !withholding && !activitySources) return;
   const operandsBySign = kinds;
   // A local counsel scope can have the original implicit hard marker
   // without being a separate overt phase. The registered attachment
@@ -22747,7 +22781,7 @@ function groundedMeasuredCounselPrograms(context: HpsgClauseContext, starts: Lex
   const exterior: HpsgSign[] = [];
   const sources = new Set<HpsgSign>();
   const pairs: { standing: HpsgSign; frame: AdviceFrame; marker: HpsgSign; advice: HpsgSign;
-    start: number; end: number; terminal?: HpsgSign; opening: "marked" | "lexical-effect" | NonNullable<ReturnType<typeof selectedScopedEffect>>;
+    start: number; end: number; terminal?: HpsgSign; opening: "marked" | "lexical-effect" | "activity" | NonNullable<ReturnType<typeof selectedScopedEffect>>;
     tails: { marker: HpsgSign; end: number }[] }[] = [];
   for (let start = 0, at = 0; start < limit;) {
     const internal = marks[at++];
@@ -22759,16 +22793,19 @@ function groundedMeasuredCounselPrograms(context: HpsgClauseContext, starts: Lex
     const scopedEffect = lexical ? undefined : selectedScopedEffect(starts, context, internal.span.end, adviceEnd);
     const ordered = !lexical && !scopedEffect && withholding ?
       selectedScopedWithholdingSequence(starts, context, internal.span.end, adviceEnd) : undefined;
-    const advice = lexical ?? scopedEffect?.advice ?? ordered?.advice;
+    const activity = !lexical && !scopedEffect && !ordered ? localActivity(internal.span.end, adviceEnd) : undefined;
+    const advice = lexical ?? scopedEffect?.advice ?? ordered?.advice ?? activity;
     if (!advice) return;
     const method = sole(starts[start], candidate => candidate.type === "method-sign");
     const frame = method?.synsem.valence.instructionActions?.[0];
     const amount = frame && selectedMeasure(starts, start, frame);
-    if (!method || !frame || !amount || amount.span.end >= internal.span.start) return;
-    const measured = witnessedSentenceAmount(context, method, amount, selectedActionOrigin(frame), false);
-    const standing = measured && completeLocalSchedule(context, starts, measured, internal.span.start);
-    if (!standing?.synsem.head.schedule || !standing.synsem.head.dose) return;
-    const kind = lexical ? operandsBySign?.get(lexical) : ordered ? "ordered" : "effect";
+    if (!method || !frame || amount && amount.span.end >= internal.span.start || !amount && !activity) return;
+    const body = amount ? witnessedSentenceAmount(context, method, amount, selectedActionOrigin(frame), false) :
+      !frame.polarity && !frame.modality && method.synsem.head.method?.headClass === "administration" &&
+      !method.synsem.head.method.doseReference && !frame.args.some(a => a.role === AdviceArgumentRole.Amount) ? method : undefined;
+    const standing = body && completeLocalSchedule(context, starts, body, internal.span.start);
+    if (!standing?.synsem.head.schedule || (!standing.synsem.head.dose && !activity)) return;
+    const kind = lexical ? operandsBySign?.get(lexical) : ordered ? "ordered" : activity ? "activity" : "effect";
     const tails: { marker: HpsgSign; end: number }[] = [];
     while (kind === "effect" && boundary && boundary.span.end < limit &&
         !selectedMeasuredAction(starts, boundary)) {
@@ -22779,7 +22816,7 @@ function groundedMeasuredCounselPrograms(context: HpsgClauseContext, starts: Lex
     const terminal = boundary?.span.end === limit ? boundary : undefined;
     pairs.push({ standing, frame, marker: internal, advice, start,
       end: terminal && !tails.length ? limit : adviceEnd, terminal,
-      opening: scopedEffect ?? ordered ?? (kind === "effect" ? "lexical-effect" : "marked"), tails });
+      opening: scopedEffect ?? ordered ?? (kind === "effect" ? "lexical-effect" : kind === "activity" ? "activity" : "marked"), tails });
     if (kind === "timed") sources.add(advice);
     if (!boundary || terminal) {
       if (at < marks.length) return;
@@ -22793,7 +22830,7 @@ function groundedMeasuredCounselPrograms(context: HpsgClauseContext, starts: Lex
   const groups: HpsgSign[] = [];
   for (const pair of pairs) {
     let actual: HpsgSign | undefined;
-    if (typeof pair.opening === "object") {
+    if (pair.opening === "activity" || typeof pair.opening === "object") {
       actual = attachSelectedCounsel(scoped, pair.standing, pair.marker, pair.advice);
       if (!actual) return;
       if (pair.terminal && !pair.tails.length)
