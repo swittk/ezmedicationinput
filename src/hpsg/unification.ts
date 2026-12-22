@@ -4774,16 +4774,23 @@ function selectedGuardedAdjunct(target: HpsgSynsem): HpsgSynsem {
 
 /** A closed signed continuation retains its own Need and Action even
  * when an independent measured prescription is already in the wrapper. */
-function postposedSignedNeed(target: HpsgSynsem): { guard: HpsgClosedInstructionCondition; action: AdviceFrame } | undefined {
+function postposedSignedNeed(target: HpsgSynsem, selectedCadence = false):
+  { guard: HpsgClosedInstructionCondition; action: AdviceFrame } | undefined {
   const guards = target.valence.instructionConditionAntecedents, scopes = target.cont.scopedAdministrations;
   const actions = target.valence.instructionActions;
   if (!actions?.length || !target.cont.scopeClosed || guards?.length !== 1 || scopes?.length !== 1 ||
       scopes[0].head.dose || scopes[0].head.schedule) return;
   const guard = guards[0], scope = scopes[0].condition, predicate = guard.predicate;
   const action = actions[actions.length - 1];
+  const prior = selectedCadence ? selectedActionPredecessor(action) : undefined;
+  const cadence = selectedCadence ? action.args[action.args.length - 1] : undefined;
+  if (selectedCadence && (!prior || !cadence || !isCadenceArgument(cadence) ||
+      cadence.span?.end !== action.span.end || cadence.span.start < guard.sourceEnd ||
+      prior.args.length + 1 !== action.args.length)) return;
+  const beforeGuard = prior?.span.end ?? action.span.end;
   if (guard.alternative || guard.frames.length !== 1 || scope.frames.length !== 1 ||
       guard.targetStart !== action.span.start || guard.targetEnd !== action.span.end ||
-      action.span.end > guard.sourceStart || guard.sourceStart >= guard.sourceEnd ||
+      beforeGuard > guard.sourceStart || guard.sourceStart >= guard.sourceEnd ||
       (scope.targetStart !== guard.targetStart || scope.targetEnd !== guard.targetEnd ||
        scope.sourceStart !== guard.sourceStart || scope.sourceEnd !== guard.sourceEnd) ||
       !predicate || !("conceptId" in predicate) || predicate.conceptId !== "needed" ||
@@ -4793,6 +4800,29 @@ function postposedSignedNeed(target: HpsgSynsem): { guard: HpsgClosedInstruction
   const origin = selectedActionOrigin(action);
   if (selectedActionOrigin(guard.frames[0]) === origin && selectedActionOrigin(scope.frames[0]) === origin)
     return { guard, action };
+}
+
+/** An occurrence maximum that the original local-adjunct rule has
+ * assigned to this signed warning extends that warning's own guard.
+ * The preceding administration and its schedule are not in this scope. */
+function extendSignedNeedOccurrence(
+  prior: HpsgSynsem, target: HpsgSynsem, input: HpsgSynsem, bound: HpsgSynsem
+): HpsgSynsem {
+  const selected = postposedSignedNeed(prior, true);
+  const range = selected && (selectedOccurrenceBoundRange(input, "generic") ?? selectedOccurrenceBoundRange(input));
+  const constraints = bound.valence.temporal?.constraints;
+  if (!selected || !range || constraints?.length !== 1 ||
+      target.valence.instructionConditionAntecedents?.[0] !== selected.guard ||
+      !selectedConditionPredicateSign(selected.guard) || !selected.action.args.some(isCadenceArgument)) return target;
+  const [limit] = constraints;
+  const frame = limit.owner;
+  if (!frame || limit.selectedScope !== "procedure" || !limit.argument ||
+      limit.value.countMax === undefined && !limit.value.occurrenceCap ||
+      !equalStructuredValues(limit.sourceRange, range) || frame.span.end !== range.end ||
+      selectedActionPredecessor(frame) !== selected.action ||
+      frame.args[frame.args.length - 1] !== limit.argument ||
+      !target.valence.instructionActions?.some(action => action === frame)) return target;
+  return extendActionCondition(target, selected.guard, frame);
 }
 
 /** A postposed predicate closes locally on this very directive.
@@ -12625,7 +12655,8 @@ function prepareComplexCombineDaughters(
   const actionAdjunct = operation === "unify" && hasActionAdjunctOperands(selectedLeft, selectedRight)
     ? selectedActionAdjunctDaughters(left, right, indicated ?? selectedLeft, adjunct, context.sourceText, undefined, context.options) : undefined;
   if (actionAdjunct) {
-    selectedLeft = selectedGuardedAdjunct(actionAdjunct.left);
+    selectedLeft = selectedGuardedAdjunct(extendSignedNeedOccurrence(
+      selectedLeft, actionAdjunct.left, adjunct, actionAdjunct.right));
     selectedRight = selectedGuardedAdjunct(actionAdjunct.right);
   }
   const accompaniment = operation === "unify" &&

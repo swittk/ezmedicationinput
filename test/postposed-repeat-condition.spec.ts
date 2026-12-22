@@ -100,6 +100,32 @@ it.each([
   }
 });
 
+it.each([
+  ["Take 1 tablet now, do not apply the gel if needed every 6 hours up to 3 doses per day", "up to 3 doses per day"],
+  ["กิน 1 เม็ดทันที, ห้ามทาเจลถ้าจำเป็นทุก 6 ชั่วโมง ไม่เกิน 3 ครั้ง", "ไม่เกิน 3 ครั้ง"]
+])("keeps a signed local bound and predicate off the initial dose: %s", (source, bound) => {
+  for (const view of views(source)) {
+    const [firstDose, ...rest] = importCanonicalCourse(view).stages.flatMap(stage => stage.administrations);
+    expect(rest).toEqual([]);
+    expect(firstDose.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(firstDose.schedule?.recurrence?.countMax).toBeUndefined();
+    expect(firstDose.schedule?.recurrence?.occurrenceCap).toBeUndefined();
+    const graph = firstDose.syntax?.instructionGraph;
+    expect(graph?.actions).toHaveLength(1);
+    expect(graph?.actions[0].polarity).toBe("negate");
+    expect(graph?.actions[0].args).toEqual(expect.arrayContaining([
+      expect.objectContaining({ role: "time", coding: expect.objectContaining({ code: "Q6H" }) }),
+      expect.objectContaining({ role: "time", text: bound })
+    ]));
+    expect(graph?.relations).toContainEqual(expect.objectContaining({
+      kind: "if", toActionIndex: 0, condition: expect.objectContaining({ conceptId: "needed" })
+    }));
+    for (const satisfied of [false, true])
+      expect(nextDueDoses(view, { ...query, evaluateCondition: () => satisfied })).toEqual(first);
+    expect(calculateTotalUnits({ dosage: view, ...query }).totalUnits).toBe(1);
+  }
+});
+
 it("keeps a lab procedure outside the medication quantity", () => {
   for (const view of views("Take 1 tablet now, repeat blood test if needed every 6 hours")) {
     const m = importCanonicalCourse(view).stages[0].administrations[0];

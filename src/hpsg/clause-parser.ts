@@ -3,7 +3,7 @@ import { isClockTimeArgument } from "../action-complements";
 import {
   occlusiveTechniqueLink, occlusiveTechniqueOperands, selectedOcclusiveCover, type OcclusiveSourceWitness
 } from "./administration-technique";
-import { datedAndWeekdayClocks, lexicalCompanionTime } from "./schedule-recurrence";
+import { datedAndWeekdayClocks, lexicalCompanionTime, selectedOccurrenceBoundRange } from "./schedule-recurrence";
 import { selectedMaterialNominal } from "./nominal-coordination";
 import { associativeArgumentFrontiers, closedArgumentConstituents, closedEventCoordination, witnessedPositionArgument,
   witnessedSiteArgument, witnessedSelectedEventArgument, selectedSiteOperands } from "./associative-operand-domains";
@@ -25203,6 +25203,62 @@ function guardedElapsedSuccessor(context: HpsgClauseContext, starts: LexicalBoun
     return terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, root, terminal) : root;
 }
 
+/** The terminal bound of a signed Need belongs to that original Action.
+ * The registered adjunct first receives its medication host; only that
+ * complete selected scope can consume the following occurrence daughter. */
+function groundedSignedNeedBound(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const { limit } = context;
+  const head = starts[0]?.[0]?.sign;
+  const owner = head?.synsem.valence.instructionActions?.[0];
+  const amount = owner && selectedMeasure(starts, 0, owner);
+  if (!head || !owner || !amount) return;
+  const immediate = sole(starts[amount.span.end], sign => sign.type === "schedule-sign" &&
+    sign.synsem.head.schedule?.when?.length === 1 && sign.synsem.head.schedule.when[0] === EventTiming.Immediate);
+  const edge = immediate && sole(starts[immediate.span.end], implicitCoordinationDelimiter);
+  if (!immediate || !edge) return;
+  const warning = sole(starts[edge.span.end], s => {
+    const a = s.synsem.valence.instructionActions?.[0], d = a && intrinsicActionDirective(a);
+    return s.type === "instruction-sign" && s.synsem.valence.instructionActions?.length === 1 &&
+      a?.force === AdviceForce.Warning && a.polarity === AdvicePolarity.Negate && !a.modality &&
+      !!d?.explicit && !d.dependent && !d.complementRelation && !s.synsem.head.dose &&
+      a.span.end === s.tokens[s.tokens.length - 1].sourceEnd;
+  });
+  if (!warning) return;
+  const need = sole(starts[warning.span.end], s => {
+    const c = scopePredicateConstraint(s);
+    return !!c?.clinicalNeed && c.localPredicate && !c.marked;
+  });
+  const cadence = need && sole(starts[need.span.end], s => s.type === "schedule-sign" &&
+    !!procedureRecurrence(s.synsem));
+  const terminal = sole(starts[limit - 1], s => s.span.end === limit && terminalDelimiter(s));
+  const end = terminal?.span.start ?? limit;
+  if (!need || !cadence || cadence.span.end >= end) return;
+  const bound = (s: HpsgSign) => selectedOccurrenceBoundRange(s.synsem, "generic") ?? selectedOccurrenceBoundRange(s.synsem);
+  const limitSign = sole(starts[cadence.span.end], s => s.type === "schedule-sign" && s.span.end === end && !!bound(s));
+  const range = limitSign && bound(limitSign);
+  if (!limitSign || !range) return;
+  const unify = (a: HpsgSign, b: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, a, b);
+  const actual = witnessedSentenceAmount(context, head, amount, selectedActionOrigin(owner), false);
+  const initial = actual && unify(actual, immediate);
+  const scoped = unify(warning, need);
+  const timed = scoped && unify(scoped, cadence);
+  const marked = timed && registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, edge, timed);
+  const joined = initial && marked && registeredNativeDaughter(UTTERANCE_RULE, context, initial, marked);
+  const whole = joined && registeredNativeDaughter(UTTERANCE_RULE, context, joined, limitSign);
+  const program = whole?.synsem.cont.utterance, member = program?.members.length === 1 ? program.members[0].synsem : undefined;
+  const actions = member && member.valence.instructionActions, state = member && member.valence.instructionConditionAntecedents?.[0];
+  const source = warning.synsem.valence.instructionActions![0], current = actions && selectedActionOccurrences(actions).current(source);
+  const selected = current && current.args[current.args.length - 1];
+  if (!whole || whole.span.end !== end || whole.consumedTokenIndices.length !== end || program?.pending ||
+      !member || member.head.dose !== initial?.synsem.head.dose ||
+      !equalStructuredValues(member.head.schedule, initial?.synsem.head.schedule) || !current ||
+      current.polarity !== source.polarity || !current.args.some(isCadenceArgument) ||
+      selected?.role !== AdviceArgumentRole.Time || !equalStructuredValues(selected.span, range) ||
+      !state || state.predicate !== need.synsem.valence.instructionCondition?.predicate ||
+      state.targetEnd !== current.span.end || state.frames.length !== 1 || state.frames[0] !== current) return;
+  return terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, whole, terminal) : whole;
+}
+
 /** The initial Immediate and the timed nominal Repeat are distinct
  * original Actions. Close the Repeat's actual predicate before offering
  * its calendar, so that the window cannot become unconditional recurrences. */
@@ -30406,6 +30462,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (sharedGuard) return sharedGuard;
       const pair = procedureCadenceBeforeDose(context, starts) ?? guardedElapsedSuccessor(context, starts);
       if (pair) return pair;
+      const signedNeed = groundedSignedNeedBound(context, starts);
+      if (signedNeed) return signedNeed;
       const boundedRepeat = guardedBoundedRepeat(context, starts);
       if (boundedRepeat) return boundedRepeat;
       offerProcedureWithAuthoredTail(context, starts, offer);

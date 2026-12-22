@@ -15,6 +15,7 @@ import { medicationConditionalExclusionLead } from "../medication-condition";
 import { sharedStateName } from "../advice-locale-adapter";
 import { governedActionComplement } from "../action-complements";
 import { clockAlternativeOwner, intrinsicActionDirective } from "./action-binding";
+import { implicitCoordinationDelimiter } from "./action-scope";
 import { realizeMedicationMeasurement } from "../measurement-wording";
 import { getInstructionActionLocaleAdapter } from "../instruction-locale-providers";
 import { inferMedicationLocale, medicationSourceLocales } from "../locale-detection";
@@ -36,11 +37,11 @@ import { isMedicationInstructionActivityOnlyAlias, resolveMedicationInstructionA
 import { actionCandidatePositions, coveringFrames, framesStartingAt, getInstructionActionCandidates } from "./procedural-context";
 import { argumentFromConceptDefinition, medicationInstructionConceptSurfaceState, registeredConceptSurfaceState, resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { ACTION_DIRECTIVE_PREFIXES, ACTION_DIRECTIVE_SUBJECTS, ACTION_SEQUENCE_MARKERS, LIST_SEPARATORS, MAXIMUM_COUNT_LEAD_FIRST_TOKENS, courseContinuationDurationAt, coordinationConnectorKind, parseClockAt, parseClockToken, sequenceConnectorEnd, CLOCK_LEAD_TOKENS, MEAL_RELATION_BY_TOKEN, normalizeTokenLower } from "./lexical-classes";
-import { contextualDoseLexicalEnd } from "./rules/core-rules";
+import { contextualDoseLexicalEnd, connectorLexicalRule } from "./rules/core-rules";
 import { medicationAmountAt } from "./quantity-lexicon";
 import { clinicalDurationAt, maximumConstituentAt, isIndependentMaximum, type MaximumPredicateScope } from "./rule-context";
 import { courseDurationUnit, followingCourseDurationHeaderAt } from "./timing-lexicon";
-import { cadenceBoundaryNominalAt, weekdayNominalAt, closedCadenceNominalEnd, relativeAdministrationIntervalSign, durationNominalAt, cycleSchedulesForContext, type CycleSchedule } from "./rules/timing-rules";
+import { cadenceBoundaryNominalAt, weekdayNominalAt, closedCadenceNominalEnd, relativeAdministrationIntervalSign, durationNominalAt, cycleSchedulesForContext, authoredOccurrenceMaximumAt, pendingOccurrenceExtent, type CycleSchedule } from "./rules/timing-rules";
 import { hasSymptomOnsetPrnAt, indicationMember } from "./rules/prn-rules";
 import { lexicalSign, type HpsgGuardFeature, type HpsgGuardExpression, type HpsgInstructionPredicateSelection, type HpsgSynsem, type HpsgNominatedRule } from "./signature";
 import { combineSignFeatureStructures } from "./feature-structure";
@@ -2823,7 +2824,7 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
   if (counted) ends.add(markerEnd + counted.end);
   const previous = context.tokens[start - 1];
   const signedRecipient = previous && (head.relation === AdviceRelation.If || head.relation === AdviceRelation.When) &&
-    coveringFrames(context, previous.sourceStart, previous.sourceEnd).some(frame => {
+    coveringFrames(context, previous.sourceStart, previous.sourceEnd).find(frame => {
       const membership = intrinsicActionDirective(frame);
       return frame.span.end === previous.sourceEnd && frame.polarity === AdvicePolarity.Negate &&
         frame.force === AdviceForce.Warning && !frame.modality &&
@@ -2838,8 +2839,17 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
       const cadence = head.relation === AdviceRelation.If && closedCadenceNominalEnd(context, cursor);
       const elapsed = !cadence && relativeAdministrationIntervalSign(context, cursor, normalizeTokenLower(token));
       const continuation = cadence || elapsed && elapsed.span.end;
-      if (continuation && (continuation === context.limit ||
-          continuation + 1 === context.limit && /^[.!?]$/u.test(context.tokens[continuation].original))) {
+      const terminal = /^[.!?]$/u.test(context.tokens[context.limit - 1].original) ? context.limit - 1 : context.limit;
+      const bounded = cadence && continuation && continuation < terminal &&
+        authoredOccurrenceMaximumAt(context, continuation) &&
+        pendingOccurrenceExtent(context, continuation, context.tokens[terminal - 1].sourceEnd);
+      // A signed peer in an overt AND/OR must still close its own
+      // original operator. Only the actual local adjunct delimiter
+      // offers this additional bounded predicate extent.
+      const first = bounded ? exactSourceTokenIndex(context.tokens, "starts", signedRecipient.span.start) : -1;
+      const delimited = first > 0 && context.tokens[first - 1].kind === LexKind.Separator &&
+        connectorLexicalRule().match(context, first - 1).some(s => s.span.end === first && implicitCoordinationDelimiter(s));
+      if (continuation && (continuation === context.limit || continuation === terminal || delimited)) {
         const short = intrinsicConditionSign(context, head, context.tokens[cursor - 1].sourceEnd, "known");
         const predicate = short?.synsem.valence.instructionCondition?.predicate;
         if (short && predicate && "conceptId" in predicate && predicate.conceptId === "needed") signs.push(short);
