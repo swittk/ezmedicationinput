@@ -49,3 +49,22 @@ it("retains the original shared weekday daughter and guards only the bedtime pre
 it("retains the original follow-up only with the selected bedtime guard", () => {
   expectPreparedHold(source + " Call the clinic.", true);
 });
+
+it("keeps a governed Monday restriction on bedtime and not on the morning or Wednesday", () => {
+  const parsed = parseSig(source.replace("if pulse < 60", "on Monday"));
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  const next = copy(parsed.fhirNext);
+  for (const view of [copy(parsed.meta.canonical.course!), copy(parsed.fhir), next, toFhirR5Dosages(next)]) {
+    const rows = importCanonicalCourse(view).stages.flatMap(s => s.administrations);
+    const morning = rows.find(row => row.schedule?.recurrence?.anchors?.includes("MORN"));
+    const bedtime = rows.find(row => row.schedule?.recurrence?.anchors?.includes("HS"));
+    expect(morning?.excludedWeekdays).toBeUndefined();
+    expect(bedtime?.excludedWeekdays).toEqual(["mon"]);
+    expect(morning?.schedule?.recurrence?.dayOfWeek).toEqual(["mon", "wed"]);
+    expect(bedtime?.schedule?.recurrence?.dayOfWeek).toEqual(["wed"]);
+    expect(nextDueDoses(view, { ...query, limit: 3 })).toEqual([
+      "2027-01-04T08:00:00+00:00", "2027-01-06T08:00:00+00:00", "2027-01-06T22:00:00+00:00"
+    ]);
+    expect(calculateTotalUnits({ ...query, dosage: view })).toMatchObject({ totalUnits: 3, unit: "tab" });
+  }
+});

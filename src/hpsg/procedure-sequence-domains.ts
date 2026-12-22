@@ -2690,10 +2690,12 @@ function preparedSelectedDaypartRestriction(context: HpsgClauseContext, starts: 
       g.synsem.valence.instructionCondition.relation === AdviceRelation.If) : undefined;
     const condition = guard?.synsem.valence.instructionCondition?.clinicalCondition;
     const day = !guard && target.when?.length === 1 && Object.keys(target).length === 1 &&
-      selectsHoldCalendar(sign) && sole(starts[sign.span.end], source =>
-      source.type === "schedule-sign" && source.span.end === end &&
-      source.synsem.head.schedule?.dayOfWeek?.length === 1);
-    const weekday = day ? day.synsem.head.schedule!.dayOfWeek![0] : undefined;
+      selectsHoldCalendar(sign) && (sole(starts[sign.span.end], source =>
+        source.type === "schedule-sign" && source.span.end === end &&
+        source.synsem.head.schedule?.dayOfWeek?.length === 1) ??
+        governedWeekdayOperand(context, starts, sign.span.end, end, adjacent));
+    const weekdays = day ? day.synsem.head.schedule?.dayOfWeek : undefined;
+    const weekday = weekdays?.length === 1 ? weekdays[0] : undefined;
     const operand = guard || day;
     const scoped = operand && adjacentPlan.combine(sign, operand);
     if (!scoped) continue;
@@ -2703,16 +2705,20 @@ function preparedSelectedDaypartRestriction(context: HpsgClauseContext, starts: 
           selectedActionOrigin(selected[0].frames[0]) !== selectedActionOrigin(hold.frame) ||
           !equalStructuredValues(selected[0].clinicalCondition, condition)) continue;
     } else {
-      // A bare lexical Day still needs the same original signed
+      // The bare and governed Day both need the same original signed
       // Calendar receiver as the marked form. It cannot qualify the
       // preceding Drink or become a second Time for its other position.
       const clinical = scoped.synsem.cont.clinicalAdjunct;
       const actual = scoped.synsem.valence.instructionWithholding;
+      // A governed Calendar owns the governor as well as the nominal.
+      const selectedRange = day && day.type === "head-marker-phrase" ?
+        [{ start: tokens[day.span.start].sourceStart, end: tokens[day.span.end - 1].sourceEnd }] :
+        day ? day.synsem.head.schedule?.sourceRanges : undefined;
       if (!day || !weekday || !clinical?.conditionTarget || actual?.length !== 1 ||
           selectedActionOrigin(actual[0].frame) !== selectedActionOrigin(hold.frame) ||
           !equalStructuredValues(clinical.conditionTarget.when, target.when) ||
           !equalStructuredValues(clinical.conditionTarget.excludedWeekdays, [weekday]) ||
-          !equalStructuredValues(clinical.localRanges, day.synsem.head.schedule?.sourceRanges)) continue;
+          !equalStructuredValues(clinical.localRanges, selectedRange)) continue;
     }
     if (!asked) {
       asked = true;
