@@ -5597,7 +5597,17 @@ function selectedActionCalendarDaughters(
     // their actual link and never project it as a pair of scheduled times.
     const join = calendar.cont.coordinationMarker;
     const link = join?.coordination === "disjunction" && !join.implicit && join.sourceRange;
-    const daysOnly = weekdays && schedule && Object.keys(schedule).every(calendarField);
+    const nominalWeekdayChoice = edge?.polarity === AdvicePolarity.Negate && link &&
+      edge.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity?.unit) &&
+      target.valence.instructionWithholding?.some(member => selectedActionOrigin(member.frame) === selectedActionOrigin(edge) &&
+        !!member.target.dose?.unit) &&
+      constraints?.length === 2 && constraints.every(day =>
+        !day.owner && !day.selectedScope && day.value.dayOfWeek?.length === 1 &&
+        Object.keys(day.value).every(key => key === "sourceRanges" || key === "dayOfWeek")) &&
+      schedule?.period === 1 && schedule.periodUnit === "wk" && !schedule.frequency &&
+      !temporal?.independentFrequency && !temporal?.independentCadence;
+    const daysOnly = weekdays && schedule && Object.keys(schedule).every(key => calendarField(key) ||
+      nominalWeekdayChoice && (key === "period" || key === "periodUnit"));
     const operands = edge && link && schedule?.sourceRanges?.length === 2 &&
       (weekdays ? daysOnly : Object.keys(schedule).every(key =>
         key === "sourceRanges" || key === "attachmentClass" || key === "timeOfDay"))

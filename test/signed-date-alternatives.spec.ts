@@ -171,3 +171,60 @@ it.each([
     ] }]);
   }
 });
+
+it("keeps both unresolved weekday names in an undosed warning, including a repeated governor", () => {
+  for (const [body, text] of [
+    ["Do not take 1 tablet daily on Monday or Thursday.", "on Monday or Thursday"],
+    ["ห้ามรับประทาน 1 เม็ด วันละครั้ง วันจันทร์หรือวันพฤหัสบดี.", "วันจันทร์หรือวันพฤหัสบดี"],
+  ]) {
+    const parsed = parseSig(body);
+    for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
+      const graph = onlyWarnings(input);
+      expect(graph.actions).toMatchObject([{ polarity: "negate", args: [
+        { role: "amount" }, { role: "time" }, { role: "time", text }
+      ] }]);
+    }
+  }
+  const p = parseSig("Take 1 tablet daily. Do not take 1 tablet daily on Monday or on Thursday.");
+  for (const input of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhirNext)]) {
+    expect(nextDueDoses(input, query)).toEqual(["2027-01-04T08:00:00+00:00", "2027-01-05T08:00:00+00:00"]);
+    expect(calculateTotalUnits({ dosage: input, ...query, ...week })).toMatchObject({ totalUnits: 7 });
+    expect(importCanonicalCourse(input).stages[0].administrations[0].syntax?.instructionGraph?.actions.some(action =>
+      action.polarity === "negate" && action.args.some(arg => arg.text === "on Monday or on Thursday"))).toBe(true);
+  }
+});
+
+it("keeps an unresolved weekday warning from narrowing a Thai standing dose", () => {
+  const text = "วันจันทร์หรือวันพฤหัสบดี";
+  const p = parseSig("รับประทาน 1 เม็ด วันละครั้ง. ห้ามรับประทาน 1 เม็ด วันละครั้ง " + text + ".");
+  for (const input of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhirNext)]) {
+    const [member] = importCanonicalCourse(input).stages[0].administrations;
+    expect(member.excludedWeekdays).toBeUndefined();
+    expect(member.syntax?.instructionGraph?.actions.some(action =>
+      action.polarity === "negate" && action.args.some(arg => arg.text === text))).toBe(true);
+    expect(nextDueDoses(input, query)).toEqual(["2027-01-04T08:00:00+00:00", "2027-01-05T08:00:00+00:00"]);
+    expect(calculateTotalUnits({ dosage: input, ...query, ...week })).toMatchObject({ totalUnits: 7 });
+  }
+});
+
+it("keeps a separate exact clock and quantity beside a completed unresolved weekday warning", () => {
+  const p = parseSig("Take 1 tablet daily. Do not crush or take 1 tablet daily on Monday or on Thursday. Take 2 tablets daily at 20:00.");
+  for (const input of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhirNext)]) {
+    const members = importCanonicalCourse(input).stages.flatMap(s => s.administrations);
+    expect(members.map(m => m.amounts?.[0]?.quantity.value)).toEqual([1, 2]);
+    expect(members[0].syntax?.instructionGraph?.actions.some(action =>
+      action.polarity === "negate" && action.args.some(arg => arg.text === "on Monday or on Thursday"))).toBe(true);
+    expect(members[1].syntax?.instructionGraph?.actions.some(action => action.polarity === "negate")).toBeFalsy();
+    expect(nextDueDoses(input, query)).toEqual(["2027-01-04T08:00:00+00:00", "2027-01-04T20:00:00+00:00"]);
+    expect(calculateTotalUnits({ dosage: input, ...query, ...week })).toMatchObject({ totalUnits: 21 });
+  }
+});
+
+it("only applies the definite signed weekday exclusion, not the alternative", () => {
+  for (const [selector, expected] of [["on Monday", 6], ["on Monday and Thursday", 5], ["on Monday or Thursday", 7]] as const) {
+    const p = parseSig("Take 1 tablet daily. Do not take 1 tablet daily " + selector + ".");
+    for (const input of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhirNext)]) {
+      expect(calculateTotalUnits({ dosage: input, ...query, ...week })).toMatchObject({ totalUnits: expected });
+    }
+  }
+});
