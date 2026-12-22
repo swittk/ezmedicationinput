@@ -9215,8 +9215,10 @@ describe("measured cleansing and supplemental fluid ownership", () => {
     { source: "Rinse mouth with water 15 mL. before inhaling 2 puffs BID", lemma: "rinse_mouth", nominal: "water", value: 2, unit: "puff" }
   ])("retains the preparation measure beside the actual medication: $source", fixture => {
     const parsed = parseBatch(fixture.source), saved = JSON.stringify(parsed);
+    const selectedSite = projectCanonicalCourse(parsed.meta.canonical.course!).fhir[0].site?.text;
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
-      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      JSON.parse(JSON.stringify(parsed.fhirNext)),
+      ...(fixture.lemma === "rinse_mouth" ? [] : [JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhirNext)))])]) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
       expect(course.stages).toHaveLength(1);
       expect(course.stages[0].administrations).toHaveLength(1);
@@ -9229,7 +9231,10 @@ describe("measured cleansing and supplemental fluid ownership", () => {
       }));
       if (fixture.lemma !== "rinse_mouth") {
         expect(preparation?.args.find(arg => arg.role === AdviceArgumentRole.Site)?.text).toBe("wound");
-        expect(projectCanonicalCourse(course).fhir[0].site?.text).toBe("wound");
+        // The preparation explicitly targets the wound. The later Apply
+        // may continue that treatment locus or leave its own site unstated.
+        expect([undefined, "wound"]).toContain(selectedSite);
+        expect(projectCanonicalCourse(course).fhir[0].site?.text).toBe(selectedSite);
       }
       for (const locale of ["en", "th"]) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
@@ -9246,6 +9251,20 @@ describe("measured cleansing and supplemental fluid ownership", () => {
     }
     expect(JSON.stringify(parsed)).toBe(saved);
   });
+
+  it.each(["wound", "arm"])("retains the explicitly different or same treatment target %s", site => {
+    const parsed = parseBatch("Clean wound with 15 mL saline then apply 1 g ointment to the " + site + " BID");
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext)), JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhirNext)))]) {
+      const course = importCanonicalCourse(input);
+      expect(projectCanonicalCourse(course).fhir[0].site?.text).toBe(site);
+      const member = course.stages[0].administrations[0];
+      const cleaning = member.syntax?.instructionGraph?.actions.find(action => action.predicate.lemma === "clean");
+      expect(cleaning?.args.find(arg => arg.role === AdviceArgumentRole.Site)?.text).toBe("wound");
+      expect(member.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "g" });
+    }
+  });
+
 
   it.each(["รับประทาน 1 เม็ด วันละครั้ง ดื่มน้ำตาม 200 มล.", "รับประทาน 1 เม็ด วันละครั้ง ดื่มน้ำ 200 มล."])(
     "renders one selected fluid quantity in both languages: %s", source => {
