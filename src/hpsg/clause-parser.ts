@@ -26754,6 +26754,63 @@ function groundedSignedPreparationAlternatives(context: HpsgClauseContext, start
       programs.push(ordinary);
     }
   }
+  // A registered review-only warning is not an independent regimen
+  // row. When the last member already holds a complete real measured
+  // recipient, the original marked host can receive the earlier
+  // warnings from right to left while preserving every authored source.
+  function foldReviewAdjuncts() {
+    if (programs.length < 2) return;
+    let current = programs[programs.length - 1];
+    const final = current.synsem.cont.utterance;
+    const receiver = final?.members[0]?.synsem.head;
+    if (final?.members.length === 1 && final.adjuncts?.length === 1 && !final.pending &&
+        receiver?.dose && receiver.schedule && programs.slice(0, -1).every(p =>
+          serialized.has(p) || p.type === "coordination-phrase" && !p.synsem.head.dose && !p.synsem.head.schedule &&
+          !p.synsem.cont.utterance && p.synsem.valence.instructionActions?.length === 2 &&
+          p.synsem.valence.instructionActions.every(f => f.polarity === AdvicePolarity.Negate))) {
+      const selectedScopes = final.adjuncts.slice();
+      const previous = groundedSignedSentences.get(context), origins = new Map(previous);
+      for (let i = 0; i < programs.length - 1; i++) {
+        const source = programs[i];
+        origins.set(source.span.start, { end: source.tokens[source.tokens.length - 1].sourceEnd,
+          independentScope: operand => operand === source });
+      }
+      groundedSignedSentences.set(context, origins);
+      try {
+        for (let i = programs.length - 2; i >= 0; i--) {
+          const source = programs[i], marker = exterior[i];
+          const boundary = marker.synsem.cont.instructionRelationMarkers?.[0];
+          const priorCount = selectedScopes.length;
+          const pending = registeredNativeDaughter(UTTERANCE_RULE, context, marker, current);
+          const next = pending && registeredNativeDaughter(UTTERANCE_RULE, context, source, pending);
+          const body = next?.synsem.cont.utterance;
+          const bound = body?.adjuncts?.[priorCount];
+          if (!next || !boundary || !body || body.pending || body.members.length !== 1 ||
+              body.adjuncts?.length !== priorCount + 1 ||
+              body.members[0].synsem.head.dose !== receiver.dose ||
+              body.members[0].synsem.head.schedule !== receiver.schedule ||
+              bound?.synsem.valence !== source.synsem.valence ||
+              bound.synsem.cont.clinicalAdjunct?.programBoundary !== boundary || bound.from || bound.to ||
+              next.span.end !== current.span.end || next.span.start !== source.span.start ||
+              next.consumedTokenIndices.length !== next.span.end - next.span.start) return;
+          selectedScopes.push(bound);
+          current = next;
+        }
+      } finally {
+        if (previous) groundedSignedSentences.set(context, previous);
+        else groundedSignedSentences.delete(context);
+      }
+      const complete = terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, current, terminal) : current;
+      const after = complete?.synsem.cont.utterance;
+      if (complete?.span.end === limit && complete.consumedTokenIndices.length === limit &&
+          after?.members.length === 1 && !after.pending && after.adjuncts?.length === selectedScopes.length &&
+          selectedScopes.every((old, index) => old === after.adjuncts![index]) &&
+          after.members[0].synsem.head.dose === receiver.dose &&
+          after.members[0].synsem.head.schedule === receiver.schedule) return complete;
+    }
+  }
+  const reviewed = foldReviewAdjuncts();
+  if (reviewed) return reviewed;
   return foldGroundedSentencePrograms(context, programs, exterior, true, terminal);
 }
 

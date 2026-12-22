@@ -114,3 +114,41 @@ it.each([
       }
     }
   });
+
+it.each([["en", 2], ["th", 2], ["en", 8], ["th", 8]] as const)(
+  "preserves %s original signed preparation groups before one measured dose (count %i)", (locale, count) => {
+    const pieces = Array.from({ length: count }, (_, i) => locale === "th"
+      ? "ห้ามผสมยา " + (i + 1) + " ซอง วันละ 2 ครั้ง ในน้ำ หรือ รับประทานยา " +
+        (i + 5) + " มิลลิลิตร ทางปาก วันละครั้ง."
+      : "Do not mix " + (i + 1) + (i ? " sachets" : " sachet") +
+        " twice daily in water or take " + (i + 5) + " mL orally daily.");
+    pieces.push(locale === "th" ? "รับประทาน 2 เม็ด เวลา 22:00." : "Take 2 tablets at 22:00.");
+    let parsed = parseSig(pieces.join(" "), { locale });
+    for (let generation = 0; generation < 3; generation++) {
+      expect(parsed.meta.leftoverText).toBeFalsy();
+      for (const dosage of views(parsed)) {
+        const rows = importCanonicalCourse(dosage).stages.flatMap(s => s.administrations);
+        const warnings = rows.flatMap(row => row.syntax?.instructionGraph?.actions ?? [])
+          .filter(action => action.polarity === "negate");
+        expect(warnings.map(a => a.predicate.lemma)).toEqual(Array.from({ length: count }, () => ["mix", "take"]).flat());
+        for (let i = 0; i < count; i++) {
+          const [mix, take] = [warnings[2 * i], warnings[2 * i + 1]];
+          expect(mix.args).toEqual(expect.arrayContaining([
+            expect.objectContaining({ role: "theme", quantity: { value: i + 1, unit: "sachet" } })
+          ]));
+          expect(take.args).toEqual(expect.arrayContaining([
+            expect.objectContaining({ role: "amount", quantity: { value: i + 5, unit: "mL" } }),
+            expect.objectContaining({ role: "time", normalized: "QD" }),
+            expect.objectContaining({ role: "object", coding: expect.objectContaining({ code: "26643006" }) })
+          ]));
+        }
+        if (!generation) expect(rows.flatMap(row => row.syntax?.instructionGraph?.connectorSpans ?? [])
+          .filter(marker => marker.coordination === "disjunction")).toHaveLength(count);
+        expect(nextDueDosesDetailed(dosage, { ...week, limit: 2 }).map(d => [d.time, d.administration.amounts?.[0]?.quantity?.value]))
+          .toEqual([["2027-01-04T22:00:00+00:00", 2], ["2027-01-05T22:00:00+00:00", 2]]);
+        expect(calculateTotalUnits({ ...week, dosage })).toMatchObject({ totalUnits: 14, unit: "tab" });
+      }
+      if (generation < 2) parsed = parseSig(formatSig(parsed.meta.canonical.course!, "long",
+        { locale, realizationMode: "normalized" }), { locale });
+    }
+  });
