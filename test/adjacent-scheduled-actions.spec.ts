@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { expectLocalScalpProcedureAndOralHold } from "./scalp-before-restricted-oral.fixture";
 import { calculateTotalUnits, EventTiming, FhirPeriodUnit, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
 
 function administrations(source: string) {
@@ -9,24 +10,11 @@ function administrations(source: string) {
 }
 
 it("keeps an immediately preceding scalp cadence and PRN outside the measured oral calendar", () => {
-  for (const [first, ...oral] of administrations("Rub into the scalp twice daily as needed Take 1 tablet at bedtime " +
-      "and at noon and in the morning and in the evening on Tuesdays and Thursdays hold the bedtime dose on Tuesday.")) {
-    expect(first.target?.text).toBe("scalp");
-    expect(first.asNeeded).toBe(true);
-    expect(first.amounts?.length ?? 0).toBe(0);
-    expect(first.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
-    expect(first.schedule?.recurrence?.dayOfWeek).toBeUndefined();
-    expect(oral.flatMap(r => r.schedule?.recurrence?.anchors ?? []).sort()).toEqual(["EVE", "HS", "MORN", "NOON"]);
-    for (const r of oral) {
-      expect(r.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
-      expect(r.asNeeded).toBeFalsy();
-      const t = r.schedule?.recurrence;
-      expect(t?.frequency).not.toBe(2);
-      const held = t?.anchors?.includes(EventTiming["Before Sleep"]);
-      expect(t?.dayOfWeek).toEqual(held ? ["thu"] : ["tue", "thu"]);
-      expect(r.excludedWeekdays ?? []).toEqual(held ? ["tue"] : []);
-    }
-  }
+  const p = parseSig("Rub into the scalp twice daily as needed Take 1 tablet at bedtime " +
+      "and at noon and in the morning and in the evening on Tuesdays and Thursdays hold the bedtime dose on Tuesday.");
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const view of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)])
+    expectLocalScalpProcedureAndOralHold(view, EventTiming["Before Sleep"], "41695006");
 });
 
 it("retains the preparation and its own administration before a separately measured liquid", () => {
