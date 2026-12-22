@@ -24053,6 +24053,7 @@ function utteranceRoles(input: HpsgActiveConstraint): { left: number; right: num
 }
 
 interface NativeUtteranceConstraints {
+  readonly localRepeatEventEnd?: number;
   readonly recommendationBody?: true;
   readonly scopedRecommendationPredecessor?: true;
   detachedCourse?: TextRange;
@@ -25636,12 +25637,13 @@ function projectIndependentActions(context: HpsgClauseContext, input: HpsgActive
     // Repeat. An actual independent link can now order that one regimen.
     const marker = (juxtaposition ? 8 : 0) | (followingRepeatChoice(scalar) ? 2 : 0) |
       (closedMeasuredMember && scalar.repeatOrdinalDuration ? UtteranceRole.ImplicitIndependent : 0);
+    const localRepeatEventEnd = closedMeasuredMember ? scalar.localRepeatEventEnd : undefined;
     const choice = leadingRepeatChoice(scalar);
     return { key: "foreign-repeat:" + scalar.key, members: 1, rankMode: 12, actionCount: scalar.members,
       ownCore: scalar.owned, ownFull: scalar.owned, featureBound: scalar.features, hasExternalRange: false,
-      nativeConstraints: { administration, leadingRepeatChoice: choice || undefined, juxtaposition, terminalBody: true, adjunct: true, terminal: false, acceptsMarker: marker, frontedPendingRight: 0 },
+      nativeConstraints: { administration, localRepeatEventEnd, leadingRepeatChoice: choice || undefined, juxtaposition, terminalBody: true, adjunct: true, terminal: false, acceptsMarker: marker, frontedPendingRight: 0 },
       nativeRoles: { left: UtteranceRole.BeforePhrase | UtteranceRole.Terminal |
-        (closedMeasuredMember ? UtteranceRole.Pending | UtteranceRole.Following : 0) | (choice ? UtteranceRole.LeadingChoice : 0),
+        (closedMeasuredMember ? UtteranceRole.Pending | UtteranceRole.Following : 0) | (localRepeatEventEnd !== undefined ? UtteranceRole.Juxtaposition : 0) | (choice ? UtteranceRole.LeadingChoice : 0),
         right: UtteranceRole.AfterPhrase | UtteranceRole.Following | marker | (juxtaposition ? UtteranceRole.Juxtaposition : 0) } };
   }
   if ((scalar.kind === "scalar-unification" || scalar.kind === "guarded-scalar") &&
@@ -29281,6 +29283,13 @@ function repeatPhaseObservation(context: HpsgClauseContext, active: HpsgActiveCo
       return { stage: "closed-directive-pair" as const, hasAmountSource: true as const, memberCount: 2,
         closedPhaseEnd: context.tokens[end - 1].sourceEnd, key: "closed-directive-pair:site-repeat:" + end };
   }
+  if (state?.kind === "utterance" && !state.pending && state.members === 2 &&
+      left.stage === "measured-repeat" && left.source.localRepeatEventEnd === context.tokens[split - 1].sourceEnd &&
+      right.stage === "scalar-source" && right.receiving?.kind === "scalar-administration" &&
+      right.receiving.bound && right.receiving.directiveClosed && right.receiving.constraints.frontedCommand &&
+      right.source.kind === "guarded-scalar" && right.receiving.doseRange && right.receiving.guarded)
+    return { stage: "closed-directive-pair" as const, hasAmountSource: true as const, memberCount: 2,
+      closedPhaseEnd: context.tokens[end - 1].sourceEnd, key: "closed-directive-pair:guarded:" + end };
   if (state?.kind === "utterance" && !state.pending && state.members === 2 &&
       left.stage === "measured-repeat" && attachedMeasuredMember(left.source) &&
       right.stage === "pending-scalars" && right.marker.stage === "alternative-marker" &&
@@ -36701,7 +36710,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
         (context.clinicalCache.explicitConjunction && proceduralOperand(b) ||
           context.clinicalCache.displacedEventGaps?.has(b.span.start) && eventFragment(b))) &&
         (ac?.durationBoundRate && bc?.durationBoundRate && ac.durationBoundRate.end <= bc.durationBoundRate.start ||
-          ac?.frontedCommand && bc?.frontedCommand ||
+          (ac?.frontedCommand || ac?.localRepeatEventEnd === context.tokens[_split - 1].sourceEnd) && bc?.frontedCommand ||
           (!ac || ac.juxtaposition) && (!bc || bc.juxtaposition) ||
           a && b && (frontedTreatmentIndex(b) || b.synsem.valence.temporal?.periodHeader)) &&
         (a && b ? juxtaposed(a, b, context) : true))

@@ -1685,6 +1685,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly localAdjunctSlots?: ProhibitionSlot;
   readonly repeatIndication?: "open" | "named";
   readonly localRepeatCourseEnd?: number;
+  readonly localRepeatEventEnd?: number;
   /** Ends the selected Site+cadence Repeat before an independently authored peer. */
   readonly localSiteRepeatEnd?: number;
   readonly antecedentElapsedRepeatEnd?: number;
@@ -10533,7 +10534,17 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
       ? withLocalRepeatCourse(elapsed, b.localRepeatCourseEnd) : elapsed;
     const indexed = start && a.immediate && b.repeatOrdinalDuration && b.repeatSlots & RepeatFields.Need
       ? withRepeatOrdinalDuration(local, b.repeatOrdinalDuration) : local;
-    return a.immediate && b.localSiteRepeatEnd !== undefined ? withLocalSiteRepeat(indexed, b.localSiteRepeatEnd) : indexed;
+    const result = a.immediate && b.localSiteRepeatEnd !== undefined ? withLocalSiteRepeat(indexed, b.localSiteRepeatEnd) : indexed;
+    // A separately measured command may follow the complete local Event.
+    // Retain the endpoint of this exact Immediate + Event-bearing Repeat
+    // without granting a new dose, cadence, or any interior boundary.
+    if (a.immediate && a.scopeOwner && a.members === 1 && !a.prn && !a.signedNegative &&
+        !a.directiveScope && !a.preparationBinding && b.members === 1 && !b.signedNegative &&
+        (b.repeatSlots & ~RepeatFields.Marked) === (RepeatFields.Head | RepeatFields.Antecedent | RepeatFields.Event)) {
+      const suffix = "|local-repeat-event:" + end;
+      return { ...result, localRepeatEventEnd: end, key: result.key + suffix, countFreeKey: result.countFreeKey + suffix };
+    }
+    return result;
   }
 }
 
