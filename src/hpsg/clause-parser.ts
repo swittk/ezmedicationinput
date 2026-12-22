@@ -27550,6 +27550,55 @@ function postposedLocatedApplicationAftercare(context: HpsgClauseContext, starts
   }
 }
 
+/** Only the original, measured procedure can own this set of Clock
+ * daughters; the coordinates remain argument bounds, never dose times. */
+function selectedProcedureClockDomain(synsem: HpsgSynsem, choice: boolean): boolean {
+  const actions = synsem.valence.instructionActions, clocks = synsem.valence.temporal?.clocks;
+  if (synsem.cont.utterance || actions?.length !== 1 || !clocks ||
+      synsem.head.dose?.actionBinding?.frame !== actions[0]) return false;
+  const owner = actions[0];
+  return clocks.every(clock => clock.owner === owner && clock.selectedScope === "procedure") &&
+    (!choice || owner.args.some(arg => selectedRelativeClockChoice(arg, clocks)));
+}
+
+/** One elapsed procedure may have a selected disjunction of governed
+ * Clocks before an independently headed directive. The selected Time
+ * and the Amount must still belong to the same original Action. */
+function governedClockProcedurePrefix(context: HpsgClauseContext, starts: LexicalBoundaries, from: number, end: number) {
+  if (!context.clinicalCache.afterOvertSequence?.size) return;
+  const elapsed = selectedElapsedProcedureHead(context, starts, from, end, true);
+  if (!elapsed) return;
+  const frequencyAt = (at: number) => sole(starts[at], s => !!s.synsem.head.schedule?.frequency &&
+    !!s.synsem.valence.temporal?.independentFrequency);
+  const before = frequencyAt(elapsed.span.end);
+  const point = sole(starts[before?.span.end ?? elapsed.span.end], s => s.synsem.valence.temporal?.clocks?.length === 1 &&
+    unownedRelativeClock(s.synsem.valence.temporal.clocks[0]));
+  const link = point && sole(starts[point.span.end], s => s.type === "connector-sign" &&
+    s.synsem.cont.coordinationMarker?.coordination === "disjunction" && !s.synsem.cont.coordinationMarker.implicit);
+  const other = link && sole(starts[link.span.end], s => s.type === "schedule-sign" &&
+    s.synsem.valence.temporal?.clocks?.length === 1 && !!s.synsem.head.schedule?.timeOfDay?.length);
+  if (!point || !link || !other || other.span.end >= end) return;
+  const after = before ? undefined : frequencyAt(other.span.end);
+  if (!before && !after) return;
+  const next = selectedProcedureLink(starts, after?.span.end ?? other.span.end, end);
+  if (!next || next.span.end >= end || next.synsem.cont.instructionRelationMarkers?.[0]?.implicit) return;
+  const measured = before ? registeredNativeDaughter(UNIFY_ADJACENT, context, elapsed, before) : elapsed;
+  const marked = registeredNativeDaughter(UNIFY_ADJACENT, context, link, other);
+  const bounds = marked && registeredNativeDaughter(UNIFY_ADJACENT, context, point, marked);
+  const timed = measured && bounds && registeredNativeDaughter(UNIFY_ADJACENT, context, measured, bounds);
+  const body = timed && (after ? registeredNativeDaughter(UNIFY_ADJACENT, context, timed, after) : timed);
+  const temporal = body?.synsem.valence.temporal, edge = temporal?.coordinationRanges?.[0];
+  const range = link.synsem.cont.coordinationMarker!.sourceRange;
+  if (!body || !range || temporal?.clocks?.length !== 2 || temporal.coordinationRanges?.length !== 1 ||
+      !edge || edge.implicit || edge.coordination !== "disjunction" || edge.start !== range.start || edge.end !== range.end ||
+      !selectedProcedureClockDomain(body.synsem, true) ||
+      body.synsem.head.dose?.actionBinding?.argument !== measured?.synsem.head.dose?.actionBinding?.argument ||
+      measuredProcedureElapsed(body) !== measuredProcedureElapsed(elapsed) || body.synsem.head.schedule?.timeOfDay?.length ||
+      !equalStructuredValues(body.synsem.head.schedule, (after ?? before)?.synsem.head.schedule) ||
+      !selectedDirectiveClosure(body).closed) return;
+  return body;
+}
+
 /** A closed procedure can link to another closed directive even when neither
  * supplies a medication. Offer the original marked procedure sequence; its
  * other syntax and any competing attachments remain ordinary chart readings. */
@@ -27878,6 +27927,10 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
       const declaredConjunction = declared && closedProcedure(context, sign) && !!localLink(sign, true)?.synsem.cont.coordinationMarker;
       const command = independentHandlingCommand(context, sign);
       const finite = localSignedEvent && independentInstructionHead(sign, false);
+      const intransitive = !!preceding && !preceding.synsem.cont.instructionRelationMarkers?.[0]?.implicit &&
+        !!previous?.synsem.head.dose && !!measuredProcedureElapsed(previous) &&
+        previous.synsem.valence.instructionActions?.[0]?.args.some(arg => !!arg.clockAlternatives?.length) &&
+        closedProcedure(context, sign, true) && !sign.synsem.valence.instructionActions?.[0]?.args.length;
       const nominalTime = predicate && selectedTimedDirective(sign, context);
       if (predicate && !nominalTime) continue;
       const explicitlySigned = completeExplicitProhibition(sign) !== undefined;
@@ -27908,12 +27961,13 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
       const selectedMaterial = edge && localMaterialOwner(sign) && elapsedMaterialSuccessor(edge);
       if (sign.span.end !== limit && !edge && !followedBySigned &&
           !(command && intrinsicActionDirective(command)?.terminalMethodManner) ||
-          !(nominalTime || command || finite || localAmount || localMaterial || declaredConjunction || localSigned || selectedSite || selectedMaterial || sourceClosedProcedure(sign, context) || independentWarningAdvice(sign) || selectsFollowingClock(sign))) continue;
+          !(nominalTime || command || finite || intransitive || localAmount || localMaterial || declaredConjunction || localSigned || selectedSite || selectedMaterial || sourceClosedProcedure(sign, context) || independentWarningAdvice(sign) || selectsFollowingClock(sign))) continue;
       const source = command ? closedHandlingMethod(context, starts, sign, command) : sign;
       if (!source) continue;
       remember(source, !!(followedBySigned || command && intrinsicActionDirective(command)?.terminalMethodManner), !!finite);
     }
     if (conflict) return;
+    if (!predicate && !leaves.length) selected ??= governedClockProcedurePrefix(context, starts, from, limit);
     if (!predicate) selected ??= clocked.get(from) ?? closedLocalProcedurePrefix(context, starts, from, limit) ??
       (localSignedEvent && !preceding.synsem.cont.instructionRelationMarkers?.[0]?.implicit ? measuredSuccessor(preceding) : undefined);
     if (!selected && !predicate && !measured && leaves.length > 1 && preceding && terminalDelimiter(preceding)) {
@@ -29924,16 +29978,18 @@ function closedMixedDirectiveSequence(context: HpsgClauseContext, starts: Lexica
  * by its original Method, Amount, and Duration daughters. The owner's
  * authored extent only nominates those daughters; it cannot certify them. */
 function selectedElapsedProcedureHead(context: HpsgClauseContext, starts: LexicalBoundaries,
-  start: number, end: number): HpsgSign | undefined {
+  start: number, end: number, localClock = false): HpsgSign | undefined {
   let selected: HpsgSign | undefined;
   for (const { sign: method } of starts[start] ?? []) {
     const frame = method?.synsem.valence.instructionActions?.[0];
     if (!method?.synsem.head.method?.procedureHead || !frame || frame.polarity || frame.modality ||
-        frame.args.length !== 2 || frame.span.end >= context.tokens[end - 1].sourceEnd) continue;
+        frame.args.length !== 2 && (!localClock || frame.args.length !== 3) || frame.span.end >= context.tokens[end - 1].sourceEnd) continue;
     const [amount, duration] = frame.args;
     if (amount.role !== AdviceArgumentRole.Amount || !amount.quantity || !amount.span ||
         duration.role !== AdviceArgumentRole.Duration || !duration.quantity || !duration.span ||
-        duration.span.end !== frame.span.end) continue;
+        (frame.args.length === 2 ? duration.span.end !== frame.span.end :
+          frame.args[2].role !== AdviceArgumentRole.Time || !frame.args[2].span ||
+          duration.span.end > frame.args[2].span.start || frame.args[2].span.end !== frame.span.end)) continue;
     const amountEnd = exactSourceTokenIndex(context.tokens, "ends", amount.span.end) + 1;
     const durationEnd = exactSourceTokenIndex(context.tokens, "ends", duration.span.end) + 1;
     if (method.span.end >= amountEnd || amountEnd >= durationEnd ||
@@ -32775,18 +32831,15 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
         sign.synsem.nonlocal?.scopeRequirements?.length) return false;
     const links = sign.span.end === ends[sign.span.start] && clockLinks.get(sign.span.start);
     if (links) {
-      const { head, valence } = sign.synsem, actions = valence.instructionActions;
-      const clocks = valence.temporal?.clocks, edges = valence.temporal?.coordinationRanges;
-      if (utterance || !clocks || !edges || edges.length !== links.size || actions?.length !== 1 ||
-          head.dose?.actionBinding?.frame !== actions[0] ||
-          !clocks.every(clock => clock.owner === actions[0] && clock.selectedScope === "procedure")) return false;
+      const edges = sign.synsem.valence.temporal?.coordinationRanges;
+      if (!edges || edges.length !== links.size) return false;
       let choice = false;
       for (const edge of edges) {
         const link = links.get(edge.start);
         if (edge.implicit || link?.sourceRange?.end !== edge.end || link.coordination !== edge.coordination) return false;
         if (edge.coordination === "disjunction") choice = true;
       }
-      if (choice && !actions[0].args.some(arg => selectedRelativeClockChoice(arg, clocks))) return false;
+      if (!selectedProcedureClockDomain(sign.synsem, choice)) return false;
     }
     const adjustment = adjustments.get(sign.span.start);
     if (adjustment && sign.span.end === ends[sign.span.start] && (!utterance || !realizesAdjustmentGround(utterance, adjustment.phases, adjustment.warnings))) return false;
