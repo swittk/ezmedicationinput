@@ -22,7 +22,7 @@ import { unificationDaughterPorts, combineSigns, directRepeatAmount, unifySynsem
 import { completeWithholdingSign, registerMeasuredTargetClock } from "../withholding-source";
 import { isCadenceArgument, isLocalRepeatEvent } from "../cadence-argument";
 import { exactSourceTokenIndex } from "../source-ranges";
-import { countedProcedureObject, durationArgumentAt, nativeDeclaredMaterial, negativeLocativeAt, preposedActionDaughters, referenceClockNominal, repeatPositionTail } from "../../instruction-action-parser";
+import { countedProcedureObject, durationArgumentAt, nativeDeclaredMaterial, negativeLocativeAt, preposedActionDaughters, referenceClockNominal, repeatPositionTail, signedLocalIndicationAlternative } from "../../instruction-action-parser";
 import { actionArgumentsAt, soleActionArgumentOwner, selectedActionDose, selectedActionValenceAt, terminalPreparedUse, widerResultValence } from "../procedural-context";
 import { MEDICATION_PURPOSE_RULE, medicationPurposeEnd, measuredRepeatEventContinuation, prnAt, prnNominalOwnsUnresolvedToken } from "./prn-rules";
 import { directArticleSite, selectedAnchoredSites, bareSiteHasSign, siteModifierHasSign, siteRelativeHasSign, siteLexicalRule } from "./site-rules";
@@ -2203,12 +2203,53 @@ function matchProceduralActionAt(
     return signs;
 }
 
+const deferredProcedureIndications = new WeakMap<HpsgSign, (end: number) => HpsgSign | undefined>();
+
+/** The chart can request the separately registered local Site reading only
+ * for this exact lexical sign. It cannot mint an instruction or copy scope
+ * from another candidate that happens to share the underlying Action. */
+export function deferredProcedureIndication(source: HpsgSign, end: number): HpsgSign | undefined {
+  return deferredProcedureIndications.get(source)?.(end);
+}
+
+function declareDeferredProcedureIndication(source: HpsgSign): void {
+  const frames = source.synsem.valence.instructionActions;
+  if (source.type !== "instruction-sign" || frames?.length !== 1 || source.synsem.head.dose ||
+      source.selectedScheduleDaughters?.length) return;
+  const frame = frames[0], directive = intrinsicActionDirective(frame);
+  const alternative = signedLocalIndicationAlternative.get(selectedActionOrigin(frame));
+  if (!alternative || !directive) return;
+  // A lexical shadow may expose its own source wording but not a selected
+  // coded instruction or a different Action's authored argument.
+  const [shadow, extra] = source.synsem.valence.instructions ?? [];
+  if (shadow && (extra || shadow.coding || shadow.frames?.length !== 1 || shadow.frames[0] !== frame ||
+      shadow.attachment !== "independent")) return;
+  let stop = 0;
+  while (stop < source.tokens.length && source.tokens[stop].sourceEnd < alternative.span.end) stop++;
+  if (!stop || stop + 1 >= source.tokens.length || source.tokens[stop].sourceEnd !== alternative.span.end) return;
+  const { frame: lexicalOwner, ...facts } = directive;
+  const tokens = source.tokens.slice(0, stop + 1);
+  const upper = tokens[tokens.length - 1].index + 1;
+  let daughter: HpsgSign | undefined;
+  deferredProcedureIndications.set(source, end => {
+    if (end !== upper) return undefined;
+    if (daughter) return daughter;
+    registerIntrinsicActionDirective(alternative, facts);
+    return daughter = lexicalSign({
+      type: "instruction-sign", rule: "hpsg.lex.patientInstruction.procedure", tokens,
+      synsem: { head: {}, valence: { instructionActions: [alternative] }, cont: { clauseKind: "administration" } },
+      score: 20 + tokens.length
+    });
+  });
+}
+
 export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.patientInstruction.procedure", (context, start) => {
     // Keep each native Action construction as its own lexical alternative.
     // The workflow fallback receives those actual daughters, never a union of
     // intrinsic frames that might belong to incompatible readings.
     const daughters = proceduralActionDaughtersAt(context, start);
+    for (const daughter of daughters) declareDeferredProcedureIndication(daughter);
     const opaque = workflowInstructionAt(context, start, daughters);
     if (opaque) daughters.push(opaque);
     const first = context.tokens[start];

@@ -41,7 +41,7 @@ import type { HpsgUtterance } from "./utterance-model";
 import { amountDaughterRelation } from "./amount-relation";
 import { eventPositionRelation, scheduleDaughterRelation } from "./schedule-relation";
 import { getDoseUnitKind } from "../unit-lexicon";
-import { signedLocalIndicationAlternative, previousTimeOfAmount } from "../instruction-action-parser";
+import { previousTimeOfAmount } from "../instruction-action-parser";
 import { configuredInstructionConcept, isDirectElapsedRepeat, isElapsedRepeatReference, repeatMedicationReference } from "../instruction-concept-terminology";
 import { dependentRepeatLimit, isCadenceArgument, repeatCourse } from "./cadence-argument";
 import { equalSynsemMeaning, NativePortIndex, rankedInterfaceWitnesses, sourceDaughterPorts } from "./native-relation-admission";
@@ -77,7 +77,7 @@ import { selectedLexicalActionDefinition, selectedActionDoseArgument } from "./a
 import { DURATION_LEAD_TOKENS, OCCURRENCE_COUNT_WORDS, previousTimeConcept } from "./lexical-classes";
 import { FREQUENCY_TIMES_WORDS } from "./timing-lexicon";
 import { selectedBareMethodTime, matchesBareMethodTime, selectedRecommendationEvent, selectedUnboundMealTime, selectedSiteOwnerView, opaqueWorkflowArgument, selectsCompleteSite, selectedRelativeClockChoice, publishSelectedActionOccurrences, refineSelectedAction, typedMeasuredSiteArgument, selectedMeasuredAmountNominal, selectedMaterialEvent, directUnownedEventDaughter, measuredWithAccompanimentDose, selectedVerbalAdviceReference, selectedMeasuredActivityMaterial, selectedCalendarArgument as boundTimeArgument, selectedApplicationCompanionEvent, selectedCadencedApplication } from "./action-binding";
-import { selectedBoundedAvoidanceNominal, mealCounselAction, sameMedicationMeal, independentApplicationChoice, selectedActionLocalDuration, registerIntrinsicActionDirective, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, sourceHasActionOrigin, sourceEventRangeMatches, sourceEventEndsAt, selectedPreparationVehicle, registerPairedMeasuredNominal, isSelectedPairedMeasuredNominal, selectedRepeatedApplicationActivity, selectedActionOwnsMethod, unannotatedCoordinatedArgument, ownsProcedureSite as boundProcedureSiteArgument } from "./action-binding";
+import { selectedBoundedAvoidanceNominal, mealCounselAction, sameMedicationMeal, independentApplicationChoice, selectedActionLocalDuration, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, sourceHasActionOrigin, sourceEventRangeMatches, sourceEventEndsAt, selectedPreparationVehicle, registerPairedMeasuredNominal, isSelectedPairedMeasuredNominal, selectedRepeatedApplicationActivity, selectedActionOwnsMethod, unannotatedCoordinatedArgument, ownsProcedureSite as boundProcedureSiteArgument } from "./action-binding";
 import { measuredWordingTargets } from "./instruction-wording";
 import { selectedDoseArgumentBinding } from "./rules/core-rules";
 import { selectHpsgClauseDefaults } from "./defaults";
@@ -128,7 +128,7 @@ import {
   instructionLexicalRule, isAuthoredActionDiscourseNote,
   negativeSiteEllipsisLexicalRule,
   NEGATIVE_SITE_ELLIPSIS_PHRASE_RULE, PROCEDURE_DURATION_RULE, procedureDurationTransportsOnly,
-  proceduralActionLexicalRule
+  proceduralActionLexicalRule, deferredProcedureIndication
 } from "./rules/instruction-rules";
 import {
   calendarExclusionLexicalRule,
@@ -10970,13 +10970,12 @@ function nativeLocalProcedureIndicationDomain(context: HpsgClauseContext, starts
     if (sign?.type !== "instruction-sign" || sign.warnings?.length ||
         sign.synsem.valence.instructionActions?.length !== 1) continue;
     let frame = sign.synsem.valence.instructionActions[0], possible = sign;
-    if (sign.span.end === chosenQualifier.span.end && !sign.synsem.head.dose &&
-        !sign.synsem.valence.instructions?.length && !sign.selectedScheduleDaughters?.length) {
+    if (sign.span.end === chosenQualifier.span.end && !sign.synsem.head.dose && !sign.selectedScheduleDaughters?.length) {
       const nominal = frame.args.length === 1 ? frame.args[0] : undefined;
       // A registered constituent can contain the qualifier spelling.
       // Its actual complete coded argument consumes that source before
       // any outgoing indication port can exist.
-      if (sign.span.end === chosenQualifier.span.end && nominal?.span && nominal.coding?.code &&
+      if (!sign.synsem.valence.instructions?.length && nominal?.span && nominal.coding?.code &&
           (nominal.role === AdviceArgumentRole.Site && context.options?.siteCodeMap ||
            (nominal.role === AdviceArgumentRole.Material || nominal.role === AdviceArgumentRole.Substance) &&
             context.options?.instructionConceptMap) &&
@@ -10989,16 +10988,10 @@ function nativeLocalProcedureIndicationDomain(context: HpsgClauseContext, starts
         closedNominal = nominal;
         continue;
       }
-      const offered = signedLocalIndicationAlternative.get(selectedActionOrigin(frame));
-      const original = intrinsicActionDirective(frame);
-      if (!offered || !original || offered.span.end !== context.tokens[chosenQualifier.span.start - 1]?.sourceEnd) continue;
-      const { frame: lexicalOwner, ...facts } = original;
-      registerIntrinsicActionDirective(offered, facts);
-      frame = offered;
-      possible = lexicalSign({ type: "instruction-sign", rule: "hpsg.lex.patientInstruction.procedure",
-        tokens: sign.tokens.slice(0, chosenQualifier.span.start - sign.span.start),
-        synsem: { head: {}, valence: { instructionActions: [offered] }, cont: { clauseKind: "administration" } },
-        score: 20 + chosenQualifier.span.start - sign.span.start });
+      const offered = deferredProcedureIndication(sign, chosenQualifier.span.start);
+      if (!offered) continue;
+      frame = offered.synsem.valence.instructionActions![0];
+      possible = offered;
     }
     if (possible.span.end !== chosenQualifier.span.start ||
         !directProcedureIndication(frame, chosenQualifier.synsem.valence, context.deps.sourceText)) continue;
