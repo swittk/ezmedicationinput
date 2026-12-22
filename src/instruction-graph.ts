@@ -5295,6 +5295,18 @@ function realizeInstructionGraphInternal(
   const position = options?.position ?? "all";
   const primary = graph.primaryAdministrationSpan;
   const reviewConnector = authoredClockReviewPair(graph, preview);
+  let authoredPrimaryThen: CanonicalInstructionRelation | undefined;
+  if (primary && preview && options?.omitCanonicalAdministration === preview.clause &&
+      canonicalClauseHasAdministrationSemantics(preview.clause)) {
+    for (const relation of graph.relations ?? []) {
+      const target = graph.actions[relation.toActionIndex];
+      if (relation.kind !== AdviceRelation.Then || relation.implicit || !relation.administrationSource ||
+          relation.fromActionIndex !== undefined || relation.administrationTarget || !relation.span || !target ||
+          primary.end > relation.span.start || relation.span.end > target.span.start) continue;
+      if (authoredPrimaryThen) { authoredPrimaryThen = undefined; break; }
+      authoredPrimaryThen = relation;
+    }
+  }
   // Only a real administration can express withholding as its own qualifier.
   // With a standalone warning the graph must still speak the actual command.
   const standaloneGuard = !primary && preview?.clause.clinicalAdjuncts?.condition &&
@@ -6022,7 +6034,8 @@ function realizeInstructionGraphInternal(
     for (const binding of preview.bindings) {
       if (binding.stockComposite && binding.actionIndices.every(index => representedActions!.has(index)) &&
           (graph.relations ?? []).every(relation => relation.fromActionIndex !== undefined ||
-            binding.actionIndices.indexOf(relation.toActionIndex) < 0 || coveredConditions!.has(relation))) continue;
+            binding.actionIndices.indexOf(relation.toActionIndex) < 0 ||
+            relation === authoredPrimaryThen || coveredConditions!.has(relation))) continue;
       if (binding.alreadyRendered || renderedRows!.has(binding.rowIndex) ||
           !independentWithholdingRows?.has(binding.rowIndex) &&
           !binding.stockComposite && (binding.graphOwnsWording || binding.codingProved && binding.actionIndices.length > 1 &&
@@ -6591,6 +6604,11 @@ function realizeInstructionGraphInternal(
         // authored link to the first emitted Action, not an artificial period.
         preview.result.postFlowsFromAdministration = true;
       }
+      // The primary is already realized outside this graph. Its actual Then
+      // edge still orders the complete visible dependent on its own dose.
+      if (authoredPrimaryThen && firstPost?.actionIndex === authoredPrimaryThen.toActionIndex &&
+          firstPost.completeAction && !preview.result.postAdministrationSeparator)
+        preview.result.postFlowsFromAdministration = true;
     } else preview.result.whole = output || undefined;
   }
   return output || undefined;

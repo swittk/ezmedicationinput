@@ -13379,7 +13379,7 @@ export function governedMannerOccurrence(sign: HpsgSign): AdviceFrame | undefine
 /** A registered manner row may select other governed instruction Actions.
  * All its occurrences must be owned by this authored row. This is an
  * administration instruction, not a second dose or new administration Method. */
-function localMannerAdvice(sign: HpsgSign): boolean {
+export function localMannerAdvice(sign: HpsgSign): boolean {
   const { head, valence, cont } = sign.synsem, rows = valence.instructions;
   const methods = valence.instructionManners, actions = valence.instructionActions, method = head.method;
   if (!method?.procedureHead || method.headClass !== "administration" || head.dose || head.schedule || valence.site || valence.prn ||

@@ -165,7 +165,7 @@ import { selectedUnitPeriod } from "./quantity-lexicon";
 import { type AdviceArgument, AdviceArgumentRole, AdviceForce, type AdviceFrame, AdviceModality, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, RouteCode, type TextRange } from "../types";
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
 import { retainsPlacedUtteranceLink, eventCalendarTargetMatches, indexedAdministrationPair, independentlyPositionedMeasuredPair, continuedMeasureSource, localWeekdayReference, displacedEventConflict, closedPositionNeeds,
-  completeLocalUtterance, indicatedAdministrationHead, indicatedLimit, postposedLimitObservation, closedScopedInstruction, terminalInstructionBody, independentInstructionOperand, regimenAdjustmentObservation, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner, refinesClosedScheduleEvidence,
+  completeLocalUtterance, localMannerAdvice, indicatedAdministrationHead, indicatedLimit, postposedLimitObservation, closedScopedInstruction, terminalInstructionBody, independentInstructionOperand, regimenAdjustmentObservation, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner, refinesClosedScheduleEvidence,
   independentInstructionHead, independentWarningAdvice, ownedPreparationClock, sourceClosedProcedure, independentWarnings, independentWarningRecipient, selectedTimeDaughter, closedCourseDurationAt, terminalDelimiter, terminalDelimiterOperand, utteranceLink, compoundRecipientOrigin, selectedRecipientFollower,
   selectedMeasuredActivitySite, sharedRecipientPosition, coordinatedPreparation, governedMannerOccurrence, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardReadings, guardedMemberDomains, admittedMeasuredMembers, measuredCounselContext, scalarEventAt, crossesProcedureIndication, retainedLocalProcedureIndication, markedAdjunctRule, completeResultActivityAdvice, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
   beginsIndependentDirective, beginsMeasuredConjunct, closedSignedSentenceMember, frontedWarningRecipient, independentPreparationWarning, groundedSignedSentences, localTerminalAlternative, signedSentenceQualifier, certifyAuthoredText, postposedAuthoredText, separatedInstructionText, authoredTextEndingAt, authoredTextAfterScopeEndingAt, implicitSequenceDelimiter,
@@ -22296,12 +22296,14 @@ function selectedFiniteCare(context: HpsgClauseContext, sign: HpsgSign): AdviceF
 
 /** The same original marked unification has opposite orientations when the
  * measured member precedes or follows its original finite care Action. */
-function groundedMeasuredActivityPair(context: HpsgClauseContext, starts: LexicalBoundaries,
-    start: number, edge: HpsgSign, end: number) {
-  if (!terminalDelimiter(edge)) return;
+function groundedMeasuredCarePair(context: HpsgClauseContext, starts: LexicalBoundaries,
+    start: number, edge: HpsgSign, end: number, handling?: HpsgSign) {
+  const boundary = edge.synsem.cont.instructionRelationMarkers?.[0];
+  if (handling ? boundary?.kind !== AdviceRelation.Then || boundary.implicit ||
+      handling.span.start !== edge.span.end || handling.span.end !== end : !terminalDelimiter(edge)) return;
   const care = (at: number, through: number) => sole(starts[at], sign =>
     sign.span.end === through && !!selectedFiniteCare(context, sign));
-  const before = care(start, edge.span.start), ancillary = before ?? care(edge.span.end, end);
+  const before = !handling && care(start, edge.span.start), ancillary = handling ?? before ?? care(edge.span.end, end);
   if (!ancillary) return;
   const from = before ? edge.span.end : start, through = before ? end : edge.span.start;
   const head = sole(starts[from], s => s.type === "method-sign" && !!s.synsem.head.method &&
@@ -22321,9 +22323,10 @@ function groundedMeasuredActivityPair(context: HpsgClauseContext, starts: Lexica
   const joined = closeGroundedMeasuredAdvice(context, measured, who, edge, ancillary, start, end, undefined, false, before ? "advice-first" : true);
   const frames = joined?.synsem.valence.instructionActions, link = joined?.synsem.cont.instructionRelations?.[0];
   const local = ancillary.synsem.valence.instructionActions![0];
-  if (!frames || joined?.synsem.cont.instructionRelations?.length !== 1 || !link?.implicit ||
-      link.kind !== AdviceRelation.Then || link.from.action !== frames[0] || link.to.action !== frames[1] ||
-      !equalStructuredValues(link.sourceRange, edge.synsem.cont.instructionRelationMarkers?.[0]?.sourceRange) ||
+  if (!frames || joined?.synsem.cont.instructionRelations?.length !== 1 || !link ||
+      !!link.implicit !== !!boundary?.implicit || link.kind !== AdviceRelation.Then ||
+      link.from.action !== frames[0] || link.to.action !== frames[1] ||
+      !equalStructuredValues(link.sourceRange, boundary?.sourceRange) ||
       !equalStructuredValues(frames[before ? 0 : 1].args, local.args) ||
       !equalStructuredValues(frames[before ? 1 : 0].args, who.args)) return;
   return joined;
@@ -22332,30 +22335,48 @@ function groundedMeasuredActivityPair(context: HpsgClauseContext, starts: Lexica
 /** A lexical headless prescription remains a real measured member. Bind its
  * following ancillary Activity by the original marked equation before other
  * independently authored medicines enter the ordinary exterior fold. */
-function groundedBareActivityPrograms(context: HpsgClauseContext, starts: LexicalBoundaries, terminal?: HpsgSign) {
+function groundedMeasuredCarePrograms(context: HpsgClauseContext, starts: LexicalBoundaries, terminal?: HpsgSign) {
   // Nominate actual lexical sources, never a word found inside an Activity.
   const headed = (sign: HpsgSign | undefined) => !!sign && !!selectedFiniteCare(context, sign);
   const opening = starts[0]?.some(({ sign }) => sign?.type === "method-sign" || sign?.type === "instruction-sign");
   const finite = opening && starts.some(row => row?.some(({ sign }) => headed(sign)));
   const bare = starts[0]?.some(({ sign }) => sign?.type === "dose-sign" || sign?.type === "instruction-sign") &&
     starts.some(row => row?.some(({ sign }) => licensedBareActivityHead(context, sign)));
-  if (!bare && !finite) return;
+  const handles = opening && context.clinicalCache.explicitPhaseSequence &&
+    starts.some(row => row?.some(({ sign }) => !!sign?.synsem.valence.instructionManners?.length));
+  if (!bare && !finite && !handles) return;
   const stop = terminal?.span.start ?? context.limit;
-  const cuts = authoredSentenceDelimiters(context, starts, false, true, true) ?? [];
-  if (cuts.some(edge => !terminalDelimiter(edge))) return;
+  const handling = new Map<HpsgSign, SelectedHandlingManner | undefined>();
+  const cuts = authoredSentenceDelimiters(context, starts, false, true, handles ? (_, mark) => {
+    if (!handling.has(mark)) handling.set(mark, completeSelectedHandlingManner(context, starts, mark.span.end));
+    return !!handling.get(mark);
+  } : true) ?? [];
+  if (cuts.some(edge => !terminalDelimiter(edge) && !handling.get(edge))) return;
   const groups: HpsgSign[] = [], marks: HpsgSign[] = [];
   let index = 0, start = 0, used = false;
   while (start < stop) {
     let edge = cuts[index], through = edge?.span.start ?? stop;
     let member: HpsgSign | undefined;
-    if (edge && finite) {
-      const after = cuts[index + 1]?.span.start ?? stop;
+    const handlingSource = edge && handling.get(edge);
+    let handlingCare = handlingSource?.local;
+    if (edge && (finite || handlingCare)) {
+      let consumed = 1, after = cuts[index + 1]?.span.start ?? stop;
+      const warningEdge = cuts[index + 1], warningEnd = cuts[index + 2]?.span.start ?? stop;
+      if (handlingSource && warningEdge && handlingSource.local.span.end === warningEdge.span.start) {
+        const warning = matchedHandlingWarning(context, starts, handlingSource, warningEdge, warningEnd);
+        if (warning) {
+          handlingCare = warning;
+          after = warningEnd;
+          consumed++;
+        }
+      }
       // Try a bounded local product, not a forecast from a marker or a
       // neighboring candidate. Exterior joins only see complete members.
-      const local = groundedMeasuredActivityPair(context, starts, start, edge, after);
+      const local = groundedMeasuredCarePair(context, starts, start, edge, after, handlingCare);
       if (local) {
         member = local;
-        edge = cuts[++index];
+        index += consumed;
+        edge = cuts[index];
         through = after;
         used = true;
       }
@@ -22397,6 +22418,7 @@ function groundedBareActivityPrograms(context: HpsgClauseContext, starts: Lexica
         member.consumedTokenIndices.length !== through - start) return;
     groups.push(member);
     if (!edge) break;
+    if (!terminalDelimiter(edge)) return;
     marks.push(edge);
     start = edge.span.end;
     index++;
@@ -36674,7 +36696,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       const contextual = contextualNominalCalendar(context, starts, 0, terminal?.span.start ?? context.limit);
       const contextualRoot = contextual && (terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, contextual, terminal) : contextual);
       if (contextualRoot) offer(contextualRoot);
-      const proceduralActivity = groundedBareActivityPrograms(context, starts, last);
+      const proceduralActivity = groundedMeasuredCarePrograms(context, starts, last);
       if (proceduralActivity) offer(proceduralActivity);
       groundedElapsedActivityAdvice(context, starts, 0, context.limit, offer);
       offerMarkedCleansingActivity(context, starts, offer);
@@ -38879,6 +38901,67 @@ function selectedTerminalProcedure(right: HpsgSign | NativeUnificationSource, ca
   return false;
 }
 
+/** A Method's local Manner can neither be inferred from its shape nor
+ * reassigned to a related action. Both receivers take this original daughter. */
+function selectedMethodMannerDaughter(starts: LexicalBoundaries, head: HpsgSign, owner: AdviceFrame,
+  argument: AdviceArgument): HpsgSign | undefined {
+  if (!argument.span) return;
+  let nominal: HpsgSign | undefined;
+  for (const { sign } of starts[head.span.end] ?? []) {
+    const rows = sign?.synsem.valence.instructionManners;
+    if (!sign || !rows?.length) continue;
+    if (nominal || rows.length !== 1 || rows[0].frame !== owner || rows[0].argument !== argument ||
+        argument.span.start !== sign.tokens[0].sourceStart ||
+        argument.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
+        sign.warnings?.length || rows[0].instruction.attachment !== "administration") return;
+    nominal = sign;
+  }
+  return nominal;
+}
+
+interface SelectedHandlingManner {
+  head: HpsgSign;
+  daughter: HpsgSign;
+  local: HpsgSign;
+  owner: AdviceFrame;
+  argument: AdviceArgument;
+}
+
+function completeSelectedHandlingManner(context: HpsgClauseContext, starts: LexicalBoundaries,
+  start: number): SelectedHandlingManner | undefined {
+  const head = sole(starts[start], sign => sign.type === "method-sign" && !!sign.synsem.head.method?.procedureHead &&
+    sign.synsem.valence.instructionActions?.length === 1);
+  const owner = head?.synsem.valence.instructionActions?.[0];
+  const argument = owner?.args[0];
+  if (!head || !owner || !argument?.span || argument.role !== AdviceArgumentRole.Manner ||
+      owner.args.length !== 1 || argument.span.end !== owner.span.end || owner.polarity || owner.modality ||
+      !selectedActionOwnsMethod(owner, head.synsem.head.method!)) return;
+  const daughter = selectedMethodMannerDaughter(starts, head, owner, argument);
+  const local = daughter && registeredNativeDaughter(UNIFY_ADJACENT, context, head, daughter);
+  if (daughter && local && local.synsem.valence.instructionManners?.[0]?.argument === argument && localMannerAdvice(local))
+    return { head, daughter, local, owner, argument };
+}
+
+/** The registered signed satellite closes the actual Manner argument.
+ * Mark that daughter before discharging the Method, not the entire body. */
+function matchedHandlingWarning(context: HpsgClauseContext, starts: LexicalBoundaries,
+  handling: SelectedHandlingManner, marker: HpsgSign, end: number): HpsgSign | undefined {
+  if (!terminalDelimiter(marker)) return;
+  const warning = sole(starts[marker.span.end], sign => sign.span.end === end && independentInstructionHead(sign, true));
+  if (!warning) return;
+  const origin = warning.synsem.valence.instructionActions![0];
+  const { head, daughter, owner, argument } = handling;
+  const marked = registeredNativeDaughter(UNIFY_ADJACENT, context, daughter, marker);
+  const local = marked && registeredNativeDaughter(UNIFY_ADJACENT, context, head, marked);
+  const closed = local && registeredNativeDaughter(UNIFY_ADJACENT, context, local, warning);
+  const actions = closed?.synsem.valence.instructionActions;
+  if (closed && closed.span.end === end && selectedDirectiveClosure(closed).closed &&
+      !closed.synsem.head.dose && !closed.synsem.head.schedule && !closed.synsem.cont.utterance &&
+      actions?.length === 2 && actions[0] === owner && actions[0].args[0] === argument &&
+      selectedActionDescendsFrom(actions[1], origin) && equalStructuredValues(actions[1].args, origin.args) &&
+      actions[1].polarity === origin.polarity && actions[1].modality === origin.modality) return closed;
+}
+
 /** A Method can select a qualitative Manner instead of an Amount.
  * Share its final recurrence only when the lexical Method, instruction
  * and actual scheduled daughter select exactly that argument. */
@@ -38905,16 +38988,7 @@ function mannerBindings(context: HpsgClauseContext, starts: LexicalBoundaries) {
   if (owner.force !== AdviceForce.Sequence || owner.polarity || owner.modality ||
       owner.args.length !== 1 || argument.role !== AdviceArgumentRole.Manner ||
       !argument.span || argument.span.end !== owner.span.end) return;
-  let nominal: HpsgSign | undefined;
-  for (const { sign } of starts[head.span.end] ?? []) {
-    const rows = sign?.synsem.valence.instructionManners;
-    if (!sign || !rows?.length) continue;
-    if (nominal || rows.length !== 1 || rows[0].frame !== owner || rows[0].argument !== argument ||
-        argument.span.start !== sign.tokens[0].sourceStart ||
-        argument.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
-        sign.warnings?.length || rows[0].instruction.attachment !== "administration") return;
-    nominal = sign;
-  }
+  const nominal = selectedMethodMannerDaughter(starts, head, owner, argument);
   if (!nominal) return;
   const manner = nominal.synsem.valence.instructionManners![0];
   for (const { sign: time } of starts[nominal.span.end] ?? []) {
