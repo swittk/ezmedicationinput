@@ -202,3 +202,26 @@ it.each([
     }
   }
 });
+
+it("keeps the Monday scope on two positions and the following Friday scope on a different position", () => {
+  const source = "Take 1 tablet at 08:00, 14:00 and 20:00 daily for 7 days; " +
+    "omit the 08:00 and 20:00 doses on Mondays; omit the 14:00 dose on Fridays";
+  const parsed = parseSig(source, { locale: "en" });
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const view of persistence(parsed)) {
+    const members = importCanonicalCourse(view).stages.flatMap(stage => stage.administrations);
+    const due = nextDueDosesDetailed(view, query);
+    expect(due.filter(event => event.time.startsWith("2027-01-04")).map(event => event.time.slice(11, 16))).toEqual(["14:00"]);
+    expect(due.filter(event => event.time.startsWith("2027-01-08")).map(event => event.time.slice(11, 16))).toEqual(["08:00", "20:00"]);
+    expect(calculateTotalUnits({ ...query, dosage: view })).toMatchObject({ totalUnits: 18, unit: "tab" });
+    for (const member of members) {
+      const friday = (member.schedule?.recurrence?.clocks?.indexOf("14:00:00") ?? -1) >= 0;
+      expect(member.excludedWeekdays).toEqual([friday ? "fri" : "mon"]);
+      const warnings = member.syntax?.instructionGraph?.actions?.filter(action =>
+        action.predicate.semanticClass === "withhold-administration");
+      expect(warnings?.map(action => action.sourceText)).toEqual([
+        friday ? "omit the 14:00 dose on Fridays" : "omit the 08:00 and 20:00 doses on Mondays"
+      ]);
+    }
+  }
+});

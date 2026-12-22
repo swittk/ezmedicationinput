@@ -20240,7 +20240,7 @@ function unmarkedStandingWeekdayProof(context: HpsgClauseContext, starts: Lexica
       selected ??= { warning, calendar, closed };
     }
   }
-  return selected && localStandingWindow(context, starts, start, undefined, end, selected);
+  return selected && localStandingWindow(context, starts, start, undefined, end, selected)?.sign;
 }
 
 /** Retain the actual registered Day predicate bound to the original
@@ -20335,26 +20335,38 @@ function standingRetentionAdvice(context: HpsgClauseContext, starts: LexicalBoun
   return selected;
 }
 
+interface LocalStandingWindowProof {
+  sign: HpsgSign;
+  continuation?: { host: HpsgSign; sources: ReadonlySet<WithholdingTargetSource> };
+}
+
 function localStandingWindow(context: HpsgClauseContext, starts: LexicalBoundaries, start: number,
-  marker: HpsgSign | undefined, end: number, unmarked?: FrontedStandingWeekday): HpsgSign | undefined {
+  marker: HpsgSign | undefined, end: number, unmarked?: FrontedStandingWeekday,
+  prior?: LocalStandingWindowProof): LocalStandingWindowProof | undefined {
   const cut = marker?.span.start ?? unmarked?.calendar.span.start;
   if (cut === undefined) return;
   const from = marker?.span.end ?? cut;
-  const host = witnessedStandingHead(context, starts, start, cut, true);
+  if (prior && (!prior.continuation || prior.sign.span.end !== cut || !marker)) return;
+  const host = prior?.continuation?.host ?? witnessedStandingHead(context, starts, start, cut, true);
+  const priorMembers = prior?.sign.synsem.cont.utterance?.members;
   // The literal boundary can also select a single authored, fully
   // consumed external Day predicate. The original A→MARK→U chooses
   // the recipient and keeps unknown membership as a predicate, not a Day set.
   const activityDay = marker && host && selectedStandingActivityDayHold(context, starts, host, marker, end);
-  if (activityDay) return activityDay;
+  if (activityDay && !prior) return { sign: activityDay };
   const schedule = host?.synsem.head.schedule, literal = !!schedule?.timeOfDay?.length;
   if (literal && schedule?.when?.length) return;
   const clocks = literal ? schedule?.timeOfDay : schedule?.when, amount = host?.synsem.head.dose?.actionBinding;
   if (!host || !amount || !clocks?.length || unmarked &&
       (literal || schedule?.duration === undefined || !schedule.durationUnit || schedule.dayOfWeek?.length)) return;
-  if (literal && clocks.length === 1) return localStandingSignedAlternative(context, starts, host, marker, end) ??
-    (marker && standingRetentionAdvice(context, starts, host, marker, end));
+  if (literal && clocks.length === 1) {
+    const sign = localStandingSignedAlternative(context, starts, host, marker, end) ??
+      (marker && standingRetentionAdvice(context, starts, host, marker, end));
+    if (sign) return { sign };
+    return;
+  }
   if (clocks.length < 2 || new Set(clocks).size !== clocks.length) return;
-  let proof: HpsgSign | undefined;
+  let proof: LocalStandingWindowProof | undefined;
   function receive(warning: HpsgSign, selection: WithholdingTargetSource, calendar: HpsgSign,
     fronted: boolean, alreadyClosed?: HpsgSign): boolean {
     const days = calendar.synsem.head.schedule?.dayOfWeek;
@@ -20363,16 +20375,19 @@ function localStandingWindow(context: HpsgClauseContext, starts: LexicalBoundari
       : registeredNativeDaughter(UNIFY_ADJACENT, context, warning, calendar));
     const authoredWindow = selection.target.clockWindow;
     const aggregate = literal && selectedWithholdingClockGroup(selection.target);
-    if (clocks!.length !== 2 && !aggregate) return true;
-    const calendarOccurrence = authoredWindow || aggregate
+    const followingPoint = prior && literal && selection.target.timeOfDay?.length === 1 &&
+      onlyPresentFields(selection.target, ["timeOfDay"]) ? selection.target.timeOfDay[0] : undefined;
+    if (prior ? !followingPoint || !priorMembers?.length : clocks!.length !== 2 && !aggregate) return true;
+    const calendarOccurrence = authoredWindow || aggregate || followingPoint
       ? withholdingCalendarOccurrence(local?.synsem.cont.clinicalAdjunct?.conditionTarget) : undefined;
-    if (aggregate && (!calendarOccurrence ||
+    if ((aggregate || followingPoint) && (!calendarOccurrence ||
         calendarOccurrence.daughter.target !== selection.target ||
         !warning.synsem.valence.instructionActions?.some(frame =>
           selectedActionDescendsFrom(calendarOccurrence.owner, frame)))) return true;
-    const selectedClocks = aggregate && clocks!.filter(time =>
-      aggregate.some(position => targetSelectsClock(position, time)));
-    if (aggregate && aggregate.some(position => !clocks!.some(time => targetSelectsClock(position, time)))) return true;
+    const selectedClocks = followingPoint ? clocks!.filter(time => time === followingPoint)
+      : aggregate && clocks!.filter(time => aggregate.some(position => targetSelectsClock(position, time)));
+    if (followingPoint && (!selectedClocks || !selectedClocks.length) ||
+        aggregate && aggregate.some(position => !clocks!.some(time => targetSelectsClock(position, time)))) return true;
     // The original Calendar construction selects the actual Action and
     // its whole window, whether Time is separate or inside its dose Object.
     if (authoredWindow && (!calendarOccurrence || calendarOccurrence.daughter.target !== selection.target ||
@@ -20380,7 +20395,7 @@ function localStandingWindow(context: HpsgClauseContext, starts: LexicalBoundari
           selectedActionDescendsFrom(calendarOccurrence.owner, frame)) ||
         !equalStructuredValues(local?.synsem.cont.clinicalAdjunct?.conditionTarget?.clockWindow, authoredWindow))) return true;
     const marked = local && (marker ? registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, marker, local) : local);
-    const result = marked && registeredNativeDaughter(UTTERANCE_RULE, context, host!, marked);
+    const result = marked && registeredNativeDaughter(UTTERANCE_RULE, context, prior?.sign ?? host!, marked);
     const members = result?.synsem.cont.utterance?.members;
     if (!literal && selection.target.timeOfDay?.length) return true;
     const closedWhole = alreadyClosed?.synsem.cont.clinicalAdjunct?.conditionTarget;
@@ -20396,13 +20411,26 @@ function localStandingWindow(context: HpsgClauseContext, starts: LexicalBoundari
     const localNominalReference = closedWarning?.polarity === AdvicePolarity.Negate ? closedWarning : undefined;
     const calendarRange = { start: calendar.tokens[0].sourceStart, end: calendar.tokens[calendar.tokens.length - 1].sourceEnd };
     let restricted = 0, clock = 0;
-    for (const { synsem: value } of members) {
+    for (let i = 0; i < members.length; i++) {
+      const value = members[i].synsem;
+      const previous = priorMembers?.[i]?.synsem;
       const chosen = literal ? value.head.schedule?.timeOfDay : value.head.schedule?.when, exclusion = value.cont.clinicalAdjunct?.excludedWeekdays;
       if (!chosen?.length || !whole && chosen.length !== 1 ||
           value.head.dose?.actionBinding?.argument !== amount!.argument) return true;
       for (const time of chosen) {
         if (time !== clocks![clock++]) return true;
-        if (selectedClocks && !!exclusion?.length !== (selectedClocks.indexOf(time) >= 0)) return true;
+        if (!prior && selectedClocks && !!exclusion?.length !== (selectedClocks.indexOf(time) >= 0)) return true;
+      }
+      if (prior) {
+        if (!previous || !equalStructuredValues(chosen, previous.head.schedule?.timeOfDay)) return true;
+        if (chosen.indexOf(followingPoint!) < 0) {
+          if (!equalStructuredValues(previous.cont.clinicalAdjunct, value.cont.clinicalAdjunct) ||
+              previous.valence.instructionActions?.length !== value.valence.instructionActions?.length ||
+              previous.valence.instructionActions?.some((frame, j) => value.valence.instructionActions?.[j] !== frame)) return true;
+          continue;
+        }
+        if (previous.cont.clinicalAdjunct?.conditionTarget || previous.cont.clinicalAdjunct?.excludedWeekdays?.length)
+          return true;
       }
       if (!exclusion?.length) continue;
       if (!equalStructuredValues(exclusion, days) || !value.valence.instructionActions?.some(a =>
@@ -20423,13 +20451,19 @@ function localStandingWindow(context: HpsgClauseContext, starts: LexicalBoundari
           !equalStructuredValues([...scoped], days)) return true;
       restricted += chosen.length;
     }
+    const sources = new Set(prior?.continuation?.sources);
     const prefixes = aggregate && localWithholdingGroupPrefixes(context, starts, warning, aggregate[0]);
+    if (prefixes) for (const prefix of prefixes) sources.add(prefix);
+    for (const { sign } of starts[warning.span.start] ?? [])
+      for (const candidate of sign?.synsem.valence.instructionWithholding ?? [])
+        if (sameWithholdingSource(candidate, selection)) sources.add(candidate);
     if (clock !== clocks!.length || restricted !== (selectedClocks ? selectedClocks.length : whole ? clocks!.length : 1) ||
         !groundedSentenceRegion(context, starts, start, end, true, true, true, true,
       undefined, undefined, undefined, undefined, undefined, undefined, undefined,
-      { sign: result, receives: selectedLocalConnectives(result), boundHold: selection, boundClockHold: prefixes || undefined, localNominalReference })) return true;
-    if (proof && !equalSynsemMeaning(proof.synsem, result.synsem)) return false;
-    if (!proof || proof.score < result.score) proof = result;
+      { sign: result, receives: selectedLocalConnectives(result), boundHold: selection, boundClockHold: sources, localNominalReference })) return true;
+    if (proof && !equalSynsemMeaning(proof.sign.synsem, result.synsem)) return false;
+    if (!proof || proof.sign.score < result.score)
+      proof = { sign: result, ...(aggregate || followingPoint ? { continuation: { host: host!, sources } } : {}) };
     return true;
   }
   if (!marker) {
@@ -21073,16 +21107,26 @@ function groundedStandingWindows(context: HpsgClauseContext, starts: LexicalBoun
     const groups: HpsgSign[] = [], exterior: HpsgSign[] = [];
     let terminal: HpsgSign | undefined, start = 0, paired = false, separate = false;
     for (let i = 0; start < context.limit; ) {
-      const local = marks[i], next = marks[i + 1];
-      const pair = local && local.span.end < context.limit &&
-        localStandingWindow(context, starts, start, local, next?.span.start ?? context.limit);
-      const edge = pair ? next : local;
-      const complete = pair || localUnmarkedStandingWindow(context, starts, start, edge?.span.start ?? context.limit);
+      const local = marks[i];
+      let through = i + 1;
+      let pair = local && local.span.end < context.limit
+        ? localStandingWindow(context, starts, start, local, marks[through]?.span.start ?? context.limit)
+        : undefined;
+      for (; pair?.continuation; through++) {
+        const marker = marks[through];
+        if (!marker || marker.span.end >= context.limit) break;
+        const continued = localStandingWindow(context, starts, start, marker,
+          marks[through + 1]?.span.start ?? context.limit, undefined, pair);
+        if (!continued) break;
+        pair = continued;
+      }
+      const edge = pair ? marks[through] : local;
+      const complete = pair?.sign ?? localUnmarkedStandingWindow(context, starts, start, edge?.span.start ?? context.limit);
       if (complete) {
         groups.push(complete);
         paired = true;
         if (!complete.synsem.cont.utterance) separate = true;
-        i += pair ? 2 : 1;
+        i = pair ? through + 1 : i + 1;
       } else {
         // An exterior headed dose has its own fully authored Schedule; it
         // cannot consume the preceding group's signed Clock/Day and guard.
