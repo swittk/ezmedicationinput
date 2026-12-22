@@ -85,7 +85,8 @@ function hasSelectedEventNominal(context: HpsgClauseContext | undefined, boundar
   const token = context?.tokens[boundary], first = context?.tokens[boundary + 1];
   if (!context || !token || !first || !range || argument.quantity || argument.conceptId ||
       argument.authoredPhrase || target?.length !== 1 || first.sourceStart !== range.start ||
-      (relation !== AdviceRelation.Before && relation !== AdviceRelation.After) ||
+      (relation !== AdviceRelation.Before && relation !== AdviceRelation.After &&
+        (relation !== AdviceRelation.With || target[0] !== EventTiming.Meal)) ||
       mealRelationFromToken(normalizeTokenLower(token)) !== relation) return false;
   const { parts, members } = eventExpressionPartsAt(context, boundary + 1);
   const event = relatedEventTimingExpression(parts, relation);
@@ -4023,9 +4024,15 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
         const selectedDayPart = dayPart && hold.target.when && hold.target.when.indexOf(dayPart) >= 0 &&
           !pendingMethodPredicate(context, endOfTime);
         if (!clock && !selectedDayPart && !unresolvedWindow && (!hold.target.when?.length ||
-            (pending.relation !== AdviceRelation.Before && pending.relation !== AdviceRelation.After) ||
-            !hasAuthoredEventMeasure(context, sign.span.end, pending) &&
-              !hasSelectedEventNominal(context, sign.span.end, pending, hold.target.when, receivesAuthoredNeed))) return;
+            !(pending.relation === AdviceRelation.Before || pending.relation === AdviceRelation.After
+              ? hasAuthoredEventMeasure(context, sign.span.end, pending) ||
+                hasSelectedEventNominal(context, sign.span.end, pending, hold.target.when, receivesAuthoredNeed)
+              // Only the bare Method selects the Meal directly. A Method
+              // that has taken an Object still owes that original reference
+              // to its provider; a local Meal cannot discharge it.
+              : pending.relation === AdviceRelation.With && sign.type === "method-sign" &&
+                action.args.length === 1 && action.args[0] === pending &&
+                hasSelectedEventNominal(context, sign.span.end, pending, hold.target.when, receivesAuthoredNeed)))) return;
         if (endOfTime !== undefined && method.headClass === "administration" && !head.schedule && !unresolvedWindow) {
           const identity = timeArgumentIdentity(action.args, pendingIndex);
           if (identity) selectedMethodTime = { identity, end: endOfTime };

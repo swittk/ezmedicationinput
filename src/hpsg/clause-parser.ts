@@ -16964,6 +16964,24 @@ function resolvedReplacementPrograms(context: HpsgClauseContext, starts: Lexical
   return joined;
 }
 
+/** A local unquantified meal adjunct cannot supply its own administration.
+ * Both bare and headed readings use the registered Event daughter. */
+function selectedWeekdayMeal(sign: HpsgSign): boolean {
+  const e = sign.synsem.cont.eventSelections, event = e?.length === 1 && e[0];
+  if (sign.type !== "event-complement-phrase" || !event || event.kind !== "complement" || event.owner || event.condition ||
+      event.coordination || event.initialActivity || event.immediateBase || event.administration ||
+      event.daughters.length !== 1 || event.representation !== "schedule" ||
+      event.source.start !== sign.tokens[0].sourceStart || event.source.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
+      sign.consumedTokenIndices.length !== sign.span.end - sign.span.start) return false;
+  const daughter = event.daughters[0], arg = event.timing?.arguments[0], anchors = event.timing?.anchors;
+  return !daughter.quantity && !daughter.cadence && !daughter.recurring && !daughter.unresolved && !daughter.immediateSource &&
+    !!arg && event.timing!.arguments.length === 1 && !arg.quantity && arg.role === AdviceArgumentRole.Time &&
+    arg.relation === daughter.relation && arg.normalized === EventTiming.Meal && daughter.nominal.event?.timing === EventTiming.Meal &&
+    (daughter.relation === AdviceRelation.With || daughter.relation === AdviceRelation.Before || daughter.relation === AdviceRelation.After) &&
+    !!anchors && anchors.length === 1 && anchors[0].relation === daughter.relation && anchors[0].nominalEvent === EventTiming.Meal &&
+    sign.synsem.head.schedule?.when?.length === 1 && sign.synsem.head.schedule.when[0] === anchors[0].event;
+}
+
 /** A repeated Method can complete an unpositioned measured program through
  * the original local Time and marked adjunction. Inter-program joins must
  * preserve the resulting owners, so no open restatement is published. */
@@ -16976,41 +16994,74 @@ function groundedHeadedTimePrograms(context: HpsgClauseContext, starts: LexicalB
     const nominal = owner && selectedMeasure(starts, at, owner);
     if (!method || !owner || !nominal || owner.args.length !== 1) return;
     const cadence = sole(starts[nominal.span.end], sign => sign.type === "schedule-sign" && completeCadence(sign, starts));
-    const boundary = cadence && sole(starts[cadence.span.end], terminalDelimiter);
-    if (!cadence || !boundary || boundary.span.end >= context.limit) return;
-    const and = sole(starts[boundary.span.end], sign => sign.type === "connector-sign" &&
+    // The complete original weekday exclusion can belong to the measured
+    // Action before its unmeasured, headed Meal continuation. An interior
+    // dot in the Day list is not a separate program boundary.
+    const except = cadence && sole(starts[cadence.span.end], sign => {
+      const restriction = sign.synsem.cont.clinicalAdjunct, range = restriction?.localRanges[0];
+      return sign.type === "clinical-adjunct-sign" && !!restriction?.excludedWeekdays?.length &&
+        !restriction.excludedDates?.length && !restriction.condition && !restriction.conditionTarget && !restriction.unresolved &&
+        !restriction.withholding && restriction.localRanges.length === 1 && range?.start === sign.tokens[0].sourceStart &&
+        range.end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
+        restriction.evidence.length === 1 && restriction.evidence[0].kind === "calendar-exclusion" &&
+        sign.consumedTokenIndices.length === sign.span.end - sign.span.start;
+    });
+    if (except && !groundedSentenceRegion(context, starts, except.span.start, except.span.end, true, true, true, true,
+        undefined, undefined, undefined, undefined, undefined, undefined, undefined, { sign: except })) return;
+    const boundary = cadence && sole(starts[except?.span.end ?? cadence.span.end], terminalDelimiter);
+    if (!cadence || !except && !boundary || boundary && boundary.span.end >= context.limit) return;
+    const after = boundary?.span.end ?? except!.span.end;
+    const and = boundary && sole(starts[after], sign => sign.type === "connector-sign" &&
       sign.synsem.cont.coordinationMarker?.coordination === "conjunction" &&
       !sign.synsem.cont.coordinationMarker.implicit);
-    const repeated = sole(starts[and?.span.end ?? boundary.span.end], sign => sign.type === "method-sign");
-    if (!repeated || !repeated.synsem.head.method?.verb ||
+    const repeated = sole(starts[and?.span.end ?? after], sign => sign.type === "method-sign");
+    if (!repeated && (boundary || !except) || repeated && (!repeated.synsem.head.method?.verb ||
         repeated.synsem.head.method.verb !== method.synsem.head.method?.verb ||
         (repeated.synsem.head.route?.code ?? repeated.synsem.head.method.defaultRoute) !==
-          (method.synsem.head.route?.code ?? method.synsem.head.method?.defaultRoute)) return;
-    const time = sole(starts[repeated.span.end], sign => selectedHeadedTimeDaughters(context, repeated, sign));
+          (method.synsem.head.route?.code ?? method.synsem.head.method?.defaultRoute))) return;
+    const time = sole(starts[repeated?.span.end ?? after], sign => {
+      if (boundary && repeated && selectedHeadedTimeDaughters(context, repeated, sign)) return true;
+      if (!except || !selectedWeekdayMeal(sign)) return false;
+      if (!repeated) return true;
+      const frame = repeated.synsem.valence.instructionActions?.[0], arg = frame?.args[0];
+      const event = sign.synsem.cont.eventSelections![0], selected = event.timing!.arguments[0];
+      return repeated.synsem.valence.instructionActions?.length === 1 && !!frame && !frame.polarity &&
+        !frame.modality && frame.force === AdviceForce.Sequence && frame.args.length === 1 &&
+        selectedActionOwnsMethod(frame, repeated.synsem.head.method!) && frame.span.end === event.source.end &&
+        arg?.role === selected.role && arg.relation === selected.relation &&
+        arg.normalized === selected.normalized && !arg.quantity && equalStructuredValues(arg.span, selected.span);
+    });
     if (!time) return;
     const measured = witnessedSentenceAmount(context, method, nominal, selectedActionOrigin(owner), false);
-    const standing = measured && registeredNativeDaughter(UNIFY_ADJACENT, context, measured, cadence);
-    const right = registeredNativeDaughter(UNIFY_ADJACENT, context, repeated, time);
-    if (!standing || !right || !standing.synsem.head.dose || standing.synsem.head.dose !== measured?.synsem.head.dose ||
-        standing.synsem.head.schedule !== cadence.synsem.head.schedule &&
-        !equalStructuredValues(standing.synsem.head.schedule, cadence.synsem.head.schedule) ||
-        standing.synsem.valence.prn || standing.synsem.cont.clinicalAdjunct ||
+    const cadenced = measured && registeredNativeDaughter(UNIFY_ADJACENT, context, measured, cadence);
+    const standing = cadenced && except ? registeredNativeDaughter(UNIFY_ADJACENT, context, cadenced, except) : cadenced;
+    const right = repeated ? registeredNativeDaughter(UNIFY_ADJACENT, context, repeated, time) : time;
+    if (!cadenced || !standing || !right || !standing.synsem.head.dose || standing.synsem.head.dose !== measured?.synsem.head.dose ||
+        cadenced.synsem.head.schedule !== cadence.synsem.head.schedule &&
+        !equalStructuredValues(cadenced.synsem.head.schedule, cadence.synsem.head.schedule) ||
+        except && (!standing.synsem.head.schedule?.dayOfWeek ||
+          !equalStructuredValues({ ...standing.synsem.head.schedule, dayOfWeek: undefined }, cadenced.synsem.head.schedule)) ||
+        standing.synsem.valence.prn || !equalStructuredValues(standing.synsem.cont.clinicalAdjunct, except?.synsem.cont.clinicalAdjunct) ||
+        except && !selectedWeekdayMeal(time) ||
         right.synsem.head.dose || !right.synsem.head.schedule) return;
     const coordinated = and ? registeredNativeDaughter(UTTERANCE_RULE, context, and, right) : right;
-    const marked = coordinated && registeredNativeDaughter(UTTERANCE_RULE, context, boundary, coordinated);
-    const joined = marked && registeredNativeDaughter(UTTERANCE_RULE, context, standing, marked);
+    const marked = boundary && coordinated && registeredNativeDaughter(UTTERANCE_RULE, context, boundary, coordinated);
+    const joined = boundary ? marked && registeredNativeDaughter(UTTERANCE_RULE, context, standing, marked) :
+      registeredNativeDaughter(UNIFY_ADJACENT, context, standing, right);
     const body = joined?.synsem.cont.utterance, schedule = joined?.synsem.head.schedule;
     const actions = joined?.synsem.valence.instructionActions;
-    if (!joined || !body || body.pending || body.members.length !== 1 || body.links.length || body.adjuncts?.length ||
+    if (!joined || (boundary ? !body || body.pending || body.members.length !== 1 || body.links.length || body.adjuncts?.length : !!body) ||
         joined.span.end !== time.span.end || joined.consumedTokenIndices.length !== time.span.end - at ||
         joined.synsem.head.dose !== standing.synsem.head.dose ||
+        except && !equalStructuredValues((body?.members[0].synsem ?? joined.synsem).cont.clinicalAdjunct, standing.synsem.cont.clinicalAdjunct) ||
         schedule?.frequency !== cadence.synsem.head.schedule?.frequency ||
         schedule?.period !== cadence.synsem.head.schedule?.period ||
         schedule?.periodUnit !== cadence.synsem.head.schedule?.periodUnit ||
         !equalStructuredValues(schedule?.when, right.synsem.head.schedule.when) ||
         !equalStructuredValues(schedule?.timeOfDay, right.synsem.head.schedule.timeOfDay) ||
-        actions?.length !== 2 || selectedActionOrigin(actions[0]) !== selectedActionOrigin(owner) ||
-        selectedActionOrigin(actions[1]) !== selectedActionOrigin(repeated.synsem.valence.instructionActions![0])) return;
+        except && !equalStructuredValues(schedule?.dayOfWeek, standing.synsem.head.schedule?.dayOfWeek) ||
+        actions?.length !== (repeated ? 2 : 1) || selectedActionOrigin(actions[0]) !== selectedActionOrigin(owner) ||
+        repeated && selectedActionOrigin(actions[1]) !== selectedActionOrigin(repeated.synsem.valence.instructionActions![0])) return;
     members.push(joined);
     if (time.span.end === context.limit) break;
     const stop = sole(starts[time.span.end], terminalDelimiter);
@@ -17026,13 +17077,16 @@ function groundedHeadedTimePrograms(context: HpsgClauseContext, starts: LexicalB
   if (terminal && root) root = registeredNativeDaughter(UTTERANCE_RULE, context, root, terminal);
   const body = root?.synsem.cont.utterance;
   if (!root || root.span.start || root.span.end !== context.limit || root.consumedTokenIndices.length !== context.limit ||
-      !body || body.pending || body.members.length !== members.length || body.links.length !== boundaries.length) return;
+      (body ? body.pending || body.members.length !== members.length || body.links.length !== boundaries.length :
+        members.length !== 1 || root !== members[0])) return;
+  if (!body) return root;
   for (let i = 0; i < members.length; i++) {
-    const original = members[i].synsem.cont.utterance!.members[0], retained = body.members[i];
-    const final = i + 1 === members.length && terminal;
-    if (retained.sourceRange.start !== original.sourceRange.start ||
-        retained.sourceRange.end !== (final ? final.tokens[final.tokens.length - 1].sourceEnd : original.sourceRange.end) ||
-        retained.synsem !== original.synsem && (!final || !equalSynsemMeaning(retained.synsem, original.synsem))) return;
+    const member = members[i], original = member.synsem.cont.utterance?.members[0], retained = body.members[i];
+    const source = original?.synsem ?? member.synsem, final = i + 1 === members.length && terminal;
+    if (retained.sourceRange.start !== (original?.sourceRange.start ?? member.tokens[0].sourceStart) ||
+        retained.sourceRange.end !== (final ? final.tokens[final.tokens.length - 1].sourceEnd :
+          original?.sourceRange.end ?? member.tokens[member.tokens.length - 1].sourceEnd) ||
+        retained.synsem !== source && (!final || !equalSynsemMeaning(retained.synsem, source))) return;
     if (i) {
       const link = body.links[i - 1], originalBoundary = boundaries[i - 1].synsem.cont.instructionRelationMarkers?.[0]?.sourceRange;
       if (!originalBoundary || link.kind !== "independent" || !link.implicit || link.from !== i - 1 || link.to !== i ||
