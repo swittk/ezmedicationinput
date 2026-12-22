@@ -109,15 +109,18 @@ export function retainsWithholdingCalendarOwner(occurrence: WithholdingCalendarO
     selectedActionDescendsFrom(frame, occurrence.daughter.frame);
 }
 
-/** The original withholding Object selected each exact Clock in one
- * conjunction. A daypart, pending argument or independently targeted
- * amount is not this closed point group. */
+/** The original withholding Object selected each of these complete,
+ * unqualified Clock or named daypart positions in one conjunction. */
 export function selectedWithholdingClockGroup(target: Target): readonly Target[] | undefined {
   const members = target.members;
   if (!members || members.length < 2 || target.dose || target.site || target.condition ||
       target.hasUnconsumedSource || target.allocationUnresolved || target.durationBounded) return;
-  for (const member of members) if (member.timeOfDay?.length !== 1 ||
-      !equalStructuredValues(member, { timeOfDay: member.timeOfDay })) return;
+  for (const member of members) {
+    if (member.timeOfDay?.length === 1 && equalStructuredValues(member, { timeOfDay: member.timeOfDay })) continue;
+    if (member.clockRanges?.length === 1 && member.when?.length &&
+        equalStructuredValues(member, { clockRanges: member.clockRanges, when: member.when })) continue;
+    return;
+  }
   return members;
 }
 

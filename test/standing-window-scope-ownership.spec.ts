@@ -177,3 +177,28 @@ it("does not exclude the weekday of an independently authored physical bottle in
     expect(calculateTotalUnits({ ...query, dosage: view })).toMatchObject({ totalUnits: 14, unit: "tab" });
   }
 });
+
+it.each([
+  ["08:00 and 20:00", "the morning and evening doses", [], 12],
+  ["08:00, 14:00 and 20:00", "the 08:00 and 20:00 doses", ["14:00"], 19]
+] as const)("keeps the complete %s program while omitting only the authored Monday positions", (standing, target, monday, total) => {
+  const text = `Take 1 tablet at ${standing} daily for 7 days; omit ${target} on Mondays`;
+  const parsed = parseSig(text, { locale: "en" });
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const view of persistence(parsed)) {
+    const members = importCanonicalCourse(view).stages.flatMap(stage => stage.administrations);
+    const due = nextDueDosesDetailed(view, query);
+    expect(due.filter(event => event.time.startsWith("2027-01-04")).map(event => event.time.slice(11, 16))).toEqual(monday);
+    expect(due.filter(event => event.time.startsWith("2027-01-05")).map(event => event.time.slice(11, 16)))
+      .toEqual(monday.length ? ["08:00", "14:00", "20:00"] : ["08:00", "20:00"]);
+    expect(calculateTotalUnits({ ...query, dosage: view })).toMatchObject({ totalUnits: total, unit: "tab" });
+    const warning = text.slice(text.indexOf("omit"));
+    expect(members.flatMap(member => member.syntax?.instructionGraph?.actions ?? [])
+      .some(action => action.sourceText === warning)).toBe(true);
+    if (monday.length) {
+      const unaffected = members.find(member => (member.schedule?.recurrence?.clocks?.indexOf("14:00:00") ?? -1) >= 0);
+      expect(unaffected?.excludedWeekdays ?? []).toEqual([]);
+      expect(unaffected?.syntax?.instructionGraph?.actions?.some(action => action.sourceText === warning) ?? false).toBe(false);
+    }
+  }
+});

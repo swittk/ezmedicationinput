@@ -19936,7 +19936,7 @@ function selectedStandingNominalHold(sign: HpsgSign): WithholdingTargetSource | 
   return hold;
 }
 
-/** The lexical Action has already selected a complete exact Clock
+/** The lexical Action has already selected a complete Clock or Daypart
  * conjunction as its Object. Only its own detached Calendar remains. */
 function selectedStandingClockGroup(sign: HpsgSign): WithholdingTargetSource | undefined {
   const { instructionActions, instructionWithholding } = sign.synsem.valence;
@@ -19946,11 +19946,45 @@ function selectedStandingClockGroup(sign: HpsgSign): WithholdingTargetSource | u
   const object = action?.args[0];
   if (!hold || !action || action.polarity || action.modality || hold.adviceOnly || hold.requiresNegation ||
       hold.frame.predicate.semanticClass !== "withhold-administration" ||
-      selectedActionOrigin(hold.frame) !== selectedActionOrigin(action) ||
+      selectedWithholdingOccurrence(hold, selectedActionOccurrences([action]), false) !== action ||
       !positions ||
       object?.role !== AdviceArgumentRole.Object ||
       object.span?.end !== sign.tokens[sign.tokens.length - 1]?.sourceEnd) return;
   return hold;
+}
+
+/** A complete conjunctive Object accounts for a lexical reading that
+ * stops at its first Time. Its actual following coordinator remains inside
+ * that Object, not an independently authored warning at the clause boundary. */
+function localWithholdingGroupPrefixes(context: HpsgClauseContext, starts: LexicalBoundaries,
+  warning: HpsgSign, first: WithholdingTargetSource["target"]): ReadonlySet<WithholdingTargetSource> | undefined {
+  const owner = warning.synsem.valence.instructionActions?.[0], object = owner?.args[0];
+  const head = owner && intrinsicActionDirective(owner)?.head;
+  if (!head || object?.role !== AdviceArgumentRole.Object || !object.span ||
+      !first.clockRanges?.length || !first.when?.length) return;
+  let selected: Set<WithholdingTargetSource> | undefined;
+  for (const { sign: prefix } of starts[warning.span.start] ?? []) {
+    const candidates = prefix?.synsem.valence.instructionWithholding;
+    const actions = prefix?.synsem.valence.instructionActions;
+    if (!prefix || prefix.span.end >= warning.span.end || candidates?.length !== 1 || actions?.length !== 1 ||
+        !equalStructuredValues(candidates[0].target, first)) continue;
+    const short = selectedWithholdingOccurrence(candidates[0], selectedActionOccurrences(actions), false);
+    const time = short?.args[0];
+    if (short?.args.length !== 1 || time?.role !== AdviceArgumentRole.Time || !time.span ||
+        time.span.start !== object.span.start || time.span.end >= object.span.end || short.span.end !== time.span.end ||
+        short.span.start !== owner!.span.start || short.predicate.lemma !== owner!.predicate.lemma ||
+        short.polarity !== owner!.polarity || short.modality !== owner!.modality ||
+        !equalStructuredValues(intrinsicActionDirective(short)?.head, head)) continue;
+    const index = exactSourceTokenIndex(context.tokens, "ends", time.span.end);
+    if (index < 0) continue;
+    const marker = sole(starts[index + 1], sign => {
+      const link = sign.synsem.cont.coordinationMarker;
+      return sign.type === "connector-sign" && link?.coordination === "conjunction" && !link.implicit &&
+        !!link.sourceRange && time.span!.end <= link.sourceRange.start && link.sourceRange.end < object.span!.end;
+    });
+    if (marker) (selected ??= new Set()).add(candidates[0]);
+  }
+  return selected;
 }
 
 /** Select the original signed Clock/Day alternative and its actual predicate
@@ -20319,7 +20353,7 @@ function localStandingWindow(context: HpsgClauseContext, starts: LexicalBoundari
       (literal || schedule?.duration === undefined || !schedule.durationUnit || schedule.dayOfWeek?.length)) return;
   if (literal && clocks.length === 1) return localStandingSignedAlternative(context, starts, host, marker, end) ??
     (marker && standingRetentionAdvice(context, starts, host, marker, end));
-  if (clocks.length !== 2 || clocks[0] === clocks[1]) return;
+  if (clocks.length < 2 || new Set(clocks).size !== clocks.length) return;
   let proof: HpsgSign | undefined;
   function receive(warning: HpsgSign, selection: WithholdingTargetSource, calendar: HpsgSign,
     fronted: boolean, alreadyClosed?: HpsgSign): boolean {
@@ -20328,7 +20362,17 @@ function localStandingWindow(context: HpsgClauseContext, starts: LexicalBoundari
     const local = alreadyClosed ?? (fronted ? registeredNativeDaughter(UNIFY_ADJACENT, context, calendar, warning)
       : registeredNativeDaughter(UNIFY_ADJACENT, context, warning, calendar));
     const authoredWindow = selection.target.clockWindow;
-    const calendarOccurrence = authoredWindow && withholdingCalendarOccurrence(local?.synsem.cont.clinicalAdjunct?.conditionTarget);
+    const aggregate = literal && selectedWithholdingClockGroup(selection.target);
+    if (clocks!.length !== 2 && !aggregate) return true;
+    const calendarOccurrence = authoredWindow || aggregate
+      ? withholdingCalendarOccurrence(local?.synsem.cont.clinicalAdjunct?.conditionTarget) : undefined;
+    if (aggregate && (!calendarOccurrence ||
+        calendarOccurrence.daughter.target !== selection.target ||
+        !warning.synsem.valence.instructionActions?.some(frame =>
+          selectedActionDescendsFrom(calendarOccurrence.owner, frame)))) return true;
+    const selectedClocks = aggregate && clocks!.filter(time =>
+      aggregate.some(position => targetSelectsClock(position, time)));
+    if (aggregate && aggregate.some(position => !clocks!.some(time => targetSelectsClock(position, time)))) return true;
     // The original Calendar construction selects the actual Action and
     // its whole window, whether Time is separate or inside its dose Object.
     if (authoredWindow && (!calendarOccurrence || calendarOccurrence.daughter.target !== selection.target ||
@@ -20338,15 +20382,14 @@ function localStandingWindow(context: HpsgClauseContext, starts: LexicalBoundari
     const marked = local && (marker ? registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, marker, local) : local);
     const result = marked && registeredNativeDaughter(UTTERANCE_RULE, context, host!, marked);
     const members = result?.synsem.cont.utterance?.members;
-    const aggregate = literal && selectedWithholdingClockGroup(selection.target);
     if (!literal && selection.target.timeOfDay?.length) return true;
     const closedWhole = alreadyClosed?.synsem.cont.clinicalAdjunct?.conditionTarget;
     const actualWhole = Boolean(closedWhole &&
       onlyPresentFields(closedWhole, ["excludedWeekdays", "sourceActionRanges"]) &&
       alreadyClosed?.synsem.valence.instructionActions?.[0]?.predicate.semanticClass === "withhold-administration");
-    const whole = actualWhole || !!aggregate || wholeMedicationNominal(selection,
+    const whole = actualWhole || selectedClocks && selectedClocks.length === clocks!.length || wholeMedicationNominal(selection,
       warning.synsem.valence.instructionActions?.[0], warning.tokens[warning.tokens.length - 1].sourceEnd);
-    if (!result || !members?.length || !whole && members.length !== 2 || result.span.start !== start || result.span.end !== end ||
+    if (!result || !members?.length || !whole && members.length !== clocks!.length || result.span.start !== start || result.span.end !== end ||
         result.consumedTokenIndices.length !== end - start) return true;
     const actualWarning = selectedActionOrigin(selection.frame);
     const closedWarning = alreadyClosed?.synsem.valence.instructionActions?.[0];
@@ -20359,7 +20402,7 @@ function localStandingWindow(context: HpsgClauseContext, starts: LexicalBoundari
           value.head.dose?.actionBinding?.argument !== amount!.argument) return true;
       for (const time of chosen) {
         if (time !== clocks![clock++]) return true;
-        if (aggregate && !aggregate.some(position => targetSelectsClock(position, time))) return true;
+        if (selectedClocks && !!exclusion?.length !== (selectedClocks.indexOf(time) >= 0)) return true;
       }
       if (!exclusion?.length) continue;
       if (!equalStructuredValues(exclusion, days) || !value.valence.instructionActions?.some(a =>
@@ -20380,11 +20423,11 @@ function localStandingWindow(context: HpsgClauseContext, starts: LexicalBoundari
           !equalStructuredValues([...scoped], days)) return true;
       restricted += chosen.length;
     }
-    if (clock !== clocks!.length || restricted !== (whole ? clocks!.length : 1) ||
-        aggregate && aggregate.some(position => !clocks!.some(time => targetSelectsClock(position, time))) ||
+    const prefixes = aggregate && localWithholdingGroupPrefixes(context, starts, warning, aggregate[0]);
+    if (clock !== clocks!.length || restricted !== (selectedClocks ? selectedClocks.length : whole ? clocks!.length : 1) ||
         !groundedSentenceRegion(context, starts, start, end, true, true, true, true,
       undefined, undefined, undefined, undefined, undefined, undefined, undefined,
-      { sign: result, receives: selectedLocalConnectives(result), boundHold: selection, localNominalReference })) return true;
+      { sign: result, receives: selectedLocalConnectives(result), boundHold: selection, boundClockHold: prefixes || undefined, localNominalReference })) return true;
     if (proof && !equalSynsemMeaning(proof.synsem, result.synsem)) return false;
     if (!proof || proof.score < result.score) proof = result;
     return true;
