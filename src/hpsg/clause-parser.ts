@@ -1,3 +1,4 @@
+import { targetSelectsClock } from "../timing-summary";
 import {
   occlusiveTechniqueLink, occlusiveTechniqueOperands, selectedOcclusiveCover, type OcclusiveSourceWitness
 } from "./administration-technique";
@@ -15350,7 +15351,7 @@ function groundedSentenceRegion(
   adjustment?: LocalAdjustmentGround,
   positionChoice?: LocalPositionChoiceWitness,
   observeTime?: (time: LocalTimeWitness) => void,
-  complete?: { sign?: HpsgSign; disconnectedMaterial?: ReadonlySet<HpsgSign>; boundHold?: WithholdingTargetSource; resolvedTime?: TextRange; independentTime?: TextRange; resolvedWeekdays?: TextRange; resolvedPhase?: HpsgSign; receives?: ReturnType<typeof selectedLocalConnectives>; alternative?: LocalAlternativeReceipt; publish?(sign: HpsgSign): void; attachedAdvice?(sign: HpsgSign): void }
+  complete?: { sign?: HpsgSign; disconnectedMaterial?: ReadonlySet<HpsgSign>; boundHold?: WithholdingTargetSource; boundClockHold?: ReadonlySet<WithholdingTargetSource>; resolvedTime?: TextRange; independentTime?: TextRange; resolvedWeekdays?: TextRange; resolvedPhase?: HpsgSign; receives?: ReturnType<typeof selectedLocalConnectives>; alternative?: LocalAlternativeReceipt; publish?(sign: HpsgSign): void; attachedAdvice?(sign: HpsgSign): void }
 ): boolean {
   const { tokens } = context;
   if (start >= end) return false;
@@ -15671,7 +15672,7 @@ function groundedSentenceRegion(
         for (const target of valence.instructionWithholding) {
           // The closed guard on this member already bound this exact
           // signed lexical target. An unbound or distinct warning is exterior.
-          if (witnessedLocal && target === complete?.boundHold) continue;
+          if (witnessedLocal && (target === complete?.boundHold || complete?.boundClockHold?.has(target))) continue;
           const alternative = witnessedLocal && complete?.alternative?.scope;
           if (alternative && !target.requiresNegation && !target.adviceOnly && !Object.keys(target.target).length &&
               alternative.targetStart <= target.frame.span.start && target.frame.span.end <= alternative.targetEnd &&
@@ -16831,7 +16832,148 @@ function groundedHeadedTimePrograms(context: HpsgClauseContext, starts: LexicalB
   return root;
 }
 
+// Certify each standing Amount and its two original clock positions before
+// exposing its closed conditional restriction at an independent boundary.
+function localClockRestriction(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number) {
+  const method = sole(starts[start], s => s.type === "method-sign" && s.synsem.head.method?.headClass === "administration");
+  const frame = method?.synsem.valence.instructionActions?.[0];
+  if (!method || !frame || frame.polarity || frame.modality) return;
+  const amount = sole(starts[method.span.end], s => s.type === "dose-sign");
+  const measured = amount && witnessedSentenceAmount(context, method, amount, selectedActionOrigin(frame), false);
+  if (!measured) return;
+  let seam: HpsgSign | undefined;
+  for (let at = measured.span.end; at < end; at++) for (const { sign } of starts[at] ?? []) {
+    if (sign?.type !== "connector-sign" || !(sign.synsem.cont.coordinationMarker?.implicit || terminalDelimiter(sign)) ||
+        !starts[sign.span.end]?.some(row => row.sign?.synsem.valence.instructionWithholding?.some(w => !w.requiresNegation))) continue;
+    if (seam) return;
+    seam = sign;
+  }
+  const standing = completeLocalSchedule(context, starts, measured, seam?.span.start ?? end);
+  const source = standing?.synsem.head.schedule?.timeOfDay;
+  if (!standing || !source?.length || standing.synsem.head.dose?.actionBinding !== measured.synsem.head.dose?.actionBinding) return;
+  if (!seam) {
+    if (!groundedSentenceRegion(context, starts, start, end, true, true, true, true, undefined, undefined, undefined,
+        undefined, undefined, undefined, undefined, { sign: standing, receives: selectedLocalConnectives(standing) })) return;
+    return standing;
+  }
+  if (source.length < 2 || new Set(source).size !== source.length) return;
+  const combine = orderedRightOperands(UNIFY_ADJACENT, context, "port").combine;
+  const candidates: HpsgSign[] = [];
+  let hold: WithholdingTargetSource | undefined;
+  // The head-only and fully complemented lexical signs may retain
+  // different valence objects for the very same selected target.
+  const readings = new Set<WithholdingTargetSource>();
+  for (const { sign: warning } of starts[seam.span.end] ?? []) {
+    const receipt = warning?.synsem.valence.instructionWithholding;
+    if (!warning || receipt?.length !== 1 || receipt[0].requiresNegation || receipt[0].adviceOnly || receipt[0].calendarAdviceOnly) return;
+    const target = receipt[0].target;
+    if (!target.timeOfDay?.length && !target.clockRanges?.length || hold && (selectedActionOrigin(hold.frame) !== selectedActionOrigin(receipt[0].frame) ||
+        !equalStructuredValues(hold.target, target))) return;
+    if (receipt[0].clockWindowRange || hold && !equalStructuredValues(hold.frame.span, receipt[0].frame.span)) return;
+    readings.add(receipt[0]);
+    hold ??= receipt[0];
+    const predicate = sole(starts[warning.span.end], s => s.type === "medication-guard-phrase" && s.span.end === end);
+    const when = predicate?.synsem.valence.instructionCondition;
+    if (!predicate || !when?.clinicalCondition || when.alternative || when.antecedent) continue;
+    const warningBody = combine(warning, predicate);
+    const marked = warningBody && registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, seam, warningBody);
+    const result = marked && registeredNativeDaughter(UTTERANCE_RULE, context, standing, marked);
+    const course = result?.synsem.cont.utterance;
+    if (!result || !course || course.pending || result.consumedTokenIndices.length !== end - start) continue;
+    const unmatched = !source.some(point => targetSelectsClock(target, point));
+    if (unmatched) {
+      const member = course.members[0]?.synsem;
+      const carried = member?.cont.clinicalAdjunct?.conditionTarget, local = member?.cont.scopedAdministrations?.[0]?.condition;
+      if (!member || course.members.length !== 1 || member.head.dose?.actionBinding !== standing.synsem.head.dose?.actionBinding ||
+          !equalStructuredValues(member.head.schedule, standing.synsem.head.schedule) || !carried?.allocationUnresolved ||
+          !equalStructuredValues(carried.timeOfDay, target.timeOfDay) || !equalStructuredValues(carried.clockRanges, target.clockRanges) ||
+          !local || local.predicateDaughter !== when || local.boundWithholdingActions?.length !== 1 ||
+          selectedActionOrigin(local.boundWithholdingActions[0]) !== selectedActionOrigin(receipt[0].frame)) return;
+      candidates.push(result);
+      continue;
+    }
+    if (course.members.length !== source.length) return;
+    let restricted = 0;
+    for (let j = 0; j < source.length; j++) {
+      const { head, cont } = course.members[j].synsem;
+      const positions = head.schedule?.timeOfDay;
+      const owner = cont.scopedAdministrations?.[0]?.condition;
+      if (positions?.length !== 1 || positions[0] !== source[j] || head.dose?.actionBinding?.argument !== standing.synsem.head.dose?.actionBinding?.argument ||
+          owner && (cont.scopedAdministrations!.length !== 1 || owner.predicateDaughter !== when || owner.boundWithholdingActions?.length !== 1 ||
+          selectedActionOrigin(owner.boundWithholdingActions[0]) !== selectedActionOrigin(receipt[0].frame))) return;
+      if (!!owner !== targetSelectsClock(target, source[j])) return;
+      if (owner) restricted++;
+    }
+    if (restricted !== 1) return;
+    candidates.push(result);
+  }
+  const found = candidates.length === 1 ? candidates[0] : uniqueIndependentMaximum(candidates);
+  if (!found || !hold) return;
+  if (!groundedSentenceRegion(context, starts, start, end, true, true, true, true, undefined, undefined, undefined, undefined,
+      undefined, undefined, undefined, { sign: found, receives: selectedLocalConnectives(found), boundClockHold: readings })) return;
+  return found;
+}
+function groundedClockRestrictions(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  if (!context.clinicalCache.conditionLookahead?.size ||
+      !starts[0]?.some(row => row.sign?.synsem.head.method?.headClass === "administration")) return;
+  const marks = authoredSentenceDelimiters(context, starts, true, true);
+  if (!marks || marks[0].span.end === context.limit) return;
+  const groups: HpsgSign[] = [];
+  for (let start = 0, i = 0; start < context.limit; i++) {
+    const end = marks[i]?.span.start ?? context.limit;
+    const group = localClockRestriction(context, starts, start, end);
+    if (!group) return;
+    groups.push(group);
+    start = marks[i]?.span.end ?? context.limit;
+  }
+  if (!groups.some(group => group.synsem.cont.utterance?.members.length)) return;
+  const edge = marks[marks.length - 1];
+  if (edge.span.end === context.limit) {
+    const final = registeredNativeDaughter(UTTERANCE_RULE, context, groups[groups.length - 1], edge);
+    if (!final) return;
+    groups[groups.length - 1] = final;
+  }
+  const joined = joinIndependentOperands(groups.slice(), (a, i, b) => {
+    const pending = registeredNativeDaughter(UTTERANCE_RULE, context, marks[i - 1], b);
+    return pending && registeredNativeDaughter(UTTERANCE_RULE, context, a, pending);
+  });
+  const value = joined?.synsem.cont.utterance;
+  if (!joined || !value || value.pending || joined.span.start !== 0 || joined.span.end !== context.limit ||
+      joined.consumedTokenIndices.length !== context.limit) return;
+  let at = 0, scopes = 0;
+  for (let i = 0; i < groups.length; i++) {
+    const sign = groups[i], local = sign.synsem.cont.utterance;
+    if (i) {
+      const link = value.links[at - 1], mark = marks[i - 1];
+      if (link?.kind !== "independent" || !link.implicit || link.condition || link.from !== at - 1 || link.to !== at ||
+          !equalStructuredValues(link.sourceRange, mark.synsem.cont.instructionRelationMarkers?.[0]?.sourceRange)) return;
+    }
+    if (!local) {
+      const member = value.members[at++];
+      if (!member || !equalSynsemMeaning(member.synsem, sign.synsem) || member.sourceRange.start !== sign.tokens[0].sourceStart ||
+          member.sourceRange.end !== sign.tokens[sign.tokens.length - 1].sourceEnd) return;
+      continue;
+    }
+    for (const link of local.links) {
+      const next = value.links[at + link.from];
+      if (!next || !equalStructuredValues(next, { ...link, from: at + link.from, to: at + link.to })) return;
+    }
+    for (const scope of local.adjuncts ?? []) {
+      const next = value.adjuncts?.[scopes++];
+      if (!next || !equalStructuredValues(next, { ...scope, from: at + scope.from, to: at + scope.to })) return;
+    }
+    for (const item of local.members) {
+      const current = value.members[at++];
+      if (!current || current.synsem !== item.synsem && !equalSynsemMeaning(current.synsem, item.synsem) ||
+          !equalStructuredValues(current.sourceRange, item.sourceRange)) return;
+    }
+  }
+  if (at === value.members.length && value.links.length === at - 1 && scopes === (value.adjuncts?.length ?? 0)) return joined;
+}
+
 function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const clockRestrictions = groundedClockRestrictions(context, starts);
+  if (clockRestrictions) return clockRestrictions;
   const headedTime = groundedHeadedTimePrograms(context, starts);
   if (headedTime) return headedTime;
   const replacements = resolvedReplacementPrograms(context, starts);
