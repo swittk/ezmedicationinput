@@ -1338,7 +1338,7 @@ function matchBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
           synsem, siteTokenIndices: tokens.map(token => token.index), score: 8 + tokens.length }));
       });
   }
-  if (!sites.length && first?.siteSuffixLength) {
+  if (first?.siteSuffixLength && sites.every(site => site.synsem.valence.site?.lateralComplementRequired)) {
     // A unit can also be a Method. Use the measured daughter ending
     // here, without looking past its adjacent organ and per-dose marker.
     for (let amount = start - 1; amount > 0 && start - amount <= 3; amount--) {
@@ -1348,6 +1348,13 @@ function matchBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
       const tokens = site && tokensAvailable(context, start, site.length);
       if (site && tokens) return [lateralEllipsisSign(context, tokens, site.definition, site.name)];
       break;
+    }
+    // The side can also follow the organ before its Amount
+    // ("หยอดตา ข้างขวา 2 หยด"): the organ then ends right where it starts.
+    if (start > 0) {
+      const site = suffixedSiteAt(context.tokens, start - 1, start, context.limit, map);
+      const tokens = site && tokensAvailable(context, start, site.length);
+      if (site && tokens) return [lateralEllipsisSign(context, tokens, site.definition, site.name)];
     }
   }
   if (sites.length || !first || !start || !pairedSide) return sites;
