@@ -6,7 +6,11 @@ import { expect, it } from "vitest";
 
 const source = fileURLToPath(new URL("../src", import.meta.url));
 
-function runtimeImports(filename: string): string[] {
+const importsByFile = new Map<string, readonly string[]>();
+
+function runtimeImports(filename: string): readonly string[] {
+  const cached = importsByFile.get(filename);
+  if (cached) return cached;
   const ast = ts.createSourceFile(filename, readFileSync(filename, "utf8"), ts.ScriptTarget.ESNext);
   const files: string[] = [];
   const add = (name: ts.Expression | undefined) => {
@@ -38,6 +42,7 @@ function runtimeImports(filename: string): string[] {
     ts.forEachChild(node, visit);
   };
   visit(ast);
+  importsByFile.set(filename, files);
   return files;
 }
 

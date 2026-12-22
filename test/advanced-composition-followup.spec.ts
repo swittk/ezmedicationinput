@@ -2843,9 +2843,11 @@ describe("canonical course architecture", () => {
     return { imports, namespaces };
   };
   it("the execution kernel and clinical compiler do not import FHIR adapters or inspect wire markers", () => {
-    const forbiddenModuleSpecifiers = (text: string) => {
+    const inspectBoundary = (text: string) => {
       const source = ts.createSourceFile("boundary.ts", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
       const modules: string[] = [];
+      const accesses: string[] = [];
+      const { imports } = importedCallNames(source);
       const visit = (node: ts.Node) => {
         if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
             node.moduleSpecifier && ts.isStringLiteralLike(node.moduleSpecifier)) {
@@ -2859,26 +2861,6 @@ describe("canonical course architecture", () => {
                    node.arguments[0] && ts.isStringLiteralLike(node.arguments[0])) {
           modules.push(node.arguments[0].text);
         }
-        ts.forEachChild(node, visit);
-      };
-      visit(source);
-      return modules.filter(module => /(?:dosage-course|adapters\/|\/fhir(?:$|\.))/u.test(module));
-    };
-    for (const source of [
-      'import { administrationFromR5 } from "../adapters/r5-course";',
-      'import "../adapters/r5-course";',
-      'const adapter = import("../adapters/r5-course");',
-      'export * from "../adapters/r5-course";',
-      'import adapter = require("../adapters/r5-course");',
-      'const adapter = require("../adapters/r5-course");'
-    ]) expect(forbiddenModuleSpecifiers(source)).toEqual(["../adapters/r5-course"]);
-    expect(forbiddenModuleSpecifiers(`const text = 'from "../adapters/r5-course"';`)).toEqual([]);
-    expect(forbiddenModuleSpecifiers(`const text = 'require("../adapters/r5-course")';`)).toEqual([]);
-    const wireBoundaryAccesses = (text: string) => {
-      const source = ts.createSourceFile("boundary.ts", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-      const accesses: string[] = [];
-      const { imports } = importedCallNames(source);
-      const visit = (node: ts.Node) => {
         const boundProperty = ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent)
           ? node.propertyName ?? node.name : undefined;
         if ((ts.isPropertyAccessExpression(node) && node.name.text === "modifierExtension") ||
@@ -2897,8 +2879,23 @@ describe("canonical course architecture", () => {
         ts.forEachChild(node, visit);
       };
       visit(source);
-      return accesses;
+      return {
+        modules: modules.filter(module => /(?:dosage-course|adapters\/|\/fhir(?:$|\.))/u.test(module)),
+        accesses,
+      };
     };
+    const forbiddenModuleSpecifiers = (text: string) => inspectBoundary(text).modules;
+    const wireBoundaryAccesses = (text: string) => inspectBoundary(text).accesses;
+    for (const source of [
+      'import { administrationFromR5 } from "../adapters/r5-course";',
+      'import "../adapters/r5-course";',
+      'const adapter = import("../adapters/r5-course");',
+      'export * from "../adapters/r5-course";',
+      'import adapter = require("../adapters/r5-course");',
+      'const adapter = require("../adapters/r5-course");'
+    ]) expect(forbiddenModuleSpecifiers(source)).toEqual(["../adapters/r5-course"]);
+    expect(forbiddenModuleSpecifiers(`const text = 'from "../adapters/r5-course"';`)).toEqual([]);
+    expect(forbiddenModuleSpecifiers(`const text = 'require("../adapters/r5-course")';`)).toEqual([]);
     for (const access of ["row.modifierExtension", "row?.modifierExtension",
       'row["modifierExtension"]', 'row?.["modifierExtension"]'])
       expect(wireBoundaryAccesses("const modifiers = " + access + " ?? [];")).toEqual([access]);
@@ -2917,14 +2914,12 @@ describe("canonical course architecture", () => {
       "../src/canonical/compile.ts",
       "../src/canonical/format-course.ts",
     ]) {
-      const text = readFileSync(new URL(name, import.meta.url), "utf8");
-      expect(forbiddenModuleSpecifiers(text)).toEqual([]);
-      expect(wireBoundaryAccesses(text)).toEqual([]);
+      const { modules, accesses } = inspectBoundary(readFileSync(new URL(name, import.meta.url), "utf8"));
+      expect(modules).toEqual([]);
+      expect(accesses).toEqual([]);
     }
   });
   it("R5 import/export are independent native adapters, never complete R6 intermediate workflows",()=>{
-    const writer=readFileSync(new URL("../src/adapters/r5-course.ts",import.meta.url),"utf8");
-    const reader=readFileSync(new URL("../src/adapters/r5-course.ts",import.meta.url),"utf8");
     const calledFunctions = (text: string): string[] => {
       const source = ts.createSourceFile("adapter.ts", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
       const { imports, namespaces } = importedCallNames(source);
@@ -2945,9 +2940,11 @@ describe("canonical course architecture", () => {
     expect(calledFunctions('import * as adapter from "./canonical-course"; adapter.courseToR6(course);')).toEqual(["courseToR6"]);
     expect(calledFunctions('// courseToR6(course) is forbidden here.')).toEqual([]);
     const forbidden = new Set(["courseToR6", "projectCourseToR6", "courseFromR6", "administrationToR6", "fromR6Dosage", "toDosageDetails"]);
-    for (const source of [writer, reader]) expect(calledFunctions(source).filter(name => forbidden.has(name))).toEqual([]);
-    expect(calledFunctions(writer)).toContain("administrationToR5");
-    expect(calledFunctions(reader)).toContain("administrationFromR5");
+    const adapter = readFileSync(new URL("../src/adapters/r5-course.ts", import.meta.url), "utf8");
+    const calls = calledFunctions(adapter);
+    expect(calls.filter(name => forbidden.has(name))).toEqual([]);
+    expect(calls).toContain("administrationToR5");
+    expect(calls).toContain("administrationFromR5");
   });
   it("the original public scheduling file is only an input adapter, not a second engine", () => {
     const text = readFileSync(new URL("../src/schedule.ts", import.meta.url), "utf8");
