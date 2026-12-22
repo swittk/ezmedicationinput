@@ -1298,15 +1298,109 @@ export function unregisteredNativeCombinationReferences(program) {
           fail(node, "the chart/nominated dispatch capability is only valid at its original registered producer");
         else if (capability === "publishAdmittedChartDaughter" && call) {
           const args = node.parent.arguments, params = dispatcher.parameters;
-          // The selected pair has already passed checks on these actual
-          // sources. A structurally assignable replacement is not that pair.
-          const original = (i) => {
-            const arg = args[i] && unwrapInventoryExpression(args[i]), parameter = params?.[i];
-            return arg && parameter && ts.isIdentifier(arg) &&
-              checker.getSymbolAtLocation(arg) === checker.getSymbolAtLocation(parameter.name);
+          const unwrapped = arg => arg && unwrapInventoryExpression(arg);
+          const parameter = (arg, i) => {
+            arg = unwrapped(arg);
+            return arg && params?.[i] && ts.isIdentifier(arg) &&
+              checker.getSymbolAtLocation(arg) === checker.getSymbolAtLocation(params[i].name);
           };
-          if (!original(1) || !original(2))
+          // Port congruence is only the semantic deduction cache key.
+          // The chart must publish the actual sources it just admitted.
+          const touchesPair = expr => {
+            expr = unwrapped(expr);
+            if (!expr) return false;
+            if (parameter(expr, 0) || parameter(expr, 1) || parameter(expr, 2)) return true;
+            if (ts.isPropertyAccessExpression(expr) || ts.isElementAccessExpression(expr)) return touchesPair(expr.expression);
+            if (ts.isObjectLiteralExpression(expr) || ts.isArrayLiteralExpression(expr))
+              return ts.forEachChild(expr, value => touchesPair(value) || undefined) === true;
+            if (ts.isShorthandPropertyAssignment(expr)) {
+              const value = checker.getShorthandAssignmentValueSymbol(expr);
+              return [0, 1, 2].some(i => params?.[i] && value === checker.getSymbolAtLocation(params[i].name));
+            }
+            if (ts.isPropertyAssignment(expr)) return touchesPair(expr.initializer);
+            return false;
+          };
+          const overwritesPair = expr => {
+            if (ts.isBinaryExpression(expr) && expr.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+                expr.operatorToken.kind <= ts.SyntaxKind.LastAssignment && touchesPair(expr.left)) return true;
+            if ((ts.isPrefixUnaryExpression(expr) || ts.isPostfixUnaryExpression(expr)) &&
+                (expr.operator === ts.SyntaxKind.PlusPlusToken || expr.operator === ts.SyntaxKind.MinusMinusToken) &&
+                touchesPair(expr.operand)) return true;
+            return ts.forEachChild(expr, child => overwritesPair(child) || undefined) === true;
+          };
+          if (!parameter(args[1], 1) || !parameter(args[2], 2) || dispatcher.body && overwritesPair(dispatcher.body))
             fail(node, "ordinary publication must use the admitted original left and right daughter parameters");
+
+          // The bound index is the same rule's per-chart lexical owner;
+          // an arbitrary compiled index may accept this shape for another rule.
+          const index = unwrapped(args[0]), indexBinding = index && checker.getSymbolAtLocation(index)?.valueDeclaration;
+          const lookup = indexBinding && ts.isVariableDeclaration(indexBinding) && unwrapped(indexBinding.initializer);
+          const method = lookup && ts.isCallExpression(lookup) && lookup.expression;
+          const map = method && ts.isPropertyAccessExpression(method) && checker.getSymbolAtLocation(method.expression);
+          const owner = map?.valueDeclaration;
+          const store = owner && ts.isVariableDeclaration(owner) && unwrapped(owner.initializer);
+          let chart;
+          for (let outer = dispatcher.parent; outer; outer = outer.parent)
+            if (ts.isFunctionDeclaration(outer) && outer.name?.text === "runChartAgenda") { chart = outer; break; }
+          const chartContext = chart?.parameters[0] && checker.getSymbolAtLocation(chart.parameters[0].name);
+          const isBoundChartIndex = set => {
+            const [rule, index] = set.arguments;
+            const bound = index && checker.getSymbolAtLocation(index)?.valueDeclaration;
+            const constructed = bound && ts.isVariableDeclaration(bound) && unwrapped(bound.initializer);
+            if (!constructed || !ts.isNewExpression(constructed) ||
+                !unalias(checker.getSymbolAtLocation(constructed.expression), checker)?.declarations?.some(d =>
+                  resolve(d.getSourceFile().fileName) === daughterCompiler && d.name?.text === "DaughterRelationIndex"))
+              return false;
+            const planArg = constructed.arguments?.[0], plan = planArg && checker.getSymbolAtLocation(planArg)?.valueDeclaration;
+            const initializer = plan && ts.isVariableDeclaration(plan) && unwrapped(plan.initializer);
+            if (!initializer || !ts.isCallExpression(initializer) ||
+                !unalias(checker.getSymbolAtLocation(initializer.expression), checker)?.declarations?.some(d =>
+                  resolve(d.getSourceFile().fileName) === daughterCompiler && d.name?.text === "compileDaughterPlan") ||
+                !rule || !initializer.arguments[0] ||
+                checker.getSymbolAtLocation(rule) !== checker.getSymbolAtLocation(initializer.arguments[0]) ||
+                !chartContext || !initializer.arguments[1] ||
+                checker.getSymbolAtLocation(initializer.arguments[1]) !== chartContext) return false;
+            // The existing lexical port refinement may add only ports.
+            // A replacement combine, constraint or contextual plan is a
+            // different registered owner, even if it has the same shape.
+            const symbol = checker.getSymbolAtLocation(plan.name);
+            function changedPlan(part) {
+              if (ts.isBinaryExpression(part) && part.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+                  part.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
+                const left = unwrapped(part.left);
+                if (left && checker.getSymbolAtLocation(left) === symbol) {
+                  const value = unwrapped(part.right);
+                  if (part.operatorToken.kind !== ts.SyntaxKind.EqualsToken || !value || !ts.isObjectLiteralExpression(value) ||
+                      value.properties.length !== 2 || !ts.isSpreadAssignment(value.properties[0]) ||
+                      checker.getSymbolAtLocation(value.properties[0].expression) !== symbol ||
+                      !ts.isPropertyAssignment(value.properties[1]) || value.properties[1].name?.getText(file) !== "ports")
+                    return true;
+                }
+              }
+              return ts.forEachChild(part, child => changedPlan(child) || undefined) === true;
+            }
+            return !changedPlan(plan.parent.parent.parent);
+          };
+          let founded = false, confined = true;
+          function auditChartIndexStore(part) {
+            if (ts.isIdentifier(part) && part.text === owner.name.text && checker.getSymbolAtLocation(part) === map && part !== owner.name) {
+              const access = part.parent, use = access.parent;
+              if (!ts.isPropertyAccessExpression(access) || access.expression !== part ||
+                  !ts.isCallExpression(use) || use.expression !== access) confined = false;
+              else if (access.name.text === "set") {
+                if (isBoundChartIndex(use)) founded = true;
+                else confined = false;
+              } else if (access.name.text !== "get") confined = false;
+            }
+            ts.forEachChild(part, auditChartIndexStore);
+          }
+          if (store && ts.isNewExpression(store) && ts.isIdentifier(store.expression) && store.expression.text === "Map" &&
+              ts.isIdentifier(owner.name)) auditChartIndexStore(owner.parent.parent.parent);
+          if (!indexBinding || !ts.isVariableDeclarationList(indexBinding.parent) ||
+              !(indexBinding.parent.flags & ts.NodeFlags.Const) || !lookup || !ts.isCallExpression(lookup) ||
+              !method || !ts.isPropertyAccessExpression(method) || method.name.text !== "get" ||
+              !founded || !confined || !parameter(lookup.arguments[0], 0))
+            fail(node, "ordinary publication must use the compiled chart index of this admitted rule");
         }
       }
       if (isRawDaughter(symbol) && !ts.isMethodSignature(node.parent) && !trustedDispatch(node))

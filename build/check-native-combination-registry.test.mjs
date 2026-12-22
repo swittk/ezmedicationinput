@@ -68,10 +68,20 @@ test("ordinary publication cannot replace either of its already admitted daughte
   const file = resolve("src/hpsg/chart.ts");
   const original = readFileSync(file, "utf8");
   const changed = original.replace("publishAdmittedChartDaughter(daughters, left, right,",
-    "publishAdmittedChartDaughter(daughters, { ...left }, right,");
+    "publishAdmittedChartDaughter(joins.get(grammar.phraseRules[0])!, { ...left }, right,");
   assert.notEqual(changed, original);
   const violations = unregisteredNativeCombinationReferences(nativeCombinationAuditProgram(new Map([[file, changed]])));
   assert.ok(violations.some(value => value.includes("publication must use the admitted original left and right")));
+  assert.ok(violations.some(value => value.includes("publication must use the compiled chart index of this admitted rule")));
+});
+
+test("ordinary publication cannot be backed by a new lexical context of the same shape", () => {
+  const file = resolve("src/hpsg/chart.ts"), original = readFileSync(file, "utf8");
+  const changed = original.replace("let plan = compileDaughterPlan(rule, context,",
+    "let plan = compileDaughterPlan(rule, { ...context },");
+  assert.notEqual(changed, original);
+  const violations = unregisteredNativeCombinationReferences(nativeCombinationAuditProgram(new Map([[file, changed]])));
+  assert.ok(violations.some(value => value.includes("publication must use the compiled chart index of this admitted rule")));
 });
 
 test("a new current ownership transport must explicitly declare its authority", () => {
