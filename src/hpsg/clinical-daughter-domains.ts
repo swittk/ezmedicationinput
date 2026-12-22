@@ -1,4 +1,4 @@
-import { selectedActionOrigin, selectedQualifiedMaterialEnd } from "../action-origin";
+import { selectedActionOrigin, selectedActionDescendsFrom, selectedQualifiedMaterialEnd } from "../action-origin";
 import { registeredNativeDaughter, sameRegisteredDaughterProduction, type HpsgProductionIdentity } from "./daughter-relation";
 import { evidenceLength } from "./evidence-history";
 import { foldPhaseRow, SourceCursor, nativeSourceMeaning } from "./source-history";
@@ -47,15 +47,19 @@ interface Slot {
   readings: HpsgSign[];
 }
 
-/** A selected Action may acquire new Time arguments. Its Amount
- * still requires the same value, unit, argument and lexical origin. */
+/** A selected Action may acquire new Time arguments. Its Amount must
+ * retain the actual argument and Action occurrence, not another signed or
+ * timed refinement of the same lexical origin. Once the preparation chooses
+ * a consuming Action, its original recipient must also survive composition. */
 function realizesAmount(dose: NonNullable<HpsgSynsem["head"]["dose"]>, selected: HpsgSynsem["head"]["dose"]): boolean {
   return dose === selected || !!selected && Object.keys(dose).every(key => key === "actionBinding" ||
     dose[key as keyof typeof dose] === undefined ||
     equalStructuredValues(dose[key as keyof typeof dose], selected[key as keyof typeof dose])) &&
     (!dose.actionBinding || !!selected.actionBinding &&
-      selectedActionOrigin(dose.actionBinding.frame) === selectedActionOrigin(selected.actionBinding.frame) &&
-      dose.actionBinding.argument === selected.actionBinding.argument);
+      dose.actionBinding.argument === selected.actionBinding.argument &&
+      selectedActionDescendsFrom(selected.actionBinding.frame, dose.actionBinding.frame) &&
+      (!dose.actionBinding.administration || !!selected.actionBinding.administration &&
+        selectedActionDescendsFrom(selected.actionBinding.administration, dose.actionBinding.administration)));
 }
 
 /** A selected exclusion subtracts a day from the active recurrence.
