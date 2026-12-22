@@ -2660,7 +2660,7 @@ function preparedCalendarRestriction(context: HpsgClauseContext, starts: Invento
 
 /** A selected Hold only reaches its original matching Daypart. Reuse the
  * already closed preparation and the ordinary conditional Utterance receiver. */
-function preparedGuardedDaypart(context: HpsgClauseContext, starts: Inventory,
+function preparedSelectedDaypartRestriction(context: HpsgClauseContext, starts: Inventory,
   transfer: NonNullable<ReturnType<typeof preparedTransfer>>, adjacent: HpsgPhraseRule<HpsgClauseContext>,
   utterance: HpsgPhraseRule<HpsgClauseContext>) {
   const {limit, tokens} = context, stop = exactSourceTokenIndex(tokens, "ends", transfer.consumer.span.end) + 1;
@@ -2679,22 +2679,45 @@ function preparedGuardedDaypart(context: HpsgClauseContext, starts: Inventory,
           simpleNamedPosition(target)) ||
         target.excludedDates?.length || target.excludedWeekdays?.length || target.timeOfDay?.length ||
         target.condition || target.durationBounded ||
-        hold.frame.span.start !== tokens[start].sourceStart || hold.frame.span.end !== tokens[sign.span.end - 1].sourceEnd) continue;
-    const guard = sole(starts[sign.span.end], g => g.type === "medication-guard-phrase" &&
-      g.span.end === end && !!g.synsem.valence.instructionCondition?.clinicalCondition &&
-      g.synsem.valence.instructionCondition.relation === AdviceRelation.If);
+        hold.frame.span.start !== tokens[start].sourceStart) continue;
+    const guard = hold.frame.span.end === tokens[sign.span.end - 1].sourceEnd ? sole(starts[sign.span.end], g =>
+      g.type === "medication-guard-phrase" && g.span.end === end && !!g.synsem.valence.instructionCondition?.clinicalCondition &&
+      g.synsem.valence.instructionCondition.relation === AdviceRelation.If) : undefined;
     const condition = guard?.synsem.valence.instructionCondition?.clinicalCondition;
-    const scoped = guard && adjacentPlan.combine(sign, guard);
-    const selected = scoped?.synsem.valence.instructionConditionAntecedents;
-    if (!scoped || !condition || selected?.length !== 1 || selected[0].frames?.length !== 1 ||
-        selectedActionOrigin(selected[0].frames[0]) !== selectedActionOrigin(hold.frame) ||
-        !equalStructuredValues(selected[0].clinicalCondition, condition)) continue;
+    const day = !guard && target.when?.length === 1 && Object.keys(target).length === 1 &&
+      selectsHoldCalendar(sign) && sole(starts[sign.span.end], source =>
+      source.type === "schedule-sign" && source.span.end === end &&
+      source.synsem.head.schedule?.dayOfWeek?.length === 1);
+    const weekday = day ? day.synsem.head.schedule!.dayOfWeek![0] : undefined;
+    const operand = guard || day;
+    const scoped = operand && adjacentPlan.combine(sign, operand);
+    if (!scoped) continue;
+    if (guard) {
+      const selected = scoped.synsem.valence.instructionConditionAntecedents;
+      if (!condition || selected?.length !== 1 || selected[0].frames?.length !== 1 ||
+          selectedActionOrigin(selected[0].frames[0]) !== selectedActionOrigin(hold.frame) ||
+          !equalStructuredValues(selected[0].clinicalCondition, condition)) continue;
+    } else {
+      // A bare lexical Day still needs the same original signed
+      // Calendar receiver as the marked form. It cannot qualify the
+      // preceding Drink or become a second Time for its other position.
+      const clinical = scoped.synsem.cont.clinicalAdjunct;
+      const actual = scoped.synsem.valence.instructionWithholding;
+      if (!day || !weekday || !clinical?.conditionTarget || actual?.length !== 1 ||
+          selectedActionOrigin(actual[0].frame) !== selectedActionOrigin(hold.frame) ||
+          !equalStructuredValues(clinical.conditionTarget.when, target.when) ||
+          !equalStructuredValues(clinical.conditionTarget.excludedWeekdays, [weekday]) ||
+          !equalStructuredValues(clinical.localRanges, day.synsem.head.schedule?.sourceRanges)) continue;
+    }
     if (!asked) {
       asked = true;
       prepared = preparedIngestion(context, starts, transfer, adjacent, utterance, stop);
     }
     const before = prepared?.root.synsem.head.schedule;
     if (!prepared || !before?.when || before.when.length < 2 || !before.dayOfWeek?.length) return;
+    const remaining = weekday && before.dayOfWeek.indexOf(weekday) >= 0
+      ? before.dayOfWeek.filter(day => day !== weekday) : undefined;
+    if (weekday && !remaining?.length) continue;
     const body = marker ? compileDaughterPlan(markedAdjunctRule(), context).combine(marker, scoped, undefined, "port") : scoped;
     const combined = body && join(prepared.root, body);
     const complete = terminal && combined ? join(combined, terminal) : combined;
@@ -2714,14 +2737,18 @@ function preparedGuardedDaypart(context: HpsgClauseContext, starts: Inventory,
         dose.unit === transfer.dose.unit && dose.value === transfer.dose.value &&
         equalStructuredValues(dose.range, transfer.dose.range) &&
         time?.when?.length === 1 && time.when[0] === before.when![index] &&
-        equalStructuredValues(time.dayOfWeek, before.dayOfWeek) &&
+        equalStructuredValues(time.dayOfWeek, heldHere && remaining ? remaining : before.dayOfWeek) &&
         time.period === before.period && time.periodUnit === before.periodUnit &&
         equalStructuredValues(time.duration, before.duration) &&
         equalStructuredValues(value.head.route, prepared!.root.synsem.head.route) &&
         !value.valence.prn && actions?.length === (heldHere ? 3 : 2) &&
         selectedActionOrigin(actions[0]) === transfer.preparer && selectedActionOrigin(actions[1]) === transfer.consumer &&
-        (heldHere ? actual?.kind === "not" && equalStructuredValues(actual.condition, condition) &&
-          selectedActionOrigin(actions[2]) === selectedActionOrigin(hold.frame) : !actual);
+        (heldHere ? selectedActionOrigin(actions[2]) === selectedActionOrigin(hold.frame) &&
+          (weekday ? !actual && equalStructuredValues(adjunct?.excludedWeekdays, [weekday]) &&
+            equalStructuredValues(adjunct?.conditionTarget?.when, target.when) &&
+            equalStructuredValues(adjunct?.conditionTarget?.excludedWeekdays, [weekday])
+            : actual?.kind === "not" && equalStructuredValues(actual.condition, condition))
+          : !actual && (!weekday || !adjunct?.excludedWeekdays?.length));
     });
     if (!owns || matchingPositions !== 1) continue;
     // Lexical variants of the same full selected Hold can reach this
@@ -3507,8 +3534,8 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
     }
     const restricted = preparedCalendarRestriction(context, starts, initial, adjacent, utterance);
     if (restricted) return restricted;
-    const guarded = preparedGuardedDaypart(context, starts, initial, adjacent, utterance);
-    if (guarded) return guarded;
+    const daypartRestriction = preparedSelectedDaypartRestriction(context, starts, initial, adjacent, utterance);
+    if (daypartRestriction) return daypartRestriction;
     const choice = preparedTimeChoice(context, starts, initial, adjacent, utterance);
     if (choice) return choice;
     const modified = preparedRecipientModifiers(context, starts, initial);
