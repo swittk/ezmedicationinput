@@ -10280,13 +10280,13 @@ function measuredProcedureProgram(context: HpsgClauseContext, starts: LexicalBou
     let term: HpsgSign | undefined;
     // In the original dependent program a completely authored Site
     // instruction is the recipient, not a separately projected Method.
-    const authored = source.extended && i === recipient && utteranceLink(marker)?.kind === "independent"
-      ? sole(starts[marker.span.end], sign => sign.type === "instruction-sign" && sign.span.end === stop &&
+    const dependentSite = source.extended && i === recipient && utteranceLink(marker)?.kind === "independent";
+    const authored = dependentSite ? sole(starts[marker.span.end], sign => sign.type === "instruction-sign" && sign.span.end === stop &&
         sign.synsem.valence.instructionActions?.length === 1 &&
         selectedActionOrigin(sign.synsem.valence.instructionActions[0]) === owner &&
         selectedDirectiveClosure(sign).closed) : undefined;
     for (const { sign } of starts[marker.span.end] ?? []) {
-      if (authored && sign !== authored) continue;
+      if (authored && sign !== authored || dependentSite && sign?.type !== "instruction-sign") continue;
       const actions = sign?.synsem.valence.instructionActions;
       if (!sign || actions?.length !== 1 || selectedActionOrigin(actions[0]) !== owner ||
           sign.span.end > stop || sign.synsem.head.dose || sign.synsem.head.schedule) continue;
@@ -10304,7 +10304,7 @@ function measuredProcedureProgram(context: HpsgClauseContext, starts: LexicalBou
       if (sign.span.end === stop) {
         if (!accept(sign)) return;
       } else if (owner.args.some(a => a.role === AdviceArgumentRole.Site) &&
-          (shared ? sign.type === "instruction-sign" : sign.type === "method-sign")) {
+          (shared || dependentSite ? sign.type === "instruction-sign" : sign.type === "method-sign")) {
         for (const { sign: part } of starts[sign.span.end] ?? []) {
           if (part && !visitLocalProcedureSite(context, starts, part, stop, site => {
             const located = site.span.end === stop && join(sign, site);
