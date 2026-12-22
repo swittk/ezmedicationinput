@@ -90,7 +90,7 @@ import { selectClauseDurationValence, elapsedComplement, ownedUnmeasuredRuntime,
 import { eventTimingExpressionAt } from "../event-timing-expression";
 import { HpsgGrammar, lexicalSign, HpsgLexicalRule, HpsgNativePhraseRule, HpsgDaughterJoin, HpsgDaughterRelation, HpsgSign, HpsgSynsem, HpsgInstructionManner, HpsgTemporalValence, ProhibitionSlot } from "./signature";
 import { combineSignFeatureStructures, signFeatureStructure, synsemFeatureStructure } from "./feature-structure";
-import { governedCalendarArguments, measuredIndication, measuredPendingWindow, selectsHoldCalendar, independentActionPayload, retainsPreposedAdministrationClock, durationProcedure, procedureRecurrence, selectsProcedureSiteArgument, independentNominalDirective, independentProcedureNominal, nativeMarkerSource, leadingIndependentActionSource, unificationDaughterPorts, qualifiesDaypartEvent, procedureOwnsScopedHead, selectedAdviceCadenceSource, combineSigns, selectedGovernedMaterialPair, detachedProcedureActivity, incompatibleProcedureSites, generalConstructionDaughter, selectedDirectiveClosure, selectedBareWithholdingTime, selectedSignedNominalCalendar, selectedNegativeNecessityCalendar, fixedCoordinationSource, measuredIndicationRelation, selectedCourseEndResult, selectedConditionPredicateSign } from "./unification";
+import { governedCalendarArguments, nominalRepeatTarget, measuredIndication, measuredPendingWindow, selectsHoldCalendar, independentActionPayload, retainsPreposedAdministrationClock, durationProcedure, procedureRecurrence, selectsProcedureSiteArgument, independentNominalDirective, independentProcedureNominal, nativeMarkerSource, leadingIndependentActionSource, unificationDaughterPorts, qualifiesDaypartEvent, procedureOwnsScopedHead, selectedAdviceCadenceSource, combineSigns, selectedGovernedMaterialPair, detachedProcedureActivity, incompatibleProcedureSites, generalConstructionDaughter, selectedDirectiveClosure, selectedBareWithholdingTime, selectedSignedNominalCalendar, selectedNegativeNecessityCalendar, fixedCoordinationSource, measuredIndicationRelation, selectedCourseEndResult, selectedConditionPredicateSign } from "./unification";
 import { selectHpsgConstruction, constructionDaughterJoin, generalEventOperandClosed, otherwiseConditionMarkerAt } from "./constructions";
 import {
   compactIntervalRule,
@@ -22994,6 +22994,151 @@ function groundedReplacementApplicationCare(context: HpsgClauseContext, starts: 
   return terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, whole, terminal) : whole;
 }
 
+// The original undosed Repeat receives its own selected nominal and Time.
+function selectedNominalRepeatCadence(context: HpsgClauseContext, starts: LexicalBoundaries,
+  start: number, end: number): HpsgSign | undefined {
+  let selected: HpsgSign | undefined;
+  for (const { sign: body } of starts[start] ?? []) {
+    if (!body || body.span.end >= end || body.warnings?.length ||
+        body.synsem.head.dose || body.synsem.head.method || body.synsem.valence.prn) continue;
+    const owner = nominalRepeatTarget(body.synsem), nominal = owner && directRepeatNominal(owner);
+    if (!owner || !nominal?.span || nominal.quantity || !procedureOperand(body.synsem, owner) ||
+        selectedRepeatObjectMeasure(owner) ||
+        context.clinicalCache.lexicalAmountEnd?.get(nominal.span.start) === nominal.span.end ||
+        context.clinicalCache.lexicalAmountAlternativeEnds?.has(nominal.span.end)) continue;
+    const material = body.synsem.cont.eventSelections;
+    if (body.type !== "instruction-sign" && (body.type !== "head-adjunct-phrase" || material?.length !== 1 ||
+        material[0].owner !== owner || material[0].representation !== "instruction" ||
+        material[0].daughters.length !== 1 || material[0].daughters[0].relation !== AdviceRelation.With ||
+        material[0].daughters[0].nominal.kind !== "substance" && material[0].daughters[0].nominal.kind !== "material")) continue;
+    const range = nominal.span;
+    const at = exactSourceTokenIndex(context.tokens, "starts", range.start);
+    if (starts[at]?.some(({ sign }) => sign?.type === "dose-sign" && !!sign.synsem.head.dose && !sign.synsem.head.dose.defaulted &&
+        sign.tokens[sign.tokens.length - 1].sourceEnd === range.end)) continue;
+    for (const { sign: time } of starts[body.span.end] ?? []) {
+      if (!time || time.type !== "schedule-sign" || time.span.end !== end || time.warnings?.length) continue;
+      const { head, valence } = time.synsem, ranges = valence.temporal?.recurrenceRanges;
+      if (!head.schedule?.period || !head.schedule.periodUnit || ranges?.length !== 1 ||
+          !valence.temporal?.independentCadence || head.dose || valence.prn || valence.instructionActions?.length ||
+          !onlyPresentFields(head.schedule, ["frequency", "period", "periodUnit", "timingCode", "sourceRanges"])) continue;
+      const local = registeredNativeDaughter(UNIFY_ADJACENT, context, body, time);
+      const actual = local?.synsem.valence.instructionActions, resolved = actual?.[0];
+      if (!local || !resolved || actual?.length !== 1 || local.warnings?.length ||
+          local.synsem.head.dose || local.synsem.head.method || local.synsem.head.schedule ||
+          local.synsem.cont.utterance || local.synsem.cont.clinicalAdjunct ||
+          local.synsem.valence.instructionConditionAntecedents?.length ||
+          local.consumedTokenIndices.length !== end - start || !selectedDirectiveClosure(local).closed ||
+          !selectedActionDescendsFrom(resolved, owner) || directRepeatNominal(resolved) !== nominal ||
+          resolved.args.length !== owner.args.length + 1 || !owner.args.every(arg => resolved.args.indexOf(arg) >= 0) ||
+          !resolved.args.some(arg => arg.role === AdviceArgumentRole.Time &&
+            equalStructuredValues(arg.span, ranges[0]))) continue;
+      if (selected && !equalSynsemMeaning(selected.synsem, local.synsem)) return;
+      selected ??= local;
+    }
+  }
+  return selected;
+}
+
+/** Certify the original local ProcedureSequence before composing its
+ * independently closed neighbours. A hard mark alone proves no ownership. */
+function groundedNominalRepeatPrograms(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  if (!starts.some(row => row?.some(({ sign }) => sign?.type === "instruction-sign" &&
+      sign.synsem.valence.instructionActions?.[0]?.predicate.semanticClass === "repeat"))) return;
+  const marks = authoredSentenceDelimiters(context, starts, true, true) ?? [];
+  const terminal = marks[marks.length - 1]?.span.end === context.limit ? marks.pop() : undefined;
+  const stop = terminal?.span.start ?? context.limit;
+  const groups: HpsgSign[] = [], exterior: HpsgSign[] = [];
+  let at = 0, found = false;
+  const unify = (a: HpsgSign, b: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, a, b);
+  function pair(left: HpsgSign, mark: HpsgSign, right: HpsgSign) {
+    const marked = unify(mark, right);
+    const joined = marked && unify(left, marked);
+    if (!joined || joined.construction?.kind !== "procedure-sequence" || joined.warnings?.length) return;
+    const { head, valence, cont } = joined.synsem, actual = valence.instructionActions;
+    const chosen = left.synsem.valence.instructionActions?.[0], repeated = right.synsem.valence.instructionActions?.[0];
+    if (!chosen || !repeated || actual?.length !== 2 || cont.utterance ||
+        joined.consumedTokenIndices.length !== right.span.end - left.span.start ||
+        !selectedActionDescendsFrom(actual[0], chosen) || !selectedActionDescendsFrom(actual[1], repeated) ||
+        !equalStructuredValues(actual[0].args, chosen.args) || !equalStructuredValues(actual[1].args, repeated.args) ||
+        actual[0].polarity !== chosen.polarity || actual[1].polarity || actual[1].modality ||
+        head.dose !== left.synsem.head.dose || head.schedule !== left.synsem.head.schedule ||
+        valence.prn !== left.synsem.valence.prn || cont.clinicalAdjunct ||
+        !sameWithholdingSource(valence.instructionWithholding?.[0], left.synsem.valence.instructionWithholding?.[0])) return;
+    return joined;
+  }
+  function host(start: number, end: number) {
+    const measured = witnessedStandingHead(context, starts, start, end);
+    if (measured?.synsem.head.schedule && !measured.synsem.valence.prn) return measured;
+    return sole(starts[start], sign => {
+      const { head, cont, valence } = sign.synsem, action = valence.instructionActions?.[0];
+      const holder = valence.instructionWithholding?.[0];
+      return sign.type === "instruction-sign" && sign.span.end === end && !sign.warnings?.length &&
+        !head.dose && !head.schedule && !valence.prn && !cont.clinicalAdjunct && !cont.utterance &&
+        valence.instructionActions?.length === 1 && valence.instructionWithholding?.length === 1 &&
+        action?.polarity === AdvicePolarity.Negate && !action.modality &&
+        !!holder && selectedActionOrigin(action) === selectedActionOrigin(holder.frame) && !!holder.target.dose?.unit &&
+        intrinsicActionDirective(action)?.explicit === true && selectedDirectiveClosure(sign).closed;
+    });
+  }
+  let ordered: ReturnType<typeof orderedRightOperands<HpsgClauseContext>> | undefined;
+  for (let i = 0; at < stop; i++) {
+    let boundary = marks[i], end = boundary?.span.start ?? stop;
+    let local = selectedNominalRepeatCadence(context, starts, at, end);
+    let ownsRepeat = !!local;
+    if (!local && boundary) {
+      const right = selectedNominalRepeatCadence(context, starts, boundary.span.end, marks[i + 1]?.span.start ?? stop);
+      const left = right && host(at, end);
+      if (left && right && terminalDelimiter(boundary)) local = pair(left, boundary, right);
+      if (local) { boundary = marks[++i]; end = boundary?.span.start ?? stop; ownsRepeat = true; }
+    }
+    if (!local && context.clinicalCache.explicitPhaseSequence) for (let split = at + 1; split < end; split++) {
+      const mark = alignedSequenceLink(starts, split);
+      if (!mark || mark.span.end >= end || mark.synsem.cont.instructionRelationMarkers?.[0]?.implicit) continue;
+      const right = selectedNominalRepeatCadence(context, starts, mark.span.end, end);
+      const left = right && host(at, split);
+      const proof = left && right && pair(left, mark, right);
+      if (!proof) continue;
+      if (local && !equalSynsemMeaning(local.synsem, proof.synsem)) return;
+      local ??= proof;
+      ownsRepeat = true;
+    }
+    local ??= host(at, end);
+    if (!local) {
+      let scoped: HpsgSign | undefined, conflict = false;
+      visitSelectedLocalScopes(starts, at, end, () => ordered ??= orderedRightOperands(UNIFY_ADJACENT, context, "port"), sign => {
+        if (!sign || sign.span.end !== end || sign.warnings?.length || sign.synsem.head.dose ||
+            sign.synsem.head.schedule || !closedScopedInstruction(sign)) return;
+        if (scoped && !equalSynsemMeaning(scoped.synsem, sign.synsem)) conflict = true;
+        scoped ??= sign;
+      });
+      if (conflict) return;
+      local = scoped;
+    }
+    if (!local || local.span.start !== at || local.span.end !== end ||
+        local.consumedTokenIndices.length !== end - at) return;
+    groups.push(local);
+    found ||= ownsRepeat;
+    if (!boundary) break;
+    exterior.push(boundary);
+    at = boundary.span.end;
+  }
+  if (!found) return;
+  if (groups.length === 1 && terminal)
+    return registeredNativeDaughter(UTTERANCE_RULE, context, groups[0], terminal) ?? unify(groups[0], terminal);
+  const previous = groundedSignedSentences.get(context);
+  const proof = new Map(previous);
+  for (const group of groups) if (!group.synsem.head.dose && !group.synsem.head.schedule)
+    proof.set(group.span.start, { end: group.tokens[group.tokens.length - 1].sourceEnd,
+      independentScope: sign => sign === group });
+  groundedSignedSentences.set(context, proof);
+  try {
+    return foldGroundedSentencePrograms(context, groups, exterior, true, terminal);
+  } finally {
+    if (previous) groundedSignedSentences.set(context, previous);
+    else groundedSignedSentences.delete(context);
+  }
+}
+
 function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const orderedMeal = groundedOrderedSignedMealProgram(context, starts);
   if (orderedMeal) return orderedMeal;
@@ -23035,6 +23180,8 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
   if (signedDates) return signedDates;
   const replacements = resolvedReplacementPrograms(context, starts);
   if (replacements) return replacements;
+  const namedProcedure = groundedNominalRepeatPrograms(context, starts);
+  if (namedProcedure) return namedProcedure;
   const procedureChoices = groundedProcedureCadenceChoices(context, starts);
   if (procedureChoices) return procedureChoices;
   const counsel = groundedMeasuredCounselPrograms(context, starts);
