@@ -132,3 +132,61 @@ it.each([
     expect(calculateTotalUnits({ ...q(90, false), dosage }).totalUnits).toBe(2);
   }
 });
+
+it.each(["en", "th"])("retains each %s bounded warning beside its own guarded program", locale => {
+  const parts: string[] = [];
+  for (let i = 0; i < 4; i++) {
+    const count = i + 1, duration = i + 2, course = i + 3, sbp = 81 + i, pulse = 61 + i;
+    parts.push(locale === "en"
+      ? "If SBP < " + sbp + ", withhold for " + duration + " days; If pulse < " + pulse +
+        ", take " + count + (count === 1 ? " tablet" : " tablets") + " every evening for " + course + " days"
+      : "ถ้าความดันตัวบนต่ำกว่า " + sbp + " งดยา " + duration + " วัน; ถ้าชีพจรต่ำกว่า " + pulse +
+        " ครั้งต่อนาที ให้กิน " + count + " เม็ดทุกเย็น " + course + " วัน");
+  }
+  const reverse = parts.map(part => part.split("; ").reverse().join("; "));
+  for (const program of [parts, reverse]) for (const dosage of views(program.join(". ") + ".", locale)) {
+    const members = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+    expect(members).toHaveLength(4);
+    for (let i = 0; i < members.length; i++) {
+      const row = members[i];
+      expect(row).toMatchObject({
+        amounts: [{ quantity: { value: i + 1, unit: "tab" } }],
+        predicate: { kind: "measurement", operation: "lt", value: 61 + i },
+        conditionTarget: { durationBounded: true,
+          condition: { kind: "not", condition: { kind: "measurement", value: 81 + i } } },
+        schedule: { recurrence: { anchors: ["EVE"], courseLength: { value: i + 3 } } }
+      });
+      expect(row.syntax?.instructionGraph?.actions.some(action => action.args.some(arg =>
+        arg.role === "duration" && arg.quantity?.unit === "d" && arg.quantity.value === i + 2))).toBe(true);
+    }
+    expect(nextDueDoses(dosage, { ...readings(84, 59), limit: 32 })).toHaveLength(18);
+    expect(calculateTotalUnits({ ...readings(84, 59), dosage }).totalUnits).toBe(10);
+    expect(() => nextDueDoses(dosage, { ...readings(83, 59), limit: 32 })).toThrow(/hold interval/);
+    expect(nextDueDoses(dosage, readings(83, 64))).toHaveLength(0);
+  }
+});
+
+it.each([
+  ["en", "If SBP < 90, withhold for 7 days",
+    "Take 1 capsule at 08:00 daily for 2 days", "If pulse < 60, take 2 tablets every evening for 3 days", " or "],
+  ["th", "ถ้าความดันตัวบนต่ำกว่า 90 งดยา 7 วัน",
+    "กิน 1 แคปซูล 08:00 วันละครั้ง 2 วัน", "ถ้าชีพจรต่ำกว่า 60 ครั้งต่อนาที ให้กิน 2 เม็ดทุกเย็น 3 วัน", " หรือ "]
+])("keeps the authored %s alternative and both measured recipients beside a bounded warning", (locale, hold, morning, evening, or) => {
+  for (const dosage of views(hold + "; " + morning + or + evening, locale)) {
+    const members = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+    expect(members).toHaveLength(2);
+    expect(members.map(row => row.amounts?.[0]?.quantity)).toMatchObject([
+      { value: 1, unit: "cap" }, { value: 2, unit: "tab" }
+    ]);
+    const [a, b] = members;
+    expect(a.choice?.groupId).toBeDefined();
+    expect(b.choice?.groupId).toBe(a.choice?.groupId);
+    expect(b.choice?.branchId).not.toBe(a.choice?.branchId);
+    expect(b.predicate).toMatchObject({ kind: "measurement", operation: "lt", value: 60 });
+    // A finite scope remains unresolved and never adds an executable dose.
+    // Either original association can retain it on the first branch alone or on the choice.
+    expect(a.conditionTarget).toMatchObject({ durationBounded: true, allocationUnresolved: true });
+    if (b.conditionTarget) expect(b.conditionTarget).toMatchObject({ durationBounded: true, allocationUnresolved: true });
+    expect(() => nextDueDoses(dosage, readings(90, 59))).toThrow(/choice/i);
+  }
+});

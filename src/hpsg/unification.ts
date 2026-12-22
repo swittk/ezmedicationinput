@@ -4308,7 +4308,7 @@ export function scopeInstructionCondition(
 /** A target binds to a selected occurrence, never the first same-origin
  * Action in the mother. The lexical sense may be an explicitly registered
  * detached view; a previously selected branch must retain its own lineage. */
-function selectedWithholdingOccurrence(
+export function selectedWithholdingOccurrence(
   member: HpsgInstructionWithholdingDaughter, occurrences: ReturnType<typeof selectedActionOccurrences>,
   calendarAdvice: boolean
 ): AdviceFrame | undefined {

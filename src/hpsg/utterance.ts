@@ -28457,7 +28457,8 @@ function projectScalarReceiving(context: HpsgClauseContext, source: ScalarUnific
     // Current scope already owns this standalone Action's predicate.
     // It is available as advice on the actual adjacent recipient, not
     // an independent administration nor a scalar donor.
-    const clause = source.localProcedureScope ? UtteranceRole.BeforeConjunction : 0;
+    const clause = (source.localProcedureScope ? UtteranceRole.BeforeConjunction : 0) |
+      (source.ownedBoundedWithholding ? UtteranceRole.BeforeIndependent : 0);
     const predecessor = source.localProcedureScope && source.members === 1 && !source.schedule && !source.prn ? true : undefined;
     return { key: "foreign-guarded-advice:" + source.key, members: 1, rankMode: 12,
       actionCount: source.members, featureBound: source.features, ownCore: source.owned, ownFull: source.owned,
@@ -29958,7 +29959,7 @@ function hasOnlyLocalMarkedCourseStart(active: HpsgActiveConstraint): boolean {
 function scalarProcedureSource(active: HpsgActiveConstraint | undefined): ScalarUnificationConstraint | GuardedScalarConstraint | undefined {
   const source = active as ScalarUnificationConstraint | GuardedScalarConstraint | undefined;
   if (source && (source.kind === "scalar-unification" || source.kind === "guarded-scalar") &&
-      (source.measuredProcedureStep ||
+      (source.measuredProcedureStep || source.ownedBoundedWithholding ||
        source.kind === "scalar-unification" && (source.positionedTime || source.calendarExclusion) &&
         measuredPreparationRecipient(source) || source.preparedContinuation === "joined" ||
         source.precedingProcedure || !!source.signedAlternative || !(source.traits & SIGN_TRAIT_BITS["administration-head"]) ||
@@ -32558,6 +32559,17 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
 ): TerminalDirectiveObservation | ClosedDirectivePair | OpenAlternativePair | UtterancePositionedTail | P | undefined {
   const state = active as UtteranceConstraint | undefined;
   if (state?.kind !== "utterance") return;
+  if (!state.pending && state.members === 1 && left.stage === "scalar-source" &&
+      left.source.ownedBoundedWithholding?.end === context.tokens[split - 1].sourceEnd &&
+      right.stage === "pending-scalars" && right.hasAmountSource && right.marker.stage === "implicit-then-marker" &&
+      right.marker.pending.sourceRange.start === context.tokens[split].sourceStart &&
+      !right.innerAlternative) {
+    // The original Utterance has now attached the completed bounded
+    // argument to this actual selected recipient. It adds no Amount.
+    return { stage: "closed-directive-pair", hasAmountSource: true, memberCount: 1,
+      key: "closed-bounded-withholding:" + left.source.key + ":" + right.marker.pending.sourceRange.start + ":" +
+        context.tokens[end - 1].sourceEnd };
+  }
   if (!state.pending && state.members > 1 && left.stage === "scalar-members" && left.hasAmountSource &&
       right.stage === "scalar-source" && right.source.kind === "guarded-scalar") {
     const selected = right.source.terminalStandaloneWarning;

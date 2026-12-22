@@ -43,7 +43,7 @@ import { selectedBareMethodTime, matchesBareMethodTime, directPreparationNominal
 
 
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction, selectedOpaqueActionEnd, selectedSignedActionContinuations } from "./action-directives";
-import { avoidanceObject, nominalRepeatTarget, unmeasuredCleansingCadenceOwner, administrationMeasure, localAdministrationMeasureDelimiter, unboundAdministrationFlow, groundedProcedureSite, elapsedSiteProcedure, independentNominalDirective, standaloneProcedureCount, procedureDurationRange, procedureRecurrence, selectedActionElapsedComplement, selectedIndexedProcedureDuration, signedEventTime, governedCalendarArguments, measuredPendingWindow, incompleteWithholdingWindow, selectsHoldCalendar, selectedSignedNominalCalendar, selectedNegativeNecessityCalendar, commandRole, BoundaryRole, selectedMaterialCadenceOwner, durationProcedure, selectedDirectiveClosure, unheadedAdviceAction, scopedModalAdvice, permissiveSafetyAdvice, selectedAdviceCadenceSource, localUnboundAdviceCadence, mergeCoordinationMarker, type NativeUnificationSource } from "./unification";
+import { avoidanceObject, nominalRepeatTarget, unmeasuredCleansingCadenceOwner, administrationMeasure, localAdministrationMeasureDelimiter, unboundAdministrationFlow, groundedProcedureSite, elapsedSiteProcedure, independentNominalDirective, standaloneProcedureCount, procedureDurationRange, procedureRecurrence, selectedActionElapsedComplement, selectedIndexedProcedureDuration, signedEventTime, governedCalendarArguments, measuredPendingWindow, incompleteWithholdingWindow, selectedWithholdingOccurrence, selectsHoldCalendar, selectedSignedNominalCalendar, selectedNegativeNecessityCalendar, commandRole, BoundaryRole, selectedMaterialCadenceOwner, durationProcedure, selectedDirectiveClosure, unheadedAdviceAction, scopedModalAdvice, permissiveSafetyAdvice, selectedAdviceCadenceSource, localUnboundAdviceCadence, mergeCoordinationMarker, type NativeUnificationSource } from "./unification";
 import { resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { argumentEventTiming, frameActionDefinition, terminalDirectionalClock } from "../instruction-graph-ownership";
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
@@ -1777,7 +1777,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly unboundWithholdTarget?: true;
   readonly withholdingFollowUpConjunction?: true;
   readonly activityDay?: "operand" | "selected";
-  readonly treatmentInterruption?: { state: "local" | "condition-only" | "marked" | "coordinated" | "bound"; range: TextRange };
+  readonly treatmentInterruption?: { state: "local" | "condition-only" | "marked" | "coordinated" | "bound"; range: TextRange; withholding?: true };
   readonly localCalendarSlots?: number;
   readonly procedureCadence?: "owner" | "operand" | "bound" | "manner" | "count" | "indicated";
   readonly calendarHold?: "direct-target" | "direct-attached" | "open" | "closed" | "targeted" | "dated" | "fronted" | "unmarked" | "conditioned" | "marked" | "selected" | "attached";
@@ -1816,6 +1816,8 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly priorDurationCadence?: "local" | "marked";
   readonly measuredClinicalScope?: true;
   readonly declaredSafetyScope?: true;
+  /** The original condition has already selected this authored finite pause. */
+  readonly ownedBoundedWithholding?: TextRange;
   /** Terminal scope of this independently selected warning, never a Dose. */
   readonly terminalStandaloneWarning?: TextRange;
   readonly terminalCessation?: TextRange;
@@ -4854,14 +4856,24 @@ function localTreatmentInterruption(sign: HpsgSign, context: HpsgClauseContext |
   }
   const owned = scalarSourceOwned(sign);
   if (owned === undefined) return;
+  // The registered withholding target and its finite Duration belong to
+  // this exact Action. Do not let an independently recognized Stop or a
+  // physical retention become the recipient of a new medication predicate.
+  const readings = valence.instructionWithholding, nominal = readings?.[0], duration = owner.args[0];
+  const withholding = readings?.length === 1 && nominal && !Object.keys(nominal.target).length &&
+    owner.args.length === 1 && duration.role === AdviceArgumentRole.Duration && duration.span?.end === original.end &&
+    duration.quantity?.unit === "d" && duration.quantity.value === pause.durationDays &&
+    !duration.quantity.range && !duration.quantity.comparator &&
+    selectedWithholdingOccurrence(nominal, selectedActionOccurrences(valence.instructionActions), false) === owner;
   return interruptedCourse(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
-    cont.clauseKind, 1, owned, false, sign.tokens.length, false), state, original);
+    cont.clauseKind, 1, owned, false, sign.tokens.length, false), state, original, withholding ? true : undefined);
 }
 
 function interruptedCourse(value: ScalarUnificationConstraint, state: NonNullable<ScalarUnificationConstraint["treatmentInterruption"]>["state"],
-  range: TextRange): ScalarUnificationConstraint {
-  const key = value.key + "|interruption:" + state + ":" + range.start + ":" + range.end;
-  return { ...value, treatmentInterruption: { state, range }, key, countFreeKey: key };
+  range: TextRange, withholding?: true): ScalarUnificationConstraint {
+  const key = value.key + "|interruption:" + state + ":" + range.start + ":" + range.end +
+    (withholding ? ":withholding" : "");
+  return { ...value, treatmentInterruption: { state, range, withholding }, key, countFreeKey: key };
 }
 
 /** Identity of the Amount the original Method still owes, inside its selected Action. */
@@ -8568,7 +8580,8 @@ export function composeScopePredicateConstraint(
     target.pendingStart === undefined && target.pendingEnd === undefined && !target.preparationBinding;
   const finitePause = target.kind === "scalar-unification" &&
     target.treatmentInterruption?.state === (leftPredicate ? "local" : "condition-only") &&
-    predicate.clinical && predicate.localPredicate && predicate.structuredCondition === "complete" &&
+    predicate.clinical && predicate.localPredicate && (predicate.structuredCondition === "complete" ||
+      leftPredicate && predicate.executable && target.treatmentInterruption.withholding) &&
     !predicate.leadingDelimiter && !predicate.periodConsequent &&
     (leftPredicate ? fronted : !predicate.marked);
   if (!roles.scopeTarget && !finitePause && !postposedProcedure && !nestedDirective && !applicationNeed && !(roles.timedNeedTarget &&
@@ -8679,7 +8692,13 @@ export function composeScopePredicateConstraint(
       !!predicate.structuredCondition && !predicate.marked && !predicate.leadingDelimiter &&
       target.members === 1 && !(target.traits & SIGN_TRAIT_BITS.dose) && !target.signedNegative &&
       !target.schedule && !target.prn && !target.route && !target.preparationBinding;
-    if (finitePause) return guardedScalarDescriptor(retainDeclaredSafetyScope(selected, true));
+    if (finitePause) {
+      const bounded = retainDeclaredSafetyScope(selected, true);
+      const source = target.treatmentInterruption?.withholding && target.treatmentInterruption.range;
+      if (!source) return guardedScalarDescriptor(bounded);
+      const key = bounded.key + "|owned-bounded-withholding:" + source.start + ":" + source.end;
+      return guardedScalarDescriptor({ ...bounded, ownedBoundedWithholding: source, key, countFreeKey: key });
+    }
     return guardedScalarDescriptor(retainLocalProcedureScope(local ? withClosedPostposedAdvice(selected) : selected));
   }
   let received = retainRegisteredFollowUp(scoped, !!target.followUp);

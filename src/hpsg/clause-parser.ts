@@ -21300,6 +21300,94 @@ function groundedHardMarkedMeasuredAlternatives(context: HpsgClauseContext, star
   return foldGroundedSentencePrograms(context, programs, exterior, true, terminal);
 }
 
+/** Finish the original guarded finite Hold and its actual recipient inside
+ * one independently closed program. Punctuation nominates literal
+ * daughters; it does not establish the scope or the Amount. */
+function groundedBoundedWithholding(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  if (!starts[0]?.some(({ sign }) => sign?.synsem.valence.instructionCondition?.clinicalGuard)) return;
+  const exterior = authoredSentenceDelimiters(context, starts, true, true);
+  if (!exterior?.length) return;
+  const final = exterior[exterior.length - 1];
+  const terminal = final.span.end === context.limit ? exterior.pop() : undefined;
+  if (!exterior.length) return;
+  const groups: HpsgSign[] = [];
+  let start = 0;
+  for (let i = 0; i <= exterior.length; i++) {
+    const end = exterior[i]?.span.start ?? terminal?.span.start ?? context.limit;
+    let delimiter: HpsgSign | undefined;
+    for (let at = start + 1; at < end; at++) {
+      if (!hardConditionDelimiter(context.tokens[at])) continue;
+      const marker = sole(starts[at], sign => terminalDelimiter(sign) && sign.span.end === at + 1);
+      if (!marker || delimiter || marker.span.end === end) return;
+      delimiter = marker;
+    }
+    if (!delimiter) return;
+    const first = guardedLocal(start, delimiter.span.start, true) ?? guardedLocal(start, delimiter.span.start, false);
+    if (!first) return;
+    const preposed = !first.synsem.head.dose;
+    const last = guardedLocal(delimiter.span.end, end, !preposed);
+    if (!last) return;
+    const warning = preposed ? first : last, dose = preposed ? last : first;
+    // A following Hold uses the original marked adjunct, not a pending
+    // administration. Both brackets meet the same custody check below.
+    const marked = preposed ? undefined : registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, delimiter, warning);
+    const joined = preposed ? joinMeasuredChoice(context, warning, delimiter, dose) :
+      marked && registeredNativeDaughter(UTTERANCE_RULE, context, dose, marked);
+    const value = joined?.synsem.cont.utterance, selected = value?.members[0]?.synsem;
+    const bound = selected?.cont.clinicalAdjunct, source = warning.synsem.cont.clinicalAdjunct!;
+    const occurrence = selected?.valence.instructionActions;
+    const originalWarning = warning.synsem.valence.instructionActions![0];
+    if (!joined || !value || value.pending || value.members.length !== 1 || value.links.length ||
+        !occurrence || !selectedActionOccurrences(occurrence).current(originalWarning) ||
+        selected?.head.dose?.actionBinding?.argument !== dose.synsem.head.dose!.actionBinding!.argument ||
+        !equalStructuredValues(selected?.head.schedule, dose.synsem.head.schedule) ||
+        !equalStructuredValues(bound?.condition, dose.synsem.cont.clinicalAdjunct?.condition) ||
+        !bound?.conditionTarget?.durationBounded || !bound.conditionTarget.allocationUnresolved ||
+        !equalStructuredValues(bound.conditionTarget.sourceActionRanges, source.conditionTarget?.sourceActionRanges) ||
+        !equalStructuredValues(bound.conditionTarget.condition, source.condition) ||
+        joined.consumedTokenIndices.length !== end - start) return;
+    groups.push(joined);
+    start = exterior[i]?.span.end ?? context.limit;
+  }
+  const root = joinIndependentOperands(groups.slice(), (a, i, b) =>
+    joinMeasuredChoice(context, a, exterior[i - 1], b));
+  const joined = root && terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, root, terminal) : root;
+  if (joined?.span.start === 0 && joined.span.end === context.limit &&
+      joined.consumedTokenIndices.length === context.limit &&
+      retainsGroundedPrograms(joined, groups, exterior, true, terminal)) return joined;
+
+  function guardedLocal(from: number, end: number, warning: boolean) {
+    const source = guardedSentenceSource(starts, from, end, (at, stop) => {
+      if (warning) {
+        const body = sole(starts[at], sign => {
+          if (sign.span.end !== stop) return false;
+          const owned = scalarScopeConstraint(sign, context.options, context);
+          return owned?.kind === "scalar-unification" && !!owned.treatmentInterruption?.withholding;
+        });
+        if (body) return { body, cue: undefined as HpsgSign | undefined };
+        return;
+      }
+      const product = measuredConsequent({ ...context, limit: stop }, starts, at, UNIFY_ADJACENT, UTTERANCE_RULE, stop);
+      const body = product?.end === stop && product.assemble();
+      if (body && body.synsem.head.dose?.actionBinding && !body.synsem.cont.utterance) return { body, cue: product.delimiter };
+    });
+    if (!source || source.guard.span.start !== from) return;
+    const lead = source.delimiter ?? source.body.cue;
+    const guard = lead ? registeredNativeDaughter(UNIFY_ADJACENT, context, source.guard, lead) : source.guard;
+    const operand = guard && registeredNativeDaughter(UNIFY_ADJACENT, context, guard, source.body.body);
+    if (!operand || operand.warnings?.length || operand.span.end !== end ||
+        operand.consumedTokenIndices.length !== end - from) return;
+    const c = operand.synsem.cont.clinicalAdjunct, exact = source.guard.synsem.valence.instructionCondition;
+    const scopes = operand.synsem.valence.instructionConditionAntecedents;
+    if (scopes?.length !== 1 || scopes[0].predicate !== exact?.predicate) return;
+    if (warning ? !c?.conditionTarget?.durationBounded || !c.condition || operand.synsem.head.dose ||
+        operand.synsem.valence.instructionActions?.length !== 1 :
+        !c?.condition || c.conditionTarget ||
+        operand.synsem.head.dose?.actionBinding?.argument !== source.body.body.synsem.head.dose?.actionBinding?.argument) return;
+    return operand;
+  }
+}
+
 function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const orderedMeal = groundedOrderedSignedMealProgram(context, starts);
   if (orderedMeal) return orderedMeal;
@@ -21311,6 +21399,8 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
   if (signedTemporalAdvice) return signedTemporalAdvice;
   const alternative = groundedHardMarkedMeasuredAlternatives(context, starts);
   if (alternative) return alternative;
+  const bounded = groundedBoundedWithholding(context, starts);
+  if (bounded) return bounded;
   const clockRestrictions = groundedClockRestrictions(context, starts);
   if (clockRestrictions) return clockRestrictions;
   const window = groundedStandingWindows(context, starts);
