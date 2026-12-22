@@ -2794,7 +2794,8 @@ function adviceRelationBody(text: string, kind: AdviceRelation): string | undefi
  * exact action and its incoming condition occurrences share realization.
  * Explicit targets and unrecognized qualifiers remain independently rendered. */
 export function canonicalWithholdingOccurrence(
-  graph: CanonicalInstructionGraph, actionIndex: number, clause: CanonicalSigClause
+  graph: CanonicalInstructionGraph, actionIndex: number, clause: CanonicalSigClause,
+  activeSequence?: CanonicalInstructionRelation
 ): CanonicalInstructionRelation[] | undefined {
   const clinical = clause.clinicalAdjuncts;
   const currentCondition = clinical?.condition;
@@ -2817,7 +2818,7 @@ export function canonicalWithholdingOccurrence(
       if (relation.kind === AdviceRelation.Then && relation.implicit === true) continue;
       return undefined;
     }
-    if (relation.toActionIndex === actionIndex) incoming.push(relation);
+    if (relation.toActionIndex === actionIndex && relation !== activeSequence) incoming.push(relation);
   }
   // The source condition grammar identifies a medication nominal, but the
   // regimen binder must prove the whole nominal, not just its matched subset.
@@ -2847,9 +2848,10 @@ export function canonicalWithholdingOccurrence(
 /** A dose guard can express the condition without naming a separate
  * prohibited method. Swallowing a rinse, for example, still needs a warning. */
 function sharedWithholdingWording(
-  graph: CanonicalInstructionGraph, actionIndex: number, clause: CanonicalSigClause
+  graph: CanonicalInstructionGraph, actionIndex: number, clause: CanonicalSigClause,
+  activeSequence?: CanonicalInstructionRelation
 ): CanonicalInstructionRelation[] | undefined {
-  const occurrence = canonicalWithholdingOccurrence(graph, actionIndex, clause);
+  const occurrence = canonicalWithholdingOccurrence(graph, actionIndex, clause, activeSequence);
   const frame = graph.actions[actionIndex];
   if (occurrence && frame.polarity === AdvicePolarity.Negate) {
     const method = instructionActionDefinitionForRealization(frame)?.administrationMethod;
@@ -5507,9 +5509,15 @@ function realizeInstructionGraphInternal(
     // action. Resolve that one target even when the action is outside PRE.
     if (!inPosition && !(position === "pre" && primaryAction >= 0 &&
         sourceFrame === graph.actions[primaryAction] && options?.omitCanonicalAdministration)) continue;
+    const ownSequence = authoredPrimaryThen?.toActionIndex === actionIndex &&
+      frame.predicate.semanticClass === "withhold-administration" ? authoredPrimaryThen : undefined;
     const withholding = !standaloneGuard && options?.omitCanonicalAdministration?.clinicalAdjuncts
-      ? sharedWithholdingWording(graph, actionIndex, options.omitCanonicalAdministration) : undefined;
-    const explicit = preferExplicitHold && explicitHoldRelation(frame, withholding);
+      ? sharedWithholdingWording(graph, actionIndex, options.omitCanonicalAdministration, ownSequence) : undefined;
+    // The actual authored relation still needs its selected Hold endpoint.
+    // The existing emitted-condition receipt suppresses the duplicate
+    // eligibility text only if that complete owned warning was printed.
+    const explicit = (preferExplicitHold || ownSequence) &&
+      explicitHoldRelation(frame, withholding);
     if (explicit) {
       (explicitHolds ??= new Set()).add(explicit);
     } else if (withholding) {
@@ -6496,7 +6504,22 @@ function realizeInstructionGraphInternal(
     }
     if (preview && node.scheduledClocks?.length) preview.result.renderedDoseClocks = node.scheduledClocks;
     if (preview && (standaloneGuard || explicitHolds)) {
-      const guard = node.emittedGuard ?? (node.postposedCondition ? node.conditionRelation : undefined);
+      let guard = node.emittedGuard ?? (node.postposedCondition ? node.conditionRelation : undefined);
+      // A trusted detached row can emit the same entire authored action +
+      // condition as one node. Prove its selected source range too, rather
+      // than printing the same medication predicate a second time.
+      if (!guard && explicitHolds && node.completeAction && node.rowIndex !== undefined &&
+          authoredPrimaryThen && node.actionIndex === authoredPrimaryThen.toActionIndex) {
+        const row = preview.bindings[node.rowIndex];
+        if (row?.completeRow && row.graphOwnsWording && row.actionIndices.length === 1 &&
+            row.actionIndices[0] === node.actionIndex && row.range?.start === node.start && row.range.end === node.end) {
+          for (const selected of explicitHolds) {
+            if (selected.toActionIndex !== node.actionIndex) continue;
+            const range = selectedGuardedRange(graph, selected, preview.source, node.text.trim().toLocaleLowerCase("en"));
+            if (range?.start === node.start && range.end === node.end) guard = selected;
+          }
+        }
+      }
       const explicitGuard = standaloneGuard ?? (guard && explicitHolds?.has(guard) ? preview.clause.clinicalAdjuncts?.condition : undefined);
       if (explicitGuard && guard?.targetBindingComplete && guard.condition &&
           (guard.kind === AdviceRelation.If || guard.kind === AdviceRelation.When || guard.kind === AdviceRelation.Unless)) {

@@ -2427,6 +2427,7 @@ interface MarkedAdjunctSelection {
   closingStep?: boolean;
   affirmativeWarning?: boolean;
   safetyInstruction?: boolean;
+  selectedWithholdingSequence?: boolean;
 }
 function followsWarningPredicate(context: HpsgClauseContext, frame: AdviceFrame): boolean {
   const conditions = context.clinicalCache.conditionLookahead;
@@ -2441,7 +2442,7 @@ function followsWarningPredicate(context: HpsgClauseContext, frame: AdviceFrame)
 }
 
 function sequenceAdvice(selected: MarkedAdjunctSelection): boolean {
-  return !!(selected.standaloneAdvice || selected.safetyInstruction);
+  return !!(selected.standaloneAdvice || selected.safetyInstruction || selected.selectedWithholdingSequence);
 }
 const markedAdjunctMeanings = new WeakMap<object, MarkedAdjunctSelection | false>();
 // Retain the original registered marker's standalone-advice selection.
@@ -2459,7 +2460,7 @@ function oneAmount(amounts: ReadonlyMap<number, number> | undefined): boolean {
 function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign,
   context: HpsgClauseContext, meaning?: object): {
   type: HpsgSign["type"]; rule: string; programBoundary?: HpsgClinicalAdjunctFeature["programBoundary"];
-  standaloneAdvice?: boolean; localManner?: boolean;
+  standaloneAdvice?: boolean; localManner?: boolean; selectedWithholdingSequence?: boolean;
 } | undefined {
   let selected = meaning && markedAdjunctMeanings.get(meaning);
   if (selected === undefined) {
@@ -2498,9 +2499,11 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign,
       !/^[.;,!]$/.test(context.tokens[right.span.end].original)) return;
   // The shared decision may nominate a boundary, but the actual edge
   // supplies its real typed relation and antecedent witness.
-  const markers = selected.boundary && left.synsem.cont.instructionRelationMarkers;
+  const markers = (selected.boundary || selected.selectedWithholdingSequence && adjunctSlot(left) === AdjunctSlot.Sequence) &&
+    left.synsem.cont.instructionRelationMarkers;
   return { type: selected.type, rule: selected.rule, standaloneAdvice: selected.standaloneAdvice, localManner: selected.localManner,
-    programBoundary: markers && markers.length === 1 ? markers[0] : undefined };
+    programBoundary: markers && markers.length === 1 ? markers[0] : undefined,
+    selectedWithholdingSequence: selected.selectedWithholdingSequence && adjunctSlot(left) === AdjunctSlot.Sequence };
 }
 
 // Declaration lookup and construction read the same finite relation.
@@ -2769,6 +2772,13 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
       !!selectedDirectionalWithholdingAdvice(right));
   const anatomical = anatomicalCalendarTargets(right);
   const eventCalendar = eventCalendarTargets(right), conditional = pendingConditionalTarget(right.synsem);
+  const selectedWithholdingSequence = slot === AdjunctSlot.Independent && !!conditional &&
+    right.type === "conditional-instruction-phrase" && actions?.length === 1 && !actions[0].polarity &&
+    actions[0].predicate.semanticClass === "withhold-administration" &&
+    conditional.withholding?.frames.length === 1 && conditional.withholding.frames[0] === actions[0] &&
+    !!conditional.conditionTarget && onlyDefinedFields(conditional.conditionTarget, ["sourceActionRanges"]) &&
+    advice.valence.instructionConditionAntecedents?.length === 1 &&
+    !!selectedConditionPredicateSign(advice.valence.instructionConditionAntecedents[0]);
   // A complete calendar target may select its local punctuation daughter.
   // An explicit conjunction can still join the Calendar nominal's own members;
   // a complete right target alone does not license external adjunct scope.
@@ -2878,7 +2888,8 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
   const type = calendar || course || instruction && !closedAuthoredAdministrationAdjunct(right) || support
     ? "head-marker-phrase" : "utterance-adjunct-phrase";
   // A standalone warning closes the earlier clauses as a prohibition does.
-  return { type, closingStep: ownStep, safetyInstruction: localSafety || negative && actions?.length === 1, affirmativeWarning: independentWarningAdvice(right), clauseFinal: !ownStep && !implicit && !overtAdjunctOperand(right),
+  return { type, closingStep: ownStep, safetyInstruction: localSafety || negative && actions?.length === 1, selectedWithholdingSequence,
+    affirmativeWarning: independentWarningAdvice(right), clauseFinal: !ownStep && !implicit && !overtAdjunctOperand(right),
     boundary: Boolean(anatomical || negative || independentWarningAdvice(right)), rule: anatomical ? "hpsg.cx.utterance.anatomical-withholding-adjunct"
         : eventCalendar ? "hpsg.cx.utterance.event-withholding-adjunct"
         : withholding ? "hpsg.cx.utterance.withholding-advice-adjunct"
@@ -3430,6 +3441,7 @@ function markedClauseAdjunct(
       connectiveSigns.set(marked, left);
   }
   if (programBoundary) connectiveSigns.set(programBoundary, left);
+  if (programBoundary && selected.selectedWithholdingSequence) connectiveSigns.set(marked, left);
   if (selected.standaloneAdvice) {
     selectedMarkedAdvice.add(marked);
     const marker = left.synsem.cont.instructionRelationMarkers?.[0];
@@ -10250,7 +10262,9 @@ function composeAdjunct(
         actions?.length === 1 && actions[0].predicate.semanticClass === "withhold-administration";
       // The original marked advice already owns its predicate. Its overt
       // connector still needs the adjacent measured Action's exact endpoint.
-      const guarded = !conditional && marker === boundary && signedScope && owner && schedule && binding &&
+      const markedGuard = marker === boundary && !marker.implicit &&
+        (conditional ? connectiveSigns.get(adjunct) === delimiter : signedScope);
+      const guarded = markedGuard && owner && schedule && binding &&
         owners?.length === 1 && selectedActionDescendsFrom(owners[0], binding.administration ?? binding.frame);
       if (governed || weekday || guarded) {
         targetDaughter = { ...targetDaughter, cont: { ...targetDaughter.cont, instructionRelationMarkers: markers } };
