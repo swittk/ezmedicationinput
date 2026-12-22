@@ -4250,6 +4250,82 @@ function selectedSiteCadenceBody(context: HpsgClauseContext, starts: LexicalBoun
   return cadenced && final.indication ? adjacent.combine(cadenced, final.indication) : cadenced;
 }
 
+/** The existing governed Site product can carry an independently selected
+ * authored suffix. Restrict the local fold to the actual argument range;
+ * the suffix supplies neither an anatomical target nor a medication. */
+function scopedSiteWithAuthoredAdjunct(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const combine = (a: HpsgSign, b: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, a, b);
+  const utterance = (a: HpsgSign, b: HpsgSign) => registeredNativeDaughter(UTTERANCE_RULE, context, a, b);
+  const terminal = sole(starts[context.limit - 1], s => s.span.end === context.limit && terminalDelimiter(s));
+  const end = terminal?.span.start ?? context.limit;
+  const last = authoredTextEndingAt(context, end);
+  if (!last) return;
+  const members: HpsgSign[] = [], marks: HpsgSign[] = [];
+  for (let cursor = 0; cursor < end;) {
+    const method = sole(starts[cursor], s => s.type === "method-sign" &&
+      s.synsem.head.method?.headClass === "administration" && !s.synsem.head.method.doseReference);
+    const frame = method?.synsem.valence.instructionActions?.[0], arg = frame?.args[0];
+    if (!method || !frame || frame.polarity || frame.modality || method.synsem.head.dose ||
+        method.synsem.valence.instructionActions?.length !== 1 || frame.args.length !== 1 ||
+        arg?.role !== AdviceArgumentRole.Site || !arg.span || arg.quantity) return;
+    const boundary = tokenSpanForSource(context, arg.span)?.end;
+    if (!boundary || boundary <= method.span.end || boundary >= end ||
+        !sole(starts[boundary], s => postposedAuthoredText(s, context))) return;
+    let at = method.span.end, kind: "conjunction" | "disjunction" | undefined;
+    const terms: HpsgSign[] = [], edges: HpsgSign[] = [];
+    for (;;) {
+      let term = sole(starts[at], s => s.type === "site-sign" &&
+        !!s.synsem.valence.site?.coding && s.span.end <= boundary);
+      if (!term || !terms.length && term.synsem.valence.site?.range?.start !== arg.span.start) return;
+      const relative = sole(starts[term.span.end], s => s.type === "site-relative-marker-sign" && s.span.end < boundary);
+      const predicate = relative && sole(starts[relative.span.end], s => s.type === "site-predicate-sign" && s.span.end <= boundary);
+      const marked = relative && predicate && combine(relative, predicate);
+      if (relative) term = marked && combine(term, marked);
+      if (!term || term.span.end <= at) return;
+      terms.push(term); at = term.span.end;
+      if (at === boundary) break;
+      const edge = sole(starts[at], s => s.type === "connector-sign" && !!s.synsem.cont.coordinationMarker?.sourceRange &&
+        !s.synsem.cont.coordinationMarker.implicit);
+      const own = edge?.synsem.cont.coordinationMarker?.coordination;
+      if (!edge || !own || kind && kind !== own || edge.span.end >= boundary) return;
+      kind = own; edges.push(edge); at = edge.span.end;
+    }
+    const group = kind && selectedSiteOperands(context, UNIFY_ADJACENT, terms, edges, kind);
+    const site = group?.synsem.valence.site;
+    const host = group && site && selectsCompleteSite(frame, site) && ownsTargets(context, edges, site)
+      ? combine(method, group) : undefined;
+    const selectedSite = host?.synsem.valence.site;
+    if (!host || !selectedSite?.actionOwner || host.synsem.head.dose || host.synsem.head.schedule || host.warnings?.length ||
+        !selectedDirectiveClosure(host).closed ||
+        selectedActionOrigin(selectedSite.actionOwner) !== selectedActionOrigin(frame)) return;
+    let selected = host, next: HpsgSign | undefined;
+    while ((next = sole(starts[at], s => postposedAuthoredText(s, context) && s.span.end <= end))) {
+      const joined = combine(selected, next), authored = next.synsem.valence.instructions?.[0];
+      if (!joined || !authored || joined.synsem.valence.site !== selectedSite ||
+          joined.synsem.valence.instructions?.[joined.synsem.valence.instructions.length - 1] !== authored ||
+          joined.synsem.head.dose || joined.synsem.head.schedule) return;
+      selected = joined; at = next.span.end;
+    }
+    if (at === boundary) return;
+    members.push(selected);
+    if (at === end) break;
+    const link = sole(starts[at], sign => sign.type === "connector-sign" &&
+      sign.synsem.cont.instructionRelationMarkers?.length === 1 &&
+      sign.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then &&
+      !sign.synsem.cont.instructionRelationMarkers[0].implicit);
+    if (!link || link.span.end <= at || link.span.end >= end) return;
+    marks.push(link); cursor = link.span.end;
+  }
+  let selected = joinIndependentOperands(members.slice(), (a, i, b) => {
+    const marked = utterance(marks[i - 1], b);
+    return marked && utterance(a, marked);
+  });
+  if (terminal && selected) selected = utterance(selected, terminal);
+  if (!selected || selected.span.end !== context.limit || selected.consumedTokenIndices.length !== context.limit ||
+      selected.warnings?.length || !retainsGroundedPrograms(selected, members, marks, true, terminal, "sequence")) return;
+  return selected;
+}
+
 /** The finite Method selects the same direct Site as the lexical
  * instruction. Close that argument before the independent positions
  * can attach to a Site without its authored Method. */
@@ -33527,6 +33603,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (recommendations) return recommendations;
       const indicatedSites = independentlyIndicatedSites(context, starts);
       if (indicatedSites) return indicatedSites;
+      const notedSite = scopedSiteWithAuthoredAdjunct(context, starts);
+      if (notedSite) return notedSite;
       const standalone = standaloneSiteProcedure(context, starts);
       if (standalone) return standalone;
       const cover = groundedMeasuredApplicationsAndCover(context, starts);
