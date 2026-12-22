@@ -2588,7 +2588,10 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
   // a point does. An incomplete range stays unresolved on that same Action.
   const holds = advice.valence.instructionWithholding;
   const hold = holds?.length === 1 ? holds[0] : undefined;
-  const measuredClock = !!hold?.target.dose && (hold.target.hasUnconsumedSource
+  const directClockTarget = !!hold && !hold.target.dose && !hold.target.hasUnconsumedSource &&
+    !hold.target.durationBounded && !hold.target.allocationUnresolved &&
+    (!!hold.target.clockWindow || !!hold.target.timeOfDay?.length);
+  const measuredClock = directClockTarget || !!hold?.target.dose && (hold.target.hasUnconsumedSource
     ? !!hold.clockWindowRange && !hold.target.clockWindow && !hold.target.timeOfDay
     : hold.target.timeOfDay?.length === 1 || !!hold.target.clockWindow);
   const measuredAdvice = !!hold?.target.dose && hold.adviceOnly &&

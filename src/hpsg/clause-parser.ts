@@ -16971,9 +16971,145 @@ function groundedClockRestrictions(context: HpsgClauseContext, starts: LexicalBo
   if (at === value.members.length && value.links.length === at - 1 && scopes === (value.adjuncts?.length ?? 0)) return joined;
 }
 
+/** Preserve each independently completed original group across the same
+ * registered exterior operation. Position-specific scope stays local. */
+function retainsGroundedPairs(joined: HpsgSign, groups: readonly HpsgSign[], markers: readonly HpsgSign[]) {
+  const result = joined.synsem.cont.utterance;
+  if (!result || result.pending || result.members.length !== groups.length * 2 ||
+      result.links.length !== result.members.length - 1 || markers.length + 1 !== groups.length) return false;
+  for (let i = 0; i < groups.length; i++) {
+    const group = groups[i].synsem.cont.utterance, local = group?.links[0], n = 2 * i;
+    const inside = result.links[n];
+    if (!group || group.pending || group.members.length !== 2 || group.links.length !== 1 || !local ||
+        inside.kind !== local.kind || inside.implicit !== local.implicit || inside.phaseBoundary !== local.phaseBoundary ||
+        inside.from !== n || inside.to !== n + 1 || !equalStructuredValues(inside.sourceRange, local.sourceRange)) return false;
+    for (let j = 0; j < 2; j++) {
+      const original = group.members[j], actual = result.members[n + j];
+      if (actual.synsem !== original.synsem || !equalStructuredValues(actual.sourceRange, original.sourceRange)) return false;
+    }
+    if (i) {
+      const mark = markers[i - 1], link = result.links[n - 1];
+      if (!terminalDelimiter(mark) || link.kind !== "independent" || !link.implicit || link.from !== n - 1 || link.to !== n ||
+          link.sourceRange.start !== mark.tokens[0].sourceStart ||
+          link.sourceRange.end !== mark.tokens[mark.tokens.length - 1].sourceEnd) return false;
+    }
+  }
+  return true;
+}
+
+/** A clock restriction can own a final Calendar daughter after the
+ * exact clock tokens have closed. Use the original complete withheld
+ * window and the same Action's selected Time, not a nearby clock or
+ * a provisional Object/point tuple. */
+function selectedWindowCalendarDaughter(owner: HpsgSign, slot: ScheduleSlot): boolean {
+  if (slot.span.start !== owner.span.end) return false;
+  const { instructionActions: actions, instructionWithholding: holds } = owner.synsem.valence;
+  const action = actions?.length === 1 ? actions[0] : undefined;
+  const hold = holds?.length === 1 ? holds[0] : undefined;
+  const range = hold?.clockWindowRange;
+  if (!action || !hold?.target.clockWindow || !range || hold.target.hasUnconsumedSource ||
+      hold.target.incompleteClockWindow || hold.target.members?.length ||
+      selectedActionOrigin(hold.frame) !== selectedActionOrigin(action) ||
+      range.start < action.span.start || range.end > slot.sourceRange.start ||
+      action.span.end !== slot.sourceRange.end ||
+      owner.tokens[owner.tokens.length - 1]?.sourceEnd !== range.end) return false;
+  return action.args.some(argument => argument.role === AdviceArgumentRole.Time &&
+    argument.relation === AdviceRelation.On && argument.span &&
+    slot.sourceRange.start <= argument.span.start && argument.span.end === slot.sourceRange.end);
+}
+
+function localStandingWindow(context: HpsgClauseContext, starts: LexicalBoundaries, start: number,
+  marker: HpsgSign, end: number): HpsgSign | undefined {
+  const method = sole(starts[start], s => s.type === "method-sign");
+  const owner = method?.synsem.valence.instructionActions?.[0];
+  if (!method || !owner || owner.polarity || owner.modality) return;
+  const nominal = selectedMeasure(starts, start, owner);
+  const measured = nominal && witnessedSentenceAmount(context, method, nominal, selectedActionOrigin(owner), false);
+  const host = measured && completeLocalSchedule(context, starts, measured, marker.span.start);
+  const clocks = host?.synsem.head.schedule?.timeOfDay, amount = host?.synsem.head.dose?.actionBinding;
+  if (!host || !amount || amount.preparation || clocks?.length !== 2 || clocks[0] === clocks[1] ||
+      host.synsem.cont.utterance || host.synsem.cont.clinicalAdjunct || !selectedDirectiveClosure(host).closed ||
+      host.consumedTokenIndices.length !== marker.span.start - start) return;
+  let proof: HpsgSign | undefined;
+  for (const { sign: warning } of starts[marker.span.end] ?? []) {
+    const slots = warning?.selectedScheduleDaughters;
+    const slot = slots?.length === 1 ? slots[0] : undefined;
+    if (!warning || !slot || slot.span.end !== end || !selectedWindowCalendarDaughter(warning, slot)) continue;
+    const selection = warning.synsem.valence.instructionWithholding![0];
+    for (const { sign: governor } of starts[slot.span.start] ?? []) {
+      if (!governor || governor.span.end >= end) continue;
+      const relation = governor.synsem.cont.eventSyntax;
+      const rule = relation?.kind === "head" ? EVENT_CONSTITUENT_PHRASE_RULE :
+        governor.type === "connector-sign" ? UNIFY_ADJACENT : undefined;
+      if (!rule) continue;
+      for (const { sign: day } of starts[governor.span.end] ?? []) {
+        if (!day || day.span.end !== end || !day.synsem.head.schedule?.dayOfWeek?.length) continue;
+        const calendar = registeredNativeDaughter(rule, context, governor, day);
+        const days = calendar?.synsem.head.schedule?.dayOfWeek;
+        if (!calendar || !days?.length || !equalStructuredValues(calendar.consumedTokenIndices, slot.tokenIndices)) continue;
+        const local = registeredNativeDaughter(UNIFY_ADJACENT, context, warning, calendar);
+        const marked = local && registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, marker, local);
+        const result = marked && registeredNativeDaughter(UTTERANCE_RULE, context, host, marked);
+        const members = result?.synsem.cont.utterance?.members;
+        if (!result || members?.length !== 2 || result.span.start !== start || result.span.end !== end ||
+            result.consumedTokenIndices.length !== end - start) continue;
+        const actualWarning = selectedActionOrigin(selection.frame);
+        let restricted = 0, aligned = true;
+        for (let i = 0; i < members.length; i++) {
+          const s = members[i].synsem, chosen = s.head.schedule?.timeOfDay;
+          const exclusion = s.cont.clinicalAdjunct?.excludedWeekdays;
+          if (chosen?.length !== 1 || chosen[0] !== clocks[i] || s.head.dose?.actionBinding?.argument !== amount.argument) aligned = false;
+          if (exclusion?.length) {
+            if (!equalStructuredValues(exclusion, days) || !s.valence.instructionActions?.some(a =>
+                  selectedActionOrigin(a) === actualWarning) || !s.valence.temporal?.constraints?.some(c =>
+                  c.owner && selectedActionOrigin(c.owner) === actualWarning &&
+                  equalStructuredValues(c.sourceRange, slot.sourceRange) &&
+                  equalStructuredValues(c.value.dayOfWeek, days))) aligned = false;
+            restricted++;
+          }
+        }
+        if (!aligned || restricted !== 1 || !groundedSentenceRegion(context, starts, start, end, true, true, true, true,
+          undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+          { sign: result, receives: selectedLocalConnectives(result), boundHold: selection })) continue;
+        if (proof && !equalSynsemMeaning(proof.synsem, result.synsem)) return;
+        if (!proof || proof.score < result.score) proof = result;
+      }
+    }
+  }
+  return proof;
+}
+
+/** A mark is internal only after the actual standing and Clock/Day
+ * sources select the complete local program. Fold the proved programs. */
+function groundedStandingWindows(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const marks = authoredSentenceDelimiters(context, starts, true, true);
+  if (!marks?.length || marks[0].span.end >= context.limit) return;
+  const groups: HpsgSign[] = [], exterior: HpsgSign[] = [];
+  let terminal: HpsgSign | undefined, start = 0;
+  for (let i = 0; start < context.limit; i += 2) {
+    const local = marks[i], edge = marks[i + 1];
+    if (!local || local.span.end >= context.limit) return;
+    const part = localStandingWindow(context, starts, start, local, edge?.span.start ?? context.limit);
+    if (!part) return;
+    groups.push(part);
+    if (!edge) break;
+    if (edge.span.end === context.limit) { terminal = edge; break; }
+    exterior.push(edge);
+    start = edge.span.end;
+  }
+  const root = joinIndependentOperands(groups.slice(), (left, i, right) => joinMeasuredChoice(context, left, exterior[i - 1], right));
+  if (!root || !retainsGroundedPairs(root, groups, exterior)) return;
+  if (!terminal) return root;
+  const finished = registeredNativeDaughter(UTTERANCE_RULE, context, root, terminal);
+  if (finished && closedRoot(finished, context.limit) &&
+      finished.synsem.cont.utterance?.members.every((m, i) =>
+        m.synsem === root.synsem.cont.utterance!.members[i]?.synsem)) return finished;
+}
 function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const clockRestrictions = groundedClockRestrictions(context, starts);
   if (clockRestrictions) return clockRestrictions;
+  const window = groundedStandingWindows(context, starts);
+  if (window) return window;
   const headedTime = groundedHeadedTimePrograms(context, starts);
   if (headedTime) return headedTime;
   const replacements = resolvedReplacementPrograms(context, starts);
@@ -17098,29 +17234,8 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
           link.sourceRange.end !== marker.tokens[marker.tokens.length - 1].sourceEnd) return;
     }
   }
-  if (joined && enclosedProducts) {
-    const program = joined.synsem.cont.utterance;
-    if (!program || program.pending || enclosedProducts !== groups.length || program.links.length !== 2 * groups.length - 1) return;
-    let index = 0;
-    for (let i = 0; i < groups.length; i++) {
-      const group = groups[i].synsem.cont.utterance;
-      const original = group?.links[0], internal = program.links[index];
-      if (!group || group.pending || !original || internal?.kind !== original.kind || internal.implicit !== original.implicit ||
-          internal.phaseBoundary !== original.phaseBoundary || internal.from !== index || internal.to !== index + 1 ||
-          !equalStructuredValues(internal.sourceRange, original.sourceRange)) return;
-      for (const source of group.members) {
-        const member = program.members[index++];
-        if (!member || member.synsem !== source.synsem || !equalStructuredValues(member.sourceRange, source.sourceRange)) return;
-      }
-      if (i < markers.length) {
-        const link = program.links[index - 1], mark = markers[i];
-        if (!link || !terminalDelimiter(mark) || link.kind !== "independent" || !link.implicit ||
-            link.from !== index - 1 || link.to !== index || link.sourceRange.start !== mark.tokens[0].sourceStart ||
-            link.sourceRange.end !== mark.tokens[mark.tokens.length - 1].sourceEnd) return;
-      }
-    }
-    if (index !== program.members.length) return;
-  }
+  if (joined && enclosedProducts && (enclosedProducts !== groups.length ||
+      !retainsGroundedPairs(joined, groups, markers))) return;
   if (joined && (referred || selectedCalendar)) {
     const result = joined.synsem.cont.utterance;
     if (!result || result.pending || result.members.length !== groups.length * 2 ||
