@@ -17157,6 +17157,44 @@ function absentFromSelectedPositions(course: HpsgUtterance, previous: HpsgUttera
   return specified;
 }
 
+/** A single named replacement can select an earlier member of a wholly
+ * measured Clock coordination. Only original local Amount/Clock owners and
+ * their overt conjunctions form the search domain, never the target's Clock. */
+export function coordinatedClockAdjustment(left: HpsgSign, target: HpsgSynsem): boolean | undefined {
+  const value = left.synsem.cont.utterance, clock = target.head.schedule?.timeOfDay;
+  const unit = target.head.dose?.unit;
+  const selected = target.valence.temporal?.clocks;
+  if (target.cont.regimenAdjustment !== "replace-target" || !unit || clock?.length !== 1 ||
+      typeof target.head.dose?.value !== "number" || target.head.dose.defaulted || target.head.dose.unresolvedAmount ||
+      target.head.dose.actionBinding || target.cont.guard || target.cont.condition || target.valence.prn ||
+      target.valence.instructionCondition || target.cont.scopedAdministrations?.length || target.cont.clinicalAdjunct ||
+      selected?.length !== 1 || selected[0].selectedScope !== "administration" ||
+      selected[0].values.length !== 1 || selected[0].values[0] !== clock[0] ||
+      target.head.schedule?.when?.length || !value || value.members.length < 2 || value.adjuncts?.length ||
+      value.pending || value.links.length + 1 !== value.members.length ||
+      left.consumedTokenIndices.length !== left.span.end - left.span.start) return;
+  let match = false;
+  for (let i = 0; i < value.members.length; i++) {
+    const m = value.members[i], s = m.synsem, original = unguardedMeasuredOwner(s), time = s.head.schedule?.timeOfDay;
+    const point = s.valence.temporal?.clocks, previous = value.members[i - 1], edge = value.links[i - 1];
+    if (!original || original.modality || original.polarity || m.phase !== 0 || m.authored === false || m.allowance || m.choice ||
+        s.head.dose?.unit !== unit || s.head.method?.verb !== value.members[0].synsem.head.method?.verb ||
+        s.head.route?.code !== value.members[0].synsem.head.route?.code || s.valence.site ||
+        s.head.dose.actionBinding?.preparation || s.cont.clinicalAdjunct ||
+        s.valence.instructionActions?.some(a => a.args.some(arg => arg.role !== AdviceArgumentRole.Amount &&
+          arg.role !== AdviceArgumentRole.Time && arg.role !== AdviceArgumentRole.Duration)) ||
+        s.valence.instructionActions?.length !== 1 || !s.head.schedule?.duration || time?.length !== 1 ||
+        s.head.schedule.when?.length || s.head.schedule.eventAlternatives?.length ||
+        point?.length !== 1 || point[0].selectedScope !== "administration" || !point[0].owner ||
+        selectedActionOrigin(point[0].owner) !== original || point[0].values.length !== 1 || point[0].values[0] !== time[0] ||
+        edge && previous && (edge.from !== i - 1 || edge.to !== i || edge.kind !== "coordination" || edge.implicit ||
+          edge.phaseBoundary || edge.condition || edge.sourceRange.start < previous.sourceRange.end ||
+          edge.sourceRange.end > m.sourceRange.start)) return;
+    if (time[0] === clock[0]) { if (match) return; match = true; }
+  }
+  return match;
+}
+
 function applyJoinRegimenAdjustment(
   a: HpsgUtterance, predecessor: HpsgUtteranceMember, leftMembers: HpsgUtteranceMember[],
   rightMembers: HpsgUtteranceMember[], operation: NonNullable<HpsgSynsem["cont"]["regimenAdjustment"]>,
@@ -17764,7 +17802,16 @@ function retainWithheldNamedChange(left: HpsgUtterance, rightValue: HpsgUtteranc
       !onlyDefinedFields(clinical, ["localRanges", "evidence", "programBoundary"]) ||
       !detachedWithholdingBeforeChange(left.adjuncts[0], prior, 0, connective.sourceRange) ||
       !absentFromSelectedPositions(left, prior, next)) return;
-  const range = { start: connective.sourceRange.start, end: next.sourceRange.end };
+  return retainUnresolvedPosition(left, prior, right, connective.sourceRange.start, next.sourceRange.end);
+}
+
+/** Preserve the authored range for review without promoting its Amount or
+ * lending the selector's Time to the last actual measured administration. */
+function retainUnresolvedPosition(left: HpsgUtterance, prior: HpsgUtteranceMember, right: HpsgSign,
+  start: number, end: number): HpsgUtterance | undefined {
+  const local = memberSigns.get(prior), before = prior.synsem, clinical = before.cont.clinicalAdjunct;
+  if (!local) return;
+  const range = { start, end };
   const retainedConstraint: HpsgClinicalAdjunctFeature = { ...clinical, unresolved: true,
     localRanges: [...(clinical?.localRanges ?? []), range],
     evidence: [...(clinical?.evidence ?? []),
@@ -17773,9 +17820,9 @@ function retainWithheldNamedChange(left: HpsgUtterance, rightValue: HpsgUtteranc
   const changed = { ...before, cont: { ...before.cont, clinicalAdjunct: retainedConstraint } };
   const selected = clauseMother(local, right, changed, "hpsg.cx.regimen.unresolved-position");
   if (!selected) return;
-  const retained = { ...prior, sourceRange: { start: prior.sourceRange.start, end: next.sourceRange.end } };
+  const retained = { ...prior, sourceRange: { start: prior.sourceRange.start, end } };
   const members = left.members.slice();
-  members[0] = changedMember(retained, changed, selected);
+  members[members.length - 1] = changedMember(retained, changed, selected);
   return { ...left, members };
 }
 
@@ -17791,6 +17838,30 @@ function join(
   if (next.synsem.cont.regimenAdjustment === "replace-target" && leftValue.adjuncts?.length) {
     const retained = retainWithheldNamedChange(leftValue, rightValue, prior, next, right, connective);
     if (retained) return retained;
+  }
+  if (next.synsem.cont.regimenAdjustment === "replace-target" && connective.kind === "sequence" &&
+      !connective.implicit && !connective.condition && !left.span.start && !rightValue.adjuncts?.length &&
+      !next.choice && !next.allowance && !next.synsem.valence.prn && !next.synsem.cont.condition &&
+      !next.synsem.cont.clinicalAdjunct && next.synsem.head.schedule?.duration &&
+      left.span.end === right.span.start && right.span.end === context.tokens.length &&
+      right.consumedTokenIndices.length === right.span.end - right.span.start &&
+      rightValue.members.length <= 2 && rightValue.links.length + 1 === rightValue.members.length &&
+      coordinatedClockAdjustment(left, next.synsem) === false) {
+    const ref = rightValue.members[1], link = rightValue.links[0];
+    // A further pure reference to the unresolved change is itself an
+    // authored dependent. A different Clock or a new external Action is not.
+    if (!ref || link?.from === 0 && link.to === 1 && link.kind === "sequence" && link.phaseBoundary &&
+        !link.implicit && !link.condition && !ref.choice && !ref.allowance && !ref.synsem.cont.regimenAdjustment &&
+        !ref.synsem.valence.prn && !ref.synsem.cont.condition && !ref.synsem.cont.clinicalAdjunct &&
+        ref.synsem.head.dose?.unit === next.synsem.head.dose?.unit && unguardedMeasuredOwner(ref.synsem) &&
+        ref.synsem.head.method?.verb === prior.synsem.head.method?.verb &&
+        ref.synsem.head.route?.code === prior.synsem.head.route?.code && !ref.synsem.valence.site &&
+        ref.synsem.valence.instructionActions?.length === 1 && ref.synsem.valence.instructionActions[0].args.every(arg =>
+          arg.role === AdviceArgumentRole.Amount || !!arg.span && ref.synsem.head.schedule?.sourceRanges?.some(range =>
+            range.start <= arg.span!.start && arg.span!.end <= range.end)) &&
+        ref.synsem.head.schedule?.timingReference === "previous" &&
+        onlyDefinedFields(ref.synsem.head.schedule, ["timingReference", "sourceRanges"]))
+      return retainUnresolvedPosition(leftValue, prior, right, connective.sourceRange.start, (ref ?? next).sourceRange.end);
   }
   // A guarded, undosed instruction and its separately addressed
   // recommendation share one advice graph, not a second administration.
@@ -19112,7 +19183,7 @@ function join(
       if (predecessor.synsem.head.schedule?.timeOfDay?.some(value => value === clock) &&
           predecessor.synsem.valence.temporal?.clocks?.some(daughter =>
             daughter.selectedScope === "administration" && daughter.values.indexOf(clock) >= 0)) return true;
-      return projectedFixedClockTarget(a, predecessor, clock);
+      return coordinatedClockAdjustment(left, successor.synsem) === true || projectedFixedClockTarget(a, predecessor, clock);
     });
   // Leave a possible ordinary day open until both daughters have all
   // their adjuncts. A late boundary still closes the Clock at utterance end.

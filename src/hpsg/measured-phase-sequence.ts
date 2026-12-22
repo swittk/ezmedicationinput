@@ -17,7 +17,7 @@ import { joinIndependentOperands, orderedIntervals } from "./closed-native-produ
 import { ownedClinicalSourceRanges, sourceLength } from "./chart";
 import { INSTRUCTION_LEADING_SEPARATORS, MEAL_TIMING_BY_RELATION } from "./lexical-classes";
 import { EVENT_CONSTITUENT_PHRASE_RULE, isCalendarGovernor } from "./event-constituents";
-import { continuedMeasureSource, datedReplacementPair, defersScheduleAtBoundary, inheritedPosition, admitsSequenceCadence, blocksTimeInheritance, postposedNeed, regimenAdjustmentObservation, sameConditionMarkerPrefix, terminalDelimiter } from "./utterance";
+import { coordinatedClockAdjustment, continuedMeasureSource, datedReplacementPair, defersScheduleAtBoundary, inheritedPosition, admitsSequenceCadence, blocksTimeInheritance, postposedNeed, regimenAdjustmentObservation, sameConditionMarkerPrefix, terminalDelimiter } from "./utterance";
 import type { HpsgUtteranceMember } from "./utterance-model";
 import type { HpsgClauseContext } from "./rule-context";
 import type { HpsgInstructionConditionDaughter, HpsgMotherAcceptance, HpsgPhraseRule, HpsgSign, HpsgSynsem } from "./signature";
@@ -1579,10 +1579,17 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
     !tail.routes.length && !tail.sites.length && !tail.bounds.length && !tail.need &&
     !tail.terminalGuard && !tail.allowance && !tail.exception && !tail.indicated && !tail.alternatives?.length &&
     parts[parts.length - 2]?.replacement);
-  const boundedReplacement = replacements && !parallel && !multi && !opening &&
-    parts.every((part, i) => part.bounds.length && (closedPointPhase(part) || !!part.replacement) ||
+  // A selector can target one position of a coordinated, independently
+  // measured opening. Each complete position must select its own clock;
+  // a clock occurring only inside the adjustment cannot supply a match.
+  const openingTarget = opening && parts[1]?.replacement;
+  const closedClockOpening = !!(openingTarget && clockPosition(openingTarget) && parts[1].amount && parts[1].bounds.length &&
+    (parts.length === 2 || parts.length === 3 && boundReferencePhases[2] && tail.method && !tail.bounds.length &&
+      tail.timings.length === 1 && tail.timings[0] === tail.reference));
+  const boundedReplacement = replacements && !parallel && !multi && (!opening || closedClockOpening) &&
+    parts.every((part, i) => !i && closedClockOpening || part.bounds.length && (closedPointPhase(part) || !!part.replacement) ||
       part === tail && !!part.replacement ||
-      part === tail && (replacementWeekdayReference || !!boundTailReference && boundReferencePhases[i]));
+      part === tail && (replacementWeekdayReference || (!!boundTailReference || closedClockOpening) && boundReferencePhases[i]));
   const cadenceChange = parts.length === 2 && tail.cadenceChange && parts[0].bounds.length &&
     parts[0].method && parts[0].amount && !parts[0].alternatives && !parts[0].need &&
     parts[0].timings.every(t => !!unboundConjunctiveClockPositions(t.synsem));
@@ -2466,7 +2473,8 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
         local.synsem.cont.regimenAdjustment === "replace-target" && phaseReading(part, local.synsem)) return local;
     let result: HpsgSign | undefined;
     for (const bound of part.bounds) {
-      if (bound.span.end !== part.end) continue;
+      if (bound.span.end !== part.end && !(closedClockOpening && part === tail && starts[bound.span.end]?.some(({ sign }) =>
+          sign?.span.end === part.end && terminalDelimiter(sign)))) continue;
       let time = localEventProduct(part);
       // A selected target can carry its own cadence before the finite Course.
       // Only a complete original, contiguous temporal daughter can fill this gap.
@@ -2482,7 +2490,7 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
       const timed = time && plan.combine(local, time);
       if (time && (!timed || !ownsTime(time, timed.synsem))) continue;
       const value = plan.combine(timed ?? local, bound);
-      if (!value || value.consumedTokenIndices.length !== part.end - part.start ||
+      if (!value || value.consumedTokenIndices.length !== bound.span.end - part.start ||
           value.synsem.cont.regimenAdjustment !== "replace-target" || !phaseReading(part, value.synsem)) continue;
       if (result && !equalStructuredValues(result.synsem, value.synsem)) return;
       if (!result || result.score < value.score) result = value;
@@ -2497,6 +2505,23 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
     let waitingForMethod = false;
     for (let i = 0; i < parts.length; i++) {
       const part = parts[i];
+      if (i === 0 && opening && closedClockOpening) {
+        let group: HpsgSign | undefined;
+        for (let j = 0; j < opening.positions.length; j++) {
+          const position = opening.positions[j];
+          const member = measuredPhaseDomains({ ...context, limit: position.end }, starts, utterance, adjacent, position.start)?.product;
+          if (!member || member.synsem.cont.utterance || !phaseReading(position, member.synsem)) return;
+          if (!group) group = member;
+          else {
+            const marked = registeredNativeDaughter(utterance, context, opening.markers[j - 1], member);
+            group = marked && registeredNativeDaughter(utterance, context, group, marked);
+            if (!group) return;
+          }
+        }
+        if (!group) return;
+        operands.push(group);
+        continue;
+      }
       if (part.amounts) {
         const member = part.method ? qualifiedPhaseOperand(part, links[i]) :
           coordinatedPhaseOperand(part, links[i], operands[i - 1], links[i - 1]);
@@ -2859,6 +2884,20 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
       if (!group) return;
       operands.push(group);
     }
+    const clockMatch = closedClockOpening ? coordinatedClockAdjustment(operands[0], operands[1].synsem) : undefined;
+    if (closedClockOpening && clockMatch === undefined) return;
+    if (clockMatch === false) {
+      // Keep a later previous-time reference with the change that it actually
+      // refers to. Only the original registered join may leave that scope unresolved.
+      let body: HpsgSign | undefined = operands[1];
+      if (operands.length === 3) {
+        const marked = registeredNativeDaughter(utterance, context, links[1], operands[2]);
+        body = marked && registeredNativeDaughter(utterance, context, body, marked);
+      }
+      if (body && finalDelimiter) body = registeredNativeDaughter(utterance, context, body, finalDelimiter);
+      const marked = body && registeredNativeDaughter(utterance, context, links[0], body);
+      return marked && registeredNativeDaughter(utterance, context, operands[0], marked, admit);
+    }
     return closePhaseProduct(operands, utterance, finalDelimiter, admit);
   }
   function unambiguousTemporalRoles(part: PhaseExtent): boolean {
@@ -3111,6 +3150,23 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
       }
       const course = root.synsem.cont.utterance;
       if (!course || course.pending) return false;
+      if (closedClockOpening && opening && course.members.length === opening.positions.length &&
+          course.links.length === opening.markers.length && !course.adjuncts?.length) {
+        const lastToken = context.limit - 1;
+        const noteStart = context.tokens[links[0].span.start].sourceStart;
+        const noteEnd = context.tokens[lastToken].sourceEnd;
+        const dot = starts[lastToken]?.some(({ sign }) => sign?.span.end === context.limit && terminalDelimiter(sign));
+        const bodyEnd = dot && context.tokens[lastToken - 1]?.sourceEnd;
+        const last = course.members[course.members.length - 1], note = last.synsem.cont.clinicalAdjunct;
+        if (root.span.start === scopeStart && root.span.end === context.limit && note?.unresolved &&
+            note.evidence.some(e => e.rule === "hpsg.cx.regimen.unresolved-position" &&
+              e.ranges.length === 1 && e.ranges[0].start === noteStart && (e.ranges[0].end === noteEnd || e.ranges[0].end === bodyEnd)) &&
+            course.members.every((m, i) => !m.phase && m.authored !== false && !m.choice && !m.allowance &&
+              m.sourceRange.start === context.tokens[opening!.positions[i].start].sourceStart &&
+              phaseReading(opening!.positions[i], m.synsem)) &&
+            course.links.every((l, i) => l.from === i && l.to === i + 1 && l.kind === "coordination" && !l.implicit &&
+              equalStructuredValues(l.sourceRange, opening!.markers[i].synsem.cont.coordinationMarker?.sourceRange))) return true;
+      }
       if (openLocalNeeds) {
         let at = 0, edge = 0;
         for (let i = 0; i < parts.length; i++) {
