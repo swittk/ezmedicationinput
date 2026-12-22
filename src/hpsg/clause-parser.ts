@@ -7369,6 +7369,153 @@ function closeSupportWarning(context: HpsgClauseContext, starts: LexicalBoundari
   return adjunct && registeredNativeDaughter(UTTERANCE_RULE, context, group, adjunct);
 }
 
+/** Close the original procedural daughter before its support Method
+ * selects the one prepared Amount and its actual receiving Action. */
+function closedPreparedWorkflow(context: HpsgClauseContext, starts: LexicalBoundaries): HpsgSign | undefined {
+  const { tokens, limit } = context, cache = context.clinicalCache;
+  const destinations = cache.preparationDestinations;
+  if (!cache.explicitConjunction || destinations?.size !== 1) return;
+  const [destination, prep] = destinations.entries().next().value!;
+  const onset = exactSourceTokenIndex(tokens, "starts", prep.frame.span.start);
+  const preparation = sole(starts[onset], sign => sign.span.end === destination.span.end &&
+    sign.synsem.head.dose?.actionBinding === prep && selectedDirectiveClosure(sign).closed);
+  if (!preparation) return;
+  const adjacent = (p?: HpsgSign, q?: HpsgSign) => p && q && registeredNativeDaughter(UNIFY_ADJACENT, context, p, q);
+  const utterance = (p?: HpsgSign, q?: HpsgSign) => p && q && registeredNativeDaughter(UTTERANCE_RULE, context, p, q);
+  let support: HpsgSign | undefined;
+  for (let at = preparation.span.end + 1; at < limit; at++) for (const { sign } of starts[at] ?? []) {
+    if (sign?.type !== "method-sign" || !sign.synsem.head.method?.supportVerb || sign.warnings?.length ||
+        sign.synsem.head.dose || sign.synsem.head.schedule) continue;
+    const actions = sign.synsem.valence.instructionActions, frame = actions?.[0];
+    if (actions?.length !== 1 || !frame || frame.polarity || frame.modality || frame.force !== AdviceForce.Sequence ||
+        frame.span.start !== tokens[at].sourceStart || !frame.args.length ||
+        !frame.args.every(arg => arg.role === AdviceArgumentRole.Time && !!arg.span) ||
+        !selectedActionOwnsMethod(frame, sign.synsem.head.method)) continue;
+    if (support) return;
+    support = sign;
+  }
+  if (!support) return;
+  const timing = terminalSupportTime(context, starts, support), supportStart = support.span.start;
+  if (!timing) return;
+  const selected: AdviceFrame[] = [], activities = new Map<AdviceFrame, TextRange>();
+  function oneStep(at: number): { base: HpsgSign; owner: AdviceFrame; activity?: HpsgSign } | undefined {
+    let owner: AdviceFrame | undefined;
+    for (const { sign } of starts[at] ?? []) {
+      const f = sign?.synsem.valence.instructionActions?.[0];
+      if (!f || f.span.start !== tokens[at].sourceStart) continue;
+      const origin = selectedActionOrigin(f);
+      if (f.polarity || f.modality || f.force !== AdviceForce.Sequence || sign?.synsem.head.dose ||
+          owner && owner !== origin) return;
+      owner = origin;
+    }
+    if (!owner) return;
+    const end = exactSourceTokenIndex(tokens, "ends", owner.span.end) + 1;
+    if (end <= at || end >= supportStart) return;
+    const exact = sole(starts[at], sign => sign.type === "instruction-sign" && sign.span.end === end &&
+      !sign.synsem.head.method && !sign.synsem.head.schedule && selectedDirectiveClosure(sign).closed &&
+      sign.synsem.valence.instructionActions?.length === 1 && selectedActionOrigin(sign.synsem.valence.instructionActions[0]) === owner);
+    const method = sole(starts[at], sign => sign.type === "method-sign" &&
+      !!sign.synsem.head.method && selectedActionOwnsMethod(owner!, sign.synsem.head.method));
+    if (!method?.synsem.head.method?.applicationVerb && !frameActionDefinition(owner, context.options)?.procedural) return;
+    const target = method?.synsem.head.method?.applicationVerb && sole(starts[method.span.end], sign =>
+      sign.type === "site-sign" && sign.span.end === end && !!sign.synsem.valence.site?.range);
+    const base = target ? adjacent(method, target) : exact ?? procedureInstruction(context, starts, at, owner, end);
+    if (base?.span.end !== end || !selectedDirectiveClosure(base).closed || base.warnings?.length ||
+        base.synsem.valence.instructionActions?.length !== 1 ||
+        selectedActionOrigin(base.synsem.valence.instructionActions[0]) !== owner) return;
+    const activity = incidentActivity(context, starts, end);
+    if (activity && activity.event.daughters.length === 1 &&
+        (activity.event.daughters[0].relation === AdviceRelation.Before ||
+         activity.event.daughters[0].relation === AdviceRelation.After))
+      return { base, owner, activity: activity.phrase };
+    return { base, owner };
+  }
+  const open = preparation.span.start;
+  let prefix: HpsgSign | undefined = preparation;
+  if (open) {
+    const lead = oneStep(0);
+    const closed = lead?.activity ? adjacent(lead.base, lead.activity) : lead?.base;
+    const marker = closed && alignedSequenceLink(starts, closed.span.end);
+    if (!lead || !closed || marker?.span.end !== open) return;
+    prefix = utterance(closed, utterance(marker, preparation));
+    selected.push(lead.owner);
+    if (lead.activity) activities.set(lead.owner, lead.activity.synsem.cont.eventSelections![0].source);
+  }
+  selected.push(selectedActionOrigin(prep.frame));
+  let end = preparation.span.end, group: HpsgSign | undefined, locus: HpsgSign | undefined;
+  let prefixOwnsMarker = false;
+  while (end < supportStart) {
+    const marker = soleSequenceLink(starts[end]) ?? sole(starts[end], implicitCoordinationDelimiter);
+    if (marker?.span.end === supportStart && locus && group) {
+      const tail = markedSupportTail(context, starts, marker, support, support.synsem.valence.instructionActions![0], timing.stop);
+      const root = open ? utterance(utterance(prefix, group), tail) : utterance(prefix, utterance(group, tail));
+      const result = root?.synsem.cont.utterance;
+      const actual = result?.members.length === 1 ? result.members[0].synsem : undefined;
+      const dose = actual?.head.dose?.actionBinding, site = locus.synsem.valence.site;
+      const owner = site?.actionOwner, sign = actual?.valence.site;
+      if (!root || !closedRoot(root, limit) || root.warnings?.length || result?.pending || !actual ||
+          !owner || !dose?.administration || dose.argument !== prep.argument ||
+          selectedActionOrigin(dose.administration) !== selectedActionOrigin(owner) ||
+          !equalStructuredValues(sign && sign.range, site.range) || !timing.ownsSupport(actual)) return;
+      const supportValue = tail?.synsem.cont.utterance?.members[0]?.synsem;
+      const supported = actual.valence.instructionSupports;
+      if (!supportValue || supported?.length !== 1 || supported[0].administration !== dose.administration ||
+          selectedActionOrigin(supported[0].frame) !== selectedActionOrigin(support.synsem.valence.instructionActions![0]) ||
+          !equalStructuredValues(actual.head.schedule?.when, supportValue.head.schedule?.when) ||
+          !equalStructuredValues(actual.head.schedule?.timeOfDay, supportValue.head.schedule?.timeOfDay)) return;
+      const actions = actual.valence.instructionActions;
+      if (!actions || actions.length < selected.length || actions.length > selected.length + 1) return;
+      for (let n = 0; n < selected.length; n++)
+        if (selectedActionOrigin(actions[n]) !== selected[n] ||
+            !selected[n].args.every(arg => actions[n].args.some(selected => selected === arg ||
+              equalStructuredValues(selected, arg)))) return;
+      const warning = actions[selected.length];
+      if (warning) {
+        const declaration = frameActionDefinition(warning, context.options);
+        if (!declaration?.procedural || declaration.primaryAdministrationHead || declaration.definesDose ||
+            warning.polarity !== AdvicePolarity.Negate || warning.modality ||
+            warning.args.some(arg => !!arg.quantity) ||
+            actual.valence.instructionWithholding?.some(target => !target.requiresNegation) ||
+            actual.cont.scopedAdministrations?.length) return;
+      }
+      for (const event of actual.cont.eventSelections ?? []) if (event.owner) {
+        const origin = selectedActionOrigin(event.owner);
+        if (equalStructuredValues(activities.get(origin), event.source)) activities.delete(origin);
+      }
+      return activities.size ? undefined : root;
+    }
+    if (locus) return;
+    const mark = alignedSequenceLink(starts, end) ?? sole(starts[end], sign => sign.type === "connector-sign" &&
+      sign.synsem.cont.coordinationMarker?.coordination === "conjunction" && !sign.synsem.cont.coordinationMarker.implicit);
+    if (!mark) return;
+    const next = oneStep(mark.span.end);
+    if (!next) return;
+    const receiver = !!next.base.synsem.head.method?.applicationVerb && !!next.base.synsem.valence.site?.actionOwner;
+    if (receiver && (!group || mark.synsem.cont.coordinationMarker?.coordination !== "conjunction" || !next.activity)) return;
+    if (!receiver && mark.synsem.cont.coordinationMarker) return;
+    const marked = prefixOwnsMarker ? next.base : adjacent(mark, next.base);
+    const finished = next.activity ? adjacent(marked, next.activity) ?? (!prefixOwnsMarker
+      ? adjacent(mark, adjacent(next.base, next.activity)) : undefined) : marked;
+    if (!finished || finished.span.end <= end) return;
+    selected.push(next.owner);
+    if (next.activity) activities.set(next.owner, next.activity.synsem.cont.eventSelections![0].source);
+    if (!open && selected.length === 2) {
+      // Without a lead the initial transfer carries the first internal
+      // marker on the measured daughter. The other Actions remain local.
+      prefix = adjacent(prefix, adjacent(finished, alignedSequenceLink(starts, finished.span.end)));
+      if (!prefix || prefix.synsem.head.dose?.actionBinding?.argument !== prep.argument) return;
+      prefixOwnsMarker = true;
+      end = finished.span.end;
+      continue;
+    }
+    prefixOwnsMarker = false;
+    group = group ? adjacent(group, finished) : finished;
+    if (!group || group.synsem.head.dose || group.synsem.cont.utterance) return;
+    if (receiver) locus = next.base;
+    end = group.span.end;
+  }
+}
+
 /** A terminal support Method has its own complete Time arguments.
  * A measured preparation before the implicit sequence delimiter can
  * combine with that Method, but cannot govern a bare interior Time. */
@@ -23914,6 +24061,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     }
     if (native && !partial) {
       offerMeasuredClockChoice(context, starts, 0, context.limit, offer);
+      const workflow = closedPreparedWorkflow(context, starts);
+      if (workflow) return workflow;
       const activity = governedMeasuredActivity(context, starts, 0, context.limit);
       if (activity) offer(activity);
       const application = preparedApplicationProduct(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE,
