@@ -83,3 +83,42 @@ describe("an explicit successor rate after a complete administration", () => {
     }
   });
 });
+
+describe("an infusion course without an administration runtime", () => {
+  it.each([
+    ["Infuse 2 mg/hr for 1 day, then IV at 1 mg/hr", undefined],
+    ["Infuse 2 mg/hr เป็นเวลา 1 วัน แล้ว IV at 1 mg/hr", undefined],
+    ["Pump 2 mg/hr for 1 day, then IV at 1 mg/hr", {
+      instructionActionMap: { pump: { ...getMedicationInstructionAction("infuse")!,
+        code: "pump", display: "Pump", aliases: ["pump"] } } }]
+  ] as const)("keeps the selected method and unequal rates without a bolus in %s", (source, options) => {
+    for (const input of views(source, options)) {
+      const stages = importCanonicalCourse(input).stages;
+      expect(stages).toHaveLength(2);
+      const [first, second] = stages.map(stage => stage.administrations[0]);
+      const length = first.schedule?.recurrence?.courseLength;
+      expect(length?.value).toBe(1);
+      expect(length?.code ?? length?.unit).toBe("d");
+      for (const [member, rate] of [[first, 2], [second, 1]] as const) {
+        expect(member.method?.coding?.[0].code).toBe("764794000");
+        expect(member.amounts?.[0].rate).toMatchObject({ value: rate, unit: "mg/h" });
+        expect(member.amounts?.[0].quantity).toBeUndefined();
+        expect(member.schedule?.recurrence?.occurrenceDuration).toBeUndefined();
+      }
+      expect(nextDueDoses(input, query)).toEqual([]);
+      expect(() => calculateTotalUnits({ dosage: input, ...query })).toThrowError(
+        expect.objectContaining({ code: "infusion-duration-required" }));
+    }
+  });
+  it("keeps the earlier tablet's visits when a separate infusion has no runtime", () => {
+    for (const input of views("Take 2 tablets at 12:00. Infuse 2 mg/hr for 1 day")) {
+      const [first, second] = importCanonicalCourse(input).stages[0].administrations;
+      expect(first.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+      expect(second.method?.coding?.[0].code).toBe("764794000");
+      expect(second.amounts?.[0].rate).toMatchObject({ value: 2, unit: "mg/h" });
+      expect(nextDueDoses(input, { ...query, limit: 1 })).toEqual(["2026-12-01T12:00:00+00:00"]);
+      expect(() => calculateTotalUnits({ dosage: input, ...query })).toThrowError(
+        expect.objectContaining({ code: "infusion-duration-required" }));
+    }
+  });
+});

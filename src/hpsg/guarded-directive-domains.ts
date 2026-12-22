@@ -27,7 +27,7 @@ import { isPreparedProductUse, measuredModalRepeat, modalRepeat, modalRepeatNomi
 import { equalStructuredValues } from "../stable-structure";
 import { directiveSurfaceLicensed, actionDirectiveLicenseAt, actionMatchAt, selectedConsequentPrefixAt } from "../instruction-action-parser";
 import { ACTION_SEQUENCE_MARKERS, relationHasGrammarFeature, resolveActionRelationSurface } from "../relation-terminology";
-import { acceptsElidedRepeatDose, briefPhysicalRetentionDuration } from "../instruction-action-terminology";
+import { acceptsElidedRepeatDose, briefPhysicalRetentionDuration, licensesAdministrationDuration } from "../instruction-action-terminology";
 import { evidenceAt } from "./evidence-history";
 import { conditionalDirectiveBoundaryAt, precedingConditionHead, bareConditionOperand, intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, registeredGuardOwnsScalarLink, scalarCrossesMeasuredGuard, signTraits, selectSchema, SIGN_TRAIT_BITS, type HpsgConstructionSelection } from "./constructions";
 import { nativeSourceMeaning, foldPhaseRow } from "./source-history";
@@ -2518,7 +2518,7 @@ function selectsUnmeasuredRuntime(sign: HpsgSign, context: HpsgClauseContext, pe
  * numerator) or Duration (its runtime). The selected term can end before
  * the nominal, as in a rate; Adjacent still owns the actual combination. */
 function pendingDimensionalArgument(sign: HpsgSign, context: HpsgClauseContext | undefined,
-  action: AdviceFrame, end: number, targetDose: AdviceArgument["quantity"]): boolean {
+  action: AdviceFrame, end: number, targetDose: AdviceArgument["quantity"], unsigned: boolean): boolean {
   const argument = action.args.length === 1 ? action.args[0] : undefined;
   const range = argument?.span, selected = argument?.quantity;
   if (!selected || !range || range.start < end || range.end > action.span.end) return false;
@@ -2534,8 +2534,25 @@ function pendingDimensionalArgument(sign: HpsgSign, context: HpsgClauseContext |
     if (!candidatesAt) continue;
     for (const source of candidatesAt) {
       const quantity = source.synsem.head.dose?.clinicalQuantity;
-      if (quantity?.status !== "resolved" || source.span.start !== boundary ||
-          source.tokens[source.tokens.length - 1].sourceEnd !== action.span.end) continue;
+      if (quantity?.status !== "resolved" || source.span.start !== boundary) continue;
+      if (source.tokens[source.tokens.length - 1].sourceEnd !== action.span.end) {
+        // The unbound rate can end before the Method's separately selected
+        // treatment period. Retain its Method without treating the period
+        // as infusion runtime, or the rate numerator as an administered dose.
+        const method = sign.synsem.head.method;
+        if (amount || !unsigned || action.modality || action.polarity || !context ||
+            !method?.durationValence || !unboundAdministrationFlow(source.synsem.head.dose) ||
+            argument.relation !== AdviceRelation.For || context.tokens[source.span.end]?.sourceStart !== range.start) continue;
+        const nominal = durationNominalAt(context.tokens, source.span.end, context.limit);
+        const schedule = nominal?.synsem.head.schedule, temporal = nominal?.synsem.valence.temporal;
+        const period = temporal?.durations?.length === 1 ? temporal.durations[0] : undefined;
+        if (period?.kind === "duration" && period.relation === argument.relation && period.introducer &&
+            period.sourceRange.start === range.start && period.sourceRange.end === range.end &&
+            schedule && schedule.duration === selected.value && schedule.durationUnit === selected.unit &&
+            !schedule.durationComparator && schedule.durationMax === undefined &&
+            !licensesAdministrationDuration(method.durationValence, period.introducer, schedule.durationUnit)) return true;
+        continue;
+      }
       const term = amount ? quantity.numerator : quantity.administrationDuration;
       if (term && "value" in term && term.value === selected.value &&
           (term.unit === selected.unit || amount && term.unit === getDoseQuantityUnit(selected)) &&
@@ -3842,7 +3859,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
         }
       }
       if (!head.dose && (method.durationValence && !hold.target.dose && !action.args.length ||
-          pendingDimensionalArgument(sign, context, action, end, hold.target.dose))) continue;
+          pendingDimensionalArgument(sign, context, action, end, hold.target.dose, !guarded))) continue;
       if (!guarded && context && binding && !binding.preparation && hold.target.dose &&
           selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(action)) {
         const compound = compoundEventDemand(context, sign.span.end, action, end);
