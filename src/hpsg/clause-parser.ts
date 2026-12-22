@@ -22936,6 +22936,64 @@ function attachSelectedCounsel(context: HpsgClauseContext, host: HpsgSign, edge:
   return joined;
 }
 
+/** The local Material is already selected. Its original exact Clock
+ * closes before the independently authored condition sees that Action. */
+function pendingScopedPreparationClock(sign: HpsgSign) {
+  const { head, valence, cont } = sign.synsem, action = valence.instructionActions?.[0];
+  const time = action?.args[1], end = sign.tokens[sign.tokens.length - 1].sourceEnd;
+  if (sign.type !== "head-adjunct-phrase" || sign.warnings?.length || head.dose || head.method || head.schedule ||
+      valence.prn || valence.instructionCondition || valence.instructionConditionAntecedents?.length ||
+      valence.instructionActions?.length !== 1 || !action || action.polarity || action.modality ||
+      action.force !== AdviceForce.Sequence || action.predicate.semanticClass !== "prepare" ||
+      action.args.length !== 2 || action.args[0].quantity || action.args[0].span?.end !== end ||
+      !time?.span || time.span.start <= end || time.span.end !== action.span.end || !isClockTimeArgument(time) ||
+      cont.eventSelections?.length !== 1 || selectedMaterialEvent(cont.eventSelections[0], action)?.arguments?.[0] !== action.args[0]) return;
+  return { action, time };
+}
+
+function closedScopedPreparationClock(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number) {
+  let selected: HpsgSign | undefined;
+  const join = (a: HpsgSign, b: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, a, b);
+  for (const { sign: material } of starts[start] ?? []) {
+    const original = material && pendingScopedPreparationClock(material);
+    if (!material || !original) continue;
+    const through = tokenSpanForSource(context, original.action.span)?.end;
+    const clockIdentity = timeArgumentIdentity([original.time], 0);
+    if (!through || through >= end || !clockIdentity) continue;
+    // A longer opaque condition cannot consume an independently
+    // selected authored head at its own position.
+    for (let at = through + 1; at < end; at++) {
+      for (const { sign } of starts[at] ?? []) {
+        const method = sign?.synsem.head.method, actor = sign?.synsem.valence.instructionActions?.[0];
+        if (sign?.type === "method-sign" && method && actor && selectedActionOwnsMethod(actor, method) &&
+            selectedMeasure(starts, at, actor)) return;
+      }
+    }
+    for (const { sign: clock } of starts[material.span.end] ?? []) {
+      const field = clock?.synsem.valence.temporal?.clocks?.[0];
+      if (clock?.type !== "schedule-sign" || clock.span.end !== through || field?.arguments?.length !== 1 ||
+          timeArgumentIdentity(field.arguments, 0, field.values) !== clockIdentity) continue;
+      const positioned = join(material, clock), time = positioned?.synsem.valence.temporal?.clocks?.[0];
+      const owner = positioned?.synsem.valence.instructionActions?.[0];
+      if (!positioned || !owner || time?.owner !== owner || time.selectedScope !== "procedure" ||
+          !selectedActionDescendsFrom(owner, original.action) || !equalStructuredValues(owner.args, original.action.args)) continue;
+      for (const { sign: guard } of starts[through] ?? []) {
+        const predicate = guard?.synsem.valence.instructionCondition;
+        if (!guard || guard.span.end !== end || predicate?.relation !== AdviceRelation.If ||
+            !scopePredicateConstraint(guard)?.localPredicate || predicate.prnReading || !predicate.predicate) continue;
+        const closed = join(positioned, guard), scope = closed?.synsem.valence.instructionConditionAntecedents;
+        if (!closed || closed.synsem.head.dose || closed.synsem.head.schedule || closed.synsem.valence.prn ||
+            closed.consumedTokenIndices.length !== end - start || scope?.length !== 1 ||
+            scope[0].predicate !== predicate.predicate || scope[0].frames.length !== 1 || scope[0].frames[0] !== owner ||
+            !closedScopedInstruction(closed)) continue;
+        if (selected && !equalSynsemMeaning(selected.synsem, closed.synsem)) return;
+        selected ??= closed;
+      }
+    }
+  }
+  return selected;
+}
+
 /** Enumerate complete local counsel from the same registered predicate
  * daughters, whether it opens a measured counsel block or follows one. */
 function visitLocalCounsel(starts: LexicalBoundaries, context: HpsgClauseContext, start: number, end: number,
@@ -23066,7 +23124,7 @@ function closeMeasuredCounselTail(context: HpsgClauseContext, starts: LexicalBou
 function groundedMeasuredCounselPrograms(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const { limit } = context;
 
-  let witnessed = false, withholding = false;
+  let witnessed = false, withholding = false, pendingPreparationClock = false;
   let activitySources: Map<number, HpsgSign[]> | undefined;
   function procedureSource(sign: HpsgSign) {
     const { head, valence, cont } = sign.synsem, frame = valence.instructionActions?.[0];
@@ -23127,6 +23185,7 @@ function groundedMeasuredCounselPrograms(context: HpsgClauseContext, starts: Lex
   let kinds: Map<HpsgSign, "effect" | "timed" | "companion"> | undefined;
   for (const row of starts) for (const { sign } of row ?? []) {
     if (!sign) continue;
+    pendingPreparationClock ||= !!pendingScopedPreparationClock(sign);
     if (procedureSource(sign) && sign.span.end < limit) {
       const all = activitySources ??= new Map();
       const row = all.get(sign.span.start);
@@ -23144,7 +23203,7 @@ function groundedMeasuredCounselPrograms(context: HpsgClauseContext, starts: Lex
       witnessed ||= !effect.modality;
     }
   }
-  if (!witnessed && !withholding && !activitySources) return;
+  if (!witnessed && !withholding && !activitySources && !pendingPreparationClock) return;
   const operandsBySign = kinds;
   // A local counsel scope can have the original implicit hard marker
   // without being a separate overt phase. The registered attachment
@@ -23166,7 +23225,8 @@ function groundedMeasuredCounselPrograms(context: HpsgClauseContext, starts: Lex
     const scopedEffect = lexical ? undefined : selectedScopedEffect(starts, context, internal.span.end, adviceEnd);
     const ordered = !lexical && !scopedEffect && withholding ?
       selectedScopedWithholdingSequence(starts, context, internal.span.end, adviceEnd) : undefined;
-    const activity = !lexical && !scopedEffect && !ordered ? localActivity(internal.span.end, adviceEnd) : undefined;
+    const activity = !lexical && !scopedEffect && !ordered ? localActivity(internal.span.end, adviceEnd) ??
+      (pendingPreparationClock ? closedScopedPreparationClock(context, starts, internal.span.end, adviceEnd) : undefined) : undefined;
     const advice = lexical ?? scopedEffect?.advice ?? ordered?.advice ?? activity;
     if (!advice) return;
     const method = sole(starts[start], candidate => candidate.type === "method-sign");
@@ -25931,6 +25991,10 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
   if (procedureChoices) return procedureChoices;
   const counsel = groundedMeasuredCounselPrograms(context, starts);
   if (counsel) return foldGroundedSentencePrograms(context, counsel.groups, counsel.exterior, true);
+  const procedureTerminal = sole(starts[context.limit - 1], terminalDelimiter);
+  const preparationClock = closedScopedPreparationClock(context, starts, 0, procedureTerminal?.span.start ?? context.limit);
+  if (preparationClock) return procedureTerminal ?
+    registeredNativeDaughter(UTTERANCE_RULE, context, preparationClock, procedureTerminal) : preparationClock;
   let operands: Map<number, HpsgSign | null> | undefined, ownedScopes: Set<HpsgSign> | undefined;
   const boundaries = groundedSentenceBoundaries(context, starts, true, !context.clinicalCache.explicitPhaseSequence,
     undefined, false, (actual, ownedLocalScope) => {
