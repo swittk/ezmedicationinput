@@ -21937,6 +21937,70 @@ function visitLocalProcedureActivity(context: HpsgClauseContext, starts: Lexical
   }
 }
 
+/** An original directional Time can be procedural without setting a
+ * medication clock. The exact original local Action and argument are
+ * witnessed before this standalone procedure is offered to the chart. */
+function offerOriginalProcedureTime(context: HpsgClauseContext, starts: LexicalBoundaries,
+  offer: (sign: HpsgSign) => void) {
+  const terminal = sole(starts[context.limit - 1], terminalDelimiter);
+  const end = terminal?.span.start ?? context.limit;
+  for (const { sign } of starts[0] ?? []) {
+    const owner = sign?.synsem.valence.instructionActions?.[0];
+    if (!sign || !owner || sign.span.end >= end || owner.force !== AdviceForce.Sequence ||
+        owner.polarity || owner.modality || !frameActionDefinition(owner, context.options)?.procedural ||
+        sign.synsem.valence.instructionActions?.length !== 1 ||
+        sign.synsem.head.dose || sign.synsem.head.schedule || sign.synsem.valence.prn ||
+        sign.synsem.cont.guard || sign.synsem.cont.utterance || sign.warnings?.length) continue;
+
+    const join = (a: HpsgSign, b: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, a, b);
+    const receive = (base: HpsgSign, actual: HpsgSign) => {
+      const source = directUnownedEventDaughter(actual);
+      const obligation = source?.event.arguments?.[0];
+      if (!source || source.event.representation !== "instruction" || source.event.arguments?.length !== 1 ||
+          source.daughter.nominal.kind !== "event" || !obligation?.span ||
+          obligation.role !== AdviceArgumentRole.Time || obligation.quantity ||
+          obligation.relation !== AdviceRelation.Before && obligation.relation !== AdviceRelation.After ||
+          source.event.timing || source.event.condition) return;
+      const whole = join(base, actual);
+      const current = whole?.synsem.valence.instructionActions?.[0];
+      const receipt = whole?.synsem.cont.eventSelections?.[0];
+      const timing = whole?.synsem.head.schedule;
+      if (!whole || !current || selectedActionOrigin(current) !== selectedActionOrigin(owner) ||
+          whole.synsem.valence.instructionActions?.length !== 1 ||
+          receipt?.owner !== current || receipt.source !== source.event.source ||
+          receipt.daughters !== source.event.daughters || !receipt.arguments ||
+          receipt.arguments[0] !== current.args[current.args.length - 1] ||
+          receipt.arguments[0].role !== AdviceArgumentRole.Time ||
+          receipt.arguments[0].span !== obligation.span ||
+          whole.synsem.head.dose || whole.synsem.valence.prn || whole.warnings?.length ||
+          timing && (timing.attachmentClass !== "procedure" ||
+            !onlyPresentFields(timing, ["attachmentClass", "activityTiming", "sourceRanges"])) ||
+          !selectedDirectiveClosure(whole).closed) return;
+      for (const original of base.synsem.valence.instructionActions?.[0]?.args ?? [])
+        if (original.span && original.span.end <= source.event.source.start && current.args.indexOf(original) < 0) return;
+      const root = terminal ? registeredNativeDaughter(whole.synsem.head.method ?
+        UTTERANCE_RULE : UNIFY_ADJACENT, context, whole, terminal) : whole;
+      if (root?.span.end === context.limit && root.consumedTokenIndices.length === context.limit) offer(root);
+    };
+    const look = (base: HpsgSign) => {
+      for (const { sign: tail } of starts[base.span.end] ?? [])
+        if (tail?.span.end === end) receive(base, tail);
+    };
+    look(sign);
+    // The lexical prefix can expose its own selected Manner without
+    // having consumed that daughter yet. Keep the original Manner join.
+    const after = context.tokens[sign.span.end]?.sourceStart;
+    const manner = owner.args.find(a => a.role === AdviceArgumentRole.Manner && a.span?.start === after);
+    const through = manner?.span && exactSourceTokenIndex(context.tokens, "ends", manner.span.end) + 1;
+    if (typeof through !== "number" || through <= sign.span.end || through >= end) continue;
+    for (const { sign: daughter } of starts[sign.span.end] ?? []) {
+      if (daughter?.span.end !== through) continue;
+      const complete = join(sign, daughter);
+      if (complete && complete.synsem.valence.instructionManners?.[0]?.argument === manner) look(complete);
+    }
+  }
+}
+
 /** A second recipient of the same local Activity proof: opposite finite
  * care instructions each keep their own Activity at the marked Utterance. */
 function offerMarkedCleansingActivity(context: HpsgClauseContext, starts: LexicalBoundaries,
@@ -35936,6 +36000,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (proceduralActivity) offer(proceduralActivity);
       groundedElapsedActivityAdvice(context, starts, 0, context.limit, offer);
       offerMarkedCleansingActivity(context, starts, offer);
+      offerOriginalProcedureTime(context, starts, offer);
       const product = groundedElapsedDisposalAdvice(context, starts) ?? composeGroundedSentences(context, starts) ??
         groundedMeasuredAlternatives(context, starts) ??
         (context.clinicalCache.explicitPhaseSequence ? groundedProcedureProducts(context, starts) : undefined);
