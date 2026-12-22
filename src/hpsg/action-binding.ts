@@ -1,6 +1,7 @@
 import { argumentPresentation, type PresentationArgument } from "./argument-presentation";
 import { LexKind } from "../lexer/token-types";
 import type { Token } from "../parser-state";
+import { hardConditionDelimiter } from "./condition-source";
 import { measuredParticipantRole } from "../action-complements";
 import { selectedMaterialNominal } from "./nominal-coordination";
 import { isSelectedProductPurpose, bindings, preserveSelectedActionOrigin, selectedActionDescendsFrom,
@@ -23,7 +24,7 @@ import { relationHasGrammarFeature, relationHasSemanticClass, resolveActionRelat
 import { ACTION_DIRECTIVE_PREFIXES, coordinationConnectorKind, CLOCK_LEAD_TOKENS, CONNECTORS, EVERY_INTERVAL_TOKENS_DATA, normalizeTokenLower, isInstructionQuantityNominalConnector } from "./lexical-classes";
 import { hasRecurringSchedule } from "./schedule-recurrence";
 import { argumentEventTiming, codingEquivalent, frameActionDefinition, isClockTimeArgument, sameArgumentQuantity } from "../instruction-graph-ownership";
-import { acceptsElidedRepeatDose } from "../instruction-action-terminology";
+import { acceptsElidedRepeatDose, isRepeatedAdministrationAction } from "../instruction-action-terminology";
 import { registeredMethodFeature } from "./method-lexicon";
 import type { MedicationInstructionActionDefinition, AdviceArgument, AdviceFrame, CanonicalAdditionalInstructionExpr, CanonicalSourceSpan, ParseOptions, TextRange } from "../types";
 import type { HpsgClockDaughter, HpsgClosedInstructionCondition, HpsgInstructionFeature, HpsgInstructionDirective, HpsgInstructionAmount, HpsgClinicalAdjunctFeature, HpsgDurationComplement, HpsgInstructionManner, HpsgInstructionSupport, HpsgDoseFeature, HpsgMethodFeature, HpsgRouteFeature, HpsgScheduleFeature, HpsgScheduleConstraintDaughter, HpsgSign, HpsgSiteFeature, HpsgSynsem } from "./signature";
@@ -4817,6 +4818,66 @@ function headedEvent(event: HpsgEventSelection, owner: AdviceFrame, context?: Hp
   return selected;
 }
 
+/** A direct Material can provisionally classify a treatment Method as
+ * procedural. Its own explicit measured external Activity can select
+ * the original reapplication Method, without supplying an Amount. A
+ * following predicate still owes its original guard construction. */
+export function selectedRepeatedApplicationActivity(left: HpsgSynsem, right: HpsgSynsem,
+  options?: ParseOptions, leftEnd?: number, tokens?: HpsgSign["tokens"]): HpsgMethodFeature | undefined {
+  const method = left.head.method, owner = left.valence.instructionActions?.[0];
+  const material = owner?.args[0], event = right.cont.eventSelections?.[0];
+  const daughter = event?.daughters[0], timing = event?.timing;
+  if (!method?.sourceRange || method.headClass !== "procedure" || !method.applicationVerb ||
+      method.requiresPreparation || method.doseReference || left.head.dose || left.head.schedule ||
+      !owner || left.valence.instructionActions?.length !== 1 ||
+      owner.predicate.semanticClass !== "administration" || owner.force !== AdviceForce.Sequence ||
+      owner.polarity || owner.modality || !selectedActionOwnsMethod(owner, method) ||
+      !isRepeatedAdministrationAction(frameActionDefinition(owner, options)) ||
+      material?.role !== AdviceArgumentRole.Material || material.relation || material.quantity || !material.span ||
+      material.span.start < method.sourceRange.end || leftEnd !== undefined && material.span.end !== leftEnd ||
+      right.head.method || right.head.dose || right.valence.instructionActions?.length ||
+      !event || right.cont.eventSelections?.length !== 1 || event.kind !== "complement" ||
+      event.owner || event.condition || event.initialActivity || event.inheritedAdministration ||
+      event.source.start < material.span.end || !timing || timing.schedule.activityTiming?.length !== 1 ||
+      tokens && event.end !== tokens.length &&
+        (event.end + 1 !== tokens.length || !hardConditionDelimiter(tokens[event.end])) ||
+      event.daughters.length !== 1 || !daughter?.quantity || daughter.nominal.kind !== "activity" ||
+      !daughter.nominal.temporalActivity || daughter.nominal.action || daughter.nominal.administrationRange ||
+      daughter.relation !== AdviceRelation.Before && daughter.relation !== AdviceRelation.After) return;
+  if (owner.args.length === 1) return material.span.end === owner.span.end ? method : undefined;
+  // The longer original lexical Action may already offer the same
+  // Activity and measure. Both must be the actual Event's own arguments.
+  if (owner.args.length !== 3 || owner.span.end !== event.source.end || timing.arguments.length !== 2) return;
+  for (let i = 1; i < owner.args.length; i++) {
+    const argument = owner.args[i];
+    if (argument.role !== AdviceArgumentRole.Activity && argument.role !== AdviceArgumentRole.Duration ||
+        argument.relation !== daughter.relation || !argument.span || argument.span.start < event.source.start ||
+        !timing.arguments.some(local => local.role === argument.role && local.span?.start === argument.span!.start &&
+          local.span.end === argument.span!.end && sameArgumentQuantity(local, argument))) return;
+  }
+  if (owner.args[1].role === owner.args[2].role) return;
+  return method;
+}
+
+/** Observe only the same selected Event on the now typed reapplication
+ * Method. This receipt does not promote a procedural leaf or fill a Dose. */
+export function measuredMaterialReapplication(synsem: HpsgSynsem, options?: ParseOptions): HpsgEventSelection | undefined {
+  const { head, valence, cont } = synsem, method = head.method;
+  const owner = valence.instructionActions?.[0], material = owner?.args[0];
+  const event = cont.eventSelections?.[0], daughter = event?.daughters[0];
+  if (!method || method.headClass !== "administration" || !method.applicationVerb ||
+      !head.schedule?.activityTiming?.length || head.dose || !owner || valence.instructionActions?.length !== 1 ||
+      owner.polarity || owner.modality || owner.force !== AdviceForce.Sequence || !selectedActionOwnsMethod(owner, method) ||
+      !isRepeatedAdministrationAction(frameActionDefinition(owner, options)) ||
+      material?.role !== AdviceArgumentRole.Material || material.relation || !material.span ||
+      !event?.owner || cont.eventSelections?.length !== 1 || event.representation !== "schedule" ||
+      selectedActionOrigin(event.owner) !== selectedActionOrigin(owner) || event.source.start < material.span.end ||
+      event.condition || event.daughters.length !== 1 || !daughter?.quantity ||
+      (daughter.relation !== AdviceRelation.Before && daughter.relation !== AdviceRelation.After)) return;
+  return event;
+}
+
+
 /** The actual headed constituent selects an adjacent closed event adjunct.
  * An opaque head must discharge its own obligation first. Ambiguous action
  * heads retain their separate event rather than choosing a source neighbour. */
@@ -5008,9 +5069,14 @@ export function eventHeadDaughters(
       ...(syntax?.kind === "phrase" ? { eventSyntax: selectedSyntax
         ? { ...syntax, selection: selectedSyntax } : undefined } : {}) } };
   const method = head.head.method;
-  const selectedHead = localActivity && !initialSite && method?.procedureHead && !method.doseReference &&
-      selectedActionOwnsMethod(owner, method) && method.headClass !== "procedure"
-    ? { ...head, head: { ...head.head, method: { ...method, headClass: "procedure" as const } } } : head;
+  const localApplication = headSide === "left" && conditionInputCoverage(headSign).length === headSign.span.end - headSign.span.start &&
+    selectedRepeatedApplicationActivity(head, adjunct, context?.options,
+      conditionInputToken(headSign.tokens, headSign.tokens.length - 1)?.sourceEnd, sourceTokens);
+  const selectedHead = localApplication
+    ? { ...head, head: { ...head.head, method: { ...localApplication, headClass: "administration" as const, procedureHead: undefined } } }
+    : localActivity && !initialSite && method?.procedureHead && !method.doseReference &&
+        selectedActionOwnsMethod(owner, method) && method.headClass !== "procedure"
+      ? { ...head, head: { ...head.head, method: { ...method, headClass: "procedure" as const } } } : head;
   if ((advice || initialSite || exactMeasured) && marked) return { left: bound, right: selectedHead, dischargedDelimiter: true };
   return headSide === "left" ? { left: selectedHead, right: bound } : { left: bound, right: selectedHead };
 }

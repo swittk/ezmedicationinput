@@ -29,7 +29,7 @@ import { closedSignedSequencePair, ownsOpenMeasuredAmount, ownsPriorAmountComple
 import { JoinedVector, SourceCursor, sourceLast, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } from "./evidence-history";
-import { mealCounselAction, sameMedicationMeal, permissiveAction, closedProcedureTimeFrame, selectedActionDoseArgument, directPreparationNominal, selectedMaterialAdvice, standaloneWarningArguments, localSignedMeasure, applicationSupportDaughters, inheritedOrderedEvents, selectedSiteOwnerView, appendIndependentSiteOwnerViews, selectedMeasuredAmountNominal, owesSelectedMeasuredNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, typedMeasuredSiteArgument, retainsExplicitProcedureNominalRoute, type SelectedSiteOwnerView } from "./action-binding";
+import { mealCounselAction, sameMedicationMeal, permissiveAction, closedProcedureTimeFrame, selectedActionDoseArgument, directPreparationNominal, selectedMaterialAdvice, standaloneWarningArguments, localSignedMeasure, applicationSupportDaughters, inheritedOrderedEvents, selectedSiteOwnerView, appendIndependentSiteOwnerViews, selectedMeasuredAmountNominal, owesSelectedMeasuredNominal, measuredMaterialReapplication, selectedDoseObjectEnd, coveredDoseComplementEnd, typedMeasuredSiteArgument, retainsExplicitProcedureNominalRoute, type SelectedSiteOwnerView } from "./action-binding";
 import { selectedMaterialNominal } from "./nominal-coordination";
 import { medicationLimit } from "./condition-source";
 import { signedAdministrationClocks } from "./signed-clock-support";
@@ -25997,6 +25997,7 @@ function unmeasuredAdministrationRead(context: HpsgClauseContext, sign: HpsgSign
   const method = head.method, action = valence.instructionActions?.[0];
   const closure = selectedDirectiveClosure(sign), object = closedLiteralActionObject(sign, context, true);
   const course = selectedScalarCourseRange(sign.synsem);
+  const application = measuredMaterialReapplication(sign.synsem, context.options);
   const nominal = source.selectedMethodNominal ? action?.args[0] : undefined;
   const expected = source.explicitProcedureNominalRoute;
   if (expected && (sign.tokens[sign.tokens.length - 1].sourceEnd !== expected.route.end ||
@@ -26015,7 +26016,8 @@ function unmeasuredAdministrationRead(context: HpsgClauseContext, sign: HpsgSign
       valence.prn || cont.coordinationMarker ||
       !onlyDefinedFields(head.schedule, [...CADENCE, "when", "timeOfDay", "unresolvedClock",
         "offset", "offsetMin", "offsetMax", "sourceRanges", "attachmentClass",
-        ...(course ? ["duration", "durationMax", "durationUnit"] as const : [])])) return;
+        ...(course ? ["duration", "durationMax", "durationUnit"] as const : []),
+        ...(application ? ["activityTiming", "count", "countMax"] as const : [])])) return;
   // A closed reference to the selected product is already an
   // administration. An open reference or an authored unit is not this read.
   const reference = method.doseReference;
@@ -26061,7 +26063,8 @@ function unmeasuredAdministrationRead(context: HpsgClauseContext, sign: HpsgSign
       return;
   }
   if (head.schedule && dimensions & ~(ScalarModifierDimension.Cadence | ScalarModifierDimension.Time |
-      ScalarModifierDimension.UnresolvedClock | (course ? ScalarModifierDimension.Course : 0))) return;
+      ScalarModifierDimension.UnresolvedClock | (course ? ScalarModifierDimension.Course : 0) |
+      (application ? ScalarModifierDimension.ActivityTime : 0))) return;
   const relation = utteranceDaughterRelation(context), timing = valence.temporal;
   const l = relation.left(sign), r = relation.right(sign);
   const constraints = (restrictedUtteranceProduction.classify(context, sign, 0) as UtteranceConstraint | undefined)?.nativeConstraints;
@@ -26077,6 +26080,7 @@ function unmeasuredAdministrationRead(context: HpsgClauseContext, sign: HpsgSign
     timed: independentlyTimed(sign), hasClock: !!head.schedule?.timeOfDay?.length,
     boundCadence: timing?.independentCadence && timing.recurrenceRanges?.length === 1 ? timing.recurrenceRanges[0] : undefined,
     boundCourse: course,
+    activityRange: application?.source,
     ownedEventRange: selectedScalarEventRange(sign.synsem) }, sign.span.start, sign.span.end);
 }
 
