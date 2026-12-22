@@ -4864,7 +4864,7 @@ export function opaqueInstructionDaughters(
 
 /** The selected Activity supplies a lexical temporal relation that can
  * precede a head without projecting a schedule of its own. */
-function preposedActivityRelation(event: HpsgEventSelection): AdviceRelation | undefined {
+export function preposedActivityRelation(event: HpsgEventSelection): AdviceRelation | undefined {
   if (event.kind !== "complement" || event.representation !== "instruction" || event.timing ||
       event.administration || event.inheritedAdministration || event.condition ||
       event.daughters.length !== 1 || event.arguments?.length !== 1) return undefined;
@@ -4874,6 +4874,24 @@ function preposedActivityRelation(event: HpsgEventSelection): AdviceRelation | u
       arg.role === AdviceArgumentRole.Activity && arg.conceptId && !arg.quantity && arg.relation === relation &&
       relationHasGrammarFeature(relation, "preposedAction") && relationHasGrammarFeature(relation, "activityFallback"))
     return relation;
+}
+
+/** A complete selected local Activity on an undosed, located Method
+ * supplies its authored scope but never a schedule or an open reference. */
+export function closedPreposedLocatedActivity(sign: HpsgSign): HpsgEventSelection | undefined {
+  const { head, valence, cont } = sign.synsem, events = cont.eventSelections;
+  const frame = valence.instructionActions?.[0], event = events?.[0], method = head.method;
+  if (!frame || events?.length !== 1 || valence.instructionActions?.length !== 1 || event?.owner !== frame ||
+      !preposedActivityRelation(event) || method?.headClass !== "administration" || !method.sourceRange ||
+      head.dose || head.schedule || valence.prn || valence.instructionCondition ||
+      valence.instructionConditionAntecedents?.length || cont.guard || cont.condition || cont.clinicalAdjunct ||
+      cont.utterance || cont.coordinationMarker || cont.instructionRelationMarkers?.length ||
+      frame.polarity || frame.modality || !selectedActionOwnsMethod(frame, method)) return;
+  const before = selectedActionOrigin(frame), site = before.args[0], activity = event.arguments![0];
+  if (before.args.length === 1 && site?.role === AdviceArgumentRole.Site && site.span &&
+      frame.args.length === 2 && frame.args.indexOf(site) >= 0 && frame.args.indexOf(activity) >= 0 &&
+      event.source.start === sign.tokens[0]?.sourceStart && event.source.end <= method.sourceRange.start &&
+      site.span.end === sign.tokens[sign.tokens.length - 1]?.sourceEnd) return event;
 }
 
 /** A Site can already belong to the head, or arrive as the first
@@ -4891,6 +4909,25 @@ function adjacentSiteHead(
       : (delimited || conditionInputToken(adjunctSign.tokens, adjunctSign.tokens.length - 1)?.sourceEnd === event.source.end) &&
         conditionInputToken(headSign.tokens, 0)?.sourceStart === site.actionOwner.span.start;
     return touches ? selectedActionOccurrences(actions).current(site.actionOwner) : undefined;
+  }
+  // Some original located Methods publish their complete lexical Site
+  // on the selected Action before a separate Site valence is available.
+  // A registered preposed Activity can receive that same finite head.
+  if (side === "right" && !site && actions.length === 1 && preposedActivityRelation(event) && !head.head.dose &&
+      !head.head.schedule && !head.valence.prn && !head.valence.instructionCondition &&
+      !head.cont.guard && !head.cont.utterance && head.head.method?.headClass === "administration" &&
+      !head.head.method.doseReference && head.valence.instructionDirectives?.length === 1) {
+    const selected = actions[0], own = head.valence.instructionDirectives[0], target = selected.args[0];
+    const first = conditionInputToken(headSign.tokens, 0)?.sourceStart;
+    const last = conditionInputToken(headSign.tokens, headSign.tokens.length - 1)?.sourceEnd;
+    if (own.frame === selected && !own.dependent && !own.complementRelation && own.activityForm !== "nonfinite" &&
+        selected.force === AdviceForce.Sequence && !selected.polarity && !selected.modality &&
+        selected.args.length === 1 && target?.role === AdviceArgumentRole.Site && target.conceptId &&
+        target.span?.end === last && (!target.administrationSiteReference || head.head.method.usesSiteRoute) &&
+        own.head.start === first && selected.span.start === first && selected.span.end === last &&
+        selectedActionOwnsMethod(selected, head.head.method) &&
+        (delimited || conditionInputToken(adjunctSign.tokens, adjunctSign.tokens.length - 1)?.sourceEnd === event.source.end))
+      return selected;
   }
   // A selected Site argument can include a determiner. Match the whole
   // nominal daughter while keeping its coded anatomical anchor intact.

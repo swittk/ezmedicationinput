@@ -74,7 +74,7 @@ import { adviceNominalLexicalRule, isInstructionSeparator } from "./rules/advice
 import { hasOpenInstructionRelation, measuredSequenceRelation } from "./instruction-relations";
 import { selectedLexicalActionDefinition, selectedActionDoseArgument, selectedPreparationArgument } from "./action-binding";
 import { DURATION_LEAD_TOKENS, previousTimeConcept } from "./lexical-classes";
-import { selectedBareMethodTime, matchesBareMethodTime, selectedRecommendationEvent, selectedUnboundMealTime, selectedSiteOwnerView, opaqueWorkflowArgument, selectsCompleteSite, selectedRelativeClockChoice, typedMeasuredSiteArgument, measuredSiteManner, selectedMeasuredAmountNominal, selectedMaterialEvent, directUnownedEventDaughter, directUnownedEventSelection, measuredWithAccompanimentDose, selectedVerbalAdviceReference, selectedMeasuredActivityMaterial, selectedApplicationCompanionEvent, selectedCadencedApplication } from "./action-binding";
+import { selectedBareMethodTime, matchesBareMethodTime, selectedRecommendationEvent, selectedUnboundMealTime, selectedSiteOwnerView, opaqueWorkflowArgument, selectsCompleteSite, selectedRelativeClockChoice, typedMeasuredSiteArgument, measuredSiteManner, selectedMeasuredAmountNominal, selectedMaterialEvent, directUnownedEventDaughter, directUnownedEventSelection, measuredWithAccompanimentDose, selectedVerbalAdviceReference, preposedActivityRelation, selectedMeasuredActivityMaterial, selectedApplicationCompanionEvent, selectedCadencedApplication } from "./action-binding";
 import { selectedBoundedAvoidanceNominal, mealCounselAction, sameMedicationMeal, independentApplicationChoice, selectedActionLocalDuration, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, sourceHasActionOrigin, sourceEventRangeMatches, sourceEventEndsAt, selectedPreparationVehicle, registerPairedMeasuredNominal, isSelectedPairedMeasuredNominal, selectedRepeatedApplicationActivity, selectedActionOwnsMethod, unannotatedCoordinatedArgument, ownsProcedureSite as boundProcedureSiteArgument } from "./action-binding";
 import { measuredWordingTargets } from "./instruction-wording";
 import { selectedDoseArgumentBinding } from "./rules/core-rules";
@@ -28086,9 +28086,94 @@ function selectedFrontedVerbalAdvice(context: HpsgClauseContext, starts: Lexical
   }
 
   let result: HpsgSign | undefined;
+  function receive(operand: HpsgSign, at: number, fromLexical = false): boolean {
+    const event = operand.synsem.cont.eventSelections?.[0];
+    if (!event || event.owner || operand.span.end >= end) return true;
+    const reference = fromLexical ? undefined : selectedVerbalAdviceReference(event);
+    const nominal = !reference && !at && preposedActivityRelation(event);
+    if (!reference && !nominal) return true;
+    const delimiter = (event.initialActivity || nominal) && sole(starts[operand.span.end], implicitCoordinationDelimiter);
+    if (event.initialActivity && !delimiter) return true;
+    const front = delimiter ? registeredNativeDaughter(UNIFY_ADJACENT, context, operand, delimiter) : operand;
+    if (!front) return true;
+    const candidates: HpsgSign[] = [];
+    for (const { sign } of starts[front.span.end] ?? [])
+      if (sign && closed(sign)) candidates.push(sign);
+    if (!candidates.length) {
+      const body = closedLocalProcedurePrefix(context, starts, front.span.end, end);
+      if (body && closed(body)) candidates.push(body);
+    }
+    for (const body of candidates) {
+      const frame = body.synsem.valence.instructionActions![0];
+      if (frame.polarity || frame.modality || frame.span.end !== body.tokens[body.tokens.length - 1].sourceEnd ||
+          nominal && body.synsem.head.method?.headClass !== "administration") continue;
+      const original = selectedActionOrigin(frame), local = registeredNativeDaughter(UNIFY_ADJACENT, context, front, body);
+      const retains = (value: HpsgSign) => value.synsem.cont.eventSelections?.some(next => next.owner &&
+        selectedActionOrigin(next.owner) === original && next.source === event.source &&
+        (nominal ? next.owner === selectedActionOccurrences(value.synsem.valence.instructionActions ?? []).current(frame) &&
+          next.arguments?.length === 1 && next.owner.args.indexOf(next.arguments[0]) >= 0 &&
+          next.arguments[0].span === event.arguments![0].span : selectedVerbalAdviceReference(next) === reference));
+      if (!local || !retains(local) || local.synsem.head.dose || local.synsem.head.schedule) continue;
+      let advice = local;
+      while (advice.span.end < end) {
+        const marker = alignedSequenceLink(starts, advice.span.end);
+        if (!marker || marker.synsem.cont.instructionRelationMarkers?.[0]?.implicit) break;
+        let next = sole(starts[marker.span.end], sign => closed(sign) &&
+          sign.synsem.valence.instructionActions![0].force === AdviceForce.Sequence);
+        const scoped = guardedSentenceSource(starts, marker.span.end, end, (from, to) => {
+          const choices: HpsgSign[] = [];
+          for (const { sign } of starts[from] ?? [])
+            if (sign?.span.end === to && closed(sign)) choices.push(sign);
+          return choices.length ? choices : undefined;
+        });
+        if (scoped && scoped.guard.span.start === scoped.to && scoped.guard.span.end === end) {
+          let selected: HpsgSign | undefined;
+          for (const body of scoped.body) {
+            const original = selectedActionOrigin(body.synsem.valence.instructionActions![0]);
+            const combined = registeredNativeDaughter(UNIFY_ADJACENT, context, body, scoped.guard);
+            if (!combined || !combined.synsem.valence.instructionConditionAntecedents?.some(predicate =>
+                predicate.frames.some(frame => selectedActionOrigin(frame) === original))) continue;
+            if (selected && !equalSynsemMeaning(selected.synsem, combined.synsem)) return false;
+            selected = combined;
+          }
+          next = selected ?? next;
+        }
+        const joined = marker && next && joinMarkedProcedure(context, advice, marker, next);
+        const action = next?.synsem.valence.instructionActions?.[0];
+        if (!joined || !action || joined.span.end <= advice.span.end || !retains(joined) ||
+            !joined.synsem.cont.instructionRelations?.some(link => link.kind === AdviceRelation.Then &&
+              link.to.action && selectedActionOrigin(link.to.action) === selectedActionOrigin(action))) break;
+        advice = joined;
+      }
+      if (advice.span.end !== end) continue;
+      let root: HpsgSign | undefined = advice;
+      if (at && reference) {
+        const edge = sole(starts[at - 1], sign => sign.span.end === at && terminalDelimiter(sign));
+        const boundary = edge?.span.start ?? at;
+        const method = sole(starts[0], sign => sign.type === "method-sign" &&
+          sign.synsem.head.method?.headClass === "administration");
+        const owner = method?.synsem.valence.instructionActions?.[0];
+        if (!method || !owner || selectedActionOrigin(owner).predicate.lemma !== reference.predicate.lemma) continue;
+        const primary = primaryRegimen(method, owner, boundary, false);
+        if (!primary) continue;
+        const marker = edge && registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, edge, advice);
+        root = edge ? (marker && registeredNativeDaughter(UTTERANCE_RULE, context, primary, marker)) ??
+          joinMarkedProcedure(context, primary, edge, advice) : registeredNativeDaughter(UNIFY_ADJACENT, context, primary, advice);
+        if (!root || !retains(root) ||
+            root.synsem.head.dose?.actionBinding?.argument !== primary.synsem.head.dose?.actionBinding?.argument ||
+            !equalStructuredValues(root.synsem.head.schedule, primary.synsem.head.schedule)) continue;
+      }
+      if (terminal && root) root = registeredNativeDaughter(UTTERANCE_RULE, context, root, terminal);
+      if (!root || root.consumedTokenIndices.length !== limit || root.warnings?.length) continue;
+      if (result && !equalSynsemMeaning(result.synsem, root.synsem)) return false;
+      result = root;
+    }
+    return true;
+  }
   for (let at = 0; at < end; at++) for (const { sign: governor } of starts[at] ?? []) {
     const syntax = governor?.synsem.cont.eventSyntax;
     if (governor?.type === "event-complement-phrase") {
+      if (!receive(governor, at, true)) return;
       const scoped = scopedApplicationAdvice(governor);
       const root = scoped && terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, scoped, terminal) : scoped;
       if (root?.consumedTokenIndices.length === limit && !root.warnings?.length) {
@@ -28096,87 +28181,17 @@ function selectedFrontedVerbalAdvice(context: HpsgClauseContext, starts: Lexical
         result = root;
       }
     }
-    if (!governor || syntax?.kind !== "head" || syntax.heads.length !== 1 ||
-        syntax.heads[0].relation !== AdviceRelation.Before && syntax.heads[0].relation !== AdviceRelation.After) continue;
-    for (const { sign: verbal } of starts[governor.span.end] ?? []) {
-      if (!verbal || !verbal.synsem.valence.instructionDirectives?.[0]?.activityForm) continue;
-      const operand = registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, governor, verbal);
-      const event = operand?.synsem.cont.eventSelections?.[0];
-      const reference = event && selectedVerbalAdviceReference(event);
-      if (!operand || !event || !reference || event.owner || operand.span.end >= end) continue;
-      const delimiter = event.initialActivity && sole(starts[operand.span.end], implicitCoordinationDelimiter);
-      if (event.initialActivity && !delimiter) continue;
-      const front = delimiter ? registeredNativeDaughter(UNIFY_ADJACENT, context, operand, delimiter) : operand;
-      if (!front) continue;
-      const candidates: HpsgSign[] = [];
-      for (const { sign } of starts[front.span.end] ?? [])
-        if (sign && closed(sign)) candidates.push(sign);
-      if (!candidates.length) {
-        const body = closedLocalProcedurePrefix(context, starts, front.span.end, end);
-        if (body && closed(body)) candidates.push(body);
-      }
-      for (const body of candidates) {
-        const frame = body.synsem.valence.instructionActions![0];
-        if (frame.polarity || frame.modality || frame.span.end !== body.tokens[body.tokens.length - 1].sourceEnd) continue;
-        const original = selectedActionOrigin(frame), local = registeredNativeDaughter(UNIFY_ADJACENT, context, front, body);
-        const retains = (value: HpsgSign) => value.synsem.cont.eventSelections?.some(next => next.owner &&
-          selectedActionOrigin(next.owner) === original && next.source === event.source &&
-          selectedVerbalAdviceReference(next) === reference);
-        if (!local || !retains(local) || local.synsem.head.dose || local.synsem.head.schedule) continue;
-        let advice = local;
-        while (advice.span.end < end) {
-          const marker = alignedSequenceLink(starts, advice.span.end);
-          if (!marker || marker.synsem.cont.instructionRelationMarkers?.[0]?.implicit) break;
-          let next = sole(starts[marker.span.end], sign => closed(sign) &&
-            sign.synsem.valence.instructionActions![0].force === AdviceForce.Sequence);
-          const scoped = guardedSentenceSource(starts, marker.span.end, end, (from, to) => {
-            const choices: HpsgSign[] = [];
-            for (const { sign } of starts[from] ?? [])
-              if (sign?.span.end === to && closed(sign)) choices.push(sign);
-            return choices.length ? choices : undefined;
-          });
-          if (scoped && scoped.guard.span.start === scoped.to && scoped.guard.span.end === end) {
-            let selected: HpsgSign | undefined;
-            for (const body of scoped.body) {
-              const original = selectedActionOrigin(body.synsem.valence.instructionActions![0]);
-              const combined = registeredNativeDaughter(UNIFY_ADJACENT, context, body, scoped.guard);
-              if (!combined || !combined.synsem.valence.instructionConditionAntecedents?.some(predicate =>
-                  predicate.frames.some(frame => selectedActionOrigin(frame) === original))) continue;
-              if (selected && !equalSynsemMeaning(selected.synsem, combined.synsem)) return;
-              selected = combined;
-            }
-            next = selected ?? next;
-          }
-          const joined = marker && next && joinMarkedProcedure(context, advice, marker, next);
-          const action = next?.synsem.valence.instructionActions?.[0];
-          if (!joined || !action || joined.span.end <= advice.span.end || !retains(joined) ||
-              !joined.synsem.cont.instructionRelations?.some(link => link.kind === AdviceRelation.Then &&
-                link.to.action && selectedActionOrigin(link.to.action) === selectedActionOrigin(action))) break;
-          advice = joined;
-        }
-        if (advice.span.end !== end) continue;
-        let root: HpsgSign | undefined = advice;
-        if (at) {
-          const edge = sole(starts[at - 1], sign => sign.span.end === at && terminalDelimiter(sign));
-          const boundary = edge?.span.start ?? at;
-          const method = sole(starts[0], sign => sign.type === "method-sign" &&
-            sign.synsem.head.method?.headClass === "administration");
-          const owner = method?.synsem.valence.instructionActions?.[0];
-          if (!method || !owner || selectedActionOrigin(owner).predicate.lemma !== reference.predicate.lemma) continue;
-          const primary = primaryRegimen(method, owner, boundary, false);
-          if (!primary) continue;
-          const marker = edge && registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, edge, advice);
-          root = edge ? (marker && registeredNativeDaughter(UTTERANCE_RULE, context, primary, marker)) ??
-            joinMarkedProcedure(context, primary, edge, advice) : registeredNativeDaughter(UNIFY_ADJACENT, context, primary, advice);
-          if (!root || !retains(root) ||
-              root.synsem.head.dose?.actionBinding?.argument !== primary.synsem.head.dose?.actionBinding?.argument ||
-              !equalStructuredValues(root.synsem.head.schedule, primary.synsem.head.schedule)) continue;
-        }
-        if (terminal && root) root = registeredNativeDaughter(UTTERANCE_RULE, context, root, terminal);
-        if (!root || root.consumedTokenIndices.length !== limit || root.warnings?.length) continue;
-        if (result && !equalSynsemMeaning(result.synsem, root.synsem)) return;
-        result = root;
-      }
+    if (!governor || syntax?.kind !== "head" || syntax.heads.length !== 1) continue;
+    const relation = syntax.heads[0].relation;
+    const verbal = relation === AdviceRelation.Before || relation === AdviceRelation.After;
+    const nominal = !at && !!syntax.heads[0].argumentRelation;
+    if (!verbal && !nominal) continue;
+    for (const { sign: daughter } of starts[governor.span.end] ?? []) {
+      const word = daughter?.synsem.cont.eventSyntax;
+      if (!daughter || !(verbal && daughter.synsem.valence.instructionDirectives?.[0]?.activityForm ||
+          nominal && word?.kind === "nominal" && word.nominal.kind === "activity")) continue;
+      const operand = registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, governor, daughter);
+      if (operand && !receive(operand, at)) return;
     }
   }
   return result;
