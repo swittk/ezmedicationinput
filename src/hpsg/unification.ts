@@ -4348,19 +4348,24 @@ export function scopeInstructionCondition(
   };
 }
 
-/** A target binds to a selected occurrence, never the first same-origin
- * Action in the mother. The lexical sense may be an explicitly registered
- * detached view; a previously selected branch must retain its own lineage. */
+/** The same original occurrence is used when refining a signed advice
+ * daughter and when permitting its executable target. Only the recorded
+ * lexical sense may be a detached view of its owner. */
+function originalWithholdingSenseOccurrence(
+  member: HpsgInstructionWithholdingDaughter, occurrences: ReturnType<typeof selectedActionOccurrences>
+): AdviceFrame | undefined {
+  const selected = occurrences.current(member.frame);
+  if (selected) return selected;
+  const source = withholdingSenseOwner(member.frame);
+  return source && occurrences.current(source);
+}
+
 export function selectedWithholdingOccurrence(
   member: HpsgInstructionWithholdingDaughter, occurrences: ReturnType<typeof selectedActionOccurrences>,
   calendarAdvice: boolean
 ): AdviceFrame | undefined {
   if (member.adviceOnly || member.calendarAdviceOnly && !calendarAdvice) return undefined;
-  let selected = occurrences.current(member.frame);
-  if (!selected) {
-    const source = withholdingSenseOwner(member.frame);
-    if (source) selected = occurrences.current(source);
-  }
+  const selected = originalWithholdingSenseOccurrence(member, occurrences);
   if (!selected || member.requiresNegation && (!member.targetComplete ||
       selected.polarity !== AdvicePolarity.Negate || selected.modality === AdviceModality.Need)) return undefined;
   return selected;
@@ -5688,10 +5693,12 @@ function selectedActionCalendarDaughters(
     // their actual link and never project it as a pair of scheduled times.
     const join = calendar.cont.coordinationMarker;
     const link = join?.coordination === "disjunction" && !join.implicit && join.sourceRange;
+    const actions = target.valence.instructionActions;
+    let selectedOccurrences: ReturnType<typeof selectedActionOccurrences> | undefined;
     const nominalWeekdayChoice = edge?.polarity === AdvicePolarity.Negate && link &&
       edge.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity?.unit) &&
-      target.valence.instructionWithholding?.some(member => selectedActionOrigin(member.frame) === selectedActionOrigin(edge) &&
-        !!member.target.dose?.unit) &&
+      target.valence.instructionWithholding?.some(member => member.target.dose?.unit &&
+        originalWithholdingSenseOccurrence(member, selectedOccurrences ??= selectedActionOccurrences(actions!)) === edge) &&
       constraints?.length === 2 && constraints.every(day =>
         !day.owner && !day.selectedScope && day.value.dayOfWeek?.length === 1 &&
         Object.keys(day.value).every(key => key === "sourceRanges" || key === "dayOfWeek")) &&
@@ -5773,14 +5780,18 @@ function selectedActionCalendarDaughters(
     // cannot collect the marker or compose through the open calendar.
     if (restricted && (restricted.span.end < last.sourceEnd && pointGuard?.sourceEnd !== last.sourceEnd ||
         target.head.dose && target.head.dose.attachmentClass !== "procedure")) return null;
-    const members = target.valence.instructionWithholding?.map(member =>
-      selectWithholdingTarget(window && member.adviceOnly && member.frame === directHead
-        ? { ...member, adviceOnly: undefined } : member, target.valence.instructionActions, true))
-      .filter((member): member is HpsgInstructionWithholdingDaughter => Boolean(member));
-    const actions = target.valence.instructionActions;
-    if (!actions?.length || members && members.length > 1) return undefined;
-    const member = members?.[0];
-    const occurrences = selectedActionOccurrences(actions);
+    if (!actions?.length) return undefined;
+    const occurrences = selectedOccurrences ?? selectedActionOccurrences(actions);
+    let member: HpsgInstructionWithholdingDaughter | undefined, withheld: AdviceFrame | undefined;
+    for (let candidate of target.valence.instructionWithholding ?? []) {
+      if (window && candidate.adviceOnly && candidate.frame === directHead)
+        candidate = { ...candidate, adviceOnly: undefined };
+      const owner = selectedWithholdingOccurrence(candidate, occurrences, true);
+      if (!owner) continue;
+      if (member) return undefined;
+      member = bindWithholdingTarget(candidate, owner);
+      withheld = owner;
+    }
     let action: AdviceFrame | undefined;
     const nominal = recurrence && !member && nominalRepeatTarget(target);
     const localObject = elapsed && timedObject || point && restricted && restricted.predicate.semanticClass === "repeat" && restricted ||
@@ -5796,17 +5807,15 @@ function selectedActionCalendarDaughters(
     const guard = signedLocal?.guard ?? ((point || weekdays && restricted) && pointGuard || (timeRange ? postposedActionCondition(target, !!elapsed, false,
       independent && procedureObjectHead(independent) ? independent : undefined) : undefined));
     if (signedLocal) {
-      if (member && selectedActionOrigin(member.frame) !== selectedActionOrigin(signedLocal.action)) return undefined;
+      if (withheld && occurrences.current(signedLocal.action) !== withheld) return undefined;
       action = signedLocal.action;
     } else if (restricted) {
-      if (member && selectedActionOrigin(member.frame)!== selectedActionOrigin(restricted)) return undefined;
+      if (withheld && restricted !== withheld) return undefined;
       action = restricted;
-    } else if (member) {
-      // A withholding sense view has a recorded constructor input. It is not
-      // a license to choose an arbitrary refinement of the same lexical head.
-      const predecessor = selectedActionPredecessor(member.frame);
-      action = actions.length === 1 ? actions[0]
-        : occurrences.current(member.frame) ?? (predecessor && occurrences.current(predecessor));
+    } else if (withheld) {
+      // The licensed detached lexical sense supplied the target, not a
+      // second Action. Retain the actual selected owner from that proof.
+      action = withheld;
     } else if (independent) {
       action = independent;
     } else if (elapsed && indicated) {
@@ -6134,8 +6143,12 @@ function selectedActionCalendarDaughters(
       ? { relation: direction, time: anchored.arguments[0].normalized,
         ...(anchored.arguments[0].quantity ? { quantity: anchored.arguments[0].quantity } : {}) } : undefined;
     const cadence = restricted && (weekdays || limit) && !alternatives && action.args.find(isCadenceArgument);
+    // A deferral may already have been republished on the exact Action
+    // produced by this operation. Do not substitute a different descendant.
+    const retainsWithholding = (value: HpsgInstructionWithholdingDaughter) =>
+      value.frame === frame || originalWithholdingSenseOccurrence(value, occurrences) === action;
     const measured = cadence && target.valence.instructionWithholding?.find(value =>
-      selectedActionOrigin(value.frame) === selectedActionOrigin(frame) &&
+      retainsWithholding(value) &&
       value.target.dose && (!value.requiresNegation || value.targetComplete) &&
       !action.args.some(arg => arg.role === AdviceArgumentRole.Time && arg !== cadence &&
         !((value.target.clockWindow || value.target.incompleteClockWindow) && value.clockWindowRange &&
@@ -6151,7 +6164,7 @@ function selectedActionCalendarDaughters(
       day.sourceActionRanges?.length === 1 && day.sourceActionRanges[0].start === action.span.start &&
       day.sourceActionRanges[0].end === action.span.end && weekday.localRanges.length &&
       weekday.localRanges.every(range => target.valence.temporal?.constraints?.some(c =>
-        c.value.dayOfWeek && c.owner && selectedActionOrigin(c.owner) === selectedActionOrigin(action!) &&
+        c.value.dayOfWeek && c.owner && (c.owner === frame || occurrences.current(c.owner) === action) &&
         c.sourceRange.start === range.start && c.sourceRange.end === range.end));
     const bounded = window && member?.target.dose && !member.target.clockWindow && !member.target.timeOfDay &&
       !member.target.members && !member.target.hasUnconsumedSource && !member.target.durationBounded &&
@@ -6180,7 +6193,7 @@ function selectedActionCalendarDaughters(
         }),
         instructionWithholding: target.valence.instructionWithholding?.map(value =>
           (choice ? occurrences.current(value.frame) === action
-            : selectedActionOrigin(value.frame) === selectedActionOrigin(frame))
+            : retainsWithholding(value))
             ? preposed && restricted ? { ...value, frame,
                 target: { ...value.target, timeOfDay: schedule!.timeOfDay!.slice() } }
               : bounded && window ? { ...value, frame, adviceOnly: undefined, clockWindowRange: window.sourceRange,
