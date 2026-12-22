@@ -1,7 +1,7 @@
 import { parseClockParts } from "../civil-clock";
 import { HPSG_TYPE_SYSTEM } from "./type-system";
 import { literalPortKey } from "./port-key";
-import { closedOperand as closed, closedIndependentProcedure, closedLocalSiteQualifier, closedTimedReviewOnlyOperand, closedScope, closedScopeMarker, closedValence, closedWithholding } from "./operand-closure";
+import { closedOperand as closed, closedIndependentProcedure, closedLocalSiteQualifier, closedTimedCounselOperand, closedTimedReviewOnlyOperand, closedScope, closedScopeMarker, closedValence, closedWithholding } from "./operand-closure";
 import { retainSiteNominalWording } from "./argument-presentation";
 import {
   preserveSelectedActionOrigin, selectedActionOrigin, selectedActionPredecessor
@@ -2537,10 +2537,22 @@ export function completeResultActivityAdvice(sign: HpsgSign, action: AdviceFrame
 
 /** A non-dosing follow-up or complete local instruction stays on its own
  * Action when attached as advice to an existing medication. */
+const measuredCounselSources = new WeakMap<HpsgClauseContext, ReadonlySet<HpsgSign>>();
+
+/** The grounded fold already holds the actual counsel daughters. Keep
+ * those marked proof calls on their own context so the broad agenda does
+ * not enumerate mixed complete/incomplete medication programs. */
+export function measuredCounselContext(context: HpsgClauseContext, sources: ReadonlySet<HpsgSign>): HpsgClauseContext {
+  const scoped = { ...context };
+  measuredCounselSources.set(scoped, sources);
+  return scoped;
+}
+
 function closedRecipientAdvice(sign: HpsgSign, offset = 0, slot = AdjunctSlot.Independent, context?: HpsgClauseContext): boolean {
   // A leading delimiter is not part of the Action span or a new scope owner.
   if (slot === AdjunctSlot.Independent && !sign.synsem.head.dose &&
-      closedIndependentProcedure(sign, context, offset)) return true;
+      (closedIndependentProcedure(sign, context, offset) ||
+        context && measuredCounselSources.get(context)?.has(sign) && closedTimedCounselOperand(sign))) return true;
   const { head, valence, cont, nonlocal } = sign.synsem, actions = valence.instructionActions;
   if (actions?.length !== 1 || !onlyDefinedFields(head, []) ||
       !onlyDefinedFields(valence, ["instructionActions", "instructionDirectives", "instructions"]) ||

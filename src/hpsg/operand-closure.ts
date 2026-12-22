@@ -8,19 +8,15 @@ import { hasAdviceArgumentFacts } from "../advice";
 import { AdviceForce, AdviceArgumentRole, AdviceRelation, type AdviceFrame } from "../types";
 import { selectedActionAttachment, selectedLexicalActionDefinition, selectedActionOwnsMethod, hasOpenActionDose, ownsProcedureIndication, ownsProcedureSite, selectedRelativeClockChoice } from "./action-binding";
 import { hasOpenInstructionDirective } from "./action-directives";
-import { reviewOnlyTimedMedication } from "./action-scope";
+import { reviewOnlyTimedMedication, timedCounselObject } from "./action-scope";
 import { hasOpenInstructionRelation } from "./instruction-relations";
 import type { HpsgSign, HpsgSynsem, HpsgInstructionRelationMarker } from "./signature";
 import { nativeSourceMeaning } from "./source-history";
 import { exactSourceTokenIndex } from "./source-ranges";
 import { measuredIndication, pendingConditionalTarget, selectedDirectiveClosure, type NativeUnificationSource } from "./unification";
 
-/** A finite amount-free follow-up retains its own typed product and Time.
- * This is an attached review instruction, not a second executable regimen. */
-export function closedTimedReviewOnlyOperand(sign: HpsgSign, context?: HpsgClauseContext): AdviceFrame | undefined {
-  // This is a receiving port of the original immediate successor equation,
-  // not a generic reclassification of any syntactically similar advice.
-  if (!context?.clinicalCache.immediateSuccessors?.has(sign.span.start)) return;
+/** Observe the actual complete Object and Time on the original Action. */
+function closedTimedObject(sign: HpsgSign): AdviceFrame | undefined {
   const { head, valence, cont } = sign.synsem;
   const frame = valence.instructionActions?.[0], directive = valence.instructionDirectives?.[0];
   if (!frame || !directive || directive.frame !== frame || directive.dependent || directive.activityForm === "nonfinite" ||
@@ -28,17 +24,36 @@ export function closedTimedReviewOnlyOperand(sign: HpsgSign, context?: HpsgClaus
       valence.instructionActions?.length !== 1 || valence.instructionDirectives?.length !== 1 ||
       cont.utterance || cont.guard || cont.clinicalAdjunct) return;
   const time = reviewOnlyTimedMedication(frame), nominal = frame.args[0];
+  if (!time?.span || !nominal?.span || nominal.span.end > time.span.start || !sign.tokens.length) return;
   for (let index = 2; index < frame.args.length; index++)
     if (frame.args[index].role !== AdviceArgumentRole.Duration) return;
   const start = sign.tokens[0].sourceStart, end = sign.tokens[sign.tokens.length - 1].sourceEnd;
-  if (!time?.span || !nominal?.span || nominal.span.end > time.span.start ||
-      frame.span.start !== start || frame.span.end !== end || !selectedDirectiveClosure(sign).closed) return;
+  if (frame.span.start !== start || frame.span.end !== end || !selectedDirectiveClosure(sign).closed) return;
+  return frame;
+}
+
+/** The same authored lexical counsel evidence used at projection also
+ * closes this original marked advice operand. An unknown product stays open. */
+export function closedTimedCounselOperand(sign: HpsgSign): AdviceFrame | undefined {
+  const action = sign.synsem.valence.instructionActions?.[0];
+  if (sign.type === "instruction-sign" && action && timedCounselObject(action, sign))
+    return closedTimedObject(sign);
+}
+
+/** A finite amount-free follow-up retains its own typed product and Time.
+ * This is an attached review instruction, not a second executable regimen. */
+export function closedTimedReviewOnlyOperand(sign: HpsgSign, context?: HpsgClauseContext): AdviceFrame | undefined {
+  // This is a receiving port of the original immediate successor equation,
+  // not a generic reclassification of any syntactically similar advice.
+  if (!context?.clinicalCache.immediateSuccessors?.has(sign.span.start)) return;
+  const frame = closedTimedObject(sign), nominal = frame?.args[0].span;
+  if (!frame || !nominal) return;
   // Another original lexical daughter can discharge this apparent Object
   // as Route instead. Its exact range preserves stock and caller aliases.
-  const at = exactSourceTokenIndex(context.tokens, "starts", nominal.span.start);
+  const at = exactSourceTokenIndex(context.tokens, "starts", nominal.start);
   for (const route of context.clinicalCache.routeLookahead?.get(at) ?? [])
     if (route.synsem.head.route?.code && !route.warnings?.length &&
-        route.tokens[route.tokens.length - 1]?.sourceEnd === nominal.span.end) return;
+        route.tokens[route.tokens.length - 1]?.sourceEnd === nominal.end) return;
   return frame;
 }
 

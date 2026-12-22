@@ -862,6 +862,19 @@ describe("A timed precaution on a separate instruction", () => {
         expect(calculateTotalUnits({ dosage, ...week }).totalUnits).toBe(7);
       }
     });
+  it("keeps each registered precaution with its own preceding measured instruction", () => {
+    const parsed = parseSig("Take 1 tablet at 8 am. Use caution at 9 pm. " +
+      "Take 2 tablets at 10 am. Use caution at 10 pm.");
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    for (const dosage of views(parsed)) {
+      const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+      expect(rows.map(row => row.amounts?.[0]?.quantity.value)).toEqual([1, 2]);
+      expect(rows.map(row => row.syntax?.instructionGraph?.actions[0].args[1]?.normalized))
+        .toEqual(["21:00:00", "22:00:00"]);
+      expect(nextDueDoses(dosage, query)).toEqual(["2027-01-04T08:00:00+00:00", "2027-01-04T10:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage, ...week }).totalUnits).toBe(21);
+    }
+  });
   it("leaves a duration without a cadence when only the precaution mentions the evening", () => {
     const parsed = parseSig("Take 1 tablet for 2 days. Use caution in the evening.");
     for (const dosage of views(parsed)) {

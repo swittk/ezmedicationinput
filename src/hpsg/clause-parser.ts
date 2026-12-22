@@ -7,7 +7,7 @@ import { datedAndWeekdayClocks, lexicalCompanionTime } from "./schedule-recurren
 import { selectedMaterialNominal } from "./nominal-coordination";
 import { associativeArgumentFrontiers, closedArgumentConstituents, closedEventCoordination, witnessedPositionArgument,
   witnessedSiteArgument, witnessedSelectedEventArgument, selectedSiteOperands } from "./associative-operand-domains";
-import { closedGovernedActivitySeries, closedIndependentProcedure, unmeasuredProcedureRecipient } from "./operand-closure";
+import { closedGovernedActivitySeries, closedIndependentProcedure, closedTimedCounselOperand, unmeasuredProcedureRecipient } from "./operand-closure";
 import {
   selectedActionOrigin, selectedActionPredecessor, selectedActionDescendsFrom
 } from "../action-origin";
@@ -163,7 +163,7 @@ import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/a
 import { eventCalendarTargetMatches, indexedAdministrationPair, independentlyPositionedMeasuredPair, continuedMeasureSource, localWeekdayReference, displacedEventConflict, closedPositionNeeds,
   completeLocalUtterance, indicatedAdministrationHead, postposedLimitObservation, closedScopedInstruction, terminalInstructionBody, independentInstructionOperand, regimenAdjustmentObservation, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner, refinesClosedScheduleEvidence,
   independentWarningAdvice, ownedPreparationClock, sourceClosedProcedure, independentWarnings, independentWarningRecipient, selectedTimeDaughter, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
-  sharedRecipientPosition, coordinatedPreparation, governedMannerOccurrence, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardReadings, guardedMemberDomains, admittedMeasuredMembers, scalarEventAt, crossesProcedureIndication, retainedLocalProcedureIndication, markedAdjunctRule, completeResultActivityAdvice, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
+  sharedRecipientPosition, coordinatedPreparation, governedMannerOccurrence, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardReadings, guardedMemberDomains, admittedMeasuredMembers, measuredCounselContext, scalarEventAt, crossesProcedureIndication, retainedLocalProcedureIndication, markedAdjunctRule, completeResultActivityAdvice, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
   beginsIndependentDirective, beginsMeasuredConjunct, closedSignedSentenceMember, frontedWarningRecipient, groundedSignedSentences, localTerminalAlternative, signedSentenceQualifier, certifyAuthoredText, postposedAuthoredText, separatedInstructionText, authoredTextEndingAt, implicitSequenceDelimiter,
   selectedDetachedCourse, selectedCourseEventDaughters, markedCourseEventOperand, selectedCourseConditionDaughters, positionedCourseOperand, coursePositionOwner, scopedAdviceAttachment,
 } from "./utterance";
@@ -18219,6 +18219,13 @@ function groundedResultActivityProgram(context: HpsgClauseContext, starts: Lexic
   if (!advice) return;
   const measured = witnessedSentenceAmount(context, method, amount, selectedActionOrigin(frame), false);
   const standing = measured && registeredNativeDaughter(UNIFY_ADJACENT, context, measured, cadence);
+  return closeGroundedMeasuredAdvice(context, standing, frame, delimiter, advice, start, end, tail || undefined);
+}
+
+/** A marked local advice occurrence never contributes the measured
+ * standing's Amount, Route or Time. Check the original resulting member. */
+function closeGroundedMeasuredAdvice(context: HpsgClauseContext, standing: HpsgSign | undefined,
+  frame: AdviceFrame, delimiter: HpsgSign, advice: HpsgSign, start: number, end: number, tail?: HpsgSign) {
   if (!standing?.synsem.head.dose || !standing.synsem.head.schedule ||
       standing.synsem.valence.prn || standing.synsem.cont.clinicalAdjunct) return;
   const marked = registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, delimiter, advice);
@@ -18399,6 +18406,54 @@ function groundedProcedureOffsetChoice(context: HpsgClauseContext, starts: Lexic
   return result;
 }
 
+/** Pair each known lexical timed counsel with its own already measured
+ * sentence. The internal full stop belongs to the original adjunct;
+ * only the separately authored exterior marks reach the sentence fold. */
+function groundedTimedCounselPrograms(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const { limit } = context;
+  if (!starts.some(row => row?.some(({ sign }) => sign && closedTimedCounselOperand(sign)))) return;
+  const marks = authoredSentenceDelimiters(context, starts, true);
+  if (!marks) return;
+  const exterior: HpsgSign[] = [];
+  const sources = new Set<HpsgSign>();
+  const pairs: { standing: HpsgSign; frame: AdviceFrame; marker: HpsgSign; advice: HpsgSign;
+    start: number; end: number; terminal?: HpsgSign }[] = [];
+  for (let start = 0, at = 0; start < limit;) {
+    const internal = marks[at++], boundary = marks[at++];
+    if (!internal || internal.span.start <= start || internal.span.end >= limit) return;
+    const adviceEnd = boundary?.span.start ?? limit;
+    const advice = sole(starts[internal.span.end], candidate =>
+      candidate.span.end === adviceEnd && !!closedTimedCounselOperand(candidate));
+    if (!advice) return;
+    const method = sole(starts[start], candidate => candidate.type === "method-sign");
+    const frame = method?.synsem.valence.instructionActions?.[0];
+    const amount = frame && selectedMeasure(starts, start, frame);
+    if (!method || !frame || !amount || amount.span.end >= internal.span.start) return;
+    const measured = witnessedSentenceAmount(context, method, amount, selectedActionOrigin(frame), false);
+    const standing = measured && completeLocalSchedule(context, starts, measured, internal.span.start);
+    if (!standing?.synsem.head.schedule || !standing.synsem.head.dose) return;
+    const terminal = boundary?.span.end === limit ? boundary : undefined;
+    pairs.push({ standing, frame, marker: internal, advice, start, end: terminal ? limit : adviceEnd, terminal });
+    sources.add(advice);
+    if (!boundary || terminal) {
+      if (at < marks.length) return;
+      break;
+    }
+    exterior.push(boundary);
+    start = boundary.span.end;
+  }
+  if (pairs.length !== exterior.length + 1) return;
+  const scoped = measuredCounselContext(context, sources);
+  const groups: HpsgSign[] = [];
+  for (const pair of pairs) {
+    const actual = closeGroundedMeasuredAdvice(scoped, pair.standing, pair.frame,
+      pair.marker, pair.advice, pair.start, pair.end, pair.terminal);
+    if (!actual) return;
+    groups.push(actual);
+  }
+  return { groups, exterior };
+}
+
 function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const clockRestrictions = groundedClockRestrictions(context, starts);
   if (clockRestrictions) return clockRestrictions;
@@ -18410,8 +18465,15 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
   if (reapplications) return reapplications;
   const replacements = resolvedReplacementPrograms(context, starts);
   if (replacements) return replacements;
+  const counsel = groundedTimedCounselPrograms(context, starts);
   let operands: Map<number, HpsgSign | null> | undefined, resultAdvice: Set<HpsgSign> | undefined;
-  const boundaries = groundedSentenceBoundaries(context, starts, true, !context.clinicalCache.explicitPhaseSequence,
+  if (counsel) {
+    operands = new Map();
+    resultAdvice = new Set(counsel.groups);
+    for (const local of counsel.groups) operands.set(local.span.start, local);
+  }
+  const boundaries = counsel ? counsel.exterior.map(mark => mark.span.start) :
+    groundedSentenceBoundaries(context, starts, true, !context.clinicalCache.explicitPhaseSequence,
     undefined, false, (actual, ownedResultAdvice) => {
       if (ownedResultAdvice) (resultAdvice ??= new Set()).add(actual);
       const previous = (operands ??= new Map()).get(actual.span.start);
@@ -18504,7 +18566,7 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
           !localBinding || !previousTimeOfAmount(localBinding.argument)) return;
     }
     groups.push(local);
-    if (i < stops.length) markers.push(!boundaries && sourceMarkers ? sourceMarkers[i] : starts[end]![0].sign!);
+    if (i < stops.length) markers.push(counsel?.exterior[i] ?? (!boundaries && sourceMarkers ? sourceMarkers[i] : starts[end]![0].sign!));
     start = end + 1;
   }
   const joined = joinIndependentOperands(referred || selectedCalendar || enclosedProducts || ownedLocalEvent ? groups.slice() : groups, (left, i, right) => {

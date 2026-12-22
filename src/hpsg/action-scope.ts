@@ -768,7 +768,7 @@ export function modalObjectRepeat(action: AdviceFrame): boolean {
 
 /** Only a complete lexical counsel Object can discharge the apparent
  * medication reference. A word inside an unknown product is insufficient. */
-function timedCounselObject(action: AdviceFrame, sign: HpsgSign): boolean {
+export function timedCounselObject(action: AdviceFrame, sign: HpsgSign): boolean {
   const objects = TIMED_COUNSEL_OBJECTS.get(action.predicate.lemma);
   if (!objects || action.args.length !== 2) return false;
   const object = action.args[0].span, time = action.args[1].span;
