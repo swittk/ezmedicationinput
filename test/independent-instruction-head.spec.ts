@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
-import { formatSig, importCanonicalCourse, parseSig } from "../src/index";
+import { AdviceArgumentRole, AdviceRelation, FhirPeriodUnit, calculateTotalUnits, formatSig,
+  importCanonicalCourse, nextDueDosesDetailed, parseSig, toFhirR5Dosages } from "../src/index";
 
 it.each([
   ["Use 1 drop in each eye", "Use 1 drop in each eye", "ใช้ 1 หยด"],
@@ -11,27 +12,54 @@ it.each([
   ["do not rinse with water before use", "do not rinse with water before use", "ห้ามล้างด้วยน้ำก่อนใช้"]
 ])("keeps the initial action and the separate command %s", (second, english, thai) => {
   const first = "Rinse with clean water after use";
-  const result = parseSig(first + "; " + second, { locale: "en" });
-  for (const value of [result.meta.canonical.course!, result.fhir, result.fhirNext]) {
-    const input = JSON.parse(JSON.stringify(value));
+  const source = first + "; " + second;
+  const result = parseSig(source, { locale: "en" });
+  const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  const r6 = clone(result.fhirNext);
+  for (const input of [clone(result.meta.canonical.course!), clone(result.fhir), r6, clone(toFhirR5Dosages(r6))]) {
     const course = importCanonicalCourse(input);
-    const administration = course.stages[0].administrations[0];
-    expect(administration.syntax?.instructionGraph?.actions[0]?.sourceText).toBe(first);
+    expect(course.instruction).toBe(source);
+    const members = course.stages.flatMap(stage => stage.administrations);
+    const rinses = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? [])
+      .filter(action => action.sourceText === first);
+    expect(rinses).toHaveLength(1);
+    expect(rinses[0].args).toContainEqual(expect.objectContaining({
+      role: AdviceArgumentRole.Substance, text: "clean water"
+    }));
+    expect(rinses[0].args).toContainEqual(expect.objectContaining({
+      role: AdviceArgumentRole.Activity, text: "use", relation: AdviceRelation.After
+    }));
     const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
     const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
     expect(en).toContain(first);
     expect(en.toLowerCase()).toContain(english.toLowerCase());
     expect(th).toContain("ล้างด้วยน้ำสะอาดหลังใช้");
     expect(th.split(thai)).toHaveLength(2);
+    const next = members.find(member => member.method?.text === "Use");
+    const query = { from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z",
+      timeZone: "UTC", limit: 2, eventClock: { HS: "22:00", PC: "09:00" } };
+    const medicineDue = () => nextDueDosesDetailed(input, query).filter(due => due.administration.amounts?.length);
+    const supply = () => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day });
     if (second === "Use 1 drop in each eye") {
-      expect(administration.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "drop" });
-      expect(administration.doseAllocation).toBe("per-target");
-      expect(administration.targetCount).toBe(2);
+      expect(next?.amounts?.map(amount => amount.quantity))
+        .toEqual([expect.objectContaining({ value: 1, unit: "drop" })]);
+      expect(next?.doseAllocation).toBe("per-target");
+      expect(next?.targetCount).toBe(2);
+      expect(next?.target?.text).toBe("both eyes");
+      expect(medicineDue()).toEqual([]);
+      expect(supply).toThrowError(expect.objectContaining({ code: "timing-required" }));
     } else if (second === "Use 1 tablet at bedtime") {
-      expect(administration.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
-      expect(administration.schedule?.recurrence?.anchors).toEqual(["HS"]);
+      expect(next?.amounts?.map(amount => amount.quantity))
+        .toEqual([expect.objectContaining({ value: 1, unit: "tab" })]);
+      expect(next?.schedule?.recurrence?.anchors).toEqual(["HS"]);
+      expect(medicineDue().map(due => due.time))
+        .toEqual(["2027-01-04T22:00:00+00:00", "2027-01-05T22:00:00+00:00"]);
+      expect(supply()).toMatchObject({ totalUnits: 2, unit: "tab" });
     } else if (second === "Use after meals") {
-      expect(administration.schedule?.recurrence?.anchors).toEqual(["PC"]);
+      expect(next?.schedule?.recurrence?.anchors).toEqual(["PC"]);
+      expect(members.flatMap(member => member.amounts ?? [])).toEqual([]);
+      expect(medicineDue()).toEqual([]);
+      expect(supply).toThrowError(expect.objectContaining({ code: expect.stringMatching(/^(?:missing-dose|timing-required)$/) }));
     }
   }
 });
