@@ -7,9 +7,9 @@ const calendar = " วันจันทร์และวันพุธ";
 it.each([
   { source: lead + calendar, total: 4 },
   { source: lead + calendar + " งดยามื้อก่อนนอนวันจันทร์", total: 3 },
-  { source: lead + calendar + " งดยามื้อก่อนนอนถ้าชีพจร < 60", total: 4 },
+  { source: lead + calendar + " งดยามื้อก่อนนอนถ้าชีพจร < 60", total: 4, guardedBedtime: true },
   { source: lead, total: 14 }
-])("keeps the bedtime relation on that time alone in $source", ({ source, total }) => {
+])("keeps the bedtime relation on that time alone in $source", ({ source, total, guardedBedtime }) => {
   const p = parseSig(source, { locale: "th" });
   expect(p.meta.leftoverText).toBeFalsy();
   for (const input of [p.meta.canonical.course!, structuredClone(toFhirR5Dosages(p.fhir, p.course)),
@@ -28,7 +28,17 @@ it.each([
     const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
     expect(en).not.toContain("before the morning");
     expect(en).toContain("in the morning");
-    expect(en).toContain("at bedtime");
+    if (guardedBedtime && !en.includes("at bedtime")) {
+      expect(en).toMatch(/\bbefore sleep\b/u);
+      const bedtime = course.stages[0].administrations.find(member => member.schedule?.recurrence?.anchors?.includes("HS"));
+      const time = bedtime?.syntax?.instructionGraph?.actions.find(action => action.predicate.lemma === "drink")?.args
+        .find(argument => argument.role === "time" && argument.normalized === "HS");
+      expect(bedtime?.schedule?.recurrence?.anchors).toEqual(["HS"]);
+      expect(bedtime?.schedule?.recurrence?.activityTiming ?? []).toEqual([]);
+      expect(time).toMatchObject({ relation: "before", text: "นอน" });
+      expect(time?.quantity).toBeUndefined();
+      expect(source.slice(time!.span!.start, time!.span!.end)).toBe("นอน");
+    } else expect(en).toContain("at bedtime");
     expect(th).not.toContain("ก่อนตอนเช้า");
     expect(th).toContain("ตอนเช้า");
     expect(th).toContain("ก่อนนอน");
