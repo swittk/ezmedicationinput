@@ -389,10 +389,10 @@ it("bounds native pair work across separate modal doses without losing their clo
     unrelated[code] = { ...method, code, aliases: [code] };
   }
   let prior: { count: number; attempted: number } | undefined;
-  for (const count of [4, 8, 16]) {
+  for (const count of [4, 8, 16, 32, 64]) {
     const sentences: string[] = [], clocks: string[] = [];
     for (let i = 0; i < count; i++) {
-      const time = String(i + 6).padStart(2, "0") + ":00";
+      const time = String(i % 18 + 6).padStart(2, "0") + ":" + String(Math.floor(i / 18)).padStart(2, "0");
       clocks.push(time + ":00");
       sentences.push("Should " + (i % 2 ? "give " : "take ") + (i + 1) +
         (i % 2 ? " capsules at " : i ? " tablets at " : " tablet at ") + time + ".");
