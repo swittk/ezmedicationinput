@@ -34,3 +34,38 @@ it.each([
     expect(JSON.stringify(input)).toBe(before);
   }
 });
+
+it.each([
+  { source: "Do not take. Hold and call clinic", then: false },
+  { source: "Do not take; hold and call clinic", then: false },
+  { source: "Do not take, then hold and call clinic", then: true }
+])("preserves the signed withholding and independently authored follow-up: $source", fixture => {
+  const parsed = parseSig(fixture.source);
+  expect(parsed.meta.leftoverText).toBeUndefined();
+  const fresh = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
+  for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir),
+    fresh(toFhirR5Dosages(parsed.fhirNext)), fresh(parsed.fhirNext)]) {
+    const before = JSON.stringify(input), course = importCanonicalCourse(input);
+    const members = [];
+    for (const stage of course.stages) for (const member of stage.administrations) members.push(member);
+    expect(members.every(member => !member.amounts?.length && !member.schedule)).toBe(true);
+    const graph = members.find(member => member.syntax?.instructionGraph?.actions.length === 3)?.syntax?.instructionGraph;
+    expect(graph?.actions.map(frame => [frame.predicate.lemma, frame.polarity]))
+      .toEqual([["take", AdvicePolarity.Negate], ["hold", undefined], ["call", undefined]]);
+    expect(graph?.actions[2].args).toContainEqual(expect.objectContaining({
+      role: AdviceArgumentRole.Object, text: "clinic"
+    }));
+    expect(graph?.connectorSpans).toContainEqual(expect.objectContaining({
+      coordination: "conjunction", actionEndpoints: { leftActionIndex: 1, rightActionIndex: 2 }
+    }));
+    const links = graph?.relations?.filter(relation => relation.kind === "then") ?? [];
+    if (fixture.then) expect(links).toContainEqual(expect.objectContaining({
+      fromActionIndex: 0, toActionIndex: 1, text: ", then"
+    }));
+    else expect(links).toHaveLength(0);
+    expect(course.instruction).toBe(fixture.source);
+    expect(nextDueDoses(input, { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
+      timeZone: "UTC", limit: 4 })).toEqual([]);
+    expect(JSON.stringify(input)).toBe(before);
+  }
+});

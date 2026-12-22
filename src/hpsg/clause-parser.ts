@@ -24219,7 +24219,7 @@ function groundedIndependentWarnings(context: HpsgClauseContext, starts: Lexical
   const first = starts[0]?.some(({ sign }) => sign?.synsem.valence.instructionActions?.some(
     frame => frame.polarity === AdvicePolarity.Negate));
   if (!first) return;
-  const cuts = authoredSentenceDelimiters(context, starts, true, true, true);
+  const cuts = authoredSentenceDelimiters(context, starts, true, true, () => true);
   if (!cuts?.length) return;
   const terminal = cuts[cuts.length - 1].span.end === context.limit ? cuts.pop() : undefined;
   if (!cuts.length) return;
@@ -24227,41 +24227,98 @@ function groundedIndependentWarnings(context: HpsgClauseContext, starts: Lexical
   const parts: HpsgSign[] = [];
   const actions: AdviceFrame[] = [];
   let start = 0;
+  const independent = (frame: AdviceFrame) => {
+    if (frame.force === AdviceForce.Warning || frame.polarity === AdvicePolarity.Negate) return true;
+    const definition = frameActionDefinition(frame, context.options);
+    return !!definition?.procedural && !definition.definesDose && !definition.primaryAdministrationHead &&
+      !definition.administrationMethod;
+  };
+  const retains = (actual: readonly AdviceFrame[] | undefined, expected: readonly AdviceFrame[]) =>
+    actual?.length === expected.length && actual.every((frame, i) =>
+      selectedActionDescendsFrom(frame, expected[i]) && frame.polarity === expected[i].polarity &&
+      frame.force === expected[i].force && frame.modality === expected[i].modality &&
+      equalStructuredValues(frame.args, expected[i].args));
+  const attach = (left: HpsgSign, marker: HpsgSign, right: HpsgSign) => {
+    const marked = registeredNativeDaughter(UNIFY_ADJACENT, context, marker, right);
+    return marked && registeredNativeDaughter(UNIFY_ADJACENT, context, left, marked);
+  };
   const local = (at: number, stop: number) => {
-    let selected: HpsgSign | undefined;
-    for (const { sign } of starts[at] ?? []) {
-      if (!sign || sign.type !== "instruction-sign" || sign.span.end !== stop || sign.warnings?.length ||
-          sign.consumedTokenIndices.length !== stop - at) continue;
-      const { head, valence, cont, nonlocal } = sign.synsem;
-      const frames = valence.instructionActions;
-      if (head.dose || head.method || head.schedule || cont.utterance || cont.guard || cont.condition ||
-          cont.clinicalAdjunct || cont.coordinationMarker || valence.prn || valence.instructionReferences?.length ||
-          valence.instructionCondition || valence.instructionConditionAntecedents?.length ||
-          nonlocal?.scopeRequirements?.length || !frames?.length || !selectedDirectiveClosure(sign).closed ||
-          frames[0].span.start !== sign.tokens[0].sourceStart ||
-          frames[frames.length - 1].span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd) continue;
-      if (selected && !equalSynsemMeaning(selected.synsem, sign.synsem)) return;
-      if (!selected || selected.score < sign.score) selected = sign;
+    const operands: HpsgSign[] = [], marks: HpsgSign[] = [], expected: AdviceFrame[] = [];
+    while (at < stop) {
+      let selected: HpsgSign | undefined, connector: HpsgSign | undefined;
+      for (const { sign } of starts[at] ?? []) {
+        if (!sign || sign.type !== "instruction-sign" || sign.span.end > stop || sign.warnings?.length ||
+            sign.consumedTokenIndices.length !== sign.span.end - at) continue;
+        const { head, valence, cont, nonlocal } = sign.synsem;
+        const frames = valence.instructionActions;
+        if (head.dose || head.method || head.schedule || cont.utterance || cont.guard || cont.condition ||
+            cont.clinicalAdjunct || cont.coordinationMarker || valence.prn || valence.instructionReferences?.length ||
+            valence.instructionCondition || valence.instructionConditionAntecedents?.length ||
+            nonlocal?.scopeRequirements?.length || !frames?.length || !frames.every(independent) ||
+            !selectedDirectiveClosure(sign).closed || frames[0].span.start !== sign.tokens[0].sourceStart ||
+            frames[frames.length - 1].span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd) continue;
+        // A stored wording row does not nominate a different lexical
+        // Action after this occurrence has already selected its meaning.
+        if (valence.instructions?.some(row => !row.frames?.length ||
+            row.frames.some(frame => !frames.includes(frame)))) continue;
+        const marker = sign.span.end < stop ? sole(starts[sign.span.end], candidate =>
+          candidate.type === "connector-sign" && candidate.synsem.cont.coordinationMarker?.coordination === "conjunction" &&
+          !candidate.synsem.cont.coordinationMarker.implicit && candidate.span.end < stop) : undefined;
+        if (sign.span.end < stop && !marker) continue;
+        if (selected) {
+          if (connector !== marker) return;
+          if (!equalSynsemMeaning(selected.synsem, sign.synsem)) {
+            const previous = selected.synsem.valence.instructionActions!;
+            // The exact same original Action can be posted both as its
+            // selected proof and as a derived wording row. Nothing other than
+            // that local display may differ, and no authored frame is erased.
+            if (previous.length !== frames.length ||
+                !frames.every((frame, i) => selectedActionOrigin(frame) === selectedActionOrigin(previous[i])) ||
+                !equalSynsemMeaning({ ...selected.synsem, valence: { ...selected.synsem.valence, instructions: undefined } },
+                  { ...sign.synsem, valence: { ...valence, instructions: undefined } })) return;
+            if (!selected.synsem.valence.instructions?.length) continue;
+            if (!valence.instructions?.length) { selected = sign; continue; }
+            return;
+          }
+        }
+        if (!selected || selected.score < sign.score) { selected = sign; connector = marker; }
+      }
+      if (!selected) return;
+      for (const frame of selected.synsem.valence.instructionActions!) expected.push(frame);
+      operands.push(selected);
+      if (connector) marks.push(connector);
+      at = connector?.span.end ?? selected.span.end;
     }
-    return selected;
+    const original = operands.slice();
+    const result = joinIndependentOperands(operands, (left, i, right) => attach(left, marks[i - 1], right));
+    if (!result || result.warnings?.length || result.synsem.head.dose || result.synsem.head.method ||
+        result.synsem.head.schedule || result.synsem.cont.utterance ||
+        !selectedDirectiveClosure(result).closed || !retains(result.synsem.valence.instructionActions, expected)) return;
+    const edges = result.synsem.valence.instructionCoordinations ?? [];
+    for (let i = 0; i < marks.length; i++) {
+      const left = original[i].synsem.valence.instructionActions!, right = original[i + 1].synsem.valence.instructionActions!;
+      const range = marks[i].synsem.cont.coordinationMarker?.sourceRange;
+      if (!edges.some(edge => edge.coordination === "conjunction" && !edge.implicit &&
+          equalStructuredValues(edge.sourceRange, range) && selectedActionDescendsFrom(edge.left, left[left.length - 1]) &&
+          selectedActionDescendsFrom(edge.right, right[0]))) return;
+    }
+    return result;
   };
   for (let i = 0; i <= cuts.length; i++) {
     const edge = cuts[i], stop = edge?.span.start ?? end;
     const part = local(start, stop);
     if (!part) return;
     const frames = part.synsem.valence.instructionActions!;
-    if (!frames.every(frame => frame.force === AdviceForce.Warning ||
-        !!frame.polarity && frame.polarity === AdvicePolarity.Negate)) return;
+    if (!frames.every(independent)) return;
     for (const frame of frames) actions.push(frame);
     parts.push(part);
     if (edge) start = edge.span.end;
   }
   if (parts.length < 2 || actions[0].polarity !== AdvicePolarity.Negate ||
-      !actions.some(selectedBoundedAvoidanceNominal)) return;
-  const result = joinIndependentOperands(parts, (left, i, right) => {
-    const marked = registeredNativeDaughter(UNIFY_ADJACENT, context, cuts[i - 1], right);
-    return marked && registeredNativeDaughter(UNIFY_ADJACENT, context, left, marked);
-  });
+      !actions.some(selectedBoundedAvoidanceNominal) && !(parts[0].synsem.valence.instructionWithholding?.length &&
+        parts.slice(1).some(part => part.synsem.valence.instructionWithholding?.length && part.synsem.valence.instructionCoordinations?.length))) return;
+  const original = parts.slice();
+  const result = joinIndependentOperands(parts, (left, i, right) => attach(left, cuts[i - 1], right));
   const root = terminal && result ? registeredNativeDaughter(UTTERANCE_RULE, context, result, terminal) : result;
   const program = root?.synsem.cont.utterance;
   const member = program?.members.length === 1 && !program.pending && !program.links.length && !program.adjuncts?.length
@@ -24271,10 +24328,28 @@ function groundedIndependentWarnings(context: HpsgClauseContext, starts: Lexical
       root.consumedTokenIndices.length !== context.limit || root.warnings?.length ||
       program && !member || member?.head.dose || member?.head.method || member?.head.schedule ||
       root.synsem.head.dose || root.synsem.head.method || root.synsem.head.schedule ||
-      !selectedDirectiveClosure(root).closed || actual?.length !== actions.length ||
-      !actual.every((frame, i) => selectedActionDescendsFrom(frame, actions[i]) &&
-        frame.polarity === actions[i].polarity && frame.force === actions[i].force &&
-        frame.modality === actions[i].modality && equalStructuredValues(frame.args, actions[i].args))) return;
+      !selectedDirectiveClosure(root).closed || !retains(actual, actions)) return;
+  const selected = member ?? root.synsem;
+  for (let i = 0; i < original.length; i++) {
+    const source = original[i].synsem;
+    for (const edge of source.valence.instructionCoordinations ?? []) {
+      if (!selected.valence.instructionCoordinations?.some(current => current.coordination === edge.coordination &&
+          current.implicit === edge.implicit && equalStructuredValues(current.sourceRange, edge.sourceRange) &&
+          selectedActionDescendsFrom(current.left, edge.left) && selectedActionDescendsFrom(current.right, edge.right))) return;
+    }
+    for (const target of source.valence.instructionWithholding ?? []) {
+      if (!selected.valence.instructionWithholding?.some(current =>
+          selectedActionDescendsFrom(current.frame, target.frame) && equalStructuredValues(current.target, target.target))) return;
+    }
+    const marker = cuts[i]?.synsem.cont.instructionRelationMarkers?.[0];
+    if (marker && !marker.implicit) {
+      const before = source.valence.instructionActions!, after = original[i + 1].synsem.valence.instructionActions!;
+      if (!selected.cont.instructionRelations?.some(edge => edge.kind === marker.kind && !edge.implicit &&
+          equalStructuredValues(edge.sourceRange, marker.sourceRange) && edge.from.action && edge.to.action &&
+          selectedActionDescendsFrom(edge.from.action, before[before.length - 1]) &&
+          selectedActionDescendsFrom(edge.to.action, after[0]))) return;
+    }
+  }
   return root;
 }
 
