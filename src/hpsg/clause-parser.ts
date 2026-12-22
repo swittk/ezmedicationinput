@@ -18046,6 +18046,17 @@ type LocalAlternativeReceipt = {
   readonly scope: NonNullable<HpsgSynsem["valence"]["instructionConditionAntecedents"]>[number];
 };
 
+/** The lexical introducer and selected quantity first form a single
+ * registered Amount operand; only its own Method may then receive it. */
+function witnessedIntroducedAmount(context: HpsgClauseContext, method: HpsgSign,
+  marker: HpsgSign, amount: HpsgSign, owner: AdviceFrame) {
+  if (marker.type !== "connector-sign" || method.span.end !== marker.span.start ||
+      marker.span.end !== amount.span.start || selectedAmountGovernor(amount) !== owner) return;
+  const introduced = registeredNativeDaughter(UNIFY_ADJACENT, context, marker, amount);
+  if (!introduced || introduced.synsem.head.dose?.actionBinding !== amount.synsem.head.dose?.actionBinding) return;
+  return witnessedSentenceAmount(context, method, introduced, owner, false);
+}
+
 function groundedSentenceRegion(
   context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number,
   proveSplitHead: boolean | IndependentSentenceTrial, requireIndependentSupport: boolean,
@@ -18171,10 +18182,8 @@ function groundedSentenceRegion(
       markedAmount: for (const { sign: marker } of starts[method.span.end] ?? []) {
         if (!marker || marker.type !== "connector-sign" || marker.span.end >= end) continue;
         for (const { sign: amount } of starts[marker.span.end] ?? []) {
-          if (!amount || amount.span.end > end || selectedAmountGovernor(amount) !== owner) continue;
-          const introduced = registeredNativeDaughter(UNIFY_ADJACENT, context, marker, amount);
-          if (!introduced || introduced.synsem.head.dose?.actionBinding !== amount.synsem.head.dose?.actionBinding) continue;
-          const measured = witnessedSentenceAmount(context, method, introduced, owner, false);
+          if (!amount || amount.span.end > end) continue;
+          const measured = witnessedIntroducedAmount(context, method, marker, amount, owner);
           if (!measured) continue;
           locallyMeasured = measured;
           anchored = true;
@@ -23194,30 +23203,70 @@ function groundedMeasuredApplicationCare(context: HpsgClauseContext, starts: Lex
   const end = terminal?.span.start ?? context.limit;
   if (!starts[0]?.some(({ sign }) => sign?.type === "instruction-sign" &&
       sign.synsem.valence.instructionActions?.[0]?.predicate.semanticClass === "cleanse")) return;
-  const marks: HpsgSign[] = [];
+  const topical = (sign: HpsgSign) => sign.type === "method-sign" &&
+    !!sign.synsem.head.method?.applicationVerb && sign.synsem.head.method.headClass === "administration";
+  const aftercare = (sign: HpsgSign) => sign.type === "method-sign" && !!sign.synsem.head.method?.procedureHead &&
+    sign.synsem.valence.instructionActions?.[0]?.predicate.semanticClass === "cleanse";
+  let before: HpsgSign | undefined, after: HpsgSign | undefined;
   for (let at = 1; at < end; at++) {
     const mark = sole(starts[at], candidate => terminalDelimiter(candidate) &&
       candidate.span.end < end && isSentenceBoundaryChar(context.state.input, candidate.tokens[0].sourceStart));
-    if (mark) marks.push(mark);
+    if (!mark) continue;
+    if (starts[mark.span.end]?.some(({ sign }) => sign && topical(sign))) {
+      if (before || after) return;
+      before = mark;
+    } else if (before && starts[mark.span.end]?.some(({ sign }) => sign && aftercare(sign))) {
+      if (after) return;
+      after = mark;
+    }
   }
-  if (marks.length !== 2) return;
-  const [before, after] = marks, start = before.span.end;
+  if (!before || !after) return;
+  const start = before.span.end;
   const A = (l: HpsgSign, r: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, l, r);
   const U = (l: HpsgSign, r: HpsgSign) => registeredNativeDaughter(UTTERANCE_RULE, context, l, r);
-  const method = sole(starts[start], sign => sign.type === "method-sign" &&
-    !!sign.synsem.head.method?.applicationVerb && sign.synsem.head.method.headClass === "administration");
+  const method = sole(starts[start], topical);
   const owner = method?.synsem.valence.instructionActions?.[0];
   if (!method || !owner || owner.polarity || owner.modality) return;
   const origin = selectedActionOrigin(owner);
   const amount = sole(starts[method.span.end], candidate => candidate.type === "dose-sign" &&
     selectedAmountGovernor(candidate) === origin);
-  const body = amount && witnessedSentenceAmount(context, method, amount, origin, false);
+  let body = amount && witnessedSentenceAmount(context, method, amount, origin, false);
+  if (!body) {
+    for (const { sign: intro } of starts[method.span.end] ?? []) {
+      if (!intro || intro.type !== "connector-sign" || intro.span.end >= after.span.start) continue;
+      for (const { sign: dose } of starts[intro.span.end] ?? []) {
+        if (!dose || dose.type !== "dose-sign" || dose.span.end > after.span.start) continue;
+        const licensed = witnessedIntroducedAmount(context, method, intro, dose, origin);
+        if (!licensed) continue;
+        if (body && !equalSynsemMeaning(body.synsem, licensed.synsem)) return;
+        body = licensed;
+      }
+    }
+  }
   const originalSite = owner.args.find(arg => arg.role === AdviceArgumentRole.Site)?.span;
-  const site = body && originalSite && sole(starts[body.span.end], candidate => candidate.type === "site-sign" &&
-    !!candidate.synsem.valence.site && !candidate.synsem.valence.site.coordination &&
-    candidate.tokens[candidate.tokens.length - 1].sourceEnd === originalSite.end);
-  const locatedStanding = body && site && A(body, site);
-  const standing = locatedStanding && completeLocalSchedule(context, starts, locatedStanding, after.span.start);
+  if (!body) return;
+  let standing: HpsgSign | undefined;
+  for (let at = body.span.end; at < after.span.start; at++) {
+    const site = sole(starts[at], candidate => candidate.type === "site-sign" &&
+      !!candidate.synsem.valence.site && !candidate.synsem.valence.site.coordination &&
+      (!originalSite || candidate.tokens[candidate.tokens.length - 1].sourceEnd === originalSite.end));
+    if (!site || site.span.end > after.span.start) continue;
+    const separateCadence = at !== body.span.end && sole(starts[body.span.end], sign =>
+      sign.type === "schedule-sign" && sign.span.end === at &&
+      !!sign.synsem.head.schedule?.frequency && !!sign.synsem.valence.temporal?.independentCadence);
+    const timing = at === body.span.end ? body : separateCadence ? A(body, separateCadence) : undefined;
+    const located = timing && A(timing, site);
+    const product = located && completeLocalSchedule(context, starts, located, after.span.start);
+    const target = product?.synsem.valence.site;
+    const selectedSite = site.synsem.valence.site!;
+    if (!product?.synsem.head.schedule?.frequency || !target ||
+        (target.actionOwner ? !selectedActionDescendsFrom(target.actionOwner, owner) :
+          !target.range || !selectedSite.range || target.range.start !== selectedSite.range.start ||
+          target.range.end !== selectedSite.range.end || target.text !== selectedSite.text ||
+          !equalStructuredValues(target.coding, selectedSite.coding))) continue;
+    if (standing && !equalSynsemMeaning(standing.synsem, product.synsem)) return;
+    standing = product;
+  }
   const binding = standing?.synsem.head.dose?.actionBinding;
   const measured = binding?.administration ?? binding?.frame;
   if (!standing || standing.span.start !== start || standing.span.end !== after.span.start || !standing.synsem.head.schedule?.frequency ||
@@ -23227,8 +23276,8 @@ function groundedMeasuredApplicationCare(context: HpsgClauseContext, starts: Lex
   const prep: AdviceFrame[] = [];
   let prefix: HpsgSign | undefined;
   for (let at = 0; at < before.span.start;) {
-    const link = at && sole(starts[at], sign => sign.type === "connector-sign" &&
-      (sign.synsem.cont.instructionRelationMarkers?.[0]?.kind === AdviceRelation.Then ||
+    const link = at && (selectedProcedureLink(starts, at, before.span.start) ??
+      sole(starts[at], sign => sign.type === "connector-sign" &&
         sign.synsem.cont.coordinationMarker?.coordination === "conjunction" && !sign.synsem.cont.coordinationMarker.implicit));
     if (link) at = link.span.end;
     const procedure = (sign: HpsgSign) => sign.type === "instruction-sign" &&
@@ -29415,8 +29464,22 @@ function selectedProcedureMedication(context: HpsgClauseContext, starts: Lexical
   measured: HpsgSign, owner: AdviceFrame, end: number) {
   let body = measured;
   if (selectedActionSiteRelation(owner) || owner.args.some(argument => argument.role === AdviceArgumentRole.Site)) {
-    const site = sole(starts[measured.span.end], s => s.type === "site-sign" && !!s.synsem.valence.site &&
+    let site = sole(starts[measured.span.end], s => s.type === "site-sign" && !!s.synsem.valence.site &&
       owner.args.some(argument => boundProcedureSiteArgument(argument, s.synsem.valence.site!)));
+    if (!site) {
+      for (const { sign: nominal } of starts[measured.span.end] ?? []) {
+        if (nominal?.synsem.cont.eventSyntax?.kind !== "modifier" ||
+            !nominal.synsem.cont.eventSyntax.article) continue;
+        const unique = visitLocalProcedureSite(context, starts, nominal, end, candidate => {
+          const selected = candidate.synsem.valence.site;
+          if (!selected || !owner.args.some(argument => boundProcedureSiteArgument(argument, selected))) return true;
+          if (site && !equalSynsemMeaning(site.synsem, candidate.synsem)) return false;
+          site = candidate;
+          return true;
+        });
+        if (!unique) return;
+      }
+    }
     const located = site && registeredNativeDaughter(UNIFY_ADJACENT, context, measured, site);
     if (!located || !located.synsem.valence.site) return;
     body = located;
