@@ -6051,8 +6051,10 @@ function signedExplicitPeer(sign: HpsgSign, context: HpsgClauseContext | undefin
       frame.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd || !selectedDirectiveClosure(sign).closed) return;
   const owned = scalarSourceOwned(sign);
   if (owned === undefined) return;
-  return signedAlternativeScope(scalar ?? scalarConstraint(sign.type, signTraits(sign), false, false,
+  const selected = signedAlternativeScope(scalar ?? scalarConstraint(sign.type, signTraits(sign), false, false,
     false, false, cont.clauseKind, 1, owned, false, sign.tokens.length, false), "explicit-peer");
+  return operator === "conjunction" && selectedBoundedAvoidanceNominal(frame)
+    ? ownedAvoidanceWarning(selected, frame.span) : selected;
 }
 
 function signedAlternativePeer(value: ScalarUnificationConstraint): boolean {
@@ -6119,7 +6121,10 @@ function composeSignedAlternative(a: IndependentActionInput, b: IndependentActio
   // An affirmative peer ends the negative group. An explicit negative
   // peer starts its own scope, but its original Action still receives the
   // next selected coordinator in the now complete signed group.
-  if (positivePeer) return retainIndependentAdvice(coordinated, true);
+  if (positivePeer) {
+    const advice = retainIndependentAdvice(coordinated, true);
+    return b.closedAvoidanceWarning ? ownedAvoidanceWarning(advice, b.closedAvoidanceWarning) : advice;
+  }
   // The selected measured peer is a conjunct just like an unmeasured peer.
   // The completed coordination can receive the next original coordinator.
   const signed = signedAlternativeScope(withSignedRoute(coordinated, b.signedRouteCode), "closed-action");
@@ -6767,8 +6772,8 @@ function scheduledWithAdvice(result: ScalarUnificationConstraint,
   return { ...result, scheduledWithAdvice: role, key, countFreeKey: key };
 }
 
-function closedPositiveAdvice(value: ScalarConstraintFields): boolean {
-  return !!value.independentAdvice && !value.scopeOwner && !value.directiveScope && !value.signedNegative &&
+function closedPositiveAdvice(value: ScalarConstraintFields, locallyOwned = false): boolean {
+  return !!value.independentAdvice && (locallyOwned || !value.scopeOwner) && !value.directiveScope && !value.signedNegative &&
     !value.preparationBinding && !value.schedule && !value.prn && !value.cycle &&
     value.pendingEnd === undefined && value.pendingStart === undefined && !(value.traits & SIGN_TRAIT_BITS.dose);
 }
@@ -6789,14 +6794,17 @@ function measuredActionWithIndependentAdvice(a: IndependentActionInput, b: Indep
       !!(b.traits & SIGN_TRAIT_BITS.site) && !(b.traits & SIGN_TRAIT_BITS.dose) &&
       (b.type === "head-complement-phrase" && b.scopeCoordination === "target" && !!(b.traits & SIGN_TRAIT_BITS["administration-head"]) ||
         b.selectedProcedureSite === "closed" && b.siteBoundary && !b.siteBoundary.nonfinite && b.pendingProcedureAdjunctEnd === undefined);
-    const localWarning = b.members === 1 && b.closedAvoidanceWarning && b.directiveCoordination === "ancillary" &&
-      closedPositiveAdvice(b);
+    // A terminal bounded warning is still local when its original AND
+    // leaves a previous signed Action closed within the same daughter.
+    const localWarning = b.closedAvoidanceWarning &&
+      (b.members === 1 && b.directiveCoordination === "ancillary" && closedPositiveAdvice(b) ||
+        b.directiveCoordination === "coordinated" && closedPositiveAdvice(b, true));
     if (!site && !localWarning && b.measuredProcedureStep !== "operand") return;
     const schema = selectSchema(a.traits, b.traits, undefined, undefined, false);
     if (schema?.construction.kind !== "procedure-sequence" || schema.construction.operation !== "unify") return;
     const traits = site ? a.traits | SIGN_TRAIT_BITS.site | SIGN_TRAIT_BITS.complement : a.traits;
     return measuredProcedureStep(scalarConstraint(schema, traits, a.route, a.schedule, false, false,
-      a.clause, a.members + 1, a.owned + b.owned, true, a.sourceWidth + b.sourceWidth, false), site ? "site" : "activity");
+      a.clause, a.members + b.members, a.owned + b.owned, true, a.sourceWidth + b.sourceWidth, false), site ? "site" : "activity");
   }
   if (independentMeasuredRecipient(a) && a.measuredSupportVolume && a.schedule && !a.prn && !a.cycle && !a.signedNegative &&
       b.kind === "scalar-unification" && b.measuredProcedureStep === "operand" && b.selectedTransferDestination) {
