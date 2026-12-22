@@ -668,6 +668,28 @@ interface Administration {
   prn?: HpsgSign;
 }
 
+/** Punctuation and an overt conjunction can link the same measured
+ * weekday list. A final remaining-day reference needs every named Day
+ * as its antecedent. Otherwise require an explicit Calendar governor
+ * on each Amount, leaving bare Day attachment to the ordinary chart. */
+function measuredWeekdayList(starts: Daughters, members: Administration[]): boolean {
+  const last = members[members.length - 1];
+  const remainder = last.time?.synsem.head.schedule?.timingReference === "previous-weekday-complement";
+  return members.every((m, i) => {
+    if (i && m.link !== "coordination" && !(m.link === "adjacent" && m.marker?.synsem.cont.coordinationMarker?.implicit))
+      return false;
+    const time = m.time;
+    if (!time || m.prn || m.groupBound || openArgument(m) || m.owner?.polarity || m.owner?.modality ||
+        !m.daughters.some(d => d.synsem.head.dose?.unit) ||
+        m.daughters.some(d => d.synsem.head.schedule && d !== time)) return false;
+    if (remainder && m === last) return true;
+    return !!time.synsem.head.schedule?.dayOfWeek?.length && (remainder ||
+      m.daughters.some(d => d.type === "connector-sign" && d.span.end === time.span.start &&
+        starts[d.span.start]?.some(row => row.sign?.span.end === time.span.start &&
+          isCalendarGovernor(row.sign.synsem.cont.eventSyntax))));
+  });
+}
+
 function openArgument(m?: Administration) {
   return !!(m?.openSite || m?.accompaniment);
 }
@@ -1494,9 +1516,15 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
     }
     return false;
   }
+  // A remaining-day nominal can precede the Method of the next dose.
+  // It cannot extend the named Days that supply its antecedent.
+  function frontedRemainder(sign: HpsgSign | undefined): boolean {
+    return !!unify && !inputs && sign?.synsem.head.schedule?.timingReference === "previous-weekday-complement" &&
+      !!starts[sign.span.end]?.some(row => row.sign?.synsem.head.method);
+  }
   function opensMember(start: number): boolean {
-    return !!starts[start]?.some(d => d.sign?.synsem.head.method || d.sign?.synsem.head.dose?.unit) ||
-      !!unify && !inputs && !!siteMeasureEntrance(starts, start);
+    return !!starts[start]?.some(({ sign }) => sign?.synsem.head.method || sign?.synsem.head.dose?.unit ||
+      frontedRemainder(sign)) || !!unify && !inputs && !!siteMeasureEntrance(starts, start);
   }
   for (;;) {
     const member: Administration = { start: at, end: at, marker, link: relation, daughters: [] };
@@ -1643,6 +1671,7 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
       }
       if (relation === "independent" && dose && member.owner && (time || cadence) &&
           actual && row.length === 1 && unboundNumeral(actual, limit)) break;
+      if (days && dose && !time && frontedRemainder(actual)) break;
       if (time && dose && site && member.owner && preposedTime(at)) break;
       if (time && (dose || (inputs || time.type === "event-coordination-phrase") && site && member.owner) &&
           (actual?.synsem.head.method || actual?.synsem.head.dose?.unit)) break;
@@ -1783,8 +1812,11 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
         } else if (sched.dayOfWeek) {
           if (days) return;
           days = true;
-        } else if (dose && !days && !time && !member.owner && marker && relation === "coordination" && members.length && calendar &&
-            sched.timingReference === "previous-weekday-complement") {
+        } else if (sched.timingReference === "previous-weekday-complement" && !days && !time && members.length &&
+            (dose && !member.owner && marker && relation === "coordination" && calendar ||
+              unify && !inputs && (relation === "adjacent" || relation === "coordination") &&
+              members[members.length - 1].time?.synsem.head.schedule?.dayOfWeek?.length &&
+              (dose || !member.daughters.length && frontedRemainder(actual)))) {
           days = true;
           time = actual;
         } else if (activity && time && !cadence && member.owner && dose &&
@@ -2322,12 +2354,16 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
   if (competingChoices && (!sharedAmount || begin || !atClauseEnd(starts, at, limit) &&
       !(finalCourse && atClauseEnd(starts, finalCourse.span.end, limit)))) return;
   const openAttachments = sharedAmount || !!finalCourse;
+  const sourceClosed = atClauseEnd(starts, at, limit);
+  const weekdayList = (partition || relation === "adjacent") && unify && !begin &&
+    !openAttachments && sourceClosed && measuredWeekdayList(starts, members);
+  if (weekdayList) mixed = partition = false;
   // Coordinating a Calendar calls for the actual governing Event on
   // each parallel list, including the ones with just one Day. A free
   // marker is still available to the agenda if the head cannot close.
   const sharedCalendar = relation === "alternative" && !mixed && members.some(m => m.antecedent &&
     m.time?.synsem.head.schedule?.dayOfWeek);
-  if (groupedCalendar || unify && !begin && (openAttachments || sharedCalendar || elided && at < limit &&
+  if (groupedCalendar || unify && !begin && (weekdayList || openAttachments || sharedCalendar || elided && at < limit &&
       closedCourseDurationAt(context, starts, at)?.span.end === limit)) for (const { daughters } of members) {
     for (let i = 1; i < daughters.length; i++) {
       const list = daughters[i], intro = daughters[i - 1];
@@ -2366,7 +2402,6 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
   // the two facing members. No argument, modifier or choice can cross
   // it. The native rule can therefore join independent intervals in
   // source order without repeatedly materializing the whole prefix.
-  const sourceClosed = atClauseEnd(starts, at, limit);
   const independent = !!unify && relation === "independent" && !begin && !mixed &&
     !openAttachments &&
     members.every((m, i) => m.owner && !m.owner.polarity && !m.owner.modality &&
