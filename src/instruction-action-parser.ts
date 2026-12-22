@@ -10934,19 +10934,25 @@ export function instructionActionLexicalCandidates(
       const competingHead = nextHead && nextHead.actionStart > actionStart && !governedAbility &&
         !localTime && !quantifiedActivityOwnsHead && governedList?.role !== AdviceArgumentRole.Substance;
       let materialModifier = false;
+      const withMaterialStart = accompanimentRelationStart !== undefined &&
+        actionArgumentRelation(key(parts[accompanimentRelationStart])) === AdviceRelation.With
+        ? accompanimentRelationStart + 1 : undefined;
+      const selectedMediumStart = mediumStart ?? withMaterialStart;
       if (competingHead && !nextHead.prefix && nextHead.match.definition.materialModifier &&
-          mediumStart !== undefined) {
+          selectedMediumStart !== undefined) {
         const order = getInstructionActionLocaleAdapter(inferMedicationLocale(parts[index].original)).materialQualifier;
         const after = order?.position === "after";
         const first = after ? index - 1 : index;
         const last = after ? nextHead.argumentStart : nextHead.argumentStart + 1;
-        if (order && first >= mediumStart && last <= end && (!after || parts[first].sourceEnd === parts[index].sourceStart)) {
-          if (first === mediumStart) {
+        if (order && first >= selectedMediumStart && last <= end && (!after || parts[first].sourceEnd === parts[index].sourceStart)) {
+          if (first === selectedMediumStart) {
             const noun = parts[after ? first : nextHead.argumentStart];
             const nominal = directNominalArgument(key(noun), noun.original, options) ??
               resolveAdviceNominalArgument(key(noun), noun.original);
-            materialModifier = nominal?.role === AdviceArgumentRole.Substance || nativeDeclaredMaterial(nominal);
-          } else if (coordinationConnectorKind(key(parts[first - 1])) === "disjunction") {
+            materialModifier = mediumStart === undefined
+              ? !!modifiedMaterial(parts, first, last, sourceText, options)
+              : nominal?.role === AdviceArgumentRole.Substance || nativeDeclaredMaterial(nominal);
+          } else if (mediumStart !== undefined && coordinationConnectorKind(key(parts[first - 1])) === "disjunction") {
             materialModifier = coordinatedTypedArgumentFromParts(parts, mediumStart, last, sourceText, options)
               ?.role === AdviceArgumentRole.Substance;
           }
@@ -11651,6 +11657,24 @@ export function instructionActionLexicalCandidates(
             (route === end || cadenceBoundaryNominalAt({ tokens: parts, options, limit: end }, route))) {
           end = primaryAmount.end;
           break;
+        }
+      }
+      // A complete selected Material and a matching explicit Route are
+      // different local arguments. The route reader owns its exact source;
+      // a declared whole Material still licenses its own full nominal.
+      if (undosed && definition.procedural && accompanimentRelationStart !== undefined &&
+          actionArgumentRelation(key(parts[accompanimentRelationStart])) === AdviceRelation.With &&
+          !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate) {
+        const hint = definition.methodRouteOverride ?? definition.verbRouteHint;
+        const materialStart = accompanimentRelationStart + 1;
+        if (hint && index > materialStart && (hasRouteMeaning(parts[index]) || options?.routeMap?.[key(parts[index])])) {
+          const route = routeEndAt?.(index, false, hint);
+          if (route === end && registeredArgumentEnd(parts, materialStart, end, sourceText, options) <= index) {
+            const nominal = completeConcept(materialStart, index);
+            const qualified = nominal?.role === AdviceArgumentRole.Substance || nominal?.role === AdviceArgumentRole.Material ||
+              modifiedMaterial(parts, materialStart, index, sourceText, options);
+            if (qualified) { end = index; break; }
+          }
         }
       }
       const required = directRoute && definition.argumentParserConfig?.implicitMatchedConcept !== "medication-administration"
