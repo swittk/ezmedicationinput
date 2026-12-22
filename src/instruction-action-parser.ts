@@ -12074,29 +12074,44 @@ export function instructionActionLexicalCandidates(
       directObjectCoordinations?: HpsgInstructionDirective["directObjectCoordinations"];
     }> = governedNominal && governedNominal.frame.span.end > built.frame.span.end
       ? [built, governedNominal] : [built];
-    // A selected Activity nominal can be the same literal Amount as an
-    // explicitly located and independently recurring medication. Offer
-    // the earlier Action's already selected local arguments to the
-    // original Before construction; retain the longer Activity reading.
+    // A lexical reference can also be the numeric head of an already
+    // selected local cadence (and its own Site). Offer the same preceding
+    // Action's exact local arguments to the registered Before/After Event
+    // without preferring it to the longer authored Activity here.
     if (!wholeNominal && !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate &&
-        definition.procedural && definition.argumentParser === "site-relation") {
+        definition.procedural && !primaryAmount?.unit) {
       const args = built.frame.args, reference = args[args.length - 1];
-      if (reference?.role === AdviceArgumentRole.Activity && reference.relation === AdviceRelation.Before && reference.span) {
+      if ((reference?.role === AdviceArgumentRole.Activity || reference?.role === AdviceArgumentRole.Time) &&
+          (reference.relation === AdviceRelation.Before || reference.relation === AdviceRelation.After) &&
+          reference.span && !reference.quantity && !isClockTimeArgument(reference)) {
         const at = partIndexForAbsoluteSourceStart(parts, reference.span.start, 0);
         const target = at === undefined ? undefined : medicationAmountAt({ tokens: parts, options, limit: end }, at);
-        if (at !== undefined && at > argumentStart + 1 && target?.unit && target.end + 1 < parts.length &&
-            (parts[target.end - 1].sourceEnd === reference.span.end || parts[target.end].sourceEnd === reference.span.end) &&
-            getPrimarySiteMeaningCandidate(parts[target.end])) {
-          const cadence = cadenceBoundaryNominalAt({ tokens: parts, options }, target.end + 1);
-          if (cadence?.schedule.frequency && cadence.schedule.period &&
-              (cadence.end === parts.length || sequenceConnectorEnd(parts, cadence.end) !== undefined) &&
-              !completeConcept(at, cadence.end)) {
+        if (at !== undefined && at > argumentStart && target?.unit &&
+            parts[target.end - 1].sourceEnd <= reference.span.end) {
+          const first = target.end;
+          const directSite = getPrimarySiteMeaningCandidate(parts[first]);
+          const relation = actionArgumentRelation(key(parts[first]));
+          const location = relationHasSemanticClass(relation, "locative") ? first + 1 : first;
+          const candidatesAt = directSite ? [first + 1, cadenceBoundary, first] : [cadenceBoundary, first];
+          let eligible = false;
+          for (const scheduled of candidatesAt) {
+            if (scheduled === undefined || scheduled >= parts.length || scheduled < first ||
+                reference.span.end > parts[scheduled - 1].sourceEnd ||
+                scheduled !== first && !(scheduled === first + 1 && directSite) &&
+                !(scheduled > location && siteCodingAt(parts, location, scheduled, options))) continue;
+            const cadence = cadenceBoundaryNominalAt({ tokens: parts, options }, scheduled);
+            if (!cadence?.schedule.frequency || !cadence.schedule.period ||
+                cadence.end !== parts.length && sequenceConnectorEnd(parts, cadence.end) === undefined ||
+                completeConcept(at, cadence.end)) continue;
+            eligible = true;
+            break;
+          }
+          if (eligible) {
             const local = buildActionFrame(parts, start, at - 1, argumentStart, sourceText, 0, 0,
               options, prefix, undefined, undefined, elapsed, match, routeEndAt);
-            const left = local?.frame.args;
-            if (local && left?.[0]?.role === AdviceArgumentRole.Site && left.length + 1 === args.length &&
+            if (local && local.frame.args.length + 1 === args.length &&
                 local.frame.span.end === parts[at - 2].sourceEnd &&
-                left.every((argument, index) => equalStructuredValues(argument, args[index]))) candidates.push(local);
+                local.frame.args.every((argument, index) => equalStructuredValues(argument, args[index]))) candidates.push(local);
           }
         }
       }

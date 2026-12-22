@@ -1582,6 +1582,8 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly measuredNoteOwner?: TextRange;
   readonly requiredMeasuredNote?: { readonly amount: TextRange; readonly note: TextRange };
   readonly eventTail?: EventTail;
+  /** The complete nominal procedure’s original, locally selected Object. */
+  readonly closedProcedureObject?: TextRange;
   readonly nestedAdministration?: {
     readonly selectedManner?: true;
     readonly nominal?: TextRange;
@@ -3526,8 +3528,10 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       if (owned !== undefined) {
         const value = scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
           cont.clauseKind, 1, owned, true, sign.tokens.length, false);
-        const key = value.key + "|procedure-anchor";
-        return procedureAdjunctExtent({ ...value, localProcedureAnchor: true, key, countFreeKey: key },
+        const closedProcedureObject = !ownsPendingActivity && obj.span.end === end ? obj.span : undefined;
+        const key = value.key + "|procedure-anchor" + (closedProcedureObject
+          ? ":object:" + closedProcedureObject.start + ":" + closedProcedureObject.end : "");
+        return procedureAdjunctExtent({ ...value, localProcedureAnchor: true, closedProcedureObject, key, countFreeKey: key },
           ownsPendingActivity ? adjunct.span!.end : undefined);
       }
     }
@@ -11781,6 +11785,12 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
            // Before/After Event directly, without a Site or local cadence.
            a.kind === "scalar-unification" && a.procedureCadence === "owner" &&
              receivesTimedProcedureActivity(a) && openMeasuredEvent(b) &&
+             nested.source.start === context.tokens[_split].sourceStart ||
+           // An already saturated procedural Object can also govern an
+           // adjacent bare authored Amount with its own complete cadence.
+           a.kind === "scalar-unification" && a.members === 1 && a.localProcedureAnchor &&
+             a.closedProcedureObject?.end === context.tokens[_split - 1].sourceEnd &&
+             openMeasuredEvent(b) && !nested.actions && nested.schedule && !!nested.nominal &&
              nested.source.start === context.tokens[_split].sourceStart ||
            a.kind === "scalar-unification" && a.selectedProcedureSite === "closed" && !a.localTimeIdentity &&
              (a.pendingProcedureAdjunctEnd === undefined
