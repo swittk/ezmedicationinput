@@ -24,7 +24,7 @@ import { matchesCadenceArgument } from "../locale-realization";
 import { canonicalClauseHasAdministrationSemantics } from "../ir";
 import { equalStructuredValues } from "../stable-structure";
 import { authoredWarningOccurrence } from "../instruction-occurrence";
-import { hasAuthoredActionSequence } from "../instruction-graph";
+import { canRoundtripAuthoredActionSequence } from "../instruction-graph";
 import { resolveMedicationInstructionActionForMethod } from "../instruction-action-terminology";
 import { localizedInstructionConceptText } from "../instruction-concept-terminology";
 import { getDoseQuantityUnit, wordingIncludesLabel } from "../maps";
@@ -1864,7 +1864,7 @@ function hasForeignLinkedDirections(course: CanonicalCourse, options: FormatOpti
     // Do not let unchanged source replay hide the selected Action sequence
     // when the caller explicitly asks for parse-safe output in another locale.
     if (authored && authored !== requested && graph?.coverage?.complete &&
-        graph.sourceText === course.instruction && hasAuthoredActionSequence(graph)) return true;
+        graph.sourceText === course.instruction && canRoundtripAuthoredActionSequence(graph, requested, options)) return true;
   }
   return false;
 }

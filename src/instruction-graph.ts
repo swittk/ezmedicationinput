@@ -2068,6 +2068,23 @@ export function hasAuthoredActionSequence(
     (second === undefined || relation.toActionIndex === second)));
 }
 
+/** A linked procedure can replace exact source replay only when its
+ * rendered heads are registered. A prepared dose transferred to a distinct
+ * administration still needs the original measured construction. */
+export function canRoundtripAuthoredActionSequence(
+  graph: CanonicalInstructionGraph, locale: string, options?: ParseOptions
+): boolean {
+  const primary = graph.primaryOwnership, dose = primary?.dose;
+  if (dose?.preparation && primary?.administrationActionIndex !== undefined &&
+      primary.administrationActionIndex !== dose.actionIndex) return false;
+  if (!hasAuthoredActionSequence(graph)) return false;
+  for (const frame of graph.actions) {
+    const label = actionLabel(frame, locale, instructionActionDefinitionForRealization(frame), true);
+    if (resolveMedicationInstructionAction(label, options)?.code !== frame.predicate.lemma) return false;
+  }
+  return true;
+}
+
 function realizeAction(
   frame: AdviceFrame, locale: string, roundtripSafe = false,
   coverage?: ActionRealizationCoverage, clause?: CanonicalSigClause, useAdviceWording = true,

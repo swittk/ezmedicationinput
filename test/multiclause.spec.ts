@@ -1629,6 +1629,33 @@ describe("round 25: typed source owners survive independent clinical edits", () 
     expect(JSON.stringify(parsed)).toBe(parsedBefore);
   });
 
+  it("keeps an authored measured transfer when only the foreign action head is registered", () => {
+    const source = "Disperse 3 tablets in water, then swallow slowly with water";
+    const configured: ParseOptions = { ...options, instructionActionMap: {
+      disperse: { ...options.instructionActionMap!.disperse, localeAliases: { th: ["กระจาย"] } }
+    } };
+    const parsed = parseSig(source, configured);
+    const translated = { ...configured, locale: "th" as const };
+    const text = formatSig(parsed.meta.canonical.course!, "long", { ...translated, realizationMode: "roundtrip" });
+    expect(text).toBe(source);
+    // A localized registered word does not certify the measured preparation
+    // and its different consumer together. Normalized display is unaffected.
+    expect(formatSig(parsed.meta.canonical.course!, "long", { ...translated, realizationMode: "normalized" }))
+      .toContain("กระจาย");
+    const reparsed = parseSig(text, translated);
+    expect(reparsed.meta.leftoverText).toBeFalsy();
+    const [clause] = reparsed.meta.canonical.clauses;
+    expect(clause.dose).toMatchObject({ value: 3, unit: "tab" });
+    const graph = clause.instructionGraph!;
+    expect(graph.relations).toContainEqual(expect.objectContaining({
+      kind: AdviceRelation.Then, fromActionIndex: 0, toActionIndex: 1
+    }));
+    expect(graph.actions[1].args).toEqual(expect.arrayContaining([
+      expect.objectContaining({ role: AdviceArgumentRole.Manner, conceptId: "slowly" }),
+      expect.objectContaining({ role: AdviceArgumentRole.Substance, conceptId: "water" })
+    ]));
+  });
+
   it("retains an independent priming amount when the sole spanless dose definer is edited", () => {
     const source = "Prime with 2 sprays, then spray 1 spray into each nostril";
     const actions = parseInstructionActions(source);
