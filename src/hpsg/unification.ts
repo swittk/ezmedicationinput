@@ -3115,15 +3115,22 @@ function repeatWindow(target: HpsgSynsem, frame: AdviceFrame) {
   // A date list also has its own recurrence provenance.
   if (times && times.length > index && !(onset && times.length === index + 1 && schedule.calendarEvents?.length &&
       times[index].start === onset.start && times[index].end === onset.end)) return;
-  return { cadence, onset, duration, local, clocks, header, edge };
+  return { owner: frame, cadence, onset, duration, local, clocks, header, edge };
 }
 
 /** The selected interval between Repeat and its predicate belongs to
  * that action. Keep the original head as the predecessor in case an
  * explicit PRN administration supplies the measured antecedent. */
-function localRepeatTime(target: HpsgSynsem, frame: AdviceFrame, end: number,
-  sourceText: (start: number, end: number) => string, window = repeatWindow(target, frame)): AdviceFrame | undefined {
-  if (target.head.method || target.valence.site || target.valence.prn) return undefined;
+function localRepeatTime(target: HpsgSynsem, end: number,
+  sourceText: (start: number, end: number) => string, window?: ReturnType<typeof repeatWindow>): AdviceFrame | undefined {
+  const actions = target.valence.instructionActions;
+  const frame = actions?.length === 1 ? actions[0] : undefined;
+  if (!frame || target.head.method || target.valence.site || target.valence.prn) return undefined;
+  // The window can have been built on an independent Calendar daughter.
+  // It still nominates this exact selected Repeat, not a sibling or an
+  // earlier/later command with the same apparent recurrence.
+  if (window && window.owner !== frame) return undefined;
+  window ??= repeatWindow(target, frame);
   const schedule = target.head.schedule;
   const source = (range: TextRange) => sourceText(range.start, range.end);
   if (window && schedule) {
@@ -3148,8 +3155,7 @@ function localRepeatTime(target: HpsgSynsem, frame: AdviceFrame, end: number,
   if (frame.predicate.semanticClass !== "repeat" || frame.force !== AdviceForce.Sequence ||
       frame.polarity === AdvicePolarity.Negate || frame.args.length > 3 ||
       frame.args.length && frame.args[0].role !== AdviceArgumentRole.Object &&
-        frame.args[0].role !== AdviceArgumentRole.Amount || !schedule?.period || !schedule.periodUnit || !schedule.sourceRanges?.length ||
-      target.valence.instructionActions?.length !== 1 || target.valence.instructionActions[0] !== frame) return;
+        frame.args[0].role !== AdviceArgumentRole.Amount || !schedule?.period || !schedule.periodUnit || !schedule.sourceRanges?.length) return;
   const temporal = target.valence.temporal;
   const span = schedule.sourceRanges[0], nominal = frame.args[0], point = frame.args[1];
   const clock = temporal?.clocks?.length === 1 ? temporal.clocks[0] : undefined;
@@ -3252,7 +3258,7 @@ function indicatedRepeatCalendar(
       !(window?.clocks && key === "coordinationRanges" || window?.header && key === "periodHeader") &&
       key !== "recurrenceRanges" && key !== "independentFrequency" && key !== "independentCadence" &&
       key !== "countCadences" && key !== "dailyFrequencyDefault" && key !== "clocks" && key !== "durations")) return;
-  const completed = localRepeatTime(target, action, edge, context.sourceText, window);
+  const completed = localRepeatTime(target, edge, context.sourceText, window);
   if (!completed) return;
   const frame = selectedRepeatAmount(completed, sign, context, completed.args.find(isCadenceArgument)) ?? completed;
   const selected = publishSelectedActionOccurrences(target, target.head.method, [frame]);
@@ -3801,9 +3807,11 @@ export function scopeInstructionCondition(
   // a procedural action needs the calendar as its own Time.
   if (condition.frames.length === 1 && target.head.schedule && condition.frames[0].predicate.semanticClass === "repeat" &&
       condition.targetStart === condition.frames[0].span.start &&
+      target.valence.instructionActions?.length === 1 &&
+      target.valence.instructionActions[0] === condition.frames[0] &&
       !conditionTargetIsAdministration(target, condition.frames, condition.sourceEnd <= condition.targetStart)) {
     const start = Math.min(condition.sourceStart, condition.targetStart), text = condition.fullText;
-    selectedRepeat = localRepeatTime(target, condition.frames[0], condition.targetEnd,
+    selectedRepeat = localRepeatTime(target, condition.targetEnd,
       (from, to) => text.slice(from - start, to - start));
   }
   if (condition.frames.length === 1) {
@@ -5394,7 +5402,7 @@ function proceduralRepeatWindow(
   if (definition?.definesDose || definition?.definesDose !== false &&
       completeRepeatMeasure(nominal.span!, sign, context)) return;
   const completed = localRepeatTime({ ...target, head: { ...target.head, schedule } },
-    frame, window.edge, context.sourceText, window);
+    window.edge, context.sourceText, window);
   if (completed) return {
     target: publishSelectedActionOccurrences(target, target.head.method, [completed]),
     calendar: { ...calendar, head: { ...calendar.head, schedule: undefined },

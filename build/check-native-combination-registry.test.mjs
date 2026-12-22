@@ -361,8 +361,16 @@ test("Action lineage writers require their original declared owner source", () =
   const moved = "base = source; const result = preserveSelectedActionOrigin(base, next);";
   const changed = text.replace(healthy, moved)
     .replace("return preserveSelectedActionOrigin(base, next);", "return   preserveSelectedActionOrigin( base , next );");
+  const repeatPath = resolve("src/hpsg/unification.ts");
+  const repeatText = readFileSync(repeatPath, "utf8");
+  const repeatStart = repeatText.indexOf("function localRepeatTime(");
+  const repeatOwner = "const frame = actions?.length === 1 ? actions[0] : undefined;";
+  const repeatPosition = repeatText.indexOf(repeatOwner, repeatStart);
+  assert.ok(repeatStart >= 0 && repeatPosition > repeatStart, "the Repeat mutation needs its actual selected owner");
+  const repeatChanged = repeatText.slice(0, repeatPosition) + "const frame = window?.owner ?? actions?.[0];" +
+    repeatText.slice(repeatPosition + repeatOwner.length);
   const crossing = resolve("src/hpsg/__native_action_refinement_cross.ts");
-  const fixtures = new Map([[path, changed], [crossing, `
+  const fixtures = new Map([[path, changed], [repeatPath, repeatChanged], [crossing, `
     import type { AdviceFrame } from "../types";
     import { preserveSelectedActionOrigin } from "../action-origin";
     import { recordSelectedActionRefinement as escaped } from "../action-origin";
@@ -378,6 +386,8 @@ test("Action lineage writers require their original declared owner source", () =
   const violations = unregisteredNativeCombinationReferences(nativeCombinationAuditProgram(fixtures));
   assert.equal(violations.filter(value => /hpsg\/action-binding.ts.*unregistered Action refinement role\/source in selectedTimeAction/.test(value)).length, 1);
   assert.ok(violations.some(value => value.includes("Stale registered Action refinement role/source") && value.includes("selectedTimeAction")));
+  assert.equal(violations.filter(value => /hpsg\/unification.ts.*unregistered Action refinement role\/source in localRepeatTime/.test(value)).length, 2);
+  assert.ok(violations.some(value => value.includes("Stale registered Action refinement role/source") && value.includes("localRepeatTime")));
   const denialLines = new Set(violations.filter(value => value.includes("__native_action_refinement_cross.ts"))
     .map(value => Number(value.split(":")[1])));
   for (const line of [4, 5, 6, 7, 10, 12]) assert.ok(denialLines.has(line), String(line) + ": " + JSON.stringify(violations));
