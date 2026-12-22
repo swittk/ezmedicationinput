@@ -27385,9 +27385,9 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
   function retainedMeasuredPreparation(sign: HpsgSign) {
     const { head, valence, cont } = sign.synsem, dose = head.dose, binding = dose?.actionBinding;
     const frame = valence.instructionActions?.[0], owner = valence.instructionDirectives?.[0];
-    const medium = frame?.args[1];
-    if (dose?.attachmentClass !== "procedure" || !frame || binding?.preparation !== "theme" ||
-        binding.frame !== frame || binding.administration || binding.argument !== frame.args[0] || selectedPreparationArgument(frame) !== binding.argument ||
+    const medium = frame?.args[1], theme = frame?.args[0];
+    if (!frame || !binding || binding.frame !== frame || binding.administration ||
+        selectedPreparationArgument(frame) !== binding.argument ||
         !binding.argument.quantity?.unit || frame.predicate.semanticClass !== "prepare" ||
         valence.instructionActions?.length !== 1 || owner?.frame !== frame || valence.instructionDirectives?.length !== 1 ||
         owner.dependent || owner.complementRelation || owner.activityForm === "nonfinite" ||
@@ -27395,8 +27395,16 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
         head.method || head.schedule || head.route || valence.prn || valence.instructionCondition ||
         valence.instructionReferences?.length || cont.utterance || cont.condition || cont.guard || sign.warnings?.length ||
         frame.span.start !== sign.tokens[0].sourceStart || frame.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
-        !medium?.span || medium.relation !== AdviceRelation.With || !selectedMaterialNominal(medium) ||
-        !selectedDirectiveClosure(sign).closed) return false;
+        !medium?.span || !selectedMaterialNominal(medium) || !selectedDirectiveClosure(sign).closed) return false;
+    // A prepared tablet can publish its own Amount separately from its
+    // lexical Theme. Neither selects the following undosed procedure.
+    if (binding.preparation === "amount") return dose?.attachmentClass === "administration" &&
+      theme?.role === AdviceArgumentRole.Theme && binding.argument.span && theme.span &&
+      equalStructuredValues(theme.span, binding.argument.span) && frame.args.length === 3 &&
+      frame.args[2] === binding.argument && medium.relation === AdviceRelation.In &&
+      !medium.quantity && medium.span.start >= binding.argument.span.end && medium.span.end === frame.span.end;
+    if (dose?.attachmentClass !== "procedure" || binding.preparation !== "theme" ||
+        binding.argument !== theme || medium.relation !== AdviceRelation.With) return false;
     if (frame.args.length === 2 && medium.quantity && medium.span.end === frame.span.end)
       return !!cont.eventSelections?.some(e => e.owner === frame && e.representation === "instruction" &&
         e.arguments?.length === 1 && e.arguments[0] === medium);
@@ -27405,18 +27413,25 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
 
   function localSelectedProcedure(sign: HpsgSign, mark: HpsgSign | undefined, site: boolean) {
     const marker = mark?.synsem.cont.instructionRelationMarkers?.[0];
+    if (marker?.kind !== AdviceRelation.Then || marker.implicit || predicate) return false;
     const { head, valence, cont } = sign.synsem, frame = valence.instructionActions?.[0];
-    const owner = valence.instructionDirectives?.[0];
-    return marker?.kind === AdviceRelation.Then && !marker.implicit && !predicate && (!measured || retainedMeasuredPreparation(measured)) &&
-      !!frame && owner?.frame === frame &&
+    const owner = valence.instructionDirectives?.[0], object = frame?.args[0];
+    const measuredSupport = measured && retainedMeasuredPreparation(measured);
+    // A modifier's lexeme can instead be a finite imperative with its
+    // own authored Object after a true prepared Amount and explicit Then.
+    const separateThermalCommand = !site && measuredSupport && frame && frame.args.length === 1 &&
+      frameActionDefinition(frame, context.options)?.materialModifier &&
+      (object?.role === AdviceArgumentRole.Object || object?.role === AdviceArgumentRole.Theme) &&
+      object.span?.end === frame.span.end && !object.quantity && !object.relation;
+    return (!measured || measuredSupport) && !!frame && owner?.frame === frame &&
       valence.instructionDirectives?.length === 1 && !owner.dependent && !owner.complementRelation &&
       owner.activityForm !== "nonfinite" && !head.route && (!head.method ||
         head.method.headClass === "procedure" && selectedActionOwnsMethod(frame, head.method)) &&
       !valence.prn && !valence.instructionReferences?.length && !valence.instructionConditionAntecedents?.length &&
       !cont.utterance && !cont.condition && !cont.guard &&
-      frame.args.some(argument => site ? argument.role === AdviceArgumentRole.Site :
-        argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Material) &&
-      closedProcedure(context, sign) && selectedDirectiveClosure(sign).closed;
+      (separateThermalCommand || frame.args.some(argument => site ? argument.role === AdviceArgumentRole.Site :
+        argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Material)) &&
+      closedProcedure(context, sign, false, !!separateThermalCommand) && selectedDirectiveClosure(sign).closed;
   }
   while (from < limit) {
     let selected: HpsgSign | undefined, pendingManner = false;
@@ -27632,9 +27647,9 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
     // linker. Its terminal punctuation is a marker on that constituent,
     // not a new independent member of an Utterance.
     if (root.type === "procedure-sequence-phrase" && !root.synsem.cont.utterance &&
-        (!root.synsem.head.dose ? !root.synsem.head.method :
+        (!root.synsem.head.dose ? !root.synsem.head.method : root.synsem.head.dose.attachmentClass === "procedure" &&
           measured && retainedMeasuredPreparation(measured) &&
-            root.synsem.head.dose.actionBinding === measured.synsem.head.dose?.actionBinding) &&
+          root.synsem.head.dose.actionBinding === measured.synsem.head.dose?.actionBinding) &&
         !root.synsem.head.schedule)
       root = registeredNativeDaughter(UNIFY_ADJACENT, context, root, last);
     else root = registeredNativeDaughter(UTTERANCE_RULE, context, root, last);

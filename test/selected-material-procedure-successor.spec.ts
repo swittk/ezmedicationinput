@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { AdviceArgumentRole, type ParseOptions, importCanonicalCourse, nextDueDosesDetailed, parseSig, toFhirR5Dosages } from "../src";
+import { AdviceArgumentRole, type ParseOptions, formatSig, importCanonicalCourse, nextDueDosesDetailed, parseSig, toFhirR5Dosages } from "../src";
 
 const fresh = <T,>(value: T): T => structuredClone(value);
 const query = { from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 5 };
@@ -43,5 +43,37 @@ it.each([
       .some(action => action.predicate.lemma === "warm")).toBe(false);
     expect(rows.flatMap(row => row.amounts ?? [])).toEqual([]);
     expect(nextDueDosesDetailed(input, query)).toEqual([]);
+  }
+});
+
+const softerWater = { instructionConceptMap: {
+  "warm water": { role: AdviceArgumentRole.Substance, code: "ww", display: "soft water", i18n: { th: "น้ำเฉพาะ" } }
+} } satisfies ParseOptions;
+
+it.each([
+  ["Dissolve 1 tablet in warm water then warm the mixture.", "water", undefined],
+  ["ละลาย 1 เม็ดในน้ำแล้วอุ่นยา.", "water", undefined],
+  ["Dissolve 1 tablet in warm water then warm the mixture.", "ww", softerWater],
+] as const)("keeps one preparation Amount and the independent thermal action (%s, %s)", (source, conceptId, options) => {
+  const check = (input: Parameters<typeof importCanonicalCourse>[0]) => {
+    const rows = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+    const actions = rows.flatMap(row => row.syntax?.instructionGraph?.actions ?? []);
+    expect(actions.map(action => action.predicate.lemma)).toEqual(["dissolve", "warm"]);
+    expect(actions[0].args.find(arg => arg.role === AdviceArgumentRole.Substance))
+      .toMatchObject({ conceptId, relation: "in" });
+    expect(actions[1].args.some(arg => arg.role === AdviceArgumentRole.Amount)).toBe(false);
+    expect(rows.flatMap(row => row.syntax?.instructionGraph?.relations ?? []).map(edge => edge.kind)).toEqual(["then"]);
+    expect(rows.flatMap(row => row.amounts ?? []).map(({ quantity }) => ({ value: quantity.value, unit: quantity.unit }))).toEqual([{ value: 1, unit: "tab" }]);
+    expect(nextDueDosesDetailed(input, query)).toEqual([]);
+  };
+  for (const input of views(source, options)) {
+    check(input);
+    if (options) continue;
+    for (const locale of ["en", "th"] as const) {
+      const rendered = formatSig(input, "long", { locale, realizationMode: "normalized" });
+      const result = parseSig(rendered, { locale });
+      expect(result.meta.leftoverText).toBeFalsy();
+      check(result.meta.canonical.course!);
+    }
   }
 });
