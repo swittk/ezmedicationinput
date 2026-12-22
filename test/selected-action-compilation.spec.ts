@@ -3,7 +3,8 @@ import { selectedInstructionActions } from "../src/hpsg/instruction-relations";
 import { selectedUtteranceClauseSigns } from "../src/hpsg/utterance-model";
 import { HPSG_TYPE_SYSTEM, validateFeatureStructure, type HpsgFeatureNode } from "../src/hpsg/type-system";
 import { describe, expect, it } from "vitest";
-import { parseSig, formatSig, importCanonicalCourse, parseInstructionActions } from "../src/index";
+import { calculateTotalUnits, FhirPeriodUnit, parseSig, formatSig, importCanonicalCourse, nextDueDosesDetailed,
+  parseInstructionActions, toFhirR5Dosages } from "../src/index";
 import { parseClauseSign } from "../src/parser";
 import { parseInstructionActionProgram } from "../src/parser";
 import { buildInstructionGraph, realizeInstructionAction } from "../src/instruction-graph";
@@ -294,17 +295,37 @@ describe("selected complement mother ownership", () => {
 
   it("selects the complete independent head's manner while retaining the primary administration", () => {
     const source = "Take 1 tablet BID; swallow whole with a full glass of warm water";
-    const sign = parseClauseSign(source)!;
-    const swallow = sign.synsem.valence.instructionActions!.find(frame => frame.predicate.lemma === "swallow")!;
-    expect(sign.synsem.head.dose).toMatchObject({ value: 1, unit: "tab" });
-    expect(swallow.args.map(argument => argument.role)).toEqual([AdviceArgumentRole.Manner, AdviceArgumentRole.Object]);
-    expect(swallow.args[1]).toMatchObject({ text: "a full glass of warm water", relation: AdviceRelation.With });
-    expect(sign.synsem.valence.instructions?.some(row => row.frames?.some(frame =>
-      frame.args.length === 1 && frame.args[0].role === AdviceArgumentRole.Manner))).toBe(false);
-    expect(nodes(sign.fs).some(node => node.type === "instruction-complement-feature" && atom(node, "KIND") === "manner")).toBe(true);
-    expect(validateFeatureStructure(sign.fs, HPSG_TYPE_SYSTEM)).toEqual([]);
-    const primary = parseClauseSign("Rub gently")!;
-    expect(primary.synsem.valence.instructions).toContainEqual(expect.objectContaining({ text: "Rub gently" }));
+    const parsed = parseSig(source), r6 = structuredClone(parsed.fhirNext);
+    const query = {
+      from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 4,
+      frequencyDefaults: { byCode: { BID: ["08:00", "20:00"] }, byFrequency: { "freq:2/d": ["08:00", "20:00"] } }
+    };
+    for (const wire of [structuredClone(parsed.meta.canonical.course!), structuredClone(parsed.fhir),
+      r6, structuredClone(toFhirR5Dosages(r6))]) {
+      const course = importCanonicalCourse(wire);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      const measured = members.filter(member => member.amounts?.length);
+      expect(measured).toHaveLength(1);
+      expect(measured[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(measured[0].schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      const actions = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
+      expect(actions).toMatchObject([{
+        predicate: { lemma: "swallow" }, sourceText: "swallow whole with a full glass of warm water",
+        args: [{ role: AdviceArgumentRole.Manner, text: "whole" },
+          { role: AdviceArgumentRole.Object, text: "a full glass of warm water", relation: AdviceRelation.With }]
+      }]);
+      expect(actions[0].polarity).not.toBe(AdvicePolarity.Negate);
+      expect(nextDueDosesDetailed(wire, query).map(dose => [dose.time.slice(11, 16), dose.administration.amounts?.[0].quantity?.value]))
+        .toEqual([["08:00", 1], ["20:00", 1], ["08:00", 1], ["20:00", 1]]);
+      expect(calculateTotalUnits({ dosage: wire, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 4, unit: "tab" });
+      expect(formatSig(wire, "long", { locale: "en", realizationMode: "normalized" }))
+        .toContain("Swallow whole with a full glass of warm water.");
+      expect(course.instruction).toBe(source);
+    }
+    expect(parseInstructionActions("Rub gently")).toMatchObject([{
+      predicate: { lemma: "rub" }, args: [{ role: AdviceArgumentRole.Manner, text: "gently" }]
+    }]);
   });
 });
 
