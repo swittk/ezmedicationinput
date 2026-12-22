@@ -22229,30 +22229,34 @@ function bareActivityCommand(context: HpsgClauseContext, starts: LexicalBoundari
   return competing ? undefined : valid;
 }
 
-/** Keep a saturated lexical Activity on its own finite ancillary directive.
- * The same original marked unification has opposite orientations when the
- * measured member precedes or follows it; neither creates a dose. */
+/** The finite care source is the actual original Action, either a complete
+ * implicit lexical complement or a separately selected directional daughter. */
+function selectedFiniteCare(context: HpsgClauseContext, sign: HpsgSign): AdviceFrame | undefined {
+  const { head, valence, cont } = sign.synsem, frames = valence.instructionActions;
+  const frame = frames?.[0], directives = valence.instructionDirectives, directive = directives?.[0];
+  if (sign.type !== "instruction-sign" || sign.construction || !frame || frames?.length !== 1 ||
+      directives?.length !== 1 || directive?.frame !== frame || directive.dependent || directive.complementRelation ||
+      frame.span.start !== sign.tokens[0].sourceStart || frame.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
+      frame.force !== AdviceForce.Sequence || frame.polarity || frame.modality || sign.warnings?.length ||
+      head.method || head.dose || head.schedule || cont.guard || cont.condition || valence.prn || valence.instructionCondition ||
+      !selectedDirectiveClosure(sign).closed) return;
+  const definition = frameActionDefinition(frame, context.options);
+  if (!definition?.procedural || definition.primaryAdministrationHead) return;
+  if (directive.implicitComplement && !frame.args.length && closedProcedure(context, sign, true)) return frame;
+  if (directive.activityForm || frame.args.length !== 1) return;
+  const arg = frame.args[0];
+  if (arg.span && arg.role === AdviceArgumentRole.Activity && !arg.quantity && !arg.relationAlternatives?.length &&
+      (arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After) &&
+      arg.span.start >= directive.head.end && arg.span.end === frame.span.end) return frame;
+}
+
+/** The same original marked unification has opposite orientations when the
+ * measured member precedes or follows its original finite care Action. */
 function groundedMeasuredActivityPair(context: HpsgClauseContext, starts: LexicalBoundaries,
     start: number, edge: HpsgSign, end: number) {
   if (!terminalDelimiter(edge)) return;
-  function care(at: number, through: number) {
-    return sole(starts[at], s => {
-      const frames = s.synsem.valence.instructionActions, f = frames?.[0], d = s.synsem.valence.instructionDirectives;
-      const arg = f?.args.length === 1 ? f.args[0] : undefined;
-      if (s.type !== "instruction-sign" || s.construction || s.span.end !== through || !f || frames?.length !== 1 ||
-          d?.length !== 1 || d[0].frame !== f || d[0].dependent || d[0].complementRelation || d[0].activityForm ||
-          !arg?.span || arg.role !== AdviceArgumentRole.Activity || arg.quantity || arg.relationAlternatives?.length ||
-          (arg.relation !== AdviceRelation.Before && arg.relation !== AdviceRelation.After) ||
-          arg.span.start < d[0].head.end || arg.span.end !== f.span.end ||
-          f.span.start !== s.tokens[0].sourceStart || f.span.end !== s.tokens[s.tokens.length-1].sourceEnd ||
-          f.force !== AdviceForce.Sequence || f.polarity || f.modality || s.warnings?.length ||
-          s.synsem.head.method || s.synsem.head.dose || s.synsem.head.schedule || s.synsem.cont.guard ||
-          s.synsem.cont.condition || s.synsem.valence.prn || s.synsem.valence.instructionCondition ||
-          !selectedDirectiveClosure(s).closed) return false;
-      const def = frameActionDefinition(f, context.options);
-      return !!def?.procedural && !def.primaryAdministrationHead;
-    });
-  }
+  const care = (at: number, through: number) => sole(starts[at], sign =>
+    sign.span.end === through && !!selectedFiniteCare(context, sign));
   const before = care(start, edge.span.start), ancillary = before ?? care(edge.span.end, end);
   if (!ancillary) return;
   const from = before ? edge.span.end : start, through = before ? end : edge.span.start;
@@ -22286,9 +22290,7 @@ function groundedMeasuredActivityPair(context: HpsgClauseContext, starts: Lexica
  * independently authored medicines enter the ordinary exterior fold. */
 function groundedBareActivityPrograms(context: HpsgClauseContext, starts: LexicalBoundaries, terminal?: HpsgSign) {
   // Nominate actual lexical sources, never a word found inside an Activity.
-  const headed = (s: HpsgSign | undefined) => s?.type === "instruction-sign" &&
-    s.synsem.valence.instructionActions?.length === 1 && s.synsem.valence.instructionActions[0].args.length === 1 &&
-    s.synsem.valence.instructionActions[0].args[0].role === AdviceArgumentRole.Activity;
+  const headed = (sign: HpsgSign | undefined) => !!sign && !!selectedFiniteCare(context, sign);
   const opening = starts[0]?.some(({ sign }) => sign?.type === "method-sign" || sign?.type === "instruction-sign");
   const finite = opening && starts.some(row => row?.some(({ sign }) => headed(sign)));
   const bare = starts[0]?.some(({ sign }) => sign?.type === "dose-sign" || sign?.type === "instruction-sign") &&
@@ -22297,20 +22299,24 @@ function groundedBareActivityPrograms(context: HpsgClauseContext, starts: Lexica
   const stop = terminal?.span.start ?? context.limit;
   const cuts = authoredSentenceDelimiters(context, starts, false, true, true) ?? [];
   if (cuts.some(edge => !terminalDelimiter(edge))) return;
-  // The existing exterior fold is licensed for the independent headless
-  // programs below. A finite marked companion is an original single-member
-  // sequence, not proof that other medicines share that companion.
-  if (finite && cuts.length === 1) {
-    const product = groundedMeasuredActivityPair(context, starts, 0, cuts[0], stop);
-    if (product) return terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, product, terminal) : product;
-  }
-  if (!bare) return;
   const groups: HpsgSign[] = [], marks: HpsgSign[] = [];
   let index = 0, start = 0, used = false;
   while (start < stop) {
     let edge = cuts[index], through = edge?.span.start ?? stop;
     let member: HpsgSign | undefined;
-    const quantity = edge && sole(starts[start], s => s.type === "dose-sign" && !!s.synsem.head.dose?.unit &&
+    if (edge && finite) {
+      const after = cuts[index + 1]?.span.start ?? stop;
+      // Try a bounded local product, not a forecast from a marker or a
+      // neighboring candidate. Exterior joins only see complete members.
+      const local = groundedMeasuredActivityPair(context, starts, start, edge, after);
+      if (local) {
+        member = local;
+        edge = cuts[++index];
+        through = after;
+        used = true;
+      }
+    }
+    const quantity = bare && !member && edge && sole(starts[start], s => s.type === "dose-sign" && !!s.synsem.head.dose?.unit &&
       !s.synsem.head.dose.defaulted && !s.synsem.head.dose.actionBinding && !s.synsem.head.dose.unresolvedAmount);
     if (edge && quantity) {
       const care = bareActivityCommand(context, starts, edge.span.end, cuts[index + 1]?.span.start ?? stop);
