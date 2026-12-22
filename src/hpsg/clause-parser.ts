@@ -544,9 +544,10 @@ function selectedHeldCount(context: HpsgClauseContext, sign: HpsgSign, s: HpsgSy
   const slots = sign.selectedScheduleDaughters;
   if (sign.type !== "instruction-sign" || slots?.length !== 1 || actions?.length !== 1 ||
       members?.length !== 1 || !members[0].target.dose || members[0].requiresNegation ||
-      members[0].adviceOnly || members[0].calendarAdviceOnly || sign.warnings?.length) return s;
-  const frame = actions[0], at = slots[0].span.end;
-  if (at >= sign.span.end || selectedActionOrigin(frame) !== selectedActionOrigin(members[0].frame)) return s;
+      sign.warnings?.length) return s;
+  const frame = selectedWithholdingOccurrence(members[0], selectedActionOccurrences(actions), false);
+  const at = slots[0].span.end;
+  if (!frame || at >= sign.span.end) return s;
   const count = markedCountNominalAt(context, at);
   if (!count?.headed || !count.value || count.end >= sign.span.end) return s;
   const span = { start: context.tokens[at].sourceStart, end: context.tokens[count.end - 1].sourceEnd };
