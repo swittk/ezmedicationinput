@@ -23186,6 +23186,126 @@ function closeMeasuredCounselTail(context: HpsgClauseContext, starts: LexicalBou
   return chosen;
 }
 
+/** An already measured application can retain a source-level preparation
+ * before it and one independently governed aftercare Action after it.
+ * Each source boundary and Activity is received by its original rule. */
+function groundedMeasuredApplicationCare(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const terminal = sole(starts[context.limit - 1], mark => mark.span.end === context.limit && terminalDelimiter(mark));
+  const end = terminal?.span.start ?? context.limit;
+  if (!starts[0]?.some(({ sign }) => sign?.type === "instruction-sign" &&
+      sign.synsem.valence.instructionActions?.[0]?.predicate.semanticClass === "cleanse")) return;
+  const marks: HpsgSign[] = [];
+  for (let at = 1; at < end; at++) {
+    const mark = sole(starts[at], candidate => terminalDelimiter(candidate) &&
+      candidate.span.end < end && isSentenceBoundaryChar(context.state.input, candidate.tokens[0].sourceStart));
+    if (mark) marks.push(mark);
+  }
+  if (marks.length !== 2) return;
+  const [before, after] = marks, start = before.span.end;
+  const A = (l: HpsgSign, r: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, l, r);
+  const U = (l: HpsgSign, r: HpsgSign) => registeredNativeDaughter(UTTERANCE_RULE, context, l, r);
+  const method = sole(starts[start], sign => sign.type === "method-sign" &&
+    !!sign.synsem.head.method?.applicationVerb && sign.synsem.head.method.headClass === "administration");
+  const owner = method?.synsem.valence.instructionActions?.[0];
+  if (!method || !owner || owner.polarity || owner.modality) return;
+  const origin = selectedActionOrigin(owner);
+  const amount = sole(starts[method.span.end], candidate => candidate.type === "dose-sign" &&
+    selectedAmountGovernor(candidate) === origin);
+  const body = amount && witnessedSentenceAmount(context, method, amount, origin, false);
+  const originalSite = owner.args.find(arg => arg.role === AdviceArgumentRole.Site)?.span;
+  const site = body && originalSite && sole(starts[body.span.end], candidate => candidate.type === "site-sign" &&
+    !!candidate.synsem.valence.site && !candidate.synsem.valence.site.coordination &&
+    candidate.tokens[candidate.tokens.length - 1].sourceEnd === originalSite.end);
+  const locatedStanding = body && site && A(body, site);
+  const standing = locatedStanding && completeLocalSchedule(context, starts, locatedStanding, after.span.start);
+  const binding = standing?.synsem.head.dose?.actionBinding;
+  const measured = binding?.administration ?? binding?.frame;
+  if (!standing || standing.span.start !== start || standing.span.end !== after.span.start || !standing.synsem.head.schedule?.frequency ||
+      !standing.synsem.valence.site || !binding || !measured || binding.preparation ||
+      !selectedActionDescendsFrom(measured, owner) || !selectedActionOwnsMethod(measured, standing.synsem.head.method!) ||
+      !selectedDirectiveClosure(standing).closed || standing.synsem.valence.prn || standing.synsem.cont.guard || standing.synsem.cont.utterance) return;
+  const prep: AdviceFrame[] = [];
+  let prefix: HpsgSign | undefined;
+  for (let at = 0; at < before.span.start;) {
+    const link = at && sole(starts[at], sign => sign.type === "connector-sign" &&
+      (sign.synsem.cont.instructionRelationMarkers?.[0]?.kind === AdviceRelation.Then ||
+        sign.synsem.cont.coordinationMarker?.coordination === "conjunction" && !sign.synsem.cont.coordinationMarker.implicit));
+    if (link) at = link.span.end;
+    const procedure = (sign: HpsgSign) => sign.type === "instruction-sign" &&
+      sign.synsem.valence.instructionActions?.length === 1 &&
+      !sign.synsem.head.method && !sign.synsem.head.dose && !sign.synsem.head.schedule;
+    const word = sole(starts[at], sign => procedure(sign) &&
+      sign.synsem.valence.instructionActions![0].span.end === sign.tokens[sign.tokens.length - 1].sourceEnd) ??
+      sole(starts[at], procedure);
+    const frame = word?.synsem.valence.instructionActions?.[0];
+    if (!word || !frame || frame.polarity || frame.modality || frame.force !== AdviceForce.Sequence ||
+        frame.args.some(a => a.role !== AdviceArgumentRole.Site || a.quantity) ||
+        frame.predicate.semanticClass !== "cleanse" && frame.predicate.semanticClass !== "prepare") return;
+    const endAt = tokenSpanForSource(context, frame.span)?.end;
+    if (!endAt || endAt > before.span.start) return;
+    const local = word.span.end === endAt ? word : selectedProcedureMedication(context, starts, word, frame, endAt);
+    if (!local || local.span.end !== endAt || !selectedDirectiveClosure(local).closed) return;
+    const current = local.synsem.valence.instructionActions?.[0];
+    if (!current || selectedActionOccurrences([current]).current(frame) !== current) return;
+    const leading = prefix && link ? A(prefix, link) : prefix;
+    if (prefix && !leading) return;
+    prefix = leading ? A(leading, local) : local;
+    if (!prefix) return;
+    prep.push(current);
+    at = local.span.end;
+  }
+  if (!prefix || !prep.length || prefix.span.end !== before.span.start) return;
+  const introduced = A(prefix, before);
+  if (!introduced) return;
+  const careStart = after.span.end;
+  let result: HpsgSign | undefined;
+  for (const { sign: careHead } of starts[careStart] ?? []) {
+    const local = careHead?.synsem.valence.instructionActions?.[0];
+    if (!careHead || careHead.type !== "method-sign" || !careHead.synsem.head.method?.procedureHead ||
+        !local || local.polarity || local.modality || local.predicate.semanticClass !== "cleanse" ||
+        !local.args[0]?.span || local.args[0].role !== AdviceArgumentRole.Site) continue;
+    const through = exactSourceTokenIndex(context.tokens, "ends", local.args[0].span.end) + 1;
+    if (through <= careHead.span.end || through >= end) continue;
+    const located = selectedProcedureMedication(context, starts, careHead, local, through);
+    if (!located) continue;
+    for (const { sign: event } of starts[through] ?? []) {
+      const selected = event && directUnownedEventDaughter(event);
+      const noun = selected?.daughter.nominal;
+      const action = noun?.actionSynsem?.valence.instructionActions?.[0];
+      const referred = noun?.actionSynsem?.head.method;
+      if (!event || event.span.end !== end || !noun || noun.kind !== "activity" ||
+          selected?.daughter.relation !== AdviceRelation.After || !noun.temporalActivity ||
+          noun.argument?.conceptId !== "application" ||
+          action && (action.args.length || action.polarity || action.modality ||
+            referred?.coding?.code !== method.synsem.head.method?.coding?.code ||
+            referred?.coding?.system !== method.synsem.head.method?.coding?.system)) continue;
+      const finished = A(located, event);
+      const closing = finished?.synsem.valence.instructionActions?.[0];
+      if (!finished || !closing || !finished.synsem.cont.eventSelections?.some(value => value.owner === closing &&
+          value.daughters === selected.event.daughters) || !selectedDirectiveClosure(finished).closed) continue;
+      const marked = A(after, finished);
+      const tail = marked && A(standing, marked);
+      const body = tail && A(introduced, tail);
+      const full = body && terminal ? U(body, terminal) : body;
+      const members = full?.synsem.cont.utterance?.members;
+      const typed = members?.[0]?.synsem ?? full?.synsem, actions = typed?.valence.instructionActions;
+      if (!full || full.span.end !== context.limit || full.consumedTokenIndices.length !== context.limit ||
+          members && members.length !== 1 || !typed || !actions || actions.length !== prep.length + 2 ||
+          typed.head.dose?.actionBinding?.argument !== binding.argument ||
+          !equalStructuredValues(typed.head.schedule, standing.synsem.head.schedule) ||
+          !equalStructuredValues(typed.valence.site, standing.synsem.valence.site) ||
+          !typed.cont.eventSelections?.some(e => e.owner === actions[actions.length - 1] && e.daughters === selected.event.daughters)) continue;
+      const current = selectedActionOccurrences(actions);
+      if (prep.some((action, i) => current.current(action) !== actions[i]) ||
+          current.current(measured) !== actions[prep.length] ||
+          current.current(closing) !== actions[actions.length - 1]) continue;
+      if (result && !equalSynsemMeaning(result.synsem, full.synsem)) return;
+      result = full;
+    }
+  }
+  return result;
+}
+
 /** Pair each selected lexical counsel with its own already measured
  * sentence. The internal full stop belongs to the original adjunct;
  * only the separately authored exterior marks reach the sentence fold. */
@@ -26141,6 +26261,8 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
   if (namedProcedure) return namedProcedure;
   const procedureChoices = groundedProcedureCadenceChoices(context, starts);
   if (procedureChoices) return procedureChoices;
+  const beforeAndAfter = groundedMeasuredApplicationCare(context, starts);
+  if (beforeAndAfter) return beforeAndAfter;
   const counsel = groundedMeasuredCounselPrograms(context, starts);
   if (counsel) return foldGroundedSentencePrograms(context, counsel.groups, counsel.exterior, true);
   const procedureTerminal = sole(starts[context.limit - 1], terminalDelimiter);
