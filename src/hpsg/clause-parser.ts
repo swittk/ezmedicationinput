@@ -26667,40 +26667,57 @@ function offerIndependentDirectiveWithOpaqueTail(context: HpsgClauseContext, sta
         rows?.length === 2 && originalRow && equalStructuredValues(rows[1], originalRow) &&
         selectedDirectiveClosure(whole).closed) offer(whole);
   }
-  for (const { sign: link } of starts[opening.span.end] ?? []) {
-    if (!link || link.type !== "connector-sign" || link.span.end >= bodyEnd ||
-        link.synsem.cont.instructionRelationMarkers?.length !== 1 ||
-        link.synsem.cont.instructionRelationMarkers[0].kind !== AdviceRelation.Then) continue;
-    const edge = link.synsem.cont.instructionRelationMarkers[0], coordination = link.synsem.cont.coordinationMarker;
-    for (const { sign: next } of starts[link.span.end] ?? []) {
-      if (!next || next.span.end !== bodyEnd || next.warnings?.length ||
-          next.consumedTokenIndices.length !== bodyEnd - next.span.start) continue;
-      const { head, valence } = next.synsem;
-      const directives = valence.instructionDirectives;
-      if (head.dose || head.schedule || head.method || directives?.length !== 1 ||
-          valence.instructionActions?.length !== 1 || valence.instructionCondition || valence.prn ||
-          valence.instructionReferences?.length || next.synsem.cont.guard ||
-          next.synsem.nonlocal?.scopeRequirements?.length) continue;
-      const directive = directives[0], original = valence.instructionActions[0];
-      if (directive.frame !== original || directive.dependent || original.polarity || original.args.length ||
-          coordination && (!coordination.implicit || edge.implicit && !(directive.explicit && original.modality))) continue;
-      const tail = selectedOpaqueActionEnd(valence, directive, context.tokens[bodyEnd - 1].sourceEnd);
-      if (!tail) continue;
-      const body = joinMarkedProcedure(context, opening, link, next);
-      const whole = body && (terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, body, terminal) : body);
-      const reading = whole?.synsem.cont.utterance;
-      if (!whole || whole.consumedTokenIndices.length !== limit || whole.synsem.head.dose ||
-          whole.synsem.head.schedule || reading && (reading.members.length !== 1 || reading.pending ||
-          reading.members[0].choice || reading.members[0].synsem.head.dose ||
-          reading.members[0].synsem.head.schedule) || !selectedDirectiveClosure(whole).closed) continue;
-      const results = whole.synsem.valence.instructionActions, selected = whole.synsem.valence.instructionDirectives?.[1];
-      if (results?.length !== 2 || !selected ||
-          !selectedActionDescendsFrom(results[0], first) ||
-          results[0].polarity !== first.polarity || !equalStructuredValues(results[0].args, first.args) ||
-          !selectedActionDescendsFrom(results[1], original) ||
-          results[1].polarity || results[1].modality !== original.modality || results[1].args.length ||
-          !selectedOpaqueActionEnd(whole.synsem.valence, selected, tail.sourceRange.end)) continue;
-      offer(whole);
+  // The same original receiver admits an already marked local daughter,
+  // or marks the unmarked daughter once. No second marker, polarity or
+  // independent nominal owner is inferred here.
+  function receive(next: HpsgSign, link?: HpsgSign) {
+    const {head, valence, cont, nonlocal} = next.synsem;
+    const directive = valence.instructionDirectives?.[0], original = directive?.frame;
+    if (next.span.start !== (link?.span.end ?? opening!.span.end) || next.span.end !== bodyEnd ||
+        next.consumedTokenIndices.length !== bodyEnd - next.span.start || next.warnings?.length ||
+        head.method || head.dose || head.schedule || !original || directive.dependent ||
+        valence.instructionActions?.length !== 1 || valence.instructionActions[0] !== original ||
+        valence.instructionDirectives?.length !== 1 || valence.prn || valence.instructionCondition ||
+        cont.guard || cont.utterance || valence.instructionReferences?.length || nonlocal?.scopeRequirements?.length) return;
+    const tail = selectedOpaqueActionEnd(valence, directive, context.tokens[bodyEnd - 1].sourceEnd);
+    if (link) {
+      const edge = link.synsem.cont.instructionRelationMarkers![0], coordination = link.synsem.cont.coordinationMarker;
+      if (!tail || original.polarity || original.args.length || coordination &&
+          (!coordination.implicit || edge.implicit && !(directive.explicit && original.modality))) return;
+    } else if (!selectedDirectiveClosure(next).closed || !(tail || directive.explicit && original.modality)) return;
+    const body = link ? joinMarkedProcedure(context, opening!, link, next) :
+      registeredNativeDaughter(UNIFY_ADJACENT, context, opening!, next);
+    const whole = body && (terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, body, terminal) : body);
+    const reading = whole?.synsem.cont.utterance, actions = whole?.synsem.valence.instructionActions;
+    const selected = whole?.synsem.valence.instructionDirectives?.[1];
+    if (!whole || whole.span.end !== limit || whole.consumedTokenIndices.length !== limit || whole.warnings?.length ||
+        whole.synsem.head.dose || whole.synsem.head.schedule || whole.synsem.valence.prn ||
+        reading && (reading.members.length !== 1 || reading.pending || reading.members[0].choice ||
+          reading.members[0].synsem.head.dose || reading.members[0].synsem.head.schedule) ||
+        actions?.length !== 2 || !selected || !selectedActionDescendsFrom(actions[0], first) ||
+        actions[0].polarity !== first.polarity || !equalStructuredValues(actions[0].args, first.args) ||
+        !selectedActionDescendsFrom(actions[1], original) || !equalStructuredValues(actions[1].args, original.args) ||
+        (link || directive.explicit) && (actions[1].polarity !== original.polarity || actions[1].modality !== original.modality) ||
+        tail && !selectedOpaqueActionEnd(whole.synsem.valence, selected, tail.sourceRange.end) ||
+        !selectedDirectiveClosure(whole).closed) return;
+    offer(whole);
+  }
+  for (const {sign: next} of starts[opening.span.end] ?? []) {
+    if (!next) continue;
+    if (next.span.end === bodyEnd) receive(next);
+    if (next.span.end >= bodyEnd) continue;
+    if (next.type === "connector-sign" && next.synsem.cont.instructionRelationMarkers?.length === 1 &&
+        next.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then) {
+      for (const {sign: right} of starts[next.span.end] ?? []) if (right) receive(right, next);
+      continue;
+    }
+    const owner = next.synsem.valence.instructionDirectives?.[0];
+    const tail = owner && selectedOpaqueActionEnd(next.synsem.valence, owner, next.tokens[next.tokens.length - 1].sourceEnd);
+    if (!tail) continue;
+    for (const {sign: suffix} of starts[next.span.end] ?? []) {
+      if (!suffix || suffix.span.end !== bodyEnd) continue;
+      const complete = registeredNativeDaughter(UNIFY_ADJACENT, context, next, suffix);
+      if (complete) receive(complete);
     }
   }
 }
