@@ -952,6 +952,18 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
     localEventProducts.set(part, result ?? false);
     return result;
   }
+  type ClockWithDisplacement = { clock: HpsgSign; event: HpsgSign };
+  let clockDisplacements: Map<number, ClockWithDisplacement | false> | undefined;
+  function displacementAfterClock(at: number): ClockWithDisplacement | undefined {
+    const prior = clockDisplacements?.get(at);
+    if (prior !== undefined) return prior || undefined;
+    const clock = sole(starts[at], s => clockPosition(s) && signedLocalSchedule(s) && !openScope(s));
+    const marker = clock && sole(starts[clock.span.end], s => phaseConnector(starts, s) === "parallel");
+    const event = marker && selectedLeadingEventDisplacement(context, starts, marker.span.end, context.limit);
+    const pair = clock && event ? { clock, event } : undefined;
+    (clockDisplacements ??= new Map()).set(at, pair ?? false);
+    return pair;
+  }
   function buildLocalEventProduct(part: PhaseExtent): HpsgSign | undefined {
     if (!part.amount || part.amounts || part.routes.length) return;
     // The same Course may be published with and without its overt governor.
@@ -1012,9 +1024,12 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
       // than a lexical schedule. Offer that original daughter to the same
       // coordinated Time receiver used for a simple Event and a literal Clock.
       const event = selectedLeadingEventDisplacement(context, starts, start, end);
-      if (event && event.span.end < end) {
-        const positions = extendLocalSchedule(adjacent, new Set(part.timings), event, end);
-        const before = event.synsem.head.schedule, after = positions?.synsem.head.schedule;
+      const reverse = event ? undefined : displacementAfterClock(start);
+      const first = event ?? reverse?.clock;
+      const shifted = event ?? reverse?.event;
+      if (first && shifted && first.span.end < end && shifted.span.end <= end) {
+        const positions = extendLocalSchedule(adjacent, new Set(part.timings), first, end, undefined, shifted);
+        const before = shifted.synsem.head.schedule, after = positions?.synsem.head.schedule;
         if (positions?.span.end === end && after?.timeOfDay?.length && after.offset === before?.offset &&
             equalStructuredValues(after.when, before?.when)) return positions;
       }
@@ -1247,8 +1262,12 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
   }
   // Distinct Amounts over one extent remain different if the original
   // Method can take both. Only its real registered join can exclude one.
-  const admitsReferencedMeasure = adjacent && context.clinicalCache.scalarTimeReference
-    ? (method: HpsgSign, dose: HpsgSign) => !!registeredNativeDaughter(adjacent, context, method, dose) : undefined;
+  // Equal lexical Amount extents can belong to different Action readings.
+  // Here the original headed attach, not the coincident unit or span,
+  // distinguishes which Amount can precede the selected timing constituents.
+  const admitsSelectedMeasure = adjacent ? (method: HpsgSign, dose: HpsgSign) =>
+    (context.clinicalCache.scalarTimeReference || !!displacementAfterClock(dose.span.end)) &&
+      !!registeredNativeDaughter(adjacent, context, method, dose) : undefined;
   let opening: ReturnType<typeof openingPositions>;
   let selectedClockChange = false;
   let datedPeer: PhaseExtent | undefined, datedEdge: HpsgSign | undefined;
@@ -1266,7 +1285,7 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
     const prefix = marker?.type === "connector-sign" && !openScope(marker) && !Object.keys(marker.synsem.cont).length &&
       !Object.keys(marker.synsem.valence).length && !Object.keys(marker.synsem.head).length ? marker : undefined;
     let part = datedPeer?.start === start ? datedPeer : phaseExtent(starts, prefix?.span.end ?? start, end,
-      i === links.length, parallel, dated, admitsReferencedMeasure, afterClosedMixedPhase);
+      i === links.length, parallel, dated, admitsSelectedMeasure, afterClosedMixedPhase);
     // A named change ends at an independent, separately dated administration.
     // A delimiter by itself cannot close the change or supply the next onset.
     if (!part && opening && adjacent && utterance && i === 1 && links.length === 1 && context.dateSpans.length &&
@@ -2032,7 +2051,7 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
   }
 
   function extendLocalSchedule(adjacent: Production, schedules: ReadonlySet<HpsgSign>,
-    sign: HpsgSign, end: number, interposed?: HpsgSign): HpsgSign | undefined {
+    sign: HpsgSign, end: number, interposed?: HpsgSign, displaced?: HpsgSign): HpsgSign | undefined {
     let daughter = sign;
     if (interposed?.span.start === daughter.span.end && interposed.span.end < end) {
       const plan = partners(adjacent), marked = plan.combine(daughter, interposed);
@@ -2071,7 +2090,10 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
             const syntax = connector.synsem.cont.eventSyntax, marker = connector.synsem.cont.coordinationMarker;
             if (eventOnly ? syntax?.kind !== "connector" || syntax.coordination !== "conjunction" :
                 marker?.coordination !== "conjunction" || marker.implicit && !selectedClock) continue;
-            for (const right of plan(connector, positions(schedules, connector.span.end))) {
+            const row = positions(schedules, connector.span.end);
+            const eligible = !eventOnly && displaced?.span.start === connector.span.end ?
+              [...row, { sign: displaced }] : row;
+            for (const right of plan(connector, eligible)) {
               const position = right.sign;
               if (position.span.end > end) continue;
               const syntax = position.synsem.cont.eventSyntax;

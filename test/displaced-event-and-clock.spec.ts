@@ -50,6 +50,30 @@ describe("a measured displacement and a separately stated literal clock", () => 
     }
   });
 
+  const clockFirst = "Take 1 tablet at 20:00 and 30 minutes before breakfast for 7 days";
+  it.each([
+    [clockFirst, "20:00", "07:30"],
+    [clockFirst, "before-breakfast", "20:00"],
+    ["กิน 1 เม็ด เวลา 20:00 และ 30 นาที ก่อนอาหารเช้า เป็นเวลา 7 วัน", "20:00", "07:30"],
+  ])("resolves the reference when the clock comes first: %s except %s", (initial, target, time) => {
+    const text = initial + ", then take 2 tablets at the same times except the " + target + " dose for 7 days.";
+    for (const dosage of forms(text)) {
+      expect(calculateTotalUnits({ dosage, ...query, ...length }).totalUnits).toBe(14);
+      const due = nextDueDosesDetailed(dosage, week2);
+      expect(due.map(row => row.time.slice(11, 16))).toEqual([time, time, time]);
+      for (const row of due) expect(row.administration.amounts?.[0]?.quantity).toMatchObject({ value: 2, unit: "tab" });
+      expect(calculateTotalUnits({ dosage, ...week2, ...length }).totalUnits).toBe(14);
+    }
+  });
+  it("cannot subtract an unmentioned clock from the reversed positions", () => {
+    const text = clockFirst + ", then take 2 tablets at the same times except the 19:00 dose for 7 days.";
+    expect(parseSig(text).meta.leftoverText).toContain("19:00");
+    for (const dosage of forms(text)) {
+      expect(calculateTotalUnits({ dosage, ...query, ...length }).totalUnits).toBe(14);
+      expect(nextDueDosesDetailed(dosage, week2)).toEqual([]);
+    }
+  });
+
   it("does not execute two positions when the source gives an explicit choice", () => {
     for (const dosage of forms(opening.replace("and at", "or at")))
       expect(() => nextDueDosesDetailed(dosage, query)).toThrow(expect.objectContaining({ code: "alternative-choice-required" }));
