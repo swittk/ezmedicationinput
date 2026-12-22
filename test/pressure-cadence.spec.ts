@@ -100,3 +100,37 @@ it("retains both prohibited actions when the negative head governs the disjuncti
     ]);
   }
 });
+
+it.each([
+  ["procedure first", "กดแผ่นแปะบนผิวหนัง 10 วินาที วันละสองครั้ง หรือกิน 1 เม็ด วันละครั้ง", false],
+  ["tablet first", "กิน 1 เม็ด วันละครั้ง หรือกดแผ่นแปะบนผิวหนัง 10 วินาที วันละสองครั้ง", false],
+  ["local clinical guard", "ถ้าเวียนศีรษะ, กดแผ่นแปะบนผิวหนัง 10 วินาที วันละสองครั้ง หรือกิน 1 เม็ด วันละครั้ง", true],
+] as const)("keeps each authored Thai alternative and only the tablet executable: %s", (_label, source, guarded) => {
+  const parsed = parseSig(source, { locale: "th" });
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const form of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
+    const input = structuredClone(form);
+    const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+    expect(members).toHaveLength(2);
+    const care = members.find(member => member.syntax?.instructionGraph?.actions?.[0]?.predicate.lemma === "press")!;
+    const medication = members.find(member => member.amounts?.[0].quantity?.unit === "tab")!;
+    expect(care.amounts?.length ?? 0).toBe(0);
+    expect(care.schedule).toBeUndefined();
+    expect(care.syntax?.instructionGraph?.actions).toMatchObject([pressure]);
+    expect(care.syntax?.instructionGraph?.relations?.filter(relation => relation.kind === "if")?.length ?? 0)
+      .toBe(guarded ? 1 : 0);
+    expect(medication.predicate).toBeUndefined();
+    expect(medication.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(care.choice?.groupId).toBe(medication.choice?.groupId);
+    expect(care.choice?.branchId).not.toBe(medication.choice?.branchId);
+    expect(() => nextDueDoses(input, query)).toThrow(expect.objectContaining({ code: "alternative-choice-required" }));
+    for (const evaluateCondition of [() => false, () => true]) {
+      const select = (member: typeof care) => ({
+        ...query, evaluateCondition, alternativeChoices: { [member.choice!.groupId]: member.choice!.branchId }
+      });
+      expect(nextDueDoses(input, select(care))).toEqual([]);
+      expect(nextDueDoses(input, select(medication))).toEqual(daily);
+      expect(calculateTotalUnits({ dosage: input, ...select(medication), ...week })).toMatchObject({ totalUnits: 7, unit: "tab" });
+    }
+  }
+});
