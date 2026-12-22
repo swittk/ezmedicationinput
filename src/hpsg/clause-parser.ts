@@ -20108,6 +20108,12 @@ function closeGroundedMeasuredAdvice(context: HpsgClauseContext, standing: HpsgS
       selectedActionOrigin(actions[0]) !== selectedActionOrigin(frame) ||
       !adviceOwners.every((owner, i) => selectedActionOrigin(actions[i + 1]) === selectedActionOrigin(owner) &&
         actions[i + 1].polarity === owner.polarity && actions[i + 1].modality === owner.modality)) return;
+  if (sequence) {
+    const source = standing.synsem.valence.instructionActions?.[0];
+    const selected = selectedActionOccurrences(actions);
+    if (!source || selected.current(source) !== actions[0] ||
+        !adviceOwners.every((owner, i) => selected.current(owner) === actions[i + 1])) return;
+  }
   return joined;
 }
 
@@ -20520,6 +20526,63 @@ function closedEffectCounselOperand(sign: HpsgSign, context: HpsgClauseContext):
       object.span && object.span.start > action.span.start && object.span.end === action.span.end) return action;
 }
 
+/** Keep an actually scoped or separately authored warning on its
+ * measured counsel receiver, using the registered marked adjunct. A
+ * different clinical owner, open text, or competing target is not a tail. */
+function closeMeasuredCounselTail(context: HpsgClauseContext, starts: LexicalBoundaries,
+  host: HpsgSign, edge: HpsgSign, end: number): HpsgSign | undefined {
+  const start = edge.span.end, prior = host.synsem.valence.instructionActions;
+  if (!prior?.length || !terminalDelimiter(edge) || host.span.end !== edge.span.start) return;
+  const initial = host.synsem;
+  let chosen: HpsgSign | undefined;
+  const consider = (advice: HpsgSign | undefined) => {
+    if (chosen || advice?.span.start !== start || advice.span.end !== end ||
+        advice.synsem.head.dose || advice.synsem.head.schedule || advice.warnings?.length) return;
+    const s = advice.synsem, actions = s.valence.instructionActions;
+    const guarded = s.valence.instructionConditionAntecedents;
+    if (!actions?.length || actions.some(action => action.predicate.semanticClass === "administration" ||
+        action.predicate.semanticClass === "withhold-administration")) return;
+    // This path exposes a completed authored instruction; an intermediate
+    // Action-only daughter has not necessarily retained its instruction row.
+    if (guarded?.length ? !closedScopedInstruction(advice) :
+        !s.valence.instructions?.length || !independentWarningAdvice(advice)) return;
+    const marked = registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, edge, advice);
+    const joined = marked && registeredNativeDaughter(UTTERANCE_RULE, context, host, marked);
+    const current = joined?.synsem, body = current?.cont.utterance, members = current?.valence.instructionActions;
+    if (!joined || !current || current.head.dose !== initial.head.dose || current.head.method !== initial.head.method ||
+        !equalStructuredValues(current.head.route, initial.head.route) ||
+        !equalStructuredValues(current.head.schedule, initial.head.schedule) || current.valence.prn !== initial.valence.prn ||
+        body?.pending || body?.members.length !== 1 || members?.length !== prior.length + actions.length ||
+        joined.span.end !== end || joined.consumedTokenIndices.length !== end - host.span.start) return;
+    const selected = selectedActionOccurrences(members);
+    for (let i = 0; i < members.length; i++)
+      if (selected.current(i < prior.length ? prior[i] : actions[i - prior.length]) !== members[i]) return;
+    const source = [...initial.valence.instructionConditionAntecedents ?? [], ...guarded ?? []];
+    const retained = current.valence.instructionConditionAntecedents ?? [];
+    if (source.length !== retained.length) return;
+    for (let i = 0; i < source.length; i++) {
+      const old = source[i], next = retained[i];
+      if (old.predicate !== next.predicate || old.sourceStart !== next.sourceStart || old.sourceEnd !== next.sourceEnd ||
+          old.targetStart !== next.targetStart || old.targetEnd !== next.targetEnd || old.frames.length !== next.frames.length) return;
+      for (let j = 0; j < old.frames.length; j++) {
+        const frame = selected.current(old.frames[j]);
+        if (!frame || frame !== selected.current(next.frames[j])) return;
+      }
+    }
+    chosen = joined;
+  };
+  for (const { sign } of starts[start] ?? []) {
+    consider(sign);
+    if (chosen) return chosen;
+  }
+  // One already verified original scoped result closes this receiver.
+  // Another realization of its condition does not add an authored choice.
+  let plan: ReturnType<typeof orderedRightOperands<HpsgClauseContext>> | undefined;
+  visitSelectedLocalScopes(starts, start, end, () => plan ??= orderedRightOperands(UNIFY_ADJACENT, context, "port"),
+    consider, () => !!chosen);
+  return chosen;
+}
+
 /** Pair each selected lexical counsel with its own already measured
  * sentence. The internal full stop belongs to the original adjunct;
  * only the separately authored exterior marks reach the sentence fold. */
@@ -20544,9 +20607,11 @@ function groundedMeasuredCounselPrograms(context: HpsgClauseContext, starts: Lex
   const exterior: HpsgSign[] = [];
   const sources = new Set<HpsgSign>();
   const pairs: { standing: HpsgSign; frame: AdviceFrame; marker: HpsgSign; advice: HpsgSign;
-    start: number; end: number; terminal?: HpsgSign; sequence: boolean }[] = [];
+    start: number; end: number; terminal?: HpsgSign; sequence: boolean;
+    tails: { marker: HpsgSign; end: number }[] }[] = [];
   for (let start = 0, at = 0; start < limit;) {
-    const internal = marks[at++], boundary = marks[at++];
+    const internal = marks[at++];
+    let boundary = marks[at++];
     if (!internal || internal.span.start <= start || internal.span.end >= limit) return;
     const adviceEnd = boundary?.span.start ?? limit;
     const advice = sole(starts[internal.span.end], candidate =>
@@ -20559,10 +20624,17 @@ function groundedMeasuredCounselPrograms(context: HpsgClauseContext, starts: Lex
     const measured = witnessedSentenceAmount(context, method, amount, selectedActionOrigin(frame), false);
     const standing = measured && completeLocalSchedule(context, starts, measured, internal.span.start);
     if (!standing?.synsem.head.schedule || !standing.synsem.head.dose) return;
-    const terminal = boundary?.span.end === limit ? boundary : undefined;
     const kind = operandsBySign.get(advice);
-    pairs.push({ standing, frame, marker: internal, advice, start, end: terminal ? limit : adviceEnd, terminal,
-      sequence: kind === "effect" });
+    const tails: { marker: HpsgSign; end: number }[] = [];
+    while (kind === "effect" && boundary && boundary.span.end < limit &&
+        !selectedMeasuredAction(starts, boundary)) {
+      const marker = boundary;
+      boundary = marks[at++];
+      tails.push({ marker, end: boundary?.span.start ?? limit });
+    }
+    const terminal = boundary?.span.end === limit ? boundary : undefined;
+    pairs.push({ standing, frame, marker: internal, advice, start,
+      end: terminal && !tails.length ? limit : adviceEnd, terminal, sequence: kind === "effect", tails });
     if (kind === "timed") sources.add(advice);
     if (!boundary || terminal) {
       if (at < marks.length) return;
@@ -20575,8 +20647,14 @@ function groundedMeasuredCounselPrograms(context: HpsgClauseContext, starts: Lex
   const scoped = sources.size ? measuredCounselContext(context, sources) : context;
   const groups: HpsgSign[] = [];
   for (const pair of pairs) {
-    const actual = closeGroundedMeasuredAdvice(scoped, pair.standing, pair.frame,
-      pair.marker, pair.advice, pair.start, pair.end, pair.terminal, false, pair.sequence);
+    let actual = closeGroundedMeasuredAdvice(scoped, pair.standing, pair.frame,
+      pair.marker, pair.advice, pair.start, pair.end, pair.tails.length ? undefined : pair.terminal, false, pair.sequence);
+    for (const tail of pair.tails) {
+      actual = actual && closeMeasuredCounselTail(scoped, starts, actual, tail.marker, tail.end);
+      if (!actual) return;
+    }
+    if (actual && pair.tails.length && pair.terminal)
+      actual = registeredNativeDaughter(UTTERANCE_RULE, scoped, actual, pair.terminal);
     if (!actual) return;
     groups.push(actual);
   }
@@ -25152,7 +25230,8 @@ function measuredRestrictionScopes(context: HpsgClauseContext, starts: LexicalBo
  * unifier. Clause sequences and coordinated local predicates consume this
  * same relation; neither predicts a predicate or changes its recipient. */
 function visitSelectedLocalScopes(starts: LexicalBoundaries, start: number, limit: number,
-  plan: () => ReturnType<typeof orderedRightOperands<HpsgClauseContext>>, propose: (sign?: HpsgSign) => void) {
+  plan: () => ReturnType<typeof orderedRightOperands<HpsgClauseContext>>, propose: (sign?: HpsgSign) => void,
+  complete?: () => boolean) {
   for (const { sign: first } of starts[start] ?? []) {
     if (!first || first.span.end >= limit) continue;
     const predicate = scopePredicateConstraint(first);
@@ -25160,13 +25239,17 @@ function visitSelectedLocalScopes(starts: LexicalBoundaries, start: number, limi
     if (predicate?.localPredicate) {
       for (const { sign: target } of plan()(first, starts[first.span.end])) {
         if (target.span.end > limit) continue;
-        if (target.synsem.valence.instructionActions?.length === 1)
+        if (target.synsem.valence.instructionActions?.length === 1) {
           propose(plan().combine(first, target));
+          if (complete?.()) return;
+        }
         else if (implicitCoordinationDelimiter(target)) {
           const marked = plan().combine(first, target);
           if (marked) for (const { sign: head } of plan()(marked, starts[marked.span.end])) {
-            if (head.span.end <= limit && head.synsem.valence.instructionActions?.length === 1)
+            if (head.span.end <= limit && head.synsem.valence.instructionActions?.length === 1) {
               propose(plan().combine(marked, head));
+              if (complete?.()) return;
+            }
           }
         }
       }
@@ -25174,8 +25257,10 @@ function visitSelectedLocalScopes(starts: LexicalBoundaries, start: number, limi
       // The adjacent original predicate supplies the declared port.
       // An ordinary unguarded command does not even need a plan.
       for (const { sign: guard } of starts[first.span.end] ?? [])
-        if (guard && guard.span.end <= limit && scopePredicateConstraint(guard)?.localPredicate)
+        if (guard && guard.span.end <= limit && scopePredicateConstraint(guard)?.localPredicate) {
           propose(plan().combine(first, guard));
+          if (complete?.()) return;
+        }
     }
   }
 }

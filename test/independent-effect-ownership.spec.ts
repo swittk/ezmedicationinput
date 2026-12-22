@@ -53,3 +53,29 @@ it("does not lend the timed Caution to the adjacent Effect or either schedule", 
     }
   }
 });
+
+it.each([
+  { text: "Take 1 tablet daily. Causes drowsiness which may continue the next day. If affected do not drive or operate machinery. Avoid alcohol if dizzy. Avoid alcohol.",
+    predicates: ["cause", "drive", "avoid", "avoid"], scopes: ["If affected", "if dizzy"], unconditionalAlcohol: 1 },
+  { text: "รับประทาน 1 เม็ด วันละครั้ง. ทำให้ง่วงซึม. หากง่วงซึม ห้ามขับรถ. งดดื่มแอลกอฮอล์ ถ้าเวียนศีรษะ.",
+    predicates: ["cause", "drive", "drink"], scopes: ["หากง่วงซึม", "ถ้าเวียนศีรษะ"], unconditionalAlcohol: 0 }
+])("preserves the measured owner and each original counsel scope: $text", ({ text, predicates, scopes, unconditionalAlcohol }) => {
+  const parsed = parseSig(text), r6 = fresh(parsed.fhirNext);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const input of [fresh(parsed.meta.canonical.course!), fresh(parsed.fhir), r6, fresh(toFhirR5Dosages(r6))]) {
+    const canonical = importCanonicalCourse(input), members = canonical.stages.flatMap(stage => stage.administrations);
+    expect(members).toHaveLength(1);
+    const graph = members[0].syntax?.instructionGraph;
+    expect(graph?.actions.map(action => action.predicate.lemma)).toEqual(predicates);
+    expect(graph?.relations?.map(relation => [relation.kind, relation.text, relation.toActionIndex]))
+      .toEqual(scopes.map((scope, i) => ["if", scope, i + 1]));
+    const instructions = projectCanonicalCourse(canonical).fhir[0].additionalInstruction ?? [];
+    expect(instructions.filter(row => row.coding?.some(coding => coding.code === "419822006")))
+      .toHaveLength(unconditionalAlcohol);
+    expect(instructions.some(row => row.coding?.some(coding => coding.code === "418071006"))).toBe(false);
+    const due = nextDueDosesDetailed(input, { from, orderedAt: from, timeZone: "UTC", limit: 2,
+      frequencyDefaults: { 1: ["09:00"] } });
+    expect(due.map(member => [member.time, member.administration.amounts?.[0]?.quantity?.value]))
+      .toEqual([["2027-01-01T09:00:00+00:00", 1], ["2027-01-02T09:00:00+00:00", 1]]);
+  }
+});
