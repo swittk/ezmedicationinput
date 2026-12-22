@@ -9710,7 +9710,11 @@ function daypartEventAdjunctSynsem(
   const start = daypartRange.end <= specificRange.start ? daypartRange.end : specificRange.end;
   const end = daypartRange.end <= specificRange.start ? specificRange.start : daypartRange.start;
   if (start > end) return undefined;
-  if (!/^\s*$/u.test(context.sourceText(start, end))) {
+  // A comma only separates the broad daypart from the measured Before or
+  // After offset of its own meal; the offset keeps that one occurrence.
+  const bridge = context.sourceText(start, end);
+  const measuredOffset = event.offset !== undefined || event.offsetMin !== undefined || event.offsetMax !== undefined;
+  if (!/^\s*$/u.test(bridge) && !(measuredOffset && /^\s*,\s*$/u.test(bridge))) {
     // A selected meal-state instruction can intervene within the same dose.
     // Its existing frame owns the words; grammar particles do not add an event.
     const mealStateSpans: AdviceFrame["span"][] = [];
@@ -9729,6 +9733,7 @@ function daypartEventAdjunctSynsem(
         if (!(token.sourceStart >= start && token.sourceEnd <= end)) continue;
         sawBridge = true;
         const lower = token.canonical;
+        if (measuredOffset && token.lower === ",") continue;
         if (coordinationConnectorKind(lower ?? token.lower) !== "unknown" ||
             !token.eventAdjunctParticle &&
             (!lower || !EVENT_PREPOSITIONS.has(lower) && !INSTRUCTION_NOMINAL_ARTICLES.has(lower)) &&
