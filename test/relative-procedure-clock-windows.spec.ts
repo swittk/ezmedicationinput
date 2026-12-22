@@ -148,6 +148,38 @@ describe("procedure clocks without a measured dose", () => {
     });
 });
 
+function plainProcedureAndTablet(text: string) {
+  const parsed = parseSig(text);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  const r6 = fresh(parsed.fhirNext);
+  const forms = [fresh(parsed.meta.canonical.course!), fresh(parsed.fhir), r6, fresh(toFhirR5Dosages(r6))];
+  return forms.map(input => {
+    const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+    const actions = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
+    const careName = text.startsWith("Apply") ? "apply" : "wash";
+    const care = actions.filter(action => action.predicate.lemma === careName);
+    if (care.length) {
+      expect(care).toHaveLength(1);
+      expect(care[0].args.find(arg => arg.role === AdviceArgumentRole.Site)?.normalized).toBe("wound");
+      expect(care[0].args.some(arg => arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Amount)).toBe(false);
+    } else {
+      // A separately represented care action is also valid: the actual
+      // patient's instruction, not the number of FHIR rows, is the contract.
+      const [procedure] = members.filter(member => member.method?.text?.toLowerCase() === careName);
+      expect(procedure?.target?.text).toBe("wound");
+      expect(procedure?.amounts ?? []).toEqual([]);
+      expect(procedure?.schedule?.recurrence?.clocks).toBeUndefined();
+    }
+    const measured = members.filter(member => member.amounts?.length);
+    expect(measured.flatMap(member => member.amounts?.map(amount => amount.quantity) ?? []))
+      .toEqual([expect.objectContaining({ value: 1, unit: "tab" })]);
+    const [tablet] = measured;
+    expect(tablet.target).toBeUndefined();
+    expect(tablet.choice).toBeUndefined();
+    return { input, tablet };
+  });
+}
+
 it.each([
   ["Wash the wound, before 09:00 take 1 tablet", AdviceRelation.Before, "09:00:00"],
   ["Apply to the wound, after 07:30 take 1 tablet", AdviceRelation.After, "07:30:00"],
@@ -155,14 +187,16 @@ it.each([
   ["Wash the wound, after 3 pm take 1 tablet", AdviceRelation.After, "15:00:00"],
   ["ล้างแผล, ก่อน 09:00 กินยา 1 เม็ด", AdviceRelation.Before, "09:00:00"]
 ] as const)("binds a fronted clock only to the following action in %s", (text, relation, normalized) => {
-  for (const input of views(text)) {
-    const members = importCanonicalCourse(input).stages[0].administrations;
-    expect(members).toHaveLength(2);
-    const times = members.map(member => (member.syntax?.instructionGraph?.actions ?? [])
-      .map(action => action.args.filter(arg => arg.role === AdviceArgumentRole.Time))
-      .filter(args => args.length));
-    expect(times).toEqual([[], [[expect.objectContaining({ relation, normalized })]]]);
-    expect(members[0].schedule?.recurrence?.clocks).toBeUndefined();
+  const query = { from: start, orderedAt: start, timeZone: "UTC", limit: 2 };
+  for (const { input, tablet } of plainProcedureAndTablet(text)) {
+    const take = tablet.syntax?.instructionGraph?.actions.filter(action => action.predicate.lemma === "take");
+    expect(take).toHaveLength(1);
+    expect(take?.[0].args.filter(arg => arg.role === AdviceArgumentRole.Time))
+      .toEqual([expect.objectContaining({ relation, normalized })]);
+    expect(tablet.schedule?.recurrence?.clocks).toBeUndefined();
+    expect(nextDueDosesDetailed(input, query).filter(dose => dose.administration.amounts?.length)).toEqual([]);
+    expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+      .toThrowError(expect.objectContaining({ code: "timing-required" }));
   }
 });
 
@@ -193,11 +227,13 @@ it.each([
 
 it.each(["Wash the wound, at 09:00 take 1 tablet", "ล้างแผล, เวลา 09:00 กินยา 1 เม็ด"])(
   "keeps the following appointment off the first action in %s", text => {
-    for (const input of views(text)) {
-      const members = importCanonicalCourse(input).stages[0].administrations;
-      expect(members.map(row => row.schedule?.recurrence?.clocks)).toEqual([undefined, ["09:00:00"]]);
-      expect(members[0].syntax?.instructionGraph?.actions.some(action =>
-        action.args.some(arg => arg.role === AdviceArgumentRole.Time))).toBeFalsy();
+    const query = { from: start, orderedAt: start, timeZone: "UTC", limit: 2 };
+    for (const { input, tablet } of plainProcedureAndTablet(text)) {
+      expect(tablet.schedule?.recurrence?.clocks).toEqual(["09:00:00"]);
+      expect(nextDueDosesDetailed(input, query).filter(dose => dose.administration.amounts?.length).map(dose => dose.time))
+        .toEqual(["2027-01-01T09:00:00+00:00", "2027-01-02T09:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
     }
   });
 
