@@ -1,5 +1,6 @@
+import type { HpsgUnificationContext } from "./unification";
 import type { AdviceFrame, FhirCoding, TextRange } from "../types";
-import type { HpsgInstructionFeature } from "./signature";
+import type { HpsgInstructionFeature, HpsgInstructionRelationMarker } from "./signature";
 import { JoinedVector, foldPhaseRow, phasePrefixes } from "./source-history";
 
 export const AUTHORED_QUALIFIED_MATERIAL_RULE = "hpsg.lex.instruction.authoredQualifiedMaterial";
@@ -10,6 +11,21 @@ export function authoredQualifiedMaterialSpan(row: HpsgInstructionFeature): Text
   if (row.attachment !== "administration" || row.frames?.length ||
       row.evidence?.length !== 1 || row.evidence[0].rule !== AUTHORED_QUALIFIED_MATERIAL_RULE) return;
   return instructionOccurrenceSpan(row);
+}
+
+// A provisional opaque lexical reading cannot outrank a coextensive typed
+// warning. The selecting lexical frontier records its sole original row
+// and exact selected boundary for the registered adjunct equation.
+const soleOpaqueBoundaries = new WeakMap<HpsgUnificationContext, WeakMap<HpsgInstructionRelationMarker, HpsgInstructionFeature>>();
+export function recordSoleOpaqueBoundary(context: HpsgUnificationContext, marker: HpsgInstructionRelationMarker,
+  row: HpsgInstructionFeature): void {
+  let byMarker = soleOpaqueBoundaries.get(context);
+  if (!byMarker) soleOpaqueBoundaries.set(context, byMarker = new WeakMap());
+  byMarker.set(marker, row);
+}
+export function ownsSoleOpaqueBoundary(context: HpsgUnificationContext, marker: HpsgInstructionRelationMarker,
+  row: HpsgInstructionFeature): boolean {
+  return soleOpaqueBoundaries.get(context)?.get(marker) === row;
 }
 
 /** A positive lexical span is the sole disjointness witness when

@@ -13,7 +13,7 @@ import type { ProcedureSequenceConstraint, ProcedureSequenceMarkerConstraint } f
 import { procedureSequenceSource, joinDisjointProcedureSequenceSources, materializeProcedureSequenceSource,
   type ProcedureSequenceSource, type MaterializedProcedureSequence } from "./procedure-sequence-source";
 import { conditionCommandStart, conditionEvidenceSource, recordConditionInput, recordConditionSource } from "./condition-source";
-import { authoredQualifiedMaterialSpan, InstructionOccurrenceIndex, joinDisjointInstructionSources } from "./instruction-occurrences";
+import { authoredQualifiedMaterialSpan, instructionOccurrenceSpan, InstructionOccurrenceIndex, joinDisjointInstructionSources, ownsSoleOpaqueBoundary } from "./instruction-occurrences";
 export { instructionOccurrenceSpan, sameInstructionSourceOccurrence } from "./instruction-occurrences";
 import { EvidenceHistory, evidenceHistory, evidenceLength, evidenceAt, routeMembership,
   routeHistoryMembership, TimingEvidenceIndex, type NativeEvidenceSource } from "./evidence-history";
@@ -2849,6 +2849,36 @@ function indicatedAdministrationContent(
   const remaining = markers.filter(m => m !== then);
   return { instructionRelations: inherited.instructionRelations,
     instructionRelationMarkers: remaining.length ? remaining : undefined };
+}
+
+/** The selected authored text is the adjunct, not a still-open Action
+ * awaiting a Then target. Discharge just the original boundary that the
+ * marked adjunct used to reach this complete, independently measured head. */
+function authoredProhibitionRelationContent(left: HpsgConditionInput, right: HpsgConditionInput,
+  mother: HpsgSynsem, context: HpsgUnificationContext,
+  content: ReturnType<typeof mergeInstructionRelationContent> | undefined
+): ReturnType<typeof mergeInstructionRelationContent> | undefined {
+  const a = left.synsem, b = right.synsem, marker = a.cont.instructionRelationMarkers?.[0];
+  if (left.type !== "head-marker-phrase" || a.cont.instructionRelationMarkers?.length !== 1 ||
+      marker?.kind !== AdviceRelation.Then || !marker.implicit || left.span.end !== right.span.start ||
+      !sentenceBoundaryAt(context, left.span.end - 1) || a.valence.instructions?.length !== 1 ||
+      a.valence.instructionActions?.length || a.valence.opaqueInstruction || a.head.method || a.head.dose ||
+      !b.head.schedule || !b.head.dose?.actionBinding || b.head.dose.defaulted ||
+      b.head.dose !== mother.head.dose || b.valence.instructionActions?.length !== 1) return content;
+  const row = a.valence.instructions[0], wording = instructionOccurrenceSpan(row);
+  const first = conditionInputToken(left.tokens, 0), delimiter = conditionInputToken(left.tokens, left.tokens.length - 1);
+  const next = conditionInputToken(right.tokens, 0), action = b.valence.instructionActions[0];
+  if (!ownsSoleOpaqueBoundary(context, marker, row) || !wording || !first || !delimiter || !next ||
+      action.polarity || action.modality ||
+      wording.start !== first.sourceStart || wording.end > delimiter.sourceStart ||
+      marker.sourceRange.start !== delimiter.sourceStart || marker.sourceRange.end !== delimiter.sourceEnd ||
+      delimiter.sourceEnd > next.sourceStart || selectedActionOrigin(b.head.dose.actionBinding.administration ??
+        b.head.dose.actionBinding.frame) !== selectedActionOrigin(action) ||
+      action.span.start !== next.sourceStart ||
+      (mother.valence.instructions?.indexOf(row) ?? -1) < 0) return content;
+  const inherited = content ?? mergeInstructionRelationContent(a, b);
+  const remaining = inherited.instructionRelationMarkers?.filter(item => item !== marker);
+  return { ...inherited, instructionRelationMarkers: remaining?.length ? remaining : undefined };
 }
 
 /** All the scoped Action occurrences are the original independent target.
@@ -13618,6 +13648,10 @@ export function finalizeCombinedSynsem(
   if (operation === "unify" && selectedLeft.valence.prn && selectedRight.head.dose &&
       synsem.cont.instructionRelationMarkers?.length)
     inheritedRelations = indicatedAdministrationContent(left, right, synsem, context, inheritedRelations);
+  if (operation === "unify" && selectedConstruction.construction.kind === "head-adjunct" &&
+      selectedConstruction.construction.headSide === "right" && selectedLeft.valence.instructions?.length &&
+      selectedLeft.cont.instructionRelationMarkers?.length)
+    inheritedRelations = authoredProhibitionRelationContent(left, right, synsem, context, inheritedRelations);
   if (synsem.valence.instructionActions?.length &&
       (synsem.valence.instructionDirectives?.length || synsem.valence.instructions?.length)) {
     synsem = completeDirectiveArguments(left, right, synsem, context);

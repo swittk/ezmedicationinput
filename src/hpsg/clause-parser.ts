@@ -1,3 +1,4 @@
+import { recordSoleOpaqueBoundary } from "./instruction-occurrences";
 import { targetSelectsClock } from "../timing-summary";
 import { isClockTimeArgument } from "../action-complements";
 import {
@@ -23492,7 +23493,69 @@ function groundedGuardedApplicationPrograms(context: HpsgClauseContext, starts: 
   if (replacement && resumed) return foldGroundedSentencePrograms(context, operands, boundaries, true, terminal);
 }
 
+/** A lexical unresolved prohibition already owns its entire measured
+ * alternative as source text. Keep that exact selected instruction when
+ * the registered marked receiver takes a separately authored dose. */
+function groundedOpaqueProhibitionPrograms(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  function original(start: number) {
+    const row = starts[start];
+    if (row?.length !== 1) return;
+    return sole(row, sign => {
+      const rejected = sign.prohibitedAlternative;
+      const source = sign.type === "instruction-sign" && closedAuthoredAdministrationAdjunct(sign);
+      return !!source && !!rejected && rejected.span.start > source.start && rejected.span.end <= source.end &&
+        rejected.args.some(arg => arg.role === AdviceArgumentRole.Amount && !!arg.quantity?.unit);
+    });
+  }
+  const first = original(0);
+  if (!first) return;
+  const delimiters = authoredSentenceDelimiters(context, starts, true, true);
+  if (!delimiters?.length) return;
+  const terminal = delimiters[delimiters.length - 1].span.end === context.limit ? delimiters.pop() : undefined;
+  const end = terminal?.span.start ?? context.limit, groups: HpsgSign[] = [], exterior: HpsgSign[] = [];
+  const combine = (left: HpsgSign, right: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, left, right);
+  for (let i = 0; i < delimiters.length; i += 2) {
+    const boundary = delimiters[i], next = delimiters[i + 1];
+    const start = i ? delimiters[i - 1].span.end : 0;
+    const source = i ? original(start) : first;
+    if (!source || source.span.end !== boundary.span.start) return;
+    const stop = next?.span.start ?? end;
+    const dose = witnessedStandingHead(context, starts, boundary.span.end, stop);
+    const marker = boundary.synsem.cont.instructionRelationMarkers?.[0];
+    if (!dose || !marker || !marker.implicit || !marker.sourceRange || !closedIndependentDose(dose)) return;
+    const marked = combine(source, boundary);
+    const originalMarker = marked?.synsem.cont.instructionRelationMarkers?.[0];
+    if (originalMarker !== marker) return;
+    recordSoleOpaqueBoundary(context.deps, marker, source.synsem.valence.instructions![0]);
+    const product = marked && combine(marked, dose);
+    if (!product || !retains(product, source, dose) || product.span.start !== start ||
+        product.span.end !== stop || product.consumedTokenIndices.length !== stop - start) return;
+    groups.push(product);
+    if (next) exterior.push(next);
+  }
+  if (!groups.length || exterior.length + 1 !== groups.length) return;
+  return foldGroundedSentencePrograms(context, groups, exterior, true, terminal);
+
+  function closedIndependentDose(dose: HpsgSign) {
+    const {head, valence, cont} = dose.synsem, actions = valence.instructionActions;
+    const binding = head.dose?.actionBinding;
+    return !!head.schedule && !!binding && actions?.length === 1 && !actions[0].polarity &&
+      !valence.instructions?.length && !valence.instructionCondition && !valence.instructionConditionAntecedents?.length &&
+      !valence.instructionReferences?.length && !cont.condition && !cont.clinicalAdjunct;
+  }
+  function retains(product: HpsgSign, source: HpsgSign, dose: HpsgSign) {
+    const {head, valence, cont} = product.synsem;
+    return !product.warnings?.length && !cont.utterance && !cont.clinicalAdjunct &&
+      head.dose === dose.synsem.head.dose && equalStructuredValues(head.schedule, dose.synsem.head.schedule) &&
+      valence.instructionActions?.length === 1 && valence.instructionActions[0] === dose.synsem.valence.instructionActions?.[0] &&
+      valence.instructions?.length === 1 && valence.instructions[0] === source.synsem.valence.instructions?.[0] &&
+      !cont.instructionRelationMarkers?.length;
+  }
+}
+
 function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const opaque = groundedOpaqueProhibitionPrograms(context, starts);
+  if (opaque) return opaque;
   const orderedMeal = groundedOrderedSignedMealProgram(context, starts);
   if (orderedMeal) return orderedMeal;
   const opposite = groundedOtherwiseMedication(context, starts);
