@@ -167,7 +167,7 @@ import { eventCalendarTargetMatches, indexedAdministrationPair, independentlyPos
   sharedRecipientPosition, coordinatedPreparation, governedMannerOccurrence, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardReadings, guardedMemberDomains, admittedMeasuredMembers, measuredCounselContext, scalarEventAt, crossesProcedureIndication, retainedLocalProcedureIndication, markedAdjunctRule, completeResultActivityAdvice, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
   beginsIndependentDirective, beginsMeasuredConjunct, closedSignedSentenceMember, frontedWarningRecipient, groundedSignedSentences, localTerminalAlternative, signedSentenceQualifier, certifyAuthoredText, postposedAuthoredText, separatedInstructionText, authoredTextEndingAt, implicitSequenceDelimiter,
   selectedDetachedCourse, selectedCourseEventDaughters, markedCourseEventOperand, selectedCourseConditionDaughters, positionedCourseOperand, coursePositionOwner, scopedAdviceAttachment,
-  selectedActivityChoice, scopedMeasuredAdviceSource, countedAdministrationSource, compareCountedWarningAmount, retainsScopedAdviceAttachment
+  selectedActivityChoice, scopedMeasuredAdviceSource, countedAdministrationSource, compareCountedWarningAmount, retainsScopedAdviceAttachment, selectedDirectionalWithholdingAdvice
 } from "./utterance";
 
 /** The original native operand retains either its actual Sign or its owned
@@ -25322,7 +25322,8 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     | { readonly kind: "relation-advice"; readonly row: NonNullable<HpsgSynsem["valence"]["instructions"]>[number]; readonly range: TextRange }
     | { readonly kind: "governed-manner"; readonly owner: AdviceFrame; readonly argument: AdviceArgument }
     | { readonly kind: "course"; readonly duration: TextRange }
-    | { readonly kind: "guarded-advice"; readonly predicate: CanonicalInstructionCondition; readonly owner: AdviceFrame };
+    | { readonly kind: "guarded-advice"; readonly predicate: CanonicalInstructionCondition; readonly owner: AdviceFrame }
+    | { readonly kind: "directional-withholding"; readonly selected: NonNullable<ReturnType<typeof selectedDirectionalWithholdingAdvice>> };
   type Annex = { readonly source: HpsgSign; readonly marked: HpsgSign; readonly observation: AnnexObservation;
     readonly eventArgument?: HpsgSign; readonly alternatives?: Annex[] };
   type Scope = { start: number; end: number; link?: HpsgSign; proof?: HpsgSign;
@@ -25335,6 +25336,8 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   const localRepeatProofs = new Map<number, HpsgSign>();
   const dependentStarts = new Set<number>();
   function annexObservation(sign: HpsgSign): AnnexObservation | undefined {
+    const selected = selectedDirectionalWithholdingAdvice(sign);
+    if (selected) return { kind: "directional-withholding", selected };
     const detached = detachedInstructionSource(sign);
     if (detached?.role === "relation-advice") return { kind: detached.role, row: sign.synsem.valence.instructions![0], range: detached.range };
     const handling = governedMannerOccurrence(sign);
@@ -25349,6 +25352,9 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       return { kind: "guarded-advice", predicate: condition.predicate, owner: selectedActionOrigin(frame) };
   }
   function sameAnnex(a: AnnexObservation, b?: AnnexObservation): boolean {
+    if (a.kind === "directional-withholding") return b?.kind === a.kind &&
+      a.selected.owner === b.selected.owner && equalStructuredValues(a.selected.sense, b.selected.sense) &&
+      a.selected.argument === b.selected.argument;
     return a.kind === "relation-advice" ? b?.kind === a.kind && a.range.start === b.range.start && a.range.end === b.range.end && equalStructuredValues(a.row, b.row) :
       a.kind === "governed-manner" ? b?.kind === a.kind && a.owner === b.owner && equalStructuredValues(a.argument, b.argument) :
       a.kind === "course" ? b?.kind === "course" && a.duration.start === b.duration.start && a.duration.end === b.duration.end :
@@ -25362,11 +25368,26 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       ? marked.synsem.valence.instructions?.length === 1 && marked.synsem.valence.instructions[0] === observation.row
       : sameAnnex(observation, annexObservation(marked)))) return { source: sign, marked, observation };
   }
+  function sameDirectionalAdvice(a: Annex, b: Annex): boolean {
+    if (a.observation.kind !== "directional-withholding" || !sameAnnex(a.observation, b.observation)) return false;
+    // The own Action can appear as an additional rendering row on one
+    // derivation. Do not collapse any competing condition or meaning.
+    function withoutOwnDisplay(annex: Annex): HpsgSynsem {
+      const synsem = annex.source.synsem, observation = annex.observation;
+      const rows = synsem.valence.instructions;
+      if (observation.kind !== "directional-withholding" || rows?.length !== 1 || rows[0].frames?.length !== 1 ||
+          rows[0].frames[0] !== observation.selected.owner ||
+          rows[0].text !== observation.selected.owner.sourceText) return synsem;
+      return { ...synsem, valence: { ...synsem.valence, instructions: undefined } };
+    }
+    return equalSynsemMeaning(withoutOwnDisplay(a), withoutOwnDisplay(b));
+  }
   function localAnnex(marker: HpsgSign, start: number, end: number): Annex | undefined {
     let found: Annex | undefined;
     function admit(sign: HpsgSign, eventArgument?: HpsgSign): boolean {
       const proof = detachedAnnex(marker, sign);
-      if (!proof || found && !equalStructuredValues(found.source.synsem, proof.source.synsem)) return false;
+      if (!proof || found && !equalStructuredValues(found.source.synsem, proof.source.synsem) &&
+          !sameDirectionalAdvice(found, proof)) return false;
       if (!found || eventArgument && !found.eventArgument) found = { ...proof, eventArgument };
       return true;
     }
@@ -25415,6 +25436,20 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       if (!sign || sign.span.end > end) continue;
       if (!complete(sign)) return;
       if (sign.span.end === end) continue;
+      // The withholding head may own a real directional Clock before
+      // the selected Advice becomes closed. Ask its original constructor
+      // to complete that single operand, not to use it as a next dose.
+      const warning = sign.synsem.valence.instructionWithholding;
+      if (warning?.length === 1 && warning[0].target.dose &&
+          warning[0].frame.span.end === context.tokens[end - 1].sourceEnd) {
+        for (const { sign: operand } of starts[sign.span.end] ?? []) {
+          const clock = operand?.synsem.valence.temporal?.clocks;
+          if (!operand || operand.span.end !== end || clock?.length !== 1 ||
+              clock[0].relation !== AdviceRelation.Before && clock[0].relation !== AdviceRelation.After) continue;
+          const closed = registeredNativeDaughter(UNIFY_ADJACENT, context, sign, operand);
+          if (closed && selectedDirectionalWithholdingAdvice(closed) && !admit(closed)) return;
+        }
+      }
       const owner = coursePositionOwner(sign);
       if (!owner) continue;
       const after = sign.span.end;
@@ -26430,6 +26465,17 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
             function received(synsem: HpsgSynsem): boolean {
               for (const frame of synsem.valence.instructionActions ?? [])
                 if (selectedActionOrigin(frame) === actionOwner && frame.args.some(arg => equalStructuredValues(arg, argument))) return true;
+              return false;
+            }
+            if (received(result)) return made;
+            for (const adjunct of made.synsem.cont.utterance?.adjuncts ?? []) if (received(adjunct.synsem)) return made;
+          } else if (expected.kind === "directional-withholding") {
+            const { owner: warning, argument } = expected.selected;
+            if (!equalStructuredValues(owner.head.schedule, result.head.schedule) ||
+                !equalStructuredValues(owner.cont.clinicalAdjunct?.conditionTarget, result.cont.clinicalAdjunct?.conditionTarget)) return;
+            function received(synsem: HpsgSynsem): boolean {
+              for (const frame of synsem.valence.instructionActions ?? [])
+                if (selectedActionDescendsFrom(frame, warning) && frame.args.indexOf(argument) >= 0) return true;
               return false;
             }
             if (received(result)) return made;

@@ -60,7 +60,7 @@ import { readDefaultSymptomDefinition } from "../symptom-terminology";
 import { acceptsElidedRepeatDose, isRepeatedAdministrationAction, isMedicationWithholdingHeadCandidate } from "../instruction-action-terminology";
 import { buildTranslationPrimitiveElement } from "../fhir-translations";
 import { argumentContainsAmountOccurrence, argumentEventTiming, codingEquivalent, frameActionDefinition, isClockTimeArgument,
-  isSupplementalHydrationInstruction } from "../instruction-graph-ownership";
+  isSupplementalHydrationInstruction, terminalDirectionalClock } from "../instruction-graph-ownership";
 import { bilateralBodySiteTargets } from "../body-site-target";
 import { DEFAULT_UNIT_BY_NORMALIZED_FORM, DEFAULT_UNIT_BY_ROUTE } from "../maps";
 import { independentSite, timedSiteNominal } from "./rules/site-rules";
@@ -2681,11 +2681,8 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
     hold.frame.predicate.semanticClass === "withhold-administration" &&
     !hold.target.timeOfDay && !hold.target.clockWindow && !hold.clockWindowRange;
   const withholding = !coordination && !advice.cont.clinicalAdjunct &&
-    localWithholdingDirective(right, measuredClock || measuredAdvice) && (!advice.head.schedule ||
-      advice.valence.instructionWithholding?.some(d => d.adviceOnly && d.target.dose &&
-        d.target.timeOfDay?.length === 1 && actions?.length === 1 &&
-        selectedActionOrigin(d.frame) === selectedActionOrigin(actions[0]) &&
-        selectedProcedureClock(advice, actions[0], d.target.timeOfDay[0], true)));
+    (!advice.head.schedule ? localWithholdingDirective(right, measuredClock || measuredAdvice) :
+      !!selectedDirectionalWithholdingAdvice(right));
   const anatomical = anatomicalCalendarTargets(right);
   const eventCalendar = eventCalendarTargets(right), conditional = pendingConditionalTarget(right.synsem);
   // A complete calendar target may select its local punctuation daughter.
@@ -9868,6 +9865,15 @@ function composeAdjunct(
   let targetDaughter = conditional
     ? conditionalTargetDaughter(adjunct.synsem, eventTargets ?? [], unresolved, incompatible || !!advice,
         inherited, advice?.source) : adjunct.synsem;
+  // An advisory Before/After is the selected warning's own procedure
+  // Time, not an administration Clock. Keep the complete typed daughter
+  // in the original adjunct, but do not offer its schedule to this merge.
+  if (!conditional && headSide === "left" && !inherited &&
+      adjunct.type === "utterance-adjunct-phrase" && selectedDirectionalWithholdingAdvice(adjunct)) {
+    const valence = targetDaughter.valence;
+    targetDaughter = { ...targetDaughter, head: { ...targetDaughter.head, schedule: undefined },
+      valence: { ...valence, temporal: { ...valence.temporal, clocks: undefined } } };
+  }
   const anatomical = conditional ? undefined : anatomicalCalendarTargets(adjunct);
   // A complete authored predicate still owns the shorter dated warning.
   if (headSide === "left" && anatomical && intrinsicConditionCandidatesAt(context, adjunct.span.end).some(sign => {
@@ -10580,6 +10586,33 @@ function selectedProcedureClock(s: HpsgSynsem, action: AdviceFrame, time: string
     clocks[0].selectedScope === "procedure" && clocks[0].owner === action &&
     clocks[0].values.length === 1 && clocks[0].values[0] === time &&
     (!directional || clocks[0].relation === AdviceRelation.Before || clocks[0].relation === AdviceRelation.After);
+}
+
+/** One already closed, non-executable withholding argument. The
+ * original procedure Clock and the derived withholding sense have the
+ * same current Action and directional argument; neither selects a dose. */
+export function selectedDirectionalWithholdingAdvice(sign: HpsgSign) {
+  const { head, valence, cont } = sign.synsem;
+  const actions = valence.instructionActions, selected = valence.instructionWithholding;
+  if (head.method || head.dose || !head.schedule || cont.condition || cont.guard || cont.utterance ||
+      cont.clinicalAdjunct || valence.site || valence.prn || valence.instructionCondition ||
+      valence.instructionConditionAntecedents?.length || actions?.length !== 1 || selected?.length !== 1 ||
+      !selectedDirectiveClosure(sign).closed) return;
+  const owner = actions[0], sense = selected[0], position = sense.target.timeOfDay;
+  const object = owner.args[0], argument = owner.args[1], clock = valence.temporal?.clocks?.[0];
+  if (sense.requiresNegation || !sense.adviceOnly || sense.frame.predicate.semanticClass !== "withhold-administration" ||
+      !sense.target.dose || position?.length !== 1 ||
+      sense.target.hasUnconsumedSource || sense.target.clockWindow || sense.clockWindowRange ||
+      owner.polarity || owner.modality || owner.args.length !== 2 ||
+      owner.span.start !== sign.tokens[sign.type === "utterance-adjunct-phrase" ? 1 : 0]?.sourceStart ||
+      !selectedActionEnd(sign, owner) ||
+      object.role !== AdviceArgumentRole.Object || argument.role !== AdviceArgumentRole.Time ||
+      !terminalDirectionalClock(owner, argument) || argument.normalized !== position[0] ||
+      !selectedActionDescendsFrom(sense.frame, owner) || sense.frame.args[0] !== object ||
+      sense.frame.args[1] !== argument || valence.instructionDirectives?.length !== 1 ||
+      valence.instructionDirectives[0].frame !== owner || !selectedProcedureClock(sign.synsem, owner, position[0], true) ||
+      clock?.arguments?.length !== 1 || !equalStructuredValues(clock.arguments[0], argument) || clock.relation !== argument.relation) return;
+  return { owner, sense, argument };
 }
 
 /** A finite procedure owns its selected, source-complete point. Neither

@@ -241,3 +241,36 @@ it("still excludes the matching medication quantity on the authored weekday", ()
     expect(nextDueDoses(dosage, query)[0]).toBe("2027-01-02T08:00:00+00:00");
   }
 });
+
+it.each(["en", "th"] as const)("keeps each %s directional warning on its own two-clock program", locale => {
+  const pairs = [
+    ["06:00", "14:00", "15:30", "before"],
+    ["07:00", "15:00", "16:30", "after"],
+    ["08:00", "16:00", "17:30", "before"]
+  ] as const;
+  const warnings = pairs.map(([, , boundary, relation], i) => locale === "en"
+    ? "Withhold " + (i + 2) + " mL " + relation + " " + boundary
+    : "งดยา " + (i + 2) + " มล " + (relation === "before" ? "ก่อน " : "หลัง ") + boundary);
+  const source = pairs.map(([morning, evening], i) => (locale === "en"
+    ? "Take " + (i + 1) + " mL at " + morning + " and " + evening
+    : "กิน " + (i + 1) + " มล เวลา " + morning + " และ " + evening) + ". " + warnings[i]).join(". ") + ".";
+  const run = { ...query, durationValue: 2, limit: 20 };
+  for (const dosage of forms(source, { locale })) {
+    const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(pairs.length);
+    for (let i = 0; i < rows.length; i++) {
+      const [morning, evening, boundary, relation] = pairs[i];
+      expect(rows[i].amounts?.[0]?.quantity).toMatchObject({ value: i + 1, unit: "mL" });
+      expect(rows[i].schedule?.recurrence?.clocks).toEqual([morning + ":00", evening + ":00"]);
+      expect(rows[i].conditionTarget).toBeUndefined();
+      const actions = rows[i].syntax?.instructionGraph?.actions;
+      expect(actions).toHaveLength(1);
+      expect(actions?.[0].sourceText).toBe(warnings[i]);
+      expect(actions?.[0].args).toContainEqual(expect.objectContaining({
+        role: "time", relation, normalized: boundary + ":00"
+      }));
+    }
+    expect(calculateTotalUnits({ ...run, dosage })).toMatchObject({ totalUnits: 24, unit: "mL" });
+    expect(nextDueDoses(dosage, run).filter(time => time.slice(0, 10) < "2027-01-03")).toHaveLength(12);
+  }
+});
