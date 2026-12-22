@@ -26319,7 +26319,15 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
     for (let i = 0; i < owners.length; i++)
       if (selectedActionOrigin(guard.frames[i]) !== selectedActionOrigin(owners[i])) return;
   }
-  if (last) root = registeredNativeDaughter(UTTERANCE_RULE, context, root, last);
+  if (last) {
+    // The full local sequence is already closed under the original action
+    // linker. Its terminal punctuation is a marker on that constituent,
+    // not a new independent member of an Utterance.
+    if (root.type === "procedure-sequence-phrase" && !root.synsem.cont.utterance &&
+        !root.synsem.head.dose && !root.synsem.head.schedule)
+      root = registeredNativeDaughter(UNIFY_ADJACENT, context, root, last);
+    else root = registeredNativeDaughter(UTTERANCE_RULE, context, root, last);
+  }
   if (root) offer(root);
 }
 

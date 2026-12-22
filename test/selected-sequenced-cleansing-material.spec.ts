@@ -3,6 +3,7 @@ import { importCanonicalCourse, nextDueDosesDetailed, parseSig, toFhirR5Dosages 
 
 it.each([
   ["wipe lesion then wait 5 minutes then rinse with water", "en"],
+  ["Wipe the lesion; then wait 5 minutes; then rinse with water.", "en"],
   ["เช็ดรอยโรคแล้วรอ 5 นาทีแล้วล้างด้วยน้ำ", "th"]
 ] as const)("retains every local care action, then edge and owned argument in %s", (source, locale) => {
   const parsed = parseSig(source, { locale });
