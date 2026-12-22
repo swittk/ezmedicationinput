@@ -19456,20 +19456,36 @@ function groundedResultActivityProgram(context: HpsgClauseContext, starts: Lexic
 /** A marked local advice occurrence never contributes the measured
  * standing's Amount, Route or Time. Check the original resulting member. */
 function closeGroundedMeasuredAdvice(context: HpsgClauseContext, standing: HpsgSign | undefined,
-  frame: AdviceFrame, delimiter: HpsgSign, advice: HpsgSign, start: number, end: number, tail?: HpsgSign) {
+  frame: AdviceFrame, delimiter: HpsgSign, advice: HpsgSign, start: number, end: number, tail?: HpsgSign, retainAuthoredScope = false) {
   if (!standing?.synsem.head.dose || !standing.synsem.head.schedule ||
       standing.synsem.valence.prn || standing.synsem.cont.clinicalAdjunct) return;
   const marked = registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, delimiter, advice);
   const complete = marked && registeredNativeDaughter(UTTERANCE_RULE, context, standing, marked);
   const joined = complete && tail ? registeredNativeDaughter(UTTERANCE_RULE, context, complete, tail) : complete;
   const body = joined?.synsem.cont.utterance, actions = joined?.synsem.valence.instructionActions;
+  const adviceOwners = advice.synsem.valence.instructionActions;
+  const adjunct = body?.adjuncts?.[0], boundary = adjunct?.synsem.cont.clinicalAdjunct;
+  const mark = delimiter.synsem.cont.instructionRelationMarkers?.[0];
+  const onlyBoundary = boundary && !boundary.localRanges.length && !boundary.evidence.length &&
+    Object.keys(boundary).every(key => key === "localRanges" || key === "evidence" || key === "programBoundary") &&
+    !!mark?.implicit && equalStructuredValues(boundary.programBoundary, mark);
+  const scoped = retainAuthoredScope && body?.adjuncts?.length === 1 && adjunct?.from === 0 && adjunct.to === 0 &&
+    !adjunct.alternativeGroup && !adjunct.boundaryPending && !adjunct.pendingPhaseQualifier &&
+    !adjunct.synsem.head.dose && !adjunct.synsem.head.schedule &&
+    (!boundary || onlyBoundary) && !adjunct.synsem.cont.guard &&
+    adjunct.sourceRange.end === advice.tokens[advice.tokens.length - 1].sourceEnd &&
+    adjunct.synsem.valence.instructionActions?.length === adviceOwners?.length &&
+    adviceOwners?.every((owner, i) => selectedActionOrigin(adjunct.synsem.valence.instructionActions![i]) === selectedActionOrigin(owner) &&
+      equalStructuredValues(adjunct.synsem.valence.instructionActions![i].args, owner.args));
   if (!joined || joined.span.end !== end || joined.consumedTokenIndices.length !== end - start ||
-      !body || body.pending || body.members.length !== 1 || body.links.length || body.adjuncts?.length ||
+      !body || body.pending || body.members.length !== 1 || body.links.length || body.adjuncts?.length && !scoped ||
       joined.synsem.head.dose !== standing.synsem.head.dose ||
       !equalStructuredValues(joined.synsem.head.route, standing.synsem.head.route) ||
       !equalStructuredValues(joined.synsem.head.schedule, standing.synsem.head.schedule) ||
-      !selectedDirectiveClosure(joined).closed || actions?.length !== 2 || selectedActionOrigin(actions[0]) !== selectedActionOrigin(frame) ||
-      selectedActionOrigin(actions[1]) !== selectedActionOrigin(advice.synsem.valence.instructionActions![0])) return;
+      !selectedDirectiveClosure(joined).closed || !adviceOwners?.length || actions?.length !== adviceOwners.length + 1 ||
+      selectedActionOrigin(actions[0]) !== selectedActionOrigin(frame) ||
+      !adviceOwners.every((owner, i) => selectedActionOrigin(actions[i + 1]) === selectedActionOrigin(owner) &&
+        actions[i + 1].polarity === owner.polarity && actions[i + 1].modality === owner.modality)) return;
   return joined;
 }
 
@@ -20293,11 +20309,96 @@ function groundedSignedLiteralDates(context: HpsgClauseContext, starts: LexicalB
   }
 }
 
+/** The original Event carries its explicit Time and relation in both
+ * its schedule and its advice view. Only the actual right Action may
+ * close this constituent; the shared warning composition then owns it. */
+function sharedWarningNominalTime(event: HpsgEventSelection | undefined): AdviceArgument | undefined {
+  const part = event?.daughters[0], args = event?.timing?.arguments, arg = args?.[0];
+  if (event?.representation === "schedule" && event.kind === "complement" && !event.owner &&
+      !event.administration && !event.inheritedAdministration && event.daughters.length === 1 &&
+      part?.nominal.event && !part.quantity && !part.cadence && !part.unresolved &&
+      args?.length === 1 && arg?.role === AdviceArgumentRole.Time && arg.relation === part.relation &&
+      (arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After || arg.relation === AdviceRelation.With))
+    return arg;
+}
+
+function localSharedSignedNominalTime(context: HpsgClauseContext, starts: LexicalBoundaries,
+  start: number, end: number): HpsgSign | undefined {
+  let selected: HpsgSign | undefined;
+  const plan = orderedRightOperands(UNIFY_ADJACENT, context, "port");
+  for (const { sign } of starts[start] ?? []) {
+    const directive = sign?.synsem.valence.instructionDirectives?.[0], first = directive?.frame;
+    if (!sign || !directive?.explicit || directive.dependent || first?.polarity !== AdvicePolarity.Negate ||
+        first.force !== AdviceForce.Warning || sign.synsem.valence.instructionActions?.length !== 1 ||
+        sign.synsem.head.dose || sign.synsem.head.schedule || sign.synsem.head.method || sign.warnings?.length ||
+        first.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd) continue;
+    const marker = sole(starts[sign.span.end], authoredSignedCadenceMarker);
+    const left = marker && plan.combine(sign, marker);
+    if (!left) continue;
+    for (const { sign: peer } of starts[left.span.end] ?? []) {
+      const d = peer?.synsem.valence.instructionDirectives?.[0];
+      if (!peer || !d || d.explicit || d.frame.polarity || d.frame.modality ||
+          peer.synsem.head.schedule || peer.synsem.head.dose || peer.warnings?.length || peer.span.end >= end) continue;
+      const governor = sole(starts[peer.span.end], event => event.span.end === end &&
+        event.synsem.cont.eventSelections?.length === 1 && !!sharedWarningNominalTime(event.synsem.cont.eventSelections[0]));
+      if (!governor) continue;
+      const event = governor.synsem.cont.eventSelections![0], time = sharedWarningNominalTime(event)!;
+      const selectsTime = (arg: AdviceArgument) => arg.role === AdviceArgumentRole.Time &&
+        arg.relation === time.relation && arg.normalized === time.normalized &&
+        equalStructuredValues(arg.span, time.span);
+      if (!d.frame.args.some(selectsTime)) continue;
+      const timed = plan.combine(peer, governor), original = timed?.synsem.cont.eventSelections?.[0];
+      const complete = timed && plan.combine(left, timed);
+      const actions = complete?.synsem.valence.instructionActions, resolved = complete?.synsem.valence.instructionCoordinations;
+      if (!timed || !original || original.daughters !== event.daughters || !complete || actions?.length !== 2 ||
+          complete.synsem.head.dose || complete.synsem.head.schedule || complete.synsem.cont.utterance ||
+          complete.consumedTokenIndices.length !== end - start || complete.warnings?.length ||
+          !selectedDirectiveClosure(complete).closed || resolved?.length !== 1 ||
+          resolved[0].sourceRange !== marker?.synsem.cont.coordinationMarker?.sourceRange ||
+          selectedActionOrigin(actions[0]) !== selectedActionOrigin(first) ||
+          selectedActionOrigin(actions[1]) !== selectedActionOrigin(d.frame) ||
+          !actions.every(frame => frame.polarity === AdvicePolarity.Negate && frame.modality === first.modality &&
+            frame.args.some(selectsTime))) continue;
+      if (selected && !equalSynsemMeaning(selected.synsem, complete.synsem)) return;
+      if (!selected || selected.score < complete.score) selected = complete;
+    }
+  }
+  return selected;
+}
+
+function groundedSharedSignedNominalTime(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  if (!starts.some(row => row?.some(({ sign }) => sign?.synsem.cont.eventSelections?.length === 1 &&
+      !!sharedWarningNominalTime(sign.synsem.cont.eventSelections[0])))) return;
+  const terminal = sole(starts[context.limit - 1], sign => sign.span.end === context.limit && terminalDelimiter(sign));
+  const marks = authoredSentenceDelimiters(context, starts, false, true, true);
+  if (!marks?.length) return;
+  const groups: HpsgSign[] = [], exterior: HpsgSign[] = [];
+  let start = 0;
+  for (let i = 0; i + 1 <= marks.length; i += 2) {
+    const local = marks[i], end = marks[i + 1]?.span.start ?? terminal?.span.start ?? context.limit;
+    if (!local || !terminalDelimiter(local)) return;
+    const head = sole(starts[start], sign => sign.type === "method-sign" && sign.synsem.head.method?.headClass === "administration");
+    const frame = head?.synsem.valence.instructionActions?.[0];
+    const nominal = frame && !frame.polarity && !frame.modality ? selectedMeasure(starts, start, frame) : undefined;
+    const measured = head && frame && nominal && witnessedSentenceAmount(context, head, nominal, selectedActionOrigin(frame), false);
+    const host = measured && completeLocalSchedule(context, starts, measured, local.span.start);
+    const warning = host && localSharedSignedNominalTime(context, starts, local.span.end, end);
+    const group = warning && frame && closeGroundedMeasuredAdvice(context, host, frame, local, warning, start, end, undefined, true);
+    if (!group) return;
+    groups.push(group);
+    const boundary = marks[i + 1];
+    if (boundary) { exterior.push(boundary); start = boundary.span.end; }
+  }
+  return foldGroundedSentencePrograms(context, groups, exterior, true, terminal);
+}
+
 function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const opposite = groundedOtherwiseMedication(context, starts);
   if (opposite) return opposite;
   const clockedChoices = groundedClockedChoiceSuccessors(context, starts);
   if (clockedChoices) return clockedChoices;
+  const signedNominalTime = groundedSharedSignedNominalTime(context, starts);
+  if (signedNominalTime) return signedNominalTime;
   const clockRestrictions = groundedClockRestrictions(context, starts);
   if (clockRestrictions) return clockRestrictions;
   const window = groundedStandingWindows(context, starts);
