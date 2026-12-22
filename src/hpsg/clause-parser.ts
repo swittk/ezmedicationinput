@@ -4992,7 +4992,7 @@ function closedClockRecipient(context: HpsgClauseContext, starts: LexicalBoundar
  * native measured program without changing any of its positions. */
 function restrictedMeasuredProgram(context: HpsgClauseContext, starts: LexicalBoundaries,
   fronted?: ReturnType<typeof selectedFrontedCourse>,
-  local?: { start: number; authored: NonNullable<ReturnType<typeof sourceTerminalRestriction>>; phase?: boolean }
+  local?: { start: number; authored: NonNullable<ReturnType<typeof sourceTerminalRestriction>>; phase?: boolean; prelude?: HpsgSign }
 ): HpsgSign | undefined {
   const actual = local?.authored ?? sourceTerminalRestriction(context, starts, true);
   if (!actual || !actual.boundary && !local?.phase) return;
@@ -5041,6 +5041,18 @@ function restrictedMeasuredProgram(context: HpsgClauseContext, starts: LexicalBo
   } else {
     if (!context.clinicalCache.explicitPhaseSequence || !actual.guard || actual.time) return;
     recipient = measuredPhaseDomains({ ...context, limit: cut }, starts, UTTERANCE_RULE, UNIFY_ADJACENT)?.product;
+  }
+  if (local?.prelude && recipient) {
+    // The procedure and its marker form an original left daughter. The
+    // signed calendar must restrict this complete host, not its final Event.
+    const source = local.prelude, advice = source.synsem.valence.instructionActions![0];
+    const host = registeredNativeDaughter(UNIFY_ADJACENT, context, source, recipient);
+    const owners = host?.synsem.valence.instructionActions;
+    if (!host || host.synsem.head.dose !== recipient.synsem.head.dose ||
+        !equalStructuredValues(host.synsem.head.schedule, recipient.synsem.head.schedule) ||
+        host.synsem.cont.utterance || owners?.length !== 2 || selectedActionOrigin(owners[0]) !== selectedActionOrigin(advice) ||
+        selectedActionOrigin(owners[1]) !== selectedActionOrigin(recipient.synsem.valence.instructionActions![0])) return;
+    recipient = host;
   }
   const prefix = recipient, guardSign = restriction;
   if (!guardSign || !prefix || prefix.span.end !== cut) return;
@@ -5211,7 +5223,7 @@ function restrictedMeasuredProgram(context: HpsgClauseContext, starts: LexicalBo
           if (result && terminal && result.span.end === terminal.span.start && root.admits(result, terminal))
             result = registeredNativeDaughter(UTTERANCE_RULE, context, result, terminal);
           if (!result || result.span.end !== context.limit ||
-              result.consumedTokenIndices.length !== context.limit - (local?.start ?? 0)) continue;
+              result.consumedTokenIndices.length !== context.limit - (local?.prelude?.span.start ?? local?.start ?? 0)) continue;
           if (preservesPositions(result)) candidates.push(result);
           else rejected = true;
         }
@@ -5226,10 +5238,29 @@ function restrictedMeasuredProgram(context: HpsgClauseContext, starts: LexicalBo
  * before an independent affirmative phase. The original utterance attaches
  * the signed owner before the second explicitly measured Amount is offered. */
 function offerRestrictedPhase(context: HpsgClauseContext, starts: LexicalBoundaries, offer: (s: HpsgSign) => void) {
-  if (!context.clinicalCache.explicitPhaseSequence || !selectedMeasuredAction(starts, 0)) return;
+  if (!context.clinicalCache.explicitPhaseSequence) return;
+  let start = 0, prelude: HpsgSign | undefined;
+  if (!selectedMeasuredAction(starts, 0)) {
+    const lexical = sole(starts[0], s => s.type === "instruction-sign" && s.synsem.valence.instructionActions?.length === 1);
+    const origin = lexical?.synsem.valence.instructionActions?.[0];
+    if (!origin || origin.modality || origin.polarity || origin.args.length !== 1 ||
+        origin.args[0].role !== AdviceArgumentRole.Site || origin.args[0].span?.end !== origin.span.end) return;
+    const end = exactSourceTokenIndex(context.tokens, "ends", origin.span.end) + 1;
+    const marker = end && alignedSequenceLink(starts, end);
+    if (!marker || !terminalDelimiter(marker) || !selectedMeasuredAction(starts, marker)) return;
+    const procedure = closedLocalProcedurePrefix(context, starts, 0, end);
+    const owner = procedure?.synsem.valence.instructionActions?.[0];
+    if (!procedure || procedure.span.end !== end || procedure.consumedTokenIndices.length !== end ||
+        !owner || selectedActionOrigin(owner) !== selectedActionOrigin(origin)) return;
+    prelude = registeredNativeDaughter(UNIFY_ADJACENT, context, procedure, marker);
+    if (!prelude || prelude.span.end !== marker.span.end || prelude.synsem.head.dose || prelude.synsem.head.schedule ||
+        prelude.synsem.valence.instructionActions?.length !== 1 ||
+        selectedActionOrigin(prelude.synsem.valence.instructionActions[0]) !== selectedActionOrigin(owner)) return;
+    start = prelude.span.end;
+  }
   const last = sole(starts[context.limit - 1], s => s.span.end === context.limit && terminalDelimiter(s));
   const end = last?.span.start ?? context.limit;
-  for (let i = 1; i < end; i++) {
+  for (let i = start + 1; i < end; i++) {
     // The existing original restriction closes on exactly one authored weekday.
     // A different terminal cannot expose this receipt at the following edge.
     const day = starts[i - 1];
@@ -5240,7 +5271,7 @@ function offerRestrictedPhase(context: HpsgClauseContext, starts: LexicalBoundar
     const local = { ...context, limit: i }, authored = sourceTerminalRestriction(local, starts, true, true);
     if (!authored?.target?.length || !authored.weekdays || authored.terminal || authored.guard ||
         authored.hold.args[0].role !== AdviceArgumentRole.Object) continue;
-    const a = restrictedMeasuredProgram(local, starts, undefined, { start: 0, authored, phase: true });
+    const a = restrictedMeasuredProgram(local, starts, undefined, { start, authored, phase: true, prelude });
     const b = a && measuredPhaseDomains({ ...context, limit: end }, starts, UTTERANCE_RULE, UNIFY_ADJACENT, edge.span.end)?.product;
     const prior = a?.synsem.cont.utterance, amount = b?.synsem.head.dose?.actionBinding;
     if (!a || !prior || !b || b.span.end !== end || !amount || b.synsem.cont.utterance ||
