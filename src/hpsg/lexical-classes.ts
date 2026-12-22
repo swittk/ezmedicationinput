@@ -449,6 +449,8 @@ export const COMPACT_LIST_SEPARATORS = setOf(source.compactListSeparators);
 /** Shared marker of an alternating interval or weekday recurrence. */
 export const ALTERNATE_INTERVAL_QUANTITIES = setOf(source.alternateIntervalQuantities);
 /** A bare lead that itself marks an alternating interval ("alternate days"). */
+/** Ordinal words that count the interval itself ("every third day"). */
+export const INTERVAL_ORDINAL_WORDS: Readonly<Record<string, number>> = source.intervalOrdinalWords;
 export const ALTERNATE_INTERVAL_LEADS = setOf(source.alternateIntervalLeads);
 export const EVERY_INTERVAL_TOKENS_DATA = setOf(source.everyIntervalTokens);
 export const COUNT_MARKER_TOKENS_DATA = setOf(source.countMarkerTokens);

@@ -27,7 +27,7 @@ import { frameActionDefinition } from "../../instruction-graph-ownership";
 import { isRepeatOccurrence } from "../cadence-argument";
 import { clockTimeArgument, repeatPurposeAt } from "../../instruction-action-parser";
 import { isAdviceConditionCue } from "../../advice-locale-adapter";
-import { ALTERNATE_INTERVAL_LEADS, ALTERNATE_INTERVAL_QUANTITIES, courseContinuationDurationAt } from "../lexical-classes";
+import { ALTERNATE_INTERVAL_LEADS, INTERVAL_ORDINAL_WORDS, ALTERNATE_INTERVAL_QUANTITIES, courseContinuationDurationAt } from "../lexical-classes";
 import { courseDurationUnit, followingCourseDurationHeaderAt } from "../timing-lexicon";
 import { parseMedicationDateListAt, type MedicationDateListMatch } from "../../date-interpretation";
 import { inferMedicationLocale } from "../../locale-detection";
@@ -593,6 +593,20 @@ function separatedIntervalAt(context: QuantityLexicalContext, start: number): Ca
       !quantityTokenAvailable(context, start) || !quantityTokenAvailable(context, start + 1)) return undefined;
   const quantity = context.tokens[start + 1];
   const quantityLower = normalizeTokenLower(quantity);
+  // "every third day" / "every 3rd day": the ordinal counts the interval.
+  const ordinalCount = INTERVAL_ORDINAL_WORDS[quantityLower] ??
+    (/^[0-9]+(?:st|nd|rd|th)$/.test(quantityLower) ? parseInt(quantityLower, 10) : undefined);
+  const ordinalUnit = ordinalCount && ordinalCount > 1 && quantityTokenAvailable(context, start + 2)
+    ? mapIntervalUnit(normalizeTokenLower(context.tokens[start + 2])) : undefined;
+  if (ordinalCount && ordinalUnit) {
+    return {
+      end: start + 3,
+      schedule: buildPeriodScheduleFeature(ordinalCount, ordinalUnit,
+        DAYPART_INTERVAL_TOKENS.get(normalizeTokenLower(context.tokens[start + 2]))),
+      rule: "hpsg.lex.schedule.separatedInterval",
+      score: 12
+    };
+  }
   const directUnit = mapIntervalUnit(quantityLower);
   if (directUnit) {
     return {
