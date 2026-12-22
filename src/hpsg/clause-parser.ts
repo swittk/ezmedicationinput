@@ -157,7 +157,7 @@ import { TokenWordClass } from "../lexer/meaning";
 import { LexKind } from "../lexer/token-types";
 import { isSentenceBoundaryChar } from "../lexer/surface";
 import { containingRanges, exactSourceTokenIndex } from "./source-ranges";
-import { wholeMedicationNominal, sameWithholdingSource, selectedWithholdingClockGroup, emptyNegativeWithholding, WithholdingSources } from "./withholding-source";
+import { wholeMedicationNominal, sameWithholdingSource, selectedWithholdingClockGroup, emptyNegativeWithholding, WithholdingSources, withholdingCalendarOccurrence, retainsWithholdingCalendarOwner } from "./withholding-source";
 import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
 import { type AdviceArgument, AdviceArgumentRole, AdviceForce, type AdviceFrame, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, type TextRange } from "../types";
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
@@ -18535,27 +18535,6 @@ function retainsGroundedGroups(joined: HpsgSign, groups: readonly HpsgSign[], ma
   return retainsGroundedPrograms(joined, groups, markers, false);
 }
 
-/** A clock restriction can own a final Calendar daughter after the
- * exact clock tokens have closed. Use the original complete withheld
- * window and the same Action's selected Time, not a nearby clock or
- * a provisional Object/point tuple. */
-function selectedWindowCalendarDaughter(owner: HpsgSign, slot: ScheduleSlot): boolean {
-  if (slot.span.start !== owner.span.end) return false;
-  const { instructionActions: actions, instructionWithholding: holds } = owner.synsem.valence;
-  const action = actions?.length === 1 ? actions[0] : undefined;
-  const hold = holds?.length === 1 ? holds[0] : undefined;
-  const range = hold?.clockWindowRange;
-  if (!action || !hold?.target.clockWindow || !range || hold.target.hasUnconsumedSource ||
-      hold.target.incompleteClockWindow || hold.target.members?.length ||
-      selectedActionOrigin(hold.frame) !== selectedActionOrigin(action) ||
-      range.start < action.span.start || range.end > slot.sourceRange.start ||
-      action.span.end !== slot.sourceRange.end ||
-      owner.tokens[owner.tokens.length - 1]?.sourceEnd !== range.end) return false;
-  return action.args.some(argument => argument.role === AdviceArgumentRole.Time &&
-    argument.relation === AdviceRelation.On && argument.span &&
-    slot.sourceRange.start <= argument.span.start && argument.span.end === slot.sourceRange.end);
-}
-
 /** Nominate only an original medication position, never transferable
  * physical-object advice. The actual registered Calendar join owns the
  * day, which can be selected on either side of this completed noun. */
@@ -18922,6 +18901,14 @@ function localStandingWindow(context: HpsgClauseContext, starts: LexicalBoundari
     if (!days?.length) return true;
     const local = alreadyClosed ?? (fronted ? registeredNativeDaughter(UNIFY_ADJACENT, context, calendar, warning)
       : registeredNativeDaughter(UNIFY_ADJACENT, context, warning, calendar));
+    const authoredWindow = selection.target.clockWindow;
+    const calendarOccurrence = authoredWindow && withholdingCalendarOccurrence(local?.synsem.cont.clinicalAdjunct?.conditionTarget);
+    // The original Calendar construction selects the actual Action and
+    // its whole window, whether Time is separate or inside its dose Object.
+    if (authoredWindow && (!calendarOccurrence || calendarOccurrence.daughter.target !== selection.target ||
+        !warning.synsem.valence.instructionActions?.some(frame =>
+          selectedActionDescendsFrom(calendarOccurrence.owner, frame)) ||
+        !equalStructuredValues(local?.synsem.cont.clinicalAdjunct?.conditionTarget?.clockWindow, authoredWindow))) return true;
     const marked = local && (marker ? registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, marker, local) : local);
     const result = marked && registeredNativeDaughter(UTTERANCE_RULE, context, host!, marked);
     const members = result?.synsem.cont.utterance?.members;
@@ -18950,8 +18937,9 @@ function localStandingWindow(context: HpsgClauseContext, starts: LexicalBoundari
       }
       if (!exclusion?.length) continue;
       if (!equalStructuredValues(exclusion, days) || !value.valence.instructionActions?.some(a =>
-            selectedActionOrigin(a) === actualWarning)) return true;
-      const originalConstraints = value.valence.temporal?.constraints;
+            calendarOccurrence ? retainsWithholdingCalendarOwner(calendarOccurrence, a) : selectedActionOrigin(a) === actualWarning)) return true;
+      if (calendarOccurrence && withholdingCalendarOccurrence(value.cont.clinicalAdjunct?.conditionTarget) !== calendarOccurrence) return true;
+      const originalConstraints = calendarOccurrence?.constraints ?? value.valence.temporal?.constraints;
       if (!originalConstraints) return true;
       const scoped = new Set<string>();
       let first = Infinity, last = 0;
@@ -18983,8 +18971,9 @@ function localStandingWindow(context: HpsgClauseContext, starts: LexicalBoundari
     const slots = warning?.selectedScheduleDaughters;
     const slot = slots?.length === 1 ? slots[0] : undefined;
     if (!warning || !slot || slot.span.end !== end || slot.span.start !== warning.span.end) continue;
-    const selection = selectedWindowCalendarDaughter(warning, slot) ? warning.synsem.valence.instructionWithholding![0] :
-      selectedStandingNominalHold(warning) ?? selectedStandingClockGroup(warning);
+    const holds = warning.synsem.valence.instructionWithholding;
+    const window = holds?.length === 1 && holds[0].target.clockWindow ? holds[0] : undefined;
+    const selection = window || selectedStandingNominalHold(warning) || selectedStandingClockGroup(warning);
     if (!selection) continue;
     const calendar = governedWeekdayOperand(context, starts, slot.span.start, end, UNIFY_ADJACENT);
     if (calendar && equalStructuredValues(calendar.consumedTokenIndices, slot.tokenIndices) &&

@@ -97,3 +97,28 @@ describe("Clock restrictions on a standing dose", () => {
     }
   });
 });
+
+it("keeps a nominal Friday Clock window off a separately administered amount at the same clock", () => {
+  const source = "Take 1 tablet at 8 am and 9 pm. Hold the 8 pm to 10 pm dose on Friday. Take 2 tablets at 9 pm.";
+  for (const order of orders(source)) {
+    const all = importCanonicalCourse(order).stages.flatMap(stage => stage.administrations);
+    expect(all.map(row => row.amounts?.[0]?.quantity.value)).toEqual([1, 1, 2]);
+    expect(all.flatMap(row => row.syntax?.instructionGraph?.actions ?? []).map(action => action.sourceText)).toEqual([
+      "Hold the 8 pm to 10 pm dose on Friday"
+    ]);
+    const due = nextDueDosesDetailed(order, { ...query, limit: 24 });
+    expect(due.filter(x => x.time.startsWith("2027-01-08")).map(x =>
+      [x.time.slice(11, 16), x.administration.amounts?.[0]?.quantity.value])).toEqual([["08:00", 1], ["21:00", 2]]);
+    expect(calculateTotalUnits({ ...query, dosage: order }).totalUnits).toBe(27);
+  }
+});
+
+it("does not turn a weekday alternative on the same interval nominal into an exclusion", () => {
+  const source = "Take 1 tablet at 8 am and 9 pm. Hold the 8 pm to 10 pm dose on Monday or Friday.";
+  for (const order of orders(source)) {
+    const [member] = importCanonicalCourse(order).stages[0].administrations;
+    expect(member.schedule?.recurrence?.clocks).toEqual(["08:00:00", "21:00:00"]);
+    expect(member.schedule?.recurrence?.dayOfWeek).toBeUndefined();
+    expect(calculateTotalUnits({ ...query, dosage: order }).totalUnits).toBe(14);
+  }
+});

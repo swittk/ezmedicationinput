@@ -4,7 +4,7 @@ import { AdviceArgumentRole, AdvicePolarity, type AdviceArgument, type AdviceFra
 import { conditionInputCoverage, type HpsgConditionInput } from "./condition-input";
 import { SourceCursor, type SourceToken, type SourceVector } from "./source-history";
 import { isCadenceArgument } from "../timing-coding";
-import type { HpsgClinicalAdjunctFeature, HpsgInstructionWithholdingDaughter, HpsgSelectedScheduleDaughter, HpsgSign } from "./signature";
+import type { HpsgClinicalAdjunctFeature, HpsgInstructionWithholdingDaughter, HpsgSelectedScheduleDaughter, HpsgSign, HpsgTemporalValence } from "./signature";
 
 /** A registered lexical withholding sense is a detached view of one
  * selected Action, not a second Action occurrence in that reading. */
@@ -87,6 +87,28 @@ export function emptyNegativeWithholding(target: HpsgInstructionWithholdingDaugh
 }
 
 type Target = NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]>;
+type WithholdingCalendarConstraint = NonNullable<HpsgTemporalValence["constraints"]>[number];
+
+export interface WithholdingCalendarOccurrence {
+  owner: AdviceFrame;
+  daughter: HpsgInstructionWithholdingDaughter;
+  constraints: readonly WithholdingCalendarConstraint[];
+}
+
+// Target refinements retain the original written source list. Identity
+// distinguishes it from another branch with exactly the same endpoints.
+const originalCalendarOccurrences = new WeakMap<readonly TextRange[], WithholdingCalendarOccurrence>();
+export function publishWithholdingCalendarOccurrence(target: Target, occurrence: WithholdingCalendarOccurrence): void {
+  if (target.sourceActionRanges) originalCalendarOccurrences.set(target.sourceActionRanges, occurrence);
+}
+export function withholdingCalendarOccurrence(target: Target | undefined): WithholdingCalendarOccurrence | undefined {
+  return target?.sourceActionRanges && originalCalendarOccurrences.get(target.sourceActionRanges);
+}
+export function retainsWithholdingCalendarOwner(occurrence: WithholdingCalendarOccurrence, frame: AdviceFrame): boolean {
+  return selectedActionDescendsFrom(frame, occurrence.owner) ||
+    selectedActionDescendsFrom(frame, occurrence.daughter.frame);
+}
+
 /** The original withholding Object selected each exact Clock in one
  * conjunction. A daypart, pending argument or independently targeted
  * amount is not this closed point group. */

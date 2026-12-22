@@ -35,7 +35,7 @@ import { medicationLimit } from "./condition-source";
 import { signedAdministrationClocks } from "./signed-clock-support";
 import { equalSynsemMeaning, NativePortIndex, nativeDaughterPorts, sourceDaughterPort, type NativeObservedPort } from "./native-relation-admission";
 import { overlapKeys } from "./daughter-relation";
-import { WithholdingSources } from "./withholding-source";
+import { WithholdingSources, withholdingCalendarOccurrence, retainsWithholdingCalendarOwner } from "./withholding-source";
 import { getDoseUnitKind, getDoseUnitSemantics } from "../unit-lexicon";
 import { resolveAdviceRelationSurface } from "../relation-terminology";
 import { hasProcedureSpan, procedureRun, selectedLocalSite } from "./procedure-spans";
@@ -10493,9 +10493,12 @@ function selectedWindowRecipient(
       value.members[0].allowance || value.members[0].daughters?.length ||
       target.sourceActionRanges?.length !== 1) return false;
   const source = target.sourceActionRanges[0], member = value.members[0].synsem;
-  return deferredMeasuredWindow(target, member,
-    adjunct.synsem.valence.instructionActions?.find(frame =>
-      frame.span.start === source.start && frame.span.end === source.end));
+  const actions = adjunct.synsem.valence.instructionActions;
+  const occurrence = withholdingCalendarOccurrence(target);
+  const warning = occurrence && actions?.length
+    ? selectedActionOccurrences(actions).current(occurrence.owner)
+    : actions?.find(frame => frame.span.start === source.start && frame.span.end === source.end);
+  return deferredMeasuredWindow(target, member, warning);
 }
 
 function bindWindowRecipient(value: HpsgUtterance, adjunct: HpsgSign): HpsgSign {
@@ -10509,11 +10512,15 @@ function bindWindowRecipient(value: HpsgUtterance, adjunct: HpsgSign): HpsgSign 
   else target.hasUnconsumedSource = true;
   // Selecting a scheduled position establishes eligibility. Its point
   // does not express the whole interval on the authored withholding action.
-  const sources = new WithholdingSources(target.sourceActionRanges);
+  const occurrence = withholdingCalendarOccurrence(pending);
+  const owns = occurrence
+    ? (frame: AdviceFrame) => retainsWithholdingCalendarOwner(occurrence, frame)
+    : (frame: AdviceFrame) => !!sources?.at(frame.span);
+  const sources = occurrence ? undefined : new WithholdingSources(target.sourceActionRanges);
   const scopedAdministrations = adjunct.synsem.cont.scopedAdministrations?.map(scope => {
     const prior = scope.condition.boundWithholdingActions;
     if (!prior?.length) return scope;
-    const complete = prior.filter(frame => !sources.at(frame.span));
+    const complete = prior.filter(frame => !owns(frame));
     return complete.length === prior.length ? scope : { ...scope,
       condition: { ...scope.condition, boundWithholdingActions: complete.length ? complete : undefined } };
   });
@@ -10525,7 +10532,7 @@ function bindWindowRecipient(value: HpsgUtterance, adjunct: HpsgSign): HpsgSign 
     const interval = daughter.target.clockWindow;
     if (!interval || interval.start !== clockWindow.start || interval.end !== clockWindow.end ||
         interval.endInclusive !== clockWindow.endInclusive ||
-        !sources.at(daughter.frame.span)) return daughter;
+        !owns(daughter.frame)) return daughter;
     const { clockWindow: original, ...bound } = daughter.target;
     if (times?.length) return { ...daughter, target: { ...bound, timeOfDay: times } };
     // The complete authored interval has already been matched to this

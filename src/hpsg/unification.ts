@@ -23,7 +23,7 @@ import { completeConditionInput, conditionInputToken, conditionInputCoverage, ty
 import { weekdayListLabels } from "../weekday-wording";
 import { NativePortIndex, nativeDaughterPorts, observedOwners,
   type NativeDaughterObserver, type NativePortClass, type NativeObservedPort } from "./native-relation-admission";
-import { wholeMedicationNominal, completeWithholdingSign, selectsWithholdingTime, withholdingSenseOwner } from "./withholding-source";
+import { wholeMedicationNominal, completeWithholdingSign, selectsWithholdingTime, withholdingSenseOwner, publishWithholdingCalendarOccurrence } from "./withholding-source";
 import { signedAdministrationClocks } from "./signed-clock-support";
 import { convertQuantityValue, sameConvertedQuantityValue } from "../utils/units";
 import { doseDefiningAccompaniment, parseQuantityArgument, recurringWeekdayLabels } from "../instruction-action-parser";
@@ -4463,6 +4463,7 @@ function selectedWithholdingCalendar(
     // Preserve each selector and its source owner when exposing recipient leaves.
     if (target.members) target.members = target.members.map(selector =>
       Object.assign({}, selector, exclusion));
+    publishWithholdingCalendarOccurrence(target, { owner, daughter: candidate, constraints: recurring });
     const value: HpsgClinicalAdjunctFeature = {
       conditionTarget: target, localRanges: ranges,
       evidence: [{ rule: "hpsg.cx.medication-withholding-calendar-target", kind: "calendar-exclusion", ranges }]
