@@ -28263,6 +28263,87 @@ function selectedBoundedProcedureActivity(sign: HpsgSign): AdviceFrame | undefin
   return action;
 }
 
+/** Complete one original administration against its own cadence, after
+ * either a directly selected Amount or its typed per-dose introducer. */
+function witnessedCadencedProcedureRecipient(context: HpsgClauseContext, starts: LexicalBoundaries,
+  start: number, end: number) {
+  let selected: HpsgSign | undefined, conflict = false;
+  const visit = (local: HpsgSign | undefined) => {
+    const measured = local && completeLocalSchedule(context, starts, local, end, true);
+    if (!measured?.synsem.head.schedule?.frequency || !measured.synsem.head.dose?.actionBinding ||
+        measured.synsem.head.dose.actionBinding !== local?.synsem.head.dose?.actionBinding ||
+        measured.synsem.valence.instructionActions?.length !== 1 || measured.synsem.cont.utterance ||
+        measured.synsem.valence.prn || measured.synsem.cont.guard || !selectedDirectiveClosure(measured).closed) return;
+    if (selected && !equalSynsemMeaning(selected.synsem, measured.synsem)) conflict = true;
+    else selected = measured;
+  };
+  for (const { sign: method } of starts[start] ?? []) {
+    const frame = method?.synsem.valence.instructionActions?.[0];
+    if (!method || !frame || frame.polarity || frame.modality || method.synsem.head.method?.headClass !== "administration") continue;
+    const owner = selectedActionOrigin(frame);
+    for (const { sign: arg } of starts[method.span.end] ?? []) {
+      if (!arg || arg.span.end >= end) continue;
+      if (arg.type === "dose-sign")
+        visit(witnessedSentenceAmount(context, method, arg, owner, false));
+    }
+    visit(witnessedIntroducedSentenceAmount(context, starts, method, owner, end - 1));
+  }
+  return conflict ? undefined : selected;
+}
+
+/** An original preparation with its selected local Manner can precede
+ * an authored opaque direction without treating that direction as an
+ * argument of the preparation or a new medication. */
+function offerOriginalPreparationOpaqueTail(context: HpsgClauseContext, starts: LexicalBoundaries,
+  offer: (sign: HpsgSign) => void) {
+  if (!starts[0]?.some(({ sign }) => sign?.synsem.head.method?.headClass === "administration")) return;
+  const terminal = sole(starts[context.limit - 1], mark => terminalDelimiter(mark) && mark.span.end === context.limit);
+  const end = terminal?.span.start ?? context.limit;
+  const adjacent = (a: HpsgSign, b: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, a, b);
+  for (let at = 1; at + 1 < end; at++) {
+    const marker = sole(starts[at], terminalDelimiter);
+    if (!marker || !implicitSequenceDelimiter(marker)) continue;
+    for (const { sign: candidate } of starts[marker.span.end] ?? []) {
+      if (!candidate || candidate.span.end >= end) continue;
+      const prior = selectedFiniteRecommendation(candidate, context);
+      if (prior?.predicate.semanticClass !== "prepare" ||
+          !prior.args.some(arg => arg.role === AdviceArgumentRole.Manner)) continue;
+      const opaque = sole(starts[candidate.span.end], sign => sign.span.end === end &&
+        sign.type === "instruction-sign" && !!separatedInstructionText(sign) && !sign.warnings?.length);
+      const note = opaque?.synsem.valence.instructions?.[0];
+      if (!opaque || !note) continue;
+      const local = adjacent(candidate, opaque);
+      const selected = local?.synsem.valence.instructionActions?.[0];
+      if (!local || !selected || !selectedActionDescendsFrom(selected, prior) ||
+          local.synsem.valence.instructionActions?.length !== 1 ||
+          !equalStructuredValues(selected.args, prior.args) ||
+          !local.synsem.valence.instructions?.some(row => equalStructuredValues(row, note)) ||
+          local.synsem.head.dose || local.synsem.head.schedule || local.warnings?.length ||
+          !selectedDirectiveClosure(local).closed) continue;
+      const host = witnessedStandingHead(context, starts, 0, at) ?? witnessedCadencedProcedureRecipient(context, starts, 0, at);
+      if (!host?.synsem.head.dose || !host.synsem.head.schedule || host.span.end !== at ||
+          !selectedDirectiveClosure(host).closed) continue;
+      const body = joinMarkedProcedure(context, host, marker, local);
+      const oldHead = host.synsem.head, newHead = body?.synsem.head;
+      const originals = host.synsem.valence.instructionActions, selectedActions = body?.synsem.valence.instructionActions;
+      if (!body || !oldHead.dose || !newHead || oldHead.dose !== newHead.dose ||
+          oldHead.method !== newHead.method || !equalStructuredValues(oldHead.schedule, newHead.schedule) ||
+          !equalStructuredValues(oldHead.route, newHead.route) ||
+          host.synsem.valence.prn !== body.synsem.valence.prn ||
+          originals?.length !== 1 || selectedActions?.length !== 2 ||
+          !selectedActionDescendsFrom(selectedActions[0], originals[0]) ||
+          !selectedActionDescendsFrom(selectedActions[1], prior) ||
+          !equalStructuredValues(selectedActions[1].args, prior.args) ||
+          !body.synsem.valence.instructions?.some(row => equalStructuredValues(row, note)) ||
+          !selectedDirectiveClosure(body).closed) {
+        continue;
+      }
+      const root = body && terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, body, terminal) : body;
+      if (root?.span.end === context.limit && root.consumedTokenIndices.length === context.limit) offer(root);
+    }
+  }
+}
+
 /** A closed procedure can link to another closed directive even when neither
  * supplies a medication. Offer the original marked procedure sequence; its
  * other syntax and any competing attachments remain ordinary chart readings. */
@@ -28270,6 +28351,7 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
   offer: (sign: HpsgSign) => void, predicate?: HpsgSign, limit = context.limit) {
   if (!predicate && limit === context.limit) {
     offerIndependentDirectiveWithOpaqueTail(context, starts, offer);
+    offerOriginalPreparationOpaqueTail(context, starts, offer);
     // The same closed selected advice may be a daughter of an already
     // measured host. The original marked/adjacent receiver owns the join.
     if (starts[0]?.some(({sign}) => sign?.synsem.head.method?.headClass === "administration" || sign?.synsem.head.dose)) {
@@ -28339,31 +28421,7 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
     if (independentReadings.has(edge)) return independentReadings.get(edge);
     const terminal = sole(starts[limit - 1], mark => terminalDelimiter(mark) && mark.span.end === limit);
     const end = terminal?.span.start ?? limit;
-    let selected: HpsgSign | undefined, conflict = false;
-    const visit = (local: HpsgSign | undefined) => {
-      const measured = local && completeLocalSchedule(context, starts, local, end, true);
-      if (!measured?.synsem.head.schedule?.frequency || !measured.synsem.head.dose?.actionBinding ||
-          measured.synsem.head.dose.actionBinding !== local?.synsem.head.dose?.actionBinding ||
-          measured.synsem.valence.instructionActions?.length !== 1 || measured.synsem.cont.utterance ||
-          measured.synsem.valence.prn || measured.synsem.cont.guard || !selectedDirectiveClosure(measured).closed) return;
-      if (selected && !equalSynsemMeaning(selected.synsem, measured.synsem)) conflict = true;
-      else selected = measured;
-    };
-    for (const { sign: method } of starts[edge.span.end] ?? []) {
-      const frame = method?.synsem.valence.instructionActions?.[0];
-      if (!method || !frame || frame.polarity || frame.modality || method.synsem.head.method?.headClass !== "administration") continue;
-      const owner = selectedActionOrigin(frame);
-      for (const { sign: arg } of starts[method.span.end] ?? []) {
-        if (!arg || arg.span.end >= end) continue;
-        if (arg.type === "dose-sign")
-          visit(witnessedSentenceAmount(context, method, arg, owner, false));
-        else if (arg.type === "connector-sign")
-          for (const { sign: amount } of starts[arg.span.end] ?? [])
-            if (amount?.type === "dose-sign" && amount.span.end < end)
-              visit(witnessedIntroducedAmount(context, method, arg, amount, owner));
-      }
-    }
-    const result = conflict ? undefined : selected;
+    const result = witnessedCadencedProcedureRecipient(context, starts, edge.span.end, end);
     independentReadings.set(edge, result);
     return result;
   }
