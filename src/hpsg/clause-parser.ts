@@ -23080,6 +23080,58 @@ function closedPreparationDisposition(context: HpsgClauseContext, starts: Lexica
     equalStructuredValues(closed.synsem.valence.instructionActions, complete.synsem.valence.instructionActions) ? closed : undefined;
 }
 
+/** A locally selected condition and positive-looking cadence can both
+ * appear before a fully authored second prohibition. The original signed
+ * Action pair may use the condition on the second; neither Action is a dose. */
+function offerConsecutiveMeasuredProhibitions(context: HpsgClauseContext, starts: LexicalBoundaries,
+  offer: (sign: HpsgSign) => void) {
+  const { limit } = context;
+  const terminal = sole(starts[limit - 1], sign => sign.span.end === limit && terminalDelimiter(sign));
+  const end = terminal?.span.start ?? limit;
+  const a = uniqueLocalCandidate(starts, end, 0, sign =>
+    sign.span.end < end && !!selectedMeasuredProhibition(sign) && selectedDirectiveClosure(sign).closed);
+  if (!a) return;
+  const owner = a.synsem.valence.instructionActions![0];
+  const select = orderedRightOperands(UNIFY_ADJACENT, context, "port");
+  let member: HpsgSign | undefined;
+  for (const { sign: guard } of starts[a.span.end] ?? []) {
+    if (!guard || guard.span.end >= end || guard.warnings?.length) continue;
+    const condition = guard.synsem.valence.instructionCondition;
+    const scope = scopePredicateConstraint(guard);
+    if (!condition?.predicate || !scope?.localPredicate || !scope.structuredCondition || !scope.clinical ||
+        condition.prnReading || condition.alternative || condition.restrictive || condition.antecedent ||
+        condition.sourceStart !== context.tokens[guard.span.start].sourceStart ||
+        condition.sourceEnd !== context.tokens[guard.span.end - 1].sourceEnd) continue;
+    // A separate authored compound or configured predicate keeps its
+    // full source, rather than losing words to this shorter local reading.
+    if (starts[a.span.end]?.some(({ sign }) => {
+      const full = sign?.synsem.valence.instructionCondition?.predicate;
+      return !!sign && !!full && sign.span.end > guard.span.end && ("operator" in full || hasAdviceArgumentFacts(full));
+    })) continue;
+    const b = closedIndependentDirective(context, starts, guard.span.end, end, () => select, undefined, true);
+    const next = b?.synsem.valence.instructionActions?.[0], nextAmount = next?.args[0], cadence = next?.args[1];
+    if (!b || !next || !cadence || !nextAmount || next.args.length !== 2 || !isCadenceArgument(cadence) ||
+        nextAmount.role !== AdviceArgumentRole.Amount || !nextAmount.quantity?.unit ||
+        !b.synsem.valence.instructionDirectives?.[0]?.explicit) continue;
+    const guarded = select.combine(guard, b);
+    const body = guarded && select.combine(a, guarded);
+    const complete = body && (terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, body, terminal) : body);
+    const actions = complete?.synsem.valence.instructionActions, scopes = complete?.synsem.valence.instructionConditionAntecedents;
+    if (!complete || complete.span.start !== 0 || complete.span.end !== limit ||
+        complete.consumedTokenIndices.length !== limit || complete.warnings?.length ||
+        complete.synsem.head.dose || complete.synsem.head.schedule || complete.synsem.valence.prn ||
+        actions?.length !== 2 || scopes?.length !== 1 ||
+        !selectedActionDescendsFrom(actions[0], owner) || !selectedActionDescendsFrom(actions[1], next) ||
+        actions[0].polarity !== AdvicePolarity.Negate || actions[1].polarity !== AdvicePolarity.Negate ||
+        !equalStructuredValues(actions[0].args, owner.args) || !equalStructuredValues(actions[1].args, next.args) ||
+        scopes[0].predicate !== condition.predicate || scopes[0].frames.length !== 1 ||
+        !selectedActionDescendsFrom(scopes[0].frames[0], next) || !selectedDirectiveClosure(complete).closed) continue;
+    if (member && !equalSynsemMeaning(member.synsem, complete.synsem)) return;
+    if (!member || member.score < complete.score) member = complete;
+  }
+  if (member) offer(member);
+}
+
 /** Offer an independent signed Action followed by a separately licensed
  * Action whose unresolved alternative belongs to that same original directive.
  * The marked procedure equation, not the later opaque words, decides polarity. */
@@ -29273,6 +29325,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     // One fully witnessed calendar position per clause participates in the
     // original coordination before provisional partial Time spans compete.
     if (native && !partial && canPlanNativeUnification(context.deps)) {
+      offerConsecutiveMeasuredProhibitions(context, starts, offer);
       offerInterveningDirective(context, starts, offer);
       const measuredAdjuncts = measuredAdjunctProgram(context, starts);
       if (measuredAdjuncts) return measuredAdjuncts;
