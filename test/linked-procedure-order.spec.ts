@@ -30,6 +30,53 @@ function verifyIndependentDriveWarning(dosage: ReturnType<typeof publicForms>[nu
     .toMatchObject({ totalUnits: 6, unit: "tab" });
 }
 
+const morningUseAfterCare = "Wash hands; rinse with clean water; use in the morning.";
+
+function verifyTimedUseAfterCare(dosage: ReturnType<typeof publicForms>[number]) {
+  const members = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+  const eligible = members.find(member => member.schedule?.recurrence?.anchors?.length);
+  expect(eligible?.schedule?.recurrence?.anchors).toEqual(["MORN"]);
+  expect(members.every(member => !member.predicate && !member.asNeeded && !member.choice &&
+    !member.amounts?.some(amount => amount.quantity?.value !== undefined))).toBe(true);
+  const actions = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
+  expect(eligible?.method?.coding?.some(coding => coding.code === "738990001") ||
+    actions.some(action => action.predicate.lemma === "use")).toBe(true);
+  const care = actions.filter(action => action.predicate.lemma !== "use");
+  expect(care.map(action => action.predicate.lemma)).toEqual(["wash", "rinse"]);
+  expect(care[0].args).toEqual([expect.objectContaining({
+    role: "site", coding: expect.objectContaining({ code: "85562004" }),
+  })]);
+  expect(care[1].args).toEqual([expect.objectContaining({ role: "substance", conceptId: "clean_water", relation: "with" })]);
+  const query = { from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 4 };
+  expect(nextDueDosesDetailed(dosage, query).every(visit =>
+    !visit.administration.amounts?.some(amount => amount.quantity?.value !== undefined))).toBe(true);
+  let units: ReturnType<typeof calculateTotalUnits> | undefined;
+  try {
+    units = calculateTotalUnits({ ...query, dosage, durationValue: 2, durationUnit: FhirPeriodUnit.Day });
+  } catch (error) {
+    expect((error as { code?: string }).code).toBe("missing-dose");
+  }
+  if (units) expect(units.totalUnits).toBe(0);
+}
+
+function checkTimedUseAfterCare() {
+  const parsed = parseSig(morningUseAfterCare, { locale: "en" });
+  expect(parsed.meta.leftoverText).toBeUndefined();
+  const generated = new Set<string>();
+  for (const dosage of publicForms(parsed)) {
+    verifyTimedUseAfterCare(dosage);
+    for (const locale of ["en", "th"] as const) {
+      const label = formatSig(dosage, "long", { locale, realizationMode: "normalized" });
+      const key = locale + ":" + label;
+      if (generated.has(key)) continue;
+      generated.add(key);
+      const fresh = parseSig(label, { locale });
+      expect(fresh.meta.leftoverText).toBeUndefined();
+      for (const wire of publicForms(fresh)) verifyTimedUseAfterCare(wire);
+    }
+  }
+}
+
 const measuredLinkedCare = "Wash hands; rinse with warm water; instill 1 drop in each eye twice daily";
 
 function verifyMeasuredLinkedCare(dosage: ReturnType<typeof publicForms>[number], explicit: boolean) {
@@ -86,9 +133,7 @@ function checkMeasuredLinkedCare(source: string, locale: "en" | "th", explicit =
 
 describe("procedure order across concurrent administrations", () => {
   it.each([
-    ["Wash hands; rinse with clean water; use in the morning.",
-      "Wash the hands. Rinse with clean water; Use the medication in the morning.",
-      "ล้างบริเวณมือ. ล้างด้วยน้ำสะอาด; ใช้ยา ตอนเช้า."],
+    [morningUseAfterCare, null, null],
     ["ล้างมือ; ล้างด้วยน้ำสะอาด; รับประทาน 1 เม็ดตอนเช้า",
       "Wash the hand. Rinse with clean water; Take 1 tablet orally in the morning.",
       "ล้างบริเวณมือ. ล้างด้วยน้ำสะอาด; รับประทานครั้งละ 1 เม็ด ตอนเช้า."],
@@ -99,6 +144,10 @@ describe("procedure order across concurrent administrations", () => {
     ["Take 1 tablet in the morning. Do not drive. Take 2 tablets in the evening.", null, null]
   ])("keeps linked actions together and independent warnings separate in %s", (source, en, th) => {
     const locale = source.startsWith("ล้าง") ? "th" : "en";
+    if (source === morningUseAfterCare) {
+      checkTimedUseAfterCare();
+      return;
+    }
     if (source === measuredLinkedCare) {
       checkMeasuredLinkedCare(source, locale);
       return;
