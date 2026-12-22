@@ -284,9 +284,34 @@ describe("Thai formatter human-review follow-up", () => {
         coding: [{ system: SNOMED, code: "362207005", display: "Entire external genitalia" }]
       }
     };
-    const formatted = formatSig(codeOnlySite, "long", { locale: "th" });
-    expect(formatted).toContain("บริเวณอวัยวะเพศภายนอก");
-    expect(formatted).not.toContain("Entire external genitalia");
+    const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+    const r6 = toDosageDetails([codeOnlySite]);
+    const query = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z",
+      timeZone: "UTC", limit: 2 };
+    for (const candidate of [importCanonicalCourse(clone(codeOnlySite)), clone(codeOnlySite),
+      clone(r6), clone(toFhirR5Dosages(clone(r6)))]) {
+      const formatted = formatSig(candidate, "long", { locale: "th" });
+      expect(formatted).toMatch(/(?:ภายนอกบริเวณอวัยวะเพศ|บริเวณอวัยวะเพศภายนอก)/u);
+      expect(formatted).not.toMatch(/Entire external genitalia|ช่องคลอด/u);
+      expect(formatSig(candidate, "long", { locale: "en" })).toMatch(/wash (?:the )?external genitalia/iu);
+      const course = importCanonicalCourse(candidate);
+      const chosenSites: string[] = [];
+      for (const stage of course.stages) for (const member of stage.administrations) {
+        expect(member.amounts ?? []).toEqual([]);
+        expect(member.schedule).toBeUndefined();
+        for (const action of member.syntax?.instructionGraph?.actions ?? []) {
+          if (action.predicate.lemma !== "wash") continue;
+          for (const argument of action.args) {
+            if (argument.role === AdviceArgumentRole.Site && argument.coding?.code) chosenSites.push(argument.coding.code);
+          }
+        }
+      }
+      expect(chosenSites).toEqual(["362207005"]);
+      expect(nextDueDoses(candidate, query)).toEqual([]);
+    }
+    // The bare coded Site also localizes without help from authored wording.
+    const codeWithoutGraph = { site: codeOnlySite.site };
+    expect(formatSig(codeWithoutGraph, "long", { locale: "th" })).toContain("บริเวณอวัยวะเพศภายนอก");
   });
 
   it("applies explicit spatial relations to curated base-site translations", () => {
