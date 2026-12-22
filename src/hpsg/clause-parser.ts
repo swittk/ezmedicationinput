@@ -63,7 +63,7 @@ import { admittedSelectedProcedure, recordSelectedProcedure, selectedLocalSite, 
 import { equalStructuredValues } from "../stable-structure";
 import { hasAdviceArgumentFacts } from "../advice";
 import { acceptsElidedRepeatDose, licensesAdministrationDuration, getMedicationInstructionAction, definitionCanRepresentPrimaryAdministration, medicationInstructionActionTypedWithholdingTarget } from "../instruction-action-terminology";
-import { reviewOnlyTimedMedication, repeatEventPosition, modalObjectRepeat, affirmativeSequenceRepeat, signedPostfixIndex, elapsedRepeatHead, directRepeatNominal, selectedRepeatObjectMeasure, timedNominalRepeat, proceduralRepeatObject, procedureOperand, measuredRepeatMethod, singleMeasuredEventDaughter, unownedRelativeClock, implicitCoordinationDelimiter, independentlyGuardedConjunct, markedRepeatIndication, selectedActivityCondition, unboundConjunctiveClockPositions, completeIndicationManner } from "./action-scope";
+import { reviewOnlyTimedMedication, repeatEventPosition, modalObjectRepeat, affirmativeSequenceRepeat, signedPostfixIndex, elapsedRepeatHead, directRepeatNominal, selectedRepeatObjectMeasure, timedNominalRepeat, proceduralRepeatObject, procedureOperand, measuredRepeatMethod, singleMeasuredEventDaughter, unownedRelativeClock, implicitCoordinationDelimiter, independentlyGuardedConjunct, markedRepeatIndication, selectedActivityCondition, unboundConjunctiveClockPositions, completeIndicationManner, unmeasuredRepeat } from "./action-scope";
 import { visitConditionSyntax } from "./guard-support";
 import { hardConditionDelimiter } from "./condition-source";
 import { crossesPendingCalendar, hasDirectiveGovernor, hasOpenInstructionDirective, hasWithoutComplement } from "./action-directives";
@@ -26217,6 +26217,73 @@ function procedureCadenceBeforeDose(context: HpsgClauseContext, starts: LexicalB
   return terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, result, terminal) : result;
 }
 
+/** An authored standing dose and the later bare guarded Repeat
+ * are two source roles on one prescription. Form both original daughters
+ * and retain their selected dependency without nominating another Dose. */
+function groundedClockedConditionalRepeat(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const method = sole(starts[0], s => s.type === "method-sign" && s.synsem.head.method?.headClass === "administration");
+  const frame = method?.synsem.valence.instructionActions?.[0];
+  const amount = frame && selectedMeasure(starts, 0, frame);
+  if (!method || !frame || !amount || frame.polarity || frame.modality) return;
+  const clock = sole(starts[amount.span.end], s => s.type === "schedule-sign" &&
+    s.synsem.head.schedule?.timeOfDay?.length === 1 && !s.synsem.head.schedule?.when?.length &&
+    !s.synsem.head.schedule?.duration && !s.synsem.valence.prn);
+  const marker = clock && sole(starts[clock.span.end], s => s.type === "connector-sign" &&
+    (!!s.synsem.cont.instructionRelationMarkers?.some(r => r.kind === AdviceRelation.Then) ||
+      implicitCoordinationDelimiter(s)));
+  if (!clock || !marker) return;
+  const terminal = sole(starts[context.limit - 1], s => s.span.end === context.limit && terminalDelimiter(s));
+  const end = terminal?.span.start ?? context.limit;
+  const join = (l: HpsgSign, r: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, l, r);
+  const statement = witnessedSentenceAmount(context, method, amount, selectedActionOrigin(frame), false);
+  const standing = statement && join(statement, clock);
+  const binding = standing?.synsem.head.dose?.actionBinding;
+  if (!standing || !binding || binding.preparation || standing.synsem.valence.prn ||
+      standing.synsem.head.dose?.defaulted || standing.synsem.cont.guard) return;
+  let picked: HpsgSign | undefined;
+  for (const { sign: pred } of starts[marker.span.end] ?? []) {
+    const cond = pred?.synsem.valence.instructionCondition;
+
+    if (!pred || !cond?.predicate || !("conceptId" in cond.predicate) || cond.predicate.conceptId !== "needed" ||
+        (pred.type !== "conditional-sign" && !cond.prnReading?.enabled) || cond.alternative || cond.clinicalGuard ||
+        (cond.relation !== AdviceRelation.If && cond.relation !== AdviceRelation.When) ||
+        cond.sourceStart !== pred.tokens[0].sourceStart || cond.sourceEnd !== pred.tokens[pred.tokens.length - 1].sourceEnd) continue;
+    const head = sole(starts[pred.span.end], s => {
+      const a = s.synsem.valence.instructionActions?.[0];
+      return s.type === "instruction-sign" && !!a && !a.args.length && unmeasuredRepeat(a) &&
+        affirmativeSequenceRepeat(a) && a.span.end === s.tokens[s.tokens.length - 1].sourceEnd;
+    });
+    const cadence = head && sole(starts[head.span.end], s => s.type === "schedule-sign" && s.span.end === end &&
+      !!procedureRecurrence(s.synsem) && !s.synsem.head.dose && !s.synsem.valence.prn);
+    if (!head || !cadence) continue;
+    const body = join(head, cadence), guarded = body && join(pred, body);
+    const action = guarded?.synsem.valence.instructionActions?.[0];
+    const scope = guarded?.synsem.cont.scopedAdministrations?.[0]?.condition;
+    const range = cadence.synsem.head.schedule?.sourceRanges?.[0];
+    if (!guarded || !action || !scope || guarded.synsem.head.dose || guarded.synsem.head.schedule ||
+        scope.frames.length !== 1 || selectedActionOrigin(scope.frames[0]) !== selectedActionOrigin(action) ||
+        action.args.length !== 1 || action.args[0].role !== AdviceArgumentRole.Time ||
+        !range || !equalStructuredValues(action.args[0].span, range)) continue;
+    const marked = join(marker, guarded);
+    const root = marked && join(standing, marked);
+    const u = root?.synsem.cont.utterance, local = u?.members[0]?.synsem ?? root?.synsem;
+    const edge = marker.synsem.cont.instructionRelationMarkers?.[0];
+    if (!root || !local || u && (u.members.length !== 1 || u.pending) || root.consumedTokenIndices.length !== end ||
+        local.head.dose?.actionBinding?.argument !== binding.argument || local.valence.prn ||
+        !edge || !local.cont.instructionRelations?.some(link => link.kind === AdviceRelation.Then &&
+          link.sourceRange === edge.sourceRange && link.from.action && link.to.action &&
+          selectedActionOrigin(link.from.action) === selectedActionOrigin(frame) &&
+          selectedActionOrigin(link.to.action) === selectedActionOrigin(action)) ||
+        !equalStructuredValues(local.head.schedule, standing.synsem.head.schedule) ||
+        !local.cont.scopedAdministrations?.some(s => s.condition === scope ||
+          s.condition.predicateDaughter === scope.predicateDaughter && s.condition.targetStart === scope.targetStart &&
+          s.condition.targetEnd === scope.targetEnd)) continue;
+    if (picked && !equalSynsemMeaning(picked.synsem, root.synsem)) return;
+    picked = root;
+  }
+  return terminal && picked ? registeredNativeDaughter(UTTERANCE_RULE, context, picked, terminal) : picked;
+}
+
 /** An Immediate closes its measured head. A second overt administration
  * with its own elapsed point can take a local guard on either side. */
 function guardedElapsedSuccessor(context: HpsgClauseContext, starts: LexicalBoundaries) {
@@ -31689,6 +31756,9 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       const guardedChoice = groundedDelimitedNestedAdvice(context, starts) ?? groundedIndependentGuardedChoice(context, starts);
       if (guardedChoice) return guardedChoice;
     }
+    const clockNeed = native && !partial && canPlanNativeUnification(context.deps) &&
+      groundedClockedConditionalRepeat(context, starts);
+    if (clockNeed) return clockNeed;
     const datedNeed = native && !partial && groundedDatedNeedAlternatives(context, starts);
     if (datedNeed) return datedNeed;
     // A weekly label is itself licensed without observing an entire series.

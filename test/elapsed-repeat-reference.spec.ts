@@ -398,3 +398,28 @@ describe("a guarded named Activity with its own elapsed interval", () => {
     }
   });
 });
+
+describe("a fixed-clock administration before a dependent indicated repeat", () => {
+  it.each([
+    ["Take 1 tablet at 08:00, if needed repeat every 6 hours", "every 6 hours"],
+    ["Take 1 tablet at 08:00 then PRN repeat every 6 hours", "every 6 hours"],
+    ["กิน 1 เม็ด เวลา 08:00, ถ้าจำเป็นกินซ้ำทุก 6 ชั่วโมง", "ทุก 6 ชั่วโมง"]
+  ])("keeps the selected clock and reviews the unmeasured follow-up in %s", (source, time) => {
+    const parsed = parseSig(source);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext),
+      structuredClone(toFhirR5Dosages(parsed.fhir, parsed.course))]) {
+      const course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members.map(member => member.amounts?.[0]?.quantity)).toMatchObject([{ value: 1, unit: "tab" }]);
+      const [member] = members;
+      expect(member.asNeeded).not.toBe(true);
+      expect(member.unresolvedFollowUpDose).toBe(true);
+      expect(member.syntax?.instructionGraph?.actions).toMatchObject([
+        { predicate: { lemma: "repeat" }, args: [{ role: "time", text: time }] }
+      ]);
+      expect(member.syntax?.instructionGraph?.relations).toContainEqual(expect.objectContaining({ kind: "if", toActionIndex: 0 }));
+      expect(nextDueDoses(input, { ...query, limit: 2 })).toEqual(["2026-10-21T08:00:00+00:00", "2026-10-22T08:00:00+00:00"]);
+      expect(() => calculateTotalUnits({ dosage: input, ...query })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+    }
+  });
+});
