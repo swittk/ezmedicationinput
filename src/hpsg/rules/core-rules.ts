@@ -2320,6 +2320,22 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       return percentBodyAreaDose;
     }
     const amount = medicationAmountAt(context, start);
+    // The article owns a numeric proper fraction exactly as it owns a spelled
+    // one: "a 1/2 tablet". The next numeral's own amount supplies the unit.
+    const fractionToken = DOSE_FRACTION_ARTICLES.has(lower) ? context.tokens[start + 1] : undefined;
+    if (fractionToken?.kind === LexKind.Number && fractionToken.value !== undefined &&
+        fractionToken.value > 0 && fractionToken.value < 1) {
+      const fraction = medicationAmountAt(context, start + 1);
+      // This sign selects one scalar. An authored range retains both endpoints.
+      const members = fraction?.unit && !fraction.range
+        ? tokensAvailable(context, start, fraction.end - start) : undefined;
+      if (members) return [lexicalSign({
+        type: "dose-sign", rule: "hpsg.lex.dose.articleFraction", tokens: members,
+        synsem: { head: { dose: { value: fractionToken.value, unit: fraction!.unit } },
+          valence: {}, cont: { clauseKind: "administration" } },
+        score: 10 + members.length
+      })];
+    }
     const numerator = doseNumeratorValue(token, lower);
     // A closed interval already selects this cardinal with its time
     // unit. It cannot independently supply a unitless medication Amount.
