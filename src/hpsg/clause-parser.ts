@@ -23942,6 +23942,95 @@ function groundedElapsedCarePrograms(context: HpsgClauseContext, starts: Lexical
   return groups.length ? foldGroundedSentencePrograms(context, groups, exterior, true, terminal) : undefined;
 }
 
+/** A complete local literal warning and its independent undosed hydration
+ * are first composed with their own standing prescription. The internal
+ * marker stays local; the original utterance fold owns only the exterior. */
+function groundedOpaqueHydrationPrograms(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  if (!context.clinicalCache.explicitConjunction ||
+      !starts[0]?.some(({ sign }) => sign?.synsem.head.method?.headClass === "administration") ||
+      !prepareInstructionCandidates(context).actions.some(({ frame }) =>
+        !frame.polarity && !frame.modality && isSupplementalHydrationInstruction(frame))) return;
+  const { limit } = context;
+  // The separator-prefixed lexical alias repeats the actual opaque row.
+  // Exclude just that equivalent observation when reading the boundary;
+  // the chart still receives every original sign and alternative.
+  let markerRows: ReturnType<LexicalBoundaries["slice"]> | undefined;
+  for (let i = 1; i < limit; i++) {
+    const row = starts[i];
+    if (!row) continue;
+    const marker = sole(row, terminalDelimiter);
+    const note = marker && sole(starts[marker.span.end], sign => !!closedAuthoredAdministrationAdjunct(sign));
+    if (!marker || !note) continue;
+    const alias = sole(row, sign => sign.type === note.type && sign.span.end === note.span.end &&
+      sign.consumedTokenIndices.length === note.consumedTokenIndices.length + 1 &&
+      equalSynsemMeaning(sign.synsem, note.synsem));
+    if (!alias) continue;
+    (markerRows ??= starts.slice())[i] = row.filter(({ sign }) => sign !== alias);
+  }
+  if (!markerRows) return;
+  const marks = authoredSentenceDelimiters(context, markerRows, true, false, "implicit");
+  if (!marks) return;
+  const groups: HpsgSign[] = [], exterior: HpsgSign[] = [];
+  let start = 0, local = false, terminal: HpsgSign | undefined;
+  const join = (left: HpsgSign, right: HpsgSign) =>
+    registeredNativeDaughter(UTTERANCE_RULE, context, left, right);
+  for (let i = 0; start < limit;) {
+    let edge = marks[i++];
+    const end = edge?.span.start ?? limit;
+    const method = sole(starts[start], sign => sign.type === "method-sign");
+    const frame = method?.synsem.valence.instructionActions?.[0];
+    const amount = frame && selectedMeasure(starts, start, frame);
+    const measured = frame && method && amount && witnessedSentenceAmount(context, method, amount, selectedActionOrigin(frame), false);
+    const standing = measured && completeLocalSchedule(context, starts, measured, end, true);
+    const own = standing?.synsem, binding = own?.head.dose?.actionBinding;
+    if (!standing || !binding || !own?.head.schedule || binding.preparation || binding.frame.polarity ||
+        binding.frame.modality || own.cont.utterance || own.cont.guard || own.valence.prn ||
+        standing.span.end !== end || standing.span.start !== start || standing.warnings?.length ||
+        standing.consumedTokenIndices.length !== end - start || !selectedDirectiveClosure(standing).closed) return;
+    let member = standing;
+    const note = edge && sole(starts[edge.span.end], sign => !!closedAuthoredAdministrationAdjunct(sign));
+    const connective = note && sole(starts[note.span.end], sign => sign.type === "connector-sign" &&
+      sign.synsem.cont.coordinationMarker?.coordination === "conjunction" &&
+      !sign.synsem.cont.coordinationMarker.implicit);
+    if (edge && note && connective) {
+      const after = marks[i], end = after?.span.start ?? limit;
+      const right = sole(starts[connective.span.end], sign => {
+        const valence = sign.synsem.valence, actions = valence.instructionActions;
+        return sign.type === "head-complement-phrase" && sign.span.end === end && actions?.length === 1 &&
+          !actions[0].polarity && !actions[0].modality && isSupplementalHydrationInstruction(actions[0]) &&
+          !sign.synsem.head.dose && !sign.synsem.head.schedule && !valence.prn && !valence.instructionCondition;
+      });
+      if (!right || note.span.start !== edge.span.end || note.prohibitedAlternative) return;
+      const original = right.synsem.valence.instructionActions![0], advice = note.synsem.valence.instructions![0];
+      const marked = registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, edge, note);
+      const prefix = marked && join(standing, marked);
+      const pending = registeredNativeDaughter(UNIFY_ADJACENT, context, connective, right);
+      const built = prefix && pending && join(prefix, pending);
+      const program = built?.synsem.cont.utterance, child = program?.members[0]?.synsem;
+      const action = child?.valence.instructionActions?.find(frame => selectedActionOrigin(frame) === selectedActionOrigin(original));
+      if (!built || program?.pending || program?.members.length !== 1 || program.links.length ||
+          built.consumedTokenIndices.length !== end - start || built.warnings?.length ||
+          child?.head.dose?.actionBinding?.argument !== binding.argument ||
+          !equalStructuredValues(child.head.schedule, own.head.schedule) ||
+          (child.valence.instructions?.indexOf(advice) ?? -1) < 0 || !action || action.polarity ||
+          !equalStructuredValues(action.args, original.args) ||
+          !child.valence.instructionCoordinations?.some(link => link.coordination === "conjunction" &&
+            selectedActionOrigin(link.right) === selectedActionOrigin(action) &&
+            equalStructuredValues(link.sourceRange, connective.synsem.cont.coordinationMarker?.sourceRange))) return;
+      member = built;
+      local = true;
+      edge = after;
+      i++;
+    }
+    groups.push(member);
+    if (!edge) break;
+    if (edge.span.end === limit) { terminal = edge; break; }
+    exterior.push(edge);
+    start = edge.span.end;
+  }
+  if (local) return foldGroundedSentencePrograms(context, groups, exterior, true, terminal);
+}
+
 function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const opaque = groundedOpaqueProhibitionPrograms(context, starts);
   if (opaque) return opaque;
@@ -23951,6 +24040,8 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
   if (cappedAdvice) return cappedAdvice;
   const care = groundedElapsedCarePrograms(context, starts);
   if (care) return care;
+  const hydration = groundedOpaqueHydrationPrograms(context, starts);
+  if (hydration) return hydration;
   const orderedMeal = groundedOrderedSignedMealProgram(context, starts);
   if (orderedMeal) return orderedMeal;
   const opposite = groundedOtherwiseMedication(context, starts);

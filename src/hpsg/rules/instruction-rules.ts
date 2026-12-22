@@ -27,7 +27,7 @@ import { actionArgumentsAt, soleActionArgumentOwner, selectedActionDose, selecte
 import { MEDICATION_PURPOSE_RULE, medicationPurposeEnd, measuredRepeatEventContinuation, prnAt, prnNominalOwnsUnresolvedToken } from "./prn-rules";
 import { directArticleSite, selectedAnchoredSites, bareSiteHasSign, siteModifierHasSign, siteRelativeHasSign, siteLexicalRule } from "./site-rules";
 import { isAccompanimentClauseBoundary, isExplicitPrnClauseLead } from "../../event-timing-expression";
-import { frameActionDefinition, isMedicationAdministrationAdvice } from "../../instruction-graph-ownership";
+import { frameActionDefinition, isMedicationAdministrationAdvice, isSupplementalHydrationInstruction } from "../../instruction-graph-ownership";
 import { actionMatchAt } from "../../instruction-action-parser";
 import { clinicalQuantityAt } from "./clinical-quantity-rules";
 import { EVENT_TIMING_TOKENS } from "../../maps";
@@ -3837,6 +3837,7 @@ function matchLicensedInstructionBody(
     const bodyTokens: Token[] = [];
     let disjunct: AdviceFrame | undefined;
     let opaqueCoordinated = false;
+    let independentConjunct: AdviceFrame | undefined;
     let literalHasTemporalDependency = false;
     let unresolvedNumericNominal = false;
     let articleNominal = false;
@@ -3919,11 +3920,14 @@ function matchLicensedInstructionBody(
       }
       // The opaque body cannot consume a complete independent Action or its
       // conjunction. A disjoined head remains inside the authored opaque scope.
-      if (opaqueBody && bodyTokens.length &&
-          (coordinationConnectorKind(normalizeTokenLower(token)) === "conjunction" &&
-            independentInstructionHeadAt(context, cursor + 1) ||
-          coordinationConnectorKind(normalizeTokenLower(context.tokens[cursor - 1])) !== "disjunction" &&
-            independentInstructionHeadAt(context, cursor))) break;
+      if (opaqueBody && bodyTokens.length) {
+        if (coordinationConnectorKind(normalizeTokenLower(token)) === "conjunction") {
+          independentConjunct = independentInstructionHeadAt(context, cursor + 1);
+          if (independentConjunct) break;
+        }
+        if (coordinationConnectorKind(normalizeTokenLower(context.tokens[cursor - 1])) !== "disjunction" &&
+            independentInstructionHeadAt(context, cursor)) break;
+      }
       if (isInstructionSeparator(context, cursor) && bodyTokens.length) {
         // The abbreviation internal to a complete product qualifier cannot
         // close an independent opaque instruction inside that same nominal.
@@ -4229,14 +4233,19 @@ function matchLicensedInstructionBody(
       ? selectedInstructionTimes(context, selectedFrame, bodyStart, selectedInstruction) : undefined;
     // A registered negative directive may own complete literal advice even
     // when none of its complement's actions were recognized. It is not
-    // interchangeable with general residual text or an open scope.
+    // interchangeable with residual text or an open scope. A selected
+    // undosed hydration command can close the literal prohibition at the
+    // same conjunction that already ended its body. A measured or shared
+    // manipulation complement has no such independent-scope proof.
     if (!hasStructuredInstruction && instructions.length === 1) {
       const original = instructions[0], evidence = original.evidence;
       if (evidence?.length === 1 && evidence[0].spans?.length === 1 &&
           evidence[0].spans[0].start === range.start && evidence[0].spans[0].end === range.end) {
         const literalHead = opaqueNegative ? bodyStart + opaqueNegative.parts.length : undefined;
         if (opaqueCoordinated || literalHead !== undefined && !literalHasTemporalDependency &&
-            (cursor === context.limit || isPunctuation(normalizeTokenLower(context.tokens[cursor]))) &&
+            (cursor === context.limit || isPunctuation(normalizeTokenLower(context.tokens[cursor])) ||
+              independentConjunct && !independentConjunct.modality &&
+              isSupplementalHydrationInstruction(independentConjunct)) &&
             opaqueNominalWord(context, literalHead) && !actionMatchAt(context.tokens, literalHead, context.options) &&
             !resolveMedicationInstructionConcept(normalizeTokenLower(context.tokens[literalHead]), context.options))
           instructions[0] = { ...original, evidence: [{ ...evidence[0], rule: AUTHORED_PROHIBITION_RULE }] };
