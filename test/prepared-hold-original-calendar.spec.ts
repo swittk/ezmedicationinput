@@ -45,3 +45,7 @@ function expectPreparedHold(text: string, follow = false) {
 it("retains the original shared weekday daughter and guards only the bedtime preparation", () => {
   expectPreparedHold(source);
 });
+
+it("retains the original follow-up only with the selected bedtime guard", () => {
+  expectPreparedHold(source + " Call the clinic.", true);
+});

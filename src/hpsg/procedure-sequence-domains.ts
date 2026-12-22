@@ -2683,8 +2683,10 @@ function preparedSelectedDaypartRestriction(context: HpsgClauseContext, starts: 
         target.excludedDates?.length || target.excludedWeekdays?.length || target.timeOfDay?.length ||
         target.condition || target.durationBounded ||
         hold.frame.span.start !== tokens[start].sourceStart) continue;
+    const tail = terminalRestriction(context, starts, sign);
     const guard = hold.frame.span.end === tokens[sign.span.end - 1].sourceEnd ? sole(starts[sign.span.end], g =>
-      g.type === "medication-guard-phrase" && g.span.end === end && !!g.synsem.valence.instructionCondition?.clinicalCondition &&
+      g.type === "medication-guard-phrase" && (g.span.end === end || !!tail?.follow && tail.predicate === g) &&
+      !!g.synsem.valence.instructionCondition?.clinicalCondition &&
       g.synsem.valence.instructionCondition.relation === AdviceRelation.If) : undefined;
     const condition = guard?.synsem.valence.instructionCondition?.clinicalCondition;
     const day = !guard && target.when?.length === 1 && Object.keys(target).length === 1 &&
@@ -2721,7 +2723,27 @@ function preparedSelectedDaypartRestriction(context: HpsgClauseContext, starts: 
     const remaining = weekday && before.dayOfWeek.indexOf(weekday) >= 0
       ? before.dayOfWeek.filter(day => day !== weekday) : undefined;
     if (weekday && !remaining?.length) continue;
-    const body = marker ? compileDaughterPlan(markedAdjunctRule(), context).combine(marker, scoped, undefined, "port") : scoped;
+    let restriction = scoped;
+    const follow = guard && tail?.follow && tail.predicate === guard ? tail.follow : undefined;
+    if (follow && tail?.closing) {
+      const close = tail.closing;
+      let selected: HpsgSign | undefined, ambiguous = false;
+      // The original marked follow-up closes its own Action before
+      // entering the same guarded source, never the morning recipient.
+      for (const { sign: local } of starts[close.span.end] ?? []) {
+        const actual = local?.synsem.valence.instructionActions;
+        if (!local || local.span.end !== follow.end || actual?.length !== 1 ||
+            selectedActionOrigin(actual[0]) !== follow.owner) continue;
+        const marked = adjacentPlan.combine(close, local);
+        const closed = marked && adjacentPlan.combine(scoped, marked);
+        if (!closed) continue;
+        if (selected && !equalStructuredValues(selected.synsem, closed.synsem)) { ambiguous = true; break; }
+        selected ??= closed;
+      }
+      if (!selected || ambiguous) continue;
+      restriction = selected;
+    }
+    const body = marker ? compileDaughterPlan(markedAdjunctRule(), context).combine(marker, restriction, undefined, "port") : restriction;
     const combined = body && join(prepared.root, body);
     const complete = terminal && combined ? join(combined, terminal) : combined;
     const reading = complete?.synsem.cont.utterance;
@@ -2744,7 +2766,7 @@ function preparedSelectedDaypartRestriction(context: HpsgClauseContext, starts: 
         time.period === before.period && time.periodUnit === before.periodUnit &&
         equalStructuredValues(time.duration, before.duration) &&
         equalStructuredValues(value.head.route, prepared!.root.synsem.head.route) &&
-        !value.valence.prn && actions?.length === (heldHere ? 3 : 2) &&
+        !value.valence.prn && actions?.length === (heldHere ? 3 + (follow ? 1 : 0) : 2) &&
         selectedActionOrigin(actions[0]) === transfer.preparer && selectedActionOrigin(actions[1]) === transfer.consumer &&
         (heldHere ? selectedActionOrigin(actions[2]) === selectedActionOrigin(hold.frame) &&
           (weekday ? !actual && equalStructuredValues(adjunct?.excludedWeekdays, [weekday]) &&
@@ -2753,7 +2775,7 @@ function preparedSelectedDaypartRestriction(context: HpsgClauseContext, starts: 
             : actual?.kind === "not" && equalStructuredValues(actual.condition, condition))
           : !actual && (!weekday || !adjunct?.excludedWeekdays?.length));
     });
-    if (!owns || matchingPositions !== 1) continue;
+    if (!owns || matchingPositions !== 1 || follow && (!tail || !ownsPreparedRestriction(complete, transfer, tail, () => true))) continue;
     // Lexical variants of the same full selected Hold can reach this
     // exact owner through two original Action heads. Both have already
     // proved the same full clinical scope; retain the ordinary score.
