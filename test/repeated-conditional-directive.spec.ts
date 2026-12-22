@@ -115,3 +115,34 @@ it("does not schedule the earlier unresolved cadence on a separately authored gu
     }
   }
 });
+
+it.each([
+  ["ถ้ามีไข้ ให้หยุดยาถ้าเวียนศีรษะ", "stop"],
+  ["ถ้ามีไข้, โทรติดต่อคลินิกถ้าเวียนศีรษะ", "call"]
+])("keeps both original clinical predicates on each undosed Thai directive: %s", (advice, action) => {
+  const parsed = parseSig("กิน 1 เม็ดทุกวัน; " + advice + "; " + advice + ".", { locale: "th" });
+  const from = "2027-01-01T00:00:00Z";
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const original of [parsed.meta.canonical.course!, parsed.fhir, toFhirR5Dosages(parsed.fhir, parsed.course), parsed.fhirNext]) {
+    const wire = structuredClone(original);
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(1);
+    const [row] = rows;
+    expect(row.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(row.predicate).toBeUndefined();
+    expect(row.asNeeded).toBeUndefined();
+    const graph = row.syntax!.instructionGraph!;
+    expect(graph.actions.map(frame => frame.predicate.lemma)).toEqual([action, action]);
+    expect(graph.actions[0].authoredOccurrenceId).not.toBe(graph.actions[1].authoredOccurrenceId);
+    expect(graph.relations?.map(edge => [edge.kind, edge.toActionIndex])).toEqual([["if", 0], ["if", 0], ["if", 1], ["if", 1]]);
+    for (const satisfied of [false, true]) {
+      const hits = nextDueDosesDetailed(wire, {
+        from, orderedAt: from, timeZone: "UTC", limit: 2, evaluateCondition: () => satisfied
+      });
+      expect(hits.map(hit => [hit.time, hit.administration.amounts?.[0]?.quantity?.value, hit.administration.amounts?.[0]?.quantity?.unit])).toEqual([
+        ["2027-01-01T09:00:00+00:00", 1, "tab"],
+        ["2027-01-02T09:00:00+00:00", 1, "tab"]
+      ]);
+    }
+  }
+});

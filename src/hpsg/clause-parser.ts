@@ -81,7 +81,7 @@ import { inferMedicationLocale } from "../locale-detection";
 import { closedRoot, completesProceduralIndication, parseHpsgChart, type HpsgLexicalClosure } from "./chart";
 import { canPlanNativeUnification } from "./native-unification-context";
 import { directiveDaughterRelation } from "./directive-relation";
-import { frontedEventAtComma, unlocatedCleansingAction } from "./action-scope";
+import { frontedEventAtComma, isSafetyScopeTarget, unlocatedCleansingAction } from "./action-scope";
 import { argumentEventTiming, codingEquivalent, frameActionDefinition, isSupplementalHydrationInstruction } from "../instruction-graph-ownership";
 import { eventOffsetMinutes, eventOffsetQuantityAt, licensesTrailingEventOffset, mealRelationFromToken } from "./event-lexicon";
 import { resolveAdviceRelationSurface } from "../relation-terminology";
@@ -25499,6 +25499,119 @@ function guardedSentenceSource<T>(starts: LexicalBoundaries, start: number, end:
   return witness;
 }
 
+/** Both original predicates have already selected the same advice occurrence.
+ * A delimiter can join the closed local sources, not supply either guard. */
+function groundedDelimitedNestedAdvice(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const limit = context.limit, tokens = context.tokens;
+  const first = sole(starts[0], sign => sign.type === "method-sign" && sign.synsem.head.method?.headClass === "administration");
+  const primary = first?.synsem.valence.instructionActions?.[0];
+  const quantity = primary && selectedMeasure(starts, 0, primary);
+  if (!first || !primary || !quantity || quantity.span.end + 4 >= limit) return;
+  const linkAt = (at: number) => hardConditionDelimiter(tokens[at])
+    ? sole(starts[at], sign => sign.span.end === at + 1 && terminalDelimiter(sign)) : undefined;
+  let stop = quantity.span.end, boundary: HpsgSign | undefined;
+  while (stop < limit && !(boundary = linkAt(stop))) stop++;
+  if (!boundary || boundary.span.end >= limit ||
+      !starts[boundary.span.end]?.some(({ sign }) => sign && scopePredicateConstraint(sign)?.localPredicate)) return;
+  const origin = selectedActionOrigin(primary);
+  const amount = witnessedSentenceAmount(context, first, quantity, origin, false);
+  const standing = amount && completeLocalSchedule(context, starts, amount, stop, true);
+  const s = standing?.synsem, dose = s?.head.dose, schedule = s?.head.schedule;
+  if (!standing || standing.span.end !== stop || !s || !dose?.actionBinding || dose.defaulted ||
+      !schedule?.frequency || s.valence.prn || s.valence.instructionConditionAntecedents?.length ||
+      s.cont.clinicalAdjunct || s.cont.scopedAdministrations?.length || s.cont.utterance) return;
+
+  const compose = (l: HpsgSign, r: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, l, r);
+  const plan = orderedRightOperands(UNIFY_ADJACENT, context, "port");
+  function markGuard(guard: HpsgSign, delimiter: HpsgSign): HpsgSign | undefined {
+    for (const { sign } of plan(guard, starts[guard.span.end]))
+      if (sign === delimiter) return plan.combine(guard, sign);
+  }
+  type Guard = NonNullable<HpsgSynsem["valence"]["instructionConditionAntecedents"]>[number];
+  const sameOwner = (guard: Guard, action: AdviceFrame) => guard.frames.length === 1 &&
+    selectedActionOrigin(guard.frames[0]) === selectedActionOrigin(action);
+  const sameScope = (a: Guard, b: Guard) => a.predicate === b.predicate &&
+    a.sourceStart === b.sourceStart && a.sourceEnd === b.sourceEnd &&
+    a.targetStart === b.targetStart && a.targetEnd === b.targetEnd && a.relation === b.relation;
+  const scopes: Guard[] = [], actions = [origin], bodies: HpsgSign[] = [], links: HpsgSign[] = [];
+  let terminal: HpsgSign | undefined;
+  while (boundary && boundary.span.end < limit) {
+    const start = boundary.span.end;
+    let end = start + 1, next: HpsgSign | undefined;
+    while (end < limit && !(next = linkAt(end))) end++;
+    const local = guardedSentenceSource(starts, start, end, (from, to, delimiter, guard) => {
+      if (guard.span.start !== start) return;
+      const front = guard.synsem.valence.instructionCondition;
+      if (!front || front.restrictive || !front.predicate || !front.clinicalCondition) return;
+      const marked = delimiter && delimiter !== guard ? markGuard(guard, delimiter) : guard;
+      if (!marked) return;
+      let selected: HpsgSign | undefined;
+      for (const { sign: head } of starts[from] ?? []) {
+        if (!head || head.type !== "instruction-sign" || head.span.end >= to || head.warnings?.length) continue;
+        const { head: h, valence, cont } = head.synsem, action = valence.instructionActions?.[0];
+        if (!action || valence.instructionActions?.length !== 1 || h.dose || h.method || h.schedule || valence.prn ||
+            valence.instructionReferences?.length || valence.instructionConditionAntecedents?.length || cont.clinicalAdjunct ||
+            action.polarity || action.modality || !(isFollowUpAction(action) || isSafetyScopeTarget(action)) ||
+            action.span.start !== tokens[from].sourceStart || action.span.end !== tokens[head.span.end - 1].sourceEnd) continue;
+        for (const { sign: predicate } of plan(head, starts[head.span.end])) {
+          const authored = predicate?.synsem.valence.instructionCondition;
+          if (!predicate || predicate.span.end !== to || predicate.type !== "medication-guard-phrase" ||
+              !authored?.predicate || !authored.clinicalCondition || authored.alternative || authored.restrictive ||
+              !scopePredicateConstraint(predicate)?.localPredicate) continue;
+          const post = plan.combine(head, predicate), prior = post?.synsem.valence.instructionConditionAntecedents, p = prior?.[0];
+          if (!post || prior?.length !== 1 || !p || !sameOwner(p, action) || p.predicate !== authored.predicate ||
+              p.sourceStart !== authored.sourceStart || p.sourceEnd !== authored.sourceEnd ||
+              p.targetStart !== action.span.start || p.targetEnd !== action.span.end) continue;
+          const joined = compose(marked, post), synsem = joined?.synsem;
+          const both = synsem?.valence.instructionConditionAntecedents, emitted = synsem?.cont.scopedAdministrations;
+          if (!joined || !synsem || joined.warnings?.length || joined.consumedTokenIndices.length !== to - start ||
+              joined.span.start !== start || joined.span.end !== to || synsem.head.dose || synsem.head.schedule ||
+              synsem.valence.prn || synsem.cont.utterance || synsem.cont.clinicalAdjunct ||
+              synsem.nonlocal?.scopeRequirements?.length || both?.length !== 2 || emitted?.length !== 2 ||
+              synsem.valence.instructionActions?.length !== 1 ||
+              selectedActionOrigin(synsem.valence.instructionActions[0]) !== selectedActionOrigin(action) ||
+              !sameScope(both[0], p) || !sameOwner(both[1], action) || both[1].predicate !== front.predicate ||
+              both[1].sourceStart !== front.sourceStart || both[1].targetStart !== action.span.start ||
+              both[1].targetEnd !== authored.sourceEnd ||
+              !emitted.every((x, i) => sameScope(x.condition, both[i]) && sameOwner(x.condition, action) &&
+                !x.head.dose && !x.head.schedule)) continue;
+          if (selected && !equalSynsemMeaning(selected.synsem, joined.synsem)) return;
+          selected ??= joined;
+        }
+      }
+      return selected;
+    });
+    if (!local?.body) return;
+    actions.push(selectedActionOrigin(local.body.synsem.valence.instructionActions![0]));
+    for (const guard of local.body.synsem.valence.instructionConditionAntecedents!) scopes.push(guard);
+    bodies.push(local.body);
+    links.push(boundary);
+    if (next && next.span.end === limit) { terminal = next; break; }
+    boundary = next;
+  }
+  if (!bodies.length) return;
+  const proof = joinIndependentOperands(bodies, (left, at, right) => {
+    const marked = compose(links[at], right);
+    return marked && compose(left, marked);
+  });
+  const marked = proof && compose(links[0], proof);
+  const root = marked && compose(standing, marked);
+  const result = terminal && root ? registeredNativeDaughter(UTTERANCE_RULE, context, root, terminal) : root;
+  if (!result || result.span.start || result.span.end !== limit || result.consumedTokenIndices.length !== limit ||
+      result.warnings?.length || result.synsem.head.dose !== dose || result.synsem.head.schedule !== schedule ||
+      result.synsem.valence.prn || result.synsem.cont.clinicalAdjunct) return;
+  const a = result.synsem.valence.instructionActions, g = result.synsem.valence.instructionConditionAntecedents,
+    c = result.synsem.cont.scopedAdministrations;
+  if (a?.length !== actions.length || g?.length !== scopes.length || c?.length !== scopes.length ||
+      !a.every((frame, index) => selectedActionOrigin(frame) === actions[index])) return;
+  for (let i = 0; i < scopes.length; i++) {
+    const owner = actions[1 + (i >> 1)];
+    if (!sameScope(g[i], scopes[i]) || !sameScope(c[i].condition, scopes[i]) ||
+        !sameOwner(g[i], owner) || !sameOwner(c[i].condition, owner) || c[i].head.dose || c[i].head.schedule) return;
+  }
+  return result;
+}
+
 /** Close the original local Event and measured predicates before their
  * independently authored connector can receive either arm. */
 function groundedIndependentGuardedChoice(context: HpsgClauseContext, starts: LexicalBoundaries) {
@@ -29605,7 +29718,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (counted) return counted;
     }
     if (native && !partial) {
-      const guardedChoice = groundedIndependentGuardedChoice(context, starts);
+      const guardedChoice = groundedDelimitedNestedAdvice(context, starts) ?? groundedIndependentGuardedChoice(context, starts);
       if (guardedChoice) return guardedChoice;
     }
     const datedNeed = native && !partial && groundedDatedNeedAlternatives(context, starts);
