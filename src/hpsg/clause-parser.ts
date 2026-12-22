@@ -23603,8 +23603,10 @@ function groundedDependentIndicationCourse(context: HpsgClauseContext, starts: L
       !a[0].modality && a[0].span.end === context.tokens[end - 1].sourceEnd &&
       !sign.warnings?.length && selectedDirectiveClosure(sign).closed;
   }) : undefined;
-  const sequel = edge && (closedLocalProcedurePrefix(context, starts, edge.span.end, end, true) ?? signedSequel);
-  if (course.span.end !== end && (!edge || !sequel || sequel.synsem.head.dose || sequel.synsem.head.schedule ||
+  const measured = edge && relation && !relation.implicit &&
+    witnessedStandingHead(context, starts, edge.span.end, end);
+  const sequel = edge && !measured ? (closedLocalProcedurePrefix(context, starts, edge.span.end, end, true) ?? signedSequel) : undefined;
+  if (course.span.end !== end && !measured && (!edge || !sequel || sequel.synsem.head.dose || sequel.synsem.head.schedule ||
       sequel.synsem.valence.instructionActions?.length !== 1)) return;
   const U = (a?: HpsgSign, b?: HpsgSign) => a && b && registeredNativeDaughter(UNIFY_ADJACENT, context, a, b);
   const T = (a?: HpsgSign, b?: HpsgSign) => a && b && registeredNativeDaughter(UTTERANCE_RULE, context, a, b);
@@ -23622,6 +23624,25 @@ function groundedDependentIndicationCourse(context: HpsgClauseContext, starts: L
       dependent.synsem.head.dose !== basis.dose ||
       !equalStructuredValues(dependent.synsem.head.schedule, basis.schedule) || dependent.synsem.valence.prn ||
       dependent.synsem.cont.utterance) return;
+  if (measured && edge && relation) {
+    // Only the actual original Then can open this expressly authored
+    // measured phase. The dependent Repeat never donates its Amount.
+    const right = measured.synsem;
+    if (!right.head.schedule || right.valence.prn || right.valence.instructionCondition ||
+        right.valence.instructionActions?.length !== 1) return;
+    const product = T(dependent, T(edge, measured));
+    const root = terminal ? T(product, terminal) : product;
+    const program = root?.synsem.cont.utterance, link = program?.links[0];
+    if (root?.span.end === context.limit && root.span.start === 0 &&
+        root.consumedTokenIndices.length === context.limit && !root.warnings?.length &&
+        !program?.pending && !program?.adjuncts?.length && program?.members.length === 2 &&
+        program.links.length === 1 && link?.kind === "sequence" && !!link.phaseBoundary &&
+        !link.implicit && !link.condition && link.from === 0 && link.to === 1 &&
+        link.sourceRange === relation.sourceRange &&
+        equalSynsemMeaning(program.members[0].synsem, dependent.synsem) &&
+        equalSynsemMeaning(program.members[1].synsem, right)) return root;
+    return;
+  }
   const after = edge && sequel && U(edge, sequel);
   // A signed or coordinated procedural operand remains in the local
   // Action program; an ordinary positive Then uses its Utterance port.

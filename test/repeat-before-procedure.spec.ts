@@ -145,3 +145,21 @@ it("retains the authored conjunct, choice and prohibition after a dependent cour
     expect(() => calculateTotalUnits({ ...query, dosage: input })).toThrowError(expect.objectContaining({ code: "timing-required" }));
   }
 });
+
+it("retains the separately measured Then after a dependent as-needed course", () => {
+  for (const [need, final, unit, at] of [
+    ["PRN", "take 3 tablets at 08:00", "tab", { clocks: ["08:00:00"] }],
+    ["as needed", "take 3 capsules at bedtime", "cap", { anchors: ["HS"] }]
+  ] as const) for (const input of views(lead + "repeat 2 tablets every 6 hours " + need + " for 3 days then " + final)) {
+    const amounts = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+    expect(amounts.flatMap(row => row.amounts?.map(amount => amount.quantity?.value) ?? [])).toEqual([1, 3]);
+    expect(amounts[0].schedule?.recurrence?.anchors).toEqual(["IMD"]);
+    expect(amounts[0].unresolvedFollowUpDose).toBe(true);
+    expect(amounts[0].syntax?.instructionGraph?.actions?.some(action =>
+      action.predicate.semanticClass === "repeat" && action.args.some(arg => arg.role === "amount" && arg.quantity?.value === 2))).toBe(true);
+    expect(amounts[1].amounts?.[0].quantity?.unit).toBe(unit);
+    expect(amounts[1].schedule?.recurrence).toMatchObject(at);
+    expect(() => nextDueDoses(input, query)).toThrowError(expect.objectContaining({ code: "timing-required" }));
+    expect(() => calculateTotalUnits({ ...query, dosage: input })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+  }
+});
