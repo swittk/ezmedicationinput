@@ -2713,34 +2713,36 @@ function scopedInstruction(
     }
     if (retained) newScope.instructions = retained.length ? retained : undefined;
   }
-  let hasOwnedInstruction = false;
+  let hasOwnedInstruction = false, retained = false;
   let evidence: HpsgInstructionFeature["evidence"];
-  const targetInstructions = (target.valence.instructions ?? []).filter(instruction => {
-    if (localRows?.has(instruction) || timedRows?.has(instruction)) return false;
+  const bound = condition.boundWithholdingActions;
+  const targetInstructions: HpsgInstructionFeature[] = [];
+  for (const instruction of target.valence.instructions ?? []) {
+    if (localRows?.has(instruction) || timedRows?.has(instruction)) continue;
+    const frame = instruction.frames?.length === 1 ? instruction.frames[0] : undefined;
+    const current = frame && occurrences.current(frame);
+    // The conditioned Action and its complete authored warning are distinct
+    // carriers. Retain the original warning, not a newly prefixed condition
+    // row, when the exact bound occurrence owns the entire target wording.
+    if (bound && frame && current && bound.indexOf(current) >= 0 &&
+        current.span.start === condition.targetStart && current.span.end === condition.targetEnd &&
+        frame.span.start === current.span.start && frame.span.end === current.span.end &&
+        instruction.attachment === undefined && instruction.evidence === undefined && !instruction.coding && !instruction.i18n &&
+        instruction.text === current.sourceText && instruction.text === frame.sourceText) {
+      retained = true;
+      targetInstructions.push({ ...instruction, ...withholdingOccurrence(current) });
+      continue;
+    }
     const owned = opaqueRows.has(instruction) || instruction.frames?.length &&
-      instruction.frames.every(frame => {
-        const current = occurrences.current(frame);
-        return Boolean(current && ownedFrames.has(current));
+      instruction.frames.every(action => {
+        const owner = occurrences.current(action);
+        return Boolean(owner && ownedFrames.has(owner));
       });
     if (owned) {
       hasOwnedInstruction = true;
       if (instruction.evidence?.length)
         evidence = evidence ? evidence.concat(instruction.evidence) : instruction.evidence;
-    }
-    return !owned;
-  });
-  // An Event can refine an Action in parallel with its withholding
-  // reading. Its complete sibling row stays independent when it
-  // carries the very same arguments from that lexical occurrence.
-  const bound = condition.boundWithholdingActions;
-  let retained = false;
-  if (bound?.length) for (let i = 0; i < targetInstructions.length; i++) {
-    const row = targetInstructions[i], frame = row.frames?.[0];
-    if (row.frames?.length !== 1 || !frame || row.attachment !== undefined || row.evidence !== undefined || row.coding || row.i18n ||
-        row.text !== frame.sourceText || !bound.some(action =>
-          selectedActionOrigin(action) === selectedActionOrigin(frame) && equalStructuredValues(action, frame))) continue;
-    retained = true;
-    targetInstructions[i] = { ...row, ...withholdingOccurrence(frame) };
+    } else targetInstructions.push(instruction);
   }
   if (!condition.safety && !hasOwnedInstruction) {
     if (!localRows && !timedRows && !retained) return target.valence.instructions;
