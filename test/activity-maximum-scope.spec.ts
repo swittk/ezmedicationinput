@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
-  AdviceArgumentRole, calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, parseSig,
+  AdviceArgumentRole, calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses, parseSig,
   projectCanonicalCourse, toFhirR5Dosages
 } from "../src";
 
 describe("Activity Maximum boundaries", () => {
   const query = { orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z", timeZone: "UTC", limit: 3 };
   const views = (parsed: ReturnType<typeof parseSig>) => [
-    parsed.meta.canonical.course!, toFhirR5Dosages(parsed.fhir, parsed.course), parsed.fhirNext
+    parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)
   ];
 
   it.each([
@@ -36,8 +36,8 @@ describe("Activity Maximum boundaries", () => {
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       expect(th.split("สูงสุด 2 เม็ดต่อ 1 วัน")).toHaveLength(2);
       expect(nextDueDoses(input, query)).toEqual([]);
-      expect(() => calculateTotalUnits({ ...query, dosage: input, durationValue: 3, durationUnit: "d" }))
-        .toThrow(phrase.endsWith("dialysis") ? /activity has no resolved administration times/u : /executable frequency/u);
+      expect(() => calculateTotalUnits({ ...query, dosage: input, durationValue: 3, durationUnit: FhirPeriodUnit.Day }))
+        .toThrowError(expect.objectContaining({ code: "timing-required" }));
       expect(JSON.stringify(input)).toBe(before);
     }
   });
@@ -53,7 +53,7 @@ describe("Activity Maximum boundaries", () => {
         role: "activity", relation: "before", text: "dental procedure"
       }));
       expect(nextDueDoses(input, query)).toEqual([]);
-      expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 3, durationUnit: "d" }))
+      expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 3, durationUnit: FhirPeriodUnit.Day }))
         .toMatchObject({ totalUnits: 6, unit: "tab", quantityKind: "maximum" });
     }
   });

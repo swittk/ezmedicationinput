@@ -23,7 +23,7 @@ it.each([
     "2027-01-07T08:00:00+00:00", "2027-01-07T22:00:00+00:00"
   ];
   for (const original of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext,
-    toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    toFhirR5Dosages(parsed.fhirNext)]) {
     const input = structuredClone(original);
     const rows = importCanonicalCourse(input).stages[0].administrations;
     expect(rows.map(r => r.schedule?.recurrence?.anchors)).toEqual([["MORN"], ["HS"]]);
@@ -31,12 +31,22 @@ it.each([
     for (const row of rows) {
       expect(row.amounts?.length ?? 0).toBe(0);
       const graph = row.syntax?.instructionGraph!;
-      expect(graph.actions[graph.primaryOwnership!.administrationActionIndex!].predicate.lemma).toBe(action);
+      const procedure = graph.actions[graph.primaryOwnership!.administrationActionIndex!];
+      expect(procedure.predicate.lemma).toBe(action);
+      if (action === "wash") {
+        expect(procedure.args).toContainEqual(expect.objectContaining({
+          role: "site", coding: expect.objectContaining({ code: "85562004" })
+        }));
+      }
     }
     expect(nextDueDoses(input, query)).toEqual(times);
     expect(nextDueDosesDetailed(input, query).map(d => d.time)).toEqual(times);
-    expect(() => calculateTotalUnits({ ...query, dosage: input })).toThrowError(
-      expect.objectContaining({ code: "missing-dose" }));
+    if (action === "wash") {
+      expect(calculateTotalUnits({ ...query, dosage: input })).toMatchObject({ totalUnits: 0 });
+    } else {
+      expect(() => calculateTotalUnits({ ...query, dosage: input })).toThrowError(
+        expect.objectContaining({ code: "missing-dose" }));
+    }
     const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
     const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
     expect(en).not.toContain("the medication");
