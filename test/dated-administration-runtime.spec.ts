@@ -54,3 +54,24 @@ it("honors a registered administering Method's runtime license on its own dated 
     }
   }
 });
+
+const loading = prior.replace("2 hours", "1 hour");
+const maintenance = "infuse 40 mL over 20 minutes";
+it("keeps the explicitly headed second infusion after recording the completed loading dose", () => {
+  for (const w of views(loading + ", then " + maintenance)) {
+    const before = nextDueDosesDetailed(w, query);
+    expect(before.map(d => [d.time.slice(0, 16), d.administration.amounts?.[0]?.quantity?.value]))
+      .toEqual([["2026-11-22T08:00", 80], ["2026-11-22T09:00", 40]]);
+    const supplied = { ...query, from: "2026-11-22T08:45:00Z", priorCount: 1,
+      priorDoseTimes: ["2026-11-22T08:00:00Z"] };
+    expect(nextDueDosesDetailed(w, supplied).map(d => d.time)).toEqual(["2026-11-22T09:00:00+00:00"]);
+    expect(calculateTotalUnits({ dosage: w, ...supplied }).totalUnits).toBe(40);
+  }
+});
+
+it("does not let a completed loading dose grant a separately prohibited infusion", () => {
+  for (const w of views(loading + ", then do not " + maintenance)) {
+    expect(nextDueDosesDetailed(w, query).map(d => d.administration.amounts?.[0]?.quantity?.value)).toEqual([80]);
+    expect(calculateTotalUnits({ dosage: w, ...query }).totalUnits).toBe(80);
+  }
+});

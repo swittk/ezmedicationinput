@@ -78,42 +78,57 @@ function explicitLinks(context: HpsgClauseContext, starts: Lexicon, parallel: bo
   return links;
 }
 
-/** A dated phase can select the preceding administering Method while
- * owning a different measured Amount, duration and Clock. Offer only the
- * complete original sequence; a guard or separate dose is not a Clock. */
+/** A measured continuation either owns its administering Method or selects it
+ * from the preceding dated infusion. In either case only the complete original
+ * transition can bind both local runtimes; a guard does not start a Clock. */
 export function datedRuntimePhase(context: HpsgClauseContext, starts: Lexicon, adjacent: Production, utterance: Production,
   complete: (context: HpsgClauseContext, starts: Lexicon, head: HpsgSign, end: number) => HpsgSign | undefined) {
   if (!context.dateSpans.length) return;
-  const firstMethod = sole(starts[0], s => s.type === "method-sign" && !!s.synsem.head.method?.durationValence);
-  const owner = firstMethod?.synsem.valence.instructionActions?.[0];
-  if (!firstMethod || !owner || owner.polarity || owner.modality || firstMethod.synsem.head.method?.headClass !== "administration") return;
-  const firstAmount = sole(starts[firstMethod.span.end], s => {
-    const q = s.synsem.head.dose?.clinicalQuantity;
-    return s.type === "dose-sign" && q?.status === "resolved" && q.representation === "dose-with-rate-ratio" &&
-      !!q.administrationDuration && !q.administrationDuration.comparator && !q.rateNumerator && !q.carrierVolume;
-  });
-  if (!firstAmount) return;
-  const initial = registeredNativeDaughter(adjacent, context, firstMethod, firstAmount);
-  if (!initial || initial.synsem.head.dose?.clinicalQuantity !== firstAmount.synsem.head.dose?.clinicalQuantity) return;
+  function measuredAt(at: number) {
+    const method = sole(starts[at], s => s.type === "method-sign" && !!s.synsem.head.method?.durationValence);
+    const frame = method?.synsem.valence.instructionActions?.[0];
+    if (!method || method.synsem.head.method?.headClass !== "administration" || !frame || frame.polarity || frame.modality) return;
+    const amount = sole(starts[method.span.end], s => {
+      const q = s.synsem.head.dose?.clinicalQuantity;
+      return s.type === "dose-sign" && q?.status === "resolved" && q.representation === "dose-with-rate-ratio" &&
+        !!q.administrationDuration && !q.administrationDuration.comparator && !q.rateNumerator && !q.carrierVolume;
+    });
+    if (!amount) return;
+    const measured = registeredNativeDaughter(adjacent, context, method, amount);
+    if (measured?.synsem.head.dose?.clinicalQuantity === amount.synsem.head.dose?.clinicalQuantity) return measured;
+  }
+  const initial = measuredAt(0);
+  if (!initial) return;
   const edges = explicitLinks(context, starts, false, 0);
   if (edges?.length !== 1 || edges[0].synsem.cont.instructionRelationMarkers?.[0]?.implicit) return;
   const link = edges[0], at = link.span.start;
   const first = complete(context, starts, initial, at), saved = first?.synsem.head;
   if (!first || openScope(first) || first.span.end !== at || !saved?.schedule?.boundsStart || !saved.schedule.timeOfDay?.length ||
       saved.dose?.clinicalQuantity !== initial.synsem.head.dose?.clinicalQuantity) return;
-  const date = sole(starts[link.span.end], s => !!s.synsem.head.schedule?.boundsStart &&
-    !s.synsem.head.dose && !s.synsem.head.method && !s.synsem.cont.utterance);
-  const dose = sole(starts[date?.span.end ?? link.span.end], s => s.type === "dose-sign" && !!s.synsem.head.dose?.unit &&
+  // An expressly headed, whole second runtime is a complete administration
+  // before sequencing; no clock or quantity may be donated by the predecessor.
+  const headed = measuredAt(link.span.end);
+  let timed = headed;
+  if (headed) {
+    if (headed.span.end !== context.limit) return;
+  } else {
+    const date = sole(starts[link.span.end], s => !!s.synsem.head.schedule?.boundsStart &&
+      !s.synsem.head.dose && !s.synsem.head.method && !s.synsem.cont.utterance);
+    const dose = sole(starts[date?.span.end ?? link.span.end], s => s.type === "dose-sign" && !!s.synsem.head.dose?.unit &&
       s.synsem.head.dose.value !== undefined && !s.synsem.head.dose.actionBinding && !s.synsem.head.dose.unresolvedAmount);
-  const timed = date && dose ? registeredNativeDaughter(adjacent, context, date, dose) : dose;
+    timed = date && dose ? registeredNativeDaughter(adjacent, context, date, dose) : dose;
+    if (!dose || timed?.synsem.head.dose !== dose.synsem.head.dose) return;
+  }
   const right = timed && complete(context, starts, timed, context.limit);
   const local = right?.synsem, runtime = local?.valence.temporal?.durations;
-  if (!dose || !right || openScope(right) || right.span.end !== context.limit || !local?.head.dose || local.head.dose !== dose.synsem.head.dose ||
-      !runtime || runtime.length !== 1 || !local.head.schedule?.timeOfDay?.length || !local.head.schedule.boundsStart) return;
-  // Only disjoint, ordered authored dates certify two phases here. The normal
-  // chart still decides same-day ranges, reversed dates and competing windows.
-  if (saved.schedule.boundsStart >= local.head.schedule.boundsStart ||
-      local.head.schedule.boundsEnd && local.head.schedule.boundsEnd < local.head.schedule.boundsStart) return;
+  if (!right || openScope(right) || right.span.end !== context.limit || !local?.head.dose || !local.head.schedule) return;
+  if (!headed) {
+    // Only disjoint, ordered authored dates certify an inherited recipient.
+    // Same-day ranges, reversed dates and competing windows remain in the chart.
+    if (runtime?.length !== 1 || !local.head.schedule.timeOfDay?.length || !local.head.schedule.boundsStart ||
+        saved.schedule.boundsStart >= local.head.schedule.boundsStart ||
+        local.head.schedule.boundsEnd && local.head.schedule.boundsEnd < local.head.schedule.boundsStart) return;
+  }
   const marked = registeredNativeDaughter(utterance, context, link, right);
   const full = marked && registeredNativeDaughter(utterance, context, first, marked);
   const body = full?.synsem.cont.utterance, edge = body?.links[0];
@@ -123,17 +138,20 @@ export function datedRuntimePhase(context: HpsgClauseContext, starts: Lexicon, a
       !equalStructuredValues(edge.sourceRange, link.synsem.cont.instructionRelationMarkers![0].sourceRange)) return;
   const retained = body.members[0].synsem.head, next = body.members[1].synsem;
   const selected = next.valence.temporal?.durations?.[0], nextQ = next.head.dose?.clinicalQuantity;
-  if (retained.dose?.clinicalQuantity !== saved.dose?.clinicalQuantity ||
-      next.head.method !== saved.method || retained.method !== saved.method || next.head.dose?.value !== local.head.dose.value ||
-      next.head.dose?.unit !== local.head.dose.unit || !nextQ?.administrationDuration || nextQ.administrationDuration.comparator ||
-      nextQ.administrationDuration.value !== local.head.schedule.duration ||
-      nextQ.administrationDuration.unit !== local.head.schedule.durationUnit ||
+  if (retained.dose?.clinicalQuantity !== saved.dose?.clinicalQuantity || retained.method !== saved.method ||
+      next.head.dose?.value !== local.head.dose.value || next.head.dose?.unit !== local.head.dose.unit ||
+      !nextQ?.administrationDuration || nextQ.administrationDuration.comparator ||
       !equalStructuredValues(retained.schedule?.sourceRanges, saved.schedule.sourceRanges) ||
       !equalStructuredValues(next.head.schedule?.sourceRanges, local.head.schedule.sourceRanges) ||
-      selected?.selectedScope !== "administration" || !equalStructuredValues(selected.sourceRange, runtime[0].sourceRange) ||
       !equalStructuredValues(next.head.schedule?.timeOfDay, local.head.schedule.timeOfDay) ||
       next.head.schedule?.boundsStart !== local.head.schedule.boundsStart ||
       next.head.schedule?.boundsEnd !== local.head.schedule.boundsEnd) return;
+  if (headed) {
+    if (next.head.method !== local.head.method || nextQ !== local.head.dose.clinicalQuantity ||
+        next.head.schedule?.count !== 1 || retained.schedule?.count !== 1) return;
+  } else if (next.head.method !== saved.method || nextQ.administrationDuration.value !== local.head.schedule.duration ||
+      nextQ.administrationDuration.unit !== local.head.schedule.durationUnit || selected?.selectedScope !== "administration" ||
+      !equalStructuredValues(selected.sourceRange, runtime![0].sourceRange)) return;
   return full;
 }
 
