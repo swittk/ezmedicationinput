@@ -73,7 +73,7 @@ export function referencedFollowUpSign(sign: HpsgSign): boolean {
 /** A primary measured administration: a positive one-action dose bound to
  * its own selected Amount. The same rule applies to an initial anchor and
  * to an independent administration following a referenced continuation. */
-function primaryMeasuredAdministration(sign: HpsgSign): boolean {
+function primaryMeasuredAdministration(sign: HpsgSign, initialUnscheduled = false): boolean {
   if (!locallyClosed(sign)) return false;
   const { head, valence: v } = sign.synsem;
   if (v.instructionReferences?.length || v.instructionCondition || v.prn ||
@@ -86,7 +86,11 @@ function primaryMeasuredAdministration(sign: HpsgSign): boolean {
       !sameAction(binding.frame, action) || action.args.indexOf(binding.argument) < 0) return false;
   if (action.force !== AdviceForce.Sequence || action.polarity || action.modality) return false;
   if (v.instructionWithholding?.some(hold => !hold.requiresNegation || !sameAction(hold.frame, action))) return false;
-  return !!head.schedule && head.schedule.attachmentClass !== "procedure";
+  if (head.schedule) return head.schedule.attachmentClass !== "procedure";
+  // An overt, closed reference may follow a real initial Amount that did
+  // not specify a timing. Retain that Amount without donating a schedule.
+  return initialUnscheduled && !head.dose.defaulted &&
+    head.method?.headClass === "administration" && !head.method.doseReference;
 }
 
 /** Only a closed modifier without its own dose or Action can extend the
@@ -108,7 +112,7 @@ function isInitialAtom(sign: HpsgSign): boolean {
  * lexical and local daughters. Only closed bound results are returned. */
 function administrationCandidates(
   context: HpsgClauseContext, starts: Inventory, plan: ReturnType<typeof orderedRightOperands<HpsgClauseContext>>,
-  start: number, maxEnd: number, exactEnd?: number
+  start: number, maxEnd: number, exactEnd?: number, initialUnscheduled = false
 ): HpsgSign[] {
   const rows: HpsgSign[][] = Array.from({ length: maxEnd + 1 }, () => []);
   const seen = new Set<string>();
@@ -137,7 +141,7 @@ function administrationCandidates(
   const ends = exactEnd === undefined ? rows.map((_, end) => end).slice(start + 1) : [exactEnd];
   const result: HpsgSign[] = [];
   for (const end of ends) if (end <= maxEnd)
-    for (const sign of rows[end]) if (primaryMeasuredAdministration(sign)) result.push(sign);
+    for (const sign of rows[end]) if (primaryMeasuredAdministration(sign, initialUnscheduled)) result.push(sign);
   return result;
 }
 
@@ -388,7 +392,11 @@ export function referencedContinuationProduct(
               connector.span.start !== connectorStart || connector.span.end !== followUp.span.start) continue;
           const pending = utteranceLink(connector);
           if (!pending || pending.condition || pending.kind !== "sequence") continue;
-          const firsts = administrationCandidates(context, starts, plan, 0, connectorStart, connectorStart);
+          const original = connector.synsem.cont.instructionRelationMarkers?.[0];
+          const terminalReference = original?.kind === "then" && !original.implicit &&
+            (followUp.span.end === context.limit || starts[followUp.span.end]?.some(({ sign }) =>
+              sign?.span.end === context.limit && terminalDelimiter(sign)));
+          const firsts = administrationCandidates(context, starts, plan, 0, connectorStart, connectorStart, terminalReference);
           for (const { sign: first } of plan(connector, firsts.map(sign => ({ sign })), true)) {
             const marked = plan.combine(first, connector);
             if (!marked || marked.type !== "head-marker-phrase" ||
