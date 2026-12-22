@@ -25,7 +25,7 @@ import type { ProcedureAtomConstraint, ProcedureMethodConstraint } from "./proce
 import { completedProcedureScope, type ProcedureSequenceConstraint, type ProcedureSequenceMarkerConstraint } from "./procedure-sequence-domains";
 import type { IndependentActionSource, NativeUnificationSource } from "./unification";
 import { orderedRightOperands } from "./selected-operands";
-import { closedSignedSequencePair, ownsOpenMeasuredAmount, ownsPriorAmountComplement, closedAuthoredAdministrationAdjunct, detachedInstructionSource, isDetachedInstructionRole, type DetachedInstructionRole, ownsAdministrationNote, boundProcedureAdvice, mannerBeforeSelectedSite, inheritsLocalProcedureScope, independentScopeOperand, timedFollowUp, procedureSequenceHead, hasSelectedQualifiedProduct, markedScheduleObservation, RepeatFields, guardedSequenceAdvice, directCourseResultRange, closedLiteralActionObject, closedInstructionEvent, closedProcedureActionObservation, selectedProcedureStep, closedSelectedProcedureSite, independentActionConstraint, ownedCadenceCourseOperand, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, measuredFollowUpAction, materialActivityAnchor, selectedMaterialActivityAnchor, siteRepeatChoiceObservation, measuredPreparationRecipient, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, type PreparedUnificationInput, scalarActivityTime, scalarAuthoredEventTime, scalarAuthoredEvent, scalarScopeConstraint, localPreparationActivityOwner, localScalarActionBinding, ownsPredicateNumericOperand, selectedWithholdingFollowUpGroup, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, localCalendarExclusion } from "./guarded-directive-domains";
+import { methodlessScheduledDose, closedSignedSequencePair, ownsOpenMeasuredAmount, ownsPriorAmountComplement, closedAuthoredAdministrationAdjunct, detachedInstructionSource, isDetachedInstructionRole, type DetachedInstructionRole, ownsAdministrationNote, boundProcedureAdvice, mannerBeforeSelectedSite, inheritsLocalProcedureScope, independentScopeOperand, timedFollowUp, procedureSequenceHead, hasSelectedQualifiedProduct, markedScheduleObservation, RepeatFields, guardedSequenceAdvice, directCourseResultRange, closedLiteralActionObject, closedInstructionEvent, closedProcedureActionObservation, selectedProcedureStep, closedSelectedProcedureSite, independentActionConstraint, ownedCadenceCourseOperand, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, measuredFollowUpAction, materialActivityAnchor, selectedMaterialActivityAnchor, siteRepeatChoiceObservation, measuredPreparationRecipient, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, type PreparedUnificationInput, scalarActivityTime, scalarAuthoredEventTime, scalarAuthoredEvent, scalarScopeConstraint, localPreparationActivityOwner, localScalarActionBinding, ownsPredicateNumericOperand, selectedWithholdingFollowUpGroup, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, localCalendarExclusion } from "./guarded-directive-domains";
 import { JoinedVector, SourceCursor, sourceLast, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } from "./evidence-history";
@@ -29933,9 +29933,11 @@ function markedCalendarSource(source: ScalarUnificationConstraint | GuardedScala
 function selectedMeasuredCessation(active: HpsgActiveConstraint | undefined,
   left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint) {
   const source = active as ScalarUnificationConstraint | undefined;
-  if (source?.kind === "scalar-unification" && source.type === "procedure-sequence-phrase" &&
-      source.scopeOwner && source.terminalCessation && left.stage === "scalar-source" &&
-      left.receiving?.kind === "scalar-administration" && left.receiving.bound &&
+  if (source?.kind === "scalar-unification" && source.scopeOwner && source.terminalCessation &&
+      left.stage === "scalar-source" && left.receiving?.kind === "scalar-administration" &&
+      (source.type === "procedure-sequence-phrase" && left.receiving.bound ||
+        source.type === "clause-sign" && methodlessScheduledDose(left.source) &&
+        !!left.receiving.doseRange && !!left.receiving.boundCourseResult) &&
       right.stage === "scalar-source" &&
       (right.source.sequencedDirective === "explicit" || right.source.sequencedDirective === "terminal-cessation") &&
       right.source.terminalCessation === source.terminalCessation)
@@ -33196,8 +33198,9 @@ function transportUnmeasuredTime<T extends UtterancePendingTimeCurrent | Utteran
 function boundCourseResultRead(context: HpsgClauseContext, source: ScalarUnificationConstraint | GuardedScalarConstraint,
   left: UtteranceCurrent | UtteranceCurrentConstraint,
   right: UtteranceCurrent | UtteranceCurrentConstraint, start: number, end: number): ScalarAdministrationReceivingRead | undefined {
+  const bareMeasured = source.directCourseResult && methodlessScheduledDose(source);
   if (!source.directCourseResult && source.type !== "coordination-phrase" && source.type !== "administration-clause" ||
-      source.members !== 1 || !source.scopeOwner ||
+      source.members !== 1 && !bareMeasured || !source.scopeOwner ||
       source.preparationBinding || left.stage !== "scalar-source" || right.stage !== "instruction-text" ||
       !right.courseEnd || right.courseEndPrefix) return;
   const marked = left.receiving?.kind === "marked-bound-modifier" ? left.receiving : undefined;
@@ -33207,7 +33210,7 @@ function boundCourseResultRead(context: HpsgClauseContext, source: ScalarUnifica
   if (source.directCourseResult || source.type === "administration-clause" &&
       left.source.pendingCourseResult?.end === result.end && !read?.boundCourse &&
       context.tokens[start + left.source.sourceWidth]?.sourceStart === result.start) {
-    if (!read?.bound || !read.doseRange || read.boundCourseResult || marked || link ||
+    if (!read?.doseRange || !read.bound && !bareMeasured || read.boundCourseResult || marked || link ||
         read.doseRange.end > result.start || source.pendingEnd !== undefined ||
         result.end !== context.tokens[end - 1].sourceEnd) return;
     return scalarAdministrationReceiving(context, { ...read, boundCourseResult: result }, start, end);

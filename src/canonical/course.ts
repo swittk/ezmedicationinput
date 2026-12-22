@@ -30,6 +30,7 @@ import type {
   CanonicalOccurrenceCapExpr,
   CanonicalEventWindowExpr,
   MedicationCondition,
+  TextRange,
   NextDueDoseOptions,
   TotalUnitsOptions,
 } from "../types";
@@ -279,6 +280,9 @@ export interface CanonicalBoundary {
   description?: string;
   displacement?: CanonicalMeasure;
   displacementRange?: CanonicalRange;
+  /** The original lexical production selected this exact textual event. A
+   * source position supports wording only: no date, clock or medical code. */
+  readonly selectedEventSpan?: Readonly<TextRange> & { readonly coding?: { system?: string; code: string } };
   /** Uninterpreted external metadata, not an executable anchor. */
   provenance?: Record<string, unknown>;
 }

@@ -466,9 +466,30 @@ function timing(t: FhirTiming | FhirR6Timing | undefined, r5 = false): Canonical
   }
   return out;
 }
-/** Stable external event identity; the native boundary shape remains internal.
- * This event is already the next local day after the prior phase completes,
- * so the adapter must not synthesize an additional one-day displacement. */
+// This is a source occurrence, not a timing modifier. Both strict R5 and
+// R6 already transport RelativeTime and its element extensions together.
+const EVENT_SOURCE_SPAN = "urn:ezmedicationinput:StructureDefinition:medication-course-event-source-span";
+function selectedEventSpan(b: FhirR6RelativeTime) {
+  let found: CanonicalBoundary["selectedEventSpan"];
+  for (const marker of b.extension ?? []) if (marker.url === EVENT_SOURCE_SPAN) {
+    if (found) return;
+    let start: number | undefined, end: number | undefined, coding: {system?:string;code:string} | undefined;
+    for (const f of marker.extension ?? []) {
+      if (f.url === "start") { if (start !== undefined) return; start = f.valueInteger; }
+      else if (f.url === "end") { if (end !== undefined) return; end = f.valueInteger; }
+      else if (f.url === "concept") {
+        if (coding || !f.valueCoding?.code) return;
+        coding = { system: f.valueCoding.system, code: f.valueCoding.code };
+      }
+    }
+    if (start === undefined || end === undefined || !Number.isInteger(start) || !Number.isInteger(end) ||
+        start < 0 || end <= start) return;
+    found = coding ? { start, end, coding } : { start, end };
+  }
+  return found;
+}
+/** This event is already the next local day after the prior phase completes;
+ * do not synthesize an additional one-day displacement. */
 const COURSE_PHASE_EVENT_SYSTEM = "urn:ezmedicationinput:CodeSystem:course-phase-event";
 const PREVIOUS_PHASE_NEXT_DAY_CODE = "previous-phase-next-day";
 
@@ -514,8 +535,10 @@ export function boundaryFromR6(b: FhirR6RelativeTime | undefined): CanonicalBoun
       contextCode = { ...concept, ...(metadata ? { _text: metadata } : {}), i18n };
     }
   }
+  const source = b.extension && (anchor === "unresolved" || anchor === "coded-event") ? selectedEventSpan(b) : undefined;
   return {
     anchor,
+    ...(source ? { selectedEventSpan: source } : {}),
     ...(b.contextReference ? { contextReference: b.contextReference } : {}),
     ...(b.contextDefinition ? { contextDefinition: b.contextDefinition } : {}),
     ...(b.contextPath ? { contextPath: b.contextPath } : {}),
@@ -1267,6 +1290,16 @@ export function boundaryToWire(b: CanonicalBoundary | undefined): FhirR6Relative
       b.anchor === "path" || b.anchor === "resource-reference" || b.anchor === "definition"
         ? b.contextPath : undefined);
     assign(output, "contextCode", boundaryConceptForWire(b.contextCode));
+  }
+  // Keep unknown source metadata intact. Emit the actual selected range at
+  // its first projection; an adapter never re-derives it from edited text.
+  if (b.selectedEventSpan && !original && (b.anchor === "unresolved" || b.anchor === "coded-event")) {
+    const { start, end, coding } = b.selectedEventSpan;
+    const marker: FhirR6Extension = { url: EVENT_SOURCE_SPAN, extension: [
+      { url: "start", valueInteger: start }, { url: "end", valueInteger: end },
+      ...(coding ? [{url:"concept",valueCoding:{system:coding.system,code:coding.code}}] : [])
+    ] };
+    output.extension = [...((output.extension as FhirR6Extension[] | undefined) ?? []), marker];
   }
   assign(output, "text", b.description);
   assign(output, "offsetDuration", quantityForR6(b.displacement));

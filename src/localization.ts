@@ -239,6 +239,8 @@ export interface CourseLanguage {
   relativeEvent(offset: string, event: string | undefined, before: boolean): string;
   /** Compare event-relative time points without narrowing an open-ended range. */
   relativeTimeLimit?(point: string, comparator: "<" | "<=" | ">" | ">="): string;
+  /** Simple event source joined to the receiving administration, not a stage caption. */
+  eventCourseBoundary?(event: string, start: boolean): string;
   calendarWindow(start?: string, end?: string): string;
   calendarEvents(events: readonly string[]): string;
   reviewTiming(source?: string, boundary?: "end"): string;

@@ -907,6 +907,7 @@ export const NEXT_DAY_PHRASES = source.nextDayPhrases;
 export const NEXT_DAY_MODIFIERS = setOf(source.nextDayModifiers);
 export const NEXT_DAY_HEADS = setOf(source.nextDayHeads);
 export const NEXT_DAY_PREPOSITIONS = setOf(source.nextDayPrepositions);
+export const EVENT_COURSE_START_LEADS = setOf(source.eventCourseStartLeads);
 export const NEXT_DAY_START_LEADS = setOf(source.nextDayStartLeads);
 /** Diagnostic names of the lexical timing productions. */
 export const NEXT_DAY_SCHEDULE_RULE = "hpsg.lex.schedule.nextDay";

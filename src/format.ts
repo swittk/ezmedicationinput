@@ -907,14 +907,25 @@ function qualifyNativePrimaryDirections(
   return appendClinicalCalendarText(text, calendar?.excludedDates, calendar?.excludedWeekdays, words);
 }
 
+export interface NativePrimaryDirections {
+  text?: string;
+  current?: string;
+  postInstructions?: string[];
+  courseEvent?: string;
+  frontedNeed?: string;
+}
+
 /** A source-only primary and its recognized cadence describe one medication.
  * Qualify that complete primary before independent advice is composed. */
 export function composeNativePrimaryDirections(
   rendered: string, authored: string | undefined,
   condition: MedicationCondition | undefined, words: CourseLanguage,
-  deferredDirections?: { text?: string; current?: string; postInstructions?: string[] },
+  deferredDirections?: NativePrimaryDirections,
   clause?: CanonicalSigClause, locale?: string
 ): string {
+  if (deferredDirections?.courseEvent)
+    rendered = (deferredDirections.frontedNeed ? deferredDirections.frontedNeed + ", " : "") +
+      rendered.trim().replace(/[.!?]+$/u, "") + " " + deferredDirections.courseEvent + ".";
   const calendar = clause?.clinicalAdjuncts;
   const qualified = condition || calendar?.excludedDates?.length || calendar?.excludedWeekdays?.length;
   if (deferredDirections?.current) {
@@ -1067,7 +1078,7 @@ export function formatNativeCanonicalClause(
   localization?: SigLocalization,
   options?: TimingSummaryOptions,
   authoredPrimary?: string,
-  deferredDirections?: { text?: string; current?: string; postInstructions?: string[] },
+  deferredDirections?: NativePrimaryDirections,
   sharedCountAlreadyDisplayed = false,
   administrationTimingNote?: string,
   displayedWarnings?: Set<string>

@@ -1511,7 +1511,8 @@
   "openEndedCourseEndLeads": [
     "until",
     "till",
-    "จน"
+    "จน",
+    "จนถึง"
   ],
   "openEndedCourseEndConditions": [
     {
@@ -3216,6 +3217,7 @@
     "evening",
     "night"
   ],
+  "eventCourseStartLeads": ["from", "starting", "ตั้งแต่"],
   "nextDayStartLeads": [
     "from",
     "starting"

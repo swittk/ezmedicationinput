@@ -1,3 +1,4 @@
+import type { NativePrimaryDirections } from "../../format";
 import { sameBodySiteSpatialRelation } from "../../body-site-spatial";
 
 
@@ -1347,7 +1348,7 @@ function applyEnglishAdministrationModality(verb: string, clause: CanonicalSigCl
 
 export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOptions | undefined, words: CourseLanguage,
   resolvedMethod?: SigLongContext["resolvedMethod"], authoredPrimary?: string,
-  deferredDirections?: { text?: string; current?: string; postInstructions?: string[] }, requestedLocale = "en",
+  deferredDirections?: NativePrimaryDirections, requestedLocale = "en",
   administrationTimingNote?: string, displayedWarnings?: Set<string>): string {
   const adapterLocale = getInstructionActionLocaleAdapter(requestedLocale).locale;
   const locale = baseLanguageTag(requestedLocale) === baseLanguageTag(adapterLocale) ? requestedLocale : adapterLocale;
@@ -1634,7 +1635,8 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
       segments.push(sitePart);
     }
     if (asNeededPart) {
-      segments.push(asNeededPart);
+      if (deferredDirections?.courseEvent) deferredDirections.frontedNeed = asNeededPart;
+      else segments.push(asNeededPart);
     }
     if (sitePart && !siteWithDose && !(roundTrip && asNeededPart)) {
       segments.push(sitePart);
@@ -1645,7 +1647,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
           route: routePart, frequencyWithoutEvent: frequencyPart,
           independentTiming: temporalQualifiers
             ? [...temporalQualifiers.values(), timingText].filter(Boolean).join(" ") : timingText,
-          clock: clockPart, asNeeded: asNeededPart, site: sitePart,
+          clock: clockPart, asNeeded: deferredDirections?.frontedNeed ? undefined : asNeededPart, site: sitePart,
           coversSingleEvent: richPrimaryCoversSingleEvent
         })
       : [];
@@ -1672,7 +1674,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     .filter(Boolean).join(" ").trim() || undefined;
   const hasExplicitMethod = hasExplicitAdministrationMethod(clause);
   if (
-    !authoredPrimary && !hasCalendarQualifiers && !schedule.clockWindow && roundTrip &&
+    !authoredPrimary && !deferredDirections?.courseEvent && !hasCalendarQualifiers && !schedule.clockWindow && roundTrip &&
     (!hasExplicitMethod || primaryGraphAction && (!needsCurrentPrimary ||
       !administrationTimingNote && clause.sourceProjectionVerified === undefined &&
       clause.instructionGraph?.sourceProjectionVerified === false)) && graphSourceMatchesLocale &&
@@ -1702,7 +1704,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     clause, timingText ?? administrationTimingNote, richPrimaryGraphAction,
     trailingInstructionText, primaryConditions, preparationSuppliesDose
   );
-  if (graphCanStandAlone && !preGraphInstruction && !authoredPrimary && !deferredDirections?.current) return condition
+  if (graphCanStandAlone && !preGraphInstruction && !authoredPrimary && !deferredDirections?.courseEvent && !deferredDirections?.current) return condition
     ? appendClinicalConditionText(trailingInstructionText as string, condition, words, adviceLocale)
     : trailingInstructionText as string;
   const primarySourceSentence = primaryGraphAction && !needsCurrentPrimary
@@ -1767,7 +1769,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     // primary Action or introduce a selected continuation. Compose both
     // through the same graph, including its connector and qualifiers.
     const needsVerb = hasExplicitMethod || preparationSuppliesDose ||
-      !deferredDirections?.current && !authoredPrimary && !hasCalendarQualifiers &&
+      !deferredDirections?.courseEvent && !deferredDirections?.current && !authoredPrimary && !hasCalendarQualifiers &&
       !trailingInstructionText && !leadingInstructionText && !preGraphInstruction && !primaryConditions?.length;
     return compose(needsVerb ? `${verb}.` : "");
   }

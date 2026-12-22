@@ -89,6 +89,7 @@ import {
   NEXT_DAY_HEADS,
   NEXT_DAY_PREPOSITIONS,
   NEXT_DAY_START_LEADS,
+  EVENT_COURSE_START_LEADS,
   RELATIVE_TIME_END_LEADS,
   attachedNumberUnitAt,
   NEXT_DAY_SCHEDULE_RULE,
@@ -167,7 +168,7 @@ import { HpsgLexicalRule, HpsgScheduleFeature, HpsgSign, lexicalSign } from "../
 import { acceptsElidedRepeatDose, listMedicationInstructionActions, resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { combineSignFeatureStructures } from "../feature-structure";
 import {
-  argumentFromConceptDefinition, medicationInstructionConceptCodings, medicationInstructionConceptSpanLimit,
+  argumentFromConceptDefinition, instructionConceptDefinitionForWording, medicationInstructionConceptCodings, medicationInstructionConceptSpanLimit,
   registeredConceptSurfaceState, resolveMedicationInstructionConcept
 } from "../../instruction-concept-terminology";
 import { getDoseUnitKind, normalizeUnit } from "../../unit-lexicon";
@@ -4412,6 +4413,9 @@ function eventCourseBoundarySign(
   const boundary: CanonicalBoundary = {
     anchor: activity?.coding?.code ? "coded-event" : "unresolved",
     description: context.state.input.slice(range.start, range.end),
+    ...((activity ? !instructionConceptDefinitionForWording(activity.display, activity.coding) : edge === "End")
+      ? { selectedEventSpan: activity?.coding?.code ? { ...range,
+        coding: {system:activity.coding.system, code:activity.coding.code} } : range } : {}),
     ...(activity ? { contextCode: { text: activity.display, i18n: activity.i18n,
       coding: activity.coding ? [{ ...activity.coding }] : undefined } } : {})
   };
@@ -4437,12 +4441,12 @@ function eventBoundaryClockAt(context: HpsgClauseContext, endIndex: number, lead
 }
 
 /** Complete event wording owns the clock; the selected head keeps its labels. */
-function clockQualifiedBoundaryActivity(
-  activity: NonNullable<ReturnType<typeof activityEventNominalAt>>["activity"], text: string
+function qualifiedBoundaryActivity(
+  activity: NonNullable<ReturnType<typeof activityEventNominalAt>>["activity"], text: string, clocked: boolean
 ) {
   return activity ? { ...activity, display: text, i18n: undefined,
-    coding: activity.coding ? { ...activity.coding, display: activity.coding.display ?? activity.display,
-      i18n: activity.coding.i18n ?? activity.i18n } : undefined
+    coding: clocked && activity.coding ? { ...activity.coding, display: activity.coding.display ?? activity.display,
+      i18n: activity.coding.i18n ?? activity.i18n } : activity.coding
   } : undefined;
 }
 
@@ -4460,7 +4464,7 @@ function indefiniteCourseActivity(context: HpsgClauseContext, start: number, lea
 
 function codedCourseStartCondition(context: HpsgClauseContext, start: number): HpsgSign | undefined {
   const lead = context.tokens[start];
-  if (!lead || !NEXT_DAY_START_LEADS.has(normalizeTokenLower(lead)) ||
+  if (!lead || !EVENT_COURSE_START_LEADS.has(normalizeTokenLower(lead)) ||
       sourceRangeOverlapsContextDate(context, lead.sourceStart, lead.sourceStart + 1)) return undefined;
   let next = start + 1;
   if (context.tokens[next] && EVENT_PREPOSITIONS.has(normalizeTokenLower(context.tokens[next]))) next++;
@@ -4470,8 +4474,12 @@ function codedCourseStartCondition(context: HpsgClauseContext, start: number): H
   const endIndex = trailing?.endIndex ?? nominal.end;
   const end = context.tokens[endIndex - 1].sourceEnd;
   const activity = nominal.phase ? undefined : nominal.activity;
-  return eventCourseBoundarySign(context, start, endIndex, "Start", trailing
-    ? clockQualifiedBoundaryActivity(activity, context.state.input.slice(context.tokens[next].sourceStart, end))
+  // Preserve the complete selected occurrence, not just its concept code.
+  // An explicitly indefinite session is no more a bare event label than
+  // a session qualified by its own clock.
+  const indefinite = INDEFINITE_COURSE_EVENT_ARTICLES.has(normalizeTokenLower(context.tokens[next]));
+  return eventCourseBoundarySign(context, start, endIndex, "Start", trailing || indefinite
+    ? qualifiedBoundaryActivity(activity, context.state.input.slice(context.tokens[next].sourceStart, end), !!trailing)
     : activity);
 }
 
@@ -4534,8 +4542,9 @@ function codedCourseEndCondition(context: HpsgClauseContext, start: number): Hps
     const activity = event.phase ? undefined : event.activity;
     // A clock qualifies the complete event text, not its selected concept.
     // Head labels stay with the coding; they cannot replace the full nominal.
-    const qualifiedActivity = clock || trailingClock
-      ? clockQualifiedBoundaryActivity(activity, context.state.input.slice(lead.sourceEnd, end).trim()) : activity;
+    const indefinite = INDEFINITE_COURSE_EVENT_ARTICLES.has(normalizeTokenLower(context.tokens[next]));
+    const qualifiedActivity = clock || trailingClock || indefinite
+      ? qualifiedBoundaryActivity(activity, context.state.input.slice(lead.sourceEnd, end).trim(), !!(clock || trailingClock)) : activity;
     return eventCourseBoundarySign(context, start, endIndex, "End", qualifiedActivity);
   }
   const endClock = clock ?? trailingClock;

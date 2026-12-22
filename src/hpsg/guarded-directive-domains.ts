@@ -9020,7 +9020,13 @@ export function composeScalarScopeConstraint(
   if (left.directCourseResult === "pending-start" && left.members === 0 && right.members &&
       (left.type === "head-marker-phrase" || right.scopeCoordination === "leading")) return;
   const direct = right.directCourseResult;
-  if (direct && (left.courseResult || !right.courseResult || left.members !== 1 ||
+  // A frame count is not a dosage count: an explicitly quantified regimen
+  // may have no authored verb. Its own complete Dose and Schedule can
+  // receive the same original lexical course boundary, not a target for
+  // a different Action or a projected/marked result.
+  const measuredWithoutMethod = (direct === true || direct === "pending-start") && right.type === "instruction-sign" &&
+    right.clause === "administration" && methodlessScheduledDose(left);
+  if (direct && (left.courseResult || !right.courseResult || left.members !== 1 && !measuredWithoutMethod ||
       !(left.traits & SIGN_TRAIT_BITS.dose) || !left.scopeOwner || left.preparationBinding || left.signedNegative ||
       direct === "selected" && (left.pendingCourseResult?.start !== right.courseResult.start ||
         left.pendingCourseResult.end !== right.courseResult.end) ||
@@ -9415,17 +9421,20 @@ function independentMeasuredRecipient(value: IndependentActionInput): value is S
     !!(value.traits & SIGN_TRAIT_BITS.dose) && !!(value.traits & SIGN_TRAIT_BITS["administration-head"]);
 }
 
+/** A selected, scheduled Dose can be complete without a lexical Action. */
+export function methodlessScheduledDose(value: IndependentActionInput): value is ScalarUnificationConstraint {
+  return value.kind === "scalar-unification" && value.type === "clause-sign" &&
+    value.scopeOwner && !value.members && !value.preparationBinding && value.schedule &&
+    !value.prn && !value.cycle && !value.signedNegative && !value.directiveScope &&
+    value.pendingStart === undefined && value.pendingEnd === undefined && !!(value.traits & SIGN_TRAIT_BITS.dose) &&
+    !(value.traits & (SIGN_TRAIT_BITS["administration-head"] | SIGN_TRAIT_BITS.marked));
+}
+
 /** This already complete, independently located medication has no authored
  * Method to contribute a frame count. The explicit sequence receiver
  * needs the selected measured operand, not a nonzero Action count. */
 function locatedBareMeasuredRecipient(value: IndependentActionInput): value is ScalarUnificationConstraint {
-  return value.kind === "scalar-unification" && value.type === "clause-sign" &&
-    value.scopeOwner && !value.members && !value.preparationBinding && value.route && value.schedule &&
-    !value.prn && !value.cycle && !value.signedNegative && !value.directiveScope &&
-    value.pendingStart === undefined && value.pendingEnd === undefined &&
-    !(value.traits & (SIGN_TRAIT_BITS["administration-head"] | SIGN_TRAIT_BITS.marked)) &&
-    (value.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS.site)) ===
-      (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS.site);
+  return methodlessScheduledDose(value) && value.route && !!(value.traits & SIGN_TRAIT_BITS.site);
 }
 
 function localSiteCoordination(value: ScalarUnificationConstraint, phase: NonNullable<ScalarUnificationConstraint["localSiteCoordination"]>) {
@@ -12312,7 +12321,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           b.kind === "guarded-scalar" && guardedSequenceAdvice(b)) {
         // A course endpoint still needs its dose. It cannot host a sequenced
         // instruction before that measured recipient has selected it.
-        if (a.directCourseResult && !a.members) return;
+        const attachedBareCourse = a.directCourseResult === true && methodlessScheduledDose(a);
+        if (a.directCourseResult && !a.members && !attachedBareCourse) return;
         const slots = a.kind === "scalar-unification" ? a.repeatSlots : undefined;
         const counted = slots && b.sequencedDirective === "explicit" &&
           dependentRepeat(slots) && slots & RepeatFields.Count && !(slots & RepeatFields.Peer) &&
@@ -12337,15 +12347,15 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         // supplies neither a finite Course nor a treatment pause.
         const cessation = a.kind === "scalar-unification" && !coordinated && (b.sequencedDirective === "explicit" || b.sequencedDirective === "terminal-cessation") &&
           b.terminalCessation?.end === context.tokens[end - 1].sourceEnd &&
-          (end === context.limit || end + 1 === context.limit && afterSentenceBoundary(context, end + 1)) &&
-          independentMeasuredRecipient(a) && a.schedule && !a.signedNegative ? b.terminalCessation : undefined;
+          (end === context.limit || (end + 1 === context.limit || a.directCourseResult === true) && afterSentenceBoundary(context, end + 1)) &&
+          (independentMeasuredRecipient(a) || attachedBareCourse) && a.schedule && !a.signedNegative ? b.terminalCessation : undefined;
         const scopedSiteFollowUp = !coordinated && guarded && b.followUp && a.kind === "scalar-unification" &&
           undosedTimedSiteHost(a);
         if (calendar || interval || cessation || indicatedCessation || scopedSiteFollowUp ||
             (guarded || b.sequencedDirective === "leading-procedure") && independentMeasuredRecipient(a) ||
             a.kind === "scalar-unification" && (a.boundedRecurrence || standing) && boundedRecurrenceBody(a)) {
           const schema = selectSchema(a.traits, coordinated ? b.traits | SIGN_TRAIT_BITS["marked-action"] : b.traits);
-          if (schema?.construction.kind !== (coordinated ? "coordination" : "procedure-sequence") ||
+          if (schema?.construction.kind !== (coordinated ? "coordination" : cessation && attachedBareCourse ? "generic" : "procedure-sequence") ||
               schema.construction.operation !== (coordinated ? "coordinate-actions" : "unify")) return;
           // A lexical Repeat can close its own sequel before the originating
           // Dose supplies its Amount. The contrasting measured phrase owns it already.

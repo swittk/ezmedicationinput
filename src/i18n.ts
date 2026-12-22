@@ -1,3 +1,4 @@
+import type { NativePrimaryDirections } from "./format";
 import { ROUTE_TERMS, type RouteWording as ThaiRouteGrammar } from "./locales/route-terms";
 import { THAI_SITE_TRANSLATIONS } from "./locales/site-terms";
 import { sameBodySiteSpatialRelation } from "./body-site-spatial";
@@ -2169,7 +2170,7 @@ function formatLongThai(
   words: CourseLanguage = THAI_COURSE,
   resolvedMethod?: MedicationInstructionActionDefinition,
   authoredPrimary?: string,
-  deferredDirections?: { text?: string; current?: string; postInstructions?: string[] },
+  deferredDirections?: NativePrimaryDirections,
   requestedLocale = "th",
   administrationTimingNote?: string,
   displayedWarnings?: Set<string>
@@ -2420,13 +2421,14 @@ function formatLongThai(
     !richPrimaryGraphText ? siteWording : undefined
   );
   if (asNeeded) {
-    if (prnCanAttachToGenericObject) segments[0] = `${segments[0]}${asNeeded}`;
+    if (deferredDirections?.courseEvent) deferredDirections.frontedNeed = asNeeded;
+    else if (prnCanAttachToGenericObject) segments[0] = `${segments[0]}${asNeeded}`;
     else segments.push(asNeeded);
   }
   if (!siteBeforePrn && sitePart) segments.push(pairedSiteAndDose ?? sitePart);
   const body = segments.filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
   if (hasCanonicalAdministration && !instructionPreview && !richPrimaryGraphText &&
-      !authoredPrimary && !deferredDirections?.current && !deferredDirections?.postInstructions &&
+      !authoredPrimary && !deferredDirections?.courseEvent && !deferredDirections?.current && !deferredDirections?.postInstructions &&
       !clause.clinicalAdjuncts && !roundTrip && !clause.instructionGraph) {
     const plain = joinThaiVerbAndBody(verb, body, Boolean(qualifierSuffix)).replace(/[.!?]+$/u, "");
     return /[.!?]$/u.test(plain) ? plain : `${plain}.`;
@@ -2519,7 +2521,7 @@ function finalizeLongThaiComplex(
   timingParts: Parameters<typeof appendLongAdministrationTiming>[1],
   administrationTimingNote: string | undefined,
   authoredPrimary: string | undefined,
-  deferredDirections: { text?: string; current?: string; postInstructions?: string[] } | undefined,
+  deferredDirections: NativePrimaryDirections | undefined,
   roundTrip: boolean,
   richPrimaryGraphAction: AdviceFrame | undefined,
   richPrimaryGraphText: string | undefined,
@@ -2548,7 +2550,7 @@ function finalizeLongThaiComplex(
         route: richRoutePart, frequencyWithoutEvent: frequencyPart,
         independentTiming: temporalQualifiers
           ? [...temporalQualifiers.values(), timingText].filter(Boolean).join(" ") : timingText,
-        clock: clockPart, asNeeded: asNeeded,
+        clock: clockPart, asNeeded: deferredDirections?.frontedNeed ? undefined : asNeeded,
         site: bothSites && sitePart ? `${sitePart} ${bothSites}` : sitePart,
         coversSingleEvent: richPrimaryCoversSingleEvent
       })
@@ -2598,7 +2600,7 @@ function finalizeLongThaiComplex(
     clause, timingText ?? administrationTimingNote, richPrimaryGraphAction,
     wholeGraphInstruction, primaryConditions
   );
-  if (graphCanStandAlone && !authoredPrimary && !deferredDirections?.current) {
+  if (graphCanStandAlone && !authoredPrimary && !deferredDirections?.courseEvent && !deferredDirections?.current) {
     const text = [graphInstructionText, fallbackPatientInstruction]
       .filter(Boolean).join(" ").trim();
     return condition
