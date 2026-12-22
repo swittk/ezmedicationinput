@@ -21197,6 +21197,103 @@ function groundedDeclaredDatePrograms(context: HpsgClauseContext, starts: Lexica
   return foldGroundedSentencePrograms(context, members, exterior, true, terminal);
 }
 
+/** Finish a selected finite procedure with its original adjoining Event.
+ * The named operation, not the shape of its nominal, supplies the owner. */
+function closeLocalProcedureActivity(context: HpsgClauseContext, starts: LexicalBoundaries,
+  source: HpsgSign, end: number, accept: (result: HpsgSign) => void) {
+  const inputs = source.synsem.valence.instructionActions, owner = inputs?.[0];
+  if (inputs?.length !== 1 || !owner || source.span.end >= end) return;
+  const operands: HpsgSign[] = [];
+  for (const { sign } of starts[source.span.end] ?? []) {
+    const syntax = sign?.synsem.cont.eventSyntax;
+    if (!sign) continue;
+    if (sign.span.end === end) { if (directUnownedEventDaughter(sign)) operands.push(sign); continue; }
+    if (syntax?.kind !== "head" || sign.span.end >= end) continue;
+    for (const { sign: noun } of starts[sign.span.end] ?? []) {
+      if (noun?.span.end !== end) continue;
+      const operand = registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, sign, noun);
+      if (operand) operands.push(operand);
+    }
+  }
+  for (const operand of operands) {
+    if (!operand || operand.span.end !== end) continue;
+    const proof = directUnownedEventDaughter(operand), arg = proof?.event.arguments?.[0];
+    if (!proof || !arg || proof.event.arguments?.length !== 1 || arg.role !== AdviceArgumentRole.Activity ||
+        !arg.span || (arg.relation !== AdviceRelation.Before && arg.relation !== AdviceRelation.After)) continue;
+    const result = registeredNativeDaughter(UNIFY_ADJACENT, context, source, operand);
+    const actual = result?.synsem.valence.instructionActions, frame = actual?.[0];
+    if (!result || !frame || actual?.length !== 1 || result.warnings?.length ||
+        result.span.start !== source.span.start || result.span.end !== end ||
+        result.consumedTokenIndices.length !== end - source.span.start || !selectedDirectiveClosure(result).closed ||
+        selectedActionOccurrences(actual).current(owner) !== frame || frame.args.length !== owner.args.length + 1 ||
+        !owner.args.every((prior, i) => prior === frame.args[i]) || frame.polarity !== owner.polarity ||
+        frame.modality !== owner.modality ||
+        !result.synsem.cont.eventSelections?.some(event => event.kind === "complement" &&
+          event.representation === "instruction" && event.owner === frame && event.source === proof.event.source &&
+          event.arguments?.length === 1 && event.arguments[0] === frame.args[owner.args.length] &&
+          event.arguments[0].role === AdviceArgumentRole.Activity && event.arguments[0].span === arg.span)) continue;
+    accept(result);
+  }
+}
+
+/** Carry the original marked elapsed procedure without reinterpreting its
+ * selected temporal daughter as an administration Schedule. */
+function groundedElapsedActivityAdvice(context: HpsgClauseContext, starts: LexicalBoundaries,
+  start: number, end: number, accept: (product: HpsgSign) => void) {
+  const terminal = end === context.limit && sole(starts[end - 1], sign => sign.span.end === end && terminalDelimiter(sign));
+  const stop = terminal ? terminal.span.start : end;
+  if (stop <= start) return;
+
+  // Read this family's original marker and complete local daughter before
+  // opening any measured composition, even when ordinary Actions are around it.
+  function receive(head: HpsgSign, endpoint: number, amount?: HpsgSign) {
+    const original = head.synsem.valence.instructionActions?.[0];
+    if (!original || original.polarity || original.modality || head.synsem.valence.instructionActions?.length !== 1) return;
+    const cadence = sole(starts[endpoint], sign => sign.type === "schedule-sign" &&
+      sign.span.end < stop && completeCadence(sign, starts));
+    const edge = cadence && sole(starts[cadence.span.end], terminalDelimiter);
+    if (!cadence || !edge || edge.span.end >= stop) return;
+
+    let standing: HpsgSign | undefined;
+    let read = false;
+    for (const { sign: local } of starts[edge.span.end] ?? []) {
+      if (!local || local.span.end >= stop || local.synsem.head.dose || local.synsem.head.schedule) continue;
+      const action = local.synsem.valence.instructionActions?.[0], duration = action?.args[0];
+      if (!action || !duration || action.args.length !== 1 || action.polarity || action.modality ||
+          action.predicate.semanticClass !== "wait" || duration.role !== AdviceArgumentRole.Duration ||
+          !duration.quantity || !duration.span || duration.span.end !== local.tokens[local.tokens.length - 1].sourceEnd) continue;
+      closeLocalProcedureActivity(context, starts, local, stop, advice => {
+        if (advice.synsem.head.dose) return;
+        if (!read) {
+          read = true;
+          const measured = amount ? registeredNativeDaughter(UNIFY_ADJACENT, context, head, amount) : head;
+          const dose = measured?.synsem.head.dose?.actionBinding;
+          const frame = measured?.synsem.valence.instructionActions?.[0];
+          if (measured && frame && dose && !dose.preparation && (dose.administration ?? dose.frame) === frame &&
+              selectedActionOccurrences([frame]).current(original) === frame) {
+            const product = registeredNativeDaughter(UNIFY_ADJACENT, context, measured, cadence);
+            if (product?.synsem.head.dose?.actionBinding?.argument === dose.argument &&
+                selectedDirectiveClosure(product).closed) standing = product;
+          }
+        }
+        if (standing) {
+          const product = closeGroundedMeasuredAdvice(context, standing, original, edge, advice, start, end,
+            terminal || undefined, false, true);
+          if (product) accept(product);
+        }
+      });
+    }
+  }
+  for (const { sign: head } of starts[start] ?? []) {
+    if (!head || head.span.end >= stop) continue;
+    if (head.synsem.head.dose?.actionBinding) { receive(head, head.span.end); continue; }
+    const method = head.synsem.head.method;
+    if (head.type !== "method-sign" || method?.headClass !== "administration" || method.doseReference) continue;
+    for (const { sign: amount } of starts[head.span.end] ?? [])
+      if (amount?.type === "dose-sign" && amount.span.end < stop) receive(head, amount.span.end, amount);
+  }
+}
+
 /** A measured cadence and its marked, undosed Result/Activity advice
  * may serve as one complete operand of the ordinary sentence fold. */
 function groundedResultActivityProgram(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number) {
@@ -32440,6 +32537,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       const contextual = contextualNominalCalendar(context, starts, 0, terminal?.span.start ?? context.limit);
       const contextualRoot = contextual && (terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, contextual, terminal) : contextual);
       if (contextualRoot) offer(contextualRoot);
+      groundedElapsedActivityAdvice(context, starts, 0, context.limit, offer);
       const product = groundedElapsedDisposalAdvice(context, starts) ?? composeGroundedSentences(context, starts) ??
         groundedMeasuredAlternatives(context, starts) ??
         (context.clinicalCache.explicitPhaseSequence ? groundedProcedureProducts(context, starts) : undefined);
