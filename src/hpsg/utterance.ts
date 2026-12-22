@@ -30089,6 +30089,19 @@ interface ProcedureMaterialObservation extends HpsgActiveConstraint {
   readonly source: ProcedureMethodConstraint | ProcedureAtomConstraint | ProcedureSequenceMarkerConstraint | ProcedureSequenceConstraint;
 }
 
+function markedMaterialStep(source: ProcedureMaterialObservation["source"] | undefined) {
+  if (source?.kind !== "procedure-sequence" || source.type !== "head-marker-phrase" ||
+      source.members !== 1 || source.directives !== 1 || source.rows !== 1 || source.events !== 1 ||
+      source.relations || source.method.kind === "absent-method" || source.markerSide !== "leading" ||
+      source.marker?.relation !== AdviceRelation.Then || source.marker.implicit || source.marker.coordinates ||
+      !source.first.cleansing || source.first.nonfinite || source.first.actionStart !== source.first.originStart ||
+      source.first.actionEnd !== source.first.originEnd || source.first.actionStart !== source.sourceStart ||
+      source.first.actionEnd !== source.sourceEnd || source.marker.spanStart !== source.spanStart ||
+      source.marker.sourceEnd > source.sourceStart) return;
+  return { link: { start: source.marker.sourceStart, end: source.marker.sourceEnd },
+    owner: { start: source.sourceStart, end: source.sourceEnd } };
+}
+
 function procedureMaterialObservation(active: HpsgActiveConstraint | undefined): ProcedureMaterialObservation | undefined {
   const source = active as ProcedureMaterialObservation["source"] | undefined;
   if (!source || !(source.kind === "procedure-method" && (source.nonfinite || source.sequence) ||
@@ -30097,7 +30110,7 @@ function procedureMaterialObservation(active: HpsgActiveConstraint | undefined):
         (source.relation === AdviceRelation.Before || source.relation === AdviceRelation.After) ||
       source.kind === "procedure-sequence" && source.first.nonfinite && source.markerSide === "leading" &&
         (source.marker?.relation === AdviceRelation.Before || source.marker?.relation === AdviceRelation.After) &&
-        source.rows !== 0 && source.rows === source.events && source.method.kind !== "absent-method")) return;
+        source.rows !== 0 && source.rows === source.events && source.method.kind !== "absent-method" || markedMaterialStep(source))) return;
   return { stage: "procedure-material-observation", source, key: "utterance-material-observation:" + source.key };
 }
 
@@ -30176,6 +30189,7 @@ interface MarkedDirectiveObservation extends HpsgActiveConstraint {
   readonly signedTarget?: true;
   readonly authoredScope?: TextRange;
   readonly anatomicalCalendar?: TextRange;
+  readonly closedMaterialStep?: { link: TextRange; owner: TextRange };
 }
 
 /** A caution cannot borrow the dose's Site or Time. A Site already
@@ -30274,6 +30288,18 @@ function baseMarkedDirectiveObservation(sign: HpsgSign): MarkedDirectiveObservat
       !(selected && (selected.condition || selected.conditionTarget || selected.withholding || selected.unresolved)) &&
       step.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd) {
     const bound = markedDirectiveBound(2 * sign.tokens.length + 4);
+    const connector = connectiveSigns.get(sign), link = connector && utteranceLink(connector);
+    if (link?.kind === "sequence" && !link.implicit && !link.condition && !step.modality && !step.polarity &&
+        step.predicate.semanticClass === "cleanse" && head.method?.headClass === "procedure" && !head.schedule &&
+        !valence.instructionCondition && !valence.instructionConditionAntecedents?.length &&
+        cont.eventSelections?.length === 1 && cont.eventSelections[0].owner === step &&
+        cont.eventSelections[0].representation === "instruction" && cont.eventSelections[0].arguments?.length === 1 &&
+        cont.eventSelections[0].arguments[0] === step.args[0] && step.args.length === 1 &&
+        (step.args[0].role === AdviceArgumentRole.Material || step.args[0].role === AdviceArgumentRole.Substance) &&
+        !!step.args[0].span && !step.args[0].quantity && step.args[0].span.end === step.span.end &&
+        connector!.span.start === sign.span.start && link.sourceRange.end <= step.span.start)
+      return { ...bound, independentAdvice: true, closedMaterialStep: { link: link.sourceRange, owner: step.span },
+        key: bound.key + ":material-step:" + link.sourceRange.start + ":" + link.sourceRange.end + ":" + step.span.start + ":" + step.span.end };
     return { ...bound, independentAdvice: true, key: bound.key + ":step" };
   }
   if (head.method) return;
@@ -33488,6 +33514,27 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     const bound = terminalDirectiveBound(right.source.features);
     return { ...bound, outerPending: state.pending,
       key: bound.key + ":coordinated-procedure" + pendingKey(state.pending) + ":" + right.source.key };
+  }
+  if (state.pending?.kind === "independent" && state.pending.implicit && !state.pending.condition &&
+      state.members === 1 && left.stage === "scalar-source" && left.source.kind === "scalar-unification" &&
+      left.source.selectedProcedureSite === "closed" && !left.source.schedule && !left.source.prn &&
+      !left.source.signedNegative && !left.source.directiveScope && !(left.source.traits & SIGN_TRAIT_BITS.dose) &&
+      left.source.siteBoundary?.cleansing && left.source.siteBoundary.actionEnd === context.tokens[split - 1].sourceEnd &&
+      state.pending.sourceRange.start === context.tokens[start].sourceStart &&
+      state.pending.sourceRange.end <= left.source.siteBoundary.actionStart &&
+      (right.stage === "marked-directive-observation" || right.stage === "procedure-material-observation")) {
+    const observed = right.stage === "marked-directive-observation" ? right.closedMaterialStep : markedMaterialStep(right.source);
+    const link = observed?.link, owner = observed?.owner;
+    if (link && owner && link.start === context.tokens[split].sourceStart && link.end <= owner.start &&
+        owner.end === context.tokens[end - 1].sourceEnd &&
+        left.source.siteBoundary.actionEnd <= link.start) {
+      // The original Then composes two undosed, independently closed
+      // procedures inside this pending member. Its outer link stays open.
+      const bound = terminalDirectiveBound(left.source.features + (right.stage === "marked-directive-observation"
+        ? right.featureBound : Math.max(right.source.features, 2 * (end - split) + 4)));
+      return { ...bound, outerPending: state.pending,
+        key: bound.key + ":site-material-procedure" + pendingKey(state.pending) + ":" + left.source.key + ":" + right.key };
+    }
   }
   if (state.pending?.kind === "independent" && state.pending.implicit && !state.pending.condition &&
       state.members === 1 && left.stage === "implicit-then-marker" &&

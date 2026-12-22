@@ -4447,8 +4447,28 @@ export function incidentActivity(context: HpsgClauseContext, starts: Inventory, 
   return activity;
 }
 
-export function selectedEventPart(starts: Inventory, time: HpsgSign): HpsgSign | undefined {
-  if (!time.synsem.head.schedule?.when?.length || !selectedTimeDaughter(starts, time)) return;
+/** The repeated temporal governor published the original Event and its
+ * entire Time argument. Only the finite Action that already selected that
+ * exact argument may receive it when a lexical prefix also supplies Time. */
+function authoredConjunctTime(time: HpsgSign, owner: AdviceFrame | undefined): boolean {
+  const selections = time.synsem.cont.eventSelections, event = selections?.[0], actual = event?.timing?.arguments;
+  const arg = actual?.[0];
+  if (!owner || time.type !== "event-complement-phrase" || time.warnings?.length ||
+      time.selectedScheduleDaughters || time.synsem.nonlocal?.scopeRequirements?.length ||
+      selections?.length !== 1 || event?.owner || event?.kind !== "complement" || event.coordination ||
+      event.representation !== "schedule" || event.start !== time.span.start || event.end !== time.span.end ||
+      actual?.length !== 1 || arg?.role !== AdviceArgumentRole.Time || !arg.span || !arg.relation ||
+      event.daughters.length !== 1 || !event.daughters[0].nominal.event || event.daughters[0].quantity ||
+      time.synsem.head.schedule?.when?.length !== 1 || arg.normalized !== time.synsem.head.schedule.when[0]) return false;
+  const chosen = arg.span;
+  return owner.args.some(other => other.role === AdviceArgumentRole.Time && other.relation === arg.relation &&
+    other.normalized === arg.normalized && (!other.conceptId || other.conceptId === arg.conceptId) &&
+    other.span?.start === chosen.start && other.span.end === chosen.end);
+}
+
+export function selectedEventPart(starts: Inventory, time: HpsgSign, owner?: AdviceFrame): HpsgSign | undefined {
+  if (!time.synsem.head.schedule?.when?.length ||
+      !selectedTimeDaughter(starts, time) && !authoredConjunctTime(time, owner)) return;
   if (time.type === "event-complement-phrase") return time;
   return starts[time.span.start]?.find(d => d.sign?.type === "event-nominal-sign" &&
     d.sign.span.end === time.span.end)?.sign;
@@ -4464,13 +4484,13 @@ function extendSelectedTime(combineEvent: ProcedurePartners["combine"], phrase: 
  * The caller closes the domain on its own right boundary. */
 export function coordinatedTime(context: HpsgClauseContext, starts: Inventory, first: HpsgSign, owner: AdviceFrame, end = owner.span.end) {
   if (owner.polarity || owner.modality || end > owner.span.end) return;
-  const group = conjunctiveTimePrefix(context, starts, first, end);
+  const group = conjunctiveTimePrefix(context, starts, first, end, owner);
   if (group && context.tokens[group.span.end - 1].sourceEnd === end) return group;
 }
 
 /** Only originated Event daughters can supply a complete conjunction.
  * An enclosing measured Method can establish owner after this local group. */
-export function conjunctiveTimePrefix(context: HpsgClauseContext, starts: Inventory, first: HpsgSign, end: number) {
+export function conjunctiveTimePrefix(context: HpsgClauseContext, starts: Inventory, first: HpsgSign, end: number, owner?: AdviceFrame) {
   if (end <= context.tokens[first.span.end - 1].sourceEnd ||
       !starts[first.span.end]?.some(d => d.sign?.type === "event-coordinator-sign")) return;
   let phrase = first;
@@ -4481,7 +4501,7 @@ export function conjunctiveTimePrefix(context: HpsgClauseContext, starts: Invent
     if (!marker) break;
     if (link?.kind !== "connector" || link.coordination !== "conjunction") return;
     const point = starts[marker.span.end]?.find(d => d.sign?.synsem.head.schedule?.when?.length)?.sign;
-    const next = point && selectedEventPart(starts, point);
+    const next = point && selectedEventPart(starts, point, owner);
     const group = next && extendSelectedTime(combineEvent, phrase, marker, next);
     if (!group?.synsem.head.schedule?.when?.length ||
         context.tokens[group.span.end - 1].sourceEnd > end) return;

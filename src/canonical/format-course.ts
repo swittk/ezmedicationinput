@@ -2134,11 +2134,17 @@ export function formatCanonicalCourse(
         localOccurrences.set(id, prior === undefined && member.provenance?.sourceTextAgreed !== false ? member : null);
     }
   }
-  const retainsLocalWarningOrder = (member: CanonicalAdministration) => {
+  const retainsLocalDirectionOrder = (member: CanonicalAdministration) => {
     const graph = member.syntax?.instructionGraph, primary = graph?.primaryAdministrationSpan;
     const head = graph?.primaryOwnership?.administrationActionIndex;
     if (!primary || !graph?.actions.length || graph.opaqueSpans?.length) return false;
     let previous: number | undefined;
+    // A fully connected procedure has the same authored member owner as
+    // its primary. Moving the graph after a sibling changes that owner.
+    const localProgram = graph.actions[0].force === AdviceForce.Sequence && graph.relations?.find(link => link.kind === AdviceRelation.Then &&
+      link.administrationSource && !link.administrationTarget && link.fromActionIndex === undefined &&
+      link.toActionIndex === 0);
+    let firstProcedure = true;
     const linked = new Map<number, number | null>();
     for (const edge of graph.relations ?? []) {
       if (edge.kind !== AdviceRelation.Then || edge.administrationSource || edge.administrationTarget ||
@@ -2150,10 +2156,18 @@ export function formatCanonicalCourse(
       const action = graph.actions[i], id = action.authoredOccurrenceId;
       if (id === undefined || localOccurrences.get(id) !== member || !action.span ||
           action.span.start < primary.end || action.sourceText !== authoredSource?.slice(action.span.start, action.span.end)) return false;
-      if (authoredWarningOccurrence(action) === undefined &&
-          (previous === undefined || linked.get(i) !== previous || action.predicate.semanticClass !== "course" ||
-            action.force !== AdviceForce.Sequence || action.polarity || action.modality ||
-            action.args.some(arg => arg.role === AdviceArgumentRole.Amount))) return false;
+      if (authoredWarningOccurrence(action) === undefined) {
+        if (action.force !== AdviceForce.Sequence || action.polarity || action.modality ||
+            action.args.some(arg => arg.role === AdviceArgumentRole.Amount && !!arg.quantity)) return false;
+        if (action.predicate.semanticClass === "course") {
+          if (previous === undefined || linked.get(i) !== previous ||
+              action.args.some(arg => arg.role === AdviceArgumentRole.Amount)) return false;
+        } else {
+          if (!localProgram || (firstProcedure ? i !== 0 : previous === undefined || linked.get(i) !== previous))
+            return false;
+          firstProcedure = false;
+        }
+      }
       previous = i;
     }
     return previous !== undefined;
@@ -2309,7 +2323,7 @@ export function formatCanonicalCourse(
           // Action that could license moving it past a second administration.
           const localWording = postInstructions && sequence?.primaryAdministrationSpan &&
             !sequence.actions.length && sequence.opaqueSpans?.length;
-          const localWarning = postInstructions && !cycleInstructions && retainsLocalWarningOrder(component);
+          const localWarning = postInstructions && !cycleInstructions && retainsLocalDirectionOrder(component);
           let deferredDirections: { text?: string; current?: string; postInstructions?: string[] } | undefined =
             postInstructions && !linked && !localWording && !localWarning ? { postInstructions } : component.text ? {} : undefined;
           const expressions: string[] = [];
@@ -2570,7 +2584,7 @@ export function formatCanonicalCourse(
         const patient = getPrimitiveTranslation(member.provenance?.data._patientInstruction as FhirR6PrimitiveElement | undefined,
           environment.locale) ?? member.patientInstruction;
         return Boolean(patient?.trim() && text.endsWith(patient.trim()) ||
-          (beforeAuthoredSentence?.has(member) || postInstructions && !cycleInstructions && retainsLocalWarningOrder(member)) &&
+          (beforeAuthoredSentence?.has(member) || postInstructions && !cycleInstructions && retainsLocalDirectionOrder(member)) &&
             /[.!?]$/u.test(text));
       } : undefined,
       deferAdvice ? member => {

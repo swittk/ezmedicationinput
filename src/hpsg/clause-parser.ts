@@ -10140,13 +10140,28 @@ function boundScheduleDomain(context: HpsgClauseContext, starts: LexicalBoundari
  * selects its own Destination before the coordinated procedures
  * select their Sites and materials. Keep the two constituents
  * independent until each has discharged its ordered arguments. */
-function measuredProcedureSteps(context: HpsgClauseContext, starts: LexicalBoundaries, origin: AdviceFrame) {
+/** A lexical preparation may have an Amount-shaped qualitative vehicle
+ * modifier. Only its actual selected nominal removes it from dose scope. */
+function selectedQualitativeVehicle(action: AdviceFrame): boolean {
+  return action.predicate.semanticClass === "prepare" && action.args.length === 2 &&
+    action.args.some(arg => arg.role === AdviceArgumentRole.Amount && !arg.quantity) &&
+    action.args.some(arg => arg.role === AdviceArgumentRole.Substance && !arg.quantity) &&
+    selectedQualifiedMaterialEnd(action) === action.span.end;
+}
+
+function exactProcedureSequenceLink(marker: HpsgSign) {
+  const link = utteranceLink(marker);
+  return link?.kind === "sequence" && !link.implicit && !link.condition;
+}
+
+function measuredProcedureSteps(context: HpsgClauseContext, starts: LexicalBoundaries, origin: AdviceFrame, end = context.limit) {
   if (!origin.args.some(a => a.role === AdviceArgumentRole.Time && a.span?.end === origin.span.end)) return;
   const opening = tokenSpanForSource(context, origin.span);
-  if (!opening || opening.end >= context.limit) return;
+  if (!opening || opening.end >= end) return;
   let at = opening.end;
   const steps: { marker: HpsgSign; owner: AdviceFrame; end: number; activity?: ReturnType<typeof localActivity> }[] = [];
-  while (at < context.limit) {
+  let warning: { marker: HpsgSign; body: HpsgSign; terminal?: HpsgSign } | undefined;
+  while (at < end) {
     let marker: HpsgSign | undefined;
     for (const { sign } of starts[at] ?? []) {
       if (sign?.type !== "connector-sign") continue;
@@ -10155,15 +10170,27 @@ function measuredProcedureSteps(context: HpsgClauseContext, starts: LexicalBound
       marker = sign;
     }
     if (!marker) return;
-    if (marker.span.end === context.limit && terminalDelimiter(marker)) break;
+    if (marker.span.end === end && terminalDelimiter(marker)) break;
+    if (terminalDelimiter(marker)) {
+      const terminal = sole(starts[end - 1], sign => sign.span.end === end && terminalDelimiter(sign));
+      const last = terminal?.span.start ?? end;
+      if (marker.span.end < last) {
+        const body = sole(starts[marker.span.end], sign => sign.span.end === last &&
+          completeExplicitProhibition(sign) !== undefined);
+        if (body) {
+          warning = { marker, body, terminal };
+          break;
+        }
+      }
+    }
     let owner: AdviceFrame | undefined;
     for (const { sign } of starts[marker.span.end] ?? []) {
       const frames = sign?.synsem.valence.instructionActions;
       if (!frames?.length) continue;
       const action = selectedActionOrigin(frames[0]);
       if (frames.length !== 1 || owner && owner !== action || action.force !== AdviceForce.Sequence ||
-          action.polarity || action.modality || action.args.some(a =>
-            a.role === AdviceArgumentRole.Time || a.role === AdviceArgumentRole.Amount)) return;
+          action.polarity || action.modality || action.args.some(a => a.role === AdviceArgumentRole.Time ||
+            a.role === AdviceArgumentRole.Amount && !selectedQualitativeVehicle(action))) return;
       owner = action;
     }
     const extent = owner && tokenSpanForSource(context, owner.span);
@@ -10177,43 +10204,61 @@ function measuredProcedureSteps(context: HpsgClauseContext, starts: LexicalBound
   // A governed Object or Substance closes the procedural reading.
   if (!steps.length || steps[0].owner.predicate.semanticClass !== "prepare" ||
       steps[0].activity === undefined) return;
-  if (steps.length > 2 && steps[1].owner.predicate.semanticClass === "administration" &&
+  if (!warning && steps.length > 2 && steps[1].owner.predicate.semanticClass === "administration" &&
       steps.every((step, i) => !i || implicitCoordinationDelimiter(step.marker) &&
         step.owner.args.length === 1 && step.owner.args[0].role === AdviceArgumentRole.Site))
     return { steps, recipient: 1, at, separateSites: true };
   let transferred = false, recipient = -1;
+  let vehicle = -1, shaped = false, completeRinse = false;
   for (let i = 1; i < steps.length; i++) {
     const { marker, owner } = steps[i];
     const coordinated = marker.synsem.cont.coordinationMarker;
     if (owner.predicate.semanticClass === "transfer" && owner.args.some(a =>
-        a.role === AdviceArgumentRole.Destination && a.coding?.code) && recipient < 0) transferred = true;
-    else if (transferred && owner.predicate.semanticClass === "cleanse") {
+        a.role === AdviceArgumentRole.Destination && a.coding?.code) && recipient < 0 && vehicle < 0) {
+      transferred = true;
+    } else if (transferred && recipient < 0 && vehicle < 0 && selectedQualitativeVehicle(owner)) {
+      vehicle = i;
+    } else if (vehicle >= 0 && !shaped && i === vehicle + 1 &&
+        selectedLexicalActionDefinition(owner)?.argumentParser === "result" &&
+        owner.args.length === 1 && owner.args[0].role === AdviceArgumentRole.Result &&
+        owner.args[0].conceptId && owner.args[0].span?.end === owner.span.end &&
+        exactProcedureSequenceLink(marker)) {
+      shaped = true;
+    } else if (transferred && (vehicle < 0 || shaped) && owner.predicate.semanticClass === "cleanse") {
       if (recipient < 0) {
         if (!owner.args.some(a => a.role === AdviceArgumentRole.Site)) return;
         recipient = i;
+      } else if (shaped) {
+        if (!exactProcedureSequenceLink(marker) || !owner.args.some(a =>
+          (a.role === AdviceArgumentRole.Material || a.role === AdviceArgumentRole.Substance) &&
+          !a.quantity && a.span?.end === owner.span.end)) return;
+        completeRinse = true;
       } else if (coordinated?.coordination !== "conjunction" || coordinated.implicit ||
           !owner.args.some(a => a.role === AdviceArgumentRole.Object || a.role === AdviceArgumentRole.Substance)) return;
     } else return;
   }
+  if ((vehicle >= 0 || warning) && !completeRinse) return;
   if (recipient < 0 || recipient + 1 >= steps.length) return;
-  return { steps, recipient, at };
+  return { steps, recipient, at, extended: completeRinse, warning };
 }
 
 /** A measured support or application can govern its preparation and the
  * transferred product's procedures. Use each Action's own lexical extent,
  * including the local Activity, before passing it to its actual link. */
-function measuredProcedureProgram(context: HpsgClauseContext, starts: LexicalBoundaries) {
+function measuredProcedureProgram(context: HpsgClauseContext, starts: LexicalBoundaries,
+  start = 0, end = context.limit, exterior = false) {
   if (!context.clinicalCache.supportActivities?.size) return;
-  const method = sole(starts[0], s => s.type === "method-sign" && s.synsem.head.method?.headClass === "administration");
+  const method = sole(starts[start], s => s.type === "method-sign" && s.synsem.head.method?.headClass === "administration");
   const owner = method?.synsem.valence.instructionActions?.[0];
   if (!method || !owner || owner.polarity || owner.modality) return;
   const origin = selectedActionOrigin(owner), verb = method.synsem.head.method;
-  const source = measuredProcedureSteps(context, starts, origin);
-  if (!source) return;
+  const source = measuredProcedureSteps(context, starts, origin, end);
+  if (!source || exterior && !source.extended) return;
   const { steps, recipient, separateSites } = source;
   const limit = steps[0].marker.span.start;
   const amount = sole(starts[method.span.end], s => s.type === "dose-sign" && !!s.synsem.head.dose?.actionBinding);
-  const measured = amount && witnessedSentenceAmount(context, method, amount, origin, false);
+  const measured = (amount && witnessedSentenceAmount(context, method, amount, origin, false)) ??
+    (source.extended ? witnessedFiniteAdministrationAmount(context, starts, method, origin, limit) : undefined);
   if (!measured) return;
   const first = sole(starts[measured.span.end], s => !!s.synsem.head.schedule?.when?.length);
   if (!first) return;
@@ -10222,15 +10267,26 @@ function measuredProcedureProgram(context: HpsgClauseContext, starts: LexicalBou
     sole(starts[first.span.start], s => s.span.end === first.span.end && s.synsem.cont.eventSyntax?.kind === "nominal"));
   const group = opening && coordinatedTime(context, starts, opening, origin);
   const join = orderedRightOperands(UNIFY_ADJACENT, context, "port").combine;
-  const head = linker ? group && join(measured, group) : completeLocalSchedule(context, starts, measured, limit);
+  const original = linker ? group && join(measured, group) : completeLocalSchedule(context, starts, measured, limit);
+  const head = original ?? (source.extended ? completeLocalSchedule(context, starts, measured, limit, true) ??
+    groupedStandingSchedule(context, starts, measured, limit) : undefined);
   if (!head || head.span.end !== limit || !head.synsem.head.schedule?.when?.length ||
       !selectedDirectiveClosure(head).closed) return;
   const terms = [head];
   const shared = !separateSites && implicitCoordinationDelimiter(steps[recipient].marker);
-  for (const { owner, marker, activity, end } of steps) {
+  for (let i = 0; i < steps.length; i++) {
+    const { owner, marker, activity, end } = steps[i];
     const stop = activity?.head.span.start ?? end;
     let term: HpsgSign | undefined;
+    // In the original dependent program a completely authored Site
+    // instruction is the recipient, not a separately projected Method.
+    const authored = source.extended && i === recipient && utteranceLink(marker)?.kind === "independent"
+      ? sole(starts[marker.span.end], sign => sign.type === "instruction-sign" && sign.span.end === stop &&
+        sign.synsem.valence.instructionActions?.length === 1 &&
+        selectedActionOrigin(sign.synsem.valence.instructionActions[0]) === owner &&
+        selectedDirectiveClosure(sign).closed) : undefined;
     for (const { sign } of starts[marker.span.end] ?? []) {
+      if (authored && sign !== authored) continue;
       const actions = sign?.synsem.valence.instructionActions;
       if (!sign || actions?.length !== 1 || selectedActionOrigin(actions[0]) !== owner ||
           sign.span.end > stop || sign.synsem.head.dose || sign.synsem.head.schedule) continue;
@@ -10300,14 +10356,51 @@ function measuredProcedureProgram(context: HpsgClauseContext, starts: LexicalBou
     }
   }
   if (index !== terms.length) return;
-  if (local.span.end === context.limit) return local;
-  const stop = sole(starts[local.span.end], s => s.span.end === context.limit && terminalDelimiter(s));
+  if (source.warning) {
+    const { marker, body, terminal } = source.warning;
+    const attached = attachSelectedCounsel(context, local, marker, body);
+    return attached && terminal ? utter(attached, terminal) : attached;
+  }
+  if (local.span.end === end) return local;
+  const stop = sole(starts[local.span.end], s => s.span.end === end && terminalDelimiter(s));
   return stop && utter(local, stop);
+}
+
+/** The outer delimiter only separates two already closed measured
+ * programs. A procedure's local arguments never count as a second dose. */
+function independentMeasuredProcedurePrograms(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  if (!context.clinicalCache.supportActivities?.size) return;
+  const terminal = sole(starts[context.limit - 1], sign => terminalDelimiter(sign) && sign.span.end === context.limit);
+  const through = terminal?.span.start ?? context.limit;
+  const edges: HpsgSign[] = [];
+  for (let i = 1; i < through; i++) {
+    const edge = sole(starts[i], sign => terminalDelimiter(sign) && sign.span.end < through);
+    if (!edge) continue;
+    const method = sole(starts[edge.span.end], sign => sign.type === "method-sign" &&
+      sign.synsem.head.method?.headClass === "administration");
+    const action = method?.synsem.valence.instructionActions?.[0];
+    if (!method || !action || action.polarity || action.modality) continue;
+    if (witnessedFiniteAdministrationAmount(context, starts, method, selectedActionOrigin(action), through)) edges.push(edge);
+  }
+  if (!edges.length) return;
+  const groups: HpsgSign[] = [];
+  let from = 0, extended = false;
+  for (let i = 0; i <= edges.length; i++) {
+    const to = edges[i]?.span.start ?? through;
+    const preparation = measuredProcedureProgram(context, starts, from, to, true);
+    const group = preparation ?? witnessedStandingHead(context, starts, from, to, true, true);
+    if (!group?.synsem.head.dose || !group.synsem.head.schedule || group.span.start !== from ||
+        group.span.end !== to || group.consumedTokenIndices.length !== to - from) return;
+    if (preparation) extended = true;
+    groups.push(group);
+    from = edges[i]?.span.end ?? through;
+  }
+  return extended ? foldGroundedSentencePrograms(context, groups, edges, true, terminal) : undefined;
 }
 
 function measuredProcedureRecipients(context: HpsgClauseContext, starts: LexicalBoundaries, origin: AdviceFrame) {
   const source = measuredProcedureSteps(context, starts, origin);
-  if (!source || source.separateSites) return;
+  if (!source || source.separateSites || source.extended) return;
   const { steps, recipient, at } = source;
   const link = steps[0].marker.span, delivery = steps[recipient].marker.span;
   // A sequence marker opens the next member. The implicit
@@ -36688,7 +36781,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (retained) return retained;
       const disposition = closedPreparationDisposition(context, starts);
       if (disposition) offer(disposition);
-      const preparation = measuredProcedureProgram(context, starts);
+      const preparation = measuredProcedureProgram(context, starts) ?? independentMeasuredProcedurePrograms(context, starts);
       if (preparation) offer(preparation);
       const timedObjects = nominalTimeSequence(context, starts);
       if (timedObjects) return timedObjects;
