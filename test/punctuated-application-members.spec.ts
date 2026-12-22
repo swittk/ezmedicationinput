@@ -47,3 +47,30 @@ it.each([
     expect(parsed.fhir[1].doseAndRate?.[0].doseQuantity?.value).toBe(2);
     expect(parsed.fhir[1].additionalInstruction).toBeUndefined();
   });
+
+it("retains each independently authored Material and measured sequel across punctuation", () => {
+  const groups = [2, 3, 4, 5].map(value =>
+    "Apply to the arm with gauze once daily, then take " + value + " tablets twice daily.");
+  const parsed = parseSig(groups.join("; "), { locale: "en", instructionConceptMap });
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+    const rows = projectCanonicalCourse(importCanonicalCourse(input)).fhir;
+    expect(rows.map(row => [row.site?.text, row.doseAndRate?.[0].doseQuantity?.value,
+      row.timing?.repeat?.frequency, row.additionalInstruction?.[0].text])).toEqual(
+      [2, 3, 4, 5].flatMap(value => [["arm", undefined, 1, "Apply with Gauze Once"],
+        [undefined, value, 2, undefined]]));
+  }
+});
+
+it("keeps the real scheduled tablet before its separate undosed application", () => {
+  const parsed = parseSig("Take 2 tablets daily, then apply to the arm with gauze once daily.", {
+    locale: "en", instructionConceptMap
+  });
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+    const rows = projectCanonicalCourse(importCanonicalCourse(input)).fhir;
+    expect(rows.map(row => [row.site?.text, row.doseAndRate?.[0].doseQuantity?.value,
+      row.timing?.repeat?.frequency, row.additionalInstruction?.[0].text])).toEqual(
+      [[undefined, 2, 1, undefined], ["arm", undefined, 1, "Apply with Gauze Once"]]);
+  }
+});

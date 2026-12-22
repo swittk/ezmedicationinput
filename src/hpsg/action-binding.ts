@@ -110,12 +110,44 @@ export function closedProcedureTimeFrame(action: AdviceFrame, options?: ParseOpt
  * Its local row is evidence, not another Action or medication occurrence. */
 export function selectedMaterialEvent(event: HpsgEventSelection | undefined, owner: AdviceFrame | undefined,
   acceptsExclusion = false): HpsgEventSelection | undefined {
+  return selectedCompanionEvent(event, owner, acceptsExclusion, false);
+}
+
+/** A registered With argument may be literal when no provider supplies
+ * its Material concept. It remains advice owned by the same Action. */
+export function selectedApplicationCompanionEvent(event: HpsgEventSelection | undefined,
+  owner: AdviceFrame | undefined): HpsgEventSelection | undefined {
+  return selectedCompanionEvent(event, owner, false, true);
+}
+
+/** One original application keeps its explicitly selected Site, one
+ * companion and a separate complete cadence. No participant supplies an Amount. */
+export function selectedCadencedApplication(s: HpsgSynsem, end: number) {
+  const { head, valence, cont } = s;
+  const action = valence.instructionActions?.length === 1 && valence.instructionActions[0];
+  const timing = valence.temporal?.recurrenceRanges, source = head.schedule?.sourceRanges;
+  if (!action || !head.method?.applicationVerb || head.method.requiresPreparation || head.method.doseReference ||
+      head.dose || valence.prn || valence.instructionCondition || valence.instructionConditionAntecedents?.length ||
+      cont.utterance || cont.condition || cont.guard || cont.coordinationMarker || cont.clinicalAdjunct ||
+      valence.site?.actionOwner !== action || valence.site.coordination || action.polarity || action.modality ||
+      action.force !== AdviceForce.Sequence || action.args.length !== 2 || action.args[0].role !== AdviceArgumentRole.Site ||
+      !selectedActionOwnsMethod(action, head.method) || !valence.temporal?.independentCadence ||
+      timing?.length !== 1 || source?.length !== 1 || !equalStructuredValues(timing[0], source[0]) ||
+      action.span.end > timing[0].start || timing[0].end !== end || cont.eventSelections?.length !== 1) return;
+  const event = selectedApplicationCompanionEvent(cont.eventSelections[0], action);
+  if (event && !event.arguments![0].quantity) return event;
+}
+
+function selectedCompanionEvent(event: HpsgEventSelection | undefined, owner: AdviceFrame | undefined,
+  acceptsExclusion: boolean, allowsLiteral: boolean): HpsgEventSelection | undefined {
   if (!owner || event?.owner !== owner || event.kind !== "complement" || event.representation !== "instruction" ||
       event.daughters.length !== 1 || event.arguments?.length !== 1 || event.timing || event.condition ||
       event.instruction?.attachment !== "administration" || event.instruction.frames?.length !== 1) return;
   const arg = event.arguments[0], constituent = event.daughters[0];
   if (!arg.span || arg.span.end !== event.source.end || arg.span.start < event.source.start ||
-      (arg.role !== AdviceArgumentRole.Material && arg.role !== AdviceArgumentRole.Substance) ||
+      (arg.role !== AdviceArgumentRole.Material && arg.role !== AdviceArgumentRole.Substance &&
+        !(allowsLiteral && arg.role === AdviceArgumentRole.Object && !arg.conceptId &&
+          !arg.medicationReferenceI18n && !arg.administrationSiteReference && !arg.quantity)) ||
       (arg.relation !== AdviceRelation.With && !(acceptsExclusion && arg.relation === AdviceRelation.Without)) ||
       constituent.relation !== arg.relation || constituent.nominal.action ||
       constituent.nominal.actionSynsem || constituent.quantity || constituent.unresolved ||

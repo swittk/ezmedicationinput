@@ -74,7 +74,7 @@ import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-
 import { frontedHoldWeekday, signedEventTime, parallelMeasuredMethods, displacedMeasuredWindow, displacedActivitySchedule, mergeConditionTargets, signedActionAmount, dailyCountFromPositions, selectedDailyCadence, qualifiesDaypartEvent, applySelectedRuntimeQuantity, directRepeatAmount, selectedRepeatAmount, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, targetConditions, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, markedWeekdayHold, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedCourseEndResult, selectedConditionPredicateSign, selectedDirectiveClosure, durationProcedure, elapsedSiteProcedure, independentNominalDirective, independentProcedureNominal, selectedProcedureAlternative, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, conflictingSiteDemands, unifySynsem, localPreparationSchedule } from "./unification";
 import { internalPreparationCadence, selectedCadenceTimeArgument } from "./cadence-argument";
 import { actionValencesEndingAtSource, coveringActionValences, framesStartingAt, prepareInstructionCandidates, selectedActionValenceAt, widerResultValence } from "./procedural-context";
-import { selectedLocalEventInstruction, selectedTimeAction, selectedClauseDose, selectedDurationAcceptsDose, independentApplicationChoice, scheduledWeekday, coordinatedTokensCovered, preparationDayChoice, ownsProcedureIndication, selectedActionAdjunctDaughters, selectLocalActionAdjuncts, intrinsicPreparationAmount, selectedPreparationVehicle, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, sameCoordinatedTime, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedLexicalActionDefinition, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOwnsMethod } from "./action-binding";
+import { selectedLocalEventInstruction, selectedTimeAction, selectedClauseDose, selectedDurationAcceptsDose, independentApplicationChoice, scheduledWeekday, coordinatedTokensCovered, preparationDayChoice, ownsProcedureIndication, selectedActionAdjunctDaughters, selectLocalActionAdjuncts, intrinsicPreparationAmount, selectedPreparationVehicle, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, sameCoordinatedTime, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedLexicalActionDefinition, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOwnsMethod, selectedCadencedApplication } from "./action-binding";
 import { unresolvedCoordinatedNominal, selectedOpaqueActionEnd, crossesPendingCalendar, hasOpenInstructionDirective, hasUnresolvedWarningBoundary, isFollowUpAction, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
 import { affirmativeSequenceRepeat, signedPostfixIndex, selectedActionEnd, unboundConjunctiveClockPositions, sharedSignedClockRecipients, bindFrontedSignedClockPositions, implicitCoordinationRange, selectedInstructionCondition, indicationBeforeOccurrenceLimit, clockPositionChoice, coordinatedClockHead, selectedActionLink, sharedProhibitionAmount, prohibitedCadenceBefore, elapsedRepeatHead, pendingRepeatCadence, repeatCadenceNominal, timedNominalRepeat, fixedRepeatInterval, positionedRepeatCadence, repeatEventPosition, repeatClockPosition, hasAnchors, hasIndependentAnchors, measuredRepeatBoundary, measuredPrnRepeatCadence, implicitCoordinationDelimiter, indicatedScheduledRepeat, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, selectedRepeatObjectMeasure, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { exactSourceTokenIndex } from "./source-ranges";
@@ -8704,6 +8704,19 @@ function timedApplicationMember(member: HpsgUtteranceMember): boolean {
   return !!(sign && head.method?.applicationVerb && !head.method.requiresPreparation &&
     !head.dose && action && selectedActionOwnsMethod(action, head.method) &&
     independentlyTimedRecipient(sign));
+}
+
+/** An actual selected application beside one fully independent measured
+ * administration can preserve both authored delimiter daughters. */
+function cadencedApplicationAndDose(application: HpsgUtteranceMember, dosage: HpsgUtteranceMember): boolean {
+  const sign = memberSigns.get(application), measure = memberSigns.get(dosage);
+  const { head, valence, cont } = dosage.synsem, binding = head.dose?.actionBinding;
+  return !!(sign && measure && selectedDirectiveClosure(sign).closed &&
+    selectedCadencedApplication(application.synsem, sign.tokens[sign.tokens.length - 1].sourceEnd) &&
+    binding && !binding.preparation && !binding.administration && valence.temporal?.independentCadence &&
+    independentlyScheduledRecipient(dosage.synsem) && measuredAdministrationOwner(dosage.synsem) &&
+    !dosage.choice && !dosage.allowance && !cont.guard && !cont.condition && !cont.clinicalAdjunct &&
+    !valence.prn && !valence.instructionConditionAntecedents?.length && selectedDirectiveClosure(measure).closed);
 }
 
 function distinctTimedSites(left: NonNullable<HpsgSynsem["valence"]["site"]>,
@@ -17384,6 +17397,7 @@ function join(
   if (connective.implicit && connective.kind === "independent" &&
       connectiveSigns.get(connective)?.type === "coordination-phrase" &&
       !(timedApplicationMember(prior) && timedApplicationMember(next)) &&
+      !cadencedApplicationAndDose(next, prior) && !cadencedApplicationAndDose(prior, next) &&
       (!occurrence || !administered && !prior.synsem.valence.instructionActions?.some(action =>
         action.predicate.semanticClass === "administration" && action.polarity === AdvicePolarity.Negate &&
         action.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity?.unit)))) return undefined;

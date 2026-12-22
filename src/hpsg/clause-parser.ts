@@ -70,7 +70,7 @@ import { occurrenceCountLabels } from "../locale-realization";
 import { selectedActionDoseArgument } from "./action-binding";
 import { DURATION_LEAD_TOKENS, OCCURRENCE_COUNT_WORDS, previousTimeConcept } from "./lexical-classes";
 import { FREQUENCY_TIMES_WORDS } from "./timing-lexicon";
-import { selectedSiteOwnerView, opaqueWorkflowArgument, selectsCompleteSite, selectedRelativeClockChoice, publishSelectedActionOccurrences, refineSelectedAction, typedMeasuredSiteArgument, selectedMeasuredAmountNominal, selectedMaterialEvent, measuredWithAccompanimentDose, selectedVerbalAdviceReference, selectedMeasuredActivityMaterial, selectedCalendarArgument as boundTimeArgument } from "./action-binding";
+import { selectedSiteOwnerView, opaqueWorkflowArgument, selectsCompleteSite, selectedRelativeClockChoice, publishSelectedActionOccurrences, refineSelectedAction, typedMeasuredSiteArgument, selectedMeasuredAmountNominal, selectedMaterialEvent, measuredWithAccompanimentDose, selectedVerbalAdviceReference, selectedMeasuredActivityMaterial, selectedCalendarArgument as boundTimeArgument, selectedApplicationCompanionEvent, selectedCadencedApplication } from "./action-binding";
 import { selectedBoundedAvoidanceNominal, mealCounselAction, independentApplicationChoice, selectedActionLocalDuration, registerIntrinsicActionDirective, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, sourceHasActionOrigin, sourceEventRangeMatches, sourceEventEndsAt, selectedPreparationVehicle, registerPairedMeasuredNominal, isSelectedPairedMeasuredNominal, selectedRepeatedApplicationActivity, selectedActionOwnsMethod, unannotatedCoordinatedArgument, ownsProcedureSite as boundProcedureSiteArgument } from "./action-binding";
 import { measuredWordingTargets } from "./instruction-wording";
 import { selectedDoseArgumentBinding } from "./rules/core-rules";
@@ -112,6 +112,7 @@ import {
   timeOfDayRule,
   durationNominalAt,
   markedCountNominalAt,
+  closedCadenceNominalEnd,
   timingLexicalRule
 } from "./rules/timing-rules";
 import { coordinatedIndication, coordinatedIndicationSynsem, prnLexicalRule, purposeBeforeAmount, symptomAdjustmentLexicalRule, symptomOnsetPrnRule } from "./rules/prn-rules";
@@ -17205,6 +17206,228 @@ function groundedStandingWindows(context: HpsgClauseContext, starts: LexicalBoun
       finished.synsem.cont.utterance?.members.every((m, i) =>
         m.synsem === root.synsem.cont.utterance!.members[i]?.synsem)) return finished;
 }
+/** Reuse the original local application before its exterior joins.
+ * Every complete local proof still undergoes the ordinary local rank. */
+function groundedMaterialApplications(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const limit = context.limit;
+  if (!starts[0]?.some(({ sign }) => sign?.type === "method-sign") ||
+      !starts.some(row => row?.some(({ sign }) => sign?.type === "method-sign" && sign.synsem.head.method?.applicationVerb))) return;
+  const local: ClosedNativeScope[] = [], primary = new Map<number, HpsgSign[]>();
+  const additionalLink = new WeakMap<HpsgSign, HpsgSign>();
+  let finalDelimiter: HpsgSign | undefined;
+  const delimiter = (at: number) => sole(starts[at], sign =>
+    terminalDelimiter(sign) && sign.span.end === at + 1 &&
+    !!sign.synsem.cont.instructionRelationMarkers?.[0]?.implicit);
+  function applicationBodies(start: number) {
+    const bodies: HpsgSign[] = [];
+    let end: number | undefined, ambiguous = false;
+    function observe(actual: HpsgSign) {
+      if (!independentlyOwnedApplication(actual) || actual.span.start !== start ||
+          actual.consumedTokenIndices.length !== actual.span.end - start) return;
+      if (end !== undefined && end !== actual.span.end) { ambiguous = true; return; }
+      end = actual.span.end;
+      bodies.push(actual);
+    }
+    for (const { sign: method } of starts[start] ?? []) {
+      if (!method || method.type !== "method-sign" || !method.synsem.head.method?.applicationVerb) continue;
+      for (const { sign: site } of starts[method.span.end] ?? []) {
+        const located = site && site.type === "site-sign" && localApplicationMaterialDaughters(context, method, site);
+        if (!located) continue;
+        const attach = (event: HpsgSign) => {
+          const material = localApplicationMaterialDaughters(context, located, event);
+          if (!material) return;
+          for (const { sign: cadence } of starts[material.span.end] ?? []) {
+            if (cadence?.type !== "schedule-sign") continue;
+            const scoped = localApplicationMaterialDaughters(context, material, cadence);
+            if (scoped) observe(scoped);
+          }
+        };
+        for (const { sign: event } of starts[located.span.end] ?? []) {
+          if (!event) continue;
+          if (event.type === "event-complement-phrase") attach(event);
+          if (event.synsem.cont.eventSyntax?.kind === "head")
+            for (const { sign: nominal } of starts[event.span.end] ?? []) {
+              if (nominal?.synsem.cont.eventSyntax?.kind !== "nominal") continue;
+              const selected = lexicalEventComplement(context, event, nominal);
+              if (selected) attach(selected);
+            }
+        }
+      }
+    }
+    if (!ambiguous && end !== undefined && bodies.length) return { end, bodies };
+  }
+  function measuredBody(start: number, stop = limit) {
+    const original = selectedMeasuredAction(starts, start);
+    if (!original) return;
+    const selected = measuredConsequent({ ...context, limit: stop }, starts, start, UNIFY_ADJACENT, UTTERANCE_RULE, stop);
+    const body = selected && !selected.delimiter ? selected.assemble() : undefined;
+    const { head, valence, cont } = body?.synsem ?? {};
+    const binding = head?.dose?.actionBinding;
+    if (!body || body.span.start !== start || body.consumedTokenIndices.length !== body.span.end - start ||
+        !binding || binding.preparation || binding.administration || !head?.method || !head.schedule ||
+        valence?.instructionActions?.length !== 1 || valence.instructionActions[0] !== binding.frame ||
+        !selectedActionOwnsMethod(binding.frame, head.method) || selectedActionOrigin(binding.frame) !== original ||
+        !head.schedule.sourceRanges?.length || !valence.temporal?.independentCadence ||
+        valence.prn || cont?.condition || cont?.guard || cont?.utterance || cont?.clinicalAdjunct ||
+        !selectedDirectiveClosure(body).closed) return;
+    return body;
+  }
+  function prove(sign: HpsgSign) {
+    return groundedSentenceRegion(context, starts, sign.span.start, sign.span.end, true, true, true, true,
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined, { sign });
+  }
+  function pair(left: HpsgSign, link: HpsgSign, right: HpsgSign): HpsgSign | undefined {
+    if (!prove(left) || !prove(right)) return;
+    const marker = link.synsem.cont.instructionRelationMarkers![0];
+    const pending = registeredNativeDaughter(UTTERANCE_RULE, context, link, right);
+    const result = pending && registeredNativeDaughter(UTTERANCE_RULE, context, left, pending);
+    const whole = result?.synsem.cont.utterance;
+    const attached = whole?.links[0];
+    if (result && whole && !whole.pending && whole.members.length === 2 && whole.links.length === 1 &&
+        attached?.kind === "sequence" && !attached.implicit && attached.from === 0 && attached.to === 1 &&
+        equalStructuredValues(attached.sourceRange, marker.sourceRange) &&
+        equalSynsemMeaning(whole.members[0].synsem, left.synsem) &&
+        equalSynsemMeaning(whole.members[1].synsem, right.synsem)) return result;
+  }
+  for (let start = 0; start < limit;) {
+    const application = applicationBodies(start);
+    let bodies = application?.bodies, end = application?.end;
+    const initial = !application ? measuredBody(start) : undefined;
+    const phaseAt = application?.end ?? initial?.span.end;
+    const phase = phaseAt !== undefined ? sole(starts[phaseAt], sign => sign.type === "connector-sign" &&
+      !sign.synsem.cont.coordinationMarker && sign.synsem.cont.instructionRelationMarkers?.length === 1 &&
+      !sign.synsem.cont.instructionRelationMarkers[0].implicit &&
+      sign.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then) : undefined;
+    if (phase && !phase.synsem.cont.instructionRelationMarkers![0].implicit) {
+      if (application) {
+        let stop = phase.span.end + 1;
+        while (stop < limit && !delimiter(stop)) stop++;
+        const next = measuredBody(phase.span.end, stop);
+        if (!next || next.span.end !== stop) return;
+        bodies = [];
+        for (const first of application.bodies) {
+          const combined = pair(first, phase, next);
+          if (combined) bodies.push(combined);
+        }
+        end = next.span.end;
+      } else if (initial) {
+        const next = applicationBodies(phase.span.end);
+        if (!next) return;
+        bodies = [];
+        for (const last of next.bodies) {
+          const combined = pair(initial, phase, last);
+          if (combined) bodies.push(combined);
+        }
+        end = next.end;
+      }
+    }
+    if (end === undefined || !bodies?.length) return;
+    const link = end < limit ? delimiter(end) : undefined;
+    if (end < limit && !link) return;
+    if (!bodies.every(sign => sign.synsem.cont.utterance || prove(sign))) return;
+    primary.set(start, bodies);
+    local.push({ start, end, link });
+    if (!link || link.span.end === limit) { finalDelimiter = link; break; }
+    const second = delimiter(link.span.end);
+    if (second && second.span.end < limit) additionalLink.set(link, second);
+    start = second?.span.end ?? link.span.end;
+  }
+  if (local.length < 2 && !primary.get(0)?.[0].synsem.cont.utterance) return;
+  let localOperands: readonly ClosedNativeScope[] = local;
+  if (local.length === 1) {
+    const first = primary.get(local[0].start)?.[0], pair = first && selectedUtteranceClauseSigns(first);
+    const members = first?.synsem.cont.utterance?.members;
+    if (!pair?.[0] || !pair[1] || pair.length !== 2 || members?.length !== 2) return;
+    localOperands = pair.map(sign => ({ ...sign.span, proof: sign }));
+  }
+  const ends = new Int32Array(limit);
+  for (let i = 0; i < localOperands.length; i++) {
+    const scope = localOperands[i];
+    for (let at = scope.start; at < scope.end; at++) ends[at] = scope.end;
+    const ahead = localOperands[i + 1]?.start ?? limit;
+    for (let at = scope.end; at < ahead; at++) ends[at] = ahead;
+  }
+  const within = (start: number, end: number) => end <= ends[start];
+  let competing = false, expected: HpsgSign | undefined;
+  const admits = (start: number, end: number) => competing || within(start, end);
+  const product = {
+    acceptsLocalSelectedRequests: true as const, localOperandSpans: localOperands, memberEnds: ends,
+    admits, admitsStaged: admits, unrestricted: within,
+    owns(root: HpsgSign) { return expected === root; },
+    completeProduct(inventory: LexicalBoundaries, unique: (readings: HpsgSign[]) => HpsgSign | undefined,
+      rank: (choices: HpsgSign[], end: number, marker?: HpsgSign, start?: number) => HpsgSign | undefined) {
+      const previous = competing;
+      competing = true;
+      context.writeLiveProperty?.(product, "competing", previous, competing);
+      const source = inventory.slice(), owners = new Map<number, HpsgSign>();
+      for (const [at, proofs] of primary) source[at] = [...(source[at] ?? []), ...proofs.map(sign => ({ sign }))];
+      function choose(readings: HpsgSign[]) {
+        const extent = readings[0]?.span;
+        if (!extent) return;
+        const chosen = unique(readings) ?? rank(readings, extent.end, undefined, extent.start);
+        if (chosen && primary.get(extent.start)?.some(proof => equalSynsemMeaning(proof.synsem, chosen.synsem))) {
+          owners.set(extent.start, chosen);
+          return chosen;
+        }
+      }
+      // Retain other complete local readings in the ordinary rank. An
+      // unproved winner causes this certificate to give the chart back.
+      const compatible = (sign: HpsgSign) => !sign.synsem.cont.utterance?.pending &&
+        !sign.synsem.nonlocal?.scopeRequirements?.length;
+      const singletonChoices: HpsgSign[] = [];
+      if (local.length === 1) for (const { sign } of source[0] ?? [])
+        if (sign && sign.span.end === local[0].end && compatible(sign)) singletonChoices.push(sign);
+      const folded = local.length === 1 ? choose(singletonChoices) :
+        completeClosedNativeProduct(local, source, compatible, choose, (left, right) => {
+        const second = additionalLink.get(left);
+        const tail = second ? registeredNativeDaughter(UTTERANCE_RULE, context, second, right) : right;
+        return tail && registeredNativeDaughter(UTTERANCE_RULE, context, left, tail);
+      });
+      const root = folded && finalDelimiter ? registeredNativeDaughter(UTTERANCE_RULE, context, folded, finalDelimiter) : folded;
+      const whole = root?.synsem.cont.utterance;
+      if (!root || !whole || whole.pending || root.span.start || root.span.end !== limit ||
+          root.consumedTokenIndices.length !== limit || whole.links.length !== whole.members.length - 1) return;
+      let at = 0;
+      for (let i = 0; i < local.length; i++) {
+        const selected = owners.get(local[i].start);
+        if (!selected) return;
+        if (i) {
+          const actual = whole.links[at - 1], mark = local[i - 1].link;
+          if (!mark) return;
+          const terminal = (additionalLink.get(mark) ?? mark).tokens;
+          if (!actual.implicit || actual.kind !== "independent" || actual.from !== at - 1 || actual.to !== at ||
+              actual.sourceRange.start !== mark.tokens[0].sourceStart ||
+              actual.sourceRange.end !== terminal[terminal.length - 1].sourceEnd) return;
+        }
+        const inner = selected.synsem.cont.utterance;
+        if (!inner) {
+          if (!whole.members[at] || !equalSynsemMeaning(selected.synsem, whole.members[at++].synsem)) return;
+          continue;
+        }
+        const internal = whole.links[at], link = inner.links[0];
+        if (!internal || !link || internal.kind !== link.kind || internal.implicit !== link.implicit ||
+            internal.phaseBoundary !== link.phaseBoundary || internal.from !== at || internal.to !== at + 1 ||
+            !equalStructuredValues(internal.sourceRange, link.sourceRange)) return;
+        for (const member of inner.members) {
+          const actual = whole.members[at++];
+          if (!actual || !equalSynsemMeaning(member.synsem, actual.synsem) ||
+              member.sourceRange.start !== actual.sourceRange.start ||
+              member.sourceRange.end !== actual.sourceRange.end && at !== whole.members.length) return;
+        }
+      }
+      if (at !== whole.members.length) return;
+      expected = root;
+      return root;
+    }
+  };
+  return product;
+}
+
+function independentlyOwnedApplication(sign: HpsgSign): boolean {
+  return !!selectedCadencedApplication(sign.synsem, sign.tokens[sign.tokens.length - 1].sourceEnd) &&
+    selectedDirectiveClosure(sign).closed;
+}
+
 function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const clockRestrictions = groundedClockRestrictions(context, starts);
   if (clockRestrictions) return clockRestrictions;
@@ -23251,7 +23474,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       const product = composeGroundedSentences(context, starts) ?? groundedMeasuredAlternatives(context, starts) ??
         (context.clinicalCache.explicitPhaseSequence ? groundedProcedureProducts(context, starts) : undefined);
       if (product) return product;
-      const domains = groundedSentenceProductDomains(context, starts);
+      const domains = groundedMaterialApplications(context, starts) ?? groundedSentenceProductDomains(context, starts);
       if (domains) return domains;
     }
     let phaseRead = false, knownPhases: ReturnType<typeof measuredPhaseDomains>;
@@ -25854,6 +26077,53 @@ function selectedApplicationCompanion(context: HpsgClauseContext, left: HpsgSign
   if (event?.owner === owner && event.coordination && event.representation === "instruction" &&
       event.start <= markers.start && markers.end <= event.end && event.end === left.span.end &&
       right.type === "schedule-sign" && right.synsem.valence.temporal?.independentCadence)
+    return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, accept);
+}
+
+/** Retain local original application arguments even inside a larger
+ * utterance. This port transfers only a source-selected Site, unmeasured
+ * With Material, and that same Method's following cadence. */
+function localApplicationMaterialDaughters(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign,
+  accept?: HpsgMotherAcceptance): HpsgSign | undefined {
+  const method = left.synsem.head.method, actions = left.synsem.valence.instructionActions;
+  const owner = actions?.length === 1 && actions[0];
+  if (!method?.applicationVerb || method.headClass !== "administration" || method.doseReference ||
+      !owner || owner.force !== AdviceForce.Sequence || owner.polarity || owner.modality ||
+      left.synsem.head.dose || left.synsem.head.schedule || left.synsem.valence.prn ||
+      !selectedActionOwnsMethod(owner, method)) return;
+  const site = owner.args[0];
+  if (site?.role !== AdviceArgumentRole.Site || !site.span) return;
+  function completeCadence(start: number): number | undefined {
+    const end = closedCadenceNominalEnd(context, start);
+    const at = end === undefined ? undefined : context.tokens[end];
+    return end !== undefined && (!at || at.kind === LexKind.Separator || at.kind === LexKind.Punctuation) ? end : undefined;
+  }
+  const selectedSite = right.synsem.valence.site;
+  if (left.type === "method-sign" && right.type === "site-sign" && owner.args.length === 1 &&
+      selectedSite?.range && site.span.start <= selectedSite.range.start && selectedSite.range.end === site.span.end &&
+      (!site.coding || selectedSite.coding?.code === site.coding.code && selectedSite.coding?.system === site.coding.system) &&
+      right.tokens[right.tokens.length - 1].sourceEnd === site.span.end &&
+      owner.span.end > site.span.end) {
+    const joined = registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, accept);
+    return joined?.synsem.valence.site?.actionOwner === owner ? joined : undefined;
+  }
+  if (left.synsem.valence.site?.actionOwner !== owner || left.synsem.valence.site.coordination) return;
+  if (right.type === "event-complement-phrase" && owner.args.length === 1 &&
+      !left.synsem.cont.eventSelections?.length && completeCadence(right.span.end)) {
+    const event = right.synsem.cont.eventSelections?.length === 1 && right.synsem.cont.eventSelections[0];
+    const a = event && event.arguments?.length === 1 && event.arguments[0];
+    if (!event || !a || a.role !== AdviceArgumentRole.Material && !(a.role === AdviceArgumentRole.Object && !a.conceptId) ||
+        a.relation !== AdviceRelation.With ||
+        a.quantity || a.medicationReferenceI18n || a.administrationSiteReference || a.span?.end !== event.source.end || event.coordination ||
+        event.start !== right.span.start || event.end !== right.span.end) return;
+    const joined = registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, accept);
+    const selected = joined?.synsem.valence.instructionActions?.[0];
+    return joined && selected && selectedActionOrigin(selected) === selectedActionOrigin(owner) &&
+      selectedApplicationCompanionEvent(joined.synsem.cont.eventSelections?.[0], selected) ? joined : undefined;
+  }
+  if (right.type === "schedule-sign" && completeCadence(right.span.start) === right.span.end &&
+      right.synsem.valence.temporal?.independentCadence && owner.args.length === 2 &&
+      selectedApplicationCompanionEvent(left.synsem.cont.eventSelections?.[0], owner))
     return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, accept);
 }
 
