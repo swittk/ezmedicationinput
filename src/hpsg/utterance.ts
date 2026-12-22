@@ -25756,6 +25756,8 @@ interface ScalarAdministrationReceivingRead {
   /** The actual signed Site closed; its own independently timed argument must still arrive. */
   readonly independentSiteTime?: TextRange;
   readonly selectedSiteRange?: TextRange;
+  /** The original unheaded Amount has a local, still unowned anatomical daughter. */
+  readonly detachedAmountSite?: TextRange;
   readonly unheadedUnitDose?: boolean;
   /** The original complete unsigned wording received by this bare Amount. */
   readonly amountNote?: TextRange;
@@ -25843,6 +25845,7 @@ interface ScalarRecipientReceivingRead {
   readonly codedSite?: boolean;
   readonly siteSource?: TextRange;
   readonly independentSite?: true;
+  readonly detachedAmountSite?: TextRange;
   readonly clockRange?: TextRange;
   readonly selectedCadenceRange?: ScalarCadenceRange;
   readonly selectedPrnRange?: TextRange;
@@ -25950,6 +25953,7 @@ function scalarAdministrationReceiving(context: HpsgClauseContext, read: ScalarA
     (read.unmeasuredAction ? "|action:" + read.unmeasuredAction.start + ":" + read.unmeasuredAction.end : "") +
     (read.unmeasuredObject ? "|object:" + read.unmeasuredObject.start + ":" + read.unmeasuredObject.end : "") +
     (read.selectedSiteRange ? "|site:" + read.selectedSiteRange.start + ":" + read.selectedSiteRange.end : "") +
+    (read.detachedAmountSite ? "|amount-site:" + read.detachedAmountSite.start + ":" + read.detachedAmountSite.end : "") +
     (read.medicationSite ? "|medication-site" : "") +
     (read.unheadedUnitDose ? "|unit-dose" : "") +
     (read.amountNote ? "|amount-note:" + read.amountNote.start + ":" + read.amountNote.end : "") +
@@ -26182,6 +26186,11 @@ function selectedScalarEventRange(s: HpsgSynsem): TextRange | undefined {
   if (start < end) return { start, end };
 }
 
+function detachedAmountSiteRange(site: HpsgSiteFeature | undefined): TextRange | undefined {
+  return site?.coding?.code && independentSite(site) && !site.actionOwner && !site.administrationOwner &&
+    !site.destination && !site.preparationHeads?.length && !site.restrictions?.length ? site.range : undefined;
+}
+
 function scalarRecipientReceivingRead(context: HpsgClauseContext, sign: HpsgSign): ScalarRecipientReceivingRead | undefined {
   const { head, valence, cont, nonlocal } = sign.synsem;
   if (!valence.site || valence.site.actionOwner || valence.site.attachmentClass === "procedure" ||
@@ -26210,6 +26219,7 @@ function scalarRecipientReceivingRead(context: HpsgClauseContext, sign: HpsgSign
   return scalarRecipientReceiving({ kind: "scalar-recipient", key: "", timed: independentlyTimed(sign),
     dimensions: scalarModifierDimensions(sign), eventRange, coordinationMarker: marker,
     siteSource: valence.site.lookupRequest?.isProbe ? sourceRange(sign) : undefined, siteRange: valence.site.range,
+    detachedAmountSite: detachedAmountSiteRange(valence.site),
     codedSite: !!valence.site.coding?.code, independentSite: independentSite(valence.site) || undefined,
     clockRange, hasClock: !!head.schedule?.timeOfDay?.length, selectedCadenceRange: cadence,
     selectedPrnRange: valence.prn?.enabled && !valence.prn.conditional ? valence.prn.sourceRange : undefined,
@@ -26225,7 +26235,8 @@ function scalarRecipientReceiving(read: ScalarRecipientReceivingRead): ScalarRec
       Number(read.route) + ":" + weekdayPositionKey(read.position) + ":" +
       (read.eventRange?.start ?? "") + ":" + (read.eventRange?.end ?? "") + ":" +
       (read.siteRange?.start ?? "") + ":" + (read.siteRange?.end ?? "") + ":" + Number(!!read.codedSite) + ":" +
-      (read.independentSite ? "independent-site:" : "") + (read.siteSource?.start ?? "") + ":" + (read.siteSource?.end ?? "") + ":" +
+      (read.independentSite ? "independent-site:" : "") +
+      (read.detachedAmountSite ? "amount-site:" : "") + (read.siteSource?.start ?? "") + ":" + (read.siteSource?.end ?? "") + ":" +
       (read.clockRange?.start ?? "") + ":" + (read.clockRange?.end ?? "") + ":" +
       (read.selectedCadenceRange?.start ?? "") + ":" + (read.selectedCadenceRange?.end ?? "") + ":" +
       positionCadenceKey(positionCadenceSource(read)) +
@@ -26489,6 +26500,7 @@ function scalarAdministrationRead(context: HpsgClauseContext, sign: HpsgSign, gu
   const literalAmount = fixedScalarDose(dose);
   const read = scalarAdministrationReceiving(context, { kind: "scalar-administration", key: "", bound, incoming, outgoing, literalAmount,
     selectedSiteRange: bound ? selectedMeasuredSiteRange(sign) : undefined,
+    detachedAmountSite: !bound ? detachedAmountSiteRange(sign.synsem.valence.site) : undefined,
     lastDayStart: bound && sign.synsem.head.schedule?.dayOfWeek?.length && timing?.constraints?.length === 1
       ? timing.constraints[0].sourceRange.start : undefined,
     boundCadence: cadence, boundPrn: need ?? prn,
@@ -27492,6 +27504,8 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
         !(administration.dimensions & recipient.dimensions)) {
       return scalarAdministrationReceiving(context, { ...administration,
         codedSite: administration.codedSite || recipient.codedSite,
+        detachedAmountSite: !administration.codedSite && !administration.detachedAmountSite
+          ? recipient.detachedAmountSite : undefined,
         dimensions: administration.dimensions | recipient.dimensions,
         timed: administration.timed || recipient.timed,
         hasClock: administration.hasClock || !!recipient.hasClock }, start, end);
@@ -30768,10 +30782,17 @@ function selectedMeasuredMember(context: HpsgClauseContext, start: number, split
         read.guarded && !read.constraints.frontedCommand) return false;
   } else {
     // An independently timed Amount can await its Method on the original
-    // coordination. A Site requires its own recipient binding, which
-    // this scalar member cannot carry.
-    if (!read.timed || body.source.members !== 0 || !body.source.scopeOwner ||
-        (body.source.traits & SIGN_TRAIT_BITS.site)) return false;
+    // coordination. Preserve the original local anatomical daughter only
+    // when this same operand owns Amount, Site and Clock in authored order.
+    // The completed utterance, not this receipt, selects its Method.
+    if (!read.timed || body.source.members !== 0 || !body.source.scopeOwner) return false;
+    if (body.source.traits & SIGN_TRAIT_BITS.site) {
+      const site = read.detachedAmountSite, dose = read.doseRange, clock = read.clockRange;
+      const edge = marker.receiving?.marker.sourceRange;
+      if (!site || !dose || !clock || !edge || !read.unheadedUnitDose || read.guarded ||
+          read.incoming || read.outgoing || edge.end > dose.start || dose.end > site.start || site.end > clock.start)
+        return false;
+    }
   }
   // A measured right daughter alone is not evidence for two independently
   // administered choices. A procedure may select its own Amount as Theme

@@ -8749,6 +8749,35 @@ describe("selected alternatives retain common successor dependencies", () => {
       }
     }
   });
+  it("keeps separate closed choices and each selected successor across a full stop", () => {
+    const source = choice + successor +
+      ". Instill 4 drops left eye at 11:00 once or 5 drops left eye at 12:00 once, then 6 drops left eye at 13:00 once.";
+    const parsed = parsePublicSig(source);
+    expect(parsed.meta.leftoverText).toBeUndefined();
+    const views = [parsed.meta.canonical!.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext)),
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course)))];
+    for (const input of views) {
+      const rows = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(rows.map(row => [row.amounts?.[0]?.quantity?.value, row.target?.text])).toEqual([
+        [1, "right eye"], [2, "right eye"], [3, "right eye"], [4, "left eye"], [5, "left eye"], [6, "left eye"]
+      ]);
+      const first = [rows[0].choice!, rows[1].choice!], next = [rows[3].choice!, rows[4].choice!];
+      expect(first[0].groupId).not.toBe(next[0].groupId);
+      expect(rows[2].choice).toBeUndefined();
+      expect(rows[5].choice).toBeUndefined();
+      for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) {
+        const options = { ...query, alternativeChoices: {
+          [first[i].groupId]: first[i].branchId, [next[j].groupId]: next[j].branchId
+        } };
+        expect(nextDueDoses(input, { ...options, limit: 10 })).toEqual([
+          at(1, i ? "09:00" : "08:00"), at(1, "10:00"), at(1, j ? "12:00" : "11:00"), at(1, "13:00")
+        ]);
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: "d" }).totalUnits)
+          .toBe(14 + i + j);
+      }
+    }
+  });
   it("requires the measured meal choice in a parallel course", () => {
     const source = "1 tab po tid; take 1 hour before or 2 hours after meals for 1 day, then take 2 tablets orally at 10:00 once" + independent;
     const parsed = parsePublicSig(source), snapshot = JSON.stringify(parsed);

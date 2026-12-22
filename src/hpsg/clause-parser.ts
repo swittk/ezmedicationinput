@@ -132,7 +132,7 @@ import {
   selectedWithholdingDaughter, completeWithholdingCalendar, postposedLimitWeekday
 } from "./rules/condition-rules";
 import { actionValencesEndingAtHead, actionValencesEndingAtSource, framesStartingAt, prepareInstructionCandidates, terminalPreparedUse } from "./procedural-context";
-import { bareSiteLexicalRule, siteLexicalRule } from "./rules/site-rules";
+import { bareSiteLexicalRule, independentSite, siteLexicalRule } from "./rules/site-rules";
 import {
   connectorLexicalRule,
   configuredRouteCoveringSplit,
@@ -19067,9 +19067,121 @@ function groundedOtherwiseMedication(context: HpsgClauseContext, starts: Lexical
       ordinary.synsem.valence.instructionActions?.length !== 1) return;
   return foldGroundedSentencePrograms(context, earlier ? [selected, ordinary] : [ordinary, selected], [mark], true, terminal);
 }
+/** Fold independently closed programs of locally timed amounts. The
+ * original links, not the exterior delimiter, own the choice and Then. */
+function groundedClockedChoiceSuccessors(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  if (!context.clinicalCache.explicitPhaseSequence) return;
+  const exterior = authoredSentenceDelimiters(context, starts, true, true);
+  if (!exterior?.length) return;
+  const terminal = exterior[exterior.length - 1].span.end === context.limit ? exterior.pop() : undefined;
+  if (!exterior.length || exterior.some(mark => !terminalDelimiter(mark))) return;
+  const groups: HpsgSign[] = [];
+  let start = 0, choices = 0;
+  for (let i = 0; i <= exterior.length; i++) {
+    const end = exterior[i]?.span.start ?? terminal?.span.start ?? context.limit;
+    const local = clockedProgram(start, end);
+    if (!local || local.span.start !== start || local.span.end !== end ||
+        local.consumedTokenIndices.length !== end - start || local.warnings?.length ||
+        !groundedSentenceRegion(context, starts, start, end, true, true, true, true,
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+      { sign: local, receives: selectedLocalConnectives(local) })) return;
+    if (local.synsem.cont.utterance) choices++;
+    groups.push(local);
+    start = exterior[i]?.span.end ?? end;
+  }
+  if (!choices) return;
+  const combined = joinIndependentOperands(groups.slice(), (left, at, right) =>
+    joinMeasuredChoice(context, left, exterior[at - 1], right));
+  const root = combined && terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, combined, terminal) : combined;
+  if (!root || root.span.start || root.span.end !== context.limit || root.consumedTokenIndices.length !== context.limit ||
+      root.warnings?.length || !retainsGroundedPrograms(root, groups, exterior, true, terminal)) return;
+  const members = root.synsem.cont.utterance!.members;
+  let at = 0;
+  for (const group of groups) {
+    const local = group.synsem.cont.utterance;
+    if (!local) {
+      if (members[at++].choice) return;
+      continue;
+    }
+    const phaseOffset = members[at].phase - local.members[0].phase;
+    for (const member of local.members) {
+      const actual = members[at++];
+      if (actual.phase !== member.phase + phaseOffset || !equalStructuredValues(member.choice, actual.choice)) return;
+    }
+  }
+  return root;
+
+  function clockedProgram(from: number, end: number) {
+    let alternative: HpsgSign | undefined, then: HpsgSign | undefined;
+    for (let at = from; at < end; at++) for (const { sign } of starts[at] ?? []) {
+      if (sign?.type !== "connector-sign") continue;
+      const marker = sign.synsem.cont.coordinationMarker;
+      if (marker?.coordination === "disjunction" && !marker.implicit && !sign.synsem.cont.instructionRelationMarkers?.length) {
+        if (alternative || then) return;
+        alternative = sign;
+      } else {
+        const relation = sign.synsem.cont.instructionRelationMarkers;
+        if (relation?.length !== 1 || relation[0].kind !== AdviceRelation.Then || relation[0].implicit) return;
+        if (then ? then.span.end !== sign.span.end : !alternative) return;
+        then ??= sign;
+      }
+    }
+    if (!alternative || !then) return !alternative && !then ? clockedAmount(from, end, true, false) : undefined;
+    const operand = [clockedAmount(from, alternative.span.start, true, true),
+      clockedAmount(alternative.span.end, then.span.start, false, true),
+      clockedAmount(then.span.end, end, false, true)] as const;
+    if (!operand[0] || !operand[1] || !operand[2]) return;
+    const first = joinMeasuredChoice(context, operand[0], alternative, operand[1]);
+    const program = first && joinMeasuredChoice(context, first, then, operand[2]);
+    const u = program?.synsem.cont.utterance, edge = u?.links;
+    if (!program || !u || u.pending || u.adjuncts?.length || u.members.length !== 3 || edge?.length !== 2 ||
+        edge[0].kind !== "alternative" || edge[1].kind !== "sequence" || !edge[1].phaseBoundary ||
+        edge.some((link, i) => link.from !== i || link.to !== i + 1 ||
+          link.implicit || link.condition || link.cadenceDonor !== undefined) ||
+        !equalStructuredValues(edge[0].sourceRange, alternative.synsem.cont.coordinationMarker?.sourceRange) ||
+        !equalStructuredValues(edge[1].sourceRange, then.synsem.cont.instructionRelationMarkers![0].sourceRange) ||
+        !u.members[0].choice || u.members[0].choice.groupId !== u.members[1].choice?.groupId ||
+        u.members[0].choice.branchId === u.members[1].choice.branchId || u.members[2].choice) return;
+    for (let i = 0; i < 3; i++) {
+      const sign = operand[i]!, actual = u.members[i];
+      const s = sign.synsem, a = actual.synsem;
+      if (actual.sourceRange.start !== context.tokens[sign.span.start].sourceStart ||
+          actual.sourceRange.end !== context.tokens[sign.span.end - 1].sourceEnd ||
+          s.head.dose !== a.head.dose || !equalStructuredValues(s.head.schedule, a.head.schedule) ||
+          !equalStructuredValues(s.valence.site, a.valence.site) ||
+          s.head.method && s.head.method !== a.head.method) return;
+    }
+    return program;
+  }
+
+  function clockedAmount(from: number, end: number, headed: boolean, finiteCount: boolean) {
+    if (from >= end) return;
+    const method = sole(starts[from], s => s.type === "method-sign" && s.synsem.head.method?.headClass === "administration");
+    if (headed !== !!method) return;
+    const frame = method?.synsem.valence.instructionActions?.[0];
+    if (method && (!frame || frame.polarity || frame.modality || method.synsem.head.method?.doseReference)) return;
+    const amount = sole(starts[method?.span.end ?? from], s => s.type === "dose-sign" && !!s.synsem.head.dose?.unit &&
+      !s.synsem.head.dose.defaulted && !s.synsem.head.dose.unresolvedAmount && !s.synsem.head.dose.actionBinding?.preparation);
+    if (!amount) return;
+    const base = method && frame ? witnessedSentenceAmount(context, method, amount, selectedActionOrigin(frame), false) : amount;
+    const actual = base && completeLocalSchedule(context, starts, base, end, true);
+    const s = actual?.synsem, site = s?.valence.site, clock = s?.valence.temporal?.clocks;
+    if (!actual || !s || s.head.dose !== base?.synsem.head.dose || !site?.coding?.code ||
+        !independentSite(site) || site.restrictions?.length || site.destination || site.administrationOwner ||
+        s.cont.utterance || s.valence.prn || s.cont.condition ||
+        s.cont.guard || s.cont.clinicalAdjunct || s.nonlocal?.scopeRequirements?.length ||
+        s.head.schedule?.timeOfDay?.length !== 1 || clock?.length !== 1 ||
+        clock[0].relation || clock[0].selectedScope === "procedure" ||
+        finiteCount && s.head.schedule.count === undefined) return;
+    return actual;
+  }
+}
+
 function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const opposite = groundedOtherwiseMedication(context, starts);
   if (opposite) return opposite;
+  const clockedChoices = groundedClockedChoiceSuccessors(context, starts);
+  if (clockedChoices) return clockedChoices;
   const clockRestrictions = groundedClockRestrictions(context, starts);
   if (clockRestrictions) return clockRestrictions;
   const window = groundedStandingWindows(context, starts);
