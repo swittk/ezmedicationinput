@@ -1,4 +1,5 @@
 import { recordSoleOpaqueBoundary } from "./instruction-occurrences";
+import { observePositionedCourseInventory, positionedCourseDaughters } from "./positioned-course-receipt";
 import { targetSelectsClock } from "../timing-summary";
 import { isClockTimeArgument } from "../action-complements";
 import {
@@ -5715,6 +5716,53 @@ function restrictedMeasuredProgram(context: HpsgClauseContext, starts: LexicalBo
     }
   }
   return candidates.length === 1 ? candidates[0] : uniqueIndependentMaximum(candidates, local ? undefined : context.limit);
+}
+
+/** A completed scalar count cannot authorize a partial group. If a later
+ * phase is present, follow every source-disjoint registered measured member
+ * and its actual link to the outer boundary. A signed calendar must supply
+ * its own nominal and its own selected Day. This inventory does not choose
+ * a bracketing, issue a warning or exclude any competing ordinary reading. */
+function countedPositionBoundary(context: HpsgClauseContext, starts: LexicalBoundaries, at: number): boolean {
+  const last = sole(starts[context.limit - 1], terminalDelimiter), end = last?.span.start ?? context.limit;
+  if (at === end) return true;
+  const first = alignedSequenceLink(starts, at);
+  if (!first || first.synsem.cont.instructionRelationMarkers![0].implicit) return false;
+  const signed = sourceTerminalRestriction(context, starts, true);
+  const cut = signed?.cut ?? end;
+  const members = clinicalMemberInputs({ ...context, limit: cut }, starts);
+  let lastEnd = at;
+  for (const m of members) {
+    if (m.end <= at) continue;
+    const link = lastEnd === at ? first : m.marker;
+    if (!link || link.span.start !== lastEnd || link.span.end !== m.start || m.openSite ||
+        m.competing?.length || m.prohibition || m.antecedent || m.prn || m.eventGovernor ||
+        m.owner?.polarity || m.owner?.modality ||
+        lastEnd !== at && m.link !== "independent" && m.link !== "sequence") return false;
+    let local = m.start, measured = false, timed = false;
+    for (const item of m.daughters) {
+      if (item.span.start !== local || item.consumedTokenIndices.length !== item.span.end - local ||
+          item.warnings?.length || item.synsem.cont.guard || item.synsem.valence.prn) return false;
+      measured ||= item.type === "dose-sign" && !!item.synsem.head.dose?.unit &&
+        !item.synsem.head.dose.defaulted && !item.synsem.head.dose.unresolvedAmount;
+      timed ||= !!item.synsem.head.schedule?.timeOfDay?.length;
+      local = item.span.end;
+    }
+    if (local !== m.end || !measured || !timed) return false;
+    lastEnd = local;
+  }
+  if (lastEnd === at || lastEnd !== cut) return false;
+  if (!signed) return true;
+  const { after, boundary, rule: day, origin } = signed;
+  if (signed.end !== end || !day || !boundary || signed.guard) return false;
+  const head = sole(starts[after], s => s.type === "instruction-sign" && s.span.end === end &&
+    s.synsem.valence.instructionWithholding?.length === 1 &&
+    selectedActionOrigin(s.synsem.valence.instructionWithholding[0].frame) === origin && s.selectedScheduleDaughters?.length === 1);
+  const slot = head?.selectedScheduleDaughters?.[0].tokenIndices;
+  if (!head || !slot || head.consumedTokenIndices.length + slot.length !== end - after) return false;
+  const on = sole(starts[slot[0]], s => s.span.end === day.span.start && isCalendarGovernor(s.synsem.cont.eventSyntax));
+  const calendar = on && registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, on, day);
+  return !!calendar && equalStructuredValues(calendar.consumedTokenIndices, slot);
 }
 
 /** A named weekday exception can complete the existing measured program
@@ -30879,6 +30927,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     certifyAuthoredText(context, starts);
     observeOcclusiveSources(context, starts);
     observeDatedRecipientDaughters(context, starts);
+    observePositionedCourseInventory(context, starts, countedPositionBoundary);
   },
   nativeDependencyCut(context, grammar, starts) {
     if (canPlanNativeUnification(context.deps) && nativeProductions(grammar)) {
@@ -38229,6 +38278,8 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
       const dated = binding && datedRecipientDaughters.get(right);
       if (binding && dated && dated.amount === binding.argument && left.synsem.head.method?.headClass === "administration" &&
           !left.synsem.head.schedule && left.synsem.valence.site?.range === dated.site)
+        return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
+      if (positionedCourseDaughters(context, left, right))
         return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
       if (ownsAdjacentMeasuredNominal(left, right)) {
         const selected = registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
