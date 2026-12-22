@@ -61,11 +61,11 @@ import { admittedSelectedProcedure, recordSelectedProcedure, selectedLocalSite, 
 import { equalStructuredValues } from "../stable-structure";
 import { hasAdviceArgumentFacts } from "../advice";
 import { acceptsElidedRepeatDose, getMedicationInstructionAction, definitionCanRepresentPrimaryAdministration, medicationInstructionActionTypedWithholdingTarget } from "../instruction-action-terminology";
-import { repeatEventPosition, modalObjectRepeat, affirmativeSequenceRepeat, signedPostfixIndex, elapsedRepeatHead, directRepeatNominal, selectedRepeatObjectMeasure, timedNominalRepeat, proceduralRepeatObject, procedureOperand, measuredRepeatMethod, singleMeasuredEventDaughter, unownedRelativeClock, implicitCoordinationDelimiter, independentlyGuardedConjunct, markedRepeatIndication, selectedActivityCondition, unboundConjunctiveClockPositions, completeIndicationManner } from "./action-scope";
+import { reviewOnlyTimedMedication, repeatEventPosition, modalObjectRepeat, affirmativeSequenceRepeat, signedPostfixIndex, elapsedRepeatHead, directRepeatNominal, selectedRepeatObjectMeasure, timedNominalRepeat, proceduralRepeatObject, procedureOperand, measuredRepeatMethod, singleMeasuredEventDaughter, unownedRelativeClock, implicitCoordinationDelimiter, independentlyGuardedConjunct, markedRepeatIndication, selectedActivityCondition, unboundConjunctiveClockPositions, completeIndicationManner } from "./action-scope";
 import { visitConditionSyntax } from "./guard-support";
 import { hardConditionDelimiter } from "./condition-source";
 import { crossesPendingCalendar, hasDirectiveGovernor, hasOpenInstructionDirective, hasWithoutComplement } from "./action-directives";
-import { adviceNominalLexicalRule } from "./rules/advice-nominal-rules";
+import { adviceNominalLexicalRule, isInstructionSeparator } from "./rules/advice-nominal-rules";
 import { hasOpenInstructionRelation, measuredSequenceRelation } from "./instruction-relations";
 import { occurrenceCountLabels } from "../locale-realization";
 import { selectedActionDoseArgument } from "./action-binding";
@@ -22864,6 +22864,79 @@ function closedHandlingMethod(context: HpsgClauseContext, starts: LexicalBoundar
   return result;
 }
 
+/** An amount-free Object can select its own Clock or day part. Its
+ * procedural Method remains the head across the authored separators.
+ * Measure, recurrence, meal relations and free phase links keep their
+ * independent recipients. */
+function nominalTimeSequence(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const leaves: HpsgSign[] = [], owners: AdviceFrame[] = [], markers: HpsgSign[] = [];
+  const combine = (a: HpsgSign, b: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, a, b);
+  let at = 0, marker: HpsgSign | undefined;
+  while (at < context.limit) {
+    const head = sole(starts[at], sign => sign.type === "head-complement-phrase" &&
+      sign.synsem.head.method?.headClass === "procedure" && sign.synsem.valence.instructionActions?.length === 1);
+    const frame = head?.synsem.valence.instructionActions?.[0], object = frame?.args[0];
+    if (!head || !frame || head.synsem.head.dose || !object?.span || object.role !== AdviceArgumentRole.Object ||
+        object.relation || hasAdviceArgumentFacts(object) || frame.modality || frame.polarity ||
+        frame.force !== AdviceForce.Sequence || frame.predicate.semanticClass !== "administration" ||
+        object.span.end !== head.tokens[head.tokens.length - 1].sourceEnd ||
+        owners.length && frame.predicate.lemma !== owners[0].predicate.lemma) return;
+    const selected = reviewOnlyTimedMedication(frame);
+    if (selected ? frame.args.length !== 2 || selected.span?.end !== frame.span.end ||
+        selected.relation && selected.relation !== AdviceRelation.On && selected.relation !== AdviceRelation.In :
+        !marker || frame.args.length !== 1 || head.span.end === context.limit) return;
+    const time = selected && sole(starts[head.span.end], sign => {
+      const schedule = sign.synsem.head.schedule;
+      return sign.tokens[sign.tokens.length - 1].sourceEnd === frame.span.end && !!schedule &&
+        !schedule.period && (schedule.timeOfDay?.length === 1 || schedule.when?.length === 1);
+    });
+    if (selected && !time) return;
+
+    // A marked independent directive can already own a bare named Time
+    // or close against its final punctuation. Otherwise attach the actual
+    // Time to the marked Object, preserving the independent advice reading.
+    const terminal = time && time.span.end + 1 === context.limit && sole(starts[time.span.end], terminalDelimiter);
+    const whole = marker && (!time || terminal || selected?.conceptId && !selected.relation);
+    const advice = marker && sole(starts[at], sign => sign.type === "instruction-sign" &&
+      sign.span.end === (whole && time ? time.span.end : head.span.end) &&
+      sign.synsem.valence.instructionActions?.[0] === frame && sign.synsem.valence.instructions?.[0]?.attachment === "independent");
+    if (whole && !advice) return;
+    const operand = advice ?? head;
+    const recipient = terminal ? combine(operand, terminal) : operand;
+    const marked = recipient && marker ? combine(marker, recipient) : recipient;
+    const local = marked && time && !whole ? combine(marked, time) : marked;
+    if (!local || local.span.end <= at || local.warnings?.length || local.synsem.head.dose ||
+        !selectedDirectiveClosure(local).closed) return;
+    const owner = local.synsem.valence.instructionActions?.[0];
+    if (!owner || !selectedActionDescendsFrom(owner, frame) || owner.args.length !== frame.args.length ||
+        owner.args[0] !== object || selected && (!equalStructuredValues(owner.args[1].span, selected.span) ||
+          owner.args[1].normalized !== selected.normalized)) return;
+    leaves.push(local);
+    owners.push(owner);
+    at = local.span.end;
+    if (at === context.limit) break;
+    if (!isInstructionSeparator(context, at)) return;
+    marker = sole(starts[at], sign => sign.type === "connector-sign" && !sign.synsem.cont.coordinationMarker &&
+      sign.synsem.cont.instructionRelationMarkers?.length === 1 && sign.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then);
+    if (!marker || marker.span.end >= context.limit) return;
+    markers.push(marker);
+    at = marker.span.end;
+  }
+  if (leaves.length < 2) return;
+  const root = joinIndependentOperands(leaves, (left, _index, right) => combine(left, right));
+  const actions = root?.synsem.valence.instructionActions, links = root?.synsem.cont.instructionRelations;
+  if (!root || root.span.end !== context.limit || root.consumedTokenIndices.length !== context.limit ||
+      root.warnings?.length || root.synsem.cont.utterance || root.synsem.head.dose || root.synsem.valence.prn ||
+      root.synsem.head.schedule && root.synsem.head.schedule.attachmentClass !== "procedure" ||
+      actions?.length !== owners.length || links?.length !== markers.length || !selectedDirectiveClosure(root).closed) return;
+  for (let i = 0; i < owners.length; i++) {
+    if (!selectedActionDescendsFrom(actions[i], owners[i]) || !equalStructuredValues(actions[i].args, owners[i].args)) return;
+    if (i && (links[i - 1].from.action !== actions[i - 1] || links[i - 1].to.action !== actions[i] ||
+        links[i - 1].sourceRange !== markers[i - 1].synsem.cont.instructionRelationMarkers![0].sourceRange)) return;
+  }
+  return root;
+}
+
 /** A selected finite, unmeasured, original Object and its own Time. A
  * preliminary lexical head can name the same frame without filling it. */
 function selectedTimedDirective(sign: HpsgSign, context: HpsgClauseContext) {
@@ -29515,6 +29588,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (disposition) offer(disposition);
       const preparation = measuredProcedureProgram(context, starts);
       if (preparation) offer(preparation);
+      const timedObjects = nominalTimeSequence(context, starts);
+      if (timedObjects) return timedObjects;
       offerClosedProcedureSequence(context, starts, offer);
       const scopedProcedures = offerScopedTimedSequence(context, starts, offer);
       if (scopedProcedures) return scopedProcedures;
