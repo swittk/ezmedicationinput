@@ -86,3 +86,52 @@ it("executes either actually positioned breakfast displacement only after select
     }
   }
 });
+
+const unpositioned = "Take 2 capsules " + phrase;
+it.each([
+  ["Take 1 tablet daily; " + unpositioned, "09:00"],
+  [unpositioned + ". Take 1 tablet daily", "09:00"],
+  ["Take 1 tablet at 12:00; " + unpositioned, "12:00"],
+  [unpositioned + ". Take 1 tablet at 12:00", "12:00"],
+  ["กิน 1 เม็ด วันละครั้ง; " + unpositioned, "09:00"],
+  [unpositioned + ". กิน 1 เม็ด วันละครั้ง", "09:00"]
+])("keeps a separately measured capsule on its own unpositioned timing: %s", (text, when) => {
+  for (const dosage of four(text)) {
+    const rows = members(dosage);
+    expect(rows).toHaveLength(2);
+    const caps = rows.find(row => row.amounts?.[0]?.quantity?.unit === "cap");
+    const tabs = rows.find(row => row.amounts?.[0]?.quantity?.unit === "tab");
+    expect(caps?.amounts).toMatchObject([{ quantity: { value: 2, unit: "cap" } }]);
+    expect(caps?.additionalInstructions?.some(a => a.text === phrase)).toBe(true);
+    expect(caps?.schedule).toBeUndefined();
+    expect(caps?.provisionalSchedule).toBeUndefined();
+    expect(tabs?.amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+    expect(tabs?.additionalInstructions?.some(a => a.text === phrase) ?? false).toBe(false);
+    expect(importCanonicalCourse(dosage).instruction).toBe(text);
+    const due = nextDueDosesDetailed(dosage, q);
+    expect(due.map(d => [d.time, d.administration.amounts?.[0]?.quantity?.value, d.administration.amounts?.[0]?.quantity?.unit])).toEqual([
+      ["2027-01-01T" + when + ":00+00:00", 1, "tab"], ["2027-01-02T" + when + ":00+00:00", 1, "tab"]]);
+    expect(() => calculateTotalUnits({ dosage, ...q })).toThrow(expect.objectContaining({ code: "timing-required" }));
+  }
+});
+
+it("keeps two independently stated executable orders around a reviewed measured capsule", () => {
+  for (const dosage of four("Take 1 tablet daily. " + unpositioned + ". Take 3 capsules at 15:00")) {
+    const rows = members(dosage);
+    expect(rows).toHaveLength(3);
+    const due = nextDueDosesDetailed(dosage, { ...q, limit: 4 });
+    expect(due.map(d => [d.time.slice(11, 16), d.administration.amounts?.[0]?.quantity?.value])).toEqual([
+      ["09:00", 1], ["15:00", 3], ["09:00", 1], ["15:00", 3]]);
+    expect(() => calculateTotalUnits({ dosage, ...q })).toThrow(expect.objectContaining({ code: "timing-required" }));
+  }
+});
+
+it("does not promote a withheld quantity into a separately executable capsule", () => {
+  for (const dosage of four("Take 1 tablet daily; do not take 2 capsules " + phrase)) {
+    const due = nextDueDosesDetailed(dosage, q);
+    expect(due.map(d => [d.administration.amounts?.[0]?.quantity?.value, d.administration.amounts?.[0]?.quantity?.unit]))
+      .toEqual([[1, "tab"], [1, "tab"]]);
+    expect(calculateTotalUnits({ dosage, ...q })).toMatchObject({ totalUnits: 2, unit: "tab" });
+    expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase()).toContain("do not take 2 capsules");
+  }
+});

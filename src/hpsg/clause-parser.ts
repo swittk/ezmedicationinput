@@ -16538,11 +16538,22 @@ function groundedSentenceBoundaries(
   observeOperand?: (actual: HpsgSign, ownedLocalScope?: true) => void
 ): readonly HpsgSign[] | undefined {
   const { limit } = context;
+  // The same complete Event operand can witness a hard edge and then be
+  // received by that edge. Do not realize its actual daughters twice.
+  let governed: Map<number, HpsgSign> | undefined;
+  function selectedMealAt(start: number, end?: number) {
+    const earlier = governed?.get(start);
+    if (earlier) return end === undefined || earlier.span.end === end ? earlier : undefined;
+    const selected = measuredSharedGovernedMeal(context, starts, start, end);
+    if (selected) (governed ??= new Map()).set(start, selected);
+    return selected;
+  }
   const marks = selectedMarks ?? authoredSentenceDelimiters(context, starts, false, requireIndependentSupport,
     false, undefined, undefined, observeOperand && !retainPhaseDependencies ? (start, at) =>
       !!frontedRateEvent(context, starts, start, at) || !!frontedRateEvent(context, starts, at + 1) ||
       !!measuredRuntimeMember(context, starts, start, at) || !!measuredRuntimeMember(context, starts, at + 1, limit) ||
-      !!measuredRecommendationMember(context, starts, start, at) || !!measuredRecommendationMember(context, starts, at + 1, limit) : undefined);
+      !!measuredRecommendationMember(context, starts, start, at) || !!measuredRecommendationMember(context, starts, at + 1, limit) ||
+      !!selectedMealAt(start, at) || !!selectedMealAt(at + 1) : undefined);
   if (!marks) return;
   let runtimeScopes: Map<number, HpsgSign> | undefined;
   if (observeOperand && marks.length && !retainPhaseDependencies) {
@@ -16590,7 +16601,7 @@ function groundedSentenceBoundaries(
       }
       const advice = groundedResultActivityProgram(context, starts, start, end) ?? measuredRecommendationMember(context, starts, start, end) ??
         closedMeasuredDirectionalEvent(context, starts, start, end) ??
-        measuredReviewedMealCadence(context, starts, start, end) ?? runtimeScopes?.get(start) ??
+        measuredReviewedMealCadence(context, starts, start, end) ?? selectedMealAt(start, end) ?? runtimeScopes?.get(start) ??
         (runtimeScopes && measuredRuntimeMember(context, starts, start, end, true));
       if (advice) {
         const closed = durationBoundRateOwner(advice) ? independentRuntimeReading(advice) : advice;
@@ -19612,6 +19623,37 @@ function selectedSharedGovernedMeal(context: HpsgClauseContext, starts: LexicalB
       first?.kind === "measure" && second?.kind === "measure" && target?.kind === "nominal" &&
       selected.daughters[0].quantity === first.quantity && selected.daughters[1].quantity === second.quantity &&
       selected.daughters.every(d => selectedEventNominalOrigin(d.nominal) === selectedEventNominalOrigin(target.nominal))) return product;
+}
+
+/** A separately measured Action can close over the same original Event
+ * without borrowing an earlier cadence. Give the sentence boundary that
+ * complete operand, not an unrelated Schedule with the same source span. */
+function measuredSharedGovernedMeal(context: HpsgClauseContext, starts: LexicalBoundaries,
+  start: number, end?: number): HpsgSign | undefined {
+  const method = sole(starts[start], s => s.type === "method-sign" &&
+    s.synsem.head.method?.headClass === "administration" && !s.synsem.head.method.doseReference &&
+    s.synsem.valence.instructionActions?.length === 1);
+  const owner = method?.synsem.valence.instructionActions?.[0];
+  if (!method || !owner || owner.polarity || owner.modality) return;
+  const amount = selectedMeasure(starts, start, owner);
+  const event = amount && selectedSharedGovernedMeal(context, starts, amount.span.end);
+  if (!amount || !event || end !== undefined && event.span.end !== end ||
+      end === undefined && event.span.end < context.limit && !sole(starts[event.span.end], terminalDelimiter)) return;
+  const base = witnessedSentenceAmount(context, method, amount, selectedActionOrigin(owner), false);
+  const binding = base?.synsem.head.dose?.actionBinding;
+  if (!base || !binding || binding.administration || binding.preparation) return;
+  const result = registeredNativeDaughter(UNIFY_ADJACENT, context, base, event);
+  const source = directUnownedEventSelection(event), selections = result?.synsem.cont.eventSelections;
+  const actions = result?.synsem.valence.instructionActions;
+  if (result && source && selections?.length === 1 && actions?.length === 1 &&
+      result.span.start === start && result.span.end === event.span.end &&
+      result.consumedTokenIndices.length === event.span.end - start && !result.warnings?.length &&
+      result.synsem.head.dose?.actionBinding?.argument === binding.argument && !result.synsem.head.schedule &&
+      !result.synsem.valence.prn && !result.synsem.cont.utterance &&
+      selectedActionOrigin(actions[0]) === selectedActionOrigin(owner) && selections[0].owner === actions[0] &&
+      selections[0].source === source.source && selections[0].daughters === source.daughters &&
+      selections[0].representation === "instruction" && !selections[0].timing &&
+      selectedDirectiveClosure(result).closed) return result;
 }
 
 /** A repeated Method can complete an unpositioned measured program through
