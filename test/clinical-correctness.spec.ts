@@ -8095,13 +8095,91 @@ describe("typed procedural quantities beside medication events", () => {
   });
 
   it("retains a standalone timed cleansing instruction and its own cadence", () => {
-    const parsed = parseBatch("Wash hands for 20 seconds BID");
-    for (const input of forms(parsed)) {
-      const row = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0];
-      expect(row.method?.text?.toLowerCase()).toBe("wash");
-      expect(row.site?.coding?.[0]?.code).toBe("85562004");
-      expect(row.doseAndRate?.[0]?.doseQuantity).toBeUndefined();
-      expect(row.timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+    const fixtures = [
+      { locale: "en", source: "Wash hands for 20 seconds BID", cadence: "BID" },
+      { locale: "th", source: "ล้างมือ 20 วินาที วันละ 2 ครั้ง.", cadence: "วันละ 2 ครั้ง" },
+      { locale: "en", source: "Wash hands for 20 seconds BID. Take 1 tablet at noon.", cadence: "BID", medication: true },
+      { locale: "th", source: "ล้างมือ 20 วินาที วันละ 2 ครั้ง. กิน 1 เม็ด ตอนเที่ยง.",
+        cadence: "วันละ 2 ครั้ง", medication: true },
+      { locale: "en", source: "Take 1 tablet at noon. Wash hands for 20 seconds BID.", cadence: "BID", medication: true },
+      { locale: "th", source: "กิน 1 เม็ด ตอนเที่ยง. ล้างมือ 20 วินาที วันละ 2 ครั้ง.",
+        cadence: "วันละ 2 ครั้ง", medication: true },
+      { locale: "en", source: "Wash hands for 20 seconds BID, then take 1 tablet at noon.",
+        cadence: "BID", medication: true, then: ", then" },
+      { locale: "th", source: "ล้างมือ 20 วินาที วันละ 2 ครั้ง แล้วกิน 1 เม็ด ตอนเที่ยง.",
+        cadence: "วันละ 2 ครั้ง", medication: true, then: "แล้ว" }
+    ] as const;
+    const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+    const query = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC",
+      limit: 32, frequencyDefaults, eventClock: { NOON: "12:00" } };
+    const noon = [4, 5, 6, 7, 8, 9, 10].map(day =>
+      "2027-01-" + (day < 10 ? "0" : "") + day + "T12:00:00+00:00");
+    for (const fixture of fixtures) {
+      const { locale, source, cadence } = fixture;
+      const shouldDose = "medication" in fixture;
+      const parsed = parseBatch(source, { locale });
+      expect(parsed.meta.leftoverText, source).toBeFalsy();
+      const r6 = fresh(parsed.fhirNext);
+      for (const input of [fresh(parsed.meta.canonical.course!), fresh(parsed.fhir), r6, fresh(toFhirR5Dosages(r6))]) {
+        const course = importCanonicalCourse(input);
+        type Administration = (typeof course.stages)[number]["administrations"][number];
+        const rows = course.stages.reduce<Administration[]>((all, stage) => {
+          all.push(...stage.administrations);
+          return all;
+        }, []);
+        expect(course.instruction).toBe(source);
+        const display = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        expect(display).toMatch(locale === "th" ? /wash.*\bhands?\b/iu : /wash.*\bhands\b/iu);
+        expect(display).not.toMatch(/use the medication twice daily/iu);
+        type WashAction = NonNullable<NonNullable<Administration["syntax"]>["instructionGraph"]>["actions"][number];
+        const authoredWashes: { member: Administration; action: WashAction; index: number }[] = [];
+        for (const member of rows) {
+          const actions = member.syntax?.instructionGraph?.actions ?? [];
+          for (let index = 0; index < actions.length; index++) {
+            const action = actions[index];
+            if (action.predicate.lemma === "wash") authoredWashes.push({ member, action, index });
+          }
+        }
+        expect(authoredWashes).toHaveLength(1);
+        const [{ member, action, index }] = authoredWashes;
+        expect(action.args).toContainEqual(expect.objectContaining({
+          role: AdviceArgumentRole.Site, coding: expect.objectContaining({ code: "85562004" })
+        }));
+        expect(action.args).toContainEqual(expect.objectContaining({
+          role: AdviceArgumentRole.Duration, quantity: { value: 20, unit: "s" }
+        }));
+        const frequency = action.args.find(arg => arg.role === AdviceArgumentRole.Time && arg.normalized === "BID");
+        expect(frequency?.span && source.slice(frequency.span.start, frequency.span.end)).toBe(cadence);
+        expect(action.args.some(arg => arg.role === AdviceArgumentRole.Amount)).toBe(false);
+        if ("then" in fixture) {
+          const link = member.syntax?.instructionGraph?.relations?.find(rel =>
+            rel.kind === AdviceRelation.Then && rel.toActionIndex === index && rel.administrationTarget);
+          expect(link?.span && source.slice(link.span.start, link.span.end)).toBe(fixture.then);
+        }
+        const medicines = rows.filter(row => row.amounts?.length);
+        const quantities = [];
+        for (const medicine of medicines) for (const amount of medicine.amounts ?? []) quantities.push(amount.quantity);
+        expect(quantities).toEqual(shouldDose ? [expect.objectContaining({ value: 1, unit: "tab" })] : []);
+        for (const medication of medicines) {
+          expect(medication.schedule?.recurrence?.anchors).toEqual(["NOON"]);
+          expect(medication.schedule?.recurrence?.frequency).not.toBe(2);
+          expect(medication.asNeeded ?? false).toBe(false);
+        }
+        const due = nextDueDosesDetailed(input, query)
+          .filter(dose => dose.time < "2027-01-11" && dose.administration.amounts?.length);
+        expect(due.map(dose => dose.time)).toEqual(shouldDose ? noon : []);
+        if (shouldDose) {
+          expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
+            .toMatchObject({ totalUnits: 7, unit: "tab" });
+        } else {
+          let supply;
+          try { supply = calculateTotalUnits({ ...query, dosage: input, durationValue: 7, durationUnit: FhirPeriodUnit.Day }); }
+          catch (error) {
+            expect(error).toMatchObject({ code: expect.stringMatching(/^(?:missing-dose|timing-required)$/) });
+          }
+          if (supply !== undefined) expect(supply.totalUnits).toBe(0);
+        }
+      }
     }
   });
 
