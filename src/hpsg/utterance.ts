@@ -9036,6 +9036,19 @@ function timedMeasuredSite(sign: HpsgSign, amount: TextRange): boolean {
     head.schedule!.sourceRanges!.every(r => r.start >= amount.end && r.start >= site.end);
 }
 
+/** The original measured receiver has a complete own Site and local
+ * Activity. This admits an adjacent member, not an executable clock. */
+export function selectedMeasuredActivitySite(sign: HpsgSign): HpsgEventSelection | undefined {
+  const { head, valence, cont } = sign.synsem, amount = doseSource(sign);
+  const events = cont.eventSelections, event = events?.length === 1 ? events[0] : undefined;
+  if (!amount || !event || event.kind !== "complement" || event.initialActivity || event.condition ||
+      event.representation !== "schedule" || !event.timing?.schedule.activityTiming?.length ||
+      event.source.end !== sourceRange(sign).end ||
+      event.owner !== valence.instructionActions?.[0] || head.dose?.actionBinding?.argument.span !== amount ||
+      !timedMeasuredSite(sign, amount)) return;
+  return event;
+}
+
 /** A Site and its independently signed cadence precede a different
  * Method with its own measured Amount and Time. Neither schedule
  * supplies a missing argument of its neighbor. */
@@ -27584,8 +27597,7 @@ function scalarAdministrationRead(context: HpsgClauseContext, sign: HpsgSign, gu
     ownedEventRange: event && event.representation === "schedule" && !eventChoiceRange
       ? event.source : boundAnchor ?? selectedScalarEventRange(sign.synsem),
     activityRange: bound ? scalarActivityTime(sign.synsem)?.source ??
-      (event && amount && event.representation === "schedule" && event.timing?.schedule.activityTiming?.length &&
-        timedMeasuredSite(sign, amount) ? event.source : undefined) : undefined,
+      selectedMeasuredActivitySite(sign)?.source : undefined,
     authoredTimeRange: bound ? scalarAuthoredEventTime(sign.synsem)?.source : undefined, openDirectiveEnd,
     hasEventSelection: bound ? !!events?.length : undefined,
     directiveClosed: directive?.closed,

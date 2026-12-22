@@ -170,7 +170,7 @@ import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/a
 import { retainsPlacedUtteranceLink, eventCalendarTargetMatches, indexedAdministrationPair, independentlyPositionedMeasuredPair, continuedMeasureSource, localWeekdayReference, displacedEventConflict, closedPositionNeeds,
   completeLocalUtterance, indicatedAdministrationHead, indicatedLimit, postposedLimitObservation, closedScopedInstruction, terminalInstructionBody, independentInstructionOperand, regimenAdjustmentObservation, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner, refinesClosedScheduleEvidence,
   independentInstructionHead, independentWarningAdvice, ownedPreparationClock, sourceClosedProcedure, independentWarnings, independentWarningRecipient, selectedTimeDaughter, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
-  sharedRecipientPosition, coordinatedPreparation, governedMannerOccurrence, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardReadings, guardedMemberDomains, admittedMeasuredMembers, measuredCounselContext, scalarEventAt, crossesProcedureIndication, retainedLocalProcedureIndication, markedAdjunctRule, completeResultActivityAdvice, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
+  selectedMeasuredActivitySite, sharedRecipientPosition, coordinatedPreparation, governedMannerOccurrence, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardReadings, guardedMemberDomains, admittedMeasuredMembers, measuredCounselContext, scalarEventAt, crossesProcedureIndication, retainedLocalProcedureIndication, markedAdjunctRule, completeResultActivityAdvice, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
   beginsIndependentDirective, beginsMeasuredConjunct, closedSignedSentenceMember, frontedWarningRecipient, groundedSignedSentences, localTerminalAlternative, signedSentenceQualifier, certifyAuthoredText, postposedAuthoredText, separatedInstructionText, authoredTextEndingAt, authoredTextAfterScopeEndingAt, implicitSequenceDelimiter,
   selectedDetachedCourse, selectedCourseEventDaughters, markedCourseEventOperand, selectedCourseConditionDaughters, positionedCourseOperand, coursePositionOwner, scopedAdviceAttachment,
   separateProcedureRoutes, selectedActivityChoice, scopedMeasuredAdviceSource, countedAdministrationSource, durationBoundRateOwner, compareCountedWarningAmount, retainsScopedAdviceAttachment, selectedDirectionalWithholdingAdvice,
@@ -9637,7 +9637,68 @@ function selectedTopicalPositions(context: HpsgClauseContext, starts: LexicalBou
   return measuredApplicationPositions(context, starts, head, amount, selectedActionOrigin(action), transferEnd, true);
 }
 
+/** Use the same registered local Activity receipt before folding a
+ * whole adjacent run. Every unmarked exterior is selected by Utterance;
+ * no lexical separator is created for it. */
+function selectedAdjacentActivityPositions(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const limit = context.limit, terminal = sole(starts[limit - 1], terminalDelimiter);
+  const stop = terminal?.span.start ?? limit;
+  const members: HpsgSign[] = [];
+  const join = orderedRightOperands(UNIFY_ADJACENT, context, "port").combine;
+  for (let start = 0; start < stop;) {
+    const local: { selected?: RegisteredLocalProduct } = {};
+    const remember = (base: HpsgSign) => {
+      for (const { sign: operand } of starts[base.span.end] ?? []) {
+        if (!operand || operand.span.end > stop || !operand.synsem.cont.eventSelections?.length) continue;
+        const candidate = registeredLocalProduct(UNIFY_ADJACENT, context, base, operand), next = candidate?.result;
+        if (!candidate || !next || !selectedDirectiveClosure(next).closed) continue;
+        const original = directUnownedEventDaughter(operand), actual = selectedMeasuredActivitySite(next);
+        // A genuinely different complete Event stays an ordinary rival,
+        // even if the other local reading can form a complete adjacent run.
+        if (!original || !actual || actual.source !== original.event.source ||
+            next.synsem.head.dose?.actionBinding?.argument !== base.synsem.head.dose?.actionBinding?.argument ||
+            next.synsem.cont.utterance || next.synsem.valence.prn ||
+            next.synsem.cont.guard || next.synsem.cont.clinicalAdjunct) return false;
+        if (local.selected && (!equalSynsemMeaning(local.selected.result.synsem, next.synsem) ||
+            next.span.end !== local.selected.result.span.end)) return false;
+        if (!local.selected || local.selected.result.score < next.score) local.selected = candidate;
+      }
+      return true;
+    };
+    const head = sole(starts[start], sign => sign.type === "method-sign");
+    if (!head || head.synsem.head.method?.headClass !== "administration" ||
+        head.synsem.valence.instructionActions?.length !== 1) return;
+    const frame = head.synsem.valence.instructionActions[0], amount = frame.args.find(a => a.role === AdviceArgumentRole.Amount);
+    const site = frame.args.find(a => a.role === AdviceArgumentRole.Site);
+    if (frame.args.length !== 2 || frame.polarity || frame.modality || !amount?.quantity || !amount.span || !site?.span) return;
+    const through = exactSourceTokenIndex(context.tokens, "ends", frame.span.end) + 1;
+    if (through <= head.span.end || through >= stop ||
+        !starts[through]?.some(({ sign }) => sign && sign.span.end <= stop && directUnownedEventDaughter(sign))) return;
+    // Both original Site/Amount orders share this same local constructor.
+    for (const { sign: first } of starts[head.span.end] ?? []) {
+      if (!first || first.span.end >= through || !(first.synsem.head.dose || first.synsem.valence.site)) continue;
+      const partial = join(head, first);
+      if (!partial) continue;
+      for (const { sign: last } of starts[partial.span.end] ?? []) {
+        if (!last || last.span.end !== through || !(last.synsem.head.dose || last.synsem.valence.site)) continue;
+        const base = join(partial, last);
+        const binding = base?.synsem.head.dose?.actionBinding;
+        if (base && binding?.argument === amount && base.synsem.valence.site?.actionOwner &&
+            selectedActionDescendsFrom(binding.administration ?? binding.frame, frame) &&
+            !remember(base)) return;
+      }
+    }
+    if (!local.selected) return;
+    members.push(local.selected.result);
+    start = local.selected.result.span.end;
+  }
+  if (members.length < 2) return;
+  return foldGroundedSentencePrograms(context, members, [], true, terminal, "juxtaposed");
+}
+
 function selectedTopicalPositionProduct(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const adjacent = selectedAdjacentActivityPositions(context, starts);
+  if (adjacent) return adjacent;
   const head = sole(starts[0], sign => sign.type === "method-sign" && !!sign.synsem.head.method?.applicationVerb);
   if (head) {
     const amount = sole(starts[head.span.end], sign => sign.type === "dose-sign" &&
@@ -19687,14 +19748,16 @@ function groundedHeadedTimePrograms(context: HpsgClauseContext, starts: LexicalB
  * provide real registered operands. Finish their exterior through the
  * same rule and source receipt. */
 function foldGroundedSentencePrograms(context: HpsgClauseContext, members: HpsgSign[],
-  boundaries: HpsgSign[], equivalent: boolean, terminal?: HpsgSign): HpsgSign | undefined {
+  boundaries: HpsgSign[], equivalent: boolean, terminal?: HpsgSign,
+  exterior: "independent" | "juxtaposed" = "independent"): HpsgSign | undefined {
   let root = joinIndependentOperands(members.slice(), (left, index, right) => {
-    const marked = registeredNativeDaughter(UTTERANCE_RULE, context, boundaries[index - 1], right);
+    const marked = exterior === "juxtaposed" ? right :
+      registeredNativeDaughter(UTTERANCE_RULE, context, boundaries[index - 1], right);
     return marked && registeredNativeDaughter(UTTERANCE_RULE, context, left, marked);
   });
   if (terminal && root) root = registeredNativeDaughter(UTTERANCE_RULE, context, root, terminal);
   if (!root || root.span.start || root.span.end !== context.limit || root.consumedTokenIndices.length !== context.limit ||
-      !retainsGroundedPrograms(root, members, boundaries, equivalent, terminal)) return;
+      !retainsGroundedPrograms(root, members, boundaries, equivalent, terminal, exterior)) return;
   return root;
 }
 
@@ -19705,18 +19768,24 @@ function foldGroundedSentencePrograms(context: HpsgClauseContext, members: HpsgS
  * this receipt, rather than separately deriving recipient count/scope. */
 function retainsGroundedPrograms(root: HpsgSign, groups: readonly HpsgSign[], markers: readonly HpsgSign[],
   equivalent: boolean, terminal?: HpsgSign,
-  exterior: "independent" | "coordination" | "sequence" = "independent"): boolean {
-  const originalLinkOrder = exterior === "sequence";
+  exterior: "independent" | "coordination" | "sequence" | "juxtaposed" = "independent"): boolean {
+  const originalLinkOrder = exterior === "sequence", directlyAdjacent = exterior === "juxtaposed";
   const program = root.synsem.cont.utterance;
   if (!program) return groups.length === 1 && root === groups[0];
-  if (program.pending || markers.length + 1 !== groups.length ||
+  if (program.pending || (directlyAdjacent ? markers.length !== 0 : markers.length + 1 !== groups.length) ||
       !originalLinkOrder && program.links.length !== program.members.length - 1) return false;
   let at = 0, scopes = 0, edgeAt = 0;
   for (let groupIndex = 0; groupIndex < groups.length; groupIndex++) {
     const group = groups[groupIndex], local = group.synsem.cont.utterance;
     const width = local?.members.length ?? 1;
     if (!width || local && (local.pending || !originalLinkOrder && local.links.length !== width - 1)) return false;
-    if (groupIndex) {
+    if (groupIndex && directlyAdjacent) {
+      const left = groups[groupIndex - 1], link = program.links[at - 1];
+      if (left.span.end !== group.span.start || link?.kind !== "coordination" || !link.implicit ||
+          link.phaseBoundary || link.condition || link.recipientDomain || link.from !== at - 1 || link.to !== at ||
+          link.sourceRange.start !== left.tokens[left.tokens.length - 1].sourceEnd ||
+          link.sourceRange.end !== group.tokens[0].sourceStart) return false;
+    } else if (groupIndex) {
       const marker = markers[groupIndex - 1], link = program.links[originalLinkOrder ? edgeAt : at - 1];
       if (originalLinkOrder) edgeAt++;
       const selected = exterior !== "coordination" ? marker.synsem.cont.instructionRelationMarkers?.[0]?.sourceRange :
@@ -19748,8 +19817,9 @@ function retainsGroundedPrograms(root: HpsgSign, groups: readonly HpsgSign[], ma
       const start = original?.sourceRange.start ?? group.tokens[0].sourceStart;
       const end = final ? final.tokens[final.tokens.length - 1].sourceEnd :
         original?.sourceRange.end ?? group.tokens[group.tokens.length - 1].sourceEnd;
-      if (!member || originalLinkOrder && (original ? member.authored !== original.authored || member.phase !== original.phase :
-          member.authored === false) || member.sourceRange.start !== start || member.sourceRange.end !== end ||
+      if (!member || directlyAdjacent && (member.authored === false || member.phase !== 0 || member.allowance || member.daughters) ||
+          originalLinkOrder && (original ? member.authored !== original.authored || member.phase !== original.phase :
+            member.authored === false) || member.sourceRange.start !== start || member.sourceRange.end !== end ||
           !equalStructuredValues(member.choice, original?.choice)) return false;
       if (member.synsem !== source) {
         if ((!equivalent && !final) ||
