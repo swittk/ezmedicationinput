@@ -14,7 +14,7 @@ import {
   toFhirR5Dosages
 } from "../src";
 import { parseSig } from "./helpers/r5-parser";
-import { AdviceArgumentRole, RouteCode, type FhirR6DosageInstruction, type ParseOptions } from "../src/types";
+import { AdviceArgumentRole, FhirPeriodUnit, RouteCode, type FhirR6DosageInstruction, type ParseOptions } from "../src/types";
 
 describe("exact instants and measured external activities", () => {
   it.each([false, true])("retains the complete instants alongside a possible date-only event: %s", partial => {
@@ -1234,31 +1234,44 @@ describe("complete qualified MealState timing ownership", () => {
     { phrase: "30 minutes before a light meal", frequency: 1, cadence: "daily" },
     { phrase: "30 minutes after a light meal", frequency: 2, cadence: "BID" },
     { phrase: "30 minutes before the clinic meal", frequency: 1, cadence: "daily", options },
-    { phrase: "within 1-2 hours after a light meal", frequency: 2, cadence: "BID" }
+    { phrase: "within 1-2 hours after a light meal", frequency: 2, cadence: "BID", reviewOnly: true }
   ])("retains a qualified meal offset without turning it into treatment duration: $phrase", fixture => {
     const source = "Take 1 tablet " + fixture.phrase + " with water " + fixture.cadence;
     const parsed = parsePublicSig(source, fixture.options), original = JSON.stringify(parsed);
-    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
-      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+    const r6 = structuredClone(parsed.fhirNext);
+    const forms = [parsed.meta.canonical.course!, structuredClone(parsed.fhir), r6];
+    if (fixture.reviewOnly) forms.push(structuredClone(toFhirR5Dosages(r6)));
+    for (const input of forms) {
       const saved = JSON.stringify(input), course = importCanonicalCourse(input);
       expect(course.stages.flatMap(stage => stage.administrations)).toHaveLength(1);
       const member = course.stages[0].administrations[0], row = projectCanonicalCourse(course).fhir[0];
       expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
       expect(row.timing?.repeat?.boundsDuration).toBeUndefined();
-      expect(member.schedule?.recurrence).toMatchObject({ frequency: fixture.frequency, period: 1, periodUnit: "d" });
-      expect(member.schedule?.recurrence?.anchors).toBeUndefined();
-      expect(member.schedule?.recurrence?.offset).toBeUndefined();
-      expect(member.schedule?.recurrence?.offsetMin).toBeUndefined();
-      expect(member.schedule?.recurrence?.offsetMax).toBeUndefined();
+      const recurrence = fixture.reviewOnly ? member.provisionalSchedule?.recurrence : member.schedule?.recurrence;
+      expect(recurrence).toMatchObject({ frequency: fixture.frequency, period: 1, periodUnit: "d" });
+      if (fixture.reviewOnly) {
+        expect(member.schedule).toBeUndefined();
+        expect(recurrence?.anchors ?? []).toEqual([]);
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toMatch(/with water/iu);
+      } else expect(recurrence?.anchors).toBeUndefined();
+      expect(recurrence?.offset).toBeUndefined();
+      expect(recurrence?.offsetMin).toBeUndefined();
+      expect(recurrence?.offsetMax).toBeUndefined();
       for (const locale of ["en", "th"]) {
         const preview = formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase();
         expect(preview).toContain(fixture.phrase);
         expect(preview.split(fixture.phrase)).toHaveLength(2);
         expect(preview).not.toContain("with meals");
       }
-      expect(nextDueDoses(input, { ...timing, limit: fixture.frequency * 2 })).toHaveLength(fixture.frequency * 2);
-      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
-        .toMatchObject({ totalUnits: fixture.frequency * 2, unit: "tab" });
+      const due = nextDueDoses(input, { ...timing, limit: fixture.frequency * 2 });
+      const supply = () => calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: FhirPeriodUnit.Day });
+      if (fixture.reviewOnly) {
+        expect(due).toEqual([]);
+        expect(supply).toThrowError(expect.objectContaining({ code: "timing-required" }));
+      } else {
+        expect(due).toHaveLength(fixture.frequency * 2);
+        expect(supply()).toMatchObject({ totalUnits: fixture.frequency * 2, unit: "tab" });
+      }
       expect(course.instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(saved);
     }
