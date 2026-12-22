@@ -28165,7 +28165,7 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
         if (!candidate || candidate.span.end !== end || candidate.consumedTokenIndices.length !== end - start ||
             s?.head.dose || s?.head.schedule || candidate.warnings?.length || !selectedDirectiveClosure(candidate).closed ||
             actions?.length !== members.length || edges?.length !== separators.length ||
-            !ownsSignedMembers(actions, edges, proof, tail)) return;
+            !ownsActionMembership(actions, edges, proof, tail)) return;
         return { ...proof, tail, localCadence: candidate, closed: undefined } as const;
       }
       const localDate = scope === "unpositioned" && !guard && !pointHead && !tail.event && tail.ending?.role === AdviceArgumentRole.Time
