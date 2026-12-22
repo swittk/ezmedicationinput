@@ -20,7 +20,6 @@ const existingDebt = new Set([
   "d5d31305cef5429bc3f1cf2b96a9f4e9518fa37fc11d41ab2e01c888649e77c2", // completeConjunctiveEventHeads/complete
   "ff0934544aee802832f4006501c578ca374dcda183eaf57c27ca0b5f1b85f867", // composeUtteranceDaughters
   "d5f9e6ace85919bce102d63c28a8ab7f71ec5ea3436612235c92a6adf13a3707", // selectNextDayEllipsis/select
-  "e6a633b4827ba5f233e247bb80156b16be5a40e79ad88236d13e0e5a471785be", // selectedArgumentPresenter/frame
 ]);
 const unparenthesize = node => ts.isParenthesizedExpression(node) ? unparenthesize(node.expression) : node;
 
