@@ -2057,16 +2057,23 @@ function followsDistinctSite(graph: CanonicalInstructionGraph, frame: AdviceFram
       prior.coding?.system === SNOMED_SYSTEM && prior.coding.code && prior.coding.code !== site.coding!.code)));
 }
 
-/** An emitted authored Then joins two selected Actions, not an implicit
- * independent boundary or an anchor whose other endpoint is a schedule. */
+/** An authored Then joins the actual selected endpoints. The primary
+ * administration can represent its Action without keeping a graph node. */
 export function hasAuthoredActionSequence(
-  graph: CanonicalInstructionGraph, first?: number, second?: number
+  graph: CanonicalInstructionGraph, first?: number, second?: number | "administration",
+  boundary?: TextRange
 ): boolean {
-  return Boolean(graph.relations?.some(relation => relation.kind === AdviceRelation.Then && !relation.implicit &&
-    !relation.administrationSource && !relation.administrationTarget && relation.fromActionIndex !== undefined &&
-    graph.actions[relation.fromActionIndex] && graph.actions[relation.toActionIndex] &&
-    (first === undefined || relation.fromActionIndex === first) &&
-    (second === undefined || relation.toActionIndex === second)));
+  return Boolean(graph.relations?.some(relation => {
+    if (relation.kind !== AdviceRelation.Then || relation.implicit || relation.administrationSource) return false;
+    const from = second === "administration" ? relation.toActionIndex : relation.fromActionIndex;
+    if (from === undefined || !graph.actions[from] || first !== undefined && first !== from ||
+        !graph.actions[relation.toActionIndex]) return false;
+    if (second === "administration" ? !relation.administrationTarget || relation.fromActionIndex !== undefined
+      : relation.administrationTarget || second !== undefined && relation.toActionIndex !== second) return false;
+    return !boundary || !relation.condition && relation.span && boundary.start <= relation.span.start &&
+      relation.span.end <= boundary.end && !graph.sourceText.slice(boundary.start, relation.span.start).trim() &&
+      !graph.sourceText.slice(relation.span.end, boundary.end).trim();
+  }));
 }
 
 /** A linked procedure can replace exact source replay only when its
@@ -6526,11 +6533,18 @@ function realizeInstructionGraphInternal(
       const lastPreAction = prePrevious?.actionIndex === undefined ? undefined : graph.actions[prePrevious.actionIndex];
       const preparation = lastPreAction && lastPreAction === amountOwner
         ? frameActionDefinition(lastPreAction, options) : undefined;
+      // The separately rendered primary still receives the exact
+      // visible predecessor's explicit edge. A semicolon in that edge
+      // does not turn it into an independent administration.
+      const authoredEntry = !options?.roundtripSafe && prePrevious?.completeAction &&
+        prePrevious.actionIndex !== undefined && lastPreAction && lastPreAction.polarity !== AdvicePolarity.Negate &&
+        hasAuthoredActionSequence(graph, prePrevious.actionIndex, primaryAction >= 0 ? primaryAction : "administration",
+          { start: prePrevious.end, end: primary.start });
       // A preparation that needs its selected use to supply the dose must
       // retain that explicit link in parse-safe realization as well as display.
       preview.result.preFlowsIntoAdministration = Boolean(prePrevious?.completeAction && lastPreAction &&
         lastPreAction.polarity !== AdvicePolarity.Negate &&
-        (preparation?.semanticClass === "prepare" && !preparation.definesDose ||
+        (authoredEntry || preparation?.semanticClass === "prepare" && !preparation.definesDose ||
           !options?.roundtripSafe && !/[.!?;]/u.test(graph.sourceText.slice(prePrevious.end, primary.start))));
       // A separately rendered dose owner still precedes its selected use.
       // Carry only the edge from the actual last emitted preparation; an
@@ -6543,7 +6557,7 @@ function realizeInstructionGraphInternal(
       if (!options?.roundtripSafe) {
         // A warning may close before a separately guarded dose. Only a
         // selected pair may carry the connector over that boundary.
-        if (prePrevious?.completeAction && lastPreAction && (preview.result.preFlowsIntoAdministration ||
+        if (!authoredEntry && prePrevious?.completeAction && lastPreAction && (preview.result.preFlowsIntoAdministration ||
             lastPreAction.polarity === AdvicePolarity.Negate && primaryAction >= 0)) {
           preview.result.preAdministrationSeparator = administrationCoordinationSeparator(
             graph, prePrevious.end, primary.start, locale, localeAdapter,
