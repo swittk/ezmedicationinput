@@ -16847,6 +16847,63 @@ function ownsMeasuredClockCourse(sign: HpsgSign, who: AdviceFrame) {
     !a.quantity.range && !a.quantity.comparator && a.quantity.value === schedule.duration && a.quantity.unit === schedule.durationUnit);
 }
 
+/** Select the registered ADD operand before linking it to its standing dose.
+ * A position-only operator leaves its Amount genuinely open; an independently
+ * measured operator must keep its own original action-bound quantity. */
+function selectedClockAdditionOperand(context: HpsgClauseContext, starts: LexicalBoundaries, op: HpsgSign,
+  front: HpsgSign | undefined, end: number) {
+  const owner = op.synsem.valence.instructionActions?.[0];
+  if (!owner) {
+    // The registered operator itself licenses an open Amount and one
+    // new clock. Its actual postposed onset, not a date inferred from
+    // the standing course, can select the implicit sequence.
+    const position = regimenAdjustmentObservation(op)?.additionPosition;
+    const after = position && sole(starts[op.span.end], s => s.span.end === end && !!s.synsem.valence.temporal?.independentPhaseOrigin &&
+      s.synsem.head.schedule?.phaseStartReference === "treatment-day-start" && !!s.synsem.head.schedule.treatmentStartOffsetDays);
+    const rightClock = op.synsem.valence.temporal?.clocks?.[0];
+    if (!position || !after || front || !rightClock || op.synsem.valence.temporal?.clocks?.length !== 1 ||
+        rightClock.values.length !== 1 || !equalStructuredValues(position, rightClock.sourceRange)) return;
+    const right = registeredNativeDaughter(UNIFY_ADJACENT, context, op, after);
+    if (!right || right.synsem.head.dose || right.synsem.cont.regimenAdjustment !== "add" ||
+        !equalStructuredValues(right.synsem.head.schedule?.timeOfDay, rightClock.values)) return;
+    return { right, rightClock, after, extent: end, extended: right, arg: undefined };
+  }
+  const amount = sole(starts[op.span.end], s => s.type === "dose-sign" && selectedAmountGovernor(s) === selectedActionOrigin(owner));
+  const arg = amount?.synsem.head.dose?.actionBinding?.argument;
+  if (!amount || !arg?.span || !arg.quantity || owner.args.indexOf(arg) < 0) return;
+  let time: AdviceArgument | undefined, bound: AdviceArgument | undefined;
+  for (const a of owner.args) {
+    if (!front && !bound && a.role === AdviceArgumentRole.Duration && a.relation === AdviceRelation.For) { bound = a; continue; }
+    if (a === arg || a.role === AdviceArgumentRole.Object && !hasAdviceArgumentFacts(a) &&
+        a.span?.start === arg.span.start && a.span.end === arg.span.end) continue;
+    if (time || a.role !== AdviceArgumentRole.Time || a.relation !== AdviceRelation.On || (front && !isClockTimeArgument(a)) ||
+        !a.span || a.span.start < arg.span.end) { time = undefined; break; }
+    time = a;
+  }
+  if (!time?.span || (front ? time.span.end !== owner.span.end :
+      !bound?.span || bound.span.start < time.span.end || bound.span.end !== owner.span.end)) return;
+  // A real bound on the added Action also nominates the end of its
+  // local program if another measured instruction follows it.
+  const extent = bound ? tokenSpanForSource(context, owner.span)?.end : end;
+  if (!extent || extent > end) return;
+  const selected = registeredNativeDaughter(SELECTED_AMOUNT_DAUGHTER_RULE, context, op, amount);
+  const extended = selected && completeLocalSchedule(context, starts, selected, extent);
+  const rightClock = extended?.synsem.valence.temporal?.clocks?.[0];
+  if (!extended || extended.synsem.cont.regimenAdjustment !== "add" || !rightClock?.owner ||
+      selectedActionOrigin(rightClock.owner) !== selectedActionOrigin(owner) || extended.synsem.valence.temporal?.clocks?.length !== 1 ||
+      extended.synsem.head.dose?.actionBinding?.argument !== arg) return;
+  const args = rightClock.arguments, identity = args && timeArgumentIdentity(args, 0, rightClock.values);
+  if (!identity || !args || !equalStructuredValues(rightClock.values, extended.synsem.head.schedule?.timeOfDay)) return;
+  if (rightClock.values.length === 1) {
+    if (identity !== timeArgumentIdentity([time], 0)) return;
+  } else if (front || rightClock.relation || rightClock.selectedScope !== "administration" ||
+      time.span.start !== args[0].span?.start || time.span.end !== args[args.length - 1].span?.end ||
+      rightClock.sourceRange.end !== time.span.end || extended.synsem.head.schedule?.eventAlternatives?.length) return;
+  if (!front && !ownsMeasuredClockCourse(extended, owner)) return;
+  const right = front ? registeredNativeDaughter(UNIFY_ADJACENT, context, front, extended) : extended;
+  return right && { right, rightClock, extent, extended, arg, after: undefined };
+}
+
 /** A selected addition retains its standing medication and introduces its own
  * measured occurrence. None of those three selected members is available
  * from either scalar alone. Offer only their exact original phase relation. */
@@ -16866,53 +16923,30 @@ function offerSelectedMeasuredAddition(context: HpsgClauseContext, starts: Lexic
     });
     const front = mark && sole(starts[mark.span.end], s => !!s.synsem.valence.temporal?.independentPhaseOrigin &&
       s.synsem.head.schedule?.phaseStartReference === "treatment-day-start" && !!s.synsem.head.schedule.treatmentStartOffsetDays);
-    const op = mark && sole(starts[(front ?? mark).span.end], s => s.synsem.cont.regimenAdjustment === "add" && !!selectedPhaseOperatorHead(s));
-    const owner = op?.synsem.valence.instructionActions?.[0];
+    const op = mark && sole(starts[(front ?? mark).span.end], s => s.synsem.cont.regimenAdjustment === "add" &&
+      (!!selectedPhaseOperatorHead(s) || !front && !!regimenAdjustmentObservation(s)?.additionPosition));
     const edge = mark?.synsem.cont.instructionRelationMarkers?.[0];
-    if (!mark || !op || !owner || !edge || !front && edge.implicit) continue;
-    const amount = sole(starts[op.span.end], s => s.type === "dose-sign" && selectedAmountGovernor(s) === selectedActionOrigin(owner));
-    const arg = amount?.synsem.head.dose?.actionBinding?.argument;
-    if (!amount || !arg?.span || !arg.quantity || owner.args.indexOf(arg) < 0) continue;
-    let time: AdviceArgument | undefined, bound: AdviceArgument | undefined;
-    for (const a of owner.args) {
-      if (!front && !bound && a.role === AdviceArgumentRole.Duration && a.relation === AdviceRelation.For) { bound = a; continue; }
-      if (a === arg || a.role === AdviceArgumentRole.Object && !hasAdviceArgumentFacts(a) &&
-          a.span?.start === arg.span.start && a.span.end === arg.span.end) continue;
-      if (time || a.role !== AdviceArgumentRole.Time || a.relation !== AdviceRelation.On || (front && !isClockTimeArgument(a)) ||
-          !a.span || a.span.start < arg.span.end) { time = undefined; break; }
-      time = a;
-    }
-    if (!time?.span || (front ? time.span.end !== owner.span.end :
-        !bound?.span || bound.span.start < time.span.end || bound.span.end !== owner.span.end)) continue;
-    // A real bound on the added Action also nominates the end of its
-    // local program if another measured instruction follows it.
-    const extent = bound ? tokenSpanForSource(context, owner.span)?.end : end;
-    if (!extent || extent > end) continue;
-    const selected = registeredNativeDaughter(SELECTED_AMOUNT_DAUGHTER_RULE, context, op, amount);
-    const extended = selected && completeLocalSchedule(context, starts, selected, extent);
-    const rightClock = extended?.synsem.valence.temporal?.clocks?.[0];
-    if (!extended || extended.synsem.cont.regimenAdjustment !== "add" || !rightClock?.owner ||
-        selectedActionOrigin(rightClock.owner) !== selectedActionOrigin(owner) || extended.synsem.valence.temporal?.clocks?.length !== 1 ||
-        extended.synsem.head.dose?.actionBinding?.argument !== arg) continue;
-    const args = rightClock.arguments, identity = args && timeArgumentIdentity(args, 0, rightClock.values);
-    if (!identity || !args || !equalStructuredValues(rightClock.values, extended.synsem.head.schedule?.timeOfDay)) continue;
-    if (rightClock.values.length === 1) {
-      if (identity !== timeArgumentIdentity([time], 0)) continue;
-    } else if (front || rightClock.relation || rightClock.selectedScope !== "administration" ||
-        time.span.start !== args[0].span?.start || time.span.end !== args[args.length - 1].span?.end ||
-        rightClock.sourceRange.end !== time.span.end || extended.synsem.head.schedule?.eventAlternatives?.length) continue;
-    if (!front && !ownsMeasuredClockCourse(extended, owner)) continue;
-    const right = front ? registeredNativeDaughter(UNIFY_ADJACENT, context, front, extended) : extended;
-    const tail = right && registeredNativeDaughter(UTTERANCE_RULE, context, mark, right);
+    if (!mark || !op || !edge || !front && edge.implicit && !regimenAdjustmentObservation(op)?.additionPosition) continue;
+    const addition = selectedClockAdditionOperand(context, starts, op, front, end);
+    if (!addition) continue;
+    const { right, rightClock, extent, extended, arg, after } = addition;
+    const tail = registeredNativeDaughter(UTTERANCE_RULE, context, mark, right);
     if (!tail) continue;
     const primary = sole(starts[method.span.end], s => s.type === "dose-sign" && selectedAmountGovernor(s) === selectedActionOrigin(actor));
     const measured = primary && witnessedSentenceAmount(context, method, primary, selectedActionOrigin(actor), false);
     const left = measured && completeLocalSchedule(context, starts, measured, i);
     const prior = left?.synsem.head.dose?.actionBinding?.argument, schedule = left?.synsem.head.schedule;
     if (!left || !prior || !schedule?.timeOfDay?.length || !selectedDirectiveClosure(left).closed ||
-        !edge.implicit && ((!front && !ownsMeasuredClockCourse(left, actor)) ||
+        (!edge.implicit || after) && ((!front && !after && !ownsMeasuredClockCourse(left, actor)) ||
           left.synsem.valence.prn || left.synsem.cont.guard ||
           actor.args.some(a => a !== prior && a.role !== AdviceArgumentRole.Time && a.role !== AdviceArgumentRole.Duration))) continue;
+    // An open added Amount cannot look ahead to a regimen whose own
+    // independently stated start is the same day or later.
+    if (after && (i !== headEnd || schedule.phaseStartReference !== "treatment-day-start" ||
+        schedule.treatmentStartOffsetDays === undefined || after.synsem.head.schedule?.treatmentStartOffsetDays === undefined ||
+        schedule.treatmentStartOffsetDays >= after.synsem.head.schedule.treatmentStartOffsetDays ||
+        !schedule.duration || !left.synsem.valence.temporal?.independentPhaseOrigin ||
+        !left.synsem.valence.temporal.durations?.some(d => d.kind === "duration" && d.treatmentOrigin && d.relation === AdviceRelation.For))) continue;
     const joined = registeredNativeDaughter(UTTERANCE_RULE, context, left, tail);
     const closed = joined && (extent === end && terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, joined, terminal) : joined);
     const body = closed?.synsem.cont.utterance, members = body?.members, link = body?.links[0];
@@ -16920,10 +16954,10 @@ function offerSelectedMeasuredAddition(context: HpsgClauseContext, starts: Lexic
         !link?.phaseBoundary || link.kind !== "sequence" || link.from !== 0 || link.to !== 2 ||
         members[0].phase === members[1].phase || members[2].phase !== members[1].phase ||
         closed.consumedTokenIndices.length !== (extent === end ? context.limit : extent) || closed.warnings?.length) continue;
-    const origin = front?.synsem.head.schedule?.treatmentStartOffsetDays;
-    if (members[0].synsem.head.schedule?.phaseStartReference || !equalStructuredValues(link.sourceRange, edge.sourceRange) ||
+    const origin = (front ?? after)?.synsem.head.schedule?.treatmentStartOffsetDays;
+    if ((!after && members[0].synsem.head.schedule?.phaseStartReference) || !equalStructuredValues(link.sourceRange, edge.sourceRange) ||
         !equalStructuredValues(members[0].synsem.head.schedule, schedule) ||
-        !members.every((m, index) => m.synsem.head.dose?.actionBinding?.argument === (index === 2 ? arg : prior) &&
+        !members.every((m, index) => m.synsem.head.dose?.actionBinding?.argument === (index === 2 && arg ? arg : prior) &&
           equalStructuredValues(m.synsem.head.schedule?.timeOfDay, index === 2 ? rightClock.values : schedule.timeOfDay) &&
           (origin !== undefined ? index === 0 || m.synsem.head.schedule?.phaseStartReference === "treatment-day-start" &&
             m.synsem.head.schedule.treatmentStartOffsetDays === origin :
@@ -16933,7 +16967,11 @@ function offerSelectedMeasuredAddition(context: HpsgClauseContext, starts: Lexic
     // Both bounds were selected on their own measured Actions before the
     // registered sequence copied any member. The lexical clock list is one
     // daughter of that same ADD, not a new phase ending before its bound.
-    if (front) { offer(closed); continue; }
+    if (front || after) {
+      if (!after || members[1].authored === false && members[2].synsem.valence.temporal?.doseRanges === left.synsem.valence.temporal?.doseRanges &&
+          !members[1].synsem.head.schedule?.duration && !members[2].synsem.head.schedule?.duration) offer(closed);
+      continue;
+    }
     if (i !== headEnd || body.adjuncts?.length ||
         members.some(m => m.choice || m.synsem.valence.prn || m.synsem.cont.guard) ||
         extended.synsem.valence.instructionCondition || left.synsem.valence.instructionCondition) continue;
@@ -16954,8 +16992,8 @@ function offerSelectedMeasuredAddition(context: HpsgClauseContext, starts: Lexic
         following.synsem.valence.instructionCondition || following.synsem.cont.guard ||
         !selectedDirectiveClosure(following).closed || !onlyPresentFields(following.synsem.head.schedule!, fields) ||
         frame.args.some(a => a !== giving?.argument && a.role !== AdviceArgumentRole.Time && a.role !== AdviceArgumentRole.Duration)) continue;
-    const after = registeredNativeDaughter(UTTERANCE_RULE, context, next, following);
-    const combined = after && registeredNativeDaughter(UTTERANCE_RULE, context, closed, after);
+    const nextMarked = registeredNativeDaughter(UTTERANCE_RULE, context, next, following);
+    const combined = nextMarked && registeredNativeDaughter(UTTERANCE_RULE, context, closed, nextMarked);
     const root = combined && (terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, combined, terminal) : combined);
     if (root && root.span.end === context.limit && root.consumedTokenIndices.length === context.limit && !root.warnings?.length &&
         retainsGroundedPrograms(root, [closed, following], [next], true, terminal, "sequence")) return root;
