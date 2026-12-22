@@ -8953,6 +8953,7 @@ export interface ImplicitThenConstraint extends HpsgActiveConstraint {
  * remove the ordinary administration or prepared-transfer reading. */
 export type PreparedUnificationInput = (PreparedTransferConstraint | PreparedConjunctionConstraint) & {
   readonly measuredDuration?: true;
+  readonly oralRinseAmount?: true;
   readonly scalar?: ScalarScopeConstraint;
 };
 
@@ -9073,6 +9074,16 @@ function sequenceInput(active: IndependentActionInput): ProcedureSequenceInputCo
   if (active.kind === "procedure-action" || active.kind === "implicit-then-marker" || active.kind === "predicate-boundary") return active.sequence;
   if (active.kind === "scalar-unification") return active.procedureSequence;
   if (active.kind === "procedure-atom") return procedureSequenceConstraintFromAtom(active);
+}
+
+/** Positive, unqualified terminal from the original procedure source. */
+function bareSpitTerminal(value: ProcedureSequenceConstraint): boolean {
+  return value.members === 1 && !value.events && !value.rows && value.method.kind === "absent-method" &&
+    !value.markerSide && !!value.first.terminalRinse && value.technique.first === "spit";
+}
+function originalOralRinseAmount(value: PreparedUnificationInput): PreparedUnificationInput {
+  const key = value.key + "|oral-rinse-amount";
+  return { ...value, oralRinseAmount: true, key, countFreeKey: key };
 }
 
 function terminalRinseStep(value: ProcedureSequenceConstraint): boolean {
@@ -10847,13 +10858,19 @@ function independentActionInput(sign: HpsgSign, options: ParseOptions | undefine
           return sharedPreparedInput(preparation, repeatState(scalar,
             RepeatFields.Head | RepeatFields.MeasuredObject | (adjacent ? RepeatFields.Antecedent : 0)));
       }
+      const input = sharedPreparedInput(preparation, scalar);
       const last = frame.args[frame.args.length - 1];
-      if (last?.role === AdviceArgumentRole.Duration && last.quantity &&
-          last.span?.end === frame.span.end && frame.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd) {
-        const input = sharedPreparedInput(preparation, scalar);
+      const elapsed = last?.role === AdviceArgumentRole.Duration && !!last.quantity &&
+        last.span?.end === frame.span.end && frame.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd;
+      const amount = sign.synsem.head.dose?.actionBinding?.argument;
+      const rinse = frame.predicate.lemma === "swish" && sign.synsem.head.dose?.unit === "mL" &&
+        frame.args[0] === amount && (frame.args.length === 1 || elapsed && frame.args.length === 2);
+      if (elapsed) {
         const key = input.key + "|duration";
-        return { ...input, measuredDuration: true, key, countFreeKey: key };
+        const measured = { ...input, measuredDuration: true as const, key, countFreeKey: key };
+        return rinse ? originalOralRinseAmount(measured) : measured;
       }
+      if (rinse) return originalOralRinseAmount(input);
     }
     return sharedPreparedInput(preparation, scalar);
   }
@@ -11442,7 +11459,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             (state.localPreparationActivity || state.localObjectActivity ? LocalProcedureActivityRole : 0) |
             (state.localNeed || completedProcedureScope(state) ? NativeScopeRole : 0) | 32,
           right: sparse.right | (state.localNeed || completedProcedureScope(state) ? NativeScopeRole : 0) |
-            (unlocatedCleansingSequence(state) || completedProcedureScope(state) ? LocalSiteCoordinationRole : 0) };
+            (unlocatedCleansingSequence(state) || completedProcedureScope(state) ? LocalSiteCoordinationRole : 0) |
+            (bareSpitTerminal(state) ? MeasuredSuccessor : 0) };
       if (state.kind === "procedure-sequence" && completedProcedureScope(state))
         return { left: sparse.left, right: sparse.right | NativeScopeRole };
       if (state.kind === "procedure-sequence" || state.kind === "procedure-sequence-marker") return sparse;
@@ -11836,6 +11854,19 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       }
       if (a.kind === "scalar-unification" && a.objectClockRecipient === "open" ||
           b.kind === "scalar-unification" && b.objectClockRecipient === "open") return;
+      if (!start && a.kind === "prepared-transfer" && a.stage === "marked" && a.oralRinseAmount &&
+          b.kind === "procedure-sequence" && bareSpitTerminal(b)) {
+        // Only a complete single source closes this disposition. An
+        // outstanding predicate or another instruction is not its cadence.
+        const closed = closedCadenceNominalEnd(context, end) ?? end;
+        if (closed !== context.limit &&
+            (closed + 1 !== context.limit || !afterSentenceBoundary(context, closed + 1))) return;
+        const schema = selectSchema(a.traits, b.traits, undefined, undefined, false);
+        if (schema?.construction.operation !== "coordinate-actions") return;
+        const traits = a.traits & ~(SIGN_TRAIT_BITS.marked | SIGN_TRAIT_BITS["marked-action"]);
+        return measuredProcedureStep(scalarConstraint(schema, traits, a.route, false, false, false,
+          a.clause, a.members + b.members, a.owned + b.owned, true, end - start, false), "activity");
+      }
       if (a.kind === "prepared-transfer" && a.measuredDuration && b.kind === "procedure-sequence" && terminalRinseStep(b)) {
         const schema = selectSchema(a.traits, b.traits, undefined, undefined, false);
         if (schema?.construction.kind !== "procedure-sequence" || schema.construction.operation !== "unify") return;
@@ -12403,8 +12434,10 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       }
       if (a.kind === "prepared-transfer" &&
           (a.stage === "preparation" && b.kind === "conjunction-marker" ||
-           a.stage === "marked" && b.kind === "prepared-transfer" && b.stage === "recipient"))
-        return composePreparedTransferConstraint(a, b);
+           a.stage === "marked" && b.kind === "prepared-transfer" && b.stage === "recipient")) {
+        const selected = composePreparedTransferConstraint(a, b);
+        return selected?.stage === "marked" && a.oralRinseAmount ? originalOralRinseAmount(selected) : selected;
+      }
       // The independent material Action is already closed by its lexical
       // owner. A delimiter can mark it for the preceding preparation alone.
       // The material step can precede an overt sequence of coordinated

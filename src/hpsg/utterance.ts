@@ -30772,11 +30772,19 @@ function closedInstructionReceiving(context: HpsgClauseContext,
   // The sequence keeps its measured recipient. A closed step has no
   // medication port of its own, even when it contributes a local Site.
   if (source?.measuredProcedureStep && left.stage === "scalar-source") {
-    const local = right.stage === "terminal-directive-observation" && (
+    // For the actual AND, the marked left daughter carries the same
+    // measured recipient. Consuming its terminal step discharges only
+    // that pending marker, never the selected Amount or local Time.
+    const marked = source.kind === "scalar-unification" && source.sourceOperation === "coordinate-actions" &&
+      source.measuredProcedureStep === "activity" && source.members === left.source.members + 1 &&
+      left.receiving?.kind === "marked-bound-modifier" && left.receiving.marker.coordination === "conjunction" &&
+      !left.receiving.marker.implicit && right.stage === "terminal-directive-observation" && right.positiveProcedure
+      ? left.receiving.body : undefined;
+    const local = marked || right.stage === "terminal-directive-observation" && (
       left.source.measuredProcedureStep === "activity" ||
       source.measuredProcedureStep === "activity" && left.source.measuredSupportVolume && right.selectedTransferDestination);
     if (local && !left.receiving) return null;
-    const dose = left.receiving;
+    const dose = marked ?? left.receiving;
     if (dose?.kind === "scalar-administration" && dose.bound && dose.directiveClosed && dose.doseRange && !dose.guarded &&
         (local || source.measuredProcedureStep === "activity" && right.stage === "procedure-program-observation" &&
           right.source.markerSide === "leading" || right.stage === "scalar-source" &&
