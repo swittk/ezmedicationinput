@@ -1250,7 +1250,7 @@ function ownsProcedureSite(context: HpsgClauseContext, head: HpsgSign, full: Hps
 
 /** A procedural frame can include both lexical arguments and instruction
  * rows. Every row must be the actual Event selected by this same frame. */
-function closedProcedure(context: HpsgClauseContext, sign: HpsgSign, allowIntransitive = false): boolean {
+function closedProcedure(context: HpsgClauseContext, sign: HpsgSign, allowIntransitive = false, localArgument = false): boolean {
   const { head, valence } = sign.synsem;
   if (valence.instructionActions?.length !== 1 || head.dose || head.schedule ||
       valence.patientInstruction || valence.instructionCondition || sign.synsem.nonlocal?.scopeRequirements?.length ||
@@ -1266,7 +1266,8 @@ function closedProcedure(context: HpsgClauseContext, sign: HpsgSign, allowIntran
         !event.arguments.every(arg => frame.args.indexOf(arg) >= 0)) return false;
   }
   for (const arg of frame.args)
-    if (!arg.conceptId || !arg.span || arg.quantity) return false;
+    if (!arg.span || arg.quantity || !arg.conceptId && !(localArgument && arg.span.end === frame.span.end &&
+        (arg.role === AdviceArgumentRole.Substance || arg.role === AdviceArgumentRole.Object))) return false;
   return true;
 }
 
@@ -10604,14 +10605,15 @@ function selectedInstruction(context: HpsgClauseContext, starts: LexicalBoundari
 /** A complete procedure can itself fill an Activity nominal. Keep
  * the selecting temporal head distinct from its shorter noun reading.
  * A bare presentation over the same source has no Action valence. */
-function procedureArguments(context: HpsgClauseContext, starts: LexicalBoundaries, stop: number) {
+function procedureArguments(context: HpsgClauseContext, starts: LexicalBoundaries, stop: number, beforeDirective = false) {
   const positions: SignedArgumentSpan[] = [];
-  let selector: HpsgSign | undefined, embedded = false;
+  let selector: HpsgSign | undefined, incoming: HpsgSign | undefined, embedded = false;
   for (let at = 0; at < stop;) {
     let lexical: HpsgSign | undefined;
     for (const { sign } of starts[at] ?? []) {
       if (!sign || sign.span.end > stop || sign.selectedScheduleDaughters?.length ||
-          sign.consumedTokenIndices.length !== sign.span.end - at || !closedProcedure(context, sign)) continue;
+          sign.consumedTokenIndices.length !== sign.span.end - at || !closedProcedure(context, sign, false, beforeDirective) ||
+          beforeDirective && !selector && sign.synsem.head.method) continue;
       if (lexical) {
         // The same selected Action can be exposed as an instruction or
         // as a completed nominal projection. Compete only after its
@@ -10625,6 +10627,9 @@ function procedureArguments(context: HpsgClauseContext, starts: LexicalBoundarie
       }
       lexical = sign;
     }
+    // A separate Site noun can discharge the same instruction head.
+    // A Method reading would make this Site the medication target.
+    if (beforeDirective && !selector && !lexical) lexical = closedLocalProcedurePrefix(context, starts, at, stop);
     if (!lexical) return;
     const owner = selectedActionOrigin(lexical.synsem.valence.instructionActions![0]);
     // A Site supplied by a different terminology may add a coding
@@ -10642,7 +10647,7 @@ function procedureArguments(context: HpsgClauseContext, starts: LexicalBoundarie
         nominal = sign;
       }
     }
-    positions.push({ start: at, end: lexical.span.end, owner, lexical, selector, nominal });
+    positions.push({ start: at, end: lexical.span.end, owner, lexical, selector, nominal, incoming });
     at = lexical.span.end;
     if (at === stop) break;
     selector = undefined;
@@ -10657,6 +10662,8 @@ function procedureArguments(context: HpsgClauseContext, starts: LexicalBoundarie
       if (sign?.type === "connector-sign" &&
           (sign.synsem.cont.coordinationMarker?.coordination === "conjunction" || terminalDelimiter(sign))) link = sign;
     }
+    if (beforeDirective && !selector && !link) break;
+    incoming = selector ? undefined : link;
     const edge = selector ?? link;
     if (!edge || edge.span.end >= stop) return;
     if (selector) embedded = true;
@@ -13992,6 +13999,105 @@ function selectsActivityOwner(s: HpsgSynsem, owner: AdviceFrame, selected: Advic
     equalStructuredValues(origin.predicate, owner.predicate) && equalStructuredValues(origin.args, owner.args);
 }
 
+/** An overt negative Amount and its recurrence belong to the same
+ * warning whether the preceding procedures are lexical or composed. */
+function procedureWarning(starts: LexicalBoundaries, at: number, end: number) {
+  const warning = sole(starts[at], s => s.type === "instruction-sign" &&
+    s.synsem.valence.instructionWithholding?.length === 1);
+  const frame = warning?.synsem.valence.instructionActions?.[0];
+  if (!warning || !frame || !warningBody(warning, 0, warning.tokens.length - 1) ||
+      frame.polarity !== AdvicePolarity.Negate || frame.modality ||
+      frame.args.length !== 1 || frame.args[0].role !== AdviceArgumentRole.Amount || !frame.args[0].quantity?.unit) return;
+  // A single independent recurrence may also have a local Event
+  // decomposition. Its whole range belongs to this same explicit head.
+  const cadence = sole(starts[warning.span.end], s => s.span.end === end && s.type === "schedule-sign" &&
+    !!s.synsem.head.schedule?.period && !!s.synsem.head.schedule.periodUnit && !s.warnings?.length &&
+    !!s.synsem.valence.temporal?.independentCadence && s.synsem.valence.temporal.recurrenceRanges?.length === 1);
+  if (!cadence && warning.span.end !== end) return;
+  const time = cadence?.synsem.valence.temporal?.recurrenceRanges?.[0];
+  if (cadence && (!time || time.start !== cadence.tokens[0].sourceStart ||
+      time.end !== cadence.tokens[cadence.tokens.length - 1].sourceEnd)) return;
+  return { warning, frame, cadence, time };
+}
+
+/** Resolve each procedure's own nested Activity before attaching its
+ * neighbour or the final marked directive. The final Then selects the
+ * last outer Action, never the last Action inside an Activity. */
+function linkedProcedureActivities(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  if (!context.clinicalCache.explicitPhaseSequence ||
+      !starts[0]?.some(d => d.sign?.type === "instruction-sign" &&
+        d.sign.synsem.valence.instructionActions?.[0]?.args[0]?.role === AdviceArgumentRole.Site)) return;
+  const parts = procedureArguments(context, starts, context.limit, true);
+  if (!parts) return;
+  const marker = alignedSequenceLink(starts, parts[parts.length - 1].end);
+  if (!marker || marker.synsem.cont.instructionRelationMarkers![0].implicit) return;
+  const at = marker.span.end;
+  const last = sole(starts[context.limit - 1], s => s.span.end === context.limit && terminalDelimiter(s));
+  const end = last?.span.start ?? context.limit;
+  const join = orderedRightOperands(UNIFY_ADJACENT, context, "port").combine;
+  const negative = procedureWarning(starts, at, end);
+  let tail: HpsgSign | undefined;
+  if (negative) {
+    const { warning, cadence } = negative;
+    tail = cadence ? join(warning, cadence) : warning;
+  } else {
+    const method = sole(starts[at], s => s.type === "method-sign" && s.synsem.head.method?.headClass === "administration");
+    const frame = method?.synsem.valence.instructionActions?.[0];
+    if (!method || !frame || frame.modality || frame.polarity) return;
+    const object = sole(starts[method.span.end], s => !!s.synsem.head.dose?.actionBinding ||
+      s.synsem.valence.instructionManners?.[0]?.frame === frame);
+    if (!object) return;
+    const head = object.synsem.head.dose ? witnessedSentenceAmount(context, method, object, selectedActionOrigin(frame), false) :
+      join(method, object);
+    tail = head && completeLocalSchedule(context, starts, head, end);
+  }
+  if (!tail || tail.span.end !== end || !selectedDirectiveClosure(tail).closed) return;
+
+  const terms: HpsgSign[] = [], links: HpsgSign[] = [];
+  const event = orderedRightOperands(EVENT_CONSTITUENT_PHRASE_RULE, context, "port").combine;
+  for (let i = 0; i < parts.length;) {
+    const outer = parts[i];
+    if (outer.selector || !parts[i + 1]?.selector || !outer.owner?.args.some(a =>
+        a.role === AdviceArgumentRole.Site || a.role === AdviceArgumentRole.Object)) return;
+    if (i) {
+      if (!outer.incoming) return;
+      links.push(outer.incoming);
+    }
+    let j = i + 1;
+    while (parts[j + 1]?.selector) j++;
+    let local = parts[j].lexical!;
+    for (let k = j; k > i; k--) {
+      const selected = event(parts[k].selector!, local);
+      const attached = selected && join(parts[k - 1].lexical!, selected);
+      const owner = attached?.synsem.valence.instructionActions?.[0];
+      if (!attached || !owner || selectedActionOrigin(owner) !== parts[k - 1].owner ||
+          !attached.synsem.cont.eventSelections?.some(e => e.owner === owner &&
+            e.daughters[0]?.nominal.actionSynsem === local.synsem)) return;
+      local = attached;
+    }
+    terms.push(local);
+    i = j + 1;
+  }
+  const group = joinLinkedOperands(terms, () => "procedure", (left, j, right) => {
+    const link = links[j - 1];
+    if (terminalDelimiter(link)) return joinMarkedProcedure(context, left, link, right);
+    const marked = join(left, link);
+    return marked && join(marked, right);
+  });
+  const root = group && joinMarkedProcedure(context, group, marker, tail);
+  if (!root || root.warnings?.length) return;
+  const actions = root.synsem.valence.instructionActions;
+  const final = actions?.[terms.length];
+  if (!final || actions?.length !== terms.length + 1 ||
+      selectedActionOrigin(final) !== selectedActionOrigin(tail.synsem.valence.instructionActions![0]) ||
+      !root.synsem.cont.instructionRelations?.some(r => r.kind === AdviceRelation.Then &&
+        r.from.action === actions[terms.length - 1] && r.to.action === final)) return;
+  if (negative && (root.synsem.head.dose || root.synsem.head.schedule || final.polarity !== AdvicePolarity.Negate ||
+      negative.time && !final.args.some(a => a.role === AdviceArgumentRole.Time &&
+        a.span?.start === negative.time!.start && a.span.end === negative.time!.end))) return;
+  return last ? registeredNativeDaughter(UTTERANCE_RULE, context, root, last) : root;
+}
+
 /** A Site procedure may govern a second, independent Action as its
  * Activity. The next explicit warning cannot supply a missing Site,
  * Activity or Substance. Require the actual selected Action at each
@@ -14023,21 +14129,9 @@ function activityBeforeProhibition(context: HpsgClauseContext, starts: LexicalBo
     at = marker.span.end;
     if (then) break;
   }
-  const warning = sole(starts[at], s => s.type === "instruction-sign" &&
-    s.synsem.valence.instructionWithholding?.length === 1);
-  const frame = warning?.synsem.valence.instructionActions?.[0];
-  if (!warning || !frame || !warningBody(warning, 0, warning.tokens.length - 1) ||
-      frame.polarity !== AdvicePolarity.Negate || frame.modality ||
-      frame.args.length !== 1 || frame.args[0].role !== AdviceArgumentRole.Amount || !frame.args[0].quantity?.unit) return;
-  // A single independent recurrence may also have a local Event
-  // decomposition. Its whole range belongs to this same explicit head.
-  const cadence = sole(starts[warning.span.end], s => s.span.end === context.limit && s.type === "schedule-sign" &&
-    !!s.synsem.head.schedule?.period && !!s.synsem.head.schedule.periodUnit && !s.warnings?.length &&
-    !!s.synsem.valence.temporal?.independentCadence && s.synsem.valence.temporal.recurrenceRanges?.length === 1);
-  if (!cadence && warning.span.end !== context.limit) return;
-  const time = cadence?.synsem.valence.temporal?.recurrenceRanges?.[0];
-  if (cadence && (!time || time.start !== cadence.tokens[0].sourceStart ||
-      time.end !== cadence.tokens[cadence.tokens.length - 1].sourceEnd)) return;
+  const negative = procedureWarning(starts, at, context.limit);
+  if (!negative) return;
+  const { warning, frame, cadence, time } = negative;
   // An Action can take a marked Event. Two open conjunctions cannot
   // combine. Consume the incoming marker before projecting the next one.
   const ends: Set<number>[] = [];
@@ -28492,6 +28586,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (standalone) return standalone;
       const cover = groundedMeasuredApplicationsAndCover(context, starts);
       if (cover) return cover;
+      const activities = linkedProcedureActivities(context, starts);
+      if (activities) return activities;
       const application = closedMannerApplication(context, starts);
       if (application) return application;
       const localGuard = offerScopedPositionConjuncts(context, starts, offer);
