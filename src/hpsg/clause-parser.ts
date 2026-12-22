@@ -22,7 +22,7 @@ import { complementaryAdministrationFlow, procedureSequencePayload, type Procedu
   nativeScalarSource, composeNativeScalarSource, composeNativeCoordinatedIndication, composeNativeConditionScope, materializeNativeScalarSource,
   independentModalAdviceAction, unheadedAdviceAction, permissiveSafetyAdvice, selectedActionRecurrence, selectedActionElapsedComplement,
   type ProcedureMethodInputSource, type BoundProcedureMethodSource, type ProcedureEventInputSource, type BoundProcedureEventSource } from "./unification";
-import { detachedInstructionSource, ownsAdministrationNote, scalarMealStateAdvice, procedureEventInputConstraint, type IndependentActionConstraint,
+import { detachedInstructionSource, closedAuthoredAdministrationAdjunct, ownsAdministrationNote, scalarMealStateAdvice, procedureEventInputConstraint, type IndependentActionConstraint,
   type PreparedTransferConstraint, type ProcedureEventInputConstraint,
   type ImplicitThenConstraint, type PredicateBoundaryConstraint, type PreparedConjunctionConstraint, type ScalarUnificationConstraint, type ScalarScopeConstraint, boundProcedureAdvice, positionedWithholdRenderingWitness, selectedEventTimeIdentity, timeArgumentIdentity, hasSelectedQualifiedProduct, governedOpaqueArgument, qualifiedMaterialManner, selectedLocalArgumentOperand, closedInstructionEvent, scalarScopeReceivingRoles, scalarUnificationConstraint, scopePredicateConstraint, scopedLocalCoverage, closedSignedFiniteRepeatOpening, selectedMeasuredClockSite } from "./guarded-directive-domains";
 import type { HpsgMotherAcceptance, HpsgNativePayload, HpsgDaughterPorts, HpsgPhraseRule } from "./signature";
@@ -120,7 +120,7 @@ import {
 import { coordinatedIndication, coordinatedIndicationSynsem, prnLexicalRule, purposeBeforeAmount, symptomAdjustmentLexicalRule, symptomOnsetPrnRule } from "./rules/prn-rules";
 import {
   completeIndicatedCadence,
-  instructionLexicalRule,
+  instructionLexicalRule, isAuthoredActionDiscourseNote,
   negativeSiteEllipsisLexicalRule,
   NEGATIVE_SITE_ELLIPSIS_PHRASE_RULE, PROCEDURE_DURATION_RULE, procedureDurationTransportsOnly,
   proceduralActionLexicalRule
@@ -18388,20 +18388,40 @@ function retainsGroundedPrograms(root: HpsgSign, groups: readonly HpsgSign[], ma
 
 // Certify each standing Amount and its two original clock positions before
 // exposing its closed conditional restriction at an independent boundary.
-function localClockRestriction(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number) {
+function localClockRestriction(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number,
+  requireAuthoredMarker = false) {
   const method = sole(starts[start], s => s.type === "method-sign" && s.synsem.head.method?.headClass === "administration");
   const frame = method?.synsem.valence.instructionActions?.[0];
   if (!method || !frame || frame.polarity || frame.modality) return;
   const amount = sole(starts[method.span.end], s => s.type === "dose-sign");
   const measured = amount && witnessedSentenceAmount(context, method, amount, selectedActionOrigin(frame), false);
   if (!measured) return;
-  let seam: HpsgSign | undefined;
+  let seam: HpsgSign | undefined, note: HpsgSign | undefined, markedNote: HpsgSign | undefined;
+  const startsTarget = (at: number) => starts[at]?.some(row =>
+    row.sign?.synsem.valence.instructionWithholding?.some(w => !w.requiresNegation));
   for (let at = measured.span.end; at < end; at++) for (const { sign } of starts[at] ?? []) {
-    if (sign?.type !== "connector-sign" || !(sign.synsem.cont.coordinationMarker?.implicit || terminalDelimiter(sign)) ||
-        !starts[sign.span.end]?.some(row => row.sign?.synsem.valence.instructionWithholding?.some(w => !w.requiresNegation))) continue;
+    if (sign?.type !== "connector-sign" || !(sign.synsem.cont.coordinationMarker?.implicit || terminalDelimiter(sign))) continue;
+    if (startsTarget(sign.span.end)) {
+      if (seam) return;
+      seam = sign;
+      continue;
+    }
+    // The selected opaque note is retained as text, never nominated as
+    // a contrast, phase, or dose connector. The original mark operation
+    // then offers it to the same fully typed guarded Clock receiver.
+    const row = starts[sign.span.end];
+    const opaque = sole(row, p => p.type === "instruction-sign" && p.span.end === sign.span.end + 1 &&
+      isAuthoredActionDiscourseNote(p) && !!closedAuthoredAdministrationAdjunct(p, "hpsg.lex.instruction"));
+    if (!opaque || !startsTarget(opaque.span.end) || row?.some(({ sign: rival }) => rival &&
+        rival.span.end === opaque.span.end && (rival.type === "connector-sign" || rival.synsem.valence.instructionActions?.length))) continue;
+    const marked = registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, sign, opaque);
+    if (!marked) continue;
     if (seam) return;
     seam = sign;
+    note = opaque;
+    markedNote = marked;
   }
+  if (requireAuthoredMarker && !markedNote) return;
   const standing = completeLocalSchedule(context, starts, measured, seam?.span.start ?? end);
   const source = standing?.synsem.head.schedule?.timeOfDay;
   if (!standing || !source?.length || standing.synsem.head.dose?.actionBinding !== measured.synsem.head.dose?.actionBinding) return;
@@ -18417,7 +18437,7 @@ function localClockRestriction(context: HpsgClauseContext, starts: LexicalBounda
   // The head-only and fully complemented lexical signs may retain
   // different valence objects for the very same selected target.
   const readings = new Set<WithholdingTargetSource>();
-  for (const { sign: warning } of starts[seam.span.end] ?? []) {
+  for (const { sign: warning } of starts[note?.span.end ?? seam.span.end] ?? []) {
     const receipt = warning?.synsem.valence.instructionWithholding;
     if (!warning || receipt?.length !== 1 || receipt[0].requiresNegation || receipt[0].adviceOnly || receipt[0].calendarAdviceOnly) return;
     const target = receipt[0].target;
@@ -18430,7 +18450,9 @@ function localClockRestriction(context: HpsgClauseContext, starts: LexicalBounda
     const when = predicate?.synsem.valence.instructionCondition;
     if (!predicate || !when?.clinicalCondition || when.alternative || when.antecedent) continue;
     const warningBody = combine(warning, predicate);
-    const marked = warningBody && registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, seam, warningBody);
+    const marked = warningBody && (markedNote
+      ? registeredNativeDaughter(UNIFY_ADJACENT, context, markedNote, warningBody)
+      : registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, seam, warningBody));
     const result = marked && registeredNativeDaughter(UTTERANCE_RULE, context, standing, marked);
     const course = result?.synsem.cont.utterance;
     if (!result || !course || course.pending || result.consumedTokenIndices.length !== end - start) continue;
@@ -18471,7 +18493,11 @@ function groundedClockRestrictions(context: HpsgClauseContext, starts: LexicalBo
   if (!context.clinicalCache.conditionLookahead?.size ||
       !starts[0]?.some(row => row.sign?.synsem.head.method?.headClass === "administration")) return;
   const marks = authoredSentenceDelimiters(context, starts, true, true);
-  if (!marks || marks[0].span.end === context.limit) return;
+  if (!marks || marks[0].span.end === context.limit) {
+    const terminal = marks?.[0];
+    const local = localClockRestriction(context, starts, 0, terminal?.span.start ?? context.limit, true);
+    return local && terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, local, terminal) : local;
+  }
   const groups: HpsgSign[] = [];
   for (let start = 0, i = 0; start < context.limit; i++) {
     const end = marks[i]?.span.start ?? context.limit;

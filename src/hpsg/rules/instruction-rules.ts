@@ -2994,6 +2994,12 @@ function isClosedMeasurementCoordinate(context: HpsgClauseContext, start: number
   return false;
 }
 
+const authoredActionDiscourseNotes = new WeakSet<HpsgSign>();
+
+export function isAuthoredActionDiscourseNote(sign: HpsgSign): boolean {
+  return authoredActionDiscourseNotes.has(sign);
+}
+
 export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.instruction", (context, start) => {
     const first = context.tokens[start];
@@ -4150,9 +4156,9 @@ function matchLicensedInstructionBody(
     // A registered relation alone is an incomplete lexical head. Its actual
     // complement must close it before it can supply a complete instruction.
     if (!hasStructuredInstruction && resolveAdviceRelationSurface(text)) return [];
-    if (!hasStructuredInstruction && consumed.length && bodyTokens.length === 1 &&
-        ACTION_DISCOURSE_CONNECTORS.has(bodyTokens[0].lower) &&
-        OPAQUE_COORDINATION_RULE.match(context, consumed[0].index).some(marker =>
+    const actionDiscourse = !hasStructuredInstruction && bodyTokens.length === 1 &&
+      ACTION_DISCOURSE_CONNECTORS.has(bodyTokens[0].lower);
+    if (actionDiscourse && consumed.length && OPAQUE_COORDINATION_RULE.match(context, consumed[0].index).some(marker =>
           marker.span.end === bodyTokens[bodyTokens.length - 1].index + 1 &&
           marker.synsem.cont.coordinationMarker)) return [];
     // An entire sequence daughter before its actual administration head is
@@ -4215,6 +4221,8 @@ function matchLicensedInstructionBody(
       },
       score: 8 + instructions.length
     });
+    if (actionDiscourse && !consumed.length && !opaqueNegative && !owned && !selectedFrame &&
+        !bodyRelation && !disjunct && !opaqueCoordinated) authoredActionDiscourseNotes.add(head);
     // Only the selected unframed, unsigned adjunct owns this note. A residual
     // conjunct, open guard, negative command or temporal nominal is not one.
     const timedDoseNote = measuredWording !== undefined && cursor < context.limit &&
