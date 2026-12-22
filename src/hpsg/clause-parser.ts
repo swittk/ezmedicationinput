@@ -20762,19 +20762,37 @@ function closedOtherwiseMedication(context: HpsgClauseContext, starts: LexicalBo
         v.instructionActions?.length !== 1 || !action || action.modality || action.args.length ||
         rows?.length !== 1 || rows[0].adviceOnly || rows[0].calendarAdviceOnly ||
         selectedActionOrigin(rows[0].frame) !== selectedActionOrigin(action)) return false;
-    return action.predicate.semanticClass === "administration" &&
-      action.polarity === AdvicePolarity.Negate && !rows[0].requiresNegation;
+    if (rows[0].requiresNegation) return false;
+    return action.predicate.semanticClass === "administration" && action.polarity === AdvicePolarity.Negate ||
+      action.predicate.semanticClass === "withhold-administration" && !action.polarity;
   };
   let closed: HpsgSign | undefined;
   const record = (a: HpsgSign, w: HpsgSign, fronted: boolean) => {
     const result = fronted ? registeredNativeDaughter(UNIFY_ADJACENT, context, a, w) :
       registeredNativeDaughter(UNIFY_ADJACENT, context, w, a);
     const scope = result?.synsem.valence.instructionConditionAntecedents;
+    const withholding = result?.synsem.cont.clinicalAdjunct?.withholding;
     if (!result || result.span.start !== start || result.span.end !== leftEnd ||
         result.consumedTokenIndices.length !== leftEnd - start || result.synsem.head.dose ||
         scope?.length !== 1 || scope[0].clinicalCondition?.kind !== "measurement" ||
-        !sameOriginallySelectedActions(scope[0].frames, w.synsem.valence.instructionActions!)) return true;
-    if (closed && !equalSynsemMeaning(closed.synsem, result.synsem)) return false;
+        !sameOriginallySelectedActions(scope[0].frames, w.synsem.valence.instructionActions!) ||
+        !withholding || !sameOriginallySelectedActions(withholding.frames, scope[0].frames) ||
+        !equalStructuredValues(withholding.antecedent, scope[0].clinicalCondition)) return true;
+    if (closed && !equalSynsemMeaning(closed.synsem, result.synsem)) {
+      // Two lexical realizations of the same guarded withholding may
+      // differ only by a copy of its already selected presentation row.
+      // The original typed condition and withholding origin must agree;
+      // an additional authored instruction is not that duplicate.
+      const prior = closed.synsem, next = result.synsem;
+      const priorRows = prior.valence.instructions, nextRows = next.valence.instructions;
+      const redundant = priorRows ?? nextRows;
+      if (!!priorRows === !!nextRows || redundant?.length !== 1 ||
+          !onlyPresentFields(redundant[0], ["text", "frames"]) ||
+          !redundant[0].frames || !sameOriginallySelectedActions(redundant[0].frames, scope[0].frames) ||
+          !equalSynsemMeaning({ ...prior, valence: { ...prior.valence, instructions: undefined } },
+            { ...next, valence: { ...next.valence, instructions: undefined } })) return false;
+      if (!priorRows) return true;
+    }
     closed = result;
     return true;
   };
@@ -20801,12 +20819,28 @@ function closedOtherwiseMedication(context: HpsgClauseContext, starts: LexicalBo
   const method = sole(starts[at], sign => sign.type === "method-sign" &&
     sign.synsem.head.method?.headClass === "administration" && !sign.synsem.head.method.procedureHead);
   const frame = method?.synsem.valence.instructionActions?.[0], owner = frame && selectedActionOrigin(frame);
-  if (!method || !frame || !owner || frame.polarity || frame.modality) return;
-  const amount = selectedMeasure(starts, at, owner);
-  const base = amount && witnessedSentenceAmount(context, method, amount, owner, false);
-  const binding = base?.synsem.head.dose?.actionBinding;
-  if (!base || !binding) return;
-  const retainsDose = (sign: HpsgSign) => binding.argument === sign.synsem.head.dose?.actionBinding?.argument;
+  let base: HpsgSign | undefined;
+  if (method && frame && owner && !frame.polarity && !frame.modality) {
+    const amount = selectedMeasure(starts, at, owner);
+    base = amount && witnessedSentenceAmount(context, method, amount, owner, false);
+  } else if (!method) {
+    // The separately authored Amount can supply the original headless
+    // consequent. No measured argument of the withholding is a dose here.
+    base = sole(starts[at], sign => {
+      const { head, valence, cont } = sign.synsem, dose = head.dose;
+      return sign.type === "dose-sign" && !!dose?.unit && dose.value !== undefined &&
+        !dose.actionBinding && !dose.clinicalQuantity && !dose.unresolvedAmount &&
+        dose.attachmentClass !== "procedure" && !head.method && !head.schedule &&
+        !valence.instructionActions?.length && !valence.prn && !cont.clinicalAdjunct &&
+        sign.consumedTokenIndices.length === sign.span.end - sign.span.start && !sign.warnings?.length;
+    });
+  }
+  const authoredDose = base?.synsem.head.dose;
+  if (!base || !authoredDose) return;
+  const binding = authoredDose.actionBinding;
+  if (method && !binding) return;
+  const retainsDose = (sign: HpsgSign) => binding
+    ? binding.argument === sign.synsem.head.dose?.actionBinding?.argument : sign.synsem.head.dose === authoredDose;
   const stop = sole(starts[end - 1], s => s.span.end === end && terminalDelimiter(s));
   const extent = stop?.span.start ?? end;
   let selected = completeLocalSchedule(context, starts, base, extent, true);
