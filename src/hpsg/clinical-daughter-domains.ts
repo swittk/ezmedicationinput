@@ -1985,9 +1985,20 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
           actual.type === "head-marker-phrase" && head.dose?.allocation === "per-target" &&
           head.dose.actionBinding?.argument === inner.argument && head.dose.actionBinding.frame === inner.frame);
         if (shared) markedAmount = true;
+        // A complete original frequency owns its embedded count even
+        // when this marked Site/Amount arm takes its Method from the
+        // preceding arm. Require the exact closed pair; an exterior
+        // program still needs its own unpartitioned alternative proof.
+        const rightBoundary = actual.span.end;
+        const markedSiteAmount = !begin && limit === context.tokens.length && members.length === 1 &&
+          (rightBoundary === limit || rightBoundary + 1 === limit &&
+            !!sole(starts[rightBoundary], s => s.span.end === limit && terminalDelimiter(s))) &&
+          site && relation === "alternative" && members[0]?.owner &&
+          marker?.synsem.cont.coordinationMarker?.coordination === "disjunction" &&
+          !marker.synsem.cont.coordinationMarker.implicit;
         if (sign !== actual && s.head.dose && !(head.schedule?.timeOfDay && member.competing &&
             member.competing.indexOf(sign) >= 0 || head.schedule?.duration && !s.head.dose.unit ||
-            dose && member.owner && frequencyCount(sign, actual) ||
+            dose && (member.owner || markedSiteAmount) && frequencyCount(sign, actual) ||
             head.dose?.unit && (!inner || shared) && s.head.dose.unit === head.dose.unit &&
             sign.span.end === end && i > at)) return;
         if (i === at && member.owner && sameMeasuredInstructionBody(sign, actual, starts, member.owner, eventMother)) continue;
