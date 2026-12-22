@@ -933,6 +933,7 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
   // ellipsis and every link; do not enumerate those views again as doses.
   type SignedRow = { sign: HpsgSign }[];
   let timeRows: WeakMap<ReadonlySet<HpsgSign>, Map<number, SignedRow>> | undefined;
+  let coordinatedDisplacement: HpsgSign | undefined, selectedDisplacement: HpsgSign | undefined;
   const eventCalendars = new WeakMap<PhaseExtent, HpsgSign>();
   const localEventProducts = new WeakMap<PhaseExtent, HpsgSign | false>();
   type Partners = ReturnType<typeof orderedRightOperands<HpsgClauseContext>>;
@@ -1031,7 +1032,10 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
         const positions = extendLocalSchedule(adjacent, new Set(part.timings), first, end, undefined, shifted);
         const before = shifted.synsem.head.schedule, after = positions?.synsem.head.schedule;
         if (positions?.span.end === end && after?.timeOfDay?.length && after.offset === before?.offset &&
-            equalStructuredValues(after.when, before?.when)) return positions;
+            equalStructuredValues(after.when, before?.when)) {
+          if (single) coordinatedDisplacement = positions;
+          return positions;
+        }
       }
     }
     return buildLocalEventProductAt(start, end);
@@ -3031,6 +3035,7 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
           if (!selected || !ownsTime(local, selected.synsem) ||
               !equalStructuredValues(after?.when, before?.when) || after?.offset !== before?.offset ||
               !equalStructuredValues(after?.eventAlternatives, before?.eventAlternatives)) return;
+          if (local === coordinatedDisplacement) selectedDisplacement = selected;
           member = selected;
           sawSchedule = true;
           continue;
@@ -3766,5 +3771,5 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
       p.bounds.some(b => b.synsem.head.schedule?.boundsEnd)))) return;
   // An unresolved local choice has not proved any narrower access.
   if ((localChoice || multi || counted) && !product && !openLocalNeeds && !(selectedClockChange && finalEventChange)) return;
-  return { ...domain, product, openLocalNeeds };
+  return { ...domain, product, openLocalNeeds, selectedDisplacement };
 }

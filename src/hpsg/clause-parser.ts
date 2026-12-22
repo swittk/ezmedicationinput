@@ -16547,12 +16547,57 @@ function groundedSentenceBoundaries(
     if (selected) (governed ??= new Map()).set(start, selected);
     return selected;
   }
+  // A coordinated Time can close only after its displaced Event has been
+  // composed. Use the same complete original mother for the separator and
+  // its sentence; in particular, punctuation never selects a medication.
+  let clockMembers: Map<number, { end: number; member: HpsgSign }> | undefined;
+  function displacedClockMember(start: number, end: number): HpsgSign | undefined {
+    const cached = clockMembers?.get(start);
+    if (cached?.end === end) return cached.member;
+    if (!observeOperand || !requireIndependentSupport || retainPhaseDependencies ||
+        !context.clinicalCache.explicitConjunction ||
+        !starts[start]?.some(({ sign }) => sign?.type === "method-sign" &&
+          sign.synsem.head.method?.headClass === "administration")) return;
+    // A single measured operand starts at the same source as its Method.
+    // Query only the adjacent original Amount's timing edge; do not rescan
+    // successively larger sentence prefixes when a delimiter is not licensed.
+    const eligible = starts[start]?.some(({ sign: h }) => h?.type === "method-sign" &&
+      starts[h.span.end]?.some(({ sign: a }) => a?.type === "dose-sign" && a.synsem.head.dose?.actionBinding &&
+        a.span.end < end && starts[a.span.end]?.some(({ sign: t }) => t && t.span.end <= end &&
+          (t.synsem.cont.eventSyntax?.kind === "measure" || t.synsem.valence.temporal?.clocks?.length))));
+    if (!eligible) return;
+    const phase = measuredPhaseDomains({ ...context, limit: end }, starts, UTTERANCE_RULE, UNIFY_ADJACENT, start);
+    const selected = phase?.selectedDisplacement, product = phase?.product;
+    const local = product?.synsem.cont.utterance?.members[0]?.synsem ?? product?.synsem;
+    const dose = selected?.synsem.head.dose?.actionBinding;
+    if (!selected || !product || !dose || !local || phase.openLocalNeeds ||
+        local.head.dose?.actionBinding?.argument !== dose.argument ||
+        selectedActionOrigin(local.head.dose.actionBinding.frame) !== selectedActionOrigin(dose.frame) ||
+        product.synsem.cont.utterance && product.synsem.cont.utterance.members.length !== 1 ||
+        !equalStructuredValues(local.head.schedule?.timeOfDay, selected.synsem.head.schedule?.timeOfDay) ||
+        !equalStructuredValues(local.head.schedule?.when, selected.synsem.head.schedule?.when) ||
+        local.head.schedule?.offset !== selected.synsem.head.schedule?.offset ||
+        !groundedSentenceRegion(context, starts, start, end, proveSplitHead, true, true, true,
+          undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+          { sign: product, receives: selectedLocalConnectives(selected) })) return;
+    (clockMembers ??= new Map()).set(start, { end, member: product });
+    return product;
+  }
+  // A later unrelated break at the same start is not a new standalone
+  // candidate. The region verifier can still prove a larger authored group.
+  let lastClockBreakStart = -1;
+  const clockAtBreak = (start: number, end: number) => {
+    if (start === lastClockBreakStart) return false;
+    lastClockBreakStart = start;
+    return !!displacedClockMember(start, end);
+  };
   const marks = selectedMarks ?? authoredSentenceDelimiters(context, starts, false, requireIndependentSupport,
     false, undefined, undefined, observeOperand && !retainPhaseDependencies ? (start, at) =>
       !!frontedRateEvent(context, starts, start, at) || !!frontedRateEvent(context, starts, at + 1) ||
       !!measuredRuntimeMember(context, starts, start, at) || !!measuredRuntimeMember(context, starts, at + 1, limit) ||
       !!measuredRecommendationMember(context, starts, start, at) || !!measuredRecommendationMember(context, starts, at + 1, limit) ||
-      !!selectedMealAt(start, at) || !!selectedMealAt(at + 1) : undefined);
+      !!selectedMealAt(start, at) || !!selectedMealAt(at + 1) ||
+      clockAtBreak(start, at) : undefined);
   if (!marks) return;
   let runtimeScopes: Map<number, HpsgSign> | undefined;
   if (observeOperand && marks.length && !retainPhaseDependencies) {
@@ -16608,8 +16653,11 @@ function groundedSentenceBoundaries(
         continue;
       }
     }
-    if (!groundedSentenceRegion(context, starts, start, end, proveSplitHead, requireIndependentSupport,
-        !!selectedMarks, retainPhaseDependencies, observeOperand)) return;
+    if (groundedSentenceRegion(context, starts, start, end, proveSplitHead, requireIndependentSupport,
+        !!selectedMarks, retainPhaseDependencies, observeOperand)) continue;
+    const repaired = displacedClockMember(start, end);
+    if (!repaired || !observeOperand) return;
+    observeOperand(repaired, true);
   }
   if (typeof proveSplitHead === "object" && proveSplitHead.usedBoundAdvice && proveSplitHead.exteriorPhase) return;
   // Preserve the registered marker itself; a longer instruction can start

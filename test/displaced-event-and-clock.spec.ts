@@ -74,6 +74,50 @@ describe("a measured displacement and a separately stated literal clock", () => 
     }
   });
 
+  it.each([
+    [opening, "Take 2 capsules at 14:00 for 7 days"],
+    ["Take 2 capsules at 14:00 for 7 days", opening],
+    [clockFirst, "Take 2 capsules at 14:00 for 7 days"],
+    ["กิน 1 เม็ด 30 นาที ก่อนอาหารเช้า และเวลา 20:00 เป็นเวลา 7 วัน", "Take 2 capsules at 14:00 for 7 days"],
+  ])("keeps independently written medicines distinct across a period: %s. %s", (left, right) => {
+    for (const dosage of forms(left + ". " + right + ".")) {
+      const rows = nextDueDosesDetailed(dosage, query);
+      expect(rows.map(row => [row.time.slice(11, 16), row.administration.amounts?.[0]?.quantity?.value,
+        row.administration.amounts?.[0]?.quantity?.unit]))
+        .toEqual([["07:30", 1, "tab"], ["14:00", 2, "cap"], ["20:00", 1, "tab"]]);
+      expect(() => calculateTotalUnits({ dosage, ...query, ...length }))
+        .toThrow(expect.objectContaining({ code: "incompatible-dose-units" }));
+    }
+  });
+
+  it("keeps both amounts with a semicolon separating two independent prescriptions", () => {
+    for (const dosage of forms(opening + "; take 2 capsules at 14:00 for 7 days.")) {
+      const rows = nextDueDosesDetailed(dosage, query);
+      expect(rows.map(row => [row.time.slice(11, 16), row.administration.amounts?.[0]?.quantity?.unit]))
+        .toEqual([["07:30", "tab"], ["14:00", "cap"], ["20:00", "tab"]]);
+      expect(rows.map(row => row.administration.amounts?.[0]?.quantity?.value)).toEqual([1, 2, 1]);
+    }
+  });
+
+  it("does not export one independent tablet's displacement or clock onto the other tablet", () => {
+    const other = "Take 3 tablets at 23:00 and 60 minutes before breakfast for 7 days";
+    for (const dosage of forms(opening + ". " + other + ".")) {
+      const rows = nextDueDosesDetailed(dosage, { ...query, limit: 4 });
+      expect(rows.map(row => [row.time.slice(11, 16), row.administration.amounts?.[0]?.quantity?.value]))
+        .toEqual([["07:00", 3], ["07:30", 1], ["20:00", 1], ["23:00", 3]]);
+      expect(calculateTotalUnits({ dosage, ...query, ...length }).totalUnits).toBe(56);
+    }
+  });
+
+  it("does not move the prior prescription's condition onto an independent timed tablet", () => {
+    const first = "Only if SBP < 90, take 2 tablets at 14:00 for 7 days";
+    for (const dosage of forms(first + ". " + opening + ".")) {
+      const rows = nextDueDosesDetailed(dosage, { ...query, evaluateCondition: () => false });
+      expect(rows.map(row => [row.time.slice(11, 16), row.administration.amounts?.[0]?.quantity?.value]))
+        .toEqual([["07:30", 1], ["20:00", 1], ["07:30", 1]]);
+    }
+  });
+
   it("does not execute two positions when the source gives an explicit choice", () => {
     for (const dosage of forms(opening.replace("and at", "or at")))
       expect(() => nextDueDosesDetailed(dosage, query)).toThrow(expect.objectContaining({ code: "alternative-choice-required" }));
