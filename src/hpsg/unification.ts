@@ -92,7 +92,7 @@ import {
 } from "./signature";
 import { combineSignFeatureStructures, deferSelectedSynsem } from "./feature-structure";
 import { selectPositionBesideReminder, selectedLexicalActionDefinition, selectedMaterialEvent, selectedElapsedManipulation, procedureWithoutSelectedDose, refineSelectedAction, selectedCalendarArgument, selectedDoseObjectEnd, retainsExplicitProcedureNominalRoute } from "./action-binding";
-import { selectHpsgConstruction, selectNativeActionConstruction, selectSchema } from "./constructions";
+import { selectHpsgConstruction, selectNativeActionConstruction, selectSchema, signTraits, SIGN_TRAIT_BITS } from "./constructions";
 import type { IndependentActionConstraint, MarkedIndependentActionConstraint, PreparedTransferConstraint, ProcedureEventInputConstraint, ScalarUnificationConstraint, ScopePredicateConstraint, GuardedScalarConstraint } from "./guarded-directive-domains";
 import { eventOffsetQuantityAt, licensesTrailingEventOffset, qualifiesDaypartEvent } from "./event-lexicon";
 import { AdviceForce, AdviceArgumentRole, AdviceModality, AdvicePolarity, AdviceRelation, AdviceFrame, EventTiming, FhirCoding, FhirPeriodUnit, PrnReasonLookupRequest, RouteCode, TextRange } from "../types";
@@ -15158,6 +15158,11 @@ export function composeNativeScalarSource<TProducing extends NativeScalarResultC
     type: construction.motherType, span, tokens, coverage, synsem: semantic, history,
     construction: traits.construction, warnings: traits.warnings, selectedScheduleDaughters
   };
+  // Opening the next procedure port is licensed by the actual local
+  // mother, never by a still-provisional Without prefix.
+  if (producing.kind === "scalar-unification" && producing.governedActivity?.stage === "selected" &&
+      producing.traits & SIGN_TRAIT_BITS.procedure && !(signTraits(leftInput) & SIGN_TRAIT_BITS.procedure) &&
+      !(signTraits(conditionInput) & SIGN_TRAIT_BITS.procedure)) return;
   const source: NativeScalarUnificationSource<TProducing> = {
     kind: "scalar-unification", producing, semantic, conditionInput, type: construction.motherType,
     conditionPredicate: producing.kind === "scope-predicate" ?

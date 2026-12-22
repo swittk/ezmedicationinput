@@ -47,7 +47,7 @@ import { avoidanceObject, nominalRepeatTarget, unmeasuredCleansingCadenceOwner, 
 import { resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { argumentEventTiming, codingEquivalent, frameActionDefinition, terminalDirectionalClock } from "../instruction-graph-ownership";
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
-import { unownedQuantifiedDirectionalEvent, alternateNegativeMealNominal, eventComplementCandidatesAt, eventConstituentLexicalRule, lexicalEventComplement, selectedActivityProductNominal, type HpsgEventSelection } from "./event-constituents";
+import { unownedQuantifiedDirectionalEvent, alternateNegativeMealNominal, eventComplementCandidatesAt, eventConstituentLexicalRule, lexicalEventComplement, selectedActivityProductNominal, selectsWithoutActivity, type HpsgEventSelection } from "./event-constituents";
 import { eventExpressionPartsAt, eventOffsetQuantityAt, licensesTrailingEventOffset, mealRelationFromToken, relatedEventTimingExpression } from "./event-lexicon";
 import { MEAL_TIMING_BY_RELATION, terminalClockStop, parseClockToken, coordinationConnectorKind, EVENT_OFFSET_UNRESOLVED_CONNECTORS, normalizeTokenLower, pairedDoseSiteMarker, sequenceConnectorEnd } from "./lexical-classes";
 import { closesCoordinatedIndication, measuredRepeatEventContinuation, pendingRepeatIndication, prnNominalOwnsOpaqueRange, prnNominalOwnsUnresolvedToken, prnAt, MEDICATION_PURPOSE_RULE } from "./rules/prn-rules";
@@ -4850,21 +4850,41 @@ function governedActivityOperand(sign: HpsgSign): ScalarUnificationConstraint | 
   const { head, valence, cont, nonlocal } = sign.synsem;
   const syntax = cont.eventSyntax, event = cont.eventSelections?.[0];
   if (!event || syntax?.kind !== "phrase" || syntax.selection !== event || cont.eventSelections?.length !== 1 ||
-      event.representation !== "instruction" || event.instruction || event.timing || event.owner || event.administration ||
-      event.condition || event.initialActivity || !event.daughters.length ||
-      !onlyProcedureFields(head, []) || !onlyProcedureFields(valence, []) || nonlocal && !onlyProcedureFields(nonlocal, []) ||
+      event.representation !== "instruction" || event.timing || event.owner || event.administration ||
+      event.condition || event.initialActivity || !selectsWithoutActivity(event.daughters) ||
+      !onlyProcedureFields(head, []) || !event.instruction && !onlyProcedureFields(valence, []) ||
+      nonlocal && !onlyProcedureFields(nonlocal, []) ||
       !onlyProcedureFields(cont, ["clauseKind", "eventSyntax", "eventSelections"]) ||
       event.start !== sign.span.start || event.end !== sign.span.end ||
       event.source.start !== sign.tokens[0].sourceStart || event.source.end !== sign.tokens[sign.tokens.length - 1].sourceEnd) return;
-  for (const daughter of event.daughters)
-    if (daughter.relation !== AdviceRelation.Without || daughter.unresolved || daughter.quantity || daughter.timing ||
-        daughter.nominal.kind !== "activity" || !daughter.nominal.action || !daughter.nominal.actionSynsem) return;
+  let actions = 0;
+  for (const daughter of event.daughters) {
+    if (daughter.unresolved || daughter.quantity || daughter.timing) return;
+    if (daughter.nominal.kind === "activity") {
+      if (!daughter.nominal.action || !daughter.nominal.actionSynsem) return;
+      actions++;
+    }
+  }
+  if (!actions) return;
+  const argument = event.arguments?.[0];
+  if (event.arguments?.length !== 1 || argument?.role !== AdviceArgumentRole.Activity ||
+      argument.relation !== AdviceRelation.Without || argument.span?.end !== event.source.end) return;
   const owned = scalarSourceOwned(sign);
   if (owned === undefined) return;
-  const value = scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
+  // A closed instructional Event remains available to the original
+  // administration-adjunct port. Its Without form is another typed
+  // observation for a selected local handling Manner, not a replacement.
+  const closed = event.instruction ? closedInstructionOperand(sign) : undefined;
+  if (event.instruction && closed?.closedInstructionAdjunct !== "event") return;
+  const value = closed ?? scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
     cont.clauseKind, 0, owned, true, sign.tokens.length, false);
-  const actions = event.daughters.length, key = value.key + "|governed-activity:" + actions;
-  return { ...value, governedActivity: { stage: "operand", actions }, key, countFreeKey: key };
+  const first = event.daughters[0].nominal;
+  const opaque = first.kind === "opaque" && event.kind === "coordination" ? {
+    start: sign.tokens[first.start - sign.span.start].sourceStart, end: sign.tokens[first.end - sign.span.start - 1].sourceEnd
+  } : undefined;
+  const governedOpaque = opaque && opaque.start === argument.span.start && opaque.end < argument.span.end ? opaque : undefined;
+  const key = value.key + "|governed-activity:" + actions + (governedOpaque ? ":" + governedOpaque.start + ":" + governedOpaque.end : "");
+  return { ...value, governedActivity: { stage: "operand", actions }, governedOpaque, key, countFreeKey: key };
 }
 
 /** Typed calendar eligibility supplied by an actual Day adjunct. Neither
@@ -6955,6 +6975,12 @@ function measuredActionWithIndependentAdvice(a: IndependentActionInput, b: Indep
   }
 }
 
+function pendingGovernedActivity(value: ScalarConstraintFields): TextRange | undefined {
+  if (value.localArgument?.mode !== "attached") return;
+  const range = value.localArgument.governedObject;
+  return range && value.pendingEnd === range.end ? range : undefined;
+}
+
 function governedActivityReceiver(value: ScalarConstraintFields, ownedPrefix = false): boolean {
   return value.members === 1 && value.scopeOwner && value.pendingStart === undefined &&
     (value.pendingEnd === undefined || ownedPrefix) && !value.governedActivity && !value.preparationBinding &&
@@ -7243,24 +7269,28 @@ function composeScalarConstraintFields(
     const key = result.key + "|bound-measured-relative-activity";
     return { ...result, key, countFreeKey: key, measuredRelativeActivity: true };
   }
-  const governed = left.localArgument?.mode === "attached" && left.localArgument.governedObject;
-  const opaque = governed && left.pendingEnd === governed.end && right.governedOpaque &&
-    right.governedOpaque.start === governed.start && right.governedOpaque.end === governed.end;
-  if (opaque || right.governedActivity?.stage === "operand") {
+  const localHandling = left.localArgument?.mode === "attached" && left.localArgument.role === AdviceArgumentRole.Manner;
+  if (right.governedActivity?.stage === "operand" && (!right.closedInstructionAdjunct || localHandling)) {
+    const governed = pendingGovernedActivity(left), offered = right.governedOpaque;
+    const opaque = governed && offered && offered.start === governed.start && offered.end === governed.end;
     if (!governedActivityReceiver(left, !!opaque)) return;
     const selected = selectSchema(left.traits, right.traits, undefined, undefined, false);
     if (selected?.construction.operation !== "unify" || selected.construction.kind !== "head-adjunct" ||
         selected.construction.headSide !== "left") return;
-    const value = scalarConstraint(selected, left.traits, left.route, left.schedule, left.prn, left.cycle,
+    // Closing this relative does not turn an existing measured
+    // administration into a procedure. A solely authored handling
+    // Method can expose that port once its selected Manner closes.
+    const traits = localHandling ? left.traits | SIGN_TRAIT_BITS.procedure : left.traits;
+    const value = scalarConstraint(selected, traits, left.route, left.schedule, left.prn, left.cycle,
       left.clause, left.members, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false,
       undefined, undefined, left.directiveScope, left.signedNegative);
-    const actions = right.governedActivity?.actions ?? 0;
+    const actions = right.governedActivity.actions;
     const key = value.key + "|selected-activity:" + actions;
     const result: ScalarUnificationConstraint = { ...value, governedActivity: { stage: "selected", actions }, key, countFreeKey: key };
     return left.localArgument?.mode === "attached" && left.localArgument.role === AdviceArgumentRole.Manner
       ? withLocalArgumentPort(result, left.localArgument) : result;
   }
-  if (left.governedActivity?.stage === "operand") return;
+  if (left.governedActivity?.stage === "operand" && !left.closedInstructionAdjunct) return;
   if (left.localProcedureAnchor && !left.localProcedureActivity ||
       right.localProcedureAnchor && !right.localProcedureActivity) return;
   // A preparation's selected Amount owns its local timing. A Route,
@@ -8082,17 +8112,6 @@ function closedInstructionOperand(sign: HpsgSign, context?: HpsgClauseContext): 
   const body = scalarConstraint(sign.type, signTraits(sign), false, false, false, false, sign.synsem.cont.clauseKind,
     0, owned, true, sign.tokens.length, false);
   const key = body.key + "|closed-instruction-adjunct";
-  const first = event.daughters[0].nominal, argument = event.arguments?.[0];
-  if (event.kind === "coordination" && first.kind === "opaque" && argument?.role === AdviceArgumentRole.Activity &&
-      argument.relation === AdviceRelation.Without && argument.span && event.arguments!.length === 1 &&
-      event.daughters.every(d => d.relation === AdviceRelation.Without)) {
-    const start = sign.tokens[first.start - sign.span.start].sourceStart;
-    const end = sign.tokens[first.end - sign.span.start - 1].sourceEnd;
-    if (start === argument.span.start && end < argument.span.end) {
-      const exact = key + "|opaque-governed:" + start + ":" + end;
-      return { ...body, closedInstructionAdjunct: "event", governedOpaque: { start, end }, key: exact, countFreeKey: exact };
-    }
-  }
   return { ...body, closedInstructionAdjunct: "event", key, countFreeKey: key };
 }
 
@@ -11605,7 +11624,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           return { left: scalar | (state.type === "instruction-sign" ? LocalMeasureDelimiter : 0), right: scalar };
         if (state.objectClockRecipient === "marked") return { left: DirectiveConjunctRight, right: 0 };
         if (state.pendingSignedResult) return { left: 32, right: 0 };
-        if (state.governedActivity?.stage === "operand") return { left: 0, right: GovernedActivityRole };
+        const governedOperand = state.governedActivity?.stage === "operand" ? GovernedActivityRole : 0;
+        if (governedOperand && !state.closedInstructionAdjunct) return { left: 0, right: governedOperand };
         if (state.signedAlternative === "governor") return { left: signedMarkerRoles(state) | LocalProcedureActivityRole,
           right: state.calendarHold === "direct-target" ? ScheduledDirectiveRecipient : 0 };
         if (state.signedAlternative === "marked") return { left: SignedAlternativePeerRole, right: 0 };
@@ -11674,7 +11694,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         // Their existing roles remain unchanged unless that Route was selected.
         const signedAfterRoute = !!((state.localAdjunctSlots ?? 0) & ProhibitionSlot.Route) &&
           !!(openAdjuncts & (ProhibitionSlot.Time | ProhibitionSlot.Need));
-        const activityGovernor = governedActivityReceiver(state);
+        const activityGovernor = governedActivityReceiver(state, !!pendingGovernedActivity(state));
         const guardedSequel = guardedSequenceAdvice(state);
         const forwards = state.kind === "scalar-unification" && state.frontedLocalActivity ? LocalProcedureActivityRole : 0;
         const receivesFronted = state.kind === "scalar-unification" && receivesFrontedLocalActivity(state) ? LocalProcedureActivityRole : 0;
@@ -11710,7 +11730,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             (activityGovernor ? GovernedActivityRole : 0) |
             (state.kind === "scalar-unification" && state.postposedLocalProcedureScopeTarget ? NativeScopeRole : 0) | scalar | sparse.left | (state.administrationMeasure === "local" ? LocalMeasureDelimiter : 0) | (state.localProcedureAnchor || state.preparationActivity === "owner" || receivesTimedProcedureActivity(state) || receivesSignedProcedureActivity(state) || state.localNominalWarning ? LocalProcedureActivityRole : 0) | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose || unscheduledRepeatAnchor(state) ? RepeatAnchor : 0) | ((state.members === 1 || !state.members && state.scopeOwner) && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? ScheduledDirectiveRecipient : 0) | (state.kind === "scalar-unification" && frontedWeekdayDaughter(state) || pendingTime || state.procedureCadence === "owner" || state.procedureCadence === "indicated" || state.procedureCadence === "bound" && (state.independentAdvice || state.followUp) || signedAfterRoute ? SignedTimeScopeRole : 0) | signedRoute |
             (plain ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : marked ? DirectiveConjunctRight : 0),
-          right: receivesFronted | qualitativePort | signedClock | (state.weekdayExclusion === "bare" ? PredicateBoundaryRole : 0) | (state.postposedMedicationAdvice === "bound" ? 32 : 0) | (nestedWithholdingTarget(state) ? NativeScopeRole : 0) | (guardedMeasuredAlternative(state) ? DirectiveMarkerFromRight : 0) |
+          right: governedOperand | receivesFronted | qualitativePort | signedClock | (state.weekdayExclusion === "bare" ? PredicateBoundaryRole : 0) | (state.postposedMedicationAdvice === "bound" ? 32 : 0) | (nestedWithholdingTarget(state) ? NativeScopeRole : 0) | (guardedMeasuredAlternative(state) ? DirectiveMarkerFromRight : 0) |
             (state.signedAlternative === "connector" ? DirectiveMarkerFromLeft : 0) | (state.positionedWithholdTarget && !state.measuredWithholdTarget ||
               state.kind === "scalar-unification" && (admissibleFrontedCalendarAction(state) || openWeekdayAction(state)) ? SignedTimeScopeRole : 0) | (state.selectedProcedureEventCadence || state.authoredProcedureWindow || markedSafetyOperand(state) || guardedSequel ? SequenceMarker : 0) | (state.sequencedDirective && state.sequencedDirective !== "trailing" ? ScheduledDirectiveRecipient | RepeatModifier : 0) | (markedAdvice ? 32 : 0) | scalar | sparse.right | (state.kind === "guarded-scalar" && state.terminalStandaloneWarning || closedSignedConsequent(state) || closedWarningSequel(state) || guardedSequel || state.calendarHold === "direct-target" ? ScheduledDirectiveRecipient : 0) | (state.kind === "scalar-unification" && (receivesSharedSignedClock(state) || receivesProhibitionModifier(state) &&
             !((state.measuredProhibition ?? 0) & ProhibitionSlot.Time)) ? SignedTimeScopeRole : 0) | (independentMeasuredRecipient(state) || locatedBareMeasuredRecipient(state) ? MeasuredSuccessor : 0) | (state.administrationMeasure === "local" || boundProcedureAdvice(state) ||

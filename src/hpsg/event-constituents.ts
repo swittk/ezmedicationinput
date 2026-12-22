@@ -874,15 +874,21 @@ function selectedActivityTimeArguments(
     nominal.argument.span.end < sourceRange(context, nominal.start, nominal.end).end
     ? action.args : undefined;
 }
+/** The original Event selects a single Without Activity when all its
+ * daughters are subordinate and at least one has an actual Action. */
+export function selectsWithoutActivity(daughters: readonly HpsgEventComplement[]): boolean {
+  return daughters.every(daughter => daughter.relation === AdviceRelation.Without &&
+    (daughter.nominal.kind === "activity" || daughter.nominal.kind === "opaque")) &&
+    daughters.some(daughter => daughter.nominal.action);
+}
+
 function selectedEventArguments(context: HpsgClauseContext, selection: HpsgEventSelection): AdviceArgument[] | undefined {
   const daughters = selection.daughters;
   const single = daughters.length === 1 ? daughters[0] : undefined;
   const quantity = single?.quantity;
   // A selected action keeps the whole WITHOUT activity inside one nominal
   // when its outer command is negative or any coordinated daughter is opaque.
-  if (daughters.every(daughter => daughter.relation === "without" &&
-      (daughter.nominal.kind === "activity" || daughter.nominal.kind === "opaque")) &&
-      daughters.some(daughter => daughter.nominal.action)) return [{
+  if (selectsWithoutActivity(daughters)) return [{
     role: AdviceArgumentRole.Activity, text: source(context, daughters[0].nominal.start, selection.end),
     ...(single?.nominal.argument?.i18n ? { i18n: single.nominal.argument.i18n } : {}),
     normalized: single?.nominal.action && !single.nominal.action.args.length &&
