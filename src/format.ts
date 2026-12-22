@@ -25,7 +25,7 @@ import { canonicalSiteOwnsPrimaryPhrase, realizeClauseInstructions, realizeCompl
 import { instructionGraphPreparationOwnsDose, primaryDoseAmountOwner, quantityCoveredByDose, siteArgumentCoveredByClause } from "./instruction-graph-ownership";
 
 import { relationHasGrammarFeature, relationHasSemanticClass } from "./relation-terminology";
-import { AdviceArgumentRole, type AdviceFrame, type CanonicalAdditionalInstructionExpr, AdvicePolarity, CanonicalScheduleExpr, CanonicalSigClause, EventTiming, FhirPeriodUnit, type MedicationCondition, type FhirDayOfWeek } from "./types";
+import { AdviceArgumentRole, type AdviceFrame, type CanonicalAdditionalInstructionExpr, AdvicePolarity, CanonicalScheduleExpr, CanonicalSigClause, EventTiming, FhirPeriodUnit, type MedicationCondition, type MedicationInstructionActionDefinition, type FhirDayOfWeek } from "./types";
 import { dailyClockCountConflict, dailyEventCountConflict, namedDailyEventCount, singleDailyEventClock, intervalTimingPreviewDescriptor, isCompactIntervalTimingCode, TIMING_CODE_DAILY_FREQUENCIES, TIMING_CODE_HOURLY_PERIODS, matchesDailyCodeCadence, dailyCodeFitsRecurrenceRange, isExactTreatmentDayCadence, timingPreviewDescriptor, type TimingSummaryOptions } from "./timing-summary";
 
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "./snomed";
@@ -733,14 +733,33 @@ interface RichAdministrationParts {
   coversSingleEvent: boolean;
 }
 
+/** An independently written Method with only an inclusive Window is
+ * still missing its Amount. A generic medication object would falsely
+ * refer back to the standing dose; the Method already names its Route. */
+export function bareMedicationClockWindow(clause: CanonicalSigClause,
+  method: MedicationInstructionActionDefinition | undefined): boolean {
+  const schedule = clause.schedule, route = method?.methodRouteOverride ?? method?.verbRouteHint;
+  if (!schedule?.clockWindow?.endInclusive || !method?.administrationMethod || !route ||
+      clause.route?.code !== route || !hasExplicitAdministrationMethod(clause) ||
+      clause.dose || clause.site || clause.prn?.enabled || clause.clinicalAdjuncts?.condition ||
+      clause.instructionGraph?.actions.length || clause.additionalInstructions?.length || clause.regimenAdjustment) return false;
+  for (const key in schedule) {
+    if (key !== "clockWindow" && key !== "evidence" && schedule[key as keyof CanonicalScheduleExpr] !== undefined) return false;
+  }
+  return true;
+}
+
 /** Locale realizers supply words; their clinical timing order is shared. */
 export function describeClockWindow(
-  schedule: CanonicalScheduleExpr | undefined, timing: ReturnType<typeof resolveNativeClauseRendering>["timing"]
+  schedule: CanonicalScheduleExpr | undefined, timing: ReturnType<typeof resolveNativeClauseRendering>["timing"],
+  bareMedication = false
 ): string | undefined {
   const window = schedule?.clockWindow;
   if (!window) return undefined;
   const clock = (value: string): string => value.length === 8 && value.slice(5) === ":00" ? value.slice(0, 5) : value;
-  return timing.clockWindow(clock(window.start), clock(window.end), Boolean(window.endInclusive));
+  const start = clock(window.start), end = clock(window.end);
+  return bareMedication ? timing.unmeasuredClockWindow(start, end) :
+    timing.clockWindow(start, end, Boolean(window.endInclusive));
 }
 
 export function appendLongAdministrationTiming(

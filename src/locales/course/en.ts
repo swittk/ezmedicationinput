@@ -153,6 +153,7 @@ export const ENGLISH_CLAUSE_TIMING = {
   sharedAdministration: (body: string, total?: string) => `Schedule sharing its limits${total ? " and a total of " + total : ""}: ${body}`,
   clockWindow: (start: string, end: string, inclusive: boolean) =>
     `only between ${start} and ${end}${inclusive ? "" : " (end excluded)"}`,
+  unmeasuredClockWindow: (start: string, end: string) => `from ${start} to ${end}`,
   offset: (minutes: number) => Math.abs(minutes) + (minutes < 0 ? " minutes earlier each time" : " minutes later each time"),
   dayShift: (days: number) => days === 1 ? "the following day" : days === -1 ? "the previous day"
     : Math.abs(days) + (days < 0 ? " days earlier" : " days later")

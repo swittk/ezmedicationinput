@@ -27,7 +27,7 @@ import { complementaryAdministrationFlow, procedureSequencePayload, type Procedu
   type ProcedureMethodInputSource, type BoundProcedureMethodSource, type ProcedureEventInputSource, type BoundProcedureEventSource } from "./unification";
 import { detachedInstructionSource, closedAuthoredAdministrationAdjunct, ownsAdministrationNote, scalarMealStateAdvice, procedureEventInputConstraint, type IndependentActionConstraint,
   type PreparedTransferConstraint, type ProcedureEventInputConstraint,
-  type ImplicitThenConstraint, type PredicateBoundaryConstraint, type PreparedConjunctionConstraint, type ScalarUnificationConstraint, type ScalarScopeConstraint, boundProcedureAdvice, positionedWithholdRenderingWitness, selectedEventTimeIdentity, timeArgumentIdentity, hasSelectedQualifiedProduct, governedOpaqueArgument, qualifiedMaterialManner, selectedLocalArgumentOperand, closedInstructionEvent, scalarScopeReceivingRoles, scalarUnificationConstraint, scopePredicateConstraint, scopedLocalCoverage, closedSignedFiniteRepeatOpening, selectedMeasuredClockSite } from "./guarded-directive-domains";
+  type ImplicitThenConstraint, type PredicateBoundaryConstraint, type PreparedConjunctionConstraint, type ScalarUnificationConstraint, type ScalarScopeConstraint, boundProcedureAdvice, positionedWithholdRenderingWitness, selectedEventTimeIdentity, timeArgumentIdentity, hasSelectedQualifiedProduct, governedOpaqueArgument, qualifiedMaterialManner, selectedLocalArgumentOperand, closedInstructionEvent, scalarScopeReceivingRoles, scalarUnificationConstraint, scopePredicateConstraint, scopedLocalCoverage, closedSignedFiniteRepeatOpening, selectedMeasuredClockSite, selectedBareMethodWindow, selectedLiteralClockInterval } from "./guarded-directive-domains";
 import type { HpsgMotherAcceptance, HpsgNativePayload, HpsgDaughterPorts, HpsgPhraseRule, HpsgInstructionDirective } from "./signature";
 import { evidenceLength, evidenceAt } from "./evidence-history";
 import { canonicalSource, foldPhaseRow, JoinedVector, nativeSourceIdentity, nativeSourceMeaning, sourceFirst, sourceLast, SourceCursor, type PhaseList, type SourceVector } from "./source-history";
@@ -21450,10 +21450,38 @@ function groundedLocatedPreparationPrograms(context: HpsgClauseContext, starts: 
  * sources select the complete local program. The semicolon is checked by
  * the same authored-boundary reader; it does not become a generic cut. */
 function groundedStandingWindows(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  function standaloneWindow(start: number, end: number) {
+    const method = sole(starts[start], sign => sign.type === "method-sign");
+    if (!method || method.span.end >= end) return;
+    let selected: HpsgSign | undefined;
+    for (const { sign: window } of starts[method.span.end] ?? []) {
+      if (!window || window.span.end !== end || !window.synsem.head.schedule?.clockWindow) continue;
+      const source = selectedBareMethodWindow(method, window, context);
+      if (!source) continue;
+      const sign = registeredNativeDaughter(UNIFY_ADJACENT, context, method, window);
+      const actions = sign?.synsem.valence.instructionActions;
+      const owner = actions?.length === 1 ? actions[0] : undefined;
+      if (!sign || !owner || !selectedActionDescendsFrom(owner, source.owner) ||
+          sign.synsem.head.dose || sign.synsem.head.schedule?.clockWindow !== window.synsem.head.schedule.clockWindow ||
+          selectedLiteralClockInterval(sign, owner) !== source.range ||
+          sign.consumedTokenIndices.length !== end - start || !selectedDirectiveClosure(sign).closed) continue;
+      if (selected && !equalSynsemMeaning(selected.synsem, sign.synsem)) return;
+      selected = sign;
+    }
+    return selected;
+  }
+  const windows = new Map<string, HpsgSign | null>();
+  function windowAt(start: number, end: number) {
+    const key = start + ":" + end, existing = windows.get(key);
+    if (existing !== undefined) return existing ?? undefined;
+    const selected = standaloneWindow(start, end);
+    windows.set(key, selected ?? null);
+    return selected;
+  }
   function fold(marks: HpsgSign[] | undefined) {
     if (!marks) return localUnmarkedStandingWindow(context, starts, 0, context.limit);
     const groups: HpsgSign[] = [], exterior: HpsgSign[] = [];
-    let terminal: HpsgSign | undefined, start = 0, paired = false, separate = false;
+    let terminal: HpsgSign | undefined, start = 0, paired = false, separate = false, hasBareWindow = false;
     for (let i = 0; start < context.limit; ) {
       const local = marks[i];
       let through = i + 1;
@@ -21469,7 +21497,10 @@ function groundedStandingWindows(context: HpsgClauseContext, starts: LexicalBoun
         pair = continued;
       }
       const edge = pair ? marks[through] : local;
-      const complete = pair?.sign ?? localUnmarkedStandingWindow(context, starts, start, edge?.span.start ?? context.limit);
+      const end = edge?.span.start ?? context.limit;
+      const ownWindow = !pair && groups.length ? windowAt(start, end) : undefined;
+      if (ownWindow) hasBareWindow = true;
+      const complete = pair?.sign ?? ownWindow ?? localUnmarkedStandingWindow(context, starts, start, end);
       if (complete) {
         groups.push(complete);
         paired = true;
@@ -21478,8 +21509,20 @@ function groundedStandingWindows(context: HpsgClauseContext, starts: LexicalBoun
       } else {
         // An exterior headed dose has its own fully authored Schedule; it
         // cannot consume the preceding group's signed Clock/Day and guard.
-        const end = edge?.span.start ?? context.limit;
-        const dose = witnessedStandingHead(context, starts, start, end);
+        const nextWindow = !hasBareWindow && edge && edge.span.end < context.limit &&
+          windowAt(edge.span.end, marks[through]?.span.start ?? context.limit);
+        let dose = witnessedStandingHead(context, starts, start, end, !!nextWindow || hasBareWindow);
+        if (!dose && (nextWindow || hasBareWindow)) {
+          const method = sole(starts[start], s => s.type === "method-sign");
+          const owner = method?.synsem.valence.instructionActions?.[0];
+          const measured = method && owner && !owner.modality && !owner.polarity
+            ? witnessedFiniteAdministrationAmount(context, starts, method, selectedActionOrigin(owner), end) : undefined;
+          const amount = measured?.synsem.head.dose?.actionBinding;
+          const complete = measured && amount && !amount.preparation
+            ? completeLocalSchedule(context, starts, measured, end, true) : undefined;
+          if (complete && amount && complete.synsem.head.dose?.actionBinding?.argument === amount.argument &&
+              selectedDirectiveClosure(complete).closed) dose = complete;
+        }
         const schedule = dose?.synsem.head.schedule;
         if (!dose || !schedule || (!schedule.timeOfDay?.length && !schedule.when?.length) ||
             !groundedSentenceRegion(context, starts, start, end, true, true, true, true,

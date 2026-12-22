@@ -2637,6 +2637,39 @@ function retainsPositiveSiteOwner(context: HpsgClauseContext | undefined, action
   return true;
 }
 
+/** The original whole interval can exhaust several lexical arguments
+ * of one bare Method, without selecting its dormant negative recipient. */
+export function selectedLiteralClockInterval(sign: HpsgSign, owner?: AdviceFrame): TextRange | undefined {
+  const window = sign.synsem.head.schedule?.clockWindow;
+  const constraints = sign.synsem.valence.temporal?.constraints;
+  if (!window || constraints?.length !== 1) return;
+  const selected = constraints[0], range = selected.sourceRange;
+  if (selected.value.clockWindow !== window || selected.owner !== owner ||
+      (owner ? selected.selectedScope !== "administration" :
+        sign.type !== "schedule-sign" || range.start !== sign.tokens[0].sourceStart) ||
+      range.end !== sign.tokens[sign.tokens.length - 1].sourceEnd) return;
+  return range;
+}
+
+export function selectedBareMethodWindow(sign: HpsgSign, window: HpsgSign, context: HpsgClauseContext) {
+  const { head, valence } = sign.synsem, method = head.method;
+  const actions = valence.instructionActions, owner = actions?.length === 1 ? actions[0] : undefined;
+  const range = selectedLiteralClockInterval(window);
+  if (!range || sign.span.end !== window.span.start || sign.type !== "method-sign" ||
+      !method?.sourceRange || method.headClass !== "administration" || method.doseReference || method.procedureHead ||
+      head.dose || head.schedule || (head.route && (head.route.sourceRange?.start !== method.sourceRange.start ||
+        head.route.sourceRange.end !== method.sourceRange.end)) || valence.site || valence.prn ||
+      sign.selectedNominalDaughter || !owner || owner.polarity || owner.modality ||
+      owner.force !== AdviceForce.Sequence || !owner.args.length ||
+      owner.span.end !== range.end || !selectedActionOwnsMethod(owner, method)) return;
+  let end = range.start;
+  for (const argument of owner.args) {
+    if (!argument.span || argument.span.start < end || argument.span.end > range.end || argument.quantity) return;
+    end = argument.span.end;
+  }
+  if (end === range.end && retainsPositiveSiteOwner(context, owner, method.sourceRange)) return { owner, range };
+}
+
 const governedScalarClockRule = timeOfDayRule();
 const governedScalarClocks = new WeakMap<HpsgClauseContext, Map<number, readonly HpsgSign[]>>();
 

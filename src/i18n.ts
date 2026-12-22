@@ -20,7 +20,7 @@ import {
   describeDuration, describeAdministrationDuration, type DurationWording,
   appendLongAdministrationTiming,
   composeNativePrimaryDirections,
-  describeClockWindow,
+  bareMedicationClockWindow, describeClockWindow,
   dayOfMonthUsesSingleMonth, singleWeeklyAllowance, singleWeeklyDayChoice, sharesWeeklyPositions,
   richGraphAdministrationTail,
   instructionGraphActionHasSequenceSuccessor,
@@ -2191,6 +2191,7 @@ function formatLongThai(
   const grammar = resolveRouteGrammarThai(clause, routeDisplay?.code);
   const retainedRoute = routeDisplay?.kind ? routeDisplay : undefined;
   const methodDefinition = resolvedMethod ?? resolveMedicationInstructionAction(clause.method?.text ?? "");
+  const bareWindow = bareMedicationClockWindow(clause, methodDefinition);
   const methodLocaleConfig = medicationInstructionActionLocaleRealizerConfig(
     methodDefinition?.realizerConfig,
     "th"
@@ -2242,7 +2243,7 @@ function formatLongThai(
   const siteWording: ThaiRenderedSiteMeaning | undefined =
     explicitPair || clause.prn?.enabled && options?.realizationMode !== "roundtrip" ? {} : undefined;
   const sitePart = formatSiteThai(clause, grammar, words, perTargetSite, conditionLocale, siteWording, explicitPair);
-  const usesGenericMedicationObject = (options?.realizationMode === "roundtrip" || !preparationSuppliesDose) && shouldUseGenericMedicationObjectThai(
+  const usesGenericMedicationObject = !bareWindow && (options?.realizationMode === "roundtrip" || !preparationSuppliesDose) && shouldUseGenericMedicationObjectThai(
     clause,
     baseVerb,
     explicitDosePart
@@ -2253,7 +2254,7 @@ function formatLongThai(
   const configuredRoutePhrase = clause.route?.code
     ? methodLocaleConfig?.routePhrases?.[clause.route.code]
     : undefined;
-  const routePart = shouldSuppressRoutePhraseThai(
+  const routePart = bareWindow || shouldSuppressRoutePhraseThai(
     clause,
     baseVerb,
     Boolean(sitePart),
@@ -2350,7 +2351,7 @@ function formatLongThai(
 
   const timingParts = {
     frequency: timing.frequency, event: timing.event, eventWindow: eventWindowPart,
-    clockWindow: describeClockWindow(schedule, THAI_CLAUSE_TIMING),
+    clockWindow: describeClockWindow(schedule, THAI_CLAUSE_TIMING, bareWindow),
     activities: formatActivityTimingThai(schedule, conditionLocale,
       richPrimaryGraphText ? richPrimaryCoverage?.activityTimings : undefined), calendarEvents: calendarEventPart,
     dayOfWeek: dayPart, dayOfMonth: monthDayPart, calendarBounds: calendarBoundsPart,

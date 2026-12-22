@@ -209,6 +209,35 @@ describe("Direct clock intervals and independent amounts", () => {
   });
 
   it.each([
+    "Take 1 tablet at 8 am and 9 pm. Take between 8 pm and 10 pm.",
+    "Take 1 tablet at 8 am and 9 pm. Take from 8 pm to 10 pm.",
+    "รับประทาน 1 เม็ด เวลา 08:00 และ 21:00. รับประทาน เวลา 20:00 นาฬิกา ถึง 22:00 นาฬิกา",
+  ])("keeps an undosed medication window missing its amount after bilingual generation: %s", source => {
+    const original = parseSig(source);
+    const wire = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+    for (const order of [original.meta.canonical.course!, wire(original.fhir), wire(original.fhirNext),
+      toFhirR5Dosages(wire(original.fhirNext))]) {
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(order, "long", { locale, realizationMode: "normalized" });
+        const regenerated = parseSig(text, { locale });
+        expect(regenerated.meta.leftoverText).toBeUndefined();
+        const direct = regenerated.meta.canonical.course!;
+        const rows = direct.stages[0].administrations;
+        expect(rows).toHaveLength(2);
+        expect(rows[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(rows[1].amounts?.length ?? 0).toBe(0);
+        expect(rows[1].schedule?.recurrence?.clockWindow)
+          .toEqual({ start: "20:00:00", end: "22:00:00", endInclusive: true });
+        expect(nextDueDoses(direct, query).slice(0, 3)).toEqual([
+          "2027-01-04T08:00:00+00:00", "2027-01-04T21:00:00+00:00", "2027-01-05T08:00:00+00:00"
+        ]);
+        expect(() => calculateTotalUnits({ ...query, dosage: direct }))
+          .toThrowError(expect.objectContaining({ code: "missing-dose" }));
+      }
+    }
+  });
+
+  it.each([
     "Take 1 tablet at 8 am and 9 pm. Call the clinic 8 pm-10 pm.",
     "Take 1 tablet at 8 am and 9 pm. Call the clinic 8 pm to 10 pm.",
     "Take 1 tablet at 8 am and 9 pm. Call the clinic between 8 pm and 10 pm.",

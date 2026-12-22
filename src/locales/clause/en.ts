@@ -30,7 +30,7 @@ import { getUniqueAdviceRelationByGrammarFeature, getBodySiteRelationRealization
 import { type CanonicalAdditionalInstructionExpr, BodySiteSpatialRelation, CanonicalDoseExpr, CanonicalPrnReasonExpr, CanonicalScheduleExpr, CanonicalSigClause, FhirCoding, EventTiming, FhirPeriodUnit, RouteCode, AdviceRelation } from "../../types";
 import { matchesCadenceArgument } from "../../locale-realization";
 import { dailyEventCountConflict, signedTimingEventOffset, timingEventHasDirectionalRelation, TIMING_CODE_HOURLY_PERIODS, isCompactIntervalTimingCode, inferDailyOccurrenceCount, type MealTimingGroup, type TimingSummaryOptions } from "../../timing-summary";
-import { scheduleOf, calendarExclusionOwnsWeekdayDisplay, companionMethodWording, registeredMethodManner, alternateDayEvent, hasDailyRecurrenceAcrossClocks, timingPreviewCadenceCode, remainingEventCadence, frequencyDisplay, standaloneOccurrenceCount, doseUnitUsesTargetScope, dayOfMonthUsesSingleMonth, singleWeeklyAllowance, singleWeeklyDayChoice, sharesWeeklyPositions, formatDurationShort, DurationWording, describeDuration, describeAdministrationDuration, frequencyBesideTimingLabel, independentTimingText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, displayedTimingQualifier, LongAdministrationTimingParts, describeClockWindow, appendLongAdministrationTiming, richGraphAdministrationTail, instructionGraphMatchesDose, instructionGraphActionHasSequenceSuccessor, hasExplicitAdministrationMethod, instructionGraphCanStandAlone, composeNativePrimaryDirections, isEmptyStomachInstruction, stripTrailingZero } from "../../format";
+import { scheduleOf, calendarExclusionOwnsWeekdayDisplay, companionMethodWording, registeredMethodManner, alternateDayEvent, hasDailyRecurrenceAcrossClocks, timingPreviewCadenceCode, remainingEventCadence, frequencyDisplay, standaloneOccurrenceCount, doseUnitUsesTargetScope, dayOfMonthUsesSingleMonth, singleWeeklyAllowance, singleWeeklyDayChoice, sharesWeeklyPositions, formatDurationShort, DurationWording, describeDuration, describeAdministrationDuration, frequencyBesideTimingLabel, independentTimingText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, displayedTimingQualifier, LongAdministrationTimingParts, bareMedicationClockWindow, describeClockWindow, appendLongAdministrationTiming, richGraphAdministrationTail, instructionGraphMatchesDose, instructionGraphActionHasSequenceSuccessor, hasExplicitAdministrationMethod, instructionGraphCanStandAlone, composeNativePrimaryDirections, isEmptyStomachInstruction, stripTrailingZero } from "../../format";
 import { actionMatchesCanonicalMethod, argumentEventTiming, injectionSiteConveysRoute, primaryDoseAmountOwner, siteArgumentCoveredByClause } from "../../instruction-graph-ownership";
 
 const ROUTE_SHORT: Partial<Record<RouteCode, string>> = {
@@ -1369,6 +1369,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   let independentTemporalInstructions: Map<CanonicalAdditionalInstructionExpr, string> | undefined;
   const roundTrip = options?.realizationMode === "roundtrip";
   const methodDefinition = resolvedMethod ?? resolveMedicationInstructionAction(clause.method?.text ?? baseVerb);
+  const bareWindow = bareMedicationClockWindow(clause, methodDefinition);
   for (const instruction of clause.additionalInstructions ?? []) {
     const temporal = roundTrip ? undefined : localizedTemporalInstruction(instruction, adviceLocale);
     const event = temporal?.argument && argumentEventTiming(temporal.argument);
@@ -1430,7 +1431,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   }
   const dosePart = explicitDosePart ?? (
     integratedThinLayer ? "a thin layer" :
-    (roundTrip || !preparationSuppliesDose) && !directSiteObject &&
+    !bareWindow && (roundTrip || !preparationSuppliesDose) && !directSiteObject &&
       !wording?.implicitMedicationObject && shouldUseGenericMedicationObject(clause) ? "the medication" : undefined
   );
   const renderedSite = formatSite(clause, grammar, directSiteObject, words, options?.i18n?.locale ?? options?.locale ?? locale,
@@ -1440,7 +1441,8 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   let routePart = !retainedRoute && shouldSuppressRoutePhrase(clause, grammar, baseVerb)
     ? undefined
     : buildRoutePhrase(clause, grammar, Boolean(sitePart), retainedRoute);
-  if (roundTrip && clause.route?.code && !retainedRoute) {
+  if (bareWindow) routePart = undefined;
+  else if (roundTrip && clause.route?.code && !retainedRoute) {
     routePart = explicitRoundTripRoutePhrase(clause.route.code) ?? routePart;
   }
   const graphSourceMatchesLocale = !clause.instructionGraph?.sourceLocale ||
@@ -1601,7 +1603,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
 
     const timingParts: LongAdministrationTimingParts = {
       frequency: timing.frequency, event: timing.event, eventWindow: eventWindowPart,
-      clockWindow: describeClockWindow(schedule, ENGLISH_CLAUSE_TIMING),
+      clockWindow: describeClockWindow(schedule, ENGLISH_CLAUSE_TIMING, bareWindow),
       activities: formatActivityTimingEnglish(schedule, options?.i18n?.locale ?? options?.locale ?? locale,
         richPrimaryGraphText ? richPrimaryCoverage?.activityTimings : undefined), calendarEvents: calendarEventPart,
       dayOfWeek: dayPart, dayOfMonth: monthDayPart, calendarBounds: calendarBoundsPart,
