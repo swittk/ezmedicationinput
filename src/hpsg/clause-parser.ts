@@ -21699,6 +21699,95 @@ function offerMarkedCleansingActivity(context: HpsgClauseContext, starts: Lexica
   }
 }
 
+function licensedBareActivityHead(context: HpsgClauseContext, sign: HpsgSign | undefined): sign is HpsgSign {
+  const frame = sign?.type === "instruction-sign" && sign.synsem.valence.instructionActions?.length === 1 ?
+    sign.synsem.valence.instructionActions[0] : undefined;
+  return !!frame && !frame.args.length && !frame.polarity && !frame.modality &&
+    frameActionDefinition(frame, context.options)?.argumentParser === "duration-activity";
+}
+
+/** The original local nonfinite Action is the maneuver's own Activity.
+ * It is not a second medication or an independent administration clock. */
+function bareActivityCommand(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, through: number) {
+  let valid: HpsgSign | undefined, competing = false;
+  for (const { sign } of starts[start] ?? []) {
+    if (!licensedBareActivityHead(context, sign)) continue;
+    visitLocalProcedureActivity(context, starts, sign, at => at === through, complete => {
+      const event = complete.synsem.cont.eventSelections?.[0], schedule = complete.synsem.head.schedule;
+      const embedded = event?.daughters[0]?.nominal.actionSynsem;
+      const action = embedded?.valence.instructionActions?.[0];
+      if (complete.synsem.head.dose || schedule && (schedule.attachmentClass !== "procedure" ||
+          schedule.activityTiming?.length !== 1 || !onlyPresentFields(schedule, ["attachmentClass","activityTiming","sourceRanges"])) ||
+          !embedded || !action || embedded.valence.instructionActions?.length !== 1 || action.args.length ||
+          action.modality || action.polarity || embedded.head.dose || embedded.head.schedule ||
+          embedded.head.method?.headClass !== "administration") return;
+      if (valid && !equalSynsemMeaning(valid.synsem, complete.synsem)) competing = true;
+      else if (!valid || valid.score < complete.score) valid = complete;
+    });
+  }
+  return competing ? undefined : valid;
+}
+
+/** A lexical headless prescription remains a real measured member. Bind its
+ * following ancillary Activity by the original marked equation before other
+ * independently authored medicines enter the ordinary exterior fold. */
+function groundedBareActivityPrograms(context: HpsgClauseContext, starts: LexicalBoundaries, terminal?: HpsgSign) {
+  // Nominate actual heads before reading any other sentence boundaries.
+  if (!starts[0]?.some(({ sign }) => sign?.type === "dose-sign" || sign?.type === "instruction-sign") ||
+      !starts.some(row => row?.some(({ sign }) => licensedBareActivityHead(context, sign)))) return;
+  const stop = terminal?.span.start ?? context.limit;
+  const cuts = authoredSentenceDelimiters(context, starts, false, true, true) ?? [];
+  if (cuts.some(edge => !terminalDelimiter(edge))) return;
+  const groups: HpsgSign[] = [], marks: HpsgSign[] = [];
+  let index = 0, start = 0, used = false;
+  while (start < stop) {
+    let edge = cuts[index], through = edge?.span.start ?? stop;
+    let member: HpsgSign | undefined;
+    const quantity = edge && sole(starts[start], s => s.type === "dose-sign" && !!s.synsem.head.dose?.unit &&
+      !s.synsem.head.dose.defaulted && !s.synsem.head.dose.actionBinding && !s.synsem.head.dose.unresolvedAmount);
+    if (edge && quantity) {
+      const care = bareActivityCommand(context, starts, edge.span.end, cuts[index + 1]?.span.start ?? stop);
+      const standing = care && completeLocalSchedule(context, starts, quantity, through, true);
+      const timing = standing?.synsem.head.schedule;
+      if (care && standing && timing?.frequency && !timing.when?.length && !timing.timeOfDay?.length &&
+          !standing.synsem.valence.instructionActions?.length && standing.synsem.head.dose === quantity.synsem.head.dose &&
+          !standing.synsem.valence.prn && !standing.synsem.cont.clinicalAdjunct) {
+        const marked = registeredNativeDaughter(UNIFY_ADJACENT, context, edge, care);
+        const joined = marked && registeredNativeDaughter(UNIFY_ADJACENT, context, standing, marked);
+        const frame = care.synsem.valence.instructionActions![0], owner = joined?.synsem.valence.instructionActions?.[0];
+        if (!joined || !owner || joined.synsem.valence.instructionActions!.length !== 1 ||
+            !selectedActionDescendsFrom(owner, frame) || !equalStructuredValues(owner.args, frame.args) ||
+            joined.synsem.head.dose !== standing.synsem.head.dose ||
+            !equalStructuredValues(joined.synsem.head.schedule, timing) ||
+            !equalStructuredValues(joined.synsem.head.route, standing.synsem.head.route) ||
+            !selectedDirectiveClosure(joined).closed) return;
+        member = joined;
+        edge = cuts[++index];
+        through = edge?.span.start ?? stop;
+        used = true;
+      }
+    }
+    if (!member && !groups.length) {
+      member = bareActivityCommand(context, starts, start, through);
+      if (member) used = true;
+    }
+    if (!member) {
+      if (!used) return;
+      const registered = measuredConsequent(context, starts, start, UNIFY_ADJACENT, UTTERANCE_RULE, through);
+      member = registered?.end === through ? registered.assemble() : undefined;
+    }
+    if (!member || member.span.start !== start || member.span.end !== through || member.warnings?.length ||
+        member.consumedTokenIndices.length !== through - start) return;
+    groups.push(member);
+    if (!edge) break;
+    marks.push(edge);
+    start = edge.span.end;
+    index++;
+  }
+  return used && (groups.length === 1 ? terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, groups[0], terminal) :
+    groups[0] : foldGroundedSentencePrograms(context, groups, marks, true, terminal)) || undefined;
+}
+
 /** Carry the original marked elapsed procedure without reinterpreting its
  * selected temporal daughter as an administration Schedule. */
 function groundedElapsedActivityAdvice(context: HpsgClauseContext, starts: LexicalBoundaries,
@@ -33707,6 +33796,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       const contextual = contextualNominalCalendar(context, starts, 0, terminal?.span.start ?? context.limit);
       const contextualRoot = contextual && (terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, contextual, terminal) : contextual);
       if (contextualRoot) offer(contextualRoot);
+      const proceduralActivity = groundedBareActivityPrograms(context, starts, last);
+      if (proceduralActivity) offer(proceduralActivity);
       groundedElapsedActivityAdvice(context, starts, 0, context.limit, offer);
       offerMarkedCleansingActivity(context, starts, offer);
       const product = groundedElapsedDisposalAdvice(context, starts) ?? composeGroundedSentences(context, starts) ??
