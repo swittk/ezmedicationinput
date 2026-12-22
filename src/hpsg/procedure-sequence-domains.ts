@@ -2876,9 +2876,92 @@ function preparedTreatmentLocusProduct(context: HpsgClauseContext, starts: Inven
 export function preparedApplicationProduct(context: HpsgClauseContext, starts: Inventory,
   adjacent: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>,
   measuredAt: (start: number, end: number) => { end: number; assemble(): HpsgSign | undefined } | undefined,
-  cadencedAt?: (marker: HpsgSign, end: number) => HpsgSign | undefined) {
+  cadencedAt?: (marker: HpsgSign, end: number) => HpsgSign | undefined,
+  closedSiteAt?: (start: number, end: number) => HpsgSign | undefined) {
   return explicitlyLocatedPreparedApplication(context, starts, adjacent, utterance, measuredAt, cadencedAt) ??
-    preparedTreatmentLocusProduct(context, starts, adjacent, utterance);
+    preparedTreatmentLocusProduct(context, starts, adjacent, utterance) ??
+    (closedSiteAt && preparedCleansingAlternative(context, starts, adjacent, utterance, closedSiteAt));
+}
+
+/** A closed procedure choice is not itself a prepared recipient. The native
+ * right operand first selects its own timed use; only that whole proven
+ * operand can select the earlier preparation without acquiring its Amount. */
+function preparedCleansingAlternative(context: HpsgClauseContext, starts: Inventory,
+  adjacent: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>,
+  closedSiteAt: (start: number, end: number) => HpsgSign | undefined) {
+  const prep = selectedPreparation(starts, 0), dose = prep?.synsem.head.dose, binding = dose?.actionBinding;
+  if (!prep || !dose || !binding?.preparation || binding.administration || dose.unresolvedAmount ||
+      prep.warnings?.length || !selectedDirectiveClosure(prep).closed ||
+      !binding.frame.args.some(a => a.role === AdviceArgumentRole.Destination && a.span)) return;
+  const leading = sole(starts[prep.span.end], terminalDelimiter);
+  if (!leading) return;
+  const closing = sole(starts[context.limit - 1], terminalDelimiter), stop = closing?.span.start ?? context.limit;
+  const plan = orderedRightOperands(adjacent, context, "port");
+  const exterior = orderedRightOperands(utterance, context, "port");
+  const start = leading.span.end;
+  let marker: HpsgSign | undefined, siteEdge: HpsgSign | undefined;
+  for (let i = start + 1; i < stop; i++) {
+    const boundary = sole(starts[i], terminalDelimiter);
+    if (boundary) { siteEdge = boundary; break; }
+    const choice = sole(starts[i], sign => {
+      const mark = sign.synsem.cont.coordinationMarker;
+      return !!mark?.sourceRange && !mark.implicit && mark.coordination === "disjunction";
+    });
+    if (!choice) continue;
+    if (marker) return;
+    marker = choice;
+  }
+  if (!marker || !siteEdge || marker.span.end >= siteEdge.span.start || siteEdge.span.end >= stop) return;
+  const left = closedSiteAt(start, marker.span.start), right = closedSiteAt(marker.span.end, siteEdge.span.start);
+  function selectedSite(sign: HpsgSign | undefined, end: number) {
+    const frame = sign?.synsem.valence.instructionActions?.[0];
+    const site = frame?.args[0], selected = sign && selectedSiteOwnerView(sign.synsem.valence);
+    if (!sign || sign.span.end !== end || sign.warnings?.length || sign.synsem.head.dose ||
+        sign.synsem.head.schedule || sign.synsem.valence.instructionActions?.length !== 1 ||
+        frame?.predicate.semanticClass !== "cleanse" || frame.force !== AdviceForce.Sequence ||
+        frame.args.length !== 1 || frame.polarity || frame.modality ||
+        site?.role !== AdviceArgumentRole.Site || !site.span || !selected?.ownerAtTail ||
+        !(selected.site?.coding || selected.site?.treatmentLocus && selected.site?.range) ||
+        !selectedDirectiveClosure(sign).closed) return;
+    return frame;
+  }
+  const first = selectedSite(left, marker.span.start), second = selectedSite(right, siteEdge.span.start);
+  if (!left || !right || !first || !second || first.predicate.lemma === second.predicate.lemma) return;
+  const linked = plan.combine(marker, right);
+  const choice = linked && plan.combine(left, linked);
+  const source = marker.synsem.cont.coordinationMarker!.sourceRange;
+  const actual = choice?.synsem.valence.instructionCoordinations;
+  if (!choice || actual?.length !== 1 || actual[0].coordination !== "disjunction" ||
+      !equalStructuredValues(actual[0].sourceRange, source)) return;
+  const method = selectedPreparedMethod(starts, siteEdge.span.end);
+  const recipient = method?.synsem.valence.instructionActions?.[0];
+  if (!method?.synsem.head.method?.supportVerb || !recipient || recipient.polarity || recipient.modality ||
+      recipient.args.some(a => a.role === AdviceArgumentRole.Amount)) return;
+  const times: HpsgSign[] = [];
+  const use = appendPreparedQualifiers(context, plan, starts, method, stop, times, undefined);
+  if (!use || !times.length || use.synsem.head.dose || !use.synsem.head.schedule || use.warnings?.length) return;
+  const edge = plan.combine(choice, siteEdge);
+  const rightClosed = edge && plan.combine(edge, use);
+  const marked = rightClosed && exterior.combine(leading, rightClosed);
+  const root = marked && exterior.combine(prep, marked);
+  const complete = root && closing ? exterior.combine(root, closing) : root;
+  const body = complete?.synsem.cont.utterance;
+  const frames = complete?.synsem.valence.instructionActions, result = complete?.synsem.head.dose?.actionBinding;
+  const group = complete?.synsem.valence.instructionCoordinations;
+  if (!complete || !closedRoot(complete, context.limit) || complete.warnings?.length ||
+      !body || body.pending || body.members.length !== 1 || body.links.length ||
+      result?.argument !== binding.argument || result.preparation !== binding.preparation ||
+      result.administration && selectedActionOrigin(result.administration) !== selectedActionOrigin(recipient) ||
+      frames?.length !== 4 || group?.length !== 1 || group[0].coordination !== "disjunction" ||
+      selectedActionOrigin(group[0].left) !== selectedActionOrigin(first) ||
+      selectedActionOrigin(group[0].right) !== selectedActionOrigin(second) ||
+      !equalStructuredValues(group[0].sourceRange, source) ||
+      !equalStructuredValues(frames[1].args, first.args) || !equalStructuredValues(frames[2].args, second.args) ||
+      !equalStructuredValues(complete.synsem.head.schedule, use.synsem.head.schedule)) return;
+  const expected = [binding.frame, first, second, recipient];
+  for (let i = 0; i < expected.length; i++)
+    if (selectedActionOrigin(frames[i]) !== selectedActionOrigin(expected[i])) return;
+  return complete;
 }
 
 function explicitlyLocatedPreparedApplication(context: HpsgClauseContext, starts: Inventory,

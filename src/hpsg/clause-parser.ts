@@ -15071,7 +15071,8 @@ function visitLocalProcedureSite(context: HpsgClauseContext, starts: LexicalBoun
 /** An independently selected local argument can complete a clause
  * prefix. Certify the original published target, not a lexical prefix
  * that still owes its selected Site or Time. */
-function closedLocalProcedurePrefix(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number) {
+function closedLocalProcedurePrefix(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number,
+  includeTreatmentLocus = false) {
   let selected: HpsgSign | undefined;
   const remember = (closed: HpsgSign): boolean => {
     if (selected && !equalStructuredValues(selected.synsem, closed.synsem)) return false;
@@ -15087,7 +15088,8 @@ function closedLocalProcedurePrefix(context: HpsgClauseContext, starts: LexicalB
     const timeIdentity = scalar?.kind === "scalar-unification" &&
       scalar.pendingProcedureAdjunctEnd === action.span.end && scalar.localTimeIdentity;
     const siteRecipient = (site: HpsgSign): boolean => {
-      if (!site.synsem.valence.site?.coding) return true;
+      const selected = site.synsem.valence.site;
+      if (!selected?.coding && !(includeTreatmentLocus && selected?.range && selected.treatmentLocus)) return true;
       const closed = registeredNativeDaughter(UNIFY_ADJACENT, context, lexical, site);
       return !closed || !closedProcedure(context, closed) || !selectedDirectiveClosure(closed).closed || remember(closed);
     };
@@ -24067,7 +24069,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (activity) offer(activity);
       const application = preparedApplicationProduct(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE,
         (start, end) => measuredConsequent(context, starts, start, UNIFY_ADJACENT, UTTERANCE_RULE, end),
-        (marker, end) => selectedFinalSiteCadence(context, starts, marker, end));
+        (marker, end) => selectedFinalSiteCadence(context, starts, marker, end),
+        (start, end) => closedLocalProcedurePrefix(context, starts, start, end, true));
       if (application) return application;
       const localOffset = groundedProcedureOffsetChoice(context, starts);
       if (localOffset) return localOffset;
