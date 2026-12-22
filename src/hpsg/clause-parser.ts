@@ -50,7 +50,7 @@ import { factorNativeOperands, completeClosedNativeProduct, joinIndependentOpera
 import { independentNestedProcedureEvent } from "./operand-closure";
 import { procedureSequenceConstraint, procedureSequenceMarkerConstraint, type ProcedureSequenceConstraint, type ProcedureSequenceMarkerConstraint, incidentActivity, coordinatedTime, conjunctiveTimePrefix, selectedMarkedWeekdayHold, applyPreparedWeekdayHold, measuredSupport, selectedActivity, sole, preparedRecipientDomains, preparedApplicationProduct, preparedProcedureProduct, procedureSequenceDomains, scheduledProcedureRoot, serialProcedureCoverage, anchoredSiteCoverage } from "./procedure-sequence-domains";
 import { referencedContinuationProduct } from "./reference-continuation";
-import { SignedTimeScopeRole, RepeatMarker, RepeatAnchor, RepeatModifier, positionedRepeatAmountUnit, guardedDirectiveDomains, postposedConditionDomains, independentActionConstraint, markedIndependentActionConstraint, implicitThenConstraint, scalarScopeConstraint, signedLocalAdjunctOperand, completeExplicitProhibition, signedClockArgumentOwner, signedLocalCadenceSource, closedSignedSequenceRoles, type MarkedIndependentActionConstraint, independentActionProduction } from "./guarded-directive-domains";
+import { SignedTimeScopeRole, RepeatMarker, RepeatAnchor, RepeatModifier, positionedRepeatAmountUnit, guardedDirectiveDomains, postposedConditionDomains, independentActionConstraint, markedIndependentActionConstraint, implicitThenConstraint, scalarScopeConstraint, signedLocalAdjunctOperand, completeRelativeClockOperand, completeExplicitProhibition, signedClockArgumentOwner, signedLocalCadenceSource, closedSignedSequenceRoles, type MarkedIndependentActionConstraint, independentActionProduction } from "./guarded-directive-domains";
 import { completeSelectedActivityCover, directiveDomains, measuredProcedurePair, selectedDirectiveDomains, selectedSiteRepeat } from "./directive-domains";
 import { displacedTime, calendarPositions, calendarPositionAt, positionTimeAt, governedWeekdays, governedWeekdayOperand, listedWeekdayAdministrations, calendarPositionDomains, calendarPositionRoot, composeCalendarPositions } from "./calendar-position-domains";
 import { ownsSealedIndication } from "./sealed-indication";
@@ -20994,12 +20994,11 @@ function authoredSignedCadenceMarker(sign?: HpsgSign): sign is HpsgSign {
 
 /** A Date may stop advertising an exterior phase only after the
  * same original Action/link/qualifier arguments are already closed locally. */
-function witnessedSignedDateSentence(context: HpsgClauseContext, starts: LexicalBoundaries,
+/** Materialize the exact original signed Actions and their authored coordinator.
+ * A terminal local modifier first belongs to the selected right Action. */
+function witnessedSignedSentenceHead(context: HpsgClauseContext, starts: LexicalBoundaries,
   start: number, end: number, proof: Pick<ClosedActionMembership, "members" | "separators" | "polarity">,
-  tail: SignedSentenceTail, selected: ReturnType<typeof orderedRightOperands<HpsgClauseContext>>):
-  { sign: HpsgSign; date: HpsgSign } | undefined {
-  if (tail.event || tail.ending?.role !== AdviceArgumentRole.Time) return;
-  const { timeSign, ending } = tail;
+  terminalModifier: HpsgSign, selected: ReturnType<typeof orderedRightOperands<HpsgClauseContext>>) {
   let at = start, closed: HpsgSign | undefined;
   for (let i = 0; i < proof.members.length; i++) {
     const origin = proof.members[i];
@@ -21008,7 +21007,7 @@ function witnessedSignedDateSentence(context: HpsgClauseContext, starts: Lexical
     function accept(sign: HpsgSign) {
       // Finish the exact measured peer's own cadence first. Its original
       // coordinator can then share that argument; a bare Amount is still open.
-      const local = terminal ? selected.combine(sign, timeSign) : sign;
+      const local = terminal ? selected.combine(sign, terminalModifier) : sign;
       const result = local && (closed ? selected.combine(closed, local) : local);
       if (!result) return true;
       if (matched.sign && !equalSynsemMeaning(matched.sign.synsem, result.synsem)) return false;
@@ -21038,6 +21037,16 @@ function witnessedSignedDateSentence(context: HpsgClauseContext, starts: Lexical
     if (!closed) return;
     at = marker.span.end;
   }
+  return closed;
+}
+
+function witnessedSignedDateSentence(context: HpsgClauseContext, starts: LexicalBoundaries,
+  start: number, end: number, proof: Pick<ClosedActionMembership, "members" | "separators" | "polarity">,
+  tail: SignedSentenceTail, selected: ReturnType<typeof orderedRightOperands<HpsgClauseContext>>):
+  { sign: HpsgSign; date: HpsgSign } | undefined {
+  if (tail.event || tail.ending?.role !== AdviceArgumentRole.Time) return;
+  const { timeSign, ending } = tail;
+  const closed = witnessedSignedSentenceHead(context, starts, start, end, proof, timeSign, selected);
   const dated = closed && selected.combine(closed, ending.sign);
   const valence = dated?.synsem.valence, actions = valence?.instructionActions, links = valence?.instructionCoordinations;
   if (!dated || dated.span.start !== start || dated.span.end !== end ||
@@ -21046,6 +21055,81 @@ function witnessedSignedDateSentence(context: HpsgClauseContext, starts: Lexical
       actions?.length !== proof.members.length || links?.length !== proof.separators.length ||
       !selectedDirectiveClosure(dated).closed || !ownsSignedMembers(actions, links, proof, tail)) return;
   return { sign: dated, date: ending.sign };
+}
+
+/** A complete signed coordination may select a distinct Window or
+ * displaced Clock and its Day after its own Cadence. Scope and polarity
+ * come entirely from the same actual original Action and Event daughters. */
+function witnessedGuardedTimedSignedSentence(context: HpsgClauseContext, starts: LexicalBoundaries,
+  start: number, qualifierStart: number, end: number, guard: HpsgSign,
+  proof: Pick<ClosedActionMembership, "members" | "separators" | "polarity">,
+  selected: ReturnType<typeof orderedRightOperands<HpsgClauseContext>>) {
+  if (guard.span.start !== end || proof.members.some(frame =>
+      frame.predicate.semanticClass === "administration" || selectedActionDoseArgument(frame))) return;
+  let result: { body: HpsgSign; selected: HpsgSign } | undefined;
+  function observe(body: HpsgSign | undefined, through: HpsgSign, day: HpsgSign) {
+    const actions = body?.synsem.valence.instructionActions, edges = body?.synsem.valence.instructionCoordinations;
+    if (!body || !actions || actions.length !== proof.members.length || edges?.length !== proof.separators.length ||
+        body.span.start !== start || body.span.end !== end || body.consumedTokenIndices.length !== end - start ||
+        body.synsem.head.dose || body.synsem.head.schedule || body.warnings?.length || !selectedDirectiveClosure(body).closed) return true;
+    const calendarSource = day.synsem.head.schedule?.sourceRanges;
+    if (calendarSource?.length !== 1) return true;
+    const scopes = [
+      [through.tokens[0].sourceStart, through.tokens[through.tokens.length - 1].sourceEnd],
+      [calendarSource[0].start, calendarSource[0].end]
+    ];
+    for (let i = 0; i < actions.length; i++) {
+      const action = actions[i];
+      if (!selectedActionDescendsFrom(action, proof.members[i]) || action.polarity !== proof.polarity ||
+          scopes.some(([start, end]) => !action.args.some(a => a.role === AdviceArgumentRole.Time &&
+            a.span?.start === start && a.span.end === end))) return true;
+    }
+    for (let i = 0; i < edges.length; i++)
+      if (edges[i].coordination !== proof.separators[i].coordination ||
+          !selectedActionDescendsFrom(actions[i], edges[i].left) ||
+          !selectedActionDescendsFrom(actions[i + 1], edges[i].right) ||
+          !equalStructuredValues(edges[i].sourceRange, proof.separators[i].sourceRange)) return true;
+    const guarded = selected.combine(body, guard);
+    const antecedent = guarded?.synsem.valence.instructionConditionAntecedents;
+    if (!guarded || guarded.warnings?.length || guarded.span.end !== guard.span.end ||
+        !closedScopedInstruction(guarded) || antecedent?.length !== 1 ||
+        antecedent[0].frames.length !== actions.length ||
+        antecedent[0].frames.some((frame, i) => !selectedActionDescendsFrom(frame, actions[i]))) return true;
+    if (result && !equalSynsemMeaning(result.selected.synsem, guarded.synsem)) return false;
+    result ??= { body, selected: guarded };
+    return true;
+  }
+  for (const { sign: cadence } of starts[qualifierStart] ?? []) {
+    if (!cadence || cadence.span.end >= end || !signedLocalCadenceSource(context, cadence)) continue;
+    const group = witnessedSignedSentenceHead(context, starts, start, end, proof, cadence, selected);
+    if (!group) continue;
+    function bind(operand: HpsgSign, interval: boolean) {
+      const day = governedWeekdayOperand(context, starts, operand.span.end, end, UNIFY_ADJACENT);
+      if (!day) return true;
+      if (interval) {
+        const timed = selected.combine(group!, operand);
+        return observe(timed && selected.combine(timed, day), operand, day);
+      }
+      const dated = selected.combine(operand, day);
+      return observe(dated && selected.combine(group!, dated), operand, day);
+    }
+    for (const { sign: time } of starts[cadence.span.end] ?? []) {
+      if (!time || time.span.end >= end) continue;
+      if (time.synsem.head.schedule?.clockWindow) {
+        const window = scalarScopeConstraint(time, context.options, context);
+        if (window?.kind === "scalar-unification" && window.clockIntervalOperand && !bind(time, true)) return;
+      }
+      if (time.type !== "event-measure-sign") continue;
+      for (const { sign: clock } of starts[time.span.end] ?? []) {
+        if (!clock || clock.span.end >= end || !clock.synsem.head.schedule?.timeOfDay?.length) continue;
+        const scalar = scalarScopeConstraint(clock, context.options, context);
+        if (scalar?.kind !== "scalar-unification" || scalar.displacedClock !== "argument") continue;
+        const event = registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, time, clock);
+        if (event && completeRelativeClockOperand(event) && !bind(event, false)) return;
+      }
+    }
+  }
+  return result;
 }
 
 /** Observe the actual registered Action/coordinator incidence at this
@@ -21198,9 +21282,13 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
     }
     if (!link || after === undefined || after >= end) {
       if (members.length === 1) return single();
-      const tail = signedSentenceTail(context, starts, cursor, end);
-      if (!tail) return;
       const proof = { members, separators, polarity: AdvicePolarity.Negate, owners, links } as const;
+      const tail = signedSentenceTail(context, starts, cursor, end);
+      if (!tail) {
+        const qualified = guard && !pointHead && witnessedGuardedTimedSignedSentence(context, starts, start, cursor, end, guard,
+          proof, plan());
+        return qualified ? { ...proof, tail: undefined, closed: qualified.body, timing: "cadence", qualified } as const : undefined;
+      }
       const localDate = scope === "unpositioned" && !guard && !pointHead && !tail.event && tail.ending?.role === AdviceArgumentRole.Time
         ? witnessedSignedDateSentence(context, starts, start, end, proof, tail, plan()) : undefined;
       return { ...proof, tail, localDate, closed: undefined } as const;
@@ -22063,6 +22151,27 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     sharedInstructions.set(start, selected);
     return true;
   }
+  const qualifiedSignedPrograms = new Map<number, GuardedSentenceSource<LocalSignedScope>>();
+  function ownsOpaqueTimedWarningPrefix(prefix: HpsgSign): boolean {
+    const from = prefix.span.start + 1;
+    const boundary = sole(starts[prefix.span.start], sign => sign.span.end === from && terminalDelimiter(sign));
+    const begin = context.tokens[from]?.sourceStart, finish = prefix.tokens[prefix.tokens.length - 1]?.sourceEnd;
+    if (!boundary || begin === undefined || finish === undefined || !plainInstructionPrefix(prefix, begin, finish)) return false;
+    let scope = qualifiedSignedPrograms.get(from);
+    if (!scope) {
+      let end = prefix.span.end;
+      while (end < context.limit && !sole(starts[end], sign => sign.span.end === end + 1 && terminalDelimiter(sign))) end++;
+      scope = guardedSentenceSource(starts, from, end, (start, stop, marker, guard) => {
+        const local = localSignedSentence(context, starts, start, stop, localSignedPlan, marker, "unpositioned", guard);
+        return local && "qualified" in local && local.qualified ? local : undefined;
+      }, boundary);
+      if (!scope) return false;
+      qualifiedSignedPrograms.set(from, scope);
+    }
+    // This source only spells a prefix of the next already proved scope.
+    // It cannot provide a different typed owner, Amount, or Program link.
+    return scope.from === from && prefix.span.end <= scope.to;
+  }
   let cuts = authoredSentenceDelimiters(context, starts, false, true, (preceding, sequence, measured) => {
     // An independently headed Action can own a Time but no Amount. The
     // marker nominates a cut only; groundedSentenceRegion and ownsLocalEvent
@@ -22082,7 +22191,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     if (!annex) return false;
     attachedAnnexes.set(preceding, annex);
     return true;
-  }, undefined, ownsOpaqueRelationPrefix);
+  }, undefined, prefix => ownsOpaqueRelationPrefix(prefix) || ownsOpaqueTimedWarningPrefix(prefix));
   // A measured head alone does not establish the extent of a phase.
   // For a series of independently guarded doses, require the actual
   // predicate daughter at each Amount before proposing this product.
@@ -22422,7 +22531,9 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       boundary && scopes[0]?.timedDose ? "attached" : "unpositioned", undefined, separatelyGuardedWarnings.size > 0) : undefined;
     const source = !scopedGroup && !bare && !coordinate
       ? guardedSentenceSource(starts, start, end, (from, to, marker, guard) => {
-        const signed = localSignedSentence(context, starts, from, to, localSignedPlan, marker, "unpositioned", guard);
+        const cached = qualifiedSignedPrograms.get(from);
+        const signed = cached?.guard === guard && cached.to === to ? cached.body :
+          localSignedSentence(context, starts, from, to, localSignedPlan, marker, "unpositioned", guard);
         // A guarded medication reference may still select a real prior
         // administration. Only a complete original measured prohibition with
         // its adjacent postposed predicate can enter the all-signed product.
@@ -22443,6 +22554,8 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
           }
         }
         if (signed?.members.some(frame => frame.predicate.semanticClass === "administration")) return;
+        if (signed && "qualified" in signed && signed.qualified)
+          return { signed, selected: signed.qualified.selected, modal: undefined };
         if (measured) return { ...measured, modal: undefined };
         let modal: HpsgSign[] | undefined;
         for (const { sign } of starts[from] ?? []) {
@@ -22566,6 +22679,10 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   // signed directive. Only certify this new product when *every* local root
   // needed and supplied its own original uniquely attached reading.
   if (attachedAdviceProofs.size && attachedAdviceProofs.size !== scopes.length) return;
+  const qualified = scopes.every(scope => scope.signed && "qualified" in scope.signed &&
+    scope.signed.qualified && scope.guarded && scope.proof && (!scope.link || terminalDelimiter(scope.link)));
+  if (qualifiedSignedPrograms.size && !qualified) return;
+  const qualifiedMembers = qualified ? scopes.map(scope => scope.proof!) : undefined;
   if (!hasSigned && !hasProduct || reservedSigned && !hasGuardedSigned ||
       separatelyGuardedWarnings.size && scopes.some(scope => !scope.signed ||
         scope.link && !terminalDelimiter(scope.link))) return;
@@ -23486,7 +23603,8 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
           if (original[i].synsem.cont.utterance || !equalStructuredValues(member.synsem, original[i].synsem)) return;
         }
       }
-      if (root && !retainsLocalRepeats(root)) return;
+      if (root && (!retainsLocalRepeats(root) || qualifiedMembers &&
+          !retainsGroundedPrograms(root, qualifiedMembers, cuts!, true))) return;
       return root && terminal ? link(root, terminal) : root;
     }
   };

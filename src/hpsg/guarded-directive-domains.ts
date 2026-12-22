@@ -1690,7 +1690,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   /** Registered route of an open signed receiver or its source-complete daughter. */
   readonly signedRouteCode?: RouteCode;
   /** An original governed weekday joined to an individually sourced Clock. */
-  readonly datedClockOperand?: true;
+  readonly datedClockOperand?: "schedule" | "displaced";
   /** Orthogonal local Time facet still selectable on this measured prohibition. */
   readonly nextMeasuredQualifier?: "weekday" | "interval";
   readonly displacedClock?: "point" | "argument" | "link" | "open-point" | "open-argument" | "prefixed-argument" | "delimited" | "delimited-point" | "signed-recipient" | "signed-argument" | "selected";
@@ -3046,7 +3046,7 @@ function isPeriodAmount(synsem: HpsgSynsem): boolean {
 /** A relative Clock is an argument, not a free scheduled instant. Its
  * registered construction supplies the whole authored span on the actual
  * Clock point; the receiving unifier retains that point and selects its owner. */
-function completeRelativeClockOperand(sign: HpsgSign): boolean {
+export function completeRelativeClockOperand(sign: HpsgSign): boolean {
   const { temporal } = sign.synsem.valence;
   if (!temporal || !onlyProcedureFields(temporal, ["clocks"]) || temporal.clocks?.length !== 1) return false;
   const clock = temporal.clocks[0];
@@ -5995,6 +5995,9 @@ function composeSignedAlternative(a: IndependentActionInput, b: IndependentActio
     const key = result.key + "|bound-medication-warning";
     return { ...result, postposedMedicationAdvice: "bound", key, countFreeKey: key };
   }
+  if (!(b.traits & SIGN_TRAIT_BITS.dose) && !b.measuredProhibition &&
+      (b.localAdjunctSlots ?? 0) & ProhibitionSlot.Cadence)
+    return withSignedLocalAdjunctSlots(result, ProhibitionSlot.Cadence);
   return result;
 }
 
@@ -6766,9 +6769,27 @@ function signedLocalAdjunctsOpen(value: ScalarConstraintFields): number {
       (value.signedAlternative !== "closed-action" || value.directiveCoordination !== "coordinated")) return 0;
   const selected = value.localAdjunctSlots ?? 0;
   const hasTime = (selected & ProhibitionSlot.Time) || positionedSignedGroup(value);
+  const signedCadence = value.signedAlternative === "closed-action" && !!(selected & ProhibitionSlot.Cadence);
   const slots = ProhibitionSlot.Time | ProhibitionSlot.Need | (hasTime ? ProhibitionSlot.Course : 0) |
+    (signedCadence && hasTime ? ProhibitionSlot.Day : 0) |
     (value.signedAlternative === "closed-action" && value.signedRouteCode ? ProhibitionSlot.Route : 0);
   return slots & ~selected;
+}
+
+function withSignedLocalAdjunctSlots(value: ScalarUnificationConstraint, slots: number): ScalarUnificationConstraint {
+  const suffix = "|local-adjunct:" + slots;
+  return { ...value, localAdjunctSlots: slots, key: value.key + suffix, countFreeKey: value.countFreeKey + suffix };
+}
+
+function signedCadenceQualifier(owner: ScalarConstraintFields, source: ScalarConstraintFields): number {
+  if (owner.signedAlternative !== "closed-action" || !((owner.localAdjunctSlots ?? 0) & ProhibitionSlot.Cadence) ||
+      !receivesSharedSignedClock(owner) || source.members || source.prn || source.cycle || source.route) return 0;
+  const remaining = signedLocalAdjunctsOpen(owner);
+  if (source.datedClockOperand === "displaced" && remaining & ProhibitionSlot.Time)
+    return ProhibitionSlot.Time | ProhibitionSlot.Day;
+  if (source.clockIntervalOperand && source.positionedTime && remaining & ProhibitionSlot.Time) return ProhibitionSlot.Time;
+  if (source.calendarDay === "governed" && remaining & ProhibitionSlot.Day) return ProhibitionSlot.Day;
+  return 0;
 }
 
 function awaitMeasuredNote(source: ScalarUnificationConstraint, amount: TextRange, note: TextRange) {
@@ -7119,7 +7140,8 @@ function composeScalarConstraintFields(
     const key = held.key + "|calendar-hold";
     return { ...held, calendarHold: "closed", key, countFreeKey: key };
   }
-  const adjunct = signedLocalAdjunctOperand(right);
+  const qualified = signedCadenceQualifier(left, right);
+  const adjunct = qualified || signedLocalAdjunctOperand(right);
   if (adjunct && (signedLocalAdjunctsOpen(left) & adjunct) &&
       (adjunct !== ProhibitionSlot.Route || left.signedRouteCode === right.signedRouteCode)) {
     const schema = selectSchema(left.traits, right.traits, undefined, undefined, false);
@@ -7133,10 +7155,12 @@ function composeScalarConstraintFields(
       // A locally owned Event does not erase an already selected group Clock.
       const measuredProhibition = positionedSignedGroup(left)
         ? (left.measuredProhibition ?? 0) | (adjunct & ProhibitionSlot.Course) : undefined;
-      const localAdjunctSlots = (left.localAdjunctSlots ?? 0) | adjunct;
-      const key = scope.key + "|local-adjunct:" + localAdjunctSlots +
-        (measuredProhibition ? "|measured-prohibition:" + measuredProhibition : "");
-      return { ...scope, ...(measuredProhibition ? { measuredProhibition } : undefined), localAdjunctSlots, key, countFreeKey: key };
+      const slots = (left.localAdjunctSlots ?? 0) | adjunct |
+        (right.procedureCadence === "operand" && !right.localCalendarSlots ? ProhibitionSlot.Cadence : 0);
+      const local = withSignedLocalAdjunctSlots(scope, slots);
+      if (!measuredProhibition) return local;
+      const suffix = "|measured-prohibition:" + measuredProhibition;
+      return { ...local, measuredProhibition, key: local.key + suffix, countFreeKey: local.countFreeKey + suffix };
     }
   }
   // A measured peer with its own cadence can select both a weekday
@@ -7145,7 +7169,7 @@ function composeScalarConstraintFields(
   if (left.signedAlternative === "closed-action" && right.schedule && !right.members && !right.prn && !right.cycle) {
     const first = left.procedureCadence === "bound";
     const weekday = right.calendarDay === "governed" && right.type === "head-marker-phrase";
-    const paired = first && right.datedClockOperand;
+    const paired = first && right.datedClockOperand === "schedule";
     const choice = first && right.clockChoiceOperand === "closed";
     const groupClock = first && left.members > 1 && left.directiveCoordination === "coordinated" &&
       (choice || right.displacedClock === "point" && right.type === "schedule-sign");
@@ -11236,7 +11260,9 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         // bind a schedule to its own signed Action.
         // Bare guarded and measured operands never enter that join.
         const pendingTime = state.directiveScope === "target" && (state.pendingEnd !== undefined || state.measuredProhibition ||
-          state.procedureCadence === "bound" && state.signedAlternative === "closed-action");
+          state.signedAlternative === "closed-action" && (state.procedureCadence === "bound" ||
+            !!((state.localAdjunctSlots ?? 0) & ProhibitionSlot.Cadence) &&
+            !!(signedLocalAdjunctsOpen(state) & (ProhibitionSlot.Time | ProhibitionSlot.Day))));
         const marked = state.directiveCoordination === "marked-ancillary" || state.directiveCoordination === "marked-target";
         const plain = !marked && (state.kind === "scalar-unification" &&
             (signedConjunct(state) || state.ownsProcedureActivities || state.localProcedureActivity === "bound") ||
@@ -12573,10 +12599,12 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             }
           }
           const clock = leftScalar.calendarDay === "governed" ? rightScalar : rightScalar.calendarDay === "governed" ? leftScalar : undefined;
-          if (clock?.type === "schedule-sign" && (clock.displacedClock === "argument" ||
-              clock.displacedClock === "point" && clock.localTimeIdentity)) {
-            const suffix = "|dated-clock";
-            return { ...result, datedClockOperand: true, key: result.key + suffix, countFreeKey: result.countFreeKey + suffix };
+          if (clock?.displacedClock === "argument" && (clock.type === "schedule-sign" ||
+              clock.type === "event-complement-phrase") || clock?.type === "schedule-sign" &&
+              clock.displacedClock === "point" && clock.localTimeIdentity) {
+            const datedClockOperand = clock.type === "event-complement-phrase" ? "displaced" : "schedule";
+            const suffix = datedClockOperand === "schedule" ? "|dated-clock" : "|dated-displaced-clock";
+            return { ...result, datedClockOperand, key: result.key + suffix, countFreeKey: result.countFreeKey + suffix };
           }
         }
         // The existing scalar join selects the complete recurrence. Expose

@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
 
 const timing = { from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 2 };
@@ -1386,5 +1386,72 @@ it("does not let a signed weekday clock change a separate dose in either order",
       ]) }));
       expect(nextDueDoses(copy, query).map(t => t.slice(11, 16))).toEqual(["20:00", "20:00"]);
     }
+  }
+});
+
+
+describe("separately governed nonmedication warnings", () => {
+  const cases = [
+    { locale: "en",
+      window: "No alcohol or driving daily between 8 am and 8 pm on Wednesdays if dizzy.",
+      displaced: "No alcohol or driving daily 15 minutes after 9 am on Thursdays if nauseous.",
+      windowText: "between 8 am and 8 pm", windowDay: "wed", displacedDay: "thu",
+      windowsCondition: "dizzy", displacedCondition: "nauseous", clock: "09:00:00",
+      medicine: "Take 1 tablet daily. " },
+    { locale: "th",
+      window: "ห้ามดื่มแอลกอฮอล์หรือขับรถทุกวัน ระหว่าง 08:00 ถึง 20:00 ในวันจันทร์ ถ้าเวียนศีรษะ.",
+      displaced: "ห้ามดื่มแอลกอฮอล์หรือขับรถทุกวัน 15 นาทีหลัง 08:00 ในวันอังคาร ถ้าคลื่นไส้.",
+      windowText: "ระหว่าง 08:00 ถึง 20:00", windowDay: "mon", displacedDay: "tue",
+      windowsCondition: "เวียนศีรษะ", displacedCondition: "คลื่นไส้", clock: "08:00:00",
+      medicine: "กิน 1 เม็ด ทุกวัน. " }
+  ] as const;
+  for (const proof of cases) {
+    it("retains two signed nonmedication owners and their own temporal conditions in " + proof.locale, () => {
+      const parsed = parseSig(proof.window + " " + proof.displaced);
+      expect(parsed.meta.leftoverText).toBeUndefined();
+      for (const wire of views(parsed)) {
+        const input = structuredClone(wire);
+        const rows = [];
+        for (const stage of importCanonicalCourse(input).stages)
+          rows.push(...stage.administrations);
+        expect(rows).toHaveLength(2);
+        for (let i = 0; i < rows.length; i++) {
+          const row = rows[i], graph = row.syntax?.instructionGraph;
+          expect(row.schedule).toBeUndefined();
+          expect(row.conditionTarget).toBeUndefined();
+          expect(graph?.actions.map(action => [action.predicate.lemma, action.polarity])).toEqual([
+            ["drink", "negate"], ["drive", "negate"]
+          ]);
+          expect(graph?.relations).toMatchObject([0, 1].map(toActionIndex => ({
+            kind: "if", toActionIndex, condition: { text: i ? proof.displacedCondition : proof.windowsCondition }
+          })));
+          for (const action of graph!.actions) {
+            expect(action.args).toContainEqual(expect.objectContaining({ role: "time", coding: expect.objectContaining({ code: "QD" }) }));
+            expect(action.args).toContainEqual(expect.objectContaining({ role: "time", normalized: i ? proof.displacedDay : proof.windowDay }));
+            expect(action.args).toContainEqual(expect.objectContaining(i
+              ? { role: "time", relation: "after", normalized: proof.clock, quantity: { value: 15, unit: "min" } }
+              : { role: "time", text: proof.windowText }));
+          }
+        }
+        expect(nextDueDoses(input, query)).toEqual([]);
+        expect(() => calculateTotalUnits({ dosage: input, ...query, ...week }))
+          .toThrow(expect.objectContaining({ code: "timing-required" }));
+      }
+    });
+    it("does not use a separate warning's weekday or finding to schedule medication in " + proof.locale, () => {
+      const parsed = parseSig(proof.medicine + proof.window);
+      expect(parsed.meta.leftoverText).toBeUndefined();
+      for (const wire of views(parsed)) {
+        const input = structuredClone(wire);
+        const [row] = importCanonicalCourse(input).stages[0].administrations;
+        expect(row.conditionTarget).toBeUndefined();
+        expect(row.schedule?.recurrence?.dayOfWeek).toBeUndefined();
+        expect(row.schedule?.recurrence?.clockWindow).toBeUndefined();
+        expect(row.syntax?.instructionGraph?.actions.map(action => action.predicate.lemma)).toEqual(["drink", "drive"]);
+        const check = { ...query, evaluateCondition: () => { throw new Error("unrelated medication"); } };
+        expect(nextDueDoses(input, check)).toEqual(daily);
+        expect(calculateTotalUnits({ ...check, dosage: input, ...week }).totalUnits).toBe(7);
+      }
+    });
   }
 });
