@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { AdviceArgumentRole, AdviceForce, AdviceRelation, EventTiming, type AdviceArgument, type ParseOptions } from "../src/types";
 import { lexInput } from "../src/lexer/lex";
 import { parseClauseSign } from "../src/parser";
-import { parseSig, formatSig, importCanonicalCourse } from "../src/index";
+import { calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src/index";
 import { buildInstructionGraphExtension, parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
 import { realizeSelectedInstructionAction } from "../src/instruction-graph";
 import { HPSG_TYPE_SYSTEM, validateFeatureStructure, type HpsgFeatureNode } from "../src/hpsg/type-system";
@@ -171,16 +171,44 @@ describe("main-chart event candidate selection", () => {
     const chart = eventChart(lexInput(source), undefined, undefined, source);
     const complete = chart.signs.filter(sign => sign.span.start === 0 &&
       sign.span.end === 3 && sign.type === "event-complement-phrase");
-    expect(complete).toHaveLength(1);
-    const selection = complete[0].synsem.cont.eventSelections![0];
-    expect(selection.source).toEqual({ start: 0, end: source.length });
-    expect(selection.arguments).toMatchObject([{ role: AdviceArgumentRole.Substance,
+    expect(complete.length).toBeGreaterThan(0);
+    const material = { role: AdviceArgumentRole.Substance,
       conceptId: "clean_water", text: "clean water", relation: "with",
-      span: { start: 5, end: source.length }, components: [
+      components: [
         { role: "head", text: "water", coding: { code: "11713004" } },
         { role: "qualifier", text: "clean" }
-      ] }]);
-    expect(validateFeatureStructure(complete[0].fs, HPSG_TYPE_SYSTEM)).toEqual([]);
+      ] };
+    for (const sign of complete) {
+      const selection = sign.synsem.cont.eventSelections?.[0];
+      expect(selection?.source).toEqual({ start: 0, end: source.length });
+      expect(selection?.arguments).toMatchObject([{ ...material, span: { start: 5, end: source.length } }]);
+      expect(validateFeatureStructure(sign.fs, HPSG_TYPE_SYSTEM)).toEqual([]);
+    }
+    // Equivalent derivation witnesses must not duplicate the actual material
+    // or turn a local rinse duration into a medication amount or schedule.
+    const parsed = parseSig("Rinse with clean water for 30 seconds");
+    const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+    const r6 = fresh(parsed.fhirNext);
+    const query = { from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 2 };
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    for (const wire of [fresh(parsed.meta.canonical.course!), fresh(parsed.fhir), r6, fresh(toFhirR5Dosages(r6))]) {
+      const members = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+      expect(members.flatMap(member => member.amounts ?? [])).toEqual([]);
+      expect(members.some(member => member.schedule !== undefined)).toBe(false);
+      const selected = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
+      expect(selected.map(action => action.predicate.lemma)).toEqual(["rinse"]);
+      expect(selected[0].args.filter(arg => arg.role === AdviceArgumentRole.Substance)).toMatchObject([material]);
+      expect(selected[0].args.filter(arg => arg.role === AdviceArgumentRole.Duration))
+        .toMatchObject([{ quantity: { value: 30, unit: "s" } }]);
+      expect(nextDueDoses(wire, query)).toEqual([]);
+      const supply = () => calculateTotalUnits({ dosage: wire, ...query, durationValue: 2, durationUnit: "d" });
+      let total;
+      try { total = supply(); }
+      catch (error) {
+        expect(error).toMatchObject({ code: expect.stringMatching(/^(?:missing-dose|timing-required)$/) });
+      }
+      if (total !== undefined) expect(total.totalUnits).toBe(0);
+    }
   });
 
   it("retains competing provider and exact-event signs before selecting the complete nominal", () => {
