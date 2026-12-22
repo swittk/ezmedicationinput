@@ -23352,20 +23352,33 @@ function groundedIndicatedImmediateRepeat(context: HpsgClauseContext, starts: Le
   const firstGuard = sole(starts[0], sign => sign.type === "medication-guard-phrase" &&
     !!sign.synsem.valence.instructionCondition?.prnReading?.reasonText &&
     !sign.synsem.valence.instructionCondition.alternative && !!scopePredicateConstraint(sign)?.localPredicate);
-  if (!firstGuard) return;
-  const comma = sole(starts[firstGuard.span.end], implicitCoordinationDelimiter);
-  const from = comma?.span.end ?? firstGuard.span.end;
+  const comma = firstGuard && sole(starts[firstGuard.span.end], implicitCoordinationDelimiter);
+  const from = comma?.span.end ?? firstGuard?.span.end ?? 0;
   const method = sole(starts[from], sign => sign.type === "method-sign" &&
     sign.synsem.head.method?.headClass === "administration");
   const original = method?.synsem.valence.instructionActions?.[0];
   const amount = original && selectedMeasure(starts, from, original);
   const immediate = amount && sole(starts[amount.span.end], sign => sign.type === "schedule-sign" &&
     sign.synsem.head.schedule?.when?.length === 1 && sign.synsem.head.schedule.when[0] === EventTiming.Immediate);
-  const at = immediate?.span.end;
-  // An independently marked consequent already has its ordinary receiver.
-  if (at === undefined || at >= end || !starts[at]?.some(({ sign }) =>
+  if (!immediate || immediate.span.end >= end) return;
+  const need = firstGuard ?? sole(starts[immediate.span.end], sign => sign.type === "medication-guard-phrase" &&
+    !!sign.synsem.valence.instructionCondition?.prnReading?.reasonText &&
+    !sign.synsem.valence.instructionCondition.alternative && !!scopePredicateConstraint(sign)?.localPredicate);
+  if (!need) return;
+  const priorEnd = firstGuard ? immediate.span.end : need.span.end;
+  const mark = !firstGuard ? sole(starts[priorEnd], implicitCoordinationDelimiter) : undefined;
+  const at = mark?.span.end ?? priorEnd;
+  if (at >= end || !starts[at]?.some(({ sign }) =>
     sign?.type === "medication-guard-phrase" && !!scopePredicateConstraint(sign)?.localPredicate)) return;
   const combine = (a: HpsgSign, b: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, a, b);
+  const standing = selectedImmediateMeasurement(context, starts, from, immediate.span.end);
+  const g = comma ? combine(need, comma) : need;
+  const earlier = g && standing && (firstGuard ? combine(g, standing) : combine(standing, g));
+  const first = earlier?.synsem.valence.instructionConditionAntecedents?.[0];
+  const initial = earlier?.synsem.valence.instructionActions?.[0];
+  if (!earlier || !initial || first?.frames.length !== 1 || first.frames[0] !== initial ||
+      first.predicate !== need.synsem.valence.instructionCondition?.predicate ||
+      !earlier.synsem.valence.prn || !earlier.synsem.head.dose?.actionBinding) return;
   let selected: HpsgSign | undefined;
   for (const { sign: guard } of starts[at] ?? []) {
     const predicate = guard?.synsem.valence.instructionCondition;
@@ -23377,7 +23390,7 @@ function groundedIndicatedImmediateRepeat(context: HpsgClauseContext, starts: Le
       return sign.type === "instruction-sign" && sign.span.end === end && !sign.warnings?.length &&
         valence.instructionActions?.length === 1 && !!frame && frame.predicate.semanticClass === "repeat" &&
         !frame.modality && !head.dose && !head.schedule && !valence.prn && !cont.clinicalAdjunct &&
-        frame.span.end === finish && frame.polarity === AdvicePolarity.Negate &&
+        frame.span.end === finish && (firstGuard ? frame.polarity === AdvicePolarity.Negate : !frame.polarity) &&
         frame.args.some(a => a.role === AdviceArgumentRole.Duration && a.relation === AdviceRelation.After &&
           !!a.quantity && a.span?.end === finish) && selectedDirectiveClosure(sign).closed;
     });
@@ -23388,23 +23401,30 @@ function groundedIndicatedImmediateRepeat(context: HpsgClauseContext, starts: Le
     if (!later || !target || warning?.predicate !== predicate.predicate || warning.frames.length !== 1 ||
         warning.frames[0] !== target || later.synsem.valence.prn || later.synsem.head.dose ||
         later.synsem.head.schedule || later.warnings?.length || !closedScopedInstruction(later)) continue;
-    const standing = selectedImmediateMeasurement(context, starts, from, at);
-    const g = comma ? combine(firstGuard, comma) : firstGuard;
-    const earlier = g && standing && combine(g, standing);
-    const first = earlier?.synsem.valence.instructionConditionAntecedents?.[0];
-    const initial = earlier?.synsem.valence.instructionActions?.[0];
-    if (!earlier || !initial || first?.frames.length !== 1 || first.frames[0] !== initial ||
-        first.predicate !== firstGuard.synsem.valence.instructionCondition?.predicate ||
-        !earlier.synsem.valence.prn || !earlier.synsem.head.dose?.actionBinding ||
-        first.sourceEnd > warning.sourceStart || first.targetEnd > warning.sourceStart) continue;
-    const joined = combine(earlier, later);
+    if (first.sourceEnd > warning.sourceStart || first.targetEnd > warning.sourceStart) continue;
+    // A positive elapsed Repeat has to select its own actually written
+    // measure; this is not a method or quantity loan from the first dose.
+    if (!firstGuard) {
+      const amount = target.args.find(arg => arg.role === AdviceArgumentRole.Amount);
+      const range = amount?.span, dose = amount?.quantity;
+      const source = range && exactSourceTokenIndex(context.tokens, "starts", range.start);
+      const definition = frameActionDefinition(target, context.options);
+      if (source === undefined || !range || !dose?.unit || dose.value === undefined || definition?.acceptsAmount === false ||
+          definition?.definesDose === false || !starts[source]?.some(({ sign }) => {
+            const actual = sign?.synsem.head.dose;
+            return sign?.type === "dose-sign" && !!actual && actual.value === dose.value && actual.unit === dose.unit && !actual.defaulted &&
+              sign.tokens[sign.tokens.length - 1].sourceEnd === range.end;
+          })) continue;
+    }
+    const marked = mark ? combine(mark, later) : later;
+    const joined = marked && combine(earlier, marked);
     const s = joined?.synsem, scopes = s?.valence.instructionConditionAntecedents;
     const actions = s?.valence.instructionActions;
     if (!joined || !s || joined.span.start !== 0 || joined.span.end !== end ||
         joined.consumedTokenIndices.length !== end || joined.warnings?.length ||
         actions?.length !== 2 || scopes?.length !== 2 ||
         !selectedActionDescendsFrom(actions[0], initial) || !selectedActionDescendsFrom(actions[1], target) ||
-        actions[1].polarity !== target.polarity || scopes[0].predicate !== first.predicate ||
+        !equalStructuredValues(actions[1].args, target.args) || actions[1].polarity !== target.polarity || scopes[0].predicate !== first.predicate ||
         scopes[1].predicate !== warning.predicate || scopes[0].frames.length !== 1 ||
         scopes[0].frames[0] !== actions[0] || scopes[1].frames.length !== 1 || scopes[1].frames[0] !== actions[1] ||
         s.head.dose !== earlier.synsem.head.dose || !equalStructuredValues(s.head.schedule, earlier.synsem.head.schedule) ||
