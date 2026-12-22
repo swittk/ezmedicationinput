@@ -17982,7 +17982,9 @@ function localMaterialActivity(context: HpsgClauseContext, starts: LexicalBounda
   let selected: { phrase: HpsgSign; event: NonNullable<HpsgSynsem["cont"]["eventSelections"]>[number] } | undefined;
   for (const {sign} of starts[governor.span.end] ?? []) {
     const owner = sign?.synsem.valence.instructionActions?.[0];
-    if (!sign || sign.span.end !== end || !owner || owner.modality || owner.polarity ||
+    if (!sign || sign.span.end > end || !owner || owner.modality || owner.polarity ||
+        owner.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
+        (sign.span.end !== end && !localScheduleDaughters(context, starts, sign.span.end, end, candidate => candidate.span.end === end)) ||
         sign.synsem.valence.instructionActions?.length !== 1 || sign.synsem.head.dose || sign.synsem.head.schedule ||
         sign.warnings?.length || !selectedDirectiveClosure(sign).closed) continue;
     const phrase = registeredNativeDaughter(rule, context, governor, sign);
@@ -17991,7 +17993,7 @@ function localMaterialActivity(context: HpsgClauseContext, starts: LexicalBounda
     if (!phrase || event?.representation !== "instruction" || event.daughters.length !== 1 ||
         daughter?.nominal.kind !== "activity" || daughter.nominal.actionSynsem !== sign.synsem ||
         event.arguments?.length !== 1 || event.arguments[0].role !== AdviceArgumentRole.Activity ||
-        event.arguments[0].span?.end !== context.tokens[end - 1].sourceEnd) continue;
+        event.arguments[0].span?.end !== sign.tokens[sign.tokens.length - 1].sourceEnd) continue;
     if (selected && !equalSynsemMeaning(selected.phrase.synsem, phrase.synsem)) return;
     selected ??= { phrase, event };
   }
@@ -29958,7 +29960,10 @@ function measuredRegimenRecommendations(context: HpsgClauseContext, starts: Lexi
   const terminal = sole(starts[context.limit - 1], s => terminalDelimiter(s) && s.span.end === context.limit);
   const end = terminal?.span.start ?? context.limit;
   const edge = (sign: HpsgSign) => sign.type === "connector-sign" &&
-    (terminalDelimiter(sign) || sign.synsem.cont.coordinationMarker?.coordination === "conjunction");
+    (terminalDelimiter(sign) || sign.synsem.cont.coordinationMarker?.coordination === "conjunction" ||
+      sign.synsem.cont.instructionRelationMarkers?.length === 1 &&
+      sign.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then &&
+      !sign.synsem.cont.instructionRelationMarkers[0].implicit);
   // The registered recommendation receiver also accepts a complete
   // modal procedure with its own selected Material. No open reference,
   // conditional target, or medication Amount can supply that daughter.
@@ -30004,12 +30009,10 @@ function measuredRegimenRecommendations(context: HpsgClauseContext, starts: Lexi
     const frame = method?.synsem.valence.instructionActions?.[0];
     if (!method || !frame || method.synsem.head.method?.headClass !== "administration" ||
         method.type !== "method-sign" || frame.polarity || frame.modality) continue;
-    for (const { sign: actualAmount } of starts[method.span.end] ?? []) {
-      const actual = actualAmount && witnessedSentenceAmount(context, method, actualAmount, selectedActionOrigin(frame), false);
-      if (!actual) continue;
-      if (prefix && !equalSynsemMeaning(prefix.synsem, actual.synsem)) return;
-      prefix = actual;
-    }
+    const actual = witnessedFiniteAdministrationAmount(context, starts, method, selectedActionOrigin(frame), end);
+    if (!actual) continue;
+    if (prefix && !equalSynsemMeaning(prefix.synsem, actual.synsem)) return;
+    prefix = actual;
   }
   if (!prefix) return;
   let delimiter: HpsgSign | undefined;
