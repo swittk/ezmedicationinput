@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { importCanonicalCourse, nextDueDosesDetailed, parseSig, toFhirR5Dosages } from "../src";
+import { calculateTotalUnits, FhirPeriodUnit, importCanonicalCourse, nextDueDosesDetailed, parseSig, toFhirR5Dosages } from "../src";
 
 it.each([
   ["Take 1 tablet at 09:00; call the clinic", "call", "clinic"],
@@ -38,11 +38,45 @@ it("keeps a timed follow-up's dependency out of the medication clocks", () => {
 });
 
 it("does not detach a condition from an otherwise complete follow-up prefix", () => {
-  const p = parseSig("Take 1 tablet at 8 am and 9 pm. Call the clinic 8 pm to 10 pm if dizzy.");
-  expect(p.meta.leftoverText).toContain("Call the clinic 8 pm to 10 pm if dizzy");
-  for (const wire of [p.meta.canonical.course!, toFhirR5Dosages(p.fhir, p.course), p.fhirNext]) {
-    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
-    expect(rows.flatMap(row => row.syntax?.instructionGraph?.actions ?? [])).toEqual([]);
+  const prefix = "Take 1 tablet at 8 am and 9 pm. Call the clinic 8 pm to 10 pm if";
+  const p = parseSig(prefix + " dizzy.");
+  expect(p.meta.leftoverText).toBeFalsy();
+  const from = "2027-01-04T00:00:00Z";
+  const query = { from, orderedAt: from, timeZone: "UTC", durationValue: 7, durationUnit: FhirPeriodUnit.Day };
+  const wireCopy = <T>(wire: T): T => JSON.parse(JSON.stringify(wire));
+  for (const wire of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(wireCopy(p.fhirNext))]) {
+    const order = wireCopy(wire);
+    const rows = importCanonicalCourse(order).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(1);
+    const [row] = rows;
+    expect(row.schedule?.recurrence?.clocks).toEqual(["08:00:00", "21:00:00"]);
+    expect(row.conditionTarget).toBeUndefined();
+    expect(row.asNeeded).not.toBe(true);
+    const graph = row.syntax?.instructionGraph;
+    expect(graph?.actions).toEqual([expect.objectContaining({
+      predicate: expect.objectContaining({ lemma: "call" }),
+      args: [expect.objectContaining({ conceptId: "clinic" }),
+        expect.objectContaining({ role: "time", normalized: "20:00–22:00" })]
+    })]);
+    expect(graph?.relations?.filter(link => link.kind === "if")).toEqual([expect.objectContaining({
+      toActionIndex: 0, condition: expect.objectContaining({ coding: expect.objectContaining({ code: "404640003" }) })
+    })]);
+    for (const value of [false, true]) {
+      const clinical = { ...query, evaluateCondition: () => value };
+      expect(nextDueDosesDetailed(order, { ...clinical, limit: 2 }).map(due =>
+        [due.time.slice(11, 16), due.administration.amounts?.[0].quantity?.value])).toEqual([["08:00", 1], ["21:00", 1]]);
+      expect(calculateTotalUnits({ ...clinical, dosage: order }).totalUnits).toBe(14);
+    }
+  }
+
+  // An unanswered IF is still open; the complete-looking prefix cannot
+  // publish an unconditional Call or attach its window to the tablet.
+  const incomplete = parseSig(prefix + ".");
+  expect(incomplete.meta.leftoverText).toContain("Call the clinic 8 pm to 10 pm if");
+  for (const wire of [incomplete.meta.canonical.course!, incomplete.fhir, incomplete.fhirNext, toFhirR5Dosages(wireCopy(incomplete.fhirNext))]) {
+    const rows = importCanonicalCourse(wireCopy(wire)).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].syntax?.instructionGraph?.actions ?? []).toEqual([]);
     expect(rows[0].schedule?.recurrence?.clocks).toEqual(["08:00:00", "21:00:00"]);
   }
 });
