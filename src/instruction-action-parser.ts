@@ -11156,6 +11156,24 @@ export function instructionActionLexicalCandidates(
           }
           if (end < index) break;
         }
+        // The leading local Time can precede an entire directional
+        // displacement. Keep the Measure with its registered Event when
+        // the nominal is also a possible administration head.
+        if (definition.semanticClass === "ingest" && activity?.activity && !activity.phase &&
+            !nextHead.prefix && nextHead.argumentStart === activity.end &&
+            activityRelationStart !== undefined && index === activityRelationStart + 1 &&
+            activityRelationStart > argumentStart + 1 &&
+            EVENT_TIMING_TOKENS[key(parts[argumentStart])] === EventTiming.Immediate) {
+          const relation = actionArgumentRelation(key(parts[activityRelationStart]));
+          if (relation === AdviceRelation.Before || relation === AdviceRelation.After) {
+            const measure = durationArgumentAt(parts, argumentStart + 1, activityRelationStart, sourceText, 0);
+            if (measure?.span?.end === parts[activityRelationStart - 1].sourceEnd &&
+                explicitDoseLexicalEnd(parts, activity.end, options, end) === undefined) {
+              end = activity.end;
+              break;
+            }
+          }
+        }
         end = activity?.end === end || sequencer ? activityRelationStart! : index;
         break;
       }

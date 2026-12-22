@@ -2385,6 +2385,62 @@ function preparedEventPhrase(starts: Inventory, operands: NonNullable<ReturnType
   return phrase;
 }
 
+/** A measured directional Event selects its complete list before it
+ * modifies the prepared recipient. The same recipient must already own
+ * the preparation when the Activity is interpreted as an instruction. */
+function measuredIngestionEvent(context: HpsgClauseContext, starts: Inventory,
+  transfer: NonNullable<ReturnType<typeof preparedTransfer>>,
+  adjacent: HpsgPhraseRule<HpsgClauseContext>, end: number) {
+  const { preparation, binding, preparer, edge, head, consumer } = transfer;
+  const immediate = (at: number) => sole(starts[at], s => s.synsem.head.schedule?.when?.length === 1 &&
+    s.synsem.head.schedule.when[0] === EventTiming.Immediate);
+  const early = immediate(head.span.end);
+  const measure = sole(starts[early?.span.end ?? head.span.end], s => s.synsem.cont.eventSyntax?.kind === "measure");
+  const syntax = measure?.synsem.cont.eventSyntax;
+  if (!measure || syntax?.kind !== "measure" || syntax.quantity.minutes === undefined) return;
+  const events = orderedRightOperands(EVENT_CONSTITUENT_PHRASE_RULE, context, "ordinal");
+  const plan = orderedRightOperands(adjacent, context, "ordinal");
+  const marked = plan.combine(preparation, edge);
+  const recipient = marked && plan.combine(marked, head);
+  if (!recipient?.synsem.head.dose?.actionBinding?.administration) return;
+  let selected: { root: HpsgSign; measured?: HpsgSign; owns(s: HpsgSynsem): boolean } | undefined;
+  for (const { sign: first } of events(measure, starts[measure.span.end])) {
+    if (first.synsem.cont.eventSelections?.length !== 1) continue;
+    const operands = preparedEventOperands(context, starts, first, end);
+    if (!operands || operands.kind === "disjunction") continue;
+    const phrase = preparedEventPhrase(starts, operands);
+    const full = phrase && events.combine(measure, phrase);
+    const event = full?.synsem.cont.eventSelections?.[0];
+    if (!full || !event || event.daughters.length !== operands.members.length ||
+        !event.daughters.every(d => d.quantity === syntax.quantity && !d.unresolved)) continue;
+    const activity = event.daughters.length === 1 && event.daughters[0].nominal.temporalActivity;
+    if (!activity && (event.daughters.length < 2 || !event.daughters.every(d => d.nominal.event))) continue;
+    const late = !early ? immediate(full.span.end) : undefined;
+    const at = late?.span.end ?? full.span.end;
+    const cadence = at < end ? sole(starts[at], s => s.span.end === end &&
+      !!s.synsem.valence.temporal?.independentCadence && !!s.synsem.head.schedule?.frequency) : undefined;
+    if ((cadence?.span.end ?? at) !== end || activity && !cadence) continue;
+    let local: HpsgSign | undefined = recipient;
+    for (const sign of [early, full, late, cadence]) if (local && sign) local = plan.combine(local, sign);
+    if (!local || local.warnings?.length || local.synsem.nonlocal?.scopeRequirements?.length) continue;
+    const times = cadence ? [cadence] : [];
+    const receipt = { start: preparation.span.start, end, preparer, consumer, binding, edge,
+      route: head.synsem.head.route, times };
+    const owns = (s: HpsgSynsem) => {
+      const use = s.valence.instructionActions?.[1], time = early ?? late;
+      return ownsPreparedProcedure(s, receipt) && !!use && (!time || ownsPreparationImmediacy(time, s, use)) &&
+        !s.head.schedule?.when?.some(anchor => anchor === EventTiming.Immediate) &&
+        s.cont.eventSelections?.some(e => e.start === measure.span.start && e.end === full.span.end &&
+          e.owner && selectedActionOrigin(e.owner) === consumer && e.daughters.length === event.daughters.length &&
+          e.representation === (activity ? "instruction" : "schedule")) === true;
+    };
+    if (!owns(local.synsem)) continue;
+    if (selected && !equalSynsemMeaning(selected.root.synsem, local.synsem)) return;
+    if (!selected || local.score > selected.root.score) selected = { root: local, owns };
+  }
+  return selected;
+}
+
 /** A prepared Method may select a material reference before its Event.
  * An untyped prefix inside that Event is discharged by bindEvent and
  * cannot simultaneously refer to the preparer. */
@@ -2394,6 +2450,10 @@ function preparedIngestion(context: HpsgClauseContext, starts: Inventory,
   const start = transfer.preparation.span.start;
   const { preparer, consumer, binding, edge, head, priorCadence } = transfer;
   if (binding.administration || transfer.dose.unresolvedAmount) return;
+  if (consumer.predicate.semanticClass === "ingest" && !priorCadence) {
+    const measured = measuredIngestionEvent(context, starts, transfer, adjacent, end);
+    if (measured) return measured;
+  }
   const overt = sole(starts[head.span.start], s => {
     const method = s.synsem.head.method, actions = s.synsem.valence.instructionActions;
     if (!method || actions?.length !== 1 || selectedActionOrigin(actions[0]) !== consumer) return false;
