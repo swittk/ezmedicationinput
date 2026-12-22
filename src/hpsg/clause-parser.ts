@@ -23546,6 +23546,56 @@ function witnessedGuardedTimedSignedSentence(context: HpsgClauseContext, starts:
   return result;
 }
 
+/** An asyndetic first edge has no connector sign. Keep the actual
+ * selected edge from UNIFY, and let the later authored coordinator close
+ * the same signed scope. Bare adjacency alone is not a warning. */
+function witnessedUnmarkedSignedContinuation(
+  context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number
+) {
+  const first = uniqueLocalCandidate(starts, end, start, sign =>
+    sign.span.end < end && completeExplicitProhibition(sign) !== undefined &&
+    !sign.synsem.valence.instructionActions![0].args.length);
+  if (!first) return;
+  function localHead(sign: HpsgSign, terminal: boolean): boolean {
+    const { head, valence, cont } = sign.synsem;
+    const frame = valence.instructionActions?.[0], formal = valence.instructionDirectives?.[0];
+    return sign.type === "instruction-sign" && !head.dose && !head.schedule && !head.method &&
+      !!frame && valence.instructionActions?.length === 1 && valence.instructionDirectives?.length === 1 &&
+      formal?.frame === frame && !formal.dependent && !formal.explicit && !formal.complementRelation &&
+      !frame.modality && !frame.polarity && !valence.prn && !valence.instructionReferences?.length &&
+      !cont.guard && !cont.utterance && !cont.coordinationMarker && !cont.instructionRelationMarkers?.length &&
+      !sign.warnings?.length && sign.consumedTokenIndices.length === sign.span.end - sign.span.start &&
+      frame.span.start === sign.tokens[0].sourceStart && frame.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
+      (terminal || !frame.args.length) && selectedDirectiveClosure(sign).closed;
+  }
+  const bare = uniqueLocalCandidate(starts, end, first.span.end, sign => sign.span.end < end && localHead(sign, false));
+  if (!bare) return;
+  const link = uniqueLocalCandidate(starts, end, bare.span.end, sign => {
+    const marker = sign.synsem.cont.coordinationMarker;
+    return sign.type === "connector-sign" && marker?.coordination === "disjunction" &&
+      !!marker.sourceRange && !marker.implicit && sign.span.end < end;
+  });
+  const last = link && uniqueLocalCandidate(starts, end, link.span.end, sign =>
+    sign.span.end === end && localHead(sign, true));
+  if (!last) return;
+  const offered = registeredNativeDaughter(UNIFY_ADJACENT, context, bare, link!);
+  const right = offered && registeredNativeDaughter(UNIFY_ADJACENT, context, offered, last);
+  const selected = right && registeredNativeDaughter(UNIFY_ADJACENT, context, first, right);
+  const edges = selected?.synsem.valence.instructionCoordinations, actions = selected?.synsem.valence.instructionActions;
+  const edge = edges?.[0], at = context.tokens[bare.span.start].sourceStart;
+  if (!selected || actions?.length !== 3 || edges?.length !== 2 || !edge?.implicit ||
+      edge.sourceRange.start !== at || edge.sourceRange.end !== at ||
+      selected.span.start !== start || selected.span.end !== end || selected.consumedTokenIndices.length !== end - start ||
+      selected.synsem.head.dose || selected.synsem.head.schedule || selected.synsem.nonlocal?.scopeRequirements?.length ||
+      selected.warnings?.length || !selectedDirectiveClosure(selected).closed) return;
+  const members = [first, bare, last].map(sign => sign.synsem.valence.instructionActions![0]);
+  for (let i = 0; i < members.length; i++)
+    if (!selectedActionDescendsFrom(actions[i], members[i]) || !equalStructuredValues(actions[i].args, members[i].args)) return;
+  const marker = link!.synsem.cont.coordinationMarker!;
+  const separators = [edge, marker];
+  if (ownsSignedMembers(actions, edges, { members, separators, polarity: AdvicePolarity.Negate })) return selected;
+}
+
 /** Observe the actual registered Action/coordinator incidence at this
  * independent boundary. It proposes local demand, not an interpretation:
  * original packed Work must return every signed owner, Amount and link. */
@@ -27696,6 +27746,11 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         sign.span.end === context.limit && isSentenceBoundaryChar(context.state.input, sign.tokens[0].sourceStart));
       const warnings = groundedStandaloneWithholdingCalendars(context, starts, last);
       if (warnings) return warnings;
+      const signed = witnessedUnmarkedSignedContinuation(context, starts, 0, last?.span.start ?? context.limit);
+      if (signed) {
+        const complete = last ? registeredNativeDaughter(UTTERANCE_RULE, context, signed, last) : signed;
+        if (complete) offer(complete);
+      }
       const warning = standaloneWithholdingCalendar(context, starts, 0, last?.span.start ?? context.limit);
       const completeWarning = warning && (last ? registeredNativeDaughter(UTTERANCE_RULE, context, warning, last) : warning);
       if (completeWarning) offer(completeWarning);
