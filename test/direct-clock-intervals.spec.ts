@@ -741,16 +741,58 @@ describe("Direct clock intervals and independent amounts", () => {
     }
   });
 
+  const unresolvedSharedFriday = "Take 1 tablet at 9 pm. Do not take 1 tablet before 8 pm to 10 pm on Friday or take 2 tablets at noon on Mondays.";
+  const unallocatedSignedChoice = (source: string, order: ReturnType<typeof orders>[number]) => {
+    const check = (wire: ReturnType<typeof orders>[number]) => {
+      const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+      expect(rows.map(row => row.amounts?.[0].quantity?.value)).toEqual([1]);
+      const [row] = rows, graph = row.syntax?.instructionGraph;
+      expect(row.schedule?.recurrence?.clocks).toEqual(["21:00:00"]);
+      expect(row.conditionTarget).toMatchObject({
+        dose: { value: 1, unit: "tab" }, incompleteClockWindow: true,
+        allocationUnresolved: true, excludedWeekdays: ["fri"]
+      });
+      expect(graph?.actions.map(action => action.polarity)).toEqual(["negate", "negate"]);
+      expect(graph?.actions[1]?.args).toEqual(expect.arrayContaining([
+        expect.objectContaining({ role: "amount", quantity: { value: 2, unit: "tab" } }),
+        expect.objectContaining({ role: "time", normalized: "mon" })
+      ]));
+      expect(graph?.connectorSpans).toContainEqual(expect.objectContaining({
+        coordination: "disjunction", actionEndpoints: { leftActionIndex: 0, rightActionIndex: 1 }
+      }));
+      expect(nextDueDoses(wire, { ...query, limit: 1 })).toEqual(["2027-01-04T21:00:00+00:00"]);
+      const friday = { ...query, from: "2027-01-08T00:00:00Z", limit: 1 };
+      const unresolved = expect.objectContaining({ code: "condition-allocation-unresolved" });
+      expect(() => nextDueDosesDetailed(wire, friday)).toThrowError(unresolved);
+      expect(() => calculateTotalUnits({ ...query, dosage: wire })).toThrowError(unresolved);
+    };
+    check(order);
+    const warning = source.slice(source.indexOf(". ") + 2).replace(/\.$/u, "").replace(/หรือ\s*/u, "หรือ ");
+    for (const locale of ["en", "th"] as const) {
+      const generated = formatSig(order, "long", { realizationMode: "normalized", locale });
+      // The unresolved window's original wording remains visible. Replacing
+      // OR with a pair of independently translated sentences loses review.
+      expect(generated).toContain(warning);
+      const fresh = parseSig(generated, { locale });
+      expect(fresh.meta.leftoverText).toBeFalsy();
+      check(fresh.meta.canonical.course!);
+    }
+  };
+
   it.each([
     "Take 1 tablet at 9 pm. Do not take 1 tablet before 8 pm to 10 pm on Friday or take 2 tablets at noon.",
     "Take 1 tablet at 9 pm. Do not take 1 tablet before 8 pm to 10 pm on Friday or do not take 2 tablets at noon.",
     "Take 1 tablet at 9 pm. Do not take 1 tablet after 8 pm to 10 pm on Fridays or take 2 tablets at noon.",
     "Take 1 tablet at 9 pm. Do not take 1 tablet before 8 pm to 10 pm on Friday or take 2 tablets daily.",
-    "Take 1 tablet at 9 pm. Do not take 1 tablet before 8 pm to 10 pm on Friday or take 2 tablets at noon on Mondays.",
+    unresolvedSharedFriday,
     "Do not take 1 tablet before 8 pm to 10 pm on Fridays or take 2 tablets at noon.",
     "รับประทาน 1 เม็ด เวลา 21:00 ห้ามรับประทาน 1 เม็ด ก่อน 20:00 ถึง 22:00 วันศุกร์ หรือรับประทาน 2 เม็ด ตอนเที่ยง"
   ])("keeps an explicit disjoined second dose under the same prohibition in %s", source => {
     for (const order of orders(source)) {
+      if (source === unresolvedSharedFriday) {
+        unallocatedSignedChoice(source, order);
+        continue;
+      }
       const rows = importCanonicalCourse(order).stages.flatMap(stage => stage.administrations);
       expect(rows.flatMap(row => row.amounts ?? []).some(amount => amount.quantity?.value === 2)).toBe(false);
       const en = formatSig(order, "long", { realizationMode: "normalized", locale: "en" });
@@ -799,6 +841,11 @@ describe("Direct clock intervals and independent amounts", () => {
         expect(calculateTotalUnits({ ...query, dosage: order }).totalUnits).toBe(35);
       }
     }
+  });
+
+  it("keeps the original Thai signed clock choice reviewable on each wire", () => {
+    const source = "รับประทาน 1 เม็ด เวลา 21:00. ห้ามรับประทาน 1 เม็ด ก่อน 20:00 ถึง 22:00 วันศุกร์ หรือ รับประทาน 2 เม็ด ตอนเที่ยง ในวันจันทร์.";
+    for (const order of orders(source)) unallocatedSignedChoice(source, order);
   });
 
   it.each([
