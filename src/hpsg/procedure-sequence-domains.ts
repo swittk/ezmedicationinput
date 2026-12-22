@@ -2980,19 +2980,22 @@ function adjacentTimedPreparedUse(context: HpsgClauseContext, starts: Inventory,
   if (ownsPreparedProcedure(root.synsem, receipt)) return root;
 }
 
-/** Keep the same original Event alternatives on the closed selected
- * application Site, not as an independent schedule or additional dose. */
-function selectedPreparedApplicationChoice(context: HpsgClauseContext, starts: Inventory,
+/** Keep the original Event list on the selected application Site.
+ * Its registered connector decides whether the positions are jointly
+ * scheduled or alternatives; neither is another prepared Amount. */
+function selectedPreparedApplicationEvents(context: HpsgClauseContext, starts: Inventory,
   head: HpsgSign, owner: AdviceFrame, stop: number,
-  adjacent: HpsgPhraseRule<HpsgClauseContext>, plan: ProcedurePartners) {
+  adjacent: HpsgPhraseRule<HpsgClauseContext>, plan: ProcedurePartners, jointTransfer: boolean) {
   const first = sole(starts[head.span.end], sign => sign.type === "event-complement-phrase" &&
     sign.synsem.head.schedule?.when?.length === 1);
   const operands = first && preparedEventOperands(context, starts, first, stop);
-  if (!operands || operands.kind !== "disjunction" || operands.members.length < 2) return;
+  if (!operands || !operands.kind || operands.kind === "conjunction" && !jointTransfer || operands.members.length < 2) return;
   const phrase = preparedEventPhrase(starts, operands);
   const selection = phrase?.synsem.cont.eventSelections?.[0];
-  if (!phrase || !selection || selection.coordination !== "disjunction" || selection.representation !== "schedule" ||
-      selection.owner || selection.condition || !phrase.synsem.head.schedule?.eventAlternatives?.length) return;
+  if (!phrase || !selection || selection.coordination !== operands.kind || selection.representation !== "schedule" ||
+      selection.owner || selection.condition ||
+      (operands.kind === "disjunction" ? !phrase.synsem.head.schedule?.eventAlternatives?.length :
+        !phrase.synsem.head.schedule?.when?.length)) return;
   const weekdays = phrase.span.end < stop
     ? governedWeekdayOperand(context, starts, phrase.span.end, stop, adjacent) : undefined;
   if (phrase.span.end < stop && !weekdays) return;
@@ -3365,6 +3368,26 @@ function explicitlyLocatedPreparedApplication(context: HpsgClauseContext, starts
   const measured = ownAmount && measuredAt(start, stop);
   const site = ownAmount ? undefined : sole(starts[method.span.end], sign => !!sign.synsem.valence.site?.range);
   const useHead = site ? plan.combine(method, site) : undefined;
+  // A new standing Event list can consume the preparation through
+  // an actual coded destination on the same treatment route, not an
+  // opaque receptacle that might be disposal. Keep the already licensed
+  // explicit alternatives on their own original selection.
+  const recipient = useHead?.synsem.valence.site;
+  const jointTransfer = recipient?.routeHint !== undefined && original.args.some(argument => {
+    if (argument.role !== AdviceArgumentRole.Destination || !argument.span || !argument.coding?.code) return false;
+    const begin = exactSourceTokenIndex(context.tokens, "starts", argument.span.start);
+    const last = exactSourceTokenIndex(context.tokens, "ends", argument.span.end);
+    if (begin < preparation.span.start || last < begin || last >= preparation.span.end) return false;
+    for (let at = begin; at <= last; at++) {
+      for (const { sign } of starts[at] ?? []) {
+        const site = sign?.synsem.valence.site;
+        if (sign?.type === "site-sign" && sign.span.end === last + 1 && site?.range?.end === argument.span.end &&
+            !site.locationOnly && !site.lookupRequest?.isProbe && site.routeHint === recipient.routeHint &&
+            codingEquivalent(argument.coding, site.coding)) return true;
+      }
+    }
+    return false;
+  });
   const preparedDose = preparation.synsem.head.dose!;
   function locusOf(use: HpsgSign) {
     const locus = selectedSiteOwnerView(use.synsem.valence);
@@ -3409,16 +3432,16 @@ function explicitlyLocatedPreparedApplication(context: HpsgClauseContext, starts
   }
   const cutoff = useHead ? exactSourceTokenIndex(context.tokens, "ends", consumer.span.end) + 1 : 0;
   const hold = cutoff && cutoff < stop ? selectedMarkedWeekdayHold(context, starts, cutoff, adjacent) : undefined;
-  const signedChoice = hold && useHead &&
-    selectedPreparedApplicationChoice(context, starts, useHead, consumer, cutoff, adjacent, plan);
-  const events = signedChoice?.synsem.head.schedule?.eventAlternatives;
-  if (signedChoice) stop = cutoff;
+  const signedPositions = hold && useHead &&
+    selectedPreparedApplicationEvents(context, starts, useHead, consumer, cutoff, adjacent, plan, jointTransfer);
+  const events = signedPositions?.synsem.head.schedule?.eventAlternatives;
+  if (signedPositions) stop = cutoff;
   const times: HpsgSign[] = [];
   const calendar = useHead && useHead.span.end < stop
     ? selectedPreparedCalendarTime(context, starts, consumer, useHead.span.end, stop, adjacent) : undefined;
-  const use = signedChoice ?? (measured?.end === stop ? measured.assemble() :
+  const use = signedPositions ?? (measured?.end === stop ? measured.assemble() :
     useHead ? calendar ? plan.combine(useHead, calendar.phrase) :
-      selectedPreparedApplicationChoice(context, starts, useHead, consumer, stop, adjacent, plan) ??
+      selectedPreparedApplicationEvents(context, starts, useHead, consumer, stop, adjacent, plan, jointTransfer) ??
         appendPreparedQualifiers(context, plan, starts, useHead, stop, times, undefined) : undefined);
   if (!use || use.span.end !== stop || use.synsem.cont.utterance ||
       calendar && !ownsPreparedTiming(calendar.phrase, use.synsem)) return;
@@ -3474,11 +3497,36 @@ function explicitlyLocatedPreparedApplication(context: HpsgClauseContext, starts
       return joinPreparedSiteCadence(context, root, owns, sequel.link, sequel.body, closing, utterance);
     return;
   }
-  if (signedChoice && hold && events) {
+  if (signedPositions && hold) {
     const result = applyPreparedWeekdayHold(context, root, hold, utterance);
-    const u = result?.synsem.cont.utterance, branches = new Set<string>();
-    if (!result || result.warnings?.length || result.consumedTokenIndices.length !== context.limit ||
-        !u || u.pending || u.members.length !== events.length) return;
+    const u = result?.synsem.cont.utterance;
+    if (!result || result.warnings?.length || !closedRoot(result, context.limit) || !u || u.pending) return;
+    if (!events) {
+      const schedule = root.synsem.head.schedule, positions = schedule?.when, days = schedule?.dayOfWeek;
+      const target = hold.marked.synsem.cont.clinicalAdjunct?.conditionTarget;
+      if (!positions?.length || !days || days.indexOf(hold.weekday) < 0 || !target ||
+          !equalStructuredValues(target.excludedWeekdays, [hold.weekday])) return;
+      const remaining = days.filter(day => day !== hold.weekday);
+      if (!remaining.length || u.members.length !== positions.length) return;
+      let matched = false;
+      for (let i = 0; i < positions.length; i++) {
+        const member = u.members[i], value = member.synsem, when = [positions[i]];
+        const local = value.head.schedule;
+        const held = eventCalendarTargetMatches(target, member, false, hold.marked.synsem);
+        const adjunct = value.cont.clinicalAdjunct;
+        const last = value.valence.instructionActions?.find(action => selectedActionOrigin(action) === hold.owner);
+        if (member.choice || member.allowance || !owns(value, { when, held: last ? hold.owner : undefined }) ||
+            !equalStructuredValues(local, { ...schedule, when, dayOfWeek: held ? remaining : days }) ||
+            adjunct?.condition || adjunct?.calendarDayCondition ||
+            (held ? matched || !last || !equalStructuredValues(adjunct?.excludedWeekdays, [hold.weekday]) :
+              !!adjunct?.excludedWeekdays?.length)) return;
+        matched ||= held;
+      }
+      if (matched) return result;
+      return;
+    }
+    const branches = new Set<string>();
+    if (u.members.length !== events.length) return;
     const group = u.members[0].choice?.groupId;
     let selected = false;
     for (let i = 0; i < events.length; i++) {
