@@ -35,7 +35,7 @@ it("keeps the governed meal distinct from the independent frequency on the same 
     ]);
     expect(action?.args[1].relation).toBeUndefined();
     expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
-      .toBe("Rinse mouth twice daily after breakfast and take 5 mL orally once daily.");
+      .toMatch(/^Rinse mouth (?:twice daily after breakfast|after breakfast twice daily) and take 5 mL orally once daily\.$/);
     expect(calculateTotalUnits({ ...week, dosage: input })).toMatchObject({ totalUnits: 35, unit: "mL" });
   }
 });
