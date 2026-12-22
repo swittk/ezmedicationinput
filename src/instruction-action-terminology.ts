@@ -27,12 +27,16 @@ export function definitionCanRepresentPrimaryAdministration(
   return Boolean(definition && (!definition.procedural || definition.primaryAdministrationHead));
 }
 
-/** The registered test's Time and Need belong to its procedure, never
- * to the prescription it follows. An unspecified dose capability does
- * not supply this authority. */
-export function isExplicitlyUndosedTest(definition: MedicationInstructionActionDefinition | undefined): boolean {
-  return !!definition?.procedural && definition.semanticClass === "test" && definition.definesDose === false &&
+/** A test definition without an administration port can own procedure
+ * arguments. A scalar dose must still be excluded by the selected sign. */
+export function isUndosedTestProcedure(definition: MedicationInstructionActionDefinition | undefined): boolean {
+  return !!definition?.procedural && definition.semanticClass === "test" && definition.definesDose !== true &&
     !definition.primaryAdministrationHead && !definition.administrationMethod;
+}
+
+/** An open cadence needs the caller's affirmative non-dosing declaration. */
+export function isExplicitlyUndosedTest(definition: MedicationInstructionActionDefinition | undefined): boolean {
+  return definition?.definesDose === false && isUndosedTestProcedure(definition);
 }
 
 /** A provider-owned Object or a purely procedural action cannot

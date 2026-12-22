@@ -62,7 +62,7 @@ import { fixedScheduleFrequency, ScheduleConstituents } from "./schedule-constit
 import { admittedSelectedProcedure, recordSelectedProcedure, selectedLocalSite, hasProcedureSpan, procedureRun, deferProcedurePair, resolveProcedurePairs } from "./procedure-spans";
 import { equalStructuredValues } from "../stable-structure";
 import { hasAdviceArgumentFacts } from "../advice";
-import { isExplicitlyUndosedTest, acceptsElidedRepeatDose, licensesAdministrationDuration, getMedicationInstructionAction, definitionCanRepresentPrimaryAdministration, medicationInstructionActionTypedWithholdingTarget } from "../instruction-action-terminology";
+import { isExplicitlyUndosedTest, isUndosedTestProcedure, acceptsElidedRepeatDose, licensesAdministrationDuration, getMedicationInstructionAction, definitionCanRepresentPrimaryAdministration, medicationInstructionActionTypedWithholdingTarget } from "../instruction-action-terminology";
 import { reviewOnlyTimedMedication, repeatEventPosition, modalObjectRepeat, affirmativeSequenceRepeat, signedPostfixIndex, elapsedRepeatHead, directRepeatNominal, selectedRepeatObjectMeasure, timedNominalRepeat, proceduralRepeatObject, procedureOperand, measuredRepeatMethod, singleMeasuredEventDaughter, unownedRelativeClock, implicitCoordinationDelimiter, independentlyGuardedConjunct, markedRepeatIndication, selectedActivityCondition, unboundConjunctiveClockPositions, completeIndicationManner, unmeasuredRepeat } from "./action-scope";
 import { visitConditionSyntax } from "./guard-support";
 import { hardConditionDelimiter } from "./condition-source";
@@ -26217,10 +26217,10 @@ function procedureCadenceBeforeDose(context: HpsgClauseContext, starts: LexicalB
   return terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, result, terminal) : result;
 }
 
-/** A standing prescription precedes a guarded bare recurrence. Its
- * registered Action determines medication review versus an undosed
+/** A standing prescription precedes a separately guarded timed action.
+ * Its original Action determines medication review versus an undosed
  * procedure; neither can replace the antecedent's exact timing. */
-function groundedStandingConditionalCadence(context: HpsgClauseContext, starts: LexicalBoundaries) {
+function groundedStandingConditionalFollowUp(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const method = sole(starts[0], s => s.type === "method-sign" && s.synsem.head.method?.headClass === "administration");
   const frame = method?.synsem.valence.instructionActions?.[0];
   const amount = frame && selectedMeasure(starts, 0, frame);
@@ -26244,9 +26244,40 @@ function groundedStandingConditionalCadence(context: HpsgClauseContext, starts: 
   if (!standing || !binding || binding.preparation || standing.synsem.valence.prn ||
       standing.synsem.head.dose?.defaulted || standing.synsem.cont.guard) return;
   let picked: HpsgSign | undefined;
+  const prior = standing, linker = marker, priorBinding = binding, priorAction = frame;
+  const retain = (guarded: HpsgSign, range: TextRange, provider: boolean, elapsed = false) => {
+    const action = guarded.synsem.valence.instructionActions?.[0];
+    const scoped = guarded.synsem.cont.scopedAdministrations?.[0], scope = scoped?.condition;
+    if (!action || !scope || guarded.synsem.head.dose || scoped.head.dose ||
+        (provider && !elapsed ? guarded.synsem.head.schedule?.attachmentClass !== "procedure" ||
+          scoped.head.schedule?.attachmentClass !== "procedure" : !!guarded.synsem.head.schedule) ||
+        scope.frames.length !== 1 || selectedActionOrigin(scope.frames[0]) !== selectedActionOrigin(action) ||
+        action.args.length !== 1 || !equalStructuredValues(action.args[0].span, range) ||
+        !(elapsed ? isElapsedRepeatReference(action.args[0]) : action.args[0].role === AdviceArgumentRole.Time)) return true;
+    const marked = join(linker, guarded);
+    const root = marked && join(prior, marked);
+    const u = root?.synsem.cont.utterance, local = u?.members[0]?.synsem ?? root?.synsem;
+    const edge = linker.synsem.cont.instructionRelationMarkers?.[0];
+    const endpoints = (left: AdviceFrame | undefined, right: AdviceFrame | undefined) =>
+      !!left && !!right && selectedActionOrigin(left) === selectedActionOrigin(priorAction) &&
+      selectedActionOrigin(right) === selectedActionOrigin(action);
+    const linked = edge && (local?.cont.instructionRelations?.some(link => link.kind === AdviceRelation.Then &&
+      link.sourceRange === edge.sourceRange && endpoints(link.from.action, link.to.action)) ||
+      provider && edge.implicit && local?.valence.instructionCoordinations?.some(link =>
+        link.implicit && link.coordination === "conjunction" && equalStructuredValues(link.sourceRange, edge.sourceRange) &&
+        endpoints(link.left, link.right)));
+    if (!root || !local || u && (u.members.length !== 1 || u.pending) || root.consumedTokenIndices.length !== end ||
+        local.head.dose?.actionBinding?.argument !== priorBinding.argument || local.valence.prn || !linked ||
+        !equalStructuredValues(local.head.schedule, prior.synsem.head.schedule) ||
+        !local.cont.scopedAdministrations?.some(s => s.condition === scope ||
+          s.condition.predicateDaughter === scope.predicateDaughter && s.condition.targetStart === scope.targetStart &&
+          s.condition.targetEnd === scope.targetEnd)) return true;
+    if (picked && !equalSynsemMeaning(picked.synsem, root.synsem)) return false;
+    picked = root;
+    return true;
+  }
   for (const { sign: pred } of starts[marker.span.end] ?? []) {
     const cond = pred?.synsem.valence.instructionCondition;
-
     if (!pred || !cond?.predicate || !("conceptId" in cond.predicate) || cond.predicate.conceptId !== "needed" ||
         (pred.type !== "conditional-sign" && !cond.prnReading?.enabled) || cond.alternative || cond.clinicalGuard ||
         (cond.relation !== AdviceRelation.If && cond.relation !== AdviceRelation.When) ||
@@ -26264,36 +26295,40 @@ function groundedStandingConditionalCadence(context: HpsgClauseContext, starts: 
       !!procedureRecurrence(s.synsem) && !s.synsem.head.dose && !s.synsem.valence.prn);
     if (!head || !cadence) continue;
     const body = join(head, cadence), guarded = body && join(pred, body);
-    const action = guarded?.synsem.valence.instructionActions?.[0];
-    const scope = guarded?.synsem.cont.scopedAdministrations?.[0]?.condition;
     const range = cadence.synsem.head.schedule?.sourceRanges?.[0];
-    if (!guarded || !action || !scope || guarded.synsem.head.dose ||
-        (provider ? guarded.synsem.head.schedule?.attachmentClass !== "procedure" ||
-          guarded.synsem.cont.scopedAdministrations?.[0]?.head.schedule?.attachmentClass !== "procedure" :
-          !!guarded.synsem.head.schedule) ||
-        scope.frames.length !== 1 || selectedActionOrigin(scope.frames[0]) !== selectedActionOrigin(action) ||
-        action.args.length !== 1 || action.args[0].role !== AdviceArgumentRole.Time ||
-        !range || !equalStructuredValues(action.args[0].span, range)) continue;
-    const marked = join(marker, guarded);
-    const root = marked && join(standing, marked);
-    const u = root?.synsem.cont.utterance, local = u?.members[0]?.synsem ?? root?.synsem;
-    const edge = marker.synsem.cont.instructionRelationMarkers?.[0];
-    const endpoints = (left: AdviceFrame | undefined, right: AdviceFrame | undefined) =>
-      !!left && !!right && selectedActionOrigin(left) === selectedActionOrigin(frame) &&
-      selectedActionOrigin(right) === selectedActionOrigin(action);
-    const linked = edge && (local?.cont.instructionRelations?.some(link => link.kind === AdviceRelation.Then &&
-      link.sourceRange === edge.sourceRange && endpoints(link.from.action, link.to.action)) ||
-      provider && edge.implicit && local?.valence.instructionCoordinations?.some(link =>
-        link.implicit && link.coordination === "conjunction" && equalStructuredValues(link.sourceRange, edge.sourceRange) &&
-        endpoints(link.left, link.right)));
-    if (!root || !local || u && (u.members.length !== 1 || u.pending) || root.consumedTokenIndices.length !== end ||
-        local.head.dose?.actionBinding?.argument !== binding.argument || local.valence.prn || !linked ||
-        !equalStructuredValues(local.head.schedule, standing.synsem.head.schedule) ||
-        !local.cont.scopedAdministrations?.some(s => s.condition === scope ||
-          s.condition.predicateDaughter === scope.predicateDaughter && s.condition.targetStart === scope.targetStart &&
-          s.condition.targetEnd === scope.targetEnd)) continue;
-    if (picked && !equalSynsemMeaning(picked.synsem, root.synsem)) return;
-    picked = root;
+    if (guarded && range && !retain(guarded, range, !!provider)) return;
+  }
+  // A postfix predicate can close a selected undosed test whose
+  // original complete Activity includes its own measured After/In.
+  const test = sole(starts[marker.span.end], sign => {
+    const own = sign.synsem.valence.instructionActions, action = own?.[0], arg = action?.args[0];
+    return sign.type === "instruction-sign" && own?.length === 1 && !!action &&
+      action.force === AdviceForce.Sequence && !action.polarity && !action.modality && action.args.length === 1 &&
+      !!arg && arg.span?.end === sign.tokens[sign.tokens.length - 1].sourceEnd && isElapsedRepeatReference(arg) &&
+      isUndosedTestProcedure(selectedLexicalActionDefinition(action)) &&
+      !sign.synsem.head.dose && !sign.synsem.head.schedule && sign.span.end < end;
+  });
+  const predicates = test && starts[test.span.end];
+  // A longer opaque predicate is not a license to swallow an actual
+  // separate Boolean peer available after a completed shorter predicate.
+  const hasPeer = predicates?.some(({ sign }) => sign?.synsem.valence.instructionCondition?.predicate &&
+    sign.span.end < end && starts[sign.span.end]?.some(({ sign: connector }) => {
+      const mode = connector?.synsem.cont.coordinationMarker;
+      return !!connector && !!mode && !mode.implicit && starts[connector.span.end]?.some(({ sign: peer }) =>
+        peer?.span.end === end && !!peer.synsem.valence.instructionActions?.some(action => {
+          const selected = intrinsicActionDirective(action);
+          return selected && !selected.dependent && selected.activityForm !== "nonfinite" &&
+            action.span.start === peer.tokens[0].sourceStart;
+        }) && selectedDirectiveClosure(peer).closed);
+    }));
+  if (test && !hasPeer) for (const { sign: predicate } of predicates ?? []) {
+    const condition = predicate?.synsem.valence.instructionCondition;
+    if (!predicate || predicate.span.end !== end || !condition?.predicate || condition.alternative ||
+        condition.prnReading || condition.relation !== AdviceRelation.If ||
+        condition.sourceStart !== predicate.tokens[0].sourceStart ||
+        condition.sourceEnd !== predicate.tokens[predicate.tokens.length - 1].sourceEnd) continue;
+    const guarded = join(test, predicate), range = test.synsem.valence.instructionActions![0].args[0].span;
+    if (guarded && range && !retain(guarded, range, true, true)) return;
   }
   return terminal && picked ? registeredNativeDaughter(UTTERANCE_RULE, context, picked, terminal) : picked;
 }
@@ -31779,7 +31814,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (guardedChoice) return guardedChoice;
     }
     const standingNeed = native && !partial && canPlanNativeUnification(context.deps) &&
-      groundedStandingConditionalCadence(context, starts);
+      groundedStandingConditionalFollowUp(context, starts);
     if (standingNeed) return standingNeed;
     const datedNeed = native && !partial && groundedDatedNeedAlternatives(context, starts);
     if (datedNeed) return datedNeed;

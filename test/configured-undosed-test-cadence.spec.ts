@@ -45,6 +45,36 @@ describe("configured non-medication test with an independently authored cadence"
     }
   });
 
+  it.each([
+    ["Take 1 tablet now then retake after 2 hours if Zorbix flares", "retake", "Zorbix flares", ["01:00"], false],
+    ["Take 1 tablet at 08:00 then retake after 2 hours if dizzy", "retake", "dizzy", ["08:00", "08:00", "08:00"], true],
+    ["กิน 1 เม็ด ทันที แล้วตรวจซ้ำหลัง 2 ชั่วโมงถ้าเวียนศีรษะ", "ตรวจซ้ำ", "เวียนศีรษะ", ["01:00"], true]
+  ] as const)("keeps a postfix predicate on the separate elapsed test in %s", (source, alias, reason, clocks, coded) => {
+    for (const dosage of views(source, { instructionActionMap: { [alias]: test } })) {
+      const course = importCanonicalCourse(dosage);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      const prescribed = members.filter(member => member.amounts?.some(amount => amount.quantity));
+      expect(prescribed.map(member => member.amounts?.[0]?.quantity)).toMatchObject([{ value: 1, unit: "tab" }]);
+      expect(prescribed[0].unresolvedFollowUpDose).not.toBe(true);
+      const graph = members.map(member => member.syntax?.instructionGraph)
+        .find(candidate => candidate?.actions.some(action => action.predicate.lemma === "retry"));
+      const index = graph?.actions.findIndex(action => action.predicate.lemma === "retry");
+      expect(index).toBeGreaterThanOrEqual(0);
+      expect(graph?.actions[index!]).toMatchObject({
+        predicate: { lemma: "retry", semanticClass: "test" },
+        args: [{ role: "duration", relation: "after", quantity: { value: 2, unit: "h" } }]
+      });
+      const predicate = graph?.relations?.find(relation => relation.kind === "if" && relation.toActionIndex === index)?.condition;
+      expect(predicate?.text).toBe(reason);
+      expect(!!predicate?.coding).toBe(coded);
+      const due = nextDueDosesDetailed(dosage, { ...query, limit: 3 })
+        .filter(dose => dose.administration.amounts?.some(amount => amount.quantity));
+      expect(due.map(dose => dose.time.slice(11, 16))).toEqual(clocks);
+      expect(due.every(dose => !dose.asNeeded)).toBe(true);
+      expect(calculateTotalUnits({ ...query, dosage })).toMatchObject({ totalUnits: 1, unit: "tab", quantityKind: "scheduled" });
+    }
+  });
+
   it("does not erase review-only dependency when the same word denotes a medication Repeat", () => {
     for (const dosage of views("Take 1 tablet at 08:00, PRN retake every 6 hours", {
       instructionActionMap: { retake: { ...test, semanticClass: "repeat", definesDose: true } }
