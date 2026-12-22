@@ -33012,6 +33012,20 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     return left.outerPending ? retainSignedMember({ ...value, outerPending: left.outerPending }, value.featureBound) : value;
   }
   if (!state.pending && left.stage === "closed-directive-pair" && !left.outerPending &&
+      !left.trailingAlternative && left.hasAmountSource && left.lastMeasuredPhase?.dose &&
+      left.closedPhaseEnd === context.tokens[split - 1].sourceEnd &&
+      (left.lastMeasuredPhase.occupied & (ScalarModifierDimension.Prn | ScalarModifierDimension.Cadence)) ===
+        (ScalarModifierDimension.Prn | ScalarModifierDimension.Cadence) &&
+      right.stage === "scalar-source" && right.source.kind === "scalar-unification" &&
+      right.source.directiveCoordination === "marked-ancillary" && right.source.repeatAlternative &&
+      !right.source.signedNegative && !right.source.schedule && !right.source.prn && right.source.members === 1 &&
+      !(right.source.traits & SIGN_TRAIT_BITS.dose) && state.members === (left.memberCount ?? 2)) {
+    // The original local OR can add a no-dose instruction to the last
+    // measured phase without removing or enrolling its antecedent.
+    const closedPhaseEnd = context.tokens[end - 1].sourceEnd;
+    return { ...left, closedPhaseEnd, key: left.key + ":local-repeat-choice:" + right.source.key };
+  }
+  if (!state.pending && left.stage === "closed-directive-pair" && !left.outerPending &&
       !left.trailingAlternative && right.stage === "marked-directive-observation" &&
       right.signedTarget && state.members === (left.memberCount ?? 2))
     return { ...left, directiveAntecedent: true, key: left.key + ":scoped" };
@@ -33442,6 +33456,16 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       read.doseRange && read.doseRange.end <= right.link.start &&
       (!read.boundCourse || read.boundCourse.end <= right.link.start) &&
       context.tokens[split - 1].sourceEnd <= right.link.start && right.dose && right.link.end <= right.dose.start;
+    // An authored standalone unit dose with its own Immediate can close
+    // before the original Then opens a separately measured indicated phase.
+    const immediate = left.stage === "scalar-source" && left.source.immediate &&
+      read?.kind === "scalar-administration" && read.unheadedUnitDose && !read.guarded &&
+      read.literalAmount !== undefined && read.doseRange && read.ownedEventRange &&
+      read.dimensions === ScalarModifierDimension.Time && !read.incoming && !read.outgoing &&
+      read.doseRange.end <= read.ownedEventRange.start && read.ownedEventRange.end === context.tokens[split - 1].sourceEnd &&
+      read.ownedEventRange.end <= right.link.start && right.dose && right.link.end <= right.dose.start &&
+      (right.occupied & (ScalarModifierDimension.Prn | ScalarModifierDimension.Cadence)) ===
+        (ScalarModifierDimension.Prn | ScalarModifierDimension.Cadence);
     const terminal = left.stage === "terminal-directive-observation" &&
       !left.outerPending && !left.leadingGuard && !left.prefix && !left.directiveAlternative &&
       !left.trailingAlternative && right.dose && context.tokens[split - 1].sourceEnd <= right.link.start &&
@@ -33470,8 +33494,8 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     // The native join already consumed the phase link. The closed first
     // member cannot supply or change the next Amount; its actual scope
     // stays on its own original edge.
-    if (measured || literal || terminal || unmeasured) {
-      const closedPhaseEnd = (measured || literal) ? context.tokens[end - 1].sourceEnd : undefined;
+    if (measured || literal || immediate || terminal || unmeasured) {
+      const closedPhaseEnd = (measured || literal || immediate) ? context.tokens[end - 1].sourceEnd : undefined;
       return { stage: "closed-directive-pair", hasAmountSource: true, closedPhaseEnd,
         lastMeasuredPhase: right.dose ? right : undefined,
         key: "closed-directive-pair:amount" + (right.dose ? ":" + openMeasuredPhaseQuery(right).key : "") +
