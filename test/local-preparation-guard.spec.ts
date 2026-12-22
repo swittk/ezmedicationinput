@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { importCanonicalCourse, nextDueDosesDetailed, parseSig, toFhirR5Dosages } from "../src";
+import { FhirPeriodUnit, calculateTotalUnits, importCanonicalCourse, nextDueDosesDetailed, parseSig, toFhirR5Dosages } from "../src";
 
 const from = "2027-01-04T00:00:00Z";
 const week = { orderedAt: from, from, timeZone: "UTC", limit: 16, eventClock: { MORN: "07:15", EVE: "19:30" } };
@@ -35,3 +35,33 @@ it.each([". ", "; ", ", ", " "])("retains each procedural argument with boundary
     "use", "the face");
   check("ใช้ 2 มล. เช้าเย็น" + gap + "เขย่าขวดก่อนใช้ ล้างมือ ล้างหน้าถ้ามีผื่น.", "ใช้", "หน้า");
 }, 30000);
+
+const localTh = (n: number) =>
+  "ใช้ " + n + " มล. เช้าเย็น, เขย่าขวดก่อนใช้ ล้างมือ ล้างหน้าถ้ามีผื่น.";
+const localEn = (n: number) =>
+  "Use " + n + " mL morning and evening, shake the bottle well before use, wash your hands, wash the face if a rash occurs.";
+
+it.each([["en", localEn, 2], ["th", localTh, 2], ["en", localEn, 8], ["th", localTh, 8]] as const)(
+  "keeps each original measured program and its own rash predicate (%s, %s, %i)", (locale, wording, count) => {
+    const parts: string[] = [];
+    for (let i = 0; i < count; i++) parts.push(wording(i + 2));
+    const parsed = parseSig(parts.join(" "), { locale });
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    for (const dosage of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext,
+      toFhirR5Dosages(parsed.fhirNext)].map(wire => JSON.parse(JSON.stringify(wire)))) {
+      const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+      expect(rows.map(row => row.amounts?.[0]?.quantity?.value)).toEqual(parts.map((_, i) => i + 2));
+      for (const row of rows) {
+        const graph = row.syntax?.instructionGraph;
+        expect(graph?.actions.map(a => a.predicate.lemma)).toEqual(["shake", "wash", "wash"]);
+        expect(graph?.relations?.filter(e => e.kind === "if").map(e => e.toActionIndex)).toEqual([2]);
+      }
+      const due = nextDueDosesDetailed(dosage, { ...week, limit: count * 2 });
+      expect(due).toHaveLength(count * 2);
+      expect(due.map(d => d.time.slice(11, 16))).toEqual([
+        ...parts.map(() => "07:15"), ...parts.map(() => "19:30")
+      ]);
+      expect(calculateTotalUnits({ dosage, ...week, durationValue: 7, durationUnit: FhirPeriodUnit.Day }).totalUnits)
+        .toBe(7 * count * (count + 3));
+    }
+  });

@@ -26462,6 +26462,140 @@ function groundedSignedPreparationClockChoice(context: HpsgClauseContext, starts
   return foldGroundedSentencePrograms(context, programs, exterior, true, terminal);
 }
 
+/** Read a finite scheduled order, followed by its own complete preparation
+ * and a locally guarded procedural consequence. Every attachment is a
+ * registered adjacent product; no prefix can pay the terminal predicate. */
+function groundedScheduledPreparationCare(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const { tokens, limit } = context;
+  if (!starts[0]?.some(({ sign }) => sign?.synsem.head.method?.headClass === "administration") ||
+      !starts.some(row => row?.some(({ sign }) => sign?.synsem.valence.instructionCondition?.predicate))) return;
+  const A = (left: HpsgSign, right: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, left, right);
+  const markerAt = (at: number) => sole(starts[at], sign => terminalDelimiter(sign));
+  const parts: HpsgSign[] = [], edges: HpsgSign[] = [];
+  let terminal: HpsgSign | undefined;
+  function measure(at: number) {
+    const method = sole(starts[at], s => s.type === "method-sign" &&
+      s.synsem.head.method?.headClass === "administration" && !s.synsem.head.method.doseReference);
+    const owner = method?.synsem.valence.instructionActions?.[0];
+    const end = owner && exactSourceTokenIndex(tokens, "ends", owner.span.end);
+    if (!method || !owner || owner.polarity || owner.modality || end === undefined || end < at) return;
+    const source = sole(starts[method.span.end], s => s.type === "dose-sign");
+    const measured = source && A(method, source);
+    const dose = measured?.synsem.head.dose, binding = dose?.actionBinding;
+    const frame = binding?.administration ?? binding?.frame;
+    if (!measured || !frame || !binding || !dose?.unit || dose.defaulted || dose.unresolvedAmount ||
+        binding.preparation || !selectedActionDescendsFrom(frame, owner) ||
+        owner.args.indexOf(binding.argument) < 0 ||
+        !selectedActionOwnsMethod(frame, measured.synsem.head.method!)) return;
+    const host = completeLocalSchedule(context, starts, measured, end + 1, false, undefined, true) ??
+      completeLocalSchedule(context, starts, measured, end + 1);
+    if (!host || host.span.end !== end + 1 || host.synsem.head.dose?.actionBinding?.argument !== binding.argument ||
+        !host.synsem.head.schedule?.when?.length || host.synsem.valence.prn ||
+        host.synsem.valence.instructionConditionAntecedents?.length) return;
+    return host;
+  }
+  function procedure(at: number, preparation: boolean) {
+    let selected: HpsgSign | undefined, conflict = false;
+    const admit = (sign: HpsgSign) => {
+      const { head, valence, cont } = sign.synsem;
+      const frame = valence.instructionActions?.[0];
+      if (!frame || valence.instructionActions?.length !== 1 || head.dose ||
+          head.schedule && head.schedule.attachmentClass !== "procedure" || valence.prn ||
+          cont.utterance || cont.guard || cont.condition || sign.warnings?.length ||
+          !frameActionDefinition(frame, context.options)?.procedural ||
+          !selectedDirectiveClosure(sign).closed ||
+          sign.consumedTokenIndices.length !== sign.span.end - at ||
+          frame.span.end !== tokens[sign.span.end - 1].sourceEnd ||
+          preparation && ((frame.predicate.semanticClass !== "prepare" && frame.predicate.semanticClass !== "prepare_device") ||
+            !frame.args.some(arg => arg.role === AdviceArgumentRole.Activity && arg.relation === AdviceRelation.Before))) return;
+      const original = selected?.synsem.valence.instructionActions?.[0];
+      if (original && (selectedActionOrigin(frame) !== selectedActionOrigin(original) ||
+          !equalStructuredValues(frame.args, original.args) || frame.polarity !== original.polarity)) {
+        conflict = true;
+        return;
+      }
+      if (!selected || sign.score > selected.score) selected = sign;
+    };
+    let checked = -1;
+    for (const { sign } of starts[at] ?? []) {
+      const frame = sign?.synsem.valence.instructionActions?.[0];
+      if (!sign || !frame || frame.span.start !== tokens[at].sourceStart ||
+          sign.synsem.valence.instructionActions?.length !== 1) continue;
+      const last = exactSourceTokenIndex(tokens, "ends", frame.span.end);
+      if (last < at) continue;
+      if (sign.span.end === last + 1) admit(sign);
+      if (last !== checked && sign.span.end <= last) {
+        checked = last;
+        const closed = closedLocalProcedurePrefix(context, starts, at, last + 1, true);
+        if (closed?.span.end === last + 1) admit(closed);
+      }
+      if (preparation)
+        visitLocalProcedureActivity(context, starts, sign, end => end <= limit, admit);
+    }
+    return conflict ? undefined : selected;
+  }
+  function append(left: HpsgSign, right: HpsgSign, marker?: HpsgSign) {
+    const marked = marker ? A(marker, right) : right;
+    return marked && A(left, marked);
+  }
+  for (let start = 0; start < limit;) {
+    const host = measure(start);
+    if (!host) return;
+    let edge = markerAt(host.span.end);
+    const prep = procedure(edge?.span.end ?? host.span.end, true);
+    if (!prep) return;
+    let body = append(host, prep, edge);
+    if (!body) return;
+    const original: AdviceFrame[] = [...host.synsem.valence.instructionActions!, prep.synsem.valence.instructionActions![0]];
+    let scope: NonNullable<HpsgSynsem["valence"]["instructionConditionAntecedents"]>[number] | undefined;
+    while (body.span.end < limit && !scope) {
+      edge = markerAt(body.span.end);
+      const next = procedure(edge?.span.end ?? body.span.end, false);
+      if (!next) return;
+      const owner = next.synsem.valence.instructionActions![0];
+      let scoped: HpsgSign | undefined;
+      for (const { sign: condition } of starts[next.span.end] ?? []) {
+        const predicate = condition?.synsem.valence.instructionCondition?.predicate;
+        if (!condition || !predicate) continue;
+        const completed = A(next, condition), valence = completed?.synsem.valence;
+        const bound = valence?.instructionConditionAntecedents;
+        if (!completed || valence?.instructionActions?.length !== 1 ||
+            bound?.length !== 1 || !bound[0].predicate || !equalStructuredValues(bound[0].predicate, predicate) ||
+            bound[0].frames?.length !== 1 || !selectedActionDescendsFrom(bound[0].frames[0], owner)) continue;
+        if (scoped && !equalSynsemMeaning(scoped.synsem, completed.synsem)) return;
+        scope = bound[0];
+        scoped = completed;
+      }
+      const joined = append(body, scoped ?? next, edge);
+      if (!joined || joined.span.end <= body.span.end) return;
+      body = joined;
+      original.push(owner);
+    }
+    const actors = body.synsem.valence.instructionActions;
+    const scopes = body.synsem.valence.instructionConditionAntecedents;
+    if (!scope || !actors || actors.length !== original.length || scopes?.length !== 1 ||
+        scopes[0].frames?.length !== 1 || scopes[0].frames[0] !== actors[actors.length - 1] ||
+        !equalStructuredValues(scopes[0].predicate, scope.predicate) ||
+        !actors.every((actor, i) => selectedActionDescendsFrom(actor, original[i]) &&
+          actor.polarity === original[i].polarity && equalStructuredValues(actor.args, original[i].args)) ||
+        body.synsem.head.dose !== host.synsem.head.dose || body.synsem.head.schedule !== host.synsem.head.schedule ||
+        !equalStructuredValues(body.synsem.head.route, host.synsem.head.route) ||
+        body.consumedTokenIndices.length !== body.span.end - start) return;
+    parts.push(body);
+    if (body.span.end === limit) break;
+    const boundary = markerAt(body.span.end);
+    if (!boundary || implicitCoordinationDelimiter(boundary)) return;
+    if (boundary.span.end === limit) { terminal = boundary; break; }
+    edges.push(boundary);
+    start = boundary.span.end;
+  }
+  if (parts.length === 1) {
+    const closed = terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, parts[0], terminal) : parts[0];
+    return closed && closedRoot(closed, limit) ? closed : undefined;
+  }
+  return foldGroundedSentencePrograms(context, parts, edges, true, terminal);
+}
+
 function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const preparationClockChoice = groundedSignedPreparationClockChoice(context, starts);
   if (preparationClockChoice) return preparationClockChoice;
@@ -35597,6 +35731,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   independentMembers(context, starts, grammar, partial, offer) {
     const native = nativePhraseGrammar(context, grammar);
     if (native && canPlanNativeUnification(context.deps)) {
+      const preparedCare = groundedScheduledPreparationCare(context, starts);
+      if (preparedCare) return preparedCare;
       // A recommendation acquires its own measured schedule only from the
       // complete PRN, cadence and Amount product. The ordinary chart already
       // receives the original undosed recommendation; do not emit a second
