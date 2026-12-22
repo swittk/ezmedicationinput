@@ -91,7 +91,7 @@ import { eventTimingExpressionAt } from "../event-timing-expression";
 import { HpsgGrammar, lexicalSign, HpsgLexicalRule, HpsgNativePhraseRule, HpsgDaughterJoin, HpsgDaughterRelation, HpsgSign, HpsgSynsem, HpsgInstructionManner, HpsgTemporalValence, ProhibitionSlot } from "./signature";
 import { combineSignFeatureStructures, signFeatureStructure, synsemFeatureStructure } from "./feature-structure";
 import { governedCalendarArguments, measuredIndication, measuredPendingWindow, selectsHoldCalendar, independentActionPayload, retainsPreposedAdministrationClock, durationProcedure, procedureRecurrence, selectsProcedureSiteArgument, independentNominalDirective, independentProcedureNominal, nativeMarkerSource, leadingIndependentActionSource, unificationDaughterPorts, qualifiesDaypartEvent, procedureOwnsScopedHead, selectedAdviceCadenceSource, combineSigns, selectedGovernedMaterialPair, detachedProcedureActivity, incompatibleProcedureSites, generalConstructionDaughter, selectedDirectiveClosure, selectedBareWithholdingTime, selectedSignedNominalCalendar, selectedNegativeNecessityCalendar, fixedCoordinationSource, measuredIndicationRelation, selectedCourseEndResult } from "./unification";
-import { selectHpsgConstruction, constructionDaughterJoin, generalEventOperandClosed } from "./constructions";
+import { selectHpsgConstruction, constructionDaughterJoin, generalEventOperandClosed, otherwiseConditionMarkerAt } from "./constructions";
 import {
   compactIntervalRule,
   cycleScheduleRule,
@@ -366,6 +366,11 @@ function withholdingTimes(tokens: HpsgSign["tokens"],
   return times;
 }
 
+// A later source-open boundary can disprove a provisional lexical
+// argument binding. It must retain the already measured original sign,
+// not rebuild a Dose from the normalized value or publish a second leaf.
+const unboundLexicalAmounts = new WeakMap<HpsgSign, HpsgSign>();
+
 function withLexicalArguments(
   rule: HpsgLexicalRule<HpsgClauseContext>
 ): HpsgLexicalRule<HpsgClauseContext> {
@@ -504,7 +509,19 @@ function withLexicalArguments(
           ? combineSignFeatureStructures(left, right, sign.type,
             sign.construction?.headSide, synsem)!
           : signFeatureStructure(sign.type, synsem);
-        return Object.assign({}, sign, { synsem, fs });
+        const attached = Object.assign({}, sign, { synsem, fs });
+        if (sign.type === "dose-sign" && dose?.actionBinding && original.head.dose && !original.head.dose.actionBinding) {
+          for (const argument of dose.actionBinding.frame.args) {
+            if (argument.role !== AdviceArgumentRole.Object || !argument.span || argument.span.start >= sourceStart) continue;
+            const at = exactSourceTokenIndex(context.tokens, "starts", argument.span.start);
+            const cue = at >= 0 && otherwiseConditionMarkerAt(context, at);
+            if (cue && cue.span.end === sign.span.start) {
+              unboundLexicalAmounts.set(attached, sign);
+              break;
+            }
+          }
+        }
+        return attached;
       });
       const readings = independentAmounts ? bound.concat(independentAmounts) : bound;
       return siteRule || doseRule && context.clinicalCache.distributionSites?.has(start)
@@ -20826,14 +20843,35 @@ function closedOtherwiseMedication(context: HpsgClauseContext, starts: LexicalBo
   } else if (!method) {
     // The separately authored Amount can supply the original headless
     // consequent. No measured argument of the withholding is a dose here.
-    base = sole(starts[at], sign => {
+    const independentAmount = (sign: HpsgSign) => {
       const { head, valence, cont } = sign.synsem, dose = head.dose;
       return sign.type === "dose-sign" && !!dose?.unit && dose.value !== undefined &&
         !dose.actionBinding && !dose.clinicalQuantity && !dose.unresolvedAmount &&
         dose.attachmentClass !== "procedure" && !head.method && !head.schedule &&
         !valence.instructionActions?.length && !valence.prn && !cont.clinicalAdjunct &&
         sign.consumedTokenIndices.length === sign.span.end - sign.span.start && !sign.warnings?.length;
-    });
+    };
+    base = sole(starts[at], independentAmount);
+    if (!base) {
+      const cue = staged.synsem.valence.instructionCondition;
+      let found: HpsgSign | undefined;
+      for (const { sign } of starts[at] ?? []) {
+        if (!sign || sign.type !== "dose-sign") continue;
+        const original = unboundLexicalAmounts.get(sign), binding = sign.synsem.head.dose?.actionBinding;
+        const lexicalHead = binding && intrinsicActionDirective(binding.frame)?.head;
+        const argument = binding?.argument;
+        // The exact selected Otherwise lies between the binding's head and
+        // its alleged Amount. Only this closed alternative has authority to
+        // reject that spanning reading; leave its ordinary chart leaf live.
+        if (!original || !independentAmount(original) || !lexicalHead ||
+            lexicalHead.end > cue.sourceStart || argument?.role !== AdviceArgumentRole.Amount || !argument.span ||
+            argument.span.start !== original.tokens[0]?.sourceStart ||
+            argument.span.end !== original.tokens[original.tokens.length - 1]?.sourceEnd) continue;
+        if (found && (found.span.end !== original.span.end || !equalSynsemMeaning(found.synsem, original.synsem))) return;
+        found = original;
+      }
+      base = found;
+    }
   }
   const authoredDose = base?.synsem.head.dose;
   if (!base || !authoredDose) return;

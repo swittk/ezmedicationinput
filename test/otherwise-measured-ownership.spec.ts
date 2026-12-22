@@ -35,3 +35,29 @@ it.each([
     }
   }
 });
+
+it("keeps the headless measured alternative outside the prohibited administration", () => {
+  const source = "If pulse < 60 do not take otherwise 2 tablets twice daily";
+  const parsed = parseSig(source);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+    JSON.parse(JSON.stringify(parsed.fhirNext)), JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhirNext)))]) {
+    const rows = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(1);
+    const [selected] = rows;
+    expect(selected.amounts?.[0]?.quantity).toMatchObject({ value: 2, unit: "tab" });
+    expect(selected.schedule?.recurrence?.frequency).toBe(2);
+    expect(selected.asNeeded).not.toBe(true);
+    expect(selected.predicate).toMatchObject({
+      kind: "not", condition: { kind: "measurement", name: "pulse", operation: "lt", value: 60 }
+    });
+    for (const pulse of [50, 80]) {
+      const options = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 12,
+        evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+          evaluateMedicationCondition(condition, { pulse }) };
+      expect(nextDueDosesDetailed(input, options).filter(event => event.time < "2027-01-03")).toHaveLength(pulse < 60 ? 0 : 4);
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: pulse < 60 ? 0 : 8, unit: "tab" });
+    }
+  }
+});
