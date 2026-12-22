@@ -32352,7 +32352,7 @@ type GuardedSignedScope = Omit<GuardedSentenceSource<LocalSignedScope>, "body"> 
 function guardedSentenceSource<T>(starts: LexicalBoundaries, start: number, end: number,
   bodyAt: (from: number, to: number, marker: HpsgSign | undefined, guard: HpsgSign) => T | undefined, boundary?: HpsgSign) {
   let witness: GuardedSentenceSource<T> | undefined;
-  let bodies: Map<number, T | null> | undefined;
+  let bodies: WeakMap<HpsgSign, T | null> | undefined;
   for (let at = start; at < end; at++) for (const { sign } of starts[at] ?? []) {
     const predicate = sign?.synsem.valence.instructionCondition;
     if (!sign || sign.type !== "medication-guard-phrase" || !predicate?.predicate || !predicate.clinicalCondition ||
@@ -32367,11 +32367,12 @@ function guardedSentenceSource<T>(starts: LexicalBoundaries, start: number, end:
     const from = at === start ? delimiter?.span.end ?? sign.span.end : start;
     const to = at === start ? end : at;
     if (from >= to) continue;
-    const endpoint = at === start ? from : -to;
-    let body = bodies?.get(endpoint);
+    // Equal endpoints can offer a safety predicate and an indication
+    // with different scope. The body consumes this exact registered Sign.
+    let body = bodies?.get(sign);
     if (body === undefined) {
       body = bodyAt(from, to, at === start ? delimiter ?? sign : boundary, sign) ?? null;
-      (bodies ??= new Map()).set(endpoint, body);
+      (bodies ??= new WeakMap()).set(sign, body);
     }
     if (!body) continue;
     const prior = witness?.guard.synsem.valence.instructionCondition;
@@ -32509,16 +32510,18 @@ function groundedIndependentGuardedChoice(context: HpsgClauseContext, starts: Le
       const original = guard.synsem.valence.instructionCondition;
       if (guard.span.start !== start || original?.relation !== AdviceRelation.If ||
           original.clinicalCondition?.kind !== "state" || !original.predicate) return;
-      const indication = guardReadings(starts, start, true)?.find(candidate =>
-        candidate.span.end === guard.span.end && candidate.synsem.valence.instructionCondition?.prnReading?.conditional &&
-        equalStructuredValues(candidate.synsem.valence.instructionCondition.predicate, original.predicate));
-      const mark = (predicate: HpsgSign) => {
-        if (!delimiter || delimiter === guard) return predicate;
+      let marked: HpsgSign | undefined = guard;
+      if (delimiter && delimiter !== guard) {
+        marked = undefined;
         scopePlan ??= orderedRightOperands(UNIFY_ADJACENT, context, "port");
-        for (const { sign } of scopePlan(predicate, starts[predicate.span.end]))
-          if (sign === delimiter) return scopePlan.combine(predicate, sign);
-      };
-      const guardedProcedure = mark(guard), guardedMedication = indication && mark(indication);
+        for (const { sign } of scopePlan(guard, starts[guard.span.end])) {
+          if (sign !== delimiter) continue;
+          marked = scopePlan.combine(guard, sign);
+          break;
+        }
+      }
+      if (!marked) return;
+      const predicate = marked;
       const selectedObject = (sign: HpsgSign, action: AdviceFrame): boolean =>
         sign.type === "head-complement-phrase" && !sign.synsem.valence.site && !sign.synsem.head.method &&
         !sign.synsem.head.dose && !sign.synsem.head.schedule && !sign.synsem.cont.eventSelections?.length &&
@@ -32538,11 +32541,11 @@ function groundedIndependentGuardedChoice(context: HpsgClauseContext, starts: Le
         // that very recipient's selected cadence closes the guarded body.
         const targetEnd = actions.length > 1 || binding && body.synsem.head.schedule
           ? body.tokens[body.tokens.length - 1].sourceEnd : action.span.end;
-        const predicate = binding ? indication : guard, marked = binding ? guardedMedication : guardedProcedure;
-        const joined = marked && combine(marked, body);
+        if (binding && !original.prnReading?.conditional) return;
+        const joined = combine(predicate, body);
         const antecedents = joined?.synsem.valence.instructionConditionAntecedents, condition = antecedents?.[0];
         if (!joined || joined.warnings?.length || antecedents?.length !== 1 || !condition ||
-            condition.predicate !== predicate?.synsem.valence.instructionCondition?.predicate ||
+            condition.predicate !== original.predicate ||
             condition.targetStart !== action.span.start || condition.targetEnd !== targetEnd ||
             condition.frames.length !== actions.length ||
             !actions.every((selected, index) => selectedActionOrigin(condition.frames[index]) === selectedActionOrigin(selected)) ||
