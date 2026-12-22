@@ -62,7 +62,7 @@ import { fixedScheduleFrequency, ScheduleConstituents } from "./schedule-constit
 import { admittedSelectedProcedure, recordSelectedProcedure, selectedLocalSite, hasProcedureSpan, procedureRun, deferProcedurePair, resolveProcedurePairs } from "./procedure-spans";
 import { equalStructuredValues } from "../stable-structure";
 import { hasAdviceArgumentFacts } from "../advice";
-import { acceptsElidedRepeatDose, getMedicationInstructionAction, definitionCanRepresentPrimaryAdministration, medicationInstructionActionTypedWithholdingTarget } from "../instruction-action-terminology";
+import { acceptsElidedRepeatDose, licensesAdministrationDuration, getMedicationInstructionAction, definitionCanRepresentPrimaryAdministration, medicationInstructionActionTypedWithholdingTarget } from "../instruction-action-terminology";
 import { reviewOnlyTimedMedication, repeatEventPosition, modalObjectRepeat, affirmativeSequenceRepeat, signedPostfixIndex, elapsedRepeatHead, directRepeatNominal, selectedRepeatObjectMeasure, timedNominalRepeat, proceduralRepeatObject, procedureOperand, measuredRepeatMethod, singleMeasuredEventDaughter, unownedRelativeClock, implicitCoordinationDelimiter, independentlyGuardedConjunct, markedRepeatIndication, selectedActivityCondition, unboundConjunctiveClockPositions, completeIndicationManner } from "./action-scope";
 import { visitConditionSyntax } from "./guard-support";
 import { hardConditionDelimiter } from "./condition-source";
@@ -170,7 +170,7 @@ import { eventCalendarTargetMatches, indexedAdministrationPair, independentlyPos
   sharedRecipientPosition, coordinatedPreparation, governedMannerOccurrence, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardReadings, guardedMemberDomains, admittedMeasuredMembers, measuredCounselContext, scalarEventAt, crossesProcedureIndication, retainedLocalProcedureIndication, markedAdjunctRule, completeResultActivityAdvice, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
   beginsIndependentDirective, beginsMeasuredConjunct, closedSignedSentenceMember, frontedWarningRecipient, groundedSignedSentences, localTerminalAlternative, signedSentenceQualifier, certifyAuthoredText, postposedAuthoredText, separatedInstructionText, authoredTextEndingAt, implicitSequenceDelimiter,
   selectedDetachedCourse, selectedCourseEventDaughters, markedCourseEventOperand, selectedCourseConditionDaughters, positionedCourseOperand, coursePositionOwner, scopedAdviceAttachment,
-  separateProcedureRoutes, selectedActivityChoice, scopedMeasuredAdviceSource, countedAdministrationSource, compareCountedWarningAmount, retainsScopedAdviceAttachment, selectedDirectionalWithholdingAdvice
+  separateProcedureRoutes, selectedActivityChoice, scopedMeasuredAdviceSource, countedAdministrationSource, durationBoundRateOwner, compareCountedWarningAmount, retainsScopedAdviceAttachment, selectedDirectionalWithholdingAdvice
 } from "./utterance";
 
 /** The original native operand retains either its actual Sign or its owned
@@ -16998,6 +16998,32 @@ function completeLocalSchedule(context: HpsgClauseContext, starts: LexicalBounda
   }
   return current.consumedTokenIndices.length === current.span.end - initial.span.start && !current.warnings?.length ? current : undefined;
 }
+/** A headed rate can have an intervening Route rather than a scalar Amount.
+ * Its measured runtime and the selected Method's elapsed argument must be the
+ * same source; the two registered joins retain the route and dimensional dose. */
+function routedRuntimeMember(context: HpsgClauseContext, starts: LexicalBoundaries, method: HpsgSign, stop: number) {
+  const arg = unmeasuredRuntimeArgument(method.synsem);
+  if (!arg) return;
+  const measure = arg.quantity, relation = arg.relation;
+  if (!arg.span || arg.span.end !== context.tokens[stop - 1]?.sourceEnd || !relation || !measure ||
+      measure.range || measure.comparator || !method.synsem.head.method?.durationValence) return;
+  const route = sole(starts[method.span.end], s => s.type === "route-sign" && !!s.synsem.head.route?.sourceRange);
+  if (!route) return;
+  const rate = sole(starts[route.span.end], s => {
+    const q = s.synsem.head.dose?.clinicalQuantity, runtime = q?.administrationDuration;
+    return s.span.end === stop && s.type === "dose-sign" && s.synsem.head.dose?.value === undefined &&
+      q?.representation === "rate-quantity" && q.status === "resolved" && !q.dailyTotal && !!runtime &&
+      !runtime.comparator && runtime.value === measure.value && runtime.unit === measure.unit &&
+      licensesAdministrationDuration(method.synsem.head.method?.durationValence, relation, runtime.unit);
+  });
+  if (!rate) return;
+  const routed = registeredNativeDaughter(UNIFY_ADJACENT, context, method, route);
+  const joined = routed && registeredNativeDaughter(UNIFY_ADJACENT, context, routed, rate);
+  if (joined && joined.consumedTokenIndices.length === stop - method.span.start && !joined.warnings?.length &&
+      joined.synsem.head.route === route.synsem.head.route && joined.synsem.head.dose === rate.synsem.head.dose &&
+      durationBoundRateOwner(joined) === method.synsem.valence.instructionActions![0]) return joined;
+}
+
 /** A postposed Method can own an elapsed argument while the preceding
  * measured Route and cadence supply its dose. Publish only the complete
  * original member: a partial newly admitted Method can otherwise displace
@@ -17008,12 +17034,15 @@ function measuredRuntimeMember(context: HpsgClauseContext, starts: LexicalBounda
     return s.type === "dose-sign" && q?.value !== undefined && !!q.unit && !q.actionBinding && !q.defaulted &&
       !q.clinicalQuantity && !q.unresolvedAmount && !q.range && !q.comparator;
   });
-  const head = headedPeer && !measure && sole(starts[start], s => s.type === "method-sign" && !!s.synsem.head.method?.durationValence);
+  const head = !measure && sole(starts[start], s => s.type === "method-sign" && !!s.synsem.head.method?.durationValence);
   if (!head && (!measure || measure.span.end >= end)) return;
   const last = sole(starts[end - 1], s => s.span.end === end && terminalDelimiter(s));
   const stop = last?.span.start ?? end, finish = context.tokens[stop - 1]?.sourceEnd;
   if (finish === undefined) return;
   if (head) {
+    const routed = routedRuntimeMember(context, starts, head, stop);
+    if (routed) return last ? registeredNativeDaughter(UTTERANCE_RULE, context, routed, last) : routed;
+    if (!headedPeer) return;
     const frame = head.synsem.valence.instructionActions?.[0];
     const amount = frame && selectedMeasure(starts, start, frame);
     if (!amount || !frame || frame.modality || frame.polarity || !frame.args.some(a =>

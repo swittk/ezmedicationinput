@@ -7557,7 +7557,7 @@ function localSiteAtCadence(sign: HpsgSign, route: NonNullable<HpsgSynsem["head"
  * stated run time closes this administration when the original Method,
  * directive, and measured source all identify the same Action occurrence.
  * Rate alone is not evidence of a second administration or its timing. */
-function durationBoundRateOwner(sign: HpsgSign): AdviceFrame | undefined {
+export function durationBoundRateOwner(sign: HpsgSign): AdviceFrame | undefined {
   const { head, valence } = sign.synsem, method = head.method, q = head.dose?.clinicalQuantity;
   const ranges = valence.temporal?.doseRanges, actions = valence.instructionActions;
   const directives = valence.instructionDirectives;
