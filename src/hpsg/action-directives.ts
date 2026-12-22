@@ -1186,15 +1186,21 @@ function appendImplicitCommaCoordinations(
  * directive. A PRN reading must additionally own the selected dose
  * and its exact predicate source to license the measured conjunct. */
 function independentlyGuarded(
-  right: HpsgSynsem, marker: TextRange, target: AdviceFrame, prnSource?: TextRange
+  right: HpsgSynsem, marker: TextRange, target: AdviceFrame,
+  indication?: { source: TextRange; owner: AdviceFrame }
 ): boolean {
-  for (const condition of right.valence.instructionConditionAntecedents ?? []) {
+  const actions = right.valence.instructionActions, conditions = right.valence.instructionConditionAntecedents;
+  if (!actions?.length || !conditions?.length) return false;
+  const occurrences = selectedActionOccurrences(actions);
+  const selected = occurrences.current(target);
+  if (!selected || indication && occurrences.current(indication.owner) !== selected) return false;
+  for (const condition of conditions) {
     if (marker.end > condition.sourceStart || condition.sourceEnd > condition.targetStart ||
         condition.targetStart > target.span.start || target.span.end > condition.targetEnd) continue;
-    if (prnSource && (!condition.prnReading?.conditional || condition.sourceStart !== prnSource.start ||
-        prnSource.end > condition.sourceEnd)) continue;
+    if (indication && (!condition.prnReading?.conditional || condition.sourceStart !== indication.source.start ||
+        indication.source.end > condition.sourceEnd)) continue;
     for (const frame of condition.frames)
-      if (selectedActionOrigin(frame) === selectedActionOrigin(target)) return true;
+      if (occurrences.current(frame) === selected) return true;
   }
   return false;
 }
@@ -1203,9 +1209,10 @@ export function guardedPrnConjunct(right: HpsgSynsem, marker: TextRange, target:
   const prn = right.valence.prn;
   const binding = right.head.dose?.actionBinding;
   const owner = binding?.administration ?? binding?.frame;
+  // A common lexical ancestor cannot establish that this input's guard
+  // and Amount chose the same independently administered conjunct.
   return !!owner && !!prn?.enabled && !!prn.sourceRange &&
-    selectedActionOrigin(owner) === selectedActionOrigin(target) &&
-    independentlyGuarded(right, marker, target, prn.sourceRange);
+    independentlyGuarded(right, marker, target, { owner, source: prn.sourceRange });
 }
 
 type SelectedGuard = NonNullable<HpsgSynsem["valence"]["instructionConditionAntecedents"]>[number];
