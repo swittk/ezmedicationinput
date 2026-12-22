@@ -3602,8 +3602,10 @@ function preparedCalendarCourse(context: HpsgClauseContext, starts: Inventory, h
   const result = composeCalendarPositions(localContext, starts, head, positions, amount, adjacent,
     EVENT_CONSTITUENT_PHRASE_RULE, utterance, local => opening = bind(local));
   const original = opening?.synsem.valence.instructionActions, binding = amount.actionBinding;
-  if (!result || result.warnings?.length || !closedRoot(result, localContext.limit, preparation.span.start) ||
-      !original?.length || !binding) return;
+  // The registered opening can include an independently authored support
+  // Action before the measured source. Close the complete received group.
+  if (!opening || !result || result.warnings?.length ||
+      !closedRoot(result, localContext.limit, opening.span.start) || !original?.length || !binding) return;
   for (const { synsem } of result.synsem.cont.utterance!.members) {
     const selected = synsem.head.dose?.actionBinding, actual = synsem.valence.instructionActions;
     if (!selected?.administration || selected.argument !== binding.argument ||
