@@ -29,7 +29,7 @@ import { closedSignedSequencePair, ownsOpenMeasuredAmount, ownsPriorAmountComple
 import { JoinedVector, SourceCursor, sourceLast, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } from "./evidence-history";
-import { mealCounselAction, sameMedicationMeal, permissiveAction, closedProcedureTimeFrame, selectedActionDoseArgument, directPreparationNominal, selectedMaterialAdvice, standaloneWarningArguments, localSignedMeasure, applicationSupportDaughters, inheritedOrderedEvents, selectedSiteOwnerView, appendIndependentSiteOwnerViews, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, typedMeasuredSiteArgument, retainsExplicitProcedureNominalRoute, type SelectedSiteOwnerView } from "./action-binding";
+import { mealCounselAction, sameMedicationMeal, permissiveAction, closedProcedureTimeFrame, selectedActionDoseArgument, directPreparationNominal, selectedMaterialAdvice, standaloneWarningArguments, localSignedMeasure, applicationSupportDaughters, inheritedOrderedEvents, selectedSiteOwnerView, appendIndependentSiteOwnerViews, selectedMeasuredAmountNominal, owesSelectedMeasuredNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, typedMeasuredSiteArgument, retainsExplicitProcedureNominalRoute, type SelectedSiteOwnerView } from "./action-binding";
 import { selectedMaterialNominal } from "./nominal-coordination";
 import { medicationLimit } from "./condition-source";
 import { signedAdministrationClocks } from "./signed-clock-support";
@@ -23143,7 +23143,7 @@ function scalarRecipient(item: HpsgUtteranceMember): boolean {
  * BeforeIndependent to licensed modifiers, never an open modifier slot. */
 function unboundUtteranceOperand(sign: HpsgSign, context: HpsgClauseContext): boolean {
   if (sign.type === "procedure-duration-sign" || sign.synsem.valence.maximumBound ||
-      awaitsCourseCondition(context, sign)) return true;
+      awaitsCourseCondition(context, sign) || owesSelectedMeasuredNominal(sign, context.tokens)) return true;
   const directive = sign.synsem.cont;
   // This original prefix selects its own finite Action and has no
   // independent boundary role. Keep any actual coordination/sequence.
@@ -24783,6 +24783,7 @@ function utteranceLiveAdmits(context: HpsgClauseContext, left: HpsgSign, right: 
   observe?.(() => cache.crossesSelectedTime);
   observe?.(() => cache.lexicalPredicateEnd);
   if (cache.crossesSelectedTime?.(left, right, observe) ||
+      owesSelectedMeasuredNominal(left, context.tokens) || owesSelectedMeasuredNominal(right, context.tokens) ||
       ownsPredicateNumericOperand(left, context) || ownsPredicateNumericOperand(right, context) ||
       predicateInteriorAction(context, left) || predicateInteriorAction(context, right)) return false;
   observe?.(() => cache.measuredOpening);

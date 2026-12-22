@@ -1,4 +1,6 @@
 import { argumentPresentation, type PresentationArgument } from "./argument-presentation";
+import { LexKind } from "../lexer/token-types";
+import type { Token } from "../parser-state";
 import { measuredParticipantRole } from "../action-complements";
 import { selectedMaterialNominal } from "./nominal-coordination";
 import { isSelectedProductPurpose, bindings, preserveSelectedActionOrigin, selectedActionDescendsFrom,
@@ -3565,6 +3567,35 @@ export function nominalContainsSelectedAmount(nominal: AdviceArgument, amount: A
     measuredParticipantRole(nominal.role) &&
     extent.start <= span.start && span.end <= extent.end && (extent.start < span.start || span.end < extent.end) &&
     equalStructuredValues(nominal.quantity, amount.quantity);
+}
+
+/** A measured Method can preserve a declared nominal while another
+ * deduction skips its interior source. That deduction does not own the
+ * selected Object merely because it selected its later Amount. */
+export function owesSelectedMeasuredNominal(sign: HpsgSign, tokens: readonly Token[]): boolean {
+  if (sign.consumedTokenIndices.length >= sign.span.end - sign.span.start) return false;
+  const { head, valence } = sign.synsem, binding = head.dose?.actionBinding;
+  const amount = binding?.argument;
+  const owner = valence.instructionActions?.length === 1 ? valence.instructionActions[0] : undefined;
+  if (!binding || binding.nominal || binding.administration || binding.preparation || !amount?.span ||
+      amount.role !== AdviceArgumentRole.Amount || !head.method || !owner || owner.polarity || owner.modality ||
+      selectedActionOrigin(binding.frame) !== selectedActionOrigin(owner) || !selectedActionOwnsMethod(owner, head.method)) return false;
+  const start = amount.span.start;
+  const coverage = sign.consumedTokenIndices;
+  for (const argument of owner.args) {
+    const range = argument.span;
+    if (!range || range.start >= start || range.end !== amount.span.end ||
+        !nominalContainsSelectedAmount(argument, amount)) continue;
+    let at = 0;
+    for (let index = sign.span.start; index < sign.span.end; index++) {
+      const token = tokens[index];
+      while (at < coverage.length && coverage[at] < index) at++;
+      if (token.sourceStart >= start) break;
+      if (range.start <= token.sourceStart && token.sourceEnd <= start &&
+          token.kind !== LexKind.Separator && coverage[at] !== index) return true;
+    }
+  }
+  return false;
 }
 
 const pairedMeasuredNominals = new WeakSet<HpsgSign>();

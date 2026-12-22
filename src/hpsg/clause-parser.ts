@@ -66,6 +66,7 @@ import { crossesPendingCalendar, hasDirectiveGovernor, hasOpenInstructionDirecti
 import { adviceNominalLexicalRule } from "./rules/advice-nominal-rules";
 import { hasOpenInstructionRelation, measuredSequenceRelation } from "./instruction-relations";
 import { occurrenceCountLabels } from "../locale-realization";
+import { selectedActionDoseArgument } from "./action-binding";
 import { DURATION_LEAD_TOKENS, OCCURRENCE_COUNT_WORDS, previousTimeConcept } from "./lexical-classes";
 import { FREQUENCY_TIMES_WORDS } from "./timing-lexicon";
 import { selectedSiteOwnerView, opaqueWorkflowArgument, selectsCompleteSite, selectedRelativeClockChoice, publishSelectedActionOccurrences, refineSelectedAction, typedMeasuredSiteArgument, selectedMeasuredAmountNominal, selectedMaterialEvent, measuredWithAccompanimentDose, selectedVerbalAdviceReference, selectedMeasuredActivityMaterial, selectedCalendarArgument as boundTimeArgument } from "./action-binding";
@@ -28618,13 +28619,22 @@ function ownsAdjacentProcedureResult(left: HpsgSign, right: HpsgSign): boolean {
 /** The published measured nominal is the Method's own original
  * Argument, even when it owns additional product words after the unit. */
 function ownsAdjacentMeasuredNominal(left: HpsgSign, right: HpsgSign): boolean {
-  if (left.type !== "method-sign" ||
-      right.type !== "head-complement-phrase" && !isSelectedPairedMeasuredNominal(right)) return false;
+  if (left.type !== "method-sign") return false;
   const method = left.synsem.head.method, action = left.synsem.valence.instructionActions?.[0];
-  const binding = right.synsem.head.dose?.actionBinding, witnessed = selectedMeasuredAmountNominal(right);
-  return !!method && !!action && !action.polarity && !action.modality && !!binding && !!witnessed &&
-    witnessed.headEnd === method.sourceRange?.end && selectedActionOwnsMethod(action, method) &&
-    selectedActionOrigin(binding.frame) === selectedActionOrigin(action);
+  const binding = right.synsem.head.dose?.actionBinding;
+  if (!method?.sourceRange || !action || action.polarity || action.modality || !binding ||
+      !selectedActionOwnsMethod(action, method) || selectedActionOrigin(binding.frame) !== selectedActionOrigin(action)) return false;
+  if (right.type === "head-complement-phrase" || isSelectedPairedMeasuredNominal(right))
+    return selectedMeasuredAmountNominal(right)?.headEnd === method.sourceRange.end;
+  // The same measured Object can straddle either lexical split. Its
+  // compound Method already owns the actual product; only its selected
+  // remaining Amount finishes that original constituent.
+  const amount = binding.argument;
+  return right.type === "dose-sign" && !!method.productFormKey && !!method.actionOwner &&
+    !left.synsem.head.dose && !binding.nominal && !binding.administration && !binding.preparation &&
+    method.sourceRange.end === left.tokens[left.tokens.length - 1]?.sourceEnd &&
+    selectedActionDoseArgument(action) === amount && !!amount.span &&
+    amount.span.start === right.tokens[0]?.sourceStart && amount.span.end === right.tokens[right.tokens.length - 1]?.sourceEnd;
 }
 
 /** The existing opaque workflow Event remains on its actual measured
