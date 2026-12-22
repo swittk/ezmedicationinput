@@ -388,16 +388,31 @@ describe('HPSG coordination cadence scope', () => {
       .toEqual([4, 4]);
     expect(coordinated.meta.leftoverText).toBeUndefined();
 
-    const bilateralSign = parseClauseSign('instill 1 drop OU QID');
+    const source = 'instill 1 drop OU QID';
+    const bilateralSign = parseClauseSign(source);
     expect(bilateralSign?.synsem.valence.site?.coordination).toBeUndefined();
     expect(bilateralSign?.synsem.valence.site).toMatchObject({
-      text: 'both eyes',
       administrationTargetCount: 2,
       coding: { code: '40638003' }
     });
-    const bilateral = parseSig('instill 1 drop OU QID');
-    expect(bilateral.items).toHaveLength(1);
-    expect(bilateral.meta.normalized.site?.administrationTargetCount).toBe(2);
+    const bilateral = parsePublicSig(source);
+    const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+    const r6 = clone(bilateral.fhirNext);
+    const query = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC",
+      limit: 4, frequencyDefaults: { byCode: { QID: ["08:00", "12:00", "16:00", "20:00"] } } };
+    for (const input of [clone(bilateral.meta.canonical.course!), clone(bilateral.fhir), r6, clone(toFhirR5Dosages(r6))]) {
+      const course = importCanonicalCourse(input);
+      const medicine = course.stages.flatMap(stage => stage.administrations).find(member => member.amounts?.length);
+      expect(medicine?.target?.coding).toContainEqual(expect.objectContaining({ code: "40638003" }));
+      expect(medicine?.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "drop" });
+      expect(medicine?.schedule?.recurrence).toMatchObject({ frequency: 4, period: 1, periodUnit: "d" });
+      expect(bilateral.meta.leftoverText).toBeUndefined();
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("in each eye");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("ตาข้างละ");
+      expect(nextDueDoses(input, query)).toEqual(["08", "12", "16", "20"].map(hour => `2027-01-04T${hour}:00:00+00:00`));
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 16, unit: "drop" });
+    }
   });
 
   it('coordinates Thai site atoms and shares the adjacent cadence', () => {
