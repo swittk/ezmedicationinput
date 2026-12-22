@@ -3309,6 +3309,27 @@ function preparedCleansingAlternative(context: HpsgClauseContext, starts: Invent
   return complete;
 }
 
+/** Only the actual selected coded anatomical destination licenses
+ * transferring a preparation across a new schedule domain. */
+function ownsLocatedPreparationRoute(context: HpsgClauseContext, starts: Inventory,
+  preparation: HpsgSign, original: AdviceFrame, recipient: HpsgSynsem["valence"]["site"]) {
+  return recipient?.routeHint !== undefined && original.args.some(argument => {
+    if (argument.role !== AdviceArgumentRole.Destination || !argument.span || !argument.coding?.code) return false;
+    const begin = exactSourceTokenIndex(context.tokens, "starts", argument.span.start);
+    const last = exactSourceTokenIndex(context.tokens, "ends", argument.span.end);
+    if (begin < preparation.span.start || last < begin || last >= preparation.span.end) return false;
+    for (let at = begin; at <= last; at++) {
+      for (const { sign } of starts[at] ?? []) {
+        const site = sign?.synsem.valence.site;
+        if (sign?.type === "site-sign" && sign.span.end === last + 1 && site?.range?.end === argument.span.end &&
+            !site.locationOnly && !site.lookupRequest?.isProbe && site.routeHint === recipient.routeHint &&
+            codingEquivalent(argument.coding, site.coding)) return true;
+      }
+    }
+    return false;
+  });
+}
+
 export function explicitlyLocatedPreparedApplication(context: HpsgClauseContext, starts: Inventory,
   adjacent: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>,
   measuredAt: (start: number, end: number) => { end: number; assemble(): HpsgSign | undefined } | undefined,
@@ -3372,22 +3393,7 @@ export function explicitlyLocatedPreparedApplication(context: HpsgClauseContext,
   // an actual coded destination on the same treatment route, not an
   // opaque receptacle that might be disposal. Keep the already licensed
   // explicit alternatives on their own original selection.
-  const recipient = useHead?.synsem.valence.site;
-  const jointTransfer = recipient?.routeHint !== undefined && original.args.some(argument => {
-    if (argument.role !== AdviceArgumentRole.Destination || !argument.span || !argument.coding?.code) return false;
-    const begin = exactSourceTokenIndex(context.tokens, "starts", argument.span.start);
-    const last = exactSourceTokenIndex(context.tokens, "ends", argument.span.end);
-    if (begin < preparation.span.start || last < begin || last >= preparation.span.end) return false;
-    for (let at = begin; at <= last; at++) {
-      for (const { sign } of starts[at] ?? []) {
-        const site = sign?.synsem.valence.site;
-        if (sign?.type === "site-sign" && sign.span.end === last + 1 && site?.range?.end === argument.span.end &&
-            !site.locationOnly && !site.lookupRequest?.isProbe && site.routeHint === recipient.routeHint &&
-            codingEquivalent(argument.coding, site.coding)) return true;
-      }
-    }
-    return false;
-  });
+  const jointTransfer = ownsLocatedPreparationRoute(context, starts, preparation, original, useHead?.synsem.valence.site);
   const preparedDose = preparation.synsem.head.dose!;
   function locusOf(use: HpsgSign) {
     const locus = selectedSiteOwnerView(use.synsem.valence);
@@ -3426,7 +3432,7 @@ export function explicitlyLocatedPreparedApplication(context: HpsgClauseContext,
   }
   if (!ownAmount && useHead) {
     const precedent = preparation, edge = link;
-    const calendar = preparedCalendarCourse(context, starts, useHead, consumer, preparedDose,
+    const calendar = preparedCalendarCourse(context, starts, useHead, consumer, precedent, preparedDose,
       local => locusOf(local) ? bindUse(local, precedent, edge) : undefined, adjacent, utterance);
     if (calendar) return calendar;
   }
@@ -3554,7 +3560,7 @@ export function explicitlyLocatedPreparedApplication(context: HpsgClauseContext,
  * the original Calendar product carries its local positions or its
  * authored alternative with one shared Course. */
 function preparedCalendarCourse(context: HpsgClauseContext, starts: Inventory, head: HpsgSign,
-  consumer: AdviceFrame, amount: NonNullable<HpsgSynsem["head"]["dose"]>, bind: (local: HpsgSign) => HpsgSign | undefined,
+  consumer: AdviceFrame, preparation: HpsgSign, amount: NonNullable<HpsgSynsem["head"]["dose"]>, bind: (local: HpsgSign) => HpsgSign | undefined,
   adjacent: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>) {
   const last = context.limit - 1;
   const closing = sole(starts[last], sign => sign.span.end === context.limit && terminalDelimiter(sign));
@@ -3570,7 +3576,10 @@ function preparedCalendarCourse(context: HpsgClauseContext, starts: Inventory, h
   if (!times.length || !duration && !site || consumer.args.length !== times.length + Number(!!duration) + Number(!!site)) return;
   if (site && (!site.actionOwner || selectedActionOrigin(site.actionOwner) !== consumer)) return;
   if (!authoredEnd) return;
-  const guard = authoredEnd < end && preparedWeekdayPredicate(context, starts, authoredEnd, end, adjacent);
+  const originalPreparation = amount.actionBinding && selectedActionOrigin(amount.actionBinding.frame);
+  const originalLocation = () => !!originalPreparation &&
+    ownsLocatedPreparationRoute(context, starts, preparation, originalPreparation, site);
+  const guard = authoredEnd < end && originalLocation() && preparedWeekdayPredicate(context, starts, authoredEnd, end, adjacent);
   if (authoredEnd !== end && !guard) return;
   const localContext = guard ? { ...context, limit: authoredEnd } : context;
   const positions = calendarPositions(localContext, starts, head.span.end, {
@@ -3586,7 +3595,7 @@ function preparedCalendarCourse(context: HpsgClauseContext, starts: Inventory, h
       const link = position.link?.synsem.cont.coordinationMarker;
       return link?.coordination === "conjunction" && !link.implicit;
     });
-  const localChoice = !!site && positions.alternative && !duration && !course;
+  const localChoice = !!site && positions.alternative && !duration && !course && (guard || originalLocation());
   if (!orderedSites && !localChoice && (!positions.alternative || !course || !source ||
       duration && (duration.span?.start !== source.start || duration.span.end !== source.end))) return;
   let opening: HpsgSign | undefined;
@@ -3767,7 +3776,7 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
       const site = sole(starts[initial.head.span.end], sign => sign.type === "site-sign" && !!sign.synsem.valence.site?.range);
       const head = site ? plan.combine(initial.head, site) : initial.head;
       if (head) {
-        const calendar = preparedCalendarCourse(context, starts, head, initial.consumer, initial.dose, local => {
+        const calendar = preparedCalendarCourse(context, starts, head, initial.consumer, initial.preparation, initial.dose, local => {
           const marked = plan.combine(initial.preparation, initial.edge);
           return marked && plan.combine(marked, local);
         }, adjacent, utterance);
