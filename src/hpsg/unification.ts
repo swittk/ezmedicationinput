@@ -13203,10 +13203,11 @@ function selectAlternativeCourseEnd(
 /** A locally authored Route on a prohibited Method is an argument of
  * that warning. An entailed default by itself has no independent wording. */
 function sharedWarningRoute(
-  value: HpsgSynsem, owner: AdviceFrame, context: HpsgUnificationContext
+  value: HpsgSynsem, context: HpsgUnificationContext
 ): HpsgSynsem | undefined {
   const { route, method } = value.head, source = context.sourceText!;
   const actions = value.valence.instructionActions!;
+  const owner = actions[actions.length - 1];
   if (!route?.sourceRange || route.productFormKey || value.valence.site ||
       frameActionDefinition(owner, context.options)?.verbRouteHint !== route.code) return value;
   const ranges = route.sourceRanges;
@@ -13255,7 +13256,7 @@ function sharedWarningAdjuncts(
   const link = selectedActionLink(value, actions[actions.length - 2], owner);
   if (!link || link.implicit) return value;
   if (value.head.route) {
-    const routed = sharedWarningRoute(value, owner, context);
+    const routed = sharedWarningRoute(value, context);
     if (!routed) return undefined;
     value = routed;
     actions = value.valence.instructionActions!;
