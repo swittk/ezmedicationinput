@@ -49,3 +49,33 @@ it("does not split an original longer provider Material inside a linked procedur
     expect(nextDueDosesDetailed(wire, isolationQuery)).toEqual([]);
   }
 });
+
+it.each([
+  ["Wash hands before and after use then rinse with clean water after use", "en"],
+  ["ล้างมือก่อนและหลังใช้ยา แล้วล้างด้วยน้ำสะอาดหลังใช้", "th"]
+] as const)("keeps both original local governors and the next procedure's separate Activity in %s", (source, locale) => {
+  const { originalMembers, forms } = registeredSourceMeaning(source, locale);
+  const synsem = originalMembers[0], [wash, rinse] = synsem.valence.instructionActions!;
+  const dual = synsem.cont.eventSelections?.find(event => event.kind === "relation-coordination");
+  expect(dual?.owner).toBe(wash);
+  expect(dual?.arguments?.map(argument => argument.relation)).toEqual(["before", "after"]);
+  expect(dual?.arguments?.every(argument => wash.args.includes(argument))).toBe(true);
+  const last = synsem.cont.eventSelections?.find(event => event.owner === rinse &&
+    event.arguments?.some(argument => argument.role === AdviceArgumentRole.Activity));
+  expect(last?.arguments?.[0]).toBe(rinse.args[1]);
+  for (const { input, members } of forms) {
+    const graphs = members.flatMap(member => member.syntax?.instructionGraph ?? []);
+    expect(graphs.flatMap(graph => graph.actions)).toMatchObject([
+      { predicate: { lemma: "wash" }, args: [{ role: "site" },
+        { role: "activity", relation: "before", conceptId: "use" },
+        { role: "activity", relation: "after", conceptId: "use" }] },
+      { predicate: { lemma: "rinse" }, args: [{ role: "substance", conceptId: "clean_water" },
+        { role: "activity", relation: "after", conceptId: "use" }] }
+    ]);
+    expect(graphs.flatMap(graph => graph.relations ?? [])).toMatchObject([
+      { kind: "then", fromActionIndex: 0, toActionIndex: 1 }
+    ]);
+    expect(members.flatMap(member => member.amounts ?? [])).toEqual([]);
+    expect(nextDueDosesDetailed(input, isolationQuery)).toEqual([]);
+  }
+});

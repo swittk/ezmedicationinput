@@ -769,19 +769,27 @@ export function selectedBareMethodTime(sign: HpsgSign) {
 /** Carry the complete selected original Event daughter before a consumer
  * decides which Method argument it can discharge. A Time and a Substance
  * may use the same surface governor; their original daughters stay distinct. */
-export function directUnownedEventDaughter(sign: HpsgSign) {
+export function directUnownedEventSelection(sign: HpsgSign) {
   const events = sign.synsem.cont.eventSelections, event = events?.length === 1 ? events[0] : undefined;
-  if (sign.type !== "event-complement-phrase" || !event || event.kind !== "complement" ||
-      event.owner || event.coordination || event.daughters.length !== 1 ||
-      event.start !== sign.span.start || event.end !== sign.span.end ||
+  if (!event || event.owner || event.start !== sign.span.start || event.end !== sign.span.end ||
       event.source.start !== sign.tokens[0]?.sourceStart || event.source.end !== sign.tokens[sign.tokens.length - 1]?.sourceEnd ||
       sign.consumedTokenIndices.length !== sign.span.end - sign.span.start) return;
-  // The registered Event mother concatenates its actual daughter tokens.
-  // Require that coverage, not just an equal-length list of token indices.
+  if (event.kind === "complement") {
+    if (sign.type !== "event-complement-phrase" || event.coordination || event.daughters.length !== 1) return;
+  } else if (event.kind === "relation-coordination") {
+    if (sign.type !== "event-coordination-phrase" || !event.coordination || event.daughters.length < 2) return;
+  } else return;
+  // Keep the actual lexical daughters and coverage rather than taking a
+  // structurally similar argument from an overlapping Event reading.
   if (sign.tokens.length !== sign.consumedTokenIndices.length) return;
   for (let i = 0; i < sign.tokens.length; i++)
     if (sign.tokens[i].index !== sign.span.start + i || sign.consumedTokenIndices[i] !== sign.tokens[i].index) return;
-  return { event, daughter: event.daughters[0] };
+  return event;
+}
+
+export function directUnownedEventDaughter(sign: HpsgSign) {
+  const event = directUnownedEventSelection(sign);
+  if (event?.kind === "complement") return { event, daughter: event.daughters[0] };
 }
 
 /** A recommendation's marked Method still selects its own Time. The

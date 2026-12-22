@@ -76,7 +76,7 @@ import { occurrenceCountLabels } from "../locale-realization";
 import { selectedLexicalActionDefinition, selectedActionDoseArgument } from "./action-binding";
 import { DURATION_LEAD_TOKENS, OCCURRENCE_COUNT_WORDS, previousTimeConcept } from "./lexical-classes";
 import { FREQUENCY_TIMES_WORDS } from "./timing-lexicon";
-import { selectedBareMethodTime, matchesBareMethodTime, selectedRecommendationEvent, selectedUnboundMealTime, selectedSiteOwnerView, opaqueWorkflowArgument, selectsCompleteSite, selectedRelativeClockChoice, publishSelectedActionOccurrences, refineSelectedAction, typedMeasuredSiteArgument, measuredSiteManner, selectedMeasuredAmountNominal, selectedMaterialEvent, directUnownedEventDaughter, measuredWithAccompanimentDose, selectedVerbalAdviceReference, selectedMeasuredActivityMaterial, selectedCalendarArgument as boundTimeArgument, selectedApplicationCompanionEvent, selectedCadencedApplication } from "./action-binding";
+import { selectedBareMethodTime, matchesBareMethodTime, selectedRecommendationEvent, selectedUnboundMealTime, selectedSiteOwnerView, opaqueWorkflowArgument, selectsCompleteSite, selectedRelativeClockChoice, publishSelectedActionOccurrences, refineSelectedAction, typedMeasuredSiteArgument, measuredSiteManner, selectedMeasuredAmountNominal, selectedMaterialEvent, directUnownedEventDaughter, directUnownedEventSelection, measuredWithAccompanimentDose, selectedVerbalAdviceReference, selectedMeasuredActivityMaterial, selectedCalendarArgument as boundTimeArgument, selectedApplicationCompanionEvent, selectedCadencedApplication } from "./action-binding";
 import { selectedBoundedAvoidanceNominal, mealCounselAction, sameMedicationMeal, independentApplicationChoice, selectedActionLocalDuration, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, sourceHasActionOrigin, sourceEventRangeMatches, sourceEventEndsAt, selectedPreparationVehicle, registerPairedMeasuredNominal, isSelectedPairedMeasuredNominal, selectedRepeatedApplicationActivity, selectedActionOwnsMethod, unannotatedCoordinatedArgument, ownsProcedureSite as boundProcedureSiteArgument } from "./action-binding";
 import { measuredWordingTargets } from "./instruction-wording";
 import { selectedDoseArgumentBinding } from "./rules/core-rules";
@@ -16677,17 +16677,16 @@ function closedLocalProcedurePrefix(context: HpsgClauseContext, starts: LexicalB
       const closed = registeredNativeDaughter(UNIFY_ADJACENT, context, lexical, site);
       return !closed || !closedProcedure(context, closed) || !selectedDirectiveClosure(closed).closed || remember(closed);
     };
+    const receiver = lexical.delimitedActivityRecipient;
+    if (receiver?.frame === action) {
+      let conflict = false;
+      visitLocalProcedureActivity(context, starts, lexical,
+        at => at <= end && context.tokens[at - 1]?.sourceEnd === receiver.end,
+        closed => { if (!remember(closed)) conflict = true; });
+      if (conflict) return;
+    }
     for (const { sign: argument } of starts[lexical.span.end] ?? []) {
       if (!argument || argument.span.end > end) continue;
-      const receiver = lexical.delimitedActivityRecipient;
-      if (receiver?.frame === action && receiver.end === argument.tokens[argument.tokens.length - 1].sourceEnd) {
-        const event = argument.synsem.cont.eventSelections?.[0];
-        if (event && !event.owner && event.daughters.length === 1 && event.daughters[0].nominal.kind === "activity") {
-          const local = registeredNativeDaughter(UNIFY_ADJACENT, context, lexical, argument);
-          if (local?.synsem.cont.eventSelections?.some(e => e.daughters === event.daughters && e.owner &&
-              selectedActionOrigin(e.owner) === selectedActionOrigin(action)) && !remember(local)) return;
-        }
-      }
       const temporal = scalar?.kind === "scalar-unification" && scalar.bareModalAdvice &&
         argument.synsem.valence.temporal?.independentCadence && argument.span.end < end
         ? scalarScopeConstraint(argument, context.options, context) : undefined;
@@ -21548,28 +21547,44 @@ function visitLocalProcedureActivity(context: HpsgClauseContext, starts: Lexical
   if (inputs?.length !== 1) return;
   const owner = inputs[0];
   function receive(operand: HpsgSign) {
-    const end = operand.span.end, proof = directUnownedEventDaughter(operand), arg = proof?.event.arguments?.[0];
-    if (!proof || !arg || proof.event.arguments?.length !== 1 || arg.role !== AdviceArgumentRole.Activity ||
-        !arg.span || (arg.relation !== AdviceRelation.Before && arg.relation !== AdviceRelation.After)) return;
+    const end = operand.span.end, proof = directUnownedEventSelection(operand), args = proof?.arguments;
+    if (!proof || !args?.length || args.length !== proof.daughters.length ||
+        proof.kind === "relation-coordination" && proof.coordination !== "conjunction") return;
+    for (const arg of args) if (arg.role !== AdviceArgumentRole.Activity || !arg.span ||
+        arg.relation !== AdviceRelation.Before && arg.relation !== AdviceRelation.After) return;
     const result = registeredNativeDaughter(UNIFY_ADJACENT, context, source, operand);
     const actual = result?.synsem.valence.instructionActions, frame = actual?.[0];
     if (!result || !frame || actual?.length !== 1 || result.warnings?.length ||
         result.span.start !== source.span.start || result.span.end !== end ||
         result.consumedTokenIndices.length !== end - source.span.start || !selectedDirectiveClosure(result).closed ||
-        selectedActionOccurrences(actual).current(owner) !== frame || frame.args.length !== owner.args.length + 1 ||
+        selectedActionOccurrences(actual).current(owner) !== frame || frame.args.length !== owner.args.length + args.length ||
         !owner.args.every((prior, i) => prior === frame.args[i]) || frame.polarity !== owner.polarity ||
         frame.modality !== owner.modality ||
-        !result.synsem.cont.eventSelections?.some(event => event.kind === "complement" &&
-          event.representation === "instruction" && event.owner === frame && event.source === proof.event.source &&
-          event.arguments?.length === 1 && event.arguments[0] === frame.args[owner.args.length] &&
-          event.arguments[0].role === AdviceArgumentRole.Activity && event.arguments[0].span === arg.span)) return;
+        !result.synsem.cont.eventSelections?.some(event => event.kind === proof.kind &&
+          event.coordination === proof.coordination && event.representation === "instruction" &&
+          event.owner === frame && event.source === proof.source && event.arguments?.length === args.length &&
+          event.arguments.every((arg, i) => arg === frame.args[owner.args.length + i] &&
+            arg.role === AdviceArgumentRole.Activity && arg.span === args[i].span && arg.relation === args[i].relation))) return;
     accept(result);
   }
+  let eventOperands: ReturnType<typeof orderedRightOperands<HpsgClauseContext>> | undefined;
   for (const { sign } of starts[source.span.end] ?? []) {
     if (!sign) continue;
     if (sign.synsem.cont.eventSyntax?.kind !== "head") {
       if (receivesThrough(sign.span.end)) receive(sign);
       continue;
+    }
+    if (!eventOperands && starts[sign.span.end]?.some(({ sign: next }) =>
+        next?.synsem.cont.eventSyntax?.kind === "connector"))
+      eventOperands = orderedRightOperands(EVENT_CONSTITUENT_PHRASE_RULE, context, "port");
+    if (eventOperands) {
+      const plan = eventOperands;
+      sharedEventArgument(sign, sign.span.end, Infinity, at => starts[at], plan.combine, operand => {
+        if (receivesThrough(operand.span.end)) receive(operand);
+        // This callback only offers local original proofs. It cannot cut
+        // the lexical fallback or choose one of the other Event candidates.
+        return false;
+      }, (heads, from) => plan(heads, starts[from]));
     }
     for (const { sign: noun } of starts[sign.span.end] ?? []) {
       if (!noun || !receivesThrough(noun.span.end)) continue;
@@ -26470,6 +26485,18 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
     }
     if (conflict) return;
     if (!predicate) selected ??= clocked.get(from) ?? closedLocalProcedurePrefix(context, starts, from, limit);
+    if (selected && !predicate && !selected.synsem.head.dose && !selected.synsem.head.schedule &&
+        selected.span.end < limit && !alignedSequenceLink(starts, selected.span.end) && closedProcedure(context, selected)) {
+      const prefix = selected;
+      let closed: HpsgSign | undefined;
+      visitLocalProcedureActivity(context, starts, prefix, at => at < limit && !!alignedSequenceLink(starts, at),
+        result => {
+          if (closed && !equalSynsemMeaning(closed.synsem, result.synsem)) conflict = true;
+          else closed = result;
+        });
+      if (conflict) return;
+      selected = closed ?? prefix;
+    }
     if (!selected || selected.span.end <= from || selected.consumedTokenIndices.length !== selected.span.end - from) return;
     if (selected.synsem.head.dose) {
       if (measured) return;
