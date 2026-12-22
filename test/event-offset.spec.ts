@@ -1022,27 +1022,31 @@ describe("independent dose and event ranges", () => {
   it("keeps the authored dose range and finite course beside an opaque event range", () => {
     const source = "Take 1-2 tablets 30-60 minutes before meals BID for 5 days";
     const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
-    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+    const r6 = structuredClone(parsed.fhirNext);
+    for (const input of [structuredClone(parsed.meta.canonical.course!), structuredClone(parsed.fhir), r6,
+      structuredClone(toFhirR5Dosages(r6))]) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
-      const row = projectCanonicalCourse(course).fhir[0], recurrence = course.stages[0].administrations[0].schedule?.recurrence;
+      const row = projectCanonicalCourse(course).fhir[0], member = course.stages[0].administrations[0];
+      expect(member.schedule).toBeUndefined();
+      const recurrence = member.provisionalSchedule?.recurrence;
       expect(row.doseAndRate?.[0]?.doseQuantity).toBeUndefined();
       expect(row.doseAndRate?.[0]?.doseRange).toMatchObject({
         low: { value: 1, unit: "tab" }, high: { value: 2, unit: "tab" }
       });
       expect(recurrence?.courseLength?.value).toBe(5);
       expect(recurrence?.courseLength?.code ?? recurrence?.courseLength?.unit).toBe("d");
-      expect(row.timing?.repeat?.boundsDuration).toMatchObject({ value: 5, code: "d" });
       expect(recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
-      expect(recurrence?.anchors).toBeUndefined();
+      expect(recurrence?.anchors ?? []).toEqual([]);
       expect(recurrence?.offset).toBeUndefined();
       expect(recurrence?.offsetMin).toBeUndefined();
       expect(recurrence?.offsetMax).toBeUndefined();
-      expect(calculateTotalUnits({
-        dosage: input, orderedAt: "2027-01-01T00:00:00+00:00",
-        from: "2027-01-01T00:00:00+00:00", timeZone: "UTC",
-        frequencyDefaults: { byCode: { BID: ["08:00", "20:00"] }, byFrequency: { "freq:2/d": ["08:00", "20:00"] } },
-        durationValue: 7, durationUnit: "d"
-      })).toMatchObject({ totalUnits: 20, unit: "tab" });
+      const query = {
+        orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 4,
+        frequencyDefaults: { byCode: { BID: ["08:00", "20:00"] }, byFrequency: { "freq:2/d": ["08:00", "20:00"] } }
+      };
+      expect(nextDueDoses(input, query)).toEqual([]);
+      expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
+        .toThrowError(expect.objectContaining({ code: "timing-required" }));
       for (const locale of ["en", "th"]) {
         const preview = formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase();
         expect(preview.split("30-60 minutes before meals")).toHaveLength(2);
@@ -1147,31 +1151,31 @@ describe("registered and unknown Activity range boundaries", () => {
     const parsed = parsePublicSig(fixture.source, fixture.options), original = JSON.stringify(parsed);
     const timing = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
       frequencyDefaults: { byCode: { BID: ["08:00", "20:00"] }, byFrequency: { "freq:2/d": ["08:00", "20:00"] } } };
-    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
-      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+    const r6 = structuredClone(parsed.fhirNext);
+    for (const input of [structuredClone(parsed.meta.canonical.course!), structuredClone(parsed.fhir), r6,
+      structuredClone(toFhirR5Dosages(r6))]) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
       expect(course.stages.flatMap(stage => stage.administrations)).toHaveLength(1);
       const member = course.stages[0].administrations[0], row = projectCanonicalCourse(course).fhir[0];
       expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
       expect(row.site).toBeUndefined();
-      expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
-      expect(member.schedule?.recurrence?.activityTiming).toBeUndefined();
-      expect(member.schedule?.recurrence?.anchors).toBeUndefined();
-      expect(member.schedule?.recurrence?.offset).toBeUndefined();
-      expect(member.schedule?.recurrence?.offsetMin).toBeUndefined();
-      expect(member.schedule?.recurrence?.offsetMax).toBeUndefined();
+      expect(member.schedule).toBeUndefined();
+      const recurrence = member.provisionalSchedule?.recurrence;
+      expect(recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      expect(recurrence?.activityTiming).toBeUndefined();
+      expect(recurrence?.anchors ?? []).toEqual([]);
+      expect(recurrence?.offset).toBeUndefined();
+      expect(recurrence?.offsetMin).toBeUndefined();
+      expect(recurrence?.offsetMax).toBeUndefined();
       expect(row.timing?.repeat?.boundsDuration).toBeUndefined();
       for (const locale of ["en", "th"]) {
         const preview = formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase();
         for (const fragment of fixture.fragments ?? [fixture.phrase])
           expect(preview.split(fragment)).toHaveLength(2);
       }
-      expect(nextDueDoses(input, { ...timing, limit: 4 })).toEqual([
-        "2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00",
-        "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"
-      ]);
-      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
-        .toMatchObject({ totalUnits: 4, unit: "tab" });
+      expect(nextDueDoses(input, { ...timing, limit: 4 })).toEqual([]);
+      expect(() => calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toThrowError(expect.objectContaining({ code: "timing-required" }));
       expect(course.instruction).toBe(fixture.source);
       expect(JSON.stringify(input)).toBe(before);
     }
