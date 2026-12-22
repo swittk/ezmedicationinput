@@ -16775,6 +16775,20 @@ function closedLocalProcedurePrefix(context: HpsgClauseContext, starts: LexicalB
       const closed = registeredNativeDaughter(UNIFY_ADJACENT, context, lexical, site);
       return !closed || !closedProcedure(context, closed) || !selectedDirectiveClosure(closed).closed || remember(closed);
     };
+    // Reuse the original local Event when a complete authored Duration
+    // precedes its independent procedure link.
+    const duration = action.args.length === 1 ? action.args[0] : undefined;
+    if (duration?.role === AdviceArgumentRole.Duration && duration.quantity?.unit &&
+        duration.span?.end === lexical.tokens[lexical.tokens.length - 1].sourceEnd &&
+        !action.polarity && !action.modality && !lexical.synsem.head.dose && !lexical.synsem.head.schedule) {
+      let conflict = false;
+      visitLocalProcedureActivity(context, starts, lexical,
+        at => at < end && !!selectedProcedureLink(starts, at, end),
+        result => {
+          if (selectedBoundedProcedureActivity(result) && !remember(result)) conflict = true;
+        });
+      if (conflict) return;
+    }
     const receiver = lexical.delimitedActivityRecipient;
     if (receiver?.frame === action) {
       let conflict = false;
@@ -27770,6 +27784,26 @@ function governedClockProcedurePrefix(context: HpsgClauseContext, starts: Lexica
   return body;
 }
 
+/** The closed Action's Event receives the original verbal Activity, not a
+ * coextensive lexical noun with the same coding and no selected Action. */
+function selectedBoundedProcedureActivity(sign: HpsgSign): AdviceFrame | undefined {
+  const { head, valence, cont } = sign.synsem, action = valence.instructionActions?.[0];
+  const event = cont.eventSelections?.[0], selected = event?.daughters[0]?.nominal.actionSynsem;
+  const source = selected?.valence.instructionDirectives?.[0];
+  if (!action || valence.instructionActions?.length !== 1 || action.polarity || action.modality ||
+      action.force !== AdviceForce.Sequence || head.dose || valence.prn ||
+      head.schedule?.attachmentClass !== "procedure" || head.schedule.activityTiming?.length !== 1 ||
+      cont.eventSelections?.length !== 1 || event?.representation !== "instruction" || event.owner !== action ||
+      event.arguments?.length !== 1 || action.args.length !== 2 ||
+      action.args[0].role !== AdviceArgumentRole.Duration || !action.args[0].quantity?.unit ||
+      action.args[1] !== event.arguments[0] || action.args[1].role !== AdviceArgumentRole.Activity ||
+      (source?.activityForm !== "nonfinite" && source?.activityForm !== "dual-use") ||
+      !equalStructuredValues(source.frame.span, action.args[1].span) ||
+      (action.args[1].relation !== AdviceRelation.Before && action.args[1].relation !== AdviceRelation.After) ||
+      !selectedDirectiveClosure(sign).closed) return;
+  return action;
+}
+
 /** A closed procedure can link to another closed directive even when neither
  * supplies a medication. Offer the original marked procedure sequence; its
  * other syntax and any competing attachments remain ordinary chart readings. */
@@ -27965,7 +27999,8 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
     return product;
   }
   function localLink(sign: HpsgSign, material: boolean) {
-    const end = sign.span.end, sequence = completeExplicitProhibition(sign) !== undefined ?
+    const end = sign.span.end, sequence = completeExplicitProhibition(sign) !== undefined ||
+      selectedBoundedProcedureActivity(sign) ?
       selectedProcedureLink(starts, end, limit) : alignedSequenceLink(starts, end);
     if (sequence) return sequence;
     if (localMaterialOwner(sign)) {
@@ -28044,6 +28079,7 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
     const preceding = marks[marks.length - 1];
     const localSignedEvent = preceding && previous && completeExplicitProhibition(previous) !== undefined &&
       (previous.synsem.cont.eventSelections?.length === 1 || !preceding.synsem.cont.instructionRelationMarkers?.[0]?.implicit);
+    const localBoundActivity = preceding && previous && !predicate && selectedBoundedProcedureActivity(previous);
     let conflict = false;
     const remember = (source: HpsgSign, manner = false, finite = false) => {
       if (selected && (selected.span.end !== source.span.end || !equalSynsemMeaning(selected.synsem, source.synsem))) {
@@ -28097,7 +28133,7 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
           marks[marks.length - 1] ?? (outgoing || undefined), false));
       const declaredConjunction = declared && closedProcedure(context, sign) && !!localLink(sign, true)?.synsem.cont.coordinationMarker;
       const command = independentHandlingCommand(context, sign);
-      const finite = localSignedEvent && independentInstructionHead(sign, false);
+      const finite = (localSignedEvent || localBoundActivity) && independentInstructionHead(sign, false);
       const intransitive = !!preceding && !preceding.synsem.cont.instructionRelationMarkers?.[0]?.implicit &&
         !!previous?.synsem.head.dose && !!measuredProcedureElapsed(previous) &&
         previous.synsem.valence.instructionActions?.[0]?.args.some(arg => !!arg.clockAlternatives?.length) &&
