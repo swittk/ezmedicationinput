@@ -4381,7 +4381,7 @@ export function scopeInstructionCondition(
   // available to its own production rather than publishing a dangling tail.
   const targetEnd = conditionInputToken(targetSign.tokens, targetSign.tokens.length - 1)?.sourceEnd;
   const directives = target.valence.instructionDirectives;
-  let scopedDirectives: typeof directives = directives;
+  let scopedDirectives: NonNullable<typeof directives>[number][] | undefined;
   if (directives && condition.targetEnd === targetEnd) {
     const owners = selectedActionOccurrences(condition.frames);
     for (let i = 0; i < directives.length; i++) {
@@ -4389,8 +4389,7 @@ export function scopeInstructionCondition(
       if (!tail || tail.closed || tail.sourceRange.start < condition.targetEnd) continue;
       const owner = owners.current(directive.frame);
       if (!owner || owner.span.end > condition.targetEnd) continue;
-      if (scopedDirectives === directives) scopedDirectives = directives.slice();
-      scopedDirectives[i] = { ...directive, unresolvedCoordinationTail: undefined };
+      (scopedDirectives ??= directives.slice())[i] = { ...directive, unresolvedCoordinationTail: undefined };
     }
   }
   return {
@@ -4406,7 +4405,7 @@ export function scopeInstructionCondition(
       // Scope retains the target's authored head identity for later actual
       // coordination, including its polarity and nominal selection obligations.
       instructionDirectives: mergeInstructionDirectives(outside?.valence.instructionDirectives,
-        scopedDirectives),
+        scopedDirectives ?? directives),
       // Closing the predicate does not erase the selected target's connective.
       // Its actual endpoints still license later shared directive composition.
       instructionCoordinations: mergeInstructionCoordinations(outside?.valence.instructionCoordinations,
