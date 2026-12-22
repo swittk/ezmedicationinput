@@ -164,3 +164,69 @@ describe("The same measured dose owns a governed list of meal positions", () => 
     }
   });
 });
+
+describe("A measured Event keeps its own indication or clinical predicate", () => {
+  const en = "Take 2 tablets before breakfast lunch and dinner ", th = "รับประทาน 2 เม็ดก่อนอาหารเช้า กลางวัน และเย็น ";
+  const clock = "Take 3 capsules at 22:30";
+  const at = { ...q, limit: 3, durationValue: 1,
+    eventClock: { ACM: "07:30", ACD: "12:00", ACV: "18:30" } };
+  it.each([
+    [en + "30 to 45 minutes as needed for itching", true], [th + "30 ถึง 45 นาที เมื่อมีอาการคัน", true],
+    [en + "30 minutes as needed for itching", false], [th + "30 นาที เมื่อมีอาการคัน", false]
+  ] as const)("keeps the selected need separate from its timing: %s", (text, unknown) => {
+    for (const v of views(text)) {
+      const c = importCanonicalCourse(v), rows = c.stages.flatMap(s => s.administrations);
+      expect(c.instruction).toBe(text);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ amounts: [{ quantity: { value: 2, unit: "tab" } }], asNeeded: true });
+      expect(rows[0].predicate).toBeUndefined();
+      const hits = nextDueDosesDetailed(v, at);
+      if (unknown) {
+        expect(hits).toEqual([]);
+        expect(() => calculateTotalUnits({ dosage: v, ...at })).toThrow();
+        expect(formatSig(v, "long", { locale: "en", realizationMode: "normalized" })).toContain("45");
+      } else {
+        expect(hits.map(h => [h.time.slice(11,16), h.asNeeded])).toEqual([["07:00",true],["11:30",true],["18:00",true]]);
+        expect(calculateTotalUnits({ dosage: v, ...at })).toMatchObject({ totalUnits: 6, unit: "tab" });
+      }
+    }
+  });
+  it.each([
+    [en + "30 minutes if blood pressure < 90", "blood pressure", 90, false],
+    [th + "30 นาที ถ้าชีพจรต่ำกว่า 60", "ชีพจร", 60, false],
+    [en + "30 to 45 minutes if blood pressure < 90", "blood pressure", 90, true],
+    [th + "30 ถึง 45 นาที ถ้าชีพจรต่ำกว่า 60", "ชีพจร", 60, true]
+  ] as const)("uses the measurement only on the selected dose: %s", (text, name, value, unknown) => {
+    for (const v of views(text)) {
+      const rows = importCanonicalCourse(v).stages.flatMap(s => s.administrations);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ amounts: [{ quantity: { value: 2, unit: "tab" } }],
+        predicate: { kind: "measurement", name, operation: "lt", value } });
+      expect(rows[0].asNeeded).toBeFalsy();
+      for (const active of [false, true]) {
+        const opts = { ...at, evaluateCondition: () => active };
+        expect(nextDueDoses(v, opts).map(t => t.slice(11, 16)))
+          .toEqual(active && !unknown ? ["07:00", "11:30", "18:00"] : []);
+        if (unknown) expect(() => calculateTotalUnits({ dosage: v, ...opts })).toThrow();
+        else expect(calculateTotalUnits({ dosage: v, ...opts })).toMatchObject({ totalUnits: active ? 6 : 0, unit: "tab" });
+      }
+    }
+  });
+  it.each([false, true])("never puts the tablet predicate on an independently measured capsule, first=%s", first => {
+    const tablet = en + "30 minutes if blood pressure < 90";
+    const text = (first ? [clock, tablet] : [tablet, clock]).join(". ") + ".";
+    for (const v of views(text)) {
+      const rows = importCanonicalCourse(v).stages.flatMap(s => s.administrations);
+      expect(rows.map(a => a.amounts?.[0].quantity?.unit)).toEqual(first ? ["cap","tab"] : ["tab","cap"]);
+      expect(rows[first ? 0 : 1].predicate).toBeUndefined();
+      expect(rows[first ? 1 : 0].predicate).toMatchObject({ kind: "measurement", operation: "lt", value: 90 });
+      for (const active of [false, true]) {
+        const opts = { ...at, limit: 4, evaluateCondition: () => active };
+        const hits = nextDueDosesDetailed(v, opts).map(h => [h.time.slice(8,16),h.administration.amounts?.[0].quantity?.value]);
+        expect(hits).toEqual(active ? [["01T07:00",2],["01T11:30",2],["01T18:00",2],["01T22:30",3]] :
+          ["01","02","03","04"].map(d => [d+"T22:30",3]));
+        if (!active) expect(calculateTotalUnits({ dosage: v, ...opts })).toMatchObject({ totalUnits: 3, unit: "cap" });
+      }
+    }
+  });
+});

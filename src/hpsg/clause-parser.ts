@@ -22347,6 +22347,43 @@ function finishReviewedEventCourse(context: HpsgClauseContext, starts: LexicalBo
   return result;
 }
 
+/** Ask each complete medication indication whether it can receive this
+ * measured Event. A local clinical predicate belongs to this administration
+ * only if the registered mother retains its own antecedent and actual frame. */
+function selectedEventIndication(context: HpsgClauseContext, starts: LexicalBoundaries,
+  local: HpsgSign, end: number): HpsgSign | undefined {
+  const frame = local.synsem.valence.instructionActions?.[0];
+  if (!frame || local.synsem.valence.instructionActions?.length !== 1 || local.synsem.valence.prn ||
+      local.synsem.valence.instructionConditionAntecedents?.length || local.span.end >= end) return;
+  let closed: HpsgSign | undefined;
+  for (const { sign: suffix } of starts[local.span.end] ?? []) {
+    if (!suffix || suffix.span.end !== end || suffix.warnings?.length) continue;
+    const guard = suffix.synsem.valence.instructionCondition;
+    const guardSource = suffix.type === "medication-guard-phrase" && guard && guard.predicate &&
+      !guard.alternative && !guard.antecedent && !guard.needCourseCandidate && !guard.followingCourse &&
+      guard.sourceStart === suffix.tokens[0].sourceStart &&
+      guard.sourceEnd === suffix.tokens[suffix.tokens.length - 1].sourceEnd ? guard : undefined;
+    const need = suffix.type === "prn-sign" ? suffix.synsem.valence.prn :
+      guardSource?.prnReading?.conditional && !guardSource.clinicalGuard && !guardSource.restrictive ? guardSource.prnReading : undefined;
+    const clinical = guardSource?.clinicalGuard && !guardSource.prnReading && guardSource.clinicalCondition;
+    if (!clinical && (!need?.enabled || !need.sourceRange || need.sourceRange.start !== suffix.tokens[0].sourceStart ||
+        need.sourceRange.end !== suffix.tokens[suffix.tokens.length - 1].sourceEnd)) continue;
+    const result = registeredNativeDaughter(UNIFY_ADJACENT, context, local, suffix);
+    if (!result) continue;
+    const v = result.synsem.valence, scopes = v.instructionConditionAntecedents;
+    if ((clinical ? !!v.prn || !equalStructuredValues(result.synsem.cont.clinicalAdjunct?.condition, clinical) :
+          !v.prn?.enabled || !equalStructuredValues(v.prn, guard ? { ...need, conditional: undefined } : need)) ||
+        v.instructionActions?.length !== 1 || !selectedActionDescendsFrom(v.instructionActions[0], frame) ||
+        (guard ? !result.synsem.cont.scopeClosed || scopes?.length !== 1 ||
+          scopes[0].predicate !== guard.predicate || scopes[0].targetStart !== local.tokens[0].sourceStart ||
+          scopes[0].targetEnd !== local.tokens[local.tokens.length - 1].sourceEnd ||
+          scopes[0].frames.length !== 1 || !selectedActionDescendsFrom(scopes[0].frames[0], frame) : !!scopes?.length)) continue;
+    if (closed && !equalSynsemMeaning(closed.synsem, result.synsem)) return;
+    closed = result;
+  }
+  return closed;
+}
+
 /** Keep the bounded meal instruction on its measured dose. Its independently
  * authored cadence and an optional selected With substance do not make the
  * unidentified meal position computable. */
@@ -22477,7 +22514,8 @@ function closedMeasuredDirectionalEvent(context: HpsgClauseContext, starts: Lexi
   const host = cadence ? combine(owned, cadence) : owned;
   const local = host && combine(host, event);
   if (!local) return;
-  const completed = finishReviewedEventCourse(context, starts, local, stop);
+  const completed = finishReviewedEventCourse(context, starts, local, stop) ??
+    selectedEventIndication(context, starts, local, stop);
   if (!completed) return;
   const { head, valence, cont } = completed.synsem, schedule = head.schedule;
   const alternatives = receipt.timing?.schedule.eventAlternatives;
