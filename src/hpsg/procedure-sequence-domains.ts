@@ -3309,10 +3309,10 @@ function preparedCleansingAlternative(context: HpsgClauseContext, starts: Invent
   return complete;
 }
 
-function explicitlyLocatedPreparedApplication(context: HpsgClauseContext, starts: Inventory,
+export function explicitlyLocatedPreparedApplication(context: HpsgClauseContext, starts: Inventory,
   adjacent: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>,
   measuredAt: (start: number, end: number) => { end: number; assemble(): HpsgSign | undefined } | undefined,
-  cadencedAt?: (marker: HpsgSign, end: number) => HpsgSign | undefined) {
+  cadencedAt?: (marker: HpsgSign, end: number) => HpsgSign | undefined, leading = 0) {
   const closing = sole(starts[context.limit - 1], terminalDelimiter);
   let stop = closing?.span.start ?? context.limit;
   const step = (at: number) => sole(starts[at], sign => {
@@ -3327,8 +3327,8 @@ function explicitlyLocatedPreparedApplication(context: HpsgClauseContext, starts
   const marker = (at: number) => sole(starts[at], sign => sign.type === "connector-sign" &&
     sign.synsem.cont.instructionRelationMarkers?.length === 1 &&
     sign.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then && !sign.warnings?.length);
-  let preparation = selectedPreparation(starts, 0);
-  const lead = preparation ? undefined : step(0), leadLink = lead && marker(lead.span.end);
+  let preparation = selectedPreparation(starts, leading);
+  const lead = preparation ? undefined : step(leading), leadLink = lead && marker(lead.span.end);
   if (leadLink) preparation = selectedPreparation(starts, leadLink.span.end);
   const binding = preparation?.synsem.head.dose?.actionBinding;
   if (!preparation || !binding || binding.administration || !selectedDirectiveClosure(preparation).closed) return;
@@ -3449,7 +3449,7 @@ function explicitlyLocatedPreparedApplication(context: HpsgClauseContext, starts
   const siteWitness = locusOf(use);
   if (!siteWitness) return;
   const authoredSite = siteWitness, root = bindUse(use, preparation, link);
-  if (!root || root.span.start !== 0 || root.span.end !== stop || root.consumedTokenIndices.length !== stop ||
+  if (!root || root.span.start !== leading || root.span.end !== stop || root.consumedTokenIndices.length !== stop - leading ||
       root.synsem.cont.utterance || root.warnings?.length || root.synsem.nonlocal?.scopeRequirements?.length) return;
   const leadOwner = lead && selectedActionOrigin(lead.synsem.valence.instructionActions![0]);
   const recipientDose = ownAmount ? useMeaning.head.dose : preparedDose;
@@ -3500,7 +3500,7 @@ function explicitlyLocatedPreparedApplication(context: HpsgClauseContext, starts
   if (signedPositions && hold) {
     const result = applyPreparedWeekdayHold(context, root, hold, utterance);
     const u = result?.synsem.cont.utterance;
-    if (!result || result.warnings?.length || !closedRoot(result, context.limit) || !u || u.pending) return;
+    if (!result || result.warnings?.length || !closedRoot(result, context.limit, leading) || !u || u.pending) return;
     if (!events) {
       const schedule = root.synsem.head.schedule, positions = schedule?.when, days = schedule?.dayOfWeek;
       const target = hold.marked.synsem.cont.clinicalAdjunct?.conditionTarget;
@@ -3545,7 +3545,7 @@ function explicitlyLocatedPreparedApplication(context: HpsgClauseContext, starts
   if (!closing) return root;
   const finished = orderedRightOperands(utterance, context, "port").combine(root, closing);
   const members = finished?.synsem.cont.utterance;
-  if (finished && closedRoot(finished, context.limit) && (!members || !members.pending && members.members.length === 1) &&
+  if (finished && closedRoot(finished, context.limit, leading) && (!members || !members.pending && members.members.length === 1) &&
       owns(members?.members[0].synsem ?? finished.synsem)) return finished;
 }
 

@@ -53,7 +53,7 @@ import { signedMemberFactors, selectedActivityDuration, recordInternalAlternativ
 import { factorNativeOperands, completeClosedNativeProduct, joinIndependentOperands, joinLinkedOperands,
   registeredLocalProduct, coverRegisteredLocalProduct, type ClosedNativeScope, type RegisteredLocalProduct } from "./closed-native-product";
 import { independentNestedProcedureEvent } from "./operand-closure";
-import { procedureSequenceConstraint, procedureSequenceMarkerConstraint, type ProcedureSequenceConstraint, type ProcedureSequenceMarkerConstraint, incidentActivity, coordinatedTime, conjunctiveTimePrefix, selectedMarkedWeekdayHold, applyPreparedWeekdayHold, measuredSupport, selectedActivity, sole, preparedRecipientDomains, preparedApplicationProduct, preparedProcedureProduct, procedureSequenceDomains, serialProcedureCoverage, anchoredSiteCoverage, unanchoredRepeatCadence } from "./procedure-sequence-domains";
+import { procedureSequenceConstraint, procedureSequenceMarkerConstraint, type ProcedureSequenceConstraint, type ProcedureSequenceMarkerConstraint, incidentActivity, coordinatedTime, conjunctiveTimePrefix, selectedMarkedWeekdayHold, applyPreparedWeekdayHold, measuredSupport, selectedActivity, sole, preparedRecipientDomains, preparedApplicationProduct, explicitlyLocatedPreparedApplication, preparedProcedureProduct, procedureSequenceDomains, serialProcedureCoverage, anchoredSiteCoverage, unanchoredRepeatCadence } from "./procedure-sequence-domains";
 import { referencedContinuationProduct } from "./reference-continuation";
 import { SignedTimeScopeRole, RepeatMarker, RepeatAnchor, RepeatModifier, positionedRepeatAmountUnit, guardedDirectiveDomains, postposedConditionDomains, independentActionConstraint, markedIndependentActionConstraint, implicitThenConstraint, scalarScopeConstraint, signedLocalAdjunctOperand, completeRelativeClockOperand, completeExplicitProhibition, signedClockArgumentOwner, signedLocalCadenceSource, closedSignedSequenceRoles, type MarkedIndependentActionConstraint, independentActionProduction } from "./guarded-directive-domains";
 import { completeSelectedActivityCover, directiveDomains, measuredProcedurePair, selectedDirectiveDomains, selectedSiteRepeat } from "./directive-domains";
@@ -20917,6 +20917,48 @@ function groundedContextualNominalCalendars(context: HpsgClauseContext, starts: 
   return contextual && (!adjoining || quantified) ? foldGroundedSentencePrograms(context, groups, cuts, true, terminal) : undefined;
 }
 
+/** The preparer's own implicit delimiter is internal only after its
+ * original located application closes. Independent surrounding doses
+ * reuse the same registered fold, with every selected position intact. */
+function groundedLocatedPreparationPrograms(context: HpsgClauseContext, starts: LexicalBoundaries,
+  terminal: HpsgSign | undefined) {
+  if (!context.clinicalCache.preparationDestinations?.size) return;
+  const cuts = authoredSentenceDelimiters(context, starts, false, true);
+  if (!cuts || cuts.length < 2) return;
+  const programs: HpsgSign[] = [], marks: HpsgSign[] = [];
+  const stop = terminal?.span.start ?? context.limit;
+  let start = 0, transferred = false;
+  for (let i = 0; i <= cuts.length; i++) {
+    let edge = cuts[i], end = edge?.span.start ?? stop;
+    const prepared = edge && starts[start]?.some(({ sign }) => sign?.span.end === end &&
+      sign.synsem.head.dose?.actionBinding?.preparation && !sign.synsem.head.dose.actionBinding.administration);
+    let local: HpsgSign | undefined;
+    if (prepared) {
+      edge = cuts[++i];
+      end = edge?.span.start ?? stop;
+      local = explicitlyLocatedPreparedApplication({ ...context, limit: end }, starts,
+        UNIFY_ADJACENT, UTTERANCE_RULE, () => undefined, undefined, start);
+      const value = local?.synsem.cont.utterance;
+      const members = value?.members ?? (local ? [{ synsem: local.synsem }] : []);
+      if (!members.length || members.some(member => !member.synsem.head.dose?.actionBinding?.administration) ||
+          value?.pending) return;
+      transferred = true;
+    } else {
+      const standing = witnessedStandingHead(context, starts, start, end);
+      if (standing && groundedSentenceRegion(context, starts, start, end, true, true, true, true,
+          undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+          { sign: standing, receives: selectedLocalConnectives(standing) })) local = standing;
+    }
+    if (!local || local.span.start !== start || local.span.end !== end ||
+        local.consumedTokenIndices.length !== end - start) return;
+    programs.push(local);
+    if (!edge) break;
+    marks.push(edge);
+    start = edge.span.end;
+  }
+  return transferred && programs.length > 1 ? foldGroundedSentencePrograms(context, programs, marks, true, terminal) : undefined;
+}
+
 /** A mark is internal only after the actual standing and Clock/Day
  * sources select the complete local program. The semicolon is checked by
  * the same authored-boundary reader; it does not become a generic cut. */
@@ -33382,6 +33424,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (workflow) return workflow;
       const last = sole(starts[context.limit - 1], sign => terminalDelimiter(sign) &&
         sign.span.end === context.limit && isSentenceBoundaryChar(context.state.input, sign.tokens[0].sourceStart));
+      const located = groundedLocatedPreparationPrograms(context, starts, last);
+      if (located) return located;
       const warnings = groundedStandaloneWithholdingCalendars(context, starts, last);
       if (warnings) return warnings;
       const signedWeekday = signedInteriorWeekday(context, starts, 0, last?.span.start ?? context.limit);
