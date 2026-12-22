@@ -1007,7 +1007,7 @@ export interface HpsgSign {
   choiceClockStops?: readonly HpsgClockDaughter[];
   /** Lexically governed disjunct inside a complete opaque prohibition.
    * Its own positive lexical form cannot stand alone as a fragment. */
-  prohibitedAlternative?: AdviceFrame;
+  readonly prohibitedAlternative?: AdviceFrame;
   /** Exact lexical extent of a closed, unsigned non-executable administration adjunct. */
   administrationNote?: TextRange;
   /** The lexical recipient consumed a separator for its registered Activity daughter. */
@@ -1422,6 +1422,8 @@ export function lexicalSign(args: {
   tokens: Token[];
   synsem: HpsgSynsem;
   consumedTokenIndices?: number[];
+  /** The actual rejected Action from the original opaque negative coordination. */
+  prohibitedAlternative?: AdviceFrame;
   selectedScheduleDaughters?: readonly HpsgSelectedScheduleDaughter[];
   siteTokenIndices?: number[];
   warnings?: HpsgWarning[];
@@ -1609,7 +1611,7 @@ export function lexicalSign(args: {
     }
     if (fields.length) evidence.scheduleFields = fields;
   }
-  return {
+  const sign: HpsgSign = {
     type: args.type,
     span: { start, end: last + 1 },
     tokens: args.tokens,
@@ -1623,6 +1625,7 @@ export function lexicalSign(args: {
     evidence: [evidence],
     score: args.score ?? 1
   };
+  return args.prohibitedAlternative ? { ...sign, prohibitedAlternative: args.prohibitedAlternative } : sign;
 }
 
 /** Cross-clause HPSG construction facts and source-boundary plans. */

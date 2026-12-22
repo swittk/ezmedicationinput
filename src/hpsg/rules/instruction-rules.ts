@@ -1820,12 +1820,8 @@ function matchProceduralActionAt(
         if (first) for (const index of actionCandidatePositions(candidates, first.sourceStart)) {
           const next = selectedFrames[index];
           const tail = negativeCoordinateTail(context, frame, tokens, next);
-          if (tail) {
-            const source = opaqueSourceInstruction(context, tokens.concat(tail), context.tokens.slice(start, frameStart),
-              { prohibition: true });
-            source.prohibitedAlternative = next;
-            signs.push(source);
-          }
+          if (tail) signs.push(opaqueSourceInstruction(context, tokens.concat(tail), context.tokens.slice(start, frameStart),
+            { prohibitedAlternative: next }));
         }
         if (signs.length > previous) continue;
       }
@@ -3428,18 +3424,19 @@ export const AUTHORED_PROHIBITION_RULE = "hpsg.lex.instruction.authoredProhibiti
 
 function opaqueSourceInstruction(
   context: HpsgClauseContext, tokens: Token[], separators: Token[],
-  { pendingEvent, prohibition, rule = "hpsg.lex.instruction" }: { pendingEvent?: boolean; prohibition?: boolean; rule?: string } = {}
+  { pendingEvent, prohibition, prohibitedAlternative, rule = "hpsg.lex.instruction" }:
+    { pendingEvent?: boolean; prohibition?: boolean; prohibitedAlternative?: AdviceFrame; rule?: string } = {}
 ): HpsgSign {
   const range = rangeFromTokens(tokens)!;
   const text = context.state.input.slice(range.start, range.end);
   const instruction: CanonicalAdditionalInstructionExpr = { text, frames: [], attachment: "administration",
-    evidence: [{ rule: prohibition && !pendingEvent ? AUTHORED_PROHIBITION_RULE :
+    evidence: [{ rule: (prohibition || prohibitedAlternative) && !pendingEvent ? AUTHORED_PROHIBITION_RULE :
         rule === AUTHORED_QUALIFIED_MATERIAL_RULE ? rule : "hpsg.lex.instruction", lexicalCategory: "instruction",
       ...(pendingEvent ? { clinicalKind: "unresolved" as const } : {}), spans: [{ ...range, text }] }] };
   return lexicalSign({ type: "instruction-sign", rule, lexicalCategory: "instruction",
     tokens: separators.concat(tokens), synsem: { head: {}, valence: { instructions: [instruction],
       ...(pendingEvent ? { opaqueInstruction: { instruction, sourceRange: range } } : {}) },
-      cont: { clauseKind: "administration" } }, score: 9 });
+      cont: { clauseKind: "administration" } }, score: 9, prohibitedAlternative });
 }
 
 /** An unresolved head under an actual negative prefix retains its complete
@@ -3474,11 +3471,8 @@ function opaqueNegativeDirective(
     const nominal = context.state.input.slice(token.sourceStart, range.end);
     if (resolveMedicationInstructionConcept(nominal, context.options) ||
         resolveMedicationInstructionConcept(context.tokens.slice(unknown, end).map(normalizeTokenLower).join(" "), context.options)) continue;
-    const instruction = (members: Token[], pendingEvent = false) => {
-      const sign = opaqueSourceInstruction(context, members, separators, { pendingEvent, prohibition: true });
-      if (disjunct) sign.prohibitedAlternative = disjunct;
-      return sign;
-    };
+    const instruction = (members: Token[], pendingEvent = false) =>
+      opaqueSourceInstruction(context, members, separators, { pendingEvent, prohibition: true, prohibitedAlternative: disjunct });
     // A closed postmodifier belongs to the complete unresolved list.
     // A following directive keeps its own amount and independent schedule.
     if (intrinsicConditionMarkerAt(context, end)) {
@@ -4227,9 +4221,7 @@ function matchLicensedInstructionBody(
     if (disjunct && !hasStructuredInstruction && instructions.length === 1 && !instructions[0].i18n &&
         context.tokens[cursor] && relationHasSemanticClass(
           resolveAdviceRelationSurface(normalizeTokenLower(context.tokens[cursor])), "temporal")) {
-      const pending = opaqueSourceInstruction(context, bodyTokens, consumed, { pendingEvent: true });
-      pending.prohibitedAlternative = disjunct;
-      return [pending];
+      return [opaqueSourceInstruction(context, bodyTokens, consumed, { pendingEvent: true, prohibitedAlternative: disjunct })];
     }
     const firstTime = selectedFrame?.args[0];
     const owned = selectedInstruction && instructions.length === 1 && instructions[0] === selectedInstruction &&
@@ -4266,7 +4258,8 @@ function matchLicensedInstructionBody(
         valence: owned ? { instructions: [owned.instruction], temporal: owned.temporal } : { instructions },
         cont: owned ? { clauseKind: "administration", eventSelections: owned.selections } : { clauseKind: "administration" }
       },
-      score: 8 + instructions.length
+      score: 8 + instructions.length,
+      prohibitedAlternative: hasStructuredInstruction ? undefined : disjunct
     });
     if (actionDiscourse && !consumed.length && !opaqueNegative && !owned && !selectedFrame &&
         !bodyRelation && !disjunct && !opaqueCoordinated) authoredActionDiscourseNotes.add(head);
@@ -4297,7 +4290,6 @@ function matchLicensedInstructionBody(
         context.clinicalCache.hasMeasuredWording = true;
       }
     }
-    if (disjunct && !hasStructuredInstruction) head.prohibitedAlternative = disjunct;
     // A separately licensed modal head has the same actual tail valence as
     // the procedural head. Preserve both lexical alternatives and close the
     // opaque daughter through the existing coordinator construction.
