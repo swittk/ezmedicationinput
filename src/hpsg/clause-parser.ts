@@ -23597,24 +23597,28 @@ function visitLocalCounsel(starts: LexicalBoundaries, context: HpsgClauseContext
     consider, done);
 }
 
-/** A scoped finite Effect can open the same measured counsel block when
- * its complete original scope owns the Effect, not the standing dose. */
-function selectedScopedEffect(starts: LexicalBoundaries, context: HpsgClauseContext, start: number, end: number) {
+/** The measured counsel block uses the actual closed local predicate
+ * whether it starts with a finite Effect or a marked signed Action. */
+function selectedScopedCounsel(starts: LexicalBoundaries, context: HpsgClauseContext, start: number, end: number, signed = false) {
   type Scope = NonNullable<HpsgSynsem["valence"]["instructionConditionAntecedents"]>[number];
   let selected: { advice: HpsgSign; scope: Scope; predicate: HpsgSign } | undefined, conflict = false;
   visitLocalCounsel(starts, context, start, end, advice => {
     const { valence } = advice.synsem, action = valence.instructionActions?.[0];
     const scope = valence.instructionConditionAntecedents?.[0];
     if (advice.type !== "conditional-instruction-phrase" || advice.consumedTokenIndices.length !== end - start ||
-        valence.instructionActions?.length !== 1 || !action || action.modality || action.polarity ||
-        action.force !== AdviceForce.Warning || action.predicate.semanticClass !== "effect" ||
+        valence.instructionActions?.length !== 1 || !action || action.modality ||
+        (signed ? action.polarity !== AdvicePolarity.Negate || !!valence.instructionWithholding?.length || !!advice.synsem.cont.clinicalAdjunct?.withholding :
+          !!action.polarity || action.force !== AdviceForce.Warning || action.predicate.semanticClass !== "effect") ||
         valence.instructionConditionAntecedents?.length !== 1 || !scope || scope.alternative ||
         scope.frames.length !== 1 || !valence.instructions?.length) return;
     const predicate = selectedConditionPredicateSign(scope);
     if (!predicate) return;
-    if (selected && (selected.predicate !== predicate ||
-        selectedActionOrigin(selected.advice.synsem.valence.instructionActions![0]) !== selectedActionOrigin(action) ||
-        !equalSynsemMeaning(selected.advice.synsem, advice.synsem))) { conflict = true; return; }
+    if (selected) {
+      const prior = selected.advice.synsem.valence.instructionActions![0];
+      if (selected.predicate !== predicate || (signed ? !selectedActionDescendsFrom(action, prior) && !selectedActionDescendsFrom(prior, action) :
+          selectedActionOrigin(prior) !== selectedActionOrigin(action)) ||
+          !equalSynsemMeaning(selected.advice.synsem, advice.synsem)) { conflict = true; return; }
+    }
     selected ??= { advice, scope, predicate };
   }, () => conflict);
   return conflict ? undefined : selected;
@@ -23862,7 +23866,17 @@ function authoredFollowUpWindow(sign: HpsgSign) {
  * only the separately authored exterior marks reach the sentence fold. */
 function groundedMeasuredCounselPrograms(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const { limit } = context;
-
+  // An overt marked safety warning is inside its measured member; only
+  // independent sentence markers take complete members to the exterior fold.
+  function signedThen(marker: HpsgSign): boolean {
+    const relation = marker.synsem.cont.instructionRelationMarkers?.[0];
+    return !!relation && relation.kind === AdviceRelation.Then && !relation.implicit &&
+      !!starts[marker.span.end]?.some(({ sign }) =>
+        sign?.type === "instruction-sign" && !sign.synsem.valence.instructionWithholding?.length &&
+        completeExplicitProhibition(sign) !== undefined &&
+        starts[sign.span.end]?.some(({ sign: scope }) => scope && !!scopePredicateConstraint(scope)?.localPredicate));
+  }
+  let signed: Set<HpsgSign> | undefined;
   let witnessed = false, withholding = false, pendingPreparationClock = false;
   let windowFollowUps: Set<number> | undefined;
   let activitySources: Map<number, HpsgSign[]> | undefined;
@@ -23925,6 +23939,7 @@ function groundedMeasuredCounselPrograms(context: HpsgClauseContext, starts: Lex
   let kinds: Map<HpsgSign, "effect" | "timed" | "companion"> | undefined;
   for (const row of starts) for (const { sign } of row ?? []) {
     if (!sign) continue;
+    if (context.clinicalCache.explicitPhaseSequence && signedThen(sign)) (signed ??= new Set()).add(sign);
     pendingPreparationClock ||= !!pendingScopedPreparationClock(sign);
     if (procedureSource(sign) && sign.span.end < limit) {
       const all = activitySources ??= new Map();
@@ -23944,17 +23959,18 @@ function groundedMeasuredCounselPrograms(context: HpsgClauseContext, starts: Lex
       witnessed ||= !effect.modality;
     }
   }
-  if (!witnessed && !withholding && !activitySources && !pendingPreparationClock && !windowFollowUps) return;
+  if (!witnessed && !withholding && !activitySources && !pendingPreparationClock && !windowFollowUps && !signed) return;
   const operandsBySign = kinds;
   // A local counsel scope can have the original implicit hard marker
   // without being a separate overt phase. The registered attachment
   // below must still prove its owner and retain every previous scope.
-  const marks = authoredSentenceDelimiters(context, starts, true, false, "implicit");
+  const marks = authoredSentenceDelimiters(context, starts, true, false,
+    signed ? (_, marker) => signed.has(marker) : "implicit");
   if (!marks) return;
   const exterior: HpsgSign[] = [];
   const sources = new Set<HpsgSign>();
   const pairs: { standing: HpsgSign; frame: AdviceFrame; marker: HpsgSign; advice: HpsgSign;
-    start: number; end: number; terminal?: HpsgSign; opening: "marked" | "companion" | "lexical-effect" | "activity" | "guarded-window" | NonNullable<ReturnType<typeof selectedScopedEffect>>;
+    start: number; end: number; terminal?: HpsgSign; opening: "marked" | "companion" | "lexical-effect" | "activity" | "guarded-window" | "signed-then" | NonNullable<ReturnType<typeof selectedScopedCounsel>>;
     tails: { marker: HpsgSign; end: number }[] }[] = [];
   for (let start = 0, at = 0; start < limit;) {
     const internal = marks[at++];
@@ -23963,13 +23979,16 @@ function groundedMeasuredCounselPrograms(context: HpsgClauseContext, starts: Lex
     const adviceEnd = boundary?.span.start ?? limit;
     const lexical = sole(starts[internal.span.end], candidate =>
       candidate.span.end === adviceEnd && !!operandsBySign?.has(candidate));
-    const scopedEffect = lexical ? undefined : selectedScopedEffect(starts, context, internal.span.end, adviceEnd);
-    const ordered = !lexical && !scopedEffect && withholding ?
+    const overt = signed?.has(internal) ?? false;
+    const scoped = lexical ? undefined : selectedScopedCounsel(starts, context, internal.span.end, adviceEnd, overt);
+    if (overt && !scoped) return;
+    const scopedWarning = overt ? scoped?.advice : undefined, scopedEffect = overt ? undefined : scoped;
+    const ordered = !lexical && !scopedWarning && !scopedEffect && withholding ?
       selectedScopedWithholdingSequence(starts, context, internal.span.end, adviceEnd) : undefined;
-    const activity = !lexical && !scopedEffect && !ordered ? localActivity(internal.span.end, adviceEnd) ??
+    const activity = !lexical && !scopedWarning && !scopedEffect && !ordered ? localActivity(internal.span.end, adviceEnd) ??
       (pendingPreparationClock ? closedScopedPreparationClock(context, starts, internal.span.end, adviceEnd) : undefined) : undefined;
     let window: HpsgSign | undefined;
-    if (!lexical && !scopedEffect && !ordered && !activity && windowFollowUps?.has(internal.span.end)) {
+    if (!lexical && !scopedWarning && !scopedEffect && !ordered && !activity && windowFollowUps?.has(internal.span.end)) {
       visitLocalCounsel(starts, context, internal.span.end, adviceEnd, sign => {
         const action = authoredFollowUpWindow(sign), scope = sign.synsem.valence.instructionConditionAntecedents?.[0];
         if (action && scope && sign.synsem.valence.instructionConditionAntecedents?.length === 1 &&
@@ -23977,25 +23996,25 @@ function groundedMeasuredCounselPrograms(context: HpsgClauseContext, starts: Lex
             selectedConditionPredicateSign(scope)) window ??= sign;
       }, () => !!window);
     }
-    const advice = lexical ?? scopedEffect?.advice ?? ordered?.advice ?? activity ?? window;
+    const advice = lexical ?? scopedWarning ?? scopedEffect?.advice ?? ordered?.advice ?? activity ?? window;
     if (!advice) return;
     const method = sole(starts[start], candidate => candidate.type === "method-sign");
     const frame = method?.synsem.valence.instructionActions?.[0];
     const amount = frame && selectedMeasure(starts, start, frame);
     if (!method || !frame || amount && amount.span.end >= internal.span.start ||
-        !amount && !activity && !window) return;
+        !amount && !activity && !window && !scopedWarning) return;
     const owner = selectedActionOrigin(frame);
     let body = amount ? witnessedSentenceAmount(context, method, amount, owner, false) :
       !frame.polarity && !frame.modality && method.synsem.head.method?.headClass === "administration" &&
       !method.synsem.head.method.doseReference && !frame.args.some(a => a.role === AdviceArgumentRole.Amount) ? method : undefined;
-    if (!amount && window && !frame.polarity && !frame.modality) {
+    if (!amount && (window || scopedWarning) && !frame.polarity && !frame.modality) {
       const candidate = witnessedIntroducedSentenceAmount(context, starts, method, owner, internal.span.start);
       if (!candidate) return;
       body = candidate;
     }
-    const standing = body && completeLocalSchedule(context, starts, body, internal.span.start, !!window);
+    const standing = body && completeLocalSchedule(context, starts, body, internal.span.start, !!(window || scopedWarning));
     if (!standing?.synsem.head.schedule || (!standing.synsem.head.dose && !activity)) return;
-    const kind = lexical ? operandsBySign?.get(lexical) : ordered ? "ordered" : activity ? "activity" : window ? "guarded-window" : "effect";
+    const kind = lexical ? operandsBySign?.get(lexical) : scopedWarning ? "signed-then" : ordered ? "ordered" : activity ? "activity" : window ? "guarded-window" : "effect";
     const tails: { marker: HpsgSign; end: number }[] = [];
     while (kind === "effect" && boundary && boundary.span.end < limit &&
         !selectedMeasuredAction(starts, boundary)) {
@@ -24007,7 +24026,7 @@ function groundedMeasuredCounselPrograms(context: HpsgClauseContext, starts: Lex
     pairs.push({ standing, frame, marker: internal, advice, start,
       end: terminal && !tails.length ? limit : adviceEnd, terminal,
       opening: scopedEffect ?? ordered ?? (kind === "effect" ? "lexical-effect" :
-        kind === "activity" || kind === "companion" || kind === "guarded-window" ? kind : "marked"), tails });
+        kind === "activity" || kind === "companion" || kind === "guarded-window" || kind === "signed-then" ? kind : "marked"), tails });
     if (kind === "timed" || kind === "companion") sources.add(advice);
     if (!boundary || terminal) {
       if (at < marks.length) return;
@@ -24029,7 +24048,15 @@ function groundedMeasuredCounselPrograms(context: HpsgClauseContext, starts: Lex
     } else {
       actual = closeGroundedMeasuredAdvice(scoped, pair.standing, pair.frame,
         pair.marker, pair.advice, pair.start, pair.end, pair.tails.length ? undefined : pair.terminal,
-        false, pair.opening === "lexical-effect" || pair.opening === "guarded-window");
+        false, pair.opening === "lexical-effect" || pair.opening === "guarded-window" || pair.opening === "signed-then");
+    }
+    if (pair.opening === "signed-then") {
+      const body = actual?.synsem.cont.utterance?.members[0]?.synsem ?? actual?.synsem;
+      const link = pair.marker.synsem.cont.instructionRelationMarkers?.[0];
+      const actions = body?.valence.instructionActions;
+      if (!link || actions?.length !== 2 ||
+          !body?.cont.instructionRelations?.some(edge => edge.kind === AdviceRelation.Then && !edge.implicit &&
+            edge.sourceRange === link.sourceRange && edge.from.action === actions[0] && edge.to.action === actions[1])) return;
     }
     for (const tail of pair.tails) {
       actual = actual && closeMeasuredCounselTail(scoped, starts, actual, tail.marker, tail.end);
