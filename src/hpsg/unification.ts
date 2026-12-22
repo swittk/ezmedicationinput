@@ -12998,7 +12998,12 @@ function procedureCadenceArgument(
   head: TextRange, endOfProcedure: number, context: HpsgUnificationContext, dependentRepeat = false,
   localNeed?: AdviceArgument
 ): AdviceFrame | undefined {
-  if (!context.sourceText) return frame;
+  // The supplied head is the original receipt of this current Action,
+  // not a transferable range. In a Repeat/Call alternative, Call must
+  // never receive the earlier Repeat's selected cadence.
+  if (!context.sourceText || (prior.valence.instructionActions?.indexOf(frame) ?? -1) < 0 ||
+      (dependentRepeat ? head !== frame.span : !prior.valence.instructionDirectives?.some(d => d.frame === frame && d.head === head)))
+    return frame;
   // The same Time cannot be donated to the dose by first combining
   // the coordinator with the suffix from the preceding procedure.
   const local = (range: TextRange) => head.end <= range.start && range.end <= endOfProcedure &&
