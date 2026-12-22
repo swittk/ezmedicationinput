@@ -279,16 +279,33 @@ describe("procedural instruction graph", () => {
   });
 
   it("preserves opaque text next to understood actions through FHIR", () => {
-    const parsed = parseSig("shake bottle before use and sing a song");
-    const graph = parsed.meta.canonical.clauses[0]?.instructionGraph;
-
-    expect(graph?.actions.map((action) => action.predicate.lemma)).toEqual(["shake"]);
-    expect(graph?.opaqueSpans?.map((span) => span.text)).toEqual(["sing a song"]);
-    expect(realizeInstructionGraph(graph!, "en")).toBe("Shake bottle before use; sing a song");
-    expect(parsed.longText).toContain("Shake bottle before use; sing a song.");
-
-    const restored = fromFhirDosage(parsed.fhir).meta.normalized.instructionGraph;
-    expect(restored?.opaqueSpans?.map((span) => span.text)).toEqual(["sing a song"]);
+    const source = "shake bottle before use and sing a song";
+    const parsed = parsePublicSig(source);
+    const inputs = [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)];
+    for (const original of inputs) {
+      const input = structuredClone(original);
+      const course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      const graphs = members.flatMap(member => member.syntax?.instructionGraph ?? []);
+      const actions = graphs.flatMap(graph => graph.actions);
+      expect(course.instruction).toBe(source);
+      expect(actions.map(action => [action.predicate.lemma, action.polarity ?? "affirm"])).toEqual([["shake", "affirm"]]);
+      expect(actions[0].args).toEqual(expect.arrayContaining([
+        expect.objectContaining({ role: AdviceArgumentRole.Container, conceptId: "bottle" }),
+        expect.objectContaining({ role: AdviceArgumentRole.Activity, relation: AdviceRelation.Before, conceptId: "use" })
+      ]));
+      const opaque = graphs.flatMap(graph => graph.opaqueSpans ?? []);
+      expect(opaque).toHaveLength(1);
+      const { start, end, text } = opaque[0];
+      expect(source.slice(start, end)).toBe(text);
+      expect(text).toMatch(/^(?:and )?sing a song$/);
+      const preview = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(preview).toContain("Shake bottle before use");
+      expect(preview).toContain("sing a song");
+      expect(members.every(member => !member.amounts?.length)).toBe(true);
+      expect(nextDueDoses(input, { from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z",
+        timeZone: "UTC", limit: 2 })).toEqual([]);
+    }
   });
 
   it.each([
