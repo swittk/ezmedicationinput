@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { FhirPeriodUnit, calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
+import { AdviceArgumentRole, FhirPeriodUnit, calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, nextDueDosesDetailed, parseSig, toFhirR5Dosages, type ParseOptions } from "../src";
 
 function views(result: ReturnType<typeof parseSig>) {
   return [result.meta.canonical.course!, result.fhir, result.fhirNext, toFhirR5Dosages(result.fhir, result.course)];
@@ -115,5 +115,37 @@ it.each([
     expect(rows.flatMap(row => row.amounts ?? [])).toMatchObject([{ quantity: { value: 5, unit: "mL" } }]);
     expect(nextDueDoses(input, { ...week, limit: expected.length })).toEqual(expected);
     expect(calculateTotalUnits({ ...week, dosage: input, durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: 35 * times, unit: "mL", quantityKind: "scheduled" });
+  }
+});
+
+const device: ParseOptions = { instructionConceptMap: {
+  "Luma device": { code: "luma-device", role: AdviceArgumentRole.Object, display: "Luma device" }
+} };
+
+it.each([
+  ["the inhaler", "334980009", undefined],
+  ["Luma device", "luma-device", device]
+] as const)("keeps the original product inside the cadenced Activity: %s", (product, code, options) => {
+  const text = `Rinse mouth with water twice daily after using ${product} and take 5 mL once daily.`;
+  const parsed = parseSig(text, options);
+  const r6 = structuredClone(parsed.fhirNext);
+  for (const input of [structuredClone(parsed.meta.canonical.course!), structuredClone(parsed.fhir), r6,
+    structuredClone(toFhirR5Dosages(r6))]) {
+    const rows = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+    const actions = rows.flatMap(row => row.syntax?.instructionGraph?.actions ?? []);
+    const rinses = actions.filter(action => action.predicate.lemma === "rinse_mouth");
+    expect(rinses).toMatchObject([{ args: [
+      { role: "substance", relation: "with", normalized: "water" },
+      { role: "time", normalized: "BID" },
+      { role: "activity", relation: "after", text: `using ${product}` }
+    ] }]);
+    const activity = rinses[0].args[2];
+    expect(activity.components?.find(component => component.role === "qualifier"))
+      .toMatchObject({ coding: { code } });
+    const due = nextDueDosesDetailed(input, { ...week, limit: 7 });
+    expect(due.map(dose => [dose.time.slice(11, 16), dose.administration.amounts?.[0]?.quantity?.value]))
+      .toEqual(Array.from({ length: 7 }, () => ["08:00", 5]));
+    expect(calculateTotalUnits({ ...week, dosage: input, durationUnit: FhirPeriodUnit.Day }))
+      .toMatchObject({ totalUnits: 35, unit: "mL", quantityKind: "scheduled" });
   }
 });

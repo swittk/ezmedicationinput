@@ -3109,6 +3109,8 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
   }
   if (counted && signs.some(sign => countedSituationArgument(sign.synsem.valence.instructionCondition?.predicate)))
     (context.clinicalCache.countedAdviceLeads ??= new Set()).add(start);
+  if (signs.some(sign => sign.synsem.valence.instructionCondition?.predicate))
+    context.clinicalCache.authoredPredicateCandidate = true;
   cache.set(start, signs);
   return signs;
 }

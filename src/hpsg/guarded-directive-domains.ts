@@ -47,7 +47,7 @@ import { avoidanceObject, nominalRepeatTarget, unmeasuredCleansingCadenceOwner, 
 import { resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { argumentEventTiming, frameActionDefinition, terminalDirectionalClock } from "../instruction-graph-ownership";
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
-import { unownedQuantifiedDirectionalEvent, alternateNegativeMealNominal, eventComplementCandidatesAt, eventConstituentLexicalRule, lexicalEventComplement, type HpsgEventSelection } from "./event-constituents";
+import { unownedQuantifiedDirectionalEvent, alternateNegativeMealNominal, eventComplementCandidatesAt, eventConstituentLexicalRule, lexicalEventComplement, selectedActivityProductNominal, type HpsgEventSelection } from "./event-constituents";
 import { eventExpressionPartsAt, eventOffsetQuantityAt, licensesTrailingEventOffset, mealRelationFromToken, relatedEventTimingExpression } from "./event-lexicon";
 import { MEAL_TIMING_BY_RELATION, terminalClockStop, parseClockToken, coordinationConnectorKind, EVENT_OFFSET_UNRESOLVED_CONNECTORS, normalizeTokenLower, pairedDoseSiteMarker, sequenceConnectorEnd } from "./lexical-classes";
 import { closesCoordinatedIndication, measuredRepeatEventContinuation, pendingRepeatIndication, prnNominalOwnsOpaqueRange, prnNominalOwnsUnresolvedToken, prnAt, MEDICATION_PURPOSE_RULE } from "./rules/prn-rules";
@@ -4746,6 +4746,11 @@ function localProcedureActivity(sign: HpsgSign, context?: HpsgClauseContext): Sc
         schedule?.activityTiming?.length !== 1 || schedule.activityTiming[0].relation !== role.relation ||
         schedule.activityTiming[0].offsetMax !== role.quantity.minutes)) return;
     if (noun.temporalActivity && noun.argument?.role === AdviceArgumentRole.Activity) continue;
+    // The Product equation certifies the complete local Activity. It does
+    // not certify the receiving scope of an adjoining choice or predicate.
+    const next = context?.tokens[sign.span.end];
+    if (selectedActivityProductNominal(noun) && context && !context.clinicalCache.authoredPredicateCandidate &&
+        event.coordination !== "disjunction" && (!next || coordinationConnectorKind(normalizeTokenLower(next)) !== "disjunction")) continue;
     // The Event production can select an entire unmeasured Action as its
     // Activity nominal, not only a lexical nonfinite or registered noun.
     const inner = noun.actionSynsem, directive = inner?.valence.instructionDirectives?.[0];

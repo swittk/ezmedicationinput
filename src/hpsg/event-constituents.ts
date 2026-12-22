@@ -1586,6 +1586,13 @@ export function needsLeftEventGovernor(value: HpsgEventSyntax | undefined): bool
     !acceptsNominal(asComplements(value)![0], value.nominal);
 }
 
+// Only the original noun/product equation certifies this compound.
+const completedActivityProducts = new WeakSet<AdviceArgument>();
+
+export function selectedActivityProductNominal(nominal: HpsgEventNominal): boolean {
+  return nominal.kind === "activity" && !!nominal.argument && completedActivityProducts.has(nominal.argument);
+}
+
 /** The actual noun and complement daughters retain one complete Activity.
  * Their codes describe constituents, never an invented code for the whole. */
 function completedActivityNominal(context: HpsgClauseContext, nominal: HpsgEventNominal,
@@ -2417,6 +2424,7 @@ function combineEventNonHeadNominal(
         r.kind === "nominal" && r.nominal.argument &&
         (r.nominal.argument.role === AdviceArgumentRole.Object || r.nominal.argument.role === AdviceArgumentRole.Theme)) {
       const nominal = completedActivityNominal(context, l.nominal, right.span.end, r.nominal.argument);
+      completedActivityProducts.add(nominal.argument!);
       return eventMother(context, left, "event-nominal-phrase", { kind: "nominal", nominal });
     }
     // A selected activity keeps its own material complement. The temporal
