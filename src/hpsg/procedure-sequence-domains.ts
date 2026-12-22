@@ -188,7 +188,6 @@ interface PrecededProcedure {
   end: number;
   origin: AdviceFrame;
   before: HpsgSign;
-  prefix: HpsgSign;
 }
 
 /** A sequence marker may select the next procedural Method. That signed
@@ -220,27 +219,30 @@ function markedSupportRecipient(starts: Inventory, combineAdjacent: ProcedurePar
   return combineAdjacent(marked, boundary);
 }
 
-/** A specific procedural Method followed by an unqualified support Method
- * can take the latter's sole counted cadence. Complete each intervening
- * action at its own source, using the same HPSG productions as the agenda. */
+/** A physical Duration remains with its own procedure. If a bare support
+ * Method follows, its counted cadence can attach to the entire sequence. */
 export function scheduledProcedureRoot(context: HpsgClauseContext, starts: Inventory,
-  adjacent: HpsgPhraseRule<HpsgClauseContext>): HpsgSign | undefined {
+  adjacent: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>): HpsgSign | undefined {
   if (!starts[0]?.some(({ sign }) => sign?.type === "method-sign" && sign.synsem.head.method?.procedureHead)) return;
-  const actions = prepareInstructionCandidates(context).actions, last = actions[actions.length - 1];
-  if (actions.length < 2 || last.frame.args.length || last.frame.modality || last.frame.polarity || last.dose) return;
-  const { tokens, limit } = context, selected: AdviceFrame[] = [];
+  const { actions, hasDurationNominal } = prepareInstructionCandidates(context);
+  if (!hasDurationNominal) return;
+  const last = actions[actions.length - 1];
+  if (actions.length < 2 || last.frame.modality || last.frame.polarity || last.dose) return;
+  const { tokens } = context, selected: AdviceFrame[] = [];
+  const terminal = sole(starts[context.limit - 1], terminalDelimiter);
+  const limit = terminal?.span.start ?? context.limit;
   let onset = limit;
   while (onset && tokens[onset - 1].sourceEnd > last.frame.span.end) onset--;
-  if (!onset || onset === limit || tokens[onset - 1].sourceEnd !== last.frame.span.end) return;
+  if (!onset || tokens[onset - 1].sourceEnd !== last.frame.span.end) return;
   let cadence: HpsgSign | undefined;
-  for (const { sign } of starts[onset] ?? []) {
+  if (onset < limit) for (const { sign } of starts[onset] ?? []) {
     const s = sign?.synsem.head.schedule;
     if (sign?.type !== "schedule-sign" || sign.span.end !== limit || !s?.frequency || !s.period) continue;
     if (cadence || !s.sourceRanges?.length || Object.keys(s).some(k => s[k as keyof typeof s] !== undefined &&
       k !== "frequency" && k !== "period" && k !== "periodUnit" && k !== "sourceRanges" && k !== "timingCode")) return;
     cadence = sign;
   }
-  if (!cadence) return;
+  if (onset < limit && (!cadence || last.frame.args.length)) return;
   for (let i = onset; i < limit; i++) for (const { sign } of starts[i] ?? []) {
     if (!sign) continue;
     const { head, valence, cont } = sign.synsem;
@@ -248,24 +250,18 @@ export function scheduledProcedureRoot(context: HpsgClauseContext, starts: Inven
         cont.guard || cont.coordinationMarker || valence.instructionActions?.length || cont.eventSelections?.length) return;
   }
   const combineAdjacent = orderedRightOperands(adjacent, context, "ordinal").combine;
-  let start = 0, root: HpsgSign | undefined, prefix: HpsgSign | undefined;
+  const members: HpsgSign[] = [];
+  let start = 0;
   let previous: PrecededProcedure | undefined;
   for (const action of actions) {
-    const preceding = root;
     let before: HpsgSign | undefined;
-    const frame = action.frame, first = !root, support = action === last;
+    const frame = action.frame, first = !members.length, support = action === last ? cadence : undefined;
     if (frame.force !== AdviceForce.Sequence || frame.polarity || frame.modality || action.dose ||
         !support && (!action.definition?.procedural || !frame.args.length)) return;
     if (tokens[start]?.sourceStart !== frame.span.start) {
       const marker = programLink(starts[start]);
-      if (!marker || !root || tokens[marker.span.end]?.sourceStart !== frame.span.start) return;
+      if (!marker || first || tokens[marker.span.end]?.sourceStart !== frame.span.start) return;
       before = marker;
-      const marked = combineAdjacent(root, marker);
-      if (!marked && support && previous) {
-        root = markedSupportRecipient(starts, combineAdjacent, previous, marker);
-        prefix = previous.prefix;
-      } else root = marked;
-      if (!root) return;
       start = marker.span.end;
     }
     let end = start + 1;
@@ -301,21 +297,40 @@ export function scheduledProcedureRoot(context: HpsgClauseContext, starts: Inven
     const local = step.synsem.valence.instructionActions;
     if (local?.length !== 1 || step.span.end !== end || selectedActionOrigin(local[0]) !== selectedActionOrigin(frame)) return;
     selected.push(local[0]);
-    if (action === actions[actions.length - 2] && before && preceding)
-      previous = { start, end, origin: selectedActionOrigin(frame), before, prefix: preceding };
-    root = root ? combineAdjacent(root, step) : step;
-    if (!root) return;
+    // The terminal closes the last local procedure unless there is an
+    // independent cadence to close at the utterance level.
+    if (terminal && !cadence && action === last) {
+      step = combineAdjacent(step, terminal);
+      if (!step) return;
+    }
+    if (support) {
+      // Resolve the support boundary against its actual left neighbor.
+      // A following counted cadence belongs to the closed program, never
+      // to an elapsed argument on an earlier procedure.
+      const tail = members.pop();
+      if (!tail) return;
+      const recipient = !before ? tail : previous
+        ? markedSupportRecipient(starts, combineAdjacent, previous, before)
+        : combineAdjacent(tail, before);
+      const supported = recipient && combineAdjacent(recipient, step);
+      step = supported && combineAdjacent(supported, support);
+    } else if (before) {
+      if (action === actions[actions.length - 2])
+        previous = { start, end, origin: selectedActionOrigin(frame), before };
+      step = combineAdjacent(before, step);
+    }
+    if (!step) return;
+    members.push(step);
     start = end;
   }
-  if (!root || start !== onset) return;
-  let final = combineAdjacent(root, cadence);
-  if (final && prefix) final = combineAdjacent(prefix, final);
+  if (start !== onset) return;
+  const final = joinIndependentOperands(members, (left, _, right) => combineAdjacent(left, right));
   const s = final?.synsem, frames = s?.valence.instructionActions;
   if (!final || !s?.head.method || s.cont.utterance || s.head.dose || frames?.length !== selected.length ||
-      !selectedActionOwnsMethod(selected[0], s.head.method) || !equalStructuredValues(s.head.schedule, cadence.synsem.head.schedule) ||
+      !selectedActionOwnsMethod(selected[0], s.head.method) || !equalStructuredValues(s.head.schedule, cadence?.synsem.head.schedule) ||
       frames.some((f, i) => selectedActionOrigin(f) !== selectedActionOrigin(selected[i]) ||
         !equalStructuredValues(f.args, selected[i].args)) || !selectedDirectiveClosure(final).closed) return;
-  return final;
+  return terminal && cadence ? orderedRightOperands(utterance, context, "port").combine(final, terminal) : final;
 }
 
 /** Explicitly empty nonlocal projection and absence expose no dependency. */
@@ -666,6 +681,8 @@ export function procedureSequenceDomains(context: HpsgClauseContext, starts: Inv
   adjacent: HpsgPhraseRule<HpsgClauseContext>, utterance?: HpsgPhraseRule<HpsgClauseContext>, native = false) {
   const { tokens, limit } = context, steps: Step[] = [];
   if (native && utterance) {
+    const duration = scheduledProcedureRoot(context, starts, adjacent, utterance);
+    if (duration) return duration;
     const technique = selectedMeasuredRinseTechnique(context, starts, adjacent, utterance);
     if (technique) return technique;
   }
