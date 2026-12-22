@@ -10132,6 +10132,26 @@ describe("owned standalone relative administration points", () => {
     }
   });
 
+  it("keeps a recurring application distinct from removal without inventing a patch quantity", () => {
+    const parsed = parsePublicSig("Apply patch every morning then remove after 12 hours.");
+    for (const dosage of [fresh(parsed.meta.canonical.course!), fresh(parsed.fhir), fresh(parsed.fhirNext),
+      fresh(toFhirR5Dosages(parsed.fhirNext))]) {
+      const members = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+      const original = members.find(member => member.method?.coding?.some(coding => coding.code === "738991002"));
+      expect(original?.schedule?.recurrence?.anchors).toEqual([EventTiming.Morning]);
+      expect(members.flatMap(member => member.amounts ?? [])).toEqual([]);
+      expect(members.flatMap(member => member.syntax?.instructionGraph?.actions ?? [])).toContainEqual(expect.objectContaining({
+        predicate: expect.objectContaining({ lemma: "remove" }),
+        args: expect.arrayContaining([expect.objectContaining({ role: "duration", relation: "after",
+          quantity: { value: 12, unit: "h" } })])
+      }));
+      expect(nextDueDoses(dosage, { ...query, limit: 2, eventClock: { MORN: "08:00" } }))
+        .toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+      expect(() => calculateTotalUnits({ ...query, dosage, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toThrow(expect.objectContaining({ code: "missing-dose" }));
+    }
+  });
+
   it.each([
     "Use 1 spray in nose and blow nose gently after 5 minutes",
     "Remove patch after 12 hours and replace with new patch"

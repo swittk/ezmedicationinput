@@ -39,13 +39,13 @@ import { procedureMethodInputConstraint, composeProcedureMethodConstraint, pendi
   type ProcedureMethodInputConstraint, type ProcedureAtomConstraint } from "./procedure-method-domains";
 import { independentActionTechnique, composeIndependentActionTechnique, type IndependentActionTechnique } from "./administration-technique";
 import { EventTiming, AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceArgument, type AdviceFrame, type BodySiteSpatialRelation, type FhirCoding, type ParseOptions, type RouteCode, type TextRange } from "../types";
-import { selectedBareMethodTime, matchesBareMethodTime, directPreparationNominal, directAvoidanceNominal, selectedBoundedAvoidanceNominal, selectedMaterialEvent, measuredWithAccompanimentDose, mealCounselAction, standaloneWarningArguments, closedProcedureTimeFrame, selectedLexicalActionDefinition, nominalContainsSelectedAmount, selectedActionDoseArgument, ownsProcedureIndication, selectedArgumentHeads, selectedMaterialAdvice, selectedLocatedMaterialProcedure, inheritedOrderedEvents, selectedActionOccurrences, selectedActionOwnsMethod, unannotatedCoordinatedArgument, lexicalMethodAmountOwner, selectedActionAttachment, selectedActionLocalDuration, selectedEventBindingClosed, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, selectsCompleteSite, typedMeasuredSiteArgument, measuredSiteManner, type ExplicitProcedureNominalRoute } from "./action-binding";
+import { selectedBareMethodTime, matchesBareMethodTime, directPreparationNominal, directAvoidanceNominal, selectedBoundedAvoidanceNominal, selectedMaterialEvent, measuredWithAccompanimentDose, mealCounselAction, standaloneWarningArguments, closedProcedureTimeFrame, selectedLexicalActionDefinition, nominalContainsSelectedAmount, selectedActionDoseArgument, ownsProcedureIndication, selectedArgumentHeads, selectedMaterialAdvice, selectedLocatedMaterialProcedure, inheritedOrderedEvents, selectedActionOccurrences, selectedActionOwnsMethod, selectedElapsedManipulation, unannotatedCoordinatedArgument, lexicalMethodAmountOwner, selectedActionAttachment, selectedActionLocalDuration, selectedEventBindingClosed, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, selectsCompleteSite, typedMeasuredSiteArgument, measuredSiteManner, type ExplicitProcedureNominalRoute } from "./action-binding";
 
 
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction, selectedOpaqueActionEnd, selectedSignedActionContinuations } from "./action-directives";
 import { avoidanceObject, nominalRepeatTarget, unmeasuredCleansingCadenceOwner, elapsedManipulationCadenceOwner, administrationMeasure, localAdministrationMeasureDelimiter, unboundAdministrationFlow, groundedProcedureSite, elapsedSiteProcedure, independentNominalDirective, standaloneProcedureCount, procedureDurationRange, procedureRecurrence, selectedActionElapsedComplement, selectedIndexedProcedureDuration, signedEventTime, governedCalendarArguments, measuredPendingWindow, incompleteWithholdingWindow, selectedWithholdingOccurrence, selectsHoldCalendar, selectedSignedNominalCalendar, selectedNegativeNecessityCalendar, commandRole, BoundaryRole, selectedProcedureEventCadenceOwner, directionalCareCadenceArgument, durationProcedure, selectedDirectiveClosure, unheadedAdviceAction, scopedModalAdvice, permissiveSafetyAdvice, selectedAdviceCadenceSource, localUnboundAdviceCadence, mergeCoordinationMarker, type NativeUnificationSource } from "./unification";
 import { resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
-import { argumentEventTiming, frameActionDefinition, terminalDirectionalClock } from "../instruction-graph-ownership";
+import { argumentEventTiming, codingEquivalent, frameActionDefinition, terminalDirectionalClock } from "../instruction-graph-ownership";
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
 import { unownedQuantifiedDirectionalEvent, alternateNegativeMealNominal, eventComplementCandidatesAt, eventConstituentLexicalRule, lexicalEventComplement, selectedActivityProductNominal, type HpsgEventSelection } from "./event-constituents";
 import { eventExpressionPartsAt, eventOffsetQuantityAt, licensesTrailingEventOffset, mealRelationFromToken, relatedEventTimingExpression } from "./event-lexicon";
@@ -110,6 +110,43 @@ function selectedMethodMealEvent(context: HpsgClauseContext | undefined, sign: H
     if (matchesBareMethodTime(port, actual)) return true;
   }
   return false;
+}
+
+/** Keep the original bare Method's recurring Time as a positive port
+ * even when the same Method can receive a future prepared Amount. */
+function selectedRecurringMethodEvent(context: HpsgClauseContext | undefined, sign: HpsgSign,
+  argument: AdviceArgument, allowed: readonly EventTiming[] | undefined): string | undefined {
+  if (!context || sign.span.start || !sign.synsem.head.method?.applicationVerb ||
+      context.clinicalCache.authoredPredicateCandidate || argument.relation) return;
+  const port = selectedBareMethodTime(sign), timing = argumentEventTiming(argument);
+  if (!port || port.argument !== argument || !timing || !allowed || allowed.indexOf(timing) < 0) return;
+  const last = exactSourceTokenIndex(context.tokens, "ends", port.range.end);
+  if (last < sign.span.end) return;
+  // The original outer sequence must be closed before this incomplete
+  // Method receives its Time. An alternative or unrelated later regimen
+  // cannot be validated by the local recurring position.
+  const next = context.tokens[last + 1], terminal = afterSentenceBoundary(context, context.limit)
+    ? context.limit - 1 : context.limit;
+  const start = next && isSentenceBoundaryChar(context.state.input, next.sourceStart) ? last + 2 :
+    context.clinicalCache.afterOvertSequence?.has(last + 2) ? last + 2 : undefined;
+  if (start === undefined || start >= terminal) return;
+  const source = context.tokens[start].sourceStart;
+  const destination = context.tokens[terminal - 1].sourceEnd;
+  if (!framesStartingAt(context, source).some(frame => frame.span.start === source &&
+      frame.span.end === destination && selectedElapsedManipulation(frame))) return;
+  for (const candidate of eventComplementCandidatesAt(context, sign.span.end, undefined, last + 1)) {
+    const event = candidate.synsem.cont.eventSelections?.[0], daughter = event?.daughters[0];
+    const selected = event?.timing?.arguments[0], schedule = event?.timing?.schedule;
+    if (event?.kind !== "complement" || event.representation !== "schedule" || event.owner || event.condition ||
+        event.administration || event.coordination || event.daughters.length !== 1 ||
+        !daughter?.recurring || daughter.relation || daughter.quantity || daughter.unresolved ||
+        daughter.nominal.kind !== "event" || daughter.nominal.event?.timing !== timing ||
+        event.timing!.arguments.length !== 1 || schedule?.when?.length !== 1 || schedule.when[0] !== timing ||
+        event.source.end !== port.range.end || selected?.role !== AdviceArgumentRole.Time ||
+        selected.span?.start !== port.range.start || selected.span.end !== port.range.end ||
+        selected.conceptId !== argument.conceptId || !codingEquivalent(selected.coding, argument.coding)) continue;
+    return selectedEventTimeIdentity(event);
+  }
 }
 
 /** An independently closed Method cannot also supply the still-open
@@ -4128,14 +4165,16 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
           argumentEventTiming(pending);
         const selectedDayPart = dayPart && hold.target.when && hold.target.when.indexOf(dayPart) >= 0 &&
           !pendingMethodPredicate(context, endOfTime);
-        if (!clock && !selectedDayPart && !unresolvedWindow && (!hold.target.when?.length ||
+        const recurring = !selectedDayPart && pending.span && !receivesAuthoredNeed
+          ? selectedRecurringMethodEvent(context, sign, pending, hold.target.when) : undefined;
+        if (!clock && !selectedDayPart && !recurring && !unresolvedWindow && (!hold.target.when?.length ||
             !(pending.relation === AdviceRelation.Before || pending.relation === AdviceRelation.After
               ? hasAuthoredEventMeasure(context, sign.span.end, pending) ||
                 hasSelectedEventNominal(context, sign.span.end, pending, hold.target.when, receivesAuthoredNeed)
               : hold.target.when.length === 1 && hold.target.when[0] === EventTiming.Meal &&
                 selectedMethodMealEvent(context, sign, pending, receivesAuthoredNeed)))) return;
         if (endOfTime !== undefined && method.headClass === "administration" && !head.schedule && !unresolvedWindow) {
-          const identity = timeArgumentIdentity(action.args, pendingIndex);
+          const identity = recurring ?? timeArgumentIdentity(action.args, pendingIndex);
           if (identity) selectedMethodTime = { identity, end: endOfTime };
         }
       }
