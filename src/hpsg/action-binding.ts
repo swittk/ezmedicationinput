@@ -2216,6 +2216,14 @@ export function selectRefiningActionTime(
   const result = actions.slice(); result[position] = selected; return result;
 }
 
+/** A local preparation result does not itself administer or measure
+ * the product. The next actual treatment still selects the recipient. */
+export function selectedResultativePreparation(action: AdviceFrame): boolean {
+  return action.predicate.semanticClass === "apply" && action.force === AdviceForce.Sequence &&
+    action.polarity !== AdvicePolarity.Negate && !action.modality && !!action.args.length &&
+    action.args.every(argument => argument.role === AdviceArgumentRole.Result && !argument.quantity);
+}
+
 /** The intervening unmeasured process retains its own anatomical argument.
  * Borrowing the preparation Amount requires a separate treatment target. */
 export function selectedReciprocalPreparation(
@@ -2298,6 +2306,45 @@ export function selectedSpatialApplication(site: HpsgSynsem["valence"]["site"], 
   return offset > head.end - nominal.start &&
     !arg.text.slice(head.end - nominal.start, offset).trim() &&
     arg.text.slice(offset, range.end - nominal.start) === inner.sourceText;
+}
+
+/** An adjacent, complete anatomical daughter can finish an already
+ * positioned application. It contributes the actual Site, not a new dose
+ * or an argument of the selected Time. */
+export function selectPostposedApplicationSite(left: HpsgConditionInput, right: HpsgConditionInput,
+  value: HpsgSynsem, sourceText: HpsgUnificationContext["sourceText"]): HpsgSynsem {
+  const method = left.synsem.head.method, original = left.synsem.valence.instructionActions?.[0];
+  const schedule = left.synsem.head.schedule, site = right.synsem.valence.site;
+  const selected = value.valence.site, owner = value.valence.instructionActions?.[0];
+  if (!sourceText || !method?.applicationVerb || !schedule || !original || !owner || !selected ||
+      method.headClass !== "administration" || value.head.method !== method ||
+      left.synsem.valence.site || left.synsem.valence.instructionActions?.length !== 1 ||
+      left.synsem.cont.guard || left.synsem.cont.condition || left.synsem.cont.utterance || left.synsem.valence.prn ||
+      left.synsem.cont.coordinationMarker || left.synsem.cont.instructionRelationMarkers?.length ||
+      left.synsem.valence.instructionConditionAntecedents?.length ||
+      value.valence.instructionActions?.length !== 1 || original.polarity || original.modality ||
+      original.force !== AdviceForce.Sequence || !selectedActionOwnsMethod(original, method) ||
+      !selectedActionDescendsFrom(owner, original) || selected.actionOwner ||
+      right.synsem.head.dose || right.synsem.head.method || right.synsem.head.schedule ||
+      !site?.range || !site.locativeGovernor && !site.treatmentLocus || !site.coding?.code && !site.treatmentLocus ||
+      site.destination || site.locationOnly || site.coordination || site.spatialRelation || site.restrictions?.length ||
+      site.actionOwner || site.administrationOwner || site.lookupRequest?.isProbe ||
+      !(original.args.every(argument => argument.role === AdviceArgumentRole.Amount || argument.role === AdviceArgumentRole.Time))) return value;
+  const before = conditionInputToken(left.tokens, left.tokens.length - 1)!;
+  const first = conditionInputToken(right.tokens, 0)!, last = conditionInputToken(right.tokens, right.tokens.length - 1)!;
+  const nominal = site.nominalRange ?? site.range;
+  if (left.span.end !== right.span.start || nominal.start < first.sourceStart || nominal.end !== last.sourceEnd ||
+      !schedule.sourceRanges?.some(range => range.end === before.sourceEnd) ||
+      !equalStructuredValues(selected.range, site.range) ||
+      !equalStructuredValues(selected.coding, site.coding) || right.synsem.valence.instructionActions?.length ||
+      original.span.end > nominal.end || owner.args.some(argument =>
+        !argument.span || argument.span.end > first.sourceStart)) return value;
+  const argument: AdviceArgument = { role: AdviceArgumentRole.Site, text: sourceText(nominal.start, nominal.end),
+    normalized: site.text, span: nominal, relation: site.locativeGovernor,
+    coding: site.coding, codings: site.coding ? [site.coding] : undefined, i18n: site.i18n };
+  const frame = selectLocalActionAdjuncts(owner, [argument], nominal.end, sourceText, undefined);
+  return publishSelectedAdministrationAction({ ...value, valence: { ...value.valence,
+    site: { ...selected, actionOwner: frame, attachmentClass: "administration" } } }, method, frame, [frame]);
 }
 
 /** A provisional Site may include the following modifier. Only a complete
@@ -2658,10 +2705,8 @@ export function preparationUseDaughters(
     (action === local || action === application || action.predicate.semanticClass === "prepare" ||
       // An intervening resultative process can still govern the prepared
       // amount. Its result provides no independent application recipient.
-      method?.applicationVerb && action.predicate.semanticClass === "apply" &&
-        action.force === AdviceForce.Sequence && action.args.length > 0 &&
-        (action.args.every(argument => argument.role === "result" && !argument.quantity) ||
-          selectedReciprocalPreparation(action, use, locus)) ||
+      method?.applicationVerb &&
+        (selectedResultativePreparation(action) || selectedReciprocalPreparation(action, use, locus)) ||
       method?.supportVerb === true &&
       (action.predicate.semanticClass === "apply" || action.predicate.semanticClass === "cleanse") &&
       action.force !== AdviceForce.Warning && action.force !== AdviceForce.Caution) &&

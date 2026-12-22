@@ -4277,6 +4277,21 @@ function standaloneSiteProcedure(context: HpsgClauseContext, starts: LexicalBoun
   return root;
 }
 
+/** Complete the selected application in its authored order. A
+ * renderer may place the same Site after Time instead of before it. */
+function completeLocatedApplication(context: HpsgClauseContext, starts: LexicalBoundaries, method: HpsgSign, end: number) {
+  const source = method.synsem.valence.instructionActions?.[0];
+  if (!source || !method.synsem.head.method?.applicationVerb || source.polarity || source.modality) return;
+  const amount = source.args.find(argument => argument.role === AdviceArgumentRole.Amount);
+  const base = amount ? witnessedFiniteAdministrationAmount(context, starts, method, selectedActionOrigin(source), end) : method;
+  const local = base && completeLocalSchedule(context, starts, base, end, true, undefined, true);
+  const owner = local?.synsem.valence.site?.actionOwner;
+  if (local?.span.end === end && local.synsem.head.schedule && owner &&
+      selectedActionDescendsFrom(owner, source) && !local.synsem.cont.utterance &&
+      !local.synsem.nonlocal?.scopeRequirements?.length && selectedDirectiveClosure(local).closed &&
+      (amount ? local.synsem.head.dose?.actionBinding?.argument === amount : !local.synsem.head.dose)) return local;
+}
+
 function selectedFinalSiteCadence(context: HpsgClauseContext, starts: LexicalBoundaries,
   marker: HpsgSign, end: number) {
   if (marker !== alignedSequenceLink(starts, marker.span.start) ||
@@ -37108,7 +37123,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       const application = preparedApplicationProduct(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE,
         (start, end) => measuredConsequent(context, starts, start, UNIFY_ADJACENT, UTTERANCE_RULE, end),
         (marker, end) => selectedFinalSiteCadence(context, starts, marker, end),
-        (start, end) => closedLocalProcedurePrefix(context, starts, start, end, true));
+        (start, end) => closedLocalProcedurePrefix(context, starts, start, end, true),
+        (method, end) => completeLocatedApplication(context, starts, method, end));
       if (application) return application;
       const localOffset = groundedProcedureOffsetChoice(context, starts);
       if (localOffset) return localOffset;

@@ -24,7 +24,7 @@ import { completeClosedNativeProduct, joinIndependentOperands, joinLinkedOperand
 import { equalSynsemMeaning } from "./native-relation-admission";
 import { equalStructuredValues } from "../stable-structure";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, type AdviceFrame } from "../types";
-import { selectedMeasuredComplement, selectedTimeAction, selectActionArguments, publishSelectedActionOccurrences, unannotatedCoordinatedArgument, directIngestionObject, intrinsicActionDirective, selectedActionOwnsMethod, selectedPreparedUseImmediateArgument, selectedReciprocalPreparation, selectedSiteOwnerView, selectedLexicalActionDefinition, ownsProcedureSite } from "./action-binding";
+import { selectedMeasuredComplement, selectedTimeAction, selectActionArguments, publishSelectedActionOccurrences, unannotatedCoordinatedArgument, directIngestionObject, intrinsicActionDirective, selectedActionOwnsMethod, selectedPreparedUseImmediateArgument, selectedReciprocalPreparation, selectedResultativePreparation, selectedSiteOwnerView, selectedLexicalActionDefinition, ownsProcedureSite } from "./action-binding";
 import { prepareInstructionCandidates } from "./procedural-context";
 import { procedureRecurrence, selectedDirectiveClosure, selectsHoldCalendar, selectedBareWithholdingTime } from "./unification";
 import { exactSourceTokenIndex } from "./source-ranges";
@@ -3281,8 +3281,9 @@ export function preparedApplicationProduct(context: HpsgClauseContext, starts: I
   adjacent: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>,
   measuredAt: (start: number, end: number) => { end: number; assemble(): HpsgSign | undefined } | undefined,
   cadencedAt?: (marker: HpsgSign, end: number) => HpsgSign | undefined,
-  closedSiteAt?: (start: number, end: number) => HpsgSign | undefined) {
-  return explicitlyLocatedPreparedApplication(context, starts, adjacent, utterance, measuredAt, cadencedAt) ??
+  closedSiteAt?: (start: number, end: number) => HpsgSign | undefined,
+  locatedAt?: (method: HpsgSign, end: number) => HpsgSign | undefined) {
+  return explicitlyLocatedPreparedApplication(context, starts, adjacent, utterance, measuredAt, cadencedAt, 0, locatedAt) ??
     preparedSignedProcedure(context, starts, adjacent, utterance) ??
     preparedTreatmentLocusProduct(context, starts, adjacent, utterance) ??
     (closedSiteAt && preparedCleansingAlternative(context, starts, adjacent, utterance, closedSiteAt));
@@ -3460,7 +3461,8 @@ function ownsLocatedPreparationRoute(context: HpsgClauseContext, starts: Invento
 export function explicitlyLocatedPreparedApplication(context: HpsgClauseContext, starts: Inventory,
   adjacent: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>,
   measuredAt: (start: number, end: number) => { end: number; assemble(): HpsgSign | undefined } | undefined,
-  cadencedAt?: (marker: HpsgSign, end: number) => HpsgSign | undefined, leading = 0) {
+  cadencedAt?: (marker: HpsgSign, end: number) => HpsgSign | undefined, leading = 0,
+  locatedAt?: (method: HpsgSign, end: number) => HpsgSign | undefined) {
   const closing = sole(starts[context.limit - 1], terminalDelimiter);
   let stop = closing?.span.start ?? context.limit;
   const step = (at: number) => sole(starts[at], sign => {
@@ -3544,19 +3546,30 @@ export function explicitlyLocatedPreparedApplication(context: HpsgClauseContext,
   const measured = ownAmount && measuredAt(start, stop);
   const site = ownAmount ? undefined : sole(starts[method.span.end], sign => !!sign.synsem.valence.site?.range);
   const useHead = site ? plan.combine(method, site) : undefined;
+  let locatedUse: HpsgSign | undefined;
+  const completeLocatedUse = () => locatedUse = locatedAt?.(method, stop);
+  const completeUse = !useHead && measured?.end !== stop ? completeLocatedUse() : undefined;
   // A new standing Event list can consume the preparation through
   // an actual coded destination on the same treatment route, not an
   // opaque receptacle that might be disposal. Keep the already licensed
   // explicit alternatives on their own original selection.
-  const jointTransfer = ownsLocatedPreparationRoute(context, starts, preparation, original, useHead?.synsem.valence.site);
+  const jointTransfer = ownsLocatedPreparationRoute(context, starts, preparation, original, useHead?.synsem.valence.site ?? completeUse?.synsem.valence.site);
   if (reference && !jointTransfer) return;
   const preparedDose = preparation.synsem.head.dose!;
   if (timed && !jointTransfer) return;
   function locusOf(use: HpsgSign) {
     const locus = selectedSiteOwnerView(use.synsem.valence);
     if (!locus.site || !locus.tail || !locus.ownerAtTail || selectedActionOrigin(locus.tail) !== consumer) return;
+    const amount = use.synsem.head.dose;
+    const ownMeasured = !!ownAmount && amount?.actionBinding?.argument === ownAmount;
+    // The newly complete local order must not admit a prepared dose
+    // through a different or opaque destination.
+    const canTransfer = use === locatedUse
+      ? ownsLocatedPreparationRoute(context, starts, preparation!, original, locus.site) : jointTransfer;
+    if (use === locatedUse && !ownMeasured && !canTransfer) return;
     for (const { action } of support)
-      if (!selectedReciprocalPreparation(action, locus.tail, locus.site, use.synsem.head.dose)) return;
+      if (!selectedReciprocalPreparation(action, locus.tail, locus.site, amount) &&
+          !((canTransfer || ownMeasured) && selectedResultativePreparation(action))) return;
     return locus.site;
   }
   function bindUse(use: HpsgSign, precedent: HpsgSign, edge: HpsgSign) {
@@ -3625,7 +3638,8 @@ export function explicitlyLocatedPreparedApplication(context: HpsgClauseContext,
   const use = signedPositions ?? (measured?.end === stop ? measured.assemble() :
     useHead ? calendar ? plan.combine(useHead, calendar.phrase) :
       selectedPreparedApplicationEvents(context, starts, useHead, consumer, stop, adjacent, plan, jointTransfer) ??
-        appendPreparedQualifiers(context, plan, starts, useHead, stop, times, undefined) : undefined);
+        appendPreparedQualifiers(context, plan, starts, useHead, stop, times, undefined) ??
+          completeLocatedUse() : completeUse);
   if (!use || use.span.end !== stop || use.synsem.cont.utterance ||
       calendar && !ownsPreparedTiming(calendar.phrase, use.synsem)) return;
   const useEvidence = use, useMeaning = useEvidence.synsem;
