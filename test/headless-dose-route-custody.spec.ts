@@ -55,4 +55,33 @@ describe("The selected route belongs to its own presentation", () => {
       expect(rows.map(row => row.amounts?.[0]?.quantity?.value)).toEqual([1, 2]);
     }
   });
+
+  it.each([
+    ["en", "Inject 1 unit subcutaneously at 08:00. 2 tablets daily.", "cadence"],
+    ["th", "ฉีดใต้ผิวหนัง 1 ยูนิต เวลา 08:00. 2 เม็ด วันละครั้ง.", "cadence"],
+    ["en", "Instill 1 drop in the left eye at 08:00. 2 tablets at bedtime.", "bedtime"],
+    ["th", "หยอดตาซ้าย 1 หยด เวลา 08:00. 2 เม็ด ก่อนนอน.", "bedtime"],
+    ["en", "Inject 1 unit subcutaneously at 08:00. 2 tablets.", "bare"],
+    ["th", "ฉีดใต้ผิวหนัง 1 ยูนิต เวลา 08:00. 2 เม็ด.", "bare"],
+    ["en", "Inject 1 unit subcutaneously at 08:00. 2 tablets for 7 days.", "course"],
+    ["th", "ฉีดใต้ผิวหนัง 1 ยูนิต เวลา 08:00. 2 เม็ด เป็นเวลา 7 วัน.", "course"]
+  ])("does not make a different authored presentation inherit a route without a Clock (%s %s)", (locale, text, kind) => {
+    for (const wire of views(text, locale)) {
+      const [prior, recipient] = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+      expect(prior.route?.coding?.[0]?.code).toBe(kind === "bedtime" ? "54485002" : "34206005");
+      expect(prior.schedule?.recurrence?.clocks).toEqual(["08:00:00"]);
+      expect(recipient.amounts?.[0]?.quantity).toMatchObject({ value: 2, unit: "tab" });
+      expect(recipient.route).toBeUndefined();
+      expect(recipient.method).toBeUndefined();
+      const timing = recipient.schedule?.recurrence;
+      expect(timing?.clocks).toBeUndefined();
+      if (kind === "bedtime") expect(timing?.anchors).toEqual(["HS"]);
+      if (kind === "cadence") expect(timing).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      if (kind === "course") {
+        expect(timing?.courseLength?.value).toBe(7);
+        expect(timing?.courseLength?.code ?? timing?.courseLength?.unit).toMatch(/^(d|days?)$/);
+      }
+      if (kind === "bare") expect(recipient.schedule).toBeUndefined();
+    }
+  });
 });

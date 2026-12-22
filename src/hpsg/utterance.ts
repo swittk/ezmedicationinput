@@ -6703,8 +6703,9 @@ function selectInheritedHeadAtAdjunction(
     valence: donatedSite ? { ...synsem.valence, site: undefined } : synsem.valence };
 }
 /** Separate measured recipients cannot borrow an incompatible dosage
- * presentation. An implicit comma or hard independent link can use
- * the original marker and the right operand's authored Amount and Clock. */
+ * presentation. With an original implicit or independent marker, the
+ * later operand's distinct authored Amount is already enough to disprove
+ * donation. A Clock, cadence or course cannot supply that ownership. */
 function incompatibleRecipientPresentation(
   prior: HpsgSynsem["head"]["dose"], next: HpsgSynsem["head"]["dose"],
   separateRecipient: boolean, target: HpsgUtteranceMember, link: NonNullable<HpsgUtterance["pending"]>
@@ -6717,17 +6718,13 @@ function incompatibleRecipientPresentation(
       prior.defaulted || prior.unresolvedAmount || next.defaulted || next.unresolvedAmount ||
       next.actionBinding || next.attachmentClass === "procedure" ||
       getDoseUnitKind(next.unit) !== "counted_presentation") return false;
-  const source = memberSigns.get(target), {head, valence} = target.synsem;
-  if (!source || head.method || !head.schedule?.timeOfDay?.length || head.schedule.unresolvedClock ||
-      head.schedule.timingReference || valence.instructionReferences?.length ||
-      valence.temporal?.doseRanges?.length !== 1 || valence.temporal.clocks?.length !== 1) return false;
-  const [amount] = valence.temporal.doseRanges, [clock] = valence.temporal.clocks;
-  const extent = sourceRange(source);
-  return link.sourceRange.end <= amount.start && amount.start === extent.start &&
-    amount.end <= clock.sourceRange.start && clock.sourceRange.end <= extent.end &&
-    clock.selectedScope === "administration" && !clock.relation &&
-    clock.values.length === 1 && head.schedule.timeOfDay.length === 1 &&
-    clock.values[0] === head.schedule.timeOfDay[0];
+  const source = memberSigns.get(target), { head, valence } = target.synsem;
+  const ranges = valence.temporal?.doseRanges;
+  if (!source || head.method || head.dose !== next || source.synsem.head.dose !== next ||
+      valence.instructionActions?.length || valence.instructionReferences?.length ||
+      ranges?.length !== 1 || source.synsem.valence.temporal?.doseRanges?.[0] !== ranges[0]) return false;
+  const [amount] = ranges, extent = sourceRange(source);
+  return link.sourceRange.end <= amount.start && amount.start === extent.start && amount.end <= extent.end;
 }
 
 function inheritHead(
