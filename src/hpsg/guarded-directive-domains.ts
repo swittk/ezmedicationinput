@@ -37,7 +37,7 @@ import { procedureMethodInputConstraint, composeProcedureMethodConstraint, pendi
   type ProcedureMethodInputConstraint, type ProcedureAtomConstraint } from "./procedure-method-domains";
 import { independentActionTechnique, composeIndependentActionTechnique, type IndependentActionTechnique } from "./administration-technique";
 import { EventTiming, AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceArgument, type AdviceFrame, type BodySiteSpatialRelation, type FhirCoding, type ParseOptions, type RouteCode, type TextRange } from "../types";
-import { directPreparationNominal, directAvoidanceNominal, selectedBoundedAvoidanceNominal, selectedMaterialEvent, measuredWithAccompanimentDose, mealCounselAction, standaloneWarningArguments, closedProcedureTimeFrame, selectedLexicalActionDefinition, nominalContainsSelectedAmount, selectedActionDoseArgument, ownsProcedureIndication, selectedArgumentHeads, selectedMaterialAdvice, selectedLocatedMaterialProcedure, inheritedOrderedEvents, selectedActionOccurrences, selectedActionOwnsMethod, lexicalMethodAmountOwner, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, selectsCompleteSite, typedMeasuredSiteArgument, type ExplicitProcedureNominalRoute } from "./action-binding";
+import { selectedBareMethodTime, matchesBareMethodTime, directPreparationNominal, directAvoidanceNominal, selectedBoundedAvoidanceNominal, selectedMaterialEvent, measuredWithAccompanimentDose, mealCounselAction, standaloneWarningArguments, closedProcedureTimeFrame, selectedLexicalActionDefinition, nominalContainsSelectedAmount, selectedActionDoseArgument, ownsProcedureIndication, selectedArgumentHeads, selectedMaterialAdvice, selectedLocatedMaterialProcedure, inheritedOrderedEvents, selectedActionOccurrences, selectedActionOwnsMethod, lexicalMethodAmountOwner, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, selectsCompleteSite, typedMeasuredSiteArgument, type ExplicitProcedureNominalRoute } from "./action-binding";
 
 
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction, selectedOpaqueActionEnd, selectedSignedActionContinuations } from "./action-directives";
@@ -85,13 +85,29 @@ function hasSelectedEventNominal(context: HpsgClauseContext | undefined, boundar
   const token = context?.tokens[boundary], first = context?.tokens[boundary + 1];
   if (!context || !token || !first || !range || argument.quantity || argument.conceptId ||
       argument.authoredPhrase || target?.length !== 1 || first.sourceStart !== range.start ||
-      (relation !== AdviceRelation.Before && relation !== AdviceRelation.After &&
-        (relation !== AdviceRelation.With || target[0] !== EventTiming.Meal)) ||
+      (relation !== AdviceRelation.Before && relation !== AdviceRelation.After) ||
       mealRelationFromToken(normalizeTokenLower(token)) !== relation) return false;
   const { parts, members } = eventExpressionPartsAt(context, boundary + 1);
   const event = relatedEventTimingExpression(parts, relation);
   return !!event && event.timing === target[0] && members[event.length - 1]?.sourceEnd === range.end &&
     (receivesAuthoredNeed || !pendingMethodPredicate(context, range.end));
+}
+
+/** Read the actual registered Event at the selected Method's own
+ * boundary. A headed Object, signed recipient, or material does not
+ * itself become a Meal recipient in the compact read. */
+function selectedMethodMealEvent(context: HpsgClauseContext | undefined, sign: HpsgSign,
+  argument: AdviceArgument, receivesAuthoredNeed: boolean): boolean {
+  if (!context || argument.relation !== AdviceRelation.With) return false;
+  const port = selectedBareMethodTime(sign);
+  if (!port || port.argument !== argument ||
+      !receivesAuthoredNeed && pendingMethodPredicate(context, port.range.end)) return false;
+  const last = exactSourceTokenIndex(context.tokens, "ends", port.range.end);
+  if (last < sign.span.end) return false;
+  for (const actual of eventComplementCandidatesAt(context, sign.span.end, undefined, last + 1)) {
+    if (matchesBareMethodTime(port, actual)) return true;
+  }
+  return false;
 }
 
 /** An independently closed Method cannot also supply the still-open
@@ -4027,12 +4043,8 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
             !(pending.relation === AdviceRelation.Before || pending.relation === AdviceRelation.After
               ? hasAuthoredEventMeasure(context, sign.span.end, pending) ||
                 hasSelectedEventNominal(context, sign.span.end, pending, hold.target.when, receivesAuthoredNeed)
-              // Only the bare Method selects the Meal directly. A Method
-              // that has taken an Object still owes that original reference
-              // to its provider; a local Meal cannot discharge it.
-              : pending.relation === AdviceRelation.With && sign.type === "method-sign" &&
-                action.args.length === 1 && action.args[0] === pending &&
-                hasSelectedEventNominal(context, sign.span.end, pending, hold.target.when, receivesAuthoredNeed)))) return;
+              : hold.target.when.length === 1 && hold.target.when[0] === EventTiming.Meal &&
+                selectedMethodMealEvent(context, sign, pending, receivesAuthoredNeed)))) return;
         if (endOfTime !== undefined && method.headClass === "administration" && !head.schedule && !unresolvedWindow) {
           const identity = timeArgumentIdentity(action.args, pendingIndex);
           if (identity) selectedMethodTime = { identity, end: endOfTime };

@@ -723,6 +723,81 @@ export function selectedActionOwnsMethod(frame: AdviceFrame, method: HpsgMethodF
   return originOwnsMethod(selectedActionOrigin(frame), method);
 }
 
+/** The bare Method's original Action selects one local Time beyond its
+ * current lexical extent. An already selected nominal, prepared reference or
+ * separate Amount is not discharged by a coincidentally adjacent Time. */
+export function selectedBareMethodTime(sign: HpsgSign) {
+  const { head, valence } = sign.synsem;
+  const actions = valence.instructionActions, method = head.method;
+  const owner = actions?.length === 1 ? actions[0] : undefined;
+  const argument = owner?.args.length === 1 ? owner.args[0] : undefined;
+  const from = sign.tokens[0]?.sourceStart, end = sign.tokens[sign.tokens.length - 1]?.sourceEnd;
+  if (sign.type !== "method-sign" || !method?.sourceRange || method.headClass !== "administration" ||
+      method.doseReference || head.dose || head.schedule || sign.selectedNominalDaughter ||
+      !owner || owner.polarity || owner.modality || owner.force !== AdviceForce.Sequence ||
+      !selectedActionOwnsMethod(owner, method) || from === undefined || end === undefined ||
+      method.sourceRange.start !== from || method.sourceRange.end !== end ||
+      argument?.role !== AdviceArgumentRole.Time || !argument.span || argument.quantity ||
+      argument.span.start < end || argument.span.end !== owner.span.end) return;
+  return { owner, argument, range: argument.span, after: end };
+}
+
+/** Carry the complete selected original Event daughter before a consumer
+ * decides which Method argument it can discharge. A Time and a Substance
+ * may use the same surface governor; their original daughters stay distinct. */
+export function directUnownedEventDaughter(sign: HpsgSign) {
+  const events = sign.synsem.cont.eventSelections, event = events?.length === 1 ? events[0] : undefined;
+  if (sign.type !== "event-complement-phrase" || !event || event.kind !== "complement" ||
+      event.owner || event.coordination || event.daughters.length !== 1 ||
+      event.start !== sign.span.start || event.end !== sign.span.end ||
+      event.source.start !== sign.tokens[0]?.sourceStart || event.source.end !== sign.tokens[sign.tokens.length - 1]?.sourceEnd ||
+      sign.consumedTokenIndices.length !== sign.span.end - sign.span.start) return;
+  return { event, daughter: event.daughters[0] };
+}
+
+/** The selected registered meal Event, not a similarly worded Material.
+ * This is a single unbound Time daughter; conditioned and quantified Events
+ * retain their own ordinary attachments. */
+export function selectedUnboundMealTime(sign: HpsgSign): AdviceArgument | undefined {
+  const selected = directUnownedEventDaughter(sign);
+  if (!selected) return;
+  const { event, daughter } = selected;
+  if (event.condition || event.initialActivity || event.immediateBase ||
+      event.administration || event.representation !== "schedule") return;
+  const timing = event.timing, anchors = timing?.anchors;
+  const arg = timing?.arguments.length === 1 ? timing.arguments[0] : undefined;
+  if (!daughter.quantity && !daughter.cadence && !daughter.recurring && !daughter.unresolved && !daughter.immediateSource &&
+      arg?.span && !arg.quantity && arg.role === AdviceArgumentRole.Time &&
+      arg.relation === daughter.relation && arg.normalized === EventTiming.Meal &&
+      daughter.nominal.event?.timing === EventTiming.Meal &&
+      (daughter.relation === AdviceRelation.With || daughter.relation === AdviceRelation.Before ||
+        daughter.relation === AdviceRelation.After) &&
+      anchors?.length === 1 && anchors[0].relation === daughter.relation && anchors[0].nominalEvent === EventTiming.Meal &&
+      sign.synsem.head.schedule?.when?.length === 1 && sign.synsem.head.schedule.when[0] === anchors[0].event) return arg;
+}
+
+/** Match the retained source argument, not merely a schedule value. These
+ * daughters are the original registered Meal Event or absolute Clock. */
+export function matchesBareMethodTime(port: NonNullable<ReturnType<typeof selectedBareMethodTime>>, right: HpsgSign): boolean {
+  const { argument: expected, range, after } = port;
+  const start = right.tokens[0]?.sourceStart, end = right.tokens[right.tokens.length - 1]?.sourceEnd;
+  if (start === undefined || start < after || range.start < start || range.end !== end ||
+      right.synsem.cont.coordinationMarker || right.synsem.valence.instructionCondition ||
+      right.consumedTokenIndices.length !== right.span.end - right.span.start) return false;
+  const meal = selectedUnboundMealTime(right);
+  if (meal) return meal.role === expected.role && meal.relation === expected.relation &&
+    meal.normalized === expected.normalized && meal.span!.start === range.start && meal.span!.end === range.end;
+  const schedule = right.synsem.head.schedule, clocks = right.synsem.valence.temporal?.clocks;
+  const clock = clocks?.length === 1 ? clocks[0] : undefined;
+  if (right.type !== "schedule-sign" || !clock || clock.owner || clock.relation ||
+      expected.relation !== AdviceRelation.On || clock.values.length !== 1 || schedule?.timeOfDay?.length !== 1 ||
+      expected.normalized !== clock.values[0] || schedule.timeOfDay[0] !== clock.values[0] ||
+      clock.sourceRange.start !== start || clock.sourceRange.end !== end) return false;
+  const actual = clock.arguments?.length === 1 ? clock.arguments[0] : undefined;
+  return actual?.role === expected.role && actual.relation === expected.relation &&
+    actual.normalized === expected.normalized && actual.span?.start === range.start && actual.span.end === range.end;
+}
+
 /** An explicitly declared primary Method can wait for its own Amount
  * even if its registered Action concept is in the broader procedure class. */
 export function lexicalMethodAmountOwner(sign: HpsgSign, method: HpsgMethodFeature,
