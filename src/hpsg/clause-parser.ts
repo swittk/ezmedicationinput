@@ -21406,6 +21406,90 @@ function offerProcedureWithAuthoredTail(context: HpsgClauseContext, starts: Lexi
   if (root && (operands.length === 1 || preservesIndependentScalarMembers(context, root, operands, marks))) offer(root);
 }
 
+/** A conjunction of two authored preparation Actions can already be
+ * closed when the later undosed Method selects a local Immediate. The
+ * immediate lexeme must be consumed by that actual instruction reading;
+ * its schedule reading does not enter the preparation or the warning. */
+function localPreparationDisposition(context: HpsgClauseContext, starts: LexicalBoundaries,
+  start: number, end: number) {
+  const standalone = (sign: HpsgSign, force: AdviceForce) => {
+    const { head, valence, cont, nonlocal } = sign.synsem;
+    const action = valence.instructionActions?.[0];
+    return !head.dose && !head.schedule && !head.method && !head.route && !valence.prn && !valence.instructionCondition &&
+      !valence.instructionWithholding?.length && !cont.utterance && !cont.guard && !cont.clinicalAdjunct &&
+      !nonlocal?.scopeRequirements?.length && !sign.warnings?.length && valence.instructionActions?.length === 1 &&
+      action?.force === force && !action.modality && selectedDirectiveClosure(sign).closed &&
+      action.span.start === sign.tokens[0].sourceStart && action.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
+      sign.consumedTokenIndices.length === sign.span.end - sign.span.start ? action : undefined;
+  };
+  const first = sole(starts[start], sign => {
+    const a = standalone(sign, AdviceForce.Sequence), arg = a?.args[0];
+    return sign.type === "instruction-sign" && a?.predicate.semanticClass === "manipulate" && !a.polarity &&
+      a.args.length === 1 && arg?.role === AdviceArgumentRole.Object && !arg.relation &&
+      !arg.quantity && arg.span?.end === a.span.end;
+  });
+  const and = first && sole(starts[first.span.end], sign => sign.type === "connector-sign" &&
+    sign.synsem.cont.coordinationMarker?.coordination === "conjunction" && !sign.synsem.cont.coordinationMarker.implicit);
+  if (!first || !and) return;
+  const mix = sole(starts[and.span.end], sign => {
+    const a = standalone(sign, AdviceForce.Sequence), selection = sign.synsem.cont.eventSelections?.[0], arg = a?.args[0];
+    return !!a && a.predicate.semanticClass === "prepare" && !a.polarity && a.args.length === 1 &&
+      !!arg && (arg.role === AdviceArgumentRole.Material || arg.role === AdviceArgumentRole.Substance) &&
+      !arg.quantity && arg.relation === AdviceRelation.With && arg.span?.end === a.span.end &&
+      sign.synsem.cont.eventSelections?.length === 1 && selection?.representation === "instruction" &&
+      selection.owner === a && selection.daughters.length === 1 && selection.daughters[0].relation === AdviceRelation.With &&
+      selection.arguments?.length === 1 && equalStructuredValues(selection.arguments[0], arg);
+  });
+  const marker = mix && sole(starts[mix.span.end], implicitCoordinationDelimiter);
+  if (!mix || !marker) return;
+  const partial = joinMarkedProcedure(context, first, and, mix);
+  if (!partial || partial.synsem.valence.instructionActions?.length !== 2) return;
+  for (const { sign } of starts[marker.span.end] ?? []) {
+    const frame = sign?.synsem.valence.instructionActions?.[0], arg = frame?.args[0];
+    if (!sign || sign.type !== "instruction-sign" || !frame || frame.force !== AdviceForce.Sequence || frame.polarity ||
+        frame.modality || frame.args.length !== 1 || !arg || sign.synsem.head.method || sign.synsem.head.dose ||
+        !frameActionDefinition(frame, context.options)?.primaryAdministrationHead) continue;
+    const timing = sole(starts[sign.span.end], candidate => {
+      const lexical = selectedImmediateAlias(candidate);
+      return !!lexical && arg.role === AdviceArgumentRole.Time && equalStructuredValues(lexical.span, arg.span) &&
+        lexical.conceptId === arg.conceptId && lexical.normalized === arg.normalized;
+    });
+    const local = timing && registeredNativeDaughter(UNIFY_ADJACENT, context, sign, timing);
+    const disposition = local && standalone(local, AdviceForce.Sequence);
+    if (!local || !disposition || selectedActionOrigin(disposition) !== selectedActionOrigin(frame) ||
+        !equalStructuredValues(disposition.args, frame.args)) continue;
+    const next = sole(starts[local.span.end], implicitCoordinationDelimiter);
+    const warning = next && sole(starts[next.span.end], candidate => candidate.span.end === end &&
+      !!completeExplicitProhibition(candidate) && !!standalone(candidate, AdviceForce.Warning));
+    const positive = warning && joinMarkedProcedure(context, partial, marker, local);
+    const complete = positive && next && warning && joinMarkedProcedure(context, positive, next, warning);
+    const owners = complete?.synsem.valence.instructionActions;
+    if (!complete || complete.span.end !== end || complete.consumedTokenIndices.length !== end - start ||
+        complete.synsem.head.dose || complete.synsem.head.schedule || complete.synsem.cont.utterance ||
+        complete.warnings?.length || !selectedDirectiveClosure(complete).closed || owners?.length !== 4 ||
+        ![first, mix, local, warning].every((leaf, i) => {
+          const own = leaf!.synsem.valence.instructionActions![0], observed = owners[i];
+          return selectedActionOrigin(observed) === selectedActionOrigin(own) && observed.polarity === own.polarity &&
+            equalStructuredValues(observed.args, own.args);
+        })) continue;
+    return complete;
+  }
+}
+
+/** Stay within one complete original program. A hard exterior link
+ * requires its own registered receiver; an admitted local leaf does not
+ * prove two programs can share this undosed coordination sign. */
+function closedPreparationDisposition(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  if (!starts[0]?.some(({ sign }) => sign?.synsem.valence.instructionActions?.[0]?.predicate.semanticClass === "manipulate")) return;
+  const { limit } = context;
+  const terminal = sole(starts[limit - 1], sign => sign.span.end === limit && terminalDelimiter(sign));
+  const complete = localPreparationDisposition(context, starts, 0, terminal?.span.start ?? limit);
+  if (!complete || !terminal) return complete;
+  const closed = registeredNativeDaughter(UTTERANCE_RULE, context, complete, terminal);
+  return closed?.consumedTokenIndices.length === limit && !closed.synsem.head.dose && !closed.synsem.head.schedule &&
+    equalStructuredValues(closed.synsem.valence.instructionActions, complete.synsem.valence.instructionActions) ? closed : undefined;
+}
+
 /** A closed procedure can link to another closed directive even when neither
  * supplies a medication. Offer the original marked procedure sequence; its
  * other syntax and any competing attachments remain ordinary chart readings. */
@@ -26972,6 +27056,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       offerProcedureWithAuthoredTail(context, starts, offer);
       const retained = retainedProcedureSequence(context, starts);
       if (retained) return retained;
+      const disposition = closedPreparationDisposition(context, starts);
+      if (disposition) offer(disposition);
       offerClosedProcedureSequence(context, starts, offer);
       const scopedProcedures = offerScopedTimedSequence(context, starts, offer);
       if (scopedProcedures) return scopedProcedures;
