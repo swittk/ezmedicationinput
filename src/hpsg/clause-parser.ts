@@ -37517,8 +37517,13 @@ function closedActionCoordinationMembership(context: HpsgClauseContext, starts: 
     for (const { sign } of starts[i] ?? []) {
       if (!sign || !graph.suffix[sign.span.end]) continue;
       const { valence: v, head: h, cont: c, nonlocal } = sign.synsem;
-      const isLocalDurationAlias = origin !== 0 && selectedDurationAlias(sign);
-      if (isLocalDurationAlias) selectedDurations.push(sign);
+      const isLocalDurationAlias = (origin !== 0 || signedList) && selectedDurationAlias(sign);
+      if (isLocalDurationAlias) {
+        // A local measured Duration is a competing schedule reading until
+        // its exact Action argument witnesses ownership. Do not seal it.
+        if (!origin) continuationOnly = true;
+        selectedDurations.push(sign);
+      }
       const localImmediate = signedList && selectedImmediateAlias(sign);
       if (localImmediate) {
         // Keep the independent schedule reading live. Signed continuation
@@ -37684,6 +37689,44 @@ function independentlyObservedActionRegion(context: HpsgClauseContext, starts: L
     sign?.synsem.valence.instructionDirectives?.some(d =>
       d.explicit && !d.dependent && d.frame.polarity === AdvicePolarity.Negate));
   const signedStart = signedHeadAt(0);
+  function localMembership(origin: number, end: number, boundary = end) {
+    const opaque = new Map<HpsgSign, number>();
+    for (let i = origin; i < boundary; i++) for (const { sign } of starts[i] ?? []) {
+      if (!sign || boundary !== end && sign.span.end > boundary) continue;
+      const start = workflowTextStart(context, sign);
+      if (start !== undefined) opaque.set(sign, start);
+    }
+    const graph = lexicalCoordinationCuts(starts, boundary, opaque, origin, true);
+    const member = graph && closedActionCoordinationMembership(context, starts, graph, origin, true, boundary);
+    if (!member?.polarity || !graph || !coversWorkflowText(context, member, opaque, graph.prefix) ||
+        member.directiveBody || member.scope) return;
+    return member;
+  }
+  function postfixMembership(origin: number, end: number) {
+    // A selected trailing predicate receives the whole original warning.
+    // Certify the prefix without flattening the predicate into its final
+    // Action or imposing a cut on any exterior scope alternatives.
+    let qualifierStart: number | undefined;
+    for (let from = origin + 1; from < end; from++) for (const { sign } of starts[from] ?? []) {
+      if (!sign || sign.span.end !== end) continue;
+      const predicate = sign.synsem.valence.instructionCondition;
+      if (!predicate?.predicate || predicate.alternative ||
+          predicate.relation !== AdviceRelation.If && predicate.relation !== AdviceRelation.Unless ||
+          !scopePredicateConstraint(sign)?.localPredicate) continue;
+      if (qualifierStart !== undefined && qualifierStart !== from) return;
+      qualifierStart = from;
+    }
+    if (qualifierStart === undefined) return;
+    const prefix = localMembership(origin, end, qualifierStart);
+    if (!prefix || (prefix.opaqueEnd?.sourceRange.end ??
+        prefix.members[prefix.members.length - 1]?.span.end) !== context.tokens[qualifierStart - 1].sourceEnd) return;
+    prefix.continuationOnly = true;
+    return prefix;
+  }
+  if (signedStart) {
+    const prefix = postfixMembership(0, limit);
+    if (prefix) return prefix;
+  }
   for (let at = 1; at < limit; at++) {
     const link = soleSequenceLink(starts[at]);
     if (!link?.synsem.cont.instructionRelationMarkers?.[0]?.implicit || link.span.end > limit) continue;
@@ -37707,40 +37750,8 @@ function independentlyObservedActionRegion(context: HpsgClauseContext, starts: L
       if (sign && sign.span.end > after) return;
     if (exterior !== after) for (let i = origin; i < exterior; i++) for (const { sign } of starts[i] ?? [])
       if (sign && sign.span.end > exterior) return;
-    function localMembership(boundary: number) {
-      const opaque = new Map<HpsgSign, number>();
-      for (let i = origin; i < boundary; i++) for (const { sign } of starts[i] ?? []) {
-        if (!sign || boundary !== end && sign.span.end > boundary) continue;
-        const start = workflowTextStart(context, sign);
-        if (start !== undefined) opaque.set(sign, start);
-      }
-      const graph = lexicalCoordinationCuts(starts, boundary, opaque, origin, true);
-      const member = graph && closedActionCoordinationMembership(context, starts, graph, origin, true, boundary);
-      if (!member?.polarity || !graph || !coversWorkflowText(context, member, opaque, graph.prefix) ||
-          member.directiveBody || member.scope) return;
-      return member;
-    }
-    let membership = localMembership(end);
-    if (!membership) {
-      // A selected trailing predicate receives the complete warning.
-      // Certify its opaque signed prefix without treating that predicate
-      // as part of the final Action or closing any exterior alternative.
-      let qualifierStart: number | undefined;
-      for (let from = origin + 1; from < end; from++) for (const { sign } of starts[from] ?? []) {
-        if (!sign || sign.span.end !== end) continue;
-        const predicate = sign.synsem.valence.instructionCondition;
-        if (!predicate?.predicate || predicate.alternative ||
-            predicate.relation !== AdviceRelation.If && predicate.relation !== AdviceRelation.Unless ||
-            !scopePredicateConstraint(sign)?.localPredicate) continue;
-        if (qualifierStart !== undefined && qualifierStart !== from) return;
-        qualifierStart = from;
-      }
-      if (qualifierStart === undefined) return;
-      const prefix = localMembership(qualifierStart);
-      if (prefix?.opaqueEnd?.sourceRange.end !== context.tokens[qualifierStart - 1].sourceEnd) return;
-      membership = prefix;
-      membership.continuationOnly = true;
-    }
+    const membership = localMembership(origin, end) ?? postfixMembership(origin, end);
+    if (!membership) return;
     // The region only proves internal continuation. The actual query
     // still selects its exterior attachment and the predicate recipient.
     if (end !== limit) membership.continuationOnly = true;

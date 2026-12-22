@@ -7818,6 +7818,34 @@ describe("selected warning conditions and terminal condition adverbs", () => {
     expect(JSON.stringify(parsed)).toBe(saved);
   });
 
+  it.each([
+    { source: "Do not eat, drink, or lie down for 30 minutes", duration: true, condition: false },
+    { source: "Do not eat, drink, or lie down unless instructed otherwise", duration: false, condition: true },
+    { source: "Do not eat, drink or lie down for 30 minutes unless instructed otherwise", duration: true, condition: true },
+  ])("retains the actual shared signed list without creating an administration: $source", ({ source, duration, condition }) => {
+    const parsed = parseBatch(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input);
+      expect(course.instruction).toBe(source);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members.flatMap(member => member.amounts ?? [])).toHaveLength(0);
+      const graph = members.find(member => member.syntax?.instructionGraph?.actions?.length)?.syntax?.instructionGraph!;
+      expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["eat-food", "drink", "lie-down"]);
+      for (const action of graph.actions) {
+        expect(action.polarity).toBe(AdvicePolarity.Negate);
+        if (duration) expect(action.args).toContainEqual(expect.objectContaining({
+          role: AdviceArgumentRole.Duration, quantity: { value: 30, unit: "min" }
+        }));
+        if (condition) expect(graph.relations).toContainEqual(expect.objectContaining({
+          kind: "unless", toActionIndex: graph.actions.indexOf(action), text: "unless instructed otherwise"
+        }));
+      }
+      expect(nextDueDoses(input, { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+        timeZone: "UTC", limit: 2 })).toEqual([]);
+    }
+  });
+
   it("keeps an explicit daughter directive's condition local", () => {
     const source = "Take 1 tablet daily; do not eat or do not drink for 30 minutes unless instructed otherwise";
     const parsed = parseBatch(source);
