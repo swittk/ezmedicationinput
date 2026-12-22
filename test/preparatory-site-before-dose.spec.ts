@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import {
-  calculateTotalUnits, FhirPeriodUnit, getInstructionActionLocaleAdapter, importCanonicalCourse,
+  calculateTotalUnits, FhirPeriodUnit, formatSig, getInstructionActionLocaleAdapter, importCanonicalCourse,
   nextDueDoses, parseSig, registerInstructionActionLocaleAdapter, toFhirR5Dosages
 } from "../src";
 
@@ -12,21 +12,35 @@ it.each([
   ["ล้างมือ; หยอดตาซ้าย 1 หยด ทุกเช้า", "left eye", "มือ", 7, 1]
 ] as const)("keeps each handwashing step on its own action before the selected dose: %s", (source, eye, hands, count, dose) => {
   const parsed = parseSig(source);
-  const query = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC" };
-  for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
-    JSON.parse(JSON.stringify(parsed.fhirNext))]) {
-    const stages = importCanonicalCourse(input).stages;
-    const members = stages[0].administrations.slice();
-    for (let i = 1; i < stages.length; i++) members.push(...stages[i].administrations);
-    expect(members).toHaveLength(1);
-    const member = members[0];
+  const query = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z",
+    timeZone: "UTC", eventClock: { MORN: "08:00", HS: "22:00" } };
+  const r6 = structuredClone(parsed.fhirNext);
+  for (const input of [structuredClone(parsed.meta.canonical.course!), structuredClone(parsed.fhir),
+    r6, structuredClone(toFhirR5Dosages(r6))]) {
+    const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+    const measured = members.filter(member => member.amounts?.length);
+    expect(measured).toHaveLength(1);
+    const member = measured[0];
     expect(member.method?.text).toBe("Instill");
     expect(member.target?.text).toBe(eye);
     expect(member.route?.text).toBe("ophthalmic");
     expect(member.amounts?.[0].quantity).toMatchObject({ value: dose, unit: "drop" });
     expect(member.schedule?.recurrence?.anchors).toEqual(count !== 7 ? ["MORN", "HS"] : ["MORN"]);
-    const actions = member.syntax?.instructionGraph?.actions ?? [];
-    expect(actions[0]).toMatchObject({ predicate: { lemma: "wash" }, args: [{ role: "site", text: hands }] });
+    const actions = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
+    expect(actions.map(action => action.predicate.lemma)).toEqual(
+      count === 7 ? ["wash"] : count === 56 ? ["wash", "dry", "remove"] : ["wash", "dry"]
+    );
+    expect(actions[0]).toMatchObject({
+      predicate: { lemma: "wash" },
+      args: [{ role: "site", text: hands, coding: { code: "85562004" } }]
+    });
+    for (const action of actions) {
+      expect(source.slice(action.span.start, action.span.end)).toBe(action.sourceText);
+      expect(action.args.some(arg => arg.role === "amount")).toBe(false);
+    }
+    const preview = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+    expect(preview.search(/\bwash\b/iu)).toBe(0);
+    expect(preview.search(/\binstill\b/iu)).toBeGreaterThan(0);
     if (count !== 7) expect(actions[1]).toMatchObject({
       predicate: { lemma: "dry" }, args: [{ role: "manner", text: "thoroughly" }]
     });
@@ -34,7 +48,10 @@ it.each([
       predicate: { lemma: "remove" }, args: [{ role: "object", text: "contact lenses" }]
     });
     if (count === 10) expect(member.schedule?.recurrence?.courseLength?.value).toBe(5);
-    expect(nextDueDoses(input, { ...query, limit: 2 })).toHaveLength(2);
+    if (source.endsWith("for 7 days")) expect(member.schedule?.recurrence?.courseLength?.value).toBe(7);
+    expect(nextDueDoses(input, { ...query, limit: 2 })).toEqual([
+      "2027-01-04T08:00:00+00:00", count === 7 ? "2027-01-05T08:00:00+00:00" : "2027-01-04T22:00:00+00:00"
+    ]);
     expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(count);
   }
 });
