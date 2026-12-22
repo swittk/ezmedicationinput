@@ -17816,6 +17816,53 @@ function offerSelectedMeasuredAddition(context: HpsgClauseContext, starts: Lexic
   }
 }
 
+/** A lexical Action may span the next Amount without selecting it. The real
+ * OR follows the last selected argument, not necessarily the Action extent.
+ * Use the two complete original operands; neither may lend its frequency,
+ * clocks or course to the other. */
+function separatelyMeasuredClockChoice(context: HpsgClauseContext, starts: LexicalBoundaries,
+  method: HpsgSign, frame: AdviceFrame, end: number): HpsgSign | undefined {
+  if (frame.args.length < 2) return;
+  let extent = 0;
+  for (const a of frame.args) if (a.span && a.span.end > extent) extent = a.span.end;
+  const cut = extent ? exactSourceTokenIndex(context.tokens, "ends", extent) + 1 : 0;
+  if (cut <= method.span.end || cut >= end) return;
+  const edge = sole(starts[cut], s => s.type === "connector-sign" &&
+    s.synsem.cont.coordinationMarker?.coordination === "disjunction" && !s.synsem.cont.coordinationMarker.implicit &&
+    !s.synsem.cont.instructionRelationMarkers?.length);
+  if (!edge) return;
+  const amount = sole(starts[edge.span.end], s => s.type === "dose-sign" && s.synsem.head.dose?.value !== undefined &&
+    !!s.synsem.head.dose.unit && !s.synsem.head.dose.defaulted && !s.synsem.head.dose.unresolvedAmount &&
+    !s.synsem.head.dose.actionBinding && !s.synsem.head.dose.comparator && !s.synsem.head.dose.range &&
+    !s.synsem.head.dose.clinicalQuantity);
+  if (!amount) return;
+  const terminal = sole(starts[end - 1], s => s.span.end === end && terminalDelimiter(s));
+  const right = completeLocalSchedule(context, starts, amount, terminal?.span.start ?? end);
+  const rt = right?.synsem.head.schedule, quantity = amount.synsem.head.dose;
+  if (!right || !rt?.frequency || !rt.period || rt.when?.length || right.synsem.valence.prn ||
+      right.synsem.head.dose !== quantity) return;
+  for (const { sign: measured } of starts[method.span.end] ?? []) {
+    const initial = measured && witnessedSentenceAmount(context, method, measured, selectedActionOrigin(frame), false);
+    const left = initial && completeLocalSchedule(context, starts, initial, cut);
+    const local = left?.synsem.head.schedule, binding = left?.synsem.head.dose?.actionBinding;
+    if (!left || !local?.duration || !local.timeOfDay?.length || !binding ||
+        binding.argument !== initial?.synsem.head.dose?.actionBinding?.argument || left.synsem.valence.prn) continue;
+    const joined = joinMeasuredChoice(context, left, edge, right);
+    const whole = joined && terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, joined, terminal) : joined;
+    const program = whole?.synsem.cont.utterance, link = program?.links[0];
+    if (!whole || whole.warnings?.length || whole.span.start !== method.span.start || whole.span.end !== end ||
+        whole.consumedTokenIndices.length !== end - method.span.start || program?.members.length !== 2 ||
+        program.pending || program.links.length !== 1 || link?.kind !== "alternative" || link.implicit || link.condition ||
+        link.from !== 0 || link.to !== 1 || !equalStructuredValues(link.sourceRange, edge.synsem.cont.coordinationMarker?.sourceRange)) continue;
+    const [a, b] = program.members;
+    if (a.choice && !a.choice.nested && b.choice && !b.choice.nested && a.choice.groupId === b.choice.groupId &&
+        a.choice.branchId !== b.choice.branchId && a.synsem.head.dose?.actionBinding?.argument === binding.argument &&
+        equalStructuredValues(a.synsem.head.schedule, local) && equalStructuredValues(b.synsem.head.dose, quantity) &&
+        equalStructuredValues(b.synsem.valence.temporal?.doseRanges, amount.synsem.valence.temporal?.doseRanges) &&
+        equalStructuredValues(b.synsem.head.schedule, rt)) return whole;
+  }
+}
+
 /** One measured Action can lend its Amount to an OR arm, not its clock.
  * Offer the original choice only when both actual Time daughters survive
  * with their distinct scope: absolute on the left, directional on the right. */
@@ -17825,6 +17872,8 @@ function offerMeasuredClockChoice(context: HpsgClauseContext, starts: LexicalBou
     const frame = method?.synsem.valence.instructionActions?.[0], head = method?.synsem.head.method;
     if (!method || method.type !== "method-sign" || head?.headClass !== "administration" ||
         !frame || frame.polarity || frame.modality || !selectedActionOwnsMethod(frame, head)) continue;
+    const measuredChoice = separatelyMeasuredClockChoice(context, starts, method, frame, end);
+    if (measuredChoice) offer(measuredChoice);
     const cut = tokenSpanForSource(context, frame.span)?.end;
     if (!cut || cut >= end) continue;
     const mark = sole(starts[cut], s => s.type === "connector-sign" &&
