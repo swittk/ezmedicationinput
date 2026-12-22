@@ -5916,6 +5916,54 @@ function closedNominalProcedureNeed(context: HpsgClauseContext, starts: LexicalB
   return selected;
 }
 
+/** Prove the original two procedure Actions up to their owned final
+ * Site, cadence and Need before considering any outside recipient. */
+function selectedIndicatedProcedurePair(context: HpsgClauseContext, starts: LexicalBoundaries,
+  prefix: NonNullable<ReturnType<typeof selectedDirectiveDomains>>, cut: number) {
+  if (prefix.selected.length !== 2 || prefix.prior.start !== 0 || prefix.final.end !== cut ||
+      !sameProcedureSite(prefix.prior.origin, prefix.final.origin)) return;
+  const { prior, final } = prefix;
+  const cadence = final.cadence, need = final.indication;
+  if (!cadence || !need || !need.synsem.valence.prn) return;
+  const physical = sole(starts[prior.start], s => s.type === "instruction-sign" &&
+    s.span.end === prior.end && s.synsem.valence.instructionActions?.length === 1 &&
+    selectedActionOrigin(s.synsem.valence.instructionActions[0]) === prior.origin &&
+    !s.synsem.head.dose && !s.synsem.head.schedule && !s.synsem.valence.prn && selectedDirectiveClosure(s).closed);
+  const marker = sole(starts[prior.end], s => s.type === "connector-sign" &&
+    s.span.end === final.start && s.synsem.cont.instructionRelationMarkers?.length === 1 &&
+    s.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then &&
+    !s.synsem.cont.instructionRelationMarkers[0].implicit);
+  const instruction = sole(starts[final.start], s => s.type === "instruction-sign" &&
+    s.span.end < cadence.span.start && s.synsem.valence.instructionActions?.length === 1 &&
+    selectedActionOrigin(s.synsem.valence.instructionActions[0]) === final.origin &&
+    !s.synsem.head.dose && !s.synsem.head.method && !s.synsem.head.schedule && !s.synsem.valence.prn);
+  if (!physical || !marker || !instruction) return;
+  // Keep the terminal Action's original Site daughter, not just the
+  // coextensive frame with a rendered anatomical argument.
+  const modifier = sole(starts[instruction.span.end], s => s.type === "event-modifier-sign");
+  const site = modifier && sole(starts[modifier.span.end], s => s.type === "site-sign" &&
+    s.span.end === cadence.span.start && !!s.synsem.valence.site?.coding?.code);
+  const nominal = modifier && site && registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, modifier, site);
+  const finalSite = nominal && registeredNativeDaughter(UNIFY_ADJACENT, context, instruction, nominal);
+  const selectedSite = finalSite?.synsem.valence.site;
+  if (!finalSite || !selectedSite?.actionOwner || selectedActionOrigin(selectedSite.actionOwner) !== final.origin ||
+      !selectedDirectiveClosure(finalSite).closed) return;
+  const timed = registeredNativeDaughter(UNIFY_ADJACENT, context, finalSite, cadence);
+  const indicated = timed && registeredNativeDaughter(UNIFY_ADJACENT, context, timed, need);
+  if (!indicated || indicated.synsem.valence.prn !== need.synsem.valence.prn ||
+      !indicated.synsem.head.schedule || indicated.synsem.head.dose) return;
+  const local = joinMarkedProcedure(context, physical, marker, indicated);
+  const actions = local?.synsem.valence.instructionActions, relations = local?.synsem.cont.instructionRelations;
+  if (!local || local.span.end !== cut || local.consumedTokenIndices.length !== cut || local.warnings?.length ||
+      local.synsem.head.dose || local.synsem.valence.prn !== indicated.synsem.valence.prn ||
+      local.synsem.valence.site !== indicated.synsem.valence.site ||
+      !equalStructuredValues(local.synsem.head.schedule, indicated.synsem.head.schedule) ||
+      actions?.length !== 2 || selectedActionOrigin(actions[0]) !== prior.origin ||
+      selectedActionOrigin(actions[1]) !== final.origin ||
+      relations?.length !== 1 || relations[0].kind !== AdviceRelation.Then || relations[0].implicit) return;
+  return local;
+}
+
 /** Publish a complete named restriction at its actual independent edge.
  * The ordinary utterance still chooses the preceding procedure. */
 function independentWeekdayRestriction(context: HpsgClauseContext, starts: LexicalBoundaries) {
@@ -5925,6 +5973,10 @@ function independentWeekdayRestriction(context: HpsgClauseContext, starts: Lexic
   if (boundaries && boundaries.length !== 1) return;
   let edge = boundaries?.[0], left = edge && (closedProcedureNeed(context, starts, edge.span.start) ??
     closedNominalProcedureNeed(context, starts, edge.span.start));
+  if (edge && !left && selectedMeasuredAction(starts, edge)) {
+    const prefix = selectedDirectiveDomains(context, starts, edge.span.start);
+    if (prefix) left = selectedIndicatedProcedurePair(context, starts, prefix, edge.span.start);
+  }
   if (!edge) for (let at = 1; at < authored.cut; at++) {
     const candidate = sole(starts[at], sign => sign.type === "connector-sign" && implicitCoordinationDelimiter(sign));
     if (!candidate || !selectedMeasuredAction(starts, candidate)) continue;
@@ -6795,51 +6847,24 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
         ownsWeekdayChoice(program, 0, !!paired)) return result;
   }
   function joinIndicatedWeekdaySequence(): HpsgSign | undefined {
-    if (!paired || !prefix || !link || transfer || prefix.selected.length !== 2 ||
-        prefix.prior.start !== 0 || !terminalDelimiter(link)) return;
-    const { prior, final } = prefix;
-    const cadence = final.cadence, need = final.indication;
-    if (!cadence || !need || !need.synsem.valence.prn) return;
-    const physical = sole(starts[prior.start], s => s.type === "instruction-sign" &&
-      s.span.end === prior.end && s.synsem.valence.instructionActions?.length === 1 &&
-      selectedActionOrigin(s.synsem.valence.instructionActions[0]) === prior.origin &&
-      !s.synsem.head.dose && !s.synsem.head.schedule && !s.synsem.valence.prn && selectedDirectiveClosure(s).closed);
-    const marker = sole(starts[prior.end], s => s.type === "connector-sign" &&
-      s.span.end === final.start && s.synsem.cont.instructionRelationMarkers?.length === 1 &&
-      s.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then &&
-      !s.synsem.cont.instructionRelationMarkers[0].implicit);
-    const instruction = sole(starts[final.start], s => s.type === "instruction-sign" &&
-      s.span.end < cadence.span.start && s.synsem.valence.instructionActions?.length === 1 &&
-      selectedActionOrigin(s.synsem.valence.instructionActions[0]) === final.origin &&
-      !s.synsem.head.dose && !s.synsem.head.method && !s.synsem.head.schedule && !s.synsem.valence.prn);
-    if (!physical || !marker || !instruction) return;
-    // Keep the terminal Action's original Site daughter, not just the
-    // coextensive frame with a rendered anatomical argument.
-    const modifier = sole(starts[instruction.span.end], s => s.type === "event-modifier-sign");
-    const site = modifier && sole(starts[modifier.span.end], s => s.type === "site-sign" &&
-      s.span.end === cadence.span.start && !!s.synsem.valence.site?.coding?.code);
-    const nominal = modifier && site && registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, modifier, site);
-    const finalSite = nominal && registeredNativeDaughter(UNIFY_ADJACENT, context, instruction, nominal);
-    const selectedSite = finalSite?.synsem.valence.site;
-    if (!finalSite || !selectedSite?.actionOwner || selectedActionOrigin(selectedSite.actionOwner) !== final.origin ||
-        !selectedDirectiveClosure(finalSite).closed) return;
-    const timed = registeredNativeDaughter(UNIFY_ADJACENT, context, finalSite, cadence);
-    const indicated = timed && registeredNativeDaughter(UNIFY_ADJACENT, context, timed, need);
-    if (!indicated || indicated.synsem.valence.prn !== need.synsem.valence.prn ||
-        !indicated.synsem.head.schedule || indicated.synsem.head.dose) return;
-    const local = joinMarkedProcedure(context, physical, marker, indicated);
-    const actions = local?.synsem.valence.instructionActions, relations = local?.synsem.cont.instructionRelations;
-    if (!local || local.span.end !== end || local.consumedTokenIndices.length !== end || local.warnings?.length ||
-        local.synsem.head.dose || local.synsem.valence.prn !== indicated.synsem.valence.prn ||
-        local.synsem.valence.site !== indicated.synsem.valence.site ||
-        !equalStructuredValues(local.synsem.head.schedule, indicated.synsem.head.schedule) ||
-        actions?.length !== 2 || selectedActionOrigin(actions[0]) !== prior.origin ||
-        selectedActionOrigin(actions[1]) !== final.origin ||
-        relations?.length !== 1 || relations[0].kind !== AdviceRelation.Then || relations[0].implicit) return;
-    return joinIndependentWeekdayProgram(local, link);
+    if (!paired || !prefix || !link || transfer || !terminalDelimiter(link)) return;
+    const local = selectedIndicatedProcedurePair(context, starts, prefix, end);
+    return local && joinIndependentWeekdayProgram(local, link);
   }
+  // An already licensed preparation transfer can precede the same
+  // independent measured restriction without an authored weekday OR.
+  // Assemble the same local operands; the original signed Method still
+  // selects the target from its own fully resolved right-hand program.
+  const authoredRestriction = !weekdays && !phase && !guarded && restriction?.covered && transfer &&
+    link && terminalDelimiter(link) && isSentenceBoundaryChar(context.state.input, link.tokens[0].sourceStart)
+    ? sourceTerminalRestriction(context, starts, true) : undefined;
+  const selectedRestriction = authoredRestriction?.target?.length && authoredRestriction.rule &&
+    authoredRestriction.boundary && !authoredRestriction.guard ? authoredRestriction : undefined;
   function joinIndependentWeekdayProgram(local: HpsgSign, delimiter: HpsgSign): HpsgSign | undefined {
-    const right = selectedWeekdayProgram(), members = right?.synsem.cont.utterance?.members;
+    const right = selectedRestriction
+      ? restrictedMeasuredProgram(context, starts, undefined, { start: delimiter.span.end, authored: selectedRestriction })
+      : selectedWeekdayProgram();
+    const members = right?.synsem.cont.utterance?.members;
     const marked = right && registeredNativeDaughter(UTTERANCE_RULE, context, delimiter, right);
     const result = marked && registeredNativeDaughter(UTTERANCE_RULE, context, local, marked);
     const program = result?.synsem.cont.utterance;
@@ -6853,7 +6878,7 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
         !program.links.some(edge => edge.from === 0 && edge.to === 1 && edge.kind === "independent" &&
           edge.implicit && edge.sourceRange.start === delimiter.tokens[0].sourceStart &&
           edge.sourceRange.end === delimiter.tokens[delimiter.tokens.length - 1].sourceEnd) ||
-        !ownsWeekdayChoice(program, 1) ||
+        !selectedRestriction && !ownsWeekdayChoice(program, 1) ||
         members.some((member, i) => !equalSynsemMeaning(program.members[i + 1].synsem, member.synsem))) return;
     return result;
   }
@@ -6882,7 +6907,7 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   // Compose it once with the ordinary productions. If either the
   // local proof or the joined root fails, keep the ordinary domains.
   function suppliedProcedure(): HpsgSign | undefined {
-    if (!nativeGrammar || !weekdays || !prefix || !transfer || prefix.deferred?.size) return;
+    if (!nativeGrammar || !weekdays && !selectedRestriction || !prefix || !transfer || prefix.deferred?.size) return;
     const { selected, prior, final } = prefix;
     const unify = (left: HpsgSign, right: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, left, right);
     let preparation: HpsgSign | undefined, edge: HpsgSign | undefined;
