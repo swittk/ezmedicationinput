@@ -28,7 +28,7 @@ import { complementaryAdministrationFlow, procedureSequencePayload, type Procedu
 import { detachedInstructionSource, closedAuthoredAdministrationAdjunct, ownsAdministrationNote, scalarMealStateAdvice, procedureEventInputConstraint, type IndependentActionConstraint,
   type PreparedTransferConstraint, type ProcedureEventInputConstraint,
   type ImplicitThenConstraint, type PredicateBoundaryConstraint, type PreparedConjunctionConstraint, type ScalarUnificationConstraint, type ScalarScopeConstraint, boundProcedureAdvice, positionedWithholdRenderingWitness, selectedEventTimeIdentity, timeArgumentIdentity, hasSelectedQualifiedProduct, governedOpaqueArgument, qualifiedMaterialManner, selectedLocalArgumentOperand, closedInstructionEvent, scalarScopeReceivingRoles, scalarUnificationConstraint, scopePredicateConstraint, scopedLocalCoverage, closedSignedFiniteRepeatOpening, selectedMeasuredClockSite } from "./guarded-directive-domains";
-import type { HpsgMotherAcceptance, HpsgNativePayload, HpsgDaughterPorts, HpsgPhraseRule } from "./signature";
+import type { HpsgMotherAcceptance, HpsgNativePayload, HpsgDaughterPorts, HpsgPhraseRule, HpsgInstructionDirective } from "./signature";
 import { evidenceLength, evidenceAt } from "./evidence-history";
 import { canonicalSource, foldPhaseRow, JoinedVector, nativeSourceIdentity, nativeSourceMeaning, sourceFirst, sourceLast, SourceCursor, type PhaseList, type SourceVector } from "./source-history";
 import { conditionInputCoverage, conditionInputToken, type HpsgConditionInput } from "./condition-input";
@@ -24214,13 +24214,45 @@ function localSharedSignedActivityList(context: HpsgClauseContext, starts: Lexic
     if (!head.dependent && !head.complementRelation && frame === sign.synsem.valence.instructionActions[0] &&
         frame.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd) return head;
   };
+  const durationOf = (frame: AdviceFrame) => {
+    const arg = frame.args.length === 1 && frame.args[0];
+    return arg && arg.role === AdviceArgumentRole.Duration && arg.span && arg.quantity?.unit ? arg : undefined;
+  };
+  function qualify(sign: HpsgSign, head: HpsgInstructionDirective, expectedEnd?: number) {
+    const governor = sole(starts[sign.span.end], source => {
+      const event = source.synsem.cont.eventSelections?.[0], daughter = event?.daughters[0];
+      return (expectedEnd === undefined ? source.span.end < end : source.span.end === expectedEnd) &&
+        source.synsem.cont.eventSelections?.length === 1 && event?.representation === "instruction" &&
+        !event.owner && event.daughters.length === 1 &&
+        (daughter?.relation === AdviceRelation.After || expectedEnd === undefined && daughter?.relation === AdviceRelation.Before);
+    });
+    if (!governor) return;
+    const timed = plan.combine(sign, governor);
+    const event = timed?.synsem.cont.eventSelections?.[0], final = timed?.synsem.valence.instructionActions?.[0];
+    const args = head.frame.args, activity = final?.args[args.length];
+    if (!timed || !event || !final || event.daughters !== governor.synsem.cont.eventSelections![0].daughters ||
+        final.args.length !== args.length + 1 || activity?.role !== AdviceArgumentRole.Activity ||
+        activity.relation !== event.daughters[0].relation || !activity.normalized ||
+        !activity.span || activity.span.end !== governor.tokens[governor.tokens.length - 1].sourceEnd ||
+        !equalStructuredValues(final.args.slice(0, args.length), args) ||
+        selectedActionOrigin(final) !== selectedActionOrigin(head.frame)) return;
+    const schedule = timed.synsem.head.schedule, range = schedule?.sourceRanges?.[0];
+    if (schedule?.attachmentClass !== "procedure" || schedule.activityTiming?.length !== 1 ||
+        !onlyPresentFields(schedule, ["attachmentClass", "activityTiming", "sourceRanges"]) ||
+        schedule.sourceRanges?.length !== 1 || range?.start !== governor.tokens[0].sourceStart ||
+        range.end !== activity.span.end || schedule.activityTiming[0].relation !== activity.relation ||
+        !equalStructuredValues(schedule.activityTiming[0].activity.coding, activity.coding)) return;
+    return { timed, frame: final, schedule };
+  }
   for (const { sign } of starts[start] ?? []) {
     const initial = lexicalHead(sign), first = initial?.frame;
     if (!sign || !initial?.explicit || first?.polarity !== AdvicePolarity.Negate ||
-        first.force !== AdviceForce.Warning || first.args.length > 1 ||
-        first.args.some(arg => arg.role !== AdviceArgumentRole.Time || !arg.relation || !arg.span ||
-          arg.span.start < initial.head.end || arg.span.end !== first.span.end)) continue;
-    const comma = sole(starts[sign.span.end], candidate => {
+        first.force !== AdviceForce.Warning || first.args.length > 1) continue;
+    const located = durationOf(first) ? qualify(sign, initial) : undefined;
+    if (!located && first.args.some(arg => arg.role !== AdviceArgumentRole.Time || !arg.relation || !arg.span ||
+        arg.span.start < initial.head.end || arg.span.end !== first.span.end)) continue;
+    const initialBody = located?.timed ?? sign, ownArgs = located?.frame.args ?? first.args;
+    const comma = sole(starts[initialBody.span.end], candidate => {
       const marker = candidate.synsem.cont.coordinationMarker, links = candidate.synsem.cont.instructionRelationMarkers;
       return candidate.type === "connector-sign" && marker?.implicit === true && marker.coordination === "conjunction" &&
         !!marker.sourceRange && links?.length === 1 && links[0].implicit === true && links[0].kind === AdviceRelation.Then &&
@@ -24232,37 +24264,25 @@ function localSharedSignedActivityList(context: HpsgClauseContext, starts: Lexic
       if (!middle || !peer || peer.explicit || peer.frame.polarity || peer.frame.modality || peer.frame.args.length) continue;
       const link = sole(starts[middle.span.end], authoredSignedCadenceMarker);
       if (!link || link.span.end - link.span.start < 2) continue;
-      const marked = plan.combine(comma, middle), partial = marked && plan.combine(sign, marked);
+      const marked = plan.combine(comma, middle), partial = marked && plan.combine(initialBody, marked);
       if (!partial || partial.synsem.valence.instructionActions?.length !== 2) continue;
       for (const { sign: last } of starts[link.span.end] ?? []) {
         const terminal = lexicalHead(last);
         if (!last || !terminal || terminal.explicit || terminal.frame.polarity || terminal.frame.modality ||
-            terminal.frame.args.length || last.span.end >= end) continue;
-        const governor = sole(starts[last.span.end], event => {
-          const value = event.synsem.cont.eventSelections?.[0];
-          return event.span.end === end && event.synsem.cont.eventSelections?.length === 1 &&
-            value?.representation === "instruction" && !value.owner && value.daughters.length === 1 &&
-            value.daughters[0].relation === AdviceRelation.After;
-        });
-        const timed = governor && plan.combine(last, governor);
-        const event = timed?.synsem.cont.eventSelections?.[0], final = timed?.synsem.valence.instructionActions?.[0];
-        const activity = final?.args[0];
-        if (!governor || !timed || !event || event.daughters !== governor.synsem.cont.eventSelections![0].daughters ||
-            final?.args.length !== 1 || activity?.role !== AdviceArgumentRole.Activity ||
-            activity.relation !== AdviceRelation.After || !activity.normalized ||
-            !activity.span || activity.span.end !== governor.tokens[governor.tokens.length - 1].sourceEnd ||
-            selectedActionOrigin(final) !== selectedActionOrigin(terminal.frame)) continue;
-        const schedule = timed.synsem.head.schedule, range = schedule?.sourceRanges?.[0];
-        if (schedule?.attachmentClass !== "procedure" || schedule.activityTiming?.length !== 1 ||
-            !onlyPresentFields(schedule, ["attachmentClass", "activityTiming", "sourceRanges"]) ||
-            schedule.sourceRanges?.length !== 1 || range?.start !== governor.tokens[0].sourceStart ||
-            range.end !== activity.span.end || schedule.activityTiming[0].relation !== activity.relation ||
-            !equalStructuredValues(schedule.activityTiming[0].activity.coding, activity.coding)) continue;
+            terminal.frame.args.length && !durationOf(terminal.frame) || last.span.end >= end) continue;
+        const full = qualify(last, terminal, end);
+        if (!full) continue;
+        const { timed, schedule, frame: final } = full;
         const right = plan.combine(link, timed), complete = right && plan.combine(partial, right);
         const actions = complete?.synsem.valence.instructionActions, edges = complete?.synsem.valence.instructionCoordinations;
+        const resulting = complete?.synsem.head.schedule;
         if (!complete || actions?.length !== 3 || edges?.length !== 2 || complete.warnings?.length ||
-            complete.synsem.head.dose || !equalStructuredValues(complete.synsem.head.schedule, schedule) ||
-            complete.synsem.cont.utterance ||
+            complete.synsem.head.dose || complete.synsem.cont.utterance ||
+            (located ? resulting?.attachmentClass !== "procedure" ||
+              !onlyPresentFields(resulting, ["attachmentClass", "activityTiming", "sourceRanges"]) ||
+              !equalStructuredValues(resulting.activityTiming, [...located.schedule.activityTiming!, ...schedule.activityTiming!]) ||
+              !equalStructuredValues(resulting.sourceRanges, [...located.schedule.sourceRanges!, ...schedule.sourceRanges!])
+              : !equalStructuredValues(resulting, schedule)) ||
             complete.consumedTokenIndices.length !== end - start || !selectedDirectiveClosure(complete).closed ||
             !equalStructuredValues(edges[0].sourceRange, comma.synsem.cont.coordinationMarker?.sourceRange) ||
             !equalStructuredValues(edges[1].sourceRange, link.synsem.cont.coordinationMarker?.sourceRange) ||
@@ -24270,7 +24290,7 @@ function localSharedSignedActivityList(context: HpsgClauseContext, starts: Lexic
             selectedActionOrigin(actions[1]) !== selectedActionOrigin(peer.frame) ||
             selectedActionOrigin(actions[2]) !== selectedActionOrigin(terminal.frame) ||
             !actions.every((owner, index) => owner.polarity === AdvicePolarity.Negate && owner.modality === first.modality &&
-              equalStructuredValues(owner.args, index === 0 && first.args.length ? first.args : [activity]))) continue;
+              equalStructuredValues(owner.args, index === 0 && ownArgs.length ? ownArgs : final.args))) continue;
         if (selected && !equalSynsemMeaning(selected.synsem, complete.synsem)) return;
         if (!selected || selected.score < complete.score) selected = complete;
       }
@@ -24285,7 +24305,11 @@ function groundedSharedSignedTemporalAdvice(context: HpsgClauseContext, starts: 
         sign.synsem.cont.eventSelections[0].representation === "instruction")))) return;
   const terminal = sole(starts[context.limit - 1], sign => sign.span.end === context.limit && terminalDelimiter(sign));
   const marks = authoredSentenceDelimiters(context, starts, false, true, true);
-  if (!marks?.length) return;
+  if (!marks?.length) {
+    const warning = localSharedSignedActivityList(context, starts, 0, terminal?.span.start ?? context.limit);
+    if (warning) return foldGroundedSentencePrograms(context, [warning], [], true, terminal);
+    return;
+  }
   const groups: HpsgSign[] = [], exterior: HpsgSign[] = [];
   let start = 0;
   for (let i = 0; i + 1 <= marks.length; i += 2) {
