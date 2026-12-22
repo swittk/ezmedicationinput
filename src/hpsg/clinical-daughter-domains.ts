@@ -2954,23 +2954,23 @@ function measuredSite(starts: Daughters, verb: HpsgSign, amount: HpsgSign): Hpsg
   if (!frame || !binding || binding.frame !== frame || !span) return;
   const leading = verb.span.end < amount.span.start;
   const start = leading ? verb.span.end : amount.span.end;
-  const site = selectedSiteDaughter(starts, start);
+  const site = selectedSiteDaughter(starts, start, verb.synsem.head.method?.applicationVerb ? frame : undefined);
   const place = site?.synsem.valence.site, range = place?.range;
-  if (!site || !place?.coding || !range ||
+  if (!site || !place || !range ||
       (leading ? site.span.end !== amount.span.start : verb.span.end !== amount.span.start)) return;
   const sourceStart = site.tokens[0].sourceStart;
   if (!frame.args.some(arg => arg.span && !arg.quantity && (
       arg.role === AdviceArgumentRole.Site && arg.relation === place.locativeGovernor &&
         arg.span.start >= sourceStart && arg.span.start <= range.start && arg.span.end === range.end &&
         equalStructuredValues(arg.coding, place.coding) ||
-      arg.role === AdviceArgumentRole.Object && !arg.relation && unannotatedCoordinatedArgument(arg) &&
+      place.coding && arg.role === AdviceArgumentRole.Object && !arg.relation && unannotatedCoordinatedArgument(arg) &&
         arg.span.start === Math.min(span.start, range.start) && arg.span.end === Math.max(span.end, range.end)))) return;
   return site;
 }
 
 /** A single signed Site includes the introducer and any shorter
  * anatomical names which select the same right boundary. */
-export function selectedSiteDaughter(starts: Daughters, start: number): HpsgSign | undefined {
+export function selectedSiteDaughter(starts: Daughters, start: number, measuredOwner?: AdviceFrame): HpsgSign | undefined {
   let site: HpsgSign | undefined;
   for (const { sign } of starts[start] ?? []) {
     if (!sign || sign.type !== "site-sign") continue;
@@ -2978,15 +2978,28 @@ export function selectedSiteDaughter(starts: Daughters, start: number): HpsgSign
     site = sign;
   }
   const place = site?.synsem.valence.site, range = place?.range;
-  if (!site || !place?.coding || !range || place.coordination || place.restrictions?.length ||
+  if (!site || !place || !range || place.coordination || place.restrictions?.length ||
       place.lateralComplementRequired || place.spatialRelation || site.synsem.head.schedule ||
       site.tokens[site.tokens.length - 1].sourceEnd !== range.end ||
       site.consumedTokenIndices.length !== site.span.end - start) return;
+  const sourceStart = site.tokens[0].sourceStart;
+  const authoredLocus = !place.coding && place.treatmentLocus && !!place.routeHint &&
+    !place.locationOnly && !place.lookupRequest?.isProbe && !!place.locativeGovernor &&
+    measuredOwner?.args.some(arg => arg.role === AdviceArgumentRole.Site && !arg.quantity && !!arg.span &&
+      arg.relation === place.locativeGovernor && sourceStart <= arg.span.start &&
+      arg.span.start <= range.start && arg.span.end === range.end);
+  if (!place.coding && !authoredLocus) return;
   for (let i = start; i < site.span.end; i++) for (const { sign } of starts[i] ?? []) {
     if (!sign || sign.warnings?.length || sign.synsem.nonlocal?.scopeRequirements?.length ||
         sign.selectedScheduleDaughters || sign.span.end > site.span.end) return;
     if (sign === site || sign.type === "event-modifier-sign" ||
         i > start && sign.type === "site-sign" && sign.span.end === site.span.end) continue;
+    // The measured owner's selected treatment locus already consumes its
+    // literal governor; the empty scalar alias offers no other relation.
+    if (authoredLocus && i === start && sign.type === "connector-sign" &&
+        sign.span.end < site.span.end && sign.tokens[0] === site.tokens[0] &&
+        !Object.keys(sign.synsem.head).length && !Object.keys(sign.synsem.valence).length &&
+        !Object.keys(sign.synsem.cont).length) continue;
     const syntax = sign.synsem.cont.eventSyntax;
     // The determiner of a distributive Site is also a possible
     // recurrence governor. No Event complement survives inside it.
