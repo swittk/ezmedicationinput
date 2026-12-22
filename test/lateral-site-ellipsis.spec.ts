@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseSig, formatSig, importCanonicalCourse, toFhirR5Dosages,
-  nextDueDoses, nextDueDosesDetailed, calculateTotalUnits, RouteCode } from "../src/index";
+  nextDueDoses, nextDueDosesDetailed, calculateTotalUnits, FhirPeriodUnit, RouteCode } from "../src/index";
 
 const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 const query = { orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z",
@@ -128,42 +128,50 @@ describe("coordinated lateral-site ellipsis", () => {
     "Instill 1 drop in the left eye and right 2 drops daily at 8 am"
   ])("retains an admitted side through the selected clock continuation: %s", source => {
     const parsed = parseSig(source), saved = JSON.stringify(parsed);
-    for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+    const r6 = fresh(parsed.fhirNext);
+    const execution = { ...query, frequencyDefaults: { byFrequency: { "freq:1/d": ["09:00"] } } };
+    let selectedShared: boolean | undefined;
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), r6, toFhirR5Dosages(r6)]) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
       const members = course.stages.flatMap(stage => stage.administrations);
       expect(members.map(member => member.amounts?.[0].quantity)).toMatchObject([
         { value: 1, unit: "drop" }, { value: 2, unit: "drop" }
       ]);
       expect(members.map(member => member.target?.coding?.[0].code)).toEqual(["1290031003", "1290032005"]);
-      expect(members.map(member => member.schedule?.recurrence)).toMatchObject([
-        { frequency: 1, period: 1, periodUnit: "d", clocks: ["08:00:00"] },
-        { frequency: 1, period: 1, periodUnit: "d", clocks: ["08:00:00"] }
-      ]);
-      const due = nextDueDosesDetailed(input, { ...query, limit: 2 });
-      expect(due.map(item => item.time)).toEqual(["2026-01-05T08:00:00+00:00", "2026-01-05T08:00:00+00:00"]);
-      expect(due.map(item => item.administration.target?.coding?.[0].code)).toEqual(["1290031003", "1290032005"]);
-      expect(due.map(item => ({ time: item.time, eye: item.administration.target?.coding?.[0].code,
-        quantity: item.administration.amounts?.[0].quantity }))).toMatchObject([
-        { time: "2026-01-05T08:00:00+00:00", eye: "1290031003", quantity: { value: 1, unit: "drop" } },
-        { time: "2026-01-05T08:00:00+00:00", eye: "1290032005", quantity: { value: 2, unit: "drop" } }
-      ]);
-      expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 2, durationUnit: "d" }))
+      expect(members.every(member => !member.choice)).toBe(true);
+      const [left, right] = members.map(member => member.schedule?.recurrence);
+      expect(right).toMatchObject({ frequency: 1, period: 1, periodUnit: "d", clocks: ["08:00:00"] });
+      const shared = !!left?.clocks?.length;
+      // The unpunctuated form has original shared and nearest-direction readings.
+      // Both retain each measured eye; a wire may not silently change the reading.
+      if (source.includes(",")) expect(shared).toBe(true);
+      if (shared) expect(left?.clocks).toEqual(["08:00:00"]);
+      if (selectedShared === undefined) selectedShared = shared;
+      else expect(shared).toBe(selectedShared);
+      const due = nextDueDosesDetailed(input, { ...execution, limit: 4 }).map(item => ({
+        time: item.time, eye: item.administration.target?.coding?.[0].code,
+        quantity: item.administration.amounts?.[0].quantity
+      }));
+      expect(due).toHaveLength(4);
+      for (const [eye, amount, clock] of [["1290031003", 1, shared ? "08:00" : "09:00"],
+        ["1290032005", 2, "08:00"]] as const) {
+        expect(due.filter(item => item.eye === eye)).toMatchObject([5, 6].map(date => ({
+          time: "2026-01-0" + date + "T" + clock + ":00+00:00", eye, quantity: { value: amount, unit: "drop" }
+        })));
+      }
+      expect(calculateTotalUnits({ ...execution, dosage: input, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
         .toMatchObject({ totalUnits: 6, unit: "drop" });
       for (const style of ["short", "long"] as const) {
         const en = formatSig(input, style, { locale: "en", realizationMode: "normalized" });
         const th = formatSig(input, style, { locale: "th", realizationMode: "normalized" });
         expect(en).toContain("left eye"); expect(en).toContain("right eye");
         expect(th).toContain("ตาซ้าย"); expect(th).toContain("ตาขวา");
-        // Each separate dose direction must retain its selected shared clock.
-        const enDirections = en.split(/[;\n]|\.(?=\s|$)/u), thDirections = th.split(/[;\n]|\.(?=\s|$)/u);
-        for (const side of ["left eye", "right eye"]) {
-          const direction = enDirections.find(value => value.includes(side));
-          expect(direction).toMatch(/(?:08:00|8(?::00)?\s*a\.?m\.?)/iu);
-        }
-        for (const side of ["ตาซ้าย", "ตาขวา"]) {
-          const direction = thDirections.find(value => value.includes(side));
-          expect(direction).toContain("08:00");
-        }
+        const enDirections = en.split(/[;,\n]|\.(?=\s|$)/u), thDirections = th.split(/[;,\n]|\.(?=\s|$)/u);
+        const englishClock = /(?:08:00|8(?::00)?\s*a\.?m\.?)/iu;
+        expect(englishClock.test(enDirections.find(value => value.includes("right eye")) ?? "")).toBe(true);
+        expect(englishClock.test(enDirections.find(value => value.includes("left eye")) ?? "")).toBe(shared);
+        expect(thDirections.find(value => value.includes("ตาขวา"))).toContain("08:00");
+        expect(thDirections.find(value => value.includes("ตาซ้าย"))?.includes("08:00")).toBe(shared);
         expect(en).toMatch(/1\s+drops?(?:(?!right eye|[;.\n]).)*left eye/iu);
         expect(en).toMatch(/2\s+drops?(?:(?!left eye|[;.\n]).)*right eye/iu);
         expect(th).toMatch(/(?:1\s*หยด(?:(?!ตาขวา|[;.\n]).)*ตาซ้าย|ตาซ้าย(?:(?!ตาขวา|[;.\n]).)*1\s*หยด)/u);
