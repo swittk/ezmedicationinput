@@ -17124,12 +17124,15 @@ function retainsGroundedPrograms(root: HpsgSign, groups: readonly HpsgSign[], ma
         original?.sourceRange.end ?? group.tokens[group.tokens.length - 1].sourceEnd;
       if (!member || member.sourceRange.start !== start || member.sourceRange.end !== end) return false;
       if (member.synsem !== source) {
-        if ((!equivalent && !final) || !equalSynsemMeaning(member.synsem, source) ||
+        if ((!equivalent && !final) ||
             member.synsem.head.dose?.actionBinding?.argument !== source.head.dose?.actionBinding?.argument) return false;
         const actual = member.synsem.valence.instructionActions, expected = source.valence.instructionActions;
         if ((actual?.length ?? 0) !== (expected?.length ?? 0)) return false;
+        // Terminal and exterior wrappers may copy the selected Action. A
+        // structurally equal sibling of that Action has another predecessor.
         for (let j = 0; j < (expected?.length ?? 0); j++)
-          if (selectedActionOrigin(actual![j]) !== selectedActionOrigin(expected![j])) return false;
+          if (!selectedActionDescendsFrom(actual![j], expected![j])) return false;
+        if (!equalSynsemMeaning(member.synsem, source)) return false;
       }
     }
   }

@@ -752,6 +752,11 @@ export function directUnownedEventDaughter(sign: HpsgSign) {
       event.start !== sign.span.start || event.end !== sign.span.end ||
       event.source.start !== sign.tokens[0]?.sourceStart || event.source.end !== sign.tokens[sign.tokens.length - 1]?.sourceEnd ||
       sign.consumedTokenIndices.length !== sign.span.end - sign.span.start) return;
+  // The registered Event mother concatenates its actual daughter tokens.
+  // Require that coverage, not just an equal-length list of token indices.
+  if (sign.tokens.length !== sign.consumedTokenIndices.length) return;
+  for (let i = 0; i < sign.tokens.length; i++)
+    if (sign.tokens[i].index !== sign.span.start + i || sign.consumedTokenIndices[i] !== sign.tokens[i].index) return;
   return { event, daughter: event.daughters[0] };
 }
 
