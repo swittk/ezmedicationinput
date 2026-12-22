@@ -42,7 +42,7 @@ import { amountDaughterRelation } from "./amount-relation";
 import { eventPositionRelation, scheduleDaughterRelation } from "./schedule-relation";
 import { getDoseUnitKind } from "../unit-lexicon";
 import { previousTimeOfAmount } from "../instruction-action-parser";
-import { configuredInstructionConcept, isDirectElapsedRepeat, isElapsedRepeatReference, repeatMedicationReference } from "../instruction-concept-terminology";
+import { modalRepeat, configuredInstructionConcept, isDirectElapsedRepeat, isElapsedRepeatReference, repeatMedicationReference } from "../instruction-concept-terminology";
 import { dependentRepeatLimit, isCadenceArgument, repeatCourse } from "./cadence-argument";
 import { equalSynsemMeaning, NativePortIndex, rankedInterfaceWitnesses, sourceDaughterPorts } from "./native-relation-admission";
 import { closedOwnerIncidence, earlierSequenceLink, sharesDisjointScope, signedBranchScopeFrontier, signedDependencyPrefixDomain, signedPrefixSpanFrontier, soleSequenceLink } from "./signed-dependency-domain";
@@ -25255,6 +25255,113 @@ function groundedIndependentWarnings(context: HpsgClauseContext, starts: Lexical
   return root;
 }
 
+/** A condition can select this original Repeat, not a neighboring Amount. */
+function scopedRepeatPredicate(command: HpsgSign, predicate: HpsgSign,
+  join: (left: HpsgSign, right: HpsgSign) => HpsgSign | undefined) {
+  const frame = command.synsem.valence.instructionActions?.[0];
+  const authored = predicate.synsem.valence.instructionCondition;
+  if (!frame || !authored?.predicate) return;
+  const scoped = join(command, predicate);
+  const actual = scoped?.synsem.valence.instructionActions?.[0], scope = scoped?.synsem.valence.instructionConditionAntecedents;
+  if (!scoped || scoped.warnings?.length || !actual || scope?.length !== 1 ||
+      !selectedActionDescendsFrom(actual, frame) || scope[0].predicate !== authored.predicate ||
+      scope[0].frames.length !== 1 || scope[0].frames[0] !== actual ||
+      scope[0].sourceStart !== authored.sourceStart || scope[0].sourceEnd !== authored.sourceEnd) return;
+  return scoped;
+}
+
+/** Complete the actual local cadence and predicate before the registered
+ * conjunction or choice sees its independently selected Immediate. */
+function groundedImmediateRepeatPredicate(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const amount = sole(starts[0], sign => sign.type === "dose-sign" && !sign.warnings?.length &&
+    !!sign.synsem.head.dose?.unit && !sign.synsem.head.dose.actionBinding &&
+    !sign.synsem.head.dose.unresolvedAmount && !sign.synsem.head.dose.defaulted);
+  const now = amount && sole(starts[amount.span.end], sign => sign.type === "schedule-sign" &&
+    sign.synsem.head.schedule?.when?.length === 1 && sign.synsem.head.schedule.when[0] === EventTiming.Immediate);
+  const marker = now && sole(starts[now.span.end], sign => sign.type === "connector-sign" &&
+    !!sign.synsem.cont.coordinationMarker && !sign.synsem.cont.coordinationMarker.implicit &&
+    !sign.synsem.cont.instructionRelationMarkers?.length);
+  if (!amount || !now || !marker) return;
+  const relation = marker.synsem.cont.coordinationMarker!, alternative = relation.coordination === "disjunction";
+  const endMarker = sole(starts[context.limit - 1], terminalDelimiter);
+  const end = endMarker?.span.start ?? context.limit;
+  if (marker.span.end >= end) return;
+  const A = (l: HpsgSign, r: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, l, r);
+  const T = (l: HpsgSign, r: HpsgSign) => registeredNativeDaughter(UTTERANCE_RULE, context, l, r);
+  const initial = A(amount, now), dose = initial?.synsem.head.dose;
+  if (!initial || !dose || dose !== amount.synsem.head.dose || initial.synsem.head.method ||
+      initial.synsem.valence.instructionActions?.length || initial.synsem.valence.prn) return;
+  let proof: HpsgSign | undefined;
+  for (const { sign: head } of starts[marker.span.end] ?? []) {
+    const action = head?.synsem.valence.instructionActions?.[0];
+    const nominal = action?.args[0], span = nominal?.span, definition = action && frameActionDefinition(action, context.options);
+    if (!head || head.warnings?.length || head.span.end >= end || head.synsem.head.method || head.synsem.head.dose ||
+        !action || action.polarity || !!action.modality !== alternative || action.predicate.semanticClass !== "repeat" ||
+        action.args.length !== 1 || !span || !acceptsElidedRepeatDose(definition) || definition?.definesDose ||
+        head.synsem.valence.instructionActions?.length !== 1 ||
+        (alternative ? !modalRepeat(action) : !affirmativeSequenceRepeat(action))) continue;
+    const at = exactSourceTokenIndex(context.tokens, "starts", span.start);
+    const measured = sole(starts[at], sign => sign.type === "dose-sign" && !sign.warnings?.length &&
+      !sign.synsem.head.dose?.actionBinding && !sign.synsem.head.dose?.defaulted &&
+      !sign.synsem.head.dose?.unresolvedAmount && !!sign.synsem.head.dose?.unit &&
+      sign.tokens[sign.tokens.length - 1].sourceEnd === span.end);
+    if (!measured || measured.synsem.head.dose?.unit !== dose.unit) continue;
+    const time = sole(starts[head.span.end], sign => sign.type === "schedule-sign" &&
+      !sign.warnings?.length && !!procedureRecurrence(sign.synsem));
+    if (!time || time.span.end >= end) continue;
+    const timed = A(head, time);
+    if (!timed) continue;
+    for (const { sign: guard } of starts[time.span.end] ?? []) {
+      const need = guard?.synsem.valence.instructionCondition;
+      if (!guard || guard.type !== "medication-guard-phrase" || !need?.prnReading ||
+          need.alternative || !scopePredicateConstraint(guard)?.localPredicate ||
+          (alternative ? guard.span.end !== end : guard.span.end >= end)) continue;
+      const local = scopedRepeatPredicate(timed, guard, A);
+      const selected = local?.synsem.valence.instructionActions?.[0];
+      const localAmount = selected?.args[0], localTime = selected?.args[1];
+      if (!local || local.synsem.head.dose || local.synsem.head.schedule || local.synsem.valence.prn ||
+          localAmount?.role !== AdviceArgumentRole.Amount || !equalStructuredValues(localAmount.span, span) ||
+          localAmount.quantity?.value !== measured.synsem.head.dose?.value ||
+          localAmount.quantity?.unit !== measured.synsem.head.dose?.unit || !localTime || !isCadenceArgument(localTime) ||
+          !equalStructuredValues(localTime.span, procedureRecurrence(time.synsem))) continue;
+      const operation = alternative ? T : A;
+      const pending = operation(marker, local);
+      const product = pending && operation(initial, pending);
+      const cap = !alternative && sole(starts[guard.span.end], sign =>
+        sign.type === "schedule-sign" && sign.span.end === end && !!sign.synsem.head.schedule?.countMax &&
+        !!(selectedOccurrenceBoundRange(sign.synsem, "generic") ?? selectedOccurrenceBoundRange(sign.synsem)));
+      const closed = cap && product ? A(product, cap) : product;
+      const root = closed && endMarker ? T(closed, endMarker) : closed;
+      if (!root || root.warnings?.length || !closedRoot(root, context.limit)) continue;
+      const u = root.synsem.cont.utterance;
+      const keepsScope = (value: HpsgSynsem) => {
+        const actual = value.valence.instructionActions?.[0], scope = value.valence.instructionConditionAntecedents;
+        return !!selected && !!actual && value.valence.instructionActions?.length === 1 &&
+          selectedActionDescendsFrom(actual, selected) && equalStructuredValues(actual.args, selected.args) &&
+          actual.modality === action.modality && scope?.length === 1 && scope[0].predicate === need.predicate &&
+          scope[0].frames.length === 1 && scope[0].frames[0] === actual;
+      };
+      const valid = alternative
+        ? u?.pending === undefined && u?.members.length === 2 && u.links.length === 1 &&
+          u.links[0].kind === "alternative" && u.links[0].sourceRange === relation.sourceRange &&
+          u.members[0].synsem.head.dose === dose && !u.members[1].synsem.head.dose &&
+          equalStructuredValues(u.members[0].synsem.head.schedule, initial.synsem.head.schedule) &&
+          !u.members[0].synsem.valence.instructionConditionAntecedents?.length && !!u.members[0].choice &&
+          u.members[0].choice.groupId === u.members[1].choice?.groupId &&
+          u.members[0].choice.branchId !== u.members[1].choice?.branchId &&
+          keepsScope(u.members[1].synsem)
+        : !!cap && !u && root.synsem.head.dose === dose && root.synsem.head.schedule?.when?.[0] === EventTiming.Immediate &&
+          root.synsem.head.schedule.countMax === cap.synsem.head.schedule?.countMax &&
+          onlyPresentFields(root.synsem.head.schedule, ["attachmentClass", "countMax", "sourceRanges", "when"]) &&
+          !root.synsem.valence.prn && keepsScope(root.synsem);
+      if (!valid) continue;
+      if (proof && !equalSynsemMeaning(proof.synsem, root.synsem)) return;
+      proof ??= root;
+    }
+  }
+  return proof;
+}
+
 /** Close the original local Need and Course before a separately authored
  * Site action can receive their overt conjunction. The signed / modal
  * Action never supplies the affirmative operand. */
@@ -25300,7 +25407,7 @@ function guardedRepeatCourseWithLocalProcedure(context: HpsgClauseContext, start
       if (!care || care.span.end !== end || !action || !site?.actionOwner ||
           selectedActionOrigin(site.actionOwner) !== selectedActionOrigin(action) ||
           care.synsem.head.method || care.synsem.valence.prn || !closedProcedure(context, care)) continue;
-      const guarded = join(command, predicate);
+      const guarded = scopedRepeatPredicate(command, predicate, join);
       const finite = guarded && join(guarded, course);
       if (!finite) continue;
       const left = joinMarkedProcedure(context, opening, boundary, finite);
@@ -25349,6 +25456,8 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
   }
   const opaque = groundedOpaqueProhibitionPrograms(context, starts);
   if (opaque) return opaque;
+  const predicateRepeat = groundedImmediateRepeatPredicate(context, starts);
+  if (predicateRepeat) return predicateRepeat;
   const dependentCourse = groundedDependentIndicationCourse(context, starts);
   if (dependentCourse) return dependentCourse;
   const cappedAdvice = groundedCappedIndicationAdvice(context, starts);
