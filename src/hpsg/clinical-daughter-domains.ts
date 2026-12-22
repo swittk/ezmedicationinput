@@ -1492,6 +1492,15 @@ function sameMeasuredInstructionBody(instruction: HpsgSign, method: HpsgSign,
   return false;
 }
 
+/** A marked distributive Amount retains its own interior selected
+ * quantity, not a same-valued sibling of another governing Action. */
+export function sameDistributiveAmount(marked: HpsgSign, interior: HpsgSign): boolean {
+  const dose = marked.synsem.head.dose, bound = dose?.actionBinding, inner = interior.synsem.head.dose?.actionBinding;
+  return marked.type === "head-marker-phrase" && dose?.allocation === "per-target" && !!bound && !!inner &&
+    marked.span.start < interior.span.start && marked.span.end === interior.span.end &&
+    bound.argument === inner.argument && bound.frame === inner.frame;
+}
+
 function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: number,
   unify?: HpsgPhraseRule<HpsgClauseContext>, inputs?: Administration[], allowSingle = false, limit = context.limit,
   positionedClocks?: ReturnType<typeof timeOfDayRule>) {
@@ -1991,9 +2000,7 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
         if (sign !== actual && member.owner && head.dose && s.head.dose &&
             sameMeasuredNominalAmount(sign, actual, member.owner)) continue;
         const inner = s.head.dose?.actionBinding;
-        const shared = !!(inner && unify && !inputs && i > at && sign.span.end === end &&
-          actual.type === "head-marker-phrase" && head.dose?.allocation === "per-target" &&
-          head.dose.actionBinding?.argument === inner.argument && head.dose.actionBinding.frame === inner.frame);
+        const shared = !!(unify && !inputs && sameDistributiveAmount(actual, sign));
         if (shared) markedAmount = true;
         // A complete original frequency owns its embedded count even
         // when this marked Site/Amount arm takes its Method from the
@@ -2948,7 +2955,7 @@ function selectedWeekdayDaughter(starts: Daughters, time: HpsgSign, day: HpsgSig
 /** A Site and Amount may occur in either order. Use the governing
  * Action's own argument (including a nominal spanning both) to resolve
  * the locative head and shorter anatomical names inside that Site. */
-function measuredSite(starts: Daughters, verb: HpsgSign, amount: HpsgSign): HpsgSign | undefined {
+export function measuredSite(starts: Daughters, verb: HpsgSign, amount: HpsgSign): HpsgSign | undefined {
   const frame = verb.synsem.valence.instructionActions?.[0], binding = amount.synsem.head.dose?.actionBinding;
   const span = binding?.argument.span;
   if (!frame || !binding || binding.frame !== frame || !span) return;

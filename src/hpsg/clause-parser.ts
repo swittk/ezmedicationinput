@@ -49,7 +49,7 @@ import { equalSynsemMeaning, NativePortIndex, rankedInterfaceWitnesses, sourceDa
 import { closedOwnerIncidence, earlierSequenceLink, sharesDisjointScope, signedBranchScopeFrontier, signedDependencyPrefixDomain, signedPrefixSpanFrontier, soleSequenceLink } from "./signed-dependency-domain";
 import { memberSigns, selectedUtteranceClauseSigns, type HpsgUtteranceMember } from "./utterance-model";
 import { closedMeasuredCondition, measuredPhaseDomains, datedRuntimePhase } from "./measured-phase-sequence";
-import { clinicalMemberInputs, localMeasuredActivity, localPreparedMaterialActivity, clinicalDaughterDomains, coordinatedDaughterDomains, measuredConsequent, selectedSiteDaughter } from "./clinical-daughter-domains";
+import { clinicalMemberInputs, localMeasuredActivity, localPreparedMaterialActivity, clinicalDaughterDomains, coordinatedDaughterDomains, measuredConsequent, measuredSite, sameDistributiveAmount, selectedSiteDaughter } from "./clinical-daughter-domains";
 import { signedMemberFactors, selectedActivityDuration, recordInternalAlternativeCourse, conjunctEvent, type ActivityPair, type SignedArgumentSpan } from "./signed-member-factors";
 import { factorNativeOperands, completeClosedNativeProduct, joinIndependentOperands, joinLinkedOperands,
   registeredLocalProduct, coverRegisteredLocalProduct, type ClosedNativeScope, type RegisteredLocalProduct } from "./closed-native-product";
@@ -19885,9 +19885,9 @@ function groundedHeadedTimePrograms(context: HpsgClauseContext, starts: LexicalB
  * same rule and source receipt. */
 function foldGroundedSentencePrograms(context: HpsgClauseContext, members: HpsgSign[],
   boundaries: HpsgSign[], equivalent: boolean, terminal?: HpsgSign,
-  exterior: "independent" | "juxtaposed" = "independent"): HpsgSign | undefined {
+  exterior: "independent" | "juxtaposed" | "adjacent-independent" = "independent"): HpsgSign | undefined {
   let root = joinIndependentOperands(members.slice(), (left, index, right) => {
-    const marked = exterior === "juxtaposed" ? right :
+    const marked = exterior === "juxtaposed" || exterior === "adjacent-independent" ? right :
       registeredNativeDaughter(UTTERANCE_RULE, context, boundaries[index - 1], right);
     return marked && registeredNativeDaughter(UTTERANCE_RULE, context, left, marked);
   });
@@ -19904,8 +19904,8 @@ function foldGroundedSentencePrograms(context: HpsgClauseContext, members: HpsgS
  * this receipt, rather than separately deriving recipient count/scope. */
 function retainsGroundedPrograms(root: HpsgSign, groups: readonly HpsgSign[], markers: readonly HpsgSign[],
   equivalent: boolean, terminal?: HpsgSign,
-  exterior: "independent" | "coordination" | "sequence" | "juxtaposed" = "independent"): boolean {
-  const originalLinkOrder = exterior === "sequence", directlyAdjacent = exterior === "juxtaposed";
+  exterior: "independent" | "coordination" | "sequence" | "juxtaposed" | "adjacent-independent" = "independent"): boolean {
+  const originalLinkOrder = exterior === "sequence", directlyAdjacent = exterior === "juxtaposed" || exterior === "adjacent-independent";
   const program = root.synsem.cont.utterance;
   if (!program) return groups.length === 1 && root === groups[0];
   if (program.pending || (directlyAdjacent ? markers.length !== 0 : markers.length + 1 !== groups.length) ||
@@ -19917,8 +19917,8 @@ function retainsGroundedPrograms(root: HpsgSign, groups: readonly HpsgSign[], ma
     if (!width || local && (local.pending || !originalLinkOrder && local.links.length !== width - 1)) return false;
     if (groupIndex && directlyAdjacent) {
       const left = groups[groupIndex - 1], link = program.links[at - 1];
-      if (left.span.end !== group.span.start || link?.kind !== "coordination" || !link.implicit ||
-          link.phaseBoundary || link.condition || link.recipientDomain || link.from !== at - 1 || link.to !== at ||
+      if (left.span.end !== group.span.start || link?.kind !== (exterior === "adjacent-independent" ? "independent" : "coordination") || !link.implicit ||
+          !!link.phaseBoundary !== (exterior === "adjacent-independent") || link.condition || link.recipientDomain || link.from !== at - 1 || link.to !== at ||
           link.sourceRange.start !== left.tokens[left.tokens.length - 1].sourceEnd ||
           link.sourceRange.end !== group.tokens[0].sourceStart) return false;
     } else if (groupIndex) {
@@ -19953,7 +19953,8 @@ function retainsGroundedPrograms(root: HpsgSign, groups: readonly HpsgSign[], ma
       const start = original?.sourceRange.start ?? group.tokens[0].sourceStart;
       const end = final ? final.tokens[final.tokens.length - 1].sourceEnd :
         original?.sourceRange.end ?? group.tokens[group.tokens.length - 1].sourceEnd;
-      if (!member || directlyAdjacent && (member.authored === false || member.phase !== 0 || member.allowance || member.daughters) ||
+      if (!member || directlyAdjacent && (member.authored === false || member.phase !== (exterior === "adjacent-independent" ? groupIndex : 0) ||
+            member.allowance || member.daughters) ||
           originalLinkOrder && (original ? member.authored !== original.authored || member.phase !== original.phase :
             member.authored === false) || member.sourceRange.start !== start || member.sourceRange.end !== end ||
           !equalStructuredValues(member.choice, original?.choice)) return false;
@@ -26735,9 +26736,101 @@ function groundedScheduledPreparationCare(context: HpsgClauseContext, starts: Le
   return foldGroundedSentencePrograms(context, parts, edges, true, terminal);
 }
 
+/** A local Need discharges on one independently measured Action. The other
+ * Action selects a coded distributive Site, through either its Site or its
+ * marked Amount. Only the original A and U determine allocation and scope. */
+function groundedIndicatedDistribution(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const methodAt = (at: number) => sole(starts[at], s => {
+    const f = s.synsem.valence.instructionActions;
+    return s.type === "method-sign" && s.synsem.head.method?.headClass === "administration" &&
+      f?.length === 1 && !f[0].polarity && !f[0].modality;
+  });
+  const measuredAt = (at: number, owner: AdviceFrame) => sole(starts[at], s =>
+    !!s.synsem.head.dose?.unit && !s.synsem.head.dose.clinicalQuantity &&
+    !s.synsem.head.dose.actionBinding?.preparation && selectedAmountGovernor(s) === owner);
+  const atTime = (at: number) => sole(starts[at], s => s.type === "schedule-sign" &&
+    !!(s.synsem.valence.temporal?.clocks?.length || s.synsem.valence.temporal?.independentCadence));
+  const needAt = (at: number) => sole(starts[at], s => {
+    const c = s.synsem.valence.instructionCondition, n = c?.prnReading ?? s.synsem.valence.prn;
+    if (!n?.enabled || !n.sourceRange || s.warnings?.length || s.synsem.nonlocal?.scopeRequirements?.length ||
+        n.sourceRange.start !== s.tokens[0].sourceStart || n.sourceRange.end !== s.tokens[s.tokens.length - 1].sourceEnd) return false;
+    const positive = (g: typeof c) => g?.relation === AdviceRelation.When && !g.clinicalGuard && !g.restrictive &&
+      !g.alternative && g.prnReading?.conditional && g.clinicalCondition?.kind === "state" &&
+      g.clinicalCondition.expected && !!g.clinicalCondition.finding;
+    if (c) return !!positive(c);
+    // The generated marked Manner may contain the same selected finding.
+    // A different, negated or opaque predicate does not attest this Need.
+    if (!completeIndication(s) || !completeIndicationManner(n) || !n.lookupRequest?.range) return false;
+    for (let i = at + 1; i < s.span.end; i++) for (const { sign } of starts[i] ?? []) {
+      const g = sign?.synsem.valence.instructionCondition;
+      if (sign?.span.end === s.span.end && positive(g) &&
+          equalStructuredValues(g?.prnReading?.lookupRequest?.range, n.lookupRequest.range)) return true;
+    }
+    return false;
+  });
+  const left = methodAt(0);
+  if (!left) return;
+  const leftOwner = selectedActionOrigin(left.synsem.valence.instructionActions![0]);
+  const intro = sole(starts[left.span.end], s => s.type === "connector-sign" && !s.synsem.cont.coordinationMarker &&
+    !s.synsem.cont.instructionRelationMarkers?.length && !!measuredAt(s.span.end, leftOwner));
+  const a = measuredAt(intro?.span.end ?? left.span.end, leftOwner);
+  if (!a) return;
+  const lt = atTime(a.span.end), ln = needAt(lt?.span.end ?? a.span.end);
+  if (!lt && !ln) return;
+  const cut = ln?.span.end ?? lt!.span.end;
+  const marker = sole(starts[cut], terminalDelimiter);
+  const right = methodAt(marker?.span.end ?? cut);
+  if (!right) return;
+  const rightOwner = selectedActionOrigin(right.synsem.valence.instructionActions![0]);
+  const site = selectedSiteDaughter(starts, right.span.end), place = site?.synsem.valence.site;
+  if (!site || !place?.range || !place.coding?.code || !place.administrationTargetCount ||
+      place.administrationTargetCount < 2 || rightOwner === leftOwner) return;
+  const b = measuredAt(site.span.end, rightOwner) ?? sole(starts[site.span.end], marked => {
+    const range = marked.synsem.head.dose?.actionBinding?.argument.span;
+    if (!range || marked.type !== "head-marker-phrase") return false;
+    const origin = tokenSpanForSource(context, range);
+    const interior = origin && origin.start > site.span.end && measuredAt(origin.start, rightOwner);
+    return !!interior && sameDistributiveAmount(marked, interior);
+  }), dose = b?.synsem.head.dose;
+  if (!b || !dose || !place.distributive && dose.allocation !== "per-target" ||
+      measuredSite(starts, right, b) !== site) return;
+  const rt = atTime(b.span.end);
+  if (!rt) return;
+  const rn = needAt(rt.span.end), end = rn?.span.end ?? rt.span.end;
+  if (!!ln === !!rn) return;
+  const terminal = end < context.limit && sole(starts[end], s => s.span.end === context.limit && terminalDelimiter(s));
+  if (end !== context.limit && !terminal) return;
+  const A = (l: HpsgSign | undefined, r: HpsgSign) => l && registeredNativeDaughter(UNIFY_ADJACENT, context, l, r);
+  const plain = witnessedFiniteAdministrationAmount(context, starts, left, leftOwner, a.span.end);
+  if (!plain || plain.span.end !== a.span.end ||
+      plain.synsem.head.dose?.actionBinding?.argument !== a.synsem.head.dose?.actionBinding?.argument) return;
+  const organ = A(right, site);
+  const distributed = organ && witnessedSentenceAmount(context, organ, b, rightOwner, false);
+  if (!distributed || distributed.synsem.head.dose?.allocation !== "per-target" ||
+      distributed.synsem.valence.site?.range !== place.range ||
+      distributed.synsem.valence.site.administrationTargetCount !== place.administrationTargetCount) return;
+  function qualify(value: HpsgSign | undefined, time: HpsgSign | undefined, need: HpsgSign | undefined) {
+    const timed = time ? A(value, time) : value;
+    const result = need ? A(timed, need) : timed;
+    const prn = need?.synsem.valence.instructionCondition?.prnReading ?? need?.synsem.valence.prn;
+    if (result && value && result.synsem.head.dose?.actionBinding?.argument === value.synsem.head.dose?.actionBinding?.argument &&
+        result.synsem.valence.site?.range === value.synsem.valence.site?.range &&
+        result.synsem.valence.prn?.sourceRange === prn?.sourceRange &&
+        equalStructuredValues(result.synsem.head.schedule, time?.synsem.head.schedule)) return result;
+  }
+  const l = qualify(plain, lt, ln), r = qualify(distributed, rt, rn);
+  if (!l || !r || l.span.end !== cut || r.span.end !== end) return;
+  return foldGroundedSentencePrograms(context, [l, r], marker ? [marker] : [], true, terminal || undefined,
+    marker ? "independent" : "adjacent-independent");
+}
+
 function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const preparationClockChoice = groundedSignedPreparationClockChoice(context, starts);
   if (preparationClockChoice) return preparationClockChoice;
+
+  const distributed = groundedIndicatedDistribution(context, starts);
+  if (distributed) return distributed;
+
   const warnings = groundedIndependentWarnings(context, starts);
   if (warnings) return warnings;
   if (context.clinicalCache.explicitConjunction) {
