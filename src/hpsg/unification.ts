@@ -4375,6 +4375,24 @@ export function scopeInstructionCondition(
     canPlanNativeUnification(context) ? scoped : undefined);
   const scopes = mergeScopeLists(existingScopes, [scoped], sameScopedAdministration);
   const localFollowUpTarget = measuredReferenceFollowUpTarget(target, condition.frames);
+  // The original predicate selected this complete local target. A lexical
+  // alternative extending beyond its closed extent is not a valence of
+  // this selected reading. Keep the original extended lexical daughter
+  // available to its own production rather than publishing a dangling tail.
+  const targetEnd = conditionInputToken(targetSign.tokens, targetSign.tokens.length - 1)?.sourceEnd;
+  const directives = target.valence.instructionDirectives;
+  let scopedDirectives: typeof directives = directives;
+  if (directives && condition.targetEnd === targetEnd) {
+    const owners = selectedActionOccurrences(condition.frames);
+    for (let i = 0; i < directives.length; i++) {
+      const directive = directives[i], tail = directive.unresolvedCoordinationTail;
+      if (!tail || tail.closed || tail.sourceRange.start < condition.targetEnd) continue;
+      const owner = owners.current(directive.frame);
+      if (!owner || owner.span.end > condition.targetEnd) continue;
+      if (scopedDirectives === directives) scopedDirectives = directives.slice();
+      scopedDirectives[i] = { ...directive, unresolvedCoordinationTail: undefined };
+    }
+  }
   return {
     head: outside ? { ...outside.head, schedule: outerSchedule } : administrationCadence ? { schedule } :
       localFollowUpTarget ? target.head : {},
@@ -4388,7 +4406,7 @@ export function scopeInstructionCondition(
       // Scope retains the target's authored head identity for later actual
       // coordination, including its polarity and nominal selection obligations.
       instructionDirectives: mergeInstructionDirectives(outside?.valence.instructionDirectives,
-        target.valence.instructionDirectives),
+        scopedDirectives),
       // Closing the predicate does not erase the selected target's connective.
       // Its actual endpoints still license later shared directive composition.
       instructionCoordinations: mergeInstructionCoordinations(outside?.valence.instructionCoordinations,
