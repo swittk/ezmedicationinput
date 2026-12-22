@@ -655,6 +655,33 @@ function boundedMaterialActivity(sign: HpsgSign): boolean {
     action.args.some(arg => arg.role === AdviceArgumentRole.Activity && arg.conceptId === "medication-administration") &&
     closed(sign) && selectedDirectiveClosure(sign).closed;
 }
+/** A negative Site keeps its own authored position. Calendar and Activity
+ * arguments have different attachment ports and can still take scope. */
+function timedSiteProhibition(sign: HpsgSign, context?: HpsgClauseContext, recipient?: HpsgSign): boolean {
+  if (sign.type !== "instruction-sign") return false;
+  const { head, valence } = sign.synsem;
+  const action = valence.instructionActions?.[0];
+  if (!action || action.polarity !== AdvicePolarity.Negate || action.force !== AdviceForce.Warning ||
+      valence.instructionActions?.length !== 1 || head.schedule || valence.instructionCondition ||
+      action.span.start !== sign.tokens[0].sourceStart || action.args.length !== 2) return false;
+  // A following guard or continuation still needs access to the negative
+  // predicate. Only take a terminal position, allowing a final separator.
+  if (context) {
+    const last = context.limit - 1;
+    const end = context.tokens[last]?.kind === LexKind.Separator ? last - 1 : last;
+    if (context.tokens[end]?.sourceEnd !== action.span.end) return false;
+  }
+  const [site, time] = action.args;
+  if (recipient) {
+    const target = recipient.synsem.valence.site;
+    if (!target?.coding?.code || !site.coding?.code || codingEquivalent(target.coding, site.coding) ||
+        recipient.synsem.head.dose || !independentlyTimedRecipient(recipient)) return false;
+  }
+  return site.role === AdviceArgumentRole.Site && !!site.span && time.role === AdviceArgumentRole.Time &&
+    !!time.span && site.span.end <= time.span.start && time.span.end === action.span.end &&
+    (isClockTimeArgument(time) || !!argumentEventTiming(time)) && negativeAdjunct(sign);
+}
+
 function closedMaterialProcedure(sign: HpsgSign): boolean {
   const { head, valence } = sign.synsem;
   return boundedMaterialActivity(sign) || !head.dose && !!head.method?.procedureHead && valence.instructionDirectives?.length === 1 &&
@@ -9997,7 +10024,8 @@ function composeAdjunct(
   const preposedScope = headSide === "right" && measured && head.synsem.head.dose?.actionBinding &&
     signedProcedureClock(adjunct) && (inherited || adjunct.span.end === head.span.start &&
       beginsIndependentDirective(context, exactSourceTokenIndex(context.tokens, "starts", measured.start)));
-  const targetScope = preposedScope || markedWeekdayHold(adjunct.synsem) || linkedCalendar || adjunct.type === "utterance-adjunct-phrase" || Boolean(conditional) ||
+  const targetScope = preposedScope || headSide === "left" && timedSiteProhibition(adjunct, context, head) ||
+    markedWeekdayHold(adjunct.synsem) || linkedCalendar || adjunct.type === "utterance-adjunct-phrase" || Boolean(conditional) ||
     // An initial prohibition also selects its recipient through the
     // utterance. Its own weekday cannot license an administration.
     unmarkedCalendarAdjunct(adjunct) || !!adjunct.synsem.cont.clinicalAdjunct?.programBoundary && hasSelectedCalendarRecipient(adjunct);
@@ -23915,7 +23943,7 @@ function utteranceRightRoles(context: HpsgClauseContext, sign: HpsgSign, marked:
   const recipient = consumer | (clockRecipient(sign.synsem) ? UtteranceRole.ClockRecipient : 0);
   const delimiter = sign.span.end === context.limit && terminalDelimiter(sign) ? UtteranceRole.Terminal : 0;
   if (administration(sign)) return administrationRightRoles | recipient | delimiter;
-  if (closedMaterialProcedure(sign))
+  if (closedMaterialProcedure(sign) || timedSiteProhibition(sign, context))
     return recipient | delimiter | UtteranceRole.Following | UtteranceRole.AfterPhrase | acceptedUtteranceLinks(sign, false, context);
   if (selectedDetachedCourse(sign, context) || postposedAuthoredText(sign, context))
     return recipient | delimiter | UtteranceRole.AfterPhrase | UtteranceRole.Following;
@@ -24063,7 +24091,7 @@ interface NativeUtteranceConstraints {
   readonly durationBoundRate?: TextRange;
   readonly dependentManner?: true;
   readonly postposedClosedProcedure?: true;
-  readonly postposedMaterialAdjunct?: true;
+  readonly postposedInstructionAdjunct?: true;
   readonly postposedText?: true;
   readonly closedLocalProcedure?: true;
   readonly independentProcedureActivity?: true;
@@ -25684,7 +25712,7 @@ function projectIndependentActions(context: HpsgClauseContext, input: HpsgActive
       ownFull: program.owned, hasExternalRange: false,
       nativeConstraints: { administration: false, juxtaposition: false, terminalBody: command,
         adjunct: true, terminal: false, acceptsMarker: accepts, frontedPendingRight: fronted,
-        closedLocalProcedure: command || undefined, postposedMaterialAdjunct: command || undefined },
+        closedLocalProcedure: command || undefined, postposedInstructionAdjunct: command || undefined },
       nativeRoles: { left: UtteranceRole.BeforePhrase | fronted | (command ? UtteranceRole.Terminal : 0) |
         (start === 0 && program.members === 1 ? UtteranceRole.Pending : 0),
         right: UtteranceRole.AfterPhrase | (command ? UtteranceRole.Following : 0) | accepts } };
@@ -36511,7 +36539,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       recommendationBody: closedRecommendation(sign) ? true : undefined,
       scopedRecommendationPredecessor: guardedRecommendationPredecessor(sign, context) ? true : undefined,
       selectedCalendarTarget: selectedCalendar ? "sequence" : undefined,
-      postposedMaterialAdjunct: closedMaterialProcedure(sign) || undefined,
+      postposedInstructionAdjunct: closedMaterialProcedure(sign) || timedSiteProhibition(sign, context) || undefined,
       durationBoundRate: durationBoundRateOwner(sign)?.span,
       frontedCommand: frontedCommandOperand(sign, context),
       juxtaposition: juxtapositionOperand(sign) ||
@@ -36725,7 +36753,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       const value = make(undefined, undefined, left.members, left.rankMode), course = bc.detachedCourse;
       return { ...value, attachedCourse: course, key: value.key + ":course:" + course.start + ":" + course.end };
     }
-    if (ac?.administration && !left.pending && bc?.postposedMaterialAdjunct)
+    if (ac?.administration && !left.pending && bc?.postposedInstructionAdjunct)
       return make(undefined, undefined, left.members);
     if (ac?.administration && !left.pending && bc?.postposedClosedProcedure)
       return make(undefined, undefined, left.members + right.members);
@@ -37078,7 +37106,7 @@ export function utterancePhraseRule(
     { left: sign => independentInstructionBody(sign), right: markedInstructionWarning },
     { left: weekdayProcedure, right: sign => Boolean(eventCalendarTargets(sign)) },
     { left: frontedCalendarWarning, right: administrationDaughter },
-    { left: administrationDaughter, right: sign => closedMaterialProcedure(sign) || sign.type === "utterance-adjunct-phrase" ||
+    { left: administrationDaughter, right: sign => closedMaterialProcedure(sign) || timedSiteProhibition(sign) || sign.type === "utterance-adjunct-phrase" ||
       sign.synsem.cont.eventSyntax?.kind === "positions" ||
       !sign.synsem.head.dose && !sign.synsem.head.method && sign.synsem.cont.eventSelections?.length === 1 ||
       Boolean(pendingConditionalTarget(sign.synsem)) || unmarkedCalendarAdjunct(sign) || markedRecipientCalendar(sign) ||
@@ -37344,7 +37372,7 @@ export function utterancePhraseRule(
       const mother = selected && makeMother(left, right, selected, context, this.id, acceptMother);
       if (mother) return mother;
     }
-    if (administration(left) && !left.synsem.cont.utterance && closedMaterialProcedure(right)) {
+    if (administration(left) && !left.synsem.cont.utterance && (closedMaterialProcedure(right) || timedSiteProhibition(right, context, left))) {
       const scope = composeSharedAdjunct(left, right, context);
       if (scope && closed(scope) && scope.synsem.head.dose === left.synsem.head.dose &&
           scope.synsem.head.schedule === left.synsem.head.schedule) {
