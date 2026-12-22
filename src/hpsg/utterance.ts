@@ -1,7 +1,7 @@
 import { parseClockParts } from "../civil-clock";
 import { HPSG_TYPE_SYSTEM } from "./type-system";
 import { literalPortKey } from "./port-key";
-import { closedOperand as closed, closedIndependentProcedure, closedLocalSiteQualifier, closedTimedCounselOperand, closedTimedReviewOnlyOperand, closedScope, closedScopeMarker, closedValence, closedWithholding } from "./operand-closure";
+import { closedOperand as closed, closedIndependentProcedure, closedLocalSiteQualifier, selectedElapsedCareSource, closedTimedCounselOperand, closedTimedReviewOnlyOperand, closedScope, closedScopeMarker, closedValence, closedWithholding } from "./operand-closure";
 import { retainSiteNominalWording } from "./argument-presentation";
 import {
   preserveSelectedActionOrigin, selectedActionDescendsFrom, selectedActionOrigin, selectedActionPredecessor
@@ -13375,7 +13375,7 @@ function independentlyScheduledPreparation(s: HpsgSynsem, alternative = false): 
       s.valence.temporal?.recurrenceRanges?.some(range => bound.frame.span.end <= range.start)));
 }
 
-function independentlyScheduledRecipient(s: HpsgSynsem): boolean {
+export function independentlyScheduledRecipient(s: HpsgSynsem): boolean {
   const dose = s.head.dose, temporal = s.valence.temporal;
   return !!(dose && !dose.defaulted && dose.attachmentClass !== "procedure" &&
     s.head.method?.headClass !== "procedure" && (!dose.actionBinding?.preparation || dose.actionBinding.administration) &&
@@ -13502,15 +13502,18 @@ function fuseReferencedMembers(
   // An untimed or locally timed preparation can accompany a different, authored Amount. The
   // ordinary daughter unifier must retain that administration's actual owner.
   const preparedSign = !dose && link.kind === "sequence" && !link.condition && !link.phaseBoundary && memberSigns.get(left);
-  const localProcedure = preparedSign && !a.head.schedule && !a.valence.relativeInterval &&
+  const originalCare = preparedSign && selectedElapsedCareSource(preparedSign);
+  const careStep = originalCare && a.valence.site?.actionOwner === originalCare ? originalCare : undefined;
+  const localProcedure = careStep || (preparedSign && !a.head.schedule && !a.valence.relativeInterval &&
     closedSequenceProcedure(preparedSign, context)
-      ? a.valence.instructionActions?.[0] : undefined;
+      ? a.valence.instructionActions?.[0] : undefined);
   const preparationOwner = preparedAction ?? localProcedure;
   // A second measured Action across a closed sentence has its own dose.
   // A preparation with its own resolved cadence can accompany that dose
   // without transferring any product. A selected patient Site still
   // requires an actual material reference; it is not the recipient's Site.
-  const requiresProductReference = !!(a.valence.site && !a.valence.site.destination) || link.kind === "independent" && !timed &&
+  const requiresProductReference = !careStep && !!(a.valence.site && !a.valence.site.destination) ||
+    link.kind === "independent" && !timed &&
     !(preparedAction && binding && followUp && measuresUnspecifiedPortion(preparedAction, binding.argument,
       followUp.administration ?? followUp.frame, followUp.argument));
   const ingredient = requiresProductReference && followUp && (followUp.administration ?? followUp.frame);
@@ -13528,7 +13531,7 @@ function fuseReferencedMembers(
     preparationOwner.force !== AdviceForce.Warning && preparationOwner.force !== AdviceForce.Caution &&
     // Only the original local Duration has already been discharged.
     // A separate Time or unbound duration still needs its own recipient.
-    (timed || !a.valence.instructionActions?.some(action => action.args.some(argument =>
+    (careStep || timed || !a.valence.instructionActions?.some(action => action.args.some(argument =>
       temporalArgument(argument, action) && (action !== localProcedure || argument !== selectedActionLocalDuration(action))))) &&
     b.head.dose.attachmentClass !== "procedure" && b.head.method?.headClass !== "procedure" &&
     (followUp ? b.head.method?.sourceRange &&
@@ -13565,6 +13568,11 @@ function fuseReferencedMembers(
           selectedActionOrigin(followUp.administration ?? followUp.frame) ||
         !method || !selectedActionOwnsMethod(followUp.administration ?? followUp.frame, method)
       : method !== undefined)) return undefined;
+    if (careStep && !selected.synsem.cont.instructionRelations?.some(edge =>
+      edge.kind === AdviceRelation.Then && !edge.implicit && edge.sourceRange === link.sourceRange &&
+      edge.from.action && selectedActionDescendsFrom(edge.from.action, careStep) &&
+      followUp && edge.to.action && selectedActionDescendsFrom(edge.to.action, followUp.administration ?? followUp.frame)))
+      return undefined;
     if (!a.valence.instructionActions?.every(action =>
       selected.synsem.valence.instructionActions?.some(retained =>
         selectedActionOrigin(retained) === selectedActionOrigin(action) &&
@@ -19039,11 +19047,13 @@ function join(
   const procedureOperand = procedureSign ?? successorSign;
   // An intrinsic Site duration remains on this care step even when an
   // implicit sentence link supplies its measured host.
-  const elapsedSite = !condition && !!medication && !!elapsedSiteProcedure(successor.synsem);
+  const ownCare = selectedElapsedCareSource(procedureOperand);
+  const elapsedSite = !condition && !!medication && (elapsedSiteProcedure(successor.synsem) || ownCare);
   const localTimedAdvice = !condition && connective.kind === "independent" && connective.implicit &&
     (elapsedSite || closedLocalProcedureBody(procedureOperand, context));
   const independentAction = !condition && connective.kind === "independent" && connective.implicit &&
-    (scheduledNominalAction(procedureOperand) || independentDirectiveSentence(procedureOperand, context));
+    (scheduledNominalAction(procedureOperand) || independentDirectiveSentence(procedureOperand, context) ||
+      !!ownCare);
   const closedProcedure = independentAction || !connective.condition &&
     (connective.kind === "independent" && connective.implicit &&
       (closedIndependentProcedure(procedureOperand) || localTimedAdvice && ownedPreparationClock(successor.synsem)) ||
@@ -19307,8 +19317,20 @@ function join(
   const timedProcedurePhase = procedureInPhase && !connective.implicit && !predecessor.choice &&
     !successor.choice && hasExactScheduleDuration(priorCourse) && priorCourse.duration > 0 &&
     statedProcedurePhaseDuration(successor.synsem.valence.instructionActions);
+  // The authored Then still orders the actual Actions. A completed
+  // no-dose care step cannot defer a new tablet until a medication phase
+  // ends: it has no such phase to supply.
+  const careBefore = sequential && !connective.implicit && !condition && memberSigns.get(predecessor);
+  const leadingCare = careBefore && selectedElapsedCareSource(careBefore);
+  const careMarker = leadingCare && (selectedRelation ?? connector?.synsem.cont.instructionRelationMarkers?.find(marker =>
+    marker.sourceRange === connective.sourceRange));
+  const actualRecipient = careMarker && measuredAdministrationOwner(successor.synsem);
+  const localCareSequence = actualRecipient && leadingCare && careMarker && careMarker.kind === AdviceRelation.Then &&
+    !careMarker.implicit && leadingCare.span.end <= careMarker.sourceRange.start &&
+    careMarker.sourceRange.end <= actualRecipient.span.start &&
+    independentlyScheduledRecipient(successor.synsem) && routineDay(successor);
   const separate = periodBoundary || !!intervalRepeat || pauseBoundary || !!timedProcedurePhase ||
-    sequential && !recurringElapsed && !needsActual && !procedureInPhase && !separateTarget &&
+    sequential && !recurringElapsed && !needsActual && !procedureInPhase && !separateTarget && !localCareSequence &&
       !clockSequenceWithinPhase(predecessor, successor) ||
     connective.kind === "independent";
   const phaseOffset = predecessor.phase + (separate ? 1 : 0);

@@ -6,7 +6,7 @@ import { AUTHORED_QUALIFIED_MATERIAL_RULE } from "./instruction-occurrences";
 import { isSentenceBoundaryChar } from "../lexer/surface";
 import { coordinatedRightSiteTokens, selectedAnchoredSites, independentSite, timedSiteNominal } from "./rules/site-rules";
 import { emptyNegativeWithholding } from "./withholding-source";
-import { unmeasuredProcedureRecipient, closedIndependentProcedure, closedOperand } from "./operand-closure";
+import { unmeasuredProcedureRecipient, closedIndependentProcedure, closedOperand, selectedElapsedCareSource } from "./operand-closure";
 import { getDoseQuantityUnit, normalizeBodySiteKey } from "../maps";
 import { resolveBodySiteAnatomyDefinition } from "../body-site-grammar";
 import { SNOMED_SYSTEM } from "../snomed";
@@ -5240,8 +5240,9 @@ function selectedProcedureSiteConstraint(sign: HpsgSign, context?: HpsgClauseCon
   };
   // The elapsed-complement rule has already consumed both daughters.
   // Retain the original Site boundary for the next sequence or cadence.
-  if (site && sign.type === "head-complement-phrase" && high === action.span.end &&
-      elapsedSiteProcedure(sign.synsem) === action && selectedDirectiveClosure(sign).closed)
+  if (site && high === action.span.end && selectedDirectiveClosure(sign).closed &&
+      (sign.type === "head-complement-phrase" && elapsedSiteProcedure(sign.synsem) === action ||
+       selectedElapsedCareSource(sign) === action))
     return procedureSiteScalar(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
       cont.clauseKind, 1, owned, true, sign.tokens.length, false), "closed", boundary);
   let pendingAdjunct: number | undefined, pendingTime: string | undefined;

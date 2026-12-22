@@ -848,6 +848,8 @@ export function buildInstructionGraph(
     dose?: HpsgDoseFeature["actionBinding"];
     relations?: readonly HpsgInstructionRelation[];
     coordinationValence?: HpsgSynsem["valence"];
+    /** Exact original non-dosing Action with its own Site, elapsed Duration and cadence. */
+    localElapsedCareStep?: AdviceFrame;
     coordinationEvents?: HpsgSynsem["cont"]["eventSelections"];
   }
 ): CanonicalInstructionGraph | undefined {
@@ -1357,7 +1359,11 @@ function finalizeInstructionGraph(
         !!selectedSite.coding?.code && !!selectedSite.actionOwner &&
         selectedActionOrigin(selectedSite.actionOwner) === selectedActionOrigin(action) &&
         action.args[0]?.role === AdviceArgumentRole.Site && selectsCompleteSite(action, selectedSite);
-      let ownsQualifier = ownsUnscheduledSite;
+      const careStep = selection.localElapsedCareStep;
+      const ownsElapsedStep = careStep && selection.coordinationValence?.instructionActions?.length === 1 &&
+        selection.coordinationValence.instructionActions[0] === careStep &&
+        graph.actions.length === 1 && selectedActionOrigin(action) === selectedActionOrigin(careStep);
+      let ownsQualifier = ownsUnscheduledSite || ownsElapsedStep;
       for (const argument of action.args) {
         // A procedure-only Method cannot decide what an unresolved Amount measures.
         if (argument.role === AdviceArgumentRole.Amount) {

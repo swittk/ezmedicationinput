@@ -9,7 +9,7 @@ import { datedAndWeekdayClocks, lexicalCompanionTime, selectedOccurrenceBoundRan
 import { selectedMaterialNominal } from "./nominal-coordination";
 import { associativeArgumentFrontiers, closedArgumentConstituents, closedEventCoordination, witnessedPositionArgument,
   witnessedSiteArgument, witnessedSelectedEventArgument, selectedSiteOperands } from "./associative-operand-domains";
-import { closedGovernedActivitySeries, closedIndependentProcedure, closedTimedCounselOperand, unmeasuredProcedureRecipient } from "./operand-closure";
+import { closedGovernedActivitySeries, closedIndependentProcedure, closedTimedCounselOperand, selectedElapsedCareSource, unmeasuredProcedureRecipient } from "./operand-closure";
 import {
   selectedActionOrigin, selectedActionPredecessor, selectedActionDescendsFrom
 } from "../action-origin";
@@ -170,7 +170,8 @@ import { eventCalendarTargetMatches, indexedAdministrationPair, independentlyPos
   sharedRecipientPosition, coordinatedPreparation, governedMannerOccurrence, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardReadings, guardedMemberDomains, admittedMeasuredMembers, measuredCounselContext, scalarEventAt, crossesProcedureIndication, retainedLocalProcedureIndication, markedAdjunctRule, completeResultActivityAdvice, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
   beginsIndependentDirective, beginsMeasuredConjunct, closedSignedSentenceMember, frontedWarningRecipient, groundedSignedSentences, localTerminalAlternative, signedSentenceQualifier, certifyAuthoredText, postposedAuthoredText, separatedInstructionText, authoredTextEndingAt, implicitSequenceDelimiter,
   selectedDetachedCourse, selectedCourseEventDaughters, markedCourseEventOperand, selectedCourseConditionDaughters, positionedCourseOperand, coursePositionOwner, scopedAdviceAttachment,
-  separateProcedureRoutes, selectedActivityChoice, scopedMeasuredAdviceSource, countedAdministrationSource, durationBoundRateOwner, compareCountedWarningAmount, retainsScopedAdviceAttachment, selectedDirectionalWithholdingAdvice
+  separateProcedureRoutes, selectedActivityChoice, scopedMeasuredAdviceSource, countedAdministrationSource, durationBoundRateOwner, compareCountedWarningAmount, retainsScopedAdviceAttachment, selectedDirectionalWithholdingAdvice,
+  independentlyScheduledRecipient,
 } from "./utterance";
 
 /** The original native operand retains either its actual Sign or its owned
@@ -23852,6 +23853,95 @@ function groundedCappedIndicationAdvice(context: HpsgClauseContext, starts: Lexi
   return root;
 }
 
+/** An intrinsic local care step owes its own selected Site, elapsed
+ * Duration and cadence. Reuse the ordinary local constructor and sentence
+ * fold; a bare period/Then or a partially consumed Action proves nothing. */
+function groundedElapsedCarePrograms(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const lexicalCare = (start: number) => sole(starts[start], sign => {
+    const owner = durationProcedure(sign.synsem);
+    return sign.type === "instruction-sign" && owner?.predicate.semanticClass === "cleanse" &&
+      owner.args.length === 2 && owner.args[0]?.role === AdviceArgumentRole.Site;
+  });
+  if (!lexicalCare(0)) return;
+  const cuts = authoredSentenceDelimiters(context, starts, false, true, true) ?? [];
+  const terminal = sole(starts[context.limit - 1], sign =>
+    sign.span.end === context.limit && terminalDelimiter(sign));
+  const end = terminal?.span.start ?? context.limit;
+  const groups: HpsgSign[] = [], exterior: HpsgSign[] = [];
+  const unify = (left: HpsgSign, right: HpsgSign) =>
+    registeredNativeDaughter(UNIFY_ADJACENT, context, left, right);
+  const utterance = (left: HpsgSign, right: HpsgSign) =>
+    registeredNativeDaughter(UTTERANCE_RULE, context, left, right);
+  let start = 0, cut = 0;
+  while (start < end) {
+    const original = lexicalCare(start);
+    if (!original) return;
+    const action = durationProcedure(original.synsem)!;
+    const site = sole(starts[original.span.end], sign =>
+      sign.type === "site-sign" && !!sign.synsem.valence.site &&
+      selectsProcedureSiteArgument(action, sign.synsem.valence.site));
+    const elapsed = site && sole(starts[site.span.end], sign =>
+      sign.type === "procedure-duration-sign" &&
+      context.tokens[sign.span.start].sourceStart === selectedActionLocalDuration(action)?.span?.start &&
+      context.tokens[sign.span.end - 1].sourceEnd === action.span.end);
+    const times = elapsed && sole(starts[elapsed.span.end], sign =>
+      sign.type === "schedule-sign" && !!procedureRecurrence(sign.synsem));
+    const located = site && elapsed && times && unify(original, site);
+    const physical = located && elapsed && unify(located, elapsed);
+    const care = physical && times && unify(physical, times);
+    const owner = care && selectedElapsedCareSource(care);
+    if (!care || !owner || !selectedActionDescendsFrom(owner, action)) return;
+    let marker = alignedSequenceLink(starts, care.span.end);
+    const timedSequence = !!marker && !marker.synsem.cont.instructionRelationMarkers?.[0]?.implicit;
+    if (!timedSequence) {
+      if (cuts[cut]?.span.start !== care.span.end) return;
+      marker = cuts[cut++];
+    }
+    if (!marker) return;
+    const from = marker.span.end, sibling = cuts[cut];
+    const through = sibling?.span.start ?? end;
+    if (from >= through) return;
+    const head = sole(starts[from], sign => sign.type === "method-sign" &&
+      sign.synsem.head.method?.headClass === "administration");
+    const who = head?.synsem.valence.instructionActions?.[0];
+    const amount = head && sole(starts[head.span.end], sign => sign.type === "dose-sign");
+    const measured = head && who && amount && witnessedSentenceAmount(context, head, amount, selectedActionOrigin(who), false);
+    const medicine = measured && completeLocalSchedule(context, starts, measured, through);
+    const dose = medicine?.synsem.head.dose;
+    const timing = medicine?.synsem.head.schedule;
+    if (!medicine || !dose?.actionBinding || !timing ||
+        dose !== measured?.synsem.head.dose || !selectedDirectiveClosure(medicine).closed ||
+        medicine.synsem.valence.prn || medicine.synsem.cont.utterance ||
+        medicine.synsem.cont.condition || medicine.synsem.cont.guard || medicine.synsem.cont.clinicalAdjunct ||
+        !independentlyScheduledRecipient(medicine.synsem)) return;
+    const pending = utterance(marker, medicine);
+    const group = pending && utterance(care, pending);
+    const members = group?.synsem.cont.utterance?.members;
+    if (!group || !members || group.span.end !== through ||
+        group.consumedTokenIndices.length !== through - start || group.warnings?.length ||
+        group.synsem.cont.utterance?.pending) return;
+    if (timedSequence) {
+      const ownMarker = marker.synsem.cont.instructionRelationMarkers?.[0];
+      const actual = members[0]?.synsem;
+      if (!ownMarker || members.length !== 1 || !actual ||
+          actual.head.dose?.actionBinding?.argument !== dose.actionBinding.argument ||
+          !equalStructuredValues(actual.head.schedule, timing) ||
+          !actual.valence.instructionActions?.some(action =>
+            selectedActionDescendsFrom(action, owner) && equalStructuredValues(action.args, owner.args)) ||
+          !actual.cont.instructionRelations?.some(edge => edge.kind === AdviceRelation.Then &&
+            !edge.implicit && edge.sourceRange === ownMarker.sourceRange && edge.from.action && edge.to.action &&
+            selectedActionDescendsFrom(edge.from.action, owner) &&
+            selectedActionDescendsFrom(edge.to.action, dose.actionBinding!.administration ?? dose.actionBinding!.frame))) return;
+    } else if (!retainsGroundedPrograms(group, [care, medicine], [marker], true)) return;
+    groups.push(group);
+    if (!sibling) break;
+    exterior.push(sibling);
+    cut++;
+    start = sibling.span.end;
+  }
+  return groups.length ? foldGroundedSentencePrograms(context, groups, exterior, true, terminal) : undefined;
+}
+
 function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const opaque = groundedOpaqueProhibitionPrograms(context, starts);
   if (opaque) return opaque;
@@ -23859,6 +23949,8 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
   if (dependentCourse) return dependentCourse;
   const cappedAdvice = groundedCappedIndicationAdvice(context, starts);
   if (cappedAdvice) return cappedAdvice;
+  const care = groundedElapsedCarePrograms(context, starts);
+  if (care) return care;
   const orderedMeal = groundedOrderedSignedMealProgram(context, starts);
   if (orderedMeal) return orderedMeal;
   const opposite = groundedOtherwiseMedication(context, starts);

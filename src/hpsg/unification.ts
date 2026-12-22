@@ -4539,16 +4539,19 @@ function procedureObjectHead(frame: AdviceFrame): boolean {
           object.conceptId !== "product" && !repeatMedicationReference(object));
 }
 
-/** The amount-free cleanser supplies a local recurrence port only. This
- * is not eligibility for general nominal, Site, guard or sequence ingress. */
+/** A bare undosed cleanser or a closed Site+Duration can select its own
+ * recurrence. This is not eligibility for other nominal or scope forms. */
 export function unmeasuredCleansingCadenceOwner(value: HpsgSynsem, options?: ParseOptions, bound = false): AdviceFrame | undefined {
   const { head, valence } = value, frame = valence.instructionActions?.[0];
   const directive = valence.instructionDirectives?.[0];
   if (!frame || valence.instructionActions?.length !== 1 || valence.instructionDirectives?.length !== 1 ||
-      valence.site || valence.prn || head.method || head.dose || head.schedule || head.route ||
+      valence.prn || head.method || head.dose || head.schedule || head.route ||
       directive?.frame !== frame || directive.dependent || directive.activityForm === "nonfinite" ||
       frame.predicate.semanticClass !== "cleanse" || frame.force !== AdviceForce.Sequence ||
       frame.polarity || frame.modality) return;
+  // The separately selected Site and elapsed Duration already certify
+  // a procedure-only occurrence, even when this verb can also be a Method.
+  if (valence.site) return elapsedSiteProcedure(value, bound) === frame ? frame : undefined;
   if (bound ? frame.args.length !== 1 || !isCadenceArgument(frame.args[0]) ||
       frame.args[0].span?.end !== frame.span.end : frame.args.length !== 0 || directive.head.end !== frame.span.end) return;
   const definition = frameActionDefinition(frame, options);
@@ -6107,7 +6110,9 @@ function selectedActionCalendarDaughters(
         target.valence.temporal?.constraints?.some(c => c.owner === action && c.selectedScope === "procedure"))
       target = { ...target, cont: { ...target.cont, clinicalAdjunct: { ...target.cont.clinicalAdjunct!,
         conditionTarget: { ...previous, incompleteClockWindow: true, sourceActionRanges: [frame.span] } } } };
-    if (restricted)
+    // Adding Time also refines the already selected Site owner. Publish
+    // the exact new occurrence before either independent receiver sees it.
+    if (restricted || independent && elapsedSiteProcedure(target) === action)
       target = publishSelectedActionOccurrences(target, target.head.method, actions.map(replace));
     // The recurrence alone cannot select a dose. Once the selected
     // withholding head also owns a weekday, retain its measured selector
@@ -6430,12 +6435,17 @@ export function selectsProcedureSiteArgument(frame: AdviceFrame, site: HpsgSiteF
 /** A selected Site followed by the same Action's intrinsic Duration
  * closes an unmeasured step. An independent clock, guard or administration
  * still needs its own attachment. */
-export function elapsedSiteProcedure(s: HpsgSynsem): AdviceFrame | undefined {
+export function elapsedSiteProcedure(s: HpsgSynsem, cadence = false): AdviceFrame | undefined {
   const site = s.valence.site;
   if (!site?.actionOwner || s.head.schedule || s.cont.guard || s.valence.instructionConditionAntecedents?.length) return;
   const action = durationProcedure(s);
-  if (!action || action !== site.actionOwner || action.args.length !== 2 ||
+  if (!action || action !== site.actionOwner || action.args.length !== (cadence ? 3 : 2) ||
       action.args[1] !== selectedActionLocalDuration(action) || !groundedProcedureSite(s, site)) return;
+  if (cadence) {
+    const duration = action.args[1].span, time = action.args[2];
+    if (!duration || !time.span || !isCadenceArgument(time) || duration.end > time.span.start ||
+        time.span.end !== action.span.end) return;
+  }
   return action;
 }
 

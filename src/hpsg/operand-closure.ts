@@ -13,7 +13,7 @@ import { hasOpenInstructionRelation } from "./instruction-relations";
 import type { HpsgSign, HpsgSynsem, HpsgInstructionRelationMarker } from "./signature";
 import { nativeSourceMeaning } from "./source-history";
 import { exactSourceTokenIndex } from "./source-ranges";
-import { measuredIndication, pendingConditionalTarget, selectedDirectiveClosure, type NativeUnificationSource } from "./unification";
+import { measuredIndication, pendingConditionalTarget, selectedDirectiveClosure, unmeasuredCleansingCadenceOwner, type NativeUnificationSource } from "./unification";
 
 /** Observe the actual complete Object and Time on the original Action. */
 function closedTimedObject(sign: HpsgSign): AdviceFrame | undefined {
@@ -151,6 +151,16 @@ function ownsLocalClockLimits(sign: HpsgSign, owner: AdviceFrame): boolean {
   return true;
 }
 
+/** The same complete anatomical elapsed-care occurrence is carried
+ * from original closure through ordinary links and public projection. */
+export function selectedElapsedCareSource(sign: HpsgSign): AdviceFrame | undefined {
+  const owner = sign.synsem.valence.site?.actionOwner;
+  if (owner && unmeasuredCleansingCadenceOwner(sign.synsem, undefined, true) === owner &&
+      owner.span.start === sign.tokens[0].sourceStart && owner.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
+      sign.consumedTokenIndices.length === sign.span.end - sign.span.start && !sign.warnings?.length &&
+      closedOperand(sign) && selectedDirectiveClosure(sign).closed) return owner;
+}
+
 /** A complete selected anatomical Action keeps its own local
  * cadence/indication across an independent utterance boundary. */
 export function closedLocalSiteQualifier(sign: HpsgSign): boolean {
@@ -163,6 +173,7 @@ export function closedLocalSiteQualifier(sign: HpsgSign): boolean {
       valence.instructionConditionAntecedents?.length || valence.instructionReferences?.length ||
       owner.polarity || owner.modality || owner.span.start !== sign.tokens[0].sourceStart ||
       !closedOperand(sign) || !selectedDirectiveClosure(sign).closed) return false;
+  if (selectedElapsedCareSource(sign) === owner) return true;
   const siteArgument = owner.args[0];
   if (siteArgument?.role !== AdviceArgumentRole.Site || !siteArgument.span) return false;
   if (site.coding?.code) {

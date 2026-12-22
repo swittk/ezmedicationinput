@@ -7,6 +7,7 @@ import { renderOpaqueInstructionScope } from "./opaque-directive-wording";
 import { realizeAdviceFramesText } from "./advice";
 import { formatCycleScheduleWarning, resolveCourseLanguage, resolveSigLocalization } from "./i18n";
 import { nativeUnificationContext } from "./hpsg/native-unification-context";
+import { selectedElapsedCareSource } from "./hpsg/operand-closure";
 import { selectedActionOccurrences, selectedOpaqueCoordination } from "./hpsg/action-binding";
 import { selectedInstructionActions } from "./hpsg/instruction-relations";
 import type { CanonicalEvidence, CanonicalLexicalCategory, CanonicalSourceSpan, CanonicalSiteExpr } from "./types";
@@ -286,6 +287,8 @@ function finalizeClause(
       unresolvedFollowUpDose: state.unresolvedFollowUpDose,
       relations: state.selectedInstructionRelations,
       coordinationValence: state.selectedHpsgSign?.synsem.valence,
+      localElapsedCareStep: state.selectedHpsgSign &&
+        selectedElapsedCareSource(state.selectedHpsgSign),
       coordinationEvents: state.selectedHpsgSign?.synsem.cont.eventSelections,
       administrationSpans: state.selectedAdministrationHeadRanges,
       clocks: state.temporalValence?.clocks
