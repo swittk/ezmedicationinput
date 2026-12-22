@@ -7824,6 +7824,41 @@ function localProcedureRecipient(value: ScalarUnificationConstraint, postposed =
     { ...value, localProcedureScopeTarget: true, key, countFreeKey: key };
 }
 
+/** An original measured Duration and qualitative medium can be fully
+ * lexical on an undosed procedure. Its own Clock may sit on either side
+ * of that Duration; none of these arguments can supply a second Dose. */
+function selectedTimedMaterialPredicate(sign: HpsgSign, context: HpsgClauseContext): ScalarUnificationConstraint | undefined {
+  const { head, valence, cont } = sign.synsem;
+  const frame = valence.instructionActions?.[0], directive = valence.instructionDirectives?.[0];
+  if (sign.type !== "instruction-sign" || sign.warnings?.length || !frame || valence.instructionActions?.length !== 1 ||
+      valence.instructionDirectives?.length !== 1 || directive?.frame !== frame || directive.dependent ||
+      directive.activityForm === "nonfinite" || frame.polarity || frame.modality || frame.force !== AdviceForce.Sequence ||
+      !frameActionDefinition(frame, context.options)?.procedural || !onlyProcedureFields(head, []) ||
+      !onlyProcedureFields(valence, ["instructionActions", "instructionDirectives"]) ||
+      !onlyProcedureFields(cont, ["clauseKind"]) ||
+      frame.span.start !== sign.tokens[0].sourceStart || frame.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
+      !intrinsicConditionMarkerAt(context, sign.span.end) || !closedOperand(sign) ||
+      !selectedDirectiveClosure(sign).closed) return;
+  let duration = false, medium = false, clock = false;
+  for (const arg of frame.args) {
+    if (!arg.span || arg.span.start < directive.head.end || arg.span.end > frame.span.end ||
+        arg.medicationReferenceI18n || arg.administrationSiteReference) return;
+    if (!duration && arg.role === AdviceArgumentRole.Duration &&
+        (arg.relation === undefined || arg.relation === AdviceRelation.For) && arg.quantity?.unit && !arg.quantity.range) duration = true;
+    else if (!medium && (arg.role === AdviceArgumentRole.Substance || arg.role === AdviceArgumentRole.Material) &&
+        arg.relation === AdviceRelation.With && !arg.quantity) medium = true;
+    else if (!clock && isClockTimeArgument(arg)) clock = true;
+    else return;
+  }
+  if (!duration || !medium) return;
+  const owned = scalarSourceOwned(sign);
+  if (owned === undefined) return;
+  // The same lexical procedure is available to both the scope producer and
+  // its current observer; no local argument is selected a second time.
+  return localProcedureRecipient(scalarConstraint(sign.type, signTraits(sign),
+    false, false, false, false, cont.clauseKind, 1, owned, false, sign.tokens.length, false), true);
+}
+
 /** The independent Action already proves ownership of its selected Events.
  * A condition can select that same complete Action with its whole arguments;
  * there is no requirement that its complement be a bare nominal. */
@@ -8021,7 +8056,8 @@ export function scalarScopeConstraint(sign: HpsgSign, options?: ParseOptions, co
     ancillaryDirectiveOperand(sign, options, context) ?? selectedLocalArgumentOperand(sign) ??
     selectedLocalActivityOperand(sign, context) ?? selectedProductPurposeOperand(sign, context) ?? nestedAdministrationOperand(sign) ?? closedInstructionOperand(sign, context) ??
     signedClockArgumentOwner(sign) ?? independentNominalOperand(sign, options, context) ??
-    selectedObjectClockRecipient(sign, options) ?? originalProcedureRecipient(sign, context);
+    selectedObjectClockRecipient(sign, options) ?? originalProcedureRecipient(sign, context) ??
+    (context ? selectedTimedMaterialPredicate(sign, context) : undefined);
 }
 
 /** Carry a closed local Time on the same unresolved product occurrence.

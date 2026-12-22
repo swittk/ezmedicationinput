@@ -10371,6 +10371,29 @@ describe("registered qualitative material continuations", () => {
   });
 
   it.each([
+    { source: "บ้วนปากด้วยน้ำสะอาด 30 วินาที เวลา 08:00 ถ้ายังปวดอยู่ 2 ชั่วโมง", condition: "ถ้ายังปวดอยู่ 2 ชั่วโมง", next: false },
+    { source: "Rinse mouth with warm water at 8am for 30 seconds if pain persists for 2 hours. Take 1 tablet at 20:00 daily.",
+      condition: "if pain persists for 2 hours", next: true }
+  ])("retains the Rinse condition without donating its clock to medicine: $source", ({ source, condition, next }) => {
+    const parsed = parsePublicSig(source);
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    const query = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2 };
+    for (const input of [importCanonicalCourse(parsed), JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      const amounts = members.flatMap(member => member.amounts ?? []);
+      expect(amounts.map(amount => amount.quantity?.value)).toEqual(next ? [1] : []);
+      const graph = members.find(member =>
+        member.syntax?.instructionGraph?.actions.some(action => action.predicate.lemma === "rinse_mouth"))?.syntax?.instructionGraph;
+      expect(graph?.actions[0].args).toEqual(expect.arrayContaining([
+        expect.objectContaining({ role: AdviceArgumentRole.Duration, quantity: { value: 30, unit: "s" } }),
+        expect.objectContaining({ role: AdviceArgumentRole.Time, normalized: "08:00:00" })
+      ]));
+      expect(graph?.relations).toContainEqual(expect.objectContaining({ kind: AdviceRelation.If, toActionIndex: 0, text: condition }));
+      expect(nextDueDoses(input, query)).toEqual(next ? ["2027-01-01T20:00:00+00:00", "2027-01-02T20:00:00+00:00"] : []);
+    }
+  });
+
+  it.each([
     "Rinse mouth with warm water for 30 seconds at 8am or at 10am.",
     "Rinse mouth with warm water at 8am or at 10am for 30 seconds.",
     "Rinse mouth with warm water for 30 seconds at 8am and at 10am.",
