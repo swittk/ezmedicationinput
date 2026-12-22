@@ -1,4 +1,4 @@
-import { preserveSelectedActionOrigin, selectedActionOrigin } from "../action-origin";
+import { preserveSelectedActionOrigin, selectedActionDescendsFrom, selectedActionOrigin } from "../action-origin";
 import { nativeCombinationStrategies } from "./native-combination-registry";
 import type { HpsgUnificationContext, NativeUnificationSource } from "./unification";
 import { JoinedCoverage, JoinedVector, SourceCursor, foldPhaseRow, nativeSourceMeaning, sourceLast, type PhaseList, type SourceToken } from "./source-history";
@@ -971,11 +971,15 @@ export function mergeInstructionReferences(
   return result;
 }
 
-function referenceOrigins(target: HpsgSynsem): Set<AdviceFrame> | undefined {
+function selectedConditionReferences(target: HpsgSynsem, frames: readonly AdviceFrame[]): Set<AdviceFrame> | undefined {
   const references = target.valence.instructionReferences;
-  if (!references?.length) return;
-  const owners = new Set<AdviceFrame>();
-  for (const reference of references) owners.add(selectedActionOrigin(reference.frame));
+  if (!references?.length || !frames.length) return;
+  const occurrences = selectedActionOccurrences(frames);
+  let owners: Set<AdviceFrame> | undefined;
+  for (const reference of references) {
+    const owner = occurrences.current(reference.frame);
+    if (owner) (owners ??= new Set()).add(owner);
+  }
   return owners;
 }
 
@@ -2857,6 +2861,14 @@ export function amountIsPredicateScopedAdvice(target: HpsgSynsem, frames: readon
     frames.length === 1 && predicate.sourceEnd <= frames[0].span.start && closedAdviceAmount(target, frames[0]);
 }
 
+/** The bound Amount already selected its original medication occurrence.
+ * An unrelated same-origin refinement cannot become that occurrence by
+ * matching the displayed quantity, a lexical Method or an Event value. */
+function conditionDoseRecipient(dose: HpsgSynsem["head"]["dose"], frames: readonly AdviceFrame[]) {
+  const binding = dose?.actionBinding;
+  return binding && selectedActionOccurrences(frames).current(binding.administration ?? binding.frame);
+}
+
 /** The actual complete head determines whether this predicate is a dose guard
  * or an instruction condition. A reference Time keeps its measured follow-up local. */
 export function conditionTargetIsAdministration(
@@ -2864,10 +2876,9 @@ export function conditionTargetIsAdministration(
   predicate?: HpsgSynsem["valence"]["instructionCondition"]
 ): boolean {
   if (preposed && amountIsPredicateScopedAdvice(target, frames, predicate)) return false;
-  const referenced = frames.length ? referenceOrigins(target) : undefined;
+  const referenced = selectedConditionReferences(target, frames);
   if (frames.some(frame => frame.polarity === AdvicePolarity.Negate ||
-      frame.force === AdviceForce.Warning || frame.force === AdviceForce.Caution ||
-      referenced?.has(selectedActionOrigin(frame)))) return false;
+      frame.force === AdviceForce.Warning || frame.force === AdviceForce.Caution || referenced?.has(frame))) return false;
   const dose = target.head.dose, binding = dose?.actionBinding;
   const method = target.head.method, schedule = target.head.schedule;
   if (binding?.preparation && !binding.administration && binding.frame.predicate.semanticClass === "prepare") return false;
@@ -2881,15 +2892,22 @@ export function conditionTargetIsAdministration(
       frames.length === 2 && frames[0] === binding.frame && frames[1] === binding.administration &&
       frames[0].args.indexOf(binding.argument) >= 0 && !frames[0].modality && !frames[1].modality &&
       method?.headClass === "administration" && selectedActionOwnsMethod(frames[1], method)) return true;
-  if (dose && dose.attachmentClass !== "procedure" && (binding ? frames.length > 0 && frames.every(frame =>
-      selectedActionOrigin(frame) === selectedActionOrigin(binding.administration ?? binding.frame)) ||
-      preposed && !target.valence.instructionConditionAntecedents?.length &&
-        (procedureAdministrationConjunction(target, frames) ||
-         boundProcedureLink(target, frames, true) &&
-         selectedActionAttachment(frames[0], dose, method) === "procedure" &&
-         !frames[0].args.some(arg => arg.role === AdviceArgumentRole.Amount))
-    : !frames.length || method?.headClass !== "procedure" && Boolean(method &&
-      frames.some(frame => selectedActionOwnsMethod(frame, method))))) return true;
+  if (dose && dose.attachmentClass !== "procedure") {
+    if (binding) {
+      const recipient = conditionDoseRecipient(dose, frames);
+      // Do not reselect a bound Amount from Method or Schedule below.
+      // A preposed scope over a true procedure/medication link remains
+      // the independently licensed multi-head construction.
+      return !!recipient && frames.every(frame => frame === recipient) ||
+        preposed && !target.valence.instructionConditionAntecedents?.length &&
+          (procedureAdministrationConjunction(target, frames) ||
+           !!boundProcedureLink(target, frames, true) &&
+           selectedActionAttachment(frames[0], dose, method) === "procedure" &&
+           !frames[0].args.some(arg => arg.role === AdviceArgumentRole.Amount));
+    }
+    if (!frames.length || method?.headClass !== "procedure" &&
+        method && frames.some(frame => selectedActionOwnsMethod(frame, method))) return true;
+  }
   // A selected administration schedule can be a conditional daughter before
   // coordination supplies its omitted medication head and amount. This closes
   // only its authored timing; no dose or method is inferred here.
@@ -2905,14 +2923,14 @@ export function conditionTargetIsAdministration(
       target.valence.temporal?.independentCadence && frames[0].predicate.semanticClass === "administration" &&
       frames[0].args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity) &&
       target.valence.instructionDirectives?.some(directive =>
-        selectedActionOrigin(directive.frame) === selectedActionOrigin(frames[0]))) return true;
+        selectedActionDescendsFrom(frames[0], directive.frame))) return true;
   if (!method || method.headClass === "procedure" || frames.length > 1 ||
       frames.length && !selectedActionOwnsMethod(frames[0], method)) return false;
   // The selected medication-reference head remains an administration target;
   // its actual Object is still owned by that same positive head.
   const reference = method.doseReference;
   if (method.headClass === "administration" && reference && frames.length === 1 &&
-      selectedActionOrigin(frames[0]) === selectedActionOrigin(reference.frame) &&
+      selectedActionDescendsFrom(frames[0], reference.frame) &&
       frames[0].args.indexOf(reference.argument) >= 0) return true;
   const localAccompaniment = frames.some(frame => frame.args.some(argument =>
     (argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Substance ||
@@ -2944,11 +2962,11 @@ export function measuredReferenceFollowUpTarget(
   if (frames.length !== 1 || target.head.method) return false;
   const frame = frames[0], dose = target.head.dose, binding = dose?.actionBinding;
   return !!dose && dose.attachmentClass === "procedure" && !!binding && !binding.preparation &&
-    selectedActionOrigin(frame) === selectedActionOrigin(binding.administration ?? binding.frame) &&
+    conditionDoseRecipient(dose, frames) === frame &&
     isMeasuredFollowUpAdministration(frame) && frame.args.indexOf(binding.argument) >= 0 &&
     !!target.valence.instructionReferences?.some(reference =>
       reference.argument.quantity !== undefined && isFirstAdministrationReference(reference.argument) &&
-      selectedActionOrigin(reference.frame) === selectedActionOrigin(frame) &&
+      selectedActionDescendsFrom(frame, reference.frame) &&
       frame.args.indexOf(reference.argument) >= 0);
 }
 
@@ -3593,9 +3611,9 @@ export function selectedInstructionCondition(
       sourceText: sourceText?.(span.start, span.end) ??
         frame.sourceText.slice(span.start - frame.span.start, span.end - frame.span.start) }));
   }
-  if (binding && !frames.some(frame => selectedActionOrigin(frame) ===
-      selectedActionOrigin(binding.administration ?? binding.frame)) && !targetSign.synsem.valence.instructionReferences?.length)
-    return undefined;
+  const measuredRecipient = conditionDoseRecipient(nominal, frames);
+  const referenced = selectedConditionReferences(targetSign.synsem, frames);
+  if (binding && !measuredRecipient && !referenced?.size) return undefined;
   // One selected amount has one administration owner. A separately composed
   // procedure cannot make that amount part of its own postfix condition.
   const administration = !opaqueTarget && conditionTargetIsAdministration(
@@ -3604,12 +3622,8 @@ export function selectedInstructionCondition(
   const sequencedConsequent = daughter.sourceEnd <= first.sourceStart &&
     selectedGuardedSequence(targetSign, frames, daughter, sourceTokens, options);
   if (binding && !administration && !sequencedConsequent && !sharedProhibitionAmount(targetSign.synsem, frames)) {
-    const owner = selectedActionOrigin(binding.administration ?? binding.frame);
-    const referenced = referenceOrigins(targetSign.synsem);
-    for (const frame of frames) {
-      const origin = selectedActionOrigin(frame);
-      if (origin !== owner && !referenced?.has(origin)) return undefined;
-    }
+    for (const frame of frames)
+      if (frame !== measuredRecipient && !referenced?.has(frame)) return undefined;
   }
   const prn = targetSign.synsem.valence.prn;
   if (!administration && prn?.sourceRange && !prn.conditional && frames.length &&
