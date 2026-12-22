@@ -27082,14 +27082,20 @@ function groundedMeasuredApplicationsAndCover(context: HpsgClauseContext, starts
   return foldGroundedSentencePrograms(context, programs, marks, true, terminal);
 }
 
-/** A selected Manner can precede either the Site or an explicit Route.
- * Keep the local cadence with that application before the next warning. */
-function closedMannerApplication(context: HpsgClauseContext, starts: LexicalBoundaries) {
+/** A Method can select a Manner and its own cadence without stating an
+ * Amount. Keep that original owner beside its actual successor, whether
+ * a signed direction, a measured phase, or a topical Site procedure. */
+function closedScheduledManner(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const head = starts[0]?.[0]?.sign;
-  if (!head?.synsem.head.method?.applicationVerb) return;
+  const method = head?.synsem.head.method;
+  if (!head || !method) return;
   const action = head.synsem.valence.instructionActions?.[0];
   if (!action || action.modality || action.polarity || head.synsem.head.dose ||
       !action.args.some(arg => arg.role === AdviceArgumentRole.Manner)) return;
+  const localManner = !method.applicationVerb && method.headClass === "administration" &&
+    action.force === AdviceForce.Sequence && action.args.length === 1 && action.args[0].span?.end === action.span.end &&
+    selectedActionOwnsMethod(action, method);
+  if (!method.applicationVerb && !localManner) return;
   const manner = sole(starts[head.span.end], sign =>
     sign.synsem.valence.instructionManners?.[0]?.frame === action);
   if (!manner) return;
@@ -27107,10 +27113,58 @@ function closedMannerApplication(context: HpsgClauseContext, starts: LexicalBoun
     else time = true;
     current = registeredNativeDaughter(UNIFY_ADJACENT, context, current, daughter);
   }
-  if (!current || !time || !site || !current.synsem.valence.site || !current.synsem.head.schedule ||
+  if (!current || !time || (!site || !current.synsem.valence.site) && !localManner || !current.synsem.head.schedule ||
       current.synsem.head.dose || !selectedDirectiveClosure(current).closed) return;
   const last = sole(starts[context.limit - 1], sign => terminalDelimiter(sign) && sign.span.end === context.limit);
   const end = last?.span.start ?? context.limit;
+  if (localManner) {
+    // The Method's own Manner is complete before the recurrence. A closed
+    // Course can follow it, but contributes no Amount: only the independently
+    // headed successor can select its written quantity.
+    if (route || site || !current.synsem.valence.instructionManners?.some(row =>
+        row.frame === action && row.argument === action.args[0]) || current.synsem.valence.prn) return;
+    const body = completeLocalSchedule(context, starts, current, end, false, at =>
+      !!sole(starts[at], s => s.type === "connector-sign"));
+    if (!body || body.span.end >= end || body.synsem.head.method !== method || body.synsem.head.dose ||
+        !selectedDirectiveClosure(body).closed) return;
+    current = body;
+    const linker = alignedSequenceLink(starts, body.span.end);
+    if (linker && !linker.synsem.cont.instructionRelationMarkers?.[0].implicit) {
+      const next = independentSuccessor(starts, linker, true), amount = next && selectedMeasure(starts, linker, next);
+      const head = starts[linker.span.end]?.[0]?.sign;
+      const measured = head && next && amount && witnessedSentenceAmount(context, head, amount, selectedActionOrigin(next), false);
+      const tail = measured && completeLocalSchedule(context, starts, measured, end);
+      const joined = tail && joinMeasuredChoice(context, body, linker, tail);
+      const program = joined?.synsem.cont.utterance, members = program?.members;
+      const edge = program?.links[0];
+      if (!joined || members?.length !== 2 || program!.links.length !== 1 || edge?.kind !== "sequence" ||
+          edge.from !== 0 || edge.to !== 1 || !edge.phaseBoundary ||
+          !equalStructuredValues(edge.sourceRange, linker.synsem.cont.instructionRelationMarkers?.[0].sourceRange) ||
+          !members[0].synsem.valence.instructionActions?.some(frame => selectedActionOrigin(frame) === selectedActionOrigin(action)) ||
+          members[0].synsem.head.dose || !equalStructuredValues(members[0].synsem.head.schedule, body.synsem.head.schedule) ||
+          members[1].synsem.head.dose?.actionBinding?.argument !== amount?.synsem.head.dose?.actionBinding?.argument ||
+          !equalStructuredValues(members[1].synsem.head.schedule, tail?.synsem.head.schedule) ||
+          joined.consumedTokenIndices.length !== end) return;
+      return last ? registeredNativeDaughter(UTTERANCE_RULE, context, joined, last) : joined;
+    }
+    // A local signed direction uses the original scoped-adjunct operation;
+    // an independent phase is not a modifier of this Method.
+    const marker = sole(starts[body.span.end], implicitCoordinationDelimiter);
+    const warning = marker && sole(starts[marker.span.end], s => s.type === "instruction-sign" && s.span.end === end &&
+      s.synsem.valence.instructionActions?.length === 1 && s.synsem.valence.instructionActions[0].polarity === AdvicePolarity.Negate &&
+      !s.synsem.valence.instructionActions[0].args.length && !s.synsem.valence.instructionActions[0].modality &&
+      !s.synsem.head.dose && !s.synsem.head.schedule && selectedDirectiveClosure(s).closed);
+    const marked = marker && warning && registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, marker, warning);
+    const joined = marked && registeredNativeDaughter(UTTERANCE_RULE, context, body, marked);
+    const program = joined?.synsem.cont.utterance, actions = joined?.synsem.valence.instructionActions;
+    if (!joined || program?.members.length !== 1 || program.links.length || actions?.length !== 2 ||
+        !warning || selectedActionOrigin(actions[0]) !== selectedActionOrigin(action) ||
+        selectedActionOrigin(actions[1]) !== selectedActionOrigin(warning.synsem.valence.instructionActions![0]) ||
+        actions[1].polarity !== AdvicePolarity.Negate || joined.synsem.head.dose ||
+        !equalStructuredValues(joined.synsem.head.schedule, body.synsem.head.schedule) ||
+        joined.consumedTokenIndices.length !== end) return;
+    return last ? registeredNativeDaughter(UTTERANCE_RULE, context, joined, last) : joined;
+  }
   // Ask the Event's own governor and anatomical daughter. A
   // provisional Activity ending before its required qualifier cannot
   // serve as the complete adjacent instruction.
@@ -32965,7 +33019,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (cover) return cover;
       const activities = linkedProcedureActivities(context, starts);
       if (activities) return activities;
-      const application = closedMannerApplication(context, starts);
+      const application = closedScheduledManner(context, starts);
       if (application) return application;
       const localGuard = offerScopedPositionConjuncts(context, starts, offer);
       if (localGuard) return localGuard;
