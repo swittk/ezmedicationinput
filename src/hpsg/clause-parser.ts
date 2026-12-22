@@ -21136,6 +21136,95 @@ function closedEffectCounselOperand(sign: HpsgSign, context: HpsgClauseContext):
       object.span && object.span.start > action.span.start && object.span.end === action.span.end) return action;
 }
 
+/** Close the actual unmeasured Activity on this Material owner first.
+ * Its procedural timing is not an executable administration Schedule. */
+function selectedMaterialBeforeActivity(context: HpsgClauseContext, starts: LexicalBoundaries,
+  preparation: HpsgSign, owner: AdviceFrame, end: number) {
+  const origin = selectedActionOrigin(owner), material = owner.args[0];
+  let selected: HpsgSign | undefined;
+  for (const { sign: argument } of starts[preparation.span.end] ?? []) {
+    const event = argument?.synsem.cont.eventSelections?.[0], daughter = event?.daughters[0];
+    if (!argument || argument.span.end >= end || event?.representation !== "instruction" || event.owner ||
+        event.daughters.length !== 1 || daughter?.relation !== AdviceRelation.Before ||
+        daughter.nominal.kind !== "activity" || !event.timing?.schedule.activityTiming?.length) continue;
+    const closed = registeredNativeDaughter(UNIFY_ADJACENT, context, preparation, argument);
+    const actions = closed?.synsem.valence.instructionActions, action = actions?.[0];
+    const schedule = closed?.synsem.head.schedule;
+    if (!closed || closed.synsem.head.dose || closed.synsem.head.method || !action || actions?.length !== 1 ||
+        selectedActionOrigin(action) !== origin || action.args.length !== 2 ||
+        !equalStructuredValues(action.args[0], material) || !equalStructuredValues(action.args[1], event.arguments?.[0]) ||
+        schedule?.attachmentClass !== "procedure" || !onlyPresentFields(schedule, ["attachmentClass", "activityTiming", "sourceRanges"]) ||
+        !equalStructuredValues(schedule.activityTiming, event.timing.schedule.activityTiming) ||
+        !equalStructuredValues(schedule.sourceRanges, event.timing.schedule.sourceRanges) ||
+        !selectedDirectiveClosure(closed).closed) continue;
+    if (selected && !equalSynsemMeaning(selected.synsem, closed.synsem)) return;
+    if (!selected || selected.score < closed.score) selected = closed;
+  }
+  return selected;
+}
+
+/** Close a selected undosed material procedure before its separate
+ * Effect. A following bare consumption Method is an authored action,
+ * not permission to manufacture a dose from the material. */
+function groundedMaterialEffect(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const terminal = sole(starts[context.limit - 1], sign => sign.span.end === context.limit && terminalDelimiter(sign));
+  const end = terminal?.span.start ?? context.limit;
+  const preparation = sole(starts[0], sign => {
+    const { head, valence } = sign.synsem, actions = valence.instructionActions, original = actions?.[0];
+    const material = original?.args[0];
+    return sign.type === "instruction-sign" && sign.span.end + 2 < end &&
+      !head.dose && !head.method && !head.schedule && !valence.prn && !sign.warnings?.length &&
+      actions?.length === 1 && original?.predicate.semanticClass === "prepare" && original.force === AdviceForce.Sequence &&
+      !original.polarity && !original.modality && original.args.length === 1 &&
+      (material?.role === AdviceArgumentRole.Material || material?.role === AdviceArgumentRole.Substance) &&
+      !material.quantity && material.span?.end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
+      selectedDirectiveClosure(sign).closed;
+  });
+  if (!preparation) return;
+  const prepare = preparation.synsem.valence.instructionActions![0];
+  const start = preparation.span.end;
+  const step = alignedSequenceLink(starts, start);
+  const method = step && !step.synsem.cont.instructionRelationMarkers![0].implicit &&
+    sole(starts[step.span.end], sign => {
+      const { head, valence } = sign.synsem, actions = valence.instructionActions, action = actions?.[0];
+      return sign.type === "method-sign" && head.method?.headClass === "administration" &&
+        !head.method.doseReference && actions?.length === 1 && action?.predicate.semanticClass === "ingest" &&
+        !action.args.length && !action.polarity && !action.modality && !head.dose && !head.schedule &&
+        action.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd;
+    });
+  const ordinary = method && step ? joinMarkedProcedure(context, preparation, step, method) : undefined;
+  const local = ordinary ?? selectedMaterialBeforeActivity(context, starts, preparation, prepare, end);
+  if (!local || local.span.end >= end || local.synsem.head.dose) return;
+  const mark = alignedSequenceLink(starts, local.span.end) ?? sole(starts[local.span.end], implicitSequenceDelimiter);
+  const actual = mark?.synsem.cont.instructionRelationMarkers?.[0];
+  if (!mark || !actual || mark.span.end >= end || !ordinary && !actual.implicit) return;
+  const warning = sole(starts[mark.span.end], sign => sign.span.end === end && !!closedEffectCounselOperand(sign, context));
+  if (!warning) return;
+  const root = joinMarkedProcedure(context, local, mark, warning);
+  if (!root || root.span.end !== end || root.consumedTokenIndices.length !== end || root.synsem.head.dose ||
+      !equalStructuredValues(root.synsem.head.schedule, local.synsem.head.schedule) ||
+      root.synsem.head.method !== local.synsem.head.method ||
+      root.synsem.valence.prn || root.synsem.cont.guard || root.synsem.cont.utterance ||
+      root.synsem.valence.instructionConditionAntecedents?.length || root.warnings?.length) return;
+  const actions = root.synsem.valence.instructionActions, before = local.synsem.valence.instructionActions;
+  const effect = warning.synsem.valence.instructionActions![0], edges = root.synsem.cont.instructionRelations;
+  const prior = local.synsem.cont.instructionRelations?.[0];
+  if (!actions || !before || actions.length !== before.length + 1 ||
+      selectedActionOrigin(actions[actions.length - 1]) !== selectedActionOrigin(effect) ||
+      !equalStructuredValues(actions[actions.length - 1], effect) ||
+      !before.every((action, i) => equalStructuredValues(action, actions[i])) ||
+      (edges?.length ?? 0) !== (prior ? actual.implicit ? 1 : 2 : 0) ||
+      prior && !equalStructuredValues(prior, edges?.[0])) return;
+  if (!actual.implicit) {
+    const last = edges?.[1];
+    if (last?.kind !== AdviceRelation.Then || !last.from.action || !last.to.action ||
+        last.sourceRange !== actual.sourceRange || !method ||
+        selectedActionOrigin(last.from.action) !== selectedActionOrigin(method.synsem.valence.instructionActions![0]) ||
+        selectedActionOrigin(last.to.action) !== selectedActionOrigin(effect)) return;
+  }
+  return terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, root, terminal) : root;
+}
+
 /** The original closed counsel attachment takes exactly one recipient,
  * retaining each selected occurrence and its own pre-existing scope. */
 function attachSelectedCounsel(context: HpsgClauseContext, host: HpsgSign, edge: HpsgSign,
@@ -22738,6 +22827,8 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
   if (referral) return referral;
   const oralCounsel = groundedElapsedProcedureFollowUp(context, starts);
   if (oralCounsel) return oralCounsel;
+  const materialEffect = groundedMaterialEffect(context, starts);
+  if (materialEffect) return materialEffect;
   const alternative = groundedHardMarkedMeasuredAlternatives(context, starts);
   if (alternative) return alternative;
   const bounded = groundedBoundedWithholding(context, starts);
