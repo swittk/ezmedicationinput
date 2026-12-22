@@ -3643,8 +3643,11 @@ function qualifyConditionAspect(
 ): string | undefined {
   if (!text || "operator" in condition || !condition.aspect || conditionBodyHasAspect(text, condition.aspect, locale)) return text;
   const adapter = getInstructionActionLocaleAdapter(locale);
-  return condition.aspect === "persists" ? adapter.renderConditionBody(text, undefined, true)
-    : adapter.renderConditionWorsening?.(text) || (retainSourceWording ? condition.text.trim() : undefined);
+  if (condition.aspect === "persists") return adapter.renderConditionBody(text, undefined, true);
+  const authored = condition.text.trim();
+  return adapter.renderConditionWorsening?.(text) ||
+    (retainSourceWording && authored && conditionBodyHasAspect(authored, "worsens", locale) ? authored : undefined) ||
+    (!adapter.renderConditionWorsening ? getInstructionActionLocaleAdapter("en").renderConditionWorsening?.(text) : undefined);
 }
 
 export function realizeCodedCondition(condition: CanonicalInstructionCondition, locale: string, words?: CourseLanguage,
@@ -3714,10 +3717,11 @@ export function realizeCodedCondition(condition: CanonicalInstructionCondition, 
   const text = adapter.renderConditionBody(base,
     condition.aspect === "worsens" ? undefined : selectedForm ?? (suppliedDisplay ? undefined : registeredForm),
     condition.aspect === "persists");
+  const authored = condition.text.trim();
   return condition.aspect === "worsens"
     ? adapter.renderConditionWorsening?.(text) ||
-      (retainSourceWording && condition.text.trim() ? condition.text.trim() : undefined) ||
-      (!adapter.renderConditionWorsening && !condition.text.trim() && text ? getInstructionActionLocaleAdapter("en").renderConditionWorsening?.(text) : undefined)
+      (retainSourceWording && authored && conditionBodyHasAspect(authored, "worsens", locale) ? authored : undefined) ||
+      (!adapter.renderConditionWorsening && text ? getInstructionActionLocaleAdapter("en").renderConditionWorsening?.(text) : undefined)
     : text;
 }
 

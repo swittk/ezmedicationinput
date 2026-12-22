@@ -513,11 +513,16 @@ function sameSelectedStateWording(
   const firstLabels = a.wording?.i18n, secondLabels = b.wording?.i18n;
   // Compare each selected translation against the peer's matching label
   // or its whole source. A shared finding alone cannot prove a qualifier.
+  const hasLabel = (labels: Record<string, string> | undefined, value: string): boolean => {
+    if (!labels) return false;
+    for (const key of Object.keys(labels)) if (labels[key] === value) return true;
+    return false;
+  };
   if (firstLabels || secondLabels) {
     for (const locale of new Set([...Object.keys(firstLabels ?? {}), ...Object.keys(secondLabels ?? {})])) {
       const label = localizedValue(firstLabels, locale) ?? left;
       const translated = localizedValue(secondLabels, locale) ?? right;
-      if (translated === label) continue;
+      if (translated === label || hasLabel(firstLabels, translated) || hasLabel(secondLabels, label)) continue;
       const known = resolveWholePrnSymptom(label);
       if (!known?.text || known.text !== resolveWholePrnSymptom(translated)?.text)
         return !!state && uncertain(state, path, a, b, "uncompared-modifier");
