@@ -12087,21 +12087,33 @@ describe("registered administration predicates and nominal prohibitions", () => 
     ["Take 1 tablet daily; if you can't swallow the tablet, consult a doctor.", undefined, 1, "tab", "09:00"]
   ] as const)("retains the selected medication guard: %s", (source, predicate, value, unit, clock) => {
     const parsed = parseBatch(source);
-    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
-      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+    const freshR6 = JSON.parse(JSON.stringify(parsed.fhirNext)) as FhirR6DosageInstruction;
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      freshR6, JSON.parse(JSON.stringify(toFhirR5Dosages(freshR6)))]) {
       const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
-      expect(members).toHaveLength(1);
-      const member = members[0];
-      expect(member.syntax?.leftovers ?? []).toHaveLength(0);
+      const medications = members.filter(member => member.amounts.length > 0);
+      expect(medications).toHaveLength(1);
+      const [member] = medications;
+      for (const { start, end, text } of members.flatMap(candidate => candidate.syntax?.leftovers ?? [])) {
+        // A standalone final sentence mark is not leftover medical content.
+        expect({ start, end, text }).toEqual({ start: source.length - 1, end: source.length, text: "." });
+        expect(source.slice(start, end)).toBe(".");
+      }
       expect(member.amounts[0].quantity).toMatchObject({ value, unit });
       expect(member.asNeeded).not.toBe(true);
-      expect(member.syntax?.instructionGraph?.actions.some(action => action.predicate.lemma === "swallow")).not.toBe(true);
+      const graphs = members.flatMap(candidate => candidate.syntax?.instructionGraph ? [candidate.syntax.instructionGraph] : []);
+      expect(graphs.some(graph => graph.actions.some(action => action.predicate.lemma === "swallow"))).toBe(false);
       if (predicate) expect(member.predicate).toEqual({ kind: "state", name: predicate, text: predicate, expected: true });
       else {
         expect(member.predicate).toBeUndefined();
-        expect(member.syntax?.instructionGraph?.actions.map(action => action.predicate.lemma)).toEqual(["consult"]);
-        expect(member.syntax?.instructionGraph?.relations?.[0]).toMatchObject({ kind: "if", toActionIndex: 0,
-          text: "if you can't swallow the tablet," });
+        const [graph] = graphs.filter(candidate => candidate.actions.length > 0);
+        expect(graphs.flatMap(candidate => candidate.actions.map(action => action.predicate.lemma))).toEqual(["consult"]);
+        expect(graph?.relations?.[0]).toMatchObject({ kind: "if", toActionIndex: 0,
+          text: "if you can't swallow the tablet,", condition: { text: "you can't swallow the tablet" } });
+        for (const acceptsCondition of [false, true]) {
+          expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d",
+            evaluateCondition: () => acceptsCondition })).toMatchObject({ totalUnits: 2, unit: "tab" });
+        }
       }
       const due = [`2027-01-04T${clock}:00+00:00`];
       expect(nextDueDoses(input, { ...query, evaluateCondition: () => true })).toEqual(due);
