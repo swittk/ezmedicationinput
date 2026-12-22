@@ -66,3 +66,27 @@ it("refuses to infer a day or clocks when the earlier infusion has no authored e
   for (const dosage of views(timedFirst.replace(" for 3 days", "") + ", then " + nextDay))
     expect(() => calculateTotalUnits({ ...options, dosage })).toThrowError(expect.objectContaining({ code: "timing-required" }));
 });
+
+it.each(["the next day at 07:30", "at 07:30 the next day."])(
+  "retains a separately stated next-day clock without inheriting the earlier infusion clocks: %s", localTime => {
+    for (const dosage of views(timedFirst + ", then infuse 40 mL over 30 minutes " + localTime)) {
+      const rows = importCanonicalCourse(dosage).stages.map(s => s.administrations[0]);
+      expect(rows).toHaveLength(2);
+      expect(rows[0].schedule?.recurrence).toMatchObject({ clocks: ["09:00:00", "17:00:00"], occurrenceDuration: 1, occurrenceDurationUnit: "h" });
+      expect(rows[1].amounts?.[0]).toMatchObject({ quantity: { value: 40, unit: "mL" },
+        rateRatio: { numerator: { value: 40, unit: "mL" }, denominator: { value: 30, unit: "min" } } });
+      expect(rows[1].schedule?.recurrence).toMatchObject({ clocks: ["07:30:00"], count: 1, occurrenceDuration: 30 });
+      const due = nextDueDosesDetailed(dosage, options);
+      expect(due.map(d => d.administration.amounts?.[0]?.quantity?.value)).toEqual([60,60,60,60,60,60,40]);
+      expect(due[6].time.slice(0,16)).toBe("2026-01-04T07:30");
+      expect(calculateTotalUnits({ ...options, dosage }).totalUnits).toBe(400);
+    }
+  });
+
+it("does not use a next-day Clock to turn a signed second infusion into an administration", () => {
+  for (const dosage of views(timedFirst + ", then do not infuse 40 mL over 30 minutes the next day at 07:30")) {
+    expect(nextDueDosesDetailed(dosage, options).map(d => d.administration.amounts?.[0]?.quantity?.value))
+      .toEqual([60,60,60,60,60,60]);
+    expect(calculateTotalUnits({ ...options, dosage }).totalUnits).toBe(360);
+  }
+});

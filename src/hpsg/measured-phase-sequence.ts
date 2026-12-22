@@ -983,6 +983,27 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
     return (measure || count > 1) && current?.span.end === end ? current : undefined;
   }
 
+  // A separately stated Clock and a single-day origin are arguments of the
+  // same new measured infusion. Do not use the prior clocks as replacements.
+  function datedRuntimeClock(part: PhaseExtent) {
+    if (!part.start || !part.method || !part.amount || !measuredRuntimeSource(part.amount, part.method) ||
+        part.reference || part.need || part.bounds.length || part.allowance || part.routes.length ||
+        part.sites.length || part.alternatives || part.modifier || part.terminalGuard) return;
+    let pair: readonly [HpsgSign, HpsgSign] | undefined;
+    const at = part.amount.span.end;
+    const end = starts[part.end - 1]?.some(({ sign }) => sign?.span.end === part.end && terminalDelimiter(sign)) ?
+      part.end - 1 : part.end;
+    for (const clock of part.timings) {
+      if (!clockPosition(clock) || !signedLocalSchedule(clock)) continue;
+      const before = clock.span.end === end && clock.span.start > at;
+      if (!before && !(clock.span.start === at && clock.span.end < end)) continue;
+      const origin = before ? selectSingleDayOrigin(at, clock.span.start) : selectSingleDayOrigin(clock.span.end, end);
+      if (!origin) continue;
+      if (pair) return;
+      pair = before ? [origin, clock] : [clock, origin];
+    }
+    return pair;
+  }
   function closedPointPhase(part: PhaseExtent, allowInherited = false, followsBoundedPhase = false): boolean {
     if (!part.amount || part.reference || part.replacement || part.exception || part.indicated ||
         part.alternatives?.length && !part.bounds.length || part.weekdayChoice || part.sites.length) return false;
@@ -997,7 +1018,7 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
         part.need || part.openNeed || part.terminalGuard) return false;
     if (part.allowance) return !part.bounds.length && !part.routes.length && !part.alternatives &&
       part.timings.some(time => time.span.end === part.allowance!.span.start);
-    if (part.onset || part.modifier) return true;
+    if (part.onset || part.modifier || datedRuntimeClock(part)) return true;
     const atEnd = (at: number) => at === part.end || starts[at]?.some(({ sign: end }) =>
       end?.span.end === part.end && terminalDelimiter(end));
     if (followsBoundedPhase && !part.timings.length) return !!atEnd(part.amount.span.end);
@@ -1422,11 +1443,10 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
     return selectedBound;
   }
   const referenceBounds = parts.map(selectReferenceBound);
-  function selectReferenceOrigin(part: PhaseExtent): HpsgSign | undefined {
-    if (!part.amount || !part.reference || part.amount.span.end >= part.reference.span.start) return;
+  function selectSingleDayOrigin(at: number, end: number): HpsgSign | undefined {
     let origin: HpsgSign | undefined;
-    for (const { sign } of starts[part.amount.span.end] ?? []) {
-      if (!sign || sign.span.end !== part.reference.span.start) continue;
+    for (const { sign } of starts[at] ?? []) {
+      if (!sign || sign.span.end !== end) continue;
       const { head, valence, cont } = sign.synsem, onset = valence.temporal?.dayOnset;
       if (!onset || onset.event || !valence.temporal?.singleDayOnset || valence.temporal.independentPhaseOrigin ||
           head.schedule?.phaseStartReference !== "treatment-day-start" ||
@@ -1444,7 +1464,8 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
     }
     return origin;
   }
-  const referenceOrigins = parts.map(selectReferenceOrigin);
+  const referenceOrigins = parts.map(part => part.amount && part.reference && part.amount.span.end < part.reference.span.start
+    ? selectSingleDayOrigin(part.amount.span.end, part.reference.span.start) : undefined);
   const isBoundReferencePhase = (part: PhaseExtent, refBound: HpsgSign | undefined, refOrigin: HpsgSign | undefined): boolean => {
     const qualifiers = part.reference && part.timings.every(time => time === part.reference || referenceQualifier(time));
     const refEnd = refBound?.span.end ?? part.reference?.span.end;
@@ -2468,6 +2489,19 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
         if (!routeBound) return;
         measured = routeBound;
       }
+      const ownDateClock = !part.reference && datedRuntimeClock(part);
+      if (ownDateClock) {
+        const [first, second] = ownDateClock;
+        const local = registeredNativeDaughter(adjacent, context, measured, first);
+        const dated = local && registeredNativeDaughter(adjacent, context, local, second);
+        if (!dated || !ownsTime(first, dated.synsem) || !ownsTime(second, dated.synsem) ||
+            !dated.synsem.valence.temporal?.singleDayOnset || !phaseReading(part, dated.synsem)) return;
+        finalDelimiter = dated.span.end === part.end ? undefined : starts[dated.span.end]?.find(({ sign }) =>
+          sign?.span.end === part.end && terminalDelimiter(sign))?.sign;
+        if (dated.span.end !== part.end && !finalDelimiter) return;
+        operands.push(dated);
+        continue;
+      }
       if (part.reference) {
         const time = part.reference;
         const refOrigin = referenceOrigins[i], refBound = referenceBounds[i];
@@ -3273,9 +3307,19 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
   // A clinical runtime is not a generic scalar or an independent Course.
   // Only the complete registered pair may use this new local reading.
   const timedQuantity = parts.some(part => !!part.amount?.synsem.head.dose?.clinicalQuantity);
-  if (timedQuantity && (!product || !tail.reference || !tail.amount?.synsem.head.dose?.clinicalQuantity ||
-      parts.length !== 2 || !parts[0].method || !parts[0].amount || !parts[0].bounds.length ||
-      parts[0].alternatives || parts[0].need)) return;
+  if (timedQuantity) {
+    if (!product || parts.length !== 2 || !tail.amount?.synsem.head.dose?.clinicalQuantity ||
+        !parts[0].method || !parts[0].amount || !parts[0].bounds.length || parts[0].alternatives || parts[0].need) return;
+    if (!tail.reference) {
+      // Only the original sequence can turn the local single-day onset into
+      // the next phase's origin. The literal Clock remains this member's own.
+      const pair = datedRuntimeClock(tail);
+      const later = product.synsem.cont.utterance?.members[1]?.synsem;
+      if (!pair || !later || later.head.schedule?.phaseStartReference !== "previous-phase-next-day" ||
+          !ownsTime(pair[0], later) || !ownsTime(pair[1], later) || later.head.schedule.count !== 1 ||
+          !equalStructuredValues(later.head.schedule.timeOfDay, (clockPosition(pair[0]) ? pair[0] : pair[1]).synsem.head.schedule?.timeOfDay)) return;
+    }
+  }
   if (!product && (single || cadenceChange || parts.some(p => p.amount && !p.amount.synsem.head.dose?.unit))) return;
   if (parts.some(part => part.terminalGuard || part.modifier) && !product) return;
   // A distinct typed predicate first requires a complete native proof.
