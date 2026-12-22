@@ -4,8 +4,8 @@ import { nativeDaughterPorts } from "../src/hpsg/native-relation-admission";
 import { fixedRankFeatures, signedDaughterPorts } from "./helpers/signed-daughter-ports";
 import { AdviceArgumentRole, AdviceForce, type AdviceFrame } from "../src/types";
 import { expect, it } from "vitest";
-import { parseHpsgChart } from "../src/hpsg/chart";
-import { constraintForest, type ForestDeductions } from "../src/hpsg/constraint-forest";
+import { parseHpsgChart, type HpsgChartProvisional } from "../src/hpsg/chart";
+import { constraintForest, type ForestDeductions, type ForestRankEnvelope } from "../src/hpsg/constraint-forest";
 import { lexicalSign, type HpsgPhraseRule, type HpsgSign } from "../src/hpsg/signature";
 import type { SignAgendaOrder } from "../src/hpsg/agenda-order";
 import { tokenize } from "../src/parser";
@@ -15,6 +15,21 @@ import { combineSignFeatureStructures } from "../src/hpsg/feature-structure";
 const tokens = tokenize("alpha beta gamma delta");
 const context = { tokens };
 type Rule = HpsgPhraseRule<typeof context>;
+
+// These two synthetic producers declare a static upper bound and retain
+// the original signed sources. The rank cap belongs to that producer's
+// live receipt, not to a new or unowned provisional envelope.
+function originalScopedRank(rule: Rule, source: readonly HpsgSign[], width: number):
+  ForestRankEnvelope<typeof context> {
+  const receipt: HpsgChartProvisional = {
+    signs: source, fixedRankProducer: rule.id, boundsOnly: true,
+    discard() { owner.provisional = undefined; }
+  };
+  const owner: { provisional?: HpsgChartProvisional } = { provisional: receipt };
+  receipt.rankReceiptOwner = owner;
+  return { rule, receipt: { original: receipt, source: owner }, features: 3, ownedSource: width,
+    scope: { bodyEnd: width, complete: width } };
+}
 
 function leaf(rule: string, start: number, end: number, value: number, score = 1) {
   return lexicalSign({ type: "dose-sign", rule, tokens: tokens.slice(start, end), score,
@@ -472,9 +487,7 @@ it.each([false, true])("retains an open measured owner after composing a unit (s
     });
     const forest = constraintForest({ tokens }, { lexicalRules: [], phraseRules: [rule] }, new Set([rule]),
       native, tokens.length, (_type, _synsem, _tokens, score, _proofs, prior) => score - prior.score, orders,
-      true, undefined, undefined, undefined, scoped ? {
-        rule, features: 3, ownedSource: tokens.length, scope: { bodyEnd: tokens.length, complete: tokens.length }
-      } : undefined);
+      true, undefined, undefined, undefined, scoped ? originalScopedRank(rule, native, tokens.length) : undefined);
     const roots: HpsgSign[] = [];
     forest.selectComplete(sign => roots.push(sign), () => false, undefined,
       scoped ? (sign, upper) => sign.score >= upper.score : undefined);
@@ -561,9 +574,7 @@ it.each([
       });
       const forest = constraintForest({ tokens }, { lexicalRules: [], phraseRules: [rule] }, new Set([rule]),
         native, tokens.length, (_type, _synsem, _tokens, score, _proofs, prior) => score - prior.score, orders,
-        true, undefined, undefined, undefined, scoped ? {
-          rule, features: 3, ownedSource: tokens.length, scope: { bodyEnd: tokens.length, complete: tokens.length }
-        } : undefined);
+        true, undefined, undefined, undefined, scoped ? originalScopedRank(rule, native, tokens.length) : undefined);
       const roots: HpsgSign[] = [];
       forest.selectComplete(sign => roots.push(sign), () => false, undefined,
         scoped ? (sign, upper) => sign.score >= upper.score : undefined);
