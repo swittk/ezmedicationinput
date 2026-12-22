@@ -6522,12 +6522,17 @@ function realizeInstructionGraphInternal(
         }
         const firstPostAction = firstPost?.actionIndex === undefined ? undefined : graph.actions[firstPost.actionIndex];
         const postBeforeProfile = temporalProfile(firstPost, firstPostAction);
+        // A locally guarded cessation is independent even with Sequence
+        // force. Mere adjacency cannot add a primary-to-Stop Then.
+        const localCessation = firstPostAction?.predicate.semanticClass === "stop" &&
+          graph.relations?.some(relation => relation.toActionIndex === firstPost?.actionIndex &&
+            relation.condition && !relation.administrationTarget);
         // Without a bound primary Action, overlapping source spans give
         // no order between the administration and a separate graph Action.
         preview.result.postFlowsFromAdministration = Boolean(firstPost?.completeAction && firstPostAction &&
           (primaryAction >= 0 || primary.end <= firstPost.start) &&
           firstPostAction.polarity !== AdvicePolarity.Negate && !/[.!?;]/u.test(graph.sourceText.slice(primary.end, firstPost.start)) &&
-          (!(firstPostAction.modality || isInstructionGraphDisplayWarning(firstPostAction) || firstPostAction.force === AdviceForce.Caution) ||
+          (!(localCessation || firstPostAction.modality || isInstructionGraphDisplayWarning(firstPostAction) || firstPostAction.force === AdviceForce.Caution) ||
             graph.relations?.some(relation => relationHasSemanticClass(relation.kind, "sequence") &&
               relation.toActionIndex === firstPost?.actionIndex && relation.span &&
               primary.end <= relation.span.start && relation.span.end <= firstPost.start)));

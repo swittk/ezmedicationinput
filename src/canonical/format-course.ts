@@ -2117,35 +2117,46 @@ export function formatCanonicalCourse(
   // active/rest cycle. The native renderer keeps attached directions and
   // explicit sequences local. Do not merge a graph argument with the pause.
   const deferAdvice = style === "long" && !customFormatter && options?.separator === undefined;
-  // An authored warning selected by just one verified member is not a
-  // stage-wide suffix. Deferring it would place it after a different dose
-  // in the normalized preview; shared occurrences still render only once.
-  const localWarnings = new Map<string, CanonicalAdministration | null>();
+  // An authored warning or its original selected course sequel can stay
+  // local only while its complete program belongs to one verified member.
+  // Shared occurrences still render once and deferring one member must
+  // never move its Stop or its resumption after a separate prescription.
+  const localOccurrences = new Map<string, CanonicalAdministration | null>();
   const authoredSource = oneOrCourse.provenance?.sourceTextAgreed === true ? oneOrCourse.instruction : undefined;
   if (deferAdvice && authoredSource) for (const stage of oneOrCourse.stages) for (const member of stage.administrations) {
     const graph = member.syntax?.instructionGraph;
     if (!graph || graph.sourceText !== authoredSource) continue;
     for (const action of graph.actions) {
-      const id = authoredWarningOccurrence(action);
+      const id = action.authoredOccurrenceId;
       if (id === undefined) continue;
-      const prior = localWarnings.get(id);
+      const prior = localOccurrences.get(id);
       if (prior !== member)
-        localWarnings.set(id, prior === undefined && member.provenance?.sourceTextAgreed !== false ? member : null);
+        localOccurrences.set(id, prior === undefined && member.provenance?.sourceTextAgreed !== false ? member : null);
     }
   }
   const retainsLocalWarningOrder = (member: CanonicalAdministration) => {
     const graph = member.syntax?.instructionGraph, primary = graph?.primaryAdministrationSpan;
     const head = graph?.primaryOwnership?.administrationActionIndex;
     if (!primary || !graph?.actions.length || graph.opaqueSpans?.length) return false;
-    let warnings = 0;
+    let previous: number | undefined;
+    const linked = new Map<number, number | null>();
+    for (const edge of graph.relations ?? []) {
+      if (edge.kind !== AdviceRelation.Then || edge.administrationSource || edge.administrationTarget ||
+          edge.fromActionIndex === undefined || edge.fromActionIndex >= edge.toActionIndex) continue;
+      linked.set(edge.toActionIndex, linked.has(edge.toActionIndex) ? null : edge.fromActionIndex);
+    }
     for (let i = 0; i < graph.actions.length; i++) {
       if (i === head) continue;
-      const action = graph.actions[i], id = authoredWarningOccurrence(action);
-      if (id === undefined || localWarnings.get(id) !== member || !action.span ||
+      const action = graph.actions[i], id = action.authoredOccurrenceId;
+      if (id === undefined || localOccurrences.get(id) !== member || !action.span ||
           action.span.start < primary.end || action.sourceText !== authoredSource?.slice(action.span.start, action.span.end)) return false;
-      warnings++;
+      if (authoredWarningOccurrence(action) === undefined &&
+          (previous === undefined || linked.get(i) !== previous || action.predicate.semanticClass !== "course" ||
+            action.force !== AdviceForce.Sequence || action.polarity || action.modality ||
+            action.args.some(arg => arg.role === AdviceArgumentRole.Amount))) return false;
+      previous = i;
     }
-    return warnings > 0;
+    return previous !== undefined;
   };
   const graph = pauseDays !== undefined && deferAdvice ? administration?.syntax?.instructionGraph : undefined;
   const cycleInstructions = graph?.relations?.some(link => link.administrationSource && link.implicit &&

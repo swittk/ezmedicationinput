@@ -28598,9 +28598,161 @@ function offerOriginalPreparationOpaqueTail(context: HpsgClauseContext, starts: 
 /** A closed procedure can link to another closed directive even when neither
  * supplies a medication. Offer the original marked procedure sequence; its
  * other syntax and any competing attachments remain ordinary chart readings. */
+/** A routed Method and its authored amount marker use the original
+ * Amount receipt before their native schedule is closed. */
+function originalResumptionTreatment(context: HpsgClauseContext, starts: LexicalBoundaries,
+  start: number, stop: number): HpsgSign | undefined {
+  const A = (left: HpsgSign, right: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, left, right);
+  const method = sole(starts[start], sign => sign.type === "method-sign" && sign.synsem.head.method?.headClass === "administration");
+  const owner = method?.synsem.valence.instructionActions?.[0];
+  if (!method || !owner || owner.polarity || owner.modality) return;
+  const before = sole(starts[method.span.end], sign => sign.type === "route-sign" && !!sign.synsem.head.route?.code);
+  const routed = before ? A(method, before) : method;
+  if (!routed) return;
+  const intro = sole(starts[routed.span.end], sign => sign.type === "connector-sign" && sign.tokens.length === 1 &&
+    isPerDoseMarker(normalizeTokenLower(sign.tokens[0])));
+  const doseAt = intro?.span.end ?? routed.span.end;
+  const origin = selectedActionOrigin(owner);
+  const dose = sole(starts[doseAt], sign => sign.type === "dose-sign" && selectedAmountGovernor(sign) === origin);
+  const amount = dose && (intro ? witnessedIntroducedAmount(context, routed, intro, dose, origin) :
+    witnessedSentenceAmount(context, routed, dose, origin, false));
+  return amount && completeLocalSchedule(context, starts, amount, stop, true);
+}
+
+/** Retain the original local guarded pause and its independently
+ * authored elapsed resumption. The standing Dose is outside both. */
+function offerConditionalResumption(context: HpsgClauseContext, starts: LexicalBoundaries,
+  offer: (sign: HpsgSign) => void) {
+  const end = context.limit;
+  const terminal = sole(starts[end - 1], sign => terminalDelimiter(sign) && sign.span.end === end);
+  const stop = terminal?.span.start ?? end;
+  let adjacent: ReturnType<typeof orderedRightOperands<HpsgClauseContext>> | undefined;
+  const plan = () => adjacent ??= orderedRightOperands(UNIFY_ADJACENT, context, "port");
+  const A = (left: HpsgSign, right: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, left, right);
+  let resume: HpsgSign | undefined, conflict = false;
+  const considerResume = (sign?: HpsgSign) => {
+    if (!sign || sign.span.end > stop || sign.span.end < stop &&
+        !sole(starts[sign.span.end], edge => terminalDelimiter(edge) && edge.span.end < stop)) return;
+    const { head, valence } = sign.synsem;
+    const f = valence.instructionActions?.[0], scopes = valence.instructionConditionAntecedents;
+    if (!f || valence.instructionActions?.length !== 1 || f.predicate.lemma !== "resume-insertion" ||
+        f.force !== AdviceForce.Sequence || f.polarity || f.modality || head.route || head.dose || head.schedule ||
+        valence.prn || !selectedDirectiveClosure(sign).closed) return;
+    if (scopes?.length) {
+      const local = scopes[0], trigger = local.predicate;
+      if (scopes.length !== 1 || !trigger || !("role" in trigger) || trigger.conceptId !== "menstruation-end" ||
+          local.relation !== AdviceRelation.When || local.sourceEnd !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
+          local.frames.length !== 1 || local.frames[0] !== f || local.prnReading || local.prnExpression ||
+          local.alternative) return;
+    } else {
+      const arg = f.args[0];
+      if (f.args.length !== 1 || arg.role !== AdviceArgumentRole.Activity || arg.relation !== AdviceRelation.After ||
+          arg.conceptId !== "menstruation-end" || arg.span?.end !== sign.tokens[sign.tokens.length - 1].sourceEnd) return;
+    }
+    if (resume && (resume.span.start !== sign.span.start || !equalSynsemMeaning(resume.synsem, sign.synsem))) conflict = true;
+    else resume = sign;
+  };
+  for (let at = 1; at < stop; at++) {
+    let local = false;
+    for (const { sign } of starts[at] ?? []) {
+      if (sign?.synsem.valence.instructionActions?.[0]?.predicate.lemma !== "resume-insertion") continue;
+      considerResume(sign);
+      local = true;
+    }
+    if (local) visitSelectedLocalScopes(starts, at, stop, plan, considerResume, () => conflict);
+  }
+  if (!resume || conflict) return;
+  const resumptionEnd = resume.span.end;
+  const when = resume.synsem.valence.instructionConditionAntecedents?.[0];
+  let then: HpsgSign | undefined;
+  for (let at = 1; at < resume.span.start; at++) {
+    const link = when ? selectedProcedureLink(starts, at, resume.span.end) :
+      sole(starts[at], edge => terminalDelimiter(edge) && edge.span.end === resume!.span.start);
+    if (link?.span.end !== resume.span.start || when && link.synsem.cont.instructionRelationMarkers?.[0]?.implicit) continue;
+    if (then && then !== link) {
+      const short = then.span.start < link.span.start ? link : then;
+      const wide = short === then ? link : then;
+      // A real compound punctuation+Then spelling is the same connector
+      // only when the explicit marker is its exact terminal daughter.
+      const inner = short.synsem.cont.instructionRelationMarkers?.[0];
+      const outer = wide.synsem.cont.instructionRelationMarkers?.[0];
+      if (!when || !inner || !outer || inner.kind !== outer.kind ||
+          inner.sourceRange.end !== outer.sourceRange.end || inner.implicit || outer.implicit) return;
+      then = wide;
+    } else then = link;
+  }
+  if (when && !then) return;
+  const adjunctStart = then?.span.start ?? resume.span.start;
+  let pause: HpsgSign | undefined;
+  for (let at = 1; at < adjunctStart; at++) visitSelectedLocalScopes(starts, at, adjunctStart, plan, candidate => {
+    if (!candidate || candidate.span.end !== adjunctStart || candidate.synsem.head.dose ||
+        candidate.synsem.head.schedule || candidate.synsem.valence.instructionActions?.length !== 1 ||
+        candidate.synsem.valence.instructionConditionAntecedents?.length !== 1 ||
+        !closedScopedInstruction(candidate) || !selectedDirectiveClosure(candidate).closed) return;
+    const condition = candidate.synsem.valence.instructionConditionAntecedents[0];
+    const action = candidate.synsem.valence.instructionActions[0];
+    if (condition.alternative || condition.prnReading || condition.prnExpression || condition.relation !== AdviceRelation.If ||
+        condition.frames.length !== 1 || condition.frames[0] !== action || !condition.predicate ||
+        !("role" in condition.predicate) || condition.predicate.conceptId !== "menstruation-present" ||
+        action.predicate.semanticClass !== "stop") return;
+    if (pause && (pause.span.start !== at || !equalSynsemMeaning(pause.synsem, candidate.synsem))) conflict = true;
+    else pause = candidate;
+  }, () => conflict);
+  if (!pause || conflict) return;
+  let advice: HpsgSign | undefined;
+  const sourceGuard = pause.synsem.valence.instructionConditionAntecedents![0];
+  if (when && then) {
+    const guard = selectedConditionPredicateSign(sourceGuard);
+    const originalStop = pause.synsem.valence.instructionActions![0];
+    const start = exactSourceTokenIndex(context.tokens, "starts", originalStop.span.start);
+    const action = sole(starts[start], sign => sign.type === "instruction-sign" &&
+      sign.span.end === adjunctStart && sign.synsem.valence.instructionActions?.length === 1 &&
+      selectedActionOrigin(sign.synsem.valence.instructionActions[0]) === selectedActionOrigin(originalStop));
+    const body = action && joinMarkedProcedure(context, action, then, resume);
+    advice = guard && body && A(guard, body);
+  } else advice = then ? joinMarkedProcedure(context, pause, then, resume) : A(pause, resume);
+  const q = advice?.synsem.cont.instructionRelations;
+  const owners = advice?.synsem.valence.instructionActions, scopes = advice?.synsem.valence.instructionConditionAntecedents;
+  const active = scopes?.find(x => x.relation === AdviceRelation.If);
+  if (!advice || advice.span.end !== resumptionEnd || q?.length !== 1 || q[0].kind !== AdviceRelation.Then ||
+      !!q[0].implicit === !!when || !owners || owners.length !== 2 || q[0].from.action !== owners[0] ||
+      q[0].to.action !== owners[1] || !active || active.predicate !== sourceGuard.predicate ||
+      active.frames.length !== (when ? 2 : 1) || active.frames[0] !== owners[0] ||
+      scopes?.length !== (when ? 2 : 1) || when && (active.frames[1] !== owners[1] ||
+        !scopes.some(x => x.relation === AdviceRelation.When && x.predicate === when?.predicate &&
+          x.frames.length === 1 && x.frames[0] === owners[1]))) return;
+  const mark = sole(starts[pause.span.start - 1], s => (terminalDelimiter(s) ||
+    s.type === "connector-sign" && s.synsem.cont.instructionRelationMarkers?.length === 1 &&
+      s.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then && !s.synsem.cont.coordinationMarker) &&
+    s.span.end === pause!.span.start);
+  const standingEnd = mark?.span.start ?? pause.span.start;
+  const host = originalResumptionTreatment(context, starts, 0, standingEnd);
+  if (host?.synsem.head.method?.verb !== "insert") return;
+  if (!host?.synsem.head.dose?.actionBinding || !host.synsem.head.schedule || host.synsem.head.route?.code !== RouteCode["Per vagina"] ||
+      host.span.start || host.span.end !== standingEnd || !selectedDirectiveClosure(host).closed) return;
+  const marked = mark ? A(mark, advice) : advice;
+  const product = marked && A(host, marked);
+  if (!product || product.span.end !== resumptionEnd || product.synsem.head.dose !== host.synsem.head.dose ||
+      !equalStructuredValues(product.synsem.head.schedule, host.synsem.head.schedule) ||
+      !equalStructuredValues(product.synsem.valence.instructionConditionAntecedents, advice.synsem.valence.instructionConditionAntecedents) ||
+      !equalStructuredValues(product.synsem.cont.instructionRelations, q) ||
+      product.synsem.valence.instructionActions?.length !== 3) return;
+  let whole: HpsgSign | undefined;
+  if (resumptionEnd < stop) {
+    const delimiter = sole(starts[resumptionEnd], edge => terminalDelimiter(edge) && edge.span.end < stop);
+    if (!delimiter) return;
+    const next = originalResumptionTreatment(context, starts, delimiter.span.end, stop);
+    if (!next?.synsem.head.dose?.actionBinding || next.span.start !== delimiter.span.end ||
+        next.span.end !== stop || !next.synsem.head.schedule || !selectedDirectiveClosure(next).closed) return;
+    whole = foldGroundedSentencePrograms(context, [product, next], [delimiter], true, terminal);
+  } else whole = terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, product, terminal) : product;
+  if (whole?.span.end === end && whole.consumedTokenIndices.length === end) offer(whole);
+}
+
 function offerClosedProcedureSequence(context: HpsgClauseContext, starts: LexicalBoundaries,
   offer: (sign: HpsgSign) => void, predicate?: HpsgSign, limit = context.limit) {
   if (!predicate && limit === context.limit) {
+    offerConditionalResumption(context, starts, offer);
     offerIndependentDirectiveWithOpaqueTail(context, starts, offer);
     offerOriginalPreparationOpaqueTail(context, starts, offer);
     // The same closed selected advice may be a daughter of an already
