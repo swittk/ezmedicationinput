@@ -234,7 +234,10 @@ export function matchCalendarExclusion(
   return { start: cueStart, end, excluded, dates: [...new Set(dates)].sort() };
 }
 
-const FOLLOWING_CADENCE_RULES = [eventTimingPhraseRule(), timingLexicalRule(), countFrequencyRule()];
+let followingCadenceLexicalRules: readonly HpsgLexicalRule<HpsgClauseContext>[] | undefined;
+function followingCadenceRules() {
+  return followingCadenceLexicalRules ??= [eventTimingPhraseRule(), timingLexicalRule(), countFrequencyRule()];
+}
 
 /** An exclusion's unresolved nominal must not consume a following complete
  * cadence sign. This lightweight scan runs only for an explicit exclusion
@@ -266,7 +269,7 @@ function followingCadenceBoundary(
   for (const token of context.tokens) {
     if (token.sourceStart < exclusionLeadEnd || token.sourceStart >= clauseEnd ||
         context.state.consumed.has(token.index)) continue;
-    for (const rule of FOLLOWING_CADENCE_RULES) {
+    for (const rule of followingCadenceRules()) {
       for (const sign of rule.match(context, token.index)) {
         const schedule = sign.synsem.head.schedule;
         if (!schedule || (!schedule.frequency && schedule.period === undefined &&
@@ -329,7 +332,7 @@ function calendarPrefixBeforeTime(
   return selected && event.members[selected.length - 1].sourceEnd <= scopeEnd ? connector.sourceStart : undefined;
 }
 
-const COURSE_DURATION_RULE = countAndDurationRule();
+let courseDurationRule: HpsgLexicalRule<HpsgClauseContext> | undefined;
 
 /** Locate a trailing typed course-duration daughter without consuming it as
  * part of the weekday/date exclusion. The shared timing rule remains the
@@ -343,7 +346,7 @@ function trailingCourseDurationBoundary(
   for (let index = 0; index < context.limit; index += 1) {
     const token = context.tokens[index];
     if (!token || token.sourceStart <= exclusionStart || token.sourceStart >= clauseEnd) continue;
-    for (const sign of COURSE_DURATION_RULE.match(context, index)) {
+    for (const sign of (courseDurationRule ??= countAndDurationRule()).match(context, index)) {
       if (sign.synsem.head.schedule?.duration === undefined || !sign.tokens.length) continue;
       const start = Math.min(...sign.tokens.map((item) => item.sourceStart));
       const end = Math.max(...sign.tokens.map((item) => item.sourceEnd));
@@ -1816,7 +1819,7 @@ function absorbsGuardedRate(context: HpsgClauseContext, state: HpsgSign, reading
             // The indication may precede a selected scheduling phrase.
             // Require its complete lexical complement up to the actual
             // finite head. Only the chart can attach that Event or Dose.
-            for (const rule of FOLLOWING_CADENCE_RULES) {
+            for (const rule of followingCadenceRules()) {
               for (const event of rule.match(context, prn.span.end)) {
                 if (event.span.end === reading.span.end && event.synsem.head.schedule?.when?.length &&
                     event.synsem.head.schedule.attachmentClass !== "procedure") return true;
