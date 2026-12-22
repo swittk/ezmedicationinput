@@ -19453,6 +19453,73 @@ function groundedResultActivityProgram(context: HpsgClauseContext, starts: Lexic
   return closeGroundedMeasuredAdvice(context, standing, frame, delimiter, advice, start, end, tail || undefined);
 }
 
+/** Transport the original, complete local rinsing sequence through
+ * its already registered measured-counsel receiver. The terminal Then
+ * belongs to the two procedure Actions, not the medication's cadence. */
+function groundedElapsedDisposalAdvice(context: HpsgClauseContext, starts: LexicalBoundaries): HpsgSign | undefined {
+  const method = sole(starts[0], sign => sign.type === "method-sign" && sign.synsem.head.method?.headClass === "administration");
+  const owner = method?.synsem.valence.instructionActions?.[0];
+  const amount = owner && selectedMeasure(starts, 0, owner);
+  if (!method || !owner || !amount) return;
+  const cadence = sole(starts[amount.span.end], sign => sign.type === "schedule-sign" &&
+    sign.span.end + 3 < context.limit && completeCadence(sign, starts));
+  const delimiter = cadence && sole(starts[cadence.span.end], sign => terminalDelimiter(sign) &&
+    sign.synsem.cont.instructionRelationMarkers?.length === 1 &&
+    sign.synsem.cont.instructionRelationMarkers[0].implicit === true);
+  if (!cadence || !delimiter) return;
+  const tail = sole(starts[context.limit - 1], sign => sign.span.end === context.limit && terminalDelimiter(sign));
+  const end = tail?.span.start ?? context.limit;
+  const rinse = sole(starts[delimiter.span.end], sign =>
+    sign.type === "instruction-sign" && sign.span.end + 1 < end &&
+    sign.synsem.valence.instructionActions?.length === 1 &&
+    sign.synsem.valence.instructionActions[0].predicate.semanticClass === "cleanse" &&
+    sign.synsem.valence.instructionActions[0].args.length === 1 &&
+    sign.synsem.valence.instructionActions[0].args[0].role === AdviceArgumentRole.Duration &&
+    sign.synsem.valence.instructionActions[0].args[0].span?.end === sign.tokens[sign.tokens.length - 1]?.sourceEnd);
+  const edge = rinse && alignedSequenceLink(starts, rinse.span.end);
+  const disposal = edge && !edge.synsem.cont.instructionRelationMarkers![0].implicit &&
+    sole(starts[edge.span.end], sign => sign.type === "instruction-sign" && sign.span.end === end &&
+      sign.synsem.valence.instructionActions?.length === 1 &&
+      sign.synsem.valence.instructionActions[0].predicate.semanticClass === "expel" &&
+      !sign.synsem.valence.instructionActions[0].args.length);
+  if (!rinse || !edge || !disposal) return;
+  const combine = (left: HpsgSign, right: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, left, right);
+  const pending = combine(edge, disposal);
+  const procedure = pending && combine(rinse, pending);
+  if (!procedure || procedure.construction?.kind !== "procedure-sequence" ||
+      procedure.synsem.cont.instructionRelations?.[0]?.sourceRange !== edge.synsem.cont.instructionRelationMarkers![0].sourceRange) return;
+  const marked = combine(delimiter, procedure);
+  const amountOwner = witnessedSentenceAmount(context, method, amount, selectedActionOrigin(owner), false);
+  const standing = amountOwner && combine(amountOwner, cadence);
+  const attached = standing && marked && registeredNativeDaughter(UTTERANCE_RULE, context, standing, marked);
+  const root = attached && tail ? registeredNativeDaughter(UTTERANCE_RULE, context, attached, tail) : attached;
+  const program = root?.synsem.cont.utterance, scopes = program?.members[0]?.synsem;
+  const actions = scopes?.valence.instructionActions, relations = scopes?.cont.instructionRelations;
+  const boundary = relations?.[0], relation = relations?.[1];
+  const local = procedure.synsem.valence.instructionActions;
+  if (!root || !standing?.synsem.head.dose || !standing.synsem.head.schedule ||
+      root.span.start || root.span.end !== context.limit || root.consumedTokenIndices.length !== context.limit ||
+      !program || program.pending || program.members.length !== 1 || program.links.length || program.adjuncts?.length ||
+      scopes?.head.dose !== standing.synsem.head.dose ||
+      !equalStructuredValues(scopes.head.route, standing.synsem.head.route) ||
+      !equalStructuredValues(scopes.head.schedule, standing.synsem.head.schedule) ||
+      actions?.length !== 3 || local?.length !== 2 || selectedActionOrigin(actions[0]) !== selectedActionOrigin(owner) ||
+      !selectedActionDescendsFrom(actions[1], local[0]) || !selectedActionDescendsFrom(actions[2], local[1]) ||
+      !equalStructuredValues(actions[1].args, local[0].args) ||
+      relations?.length !== 2 || boundary?.kind !== AdviceRelation.Then || !boundary.implicit ||
+      boundary.sourceRange !== delimiter.synsem.cont.instructionRelationMarkers![0].sourceRange ||
+      !boundary.from.action || !boundary.to.action ||
+      selectedActionOrigin(boundary.from.action) !== selectedActionOrigin(actions[0]) ||
+      selectedActionOrigin(boundary.to.action) !== selectedActionOrigin(actions[1]) ||
+      relation?.kind !== AdviceRelation.Then || relation.implicit ||
+      relation.sourceRange !== procedure.synsem.cont.instructionRelations![0].sourceRange ||
+      !relation.from.action || !relation.to.action ||
+      selectedActionOrigin(relation.from.action) !== selectedActionOrigin(actions[1]) ||
+      selectedActionOrigin(relation.to.action) !== selectedActionOrigin(actions[2]) ||
+      !selectedDirectiveClosure(root).closed) return;
+  return root;
+}
+
 /** A marked local advice occurrence never contributes the measured
  * standing's Amount, Route or Time. Check the original resulting member. */
 function closeGroundedMeasuredAdvice(context: HpsgClauseContext, standing: HpsgSign | undefined,
@@ -26961,7 +27028,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       const contextual = contextualNominalCalendar(context, starts, 0, terminal?.span.start ?? context.limit);
       const contextualRoot = contextual && (terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, contextual, terminal) : contextual);
       if (contextualRoot) offer(contextualRoot);
-      const product = composeGroundedSentences(context, starts) ?? groundedMeasuredAlternatives(context, starts) ??
+      const product = groundedElapsedDisposalAdvice(context, starts) ?? composeGroundedSentences(context, starts) ??
+        groundedMeasuredAlternatives(context, starts) ??
         (context.clinicalCache.explicitPhaseSequence ? groundedProcedureProducts(context, starts) : undefined);
       if (product) return product;
       const domains = groundedMaterialApplications(context, starts) ?? groundedSentenceProductDomains(context, starts);

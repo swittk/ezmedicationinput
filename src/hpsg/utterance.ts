@@ -18507,7 +18507,9 @@ function join(
     procedureSign && sequencedProcedureOperand(procedureSign, undefined, context.options);
   if (localProcedure && procedureSign && b.members.length === 1 && !b.adjuncts?.length &&
       predecessor === a.members[a.members.length - 1] && !predecessor.choice && !successor.choice &&
-      (localTimedAdvice || timedStep || elapsedSite || !successor.synsem.valence.instructionActions?.some(action =>
+      (localTimedAdvice || timedStep || elapsedSite || procedureInPhase && medication && selectedRelation &&
+        selectedElapsedDisposalProcedure(procedureSign, selectedRelation) ||
+        !successor.synsem.valence.instructionActions?.some(action =>
         action.args.some(arg => arg.role === AdviceArgumentRole.Duration || arg.role === AdviceArgumentRole.Time)))) {
     const amount = doseSource(predecessor.synsem), previous = memberSigns.get(predecessor);
     const procedureMeasure = previous && selectedRelation && ownedProcedureMeasure(previous);
@@ -22830,6 +22832,42 @@ function sequencedProcedureOperand(sign: HpsgSign,
     }));
   const owner = site.actionOwner && selectedActionOrigin(site.actionOwner);
   return !!owner && !!site.range && actions.some(a => selectedActionOrigin(a) === owner);
+}
+
+/** A completed rinsing step can spend physical time before its own
+ * disposal. The selected original Duration is not an open medication
+ * Event: the independently licensed terminal directive closes this run. */
+function selectedElapsedDisposalProcedure(
+  sign: HpsgSign, marker: HpsgInstructionRelationMarker
+): boolean {
+  const { head, cont, valence } = sign.synsem;
+  const frames = valence.instructionActions, directives = valence.instructionDirectives;
+  if (!marker.implicit || marker.kind !== AdviceRelation.Then ||
+      sign.construction?.kind !== "head-marker" || sign.construction.rightType !== "procedure-sequence-phrase" ||
+      head.method || head.dose || head.route || head.schedule || valence.site || valence.prn ||
+      valence.instructionReferences?.length || valence.instructionConditionAntecedents?.length ||
+      valence.instructionWithholding?.length || valence.instructionCoordinations?.length ||
+      cont.utterance || cont.clinicalAdjunct || cont.condition || cont.guard || cont.eventSelections?.length ||
+      frames?.length !== 2 || directives?.length !== 2 || cont.instructionRelations?.length !== 1) return false;
+  const [first, last] = frames, [rinsing, disposal] = directives, edge = cont.instructionRelations[0];
+  const duration = first.args[0], original = selectedActionOrigin(first), lexical = selectedLexicalActionDefinition(first);
+  const lastLexical = selectedLexicalActionDefinition(last);
+  return !!duration?.span && first.args.length === 1 && original.args[0] === duration &&
+    first.predicate.semanticClass === "cleanse" && last.predicate.semanticClass === "expel" &&
+    !!lexical?.procedural && !lexical.primaryAdministrationHead && !lexical.administrationDurationIntroducers?.length &&
+    !!lastLexical?.procedural && !lastLexical.definesDose && !lastLexical.administrationMethod &&
+    duration.role === AdviceArgumentRole.Duration && (!duration.relation || duration.relation === AdviceRelation.For) &&
+    (duration.quantity?.unit === "s" || duration.quantity?.unit === "min") &&
+    duration.span.start >= rinsing.head.end && duration.span.end === first.span.end &&
+    !last.args.length && first.force === AdviceForce.Sequence && last.force === AdviceForce.Sequence &&
+    !first.polarity && !first.modality && !last.polarity && !last.modality &&
+    rinsing.frame === first && disposal.frame === last &&
+    intrinsicActionDirective(first)?.frame === original && intrinsicActionDirective(last)?.frame === selectedActionOrigin(last) &&
+    !rinsing.dependent && !disposal.dependent && rinsing.activityForm !== "nonfinite" && disposal.activityForm !== "nonfinite" &&
+    first.span.start === sign.tokens[1]?.sourceStart && last.span.end === sign.tokens[sign.tokens.length - 1]?.sourceEnd &&
+    edge.kind === AdviceRelation.Then && !edge.implicit && edge.from.action === first && edge.to.action === last &&
+    first.span.end <= edge.sourceRange.start && edge.sourceRange.end <= last.span.start &&
+    closed(sign, false, undefined, marker) && selectedDirectiveClosure(sign).closed;
 }
 
 /** A closed, dose-defining Action may keep an intrinsic measured
