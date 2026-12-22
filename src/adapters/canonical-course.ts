@@ -110,6 +110,7 @@ import {
   projectTimingClocks,
   createEmptyCanonicalClause,
   deserializeCanonicalContext,
+  readSiteDisjunction,
   cycleDayConstraintExtension,
   infusionCarrierMaterialExtension, infusionCarrierMaterialFromFhir,
   INFUSION_CARRIER_VOLUME_EXTENSION_URL, INFUSION_CARRIER_MATERIAL_EXTENSION_URL,
@@ -1025,6 +1026,10 @@ function baseAdministration(
       graph.primaryOwnership?.unresolvedFollowUpDose === undefined && timedRepeatFollowUp(graph))) {
     output.syntax = createEmptyCanonicalClause(raw.text ?? "");
     output.syntax.instructionGraph = graph;
+  }
+  if (!sourceContext) {
+    const disjunction = readSiteDisjunction(target);
+    if (disjunction) (output.syntax ??= createEmptyCanonicalClause(raw.text ?? "")).administrationTargetGroup = disjunction;
   }
   if (graph && amounts?.length) {
     const ownership = graph.primaryOwnership;

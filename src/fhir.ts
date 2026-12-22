@@ -1520,6 +1520,43 @@ function selectFirstCodingWithCode<TCoding extends FhirR6Coding>(
 
 type CanonicalSite = NonNullable<CanonicalSigClause["site"]>;
 
+
+const BODY_SITE_DISJUNCTION_EXTENSION_URL = "urn:ezmedicationinput:StructureDefinition:medication-body-site-disjunction";
+
+function siteContextForWire(site: CanonicalSite, options: FhirProjectionOptions | undefined, ownsGroup = false): FhirCodeableConcept {
+  const coding = selectCanonicalSiteCoding(site, options);
+  const textElement = options?.includeTranslationExtensions ||
+    (site.i18n && (ownsGroup || !coding?.code || site.source === "selection" || site.source === "resolver" ||
+      hasIndependentSiteLabel(site, coding)))
+    ? buildTranslationPrimitiveElement(site.i18n ?? coding?.i18n) : undefined;
+  const count = site.administrationTargetCount;
+  const countMarker = count !== undefined && count !== bodySiteCodingTargetCount(coding)
+    ? buildBodySiteAdministrationTargetCountExtension(count) : undefined;
+  const extensions = [
+    ...(buildBodySiteSpatialRelationExtensions(site.spatialRelation) ?? []),
+    ...buildBodySiteRestrictionExtensions(site.restrictions),
+    ...(countMarker ? [countMarker] : [])
+  ];
+  return {
+    text: site.text,
+    ...(textElement ? { _text: textElement } : {}),
+    coding: buildSiteCodingArray(coding, options, coding === site.coding && site.source === "selection"),
+    extension: extensions.length ? extensions : undefined
+  };
+}
+
+function writeSiteDisjunction(group: CanonicalSigClause["administrationTargetGroup"],
+  options: FhirProjectionOptions | undefined): FhirExtension | undefined {
+  if (group?.coordination !== "disjunction" || group.targets.length < 2) return undefined;
+  const extension: FhirExtension[] = [{ url: "source", valueString: group.sourceText }];
+  for (const target of group.targets) {
+    const concept = siteContextForWire(target, options);
+    if (!concept.text && !concept.coding?.length && !concept.extension?.length) return undefined;
+    extension.push({ url: "site", valueCodeableConcept: concept });
+  }
+  return { url: BODY_SITE_DISJUNCTION_EXTENSION_URL, extension };
+}
+
 function selectCanonicalSiteCoding(
   site: CanonicalSite | undefined,
   options?: FhirProjectionOptions
@@ -2012,45 +2049,20 @@ export function serializeCanonicalContext(
 
   if (clause.site?.text || clause.site?.coding?.code || clause.site?.spatialRelation ||
       clause.site?.restrictions?.length) {
-    const siteCoding = selectCanonicalSiteCoding(clause.site, options);
-    // A typed coordination or selected uncoded Site carries its own wording;
-    // no single site code can recover that complete selected meaning. Preserve
-    // it through the existing primitive translation path even without optional
-    // coding translations.
-    const siteTextElement = options?.includeTranslationExtensions ||
-      (clause.site?.i18n && (clause.administrationTargetGroup || !siteCoding?.code ||
-        clause.site.source === "selection" || clause.site.source === "resolver" ||
-        hasIndependentSiteLabel(clause.site, siteCoding)))
-      ? buildTranslationPrimitiveElement(clause.site.i18n ?? siteCoding?.i18n)
-      : undefined;
-    const siteTargetCount = clause.site?.administrationTargetCount;
-    // A selected coding can make its intrinsic count redundant on the wire.
-    // Other selected counts travel explicitly, independent of display text.
-    const inferredSiteTargetCount = bodySiteCodingTargetCount(siteCoding);
+    const siteTargetCount = clause.site.administrationTargetCount;
     if (doseAllocationForTargets(clause.dose?.unitIdentity ?? clause.dose?.unit,
       siteTargetCount, clause.dose?.allocation) === "per-target") {
       dosage.modifierExtension = [...(dosage.modifierExtension ?? []), {
         url: DOSAGE_DOSE_ALLOCATION_EXTENSION_URL, valueCode: "per-target"
       }];
     }
-    const siteTargetCountExtension =
-      siteTargetCount !== undefined && siteTargetCount !== inferredSiteTargetCount
-        ? buildBodySiteAdministrationTargetCountExtension(siteTargetCount)
-        : undefined;
-    const siteExtensions = [
-      ...(buildBodySiteSpatialRelationExtensions(clause.site?.spatialRelation) ?? []),
-      ...buildBodySiteRestrictionExtensions(clause.site?.restrictions),
-      ...(siteTargetCountExtension ? [siteTargetCountExtension] : [])
-    ];
-    dosage.site = {
-      text: clause.site?.text,
-      ...(siteTextElement ? { _text: siteTextElement } : {}),
-      // Retain a caller-selected label on the selected Coding itself. It
-      // need not describe independent modifiers in the whole site text.
-      coding: buildSiteCodingArray(siteCoding, options, siteCoding === clause.site.coding &&
-        clause.site.source === "selection"),
-      extension: siteExtensions.length ? siteExtensions : undefined
-    };
+    // A disjunction describes choices for one administration, never separate
+    // doses or alternate codings of the same concept. Keep the ordinary
+    // singular display and attach only the already selected original sites.
+    const group = clause.administrationTargetGroup;
+    dosage.site = siteContextForWire(clause.site, options, !!group);
+    const marker = writeSiteDisjunction(group, options);
+    if (marker) (dosage.site.extension ??= []).push(marker);
   }
 
   if (clause.method?.text || clause.method?._text || clause.method?.coding?.code) {
@@ -2669,6 +2681,64 @@ function clinicalAdjunctsFromFhir(dosage: FhirDosage): CanonicalSigClause["clini
   };
 }
 
+function readSiteContext(concept: FhirR6CodeableConcept | undefined): CanonicalSite | undefined {
+  const siteCoding = selectPreferredSiteCoding(concept);
+  const siteSpatialRelation = parseBodySiteSpatialRelationExtension(concept);
+  const siteRestrictions = parseBodySiteRestrictionExtensions(concept);
+  const siteText = getFallbackSiteText(concept, siteCoding);
+  const siteI18n = codeableConceptTranslationI18n(concept, siteCoding);
+  const siteAdministrationTargetCount = getBodySiteAdministrationTargetCount(concept);
+  if (
+    siteText ||
+    siteCoding?.code ||
+    siteSpatialRelation ||
+    siteRestrictions?.length ||
+    siteAdministrationTargetCount !== undefined
+  ) {
+    return {
+      text: siteText,
+      i18n: siteI18n.text,
+      spatialRelation: siteSpatialRelation,
+      restrictions: siteRestrictions,
+      administrationTargetCount: siteAdministrationTargetCount,
+      coding: siteCoding?.code
+        ? {
+          code: siteCoding.code,
+          display: siteCoding.display,
+          system: siteCoding.system,
+          i18n: siteI18n.display
+        }
+        : undefined,
+      source: "text"
+    };
+  }
+}
+
+/** The shared R5/R6 site context codec only restores typed alternatives from
+ * the selected wire carrier; translated or ambiguous text is not a proof. */
+export function readSiteDisjunction(concept: FhirR6CodeableConcept | undefined): CanonicalSigClause["administrationTargetGroup"] {
+  let selected: FhirR6Extension | undefined;
+  for (const part of concept?.extension ?? []) {
+    if (part.url !== BODY_SITE_DISJUNCTION_EXTENSION_URL) continue;
+    if (selected) return undefined;
+    selected = part;
+  }
+  if (!selected?.extension) return undefined;
+  const targets: CanonicalSite[] = [];
+  let sourceText: string | undefined;
+  for (const part of selected.extension) {
+    if (part.url === "source") {
+      if (sourceText !== undefined || part.valueString === undefined) return undefined;
+      sourceText = part.valueString;
+    } else if (part.url === "site") {
+      const site = readSiteContext(part.valueCodeableConcept);
+      if (!site) return undefined;
+      targets.push(site);
+    }
+  }
+  if (sourceText !== undefined && targets.length > 1) return { coordination: "disjunction", sourceText, targets };
+}
+
 /** Decode common coded source annotations for either FHIR version.
  * No dose, rate, Timing, course, or compatibility marker is interpreted here.
  * Native-course import supplies an R6 CodeableReference's concept explicitly. */
@@ -2698,36 +2768,10 @@ export function deserializeCanonicalContext(
     if (codingDisplay !== undefined) clause.route.codingDisplay=codingDisplay;
   }
 
-  const siteCoding = selectPreferredSiteCoding(dosage.site);
-  const siteSpatialRelation = parseBodySiteSpatialRelationExtension(dosage.site);
-  const siteRestrictions = parseBodySiteRestrictionExtensions(dosage.site);
-  const siteText = getFallbackSiteText(dosage.site, siteCoding);
-  const siteI18n = codeableConceptTranslationI18n(dosage.site, siteCoding);
-  const siteAdministrationTargetCount = getBodySiteAdministrationTargetCount(dosage.site);
-  if (
-    siteText ||
-    siteCoding?.code ||
-    siteSpatialRelation ||
-    siteRestrictions?.length ||
-    siteAdministrationTargetCount !== undefined
-  ) {
-    clause.site = {
-      text: siteText,
-      i18n: siteI18n.text,
-      spatialRelation: siteSpatialRelation,
-      restrictions: siteRestrictions,
-      administrationTargetCount: siteAdministrationTargetCount,
-      coding: siteCoding?.code
-        ? {
-          code: siteCoding.code,
-          display: siteCoding.display,
-          system: siteCoding.system,
-          i18n: siteI18n.display
-        }
-        : undefined,
-      source: "text"
-    };
-  }
+  const site = readSiteContext(dosage.site);
+  if (site) clause.site = site;
+  const disjunction = readSiteDisjunction(dosage.site);
+  if (disjunction) clause.administrationTargetGroup = disjunction;
 
   const methodCoding = selectMedicationInstructionMethodCoding(dosage.method?.coding, options);
   if (dosage.method?.text || dosage.method?._text || methodCoding?.code || methodCoding?.display) {
