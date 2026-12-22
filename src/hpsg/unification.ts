@@ -4136,7 +4136,8 @@ export function scopeInstructionCondition(
       // Consume the original lexical sense against its exact occurrence.
       // Only a refinement of that occurrence can replace the Action; a
       // detached view selected for the target is not a substitute owner.
-      const frame = selectedActionDescendsFrom(owner.frame, occurrence) ? owner.frame : occurrence;
+      const frame = selectedActionDescendsFrom(owner.frame, occurrence) ? owner.frame :
+        retainSelectedWithholdingReference(occurrence, owner.frame);
       const priorFrame = guardedOwners.get(occurrence);
       if (priorFrame && priorFrame !== frame) return undefined;
       guardedOwners.set(occurrence, frame);
@@ -4436,6 +4437,22 @@ export function selectedWithholdingOccurrence(
   if (!selected || member.requiresNegation && (!member.targetComplete ||
       selected.polarity !== AdvicePolarity.Negate || selected.modality === AdviceModality.Need)) return undefined;
   return selected;
+}
+
+/** A registered detached withholding view can select how to realize its
+ * lexical medication Object. Carry that argument's wording, not the view's
+ * Action identity or any other valence, into the selected occurrence. */
+function retainSelectedWithholdingReference(occurrence: AdviceFrame, sense: AdviceFrame): AdviceFrame {
+  const original = withholdingSenseOwner(sense);
+  if (!original || !selectedActionDescendsFrom(occurrence, original)) return occurrence;
+  for (let i = 0; i < original.args.length; i++) {
+    const argument = original.args[i], reference = sense.args[i];
+    if (argument.role !== AdviceArgumentRole.Object || !argument.span || argument.medicationReferenceI18n ||
+        !reference?.medicationReferenceI18n || occurrence.args.indexOf(argument) < 0 ||
+        !equalStructuredValues(argument, { ...reference, medicationReferenceI18n: undefined })) continue;
+    return selectActionArgument(occurrence, { ...argument, medicationReferenceI18n: reference.medicationReferenceI18n });
+  }
+  return occurrence;
 }
 
 function bindWithholdingTarget(member: HpsgInstructionWithholdingDaughter, selected: AdviceFrame): HpsgInstructionWithholdingDaughter {
