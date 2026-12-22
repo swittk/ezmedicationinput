@@ -3001,6 +3001,17 @@ export function selectedConditionPredicateSign(condition: HpsgClosedInstructionC
   return CONDITION_PREDICATE_SIGNS.get(condition);
 }
 
+/** A registered receiver can refine the already selected target. It
+ * cannot supply a new predicate or change the guard's lexical extent. */
+function refineSelectedConditionTarget(source: HpsgClosedInstructionCondition,
+  frames: HpsgClosedInstructionCondition["frames"], targetEnd = source.targetEnd,
+  targetStart = source.targetStart): HpsgClosedInstructionCondition {
+  const refined = { ...source, frames, targetStart, targetEnd };
+  const original = CONDITION_PREDICATE_SIGNS.get(source);
+  if (original) CONDITION_PREDICATE_SIGNS.set(refined, original);
+  return refined;
+}
+
 /** An intrinsic procedure already carries its lexical coding on the
  * selected Action. A coextensive lexical route hint cannot add a separate
  * administration to that closed scope. A distinct Route or Amount, support
@@ -4787,9 +4798,7 @@ function extendActionCondition(
   fullText = frame.sourceText, targetEnd = frame.span.end
 ): HpsgSynsem {
   const scope = target.cont.scopedAdministrations?.[0];
-  const complete = { ...guard, targetEnd, frames: [frame] };
-  const predicate = selectedConditionPredicateSign(guard);
-  if (predicate) CONDITION_PREDICATE_SIGNS.set(complete, predicate);
+  const complete = refineSelectedConditionTarget(guard, [frame], targetEnd);
   if (!scope) return { ...target, valence: { ...target.valence, instructionConditionAntecedents: [complete] } };
   const condition = { ...scope.condition, targetEnd, fullText, frames: [frame] };
   return { ...target, valence: { ...target.valence, instructionConditionAntecedents: [complete] },
@@ -10127,9 +10136,7 @@ function sharedDirectiveConditionSynsem(
     const fullText = context.sourceText?.(targetStart, condition.sourceEnd) ??
       conditionTokenText(joinedTokens(left.tokens, right.tokens), targetStart, condition.sourceEnd);
     const expanded = { ...condition, frames, targetStart, fullText };
-    const closed = { ...antecedent, frames, targetStart };
-    const predicate = CONDITION_PREDICATE_SIGNS.get(antecedent);
-    if (predicate) CONDITION_PREDICATE_SIGNS.set(closed, predicate);
+    const closed = refineSelectedConditionTarget(antecedent, frames, antecedent.targetEnd, targetStart);
     const ownRows = result.valence.instructions?.filter(row => row.frames?.length && row.frames.every(frame => {
       const current = occurrences.current(frame);
       return Boolean(current && selected.has(current));
@@ -10208,9 +10215,7 @@ function extendGuardedEvent(synsem: HpsgSynsem, context: HpsgUnificationContext)
     const targetEnd = frame.span.end, frames = [frame];
     const fullText = context.sourceText(postposed ? condition.targetStart : condition.sourceStart, targetEnd);
     const expanded = { ...condition, frames, targetEnd, fullText };
-    const closed = { ...antecedent, frames, targetEnd };
-    const predicate = CONDITION_PREDICATE_SIGNS.get(antecedent);
-    if (predicate) CONDITION_PREDICATE_SIGNS.set(closed, predicate);
+    const closed = refineSelectedConditionTarget(antecedent, frames, targetEnd);
     // Reuse the ordinary scope selection for a timing daughter that
     // completed after its head was already guarded. Only this Action
     // licenses the Activity. Other timed owners can still bind later.
@@ -10446,8 +10451,7 @@ function actionCoordinationSynsem(
     fullText = words.join(" ");
   }
   const expanded = { ...condition, frames, targetEnd, fullText, safety: condition.safety || selected.safety };
-  const closed = { ...antecedent, frames, targetEnd };
-  CONDITION_PREDICATE_SIGNS.set(closed, predicate);
+  const closed = refineSelectedConditionTarget(antecedent, frames, targetEnd);
   const patientInstruction = combined.valence.patientInstruction;
   const selectedScope = { ...scope, condition: expanded,
     instructions: mergeInstructions(scope.instructions, second.valence.instructions),
@@ -13167,9 +13171,7 @@ function completeGuardedAdministrationTarget(left: HpsgConditionInput, right: Hp
       !!right.synsem.head.schedule?.sourceRanges?.some(exact) && !!schedule.sourceRanges?.some(exact);
   }
   if (!retained) return synsem;
-  const complete = { ...guard, targetEnd: last.sourceEnd, frames };
-  const predicate = selectedConditionPredicateSign(guard);
-  if (predicate) CONDITION_PREDICATE_SIGNS.set(complete, predicate);
+  const complete = refineSelectedConditionTarget(guard, frames, last.sourceEnd);
   return { ...synsem, valence: { ...synsem.valence, instructionConditionAntecedents: [complete] } };
 }
 
