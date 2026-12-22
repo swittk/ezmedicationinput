@@ -1,3 +1,4 @@
+import { containingRanges } from "../source-ranges";
 import { markDetachedWithholdingSense } from "../withholding-source";
 import { conditionInputToken, type HpsgConditionInput } from "../condition-input";
 import { preserveSelectedActionOrigin } from "../../action-origin";
@@ -20,7 +21,7 @@ import { isMedicationAdministrationMethod } from "../method-lexicon";
 import { frameActionDefinition } from "../../instruction-graph-ownership";
 import { parseQuantityArgument } from "../../instruction-action-parser";
 import { lookupBodySiteDefinition, resolveBodySiteLexemeMeaning } from "../../body-site-grammar";
-import { AdviceArgumentRole, AdviceFrame, AdviceModality, AdvicePolarity, AdviceRelation, EventTiming, FhirDayOfWeek, MedicationCondition, ParseOptions } from "../../types";
+import { AdviceArgumentRole, AdviceFrame, AdviceModality, AdvicePolarity, AdviceRelation, EventTiming, FhirDayOfWeek, MedicationCondition, ParseOptions, type TextRange } from "../../types";
 import {
   findMedicationDateListSpans,
   MedicationDateListMatch,
@@ -481,6 +482,55 @@ export function completeWithholdingCalendar(
       date.relation === "event" && !date.unresolved && date.events.length > 0);
 }
 
+
+/** Invert the membership query. A token contributes to each actual
+ * Time argument that encloses it, in the lexical carrier's order. The
+ * first matching position also identifies its original governor. */
+function withholdingTimes(tokens: HpsgSign["tokens"],
+  members: readonly HpsgInstructionWithholdingDaughter[]) {
+  const times: { range: TextRange; relation?: AdviceRelation; nominalOnly: boolean; tokens: HpsgSign["tokens"]; first: number }[] = [];
+  for (const member of members) for (const arg of member.frame.args)
+    if (arg.role === AdviceArgumentRole.Time && arg.span)
+      times.push({ range: arg.span, relation: arg.relation, nominalOnly: postposedLimitWeekday(member, arg),
+        tokens: [], first: -1 });
+  if (!times.length) return times;
+  const owners = containingRanges(times.map(t => t.range));
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    owners(token.sourceStart, token.sourceEnd, index => {
+      const time = times[index];
+      if (time.first < 0) time.first = i;
+      time.tokens.push(token);
+    });
+  }
+  return times;
+}
+
+/** Detach the calendar selected by the originally registered withholding
+ * target. The lexical product retains that Action's other valences. */
+export function selectLexicalWithholdingCalendarDaughters(context: HpsgClauseContext, sign: HpsgSign,
+  members: readonly HpsgInstructionWithholdingDaughter[]): HpsgSign {
+  if (sign.fs.features.LEFT_DTR) return sign;
+  const omitted = new Set<number>();
+  const slots = [...sign.selectedScheduleDaughters ?? []];
+  for (const { tokens: temporal, first, relation, nominalOnly } of withholdingTimes(sign.tokens, members)) {
+    if (!completeWithholdingCalendar(context, temporal, relation)) continue;
+    const marker = sign.tokens[first - 1];
+    if (marker && relation && !nominalOnly && relation !== AdviceRelation.Until &&
+        resolveActionRelationSurface(normalizeTokenLower(marker)) === relation)
+      temporal.unshift(marker);
+    for (const token of temporal) omitted.add(token.index);
+    slots.push({ role: "administration-schedule",
+      span: { start: temporal[0].index, end: temporal[temporal.length - 1].index + 1 },
+      sourceRange: { start: temporal[0].sourceStart, end: temporal[temporal.length - 1].sourceEnd },
+      tokenIndices: temporal.map(token => token.index) });
+  }
+  return omitted.size ? { ...sign, tokens: sign.tokens.filter(token => !omitted.has(token.index)),
+    consumedTokenIndices: sign.consumedTokenIndices.filter(index => !omitted.has(index)),
+    selectedScheduleDaughters: slots,
+    evidence: sign.evidence.map(value => ({ ...value,
+      tokenIndices: value.tokenIndices.filter(index => !omitted.has(index)) })) } : sign;
+}
 
 /** Source offsets are ordered even when a lexical daughter covers several
  * tokens. A selected argument only needs the tokens inside its own span. */

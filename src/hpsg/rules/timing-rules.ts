@@ -3386,6 +3386,22 @@ export function pendingOccurrenceExtent(context: HpsgClauseContext, first: numbe
   return false;
 }
 
+/** The exact original Count constituent, shared by the standalone
+ * schedule producer and a procedure selecting it after its calendar. */
+export function authoredMarkedOccurrenceAt(context: HpsgClauseContext, start: number) {
+  const marked = markedCountNominalAt(context, start);
+  const tokens = marked && tokensAvailable(context, start, marked.end - start);
+  if (!marked || !tokens) return;
+  const span = rangeFromTokens(tokens)!;
+  const value = marked.unresolvedRange ? {} : { count: marked.value };
+  const argument: AdviceArgument = { role: AdviceArgumentRole.Time, authoredPhrase: true,
+    text: context.state.input.slice(span.start, span.end), span };
+  const noun = normalizeTokenLower(tokens[tokens.length - 1]);
+  const wording = marked.additional ? "additional" as const :
+    OCCURRENCE_COUNT_WORDS.has(noun) && !FREQUENCY_TIMES_WORDS.has(noun) ? "bounded" as const : undefined;
+  return { marked, tokens, constraint: { sourceRange: span, value, argument }, wording };
+}
+
 export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.schedule.limit", (context, start) => {
     const token = (quantityTokenAvailable(context, start) ? context.tokens[start] : undefined);
@@ -3668,60 +3684,55 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
         score: occurrence ? 7 : 6
       })];
     }
-    const marked = markedCountNominalAt(context, start);
-    if (marked) {
-      const matched = tokensAvailable(context, start, marked.end - start);
-      if (matched) {
-        // This complete count owns its occurrence quantity; neither a range
-        // nor its separated endpoint can also seed a medication amount.
-        const owned = context.clinicalCache.quantityTokenIndices ??= new Set<number>();
-        for (const member of matched) owned.add(member.index);
-        const sourceRange = rangeFromTokens(matched)!;
-        const count = marked.unresolvedRange ? {} : { count: marked.value };
-        const occurrence = lexicalSign({
-          type: "schedule-sign",
-          rule: marked.unresolvedRange ? "hpsg.lex.schedule.count.unresolvedRange"
-            : marked.headed ? "hpsg.lex.schedule.count.for" : "hpsg.lex.schedule.count.marked",
-          tokens: matched,
-          ...(marked.unresolvedRange ? { consumedTokenIndices: [] } : {}),
-          synsem: {
-            head: { schedule: marked.unresolvedRange ? { attachmentClass: "administration", sourceRanges: [sourceRange] } : count },
-            valence: { temporal: { constraints: [{ sourceRange, value: count,
-              argument: { role: AdviceArgumentRole.Time, authoredPhrase: true,
-                text: context.state.input.slice(sourceRange.start, sourceRange.end), span: sourceRange } }] } },
-            cont: { clauseKind: "administration" }
-          },
-          score: marked.unresolvedRange ? matched.length : marked.headed ? 22 : 8
-        });
-        signs.push(occurrence);
-        // An exact occurrence noun can select an upper bound on its course.
-        // Keep its count independent of the clipping horizon. A continuing
-        // measure remains available to its Event or Activity complement.
-        if (marked.headed && marked.value !== undefined && quantityTokenAvailable(context, marked.end)) {
-          const lead = context.tokens[marked.end], introducer = normalizeTokenLower(lead);
-          const relation = resolveActionRelationSurface(introducer, ["temporal"]);
-          const nominal = relation === AdviceRelation.Within
-            ? durationNominalAt(context.tokens, marked.end + 1, context.limit) : undefined;
-          const schedule = nominal?.synsem.head.schedule, duration = nominal?.synsem.valence.temporal?.durations?.[0];
-          if (nominal && schedule && duration && !duration.introducer && !duration.followsCourse &&
-              !schedule.durationComparator && schedule.durationMax === undefined &&
-              (nominal.span.end === context.limit ||
-                INSTRUCTION_LEADING_SEPARATORS.has(normalizeTokenLower(context.tokens[nominal.span.end]))) &&
-              nominal.tokens.every(member => !context.state.consumed.has(member.index))) {
-            const bound = { start: lead.sourceStart, end: duration.sourceRange.end };
-            signs.push(lexicalSign({
-              type: "schedule-sign", rule: "hpsg.lex.schedule.count.courseBound",
-              tokens: [...matched, lead, ...nominal.tokens],
-              synsem: {
-                head: { schedule: { ...schedule, count: marked.value, durationComparator: "<=",
-                  sourceRanges: [sourceRange, bound] } },
-                valence: { temporal: { constraints: occurrence.synsem.valence.temporal!.constraints,
-                  durations: [{ ...duration, relation, introducer, sourceRange: bound }] } },
-                cont: { clauseKind: "administration" }
-              },
-              score: occurrence.score + nominal.score + 4
-            }));
-          }
+    const authoredOccurrence = authoredMarkedOccurrenceAt(context, start);
+    if (authoredOccurrence) {
+      const { marked, tokens: matched, constraint } = authoredOccurrence;
+      // This complete count owns its occurrence quantity; neither a range
+      // nor its separated endpoint can also seed a medication amount.
+      const owned = context.clinicalCache.quantityTokenIndices ??= new Set<number>();
+      for (const member of matched) owned.add(member.index);
+      const { sourceRange, value: count } = constraint;
+      const occurrence = lexicalSign({
+        type: "schedule-sign",
+        rule: marked.unresolvedRange ? "hpsg.lex.schedule.count.unresolvedRange"
+          : marked.headed ? "hpsg.lex.schedule.count.for" : "hpsg.lex.schedule.count.marked",
+        tokens: matched,
+        ...(marked.unresolvedRange ? { consumedTokenIndices: [] } : {}),
+        synsem: {
+          head: { schedule: marked.unresolvedRange ? { attachmentClass: "administration", sourceRanges: [sourceRange] } : count },
+          valence: { temporal: { constraints: [constraint] } },
+          cont: { clauseKind: "administration" }
+        },
+        score: marked.unresolvedRange ? matched.length : marked.headed ? 22 : 8
+      });
+      signs.push(occurrence);
+      // An exact occurrence noun can select an upper bound on its course.
+      // Keep its count independent of the clipping horizon. A continuing
+      // measure remains available to its Event or Activity complement.
+      if (marked.headed && marked.value !== undefined && quantityTokenAvailable(context, marked.end)) {
+        const lead = context.tokens[marked.end], introducer = normalizeTokenLower(lead);
+        const relation = resolveActionRelationSurface(introducer, ["temporal"]);
+        const nominal = relation === AdviceRelation.Within
+          ? durationNominalAt(context.tokens, marked.end + 1, context.limit) : undefined;
+        const schedule = nominal?.synsem.head.schedule, duration = nominal?.synsem.valence.temporal?.durations?.[0];
+        if (nominal && schedule && duration && !duration.introducer && !duration.followsCourse &&
+            !schedule.durationComparator && schedule.durationMax === undefined &&
+            (nominal.span.end === context.limit ||
+              INSTRUCTION_LEADING_SEPARATORS.has(normalizeTokenLower(context.tokens[nominal.span.end]))) &&
+            nominal.tokens.every(member => !context.state.consumed.has(member.index))) {
+          const bound = { start: lead.sourceStart, end: duration.sourceRange.end };
+          signs.push(lexicalSign({
+            type: "schedule-sign", rule: "hpsg.lex.schedule.count.courseBound",
+            tokens: [...matched, lead, ...nominal.tokens],
+            synsem: {
+              head: { schedule: { ...schedule, count: marked.value, durationComparator: "<=",
+                sourceRanges: [sourceRange, bound] } },
+              valence: { temporal: { constraints: occurrence.synsem.valence.temporal!.constraints,
+                durations: [{ ...duration, relation, introducer, sourceRange: bound }] } },
+              cont: { clauseKind: "administration" }
+            },
+            score: occurrence.score + nominal.score + 4
+          }));
         }
       }
     }

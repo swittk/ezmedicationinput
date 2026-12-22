@@ -72,11 +72,9 @@ import { hardConditionDelimiter } from "./condition-source";
 import { crossesPendingCalendar, hasDirectiveGovernor, hasOpenInstructionDirective, hasWithoutComplement } from "./action-directives";
 import { adviceNominalLexicalRule, isInstructionSeparator } from "./rules/advice-nominal-rules";
 import { hasOpenInstructionRelation, measuredSequenceRelation } from "./instruction-relations";
-import { occurrenceCountLabels } from "../locale-realization";
 import { selectedLexicalActionDefinition, selectedActionDoseArgument, selectedPreparationArgument } from "./action-binding";
-import { DURATION_LEAD_TOKENS, OCCURRENCE_COUNT_WORDS, previousTimeConcept } from "./lexical-classes";
-import { FREQUENCY_TIMES_WORDS } from "./timing-lexicon";
-import { selectedBareMethodTime, matchesBareMethodTime, selectedRecommendationEvent, selectedUnboundMealTime, selectedSiteOwnerView, opaqueWorkflowArgument, selectsCompleteSite, selectedRelativeClockChoice, publishSelectedActionOccurrences, refineSelectedAction, typedMeasuredSiteArgument, measuredSiteManner, selectedMeasuredAmountNominal, selectedMaterialEvent, directUnownedEventDaughter, directUnownedEventSelection, measuredWithAccompanimentDose, selectedVerbalAdviceReference, selectedMeasuredActivityMaterial, selectedCalendarArgument as boundTimeArgument, selectedApplicationCompanionEvent, selectedCadencedApplication } from "./action-binding";
+import { DURATION_LEAD_TOKENS, previousTimeConcept } from "./lexical-classes";
+import { selectedBareMethodTime, matchesBareMethodTime, selectedRecommendationEvent, selectedUnboundMealTime, selectedSiteOwnerView, opaqueWorkflowArgument, selectsCompleteSite, selectedRelativeClockChoice, typedMeasuredSiteArgument, measuredSiteManner, selectedMeasuredAmountNominal, selectedMaterialEvent, directUnownedEventDaughter, directUnownedEventSelection, measuredWithAccompanimentDose, selectedVerbalAdviceReference, selectedMeasuredActivityMaterial, selectedApplicationCompanionEvent, selectedCadencedApplication } from "./action-binding";
 import { selectedBoundedAvoidanceNominal, mealCounselAction, sameMedicationMeal, independentApplicationChoice, selectedActionLocalDuration, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, sourceHasActionOrigin, sourceEventRangeMatches, sourceEventEndsAt, selectedPreparationVehicle, registerPairedMeasuredNominal, isSelectedPairedMeasuredNominal, selectedRepeatedApplicationActivity, selectedActionOwnsMethod, unannotatedCoordinatedArgument, ownsProcedureSite as boundProcedureSiteArgument } from "./action-binding";
 import { measuredWordingTargets } from "./instruction-wording";
 import { selectedDoseArgumentBinding } from "./rules/core-rules";
@@ -118,7 +116,6 @@ import {
   singleOccurrencePhraseRule,
   timeOfDayRule,
   durationNominalAt,
-  markedCountNominalAt,
   closedCadenceNominalEnd,
   timingLexicalRule
 } from "./rules/timing-rules";
@@ -135,7 +132,7 @@ import {
   weekdayComplementReferenceLexicalRule,
   containsCalendarExclusionSourceCue,
   conditionLexicalRule, crossesGuardedAction,
-  selectedWithholdingDaughter, completeWithholdingCalendar, postposedLimitWeekday
+  selectedWithholdingDaughter, selectLexicalWithholdingCalendarDaughters
 } from "./rules/condition-rules";
 import { actionValencesEndingAtHead, actionValencesEndingAtSource, framesStartingAt, prepareInstructionCandidates, terminalPreparedUse } from "./procedural-context";
 import { bareSiteLexicalRule, independentSite, siteLexicalRule } from "./rules/site-rules";
@@ -161,7 +158,7 @@ import { relationHasSemanticClass, resolveActionRelationSurface, resolveActionRe
 import { TokenWordClass } from "../lexer/meaning";
 import { LexKind } from "../lexer/token-types";
 import { isSentenceBoundaryChar } from "../lexer/surface";
-import { containingRanges, exactSourceTokenIndex } from "./source-ranges";
+import { exactSourceTokenIndex } from "./source-ranges";
 import { wholeMedicationNominal, sameWithholdingSource, selectedWithholdingClockGroup, emptyNegativeWithholding, WithholdingSources, withholdingCalendarOccurrence, retainsWithholdingCalendarOwner } from "./withholding-source";
 import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
 import { selectedUnitPeriod } from "./quantity-lexicon";
@@ -349,29 +346,6 @@ function pairedDoseNominals(
   return result ?? signs;
 }
 
-/** Invert the membership query. A token contributes to each actual
- * Time argument that encloses it, in the lexical carrier's order. The
- * first matching position also identifies its original governor. */
-function withholdingTimes(tokens: HpsgSign["tokens"],
-  members: NonNullable<HpsgSynsem["valence"]["instructionWithholding"]>) {
-  const times: { range: TextRange; relation?: AdviceRelation; nominalOnly: boolean; tokens: HpsgSign["tokens"]; first: number }[] = [];
-  for (const member of members) for (const arg of member.frame.args)
-    if (arg.role === AdviceArgumentRole.Time && arg.span)
-      times.push({ range: arg.span, relation: arg.relation, nominalOnly: postposedLimitWeekday(member, arg),
-        tokens: [], first: -1 });
-  if (!times.length) return times;
-  const owners = containingRanges(times.map(t => t.range));
-  for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i];
-    owners(token.sourceStart, token.sourceEnd, index => {
-      const time = times[index];
-      if (time.first < 0) time.first = i;
-      time.tokens.push(token);
-    });
-  }
-  return times;
-}
-
 // A later source-open boundary can disprove a provisional lexical
 // argument binding. It must retain the already measured original sign,
 // not rebuild a Dose from the normalized value or publish a second leaf.
@@ -467,30 +441,9 @@ function withLexicalArguments(
             valence.instructionWithholding = candidates;
           }
         }
-        // Every lexical carrier of this same selected action exposes its complete
-        // weekday Time as an actual schedule daughter. A full advice row cannot
-        // hide that complement merely by carrying the identical frame.
-        if (valence.instructionWithholding?.length && !sign.fs.features.LEFT_DTR) {
-          const omitted = new Set<number>();
-          const slots = [...sign.selectedScheduleDaughters ?? []];
-          for (const { tokens: temporal, first, relation, nominalOnly } of withholdingTimes(sign.tokens, valence.instructionWithholding)) {
-            if (!completeWithholdingCalendar(context, temporal, relation)) continue;
-            const marker = sign.tokens[first - 1];
-            if (marker && relation && !nominalOnly && relation !== AdviceRelation.Until &&
-                resolveActionRelationSurface(normalizeTokenLower(marker)) === relation)
-              temporal.unshift(marker);
-            for (const token of temporal) omitted.add(token.index);
-            slots.push({ role: "administration-schedule",
-              span: { start: temporal[0].index, end: temporal[temporal.length - 1].index + 1 },
-              sourceRange: { start: temporal[0].sourceStart, end: temporal[temporal.length - 1].sourceEnd },
-              tokenIndices: temporal.map(token => token.index) });
-          }
-          if (omitted.size) sign = { ...sign, tokens: sign.tokens.filter(token => !omitted.has(token.index)),
-            consumedTokenIndices: sign.consumedTokenIndices.filter(index => !omitted.has(index)),
-            selectedScheduleDaughters: slots,
-            evidence: sign.evidence.map(value => ({ ...value,
-              tokenIndices: value.tokenIndices.filter(index => !omitted.has(index)) })) };
-        }
+        if (valence.instructionWithholding?.length &&
+            (rule !== PROCEDURAL_RULE || !original.valence.instructionWithholding?.length))
+          sign = selectLexicalWithholdingCalendarDaughters(context, sign, valence.instructionWithholding);
         // Resolve coverage only after temporal daughters have been detached.
         // The extraction above reads the withholding frame, not this flag.
         const withholding = valence.instructionWithholding;
@@ -502,9 +455,8 @@ function withLexicalArguments(
             ? { ...value, targetComplete: value.targetSource.every(range => retained.at(range)) ? true as const : undefined }
             : value);
         }
-        const base = head === original.head && valence === original.valence
+        const synsem = head === original.head && valence === original.valence
           ? original : Object.assign({}, original, { head, valence });
-        const synsem = sign.selectedScheduleDaughters?.length ? selectedHeldCount(context, sign, base) : base;
         if (synsem === original) return sign;
         // Lexical constructions may already contain a typed phrase. Rebind
         // its SYNSEM while retaining its daughters; rebuilding it as a bare
@@ -534,36 +486,6 @@ function withLexicalArguments(
         ? pairedDoseNominals(context, start, readings) : readings;
     }
   };
-}
-
-/** The weekday is the missing daughter. An intervening occurrence
- * noun belongs to the same withholding Action as its Duration. */
-function selectedHeldCount(context: HpsgClauseContext, sign: HpsgSign, s: HpsgSynsem): HpsgSynsem {
-  const actions = s.valence.instructionActions, members = s.valence.instructionWithholding;
-  const slots = sign.selectedScheduleDaughters;
-  if (sign.type !== "instruction-sign" || slots?.length !== 1 || actions?.length !== 1 ||
-      members?.length !== 1 || !members[0].target.dose || members[0].requiresNegation ||
-      sign.warnings?.length) return s;
-  const frame = selectedWithholdingOccurrence(members[0], selectedActionOccurrences(actions), false);
-  const at = slots[0].span.end;
-  if (!frame || at >= sign.span.end) return s;
-  const count = markedCountNominalAt(context, at);
-  if (!count?.headed || !count.value || count.end >= sign.span.end) return s;
-  const span = { start: context.tokens[at].sourceStart, end: context.tokens[count.end - 1].sourceEnd };
-  const duration = frame.args.find(a => a.role === AdviceArgumentRole.Duration &&
-    a.relation === AdviceRelation.Within && a.span?.start === context.tokens[count.end].sourceStart &&
-    a.span.end === frame.span.end);
-  if (!duration || frame.args.some(a => a.span && a.span.start < span.end && span.start < a.span.end)) return s;
-  const noun = normalizeTokenLower(context.tokens[count.end - 1]);
-  const kind = count.additional ? "additional" :
-    OCCURRENCE_COUNT_WORDS.has(noun) && !FREQUENCY_TIMES_WORDS.has(noun) ? "bounded" : undefined;
-  const i18n = occurrenceCountLabels(count.value, kind);
-  const time = boundTimeArgument(context.deps, frame, {
-    role: AdviceArgumentRole.Time, span, text: context.state.input.slice(span.start, span.end),
-    authoredPhrase: true, quantity: { value: count.value }, i18n, normalized: i18n.en
-  });
-  const selected = refineSelectedAction(context.deps, frame, { args: [...frame.args, time] });
-  return publishSelectedActionOccurrences(s, s.head.method, [selected]);
 }
 
 // Rule definitions contain no clause state. Each invocation receives its own

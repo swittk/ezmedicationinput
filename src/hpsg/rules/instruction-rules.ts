@@ -3,7 +3,7 @@ import { retainSiteNominalWording } from "../argument-presentation";
 import { measuredWordingTargets, selectNativeAdditionalInstruction } from "../instruction-wording";
 import { isSelectedProductPurpose, preserveSelectedActionOrigin, selectedActionOrigin } from "../../action-origin";
 import { mapIntervalUnit } from "../../timing-period";
-import { recurringEventLabels } from "../../locale-realization";
+import { occurrenceCountLabels, recurringEventLabels } from "../../locale-realization";
 import { canPlanNativeUnification } from "../native-unification-context";
 import { unboundConjunctiveClockPositions, affirmativeSequenceRepeat, selectedDirectionalStop, selectDirectEventAnchors, selectEventDaughters } from "../action-scope";
 import { directActionNominalSign, phaseAdjustmentAt } from "./core-rules";
@@ -13,12 +13,12 @@ import { intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, otherwiseCo
 import { adjacentMedicationAmountStart, precedingMedicationAmountEnd, quantityTokenAvailable, plainClinicalNumberAt, doseUnitIndexAfter, dottedDoseUnitAt } from "../quantity-lexicon";
 import { completeNominalCadence, eventComplementCandidatesAt, eventConstituentLexicalRule, opaqueNominalWord, unownedQuantifiedDirectionalEvent } from "../event-constituents";
 import { isMedicationDosageFormConcept } from "../../instruction-concept-terminology";
-import { postposedLimitWeekday, selectedWithholdingDaughter, terminalWithholdingClock } from "./condition-rules";
+import { postposedLimitWeekday, selectLexicalWithholdingCalendarDaughters, selectedWithholdingDaughter, terminalWithholdingClock } from "./condition-rules";
 import { isFirstAdministrationReference } from "../../instruction-concept-terminology";
 import { isInstructionSeparator, registeredStyleAtSpan } from "./advice-nominal-rules";
-import { measuredWordingObject, selectedProcedureAmount, selectedActionOccurrences, selectedWarningSite, bindSelectedActionEvents, selectActionArguments, extendLocalDuration, selectedActionOwnsMethod, selectedActionDoseArgument, registerIntrinsicActionDirective, intrinsicActionDirective, publishSelectedActionOccurrences } from "../action-binding";
+import { measuredWordingObject, selectedProcedureAmount, selectedActionOccurrences, selectedWarningSite, bindSelectedActionEvents, selectActionArguments, extendLocalDuration, selectedActionOwnsMethod, selectedActionDoseArgument, registerIntrinsicActionDirective, intrinsicActionDirective, publishSelectedActionOccurrences, refineSelectedAction, selectedCalendarArgument } from "../action-binding";
 import { observedOwners, sourceDaughterPort } from "../native-relation-admission";
-import { unificationDaughterPorts, combineSigns, directRepeatAmount, unifySynsem, positiveModalAdvice } from "../unification";
+import { unificationDaughterPorts, combineSigns, directRepeatAmount, unifySynsem, positiveModalAdvice, selectedWithholdingOccurrence } from "../unification";
 import { completeWithholdingSign, registerMeasuredTargetClock } from "../withholding-source";
 import { isCadenceArgument, isLocalRepeatEvent } from "../cadence-argument";
 import { exactSourceTokenIndex } from "../source-ranges";
@@ -116,8 +116,8 @@ import {
   startsMedicationGuard
 } from "../rule-context";
 import { HpsgLexicalRule, type HpsgInstructionDirective, type HpsgInstructionWithholdingDaughter, type HpsgInstructionFeature, type HpsgNativePhraseRule, type HpsgSign, type HpsgSynsem, type HpsgSelectedScheduleDaughter, lexicalSign } from "../signature";
-import { combineSignFeatureStructures, synsemFeatureStructure } from "../feature-structure";
-import { calendarDateListRule, CLOCK_WINDOW_HEADS, coordinatedTimedDuration, weekdayNominalAt, pendingClockRange, timeOfDayRule, independentActivityMaximumAt, cadenceNominalEnd, closedCadenceNominalEnd, durationNominalAt, prefixOfSelectedTreatmentIndex, finiteTreatmentPauseAt, isScheduleLead, eventOffsetQuantityAt, semanticActivityWindowAt, openEndedScheduleRule, countAndDurationRule, eventTimingPhraseRule, timingLexicalRule, cadenceFirstFrequencyRule, countFrequencyRule, separatedIntervalRule, compactIntervalRule } from "./timing-rules";
+import { combineSignFeatureStructures, signFeatureStructure, synsemFeatureStructure } from "../feature-structure";
+import { calendarDateListRule, CLOCK_WINDOW_HEADS, coordinatedTimedDuration, weekdayNominalAt, pendingClockRange, timeOfDayRule, independentActivityMaximumAt, cadenceNominalEnd, closedCadenceNominalEnd, authoredMarkedOccurrenceAt, durationNominalAt, prefixOfSelectedTreatmentIndex, finiteTreatmentPauseAt, isScheduleLead, eventOffsetQuantityAt, semanticActivityWindowAt, openEndedScheduleRule, countAndDurationRule, eventTimingPhraseRule, timingLexicalRule, cadenceFirstFrequencyRule, countFrequencyRule, separatedIntervalRule, compactIntervalRule } from "./timing-rules";
 import { ACTION_DISCOURSE_CONNECTORS, CLOCK_LEAD_TOKENS } from "../lexical-classes";
 import { connectorLexicalRule, doseLexicalRule, methodLexicalRule, productLexicalRule, routeLexicalRule } from "./core-rules";
 
@@ -2243,6 +2243,40 @@ function declareDeferredProcedureIndication(source: HpsgSign): void {
   });
 }
 
+/** This local Count belongs to the selected withholding Action, not
+ * a standing regimen. Its calendar and Within are distinct original daughters. */
+function completeCountedWithholding(context: HpsgClauseContext, sign: HpsgSign): HpsgSign {
+  const members = sign.synsem.valence.instructionWithholding;
+  if (!members?.length) return sign;
+  sign = selectLexicalWithholdingCalendarDaughters(context, sign, members);
+  const actions = sign.synsem.valence.instructionActions, slots = sign.selectedScheduleDaughters;
+  if (sign.type !== "instruction-sign" || slots?.length !== 1 || actions?.length !== 1 ||
+      members.length !== 1 || !members[0].target.dose || members[0].requiresNegation ||
+      sign.warnings?.length) return sign;
+  const owner = selectedWithholdingOccurrence(members[0], selectedActionOccurrences(actions), false);
+  const start = slots[0].span.end;
+  if (!owner || start >= sign.span.end) return sign;
+  const count = authoredMarkedOccurrenceAt(context, start);
+  const n = count?.constraint.value.count;
+  if (!count?.marked.headed || !n || count.marked.end >= sign.span.end) return sign;
+  const { argument, sourceRange: span } = count.constraint;
+  const duration = owner.args.find(a => a.role === AdviceArgumentRole.Duration &&
+    a.relation === AdviceRelation.Within && a.span?.start === context.tokens[count.marked.end].sourceStart &&
+    a.span.end === owner.span.end);
+  if (!duration || owner.args.some(a => a.span && a.span.start < span.end && span.start < a.span.end)) return sign;
+  const labels = occurrenceCountLabels(n, count.wording);
+  const time = selectedCalendarArgument(context.deps, owner, {
+    ...argument, quantity: { value: n }, i18n: labels, normalized: labels.en
+  });
+  const current = refineSelectedAction(context.deps, owner, { args: [...owner.args, time] });
+  const synsem = publishSelectedActionOccurrences(sign.synsem, sign.synsem.head.method, [current]);
+  const left = sign.fs.features.LEFT_DTR, right = sign.fs.features.RIGHT_DTR;
+  const fs = left?.kind === "node" && right?.kind === "node"
+    ? combineSignFeatureStructures(left, right, sign.type, sign.construction?.headSide, synsem)!
+    : signFeatureStructure(sign.type, synsem);
+  return { ...sign, synsem, fs };
+}
+
 export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.patientInstruction.procedure", (context, start) => {
     // Keep each native Action construction as its own lexical alternative.
@@ -2262,6 +2296,8 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
       const tokens = tokensAvailable(context, start, end + 1 - start);
       if (tokens) daughters.push(opaqueSourceInstruction(context, tokens, []));
     }
+    for (let i = 0; i < daughters.length; i++)
+      daughters[i] = completeCountedWithholding(context, daughters[i]);
     return daughters;
   });
 }
