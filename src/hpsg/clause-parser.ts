@@ -22835,6 +22835,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     let noteOwnerEnd: Int32Array | undefined, typedThrough = 0;
     let protectedEnd: Int32Array | undefined, through = 0;
     let successors: Set<number> | undefined, scopedSuccessors: Set<number> | undefined;
+    let immediateCourseEnds: Set<number> | undefined, boundedImmediateCourseStarts: Set<number> | undefined;
     let explicitRepeatStarts: Set<number> | undefined;
     let explicitElapsedNominals: Map<number, { nominal: TextRange; pointEnd: number } | false> | undefined;
     const enum PeerCoverage { None, Authored, TypedTime }
@@ -23368,6 +23369,15 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
               selected.set(nominal.start, false);
           }
         }
+        // An original finite Course may complete the Immediate before
+        // the Repeat head. This is only an incidence bound: the original
+        // Utterance must still select two measured, independently bounded members.
+        const time = sign?.synsem.head.schedule;
+        if (successors?.has(start) && sign?.type === "schedule-sign" && time?.duration !== undefined &&
+            !time.when?.length && !time.frequency && !time.period && !time.timeOfDay?.length &&
+            sign.synsem.valence.temporal?.durations?.length === 1 &&
+            sign.synsem.valence.temporal.durations[0].kind === "duration")
+          (immediateCourseEnds ??= new Set()).add(sign.span.end);
         if (frame?.predicate.semanticClass === "repeat" &&
             (!start && (!frame.args.length || frame.args.length === 1 && modalObjectRepeat(frame)) || repeatEdges?.has(start)))
           (repeatHeads ??= new Set()).add(start);
@@ -23376,6 +23386,11 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
           if (then && (then.implicit || repeatEdges?.has(start))) (repeatEdges ??= new Set()).add(sign.span.end);
           if (then && !then.implicit && successors?.has(start))
             (explicitRepeatStarts ??= new Set()).add(sign.span.end);
+          const coordinator = sign.synsem.cont.coordinationMarker;
+          if (immediateCourseEnds?.has(start) &&
+              (then || coordinator?.implicit && coordinator.coordination === "conjunction"))
+            (boundedImmediateCourseStarts ??= new Set()).add(sign.span.end);
+
           if (then || sign.synsem.cont.coordinationMarker?.coordination === "conjunction") {
             if (successors?.has(start)) successors.add(sign.span.end);
             const route = repeatImmediateRoutes?.get(start);
@@ -23496,8 +23511,9 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       }
     }
     context.clinicalCache.repeatDaughters = repeatProcedureAlternatives || repeatImmediateRoutes || explicitElapsedNominals ||
-        repeatTerminalReferenceElapsed?.size || closedSignedFiniteStart !== undefined || closedSignedEarlyRepeatStart !== undefined ? {
-      closedSignedFiniteStart, closedSignedEarlyRepeatStart,
+        repeatTerminalReferenceElapsed?.size || boundedImmediateCourseStarts?.size ||
+        closedSignedFiniteStart !== undefined || closedSignedEarlyRepeatStart !== undefined ? {
+      closedSignedFiniteStart, closedSignedEarlyRepeatStart, boundedImmediateCourseStarts,
       procedureAlternatives: repeatProcedureAlternatives,
       elapsedAlternativeStarts,
       explicitElapsedNominals,

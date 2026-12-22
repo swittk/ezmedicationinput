@@ -1565,6 +1565,8 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly scopeCoordination?: "target" | "leading";
   /** The scheduled Repeat reaches the exact pending Need of a measured choice. */
   readonly pendingMeasuredNeedChoice?: true;
+  /** A measured, headless original Need continues to its own Course. */
+  readonly measuredNeedCourse?: { stage: "need" | "body" | "headed"; course?: TextRange };
   readonly proceduralRepeatObject?: true;
   readonly proceduralRepeatAmount?: "selected" | "timed" | "marked" | "attached";
   readonly proceduralElapsedComplement?: true;
@@ -9207,6 +9209,13 @@ function withRepeatNominal(value: ScalarUnificationConstraint, nominal: TextRang
   return { ...value, key, countFreeKey: key, repeatNominal: nominal };
 }
 
+function measuredNeedCourse<T extends ScalarUnificationConstraint | GuardedScalarConstraint>(
+  value: T, stage: NonNullable<T["measuredNeedCourse"]>["stage"], nominal: TextRange, course?: TextRange): T {
+  const key = value.key + "|measured-need-course:" + stage + ":" + nominal.start + ":" + nominal.end +
+    ":" + (course?.start ?? "") + ":" + (course?.end ?? "");
+  return { ...value, key, countFreeKey: key, measuredNeedCourse: { stage, course }, repeatNominal: nominal };
+}
+
 function withRepeatOrdinalDuration(value: ScalarUnificationConstraint, repeatOrdinalDuration: TextRange): ScalarUnificationConstraint {
   const key = value.key + "|repeat-ordinal:" + repeatOrdinalDuration.start + ":" + repeatOrdinalDuration.end;
   return { ...value, repeatOrdinalDuration, key, countFreeKey: key };
@@ -10118,6 +10127,17 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
     return independentGuardedElapsed ? guardedScalarDescriptor(result) :
       a.proceduralRepeatObject && fields === RepeatFields.Cadence ? qualifiedProceduralRepeat(result) : result;
   }
+  if (a.repeatSlots === RepeatFields.SelectAmount && b.kind === "guarded-scalar" &&
+      b.measuredNeedCourse?.stage === "body" && a.repeatNominal && b.repeatNominal &&
+      start !== undefined && context.clinicalCache.repeatDaughters?.boundedImmediateCourseStarts?.has(start) &&
+      a.repeatNominal.start === b.repeatNominal.start && a.repeatNominal.end === b.repeatNominal.end &&
+      (terminal || rightEnd + 1 === context.limit && afterSentenceBoundary(context, rightEnd + 1))) {
+    const selected = selectSchema(a.traits, b.traits);
+    if (selected?.construction.operation !== "unify") return;
+    return measuredNeedCourse(guardedScalarDescriptor(scalarConstraint(selected, b.traits | a.traits, false,
+      true, true, false, b.clause, 1, a.owned + b.owned, true, a.sourceWidth + b.sourceWidth, false)),
+      "headed", b.repeatNominal, b.measuredNeedCourse.course);
+  }
   if (a.repeatSlots === RepeatFields.SelectAmount && b.kind === "scalar-unification" &&
       a.repeatNominal && b.repeatNominal && a.repeatNominal.start === b.repeatNominal.start &&
       a.repeatNominal.end === b.repeatNominal.end && b.schedule && !b.members) {
@@ -10968,6 +10988,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
               (!state.indicationCoordination ? DirectiveMarkerFromRight : 0) : 0) };
       }
       if (state.kind === "scalar-unification" || state.kind === "guarded-scalar") {
+        if (state.measuredNeedCourse?.stage === "headed") return { left: 0, right: 0 };
         if (state.kind === "scalar-unification" && state.priorDurationCadence)
           return state.priorDurationCadence === "local"
             ? { left: DirectiveMarkerFromLeft, right: 0 } : { left: DirectiveConjunctRight | 32, right: 0 };
@@ -11086,7 +11107,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             state.kind === "scalar-unification" && signedAlternativePeer(state) ? SignedAlternativePeerRole : 0) |
             (state.localProcedureActivity === "open" || state.kind === "scalar-unification" &&
               (openMeasuredEvent(state) || state.localPreparationMeal?.role === "operand" ||
-                state.localPreparationMeal?.role === "vehicle-operand") ? LocalProcedureActivityRole : 0) | (state.selectedProcedureSite === "closed" ? DirectiveMarkerFromRight : 0) | (state.type === "prn-sign" || state.type === "dose-sign" || state.type === "schedule-sign" || state.repeatModifier || state.repeatNominal ? RepeatModifier : 0) | (plain ? DirectiveMarkerFromRight | DirectiveConjunctRight : marked ? DirectiveConjunctLeft :
+                state.localPreparationMeal?.role === "vehicle-operand") ? LocalProcedureActivityRole : 0) | (state.selectedProcedureSite === "closed" ? DirectiveMarkerFromRight : 0) | (state.type === "prn-sign" || state.type === "dose-sign" || state.type === "schedule-sign" || state.repeatModifier || state.repeatNominal && state.measuredNeedCourse?.stage !== "need" ? RepeatModifier : 0) | (plain ? DirectiveMarkerFromRight | DirectiveConjunctRight : marked ? DirectiveConjunctLeft :
               state.kind === "scalar-unification" && (positiveAdministrationRecipient(state) || finiteSiteConjunct(state)) ? DirectiveConjunctRight : 0) |
             (!state.members && state.localAdjunctSlots === ProhibitionSlot.Route ? SignedRouteRole : 0) |
             (!state.members && (state.relativeTime || state.prn && state.type === "prn-sign" || state.schedule &&
@@ -12229,6 +12250,20 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           leftScalar.kind === "scope-predicate" && (frontedWarning || witnessedFrontedTarget(context, start, _split, end) ||
             !initial && rightScalar.kind !== "scope-predicate" && rightScalar.followUp &&
             directiveSurfaceLicensed(context.tokens, start)));
+        if (result?.kind === "guarded-scalar" && !result.members && result.prn && !result.directiveScope &&
+            !result.signedNegative && !result.route && !result.cycle && !result.preparationBinding) {
+          if (!result.schedule && leftScalar.kind === "scalar-unification" &&
+              leftScalar.type === "dose-sign" && !leftScalar.schedule && rightScalar.kind === "scope-predicate" &&
+              rightScalar.explicitNeed && rightScalar.conditionalIndication && !rightScalar.clinical && !rightScalar.marked &&
+              context.clinicalCache.lexicalAmountEnd?.get(context.tokens[start].sourceStart) === context.tokens[_split - 1].sourceEnd)
+            return measuredNeedCourse(result, "need",
+              { start: context.tokens[start].sourceStart, end: context.tokens[_split - 1].sourceEnd });
+          if (result.schedule && leftScalar.kind === "guarded-scalar" && leftScalar.repeatNominal &&
+              leftScalar.measuredNeedCourse?.stage === "need" && rightScalar.kind === "scalar-unification" &&
+              rightScalar.courseQualifier)
+            return measuredNeedCourse(result, "body", leftScalar.repeatNominal,
+              { start: context.tokens[_split].sourceStart, end: context.tokens[end - 1].sourceEnd });
+        }
         if (frontedWarning && result?.kind === "guarded-scalar" && result.localProcedureScope) {
           return withTerminalStandaloneWarning(result, { start: context.tokens[start].sourceStart,
             end: context.tokens[end - 1].sourceEnd });

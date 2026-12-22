@@ -328,6 +328,8 @@ export interface HpsgClauseContext extends HpsgChartContext {
       readonly procedureAlternatives?: ReadonlySet<number>;
       /** Typed relative-Time daughters ending at a complete procedural OR. */
       readonly elapsedAlternativeStarts?: ReadonlySet<number>;
+      /** A registered modifier Course after Immediate may carry its actual outer marker. */
+      readonly boundedImmediateCourseStarts?: ReadonlySet<number>;
       /** Exact original nominal extents after an authored Then and Immediate. */
       readonly explicitElapsedNominals?: ReadonlyMap<number, { nominal: TextRange; pointEnd: number } | false>;
       /** Route of the preceding single lexical Immediate Amount, by Repeat start. */

@@ -27954,6 +27954,7 @@ function boundTimeJoin(antecedent: ScalarReceivingRead | undefined, successor: S
  * preceding phase; this observation never fills that reference. */
 interface OpenMeasuredPhase {
   readonly frontedTiming?: true;
+  readonly requiresBoundPrior?: true;
   readonly stage: "open-measured-phase";
   readonly dose?: TextRange;
   readonly site?: TextRange;
@@ -27969,7 +27970,8 @@ function openMeasuredPhaseQuery(body: OpenMeasuredPhase): OpenMeasuredPhaseQuery
   return { ...body, key: "open-measured-phase:" + [
     body.link.start, body.link.end, body.dose?.start, body.dose?.end, body.occupied, body.courseOrigin?.start, body.courseOrigin?.end, body.courseRange?.start, body.courseRange?.end, body.phasePredicate?.start, body.phasePredicate?.end
   ].join(":") + (body.frontedTiming ? ":fronted-time" : "") +
-    (body.site ? ":site:" + body.site.start + ":" + body.site.end : "") };
+    (body.site ? ":site:" + body.site.start + ":" + body.site.end : "") +
+    (body.requiresBoundPrior ? ":bound-prior" : "") };
 }
 
 function openMeasuredPhase(pending: HpsgUtterance["pending"], members: number,
@@ -28431,6 +28433,69 @@ function standingWithProceduralRepeat(context: HpsgClauseContext, active: HpsgAc
   if (read?.kind !== "scalar-administration" || !read.bound || !read.directiveClosed || !read.doseRange ||
       read.incoming || read.outgoing || read.guarded) return;
   return { source, receiving: scalarAdministrationReceiving(context, read, start, end) };
+}
+
+/** The original measured body already selected its own postposed Need
+ * and local Course. The Repeat head supplies only that body's Method. */
+function headedRepeatCourseReceiving(context: HpsgClauseContext, active: HpsgActiveConstraint | undefined,
+  left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint,
+  start: number, end: number) {
+  const source = scalarProcedureSource(active);
+  const course = source?.measuredNeedCourse?.course;
+  const amount = source?.repeatNominal;
+  if (source?.kind !== "guarded-scalar" || source.measuredNeedCourse?.stage !== "headed" || !course || !amount ||
+      left.stage !== "measured-repeat" || right.stage !== "scalar-source") return;
+  const read = right.receiving;
+  if (read?.kind !== "scalar-administration" || !read.unheadedUnitDose || !read.guarded ||
+      read.doseRange?.start !== amount.start || read.doseRange.end !== amount.end ||
+      !read.boundPrn || read.boundPrn.start < amount.end || read.boundPrn.end > course.start ||
+      course.end !== context.tokens[end - 1].sourceEnd || read.incoming || read.outgoing) return;
+  return { source, receiving: scalarAdministrationReceiving(context, {
+    ...read, bound: true, boundCourse: course, directiveClosed: true, unheadedUnitDose: undefined
+  }, start, end) };
+}
+
+/** The headless guarded body alone supplies no relation to earlier
+ * medication. Only an actual original binder next to two local
+ * Course owners can select the separately measured Repeat member. */
+function boundedRepeatCoursePhase(context: HpsgClauseContext, active: HpsgActiveConstraint | undefined,
+  left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint,
+  split: number, end: number): OpenMeasuredPhaseQuery | ClosedDirectivePair | false | undefined {
+  const capped = right.stage === "scalar-source" && right.source.measuredNeedCourse?.stage === "headed";
+  const pendingLeft = left.stage === "open-measured-phase" && left.requiresBoundPrior;
+  const rightPhase = right.stage === "open-measured-phase" && right.requiresBoundPrior;
+  const headedLeft = left.stage === "scalar-source" && left.source.measuredNeedCourse?.stage === "headed";
+  if (!capped && !pendingLeft && !rightPhase && !headedLeft) return;
+  const state = active as UtteranceConstraint | undefined;
+  if (state?.kind !== "utterance") return false;
+  if (pendingLeft && right.stage === "implicit-delimiter" && end === context.limit &&
+      state.pending?.sourceRange.start === left.link.start && state.pending.sourceRange.end === left.link.end)
+    return openMeasuredPhaseQuery(left);
+  if (capped) {
+    const read = right.receiving;
+    const pending = state.pending;
+    const marker = left.stage === "sequence-marker" || left.stage === "implicit-delimiter" ||
+      left.stage === "implicit-then-marker" ? left.pending : undefined;
+    if (!marker || !pending || marker.kind !== pending.kind || pending.condition ||
+        state.members !== 1 || read?.kind !== "scalar-administration" || !read.doseRange ||
+        !read.boundCourse || !read.boundPrn || marker.sourceRange !== pending.sourceRange ||
+        pending.sourceRange.end > read.doseRange.start ||
+        pending.kind !== "sequence" && pending.kind !== "coordination" && pending.kind !== "independent")
+      return false;
+    return openMeasuredPhaseQuery({ stage: "open-measured-phase", requiresBoundPrior: true,
+      link: pending.sourceRange, dose: read.doseRange, occupied: read.dimensions,
+      courseRange: read.boundCourse, phasePredicate: read.boundPrn });
+  }
+  if (!rightPhase || state.pending || state.members !== 2 || left.stage !== "scalar-source" ||
+      !left.source.immediate || !left.source.boundedRecurrence) return false;
+  const prior = left.receiving;
+  if (prior?.kind !== "scalar-administration" || !prior.bound || prior.guarded || !prior.doseRange ||
+      !prior.boundCourse || prior.boundCourse.end > right.link.start || prior.outgoing || prior.incoming ||
+      context.tokens[split].sourceStart !== right.link.start) return false;
+  const closedPhaseEnd = context.tokens[end - 1].sourceEnd;
+  return { stage: "closed-directive-pair", hasAmountSource: true, memberCount: 2,
+    firstSelectedAdministration: prior, lastMeasuredPhase: right, closedPhaseEnd,
+    key: "closed-directive-pair:bounded-repeat:" + prior.key + ":" + openMeasuredPhaseQuery(right).key };
 }
 
 function repeatPhaseObservation(context: HpsgClauseContext, active: HpsgActiveConstraint | undefined,
@@ -34695,6 +34760,8 @@ export function utteranceCurrentQuery(
       if (standing && left.stage === "scalar-source") return scalarSourceQuery(standing.source, left.memberFields, standing.receiving);
       const lateral = producer === independentActions && currentMeasuredSite(active);
       if (lateral) return lateral;
+      const repeatCourse = producer === independentActions && headedRepeatCourseReceiving(context, active, left, right, start, end);
+      if (repeatCourse) return scalarSourceQuery(repeatCourse.source, 0, repeatCourse.receiving);
       const nested = producer === independentActions && selectedProcedureAdministration(context, active, left, right, split, end);
       if (nested) return scalarSourceQuery(nested, scalarProcedureFields(nested, 0));
 
@@ -34704,6 +34771,8 @@ export function utteranceCurrentQuery(
 
 
       if (producer === utteranceProduction) {
+        const boundedRepeat = boundedRepeatCoursePhase(context, active, left, right, split, end);
+        if (boundedRepeat !== undefined) return boundedRepeat || undefined;
         const limited = closedPostposedLimit(context, active, left, right, split, end);
         if (limited) return limited;
         if (isConstructedUtterance(active)) {
@@ -35023,6 +35092,8 @@ export function utteranceCurrentQuery(
 
 
       if (producer === utteranceProduction) {
+        const boundedRepeat = boundedRepeatCoursePhase(context, active, left, right, split, end);
+        if (boundedRepeat !== undefined) return boundedRepeat || undefined;
         const limited = closedPostposedLimit(context, active, left, right, split, end);
         if (limited) return limited;
         if (openCadenceBeforeWarning(active, left, right)) return undefined;
@@ -35206,6 +35277,8 @@ export function utteranceCurrentQuery(
         ? scalarProcedureSource(active) ?? selectedMarkedAdjunctSource(active, left, right) ?? markedDirectivePeerSource(active, left, right) ?? guardedStandaloneNeedSource(active, left, right) : undefined;
       const lateral = producer === independentActions && currentMeasuredSite(active);
       if (lateral) return lateral;
+      const repeatCourse = producer === independentActions && headedRepeatCourseReceiving(context, active, left, right, start, end);
+      if (repeatCourse) return { stage: "scalar-source", ...repeatCourse, memberRead: { fields: 0 } };
       const nested = producer === independentActions && selectedProcedureAdministration(context, active, left, right, split, end);
       if (nested) return { stage: "scalar-source", source: nested, memberRead: { fields: scalarProcedureFields(nested, 0) } };
 
@@ -35404,6 +35477,9 @@ export function utteranceCurrentQuery(
                 (observed.right & UtteranceRole.ClockRecipient) } };
         }
         const received = projectScalarReceiving(context, source, query.receiving, start);
+        if (received && source.measuredNeedCourse?.stage === "headed")
+          return { ...received, nativeConstraints: { ...received.nativeConstraints!, terminal: false },
+            nativeRoles: { ...received.nativeRoles!, left: received.nativeRoles!.left & ~UtteranceRole.Terminal } };
         // Without a receiving read, a scalar that projects no standalone
         // operand has no role at this incidence; that is a proved exclusion.
         return received === null && !query.receiving ? undefined : received;
@@ -35475,7 +35551,9 @@ export function utteranceCurrentQuery(
             context.tokens[end - 1].sourceEnd - context.tokens[start].sourceStart) };
         if (query.stage === "bound-time-choice" && state.members === (query.memberCount ?? 2) &&
             (query.outerPending ? equalStructuredValues(state.pending, query.outerPending) : !state.pending)) return state;
-        if (query.stage === "open-measured-phase" && state.pending?.kind === "sequence" &&
+        if (query.stage === "open-measured-phase" && state.pending &&
+            (state.pending.kind === "sequence" || query.requiresBoundPrior &&
+              (state.pending.kind === "coordination" || state.pending.kind === "independent")) &&
             state.members === 1 && state.pending.sourceRange.start === query.link.start &&
             state.pending.sourceRange.end === query.link.end) return state;
         if (query.stage === "pending-member")
