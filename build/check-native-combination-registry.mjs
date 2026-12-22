@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url";
 import { relative, resolve } from "node:path";
 import ts from "typescript";
 import { nativeOwnershipConsumerInventory } from "./native-ownership-consumers.mjs";
+import { nativeOwnershipPublicationInventory } from "./native-ownership-publication.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const app = resolve(root, "src");
@@ -1466,13 +1467,15 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const program = nativeCombinationAuditProgram();
   const ownershipReport = process.argv.includes("--ownership-consumers");
   const consumers = nativeOwnershipConsumerInventory(program, { scan: ownershipReport });
+  const publication = nativeOwnershipPublicationInventory(program);
   const violations = [
     ...unregisteredNativeCombinationReferences(program),
     ...nativeCombinationGrowthCoverageViolations(program),
+    ...publication.violations,
     ...consumers.violations
   ];
   if (ownershipReport)
-    console.log(JSON.stringify({ combinations: nativeCombinationStrategyInventory(program), consumers }, null, 2));
+    console.log(JSON.stringify({ combinations: nativeCombinationStrategyInventory(program), consumers, publication }, null, 2));
   for (const line of violations) console.error(line);
   if (violations.length) process.exitCode = 1;
 }

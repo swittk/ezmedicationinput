@@ -348,3 +348,5 @@ test("an uncovered strategy caller and a dynamic strategy access are flagged", (
   dynamicViolations.violations.join("\n"));
   assert.ok(Array.isArray(unregisteredNativeCombinationReferences(program)));
 });
+
+import "./native-ownership-publication.test.mjs";
