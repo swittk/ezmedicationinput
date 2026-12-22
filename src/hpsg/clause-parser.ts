@@ -11680,7 +11680,9 @@ function selectedRecipientProduct(context: HpsgClauseContext, starts: LexicalBou
   const disjunction = starts.some(group => group?.some(d => d.sign?.synsem.cont.coordinationMarker?.coordination === "disjunction"));
   const run = projected ? timedRecipientOperands(context, starts, disjunction) ??
     (!disjunction ? timedRecipientOperands(context, starts, false, true) : undefined) : undefined;
-  const possibleStep = !!lexical && context.clinicalCache.explicitConjunction && !run &&
+  const single = !disjunction && !context.clinicalCache.explicitConjunction &&
+    !!context.clinicalCache.beforeOvertSequence?.size;
+  const possibleStep = !!lexical && (context.clinicalCache.explicitConjunction || single) && !run &&
     !!lexical.synsem.head.dose?.actionBinding?.frame.args.some(arg => arg.role === AdviceArgumentRole.Destination);
   if (!disjunction && !run && !bare && !possibleStep) return;
   const preparation = run?.preparation ?? lexical;
@@ -11707,9 +11709,19 @@ function selectedRecipientProduct(context: HpsgClauseContext, starts: LexicalBou
   if (!spans?.length || !bare && !run && (!binding || !preparation || spans[0]?.owner !== selectedActionOrigin(binding.frame) ||
       spans[0].end !== preparation.span.end || spans[1]?.start !== (entrance ?? preparation).span.end)) return;
 
-  const transferIndex = possibleStep && !disjunction ? spans.findIndex((local, i) => i > 0 && !!local.owner &&
-    spans[i + 1]?.event && localActivity(starts, local.end)?.phrase === spans[i + 1].event) : -1;
-  const firstStep = spans[transferIndex], governingActivity = spans[transferIndex + 1]?.event;
+  // A terminal procedure can select its Time lexically (Site + Time)
+  // or take a separate Activity. Both consume the same prior material.
+  const last = spans[spans.length - 1];
+  const target = single && possibleStep && spans.length >= 3 ? last.owner : undefined;
+  const siteSpan = target?.args[0]?.span;
+  const finalTime = siteSpan && target?.args.length === 2 && target.args[0].role === AdviceArgumentRole.Site &&
+    target.args[1].role === AdviceArgumentRole.Time && target.args[1].span?.end === target.span.end ?
+    sole(starts[exactSourceTokenIndex(context.tokens, "ends", siteSpan.end) + 1], s =>
+      s.type === "event-complement-phrase" && s.span.end === last.end && !!s.synsem.head.schedule?.when?.length) : undefined;
+  const transferIndex = finalTime ? spans.length - 1 : possibleStep && !disjunction ?
+    spans.findIndex((local, i) => i > 0 && !!local.owner && spans[i + 1]?.event &&
+      localActivity(starts, local.end)?.phrase === spans[i + 1].event) : -1;
+  const firstStep = spans[transferIndex], governingActivity = finalTime ?? spans[transferIndex + 1]?.event;
   const front = firstStep?.leadingTime;
   const incoming = transferIndex > 1 ? sole(starts[spans[transferIndex - 1].end], sign =>
     sign.type === "connector-sign" && sign.span.end === (front?.span.start ?? firstStep.start) &&
@@ -11725,13 +11737,14 @@ function selectedRecipientProduct(context: HpsgClauseContext, starts: LexicalBou
         !action.args.some(arg => arg.role === AdviceArgumentRole.Site && !!arg.span)) { independents = 0; break; }
     independents++;
   }
-  const transfer = independents >= 2 && !spans[transferIndex + 1].localDuration && (!incoming ? transferIndex === 1 :
+  const soleConsumer = single && transferIndex > 1 && !!governingActivity && governingActivity.span.end === last.end;
+  if (single && possibleStep && !soleConsumer) return;
+  const transfer = (soleConsumer || independents >= 2) && !spans[transferIndex + 1]?.localDuration && (!incoming ? transferIndex === 1 :
     incoming.span.end === firstStep.start && transferMarker?.kind === AdviceRelation.Then);
   const step = !transfer && stepStart !== undefined && !!spans[1]?.owner && !!spans[2]?.event &&
     localActivity(starts, spans[1].end)?.phrase === spans[2].event;
   const ending = soleSequenceLink(starts[context.limit - 1]);
   const terminal = ending && terminalDelimiter(ending) ? ending : undefined;
-  const last = spans[spans.length - 1];
   // An independently timed support follows the whole choice.
   // Each selected Site must remain in its own branch, even when
   // the preparation and support use implicit sequence markers.
@@ -11748,7 +11761,7 @@ function selectedRecipientProduct(context: HpsgClauseContext, starts: LexicalBou
     !!starts[spans[localIndex].start]?.some(({ sign }) => sign?.synsem.head.method?.procedureHead);
   if (front && !direct || !disjunction && !run && !bare && !step && !transfer && !direct) return;
   const timed = (!!entrance || bare || direct) && timedSupport;
-  if (!bare && !timed && !context.clinicalCache.explicitConjunction &&
+  if (!bare && !timed && !soleConsumer && !context.clinicalCache.explicitConjunction &&
       !starts[entrance!.span.end]?.some(d => d.sign?.synsem.head.method?.procedureHead)) return;
   let initial = run?.initial ?? preparation, edge = run?.edge ?? entrance, firstSite = run?.firstSite ?? (bare ? 0 : 1);
   const members: HpsgSign[] = [], markers: HpsgSign[] = [];
@@ -11869,17 +11882,17 @@ function selectedRecipientProduct(context: HpsgClauseContext, starts: LexicalBou
   let alternative = false, additive = false, repeatedAlternative = false;
   let localProcedureAlternative = false;
   for (let i = firstSite; i < spans.length; i++) {
-    const { owner, start, end } = spans[i];
+    const { owner, start } = spans[i], end = finalTime?.span.start ?? spans[i].end;
     const amount = (disjunction && run || (transfer || direct) && i > firstSite) ?
       owner?.args.find(a => a.role === AdviceArgumentRole.Amount) : undefined;
-    if (!owner || owner.args.length !== (amount ? 2 : 1) || owner.modality || owner.polarity ||
+    if (!owner || owner.args.length !== (amount || finalTime ? 2 : 1) || owner.modality || owner.polarity ||
         owner.force !== AdviceForce.Sequence) return;
     const mark = i === firstSite ? edge : sole(starts[spans[i - 1].end], s => s.type === "connector-sign" && s.span.end === start);
     const head = sole(starts[start], s => s.type === "method-sign" && !!s.synsem.head.method &&
       (s.synsem.head.method.headClass === "administration" || timed && !!s.synsem.head.method.procedureHead) &&
       selectedActionOwnsMethod(owner, s.synsem.head.method));
     const arg = owner.args[0] === amount ? owner.args[1] : owner.args[0];
-    if (!arg?.span || arg.span.end !== owner.span.end) return;
+    if (!arg?.span || !finalTime && arg.span.end !== owner.span.end) return;
     // An unmeasured procedural head selects its conjunct before a
     // subsequent application can close the group as an administration.
     if (!head) {
@@ -11952,6 +11965,7 @@ function selectedRecipientProduct(context: HpsgClauseContext, starts: LexicalBou
     if (transfer && i === firstSite && member.synsem.head.method?.procedureHead && !member.synsem.head.dose &&
         member.synsem.valence.site?.actionOwner && selectedActionOrigin(member.synsem.valence.site.actionOwner) === owner)
       transferSite = member;
+    if (soleConsumer) break;
     const prefix = pending && mark && a(pending, mark);
     if (pending && (!prefix || !event)) return;
     // A lexical Site closes the right procedure directly with its
@@ -12139,13 +12153,13 @@ function selectedRecipientProduct(context: HpsgClauseContext, starts: LexicalBou
   // Activity turns the unmeasured projection into a procedural step.
   // The following sites each bind their original independent Amount.
   if (transfer && transferSite && governingActivity && initial && binding &&
-      !support && !course && !alternative && members.length >= 3 && markers.length === members.length - 1 &&
+      !support && !course && !alternative && (soleConsumer || members.length >= 3 && markers.length === members.length - 1 &&
       members.slice(1).every(sign => {
         const selected = sign.synsem.head.dose?.actionBinding, owner = sign.synsem.valence.site?.actionOwner;
         return !!owner && !!selected && !selected.preparation && selected.argument !== binding.argument &&
           selectedActionOrigin(selected.administration ?? selected.frame) === selectedActionOrigin(owner) &&
           !!sign.synsem.head.method?.applicationVerb;
-      })) {
+      }))) {
     const prepared = incoming && transferMarker?.implicit ? a(initial, incoming) : initial;
     const head = incoming && !transferMarker?.implicit ? a(incoming, transferSite) : transferSite;
     const bound = prepared && head && a(prepared, head);
@@ -12157,8 +12171,15 @@ function selectedRecipientProduct(context: HpsgClauseContext, starts: LexicalBou
       view.representation === "schedule" && equalStructuredValues(view.source, expected.source) &&
       equalStructuredValues(view.daughters, expected.daughters));
     if (local && selected?.argument === binding.argument && selected.administration &&
-        selectedActionOrigin(selected.administration) === owner && event?.timing?.schedule.activityTiming?.length &&
-        equalStructuredValues(local.synsem.head.schedule?.activityTiming, event.timing.schedule.activityTiming)) {
+        selectedActionOrigin(selected.administration) === owner && event?.timing &&
+        (finalTime ? equalStructuredValues(local.synsem.head.schedule?.when, finalTime.synsem.head.schedule?.when) :
+          event.timing.schedule.activityTiming?.length &&
+          equalStructuredValues(local.synsem.head.schedule?.activityTiming, event.timing.schedule.activityTiming))) {
+      if (soleConsumer) {
+        const root = terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, local, terminal) : local;
+        if (root && !root.warnings?.length && closedRoot(root, context.limit)) return root;
+        return;
+      }
       const body = joinIndependentOperands(members.slice(1), (left, index, right) => attach(left, markers[index], right));
       let result = body && attach(local, markers[0], body);
       if (result && terminal && result.span.end === terminal.span.start)
@@ -30756,6 +30777,10 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     // A provisional domain can precede discovery of another registered whole
     // reading. Offer that reading before choosing which deductions to stage.
     const recipients = native && !partial ? selectedRecipientProduct(context, starts, grammar, offer) : undefined;
+    // A fully measured recipient with its own Schedule closes the
+    // preparation before a provisional procedure domain can split it.
+    if (recipients?.synsem.head.dose?.actionBinding?.administration && recipients.synsem.head.schedule &&
+        (recipients.synsem.cont.utterance?.members.length ?? 1) === 1) return recipients;
     if (native && !partial && !recipients && canPlanNativeUnification(context.deps)) {
       const positions = selectedTopicalPositionProduct(context, starts);
       if (positions) return positions;
