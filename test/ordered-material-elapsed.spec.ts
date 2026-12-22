@@ -73,3 +73,31 @@ it.each([
       .toMatchObject({ totalUnits: 7, unit: "tab" });
   }
 });
+
+it("keeps each authored Material and Duration when a completed care sequence takes its terminal delimiter", () => {
+  const body = "Rinse with warm water then rinse with clean water for 30 seconds. " +
+    "Rinse with clean water then rinse with warm water for 40 seconds";
+  for (const source of [body, body + "."]) {
+    const parsed = parseSig(source, { locale: "en" });
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    const inputs = [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)];
+    for (const input of inputs) {
+      const wire = structuredClone(input);
+      const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+      const graphs = rows.flatMap(row => row.syntax?.instructionGraph ? [row.syntax.instructionGraph] : []);
+      const actions = graphs.flatMap(graph => graph.actions);
+      expect(actions.map(action => [action.predicate.lemma, action.polarity ?? null,
+        action.args.find(arg => arg.role === "substance")?.conceptId,
+        action.args.find(arg => arg.role === "duration")?.quantity?.value ?? null])).toEqual([
+        ["rinse", null, "water", null], ["rinse", null, "clean_water", 30],
+        ["rinse", null, "clean_water", null], ["rinse", null, "water", 40],
+      ]);
+      expect(graphs.flatMap(graph => (graph.relations ?? []).flatMap(relation =>
+        relation.kind === "then" && source.slice(relation.span.start, relation.span.end) === "then" ?
+          [[graph.actions[relation.fromActionIndex!].span.start, graph.actions[relation.toActionIndex!].span.start]] : [])))
+        .toEqual([[actions[0].span.start, actions[1].span.start], [actions[2].span.start, actions[3].span.start]]);
+      expect(rows.flatMap(row => row.amounts ?? [])).toEqual([]);
+      expect(nextDueDoses(wire, query)).toEqual([]);
+    }
+  }
+});

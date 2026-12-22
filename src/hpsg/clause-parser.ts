@@ -166,7 +166,7 @@ import { type AdviceArgument, AdviceArgumentRole, AdviceForce, type AdviceFrame,
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
 import { retainsPlacedUtteranceLink, eventCalendarTargetMatches, indexedAdministrationPair, independentlyPositionedMeasuredPair, continuedMeasureSource, localWeekdayReference, displacedEventConflict, closedPositionNeeds,
   completeLocalUtterance, indicatedAdministrationHead, indicatedLimit, postposedLimitObservation, closedScopedInstruction, terminalInstructionBody, independentInstructionOperand, regimenAdjustmentObservation, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner, refinesClosedScheduleEvidence,
-  independentInstructionHead, independentWarningAdvice, ownedPreparationClock, sourceClosedProcedure, independentWarnings, independentWarningRecipient, selectedTimeDaughter, closedCourseDurationAt, terminalDelimiter, utteranceLink, compoundRecipientOrigin, selectedRecipientFollower,
+  independentInstructionHead, independentWarningAdvice, ownedPreparationClock, sourceClosedProcedure, independentWarnings, independentWarningRecipient, selectedTimeDaughter, closedCourseDurationAt, terminalDelimiter, terminalDelimiterOperand, utteranceLink, compoundRecipientOrigin, selectedRecipientFollower,
   selectedMeasuredActivitySite, sharedRecipientPosition, coordinatedPreparation, governedMannerOccurrence, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardReadings, guardedMemberDomains, admittedMeasuredMembers, measuredCounselContext, scalarEventAt, crossesProcedureIndication, retainedLocalProcedureIndication, markedAdjunctRule, completeResultActivityAdvice, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
   beginsIndependentDirective, beginsMeasuredConjunct, closedSignedSentenceMember, frontedWarningRecipient, independentPreparationWarning, groundedSignedSentences, localTerminalAlternative, signedSentenceQualifier, certifyAuthoredText, postposedAuthoredText, separatedInstructionText, authoredTextEndingAt, authoredTextAfterScopeEndingAt, implicitSequenceDelimiter,
   selectedDetachedCourse, selectedCourseEventDaughters, markedCourseEventOperand, selectedCourseConditionDaughters, positionedCourseOperand, coursePositionOwner, scopedAdviceAttachment,
@@ -28930,9 +28930,11 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
   if (last) {
     // The full local sequence is already closed under the original action
     // linker. Its terminal punctuation is a marker on that constituent,
-    // not a new independent member of an Utterance.
+    // not a new independent member of an Utterance. A Method shell does
+    // not select an Utterance terminal unless its registered role is closed.
     if (root.type === "procedure-sequence-phrase" && !root.synsem.cont.utterance &&
-        (!root.synsem.head.dose ? !root.synsem.head.method : root.synsem.head.dose.attachmentClass === "procedure" &&
+        (!root.synsem.head.dose ? !root.synsem.head.method || !terminalDelimiterOperand(root) :
+          root.synsem.head.dose.attachmentClass === "procedure" &&
           measured && retainedMeasuredPreparation(measured) &&
           root.synsem.head.dose.actionBinding === measured.synsem.head.dose?.actionBinding) &&
         !root.synsem.head.schedule)

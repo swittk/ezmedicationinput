@@ -23667,7 +23667,7 @@ function terminalScheduledPreparation(sign: HpsgSign, context: HpsgClauseContext
 
 /** Owning the final delimiter does not license this scoped Action as a
  * free adjunct of an unrelated administration. */
-function terminalDelimiterOperand(sign: HpsgSign): boolean {
+export function terminalDelimiterOperand(sign: HpsgSign): boolean {
   if (closedTerminalInstruction(sign)) return true;
   if (!closedScopedInstruction(sign)) return false;
   // A trailing cessation still selects its treatment. Leave its delimiter
