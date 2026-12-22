@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { formatSig, getInstructionActionLocaleAdapter, importCanonicalCourse, parseSig, registerInstructionActionLocaleAdapter } from "../src/index";
+import { calculateTotalUnits, formatSig, getInstructionActionLocaleAdapter, importCanonicalCourse, nextDueDoses, parseSig,
+  registerInstructionActionLocaleAdapter, toDosageDetails, toFhirR5Dosages, withPrimitiveTranslation } from "../src/index";
 import { rememberDisplayedWarning } from "../src/instruction-occurrence";
 import { buildInstructionGraphExtension, parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
 import { shiftCanonicalSigClauses } from "../src/ir";
-import { AdviceForce, AdvicePolarity, type CanonicalInstructionGraph } from "../src/types";
+import { AdviceForce, AdvicePolarity, FhirPeriodUnit, type CanonicalInstructionGraph, type FhirDosage } from "../src/types";
 
 const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 const occurrences = (text: string, wording: string): number => text.toLowerCase().split(wording).length - 1;
@@ -73,22 +74,41 @@ describe("authored instruction occurrence ownership", () => {
     }
   });
 
-  it("retains separately translated pieces of the same selected action", () => {
-    const course = fresh(parseSig("Use after meals; rinse with clean water after use").meta.canonical.course!);
-    const rows = course.stages[0].administrations[0].syntax!.additionalInstructions!;
-    rows[0].i18n = { th: "ชำระด้วยน้ำสะอาด" };
-    rows[1].i18n = { th: "เมื่อใช้เสร็จแล้ว" };
-    const th = formatSig(course, "long", { locale: "th", realizationMode: "normalized" });
-    expect(occurrences(th, "ชำระด้วยน้ำสะอาด")).toBe(1);
-    expect(occurrences(th, "เมื่อใช้เสร็จแล้ว")).toBe(1);
-  });
-
-  it("keeps a distinct authored translation on the selected occurrence", () => {
-    const course = fresh(parseSig("Rinse with clean water before use; rinse with clean water after use").meta.canonical.course!);
-    const row = course.stages[0].administrations[0].syntax!.additionalInstructions![0];
-    row.i18n = { th: "ชำระด้วยน้ำสะอาดก่อนใช้" };
-    expect(formatSig(course, "long", { locale: "th", realizationMode: "normalized" }))
-      .toBe("ชำระด้วยน้ำสะอาดก่อนใช้; ล้างด้วยน้ำสะอาดหลังใช้.");
+  it.each([
+    ["separately translated pieces", [
+      ["Rinse with clean water", "ชำระด้วยน้ำสะอาด"],
+      ["After use", "เมื่อใช้เสร็จแล้ว"]
+    ]],
+    ["separately translated occurrences", [
+      ["Rinse with clean water before use", "ชำระด้วยน้ำสะอาดก่อนใช้"],
+      ["Rinse with clean water after use", "ล้างด้วยน้ำสะอาดหลังใช้"]
+    ]]
+  ] as const)("preserves %s from independent FHIR advice", (_name, labels) => {
+    const r5: FhirDosage = {
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00:00"] } },
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tablet" } }],
+      additionalInstruction: labels.map(([text, label]) => ({ text, _text: withPrimitiveTranslation(undefined, "th", label) }))
+    };
+    const r6 = toDosageDetails([fresh(r5)]);
+    const start = "2027-01-04T00:00:00Z", query = { from: start, orderedAt: start, timeZone: "UTC", limit: 2 };
+    for (const input of [importCanonicalCourse(r5), fresh(r5), fresh(r6), toFhirR5Dosages(fresh(r6))]) {
+      const before = JSON.stringify(input);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      const english = labels.map(([text]) => text.toLowerCase());
+      const thai = labels.map(([, wording]) => wording);
+      for (const [text, words] of [[en, english], [th, thai]] as const) {
+        expect(occurrences(text, words[0])).toBe(1);
+        expect(occurrences(text, words[1])).toBe(1);
+        expect(text.indexOf(words[0])).toBeLessThan(text.indexOf(words[1]));
+      }
+      const rows = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(rows.flatMap(row => row.amounts ?? []).map(amount => amount.quantity?.value)).toEqual([1]);
+      expect(nextDueDoses(input, query)).toEqual(["2027-01-04T08:00:00+00:00", "2027-01-05T08:00:00+00:00"]);
+      expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 2 });
+      expect(JSON.stringify(input)).toBe(before);
+    }
   });
 
   it("shares one authored warning group across dose phases and both wire versions", () => {
