@@ -23437,6 +23437,57 @@ function groundedIndicatedImmediateRepeat(context: HpsgClauseContext, starts: Le
   return selected && terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, selected, terminal) : selected;
 }
 
+/** Prove each independently fronted application guard before
+ * admitting its original exterior separator. A warning prefix cannot
+ * assign its condition to a different application or infer an Amount. */
+function groundedGuardedApplicationPrograms(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  if (!starts[0]?.some(({ sign }) => sign?.type === "medication-guard-phrase")) return;
+  const terminal = sole(starts[context.limit - 1], sign => sign.span.end === context.limit && terminalDelimiter(sign));
+  const end = terminal?.span.start ?? context.limit;
+  const operands: HpsgSign[] = [], boundaries: HpsgSign[] = [];
+  let plan: ReturnType<typeof orderedRightOperands<HpsgClauseContext>> | undefined;
+  let from = 0, replacement = false, resumed = false;
+  while (from < end) {
+    const receipt: { selected?: HpsgSign; marker?: HpsgSign; conflict?: true } = {};
+    visitSelectedLocalScopes(starts, from, end, () => plan ??= orderedRightOperands(UNIFY_ADJACENT, context, "port"), sign => {
+      if (receipt.conflict || !sign || sign.span.start !== from || sign.span.end > end ||
+          sign.consumedTokenIndices.length !== sign.span.end - from || sign.warnings?.length || !closedScopedInstruction(sign)) return;
+      const marker = sign.span.end < end ? sole(starts[sign.span.end], terminalDelimiter) : undefined;
+      if (sign.span.end < end && (!marker || marker.span.end >= end ||
+          !starts[marker.span.end]?.some(({ sign }) => sign?.type === "medication-guard-phrase"))) return;
+      const { head, valence, cont } = sign.synsem, actions = valence.instructionActions, action = actions?.[0];
+      const conditions = valence.instructionConditionAntecedents, condition = conditions?.[0];
+      if (head.dose || head.schedule || valence.prn || cont.utterance || cont.clinicalAdjunct ||
+          actions?.length !== 1 || !action || action.polarity || action.modality ||
+          conditions?.length !== 1 || condition?.relation !== AdviceRelation.If || !condition.predicate ||
+          condition.alternative || condition.frames.length !== 1 ||
+          condition.sourceStart !== sign.tokens[0].sourceStart ||
+          condition.sourceEnd > condition.targetStart || condition.targetStart !== action.span.start ||
+          condition.targetEnd !== action.span.end || selectedActionOrigin(condition.frames[0]) !== selectedActionOrigin(action)) return;
+      const selected = receipt.selected;
+      if (selected && (selected.span.end !== sign.span.end || !equalSynsemMeaning(selected.synsem, sign.synsem))) {
+        receipt.conflict = true;
+        return;
+      }
+      if (!selected || selected.score < sign.score) { receipt.selected = sign; receipt.marker = marker; }
+    });
+    if (!receipt.selected || receipt.conflict) return;
+    const selected = receipt.selected, choice = selected.synsem.valence.instructionActions![0];
+    const definition = frameActionDefinition(choice, context.options);
+    if (!definition?.administrationMethod || choice.predicate.semanticClass !== "administration") return;
+    if (choice.predicate.lemma === "reapply" && !choice.args.length) resumed = true;
+    else if (choice.args.length === 2 && choice.args[0].role === AdviceArgumentRole.Object &&
+        !choice.args[0].quantity && choice.args[1].role === AdviceArgumentRole.Site && choice.args[1].span)
+      replacement = true;
+    else return;
+    operands.push(selected);
+    if (!receipt.marker) break;
+    boundaries.push(receipt.marker);
+    from = receipt.marker.span.end;
+  }
+  if (replacement && resumed) return foldGroundedSentencePrograms(context, operands, boundaries, true, terminal);
+}
+
 function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const orderedMeal = groundedOrderedSignedMealProgram(context, starts);
   if (orderedMeal) return orderedMeal;
@@ -23460,6 +23511,8 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
   if (replacementCare) return replacementCare;
   const signedRepeat = groundedIndicatedImmediateRepeat(context, starts);
   if (signedRepeat) return signedRepeat;
+  const guardedApplications = groundedGuardedApplicationPrograms(context, starts);
+  if (guardedApplications) return guardedApplications;
   const alternative = groundedHardMarkedMeasuredAlternatives(context, starts);
   if (alternative) return alternative;
   const bounded = groundedBoundedWithholding(context, starts);
