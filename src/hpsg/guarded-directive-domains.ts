@@ -10893,6 +10893,13 @@ function independentActionInput(sign: HpsgSign, options: ParseOptions | undefine
       selectedSignedActionContinuations(context?.deps)?.markers.has(sign.synsem.cont.coordinationMarker))) return scalar;
   const preparation = preparedTransferConstraint(sign);
   if (preparation) {
+    // A directly selected signed peer already has its actual governing
+    // Action. Its dormant lexical withholding reading preserves that
+    // original port; it cannot offer an independent prepared transfer
+    // from the unsigned interior of that same governing Action.
+    if (preparation.stage === "recipient" && scalar?.kind === "scalar-unification" &&
+        scalar.signedAlternative === "action" && sign.synsem.valence.instructionWithholding?.[0]?.requiresNegation)
+      return scalar;
     // A provider can bind the selected Amount directly to a Repeat.
     // Preserve its transfer reading alongside the elapsed successor.
     if (context && preparation.stage === "preparation" && preparation.continuable &&
