@@ -765,11 +765,33 @@ function measuredSiteBefore(owner: AdviceFrame, range: TextRange): TextRange | u
   }
   return precedingSite;
 }
+/** Only a gap bracketed by retained tokens of this originally selected
+ * Action can keep its preparation open. A completely owned Amount in
+ * one occurrence neither closes nor invalidates another occurrence. */
+function missingSelectedPreparationInterior(sign: HpsgSign | NativeUnificationSource, original: AdviceFrame): boolean {
+  const consumed = "coverage" in sign ? sign.coverage : sign.consumedTokenIndices;
+  if (consumed.length === sign.span.end - sign.span.start) return false;
+  const tokens = new SourceCursor(sign.tokens), coverage = new SourceCursor(consumed);
+  let index = coverage.next(), previous: number | undefined;
+  for (let token = tokens.next(); token; token = tokens.next()) {
+    if (token.sourceStart < original.span.start) continue;
+    if (token.sourceEnd > original.span.end) break;
+    while (index !== undefined && index < token.index) index = coverage.next();
+    if (index !== token.index) continue;
+    if (previous !== undefined && token.index > previous + 1) return true;
+    previous = token.index;
+  }
+  return false;
+}
+
 function administration(sign: HpsgSign | NativeUnificationSource): boolean {
   const s = nativeSourceMeaning(sign);
   if ("producing" in s || !administrationDaughter(s)) return false;
   if (s.cont.utterance) return !s.cont.utterance.pending;
-  const { head, valence } = s;
+  const { head, valence } = s, binding = head.dose?.actionBinding;
+  if (!head.method && binding?.preparation === "amount" && !binding.administration &&
+      missingSelectedPreparationInterior(sign, binding.frame) && valence.instructionActions &&
+      selectedActionOccurrences(valence.instructionActions).current(binding.frame)) return false;
   // A Method can select its Amount before the intervening complement arrives.
   // This daughter ends at the Amount; it is not yet a completed member.
   // A selected Site has its own binding equation and remains available
