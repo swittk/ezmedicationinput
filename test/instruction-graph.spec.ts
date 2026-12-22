@@ -8854,6 +8854,28 @@ describe("independent instruction sentence boundaries", () => {
     });
   });
 
+  it.each([".", ";"])("keeps a standalone signed action and its separate authored advice on fresh %s wires", separator => {
+    const tail = "Arrange a ride home";
+    const source = "Do not drive" + separator + " " + tail;
+    const parsed = parsePublicSig(source);
+    expect(parsed.meta.leftoverText).toBeUndefined();
+    const r6 = structuredClone(parsed.fhirNext);
+    const query = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
+      timeZone: "UTC", limit: 8 };
+    for (const input of [structuredClone(parsed.meta.canonical.course!), structuredClone(parsed.fhir),
+      r6, structuredClone(toFhirR5Dosages(r6))]) {
+      const graphs = graphsFrom(input);
+      expect(graphs.flatMap(x => x.actions)).toMatchObject([{
+        predicate: { lemma: "drive" }, polarity: AdvicePolarity.Negate, sourceText: "Do not drive", args: []
+      }]);
+      expect(graphs.flatMap(x => x.opaqueSpans ?? []).map(x => x.text)).toEqual([tail]);
+      expect(nextDueDosesDetailed(input, query)).toEqual([]);
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(text.match(/do not drive/giu)).toHaveLength(1);
+      expect(text.match(/arrange a ride home/giu)).toHaveLength(1);
+    }
+  });
+
   it.each([
     { source: "Take 1 tablet daily. Do not drive. Arrange a ride home.", tail: "Arrange a ride home" },
     { source: "Take 1 tablet daily. Do not drive. Stay indoors.", tail: "Stay indoors" },

@@ -23966,12 +23966,14 @@ export function separatedInstructionText(sign: HpsgSign): TextRange | undefined 
   return span && isPunctuation(normalizeTokenLower(first)) && span.start === sign.tokens[1].sourceStart &&
     span.end === sign.tokens[sign.tokens.length - 1].sourceEnd ? span : undefined;
 }
+function separatedAuthoredText(sign: HpsgSign): boolean {
+  return sign.type === "instruction-sign" && !!separatedInstructionText(sign);
+}
 function postposedTextCandidate(sign: HpsgSign): boolean {
-  return sign.type === "instruction-sign" && isSentenceBoundaryChar(sign.tokens[0].original, 0) &&
-    !!separatedInstructionText(sign);
+  return isSentenceBoundaryChar(sign.tokens[0].original, 0) && separatedAuthoredText(sign);
 }
 const closedAuthoredSource = new WeakMap<HpsgClauseContext, {
-  signs: WeakSet<HpsgSign>; endings: Map<number, HpsgSign | null>;
+  signs: WeakSet<HpsgSign>; endings: Map<number, HpsgSign | null>; scopedEndings: Map<number, HpsgSign | null>;
 }>();
 type DirectiveBoundary = { sentence: boolean; predicate: boolean; followsProcedure: boolean };
 // A conjunction can introduce an Amount without an adjacent Time.
@@ -24037,7 +24039,7 @@ export function certifyAuthoredText(
         }
       }
       if (!hard) continue;
-      if (sentence && !sawCandidate && postposedTextCandidate(sign)) sawCandidate = true;
+      if (!sawCandidate && separatedAuthoredText(sign)) sawCandidate = true;
       if (sign.span.end === i + 1 && utteranceLink(sign)?.kind === "independent" &&
           (isSentenceBoundaryChar(context.state.input, token.sourceStart) || !sentence && implicitSequenceDelimiter(sign))) {
         independent ??= new Map();
@@ -24063,7 +24065,8 @@ export function certifyAuthoredText(
   if (independent) independentDirectiveStarts.set(context, independent);
   else independentDirectiveStarts.delete(context);
   if (!sawCandidate) { closedAuthoredSource.delete(context); return; }
-  const certified = { signs: new WeakSet<HpsgSign>(), endings: new Map<number, HpsgSign | null>() };
+  const certified = { signs: new WeakSet<HpsgSign>(), endings: new Map<number, HpsgSign | null>(),
+    scopedEndings: new Map<number, HpsgSign | null>() };
   closedAuthoredSource.set(context, certified);
 
   // A feature supplied by an independent lexical owner remains live until
@@ -24090,12 +24093,19 @@ export function certifyAuthoredText(
   for (let i = context.limit - 1; i >= 0; i--) nextOwner[i] = nextOwner[i] ? i : nextOwner[i + 1];
 
   for (let i = 0; i < context.limit; i++) {
-    if (!isSentenceBoundaryChar(context.tokens[i].original, 0) || crossing[i] > i + 1) continue;
+    const token = context.tokens[i], sentence = isSentenceBoundaryChar(token.original, 0);
+    if (!(sentence || hardConditionDelimiter(token)) || crossing[i] > i + 1) continue;
     for (const { sign } of starts[i] ?? []) {
-      if (!sign || !postposedTextCandidate(sign)) continue;
+      if (!sign || !separatedAuthoredText(sign)) continue;
       const { end } = sign.span;
-      if (nextOwner[i] < end ||
-          end < context.limit && !isSentenceBoundaryChar(context.tokens[end].original, 0)) continue;
+      if (nextOwner[i] < end) continue;
+      const next = context.tokens[end], endSentence = end === context.limit ||
+        isSentenceBoundaryChar(next.original, 0);
+      if (endSentence || hardConditionDelimiter(next)) {
+        const previous = certified.scopedEndings.get(end);
+        certified.scopedEndings.set(end, previous === undefined || previous === sign ? sign : null);
+      }
+      if (!sentence || !endSentence) continue;
       certified.signs.add(sign);
       const previous = certified.endings.get(end);
       certified.endings.set(end, previous === undefined || previous === sign ? sign : null);
@@ -24105,6 +24115,10 @@ export function certifyAuthoredText(
 /** Keep the ordinary chart for competing source readings at the same boundary. */
 export function authoredTextEndingAt(context: HpsgClauseContext, end: number) {
   return closedAuthoredSource.get(context)?.endings.get(end) ?? undefined;
+}
+/** A local registered scope delimiter has its own receiving port, not sentence status. */
+export function authoredTextAfterScopeEndingAt(context: HpsgClauseContext, end: number) {
+  return closedAuthoredSource.get(context)?.scopedEndings.get(end) ?? undefined;
 }
 export function postposedAuthoredText(sign: HpsgSign, context: HpsgClauseContext): boolean {
   return closedAuthoredSource.get(context)?.signs.has(sign) === true;

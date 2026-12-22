@@ -171,7 +171,7 @@ import { eventCalendarTargetMatches, indexedAdministrationPair, independentlyPos
   completeLocalUtterance, indicatedAdministrationHead, indicatedLimit, postposedLimitObservation, closedScopedInstruction, terminalInstructionBody, independentInstructionOperand, regimenAdjustmentObservation, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner, refinesClosedScheduleEvidence,
   independentWarningAdvice, ownedPreparationClock, sourceClosedProcedure, independentWarnings, independentWarningRecipient, selectedTimeDaughter, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
   sharedRecipientPosition, coordinatedPreparation, governedMannerOccurrence, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardReadings, guardedMemberDomains, admittedMeasuredMembers, measuredCounselContext, scalarEventAt, crossesProcedureIndication, retainedLocalProcedureIndication, markedAdjunctRule, completeResultActivityAdvice, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
-  beginsIndependentDirective, beginsMeasuredConjunct, closedSignedSentenceMember, frontedWarningRecipient, groundedSignedSentences, localTerminalAlternative, signedSentenceQualifier, certifyAuthoredText, postposedAuthoredText, separatedInstructionText, authoredTextEndingAt, implicitSequenceDelimiter,
+  beginsIndependentDirective, beginsMeasuredConjunct, closedSignedSentenceMember, frontedWarningRecipient, groundedSignedSentences, localTerminalAlternative, signedSentenceQualifier, certifyAuthoredText, postposedAuthoredText, separatedInstructionText, authoredTextEndingAt, authoredTextAfterScopeEndingAt, implicitSequenceDelimiter,
   selectedDetachedCourse, selectedCourseEventDaughters, markedCourseEventOperand, selectedCourseConditionDaughters, positionedCourseOperand, coursePositionOwner, scopedAdviceAttachment,
   separateProcedureRoutes, selectedActivityChoice, scopedMeasuredAdviceSource, countedAdministrationSource, durationBoundRateOwner, compareCountedWarningAmount, retainsScopedAdviceAttachment, selectedDirectionalWithholdingAdvice,
   independentlyScheduledRecipient,
@@ -26093,6 +26093,25 @@ function offerIndependentDirectiveWithOpaqueTail(context: HpsgClauseContext, sta
   if (!opening) return;
   const terminal = sole(starts[limit - 1], sign => sign.span.end === limit && terminalDelimiter(sign));
   const bodyEnd = terminal?.span.start ?? limit;
+  const first = opening.synsem.valence.instructionActions![0];
+  const boundary = sole(starts[opening.span.end], sign => sign.span.end === opening.span.end + 1 &&
+    terminalDelimiter(sign));
+  const note = boundary && authoredTextAfterScopeEndingAt(context, bodyEnd);
+  if (boundary && note && note.span.start === boundary.span.start) {
+    // The registered whole-text daughter already owns its opening delimiter.
+    // The ordinary adjacent equation, not a second marker, closes this pair.
+    const body = registeredNativeDaughter(UNIFY_ADJACENT, context, opening, note);
+    const whole = body && (terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, body, terminal) : body);
+    const actions = whole?.synsem.valence.instructionActions;
+    const rows = whole?.synsem.valence.instructions, originalRow = note.synsem.valence.instructions?.[0];
+    if (whole && whole.span.start === 0 && whole.span.end === limit &&
+        whole.consumedTokenIndices.length === limit && !whole.warnings?.length &&
+        !whole.synsem.head.dose && !whole.synsem.head.schedule && !whole.synsem.valence.prn &&
+        actions?.length === 1 && selectedActionDescendsFrom(actions[0], first) &&
+        actions[0].polarity === first.polarity && equalStructuredValues(actions[0].args, first.args) &&
+        rows?.length === 2 && originalRow && equalStructuredValues(rows[1], originalRow) &&
+        selectedDirectiveClosure(whole).closed) offer(whole);
+  }
   for (const { sign: link } of starts[opening.span.end] ?? []) {
     if (!link || link.type !== "connector-sign" || link.span.end >= bodyEnd ||
         link.synsem.cont.instructionRelationMarkers?.length !== 1 ||
@@ -26120,7 +26139,6 @@ function offerIndependentDirectiveWithOpaqueTail(context: HpsgClauseContext, sta
           reading.members[0].choice || reading.members[0].synsem.head.dose ||
           reading.members[0].synsem.head.schedule) || !selectedDirectiveClosure(whole).closed) continue;
       const results = whole.synsem.valence.instructionActions, selected = whole.synsem.valence.instructionDirectives?.[1];
-      const first = opening.synsem.valence.instructionActions![0];
       if (results?.length !== 2 || !selected ||
           !selectedActionDescendsFrom(results[0], first) ||
           results[0].polarity !== first.polarity || !equalStructuredValues(results[0].args, first.args) ||
