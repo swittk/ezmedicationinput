@@ -15853,6 +15853,79 @@ function offerMeasuredCourseReplacement(context: HpsgClauseContext, starts: Lexi
   }
 }
 
+/** A numbered period is not an administration on its own. Offer only a
+ * complete original pair: each label selects its own measured recipient
+ * and original Event. The ordinary Utterance licenses the phase change. */
+function offerLabelledMeasuredReplacement(context: HpsgClauseContext, starts: LexicalBoundaries,
+  offer: (sign: HpsgSign) => void) {
+  const labels = context.clinicalCache.periodSeries?.starts;
+  if (labels?.size !== 2 || !labels.has(0)) return;
+  let second = 0;
+  for (const at of labels) if (at > 0) second = at;
+  const header = (at: number) => sole(starts[at], s => !!s.synsem.valence.temporal?.periodHeader);
+  const first = header(0), next = header(second);
+  const origin = first?.synsem.valence.temporal?.periodHeader, change = next?.synsem.valence.temporal?.periodHeader;
+  if (!first || !next || !origin || !change || origin.ordinal !== 1 || origin.openEnded ||
+      change.unit !== origin.unit || change.ordinal !== origin.ordinal + 1 || change.openEnded) return;
+  function measuredAt(at: number) {
+    const actor = independentSuccessor(starts, at);
+    if (!actor || actor.polarity || actor.modality) return;
+    const method = sole(starts[at], s =>
+      s.type === "method-sign" && s.synsem.head.method?.headClass === "administration" && selectedActionOwnsMethod(actor, s.synsem.head.method));
+    const dose = method && sole(starts[method.span.end], s => s.type === "dose-sign" && s.synsem.head.dose?.actionBinding?.frame === actor);
+    return method && dose && witnessedSentenceAmount(context, method, dose, selectedActionOrigin(actor), false);
+  }
+  const original = measuredAt(first.span.end);
+  const replace = sole(starts[next.span.end], s => s.synsem.cont.regimenAdjustment === "replace" && !!regimenAdjustmentObservation(s));
+  const amount = replace && sole(starts[replace.span.end], s => s.type === "dose-sign" && !!s.synsem.head.dose?.unit &&
+    !s.synsem.head.dose.actionBinding && !s.synsem.head.dose.clinicalQuantity &&
+    !s.synsem.head.dose.defaulted && !s.synsem.head.dose.unresolvedAmount && s.synsem.valence.temporal?.doseRanges?.length === 1);
+  const other = replace ? amount && registeredNativeDaughter(UNIFY_ADJACENT, context, replace, amount) : measuredAt(next.span.end);
+  if (!original || !other) return;
+  function local(label: HpsgSign, measured: HpsgSign, end: number) {
+    let timed: HpsgSign | undefined;
+    for (const { sign: head } of starts[measured.span.end] ?? []) {
+      if (!head || head.type !== "event-complement-phrase" || head.span.end >= end) continue;
+      for (const { sign: marker } of starts[head.span.end] ?? []) {
+        const syntax = marker?.synsem.cont.eventSyntax;
+        if (!marker || syntax?.kind !== "connector" || syntax.coordination !== "conjunction") continue;
+        for (const { sign: noun } of starts[marker.span.end] ?? []) {
+          if (!noun || noun.span.end !== end || noun.synsem.cont.eventSyntax?.kind !== "nominal") continue;
+          const tail = registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, marker, noun);
+          const event = tail && registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, head, tail);
+          const selection = event?.synsem.cont.eventSelections?.[0];
+          if (!event || !selection || selection.representation !== "schedule" || selection.coordination !== "conjunction" ||
+              selection.daughters.length !== 2 || !event.synsem.head.schedule?.when?.length) continue;
+          const target = registeredNativeDaughter(UNIFY_ADJACENT, context, measured, event);
+          const value = target && registeredNativeDaughter(UNIFY_ADJACENT, context, label, target);
+          if (!value || value.synsem.valence.temporal?.periodHeader !== label.synsem.valence.temporal?.periodHeader ||
+              value.synsem.head.dose?.actionBinding?.argument !== measured.synsem.head.dose?.actionBinding?.argument ||
+              value.synsem.head.dose?.value !== measured.synsem.head.dose?.value ||
+              value.synsem.head.dose?.unit !== measured.synsem.head.dose?.unit ||
+              !equalStructuredValues(value.synsem.valence.temporal?.doseRanges, measured.synsem.valence.temporal?.doseRanges) ||
+              !equalStructuredValues(value.synsem.head.schedule?.when, event.synsem.head.schedule.when)) continue;
+          if (timed && !equalStructuredValues(timed.synsem, value.synsem)) return;
+          if (!timed || timed.score < value.score) timed = value;
+        }
+      }
+    }
+    return timed;
+  }
+  const a = local(first, original, second), b = local(next, other, context.limit);
+  const result = a && b && registeredNativeDaughter(UTTERANCE_RULE, context, a, b);
+  const body = result?.synsem.cont.utterance, edge = body?.links[0];
+  if (!a || !b || !result || result.span.start !== 0 || result.span.end !== context.limit ||
+      result.consumedTokenIndices.length !== context.limit || !body || body.pending || body.members.length !== 2 ||
+      body.links.length !== 1 || edge?.kind !== "sequence" || !edge.implicit || !edge.phaseBoundary) return;
+  for (let i = 0; i < 2; i++) {
+    const part = i ? b : a, h = i ? change : origin, m = body.members[i], t = m.synsem.head.schedule;
+    if (m.phase !== h.ordinal - 1 || m.synsem.head.dose !== part.synsem.head.dose ||
+        m.synsem.valence.temporal?.periodHeader !== h || !equalStructuredValues(t?.when, part.synsem.head.schedule?.when) ||
+        t?.duration !== 1 || t.durationUnit !== h.unit) return;
+  }
+  offer(result);
+}
+
 /** One measured Action can lend its Amount to an OR arm, not its clock.
  * Offer the original choice only when both actual Time daughters survive
  * with their distinct scope: absolute on the left, directional on the right. */
@@ -25039,6 +25112,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     }
     if (native && !partial) {
       if (context.clinicalCache.explicitPhaseSequence) offerMeasuredCourseReplacement(context, starts, offer);
+      offerLabelledMeasuredReplacement(context, starts, offer);
       offerMeasuredClockChoice(context, starts, 0, context.limit, offer);
       const workflow = closedPreparedWorkflow(context, starts);
       if (workflow) return workflow;
