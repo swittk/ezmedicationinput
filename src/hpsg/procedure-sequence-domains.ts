@@ -18,7 +18,7 @@ import { acceptsElidedRepeatDose, getMedicationInstructionAction, resolveMedicat
 import { ownsSealedIndication } from "./sealed-indication";
 import { selectedEventInterval } from "./directive-domains";
 import { affirmativeSequenceRepeat, implicitCoordinationDelimiter, unlocatedCleansingAction } from "./action-scope";
-import { coordinatedActionSign, selectedTimeDaughter, markedAdjunctRule, independentlyTimedAction, postposedNeed, terminalDelimiter, utteranceLink, selectedLocalProcedureIndication, eventCalendarTargetMatches, simpleNamedPosition } from "./utterance";
+import { coordinatedActionSign, selectedTimeDaughter, completeIndication, retainsPlacedUtteranceLink, markedAdjunctRule, independentlyTimedAction, postposedNeed, terminalDelimiter, utteranceLink, selectedLocalProcedureIndication, eventCalendarTargetMatches, simpleNamedPosition } from "./utterance";
 import { completeClosedNativeProduct, joinIndependentOperands, joinLinkedOperands } from "./closed-native-product";
 import { equalSynsemMeaning } from "./native-relation-admission";
 import { equalStructuredValues } from "../stable-structure";
@@ -3579,16 +3579,18 @@ function preparedCalendarCourse(context: HpsgClauseContext, starts: Inventory, h
   const originalPreparation = amount.actionBinding && selectedActionOrigin(amount.actionBinding.frame);
   const originalLocation = () => !!originalPreparation &&
     ownsLocatedPreparationRoute(context, starts, preparation, originalPreparation, site);
-  const guard = authoredEnd < end && originalLocation() && preparedWeekdayPredicate(context, starts, authoredEnd, end, adjacent);
-  if (authoredEnd !== end && !guard) return;
-  const localContext = guard ? { ...context, limit: authoredEnd } : context;
+  const locatedExtension = authoredEnd < end && originalLocation();
+  const need = locatedExtension && selectedPreparedCalendarIndication(context, starts, authoredEnd, end);
+  const guard = locatedExtension && !need && preparedWeekdayPredicate(context, starts, authoredEnd, end, adjacent);
+  if (authoredEnd !== end && !guard && !need) return;
+  const localContext = guard || need ? { ...context, limit: authoredEnd } : context;
   const positions = calendarPositions(localContext, starts, head.span.end, {
     requireDisjoint: true, allowExtension: true, administration: true, sharedGovernor: true,
     preparedTimes: times.map(a => a.span!), terminalBoundary: true
   });
   const course = positions?.duration;
   const source = course?.synsem.valence.temporal?.durations?.[0]?.sourceRange;
-  if (!positions || positions.shared || positions.mixed || positions.indication) return;
+  if (!positions || positions.shared || positions.mixed || positions.indication && !originalLocation()) return;
   const orderedSites = !!site && !positions.alternative && !duration && !course &&
     positions.members.some(position => !!position.clock) && positions.members.some(position => !!position.when) &&
     positions.members.slice(0, -1).every(position => {
@@ -3608,7 +3610,8 @@ function preparedCalendarCourse(context: HpsgClauseContext, starts: Inventory, h
       !closedRoot(result, localContext.limit, opening.span.start) || !original?.length || !binding) return;
   for (const { synsem } of result.synsem.cont.utterance!.members) {
     const selected = synsem.head.dose?.actionBinding, actual = synsem.valence.instructionActions;
-    if (!selected?.administration || selected.argument !== binding.argument ||
+    if (positions.indication && !ownsSealedIndication(positions.indication, synsem) ||
+        !selected?.administration || selected.argument !== binding.argument ||
         selectedActionOrigin(selected.administration) !== consumer || selectedActionOrigin(selected.frame) !== selectedActionOrigin(binding.frame) ||
         actual?.length !== original.length) return;
     for (let i = 0; i < actual.length; i++) {
@@ -3618,7 +3621,62 @@ function preparedCalendarCourse(context: HpsgClauseContext, starts: Inventory, h
     if (site && (!local?.actionOwner || selectedActionOrigin(local.actionOwner) !== consumer ||
         !equalStructuredValues(local.range, site.range) || !equalStructuredValues(local.coding, site.coding))) return;
   }
-  return guard ? closePreparedWeekdayPredicate(context, utterance, result, guard, closing) : result;
+  return guard ? closePreparedWeekdayPredicate(context, utterance, result, guard, closing) :
+    need ? closePreparedCalendarIndication(context, utterance, result, need, closing) : result;
+}
+
+/** The selected predicate is an actual lexical Need source, not a
+ * timing word or an independently scoped warning. */
+function selectedPreparedCalendarIndication(context: HpsgClauseContext, starts: Inventory, at: number, end: number) {
+  if (!at || at >= end) return;
+  return sole(starts[at], sign => {
+    if (sign.span.end !== end || sign.warnings?.length) return false;
+    if (completeIndication(sign)) return !sign.synsem.valence.prn?.conditional;
+    const guard = sign.synsem.valence.instructionCondition;
+    const need = guard?.prnReading;
+    return sign.type === "medication-guard-phrase" && !!need?.enabled && !guard?.alternative &&
+      need.sourceRange?.start === context.tokens[at].sourceStart && need.sourceRange.end === context.tokens[end - 1].sourceEnd;
+  });
+}
+
+/** A qualifier selects already positioned recipients through the same
+ * Utterance operation. Preserve exact prepared ownership, existing actors
+ * and original position links regardless of the qualifier's own valence. */
+function closePreparedCalendarAdjunct(context: HpsgClauseContext, utterance: HpsgPhraseRule<HpsgClauseContext>,
+  local: HpsgSign, adjunct: HpsgSign, closing: HpsgSign | undefined) {
+  const before = local.synsem.cont.utterance;
+  if (!before || before.pending) return;
+  const join = orderedRightOperands(utterance, context, "ordinal").combine;
+  const combined = join(local, adjunct);
+  const closed = combined && closing ? join(combined, closing) : combined;
+  const after = closed?.synsem.cont.utterance;
+  if (!closed || closed.warnings?.length || !closedRoot(closed, context.limit, local.span.start) ||
+      !after || after.pending || before.members.length !== after.members.length || before.links.length !== after.links.length) return;
+  for (let i = 0; i < before.links.length; i++)
+    if (!retainsPlacedUtteranceLink(after.links[i], before.links[i], 0, after.members)) return;
+  for (let i = 0; i < before.members.length; i++) {
+    const original = before.members[i], selected = after.members[i], l = original.synsem, r = selected.synsem;
+    const old = l.valence.instructionActions, next = r.valence.instructionActions;
+    if (!old || !next || next.length < old.length ||
+        l.head.dose?.actionBinding?.argument !== r.head.dose?.actionBinding?.argument ||
+        l.head.dose?.actionBinding?.administration !== r.head.dose?.actionBinding?.administration ||
+        !equalStructuredValues(l.head.schedule, r.head.schedule) ||
+        !equalStructuredValues(l.valence.site, r.valence.site) || !equalStructuredValues(original.choice, selected.choice)) return;
+    for (let j = 0; j < old.length; j++) if (selectedActionOrigin(old[j]) !== selectedActionOrigin(next[j])) return;
+  }
+  return { closed, before: before.members, after: after.members };
+}
+
+function closePreparedCalendarIndication(context: HpsgClauseContext, utterance: HpsgPhraseRule<HpsgClauseContext>,
+  local: HpsgSign, need: HpsgSign, closing?: HpsgSign) {
+  const proof = closePreparedCalendarAdjunct(context, utterance, local, need, closing);
+  if (!proof) return;
+  for (let i = 0; i < proof.after.length; i++) {
+    const actual = proof.after[i].synsem;
+    if (!ownsSealedIndication(need, actual) ||
+        actual.valence.instructionActions?.length !== proof.before[i].synsem.valence.instructionActions?.length) return;
+  }
+  return proof.closed;
 }
 
 /** Close the same signed Day and guard daughters before asking the
@@ -3653,45 +3711,34 @@ function preparedWeekdayPredicate(context: HpsgClauseContext, starts: Inventory,
 
 function closePreparedWeekdayPredicate(context: HpsgClauseContext, utterance: HpsgPhraseRule<HpsgClauseContext>, local: HpsgSign,
   guard: NonNullable<ReturnType<typeof preparedWeekdayPredicate>>, closing: HpsgSign | undefined) {
-  const before = local.synsem.cont.utterance;
-  if (!before || before.pending) return;
   const right = guard.marker ? compileDaughterPlan(markedAdjunctRule(), context)
     .combine(guard.marker, guard.scoped, undefined, "port") : guard.scoped;
-  const join = orderedRightOperands(utterance, context, "ordinal").combine;
-  const joined = right && join(local, right);
-  const result = joined && closing ? join(joined, closing) : joined;
-  const after = result?.synsem.cont.utterance;
-  if (!result || !closedRoot(result, context.limit, local.span.start) || !after || after.pending ||
-      after.members.length !== before.members.length || !equalStructuredValues(after.links, before.links)) return;
+  const proof = right && closePreparedCalendarAdjunct(context, utterance, local, right, closing);
+  if (!proof) return;
+  const { before, after } = proof;
   let restricted = 0;
-  const matched = before.members.some(({ synsem }) => (synsem.head.schedule?.dayOfWeek?.indexOf(guard.weekday) ?? -1) !== -1);
-  for (let i = 0; i < after.members.length; i++) {
-    const { synsem: source, choice } = before.members[i], actual = after.members[i], value = actual.synsem;
-    const prior = source.valence.instructionActions, actions = value.valence.instructionActions;
-    if (!prior || !actions || actions.length < prior.length || actions.length > prior.length + 1 ||
-        !equalStructuredValues(choice, actual.choice) || !equalStructuredValues(source.valence.site, value.valence.site) ||
-        !equalStructuredValues(source.head.schedule, value.head.schedule) ||
-        source.head.dose?.actionBinding?.argument !== value.head.dose?.actionBinding?.argument ||
-        source.head.dose?.actionBinding?.administration !== value.head.dose?.actionBinding?.administration) return;
-    for (let n = 0; n < prior.length; n++) if (selectedActionOrigin(prior[n]) !== selectedActionOrigin(actions[n])) return;
-    const warning = actions.length > prior.length && selectedActionOrigin(actions[prior.length]) === guard.owner;
-    const matches = (source.head.schedule?.dayOfWeek?.indexOf(guard.weekday) ?? -1) !== -1;
+  const targetedHere = (value: HpsgSynsem) => (value.head.schedule?.dayOfWeek?.indexOf(guard.weekday) ?? -1) >= 0;
+  const matched = before.some(({ synsem }) => targetedHere(synsem));
+  for (let i = 0; i < after.length; i++) {
+    const source = before[i].synsem, value = after[i].synsem;
+    const prior = source.valence.instructionActions!, actions = value.valence.instructionActions!;
+    const added = actions.length - prior.length;
+    if (added > 1 || added && selectedActionOrigin(actions[prior.length]) !== guard.owner) return;
     const clinical = value.cont.clinicalAdjunct;
-    if (actions.length > prior.length && !warning) return;
-    if (matched && matches) {
-      if (!warning || !equalStructuredValues(clinical?.condition, guard.predicate)) return;
+    if (matched && targetedHere(source)) {
+      if (!added || !equalStructuredValues(clinical?.condition, guard.predicate)) return;
       restricted++;
     } else {
       if (clinical?.condition) return;
       const target = clinical?.conditionTarget;
       if (target) {
-        if (matched || !warning || !target.allocationUnresolved ||
+        if (matched || !added || !target.allocationUnresolved ||
             !equalStructuredValues(target.condition, guard.predicate)) return;
         restricted++;
       }
     }
   }
-  if (restricted === 1) return result;
+  if (restricted === 1) return proof.closed;
 }
 
 /** The separator introduces the vehicle step. Its unmeasured Material
@@ -3795,7 +3842,12 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
     if (calendar) return calendar;
     const times = initial.consumer.args;
     if (times.length >= 2 && times.every(a => a.role === AdviceArgumentRole.Time && !!a.span)) {
-      const positions = calendarPositions(context, starts, initial.head.span.end, {
+      const closing = sole(starts[context.limit - 1], terminalDelimiter);
+      const end = closing?.span.start ?? context.limit;
+      const authoredEnd = exactSourceTokenIndex(context.tokens, "ends", initial.consumer.span.end) + 1;
+      const need = authoredEnd < end && selectedPreparedCalendarIndication(context, starts, authoredEnd, end);
+      const localContext = need ? { ...context, limit: authoredEnd } : context;
+      const positions = calendarPositions(localContext, starts, initial.head.span.end, {
         requireDisjoint: true, allowExtension: true, administration: true, sharedGovernor: true,
         preparedTimes: times.map(a => a.span!), terminalBoundary: true
       });
@@ -3805,11 +3857,14 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
         const local = marked && plan.combine(marked, initial.head);
         const actual = local?.synsem.head.dose;
         const calendar = local && actual?.actionBinding?.administration &&
-          composeCalendarPositions(context, starts, local, positions, actual, adjacent, EVENT_CONSTITUENT_PHRASE_RULE, utterance);
+          composeCalendarPositions(localContext, starts, local, positions, actual, adjacent, EVENT_CONSTITUENT_PHRASE_RULE, utterance);
         if (calendar && calendar.synsem.cont.utterance?.members.every(x => ownsPreparedProcedure(x.synsem, {
           start: 0, end: context.limit, binding: initial.binding, preparer: initial.preparer, consumer: initial.consumer,
           edge: initial.edge, route: initial.head.synsem.head.route, times: [], need: positions.indication
-        }))) return calendar;
+        }))) {
+          const complete = need ? closePreparedCalendarIndication(context, utterance, calendar, need, closing) : calendar;
+          if (complete) return complete;
+        }
       }
     }
     const first = member(initial, context.limit);

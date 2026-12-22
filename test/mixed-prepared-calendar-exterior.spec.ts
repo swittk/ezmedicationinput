@@ -69,3 +69,15 @@ it.each([prepared.replace("your palm", "waste"), "Do not pour" + prepared.slice(
     }
   }
 );
+
+it("leaves the independently measured Friday dose mandatory beside both prepared PRN positions", () => {
+  const source = prepared.slice(0, -1) + " if needed for itching. " + standing;
+  for (const course of views(source)) {
+    expect(due(course)).toEqual([mon, fri, later]);
+    const rows = nextDueDosesDetailed(course, query).filter(row => row.time < "2027-01-11");
+    expect(rows.map(r => Boolean(r.asNeeded))).toEqual([true, true, false]);
+    expect(calculateTotalUnits({ ...query, dosage: course })).toMatchObject({
+      totalUnits: 7, unit: "mL", quantityKind: "maximum"
+    });
+  }
+});
