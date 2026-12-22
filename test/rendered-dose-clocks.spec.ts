@@ -140,3 +140,21 @@ it("keeps an already selected breakfast position separate from a bedtime medicat
       .toMatchObject({ totalUnits: 2, unit: "tab" });
   }
 });
+
+it.each([
+  { phrase: "morning at 08:00 for 3 days", time: "08:00", days: 3 },
+  { phrase: "evening at 20:05 for 2 days", time: "20:05", days: 2 }
+])("retains the complete dose and its own finite clock after Immediate: $phrase", ({ phrase, time, days }) => {
+  const parsed = parseSig("Take 1 tablet now, then have 2 tablets every " + phrase + ".");
+  const r6 = structuredClone(parsed.fhirNext);
+  const from = "2027-01-04T00:00:00Z";
+  const query = { from, orderedAt: from, limit: 8, timeZone: "UTC", durationValue: 5, durationUnit: FhirPeriodUnit.Day };
+  for (const input of [structuredClone(parsed.meta.canonical.course!), structuredClone(parsed.fhir),
+    r6, structuredClone(toFhirR5Dosages(r6))]) {
+    const expected: [string,number][] = [[from.replace("Z","+00:00"), 1]];
+    for (let day = 4; day < 4 + days; day++) expected.push(["2027-01-0"+day+"T"+time+":00+00:00",2]);
+    expect(nextDueDosesDetailed(input, query).map(dose =>
+      [dose.time, dose.administration.amounts?.[0].quantity.value])).toEqual(expected);
+    expect(calculateTotalUnits({ ...query, dosage: input })).toMatchObject({ totalUnits: 1 + 2 * days, unit: "tab" });
+  }
+});

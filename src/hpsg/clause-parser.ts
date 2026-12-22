@@ -27888,6 +27888,75 @@ function selectedImmediateMeasurement(context: HpsgClauseContext, starts: Lexica
       result.consumedTokenIndices.length === time.span.end - at && selectedDirectiveClosure(result).closed) return result;
 }
 
+/** A registered amount-capable Activity can own its complete dose and
+ * cadence without being a Method. Its explicit clock and course remain on
+ * the same original member; an Object, preparatory operand, or guard does not
+ * qualify merely because it occurs after the same marker. */
+function measuredActivityAfterImmediate(context: HpsgClauseContext, starts: LexicalBoundaries,
+  immediate: HpsgSign, marker: HpsgSign, end: number): HpsgSign | undefined {
+  const head = sole(starts[marker.span.end], sign => {
+    const action = sign.synsem.valence.instructionActions?.[0];
+    const mean = action && frameActionDefinition(action, context.options);
+    return sign.type === "instruction-sign" && !sign.synsem.head.method &&
+      !sign.synsem.head.dose && !sign.synsem.head.schedule && !sign.synsem.valence.prn &&
+      !sign.synsem.valence.instructionCondition && !sign.synsem.cont.guard &&
+      sign.synsem.valence.instructionActions?.length === 1 &&
+      action?.predicate.semanticClass === "activity" && action.force === AdviceForce.Sequence &&
+      !action.polarity && !action.modality && action.args[0]?.role === AdviceArgumentRole.Amount &&
+      action.args[0].span?.start === context.tokens[sign.span.end]?.sourceStart &&
+      !!mean?.procedural && !!mean.definesDose && !!mean.acceptsAmount && mean.argumentParser === "object-duration";
+  });
+  const action = head?.synsem.valence.instructionActions?.[0];
+  if (!head || !action) return;
+  const amount = sole(starts[head.span.end], sign => {
+    const dose = sign.synsem.head.dose;
+    return sign.type === "dose-sign" && !!dose?.unit && dose.value !== undefined && !dose.range &&
+      !dose.comparator && dose.actionBinding?.argument === action.args[0];
+  });
+  if (!amount) return;
+  const cadence = sole(starts[amount.span.end], sign => {
+    const schedule = sign.synsem.head.schedule, event = sign.synsem.cont.eventSelections?.[0];
+    return sign.type === "event-complement-phrase" && !!schedule?.period && !!schedule.periodUnit &&
+      !schedule.timeOfDay && !schedule.duration && !schedule.frequencyMax && !event?.owner &&
+      event?.timing?.arguments.length === 1 && event.timing.arguments[0].role === AdviceArgumentRole.Time;
+  });
+  if (!cadence) return;
+  const clock = sole(starts[cadence.span.end], sign => sign.type === "schedule-sign" &&
+    sign.synsem.head.schedule?.timeOfDay?.length === 1 && !sign.synsem.head.schedule.duration &&
+    !sign.synsem.head.schedule.frequency && !sign.synsem.head.schedule.clockWindow);
+  const bound = clock && sole(starts[clock.span.end], sign => sign.type === "schedule-sign" &&
+    sign.span.end === end && !!sign.synsem.head.schedule?.duration && !!sign.synsem.head.schedule.durationUnit &&
+    !sign.synsem.head.schedule.timeOfDay && !sign.synsem.head.schedule.when);
+  if (!clock || !bound) return;
+  const u = (a: HpsgSign, b: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, a, b);
+  const p = (a: HpsgSign, b: HpsgSign) => registeredNativeDaughter(UTTERANCE_RULE, context, a, b);
+  const local = u(head, amount);
+  const marked = local && p(marker, local);
+  const initial = marked && p(immediate, marked);
+  const clockCourse = u(clock, bound);
+  const timing = clockCourse && u(cadence, clockCourse);
+  const root = initial && timing && p(initial, timing);
+  const body = root?.synsem.cont.utterance;
+  if (!root || root.span.end !== end || root.consumedTokenIndices.length !== end || root.warnings?.length ||
+      !body || body.members.length !== 2 || body.pending || body.links.length !== 1 ||
+      body.links[0].kind !== "sequence") return;
+  const left = body.members[0].synsem, right = body.members[1].synsem;
+  const owner = right.valence.instructionActions?.[0], schedule = right.head.schedule;
+  // If unification retained a distinct event as well as the explicit Clock,
+  // these are not yet one proven position. Do not promote an extra dose.
+  if (left.head.dose !== immediate.synsem.head.dose ||
+      !equalStructuredValues(left.head.schedule, immediate.synsem.head.schedule) ||
+      right.valence.instructionActions?.length !== 1 || !owner || owner.polarity || owner.modality ||
+      !selectedActionDescendsFrom(owner, action) || right.head.dose?.actionBinding?.argument !== action.args[0] ||
+      !schedule || schedule.when?.length ||
+      schedule.period !== cadence.synsem.head.schedule!.period ||
+      schedule.periodUnit !== cadence.synsem.head.schedule!.periodUnit ||
+      schedule.duration !== bound.synsem.head.schedule!.duration ||
+      schedule.durationUnit !== bound.synsem.head.schedule!.durationUnit ||
+      !equalStructuredValues(schedule.timeOfDay, clock.synsem.head.schedule!.timeOfDay)) return;
+  return root;
+}
+
 /** Only a proved independent interval separates two measured operands.
  * Use the original source-ordered Then production without making the
  * directive's own Time a scheduling position in either neighbor. */
@@ -27897,6 +27966,8 @@ function closedMixedDirectiveSequence(context: HpsgClauseContext, starts: Lexica
   const end = last?.span.start ?? limit;
   const cuts = explicitPhaseLinks(context, starts, end);
   const immediate = cuts.length === 1 ? selectedImmediateMeasurement(context, starts, 0, cuts[0].span.start) : undefined;
+  const measuredActivity = immediate && measuredActivityAfterImmediate(context, starts, immediate, cuts[0], end);
+  if (measuredActivity) return last ? registeredNativeDaughter(UTTERANCE_RULE, context, measuredActivity, last) : measuredActivity;
   let start = 0;
   const operands: (HpsgSign | undefined)[] = [], directives: HpsgSign[] = [];
   for (let i = 0; i <= cuts.length; i++) {
