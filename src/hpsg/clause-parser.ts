@@ -90,7 +90,7 @@ import { selectClauseDurationValence, elapsedComplement, ownedUnmeasuredRuntime,
 import { eventTimingExpressionAt } from "../event-timing-expression";
 import { HpsgGrammar, lexicalSign, HpsgLexicalRule, HpsgNativePhraseRule, HpsgDaughterJoin, HpsgDaughterRelation, HpsgSign, HpsgSynsem, HpsgInstructionManner, HpsgTemporalValence, ProhibitionSlot } from "./signature";
 import { combineSignFeatureStructures, signFeatureStructure, synsemFeatureStructure } from "./feature-structure";
-import { measuredPendingWindow, independentActionPayload, retainsPreposedAdministrationClock, durationProcedure, procedureRecurrence, selectsProcedureSiteArgument, independentNominalDirective, independentProcedureNominal, nativeMarkerSource, leadingIndependentActionSource, unificationDaughterPorts, qualifiesDaypartEvent, procedureOwnsScopedHead, selectedAdviceCadenceSource, combineSigns, selectedGovernedMaterialPair, detachedProcedureActivity, incompatibleProcedureSites, generalConstructionDaughter, selectedDirectiveClosure, fixedCoordinationSource, measuredIndicationRelation, selectedCourseEndResult } from "./unification";
+import { measuredPendingWindow, independentActionPayload, retainsPreposedAdministrationClock, durationProcedure, procedureRecurrence, selectsProcedureSiteArgument, independentNominalDirective, independentProcedureNominal, nativeMarkerSource, leadingIndependentActionSource, unificationDaughterPorts, qualifiesDaypartEvent, procedureOwnsScopedHead, selectedAdviceCadenceSource, combineSigns, selectedGovernedMaterialPair, detachedProcedureActivity, incompatibleProcedureSites, generalConstructionDaughter, selectedDirectiveClosure, selectedSignedNominalCalendar, selectedNegativeNecessityCalendar, fixedCoordinationSource, measuredIndicationRelation, selectedCourseEndResult } from "./unification";
 import { selectHpsgConstruction, constructionDaughterJoin, generalEventOperandClosed } from "./constructions";
 import {
   compactIntervalRule,
@@ -15786,7 +15786,7 @@ function groundedSentenceRegion(
   adjustment?: LocalAdjustmentGround,
   positionChoice?: LocalPositionChoiceWitness,
   observeTime?: (time: LocalTimeWitness) => void,
-  complete?: { sign?: HpsgSign; disconnectedMaterial?: ReadonlySet<HpsgSign>; boundHold?: WithholdingTargetSource; boundClockHold?: ReadonlySet<WithholdingTargetSource>; resolvedTime?: TextRange; independentTime?: TextRange; resolvedWeekdays?: TextRange; resolvedPhase?: HpsgSign; receives?: ReturnType<typeof selectedLocalConnectives>; alternative?: LocalAlternativeReceipt; publish?(sign: HpsgSign): void; attachedAdvice?(sign: HpsgSign): void }
+  complete?: { sign?: HpsgSign; disconnectedMaterial?: ReadonlySet<HpsgSign>; localNominalReference?: AdviceFrame; boundHold?: WithholdingTargetSource; boundClockHold?: ReadonlySet<WithholdingTargetSource>; resolvedTime?: TextRange; independentTime?: TextRange; resolvedWeekdays?: TextRange; resolvedPhase?: HpsgSign; receives?: ReturnType<typeof selectedLocalConnectives>; alternative?: LocalAlternativeReceipt; publish?(sign: HpsgSign): void; attachedAdvice?(sign: HpsgSign): void }
 ): boolean {
   const { tokens } = context;
   if (start >= end) return false;
@@ -16065,13 +16065,14 @@ function groundedSentenceRegion(
         (hasLocalReference && localDay && localDayConjunction || witnessedLocal && selectedDays && ownDays &&
           timing?.sourceRanges?.length === 1 && selectedDays.start <= ownDays.start && selectedDays.end === ownDays.end);
       const reference = head.method?.doseReference;
-      // A reference with its exact Object already selected by this closed
-      // signed Action is internal, not a separate cross-sentence dependency.
+      // A reference selected by this exact, already closed original Action
+      // is internal. Its bare lexical Method is not a cross-sentence owner.
+      const referenceOwner = signedAction ?? complete?.localNominalReference;
       let containedReference = false;
-      if (reference && signedAction && !reference.frame.polarity && !reference.frame.modality &&
-          reference.frame.span.start > signedAction.span.start && reference.frame.span.end <= signedAction.span.end &&
-          equalStructuredValues(signedAction.predicate, reference.frame.predicate))
-        for (const argument of signedAction.args) {
+      if (reference && referenceOwner && !reference.frame.polarity && !reference.frame.modality &&
+          reference.frame.span.start > referenceOwner.span.start && reference.frame.span.end <= referenceOwner.span.end &&
+          equalStructuredValues(referenceOwner.predicate, reference.frame.predicate))
+        for (const argument of referenceOwner.args) {
           if (!equalStructuredValues(argument, reference.argument)) continue;
           containedReference = true;
           break;
@@ -17595,6 +17596,96 @@ function localStandingWindow(context: HpsgClauseContext, starts: LexicalBoundari
     if (selection && !receive(warning, selection, calendar, true)) return;
   }
   return proof;
+}
+
+/** A selected medication noun keeps its actually authored Calendar,
+ * while negative necessity remains an undosed advisory Action. The
+ * distinct original outer operations, not their similar words, select
+ * the measured predecessor and determine the resulting scope. */
+function contextualNominalCalendar(context: HpsgClauseContext, starts: LexicalBoundaries,
+  start: number, end: number, verifyBoundary = false): HpsgSign | undefined {
+  const method = sole(starts[start], sign => sign.type === "method-sign");
+  const owner = method?.synsem.valence.instructionActions?.[0];
+  if (!method || !owner || owner.polarity || owner.modality) return;
+  const nominal = selectedMeasure(starts, start, owner);
+  if (!nominal) return;
+  let measured: HpsgSign | undefined, proof: HpsgSign | undefined;
+  for (let at = nominal.span.end; at + 1 < end; at++) {
+    const mark = sole(starts[at], sign => sign.type === "connector-sign" &&
+      implicitSequenceDelimiter(sign) && !!sign.synsem.cont.coordinationMarker?.implicit);
+    if (!mark) continue;
+    for (const { sign: opening } of starts[mark.span.end] ?? []) {
+      if (!opening || opening.span.end > end) continue;
+      const head = opening.synsem.valence.instructionActions?.[0];
+      const calendar = selectedSignedNominalCalendar(opening);
+      const advisory = !calendar && opening.span.end === end && !!selectedNegativeNecessityCalendar(opening);
+      if (!head || !calendar && !advisory) continue;
+      // The chart remains responsible for ordinary competing amounts. A
+      // closed local join is needed only after its signed original exists.
+      measured ??= witnessedSentenceAmount(context, method, nominal, selectedActionOrigin(owner), false);
+      const binding = measured?.synsem.head.dose?.actionBinding;
+      if (!measured || !binding) return;
+      if (at < measured.span.end) continue;
+      const prior = completeLocalSchedule(context, starts, measured, at);
+      if (!prior?.synsem.head.schedule || prior.synsem.head.dose?.actionBinding?.argument !== binding.argument ||
+          prior.synsem.cont.clinicalAdjunct || prior.synsem.valence.prn) continue;
+      const days = calendar && governedWeekdayOperand(context, starts, opening.span.end, end, UNIFY_ADJACENT);
+      const weekdays = days?.synsem.head.schedule?.dayOfWeek;
+      if (calendar && !weekdays?.length) continue;
+      const local = days ? registeredNativeDaughter(UNIFY_ADJACENT, context, opening, days) : opening;
+      if (!local || local.span.end !== end) continue;
+      const marked = registeredNativeDaughter(advisory ? UNIFY_ADJACENT : MARKED_ADJUNCT_RULE, context, mark, local);
+      const result = marked && registeredNativeDaughter(advisory ? UNIFY_ADJACENT : UTTERANCE_RULE, context, prior, marked);
+      if (!result || result.span.start !== start || result.span.end !== end ||
+          result.consumedTokenIndices.length !== end - start) continue;
+      const group = result.synsem.cont.utterance;
+      if (group && (group.pending || group.members.length !== 1 || group.links.length)) continue;
+      const row = group?.members[0].synsem ?? result.synsem;
+      const adjunct = row.cont.clinicalAdjunct, actual = row.valence.instructionActions;
+      if (row.head.dose?.actionBinding?.argument !== binding.argument ||
+          !row.head.schedule ||
+          !equalStructuredValues(advisory ? row.head.schedule :
+            { ...row.head.schedule, dayOfWeek: prior.synsem.head.schedule.dayOfWeek }, prior.synsem.head.schedule) ||
+          !actual?.some(action => selectedActionDescendsFrom(action, head) && action.modality === head.modality &&
+            action.polarity === head.polarity) ||
+          (advisory ? !!adjunct?.withholding || !!adjunct?.conditionTarget || !!adjunct?.excludedWeekdays?.length :
+            !equalStructuredValues(adjunct?.excludedWeekdays, weekdays))) continue;
+      if (verifyBoundary && !groundedSentenceRegion(context, starts, start, end, true, true, true, true,
+          undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+          { sign: result, receives: selectedLocalConnectives(result), localNominalReference: head,
+            boundHold: calendar ? opening.synsem.valence.instructionWithholding![0] : undefined })) continue;
+      if (proof && !equalSynsemMeaning(proof.synsem, result.synsem)) return;
+      if (!proof || proof.score < result.score) proof = result;
+    }
+  }
+  return proof;
+}
+
+/** Each authored independent sentence must already close through its
+ * own non-withholding or genuinely signed original operation. */
+function groundedContextualNominalCalendars(context: HpsgClauseContext, starts: LexicalBoundaries,
+  terminal: HpsgSign | undefined): HpsgSign | undefined {
+  const cuts = authoredSentenceDelimiters(context, starts, false, true);
+  if (!cuts?.length) return;
+  const groups: HpsgSign[] = [];
+  let start = 0;
+  for (let i = 0; i <= cuts.length; i++) {
+    const edge = cuts[i];
+    const end = edge?.span.start ?? terminal?.span.start ?? context.limit;
+    const local = contextualNominalCalendar(context, starts, start, end, true);
+    if (!local) return;
+    groups.push(local);
+    if (!edge) break;
+    start = edge.span.end;
+  }
+  const root = joinIndependentOperands(groups.slice(), (left, i, right) => {
+    const marked = registeredNativeDaughter(UTTERANCE_RULE, context, cuts[i - 1], right);
+    return marked && registeredNativeDaughter(UTTERANCE_RULE, context, left, marked);
+  });
+  const result = root && terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, root, terminal) : root;
+  if (result?.span.start === 0 && result.span.end === context.limit &&
+      result.consumedTokenIndices.length === context.limit &&
+      retainsGroundedPrograms(result, groups, cuts, true, terminal)) return result;
 }
 
 /** A mark is internal only after the actual standing and Clock/Day
@@ -24074,6 +24165,13 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (application) return application;
       const localOffset = groundedProcedureOffsetChoice(context, starts);
       if (localOffset) return localOffset;
+      const terminal = sole(starts[context.limit - 1], sign => terminalDelimiter(sign) && sign.span.end === context.limit &&
+        isSentenceBoundaryChar(context.state.input, sign.tokens[0].sourceStart));
+      const related = groundedContextualNominalCalendars(context, starts, terminal);
+      if (related) return related;
+      const contextual = contextualNominalCalendar(context, starts, 0, terminal?.span.start ?? context.limit);
+      const contextualRoot = contextual && (terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, contextual, terminal) : contextual);
+      if (contextualRoot) offer(contextualRoot);
       const product = composeGroundedSentences(context, starts) ?? groundedMeasuredAlternatives(context, starts) ??
         (context.clinicalCache.explicitPhaseSequence ? groundedProcedureProducts(context, starts) : undefined);
       if (product) return product;

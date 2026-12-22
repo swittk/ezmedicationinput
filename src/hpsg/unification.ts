@@ -1,6 +1,6 @@
 import type { HpsgSiteCoordinationWording } from "./signature";
 import {
-  preserveSelectedActionOrigin, selectedActionOrigin, selectedActionPredecessor
+  preserveSelectedActionOrigin, selectedActionOrigin, selectedActionPredecessor, selectedActionDescendsFrom
 } from "../action-origin";
 import {
   clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS
@@ -10714,10 +10714,56 @@ export function commandRole(daughter: HpsgConditionInput | NativeUnificationSour
   return !before && explicitWarningList(daughter) ? BoundaryRole.WarningList : BoundaryRole.Command;
 }
 
+/** The selected medication reference and its own authored weekday are
+ * common to negative necessity and an actual signed withholding. */
+function medicationCalendarArguments(action: AdviceFrame | undefined) {
+  if (action?.args.length !== 2) return;
+  const [object, day] = action.args;
+  if (object.role !== AdviceArgumentRole.Object || object.conceptId !== "medication-dose" ||
+      object.quantity || object.relation || !object.span ||
+      day.role !== AdviceArgumentRole.Time || !day.span || day.quantity || day.coding ||
+      (day.relation !== AdviceRelation.On && day.relation !== AdviceRelation.In) ||
+      day.span.end !== action.span.end || object.span.end > day.span.start ||
+      !isWeekdayTimeArgument(day)) return;
+  return { object, day };
+}
+
+/** The complete negative-necessity Action carries no withholding receipt.
+ * Preserve the same non-executable role at scalar read and actual assembly. */
+export function selectedNegativeNecessityCalendar(sign: HpsgSign): AdviceFrame | undefined {
+  const action = unheadedAdviceAction(sign.synsem);
+  if (sign.type !== "instruction-sign" || !action || action.polarity !== AdvicePolarity.Negate ||
+      action.modality !== AdviceModality.Need || sign.synsem.head.schedule ||
+      sign.synsem.valence.instructionWithholding?.length ||
+      !medicationCalendarArguments(action) || !selectedDirectiveClosure(sign).closed) return;
+  return action;
+}
+
+/** A complete signed medication noun still owes its own original
+ * Calendar. Negative necessity has no such withholding source. A bare
+ * noun without measurement must not nominate another product or Amount. */
+export function selectedSignedNominalCalendar(sign: HpsgConditionInput): AdviceArgument | undefined {
+  const { instructionActions: actions, instructionWithholding: holds } = sign.synsem.valence;
+  const slot = sign.selectedScheduleDaughters?.length === 1 ? sign.selectedScheduleDaughters[0] : undefined;
+  if (sign.type !== "instruction-sign" || actions?.length !== 1 || holds?.length !== 1 ||
+      slot?.role !== "administration-schedule" || slot.span.start !== sign.span.end) return;
+  const action = actions[0], hold = holds[0], selected = medicationCalendarArguments(action);
+  const end = conditionInputToken(sign.tokens, sign.tokens.length - 1)?.sourceEnd;
+  if (action.force !== AdviceForce.Warning || action.polarity !== AdvicePolarity.Negate ||
+      action.modality && action.modality !== AdviceModality.Must ||
+      !selected || hold.requiresNegation || hold.adviceOnly || hold.calendarAdviceOnly ||
+      Object.keys(hold.target).length ||
+      !selectedActionDescendsFrom(hold.frame, action) || hold.frame.args[0] !== selected.object ||
+      selected.object.span!.end !== end ||
+      selected.day.span!.start < slot.sourceRange.start || selected.day.span!.end !== slot.sourceRange.end) return;
+  return selected.day;
+}
+
 /** A local Object with a pending calendar argument still needs its weekday
  * before the hold can become an independent command. The schedule relation
  * and the grammar must agree on that boundary. */
 export function selectsHoldCalendar(sign: HpsgConditionInput): boolean {
+  if (selectedSignedNominalCalendar(sign)) return true;
   const { instructionActions: actions, instructionWithholding: holds } = sign.synsem.valence;
   if (actions?.length !== 1 || holds?.length !== 1) return false;
   const action = actions[0], hold = holds[0], target = hold.target, amount = target.dose;

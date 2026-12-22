@@ -41,7 +41,7 @@ import { selectedBareMethodTime, matchesBareMethodTime, directPreparationNominal
 
 
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction, selectedOpaqueActionEnd, selectedSignedActionContinuations } from "./action-directives";
-import { avoidanceObject, nominalRepeatTarget, unmeasuredCleansingCadenceOwner, administrationMeasure, localAdministrationMeasureDelimiter, unboundAdministrationFlow, groundedProcedureSite, elapsedSiteProcedure, independentNominalDirective, standaloneProcedureCount, procedureDurationRange, procedureRecurrence, selectedActionElapsedComplement, selectedIndexedProcedureDuration, signedEventTime, governedCalendarArguments, measuredPendingWindow, incompleteWithholdingWindow, selectsHoldCalendar, commandRole, BoundaryRole, selectedMaterialCadenceOwner, durationProcedure, selectedDirectiveClosure, unheadedAdviceAction, scopedModalAdvice, permissiveSafetyAdvice, selectedAdviceCadenceSource, localUnboundAdviceCadence, mergeCoordinationMarker, type NativeUnificationSource } from "./unification";
+import { avoidanceObject, nominalRepeatTarget, unmeasuredCleansingCadenceOwner, administrationMeasure, localAdministrationMeasureDelimiter, unboundAdministrationFlow, groundedProcedureSite, elapsedSiteProcedure, independentNominalDirective, standaloneProcedureCount, procedureDurationRange, procedureRecurrence, selectedActionElapsedComplement, selectedIndexedProcedureDuration, signedEventTime, governedCalendarArguments, measuredPendingWindow, incompleteWithholdingWindow, selectsHoldCalendar, selectedSignedNominalCalendar, selectedNegativeNecessityCalendar, commandRole, BoundaryRole, selectedMaterialCadenceOwner, durationProcedure, selectedDirectiveClosure, unheadedAdviceAction, scopedModalAdvice, permissiveSafetyAdvice, selectedAdviceCadenceSource, localUnboundAdviceCadence, mergeCoordinationMarker, type NativeUnificationSource } from "./unification";
 import { resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { argumentEventTiming, frameActionDefinition, terminalDirectionalClock } from "../instruction-graph-ownership";
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
@@ -5454,6 +5454,12 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
   const bare = sign.type === "instruction-sign" && action.args.length === 1 &&
     !hold.adviceOnly && hold.frame.predicate.semanticClass === "withhold-administration" &&
     !Object.keys(hold.target).length;
+  const signedCalendar = selectedSignedNominalCalendar(sign);
+  if (signedCalendar && selectedActionOrigin(directives[0].frame) === selectedActionOrigin(action)) {
+    const open = scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
+      cont.clauseKind, 1, owned, true, sign.tokens.length, false, undefined, signedCalendar.span!.end, "target", true);
+    return calendarState(open, "targeted");
+  }
   const typedCalendar = selectsHoldCalendar(sign);
   const compoundCalendar = typedCalendar && !!dose && (!!hold.target.timeOfDay?.length || !!hold.target.clockLimit || !!hold.target.clockWindow);
   const time = action.args[bare ? 0 : typedCalendar ? action.args.length - 1 : 1];
@@ -5704,7 +5710,9 @@ export function completeExplicitProhibition(sign: HpsgSign): number | undefined 
 /** A surfaced Point can select this signed Action; it has no executable
  * schedule and does not manufacture a withholding dose or a PRN receiver. */
 export function signedClockArgumentOwner(sign: HpsgSign, scalar?: ScalarUnificationConstraint): ScalarUnificationConstraint | undefined {
-  if (sign.synsem.head.method || sign.synsem.head.route) return;
+  // A negative necessity is advice, not a recipient for a new prohibition's Time.
+  if (sign.synsem.head.method || sign.synsem.head.route ||
+      selectedNegativeNecessityCalendar(sign)) return;
   const owned = completeExplicitProhibition(sign);
   if (owned === undefined) return;
   return clockSourceRole(scalar ?? scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
