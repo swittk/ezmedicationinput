@@ -619,16 +619,14 @@ export function eventNominalCandidates(context: HpsgClauseContext, start: number
       if (modified && end === adjective) continue;
       if (!opaqueNominalWord(context, end)) break;
       if (directSite && end >= registeredActivity!.end) break;
-      // An unresolved nominal is a lexical fallback. An exact registered or
-      // already typed nominal at this span supplies its own reading.
-      // The open complement cannot stop inside an attested phase.
-      // A registered shorter nominal already has its own daughter above.
-      if (end + 1 < phaseEnd || result.some(nominal => nominal.end === end + 1)) continue;
-      // A complete accompaniment or executable Event already ends here.
-      // Its opaque fallback cannot absorb the next recurrence's count.
-      // Longer registered nouns are independent and were added above.
-      if (end > start && (priorRelation === AdviceRelation.With || priorRelation === AdviceRelation.Without ||
-          namedTimes?.has(end)) && completeNominalCadence(context, end)) break;
+      const nominated = end + 1 < phaseEnd || result.some(nominal => nominal.end === end + 1);
+      // A complete independent cadence cannot donate its count to an
+      // opaque nominal, including when that nominal starts a conjunct.
+      // Registered nouns already keep their distinct original readings.
+      if ((end === start || !nominated && (priorRelation === AdviceRelation.With ||
+          priorRelation === AdviceRelation.Without || namedTimes?.has(end))) &&
+          completeNominalCadence(context, end)) break;
+      if (nominated) continue;
       result.push({ start, end: end + 1, kind: "opaque", lead, specificity: 0 });
     }
   }

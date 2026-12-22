@@ -3372,6 +3372,11 @@ function withPendingSiteHead(value: ScalarUnificationConstraint, origin: AdviceF
   return { ...value, pendingSiteHead: origin, ...(pendingSiteTime ? { pendingSiteTime } : {}), key: value.key + suffix, countFreeKey: value.countFreeKey + suffix };
 }
 
+export function ownedCadenceCourseOperand(value: ScalarUnificationConstraint): boolean {
+  return value.type === "clause-sign" && value.members === 0 && value.procedureCadence === "operand" &&
+    value.localCalendarSlots === LocalProcedureCalendar.Course;
+}
+
 /** Only the current Utterance receiver sees the marked schedule as an
  * adjunct. It retains the original mother type and never becomes a bare
  * Schedule daughter for another UNIFY operation. */
@@ -3379,13 +3384,22 @@ export function markedScheduleObservation(sign: HpsgSign, context?: HpsgClauseCo
   const c = sign.construction;
   if (sign.type !== "utterance-adjunct-phrase" || c?.kind !== "head-marker" || c.operation !== "scope" ||
       c.headSide !== "right" || c.leftType !== "connector-sign" ||
-      c.rightType !== "schedule-sign" && c.rightType !== "event-complement-phrase" || sign.warnings?.length ||
+      c.rightType !== "schedule-sign" && c.rightType !== "event-complement-phrase" && c.rightType !== "clause-sign" || sign.warnings?.length ||
       sign.selectedScheduleDaughters?.length || sign.consumedTokenIndices.length !== sign.tokens.length ||
       sign.span.end - sign.span.start !== sign.tokens.length) return;
   const { head, valence, cont } = sign.synsem, schedule = head.schedule;
   if (!schedule || !onlyProcedureFields(head, ["schedule"]) || !onlyProcedureFields(valence, ["temporal"]) ||
       !onlyProcedureFields(cont, ["clauseKind", "eventSyntax", "eventSelections"]) ||
-      schedule.attachmentClass === "procedure" || schedule.sourceRanges?.length !== 1) return;
+      schedule.attachmentClass === "procedure") return;
+  if (c.rightType === "clause-sign") {
+    const duration = procedureDurationRange(sign.synsem);
+    const recurrence = duration && procedureRecurrence(sign.synsem, duration);
+    if (!duration || !recurrence || recurrence.start !== sign.tokens[1]?.sourceStart ||
+        duration.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
+        !onlyProcedureFields(cont, ["clauseKind"])) return;
+    return readScalarConstraint(sign, false, context, true);
+  }
+  if (schedule.sourceRanges?.length !== 1) return;
   const range = schedule.sourceRanges[0];
   if (range.start < sign.tokens[0].sourceEnd || range.end !== sign.tokens[sign.tokens.length - 1].sourceEnd) return;
   const time = valence.temporal;

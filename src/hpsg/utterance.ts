@@ -25,7 +25,7 @@ import type { ProcedureAtomConstraint, ProcedureMethodConstraint } from "./proce
 import { completedProcedureScope, type ProcedureSequenceConstraint, type ProcedureSequenceMarkerConstraint } from "./procedure-sequence-domains";
 import type { IndependentActionSource, NativeUnificationSource } from "./unification";
 import { orderedRightOperands } from "./selected-operands";
-import { closedSignedSequencePair, ownsOpenMeasuredAmount, ownsPriorAmountComplement, closedAuthoredAdministrationAdjunct, detachedInstructionSource, isDetachedInstructionRole, type DetachedInstructionRole, ownsAdministrationNote, boundProcedureAdvice, mannerBeforeSelectedSite, inheritsLocalProcedureScope, independentScopeOperand, timedFollowUp, procedureSequenceHead, hasSelectedQualifiedProduct, markedScheduleObservation, RepeatFields, guardedSequenceAdvice, directCourseResultRange, closedLiteralActionObject, closedInstructionEvent, closedProcedureActionObservation, selectedProcedureStep, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, measuredFollowUpAction, materialActivityAnchor, selectedMaterialActivityAnchor, siteRepeatChoiceObservation, measuredPreparationRecipient, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, type PreparedUnificationInput, scalarActivityTime, scalarAuthoredEventTime, scalarAuthoredEvent, scalarScopeConstraint, localScalarActionBinding, ownsPredicateNumericOperand, selectedWithholdingFollowUpGroup, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, localCalendarExclusion } from "./guarded-directive-domains";
+import { closedSignedSequencePair, ownsOpenMeasuredAmount, ownsPriorAmountComplement, closedAuthoredAdministrationAdjunct, detachedInstructionSource, isDetachedInstructionRole, type DetachedInstructionRole, ownsAdministrationNote, boundProcedureAdvice, mannerBeforeSelectedSite, inheritsLocalProcedureScope, independentScopeOperand, timedFollowUp, procedureSequenceHead, hasSelectedQualifiedProduct, markedScheduleObservation, RepeatFields, guardedSequenceAdvice, directCourseResultRange, closedLiteralActionObject, closedInstructionEvent, closedProcedureActionObservation, selectedProcedureStep, closedSelectedProcedureSite, independentActionConstraint, ownedCadenceCourseOperand, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, measuredFollowUpAction, materialActivityAnchor, selectedMaterialActivityAnchor, siteRepeatChoiceObservation, measuredPreparationRecipient, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, type PreparedUnificationInput, scalarActivityTime, scalarAuthoredEventTime, scalarAuthoredEvent, scalarScopeConstraint, localScalarActionBinding, ownsPredicateNumericOperand, selectedWithholdingFollowUpGroup, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, localCalendarExclusion } from "./guarded-directive-domains";
 import { JoinedVector, SourceCursor, sourceLast, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } from "./evidence-history";
@@ -3193,6 +3193,7 @@ export function markedAdjunctRule(
     // The signed scope producer requires an actual intrinsic predicate
     // without a PRN reading. Only a complete lexical inventory proves it
     // absent. An unavailable row leaves the original receiver open.
+    let signedPorts = true;
     const predicates = context.clinicalCache.conditionLookahead;
     if (predicates && predicates.size >= context.limit) {
       let absent = true;
@@ -3216,16 +3217,24 @@ export function markedAdjunctRule(
             signedOrLocal = true;
             break;
           }
-        if (!signedOrLocal) return;
+        if (!signedOrLocal) {
+          if (!context.clinicalCache.interiorDelimiter) return;
+          signedPorts = false;
+        }
       }
     }
     const query = utteranceCurrentQuery(independentActions, utteranceProduction, context);
     return { ...query, project(producer, active, input, start, end) {
       const body = input as UtteranceCurrentConstraint;
-      if (producer === utteranceProduction && body.stage === "terminal-directive-observation" && body.frontedSignedScope)
+      if (signedPorts && producer === utteranceProduction && body.stage === "terminal-directive-observation" && body.frontedSignedScope)
         return query.project(producer, active, body, start, end);
       if (body.stage !== "scalar-source") return undefined;
       const source = body.source;
+      // The unifier has already completed the one recurrence and Course.
+      // Expose that original operand to the ordinary marked adjunct.
+      if (producer === independentActions && source.key === active.key && source.kind === "scalar-unification" &&
+          ownedCadenceCourseOperand(source)) return active;
+      if (!signedPorts) return undefined;
       const guarded = source.kind === "guarded-scalar" && (source.directiveScope || source.independentAdvice ||
         source.followUp && source.members === 1 && localAdjunctStarts.get(context)?.has(start));
       // The adjunct rule still selects the actual closed step and its marker.
@@ -32620,6 +32629,24 @@ function refineSelectedMeasuredBody(context: HpsgClauseContext,
   return { stage: "scalar-source", source, receiving, memberRead: { fields: scalarProcedureFields(source, 0) } };
 }
 
+/** The original marked Schedule changes the slots of the one selected
+ * member, not its identity. Keep the same scalar receiver for the next
+ * ordinary directive instead of projecting the temporal adjunct alone. */
+function localMeasuredScheduleReceipt(context: HpsgClauseContext,
+  producer: HpsgRestrictedProduction<HpsgClauseContext>, active: HpsgActiveConstraint | undefined,
+  left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint,
+  start: number, split: number, end: number): UtteranceScalarSourceCurrent | undefined {
+  if (!isConstructedUtterance(active) || left.stage !== "scalar-source" || right.stage !== "scalar-source" ||
+      right.source.type !== "utterance-adjunct-phrase") return;
+  const state = active as UtteranceConstraint, read = right.receiving;
+  if (state.pending || state.members !== 1 || read?.kind !== "scalar-modifier" ||
+      read.dimensions !== (ScalarModifierDimension.Cadence | ScalarModifierDimension.Course) ||
+      !read.selectedCadenceRange || !read.selectedCourseRange) return;
+  return refineSelectedMeasuredBody(context, producer, {
+    start, body: scalarSourceQuery(left.source, "memberRead" in left ? left.memberRead.fields : left.memberFields, left.receiving)
+  }, right, split, end);
+}
+
 function pendingSourceQuery(
   body: UtterancePendingQuery["body"], marker: UtteranceSequenceQuery, memberStart: number
 ): UtterancePendingQuery {
@@ -36185,6 +36212,8 @@ export function utteranceCurrentQuery(
         if (boundedRepeat !== undefined) return boundedRepeat || undefined;
         const limited = closedPostposedLimit(context, active, left, right, split, end);
         if (limited) return limited;
+        const completedSchedule = localMeasuredScheduleReceipt(context, independentActions, active, left, right, start, split, end);
+        if (completedSchedule) return scalarSourceQuery(completedSchedule.source, completedSchedule.memberRead.fields, completedSchedule.receiving);
         if (isConstructedUtterance(active)) {
           const state = active as UtteranceConstraint;
           if (right.stage === "detached-course" && !right.memberCount && state.attachedCourse &&
@@ -36506,6 +36535,8 @@ export function utteranceCurrentQuery(
         if (boundedRepeat !== undefined) return boundedRepeat || undefined;
         const limited = closedPostposedLimit(context, active, left, right, split, end);
         if (limited) return limited;
+        const completedSchedule = localMeasuredScheduleReceipt(context, independentActions, active, left, right, start, split, end);
+        if (completedSchedule) return completedSchedule;
         if (openCadenceBeforeWarning(active, left, right)) return undefined;
         const calendarScope = selectedCalendarScopeObservation(active);
         if (calendarScope) return calendarScope;
