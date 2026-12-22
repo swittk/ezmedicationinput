@@ -2121,6 +2121,40 @@ export function composeRelativeInterval(
   return { actions: result };
 }
 
+/** The Event and its following reminder are separate original daughters of one
+ * measured Action. A provisional lexical Time which borrowed the reminder's
+ * final extent cannot supersede either; a registered whole nominal still can. */
+export function selectPositionBesideReminder(value: HpsgSynsem, reminder: HpsgSynsem, context: HpsgUnificationContext): HpsgSynsem {
+  const slot = reminder.head.schedule, actions = value.valence.instructionActions;
+  const gap = slot?.sourceRanges?.[0], row = reminder.valence.instructions?.[0];
+  if (slot?.timingReference !== "previous" || !gap || slot.sourceRanges?.length !== 1 ||
+      reminder.valence.instructions?.length !== 1 || !row?.coding || !context.sourceText ||
+      row.text !== context.sourceText(gap.start, gap.end) || actions?.length !== 1) return value;
+  const action = actions[0], binding = value.head.dose?.actionBinding;
+  if (action.polarity || action.modality || !binding || binding.preparation || !value.head.method ||
+      !selectedActionOwnsMethod(action, value.head.method) || !selectedActionDescendsFrom(action, binding.administration ?? binding.frame)) return value;
+  for (const event of value.cont.eventSelections ?? []) {
+    const timing = event.timing, typed = timing?.arguments[0];
+    if (event.kind !== "complement" || event.representation !== "schedule" || !event.owner ||
+        !selectedActionDescendsFrom(action, event.owner) || event.daughters.length !== 1 ||
+        !typed?.span || timing?.arguments.length !== 1 || typed.role !== AdviceArgumentRole.Time || !typed.normalized ||
+        typed.span.end !== event.source.end || event.source.end > gap.start ||
+        context.sourceText(event.source.end, gap.start).trim() ||
+        !value.head.schedule?.when || !equalStructuredValues(value.head.schedule.when, timing.schedule.when)) continue;
+    for (let i = 0; i < action.args.length; i++) {
+      const provisional = action.args[i];
+      if (provisional.role !== typed.role || provisional.normalized !== typed.normalized ||
+          provisional.relation !== typed.relation || provisional.span?.start !== typed.span.start ||
+          provisional.span.end !== gap.end || provisional.text !== context.sourceText(typed.span.start, gap.end) ||
+          Object.keys(provisional).some(k => k !== "role" && k !== "text" && k !== "span" && k !== "relation" && k !== "normalized")) continue;
+      const args = action.args.slice(); args[i] = typed;
+      const frame = refineSelectedAction(context, action, { args });
+      return publishSelectedActionOccurrences(value, value.head.method, [frame]);
+    }
+  }
+  return value;
+}
+
 /** Called only by the selected repeated-event refinement construction. */
 export function selectRefiningActionTime(
   actions: AdviceFrame[], frame: AdviceFrame, events: readonly HpsgEventSelection[]

@@ -91,7 +91,7 @@ import {
   HpsgSynsem
 } from "./signature";
 import { combineSignFeatureStructures, deferSelectedSynsem } from "./feature-structure";
-import { selectedLexicalActionDefinition, selectedMaterialEvent, procedureWithoutSelectedDose, refineSelectedAction, selectedCalendarArgument, selectedDoseObjectEnd, retainsExplicitProcedureNominalRoute } from "./action-binding";
+import { selectPositionBesideReminder, selectedLexicalActionDefinition, selectedMaterialEvent, procedureWithoutSelectedDose, refineSelectedAction, selectedCalendarArgument, selectedDoseObjectEnd, retainsExplicitProcedureNominalRoute } from "./action-binding";
 import { selectHpsgConstruction, selectNativeActionConstruction, selectSchema } from "./constructions";
 import type { IndependentActionConstraint, MarkedIndependentActionConstraint, PreparedTransferConstraint, ProcedureEventInputConstraint, ScalarUnificationConstraint, ScopePredicateConstraint, GuardedScalarConstraint } from "./guarded-directive-domains";
 import { eventOffsetQuantityAt, licensesTrailingEventOffset, qualifiesDaypartEvent } from "./event-lexicon";
@@ -8949,6 +8949,8 @@ export function unifySynsem(
     result = bindPrnRepeatCadence(left, right, result);
   if (right.valence.temporal?.independentCadence && left.valence.instructionConditionAntecedents?.length && left.head.dose)
     result = closeMeasuredPredicateCadence(result, left, right, context);
+  if (right.head.schedule?.timingReference === "previous" && left.head.dose)
+    result = selectPositionBesideReminder(result, right, context);
   return completeSelectedAdministrationNominal(result, context.sourceText);
 }
 

@@ -19035,9 +19035,14 @@ function measuredPositionReminder(context: HpsgClauseContext, starts: LexicalBou
   const owner = head?.synsem.valence.instructionActions?.[0];
   const quantity = head && owner && sole(starts[head.span.end], s => {
     const binding = s.synsem.head.dose?.actionBinding;
-    return s.type === "dose-sign" && !!binding && !binding.preparation && !binding.administration &&
-      binding.frame === owner && binding.argument.role === AdviceArgumentRole.Amount && !!binding.argument.quantity?.unit &&
-      binding.argument.span?.start === s.tokens[0].sourceStart && binding.argument.span.end === s.tokens[s.tokens.length - 1].sourceEnd;
+    if (!binding || binding.preparation || binding.administration || binding.frame !== owner ||
+        binding.argument.role !== AdviceArgumentRole.Amount || !binding.argument.quantity?.unit) return false;
+    // The registered measured nominal retains both its written noun and this
+    // very Amount. It is not an invitation to skip words before the quantity.
+    const nominal = binding.nominal && selectedMeasuredAmountNominal(s);
+    return !!nominal && nominal.headEnd === head.synsem.head.method?.sourceRange?.end ||
+      s.type === "dose-sign" && binding.argument.span?.start === s.tokens[0].sourceStart &&
+        binding.argument.span.end === s.tokens[s.tokens.length - 1].sourceEnd;
   });
   const binding = quantity?.synsem.head.dose?.actionBinding;
   if (!head || !owner || owner.polarity || owner.modality || !quantity || !binding || binding.preparation ||
@@ -19050,6 +19055,25 @@ function measuredPositionReminder(context: HpsgClauseContext, starts: LexicalBou
       owner.args.indexOf(row!.argument) >= 0 && row!.argument.span?.end === s.tokens[s.tokens.length - 1].sourceEnd;
   });
   if (manner) body = registeredNativeDaughter(UNIFY_ADJACENT, context, body, manner);
+  else {
+    const companion = sole(starts[body.span.end], s => {
+      const found = directUnownedEventDaughter(s), material = found?.daughter.nominal.argument;
+      if (found?.event.representation !== "instruction" || found.daughter.relation !== AdviceRelation.With ||
+          found.daughter.nominal.kind !== "substance" || !material?.span || !material.coding) return false;
+      return owner.args.some(a => a.role === AdviceArgumentRole.Substance && a.relation === AdviceRelation.With &&
+        a.span?.start === material.span!.start && a.span.end === material.span!.end &&
+        a.coding?.code === material.coding!.code && a.coding?.system === material.coding!.system &&
+        equalStructuredValues(a.quantity, material.quantity));
+    });
+    if (companion) {
+      const withSubstance = registeredNativeDaughter(UNIFY_ADJACENT, context, body, companion);
+      const event = withSubstance?.synsem.cont.eventSelections?.[0], original = companion.synsem.cont.eventSelections?.[0];
+      if (!event || !original || event.source !== original.source || event.daughters !== original.daughters ||
+          !event.owner || selectedActionOrigin(event.owner) !== selectedActionOrigin(owner) ||
+          withSubstance!.synsem.head.dose?.actionBinding?.argument !== binding.argument) return;
+      body = withSubstance;
+    }
+  }
   if (!body) return;
   const refAt = (at: number) => sole(starts[at], s =>
     s.type === "schedule-sign" && s.span.end <= end && s.synsem.head.schedule?.timingReference === "previous" &&
@@ -19065,6 +19089,10 @@ function measuredPositionReminder(context: HpsgClauseContext, starts: LexicalBou
   const range = reference?.synsem.head.schedule?.sourceRanges?.[0];
   if (!position || !reference || !range || range.end !== owner.span.end ||
       range.start !== reference.tokens[0].sourceStart || range.end !== reference.tokens[reference.tokens.length - 1].sourceEnd) return;
+  // An independently coded whole Time owns this source; its lexical interior
+  // is not a second position plus a repeatable reminder to this Method.
+  if (owner.args.some(a => a.role === AdviceArgumentRole.Time && a.span && a.span.start < range.start &&
+      range.end <= a.span.end && (a.coding || a.conceptId || a.authoredPhrase || a.sourceId || a.sourceExtensions?.length))) return;
   const positioned = registeredNativeDaughter(UNIFY_ADJACENT, context, body, position);
   const before = positioned?.synsem.head.schedule, supplied = position.synsem.head.schedule!;
   if (!positioned || !before || !equalStructuredValues(supplied.when, before.when) ||
