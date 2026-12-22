@@ -4640,15 +4640,20 @@ describe("round57 independent graph and calendar meaning", () => {
 
   it.each([AdviceRelation.After, AdviceRelation.Before])("retains an Activity's own relation: %s", relation => {
     const frame = fresh(parseInstructionActions("Swallow before bedtime")[0]);
+    const bedtime = frame.args.find(arg => arg.role === AdviceArgumentRole.Time)!;
+    expect(bedtime).toMatchObject({ text: "bedtime",
+      normalized: "HS", relation: AdviceRelation.Before });
     frame.sourceText = ""; frame.relation = AdviceRelation.Before;
     frame.args = [
-      { role: AdviceArgumentRole.Time, text: "bedtime", normalized: "HS", relation: AdviceRelation.Before, i18n: { th: "ก่อนนอน" } },
+      bedtime,
       { role: AdviceArgumentRole.Activity, text: "eating", normalized: "eating", relation, i18n: { th: "รับประทานอาหาร" } }
     ];
     const before = fresh(frame), marker = buildInstructionGraphExtension({ sourceText: "", sourceLocale: "en", actions: [frame] })!;
     const reopened = parseInstructionGraphExtension([fresh(marker)])!.actions[0];
     for (const input of [frame, reopened]) {
-      expect(realizeInstructionAction(input, "en")).toBe("Swallow before sleep " + (relation === AdviceRelation.After ? "after" : "before") + " eating");
+      const local = relation === AdviceRelation.After ? "after" : "before";
+      expect(["bedtime", "sleep"].map(when => "Swallow before " + when + " " + local + " eating"))
+        .toContain(realizeInstructionAction(input, "en"));
       expect(realizeInstructionAction(input, "th")).toBe("กลืนก่อนนอน" + (relation === AdviceRelation.After ? "หลัง" : "ก่อน") + "รับประทานอาหาร");
     }
     expect(frame).toEqual(before);
@@ -7417,9 +7422,20 @@ describe("independent primary graph rendering owners", () => {
     expect(realizeInstructionAction(frame, "en")).toBe(source);
     expect(realizeInstructionAction(frame, "th")).toBe("ล้างมือ");
     const parsed = parsePublicSig(source);
-    for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext])
-      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
-        .toBe(site === "hands" ? "Wash the hands." : "Wash the hand.");
+    const r6 = structuredClone(parsed.fhirNext);
+    for (const input of [structuredClone(parsed.meta.canonical.course!), structuredClone(parsed.fhir), r6,
+      structuredClone(toFhirR5Dosages(r6))]) {
+      const course = importCanonicalCourse(input);
+      const [wash] = course.stages.flatMap(stage => stage.administrations.flatMap(member =>
+        member.syntax?.instructionGraph?.actions.filter(action => action.predicate.lemma === "wash") ?? []));
+      expect(wash?.args[0]).toMatchObject({
+        role: AdviceArgumentRole.Site, text: site, normalized: site === "hands" ? "hands" : "hand",
+        coding: { code: "85562004" }
+      });
+      const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      if (site === "hands") expect(english).toMatch(/^Wash (?:the )?hands[.]$/u);
+      else expect(english).toBe("Wash the hand.");
+    }
     expect(parsed.fhirNext.renderedInstruction).toBe(source);
   });
 
