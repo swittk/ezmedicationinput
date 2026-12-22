@@ -13771,6 +13771,17 @@ function coordinatedRecipientDomain(
   } else if (second.head.method) return undefined;
   const candidates = owner.args.filter(argument => {
     const span = argument.span;
+    // A registered Site can already be the selected locative argument. The
+    // headless second Amount and its own Site then finish the same marked
+    // recipient construction; no opaque Object needs to stand in for it.
+    if (paired && owner.args.length === 2 && argument.role === AdviceArgumentRole.Site && span && site.actionOwner &&
+        selectedActionOrigin(site.actionOwner) === selectedActionOrigin(owner) &&
+        argument.relation === site.locativeGovernor && argument.coding && site.coding &&
+        codingEquivalent(argument.coding, site.coding) && span.end === nominalSite.end &&
+        span.start <= nominalSite.start && span.start >= ownAmount.end &&
+        link.end <= amount.start && !lateral.actionOwner && !lateral.coordination && !site.coordination &&
+        !lateral.spatialRelation && !site.spatialRelation && !lateral.restrictions?.length && !site.restrictions?.length &&
+        disjointBodySiteSelections(site, lateral, "ellipsis")) return true;
     if ((argument.role !== AdviceArgumentRole.Object && argument.role !== AdviceArgumentRole.Theme) ||
         !span || argument.coding || argument.codings?.length || argument.conceptId || argument.components?.length ||
         argument.quantity || argument.relationAlternatives?.length ||
