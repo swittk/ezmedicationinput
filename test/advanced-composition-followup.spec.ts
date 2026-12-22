@@ -741,19 +741,26 @@ describe("bilingual clinical argument ownership", () => {
     "ฉีด 5 ยูนิต ใต้ผิวหนัง ที่หน้าท้องหรือต้นขา",
     "ฉีด 5 U ใต้ผิวหนัง ที่หน้าท้อง หรือ ต้นขา"
   ])("retains two anatomical alternatives without duplicating the injection: %s", (input) => {
-    const parsed = parseSig(input);
-    const clause = parsed.meta.canonical.clauses[0];
-    expect(clause.dose).toEqual({ value: 5, unit: "U" });
-    expect(clause.route?.code).toBe("34206005");
-    expect(clause.administrationTargetGroup).toMatchObject({
-      coordination: "disjunction",
-      targets: [
-        { coding: { code: "302553009" } },
-        { coding: { code: "68367000" } }
-      ]
-    });
-    expect(parsed.items).toHaveLength(1);
-    expect(parsed.fhir.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 5, unit: "U" });
+    const parsed = parseProductionSig(input);
+    const group = { coordination: "disjunction", targets: [
+      { coding: { code: "302553009" } }, { coding: { code: "68367000" } }
+    ] };
+    const r6 = structuredClone(parsed.fhirNext);
+    const from = "2027-01-04T00:00:00Z";
+    for (const wire of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), r6, toFhirR5Dosages(r6)]) {
+      const administrations = [];
+      for (const stage of importCanonicalCourse(wire).stages) {
+        for (const act of stage.administrations) if (act.amounts?.length) administrations.push(act);
+      }
+      expect(administrations).toHaveLength(1);
+      const [dose] = administrations;
+      expect(dose.amounts?.map(amount => amount.quantity)).toEqual([
+        expect.objectContaining({ value: 5, unit: "U" })
+      ]);
+      expect(dose.route?.coding?.map(coding => coding.code)).toContain("34206005");
+      expect(nextDueDoses(wire, { from, orderedAt: from, timeZone: "UTC", limit: 3 })).toEqual([]);
+      expect(dose.syntax?.administrationTargetGroup).toMatchObject(group);
+    }
   });
 
   it.each([
