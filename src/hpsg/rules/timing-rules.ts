@@ -2675,6 +2675,9 @@ function treatmentRelativePeriodHeaderAt(tokens: readonly Token[], start: number
         EVERY_INTERVAL_TOKENS.has(previous) || SCHEDULE_UNIT_SEPARATOR_TOKENS.has(previous) ||
         FREQUENCY_CONNECTOR_WORDS.has(previous) || TREATMENT_PERIOD_LEAD_TOKENS.has(previous)) return;
   }
+  // A registered start can govern the indexed period through ON, just as it
+  // governs a next-day onset. The inner ON alone would bound it to one day.
+  if (starts && NEXT_DAY_START_LEADS.has(text(governor)) && NEXT_DAY_PREPOSITIONS.has(text(cursor))) cursor++;
   if (fixedLexicalTreatmentPeriodArticles.indexOf(text(cursor)) >= 0) cursor++;
   let unit = mapIntervalUnit(text(cursor));
   let ordinalToken: Token | undefined;
@@ -2718,7 +2721,14 @@ function treatmentRelativePeriodHeaderAt(tokens: readonly Token[], start: number
   const selected = token && context && selectedActionValenceAt(context, token.sourceStart, token.sourceEnd);
   const action = selected?.definition && selected.frame.span.start === token?.sourceStart ? selected : undefined;
   const procedure = !onward && action && context && periodProcedureAt(context, at, action) ? { nominalEnd: tokenEnd, ordinal } : undefined;
-  const window = !onward && !starts && action && (action.attachmentClass === "administration" || action.definition?.administrationMethod);
+  // A headless measured administration has two distinct sources: the day
+  // index and its own explicit amount. Neither can already belong to an
+  // Action (including a withholding head's selected Time).
+  const measured = token && context && !selected && !starts && !onward && medicationAmountAt(context, at);
+  const measuredWindow = measured && measured.unit && context &&
+    !selectedActionValenceAt(context, first.sourceStart, tokens[tokenEnd - 1].sourceEnd);
+  const window = measuredWindow || !onward && !starts && action &&
+    (action.attachmentClass === "administration" || action.definition?.administrationMethod);
   const bounded = bound || !!procedure || !!window || indicated && !onward && position;
   const indicatedOnset = indicated && !bounded && (starts || !!onward);
   const onset = !!onward && !!action;
