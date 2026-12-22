@@ -3857,7 +3857,8 @@ function measuredOpening(context: HpsgClauseContext, starts: LexicalBoundaries) 
  * overt Site. The next step shares that Site. Their explicit sequence
  * and the separate measured Method beyond PRN rule out displacement
  * of the first Amount onto the destination or onto that Method. */
-function indicatedTransfer(context: HpsgClauseContext, starts: LexicalBoundaries, last: AdviceFrame) {
+function indicatedTransfer(context: HpsgClauseContext, starts: LexicalBoundaries, last: AdviceFrame,
+  local?: { cadence: HpsgSign; indication: HpsgSign; owner: AdviceFrame }) {
   const destinations = context.clinicalCache.preparationDestinations;
   if (destinations?.size !== 1) return;
   const [destination, amount] = destinations.entries().next().value!;
@@ -3868,12 +3869,16 @@ function indicatedTransfer(context: HpsgClauseContext, starts: LexicalBoundaries
       recipient.span.end >= last.span.start || !recipient.args[0].relation) return;
   const cut = edge.span;
   const preparation = selectedActionOrigin(amount.frame), application = selectedActionOrigin(recipient);
+  if (local && (application !== local.owner ||
+      recipient.span.end !== context.tokens[local.cadence.span.start - 1]?.sourceEnd ||
+      local.cadence.span.end !== local.indication.span.start)) return;
   let method = false, sequence = false;
   for (let i = 0; i < starts.length && context.tokens[i]?.sourceStart < last.span.start; i++) {
     for (const { sign } of starts[i] ?? []) {
       if (!sign) return;
       const { head, valence, cont, nonlocal } = sign.synsem;
-      if (head.dose && head.dose.actionBinding !== amount || head.schedule || valence.prn ||
+      if (head.dose && head.dose.actionBinding !== amount ||
+          head.schedule && sign !== local?.cadence || valence.prn && sign !== local?.indication ||
           valence.instructionCondition || valence.instructionReferences || valence.relativeInterval ||
           nonlocal?.scopeRequirements?.length || cont.coordinationMarker || cont.guard || cont.condition) return;
       if (head.method) {
@@ -6855,11 +6860,18 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   // independent measured restriction without an authored weekday OR.
   // Assemble the same local operands; the original signed Method still
   // selects the target from its own fully resolved right-hand program.
-  const authoredRestriction = !weekdays && !phase && !guarded && restriction?.covered && transfer &&
+  const previous = prefix?.prior, terminalProcedure = prefix?.final;
+  const previousNeed = !transfer && previous?.cadence && previous.indication && terminalProcedure &&
+    !terminalProcedure.cadence && !terminalProcedure.indication &&
+    completeCadence(previous.cadence, starts, true) && completeIndication(previous.indication)
+    ? { cadence: previous.cadence, indication: previous.indication, owner: previous.origin } : undefined;
+  const authoredRestriction = !weekdays && !phase && !guarded && restriction?.covered && (transfer || previousNeed) &&
     link && terminalDelimiter(link) && isSentenceBoundaryChar(context.state.input, link.tokens[0].sourceStart)
     ? sourceTerminalRestriction(context, starts, true) : undefined;
   const selectedRestriction = authoredRestriction?.target?.length && authoredRestriction.rule &&
     authoredRestriction.boundary && !authoredRestriction.guard ? authoredRestriction : undefined;
+  const localTransfer = transfer ?? (selectedRestriction && previousNeed && terminalProcedure
+    ? indicatedTransfer(context, starts, terminalProcedure.origin, previousNeed) : undefined);
   function joinIndependentWeekdayProgram(local: HpsgSign, delimiter: HpsgSign): HpsgSign | undefined {
     const right = selectedRestriction
       ? restrictedMeasuredProgram(context, starts, undefined, { start: delimiter.span.end, authored: selectedRestriction })
@@ -6907,7 +6919,7 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   // Compose it once with the ordinary productions. If either the
   // local proof or the joined root fails, keep the ordinary domains.
   function suppliedProcedure(): HpsgSign | undefined {
-    if (!nativeGrammar || !weekdays && !selectedRestriction || !prefix || !transfer || prefix.deferred?.size) return;
+    if (!nativeGrammar || !weekdays && !selectedRestriction || !prefix || !localTransfer || prefix.deferred?.size) return;
     const { selected, prior, final } = prefix;
     const unify = (left: HpsgSign, right: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, left, right);
     let preparation: HpsgSign | undefined, edge: HpsgSign | undefined;
@@ -6930,24 +6942,41 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
       s.synsem.cont.instructionRelationMarkers?.length === 1 &&
       s.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then &&
       !s.synsem.cont.instructionRelationMarkers[0].implicit);
-    if (!preparation || !edge || !transition || !final.cadence || !final.indication) return;
+    if (!preparation || !edge || !transition) return;
     const method = sole(starts[prior.start], s => !!s.synsem.head.method?.applicationVerb &&
       selectedActionOwnsMethod(prior.origin, s.synsem.head.method));
-    const site = method && sole(starts[method.span.end], s => s.span.end === prior.end && !!s.synsem.valence.site);
+    // The same application may have closed its own cadence and Need
+    // before Then. Select those exact daughters on that Method first;
+    // a following Rinse without a cadence cannot receive either.
+    const siteEnd = previousNeed?.cadence.span.start ?? prior.end;
+    const site = method && sole(starts[method.span.end], s => s.span.end === siteEnd && !!s.synsem.valence.site);
     const { cadence, indication } = final;
     const head = sole(starts[final.start], s => s.type === "instruction-sign" &&
-      s.span.end === cadence.span.start && s.synsem.valence.instructionActions?.length === 1 &&
+      s.span.end === (cadence?.span.start ?? final.end) && s.synsem.valence.instructionActions?.length === 1 &&
       selectedActionOrigin(s.synsem.valence.instructionActions[0]) === final.origin);
     if (!method || !site || !head) return;
-    const recipient = unify(method, site), timed = unify(head, cadence);
-    const indicated = timed && unify(timed, indication);
-    const marked = indicated && unify(transition, indicated);
+    const located = unify(method, site);
+    let recipient = located, body: HpsgSign | undefined;
+    if (previousNeed) {
+      const timed = located && unify(located, previousNeed.cadence);
+      recipient = timed && unify(timed, previousNeed.indication);
+      if (!recipient || recipient.synsem.valence.prn !== previousNeed.indication.synsem.valence.prn ||
+          !recipient.synsem.head.schedule || !selectedDirectiveClosure(recipient).closed ||
+          head.synsem.head.dose || head.synsem.head.schedule || head.synsem.valence.prn ||
+          !selectedDirectiveClosure(head).closed) return;
+      body = head;
+    } else {
+      if (!cadence || !indication) return;
+      const timed = unify(head, cadence);
+      body = timed && unify(timed, indication);
+    }
+    const marked = body && unify(transition, body);
     const pair = marked && recipient && unify(recipient, marked);
     const right = pair && registeredNativeDaughter(UTTERANCE_RULE, context, edge, pair);
     const whole = right && registeredNativeDaughter(UTTERANCE_RULE, context, preparation, right);
     return whole && !whole.warnings?.length && !whole.span.start && whole.span.end === end &&
       whole.consumedTokenIndices.length === end &&
-      transfer.provides(whole) && prefix.owns(whole) ? whole : undefined;
+      localTransfer.provides(whole) && prefix.owns(whole) ? whole : undefined;
   }
   let supplied = suppliedProcedure();
   const admitsMeasuredDaughters = (left: HpsgSign | NativeUnificationSource, right: HpsgSign | NativeUnificationSource): boolean => {
