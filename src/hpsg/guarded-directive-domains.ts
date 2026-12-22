@@ -16,7 +16,7 @@ import { LexKind } from "../lexer/token-types";
 import { ProhibitionSlot } from "./signature";
 import { initialConditionTarget, medicationLimit, conditionCanCloseMarker, plainScopeTarget } from "./condition-source";
 import { literalPortKey } from "./port-key";
-import { selectedQualifiedMaterialEnd, isSelectedAuthoredClockWindow, isSelectedProductPurpose, selectedActionOrigin } from "../action-origin";
+import { selectedQualifiedMaterialEnd, isSelectedAuthoredClockWindow, isSelectedProductPurpose, selectedActionOrigin, selectedActionDescendsFrom } from "../action-origin";
 import { isClockTimeArgument, isWeekdayTimeArgument, measuredParticipantRole, ownsProcedureDisplacement } from "../action-complements";
 import { plainClinicalNumberAt } from "./quantity-lexicon";
 import { exactSourceTokenIndex } from "./source-ranges";
@@ -39,7 +39,7 @@ import { procedureMethodInputConstraint, composeProcedureMethodConstraint, pendi
   type ProcedureMethodInputConstraint, type ProcedureAtomConstraint } from "./procedure-method-domains";
 import { independentActionTechnique, composeIndependentActionTechnique, type IndependentActionTechnique } from "./administration-technique";
 import { EventTiming, AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceArgument, type AdviceFrame, type BodySiteSpatialRelation, type FhirCoding, type ParseOptions, type RouteCode, type TextRange } from "../types";
-import { selectedBareMethodTime, matchesBareMethodTime, directPreparationNominal, directAvoidanceNominal, selectedBoundedAvoidanceNominal, selectedMaterialEvent, measuredWithAccompanimentDose, mealCounselAction, standaloneWarningArguments, closedProcedureTimeFrame, selectedLexicalActionDefinition, nominalContainsSelectedAmount, selectedActionDoseArgument, ownsProcedureIndication, selectedArgumentHeads, selectedMaterialAdvice, selectedLocatedMaterialProcedure, inheritedOrderedEvents, selectedActionOccurrences, selectedActionOwnsMethod, unannotatedCoordinatedArgument, lexicalMethodAmountOwner, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, selectsCompleteSite, typedMeasuredSiteArgument, type ExplicitProcedureNominalRoute } from "./action-binding";
+import { selectedBareMethodTime, matchesBareMethodTime, directPreparationNominal, directAvoidanceNominal, selectedBoundedAvoidanceNominal, selectedMaterialEvent, measuredWithAccompanimentDose, mealCounselAction, standaloneWarningArguments, closedProcedureTimeFrame, selectedLexicalActionDefinition, nominalContainsSelectedAmount, selectedActionDoseArgument, ownsProcedureIndication, selectedArgumentHeads, selectedMaterialAdvice, selectedLocatedMaterialProcedure, inheritedOrderedEvents, selectedActionOccurrences, selectedActionOwnsMethod, unannotatedCoordinatedArgument, lexicalMethodAmountOwner, selectedActionAttachment, selectedActionLocalDuration, selectedEventBindingClosed, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, selectsCompleteSite, typedMeasuredSiteArgument, type ExplicitProcedureNominalRoute } from "./action-binding";
 
 
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction, selectedOpaqueActionEnd, selectedSignedActionContinuations } from "./action-directives";
@@ -554,17 +554,34 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
     }
   }
   const closedTerminal = conflictingTerminal ? undefined : terminal;
-  const sourceOwners = new WeakMap<AdviceFrame, WeakMap<object, AdviceFrame | 0>>();
+  const sourceOwners = new WeakMap<AdviceFrame, WeakMap<object, AdviceFrame | 0 | false>>();
   const otherArguments = new WeakMap<AdviceFrame, Map<number, WeakMap<object, 1 | false>>>();
   const sourceFirstEvents = new WeakMap<object, NonNullable<HpsgSynsem["cont"]["eventSelections"]>[number]>();
   function selectedSourceOwner(sign: HpsgSign | NativeUnificationSource, owner: AdviceFrame): AdviceFrame | undefined {
     const meaning = nativeSourceMeaning(sign);
-    if (!("producing" in meaning))
-      return meaning.valence.instructionActions?.find(frame => selectedActionOrigin(frame) === owner);
+    if (!("producing" in meaning)) {
+      const frames = meaning.valence.instructionActions;
+      return frames && selectedActionOccurrences(frames).current(owner);
+    }
     let rows = sourceOwners.get(owner);
     if (!rows) sourceOwners.set(owner, rows = new WeakMap());
+    // Ask the same occurrence question as the concrete reading, without
+    // realizing the compact row. Two refinements of one authored head
+    // are different occurrences until the original operation selects one.
+    const merge = (a: AdviceFrame | 0 | false, b: AdviceFrame | 0 | false): AdviceFrame | 0 | false =>
+      a === owner || b === owner ? owner :
+        a === false || b === false ? false : !a ? b : !b || a === b ? a : false;
     return foldPhaseRow("procedure" in meaning ? meaning.procedure.actions : meaning.actions, rows,
-      (first, frame) => first || (selectedActionOrigin(frame) === owner ? frame : 0), (left, right) => left || right) || undefined;
+      (prior, frame) => selectedActionDescendsFrom(frame, owner) ? merge(prior ?? 0, frame) : prior ?? 0,
+      merge) || undefined;
+  }
+  function ownsSelectedEvent(owner: AdviceFrame, event: HpsgEventSelection): boolean {
+    const selected = event.owner;
+    return !!selected && selectedActionDescendsFrom(owner, selected) && selectedEventBindingClosed(selected, event);
+  }
+  function matchesSelectedEvent(owner: AdviceFrame, event: HpsgEventSelection,
+    extent: { low: number; high: number }): boolean {
+    return event.source.start === extent.low && event.source.end === extent.high && ownsSelectedEvent(owner, event);
   }
   function localDaughterClosed(sign: HpsgSign | NativeUnificationSource, port: Port,
     observe?: HpsgMotherAcceptance["observeLive"]): boolean {
@@ -656,7 +673,7 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
       i = stop;
     }
     if (!events.length) return;
-    const ownedSources = new WeakMap<object, WeakMap<object, 1 | false>>();
+    const ownedSources = new WeakMap<AdviceFrame, WeakMap<object, WeakMap<object, 1 | false>>>();
     return {
       events, exact,
       admits(start: number, end: number) {
@@ -666,23 +683,25 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
         return true;
       },
       owns(sign: HpsgSign | NativeUnificationSource): boolean {
+        const owner = selectedSourceOwner(sign, port.origin);
+        if (!owner) return false;
         const meaning = nativeSourceMeaning(sign);
         if ("producing" in meaning) {
           const selectedEvents = "procedure" in meaning ? meaning.procedure.events : meaning.events;
           if (!selectedEvents) return false;
+          let requirements = ownedSources.get(owner);
+          if (!requirements) ownedSources.set(owner, requirements = new WeakMap());
           for (const event of events) {
-            let rows = ownedSources.get(event);
-            if (!rows) ownedSources.set(event, rows = new WeakMap());
-            if (foldPhaseRow(selectedEvents, rows, (_row, selected) => selected.owner &&
-                selectedActionOrigin(selected.owner) === port.origin &&
-                selected.source.start === event.low && selected.source.end === event.high ? false : 1, (left, right) => left === false || right === false ? false : 1) !== false)
+            let rows = requirements.get(event);
+            if (!rows) requirements.set(event, rows = new WeakMap());
+            if (foldPhaseRow(selectedEvents, rows, (_row, selected) => matchesSelectedEvent(owner, selected, event)
+              ? false : 1, (left, right) => left === false || right === false ? false : 1) !== false)
               return false;
           }
           return true;
         }
         const selected = meaning.cont.eventSelections;
-        return events.every(x => selected?.some(e => e.owner && selectedActionOrigin(e.owner) === port.origin &&
-          e.source.start === x.low && e.source.end === x.high));
+        return events.every(x => selected?.some(e => matchesSelectedEvent(owner, e, x)));
       }
     };
   }
@@ -749,23 +768,24 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
         const { valence, cont } = root.synsem;
         const actions = valence.instructionActions, links = valence.instructionCoordinations, events = cont.eventSelections;
         if (actions?.length !== members.length || links?.length !== members.length - 1 || !events) return false;
+        const occurrences = selectedActionOccurrences(actions);
         let position = 0;
         for (let i = 0; i < members.length; i++) {
           const { port, boundary } = members[i];
-          if (selectedActionOrigin(actions[i]) !== port.origin) return false;
+          const action = actions[i];
+          if (occurrences.current(port.origin) !== action) return false;
           for (const range of locals[i].events) {
             const event = events[position++];
-            if (!event?.owner || event.daughters.length !== 1 ||
-                event.daughters[0].nominal.actionSynsem !== range.argument || selectedActionOrigin(event.owner) !== port.origin ||
-                event.source.start !== range.low || event.source.end !== range.high) return false;
+            if (!event || event.daughters.length !== 1 || event.daughters[0].nominal.actionSynsem !== range.argument ||
+                !matchesSelectedEvent(action, event, range)) return false;
           }
           if (!i) continue;
           const link = links[i - 1];
           if (link.implicit || link.coordination !== "conjunction" ||
               link.sourceRange.start !== tokens[boundary].sourceStart ||
               link.sourceRange.end !== tokens[port.start - 1].sourceEnd ||
-              selectedActionOrigin(link.left) !== members[i - 1].port.origin ||
-              selectedActionOrigin(link.right) !== port.origin) return false;
+              occurrences.current(link.left) !== actions[i - 1] ||
+              occurrences.current(link.right) !== action) return false;
         }
         return position === events.length;
       }
@@ -839,11 +859,11 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
       const members = v.instructionActions, guards = v.instructionConditionAntecedents;
       if (!members || members.length < 2 || firstGuard &&
           !guards?.some(g => matchesGuardExtent(g, firstGuard))) return false;
-      const a = members.find(f => selectedActionOrigin(f) === left.origin);
-      const b = members.find(f => selectedActionOrigin(f) === successor.origin);
+      const occurrences = selectedActionOccurrences(members);
+      const a = occurrences.current(left.origin), b = occurrences.current(successor.origin);
       if (!a || !b || a.span.end > leftHigh || b.span.start < rightLow ||
-          !c.eventSelections?.some(e => e.owner && selectedActionOrigin(e.owner) === left.origin && e.source.end <= leftHigh) ||
-          !measuredPort && !c.eventSelections.some(e => e.owner && selectedActionOrigin(e.owner) === successor.origin && e.source.start >= rightLow))
+          !c.eventSelections?.some(e => e.source.end <= leftHigh && ownsSelectedEvent(a, e)) ||
+          !measuredPort && !c.eventSelections.some(e => e.source.start >= rightLow && ownsSelectedEvent(b, e)))
         return false;
       if (closedTerminal && !c.instructionRelations?.some(edge => !edge.implicit && edge.kind === AdviceRelation.Then &&
           edge.sourceRange.start === closedTerminal.range.start && edge.sourceRange.end === closedTerminal.range.end &&
@@ -859,17 +879,17 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
               selectedActionOrigin(f) === left.origin))) return false;
       }
       if (firstGuard && rightGuard && (!guards?.some(g => matchesGuardExtent(g, firstGuard) &&
-          g.frames.some(f => selectedActionOrigin(f) === left.origin) &&
-          !g.frames.some(f => selectedActionOrigin(f) === successor.origin)) ||
+          g.frames.some(f => occurrences.current(f) === a) &&
+          !g.frames.some(f => occurrences.current(f) === b)) ||
           !measuredPort && !guards?.some(g => matchesGuardExtent(g, rightGuard!) &&
-          g.frames.some(f => selectedActionOrigin(f) === successor.origin) &&
-          !g.frames.some(f => selectedActionOrigin(f) === left.origin)))) return false;
+          g.frames.some(f => occurrences.current(f) === b) &&
+          !g.frames.some(f => occurrences.current(f) === a)))) return false;
       if (!firstGuard && seam !== seamEnd && !coordination && !c.instructionRelations?.some(edge => edge.kind === AdviceRelation.Then &&
-          edge.from.action && edge.to.action && selectedActionOrigin(edge.from.action) === left.origin &&
-          selectedActionOrigin(edge.to.action) === successor.origin)) return false;
+          edge.from.action && edge.to.action && occurrences.current(edge.from.action) === a &&
+          occurrences.current(edge.to.action) === b)) return false;
       if (coordination && !v.instructionCoordinations?.some(edge => !edge.implicit &&
           edge.coordination === coordination && edge.sourceRange.start === tokens[seam].sourceStart &&
-          selectedActionOrigin(edge.left) === left.origin && selectedActionOrigin(edge.right) === successor.origin)) return false;
+          occurrences.current(edge.left) === a && occurrences.current(edge.right) === b)) return false;
       return true;
     },
     compareRoots(candidate: HpsgSign, incumbent: HpsgSign): number {
