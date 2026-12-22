@@ -9811,15 +9811,15 @@ function conditionalTargetDaughter(
       ...(boundWithholdingActions ? { boundWithholdingActions } : {}) } : value;
   };
   type Rows = HpsgSynsem["valence"]["instructions"];
-  const selectedRows = (rows: Rows, closed?: ReadonlySet<AdviceFrame[]>): Rows => {
+  const selectedRows = (rows: Rows, unretainedJointFrames?: ReadonlySet<AdviceFrame[]>): Rows => {
     if (!rows) return undefined;
     const retained: NonNullable<Rows> = [];
     for (const row of rows) {
       if (!row.frames) { retained.push(row); continue; }
-      // scopedInstruction uses the condition's exact frame list to publish
-      // its joint row. Once its last supporting instruction leaves, only
-      // the retained Actions and their own condition still apply here.
-      if (closed?.has(row.frames) && !row.coding && !row.i18n) continue;
+      // A joint source row expresses the entire original guarded target.
+      // Its text cannot follow a proper subset of the selected Actions.
+      // Independent typed rows and the retained condition survive separately.
+      if (unretainedJointFrames?.has(row.frames) && !row.coding && !row.i18n) continue;
       const frames = boundFrames(row.frames, true)!;
       if (!frames.length) continue;
       retained.push(frames.length === row.frames.length &&
@@ -9827,7 +9827,7 @@ function conditionalTargetDaughter(
     }
     return retained.length ? retained : undefined;
   };
-  let unsupported: Set<AdviceFrame[]> | undefined;
+  let unretainedJointFrames: Set<AdviceFrame[]> | undefined;
   const scopedAdministrations: HpsgSynsem["cont"]["scopedAdministrations"] =
     adjunct.cont.scopedAdministrations ? [] : undefined;
   if (scopedAdministrations) for (const value of adjunct.cont.scopedAdministrations!) {
@@ -9835,11 +9835,12 @@ function conditionalTargetDaughter(
     if (!condition) continue;
     const instructions = condition.frames.length === value.condition.frames.length
       ? value.instructions : selectedRows(value.instructions);
-    if (!condition.safety && value.instructions?.length && !instructions)
-      (unsupported ??= new Set()).add(value.condition.frames);
+    if (condition.frames.length < value.condition.frames.length ||
+        !condition.safety && value.instructions?.length && !instructions)
+      (unretainedJointFrames ??= new Set()).add(value.condition.frames);
     scopedAdministrations.push(condition === value.condition ? value : { ...value, condition, instructions });
   }
-  const instructions = selectedRows(adjunct.valence.instructions, unsupported);
+  const instructions = selectedRows(adjunct.valence.instructions, unretainedJointFrames);
   const instructionCoordinations = adjunct.valence.instructionCoordinations?.filter(edge =>
     selectAdviceFrame(edge.left) && selectAdviceFrame(edge.right));
   const instructionConditionAntecedents:
