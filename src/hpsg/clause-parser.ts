@@ -9,7 +9,7 @@ import { datedAndWeekdayClocks, lexicalCompanionTime, selectedOccurrenceBoundRan
 import { selectedMaterialNominal } from "./nominal-coordination";
 import { associativeArgumentFrontiers, closedArgumentConstituents, closedEventCoordination, witnessedPositionArgument,
   witnessedSiteArgument, witnessedSelectedEventArgument, selectedSiteOperands } from "./associative-operand-domains";
-import { closedGovernedActivitySeries, closedIndependentProcedure, closedTimedCounselOperand, selectedElapsedCareSource, unmeasuredProcedureRecipient } from "./operand-closure";
+import { closedGovernedActivitySeries, closedIndependentProcedure, closedMedicationCompanionAdvice, closedTimedCounselOperand, selectedElapsedCareSource, unmeasuredProcedureRecipient } from "./operand-closure";
 import {
   selectedActionOrigin, selectedActionPredecessor, selectedActionDescendsFrom
 } from "../action-origin";
@@ -22841,7 +22841,7 @@ function groundedMeasuredCounselPrograms(context: HpsgClauseContext, starts: Lex
     }
     return selected;
   }
-  let kinds: Map<HpsgSign, "effect" | "timed"> | undefined;
+  let kinds: Map<HpsgSign, "effect" | "timed" | "companion"> | undefined;
   for (const row of starts) for (const { sign } of row ?? []) {
     if (!sign) continue;
     if (procedureSource(sign) && sign.span.end < limit) {
@@ -22852,6 +22852,9 @@ function groundedMeasuredCounselPrograms(context: HpsgClauseContext, starts: Lex
     }
     withholding ||= !!context.clinicalCache.explicitPhaseSequence && !!sign.synsem.valence.instructionWithholding?.length;
     if (closedTimedCounselOperand(sign)) { (kinds ??= new Map()).set(sign, "timed"); witnessed = true; continue; }
+    if (closedMedicationCompanionAdvice(sign, 0, context)) {
+      (kinds ??= new Map()).set(sign, "companion"); witnessed = true; continue;
+    }
     const effect = closedEffectCounselOperand(sign, context);
     if (effect) {
       (kinds ??= new Map()).set(sign, "effect");
@@ -22868,7 +22871,7 @@ function groundedMeasuredCounselPrograms(context: HpsgClauseContext, starts: Lex
   const exterior: HpsgSign[] = [];
   const sources = new Set<HpsgSign>();
   const pairs: { standing: HpsgSign; frame: AdviceFrame; marker: HpsgSign; advice: HpsgSign;
-    start: number; end: number; terminal?: HpsgSign; opening: "marked" | "lexical-effect" | "activity" | NonNullable<ReturnType<typeof selectedScopedEffect>>;
+    start: number; end: number; terminal?: HpsgSign; opening: "marked" | "companion" | "lexical-effect" | "activity" | NonNullable<ReturnType<typeof selectedScopedEffect>>;
     tails: { marker: HpsgSign; end: number }[] }[] = [];
   for (let start = 0, at = 0; start < limit;) {
     const internal = marks[at++];
@@ -22903,8 +22906,8 @@ function groundedMeasuredCounselPrograms(context: HpsgClauseContext, starts: Lex
     const terminal = boundary?.span.end === limit ? boundary : undefined;
     pairs.push({ standing, frame, marker: internal, advice, start,
       end: terminal && !tails.length ? limit : adviceEnd, terminal,
-      opening: scopedEffect ?? ordered ?? (kind === "effect" ? "lexical-effect" : kind === "activity" ? "activity" : "marked"), tails });
-    if (kind === "timed") sources.add(advice);
+      opening: scopedEffect ?? ordered ?? (kind === "effect" ? "lexical-effect" : kind === "activity" || kind === "companion" ? kind : "marked"), tails });
+    if (kind === "timed" || kind === "companion") sources.add(advice);
     if (!boundary || terminal) {
       if (at < marks.length) return;
       break;
@@ -22917,7 +22920,7 @@ function groundedMeasuredCounselPrograms(context: HpsgClauseContext, starts: Lex
   const groups: HpsgSign[] = [];
   for (const pair of pairs) {
     let actual: HpsgSign | undefined;
-    if (pair.opening === "activity" || typeof pair.opening === "object") {
+    if (pair.opening === "activity" || pair.opening === "companion" || typeof pair.opening === "object") {
       actual = attachSelectedCounsel(scoped, pair.standing, pair.marker, pair.advice);
       if (!actual) return;
       if (pair.terminal && !pair.tails.length)

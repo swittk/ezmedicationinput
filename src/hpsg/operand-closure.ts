@@ -1,12 +1,12 @@
 import { selectedQualifiedMaterialEnd, selectedActionOrigin } from "../action-origin";
-import { argumentContainsAmountOccurrence } from "../instruction-graph-ownership";
+import { argumentContainsAmountOccurrence, isMedicationAdministrationAdvice } from "../instruction-graph-ownership";
 import { resolveAdviceRelationSurface } from "../relation-terminology";
 import { normalizeTokenLower } from "./lexical-classes";
 import type { HpsgClauseContext } from "./rule-context";
 import { isCadenceArgument } from "../timing-coding";
 import { hasAdviceArgumentFacts } from "../advice";
 import { AdviceForce, AdviceArgumentRole, AdviceRelation, type AdviceFrame } from "../types";
-import { selectedActionAttachment, selectedLexicalActionDefinition, selectedActionOwnsMethod, hasOpenActionDose, ownsProcedureIndication, ownsProcedureSite, selectedRelativeClockChoice, selectedActionOccurrences, procedureWithoutSelectedDose } from "./action-binding";
+import { selectedActionAttachment, selectedLexicalActionDefinition, selectedActionOwnsMethod, hasOpenActionDose, ownsProcedureIndication, ownsProcedureSite, selectedRelativeClockChoice, selectedActionOccurrences, procedureWithoutSelectedDose, selectedMaterialEvent } from "./action-binding";
 import { hasOpenInstructionDirective } from "./action-directives";
 import { reviewOnlyTimedMedication, timedCounselObject } from "./action-scope";
 import { hasOpenInstructionRelation } from "./instruction-relations";
@@ -38,6 +38,28 @@ export function closedTimedCounselOperand(sign: HpsgSign): AdviceFrame | undefin
   const action = sign.synsem.valence.instructionActions?.[0];
   if (sign.type === "instruction-sign" && action && timedCounselObject(action, sign))
     return closedTimedObject(sign);
+}
+
+/** A product-less administration already selected its own With companion.
+ * The companion is counsel, not an unfilled medicinal Amount or a Time. */
+export function closedMedicationCompanionAdvice(sign: HpsgSign, offset: number,
+  context?: HpsgClauseContext): AdviceFrame | undefined {
+  const { head, valence, cont, nonlocal } = sign.synsem, actions = valence.instructionActions, rows = valence.instructions;
+  const action = actions?.length === 1 && actions[0];
+  if (!action || action.args.length !== 1 || action.polarity || action.modality || action.force !== AdviceForce.Sequence ||
+      head.dose || head.method || head.schedule || head.route || valence.prn || valence.site ||
+      valence.instructionCondition || valence.instructionConditionAntecedents?.length ||
+      valence.instructionReferences?.length || valence.instructionSupports?.length ||
+      cont.guard || cont.condition || cont.clinicalAdjunct || cont.utterance || nonlocal?.scopeRequirements?.length ||
+      action.span.start !== sign.tokens[offset]?.sourceStart || action.span.end !== sign.tokens[sign.tokens.length - 1]?.sourceEnd ||
+      sign.consumedTokenIndices.length !== sign.span.end - sign.span.start ||
+      !isMedicationAdministrationAdvice(action, context?.options) ||
+      !closedOperand(sign) || !selectedDirectiveClosure(sign).closed) return;
+  const event = cont.eventSelections?.length === 1 && selectedMaterialEvent(cont.eventSelections[0], action);
+  const independent = rows?.find(row =>
+    row.attachment === "independent" && row.frames?.length === 1 && row.frames[0] === action);
+  if (event && event.arguments?.[0] === action.args[0] && !action.args[0].quantity &&
+      independent && rows?.length === 2 && rows.indexOf(event.instruction!) >= 0) return action;
 }
 
 /** A finite amount-free follow-up retains its own typed product and Time.

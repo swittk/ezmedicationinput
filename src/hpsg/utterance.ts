@@ -1,7 +1,7 @@
 import { parseClockParts } from "../civil-clock";
 import { HPSG_TYPE_SYSTEM } from "./type-system";
 import { literalPortKey } from "./port-key";
-import { closedOperand as closed, closedIndependentProcedure, closedLocalSiteQualifier, selectedElapsedCareOwner, selectedElapsedCareSource, closedTimedCounselOperand, closedTimedReviewOnlyOperand, closedScope, closedScopeMarker, closedValence, closedWithholding } from "./operand-closure";
+import { closedOperand as closed, closedIndependentProcedure, closedLocalSiteQualifier, selectedElapsedCareOwner, selectedElapsedCareSource, closedTimedCounselOperand, closedMedicationCompanionAdvice, closedTimedReviewOnlyOperand, closedScope, closedScopeMarker, closedValence, closedWithholding } from "./operand-closure";
 import { retainSiteNominalWording } from "./argument-presentation";
 import {
   preserveSelectedActionOrigin, selectedActionDescendsFrom, selectedActionOrigin, selectedActionPredecessor
@@ -2642,7 +2642,8 @@ function closedRecipientAdvice(sign: HpsgSign, offset = 0, slot = AdjunctSlot.In
   // A leading delimiter is not part of the Action span or a new scope owner.
   if (slot === AdjunctSlot.Independent && !sign.synsem.head.dose &&
       (closedIndependentProcedure(sign, context, offset) ||
-        context && measuredCounselSources.get(context)?.has(sign) && closedTimedCounselOperand(sign))) return true;
+        context && measuredCounselSources.get(context)?.has(sign) &&
+        (closedTimedCounselOperand(sign) || closedMedicationCompanionAdvice(sign, offset, context)))) return true;
   const { head, valence, cont, nonlocal } = sign.synsem, actions = valence.instructionActions;
   if (actions?.length !== 1 || !onlyDefinedFields(head, []) ||
       !onlyDefinedFields(valence, ["instructionActions", "instructionDirectives", "instructions"]) ||
