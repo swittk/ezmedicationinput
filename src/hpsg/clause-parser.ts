@@ -8186,7 +8186,7 @@ function closedPreparedWorkflow(context: HpsgClauseContext, starts: LexicalBound
   selected.push(selectedActionOrigin(prep.frame));
   let end = preparation.span.end, group: HpsgSign | undefined, locus: HpsgSign | undefined;
   let prefixOwnsMarker = false;
-  let pair: { before: HpsgSign; bridge: HpsgSign; first: HpsgSign; count: number } | undefined;
+  let pair: { before: HpsgSign; bridge?: HpsgSign; first: HpsgSign; count: number } | undefined;
   while (end < supportStart) {
     const marker = soleSequenceLink(starts[end]) ?? sole(starts[end], implicitCoordinationDelimiter);
     if (marker?.span.end === supportStart && locus && group && action.args.length) {
@@ -8220,7 +8220,7 @@ function closedPreparedWorkflow(context: HpsgClauseContext, starts: LexicalBound
       sign.synsem.cont.coordinationMarker?.coordination === "conjunction" && !sign.synsem.cont.coordinationMarker.implicit);
     if (!mark) return;
     const sequence = mark.synsem.cont.instructionRelationMarkers?.[0];
-    if (leading && pair && pair.count === selected.length &&
+    if (pair && pair.count === selected.length &&
         (mark.synsem.cont.coordinationMarker?.coordination === "conjunction" || sequence && !sequence.implicit)) {
       // Close each local Site before linking the heads. A connector
       // inside a selected Site stays inside that operand.
@@ -8241,8 +8241,9 @@ function closedPreparedWorkflow(context: HpsgClauseContext, starts: LexicalBound
       const edge = last && alignedSequenceLink(starts, last.selected.span.end);
       if (last && edge?.span.end === supportStart &&
           (companions[0].manner || !sequence && action.args.length)) {
-        const prior = adjacent(adjacent(leading.body, leading.marker), preparation);
-        const prepared = adjacent(adjacent(prior, pair.before), pair.bridge);
+        const prior = leading ? adjacent(adjacent(leading.body, leading.marker), preparation) : prefix;
+        const initial = adjacent(prior, pair.before);
+        const prepared = pair.bridge ? adjacent(initial, pair.bridge) : initial;
         const procedure = joinIndependentOperands([pair.first, ...companions.map(c => c.selected)],
           (left, index, right) => adjacent(left, adjacent(connectors[index - 1], right)));
         const closed = adjacent(prepared, procedure);
@@ -8293,16 +8294,18 @@ function closedPreparedWorkflow(context: HpsgClauseContext, starts: LexicalBound
     const receiver = !!next.base.synsem.head.method?.applicationVerb && !!next.base.synsem.valence.site?.actionOwner;
     if (receiver && (!group || mark.synsem.cont.coordinationMarker?.coordination !== "conjunction")) return;
     if (!receiver && mark.synsem.cont.coordinationMarker) return;
-    if (leading && group && !receiver && sequence && !sequence.implicit && next.activity) {
-      const closed = adjacent(next.base, next.activity);
-      if (closed && !closed.synsem.head.method && !closed.synsem.head.dose &&
-          (!closed.synsem.head.schedule || closed.synsem.head.schedule.attachmentClass === "procedure"))
-        pair = { before: group, bridge: mark, first: closed, count: selected.length + 1 };
-    }
     const marked = prefixOwnsMarker ? next.base : adjacent(mark, next.base);
     const finished = next.activity ? adjacent(marked, next.activity) ?? (!prefixOwnsMarker
       ? adjacent(mark, adjacent(next.base, next.activity)) : undefined) : marked;
     if (!finished || finished.span.end <= end) return;
+    if (group && !receiver && sequence && next.activity) {
+      // An implicit delimiter marks the following procedure before its
+      // Activity attaches. An overt bridge belongs on the preceding group.
+      const closed = sequence.implicit ? finished : adjacent(next.base, next.activity);
+      if (closed && !closed.synsem.head.method && !closed.synsem.head.dose &&
+          (!closed.synsem.head.schedule || closed.synsem.head.schedule.attachmentClass === "procedure"))
+        pair = { before: group, bridge: sequence.implicit ? undefined : mark, first: closed, count: selected.length + 1 };
+    }
     selected.push(next.owner);
     if (next.activity) activities.set(next.owner, next.activity.synsem.cont.eventSelections![0].source);
     if (!open && selected.length === 2) {
@@ -8733,10 +8736,32 @@ function scheduledSupport(context: HpsgClauseContext, starts: LexicalBoundaries,
   // support can be saturated on its actual lexical edges. The interior
   // must have one closed projection per link and no external recipient.
   function supportedSequence() {
-    if (!run || !incoming || recipient || choice || peer || run.end !== seam ||
-        !link || !support || !selected || !prefix || indication || run.implicit) return;
     const a = (l: HpsgSign, r: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, l, r);
     const u = (l: HpsgSign, r: HpsgSign) => registeredNativeDaughter(UTTERANCE_RULE, context, l, r);
+    // With no intervening procedure the marked Application itself
+    // takes the transfer. Close its Site and PRN before adding Use.
+    if (initialTransfer && recipient && indication && !run && !cadence && selected && link && support) {
+      const marker = soleSequenceLink(starts[bound.end]);
+      if (!marker || marker.span.end !== target || !implicitSequenceDelimiter(marker)) return;
+      const patient = recipient, need = indication;
+      const method = sole(starts[target], sign => sign.type === "method-sign" && !!sign.synsem.head.method?.applicationVerb &&
+        selectedActionOwnsMethod(patient, sign.synsem.head.method));
+      if (!method) return;
+      const site = sole(starts[method.span.end], sign => sign.type === "site-sign" &&
+        sign.span.end === need.span.start && !!selectedApplicationNeed(patient, sign.synsem.valence.site, need.synsem.valence.prn));
+      const located = site && a(method, site);
+      const qualified = located && a(located, need);
+      const marked = qualified && u(marker, qualified);
+      const application = marked && u(selected, marked);
+      if (!application) return;
+      const tail = markedSupportTail(context, starts, link, support, frame, stop, final?.span.start ?? limit);
+      const joined = tail && u(application, tail);
+      const root = joined && final ? u(joined, final) : joined;
+      if (root && closedRoot(root, limit) && !root.warnings?.length && owns(root)) return [root];
+      return;
+    }
+    if (!run || !incoming || recipient || choice || peer || run.end !== seam ||
+        !link || !support || !selected || !prefix || indication || run.implicit) return;
     const initial = sole(starts[0], s => s.type === "instruction-sign" &&
       s.span.end === incoming.phrase.span.start && closedProcedure(context, s));
     const activity = initial && a(initial, incoming.phrase);

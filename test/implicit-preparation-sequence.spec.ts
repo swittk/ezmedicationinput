@@ -43,3 +43,34 @@ it.each(["apply to the wound as needed", "wash the face or hands after use"])(
     }
   }
 );
+
+it.each(["", "Shake bottle before use; "])("keeps both local activities across an implicit link after %s", lead => {
+  const source = lead + "Pour product 1-2 mL into the palm; mix with a small amount of water; " +
+    "rub to form foam; clean external intimate area; rinse with clean water after use and " +
+    "wash the hands and face after use; use in the morning in the evening. Do not douche the vagina";
+  const parsed = parseSig(source, { locale: "en" });
+  expect(parsed.warnings).toEqual([]);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+    JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+    const course = importCanonicalCourse(input);
+    const members = course.stages.flatMap(stage => stage.administrations);
+    expect(members).toHaveLength(1);
+    const graph = members[0].syntax!.instructionGraph!;
+    expect(graph.actions.map(action => action.predicate.lemma)).toEqual([
+      ...(lead ? ["shake"] : []), "pour", "mix", "rub", "clean", "rinse", "wash", "douche"
+    ]);
+    const [rinse, wash, warning] = graph.actions.slice(-3);
+    expect(rinse.args).toContainEqual(expect.objectContaining({ role: "activity", relation: "after" }));
+    expect(wash.args).toMatchObject([
+      { role: "site", text: "the hands and face" }, { role: "activity", relation: "after" }
+    ]);
+    expect(warning.polarity).toBe(AdvicePolarity.Negate);
+    expect(graph.primaryOwnership?.dose).toMatchObject({ actionIndex: lead ? 1 : 0, preparation: "amount" });
+    const [row] = projectCanonicalCourse(course).fhir;
+    expect(row.site).toBeUndefined();
+    expect(row.asNeeded).toBeFalsy();
+    expect(row.doseAndRate?.[0].doseRange).toMatchObject({ low: { value: 1 }, high: { value: 2 } });
+    expect(row.timing?.repeat?.when).toEqual(["MORN", "EVE"]);
+  }
+});

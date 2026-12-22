@@ -55,3 +55,35 @@ it("retains a registered whole Site when the last words have another PRN reading
   const target = actions.find(action => action.predicate.lemma === "apply")!.args[0];
   expect(target).toMatchObject({ role: "site", text: "the scalp as needed", coding: { code: "clinic-site" } });
 });
+
+it.each([
+  ["en", "Pour 2 mL into the palm; apply to the scalp as needed; use in the morning.", "scalp", "the scalp", "MORN", true],
+  ["en", "Pour 2 mL into the palm; apply to the wound as needed; use in the evening.", "wound", "the wound", "EVE", true],
+  ["th", "เท 2 มิลลิลิตรลงฝ่ามือ; ทาที่แผล PRN; ใช้ในตอนเย็น.", "wound", "แผล", "EVE", true],
+  ["th", "เท 2 มิลลิลิตรลงฝ่ามือ; ทาที่แผล; ใช้ในตอนเช้า.", "wound", "แผล", "MORN", false],
+  ["en", "Pour 2 mL into the palm; apply to the scalp; use in the morning.", "scalp", "the scalp", "MORN", false]
+] as const)("keeps the prepared amount on the directly following application in %s %s",
+  (locale, source, site, text, anchor, need) => {
+    const parsed = parseSig(source, { locale });
+    expect(parsed.warnings).toEqual([]);
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const graph = members[0].syntax!.instructionGraph!;
+      expect(graph.actions.map(a => a.predicate.lemma)).toEqual(["pour", "apply"]);
+      expect(graph.primaryOwnership).toMatchObject({
+        dose: { actionIndex: 0, preparation: "amount" }, administrationActionIndex: 1
+      });
+      const target = graph.actions[1].args[0];
+      expect(target).toMatchObject({ role: "site", text });
+      expect(source.slice(target.span!.start, target.span!.end)).toBe(text);
+      const [row] = projectCanonicalCourse(course).fhir;
+      expect(row.site?.text).toBe(site);
+      expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 2, unit: "mL" });
+      expect(row.timing?.repeat?.when).toEqual([anchor]);
+      expect(!!row.asNeeded).toBe(need);
+    }
+  });
