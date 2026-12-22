@@ -1820,7 +1820,12 @@ function matchProceduralActionAt(
         if (first) for (const index of actionCandidatePositions(candidates, first.sourceStart)) {
           const next = selectedFrames[index];
           const tail = negativeCoordinateTail(context, frame, tokens, next);
-          if (tail) signs.push(opaqueSourceInstruction(context, tokens.concat(tail), context.tokens.slice(start, frameStart)));
+          if (tail) {
+            const source = opaqueSourceInstruction(context, tokens.concat(tail), context.tokens.slice(start, frameStart),
+              { prohibition: true });
+            source.prohibitedAlternative = next;
+            signs.push(source);
+          }
         }
         if (signs.length > previous) continue;
       }

@@ -9728,6 +9728,33 @@ describe("unresolved prohibited groups retain their source scope", () => {
     }
   });
 
+  it.each([
+    { source: "Do not crush nor chew 1 tablet. Take 2 tablets at 12:00 daily", amounts: [2],
+      due: ["2027-01-01T12:00:00+00:00", "2027-01-02T12:00:00+00:00"], total: 4,
+      warning: "Do not crush nor chew 1 tablet" },
+    { source: "Take 1 tablet BID; do not open nor chew; take 2 tablets at 12:00 daily", amounts: [1, 2],
+      due: ["2027-01-01T08:00:00+00:00", "2027-01-01T12:00:00+00:00", "2027-01-01T20:00:00+00:00",
+        "2027-01-02T08:00:00+00:00", "2027-01-02T12:00:00+00:00", "2027-01-02T20:00:00+00:00"],
+      total: 8, warning: "do not open nor chew" }
+  ])("retains the authored negative-only coordination beside independent doses: $source",
+    ({ source, amounts, due, total, warning }) => {
+      const parsed = parseBatch(source);
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const course = importCanonicalCourse(input);
+        expect(course.instruction).toBe(source);
+        const members = course.stages.flatMap(stage => stage.administrations);
+        expect(members.flatMap(member => member.amounts ?? []).map(amount => amount.quantity?.value)).toEqual(amounts);
+        const graphs = members.map(member => member.syntax?.instructionGraph);
+        expect(graphs.flatMap(graph => graph?.opaqueSpans ?? []).map(span => span.text)).toContain(warning);
+        expect(graphs.flatMap(graph => graph?.actions ?? []).some(action =>
+          ["crush", "chew", "open"].includes(action.predicate.lemma) && action.polarity !== AdvicePolarity.Negate)).toBe(false);
+        expect(nextDueDoses(input, { ...timing, limit: due.length })).toEqual(due);
+        expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: total, unit: "tab" });
+      }
+    });
+
   it("uses caller-registered head meaning instead of an opaque fallback", () => {
     const source = "Take 1 tablet BID; do not break or chew 1 tablet";
     const options: ParseOptions = { instructionActionMap: { break: {
