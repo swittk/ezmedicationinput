@@ -12570,10 +12570,13 @@ function independentPreparationTiming(
   if (dose.actionBinding) return dose.actionBinding.preparation ? prior :
     localPreparationSchedule(prior, context.sourceText, true);
   // An overt Action such as Repeat still must bind its Amount itself.
+  // A local point is the following Amount's own witness, not the
+  // preparatory Action's recurrence or a relative procedure Event.
   const temporal = next.valence.temporal;
   if (dose.defaulted || next.head.method || next.valence.instructionActions?.length ||
       !next.head.schedule || temporal?.doseRanges?.length !== 1 ||
-      !(temporal.recurrenceRanges?.length || temporal.clocks?.some(clock => clock.selectedScope === "administration")))
+      !(temporal.recurrenceRanges?.length || temporal.clocks?.some(clock => clock.selectedScope === "administration") ||
+        temporal.eventAnchors?.some(event => !event.relation && event.selectedScope === "administration")))
     return prior;
   const amount = temporal.doseRanges[0], binding = prior.head.dose?.actionBinding;
   const actions = prior.valence.instructionActions;

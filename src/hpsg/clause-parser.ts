@@ -9866,11 +9866,9 @@ function nominatedBareMeasured(context: HpsgClauseContext, starts: LexicalBounda
   const route = sole(starts[amount.span.end], sign => sign.type === "route-sign" && !!sign.synsem.head.route?.sourceRange);
   const body = route ? registeredNativeDaughter(UNIFY_ADJACENT, context, amount, route) : amount;
   if (!body) return;
-  const cadence = sole(starts[body.span.end], sign => selectedScheduleOperand(sign) &&
-    !!sign.synsem.valence.temporal?.independentCadence && sign.span.end === stop);
-  if (!cadence) return;
-  const selected = registeredNativeDaughter(UNIFY_ADJACENT, context, body, cadence);
-  if (selected && selected.synsem.head.dose === amount.synsem.head.dose && !selected.synsem.head.method &&
+  const selected = completeLocalSchedule(context, starts, body, stop);
+  if (selected?.span.end === stop && selected.synsem.head.dose === amount.synsem.head.dose &&
+      !selected.synsem.head.method &&
       !selected.synsem.valence.instructionActions?.length) return selected;
 }
 
@@ -9964,7 +9962,7 @@ function nominatedActionDomain(context: HpsgClauseContext, starts: LexicalBounda
       attached = marked && registeredNativeDaughter(UTTERANCE_RULE, context, local, marked);
       if (!attached && (written || vehicle && exterior) && local.synsem.head.schedule &&
           (!original || !original.preparation && !original.frame.polarity && !original.frame.modality) &&
-          recipient.synsem.valence.temporal?.independentCadence) {
+          independentlyScheduledRecipient(recipient.synsem)) {
         // The original adjacent transfer also takes a closed independently
         // measured recipient. Its Amount replaces the preparer's head, not
         // the preparer's Action, material or authored recurrence.
