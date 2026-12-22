@@ -6702,6 +6702,34 @@ function selectInheritedHeadAtAdjunction(
     ...(localRoute ? { route: undefined } : {}) },
     valence: donatedSite ? { ...synsem.valence, site: undefined } : synsem.valence };
 }
+/** Separate measured recipients cannot borrow an incompatible dosage
+ * presentation. An implicit comma or hard independent link can use
+ * the original marker and the right operand's authored Amount and Clock. */
+function incompatibleRecipientPresentation(
+  prior: HpsgSynsem["head"]["dose"], next: HpsgSynsem["head"]["dose"],
+  separateRecipient: boolean, target: HpsgUtteranceMember, link: NonNullable<HpsgUtterance["pending"]>
+): boolean {
+  if (separateRecipient) return prior?.unit !== next?.unit;
+  if (!prior?.unit || !next?.unit || prior.unit === next.unit) return false;
+  const marker = connectiveSigns.get(link), original = marker && utteranceLink(marker);
+  if ((link.kind !== "independent" && link.kind !== "coordination") || !link.implicit || link.condition ||
+      !original?.implicit || original.kind !== link.kind ||
+      prior.defaulted || prior.unresolvedAmount || next.defaulted || next.unresolvedAmount ||
+      next.actionBinding || next.attachmentClass === "procedure" ||
+      getDoseUnitKind(next.unit) !== "counted_presentation") return false;
+  const source = memberSigns.get(target), {head, valence} = target.synsem;
+  if (!source || head.method || !head.schedule?.timeOfDay?.length || head.schedule.unresolvedClock ||
+      head.schedule.timingReference || valence.instructionReferences?.length ||
+      valence.temporal?.doseRanges?.length !== 1 || valence.temporal.clocks?.length !== 1) return false;
+  const [amount] = valence.temporal.doseRanges, [clock] = valence.temporal.clocks;
+  const extent = sourceRange(source);
+  return link.sourceRange.end <= amount.start && amount.start === extent.start &&
+    amount.end <= clock.sourceRange.start && clock.sourceRange.end <= extent.end &&
+    clock.selectedScope === "administration" && !clock.relation &&
+    clock.values.length === 1 && head.schedule.timeOfDay.length === 1 &&
+    clock.values[0] === head.schedule.timeOfDay[0];
+}
+
 function inheritHead(
   target: HpsgUtteranceMember, antecedent: HpsgUtteranceMember, headEllipsis = false
 ): HpsgUtteranceMember {
@@ -18724,7 +18752,7 @@ function join(
       ? selectSequenceAmount(rightMembers[index], a.members.filter(item => item.phase === predecessor.phase), predecessor)
       // A different measured product beyond a closed recipient does not
       // inherit the earlier product's Method or Route.
-      : index === 0 && separateRecipient && administered?.unit !== occurrence?.unit
+      : index === 0 && incompatibleRecipientPresentation(administered, occurrence, !!separateRecipient, rightMembers[index], connective)
       ? rightMembers[index]
       : inheritHead(rightMembers[index], antecedent, eventEllipsis && index === 0);
     // A leading elapsed complement awaiting a head must be discharged
