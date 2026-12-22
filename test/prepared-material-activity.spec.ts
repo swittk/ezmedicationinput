@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { AdviceArgumentRole, calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, parseSig, projectCanonicalCourse } from "../src";
+import { AdviceArgumentRole, FhirPeriodUnit, calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, parseSig, projectCanonicalCourse, toFhirR5Dosages } from "../src";
 import { parseClauseSign } from "../src/parser";
 
 const time = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 2 };
-function savedViews(source: string) {
+function savedViews(source: string, regenerate = false) {
   const parsed = parseSig(source);
-  return [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))];
+  const inputs = [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))];
+  if (regenerate) inputs.push(JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhirNext))));
+  return inputs;
 }
 
 describe("prepared material and use valence", () => {
@@ -75,14 +77,17 @@ describe("typed material modifiers", () => {
   it.each([
     ["ละลาย 1 เม็ดในน้ำอุ่นก่อนรับประทาน", "น้ำอุ่น", "warm water", true],
     ["ละลาย 1 เม็ดในนมอุ่นก่อนรับประทาน", "นมอุ่น", "warm milk", false],
-    ["ละลาย 1 เม็ดในนมหรือน้ำอุ่นก่อนรับประทาน", "นมหรือน้ำอุ่น", "milk or warm water", false],
-    ["ละลาย 1 เม็ดในน้ำอุ่นหรือนมอุ่นก่อนรับประทาน", "น้ำอุ่นหรือนมอุ่น", "warm water or warm milk", false],
+    ["ละลาย 1 เม็ดในนมหรือน้ำอุ่นก่อนรับประทาน", "นมหรือน้ำอุ่น", "milk or warm water", false,
+      [["นม", "70813002"], ["น้ำอุ่น", "11713004"]]],
+    ["ละลาย 1 เม็ดในน้ำอุ่นหรือนมอุ่นก่อนรับประทาน", "น้ำอุ่นหรือนมอุ่น", "warm water or warm milk", false,
+      [["น้ำอุ่น", "11713004"], ["นมอุ่น", "70813002"]]],
     ["Dissolve 1 tablet in warm water or milk before taking", "น้ำอุ่นหรือนม", "warm water or milk", false],
     ["Dissolve 1 tablet in milk or warm water before taking", "นมหรือน้ำอุ่น", "milk or warm water", false]
-  ] as const)("preserves the modifier and alternative order in %s", (source, th, en, waterOnly) => {
+  ] as const)("preserves the modifier and alternative order in %s", (source, th, en, waterOnly,
+    thaiHeads?: readonly (readonly [string, string])[]) => {
     const sign = parseClauseSign(source);
     expect(sign.synsem.valence.instructionActions?.map(frame => frame.predicate.lemma)).toEqual(["dissolve"]);
-    for (const input of savedViews(source)) {
+    for (const input of savedViews(source, !!thaiHeads)) {
       const course = importCanonicalCourse(input);
       const member = course.stages[0].administrations[0], frame = member.syntax!.instructionGraph!.actions[0];
       const material = frame.args.find(arg => arg.relation === "in")!;
@@ -91,7 +96,25 @@ describe("typed material modifiers", () => {
       if (en.includes(" or ")) {
         expect(material.coding).toBeUndefined();
         const [first, second] = en.split(" or ");
-        expect(material.components?.map(part => part.text)).toEqual([first, "or", second]);
+        const parts = material.components;
+        if (thaiHeads) {
+          // Each selected head may carry its own source or translated label.
+          // Its material code, authored alternative, order and qualifiers do not change.
+          expect(parts).toMatchObject([
+            { role: "head", coding: { system: "http://snomed.info/sct", code: thaiHeads[0][1] } },
+            { role: "qualifier" },
+            { role: "head", coding: { system: "http://snomed.info/sct", code: thaiHeads[1][1] } }
+          ]);
+          expect([first, thaiHeads[0][0]]).toContain(parts?.[0].text);
+          expect(["or", "หรือ"]).toContain(parts?.[1].text);
+          expect([second, thaiHeads[1][0]]).toContain(parts?.[2].text);
+          expect(member.amounts?.map(amount => amount.quantity)).toEqual([expect.objectContaining({ value: 1, unit: "tab" })]);
+          expect(nextDueDoses(input, time)).toEqual([]);
+          expect(() => calculateTotalUnits({ ...time, dosage: input, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+            .toThrow(expect.objectContaining({ code: "timing-required" }));
+        } else {
+          expect(parts?.map(part => part.text)).toEqual([first, "or", second]);
+        }
       }
       expect(frame.args.some(arg => arg.role === "activity" && arg.relation === "before")).toBe(true);
       const row = projectCanonicalCourse(course).fhir[0];
