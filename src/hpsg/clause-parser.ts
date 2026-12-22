@@ -19871,6 +19871,120 @@ function groundedWeekdayExclusionPrograms(context: HpsgClauseContext, starts: Le
   return restricted ? foldGroundedSentencePrograms(context, groups, markers, true, terminal) : undefined;
 }
 
+/** The registered Calendar and UNIFY operations select each original
+ * Date source before the complete negative Action takes its own Time. */
+function localSignedLiteralDates(context: HpsgClauseContext, starts: LexicalBoundaries,
+  start: number, end: number, plan: () => ReturnType<typeof orderedRightOperands<HpsgClauseContext>>) {
+  let firstDate: HpsgSign | undefined, guard: HpsgSign | undefined;
+  function literalDate(sign: HpsgSign) {
+    const { head, valence, cont } = sign.synsem, time = head.schedule;
+    return sign.type === "schedule-sign" && !!time && !head.dose && !head.method && !head.route && !sign.warnings?.length &&
+      !cont.utterance && !cont.condition && !valence.instructionActions?.length && !valence.prn &&
+      !sign.synsem.nonlocal?.scopeRequirements?.length &&
+      onlyPresentFields(time, ["calendarEvents", "boundsStart", "boundsEnd", "sourceRanges"]) &&
+      time.sourceRanges?.length === 1 && time.sourceRanges[0].start === sign.tokens[0].sourceStart &&
+      time.sourceRanges[0].end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
+      (time.calendarEvents?.length === 1 || !!time.boundsStart !== !!time.boundsEnd);
+  }
+  for (let at = start; at < end; at++) for (const { sign } of starts[at] ?? []) {
+    if (sign && literalDate(sign) && (!firstDate || firstDate.span.start === at)) {
+      if (firstDate && !equalSynsemMeaning(firstDate.synsem, sign.synsem)) return;
+      firstDate ??= sign;
+    }
+    const when = sign?.synsem.valence.instructionCondition;
+    if (sign?.type !== "medication-guard-phrase" || sign.span.end !== end || !when?.clinicalCondition ||
+        !when.predicate || when.alternative || when.antecedent || when.prnReading || when.relation !== AdviceRelation.If) continue;
+    if (guard && !equalSynsemMeaning(guard.synsem, sign.synsem)) return;
+    guard = sign;
+  }
+  const through = guard?.span.start ?? end;
+  if (!firstDate || firstDate.span.start <= start || firstDate.span.end >= through) return;
+  const combine = plan().combine;
+  const standing = closedIndependentDirective(context, starts, start, firstDate.span.start, plan, undefined, true);
+  const action = standing?.synsem.valence.instructionActions?.[0];
+  if (!standing || !action || action.polarity !== AdvicePolarity.Negate ||
+      !action.args.some(a => a.role === AdviceArgumentRole.Amount && a.quantity?.unit) ||
+      !action.args.some(isCadenceArgument)) return;
+  const source = firstDate.synsem.head.schedule!;
+  let dates: HpsgSign | undefined;
+  if (source.boundsStart) {
+    const last = sole(starts[firstDate.span.end], sign => sign.span.end === through && literalDate(sign) &&
+      !!sign.synsem.head.schedule?.boundsEnd);
+    dates = last && combine(firstDate, last);
+    if (!dates || dates.synsem.head.schedule?.boundsStart !== source.boundsStart ||
+        dates.synsem.head.schedule?.boundsEnd !== last?.synsem.head.schedule?.boundsEnd) return;
+  } else if (source.calendarEvents?.length === 1) {
+    // The original selected procedural Date nominal takes one overt
+    // coordinator and its two calendar occurrences, not independent doses.
+    const marker = sole(starts[firstDate.span.end], authoredSignedCadenceMarker);
+    const second = marker && sole(starts[marker.span.end], sign => sign.span.end === through &&
+      literalDate(sign) && sign.synsem.head.schedule?.calendarEvents?.length === 1);
+    const marked = marker && second && combine(marker, second);
+    dates = marked && combine(firstDate, marked);
+    const actual = dates?.synsem.head.schedule?.calendarEvents;
+    if (actual?.length !== 2 || !equalStructuredValues(actual[0], source.calendarEvents[0]) ||
+        !equalStructuredValues(actual[1], second?.synsem.head.schedule?.calendarEvents?.[0])) return;
+  } else return;
+  if (!dates || dates.span.start !== standing.span.end || dates.span.end !== through ||
+      dates.consumedTokenIndices.length !== through - standing.span.end) return;
+  const dated = combine(standing, dates);
+  const full = dated && guard ? combine(dated, guard) : dated;
+  const s = full?.synsem, frame = s?.valence.instructionActions?.[0];
+  const receipt = s?.valence.instructionConditionAntecedents?.[0];
+  const where = frame?.args[frame.args.length - 1];
+  if (!full || !s || !frame || s.valence.instructionActions?.length !== 1 ||
+      selectedActionOrigin(frame) !== selectedActionOrigin(action) || frame.polarity !== action.polarity ||
+      s.head.method || s.head.dose || s.head.schedule || full.warnings?.length || s.valence.prn ||
+      full.consumedTokenIndices.length !== end - start || full.span.end !== end ||
+      !selectedDirectiveClosure(full).closed || frame.args.length !== action.args.length + 1 ||
+      !action.args.every((arg, index) => equalStructuredValues(arg, frame.args[index])) ||
+      where?.role !== AdviceArgumentRole.Time || where.span?.start !== dates.tokens[0].sourceStart ||
+      where.span.end !== dates.tokens[dates.tokens.length - 1].sourceEnd ||
+      (guard ? !receipt || receipt.frames?.length !== 1 || receipt.frames[0] !== frame ||
+        receipt.targetStart !== frame.span.start || receipt.targetEnd !== frame.span.end || !equalStructuredValues(
+        receipt.predicate, guard.synsem.valence.instructionCondition?.predicate) : receipt)) return;
+  return full;
+}
+
+function groundedSignedLiteralDates(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  if (!context.dateSpans.length || !starts[0]?.some(({ sign }) => sign?.synsem.valence.instructionDirectives?.[0]?.frame.polarity === AdvicePolarity.Negate)) return;
+  const edges = authoredSentenceDelimiters(context, starts, true, true) ?? [];
+  const terminal = edges[edges.length - 1]?.span.end === context.limit ? edges.pop() : undefined;
+  if (edges.some(mark => !terminalDelimiter(mark))) return;
+  const groups: HpsgSign[] = [];
+  let ordered: ReturnType<typeof orderedRightOperands<HpsgClauseContext>> | undefined;
+  for (let at = 0, index = 0; index <= edges.length; index++) {
+    const edge = edges[index], end = edge?.span.start ?? terminal?.span.start ?? context.limit;
+    const sign = localSignedLiteralDates(context, starts, at, end, () =>
+      ordered ??= orderedRightOperands(UNIFY_ADJACENT, context, "port"));
+    if (!sign) return;
+    groups.push(sign);
+    at = edge?.span.end ?? end;
+  }
+  const parent = groundedSignedSentences.get(context);
+  const proof = new Map(parent);
+  for (const group of groups) {
+    const guard = group.synsem.valence.instructionConditionAntecedents?.[0];
+    const from = guard && exactSourceTokenIndex(context.tokens, "starts", guard.targetStart);
+    const to = guard && exactSourceTokenIndex(context.tokens, "ends", guard.targetEnd);
+    if (guard && (from !== group.span.start || to === undefined || to < from || to >= group.span.end - 1)) return;
+    proof.set(group.span.start, {
+      end: group.tokens[group.tokens.length - 1].sourceEnd,
+      guard: from === undefined || to === undefined ? undefined : { from, to: to + 1 },
+      independentScope: sign => sign === group || (sign.span.start === group.span.start && sign.span.end === group.span.end &&
+        equalSynsemMeaning(sign.synsem, group.synsem))
+    });
+  }
+  groundedSignedSentences.set(context, proof);
+  try {
+    const result = foldGroundedSentencePrograms(context, groups, edges, true, terminal);
+    return result;
+  } finally {
+    if (parent) groundedSignedSentences.set(context, parent);
+    else groundedSignedSentences.delete(context);
+  }
+}
+
 function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const opposite = groundedOtherwiseMedication(context, starts);
   if (opposite) return opposite;
@@ -19888,6 +20002,8 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
   if (reapplications) return reapplications;
   const dates = groundedDeclaredDatePrograms(context, starts);
   if (dates) return dates;
+  const signedDates = groundedSignedLiteralDates(context, starts);
+  if (signedDates) return signedDates;
   const replacements = resolvedReplacementPrograms(context, starts);
   if (replacements) return replacements;
   const procedureChoices = groundedProcedureCadenceChoices(context, starts);

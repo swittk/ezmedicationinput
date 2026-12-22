@@ -129,3 +129,45 @@ it("retains an unresolved weekday choice as complete advice without silently sel
     }
   }
 });
+
+it("keeps two independently guarded literal calendars as separate prohibitions", () => {
+  const source = "Do not take 1 tablet daily on 2027-01-05 or 2027-01-08 if dizzy. " +
+    "Do not take 2 tablets every 6 hours from 2027-01-07 through 2027-01-10 if rash.";
+  const parsed = parseSig(source);
+  expect(parsed.meta.leftoverText).toBeUndefined();
+  for (const input of views(parsed)) {
+    const course = importCanonicalCourse(JSON.parse(JSON.stringify(input)));
+    const members = course.stages.flatMap(stage => stage.administrations);
+    expect(members).toHaveLength(2);
+    expect(members.every(member => !member.schedule && !member.amounts?.length && !member.asNeeded)).toBe(true);
+    for (const [index, amount, date, condition] of [
+      [0, 1, "on 2027-01-05 or 2027-01-08", "dizzy"],
+      [1, 2, "from 2027-01-07 through 2027-01-10", "rash"]
+    ] as const) {
+      const graph = members[index].syntax?.instructionGraph;
+      expect(graph?.actions).toMatchObject([{ polarity: "negate", args: [
+        { role: "amount", quantity: { value: amount, unit: "tab" } },
+        { role: "time" }, { role: "time", text: date }
+      ] }]);
+      expect(graph?.relations).toMatchObject([{ kind: "if", toActionIndex: 0, condition: { text: condition } }]);
+    }
+    expect(nextDueDoses(input, query)).toEqual([]);
+    expect(() => calculateTotalUnits({ dosage: input, ...query, ...week }))
+      .toThrow(expect.objectContaining({ code: "timing-required" }));
+  }
+});
+
+it.each([
+  "วันที่ 5/1/2570 หรือวันที่ 8/1/2570",
+  "ตั้งแต่วันที่ 5/1/2570 ถึงวันที่ 10/1/2570"
+])("keeps the authored Thai literal calendar as a negative Action: %s", date => {
+  const parsed = parseSig("ห้ามรับประทาน 1 เม็ด วันละครั้ง " + date, { locale: "th" });
+  expect(parsed.meta.leftoverText).toBeUndefined();
+  for (const input of views(parsed)) {
+    const graph = onlyWarnings(input);
+    expect(graph.actions).toMatchObject([{ polarity: "negate", args: [
+      { role: "amount", quantity: { value: 1, unit: "tab" } },
+      { role: "time", text: "วันละครั้ง" }, { role: "time", text: date }
+    ] }]);
+  }
+});
