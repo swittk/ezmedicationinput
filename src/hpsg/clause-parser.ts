@@ -50,7 +50,8 @@ import { memberSigns, selectedUtteranceClauseSigns, type HpsgUtteranceMember } f
 import { closedMeasuredCondition, measuredPhaseDomains, datedRuntimePhase } from "./measured-phase-sequence";
 import { clinicalMemberInputs, localMeasuredActivity, localPreparedMaterialActivity, clinicalDaughterDomains, coordinatedDaughterDomains, measuredConsequent, selectedSiteDaughter } from "./clinical-daughter-domains";
 import { signedMemberFactors, selectedActivityDuration, recordInternalAlternativeCourse, conjunctEvent, type ActivityPair, type SignedArgumentSpan } from "./signed-member-factors";
-import { factorNativeOperands, completeClosedNativeProduct, joinIndependentOperands, joinLinkedOperands, type ClosedNativeScope } from "./closed-native-product";
+import { factorNativeOperands, completeClosedNativeProduct, joinIndependentOperands, joinLinkedOperands,
+  registeredLocalProduct, coverRegisteredLocalProduct, type ClosedNativeScope, type RegisteredLocalProduct } from "./closed-native-product";
 import { independentNestedProcedureEvent } from "./operand-closure";
 import { procedureSequenceConstraint, procedureSequenceMarkerConstraint, type ProcedureSequenceConstraint, type ProcedureSequenceMarkerConstraint, incidentActivity, coordinatedTime, conjunctiveTimePrefix, selectedMarkedWeekdayHold, applyPreparedWeekdayHold, measuredSupport, selectedActivity, sole, preparedRecipientDomains, preparedApplicationProduct, preparedProcedureProduct, procedureSequenceDomains, serialProcedureCoverage, anchoredSiteCoverage, unanchoredRepeatCadence } from "./procedure-sequence-domains";
 import { referencedContinuationProduct } from "./reference-continuation";
@@ -632,6 +633,8 @@ interface ClauseGrammar extends HpsgGrammar<HpsgClauseContext> {
   phraseRules: HpsgNativePhraseRule<HpsgClauseContext>[];
 }
 
+const installedCourseReceiver = new WeakMap<HpsgClauseContext["clinicalCache"], HpsgNativePhraseRule<HpsgClauseContext>>();
+
 function buildGrammar(context: HpsgClauseContext): ClauseGrammar {
   // Only install clinical-adjunct constructions when lexical surface cues
   // occur. Ordinary BID/eye/route SIGs pay no extra sign/chart cost.
@@ -650,6 +653,8 @@ function buildGrammar(context: HpsgClauseContext): ClauseGrammar {
     context.clinicalCache.eventDaughters = { words: [] };
   const variants = candidates.hasCourseEventReceiver ? COURSE_RECEIVER_GRAMMARS : PLAIN_COURSE_GRAMMARS;
   const base = candidates.governedElapsedNominals ? variants[1] : candidates.hasDurationNominal ? variants[2] : variants[0];
+  if (candidates.hasCourseEventReceiver)
+    installedCourseReceiver.set(context.clinicalCache, base.phraseRules[PHRASE_RULES.indexOf(UNIFY_ADJACENT)]);
   if (!hasMedicationGuardLead && !hasCalendarExclusion && !hasWeekdayComplement &&
       !context.options?.enableMealDashSyntax) {
     markNativeLexicalFamily(base.lexicalRules);
@@ -28937,10 +28942,11 @@ function recordDependentAmount(context: HpsgClauseContext, starts: LexicalBounda
 }
 
 const closedCourseEventArguments = new WeakMap<HpsgClauseContext, readonly HpsgSign[]>();
-const witnessedCourseEvents = new WeakMap<HpsgClauseContext, WeakMap<HpsgSign, HpsgSign | null>>();
+const selectedCourseEventProducts = new WeakMap<HpsgSign, { readonly owner: HpsgSign; readonly event: HpsgSign }>();
+const witnessedCourseEvents = new WeakMap<HpsgClauseContext, WeakMap<HpsgSign, RegisteredLocalProduct | null>>();
 
 function witnessedCourseEvent(context: HpsgClauseContext, starts: LexicalBoundaries,
-  sign: HpsgSign, owner: AdviceFrame): HpsgSign | undefined {
+  sign: HpsgSign, owner: AdviceFrame): RegisteredLocalProduct | undefined {
   let memo = witnessedCourseEvents.get(context);
   if (!memo) witnessedCourseEvents.set(context, memo = new WeakMap());
   const known = memo.get(sign);
@@ -28953,21 +28959,26 @@ function witnessedCourseEvent(context: HpsgClauseContext, starts: LexicalBoundar
     if (argument.role === AdviceArgumentRole.Time && argument.span && argument.span.end > lastTime)
       lastTime = argument.span.end;
   const timeEnd = lastTime < 0 ? -1 : exactSourceTokenIndex(context.tokens, "ends", lastTime) + 1;
-  let event: HpsgSign | undefined;
+  function bind(event: HpsgSign) {
+    const product = registeredLocalProduct(courseEventReceiver(context, event), context, sign, event);
+    const selected = product && selectedCourseEventProducts.get(product.result);
+    return selected?.owner === sign && selected.event === event ? product : undefined;
+  }
+  let product: RegisteredLocalProduct | undefined;
   if (after <= at && at < timeEnd) {
     const group = closedEventCoordination(scalarEventAt, context, starts, at, timeEnd, EVENT_CONSTITUENT_PHRASE_RULE, "disjunction", !!waiting) ??
       closedEventCoordination(scalarEventAt, context, starts, at, timeEnd, EVENT_CONSTITUENT_PHRASE_RULE, "conjunction", !!waiting);
-    if (group && at === after && selectedCourseEventDaughters(context, sign, group)) event = group;
+    if (group && at === after) product = bind(group);
     else if (group && at === after + 1 && context.tokens[after].original === ",") {
       for (const { sign: delimiter } of starts[after] ?? []) {
         if (!delimiter || !terminalDelimiter(delimiter) || delimiter.span.end !== at) continue;
         const marked = registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, delimiter, group);
-        if (marked && selectedCourseEventDaughters(context, sign, marked)) event = marked;
+        if (marked) product = bind(marked) ?? product;
       }
     }
   }
-  memo.set(sign, event ?? null);
-  return event;
+  memo.set(sign, product ?? null);
+  return product;
 }
 
 type WithholdingTargetSource = NonNullable<HpsgSynsem["valence"]["instructionWithholding"]>[number];
@@ -29530,7 +29541,7 @@ function completeGovernedArgument(context: HpsgClauseContext, starts: LexicalBou
     if (!extended || extended.span.end <= event.span.end) break;
     event = extended;
   }
-  return event && registeredNativeDaughter(UNIFY_ADJACENT, context, method, event);
+  return event && registeredLocalProduct(UNIFY_ADJACENT, context, method, event);
 }
 
 /** The complete coordinated Activity and the Amount must both still
@@ -29546,7 +29557,7 @@ function measuredGovernedEvent(sign: HpsgSign) {
       owner.args.indexOf(binding.argument) >= 0 && selectedActionOrigin(owner) === selectedActionOrigin(binding.administration ?? binding.frame)) return event;
 }
 
-const measuredGoverned = new WeakMap<HpsgClauseContext, Map<number, HpsgSign | null>>();
+const measuredGoverned = new WeakMap<HpsgClauseContext, Map<number, RegisteredLocalProduct | null>>();
 /** An actual registered Amount and its Action can own a complete Activity
  * over a lexical coverage hole. Keep the exact mother for the ordinary
  * independent-clause product, and keep competing meanings in the chart. */
@@ -29560,18 +29571,18 @@ function coverMeasuredGovernedArgument(context: HpsgClauseContext, starts: Lexic
       frame.args.indexOf(binding.argument) >= 0 && binding.argument.role === AdviceArgumentRole.Amount;
   });
   const method = amount && registeredNativeDaughter(UNIFY_ADJACENT, context, head, amount);
-  const selected = method && completeGovernedArgument(context, starts, method, demand, context.limit);
-  if (!selected || !amount || selected.warnings?.length || selected.synsem.nonlocal?.scopeRequirements?.length ||
-      selected.consumedTokenIndices.length !== selected.span.end - selected.span.start ||
+  const product = method && completeGovernedArgument(context, starts, method, demand, context.limit);
+  const selected = product?.result;
+  if (!product || !selected || !amount || selected.synsem.nonlocal?.scopeRequirements?.length ||
       selected.synsem.head.dose?.actionBinding?.argument !== amount.synsem.head.dose?.actionBinding?.argument) return;
   const governed = measuredGovernedEvent(selected);
   if (!governed || governed.arguments![0].span?.start !== demand.start) return;
   let proofs = measuredGoverned.get(context);
   if (!proofs) measuredGoverned.set(context, proofs = new Map());
   const before = proofs.get(head.span.start);
-  if (before === undefined) proofs.set(head.span.start, selected);
-  else if (before && !equalStructuredValues(before.synsem, selected.synsem)) proofs.set(head.span.start, null);
-  for (const token of selected.consumedTokenIndices) coverage[token] = 1;
+  if (before === undefined) proofs.set(head.span.start, product);
+  else if (before && !equalStructuredValues(before.result.synsem, selected.synsem)) proofs.set(head.span.start, null);
+  coverRegisteredLocalProduct(product, coverage);
 }
 
 /** A registered indicated Repeat may discharge a provisional PhaseStart
@@ -29759,7 +29770,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     const roots = measuredGoverned.get(context);
     if (roots?.size) for (const [from, proof] of roots) {
       if (!proof) break;
-      const end = proof.span.end;
+      const end = proof.result.span.end;
       if (from !== (cuts?.[cuts.length - 1]?.span.end ?? 0) || end >= context.limit) break;
       const mark = uniqueLocalCandidate(starts, context.limit, end, sign => {
         const marker = sign.synsem.cont.coordinationMarker;
@@ -29896,7 +29907,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       if (sign.span.end === end) return admit(sign, eventArgument);
       for (const { sign: predicate } of starts[sign.span.end] ?? []) {
         if (!predicate || predicate.span.end !== end || !selectedCourseConditionDaughters(context, sign, predicate)) continue;
-        const closed = registeredNativeDaughter(positionedCourseOperand(sign) ? COURSE_EVENT_UNIFY : UNIFY_ADJACENT, context, sign, predicate);
+        const closed = registeredNativeDaughter(positionedCourseOperand(sign) ? installedCourseUnification(context) : UNIFY_ADJACENT, context, sign, predicate);
         if (closed && !admit(closed, eventArgument)) return false;
       }
       return true;
@@ -29930,7 +29941,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       const manner = uniqueLocalCandidate(starts, end, head.span.end, s => !!s.synsem.valence.instructionManners?.length);
       const method = manner && registeredNativeDaughter(UNIFY_ADJACENT, context, head, manner);
       if (!method) continue;
-      const selected = completeGovernedArgument(context, starts, method, demand, end);
+      const selected = completeGovernedArgument(context, starts, method, demand, end)?.result;
       if (selected?.span.end === end && governedMannerOccurrence(selected) && !admit(selected)) return;
     }
     for (const { sign } of starts[start] ?? []) {
@@ -29957,11 +29968,8 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       // The Action nominates the extent, not the result. The Event rule
       // proves its actual grouped daughters, and the original receiver
       // must still bind that entire group to this Course.
-      const group = witnessedCourseEvent(context, starts, sign, owner);
-      if (group && group.span.end <= end) {
-        const closed = registeredNativeDaughter(courseEventReceiver(group), context, sign, group);
-        if (closed && !complete(closed, group)) return;
-      }
+      const course = witnessedCourseEvent(context, starts, sign, owner);
+      if (course && course.result.span.end <= end && !complete(course.result, course.right)) return;
       for (const { sign: position } of starts[after] ?? []) {
         if (!position || position.span.end > end) continue;
         if (selectedCourseEventDaughters(context, sign, position)) {
@@ -30132,7 +30140,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     const repeat = !coordinate && !signed && !positionChoice && !adjustment && !scopedGroup &&
       (!cut || terminalDelimiter(cut)) && (!previous || terminalDelimiter(previous))
       ? witnessedLocalIndicatedRepeat(context, starts, start, end) : undefined;
-    const opaque = measuredGoverned.get(context)?.get(start);
+    const opaque = measuredGoverned.get(context)?.get(start)?.result;
     const localMeasure = repeat?.proof ?? (opaque?.span.end === end ? opaque : !coordinate && !signed && !adjustment && !positionChoice && !measuredChoice
       ? localMeasuredActivity(context, starts, start, end, UNIFY_ADJACENT) ?? closedFrontedTime(context, starts, start, end) ??
         preparedScopes?.get(start) : undefined);
@@ -33445,10 +33453,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         coverMeasuredGovernedArgument(context, starts, sign, coverage);
       const action = sign?.synsem.valence.instructionDirectives?.[0]?.pendingEvent && coursePositionOwner(sign);
       if (!action || !intrinsicActionDirective(selectedActionOrigin(action))?.pendingEvent) continue;
-      const event = witnessedCourseEvent(context, starts, sign!, action);
-      const selection = event && registeredNativeDaughter(courseEventReceiver(event), context, sign!, event);
-      if (selection && selection.consumedTokenIndices.length === selection.span.end - selection.span.start)
-        for (const token of selection.consumedTokenIndices) coverage[token] = 1;
+      const course = witnessedCourseEvent(context, starts, sign!, action);
+      if (course) coverRegisteredLocalProduct(course, coverage);
     }
     for (let start = 0; start < context.limit; start++) {
       if (coverage[start]) continue;
@@ -39988,7 +39994,7 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
           adjacentPreparedUseDaughters(context, left, right) || adjacentPreparationMaterialDaughters(left, right))
         return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
       if (selectedCourseEventDaughters(context, left, right))
-        return registeredNativeDaughter(courseEventReceiver(right), context, left, right, acceptMother);
+        return registeredNativeDaughter(courseEventReceiver(context, right), context, left, right, acceptMother);
       const applicationNeed = localUnmeasuredApplicationNeed(context, left, right);
       if (applicationNeed) {
         const selected = registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
@@ -40431,8 +40437,10 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
   combine(context, left, right, acceptMother) {
     const positionedCourse = right.synsem.cont.eventSyntax;
     const markedCourse = markedCourseEventOperand(right);
-    const selectsCourse = (markedCourse || positionedCourse?.kind === "positions") &&
-      selectedCourseEventDaughters(context, left, right);
+    const course = (markedCourse || positionedCourse?.kind === "positions" || positionedCourse?.kind === "phrase" &&
+      positionedCourse.selection.kind === "coordination" && !!coursePositionOwner(left)) &&
+      selectedCourseEventDaughters(context, left, right) ? { owner: left, event: right } : undefined;
+    const selectsCourse = course && (markedCourse || positionedCourse?.kind === "positions");
     const positions = selectsCourse && positionedCourse?.kind === "positions" ? positionedCourse : undefined;
     if (selectsCourse) {
       const type = markedCourse ? "head-marker-phrase" : right.type, synsem = positions?.shared ?? right.synsem;
@@ -40458,19 +40466,25 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
     }
     if (right.synsem.valence.instructionCondition && left.synsem.valence.instructionActions?.length &&
         crossesGuardedAction(context, left, right)) return undefined;
-    return combineAdjacentNativeOperands(context, left, right, acceptMother,
+    const product = combineAdjacentNativeOperands(context, left, right, acceptMother,
       (completeSourceLimit, temporal, projectClosedProgram) => combineSigns(left, right, context.deps,
         "hpsg.phrase.unify-adjacent", acceptMother, completeSourceLimit, temporal, undefined, positions ? value => {
           const selected = projectClosedProgram?.(value) ?? value;
           return { ...selected, cont: { ...selected.cont, eventSyntax: positions } };
         } : projectClosedProgram));
+    if (product && course) selectedCourseEventProducts.set(product, course);
+    return product;
   }
 };
-const COURSE_EVENT_UNIFY: HpsgNativePhraseRule<HpsgClauseContext> = {
-  ...UNIFY_ADJACENT, daughterKeys: [...UNIFY_ADJACENT.daughterKeys!, COURSE_EVENT_PORT, COURSE_CONDITION_PORT]
-};
-function courseEventReceiver(right: HpsgSign): HpsgNativePhraseRule<HpsgClauseContext> {
-  return courseEventArgument(right) ? COURSE_EVENT_UNIFY : UNIFY_ADJACENT;
+function installedCourseUnification(context: HpsgClauseContext): HpsgNativePhraseRule<HpsgClauseContext> {
+  // Named adjacent proofs use the same installed variant and source ports
+  // as ordinary receiving. The default is the registered unelided variant
+  // when a standalone rule client has not opened a chart.
+  return installedCourseReceiver.get(context.clinicalCache) ??
+    COURSE_RECEIVER_GRAMMARS[0].phraseRules[PHRASE_RULES.indexOf(UNIFY_ADJACENT)];
+}
+function courseEventReceiver(context: HpsgClauseContext, right: HpsgSign): HpsgNativePhraseRule<HpsgClauseContext> {
+  return courseEventArgument(right) ? installedCourseUnification(context) : UNIFY_ADJACENT;
 }
 
 export const UTTERANCE_RULE = { ...utterancePhraseRule(UNIFY_ADJACENT.restricted), outside: outsideBindings };

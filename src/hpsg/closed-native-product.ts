@@ -2,7 +2,48 @@ import { equalStructuredValues } from "../stable-structure";
 import { nativeCombinationStrategies } from "./native-combination-registry";
 import { NativePacking } from "./native-relation-admission";
 import { equalFeatureGraphs } from "./type-system";
-import type { HpsgSign } from "./signature";
+import { registeredNativeDaughter } from "./daughter-relation";
+import type { HpsgPhraseRule, HpsgSign } from "./signature";
+
+const selectedLocalProducts = new WeakSet<object>();
+const localProductSource: unique symbol = Symbol("original local product");
+
+/** One complete original adjacent operation, not another recognition of
+ * its grammatical roles. Its exact evaluated daughter pair remains part
+ * of the receipt; a consumer may observe the resulting Sign or coverage. */
+export interface RegisteredLocalProduct {
+  readonly [localProductSource]: true;
+  readonly operation: string;
+  readonly left: HpsgSign;
+  readonly right: HpsgSign;
+  readonly result: HpsgSign;
+}
+
+export function registeredLocalProduct<C extends object>(rule: HpsgPhraseRule<C>, context: C,
+  left: HpsgSign, right: HpsgSign): RegisteredLocalProduct | undefined {
+  if (left.span.end !== right.span.start) return;
+  const result = registeredNativeDaughter(rule, context, left, right);
+  if (!result || result.warnings?.length || result.span.start !== left.span.start || result.span.end !== right.span.end ||
+      result.tokens.length !== result.span.end - result.span.start ||
+      result.consumedTokenIndices.length !== result.tokens.length) return;
+  let at = 0;
+  for (const daughter of [left, right]) for (const source of daughter.tokens) {
+    if (result.tokens[at] !== source || result.consumedTokenIndices[at] !== source.index ||
+        source.index !== left.span.start + at) return;
+    at++;
+  }
+  if (at !== result.tokens.length) return;
+  const receipt = Object.freeze({ [localProductSource]: true as const, operation: rule.id, left, right, result });
+  selectedLocalProducts.add(receipt);
+  return receipt;
+}
+
+/** Lexical coverage is an observation of this exact product, never
+ * another opportunity to infer whether the same daughter was admitted. */
+export function coverRegisteredLocalProduct(product: RegisteredLocalProduct, coverage: Uint8Array): void {
+  if (!selectedLocalProducts.has(product)) return;
+  for (const token of product.result.consumedTokenIndices) coverage[token] = 1;
+}
 
 export interface ClosedNativeScope {
   start: number;
