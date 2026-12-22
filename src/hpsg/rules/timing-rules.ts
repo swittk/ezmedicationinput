@@ -27,7 +27,7 @@ import { frameActionDefinition } from "../../instruction-graph-ownership";
 import { isRepeatOccurrence } from "../cadence-argument";
 import { clockTimeArgument, repeatPurposeAt } from "../../instruction-action-parser";
 import { isAdviceConditionCue } from "../../advice-locale-adapter";
-import { ALTERNATE_INTERVAL_QUANTITIES, courseContinuationDurationAt } from "../lexical-classes";
+import { ALTERNATE_INTERVAL_LEADS, ALTERNATE_INTERVAL_QUANTITIES, courseContinuationDurationAt } from "../lexical-classes";
 import { courseDurationUnit, followingCourseDurationHeaderAt } from "../timing-lexicon";
 import { parseMedicationDateListAt, type MedicationDateListMatch } from "../../date-interpretation";
 import { inferMedicationLocale } from "../../locale-detection";
@@ -575,6 +575,20 @@ interface CadenceNominal {
 /** Shared interval daughter. Only the caller that selects it builds a sign. */
 function separatedIntervalAt(context: QuantityLexicalContext, start: number): CadenceNominal | undefined {
   const lead = context.tokens[start];
+  // "alternate days" marks the interval itself; an adjacent "on" is its preposition.
+  const alternateAt = lead && normalizeTokenLower(lead) === "on" && quantityTokenAvailable(context, start + 1)
+    ? start + 1 : start;
+  const alternateLead = context.tokens[alternateAt];
+  if (alternateLead && ALTERNATE_INTERVAL_LEADS.has(normalizeTokenLower(alternateLead)) &&
+      quantityTokenAvailable(context, alternateAt) && quantityTokenAvailable(context, alternateAt + 1)) {
+    const alternateUnit = mapIntervalUnit(normalizeTokenLower(context.tokens[alternateAt + 1]));
+    return alternateUnit ? {
+      end: alternateAt + 2,
+      schedule: buildPeriodScheduleFeature(2, alternateUnit, undefined),
+      rule: "hpsg.lex.schedule.everyOtherInterval",
+      score: 13
+    } : undefined;
+  }
   if (!lead || !EVERY_INTERVAL_TOKENS.has(normalizeTokenLower(lead)) ||
       !quantityTokenAvailable(context, start) || !quantityTokenAvailable(context, start + 1)) return undefined;
   const quantity = context.tokens[start + 1];
@@ -4276,6 +4290,7 @@ export function isScheduleLead(context: HpsgClauseContext, index: number): boole
     }
   }
   if (compactFrequencyParts(lower)) return true;
+  if ((lower === "on" || ALTERNATE_INTERVAL_LEADS.has(lower)) && separatedIntervalAt(context, index)) return true;
   if (
     timingAbbreviationAt(token, lower) ||
     WORD_FREQUENCIES[lower] ||

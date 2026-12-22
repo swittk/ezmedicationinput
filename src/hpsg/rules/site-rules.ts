@@ -37,6 +37,7 @@ import { inferRouteFromContext } from "../../context";
 import { baseLanguageTag } from "../../localization";
 import { withMedicationSourceI18n } from "../../locale-detection";
 import { normalizeUnit } from "../../unit-lexicon";
+import { ALTERNATE_INTERVAL_LEADS } from "../lexical-classes";
 import {
   EVERY_INTERVAL_TOKENS,
   governedWeekdayComplementEnd,
@@ -160,6 +161,7 @@ function scheduleStarts(context: HpsgClauseContext, index: number): boolean {
     FREQUENCY_NUMBER_WORDS[lower] !== undefined ||
     FREQUENCY_TIMES_WORDS.has(lower) ||
     EVERY_INTERVAL_TOKENS.has(lower) ||
+    ALTERNATE_INTERVAL_LEADS.has(lower) ||
     mapFrequencyAdverb(lower) ||
     mapIntervalUnit(lower) ||
     hasTimingAbbreviationMeaning(token) ||
@@ -338,6 +340,7 @@ function siteBoundary(token: Token, context: HpsgClauseContext, allowRelativeMar
     isClockLikeLower(lower) ||
     isAmPmLower(lower) ||
     EVERY_INTERVAL_TOKENS.has(lower) ||
+    ALTERNATE_INTERVAL_LEADS.has(lower) ||
     mapFrequencyAdverb(lower) ||
     mapIntervalUnit(lower)
   ) return true;

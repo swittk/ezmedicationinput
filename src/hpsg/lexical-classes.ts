@@ -448,6 +448,8 @@ export const SCHEDULE_UNIT_SEPARATOR_TOKENS = setOf(source.scheduleUnitSeparator
 export const COMPACT_LIST_SEPARATORS = setOf(source.compactListSeparators);
 /** Shared marker of an alternating interval or weekday recurrence. */
 export const ALTERNATE_INTERVAL_QUANTITIES = setOf(source.alternateIntervalQuantities);
+/** A bare lead that itself marks an alternating interval ("alternate days"). */
+export const ALTERNATE_INTERVAL_LEADS = setOf(source.alternateIntervalLeads);
 export const EVERY_INTERVAL_TOKENS_DATA = setOf(source.everyIntervalTokens);
 export const COUNT_MARKER_TOKENS_DATA = setOf(source.countMarkerTokens);
 /** Multipliers between an administered count and a product strength. */
