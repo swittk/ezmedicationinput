@@ -1,7 +1,7 @@
 import { registeredRelationAlternativeCoding } from "../advice";
 import { closedTimedReviewOnlyOperand } from "./operand-closure";
 import { AUTHORED_PROHIBITION_RULE, administrationStyleNominalEnd } from "./rules/instruction-rules";
-import { explicitRouteEnd } from "./rules/core-rules";
+import { explicitDoseLexicalEnd, explicitRouteEnd } from "./rules/core-rules";
 import { AUTHORED_QUALIFIED_MATERIAL_RULE } from "./instruction-occurrences";
 import { isSentenceBoundaryChar } from "../lexer/surface";
 import { coordinatedRightSiteTokens, selectedAnchoredSites, independentSite, timedSiteNominal } from "./rules/site-rules";
@@ -47,7 +47,7 @@ import { argumentEventTiming, frameActionDefinition, terminalDirectionalClock } 
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
 import { unownedQuantifiedDirectionalEvent, alternateNegativeMealNominal, eventComplementCandidatesAt, eventConstituentLexicalRule, lexicalEventComplement, type HpsgEventSelection } from "./event-constituents";
 import { eventExpressionPartsAt, eventOffsetQuantityAt, licensesTrailingEventOffset, mealRelationFromToken, relatedEventTimingExpression } from "./event-lexicon";
-import { MEAL_TIMING_BY_RELATION, terminalClockStop, parseClockToken, coordinationConnectorKind, EVENT_OFFSET_UNRESOLVED_CONNECTORS, normalizeTokenLower, pairedDoseSiteMarker } from "./lexical-classes";
+import { MEAL_TIMING_BY_RELATION, terminalClockStop, parseClockToken, coordinationConnectorKind, EVENT_OFFSET_UNRESOLVED_CONNECTORS, normalizeTokenLower, pairedDoseSiteMarker, sequenceConnectorEnd } from "./lexical-classes";
 import { closesCoordinatedIndication, measuredRepeatEventContinuation, pendingRepeatIndication, prnNominalOwnsOpaqueRange, prnNominalOwnsUnresolvedToken, prnAt, MEDICATION_PURPOSE_RULE } from "./rules/prn-rules";
 import { hasIndependentEventTime, hasCadenceOrLimit, authoredOccurrenceMaximumAt, closedCadenceNominalEnd, closedClockChoiceOperand, cadenceBoundaryNominalAt, durationNominalAt, pendingOccurrenceExtent, boundedAuthoredActivity, relativeAdministrationIntervalSign, timeOfDayRule, weekdayNominalAt, closedWeekdayPositionTail } from "./rules/timing-rules";
 
@@ -1759,7 +1759,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly unboundWithholdTarget?: true;
   readonly withholdingFollowUpConjunction?: true;
   readonly activityDay?: "operand" | "selected";
-  readonly treatmentInterruption?: { state: "local" | "marked" | "coordinated" | "bound"; range: TextRange };
+  readonly treatmentInterruption?: { state: "local" | "condition-only" | "marked" | "coordinated" | "bound"; range: TextRange };
   readonly localCalendarSlots?: number;
   readonly procedureCadence?: "owner" | "operand" | "bound" | "manner" | "count" | "indicated";
   readonly calendarHold?: "direct-target" | "direct-attached" | "open" | "closed" | "targeted" | "dated" | "fronted" | "unmarked" | "conditioned" | "marked" | "selected" | "attached";
@@ -4713,6 +4713,44 @@ function activityDayOperand(sign: HpsgSign): ScalarUnificationConstraint | undef
     sign.synsem.cont.clauseKind, 0, owned, false, sign.tokens.length, false), "operand");
 }
 
+/** A trailing conditional Stop cannot close only its advice before an
+ * open medication sequel. Certify its own explicit Amount, position or
+ * cadence, and complete Course with the existing lexical producers. */
+function hasBoundedConditionalStopSequel(context: HpsgClauseContext, predicate: HpsgSign): boolean {
+  const { tokens, limit } = context;
+  let marker = predicate.span.end;
+  const edge = tokens[marker];
+  if (edge && !conditionTargetToken(edge)) marker++;
+  const start = sequenceConnectorEnd(tokens, marker);
+  if (start === undefined) return true;
+  if (start >= limit) return false;
+  let amountEnd = explicitDoseLexicalEnd(tokens, start, context.options, limit);
+  if (amountEnd === undefined) {
+    const source = tokens[start].sourceStart;
+    const action = selectedActionValenceAt(context, source, tokens[start].sourceEnd);
+    const amount = action?.dose, binding = amount?.actionBinding;
+    if (!action || action.frame.span.start !== source || action.frame.polarity || action.frame.modality ||
+        action.attachmentClass !== "administration" || !amount?.unit || amount.defaulted || amount.unresolvedAmount ||
+        !binding || binding.preparation || selectedActionOrigin(binding.frame) !== selectedActionOrigin(action.frame) ||
+        !binding.argument.span) return false;
+    const end = exactSourceTokenIndex(tokens, "ends", binding.argument.span.end);
+    if (end < start) return false;
+    amountEnd = end + 1;
+  }
+  const at = explicitRouteEnd(context, amountEnd, true) ?? explicitRouteEnd(context, amountEnd, false) ?? amountEnd;
+  const complete = (end: number) => {
+    const duration = durationNominalAt(tokens, end, limit);
+    return !!duration?.synsem.head.schedule?.duration &&
+      (duration.span.end === limit || hardConditionDelimiter(tokens[duration.span.end]) ||
+       sequenceConnectorEnd(tokens, duration.span.end) !== undefined);
+  };
+  const cadence = closedCadenceNominalEnd(context, at);
+  if (cadence !== undefined && complete(cadence)) return true;
+  for (const sign of governedScalarClockRule.match(context, at))
+    if (sign.synsem.head.schedule?.timeOfDay?.length && complete(sign.span.end)) return true;
+  return false;
+}
+
 /** A completed clinical Stop carries its own elapsed argument. It is not a
  * dosage, a scoped withholding condition, or a second course duration. */
 function localTreatmentInterruption(sign: HpsgSign, context: HpsgClauseContext | undefined): ScalarUnificationConstraint | undefined {
@@ -4728,20 +4766,29 @@ function localTreatmentInterruption(sign: HpsgSign, context: HpsgClauseContext |
       owner.span.start !== original.start || owner.span.end !== original.end ||
       sign.tokens[0]?.sourceStart !== original.start || sign.tokens[sign.tokens.length - 1]?.sourceEnd !== original.end ||
       !selectedDirectiveClosure(sign).closed) return;
-  // This receipt is for a closed, unconditional Stop. An actual following
-  // clinical predicate still owns an open scope; leave that reading intact
-  // rather than publish its first half as an unconditional medication pause.
+  // An actual following clinical predicate only lets this finite Stop
+  // supply its original scope. It is not an unconditional medication pause.
+  let state: "local" | "condition-only" = "local";
   let next = sign.span.end;
   const delimiter = context.tokens[next];
   if (delimiter && !conditionTargetToken(delimiter) && !hardConditionDelimiter(delimiter)) next++;
   if (next < context.limit) {
-    for (const predicate of intrinsicConditionCandidatesAt(context, next))
-      if (predicate.synsem.valence.instructionCondition?.clinicalCondition) return;
+    const predicates = intrinsicConditionCandidatesAt(context, next);
+    let conditional = false;
+    for (const predicate of predicates) {
+      if (!predicate.synsem.valence.instructionCondition?.clinicalCondition) continue;
+      conditional = true;
+      if (hasBoundedConditionalStopSequel(context, predicate)) {
+        state = "condition-only";
+        break;
+      }
+    }
+    if (conditional && state === "local") return;
   }
   const owned = scalarSourceOwned(sign);
   if (owned === undefined) return;
   return interruptedCourse(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
-    cont.clauseKind, 1, owned, false, sign.tokens.length, false), "local", original);
+    cont.clauseKind, 1, owned, false, sign.tokens.length, false), state, original);
 }
 
 function interruptedCourse(value: ScalarUnificationConstraint, state: NonNullable<ScalarUnificationConstraint["treatmentInterruption"]>["state"],
@@ -8410,7 +8457,12 @@ export function composeScopePredicateConstraint(
   const applicationNeed = !leftPredicate && predicate.explicitNeed && !predicate.clinical && !predicate.marked &&
     target.applicationProduct?.state === "bound" && target.schedule && !target.prn && !target.signedNegative &&
     target.pendingStart === undefined && target.pendingEnd === undefined && !target.preparationBinding;
-  if (!roles.scopeTarget && !postposedProcedure && !nestedDirective && !applicationNeed && !(roles.timedNeedTarget &&
+  const finitePause = target.kind === "scalar-unification" &&
+    target.treatmentInterruption?.state === (leftPredicate ? "local" : "condition-only") &&
+    predicate.clinical && predicate.localPredicate && predicate.structuredCondition === "complete" &&
+    !predicate.leadingDelimiter && !predicate.periodConsequent &&
+    (leftPredicate ? fronted : !predicate.marked);
+  if (!roles.scopeTarget && !finitePause && !postposedProcedure && !nestedDirective && !applicationNeed && !(roles.timedNeedTarget &&
       (predicate.explicitNeed || fronted && predicate.executable && !!(target.traits & SIGN_TRAIT_BITS["scope-target"]))) &&
       !(roles.preparedNeedTarget && !leftPredicate && !predicate.clinical &&
       !predicate.executable && !predicate.marked && !predicate.leadingDelimiter)) return;
@@ -8421,7 +8473,7 @@ export function composeScopePredicateConstraint(
   // The original scope selects the closed positive Action(s). It does not
   // turn their occurrence predicate into a medication-level PRN.
   const frontedProcedure = fronted && target.kind === "scalar-unification" && independentPositiveConjunct(target);
-  const procedure = frontedProcedure || localProcedureScopeTarget(target) || postposedProcedure || measuredAdvice;
+  const procedure = finitePause || frontedProcedure || localProcedureScopeTarget(target) || postposedProcedure || measuredAdvice;
   // An exact standalone Follow-up reads a registered clinical predicate.
   // An opaque longer reading cannot take the authored alternative cue
   // away from the preceding medication's already typed predicate.
@@ -8518,6 +8570,7 @@ export function composeScopePredicateConstraint(
       !!predicate.structuredCondition && !predicate.marked && !predicate.leadingDelimiter &&
       target.members === 1 && !(target.traits & SIGN_TRAIT_BITS.dose) && !target.signedNegative &&
       !target.schedule && !target.prn && !target.route && !target.preparationBinding;
+    if (finitePause) return guardedScalarDescriptor(retainDeclaredSafetyScope(selected, true));
     return guardedScalarDescriptor(retainLocalProcedureScope(local ? withClosedPostposedAdvice(selected) : selected));
   }
   let received = retainRegisteredFollowUp(scoped, !!target.followUp);
@@ -11116,8 +11169,12 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           return { left: (procedureSequenceHead(state) ? SequenceMarker : 0) | scalar | DirectiveConjunctLeft | DirectiveMarkerFromLeft | (state.procedureCadence || state.signedNeedTime ? SignedTimeScopeRole : 0) |
             (receivesTimedProcedureActivity(state) ? LocalProcedureActivityRole : 0),
             right: (nestedWithholdingTarget(state) ? NativeScopeRole : 0) | scalar | DirectiveMarkerFromLeft | DirectiveMarkerFromRight };
-        if (state.treatmentInterruption) return { left: 0, right: state.treatmentInterruption.state === "local" ? RepeatMarker :
-          state.treatmentInterruption.state !== "bound" ? ScheduledDirectiveRecipient : 0 };
+        if (state.treatmentInterruption) {
+          const pause = state.treatmentInterruption.state;
+          return pause === "condition-only" ? { left: NativeScopeRole, right: 0 } :
+            { left: 0, right: pause === "local" ? RepeatMarker | NativeScopeRole :
+              pause !== "bound" ? ScheduledDirectiveRecipient : 0 };
+        }
         if (state.calendarHold === "fronted") return { left: NativeScopeRole, right: HoldBoundary };
         if (state.calendarDay === "delimited") return { left: SignedTimeScopeRole, right: 0 };
         if (state.calendarHold === "targeted") return { left: SignedTimeScopeRole, right: HoldBoundary };
@@ -11615,7 +11672,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         }
       }
       const pause = b.kind === "scalar-unification" ? b.treatmentInterruption : undefined;
-      if (pause && b.kind === "scalar-unification") {
+      if (pause && b.kind === "scalar-unification" && a.kind !== "scope-predicate") {
         if (pause.state === "local" && measureDelimiter?.relation === AdviceRelation.Then &&
             measureDelimiter.sourceEnd <= pause.range.start) {
           const schema = selectSchema(measureDelimiter.traits, b.traits, undefined, undefined, false);

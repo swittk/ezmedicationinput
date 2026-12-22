@@ -8577,6 +8577,11 @@ describe("range and coordinated anatomical modifier ownership", () => {
 
 
 describe("conditional finite pause ownership", () => {
+  const start = "2027-01-01T00:00:00Z";
+  const query = { from: start, orderedAt: start, timeZone: "UTC", limit: 30,
+    frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } } };
+  const expected = Array.from({ length: 14 }, (_, day) =>
+    new Date(Date.parse(start) + (day * 24 + 8) * 3600000).toISOString());
   it.each([
     "1 tab PO at 08:00 x7d, then stop for 7 days if dizzy, then 1 tab PO at 08:00 x7d",
     "1 tab PO at 08:00 x7d; if dizzy, stop for 7 days; then 1 tab PO at 08:00 x7d",
@@ -8590,8 +8595,18 @@ describe("conditional finite pause ownership", () => {
       const members = course.stages.flatMap(stage => stage.administrations);
       expect(members.map(member => member.amounts?.[0]?.quantity?.value)).toEqual([1, 1]);
       expect(members.every(member => !member.asNeeded)).toBe(true);
-      expect(members.some(member => member.syntax?.instructionGraph?.relations?.some(relation =>
-        relation.kind === "if" && member.syntax?.instructionGraph?.actions[relation.toActionIndex]?.predicate.semanticClass === "stop"))).toBe(true);
+      const guardTarget = members.flatMap(member => {
+        const graph = member.syntax?.instructionGraph;
+        return graph?.relations?.flatMap(relation => {
+          const target = graph.actions[relation.toActionIndex];
+          return relation.kind === "if" && target?.predicate.semanticClass === "stop" ? [target] : [];
+        }) ?? [];
+      });
+      expect(guardTarget).toHaveLength(1);
+      expect(guardTarget[0].args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Duration, quantity: { value: 7, unit: "d" }
+      }));
+      expect(nextDueDoses(input, query).map(instant => new Date(instant).toISOString())).toEqual(expected);
       expect(course.instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
     }
