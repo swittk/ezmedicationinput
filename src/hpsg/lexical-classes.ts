@@ -583,6 +583,7 @@ export const RECURRING_EVENT_RESTRICTORS = setOf(source.recurringEventRestrictor
 export const CALENDAR_EVENT_DETERMINERS = setOf(source.calendarEventDeterminers);
 export const EVENT_PREPOSITIONS = setOf([...source.eventPrepositions, ...CALENDAR_EVENT_DETERMINERS]);
 export const EVENT_ARTICLE_TOKENS = setOf(source.eventArticleTokens);
+export const INDEFINITE_COURSE_EVENT_ARTICLES = setOf(source.indefiniteCourseEventArticles);
 export const INSTRUCTION_NOMINAL_ARTICLES = setOf(source.instructionNominalArticles);
 export const DOSE_INTERVAL_DETERMINERS = setOf(source.instructionNominalArticles.concat(source.doseTargetDeterminers));
 export const FIXED_EVENT_PHRASES = eventTimingMap(source.fixedEventPhrases);

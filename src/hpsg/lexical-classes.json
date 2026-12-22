@@ -1883,6 +1883,10 @@
   "eventArticleTokens": [
     "the"
   ],
+  "indefiniteCourseEventArticles": [
+    "a",
+    "an"
+  ],
   "instructionNominalArticles": [
     "the",
     "a",

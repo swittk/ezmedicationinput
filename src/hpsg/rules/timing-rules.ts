@@ -94,7 +94,7 @@ import {
   NEXT_DAY_SCHEDULE_RULE,
   NEXT_DAY_ONSET_RULE,
   compactDurationParts,
-  compactFrequencyParts, EVENT_ARTICLE_TOKENS,
+  compactFrequencyParts, EVENT_ARTICLE_TOKENS, INDEFINITE_COURSE_EVENT_ARTICLES,
   INSTRUCTION_NOMINAL_ARTICLES,
   EVENT_OFFSET_ARTICLES,
   EVENT_OFFSET_FRACTIONS,
@@ -4418,13 +4418,25 @@ function clockQualifiedBoundaryActivity(
   } : undefined;
 }
 
+/** An indefinite course anchor can refer to a declared Activity
+ * without selecting a particular occurrence or an executable day. */
+function indefiniteCourseActivity(context: HpsgClauseContext, start: number, lead: Token) {
+  const article = context.tokens[start];
+  if (!article || !INDEFINITE_COURSE_EVENT_ARTICLES.has(normalizeTokenLower(article))) return;
+  const nominal = activityEventNominalAt(context, start + 1);
+  if (!nominal?.activity || nominal.start !== start + 1) return;
+  const end = eventBoundaryClockAt(context, nominal.end, lead)?.endIndex ?? nominal.end;
+  const edge = context.tokens[end];
+  if (end === context.limit || edge?.kind === LexKind.Separator && hardConditionDelimiter(edge)) return nominal;
+}
+
 function codedCourseStartCondition(context: HpsgClauseContext, start: number): HpsgSign | undefined {
   const lead = context.tokens[start];
   if (!lead || !NEXT_DAY_START_LEADS.has(normalizeTokenLower(lead)) ||
       sourceRangeOverlapsContextDate(context, lead.sourceStart, lead.sourceStart + 1)) return undefined;
   let next = start + 1;
   if (context.tokens[next] && EVENT_PREPOSITIONS.has(normalizeTokenLower(context.tokens[next]))) next++;
-  const nominal = activityEventNominalAt(context, next);
+  const nominal = activityEventNominalAt(context, next) ?? indefiniteCourseActivity(context, next, lead);
   if (!nominal || !nominal.activity && !nominal.phase) return undefined;
   const trailing = eventBoundaryClockAt(context, nominal.end, lead);
   const endIndex = trailing?.endIndex ?? nominal.end;
@@ -4473,7 +4485,7 @@ function codedCourseEndCondition(context: HpsgClauseContext, start: number): Hps
       if (matches) { definition = candidate; nominalLength = atomic ? 1 : 2; break; }
     }
     if (!definition || definition.kind === "event" && context.tokens[next + nominalLength])
-      event = activityEventNominalAt(context, next);
+      event = activityEventNominalAt(context, next) ?? indefiniteCourseActivity(context, next, lead);
     if (event?.phase && event.end > next + nominalLength) definition = undefined;
     if (!definition) {
       if (!event || !event.activity && !event.phase) return undefined;
