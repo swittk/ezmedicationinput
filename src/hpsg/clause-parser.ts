@@ -7908,35 +7908,50 @@ function closeSupportWarning(context: HpsgClauseContext, starts: LexicalBoundari
  * selects the one prepared Amount and its actual receiving Action. */
 function closedPreparedWorkflow(context: HpsgClauseContext, starts: LexicalBoundaries): HpsgSign | undefined {
   const { tokens, limit } = context, cache = context.clinicalCache;
+  if (!cache.explicitConjunction && !cache.beforeOvertSequence?.size) return;
   const destinations = cache.preparationDestinations;
-  if (destinations?.size !== 1 || !cache.explicitConjunction && !cache.beforeOvertSequence?.size) return;
-  const [destination, prep] = destinations.entries().next().value!;
-  const onset = exactSourceTokenIndex(tokens, "starts", prep.frame.span.start);
-  const preparation = sole(starts[onset], sign => sign.span.end === destination.span.end &&
-    sign.synsem.head.dose?.actionBinding === prep && selectedDirectiveClosure(sign).closed);
-  if (!preparation) return;
+  if (destinations && destinations.size !== 1) return;
   const adjacent = (p?: HpsgSign, q?: HpsgSign) => p && q && registeredNativeDaughter(UNIFY_ADJACENT, context, p, q);
   const utterance = (p?: HpsgSign, q?: HpsgSign) => p && q && registeredNativeDaughter(UTTERANCE_RULE, context, p, q);
-  let support: HpsgSign | undefined;
+  let support: HpsgSign | undefined, cadence: HpsgSign | undefined;
+  // An adjacent transfer can have the Amount after its Destination.
+  // Its lexical head already owns both. Take the incident edge of
+  // the selected opening Activity instead of searching for a Site.
+  const lead = !destinations && cache.beforeOvertSequence?.size ? oneStep(0, limit) : undefined;
+  const entry = destinations?.entries().next().value;
+  const onset = entry ? exactSourceTokenIndex(tokens, "starts", entry[1].frame.span.start) : lead?.activity?.span.end;
+  if (onset === undefined) return;
+  const preparation = sole(starts[onset], sign => {
+    const binding = sign.synsem.head.dose?.actionBinding;
+    return (entry ? sign.span.end === entry[0].span.end && binding === entry[1] :
+      sign.type === "instruction-sign" && binding?.preparation === "amount" && !binding.administration &&
+      binding.frame.args.some(arg => arg.role === AdviceArgumentRole.Destination && arg.span)) &&
+      selectedDirectiveClosure(sign).closed;
+  });
+  if (!preparation) return;
+  const prep = preparation.synsem.head.dose!.actionBinding!;
   for (let at = preparation.span.end + 1; at < limit; at++) for (const { sign } of starts[at] ?? []) {
     if (sign?.type !== "method-sign" || !sign.synsem.head.method?.supportVerb || sign.warnings?.length ||
         sign.synsem.head.dose || sign.synsem.head.schedule) continue;
     const actions = sign.synsem.valence.instructionActions, frame = actions?.[0];
+    const frequency = frame && !frame.args.length ? sole(starts[sign.span.end], s =>
+      s.type === "schedule-sign" && !!s.synsem.head.schedule?.frequency && !!s.synsem.head.schedule.period &&
+      !!s.synsem.valence.temporal?.independentCadence && s.synsem.valence.temporal.recurrenceRanges?.length === 1) : undefined;
     if (actions?.length !== 1 || !frame || frame.polarity || frame.modality || frame.force !== AdviceForce.Sequence ||
         frame.span.start !== tokens[at].sourceStart ||
         !frame.args.length && (frame.span.end !== tokens[sign.span.end - 1].sourceEnd ||
-          !soleSequenceLink(starts[at - 1]) || sign.span.end < limit && !soleSequenceLink(starts[sign.span.end])) ||
+          !frequency && (!soleSequenceLink(starts[at - 1]) || sign.span.end < limit && !soleSequenceLink(starts[sign.span.end]))) ||
         !frame.args.every(arg => arg.role === AdviceArgumentRole.Time && !!arg.span) ||
         !selectedActionOwnsMethod(frame, sign.synsem.head.method)) continue;
     if (support) return;
     support = sign;
+    cadence = frequency;
   }
   if (!support) return;
-  const timing = terminalSupportTime(context, starts, support), supportStart = support.span.start;
-  if (!timing) return;
+  const supportStart = support.span.start;
   const action = support.synsem.valence.instructionActions![0];
   const selected: AdviceFrame[] = [], activities = new Map<AdviceFrame, TextRange>();
-  function oneStep(at: number): { base: HpsgSign; owner: AdviceFrame; activity?: HpsgSign } | undefined {
+  function oneStep(at: number, until = supportStart): { base: HpsgSign; owner: AdviceFrame; activity?: HpsgSign } | undefined {
     let owner: AdviceFrame | undefined;
     for (const { sign } of starts[at] ?? []) {
       const f = sign?.synsem.valence.instructionActions?.[0];
@@ -7948,10 +7963,11 @@ function closedPreparedWorkflow(context: HpsgClauseContext, starts: LexicalBound
     }
     if (!owner) return;
     const end = exactSourceTokenIndex(tokens, "ends", owner.span.end) + 1;
-    if (end <= at || end >= supportStart) return;
+    if (end <= at || end > until) return;
     const exact = sole(starts[at], sign => sign.type === "instruction-sign" && sign.span.end === end &&
       !sign.synsem.head.method && !sign.synsem.head.schedule && selectedDirectiveClosure(sign).closed &&
-      sign.synsem.valence.instructionActions?.length === 1 && selectedActionOrigin(sign.synsem.valence.instructionActions[0]) === owner);
+      sign.synsem.valence.instructionActions?.length === 1 && selectedActionOrigin(sign.synsem.valence.instructionActions[0]) === owner &&
+      (end !== until || !!sign.synsem.valence.instructions?.length));
     const method = sole(starts[at], sign => sign.type === "method-sign" &&
       !!sign.synsem.head.method && selectedActionOwnsMethod(owner!, sign.synsem.head.method));
     if (!method?.synsem.head.method?.applicationVerb && !frameActionDefinition(owner, context.options)?.procedural) return;
@@ -8075,6 +8091,85 @@ function closedPreparedWorkflow(context: HpsgClauseContext, starts: LexicalBound
     }
     return observed.size === events.size;
   }
+  // An independently counted support selects its own dayparts.
+  // Close the preceding procedures without giving any of them that
+  // schedule. All joins consume original signs, including zero-gap
+  // boundaries between complete instructions.
+  if (cadence) {
+    const first = lead ?? oneStep(0);
+    if (!first?.activity || !preparation.span.start) return;
+    const initial = adjacent(first.base, first.activity);
+    const opening = initial && alignedSequenceLink(starts, initial.span.end);
+    const transfer = adjacent(opening ? adjacent(initial, opening) : initial, preparation);
+    if (!transfer || transfer.synsem.head.dose?.actionBinding?.argument !== prep.argument) return;
+    selected.push(first.owner, selectedActionOrigin(prep.frame));
+    activities.set(first.owner, first.activity.synsem.cont.eventSelections![0].source);
+    const parts = [transfer], connectors: (HpsgSign | undefined)[] = [];
+    let boundary = preparation.span.end, edge = alignedSequenceLink(starts, boundary);
+    while ((edge?.span.end ?? boundary) < supportStart) {
+      const step = oneStep(edge?.span.end ?? boundary);
+      if (!step || step.base.synsem.head.method || step.base.synsem.head.dose) return;
+      const closed = step.activity ? adjacent(step.base, step.activity) : step.base;
+      if (!closed || closed.span.end <= boundary || closed.span.end > supportStart) return;
+      parts.push(closed);
+      connectors.push(edge);
+      selected.push(step.owner);
+      if (step.activity) activities.set(step.owner, step.activity.synsem.cont.eventSelections![0].source);
+      boundary = closed.span.end;
+      edge = alignedSequenceLink(starts, boundary);
+    }
+    if (!connectors.length || (edge?.span.end ?? boundary) !== supportStart) return;
+    const procedures = joinIndependentOperands(parts, (left, i, right) => {
+      const marker = connectors[i - 1];
+      return !marker ? adjacent(left, right) : marker.synsem.cont.instructionRelationMarkers![0].implicit
+        ? adjacent(left, adjacent(marker, right)) : adjacent(adjacent(left, marker), right);
+    });
+    if (!procedures) return;
+    const counted = adjacent(support, cadence);
+    if (!counted) return;
+    const positions: HpsgSign[] = [];
+    for (let at = counted.span.end; at < limit;) {
+      const position = sole(starts[at], s => s.synsem.head.schedule?.when?.length === 1 &&
+        (s.type === "event-complement-phrase" && s.synsem.cont.eventSelections?.length === 1 ||
+         s.type === "schedule-sign" && !!s.synsem.valence.temporal?.eventAnchors?.[0]?.bare));
+      if (!position || position.span.end <= at) break;
+      positions.push(position);
+      at = position.span.end;
+    }
+    const timed = positions.length ? adjacent(counted,
+      joinIndependentOperands(positions, (left, _, right) => adjacent(left, right))) : counted;
+    if (!timed) return;
+    const last = soleSequenceLink(starts[limit - 1]);
+    const final = last && terminalDelimiter(last) ? last : undefined;
+    const stop = final?.span.start ?? limit;
+    let joined = edge ? utterance(procedures, utterance(edge, timed)) : adjacent(procedures, timed);
+    if (!joined) return;
+    if (joined.span.end < stop) {
+      const marker = soleSequenceLink(starts[joined.span.end]);
+      if (marker) joined = closeSupportWarning(context, starts, joined, stop);
+      else {
+        const warning = sole(starts[joined.span.end], s => s.type === "instruction-sign" && s.span.end === stop &&
+          s.synsem.valence.instructionActions?.[0]?.polarity === AdvicePolarity.Negate);
+        joined = adjacent(joined, warning);
+      }
+    }
+    const root = final ? utterance(joined, final) : joined;
+    const body = root?.synsem.cont.utterance;
+    const actual = body ? body.members.length === 1 && !body.pending && body.members[0].synsem : root?.synsem;
+    if (!root || !actual || !closedRoot(root, limit) || root.warnings?.length ||
+        !actual.head.method?.supportVerb || !selectedActionOwnsMethod(action, actual.head.method) ||
+        !cadenceSupport(cadence).ownsSupport(actual) ||
+        !equalStructuredValues(actual.head.schedule?.when, timed.synsem.head.schedule?.when) ||
+        !equalStructuredValues(actual.valence.temporal?.eventAnchors, timed.synsem.valence.temporal?.eventAnchors)) return;
+    const binding = actual.head.dose?.actionBinding;
+    if (binding?.argument !== prep.argument || !binding.administration ||
+        selectedActionOrigin(binding.administration) !== selectedActionOrigin(action)) return;
+    selected.push(selectedActionOrigin(action));
+    return workflowSources(actual, selected, activities) ? root : undefined;
+  }
+  if (!entry) return;
+  const timing = terminalSupportTime(context, starts, support);
+  if (!timing) return;
   const open = preparation.span.start;
   let prefix: HpsgSign | undefined = preparation;
   let leading: { body: HpsgSign; marker: HpsgSign } | undefined;
