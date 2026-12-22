@@ -17,7 +17,7 @@ import { getDayOfWeekMeaning, getPrimarySiteMeaningCandidate, getRouteMeaning, h
 import { LexKind } from "../../lexer/token-types";
 import { Token } from "../../parser-state";
 import { AdviceArgumentRole, RouteCode, type AdviceArgument, type BodySiteDefinition, type TextRange } from "../../types";
-import { siteAbbreviationEnd, suffixedSiteAt, isBodySiteNominalModifier, bodySiteModifierNominalAt, bodySiteModifierHasLocativeGovernor, resolveBodySiteLexemeMeaning, resolveBodySiteAnatomyDefinition, resolveBodySiteRestrictionPredicate, lookupBodySiteDefinition, registeredBodySitePrefixes, type ResolvedBodySitePhrase } from "../../body-site-grammar";
+import { siteAbbreviationEnd, suffixedSiteAt, isBodySiteNominalModifier, bodySiteModifierNominalAt, bodySiteModifierHasLocativeGovernor, resolveBodySiteLexemeMeaning, resolveBodySiteAnatomyDefinition, routeHintFromAnatomy, resolveBodySiteRestrictionPredicate, lookupBodySiteDefinition, registeredBodySitePrefixes, type ResolvedBodySitePhrase } from "../../body-site-grammar";
 import { lateralBodySiteDefinition, registeredBilateralBodySiteDefinition, unilateralBodySiteComplement } from "../../body-site-target";
 import { SNOMED_CT_BILATERAL_QUALIFIER_CODE } from "../../snomed";
 import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
@@ -370,17 +370,6 @@ function trimBraceRange(
     end -= 1;
   }
   return { start, end };
-}
-
-/** A coded custom anatomy may omit a hint while retaining its known focus.
- * Uncoded or finer definitions never borrow a whole anatomy's route. */
-function routeHintFromAnatomy(
-  definition: BodySiteDefinition | undefined, canonical: string, internal = false
-): RouteCode | undefined {
-  const direct = (internal ? definition?.internalRouteHint : undefined) ?? definition?.routeHint;
-  if (direct || !definition?.coding?.code) return direct;
-  const stock = resolveBodySiteAnatomyDefinition(canonical);
-  return (internal ? stock?.internalRouteHint : undefined) ?? stock?.routeHint;
 }
 
 /** Only the selected definition's actual per-target form distributes an

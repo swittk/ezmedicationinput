@@ -989,6 +989,17 @@ export function resolveBodySiteAnatomyDefinition(
     modifiedBodySiteDefinition(canonical, customSiteMap, false)?.definition;
 }
 
+/** A coded custom anatomy may omit a hint while retaining its known focus.
+ * Uncoded or finer definitions never borrow a whole anatomy's route. */
+export function routeHintFromAnatomy(
+  definition: BodySiteDefinition | undefined, canonical: string, internal = false
+): RouteCode | undefined {
+  const direct = (internal ? definition?.internalRouteHint : undefined) ?? definition?.routeHint;
+  if (direct || !definition?.coding?.code) return direct;
+  const stock = resolveBodySiteAnatomyDefinition(canonical);
+  return (internal ? stock?.internalRouteHint : undefined) ?? stock?.routeHint;
+}
+
 function resolveFeatureCoding(
   features: BodySiteFeatureStructure,
   customSiteMap?: Record<string, BodySiteDefinition>

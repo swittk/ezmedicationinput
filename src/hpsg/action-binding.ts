@@ -2,7 +2,8 @@ import { argumentPresentation, type PresentationArgument } from "./argument-pres
 import { LexKind } from "../lexer/token-types";
 import type { Token } from "../parser-state";
 import { hardConditionDelimiter } from "./condition-source";
-import { measuredParticipantRole } from "../action-complements";
+import { routeHintFromAnatomy, resolveBodySiteAnatomyDefinition } from "../body-site-grammar";
+import { selectedDestinationSource, measuredParticipantRole } from "../action-complements";
 import { selectedMaterialNominal } from "./nominal-coordination";
 import { isSelectedProductPurpose, selectedActionBinding, recordSelectedActionRefinement, replaceSelectedActionEvents, publishSelectedActionIndication, preserveSelectedActionOrigin, selectedActionDescendsFrom,
   selectedActionOrigin, selectedActionPredecessor, type BoundAction } from "../action-origin";
@@ -2514,7 +2515,8 @@ export interface PreparationUseBoundary {
 }
 
 export function preparationUseDaughters(
-  leftSynsem: HpsgSynsem, rightSynsem: HpsgSynsem, boundary: PreparationUseBoundary, nativeExtent = false
+  leftSynsem: HpsgSynsem, rightSynsem: HpsgSynsem, boundary: PreparationUseBoundary, nativeExtent = false,
+  siteMap?: ParseOptions["siteCodeMap"]
 ): { left: HpsgSynsem; right: HpsgSynsem } | undefined {
   const dose = leftSynsem.head.dose, binding = dose?.actionBinding;
   const method = rightSynsem.head.method;
@@ -2558,6 +2560,39 @@ export function preparationUseDaughters(
     use.args.find(arg =>
       arg.span && arg.span.end <= boundary.rightSourceEnd &&
       registeredMedicationMaterialReference(arg));
+  // A provisional Place is not evidence that this undosed application
+  // consumes the prepared medicine. For an anatomical Destination the
+  // selected recipient cannot contradict the original licensed route.
+  if (binding.preparation === "amount" && !binding.administration && !reference && method?.applicationVerb &&
+      !rightSynsem.head.dose) {
+    for (const destination of preparation.args) {
+      const source = selectedDestinationSource(destination);
+      if (!source) continue;
+      // A real vessel or mixing medium licenses the prepared material, not
+      // a conflicting provider Time, Manner, or other non-location nominal.
+      if (source === AdviceArgumentRole.Container || selectedMaterialNominal(destination)) continue;
+      if (source !== AdviceArgumentRole.Destination && source !== AdviceArgumentRole.Site) return;
+      if (!destination.coding?.code || !destination.conceptId) continue;
+      const anatomy = resolveBodySiteAnatomyDefinition(destination.conceptId, siteMap);
+      if (!codingEquivalent(destination.coding, anatomy?.coding)) continue;
+      const from = routeHintFromAnatomy(anatomy, destination.conceptId);
+      if (!from) continue;
+      // A Method prefix can already own the original positive Apply and
+      // its Site before a separate locative sign is attached. A conflicting
+      // registered recipient on that very Action still disproves transfer.
+      let to = locus && use && locus.actionOwner && selectedActionOrigin(locus.actionOwner) === selectedActionOrigin(use)
+        ? locus.routeHint : undefined;
+      if (!to && use) for (const arg of use.args) {
+        if (arg.role !== AdviceArgumentRole.Site || !arg.conceptId) continue;
+        const selected = resolveBodySiteAnatomyDefinition(arg.conceptId, siteMap);
+        if (selected && (!arg.coding?.code && !selected.coding?.code || codingEquivalent(arg.coding, selected.coding))) {
+          to = routeHintFromAnatomy(selected, arg.conceptId);
+          if (to && to !== from) return;
+        }
+      }
+      if (to && to !== from) return;
+    }
+  }
   if (method?.headClass === "procedure" && !reference) return undefined;
   // The selected application can share its actual treatment locus with
   // an intervening preparatory Action. Only that bound head is transparent

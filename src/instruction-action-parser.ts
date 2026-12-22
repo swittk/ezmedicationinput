@@ -7,7 +7,7 @@ import {
 import { equalStructuredValues } from "./stable-structure";
 import { registerIntrinsicActionDirective } from "./hpsg/action-binding";
 import type { HpsgInstructionDirective } from "./hpsg/signature";
-import { governedActionComplement, isClockTimeArgument, ownsProcedureDisplacement } from "./action-complements";
+import { governedActionComplement, governedPreparationDestination, noteUnresolvedDestination, isClockTimeArgument, ownsProcedureDisplacement } from "./action-complements";
 import type { CanonicalSourceSpan } from "./types";
 import { coordinateInstructionNominals, selectedMaterialNominal, type SelectedInstructionNominal } from "./hpsg/nominal-coordination";
 import type { MedicationDateListMatch } from "./date-interpretation";
@@ -1139,7 +1139,7 @@ function argumentFromParts(
   const allPartsCanonical = parts
     .slice(start, endExclusive)
     .every((part) => Boolean(part.canonical));
-  return {
+  const opaque = {
     role: preferredRole ?? AdviceArgumentRole.Object,
     text,
     // The canonical token sequence was a lookup candidate, not a selected
@@ -1149,6 +1149,7 @@ function argumentFromParts(
       ? trimSemanticText(sourceFor(parts, nominalStart, endExclusive, input)).toLowerCase()
       : text.toLowerCase()
   };
+  return preferredRole === AdviceArgumentRole.Destination ? noteUnresolvedDestination(opaque) : opaque;
 }
 
 function argumentCoordinationMembers(parts: Lexeme[], start: number, endExclusive: number):
@@ -2311,11 +2312,11 @@ function canonicalTokenRange(parts: readonly Lexeme[], start: number, end: numbe
 }
 
 
-function codedCompanionEndsAt(
-  parts: Lexeme[], argumentStart: number, end: number, limit: number, input: string, options?: ParseOptions
+/** Check the actual complete provider Site, with the same articles and
+ * lexical aliases, before releasing a shorter registered Site daughter. */
+function selectedSiteCanEndAt(
+  parts: Lexeme[], start: number, end: number, limit: number, input: string, options?: ParseOptions
 ): boolean {
-  // A shorter coded anatomical head cannot release the suffix of
-  // an explicitly registered Site as an independent indication.
   function continuesSite(from: number): boolean {
     if (registeredArgumentEnd(parts, from, limit, input, options, AdviceArgumentRole.Site, end, false) > end) return true;
     let longer = false;
@@ -2323,17 +2324,20 @@ function codedCompanionEndsAt(
       () => true, stop => { if (stop > end) longer = true; });
     return longer;
   }
-  function closesSite(start: number) {
-    if (!options?.instructionConceptMap && !options?.siteCodeMap) return true;
-    if (continuesSite(start)) return false;
-    let nominal = start;
-    while (nominal < end && EVENT_ARTICLE_TOKENS.has(key(parts[nominal]))) nominal++;
-    return nominal === start || nominal === end || !continuesSite(nominal);
-  }
+  if (!options?.instructionConceptMap && !options?.siteCodeMap) return true;
+  if (continuesSite(start)) return false;
+  let nominal = start;
+  while (nominal < end && EVENT_ARTICLE_TOKENS.has(key(parts[nominal]))) nominal++;
+  return nominal === start || nominal === end || !continuesSite(nominal);
+}
+
+function codedCompanionEndsAt(
+  parts: Lexeme[], argumentStart: number, end: number, limit: number, input: string, options?: ParseOptions
+): boolean {
   const builtInStart = Math.max(argumentStart, end - 4);
   for (let start = builtInStart; start < end; start++) {
     const companion = argumentFromParts(parts, start, end, input, undefined, options);
-    if (companion?.role === AdviceArgumentRole.Site && companion.coding?.code) return closesSite(start);
+    if (companion?.role === AdviceArgumentRole.Site && companion.coding?.code) return selectedSiteCanEndAt(parts, start, end, limit, input, options);
     // Registered drinks, vehicles and meal/Event nominals close the
     // existing argument before PRN using their own typed lexical evidence.
     if (companion?.conceptId && (companion.role === AdviceArgumentRole.Substance ||
@@ -2346,7 +2350,7 @@ function codedCompanionEndsAt(
   return registeredBodySiteSuffix(parts, argumentStart, end, input, options?.siteCodeMap, start => {
     if (start >= builtInStart) return false;
     const site = argumentFromParts(parts, start, end, input, undefined, options);
-    return site?.role === AdviceArgumentRole.Site && !!site.coding?.code && closesSite(start);
+    return site?.role === AdviceArgumentRole.Site && !!site.coding?.code && selectedSiteCanEndAt(parts, start, end, limit, input, options);
   });
 }
 
@@ -3282,7 +3286,7 @@ function terminalDurationStart(
 function siteWithTerminalAdjuncts(
   parts: Lexeme[], start: number, endExclusive: number, input: string,
   offset: number, options?: ParseOptions, locativeRole?: AdviceArgumentRole.Site,
-  duration?: AdviceArgument, recurringOnly = false
+  duration?: AdviceArgument, recurringOnly = false, followingTimeEnd = endExclusive
 ): AdviceArgument[] | undefined {
   ({ start, endExclusive } = semanticArgumentBounds(parts, start, endExclusive));
   const siteEndingAt = (end: number, role?: AdviceArgumentRole.Site): AdviceArgument | undefined => {
@@ -3309,6 +3313,12 @@ function siteWithTerminalAdjuncts(
     const site = siteEndingAt(manner.start, locativeRole);
     if (site) return [site, manner.argument];
   }
+  // A trailing coordinator introduces the independently governed next
+  // Time only if both local daughters and the next Time are licensed.
+  const positionEnd = endExclusive < followingTimeEnd && endExclusive > start + 2 &&
+    coordinationConnectorKind(key(parts[endExclusive - 1])) !== "unknown" &&
+    governedTimeOperand(parts, endExclusive, followingTimeEnd, input, options)
+    ? endExclusive - 1 : endExclusive;
   for (let index = start + 1; index < endExclusive; index += 1) {
     const recurring = recurringEventTime(parts, index, endExclusive, input, offset, options);
     if (recurring) {
@@ -3316,6 +3326,23 @@ function siteWithTerminalAdjuncts(
       if (site) return [site, ...recurring];
     }
     if (recurringOnly) continue;
+    // A complete weekday and its local point are separate registered
+    // daughters, not part of the anatomical nominal that precedes them.
+    const event = index + 1 < positionEnd && recurringPositionAt(parts, index, positionEnd, input, options);
+    if (event) {
+      const split = index + event.length;
+      const days = split < positionEnd && weekdayNominalAt({ tokens: parts, options, limit: positionEnd }, split);
+      if (days && !days.alternative && days.end === positionEnd) {
+        const site = selectedSiteCanEndAt(parts, start, index, followingTimeEnd, input, options) &&
+          declaredNominalRole(parts, start, positionEnd, input, options) === undefined &&
+          declaredNominalRole(parts, index, positionEnd, input, options) === undefined ? siteEndingAt(index) : undefined;
+        const time = site && timeArgumentFromParts(parts, index, split, input, true, options, true);
+        const day = time && timeArgumentFromParts(parts, split, positionEnd, input, true, options, true);
+        if (site && time?.role === AdviceArgumentRole.Time && day?.role === AdviceArgumentRole.Time) return [site,
+          { ...time, span: rangeFor(parts, index, split, offset) },
+          { ...day, span: rangeFor(parts, split, positionEnd, offset) }];
+      }
+    }
     const candidate = internalArgument(key(parts[index]), parts[index].sourceText ?? parts[index].original, options) ??
       timeArgumentFromParts(parts, index, index + 1, input, true, options, true) ??
       resolveCompoundAdviceNominalAt(parts, index)?.argument;
@@ -3736,7 +3763,8 @@ function appendDefaultRelationArguments(
 ): ReturnType<ActionArgumentParser> | undefined {
   const { parts, segmentEnd, input, offset, options, relation, relIndex, relationTargetEnd, duration } = c;
   const appendLocatedAdjuncts = (locative: AdviceArgumentRole.Site | undefined, elapsed?: AdviceArgument) => {
-    const selected = siteWithTerminalAdjuncts(parts, relIndex + 1, relationTargetEnd, input, offset, options, locative, elapsed);
+    const selected = siteWithTerminalAdjuncts(parts, relIndex + 1, relationTargetEnd, input, offset, options,
+      locative, elapsed, false, segmentEnd);
     if (!selected) return false;
     // The locative selects only its registered Site. The independently
     // selected adjuncts must not inherit that relation's source span.
@@ -4367,7 +4395,7 @@ const THEME_DESTINATION_AMOUNT_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const args = parsedArgs(theme);
   if (relIndex >= 0) {
     const targetEnd = amountIndex !== undefined && amountIndex > relIndex ? amountIndex : segmentEnd;
-    pushArgument(args, governedActionComplement(argumentFromParts(parts, relIndex + 1,
+    pushArgument(args, governedPreparationDestination(argumentFromParts(parts, relIndex + 1,
       targetEnd, input, AdviceArgumentRole.Destination, options), c.relation,
       rangeFor(parts, relIndex + 1, targetEnd, offset)));
   }

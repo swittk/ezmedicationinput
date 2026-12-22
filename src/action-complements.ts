@@ -8,6 +8,26 @@ export function ownsProcedureDisplacement(definition: MedicationInstructionActio
   return definition?.semanticClass === "stop" && definition.argumentParser === "duration-activity";
 }
 
+// The lexical bounded Destination can be a provisional Place. Its original
+// slot identity must survive the governed argument's immutable refinements
+// without making that provisional Place an executable medication recipient.
+const provisionalDestinations = new WeakSet<AdviceArgument>();
+const destinationSources = new WeakMap<AdviceArgument | TextRange, AdviceArgumentRole | "opaque">();
+export function noteUnresolvedDestination(argument: AdviceArgument): AdviceArgument {
+  provisionalDestinations.add(argument);
+  return argument;
+}
+export function selectedDestinationSource(argument: AdviceArgument): AdviceArgumentRole | "opaque" | undefined {
+  return destinationSources.get(argument.span ?? argument);
+}
+export function governedPreparationDestination(argument: AdviceArgument | undefined,
+  relation: AdviceRelation | undefined, source: TextRange | undefined): AdviceArgument | undefined {
+  const selected = governedActionComplement(argument, relation, source);
+  if (argument && selected)
+    destinationSources.set(selected.span ?? selected, provisionalDestinations.has(argument) ? "opaque" : argument.role);
+  return selected;
+}
+
 /** The governor and its selected nominal are one typed complement.
  * Its relation belongs to this daughter, never to a sibling selected later. */
 export function governedActionComplement(

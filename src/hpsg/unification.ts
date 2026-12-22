@@ -12617,7 +12617,7 @@ function prepareCommonCombineDaughters(
         rightSourceStart: conditionInputToken(right.tokens, 0)!.sourceStart,
         rightSourceEnd: conditionInputToken(right.tokens, right.tokens.length - 1)!.sourceEnd,
         rightType: right.type
-      }, canPlanNativeUnification(context)) : undefined;
+      }, canPlanNativeUnification(context), context.options?.siteCodeMap) : undefined;
   if (requiresPreparationUse && !preparation) return undefined;
   if (!preparation && prepLeft.head.dose?.actionBinding?.preparation &&
       (operation === "unify" || operation === "coordinate-actions") &&
