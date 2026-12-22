@@ -25046,21 +25046,26 @@ function procedureCadenceBeforeDose(context: HpsgClauseContext, starts: LexicalB
   const action = first?.synsem.valence.instructionActions?.[0];
   if (!first || !action || action.force !== AdviceForce.Sequence || action.polarity || action.modality) return;
   const cadence = sole(starts[first.span.end], s => s.type === "schedule-sign" && !!procedureRecurrence(s.synsem));
-  const edge = cadence && sole(starts[cadence.span.end], s => s.type === "connector-sign" &&
+  const need = guard ? undefined : sole(starts[cadence?.span.end ?? first.span.end], completeIndication);
+  const localNeed = completeIndicationManner(need?.synsem.valence.prn);
+  const edge = sole(starts[need?.span.end ?? cadence?.span.end ?? first.span.end], s => s.type === "connector-sign" &&
     (choiceMarker(s) || s.synsem.cont.instructionRelationMarkers?.length === 1 &&
       s.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then &&
       !s.synsem.cont.instructionRelationMarkers[0].implicit));
-  if (!edge || !cadence || selectedActionDoseArgument(action)) return;
+  if (!edge || !cadence && !localNeed || need && !localNeed || selectedActionDoseArgument(action)) return;
   const alternative = choiceMarker(edge);
-  if (alternative ? guard || !durationProcedure(first.synsem) : !frameActionDefinition(action, context.options)?.procedural) return;
+  if (alternative ? guard || need || !durationProcedure(first.synsem) : !frameActionDefinition(action, context.options)?.procedural) return;
   const owner = independentSuccessor(starts, edge);
   const head = starts[edge.span.end]?.[0]?.sign;
   const amount = owner && selectedMeasure(starts, edge, owner);
   if (!head || !amount || !owner) return;
-  const local = registeredNativeDaughter(UNIFY_ADJACENT, context, first, cadence);
+  const combine = (a: HpsgSign, b: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, a, b);
+  const timed = cadence && combine(first, cadence);
+  const local = need ? cadence ? timed && combine(timed, need) :
+    closedNominalProcedureNeed(context, starts, edge.span.start) : timed;
   const measured = witnessedSentenceAmount(context, head, amount, selectedActionOrigin(owner), false);
-  const recurrence = procedureRecurrence(cadence.synsem);
-  if (!local || !measured || !recurrence) return;
+  const recurrence = cadence && procedureRecurrence(cadence.synsem);
+  if (!local || !measured || cadence && !recurrence) return;
   const terminal = sole(starts[context.limit - 1], terminalDelimiter);
   const end = terminal?.span.start ?? context.limit;
   // A selected Time argument must meet its own Method before the
@@ -25082,9 +25087,13 @@ function procedureCadenceBeforeDose(context: HpsgClauseContext, starts: LexicalB
   const prior = program ? program.members[0].synsem : result.synsem;
   const next = program ? program.members[1].synsem : result.synsem;
   const step = prior.valence.instructionActions?.[0];
-  if (!step || !selectedActionDescendsFrom(step, action) ||
-      !step.args.some(a => isCadenceArgument(a) && equalStructuredValues(a.span, recurrence)) ||
-      next.head.dose?.actionBinding?.argument !== measured.synsem.head.dose?.actionBinding?.argument) return;
+  if (!step || !selectedActionDescendsFrom(step, local.synsem.valence.instructionActions?.[0] ?? action) ||
+      selectedActionOrigin(step) !== selectedActionOrigin(action) ||
+      !action.args.every(arg => step.args.some(a => equalStructuredValues(a, arg))) ||
+      recurrence && !step.args.some(a => isCadenceArgument(a) && equalStructuredValues(a.span, recurrence)) ||
+      localNeed && !step.args.some(a => ownsProcedureIndication(step, a) && equalStructuredValues(a.span, localNeed.span)) ||
+      next.head.dose?.actionBinding?.argument !== measured.synsem.head.dose?.actionBinding?.argument ||
+      need && !equalStructuredValues(next.valence.prn, recipient.synsem.valence.prn)) return;
   if (guard) {
     const predicate = delimiter ? registeredNativeDaughter(UNIFY_ADJACENT, context, guard, delimiter) : guard;
     const scoped = predicate && registeredNativeDaughter(UNIFY_ADJACENT, context, predicate, result);

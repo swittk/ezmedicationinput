@@ -12869,12 +12869,14 @@ function selectedProcedureHead(prior: HpsgSynsem, frame: AdviceFrame, ownedCaden
 }
 
 function independentProcedureHead(
-  prior: HpsgSynsem, frame: AdviceFrame, recipient: HpsgSynsem["head"], context: HpsgUnificationContext
+  prior: HpsgSynsem, frame: AdviceFrame, recipient: HpsgSynsem["head"], context: HpsgUnificationContext,
+  orderedSiteProcedure = false
 ): TextRange | undefined {
   const head = selectedProcedureHead(prior, frame);
   if (!head || selectedActionAttachment(frame, recipient.dose, recipient.method) !== "procedure") return;
   const definition = frameActionDefinition(frame, context.options);
-  if (!definition?.procedural || definition.primaryAdministrationHead || definition.administrationMethod) return;
+  if (!definition?.procedural || definition.primaryAdministrationHead ||
+      definition.administrationMethod && !orderedSiteProcedure) return;
   return head;
 }
 
@@ -12883,7 +12885,8 @@ function independentProcedureHead(
  * cannot simultaneously satisfy the procedure's Time slot. */
 function procedureCadenceArgument(
   left: HpsgConditionInput, right: HpsgConditionInput, prior: HpsgSynsem, next: HpsgSynsem, frame: AdviceFrame,
-  head: TextRange, endOfProcedure: number, context: HpsgUnificationContext, dependentRepeat = false
+  head: TextRange, endOfProcedure: number, context: HpsgUnificationContext, dependentRepeat = false,
+  localNeed?: AdviceArgument
 ): AdviceFrame | undefined {
   if (!context.sourceText) return frame;
   // The same Time cannot be donated to the dose by first combining
@@ -12909,6 +12912,9 @@ function procedureCadenceArgument(
       next.valence.temporal?.durations?.some(d => d.kind === "duration" && !d.selectedScope && local(d.sourceRange)))
     return undefined;
   if (!schedule || !recurrence || !local(recurrence) || duration && !local(duration.sourceRange)) return frame;
+  const needRange = localNeed?.span;
+  if (localNeed && (!needRange || duration || !local(needRange) || recurrence.end > needRange.start ||
+      context.sourceText(recurrence.end, needRange.start).trim())) return frame;
   // An independent complement between the cadence and the coordinator
   // must have joined its own head. A partial reading cannot skip that duty.
   // An explicit Route already unified with this negative head is
@@ -12919,6 +12925,7 @@ function procedureCadenceArgument(
   const unbound = (t: HpsgSign["tokens"][number]) => frame.span.end <= t.sourceStart &&
     t.sourceEnd <= endOfProcedure && !(recurrence.start <= t.sourceStart && t.sourceEnd <= recurrence.end) &&
     !(duration && duration.sourceRange.start <= t.sourceStart && t.sourceEnd <= duration.sourceRange.end) &&
+    !(needRange && needRange.start <= t.sourceStart && t.sourceEnd <= needRange.end) &&
     !represented?.some(r => frame.span.end <= r.start && r.end <= recurrence.start &&
       r.start <= t.sourceStart && t.sourceEnd <= r.end);
   if (conditionTokenSome(left.tokens, unbound) || conditionTokenSome(right.tokens, unbound)) return frame;
@@ -12941,8 +12948,10 @@ function procedureCadenceArgument(
   } else if (duration) insert(selectedCalendarArgument(context, frame, procedureDuration(schedule, duration.sourceRange,
     context.sourceText(duration.sourceRange.start, duration.sourceRange.end), duration.relation)), duration.sourceRange);
   const end = Math.max(frame.span.end, duration?.sourceRange.end ?? recurrence.end);
-  return selectActionArgument(refineSelectedAction(context, frame, { args,
+  const timed = selectActionArgument(refineSelectedAction(context, frame, { args,
     span: { start: frame.span.start, end }, sourceText: context.sourceText(frame.span.start, end) }), time);
+  return localNeed && needRange
+    ? selectLocalActionAdjuncts(timed, [localNeed], needRange.end, context.sourceText, prior.valence.prn) : timed;
 }
 
 /** A locally timed procedure can head a complete branch of its own.
@@ -12990,7 +12999,7 @@ function coordinatedProcedureCadence(
   const alternative = mother.valence.instructionCoordinations?.[0]?.coordination === "disjunction";
   const trailing = alternative && !!prior.head.dose;
   const procedure = trailing ? next : prior, recipient = trailing ? prior : next;
-  if (!actions || procedure.head.dose || procedure.head.method || procedure.valence.prn ||
+  if (!actions || procedure.head.dose || procedure.head.method ||
       procedure.cont.clinicalAdjunct || procedure.valence.instructionConditionAntecedents?.length ||
       !recipient.head.dose?.actionBinding || !context.sourceText) return mother;
   if (alternative) {
@@ -13000,7 +13009,17 @@ function coordinatedProcedureCadence(
   const boundary = boundProcedureLink(mother, actions, false, view, alternative);
   if (!boundary) return mother;
   const frame = actions[trailing ? 1 : 0];
-  const head = independentProcedureHead(procedure, frame, mother.head, context);
+  const site = frame.args[0];
+  // The explicit Then names a separately measured recipient. A selected
+  // anatomical procedure without its own Amount or Method is not a Dose
+  // merely because its lexical verb also licenses a measured preparation.
+  const orderedSite = !alternative && !mother.valence.instructionCoordinations?.length &&
+    procedure.valence.instructionActions?.[0] === frame && procedure.valence.instructionActions.length === 1 &&
+    !selectedActionDoseArgument(frame) && frame.args.length === 1 && site.role === AdviceArgumentRole.Site &&
+    !!site.coding?.code && site.span?.end === frame.span.end;
+  const need = orderedSite ? completeIndicationManner(procedure.valence.prn) : undefined;
+  if (procedure.valence.prn && (!need || !directProcedureIndication(frame, procedure.valence, context.sourceText))) return mother;
+  const head = independentProcedureHead(procedure, frame, mother.head, context, orderedSite);
   if (!head) return mother;
   const end = trailing ? conditionInputToken(right.tokens, right.tokens.length - 1)!.sourceEnd : boundary.start;
   // A local Duration already closes this branch. A cadence selected
@@ -13009,7 +13028,7 @@ function coordinatedProcedureCadence(
   if (alternative && (!procedure.head.schedule && (trailing ? frame.span.end === end :
         independentProcedureNominal(frame, context.options, true)) ||
       trailing && procedure.valence.temporal?.recurrenceRanges?.some(range => range.end <= boundary.start))) return undefined;
-  const completed = procedureCadenceArgument(left, right, procedure, recipient, frame, head, end, context);
+  const completed = procedureCadenceArgument(left, right, procedure, recipient, frame, head, end, context, false, need);
   if (!completed) return undefined;
   if (completed === frame) return mother;
   // An explicit disjunction between independent commands requires
@@ -13020,7 +13039,8 @@ function coordinatedProcedureCadence(
   const selected = publishSelectedActionOccurrences(view ? view.materialize(mother) : mother,
     mother.head.method, [completed, actions[1]]);
   return { ...selected, head: { ...selected.head, schedule: next.head.schedule },
-    valence: { ...selected.valence, temporal: next.valence.temporal } };
+    valence: { ...selected.valence, temporal: next.valence.temporal,
+      prn: need ? next.valence.prn : selected.valence.prn } };
 }
 
 /** The actual Result argument of this administration, selected by the
@@ -13837,8 +13857,12 @@ export function finalizeCombinedSynsem(
         (!route || route.code === site.routeHint && route.sourceRange?.start === site.range.start &&
           route.sourceRange.end === site.range.end)) return undefined;
   }
+  // The later dose may already have closed its own clock. Test the original
+  // procedure daughter too, before the merged schedule obscures its cadence.
   if ((operation === "coordinate-actions" || selectedConstruction.construction.kind === "procedure-sequence") &&
-      (synsem.valence.temporal?.independentCadence && selectedRight.head.dose?.actionBinding ||
+      ((synsem.valence.temporal?.independentCadence ||
+        selectedConstruction.construction.kind === "procedure-sequence" &&
+          selectedLeft.valence.temporal?.independentCadence) && selectedRight.head.dose?.actionBinding ||
        (selectedLeft.head.dose?.actionBinding || selectedRight.head.dose?.actionBinding) &&
        synsem.valence.instructionCoordinations?.[0]?.coordination === "disjunction")) {
     const selected = coordinatedProcedureCadence(left, right, selectedLeft, selectedRight, synsem, context, relationView);
