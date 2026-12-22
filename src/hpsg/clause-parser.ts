@@ -17151,6 +17151,50 @@ function witnessedSentenceAmount(context: HpsgClauseContext, method: HpsgSign,
       (!procedure || measured.synsem.head.method.headClass === "administration")) return measured;
 }
 
+/** A postposed Site qualifier can only discharge against the actual
+ * intervening Amount, not an unmeasured organ or another medication. Give
+ * the registered operation the completely selected local positive member. */
+function groundedMeasuredSiteQualifiers(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  if (!context.clinicalCache.postposedMeasuredSite) return;
+  const marks = authoredSentenceDelimiters(context, starts, true, true);
+  const terminal = marks?.length && marks[marks.length - 1].span.end === context.limit ? marks.pop() : undefined;
+  const boundaries = marks ?? [], groups: HpsgSign[] = [];
+  let hasQualifier = false, start = 0;
+  for (let i = 0; i <= boundaries.length; i++) {
+    const end = boundaries[i]?.span.start ?? terminal?.span.start ?? context.limit;
+    const method = sole(starts[start], s => s.type === "method-sign" && s.synsem.head.method?.headClass === "administration");
+    const actions = method?.synsem.valence.instructionActions, action = actions?.length === 1 && actions[0];
+    if (!method || !action || action.polarity || action.modality || !selectedActionOwnsMethod(action, method.synsem.head.method!)) return;
+    const arg = selectedActionDoseArgument(action);
+    if (!arg?.span) return;
+    const place = sole(starts[method.span.end], s => s.type === "site-sign" && !!s.synsem.valence.site?.coding);
+    const q = sole(starts[place?.span.end ?? method.span.end], s => s.type === "dose-sign" &&
+      s.synsem.head.dose?.actionBinding?.argument === arg);
+    if (!q || q.span.end >= end) return;
+    const located = place ? registeredNativeDaughter(UNIFY_ADJACENT, context, method, place) : method;
+    const measured = located && witnessedSentenceAmount(context, located, q, selectedActionOrigin(action), false);
+    if (!measured) return;
+    const marker = sole(starts[q.span.end], s => s.type === "site-sign" && !!s.synsem.valence.site?.lateralComplementRequired);
+    const target = marker ? registeredNativeDaughter(UNIFY_ADJACENT, context, measured, marker) : measured;
+    if (!target || marker && (!place || marker.span.end >= end ||
+        action.span.end !== marker.tokens[marker.tokens.length - 1].sourceEnd ||
+        !action.args.some(a => a.role === AdviceArgumentRole.Object && a.span?.start === place.synsem.valence.site?.range?.start &&
+          a.span?.end === marker.tokens[marker.tokens.length - 1].sourceEnd) ||
+        !target.synsem.valence.site?.administrationTargetCount || target.synsem.valence.site.range !== place.synsem.valence.site?.range)) return;
+    const closed = completeLocalSchedule(context, starts, target, end);
+    if (!closed || closed.span.end !== end || !closed.synsem.head.schedule || closed.synsem.valence.site !== target.synsem.valence.site ||
+        closed.synsem.head.dose?.actionBinding?.argument !== arg) return;
+    // Only an independently authored cadence follows this closed nominal.
+    // A Clock/Daypart selected inside the Action needs its own Time proof.
+    if (marker && (!closed.synsem.valence.temporal?.independentCadence ||
+        closed.synsem.head.schedule.when?.length || closed.synsem.head.schedule.timeOfDay?.length)) return;
+    hasQualifier ||= !!marker;
+    groups.push(closed);
+    start = boundaries[i]?.span.end ?? end;
+  }
+  if (hasQualifier) return foldGroundedSentencePrograms(context, groups, boundaries, true, terminal);
+}
+
 /** The bounded ingress and the ordinary independent-sentence fold retain
  * the same original typed Clock/Site source. Closing requires actual
  * registered daughters, an unchanged Amount owner, and one meaning. */
@@ -36323,6 +36367,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     if (native && canPlanNativeUnification(context.deps)) {
       const preparedCare = groundedScheduledPreparationCare(context, starts);
       if (preparedCare) return preparedCare;
+      const qualifiedSite = groundedMeasuredSiteQualifiers(context, starts);
+      if (qualifiedSite) return qualifiedSite;
       // A recommendation acquires its own measured schedule only from the
       // complete PRN, cadence and Amount product. The ordinary chart already
       // receives the original undosed recommendation; do not emit a second

@@ -1363,7 +1363,10 @@ function matchBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
     if (next === start || context.tokens[next - 1].sourceEnd !== end) continue;
     const tokens = tokensAvailable(context, start, next - start);
     const marker = tokens && lateralSiteComplementSign(context, tokens, first, pairedSide);
-    if (marker) return [marker];
+    if (marker) {
+      context.clinicalCache.postposedMeasuredSite = true;
+      return [marker];
+    }
   }
   return sites;
 }

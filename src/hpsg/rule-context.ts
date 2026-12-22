@@ -355,6 +355,8 @@ export interface HpsgClauseContext extends HpsgChartContext {
     localRepeatHeads?: Set<number>;
     /** A typed Need after a separate, positively closed procedure. */
     localProceduralRepeatNeeds?: ReadonlySet<number>;
+    /** A registered open Site qualifier follows an explicit measured anatomy. */
+    postposedMeasuredSite?: true;
     /** Smallest exact native Amount extent at each original source start. */
     lexicalAmountEnd?: Map<number, number>;
     /** Other extents produced at the same Amount start; the shorter opaque-noun probe is unchanged. */
