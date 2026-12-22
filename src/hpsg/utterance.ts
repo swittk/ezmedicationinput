@@ -2417,6 +2417,7 @@ interface MarkedAdjunctSelection {
   rule: string;
   boundary?: boolean;
   standaloneAdvice?: boolean;
+  localManner?: boolean;
   /** A shorter warning cannot strand its own trailing qualifier. */
   clauseFinal?: boolean;
   /** An affirmative step closes the direction after one authored Amount. A
@@ -2456,7 +2457,7 @@ function oneAmount(amounts: ReadonlyMap<number, number> | undefined): boolean {
 function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign,
   context: HpsgClauseContext, meaning?: object): {
   type: HpsgSign["type"]; rule: string; programBoundary?: HpsgClinicalAdjunctFeature["programBoundary"];
-  standaloneAdvice?: boolean;
+  standaloneAdvice?: boolean; localManner?: boolean;
 } | undefined {
   let selected = meaning && markedAdjunctMeanings.get(meaning);
   if (selected === undefined) {
@@ -2496,7 +2497,7 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign,
   // The shared decision may nominate a boundary, but the actual edge
   // supplies its real typed relation and antecedent witness.
   const markers = selected.boundary && left.synsem.cont.instructionRelationMarkers;
-  return { type: selected.type, rule: selected.rule, standaloneAdvice: selected.standaloneAdvice,
+  return { type: selected.type, rule: selected.rule, standaloneAdvice: selected.standaloneAdvice, localManner: selected.localManner,
     programBoundary: markers && markers.length === 1 ? markers[0] : undefined };
 }
 
@@ -2727,7 +2728,7 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
   if (implicit && adjacent && right.type !== "utterance-adjunct-phrase" &&
       (scoped === "independent" || scoped === "recipient" && (localSequence || slot === AdjunctSlot.Independent) || localMannerAdvice(right)))
     return { type: "utterance-adjunct-phrase", rule: "hpsg.cx.utterance.administration-instruction-adjunct",
-      standaloneAdvice: scoped === "recipient" };
+      standaloneAdvice: scoped === "recipient", localManner: !scoped };
   if (implicit && mannerFragment(right))
     return { type: "utterance-adjunct-phrase", rule: "hpsg.cx.utterance.marked-method-manner" };
   if (implicit && adjacent && coordination && !right.synsem.valence.instructionActions?.length &&
@@ -3384,6 +3385,14 @@ function markedClauseAdjunct(
       (right.synsem.cont.clinicalAdjunct?.conditionTarget?.excludedWeekdays?.length ||
        right.synsem.valence.prn?.enabled) && left.synsem.cont.instructionRelationMarkers?.[0]?.implicit)
     connectiveSigns.set(marked, left);
+  // Keep the real local connector for a complete Manner; an eventual
+  // joint qualifier still requires both selected original Action witnesses.
+  if (selected.localManner && context && !context.inheritedAdministration && !context.inheritedSite) {
+    const last = context.state.tokens[context.state.tokens.length - 1], after = context.tokens[right.span.end];
+    if (right.tokens[right.tokens.length - 1].sourceEnd === last.sourceEnd ||
+        after?.sourceStart === last.sourceStart && hardConditionDelimiter(after))
+      connectiveSigns.set(marked, left);
+  }
   if (programBoundary) connectiveSigns.set(programBoundary, left);
   if (selected.standaloneAdvice) {
     selectedMarkedAdvice.add(marked);
@@ -10006,6 +10015,26 @@ function composeAdjunct(
     if (!dose?.actionBinding || dose.actionBinding.preparation || !method || method.headClass !== "administration" ||
         !recipientRoute || recipientRoute !== localRoute) return;
     targetDaughter = { ...targetDaughter, head: { ...targetDaughter.head, route: undefined, method: undefined } };
+    const markers = connectiveSigns.get(adjunct)?.synsem.cont.instructionRelationMarkers;
+    const marker = markers?.length === 1 ? markers[0] : undefined;
+    const recipient = dose.actionBinding.administration ?? dose.actionBinding.frame;
+    const actions = head.synsem.valence.instructionActions;
+    // The program closes on this selected Manner, after this medication's
+    // own bare handling warning(s). An unanswered exterior guard, separate
+    // object or later contradictory command is not part of this proof.
+    if (!targetDaughter.cont.clinicalAdjunct?.programBoundary && marker?.kind === AdviceRelation.Then && marker.implicit &&
+        actions && actions.length > 1 &&
+        head.span.end === adjunct.span.start && !context.inheritedAdministration && !context.inheritedSite &&
+        head.tokens[0].sourceStart === context.state.tokens[0].sourceStart &&
+        head.consumedTokenIndices.length === head.span.end - head.span.start &&
+        !head.synsem.valence.instructionConditionAntecedents?.length && !head.synsem.cont.scopedAdministrations?.length &&
+        !head.synsem.cont.clinicalAdjunct?.condition && !head.synsem.cont.guard &&
+        actions.every(a => selectedActionOrigin(a) === selectedActionOrigin(recipient) ||
+          a.force === AdviceForce.Warning && a.polarity === AdvicePolarity.Negate && !a.modality && !a.args.length)) {
+      const previous = targetDaughter.cont.clinicalAdjunct;
+      targetDaughter = { ...targetDaughter, cont: { ...targetDaughter.cont,
+        clinicalAdjunct: { localRanges: [], evidence: [], ...previous, programBoundary: marker } } };
+    }
   }
   // The preceding guard has already selected a measured clock. Carry
   // the following weekday's selected recipient through the same merge
