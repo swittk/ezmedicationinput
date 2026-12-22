@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses, nextDueDosesDetailed,
+import { calculateTotalUnits, evaluateMedicationCondition, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses, nextDueDosesDetailed,
   parseSig, toFhirR5Dosages } from "../src";
 
 const start = "2027-01-04T00:00:00Z";
@@ -122,5 +122,30 @@ it.each(["at 08:00 and at bedtime", "at bedtime and at 08:00"])(
       const opts = { ...query, durationValue: 14 };
       expect(nextDueDoses(wire, opts)).toHaveLength(16);
       expect(calculateTotalUnits({ ...opts, dosage: wire }).totalUnits).toBe(24);
+    }
+  });
+
+it.each(["at 08:00 and at bedtime", "at bedtime and at 08:00"])(
+  "evaluates the selected morning warning without borrowing the other position: %s", time => {
+    const text = "Take 3 tablets BID " + time + " for 7 days; hold the morning dose if pulse < 60";
+    const p = parseSig(text);
+    expect(p.meta.leftoverText).toBeFalsy();
+    for (const input of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhirNext)]) {
+      const wire = structuredClone(input), rows = importCanonicalCourse(wire).stages[0].administrations;
+      expect(rows).toHaveLength(2);
+      const clock = rows.find(r => r.schedule?.recurrence?.clocks?.[0] === "08:00:00")!;
+      const bedtime = rows.find(r => r.schedule?.recurrence?.anchors?.[0] === "HS")!;
+      expect(clock.predicate?.kind).toBe("not");
+      expect(clock.syntax?.instructionGraph?.actions).toHaveLength(1);
+      expect(bedtime.predicate).toBeUndefined();
+      expect(bedtime.syntax?.instructionGraph?.actions ?? []).toHaveLength(0);
+      for (const pulse of [59, 60]) {
+        const opts = { ...query, evaluateCondition: (predicate: Parameters<typeof evaluateMedicationCondition>[0]) =>
+          evaluateMedicationCondition(predicate, { pulse }) };
+        const due = nextDueDoses(wire, opts);
+        expect(due.filter(t => t.includes("T22:00:00"))).toHaveLength(7);
+        expect(due.filter(t => t.includes("T08:00:00"))).toHaveLength(pulse < 60 ? 0 : 7);
+        expect(calculateTotalUnits({ ...opts, dosage: wire }).totalUnits).toBe(due.length * 3);
+      }
     }
   });
