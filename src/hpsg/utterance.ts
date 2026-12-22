@@ -87,7 +87,7 @@ import { selectCalendarRestriction } from "./calendar-restriction";
 import { eventAlternativeScheduleProjections } from "../event-alternatives";
 import { remainingDosePositions, selectHpsgClauseDefaults } from "./defaults";
 import { singleClockTargetDomain, measuredWeekdayPoint, separateClockRestrictions, targetSelectsClock, timingCodeFrequency, dailyEventCountConflict, namedDailyEventCount } from "../timing-summary";
-import { guardConsequentPrefixAt, terminalClockStop, coordinationConnectorKind, parseClockToken, INSTRUCTION_NOMINAL_ARTICLES, SITE_DISPLAY_FILLERS, MEDICATION_OBJECT_FILLERS, normalizeTokenLower, MEAL_TIMING_BY_RELATION, previousTimeConcept, clockOperandEndsAt, CLOCK_LEAD_TOKENS, isPerDoseMarker } from "./lexical-classes";
+import { guardConsequentPrefixAt, terminalClockStop, coordinationConnectorKind, HARD_SEGMENT_BOUNDARY_TOKENS, parseClockToken, INSTRUCTION_NOMINAL_ARTICLES, SITE_DISPLAY_FILLERS, MEDICATION_OBJECT_FILLERS, normalizeTokenLower, MEAL_TIMING_BY_RELATION, previousTimeConcept, clockOperandEndsAt, CLOCK_LEAD_TOKENS, isPerDoseMarker } from "./lexical-classes";
 
 const clauseMembers = new WeakMap<HpsgSign, HpsgUtteranceMember>();
 // Meaning stays in the typed link. This map retains its actual lexical daughter
@@ -32001,6 +32001,61 @@ function retainsScalarMemberMarker(active: HpsgActiveConstraint | undefined,
     chosen.sourceRange.start === actual.sourceRange.start && chosen.sourceRange.end === actual.sourceRange.end;
 }
 
+const measuredIndependentSeparators = new WeakMap<HpsgClauseContext, number>();
+/** An authored batch edge can open the already selected nested recipient
+ * once its preceding program has its own original measured start. This
+ * local pair certificate does not segment the rest of the utterance. */
+function measuredIndependentSeparator(context: HpsgClauseContext): number {
+  const existing = measuredIndependentSeparators.get(context);
+  if (existing !== undefined) return existing;
+  const first = context.tokens[0];
+  const direct = first && selectedActionValenceAt(context, first.sourceStart, first.sourceEnd);
+  const binding = direct?.dose?.actionBinding;
+  const headed = direct && direct.attachmentClass === "administration" && direct.dose?.unit && binding &&
+    !binding.preparation && selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(direct.frame) &&
+    !direct.frame.polarity && !direct.frame.modality && direct.frame.span.start === first.sourceStart;
+  const firstAmountEnd = first && (context.clinicalCache.lexicalAmountEnd?.get(first.sourceStart) ||
+    (headed ? binding.argument.span?.end : undefined));
+  const conditions = context.clinicalCache.conditionLookahead;
+  // Only a complete lexical inventory certifies the absence of a live
+  // predicate that the shorter nominated recipient has not yet received.
+  if (!conditions || conditions.size < context.limit) return -1;
+  let result = -1;
+  if (firstAmountEnd !== undefined) for (let i = 0; i < context.limit; i++) {
+    const row = conditions.get(i), token = context.tokens[i];
+    if (!row || row.some(sign => !!sign.synsem.valence.instructionCondition?.predicate) ||
+        coordinationConnectorKind(normalizeTokenLower(token)) === "disjunction") {
+      result = -1;
+      break;
+    }
+    if (!HARD_SEGMENT_BOUNDARY_TOKENS.has(token.original)) continue;
+    if (result !== -1 || token.sourceStart < firstAmountEnd) { result = -1; break; }
+    result = i;
+  }
+  measuredIndependentSeparators.set(context, result);
+  return result;
+}
+
+/** A bound administration inside an original local Event remains one
+ * measured member behind the authored independent separator. Do not use
+ * this receiving view for an incomplete clause or an open clinical scope. */
+function scalarMemberAfterMarker(context: HpsgClauseContext,
+  marker: Extract<ScalarMemberMarkerCurrent | ScalarMemberMarkerQuery, { stage: "sequence-marker" | "implicit-then-marker" }>,
+  input: UtteranceCurrent | UtteranceCurrentConstraint, start: number, end: number): boolean {
+  if (scalarMemberSeries(input) || input.stage === "bound-amount-owner" && input.read.bound &&
+      input.read.doseRange && !input.read.guarded && marker.pending.sourceRange.end <= input.read.doseRange.start) return true;
+  if (marker.stage !== "implicit-then-marker" || marker.pending.kind !== "independent" ||
+      !marker.pending.implicit || marker.pending.condition || input.stage !== "scalar-source" ||
+      start === 0 ||
+      !(end === context.limit || end + 1 === context.limit && hardConditionDelimiter(context.tokens[end]))) return false;
+  const source = input.source, nested = source.nestedAdministration;
+  return source.kind === "scalar-unification" && !!nested?.bound && nested.measured &&
+    !source.directiveScope && !source.signedNegative && !source.preparationBinding &&
+    source.pendingStart === undefined && source.pendingEnd === undefined &&
+    !!(source.traits & SIGN_TRAIT_BITS.dose) && marker.pending.sourceRange.end <= nested.source.start &&
+    nested.source.end === context.tokens[end - 1].sourceEnd && measuredIndependentSeparator(context) === start;
+}
+
 function implicitScalarMemberMarker(active: HpsgActiveConstraint | undefined,
   left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint) {
   if (left.stage !== "implicit-delimiter" || left.pending.kind !== "coordination" ||
@@ -36488,9 +36543,7 @@ export function utteranceCurrentQuery(
                 right.stage === "measured-site-obligation" ? right : undefined);
           }
           if ((left.stage === "sequence-marker" || left.stage === "implicit-then-marker") &&
-              (scalarMemberSeries(right) || right.stage === "bound-amount-owner" &&
-                right.read.bound && right.read.doseRange && !right.read.guarded &&
-                left.pending.sourceRange.end <= right.read.doseRange.start) &&
+              scalarMemberAfterMarker(context, left, right, start, end) &&
               retainsScalarMemberMarker(active, left)) {
             return pendingScalarsQuery(left, true, undefined,
               pendingMeasuredMemberQuery(pendingMeasuredMember(right, context, split)));
@@ -36788,9 +36841,7 @@ export function utteranceCurrentQuery(
                 nominal: right.stage === "measured-site-obligation" ? right : undefined };
           }
           if ((left.stage === "sequence-marker" || left.stage === "implicit-then-marker") &&
-              (scalarMemberSeries(right) || right.stage === "bound-amount-owner" &&
-                right.read.bound && right.read.doseRange && !right.read.guarded &&
-                left.pending.sourceRange.end <= right.read.doseRange.start) &&
+              scalarMemberAfterMarker(context, left, right, start, end) &&
               retainsScalarMemberMarker(active, left)) {
             return { stage: "pending-scalars", marker: left, hasAmountSource: true,
               measured: pendingMeasuredMember(right, context, split) };
