@@ -10102,14 +10102,21 @@ describe("owned standalone relative administration points", () => {
   ])("keeps elapsed removal on the second action without an explicit numeric dose: %s", source => {
     const parsed = parsePublicSig(source);
     expect(parsed.meta.canonical.clauses[0].schedule?.administrationOffsetMinutes).toBeUndefined();
-    for (const dosage of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+    for (const dosage of [fresh(parsed.meta.canonical.course!), fresh(parsed.fhir), fresh(parsed.fhirNext),
+      fresh(toFhirR5Dosages(parsed.fhirNext))]) {
       const saved = fresh(dosage);
-      const row = importCanonicalCourse(dosage).stages[0].administrations[0];
-      expect(row.syntax?.instructionGraph?.actions).toContainEqual(expect.objectContaining({
-        predicate: expect.objectContaining({ lemma: "remove" }),
-        args: expect.arrayContaining([expect.objectContaining({ role: "duration", relation: "after",
-          quantity: expect.objectContaining({ value: 12, unit: "h" }) })])
-      }));
+      const members = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+      const removal = members.findIndex(member =>
+        member.syntax?.instructionGraph?.actions.some(action => action.predicate.lemma === "remove" &&
+          action.args.some(arg => arg.role === "duration" && arg.relation === "after" &&
+            arg.quantity?.value === 12 && arg.quantity.unit === "h")));
+      expect(removal).toBeGreaterThanOrEqual(0);
+      const application = members.findIndex(member =>
+        member.method?.coding?.some(coding => coding.code === "738991002") && member.target?.text === "affected area");
+      expect(application).toBeGreaterThanOrEqual(0);
+      expect(removal).toBeGreaterThanOrEqual(application);
+      expect(members[application].schedule?.recurrence?.offset).toBeUndefined();
+      expect(members.flatMap(member => member.amounts ?? [])).toEqual([]);
       expect(nextDueDoses(dosage, query)).toEqual([]);
       expect(dosage).toEqual(saved);
     }
