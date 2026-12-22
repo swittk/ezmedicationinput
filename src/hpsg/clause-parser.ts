@@ -76,7 +76,7 @@ import { occurrenceCountLabels } from "../locale-realization";
 import { selectedLexicalActionDefinition, selectedActionDoseArgument } from "./action-binding";
 import { DURATION_LEAD_TOKENS, OCCURRENCE_COUNT_WORDS, previousTimeConcept } from "./lexical-classes";
 import { FREQUENCY_TIMES_WORDS } from "./timing-lexicon";
-import { selectedBareMethodTime, matchesBareMethodTime, selectedRecommendationEvent, selectedUnboundMealTime, selectedSiteOwnerView, opaqueWorkflowArgument, selectsCompleteSite, selectedRelativeClockChoice, publishSelectedActionOccurrences, refineSelectedAction, typedMeasuredSiteArgument, selectedMeasuredAmountNominal, selectedMaterialEvent, directUnownedEventDaughter, measuredWithAccompanimentDose, selectedVerbalAdviceReference, selectedMeasuredActivityMaterial, selectedCalendarArgument as boundTimeArgument, selectedApplicationCompanionEvent, selectedCadencedApplication } from "./action-binding";
+import { selectedBareMethodTime, matchesBareMethodTime, selectedRecommendationEvent, selectedUnboundMealTime, selectedSiteOwnerView, opaqueWorkflowArgument, selectsCompleteSite, selectedRelativeClockChoice, publishSelectedActionOccurrences, refineSelectedAction, typedMeasuredSiteArgument, measuredSiteManner, selectedMeasuredAmountNominal, selectedMaterialEvent, directUnownedEventDaughter, measuredWithAccompanimentDose, selectedVerbalAdviceReference, selectedMeasuredActivityMaterial, selectedCalendarArgument as boundTimeArgument, selectedApplicationCompanionEvent, selectedCadencedApplication } from "./action-binding";
 import { selectedBoundedAvoidanceNominal, mealCounselAction, sameMedicationMeal, independentApplicationChoice, selectedActionLocalDuration, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, sourceHasActionOrigin, sourceEventRangeMatches, sourceEventEndsAt, selectedPreparationVehicle, registerPairedMeasuredNominal, isSelectedPairedMeasuredNominal, selectedRepeatedApplicationActivity, selectedActionOwnsMethod, unannotatedCoordinatedArgument, ownsProcedureSite as boundProcedureSiteArgument } from "./action-binding";
 import { measuredWordingTargets } from "./instruction-wording";
 import { selectedDoseArgumentBinding } from "./rules/core-rules";
@@ -27276,6 +27276,46 @@ function groundedMeasuredApplicationsAndCover(context: HpsgClauseContext, starts
   return foldGroundedSentencePrograms(context, programs, marks, true, terminal);
 }
 
+/** Consume a single measured administration only when its selected Amount, anatomical
+ * Site and Manner are all retained. A partial dose is not a reason to discard
+ * an independent or signed continuation. */
+function completeMeasuredManner(context: HpsgClauseContext, starts: LexicalBoundaries, head: HpsgSign) {
+  const owner = head.synsem.valence.instructionActions?.[0];
+  if (head.type !== "method-sign" || head.synsem.head.method?.headClass !== "administration" ||
+      !owner || owner.args.length !== 3 || head.synsem.valence.instructionActions!.length !== 1) return;
+  const nominal = selectedMeasure(starts, 0, owner);
+  const binding = nominal?.synsem.head.dose?.actionBinding;
+  const pair = binding && measuredSiteManner(owner, binding.argument);
+  if (!nominal || !binding || !pair) return;
+  const { site: target, manner: style } = pair;
+  const bound = registeredNativeDaughter(SELECTED_AMOUNT_DAUGHTER_RULE, context, head, nominal);
+  if (!bound || bound.synsem.head.dose?.actionBinding?.argument !== binding.argument) return;
+  const site = sole(starts[bound.span.end], s => {
+    const selected = s.synsem.valence.site;
+    return s.type === "site-sign" && !!selected && selected.locativeGovernor === target.relation &&
+      boundProcedureSiteArgument(target, selected);
+  });
+  if (!site) return;
+  const manner = sole(starts[site.span.end], s => {
+    const marked = s.synsem.valence.instructionManners;
+    return marked?.length === 1 && marked[0].frame === owner && marked[0].argument === style;
+  });
+  if (!manner) return;
+  const located = registeredNativeDaughter(UNIFY_ADJACENT, context, bound, site);
+  const styled = located && registeredNativeDaughter(UNIFY_ADJACENT, context, located, manner);
+  if (!styled) return;
+  const terminal = sole(starts[context.limit - 1], s => terminalDelimiter(s) && s.span.end === context.limit);
+  const end = terminal?.span.start ?? context.limit;
+  const whole = completeLocalSchedule(context, starts, styled, end);
+  if (!whole || whole.span.end !== end || whole.synsem.head.dose?.actionBinding?.argument !== binding.argument ||
+      !whole.synsem.valence.site || !boundProcedureSiteArgument(target, whole.synsem.valence.site) ||
+      whole.synsem.valence.instructionManners?.[0]?.argument !== style ||
+      whole.synsem.valence.instructionActions?.length !== 1 ||
+      selectedActionOrigin(whole.synsem.valence.instructionActions[0]) !== selectedActionOrigin(owner) ||
+      !selectedDirectiveClosure(whole).closed) return;
+  return terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, whole, terminal) : whole;
+}
+
 /** A Method can select a Manner and its own cadence without stating an
  * Amount. Keep that original owner beside its actual successor, whether
  * a signed direction, a measured phase, or a topical Site procedure. */
@@ -27283,6 +27323,8 @@ function closedScheduledManner(context: HpsgClauseContext, starts: LexicalBounda
   const head = starts[0]?.[0]?.sign;
   const method = head?.synsem.head.method;
   if (!head || !method) return;
+  const measured = completeMeasuredManner(context, starts, head);
+  if (measured) return measured;
   const action = head.synsem.valence.instructionActions?.[0];
   if (!action || action.modality || action.polarity || head.synsem.head.dose ||
       !action.args.some(arg => arg.role === AdviceArgumentRole.Manner)) return;

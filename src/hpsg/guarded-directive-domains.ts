@@ -39,7 +39,7 @@ import { procedureMethodInputConstraint, composeProcedureMethodConstraint, pendi
   type ProcedureMethodInputConstraint, type ProcedureAtomConstraint } from "./procedure-method-domains";
 import { independentActionTechnique, composeIndependentActionTechnique, type IndependentActionTechnique } from "./administration-technique";
 import { EventTiming, AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceArgument, type AdviceFrame, type BodySiteSpatialRelation, type FhirCoding, type ParseOptions, type RouteCode, type TextRange } from "../types";
-import { selectedBareMethodTime, matchesBareMethodTime, directPreparationNominal, directAvoidanceNominal, selectedBoundedAvoidanceNominal, selectedMaterialEvent, measuredWithAccompanimentDose, mealCounselAction, standaloneWarningArguments, closedProcedureTimeFrame, selectedLexicalActionDefinition, nominalContainsSelectedAmount, selectedActionDoseArgument, ownsProcedureIndication, selectedArgumentHeads, selectedMaterialAdvice, selectedLocatedMaterialProcedure, inheritedOrderedEvents, selectedActionOccurrences, selectedActionOwnsMethod, unannotatedCoordinatedArgument, lexicalMethodAmountOwner, selectedActionAttachment, selectedActionLocalDuration, selectedEventBindingClosed, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, selectsCompleteSite, typedMeasuredSiteArgument, type ExplicitProcedureNominalRoute } from "./action-binding";
+import { selectedBareMethodTime, matchesBareMethodTime, directPreparationNominal, directAvoidanceNominal, selectedBoundedAvoidanceNominal, selectedMaterialEvent, measuredWithAccompanimentDose, mealCounselAction, standaloneWarningArguments, closedProcedureTimeFrame, selectedLexicalActionDefinition, nominalContainsSelectedAmount, selectedActionDoseArgument, ownsProcedureIndication, selectedArgumentHeads, selectedMaterialAdvice, selectedLocatedMaterialProcedure, inheritedOrderedEvents, selectedActionOccurrences, selectedActionOwnsMethod, unannotatedCoordinatedArgument, lexicalMethodAmountOwner, selectedActionAttachment, selectedActionLocalDuration, selectedEventBindingClosed, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, selectsCompleteSite, typedMeasuredSiteArgument, measuredSiteManner, type ExplicitProcedureNominalRoute } from "./action-binding";
 
 
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction, selectedOpaqueActionEnd, selectedSignedActionContinuations } from "./action-directives";
@@ -1504,31 +1504,6 @@ function withLocalUnresolvedPoint(source: ScalarUnificationConstraint,
     localUnresolvedPoint: { role, source: range } };
 }
 
-/** The topical Method's original Site and Manner can remain open in
- * either order after its own measured Amount has closed. */
-function measuredSiteManner(owner: AdviceFrame, amount: AdviceArgument): {
-  readonly site: AdviceArgument & { readonly span: TextRange };
-  readonly manner: AdviceArgument & { readonly span: TextRange };
-} | undefined {
-  if (owner.polarity || owner.modality || owner.force !== AdviceForce.Sequence ||
-      amount.role !== AdviceArgumentRole.Amount || !amount.quantity?.unit || !amount.span ||
-      owner.args.length !== 3) return;
-  let site: (AdviceArgument & { readonly span: TextRange }) | undefined;
-  let manner: typeof site;
-  let selectedAmount = false;
-  for (const argument of owner.args) {
-    if (argument === amount) { selectedAmount = true; continue; }
-    if (!argument.span || amount.span.end > argument.span.start || argument.span.end > owner.span.end) return;
-    if (argument.role === AdviceArgumentRole.Site && argument.relation === AdviceRelation.To && !site)
-      site = argument as AdviceArgument & { readonly span: TextRange };
-    else if (argument.role === AdviceArgumentRole.Manner && !argument.relation && !manner)
-      manner = argument as AdviceArgument & { readonly span: TextRange };
-    else return;
-  }
-  if (selectedAmount && site && manner && (site.span.end <= manner.span.start || manner.span.end <= site.span.start))
-    return { site, manner };
-}
-
 function withLocalArgumentPort(source: ScalarUnificationConstraint, port: LocalArgumentPort): ScalarUnificationConstraint {
   const key = source.key + "|local-argument:" + port.mode + ":" + port.role + ":" +
     port.owner.start + ":" + port.owner.end + ":" + port.argument.start + ":" + port.argument.end +
@@ -2112,7 +2087,7 @@ function measuredSiteMannerBeforeEvent(context: HpsgClauseContext | undefined, s
     const binding = dose?.actionBinding;
     if (attachmentClass !== "administration" || !binding || binding.preparation ||
         frame.span.end !== source.end || selectedActionOrigin(binding.administration ?? binding.frame) !== selectedActionOrigin(frame)) continue;
-    const selected = measuredSiteManner(frame, binding.argument);
+    const selected = measuredSiteManner(frame, binding.argument, AdviceRelation.To);
     if (!selected || Math.max(selected.site.span.end, selected.manner.span.end) !== previous) continue;
     if (owner && selectedActionOrigin(owner) !== selectedActionOrigin(frame)) return false;
     owner = frame;
@@ -3758,7 +3733,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   if (pendingLocalArgument === false) return; // The original branch must refine the ambiguous argument before projecting it.
   const boundStyle = !guarded && binding && !binding.preparation && action && method &&
     selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(action)
-    ? measuredSiteManner(action, binding.argument) : undefined;
+    ? measuredSiteManner(action, binding.argument, AdviceRelation.To) : undefined;
   let requiresEventTail = false;
   let eventMeasure: BoundedEventMeasure | undefined;
   let pendingSiteTime = !guarded && context && (sign.type === "method-sign" ||

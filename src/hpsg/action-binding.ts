@@ -7217,6 +7217,32 @@ export function typedMeasuredSiteArgument(argument: AdviceArgument): boolean {
   return true;
 }
 
+/** The measured Method owns its original Site and Manner in
+ * either order after its own measured Amount has closed. */
+export function measuredSiteManner(owner: AdviceFrame, amount: AdviceArgument, openThrough?: AdviceRelation): {
+  readonly site: AdviceArgument & { readonly span: TextRange };
+  readonly manner: AdviceArgument & { readonly span: TextRange };
+} | undefined {
+  if (owner.polarity || owner.modality || owner.force !== AdviceForce.Sequence ||
+      amount.role !== AdviceArgumentRole.Amount || !amount.quantity?.unit || !amount.span ||
+      owner.args.length !== 3) return;
+  let site: (AdviceArgument & { readonly span: TextRange }) | undefined;
+  let manner: typeof site;
+  let selectedAmount = false;
+  for (const argument of owner.args) {
+    if (argument === amount) { selectedAmount = true; continue; }
+    if (!argument.span || amount.span.end > argument.span.start || argument.span.end > owner.span.end) return;
+    if (argument.role === AdviceArgumentRole.Site && !site && (openThrough ? argument.relation === openThrough :
+        typedMeasuredSiteArgument(argument) && !!argument.relation && relationHasSemanticClass(argument.relation, "locative")))
+      site = argument as AdviceArgument & { readonly span: TextRange };
+    else if (argument.role === AdviceArgumentRole.Manner && !argument.relation && !manner)
+      manner = argument as AdviceArgument & { readonly span: TextRange };
+    else return;
+  }
+  if (selectedAmount && site && manner && (site.span.end <= manner.span.start || manner.span.end <= site.span.start))
+    return { site, manner };
+}
+
 export function ownsProcedureSite(argument: AdviceFrame["args"][number], site: NonNullable<HpsgSynsem["valence"]["site"]>): boolean {
   // An article-bearing nominal keeps its whole selected argument; the
   // anatomical nucleus may retain the narrower range for lookup.
