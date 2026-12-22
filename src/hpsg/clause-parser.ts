@@ -30319,7 +30319,7 @@ function offerScopedPositionConjuncts(context: HpsgClauseContext, starts: Lexica
   }
 }
 
-function frontedRateEvent(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end?: number) {
+function frontedRateEvent(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end?: number, routedOnly = false) {
   // A governed Event between the predicate and its measured recipient is
   // not part of the predicate. Feed the selected lexical daughters to the
   // same original consequent production, which owns scope and rate valence.
@@ -30328,14 +30328,39 @@ function frontedRateEvent(context: HpsgClauseContext, starts: LexicalBoundaries,
     if (guard?.type !== "medication-guard-phrase" || end !== undefined && guard.span.end >= end) continue;
     const event = sole(starts[guard.span.end], s => s.type === "event-complement-phrase" &&
       !!frontedEventAtComma(s.synsem, context.tokens[s.span.end]));
-    const marker = event && sole(starts[event.span.end], s => s.type === "connector-sign" && implicitCoordinationDelimiter(s));
-    if (!event || !marker) continue;
-    const rate = sole(starts[marker.span.end], s => !!s.synsem.head.method &&
-      s.synsem.head.dose?.clinicalQuantity?.representation === "rate-quantity");
-    if (!rate || end !== undefined && rate.span.end > end) continue;
-    const marked = registeredNativeDaughter(UNIFY_ADJACENT, context, event, marker);
-    const consequent = marked && registeredNativeDaughter(UNIFY_ADJACENT, context, marked, rate);
-    const scoped = consequent && registeredNativeDaughter(UNIFY_ADJACENT, context, guard, consequent);
+    const marker = sole(starts[event?.span.end ?? guard.span.end], s => s.type === "connector-sign" && implicitCoordinationDelimiter(s));
+    if (!marker) continue;
+    let scoped: HpsgSign | undefined;
+    if (event) {
+      if (routedOnly) continue;
+      const rate = sole(starts[marker.span.end], s => !!s.synsem.head.method &&
+        s.synsem.head.dose?.clinicalQuantity?.representation === "rate-quantity");
+      if (!rate || end !== undefined && rate.span.end > end) continue;
+      const marked = registeredNativeDaughter(UNIFY_ADJACENT, context, event, marker);
+      const consequent = marked && registeredNativeDaughter(UNIFY_ADJACENT, context, marked, rate);
+      scoped = consequent && registeredNativeDaughter(UNIFY_ADJACENT, context, guard, consequent);
+    } else {
+      // Without an Event the delimiter closes the predicate itself. Its original
+      // consequent is the whole headed rate, not a methodless dimensional suffix.
+      const condition = guard.synsem.valence.instructionCondition;
+      if (!condition?.predicate || condition.alternative) continue;
+      const method = sole(starts[marker.span.end], s => s.type === "method-sign" && !!unmeasuredRuntimeArgument(s.synsem));
+      const arg = method && unmeasuredRuntimeArgument(method.synsem);
+      const stop = arg?.span ? exactSourceTokenIndex(context.tokens, "ends", arg.span.end) + 1 : 0;
+      if (!method || stop <= method.span.end || end !== undefined && stop > end) continue;
+      const rate = routedRuntimeMember(context, starts, method, stop);
+      if (!rate) continue;
+      const marked = registeredNativeDaughter(UNIFY_ADJACENT, context, guard, marker);
+      scoped = marked && registeredNativeDaughter(UNIFY_ADJACENT, context, marked, rate);
+      const antecedent = scoped?.synsem.valence.instructionConditionAntecedents;
+      if (!scoped || antecedent?.length !== 1 || antecedent[0].predicate !== condition.predicate ||
+          scoped.synsem.head.dose !== rate.synsem.head.dose || scoped.synsem.head.method !== method.synsem.head.method ||
+          scoped.synsem.head.route !== rate.synsem.head.route ||
+          !(condition.clinicalGuard && condition.clinicalCondition &&
+            scoped.synsem.cont.clinicalAdjunct?.condition === condition.clinicalCondition ||
+            condition.prnReading?.enabled && scoped.synsem.valence.prn?.enabled &&
+            scoped.synsem.valence.prn.sourceRange === condition.prnReading.sourceRange)) continue;
+    }
     if (!scoped) continue;
     const last = end !== undefined && sole(starts[scoped.span.end], s => terminalDelimiter(s) && s.span.end === end);
     const complete = last ? registeredNativeDaughter(UTTERANCE_RULE, context, scoped, last) : scoped;
@@ -30362,9 +30387,11 @@ function offerSharedMeasuredIndication(context: HpsgClauseContext, starts: Lexic
     return guards;
   };
   const first = guardsAt(0);
-  if (!first.length) return;
-  const rate = frontedRateEvent(context, starts, 0, context.limit);
+  if (!first.length && !starts[0]?.some(({ sign }) => sign?.type === "medication-guard-phrase" &&
+      sign.synsem.valence.instructionCondition?.clinicalGuard)) return;
+  const rate = frontedRateEvent(context, starts, 0, context.limit, !first.length);
   if (rate) offer(rate);
+  if (!first.length) return;
   const marks = authoredSentenceDelimiters(context, starts, true, true) ?? [];
   const scopes: HpsgSign[] = [], edges: (HpsgSign | undefined)[] = [];
   let guards = first, start = 0, m = 0, grounded = true;
