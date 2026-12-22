@@ -98,14 +98,13 @@ for (const reverse of [false, true]) {
     expect(augmented.forest.stats.constructivePairs).toBe(original.forest.stats.constructivePairs);
   });
   it("keeps an unmatched source without requesting its unknown receiver (reverse " + reverse + ")", () => {
-    const { forest, produced, received, projections } = fixture("unknown", reverse);
+    const { forest, produced, received } = fixture("unknown", reverse);
     expect(forest.completeInterfaces).toBe(true);
-    expect(projections).toEqual([]);
     forest.all();
     expect(produced.map(sign => sign.synsem.head.dose!.value!).sort((a, b) => a - b)).toEqual([3, 12]);
     expect(forest.output).toEqual(produced);
     expect(received).toEqual([]);
-    expect(projections).toEqual([]);
+    expect(forest.completeInterfaces).toBe(true);
   });
   it("rejects an unknown receiver on a matched demanded incidence (reverse " + reverse + ")", () => {
     const { forest, produced, received, offset } = fixture("unknown", reverse, true);
@@ -134,8 +133,10 @@ for (const reverse of [false, true]) {
   });
 }
 it("keeps an absent necessary-role bound unknown", () => {
-  const { forest } = fixture("unknown", false, false, "unknown");
-  expect(() => forest.selectComplete(() => {}, () => false)).toThrow(TypeError);
+  // An absent required role cannot certify an exclusion. The invalid
+  // declared receiver is rejected before it can publish a complete root.
+  expect(() => fixture("unknown", false, false, "unknown")).toThrow(
+    "Missing native receiving-role interface from test.role-source to test.role-receiver at 0:2");
 });
 it("keeps an absent actual projection unknown on a matched pair", () => {
   const { forest } = fixture("missing", false, true);

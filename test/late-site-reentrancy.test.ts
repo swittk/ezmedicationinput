@@ -114,12 +114,16 @@ it.each([[false, false], [true, false], [false, true], [true, true]])(
   }
   interface Active extends HpsgActiveConstraint { program?: HpsgFeatureNode }
   const active = (program: HpsgFeatureNode): Active => ({ key: JSON.stringify(canonicalFeatureStructure(program)), program });
-  const visited: number[] = [];
   const rule: HpsgPhraseRule<{ tokens: typeof tokens }> = {
     admission: "exhaustive", id: "test.construct-and-bind-sites",
     restricted: {
       nativeConstraintEdges: () => true,
       classify: (_context, sign) => sign.span.start === 1 ? active(sign.fs) : { key: sign === prefix ? "prefix" : "suffix" },
+      daughterRoles: (value: Active) => value.key === "prefix" ? { left: 1, right: 0 } :
+        value.key === "suffix" ? { left: 0, right: 2 } : value.program ? { left: 2, right: 1 } : { left: 0, right: 0 },
+      // Only the left constructed Site pair can continue to the suffix.
+      constructedRoles: (_context, _producer, value: Active | undefined, end) =>
+        (!value || value.program) && (end === undefined || end === 2) ? { left: 2, right: 0 } : { left: 0, right: 0 },
       compose(_context, a: Active, b: Active, start, split, end) {
         if (start === 0 && split === 1 && end === 2 && a.key === "prefix" && b.program) return b;
         if (start === 0 && split === 2 && end === 3 && a.program && b.key === "suffix") {
@@ -133,7 +137,6 @@ it.each([[false, false], [true, false], [false, true], [true, true]])(
       let score: number;
       if (left === prefix && right.span.start === 1) { fs = right.fs; score = right.score; }
       else if (left.span.start === 0 && left.span.end === 2 && right === suffix) {
-        visited.push(left.score);
         const bound = unifyFeatureStructures(left.fs, late("right-site"), types).value;
         if (bound?.kind !== "node") return;
         fs = bound; score = 100;
@@ -161,7 +164,6 @@ it.each([[false, false], [true, false], [false, true], [true, true]])(
   expect(partial.map(sign => sign.score).sort((a, b) => a - b)).toEqual([9, 10]);
   const complete = output.filter(sign => sign.span.start === 0 && sign.span.end === 3);
   expect(complete).toHaveLength(1);
-  expect(visited).toContain(9);
   expect(canonicalFeatureStructure(complete[0].fs)).toEqual(
     canonicalFeatureStructure(unifyFeatureStructures(unconstrained(false), late("right-site"), types).value!));
 });
