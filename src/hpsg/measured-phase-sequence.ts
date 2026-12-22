@@ -2913,7 +2913,7 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
       operands.push(group);
     }
     const clockMatch = closedClockOpening ? coordinatedClockAdjustment(operands[0], operands[1].synsem) : undefined;
-    if (closedClockOpening && (clockMatch === undefined || laterClock && !clockMatch)) return;
+    if (closedClockOpening && (clockMatch === undefined || laterClock && !clockMatch && !datedClockSource)) return;
     if (clockMatch === false) {
       // Keep a later previous-time reference with the change that it actually
       // refers to. Only the original registered join may leave that scope unresolved.
@@ -3178,22 +3178,33 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
       }
       const course = root.synsem.cont.utterance;
       if (!course || course.pending) return false;
-      if (closedClockOpening && opening && course.members.length === opening.positions.length &&
-          course.links.length === opening.markers.length && !course.adjuncts?.length) {
-        const lastToken = context.limit - 1;
-        const noteStart = context.tokens[links[0].span.start].sourceStart;
-        const noteEnd = context.tokens[lastToken].sourceEnd;
-        const dot = starts[lastToken]?.some(({ sign }) => sign?.span.end === context.limit && terminalDelimiter(sign));
+      if (closedClockOpening && opening && !course.adjuncts?.length) {
+        const n = opening.positions.length, anchored = !!datedClockSource;
+        const lastToken = (anchored ? parts[1].end : context.limit) - 1;
+        const noteStart = context.tokens[links[0].span.start].sourceStart, noteEnd = context.tokens[lastToken].sourceEnd;
+        const dot = !anchored && starts[lastToken]?.some(({ sign }) => sign?.span.end === context.limit && terminalDelimiter(sign));
         const bodyEnd = dot && context.tokens[lastToken - 1]?.sourceEnd;
-        const last = course.members[course.members.length - 1], note = last.synsem.cont.clinicalAdjunct;
-        if (root.span.start === scopeStart && root.span.end === context.limit && note?.unresolved &&
+        const note = course.members[n - 1]?.synsem.cont.clinicalAdjunct;
+        const later = course.members[n], edge = course.links[n - 1];
+        if ((!laterClock || anchored) && course.members.length === n + Number(anchored) &&
+            course.links.length === opening.markers.length + Number(anchored) &&
+            root.span.start === scopeStart && root.span.end === context.limit && note?.unresolved &&
             note.evidence.some(e => e.rule === "hpsg.cx.regimen.unresolved-position" &&
               e.ranges.length === 1 && e.ranges[0].start === noteStart && (e.ranges[0].end === noteEnd || e.ranges[0].end === bodyEnd)) &&
-            course.members.every((m, i) => !m.phase && m.authored !== false && !m.choice && !m.allowance &&
-              m.sourceRange.start === context.tokens[opening!.positions[i].start].sourceStart &&
-              phaseReading(opening!.positions[i], m.synsem)) &&
-            course.links.every((l, i) => l.from === i && l.to === i + 1 && l.kind === "coordination" && !l.implicit &&
-              equalStructuredValues(l.sourceRange, opening!.markers[i].synsem.cont.coordinationMarker?.sourceRange))) return true;
+            opening.positions.every((position, i) => {
+              const m = course.members[i];
+              return !m.phase && m.authored !== false && !m.choice && !m.allowance &&
+                m.sourceRange.start === context.tokens[position.start].sourceStart && phaseReading(position, m.synsem);
+            }) && opening.markers.every((marker, i) => {
+              const l = course.links[i];
+              return l.from === i && l.to === i + 1 && l.kind === "coordination" && !l.implicit &&
+                equalStructuredValues(l.sourceRange, marker.synsem.cont.coordinationMarker?.sourceRange);
+            }) && (!datedClockSource || later.phase === 1 && !later.choice && !later.allowance && later.authored !== false &&
+              later.sourceRange.start === context.tokens[tail.start].sourceStart && phaseReading(tail, later.synsem) &&
+              ownsTime(datedClockSource, later.synsem) && equalStructuredValues(datedClockSource.synsem.head.schedule?.calendarEvents,
+                later.synsem.head.schedule?.calendarEvents) && edge.from === n - 1 && edge.to === n &&
+              edge.phaseBoundary && edge.kind === "sequence" && !edge.implicit && !edge.condition &&
+              equalStructuredValues(edge.sourceRange, links[1].synsem.cont.instructionRelationMarkers?.[0].sourceRange))) return true;
       }
       if (openLocalNeeds) {
         let at = 0, edge = 0;

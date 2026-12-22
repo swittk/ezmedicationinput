@@ -38,4 +38,21 @@ describe("a separately measured administration after a clock-specific change", (
     }
   });
 
+  it.each([
+    ["English", en + ec + ed, "3 tablets", "12:45"],
+    ["Thai", th + tc + td, "3 เม็ด", "12:45"],
+    ["later explicit 16:00 is not an earlier target", en + ec + ed.replace("12:45", "16:00"), "3 tablets", "16:00"]
+  ] as const)("keeps the absent target editable and gives only the separately dated dose: %s", (_label, source, amount, clock) => {
+    const result = parseSig(source);
+    expect(result.meta.leftoverText).toContain("16:00");
+    expect(result.meta.leftoverText).toContain(amount);
+    const expected = [...openings(10, 2), ["2027-01-25T" + clock, 4]];
+    for (const dosage of views(result)) {
+      expect(JSON.stringify(dosage)).toContain(amount);
+      const due = nextDueDosesDetailed(dosage, query);
+      expect(due.map(x => [x.time.slice(0, 16), x.administration.amounts?.[0]?.quantity?.value])).toEqual(expected);
+      // The former eight visits also totalled 25 tablets; supply alone misses this error.
+      expect(calculateTotalUnits({ ...query, dosage })).toMatchObject({ totalUnits: 25, unit: "tab" });
+    }
+  });
 });

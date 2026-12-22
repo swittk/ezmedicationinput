@@ -17826,15 +17826,35 @@ function retainUnresolvedPosition(left: HpsgUtterance, prior: HpsgUtteranceMembe
   return { ...left, members };
 }
 
+/** A literal dated successor needs no clock or amount from the unresolved
+ * selector. Verify the actual local measured head and its two time daughters. */
+function independentlyDatedClock(member: HpsgUtteranceMember | undefined): HpsgSign | undefined {
+  if (!member || member.choice || member.allowance || member.daughters) return;
+  const s = member.synsem, source = memberSigns.get(member), owner = unguardedMeasuredOwner(s);
+  const bound = source?.synsem.head.dose?.actionBinding, schedule = s.head.schedule;
+  if (!source || !owner || owner.polarity || owner.modality || !bound || bound.preparation ||
+      s.cont.regimenAdjustment || s.cont.clinicalAdjunct || bound.argument !== s.head.dose?.actionBinding?.argument ||
+      selectedActionOrigin(bound.frame) !== selectedActionOrigin(owner) ||
+      source.consumedTokenIndices.length !== source.span.end - source.span.start ||
+      schedule?.calendarEvents?.length !== 1 || !schedule.calendarEvents[0].isoDate || schedule.timeOfDay?.length !== 1 ||
+      !onlyDefinedFields(schedule, ["attachmentClass", "calendarEvents", "timeOfDay", "sourceRanges"]) ||
+      !equalStructuredValues(schedule.calendarEvents, source.synsem.head.schedule?.calendarEvents) ||
+      !equalStructuredValues(schedule.timeOfDay, source.synsem.head.schedule?.timeOfDay)) return;
+  for (const field of ["calendarEvents", "timeOfDay"] as const)
+    if (!source.evidence.some(e => (e.scheduleFields?.indexOf(field) ?? -1) >= 0 && e.tokenIndices.length &&
+        e.tokenIndices.every(i => source.span.start <= i && i < source.span.end))) return;
+  return source;
+}
+
 function join(
   left: HpsgSign, right: HpsgSign, connective: NonNullable<HpsgUtterance["pending"]>,
   context: HpsgClauseContext,
   selectedRelation?: HpsgInstructionRelationMarker
 ): HpsgUtterance | undefined {
   let leftValue = utterance(left);
-  const rightValue = utterance(right);
+  let rightValue = utterance(right);
   let prior = sequenceExtension(leftValue, context)?.target ?? leftValue.members[leftValue.members.length - 1];
-  const next = rightValue.members[0];
+  let next = rightValue.members[0];
   if (next.synsem.cont.regimenAdjustment === "replace-target" && leftValue.adjuncts?.length) {
     const retained = retainWithheldNamedChange(leftValue, rightValue, prior, next, right, connective);
     if (retained) return retained;
@@ -17862,6 +17882,26 @@ function join(
         ref.synsem.head.schedule?.timingReference === "previous" &&
         onlyDefinedFields(ref.synsem.head.schedule, ["timingReference", "sourceRanges"]))
       return retainUnresolvedPosition(leftValue, prior, right, connective.sourceRange.start, (ref ?? next).sourceRange.end);
+    // The following measured Action can carry its own absolute date. Consume
+    // only the orphaned change as review text; its duration cannot select the
+    // onset of the later Action. Continue the ordinary join on the latter's
+    // real sequence marker, never on a clock borrowed from the missing target.
+    const actual = independentlyDatedClock(ref), change = memberSigns.get(next);
+    const marker = link && connectiveSigns.get(link), relation = marker?.synsem.cont.instructionRelationMarkers?.[0];
+    if (actual && ref && change && link?.kind === "sequence" && !link.implicit && link.phaseBoundary && !link.condition &&
+        link.from === 0 && link.to === 1 && relation?.kind === AdviceRelation.Then && !relation.implicit &&
+        equalStructuredValues(link.sourceRange, relation.sourceRange) &&
+        next.sourceRange.end <= link.sourceRange.start && link.sourceRange.end <= ref.sourceRange.start) {
+      const retained = retainUnresolvedPosition(leftValue, prior, change, connective.sourceRange.start, next.sourceRange.end);
+      if (!retained) return;
+      leftValue = retained;
+      prior = retained.members[retained.members.length - 1];
+      right = actual;
+      rightValue = utterance(actual);
+      next = rightValue.members[0];
+      connective = link;
+      selectedRelation = relation;
+    }
   }
   // A guarded, undosed instruction and its separately addressed
   // recommendation share one advice graph, not a second administration.
