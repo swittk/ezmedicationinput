@@ -15389,10 +15389,20 @@ function groundedSentenceBoundaries(
   const { limit } = context;
   const marks = selectedMarks ?? authoredSentenceDelimiters(context, starts, false, requireIndependentSupport,
     false, undefined, undefined, observeOperand && !retainPhaseDependencies ? (start, at) =>
-      !!frontedRateEvent(context, starts, start, at) || !!frontedRateEvent(context, starts, at + 1) : undefined);
+      !!frontedRateEvent(context, starts, start, at) || !!frontedRateEvent(context, starts, at + 1) ||
+      !!measuredRuntimeMember(context, starts, start, at) || !!measuredRuntimeMember(context, starts, at + 1, limit) : undefined);
   if (!marks) return;
   const boundaries: number[] = [];
   for (const mark of marks) boundaries.push(mark.span.start);
+  let runtimeScopes: Map<number, HpsgSign> | undefined;
+  if (observeOperand && marks.length && !retainPhaseDependencies) {
+    let start = 0;
+    for (let k = 0; k <= marks.length; k++) {
+      const local = measuredRuntimeMember(context, starts, start, marks[k]?.span.start ?? limit);
+      if (local) (runtimeScopes ??= new Map()).set(start, local);
+      start = marks[k]?.span.end ?? limit;
+    }
+  }
   for (let k = 0; k <= boundaries.length; k++) {
     const start = k ? marks[k - 1].span.end : 0, end = boundaries[k] ?? limit;
     // A closed original Event can prove a whole operand even when its
@@ -15413,7 +15423,8 @@ function groundedSentenceBoundaries(
         observeOperand(selectClauseDurationValence(rate, false), true);
         continue;
       }
-      const advice = groundedResultActivityProgram(context, starts, start, end);
+      const advice = groundedResultActivityProgram(context, starts, start, end) ?? runtimeScopes?.get(start) ??
+        (runtimeScopes && measuredRuntimeMember(context, starts, start, end, true));
       if (advice) {
         observeOperand(advice, true);
         continue;
@@ -16087,6 +16098,72 @@ function completeLocalSchedule(context: HpsgClauseContext, starts: LexicalBounda
   }
   return current.consumedTokenIndices.length === current.span.end - initial.span.start && !current.warnings?.length ? current : undefined;
 }
+/** A postposed Method can own an elapsed argument while the preceding
+ * measured Route and cadence supply its dose. Publish only the complete
+ * original member: a partial newly admitted Method can otherwise displace
+ * a separately headed medicine on the other side of a sentence boundary. */
+function measuredRuntimeMember(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number, headedPeer = false) {
+  const measure = sole(starts[start], s => {
+    const q = s.synsem.head.dose;
+    return s.type === "dose-sign" && q?.value !== undefined && !!q.unit && !q.actionBinding && !q.defaulted &&
+      !q.clinicalQuantity && !q.unresolvedAmount && !q.range && !q.comparator;
+  });
+  const head = headedPeer && !measure && sole(starts[start], s => s.type === "method-sign" && !!s.synsem.head.method?.durationValence);
+  if (!head && (!measure || measure.span.end >= end)) return;
+  const last = sole(starts[end - 1], s => s.span.end === end && terminalDelimiter(s));
+  const stop = last?.span.start ?? end, finish = context.tokens[stop - 1]?.sourceEnd;
+  if (finish === undefined) return;
+  if (head) {
+    const frame = head.synsem.valence.instructionActions?.[0];
+    const amount = frame && selectedMeasure(starts, start, frame);
+    if (!amount || !frame || frame.modality || frame.polarity || !frame.args.some(a =>
+        a.role === AdviceArgumentRole.Duration && !!a.quantity && a.span?.end === finish)) return;
+    const original = witnessedSentenceAmount(context, head, amount, selectedActionOrigin(frame), false);
+    const local = original && completeLocalSchedule(context, starts, original, stop, true);
+    const time = local?.synsem.head.schedule;
+    if (!local || !time?.administrationDuration || !time.timeOfDay?.length ||
+        !onlyPresentFields(time, ["timeOfDay", "sourceRanges", "administrationDuration", "administrationDurationUnit", "attachmentClass"]) ||
+        local.synsem.valence.prn ||
+        local.synsem.cont.guard || local.synsem.cont.utterance || !selectedDirectiveClosure(local).closed ||
+        local.synsem.head.dose !== original?.synsem.head.dose || local.synsem.head.method !== head.synsem.head.method) return;
+    return last ? registeredNativeDaughter(UTTERANCE_RULE, context, local, last) : local;
+  }
+  if (!measure) return;
+  let result: HpsgSign | undefined;
+  for (const { frame } of actionValencesEndingAtSource(context, finish)) {
+    const arg = frame.args[0], q = arg?.quantity;
+    if (arg?.role !== AdviceArgumentRole.Duration || !arg.span || !q || q.range || q.comparator) continue;
+    const at = exactSourceTokenIndex(context.tokens, "starts", frame.span.start);
+    if (at <= measure.span.end) continue;
+    const method = sole(starts[at], s => s.type === "method-sign" && unmeasuredRuntimeArgument(s.synsem) === arg);
+    const elapsed = method && sole(starts[method.span.end], s => {
+      const time = s.synsem.head.schedule;
+      return s.type === "schedule-sign" && s.span.end === stop && time?.administrationDuration !== undefined &&
+        time.administrationDuration === q.value && time.administrationDurationUnit === q.unit &&
+        !time.administrationDurationRange && !time.administrationDurationComparator && time.administrationDurationMax === undefined &&
+        context.tokens[s.span.start + 1]?.sourceStart === arg.span!.start;
+    });
+    if (!method || !elapsed) continue;
+    const host = completeLocalSchedule(context, starts, measure, at, true);
+    if (!host || !host.synsem.head.route || !host.synsem.head.schedule?.period || host.synsem.head.method ||
+        host.synsem.valence.instructionActions?.length || host.synsem.head.dose !== measure.synsem.head.dose ||
+        !onlyPresentFields(host.synsem.head.schedule, ["frequency", "period", "periodUnit", "timingCode", "sourceRanges", "attachmentClass"])) continue;
+    const tail = registeredNativeDaughter(UNIFY_ADJACENT, context, method, elapsed);
+    const joined = tail && registeredNativeDaughter(UNIFY_ADJACENT, context, host, tail);
+    const schedule = joined?.synsem.head.schedule;
+    if (!joined || !schedule || joined.consumedTokenIndices.length !== stop - start || joined.warnings?.length ||
+        joined.synsem.head.dose !== host.synsem.head.dose || joined.synsem.head.route !== host.synsem.head.route ||
+        joined.synsem.head.method !== method.synsem.head.method || joined.synsem.valence.instructionActions?.[0] !== frame ||
+        schedule.administrationDuration !== q.value || schedule.administrationDurationUnit !== q.unit ||
+        schedule.period !== host.synsem.head.schedule.period ||
+        schedule.periodUnit !== host.synsem.head.schedule.periodUnit || !selectedDirectiveClosure(joined).closed) continue;
+    const member = last ? registeredNativeDaughter(UTTERANCE_RULE, context, joined, last) : joined;
+    if (!member || result && !equalSynsemMeaning(result.synsem, member.synsem)) return;
+    result = member;
+  }
+  return result;
+}
+
 /** Offer the original complete replacement across an overt phase boundary.
  * Each half must supply its own measured Amount and all authored scheduling
  * daughters. A partial, negated or conditional prescription is not completed
@@ -28254,6 +28331,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       const cadence = unanchoredRepeatCadence(context, starts, last?.span.start ?? context.limit, UNIFY_ADJACENT);
       const coordinated = cadence && (last ? registeredNativeDaughter(UTTERANCE_RULE, context, cadence, last) : cadence);
       if (coordinated) offer(coordinated);
+      const runtime = measuredRuntimeMember(context, starts, 0, context.limit);
+      if (runtime) offer(runtime);
       const activity = governedMeasuredActivity(context, starts, 0, context.limit);
       if (activity) offer(activity);
       const application = preparedApplicationProduct(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE,
