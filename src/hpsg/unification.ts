@@ -2297,6 +2297,11 @@ function mergeSchedule(
     if (left.unresolvedClock && right.unresolvedClock || left.timeOfDay?.length || right.timeOfDay?.length) return;
     result.unresolvedClock = left.unresolvedClock ?? right.unresolvedClock;
   }
+  if (left.unresolvedPhaseStart || right.unresolvedPhaseStart) {
+    if (left.unresolvedPhaseStart && right.unresolvedPhaseStart &&
+        !equalStructuredValues(left.unresolvedPhaseStart, right.unresolvedPhaseStart)) return;
+    result.unresolvedPhaseStart = left.unresolvedPhaseStart ?? right.unresolvedPhaseStart;
+  }
   if (left.unresolvedCalendar || right.unresolvedCalendar) {
     if (left.unresolvedCalendar && right.unresolvedCalendar) return;
     result.unresolvedCalendar = left.unresolvedCalendar ?? right.unresolvedCalendar;

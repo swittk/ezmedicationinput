@@ -1209,7 +1209,7 @@ export function projectHpsgSignToState(
   // Keep an unresolved quantity, Clock, or actual preceding administration
   // available for review without publishing that schedule to execution or supply.
   const provisional = (dose?.unresolvedAmount && dose.attachmentClass !== "procedure" ||
-      schedule?.unresolvedClock || schedule?.unresolvedCalendar ||
+      schedule?.unresolvedClock || schedule?.unresolvedCalendar || schedule?.unresolvedPhaseStart ||
       singleDurationComplement(sign.synsem.valence.temporal, "relative-interval")?.timingReference === "actual-previous" ||
       selectedUnresolvedEventTiming(sign, selectedActions)) &&
     schedule && rowSchedule ? new ParserState(state.input, tokens) : undefined;

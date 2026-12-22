@@ -6,7 +6,7 @@ import type { HpsgSign, HpsgScheduleConstraintDaughter, HpsgScheduleFeature, Hps
 // are not grammar facts. New native fields must explicitly join a category.
 const additionalScheduleFacts = [
   "eventAlternatives", "cycleDayConstraint", "repeatCycle", "repeatCount", "unresolvedClock",
-  "unresolvedCalendar", "clockWindow", "weekdayOrdinal", "timingReference",
+  "unresolvedCalendar", "unresolvedPhaseStart", "clockWindow", "weekdayOrdinal", "timingReference",
   "treatmentStartOffsetDays", "phaseStartReference", "timingCode", "count", "countMax",
   "duration", "durationMax", "durationUnit", "durationMaxUnit", "durationComparator",
   "administrationDuration", "administrationDurationMax", "administrationDurationComparator",

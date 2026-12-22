@@ -17878,9 +17878,9 @@ function retainUnresolvedPosition(left: HpsgUtterance, prior: HpsgUtteranceMembe
   return { ...left, members };
 }
 
-/** A literal dated successor needs no clock or amount from the unresolved
- * selector. Verify the actual local measured head and its two time daughters. */
-function independentlyDatedClock(member: HpsgUtteranceMember | undefined): HpsgSign | undefined {
+/** A later measured successor owns its local clock and either a date or a
+ * finite course. Only a date can itself resolve the opening of that course. */
+function selectedSuccessorClock(member: HpsgUtteranceMember | undefined): HpsgSign | undefined {
   if (!member || member.choice || member.allowance || member.daughters) return;
   const s = member.synsem, source = memberSigns.get(member), owner = unguardedMeasuredOwner(s);
   const bound = source?.synsem.head.dose?.actionBinding, schedule = s.head.schedule;
@@ -17888,11 +17888,15 @@ function independentlyDatedClock(member: HpsgUtteranceMember | undefined): HpsgS
       s.cont.regimenAdjustment || s.cont.clinicalAdjunct || bound.argument !== s.head.dose?.actionBinding?.argument ||
       selectedActionOrigin(bound.frame) !== selectedActionOrigin(owner) ||
       source.consumedTokenIndices.length !== source.span.end - source.span.start ||
-      schedule?.calendarEvents?.length !== 1 || !schedule.calendarEvents[0].isoDate || schedule.timeOfDay?.length !== 1 ||
-      !onlyDefinedFields(schedule, ["attachmentClass", "calendarEvents", "timeOfDay", "sourceRanges"]) ||
-      !equalStructuredValues(schedule.calendarEvents, source.synsem.head.schedule?.calendarEvents) ||
+      schedule?.timeOfDay?.length !== 1 ||
       !equalStructuredValues(schedule.timeOfDay, source.synsem.head.schedule?.timeOfDay)) return;
-  for (const field of ["calendarEvents", "timeOfDay"] as const)
+  const dated = schedule.calendarEvents?.length === 1 && !!schedule.calendarEvents[0].isoDate;
+  if (dated ? !onlyDefinedFields(schedule, ["attachmentClass", "calendarEvents", "timeOfDay", "sourceRanges"]) ||
+      !equalStructuredValues(schedule.calendarEvents, source.synsem.head.schedule?.calendarEvents)
+      : !schedule.duration || !schedule.durationUnit || !onlyDefinedFields(schedule,
+        ["attachmentClass", "duration", "durationUnit", "timeOfDay", "sourceRanges"]) ||
+        schedule.duration !== source.synsem.head.schedule?.duration || schedule.durationUnit !== source.synsem.head.schedule?.durationUnit) return;
+  for (const field of dated ? ["calendarEvents", "timeOfDay"] as const : ["duration", "timeOfDay"] as const)
     if (!source.evidence.some(e => (e.scheduleFields?.indexOf(field) ?? -1) >= 0 && e.tokenIndices.length &&
         e.tokenIndices.every(i => source.span.start <= i && i < source.span.end))) return;
   return source;
@@ -17938,12 +17942,13 @@ function join(
     // only the orphaned change as review text; its duration cannot select the
     // onset of the later Action. Continue the ordinary join on the latter's
     // real boundary, never on a clock borrowed from the missing target.
-    const actual = independentlyDatedClock(ref), change = memberSigns.get(next);
+    const actual = selectedSuccessorClock(ref), change = memberSigns.get(next);
     const daughter = link && connectiveSigns.get(link), local = daughter && marker(daughter);
     const relation = daughter?.synsem.cont.instructionRelationMarkers?.[0];
     if (actual && ref && change && local && link?.phaseBoundary && !link.condition &&
         link.kind === local.kind && link.implicit === local.implicit && relation?.kind === AdviceRelation.Then &&
-        (local.kind === "sequence" && !relation.implicit || local.kind === "independent" && relation.implicit) &&
+        (local.kind === "sequence" && !relation.implicit ||
+          local.kind === "independent" && relation.implicit && !!actual.synsem.head.schedule?.calendarEvents) &&
         link.from === 0 && link.to === 1 &&
         equalStructuredValues(link.sourceRange, relation.sourceRange) &&
         next.sourceRange.end <= link.sourceRange.start && link.sourceRange.end <= ref.sourceRange.start) {
@@ -17951,8 +17956,12 @@ function join(
       if (!retained) return;
       leftValue = retained;
       prior = retained.members[retained.members.length - 1];
-      right = actual;
-      rightValue = utterance(actual);
+      const schedule = actual.synsem.head.schedule!;
+      // The Calendar may independently anchor the new dose. With only its
+      // own clock/course, an explicit Then still owes the unavailable phase.
+      right = schedule.calendarEvents ? actual : memberWithSynsem(actual, { ...actual.synsem,
+        head: { ...actual.synsem.head, schedule: { ...schedule, unresolvedPhaseStart: local.sourceRange } } });
+      rightValue = utterance(right);
       next = rightValue.members[0];
       connective = local;
       selectedRelation = relation;

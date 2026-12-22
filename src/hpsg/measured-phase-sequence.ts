@@ -2987,7 +2987,7 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
       operands.push(group);
     }
     const clockMatch = closedClockOpening ? coordinatedClockAdjustment(operands[0], operands[1].synsem) : undefined;
-    if (closedClockOpening && (clockMatch === undefined || laterClock && !clockMatch && !datedClockSource)) return;
+    if (closedClockOpening && clockMatch === undefined) return;
     if (clockMatch === false) {
       // Keep a later previous-time reference with the change that it actually
       // refers to. Only the original registered join may leave that scope unresolved.
@@ -3253,15 +3253,15 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
       const course = root.synsem.cont.utterance;
       if (!course || course.pending) return false;
       if (closedClockOpening && opening && !course.adjuncts?.length) {
-        const n = opening.positions.length, anchored = !!datedClockSource;
-        const lastToken = (anchored ? parts[1].end : context.limit) - 1;
+        const n = opening.positions.length, successor = !!laterClock;
+        const lastToken = (successor ? parts[1].end : context.limit) - 1;
         const noteStart = context.tokens[links[0].span.start].sourceStart, noteEnd = context.tokens[lastToken].sourceEnd;
-        const dot = !anchored && starts[lastToken]?.some(({ sign }) => sign?.span.end === context.limit && terminalDelimiter(sign));
+        const dot = !successor && starts[lastToken]?.some(({ sign }) => sign?.span.end === context.limit && terminalDelimiter(sign));
         const bodyEnd = dot && context.tokens[lastToken - 1]?.sourceEnd;
         const note = course.members[n - 1]?.synsem.cont.clinicalAdjunct;
         const later = course.members[n], edge = course.links[n - 1];
-        if ((!laterClock || anchored) && course.members.length === n + Number(anchored) &&
-            course.links.length === opening.markers.length + Number(anchored) &&
+        if (course.members.length === n + Number(successor) &&
+            course.links.length === opening.markers.length + Number(successor) &&
             root.span.start === scopeStart && root.span.end === context.limit && note?.unresolved &&
             note.evidence.some(e => e.rule === "hpsg.cx.regimen.unresolved-position" &&
               e.ranges.length === 1 && e.ranges[0].start === noteStart && (e.ranges[0].end === noteEnd || e.ranges[0].end === bodyEnd)) &&
@@ -3273,10 +3273,12 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
               const l = course.links[i];
               return l.from === i && l.to === i + 1 && l.kind === "coordination" && !l.implicit &&
                 equalStructuredValues(l.sourceRange, marker.synsem.cont.coordinationMarker?.sourceRange);
-            }) && (!datedClockSource || later.phase === 1 && !later.choice && !later.allowance && later.authored !== false &&
+            }) && (!laterClock || later.phase === 1 && !later.choice && !later.allowance && later.authored !== false &&
               later.sourceRange.start === context.tokens[tail.start].sourceStart && phaseReading(tail, later.synsem) &&
-              ownsTime(datedClockSource, later.synsem) && equalStructuredValues(datedClockSource.synsem.head.schedule?.calendarEvents,
-                later.synsem.head.schedule?.calendarEvents) && edge.from === n - 1 && edge.to === n &&
+              (datedClockSource ? ownsTime(datedClockSource, later.synsem) && equalStructuredValues(datedClockSource.synsem.head.schedule?.calendarEvents,
+                later.synsem.head.schedule?.calendarEvents) : !!later.synsem.head.schedule?.unresolvedPhaseStart &&
+                  equalStructuredValues(later.synsem.head.schedule.unresolvedPhaseStart, edge.sourceRange) &&
+                  !datedEdge && laterClock.every(time => ownsTime(time, later.synsem))) && edge.from === n - 1 && edge.to === n &&
               edge.phaseBoundary && (datedEdge ? edge.kind === "independent" && edge.implicit : edge.kind === "sequence" && !edge.implicit) && !edge.condition &&
               equalStructuredValues(edge.sourceRange, links[1].synsem.cont.instructionRelationMarkers?.[0].sourceRange))) return true;
       }

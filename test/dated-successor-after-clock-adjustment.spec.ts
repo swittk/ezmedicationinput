@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calculateTotalUnits, FhirPeriodUnit, nextDueDosesDetailed, parseSig, toFhirR5Dosages } from "../src";
+import { calculateTotalUnits, FhirPeriodUnit, importCanonicalCourse, nextDueDosesDetailed, parseSig, toFhirR5Dosages } from "../src";
 
 const en = "Take 1 tablet at 08:30 and take 2 tablets at 20:30 for 7 days";
 const ec = ", then increase only the 16:00 dose to 3 tablets for 7 days";
@@ -56,6 +56,31 @@ describe("a separately measured administration after a clock-specific change", (
       expect(due.map(x => [x.time.slice(0, 16), x.administration.amounts?.[0]?.quantity?.value])).toEqual(expected);
       // The former eight visits also totalled 25 tablets; supply alone misses this error.
       expect(calculateTotalUnits({ ...query, dosage })).toMatchObject({ totalUnits: 25, unit: "tab" });
+    }
+  });
+
+  it.each([
+    ["English", en + ec + ", then take 4 tablets at 12:45 for 2 days", "tab", "12:45"],
+    ["Thai", th + tc + " จากนั้นรับประทาน 4 เม็ด เวลา 12:45 เป็นเวลา 2 วัน", "tab", "12:45"],
+    ["distinct product", en + ec + ", then take 4 capsules at 12:45 for 2 days", "cap", "12:45"],
+    ["clock matching only the missing target", en + ec + ", then take 4 tablets at 16:00 for 2 days", "tab", "16:00"]
+  ] as const)("preserves a true following clock without guessing its phase onset: %s", (_label, source, unit, clock) => {
+    const parsed = parseSig(source);
+    expect(parsed.meta.leftoverText).toContain("16:00");
+    for (const dosage of views(parsed)) {
+      const administrations = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+      const pending = administrations.filter(a => a.provisionalSchedule);
+      expect(pending).toHaveLength(1);
+      expect(pending[0].schedule).toBeUndefined();
+      expect(pending[0].amounts?.[0]?.quantity).toMatchObject({value: 4, unit});
+      expect(pending[0].provisionalSchedule?.recurrence).toMatchObject({
+        clocks: [clock + ":00"], courseLength: {value: 2}
+      });
+      const due = nextDueDosesDetailed(dosage, query);
+      expect(due.map(x => [x.time.slice(0,16), x.administration.amounts?.[0]?.quantity?.value])).toEqual(openings(10, 2));
+      let code: unknown;
+      try { calculateTotalUnits({ ...query, dosage }); } catch (e) { code = (e as {code?: string}).code; }
+      expect(code).toBe("timing-required");
     }
   });
 
