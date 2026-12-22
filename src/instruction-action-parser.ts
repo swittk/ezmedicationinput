@@ -7309,13 +7309,13 @@ function buildActionFrame(
     ? parseQuantityArgument(parts, amountStart, semanticEnd, input, offset, options, amountEnd)
     : undefined;
 
-  // A measured head can select a coordinated Event and a separate Course.
+  // A measured head can select complete Clocks or a coordinated Event and a separate Course.
   // A marked Course is explicit; an unmarked measure remains on the Event
   // unless the registered offset grammar rules it out and the Course accepts it.
   if (amount?.quantity?.unit && !modality && polarity !== AdvicePolarity.Negate &&
       directObjectValence && definitionCanRepresentPrimaryAdministration(definition) &&
       !relationTimes && !laterComplements && relationTargetEnd === semanticEnd &&
-      (relation === AdviceRelation.Before || relation === AdviceRelation.After) &&
+      (relation === AdviceRelation.Before || relation === AdviceRelation.After || relation === AdviceRelation.On) &&
       relIndex + 2 < semanticEnd) {
     const start = relIndex + 1;
     let split = semanticEnd - 1;
@@ -7340,9 +7340,13 @@ function buildActionFrame(
         registeredArgumentEnd(parts, start, semanticEnd, input, options, undefined, split) <= split &&
         registeredArgumentEnd(parts, split, semanticEnd, input, options) === split) {
       const times = timeArgumentsFromParts(parts, start, split, input, offset, relation, split, options, false, true);
+      // The existing Time reader retains OR as one alternative, never as
+      // independent clocks. Only fully selected civil points can take this bound.
+      const clockCourse = relation === AdviceRelation.On && CLOCK_LEAD_TOKENS.has(key(parts[relIndex])) &&
+        times?.every(isClockTimeArgument);
       const last = times && times[times.length - 1]?.span;
       const finalStart = last && partIndexForAbsoluteSourceStart(parts, last.start, offset);
-      if (times && times.length > 1 && last?.end === offset + parts[split - 1].sourceEnd &&
+      if (times && (relation === AdviceRelation.On ? clockCourse : times.length > 1) && last?.end === offset + parts[split - 1].sourceEnd &&
           finalStart !== undefined && times.every(t => t.role === AdviceArgumentRole.Time && t.relation === relation && !t.quantity) &&
           registeredArgumentEnd(parts, finalStart, semanticEnd, input, options, undefined, split) <= split) {
         relationTimes = times;
