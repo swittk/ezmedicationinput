@@ -369,3 +369,32 @@ describe("optional indication before a separate action on a PRN dose", () => {
     }
   });
 });
+
+describe("a guarded named Activity with its own elapsed interval", () => {
+  it.each([
+    ["Take 1 tablet now then PRN repeat washing after 6 hours", false],
+    ["กิน 1 เม็ด ทันที, ถ้าจำเป็นทำซ้ำการล้างหลัง 6 ชั่วโมง", false],
+    ["Take 1 tablet now, PRN repeat the wash after 6 hours. Take 2 tablets daily at 22:00", true]
+  ] as const)("keeps a non-medication follow-up and each authored dose in %s", (source, hasSuccessor) => {
+    const parsed = parseSig(source);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext),
+      structuredClone(toFhirR5Dosages(parsed.fhir, parsed.course))]) {
+      const course = importCanonicalCourse(input), members = course.stages.flatMap(stage => stage.administrations);
+      expect(members.map(member => member.amounts?.[0]?.quantity?.value)).toEqual(hasSuccessor ? [1, 2] : [1]);
+      const graph = members[0].syntax?.instructionGraph;
+      expect(graph?.actions[0]).toMatchObject({
+        predicate: { lemma: "repeat" },
+        args: [
+          { role: "activity", conceptId: "washing" },
+          { role: "duration", relation: "after", quantity: { value: 6, unit: "h" } }
+        ]
+      });
+      expect(graph?.relations).toContainEqual(expect.objectContaining({ kind: "if", toActionIndex: 0 }));
+      expect(members[0].asNeeded).not.toBe(true);
+      expect(members[0].unresolvedFollowUpDose).not.toBe(true);
+      expect(nextDueDoses(input, { ...query, limit: hasSuccessor ? 2 : 5 })).toEqual(hasSuccessor ?
+        ["2026-10-21T01:00:00+00:00", "2026-10-21T22:00:00+00:00"] : ["2026-10-21T01:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...query })).toMatchObject({ totalUnits: hasSuccessor ? 3 : 1, unit: "tab" });
+    }
+  });
+});

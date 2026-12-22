@@ -9745,6 +9745,17 @@ function closedElapsedRepeat(action: AdviceFrame, end: number): boolean {
   return elapsedRepeatHead(action) && action.args[action.args.length - 1].span?.end === end;
 }
 
+/** A selected named Activity and its actual elapsed daughter close a
+ * local procedure, not an Amount. A trailing cap or Boolean peer still
+ * needs its own scope; this complete-only witness cannot allocate it. */
+function closedElapsedRepeatActivity(action: AdviceFrame, end: number, spanEnd: number,
+  context: HpsgClauseContext): boolean {
+  if (spanEnd !== context.limit && !afterSentenceBoundary(context, spanEnd + 1)) return false;
+  const [nominal, offset] = action.args;
+  return action.args.length === 2 && nominal.role === AdviceArgumentRole.Activity &&
+    directRepeatNominal(action) === nominal && offset.span?.end === end && isElapsedRepeatReference(offset);
+}
+
 /** Counted cadence and elapsed point plus ceiling keep both local
  * arguments on the Repeat when a directive follows. */
 function countedRepeatComplement(action: AdviceFrame): number {
@@ -9916,7 +9927,8 @@ function repeatActionSource(sign: HpsgSign, context: HpsgClauseContext): ScalarU
       }))
     return localProcedureRecipient(scalarConstraint(sign.type, signTraits(sign), false, false,
       false, false, cont.clauseKind, 1, owned, false, sign.tokens.length, false), true);
-  const elapsed = !valence.prn && closedElapsedRepeat(action, end);
+  const elapsed = !valence.prn && (closedElapsedRepeat(action, end) ||
+    closedElapsedRepeatActivity(action, end, sign.span.end, context));
   // A complete local event or an elapsed procedure Object can receive
   // its predicate without acquiring a medication occurrence limit.
   const selectedTime = adjacent && !elapsed && !valence.prn &&
