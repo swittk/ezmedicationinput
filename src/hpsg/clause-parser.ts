@@ -61,7 +61,7 @@ import { admittedSelectedProcedure, recordSelectedProcedure, selectedLocalSite, 
 import { equalStructuredValues } from "../stable-structure";
 import { hasAdviceArgumentFacts } from "../advice";
 import { acceptsElidedRepeatDose, getMedicationInstructionAction, definitionCanRepresentPrimaryAdministration, medicationInstructionActionTypedWithholdingTarget } from "../instruction-action-terminology";
-import { repeatEventPosition, modalObjectRepeat, affirmativeSequenceRepeat, signedPostfixIndex, elapsedRepeatHead, directRepeatNominal, selectedRepeatObjectMeasure, timedNominalRepeat, proceduralRepeatObject, procedureOperand, unownedRelativeClock, implicitCoordinationDelimiter, independentlyGuardedConjunct, markedRepeatIndication, selectedActivityCondition, unboundConjunctiveClockPositions } from "./action-scope";
+import { repeatEventPosition, modalObjectRepeat, affirmativeSequenceRepeat, signedPostfixIndex, elapsedRepeatHead, directRepeatNominal, selectedRepeatObjectMeasure, timedNominalRepeat, proceduralRepeatObject, procedureOperand, measuredRepeatMethod, singleMeasuredEventDaughter, unownedRelativeClock, implicitCoordinationDelimiter, independentlyGuardedConjunct, markedRepeatIndication, selectedActivityCondition, unboundConjunctiveClockPositions } from "./action-scope";
 import { visitConditionSyntax } from "./guard-support";
 import { hardConditionDelimiter } from "./condition-source";
 import { crossesPendingCalendar, hasDirectiveGovernor, hasOpenInstructionDirective, hasWithoutComplement } from "./action-directives";
@@ -17379,13 +17379,21 @@ function groundedHeadedTimePrograms(context: HpsgClauseContext, starts: LexicalB
     boundaries.push(stop);
     at = stop.span.end;
   }
+  return foldGroundedSentencePrograms(context, members, boundaries, false, terminal);
+}
+
+/** Both the singleton continuation and a complete local coordination
+ * provide real registered operands. Finish their exterior through the
+ * same rule and source receipt. */
+function foldGroundedSentencePrograms(context: HpsgClauseContext, members: HpsgSign[],
+  boundaries: HpsgSign[], equivalent: boolean, terminal?: HpsgSign): HpsgSign | undefined {
   let root = joinIndependentOperands(members.slice(), (left, index, right) => {
     const marked = registeredNativeDaughter(UTTERANCE_RULE, context, boundaries[index - 1], right);
     return marked && registeredNativeDaughter(UTTERANCE_RULE, context, left, marked);
   });
   if (terminal && root) root = registeredNativeDaughter(UTTERANCE_RULE, context, root, terminal);
   if (!root || root.span.start || root.span.end !== context.limit || root.consumedTokenIndices.length !== context.limit ||
-      !retainsGroundedPrograms(root, members, boundaries, false, terminal)) return;
+      !retainsGroundedPrograms(root, members, boundaries, equivalent, terminal)) return;
   return root;
 }
 
@@ -18041,6 +18049,95 @@ function independentlyOwnedApplication(sign: HpsgSign): boolean {
     selectedDirectiveClosure(sign).closed;
 }
 
+/** An authored same-product conjunction can close a measured repeat
+ * before its actual independent exterior. The register selects the
+ * Site, Activity and inherited Amount; a period alone proves none. */
+function groundedMeasuredReapplication(context: HpsgClauseContext, starts: LexicalBoundaries,
+  start: number, end: number): HpsgSign | undefined {
+  const method = sole(starts[start], sign => sign.type === "method-sign" && !!sign.synsem.head.method?.applicationVerb);
+  const owner = method?.synsem.valence.instructionActions?.[0];
+  const amount = method && owner && sole(starts[method.span.end], sign => sign.type === "dose-sign" &&
+    selectedAmountGovernor(sign) === selectedActionOrigin(owner));
+  if (!method || !owner || !amount) return;
+  let operator: HpsgSign | undefined, repeated: HpsgSign | undefined;
+  for (let at = amount.span.end; at < end; at++) for (const { sign } of starts[at] ?? []) {
+    const mark = sign?.synsem.cont.coordinationMarker;
+    if (!sign || sign.type !== "connector-sign" || mark?.coordination !== "conjunction" || mark.implicit) continue;
+    const next = sole(starts[sign.span.end], candidate => {
+      const mode = candidate.synsem.head.method, frame = candidate.synsem.valence.instructionActions?.[0];
+      return candidate.type === "method-sign" && !!mode && !!frame && candidate.synsem.valence.instructionActions?.length === 1 &&
+        !frame.modality && !!mode.applicationVerb && measuredRepeatMethod(frame, mode, context.options);
+    });
+    if (!next || operator) return;
+    operator = sign;
+    repeated = next;
+  }
+  if (!operator || !repeated) return;
+  const measure = witnessedSentenceAmount(context, method, amount, selectedActionOrigin(owner), false);
+  const standing = measure && completeLocalSchedule(context, starts, measure, operator.span.start, true);
+  if (!standing?.synsem.valence.site?.coding || !standing.synsem.valence.temporal?.independentCadence ||
+      !standing.synsem.head.schedule?.period || standing.synsem.head.dose !== measure?.synsem.head.dose ||
+      standing.synsem.valence.prn || standing.synsem.cont.clinicalAdjunct) return;
+  const site = sole(starts[repeated.span.end], sign => sign.type === "site-sign" && sign.span.end < end);
+  const located = site && registeredNativeDaughter(UNIFY_ADJACENT, context, repeated, site);
+  const action = located?.synsem.valence.instructionActions?.[0];
+  const selectedSite = located?.synsem.valence.site;
+  if (!located || !action || !selectedSite?.coding || selectedSite.actionOwner !== action ||
+      located.synsem.head.dose || located.synsem.head.schedule) return;
+  const duration = action.args.find(arg => arg.role === AdviceArgumentRole.Duration && !!arg.quantity)?.span;
+  const activity = action.args.find(arg => arg.role === AdviceArgumentRole.Activity)?.span;
+  if (!duration || !activity || action.span.end !== context.tokens[end - 1].sourceEnd) return;
+  let proof: HpsgSign | undefined;
+  for (const sign of eventComplementCandidatesAt(context, located.span.end, duration.end, end)) {
+    const selected = directUnownedEventDaughter(sign);
+    if (!selected || !singleMeasuredEventDaughter(selected.event) ||
+        !selected.daughter.nominal.temporalActivity || selected.daughter.nominal.action ||
+        !selected.event.timing?.arguments.some(arg => arg.role === AdviceArgumentRole.Activity &&
+          equalStructuredValues(arg.span, activity))) continue;
+    const local = registeredNativeDaughter(UNIFY_ADJACENT, context, located, sign);
+    const event = local?.synsem.cont.eventSelections?.[0], head = local?.synsem.valence.instructionActions?.[0];
+    if (!local || !head || selectedActionOrigin(head) !== selectedActionOrigin(action) || event?.owner !== head ||
+        !equalStructuredValues(event.daughters, selected.event.daughters)) continue;
+    const marked = registeredNativeDaughter(UTTERANCE_RULE, context, operator, local);
+    const joined = marked && registeredNativeDaughter(UTTERANCE_RULE, context, standing, marked);
+    if (!joined || !groundedSentenceRegion(context, starts, start, end, true, true, true, true,
+        undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+        { sign: joined, receives: selectedLocalConnectives(joined) })) continue;
+    const exact = completeLocalUtterance(joined, context);
+    const program = exact?.synsem.cont.utterance, edge = program?.links[0], members = program?.members;
+    if (!exact || members?.length !== 2 || program?.links.length !== 1 ||
+        edge?.kind !== "coordination" || edge.implicit || edge.condition || edge.phaseBoundary ||
+        members[0].synsem !== standing.synsem) continue;
+    const next = members[1].synsem, copied = next.head.dose?.actionBinding;
+    const target = selectedSiteOwnerView(next.valence);
+    if (!target.site || !target.tail || !target.ownerAtTail || !selectedActionDescendsFrom(target.tail, head) ||
+        !equalStructuredValues({ ...target.site, actionOwner: selectedSite.actionOwner }, selectedSite) ||
+        !copied || copied.argument !== standing.synsem.head.dose?.actionBinding?.argument ||
+        copied.administration !== target.tail || next.head.schedule?.period ||
+        !equalStructuredValues(next.head.schedule?.activityTiming, selected.event.timing!.schedule.activityTiming)) continue;
+    if (proof && !equalSynsemMeaning(proof.synsem, exact.synsem)) return;
+    proof = exact;
+  }
+  return proof;
+}
+
+function groundedReapplicationPrograms(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  if (!context.clinicalCache.explicitConjunction) return;
+  const exterior = authoredSentenceDelimiters(context, starts, true, true) ?? [];
+  const terminal = exterior[exterior.length - 1]?.span.end === context.limit ? exterior.pop() : undefined;
+  const members: HpsgSign[] = [];
+  let start = 0;
+  for (let i = 0; i <= exterior.length; i++) {
+    const end = exterior[i]?.span.start ?? terminal?.span.start ?? context.limit;
+    if (end <= start) return;
+    const operand = groundedMeasuredReapplication(context, starts, start, end);
+    if (!operand) return;
+    members.push(operand);
+    start = exterior[i]?.span.end ?? end;
+  }
+  return foldGroundedSentencePrograms(context, members, exterior, true, terminal);
+}
+
 /** A measured cadence and its marked, undosed Result/Activity advice
  * may serve as one complete operand of the ordinary sentence fold. */
 function groundedResultActivityProgram(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number) {
@@ -18248,6 +18345,8 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
   if (window) return window;
   const headedTime = groundedHeadedTimePrograms(context, starts);
   if (headedTime) return headedTime;
+  const reapplications = groundedReapplicationPrograms(context, starts);
+  if (reapplications) return reapplications;
   const replacements = resolvedReplacementPrograms(context, starts);
   if (replacements) return replacements;
   let operands: Map<number, HpsgSign | null> | undefined, resultAdvice: Set<HpsgSign> | undefined;
