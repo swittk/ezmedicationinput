@@ -14,6 +14,7 @@ it.each([
   { source: "1 tablet now, repeat 2 tablets after 6 hours, up to 3 doses", amount: 2, cap: 3 },
   { source: "1 tablet now then repeat 2 tablets after 6 hours up to 3 doses", amount: 2, cap: 3 },
   { source: "1 tablet now. Repeat 1 tablet after 6 hours max 3 doses", amount: 1, cap: 3 },
+  { source: "กิน 1 เม็ดทันที. กินซ้ำ 2 เม็ดหลัง 6 ชั่วโมง ไม่เกิน 3 ครั้ง.", amount: 2, cap: 3 },
   { source: "1 tablet now repeat 2 tablets after 6 hours", amount: 2 },
   { source: "1 เม็ดทันที, กินซ้ำ 2 เม็ดหลัง 6 ชั่วโมง", amount: 2 },
   { source: "1 เม็ดทันที กินซ้ำ 2 เม็ดหลัง 6 ชั่วโมง", amount: 2 },
@@ -54,6 +55,29 @@ it.each([
     expect(en.match(/repeat/gi)).toHaveLength(1);
     expect(th.match(/ทำซ้ำ/g)).toHaveLength(1);
     expect(JSON.stringify(input)).toBe(before);
+  }
+});
+
+it("preserves the first dose and a separate elapsed repeat under an authored daily limit", () => {
+  const source = "Take 1 tablet now; Repeat 2 tablets after 6 hours maximum 3 doses per day.";
+  for (const input of views(source)) {
+    const [first, ...additional] = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+    expect(additional).toEqual([]);
+    expect(first.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(first.schedule?.recurrence?.occurrenceCap).toMatchObject({
+      max: 3, period: 1, periodUnit: FhirPeriodUnit.Day
+    });
+    expect(first.schedule?.recurrence?.countMax).toBeUndefined();
+    expect(first.syntax?.instructionGraph?.actions).toMatchObject([{
+      predicate: { semanticClass: "repeat" }, args: [
+        { role: "amount", quantity: { value: 2, unit: "tab" } },
+        { role: "duration", quantity: { value: 6, unit: "h" } }
+      ]
+    }]);
+    expect(first.unresolvedFollowUpDose).toBe(true);
+    expect(nextDueDoses(input, query)).toEqual(immediate);
+    expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+      .toThrowError(expect.objectContaining({ code: "timing-required" }));
   }
 });
 
