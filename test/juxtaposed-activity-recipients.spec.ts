@@ -25,3 +25,22 @@ it.each([
     expect(() => calculateTotalUnits({ dosage, ...query })).toThrowError(expect.objectContaining({ code: "timing-required" }));
   }
 });
+
+it.each([
+  ["Apply 2 g to the left arm before use apply 2 g to the right arm after use", "left arm", "right arm", "before", "after", 2, 2],
+  ["ทา 2 กรัมที่แขนขวาหลังใช้ ทา 1 กรัมที่แขนซ้ายก่อนใช้", "right arm", "left arm", "after", "before", 2, 1],
+] as const)("retains distinct original Sites and Event owners when value or order changes: %s", (source, first, second, firstEvent, secondEvent, initial, later) => {
+  const parsed = parseSig(source);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
+    const dosage = structuredClone(input);
+    const course = importCanonicalCourse(dosage);
+    expect(course.stages).toHaveLength(1);
+    expect(course.stages[0].administrations.map(row => [
+      row.target?.text, row.amounts?.[0]?.quantity?.value,
+      row.schedule?.recurrence?.activityTiming?.map(event => [event.relation, event.activity.text]),
+    ])).toEqual([[first, initial, [[firstEvent, "use"]]], [second, later, [[secondEvent, "use"]]]]);
+    expect(nextDueDosesDetailed(dosage, query)).toEqual([]);
+    expect(() => calculateTotalUnits({ dosage, ...query })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+  }
+});

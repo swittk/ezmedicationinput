@@ -26980,7 +26980,13 @@ function scalarAdministrationReceiving(context: HpsgClauseContext, read: ScalarA
   const range = { start: context.tokens[start].sourceStart, end: context.tokens[end - 1].sourceEnd };
   const cadence = read.boundCadence, prn = read.boundPrn, course = read.boundCourse, dose = read.doseRange;
   const indication = ownsPreposedMeasuredIndication(read, range.start, range.end);
-  const juxtaposition = !read.followUp && !!dose && (read.timed || indication ||
+  const activity = read.activityRange, site = read.selectedSiteRange;
+  // The original Activity closes this measured Site but does not by
+  // itself supply a computable schedule. Keep only its independent port.
+  const localActivity = read.constraints.juxtaposition && read.bound && read.directiveClosed &&
+    !read.incoming && !read.outgoing && !read.guarded && site && activity && dose &&
+    site.end <= activity.start && dose.end <= activity.start && activity.end === range.end;
+  const juxtaposition = !read.followUp && !!dose && (read.timed || indication || localActivity ||
     !read.bound && !!read.unheadedUnitDose && !!read.codedSite ||
     !!read.bound && (!!cadence && dose.end <= cadence.start && cadence.end <= range.end ||
       !!prn && dose.end <= prn.start && prn.end <= range.end)) ||
@@ -27577,7 +27583,9 @@ function scalarAdministrationRead(context: HpsgClauseContext, sign: HpsgSign, gu
     clockRange, eventChoiceRange,
     ownedEventRange: event && event.representation === "schedule" && !eventChoiceRange
       ? event.source : boundAnchor ?? selectedScalarEventRange(sign.synsem),
-    activityRange: bound ? scalarActivityTime(sign.synsem)?.source : undefined,
+    activityRange: bound ? scalarActivityTime(sign.synsem)?.source ??
+      (event && amount && event.representation === "schedule" && event.timing?.schedule.activityTiming?.length &&
+        timedMeasuredSite(sign, amount) ? event.source : undefined) : undefined,
     authoredTimeRange: bound ? scalarAuthoredEventTime(sign.synsem)?.source : undefined, openDirectiveEnd,
     hasEventSelection: bound ? !!events?.length : undefined,
     directiveClosed: directive?.closed,
@@ -27984,10 +27992,15 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
       !left.guarded && !left.requiredSite && !left.activityRange && !right) {
     const activityRange = { start: context.tokens[split].sourceStart, end: context.tokens[end - 1].sourceEnd };
     const anchor = left.doseRange ?? left.selectedSiteRange!;
-    if (anchor.end <= activityRange.start)
+    if (anchor.end <= activityRange.start) {
+      const site = left.selectedSiteRange;
+      const local = left.bound && left.doseRange && site && !left.incoming && !left.outgoing &&
+        source.pendingEnd === undefined && site.end <= activityRange.start;
       return scalarAdministrationReceiving(context, { ...left, activityRange, hasEventSelection: true,
+        constraints: local ? { ...left.constraints, juxtaposition: true } : left.constraints,
         dimensions: left.dimensions | ScalarModifierDimension.ActivityTime,
         openDirectiveEnd: source.pendingEnd, directiveClosed: source.pendingEnd === undefined }, start, end);
+    }
   }
   if (source.localArgument?.mode === "attached" && left?.kind === "scalar-administration" &&
       !left.guarded && !right &&
@@ -28419,6 +28432,10 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
           !!event && !administration.ownedEventRange && event.end === openEnd &&
             event.end === context.tokens[end - 1].sourceEnd);
         const body = scalarAdministrationReceiving(context, { ...administration,
+          // Retain the coded local Site already consumed by the original
+          // measured receiver; another modifier cannot replace it.
+          selectedSiteRange: administration.selectedSiteRange ??
+            (recipient.codedSite && recipient.independentSite ? recipient.siteRange : undefined),
           openDirectiveEnd: source.pendingEnd === undefined || closesDirective ? undefined : openEnd,
           directiveClosed: source.pendingEnd === undefined || closesDirective || administration.directiveClosed,
           dimensions: administration.dimensions | recipient.dimensions,
