@@ -17976,6 +17976,26 @@ function offerMeasuredClockChoice(context: HpsgClauseContext, starts: LexicalBou
 function localMaterialActivity(context: HpsgClauseContext, starts: LexicalBoundaries,
   governor: HpsgSign, end: number) {
   const rule = EVENT_CONSTITUENT_PHRASE_RULE;
+  // The nominal may already be a closed registered Action phrase. Its
+  // original Event receives that whole daughter (including a local Site)
+  // before the measured host or any outside delimiter can select it.
+  let selected: { phrase: HpsgSign; event: NonNullable<HpsgSynsem["cont"]["eventSelections"]>[number] } | undefined;
+  for (const {sign} of starts[governor.span.end] ?? []) {
+    const owner = sign?.synsem.valence.instructionActions?.[0];
+    if (!sign || sign.span.end !== end || !owner || owner.modality || owner.polarity ||
+        sign.synsem.valence.instructionActions?.length !== 1 || sign.synsem.head.dose || sign.synsem.head.schedule ||
+        sign.warnings?.length || !selectedDirectiveClosure(sign).closed) continue;
+    const phrase = registeredNativeDaughter(rule, context, governor, sign);
+    const event = phrase?.synsem.cont.eventSelections?.[0];
+    const daughter = event?.daughters[0];
+    if (!phrase || event?.representation !== "instruction" || event.daughters.length !== 1 ||
+        daughter?.nominal.kind !== "activity" || daughter.nominal.actionSynsem !== sign.synsem ||
+        event.arguments?.length !== 1 || event.arguments[0].role !== AdviceArgumentRole.Activity ||
+        event.arguments[0].span?.end !== context.tokens[end - 1].sourceEnd) continue;
+    if (selected && !equalSynsemMeaning(selected.phrase.synsem, phrase.synsem)) return;
+    selected ??= { phrase, event };
+  }
+  if (selected) return selected;
   const activity = sole(starts[governor.span.end], sign => {
     const syntax = sign.synsem.cont.eventSyntax;
     return sign.span.end < end && syntax?.kind === "nominal" && syntax.nominal.kind === "activity";
@@ -29790,7 +29810,8 @@ function selectedFiniteRecommendation(sign: HpsgSign, context: HpsgClauseContext
   for (const arg of action.args) {
     if (!arg.span || arg.span.start < action.span.start || arg.span.end > action.span.end || arg.quantity) return;
     if (arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Container ||
-        arg.role === AdviceArgumentRole.Site) nominal = true;
+        arg.role === AdviceArgumentRole.Site || arg.role === AdviceArgumentRole.Theme &&
+          !selectedActionDoseArgument(action)) nominal = true;
     else if (arg.role !== AdviceArgumentRole.Manner && !(localTime && arg.role === AdviceArgumentRole.Time)) return;
   }
   return nominal ? action : undefined;
@@ -29967,9 +29988,11 @@ function measuredRegimenRecommendations(context: HpsgClauseContext, starts: Lexi
   // A competing chart owns its Method/Amount admission. Only attempt
   // the closed lexical composition after seeing an actual procedural
   // recommendation on the far side of its own authored delimiter.
+  const recommendationBoundary = (at: number) => sole(starts[at], sign => edge(sign) && sign.span.end < end &&
+    !!starts[sign.span.end]?.some(({sign: operand}) => operand && recommendation(operand)));
   let witnessedTail = false;
   for (let at = 1; at < end && !witnessedTail; at++) {
-    const link = sole(starts[at], sign => terminalDelimiter(sign) && sign.span.end < end);
+    const link = recommendationBoundary(at);
     if (!link) continue;
     for (const { sign } of starts[link.span.end] ?? []) {
       if (sign && recommendation(sign)) { witnessedTail = true; break; }
@@ -29991,11 +30014,13 @@ function measuredRegimenRecommendations(context: HpsgClauseContext, starts: Lexi
   if (!prefix) return;
   let delimiter: HpsgSign | undefined;
   for (let at = prefix.span.end; at < end && !delimiter; at++)
-    delimiter = sole(starts[at], sign => terminalDelimiter(sign) && sign.span.end < end);
+    delimiter = recommendationBoundary(at);
   if (!delimiter || !starts[delimiter.span.end]?.some(({ sign }) =>
       sign && recommendation(sign))) return;
-  const regimen = completeLocalSchedule(context, starts, prefix, delimiter.span.start, true);
-  if (!regimen?.synsem.head.schedule?.frequency ||
+  const local = completeLocalSchedule(context, starts, prefix, delimiter.span.start, true);
+  const regimen = local?.span.end === delimiter.span.start ? local :
+    governedMeasuredActivity(context, starts, 0, delimiter.span.start);
+  if (regimen?.span.end !== delimiter.span.start || !regimen.synsem.head.schedule?.frequency ||
       !adjacentMeasuredAction(regimen) || !selectedDirectiveClosure(regimen).closed) return;
   let current = regimen;
   while (delimiter) {
