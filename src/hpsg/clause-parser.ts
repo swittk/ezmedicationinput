@@ -27980,6 +27980,18 @@ function offerIndependentDirectiveWithOpaqueTail(context: HpsgClauseContext, sta
   }
 }
 
+/** Select the registered terminal receiver for the already closed source.
+ * A measured Material may use Adjacent only if the procedure still owns
+ * its actual local binding. An Utterance Method needs its original role. */
+function completeProcedureDelimiter(context: HpsgClauseContext, body: HpsgSign, terminal: HpsgSign, measured?: HpsgSign) {
+  const { head, cont } = body.synsem, dose = head.dose;
+  const binding = measured?.synsem.head.dose?.actionBinding;
+  const adjacent = body.type === "procedure-sequence-phrase" && !cont.utterance && !head.schedule &&
+    (dose ? dose.attachmentClass === "procedure" && !!binding && dose.actionBinding === binding :
+      !head.method || !terminalDelimiterOperand(body));
+  return registeredNativeDaughter(adjacent ? UNIFY_ADJACENT : UTTERANCE_RULE, context, body, terminal);
+}
+
 /** Close a measured Material and physical Duration through the original
  * procedure operators. Offer only their entire authored procedure, never
  * a new medication daughter to a subsequent cadence or separate program. */
@@ -28003,8 +28015,7 @@ function closedMeasuredMaterialProcedure(context: HpsgClauseContext, starts: Lex
     if (!root || root.span.end !== end || root.consumedTokenIndices.length !== end ||
         root.synsem.head.dose?.actionBinding !== dose.actionBinding ||
         root.synsem.head.schedule || root.synsem.cont.utterance || !selectedDirectiveClosure(root).closed) return;
-    if (terminal) root = registeredNativeDaughter(!lexical && root.type === "procedure-sequence-phrase" ?
-      UNIFY_ADJACENT : UTTERANCE_RULE, context, root, terminal);
+    if (terminal) root = completeProcedureDelimiter(context, root, terminal, lexical ? undefined : local);
     if (root?.span.end !== context.limit || root.consumedTokenIndices.length !== context.limit) return;
     return root;
   }
@@ -28927,20 +28938,8 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
     for (let i = 0; i < owners.length; i++)
       if (selectedActionOrigin(guard.frames[i]) !== selectedActionOrigin(owners[i])) return;
   }
-  if (last) {
-    // The full local sequence is already closed under the original action
-    // linker. Its terminal punctuation is a marker on that constituent,
-    // not a new independent member of an Utterance. A Method shell does
-    // not select an Utterance terminal unless its registered role is closed.
-    if (root.type === "procedure-sequence-phrase" && !root.synsem.cont.utterance &&
-        (!root.synsem.head.dose ? !root.synsem.head.method || !terminalDelimiterOperand(root) :
-          root.synsem.head.dose.attachmentClass === "procedure" &&
-          measured && retainedMeasuredPreparation(measured) &&
-          root.synsem.head.dose.actionBinding === measured.synsem.head.dose?.actionBinding) &&
-        !root.synsem.head.schedule)
-      root = registeredNativeDaughter(UNIFY_ADJACENT, context, root, last);
-    else root = registeredNativeDaughter(UTTERANCE_RULE, context, root, last);
-  }
+  if (last) root = completeProcedureDelimiter(context, root, last,
+    measured && retainedMeasuredPreparation(measured) ? measured : undefined);
   if (root) offer(root);
 }
 

@@ -14,7 +14,9 @@ function forms(source: string) {
 
 it.each([
   ["Rinse with 12 mL of warm water for 20 seconds.", 12, 20, false],
-  ["Rinse with 10 mL water 15 seconds then spit", 10, 15, true]
+  ["Rinse with 10 mL water 15 seconds then spit", 10, 15, true],
+  ["Rinse with 10 mL water for 15 seconds then spit.", 10, 15, true],
+  ["Rinse with 10 mL water 15 seconds then spit.", 10, 15, true]
 ])("keeps measured material and physical elapsed time on the exact local procedure: %s", (source, ml, seconds, sequel) => {
   for (const wire of forms(source)) {
     const course = importCanonicalCourse(wire), rows = course.stages[0].administrations;
