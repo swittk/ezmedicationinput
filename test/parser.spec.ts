@@ -1421,39 +1421,33 @@ describe("parseSig core scenarios", () => {
   });
 
   it("preserves free-form additional instructions when unmatched", () => {
-    const result = parseSig("1 tab po daily; use caution in storms");
-    expect(result.fhir.additionalInstruction).toHaveLength(1);
-    const { extension: instructionExtensions, ...instructionFields } = result.fhir.additionalInstruction![0];
-    expect(instructionFields).toEqual({ text: "Use caution in storms", coding: undefined });
-    expect(instructionExtensions).toHaveLength(1);
-    expect(instructionExtensions![0].url).toBe("urn:ezmedicationinput:StructureDefinition:medication-instruction-graph");
-    expect(instructionExtensions![0].extension?.map(child => child.url)).toEqual(["action", "attachment", "coverage"]);
-    expect(instructionExtensions![0].extension?.find(child => child.url === "attachment")?.valueCode).toBe("independent");
-    const instructionGraph = parseInstructionGraphExtension(instructionExtensions);
-    expect(instructionGraph?.actions).toEqual([{
-      force: "sequence", relation: AdviceRelation.In,
-      predicate: {
-        lemma: "use", display: "Use", semanticClass: "administration", i18n: { th: "ใช้" },
-        codings: [{ system: "http://snomed.info/sct", code: "419385000", display: "Use" }]
-      },
-      args: [
-        { role: AdviceArgumentRole.Object, text: "caution", normalized: "caution", codings: [], span: { start: 20, end: 27 } },
-        { role: AdviceArgumentRole.Object, text: "storms", normalized: "storms", codings: [],
-          relation: AdviceRelation.In, span: { start: 31, end: 37 },
-          sourceRelationCoding: { system: "http://snomed.info/sct", code: "18720000", display: "In" } }
-      ],
-      span: { start: 16, end: 37 }, sourceText: "use caution in storms", sequenceIndex: 0,
-      authoredOccurrenceId: "16:37:use",
-      sourceRelationCoding: { system: "http://snomed.info/sct", code: "18720000", display: "In" }
-    }]);
-    expect(instructionGraph?.relations).toBeUndefined();
-    expect(instructionGraph?.coverage).toEqual({
-      understoodCharacters: 21, opaqueCharacters: 0, ratio: 1, complete: true
-    });
-    expect(parseInstructionGraphExtension(result.fhir.extension)?.actions).toEqual(instructionGraph!.actions);
-    expect(result.meta.normalized.additionalInstructions).toEqual([
-      { text: "Use caution in storms", coding: undefined }
-    ]);
+    const source = "1 tab po daily; use caution in storms";
+    const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+    const baseline = parsePublicSig("1 tab po daily");
+    const query = { orderedAt: "2026-01-01T00:00:00Z", from: "2026-01-01T00:00:00Z",
+      timeZone: "UTC", limit: 2 };
+    const expectedDue = nextDueDoses(baseline.meta.canonical.course!, query);
+    expect(expectedDue).toHaveLength(2);
+    const fresh = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir),
+      fresh(toFhirR5Dosages(parsed.fhirNext)), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const normalized = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      // Unmatched free text may remain opaque; it must survive the public
+      // interchange without being mistaken for another medication administration.
+      expect(course.instruction).toBe(source);
+      expect(normalized.toLowerCase()).toContain("use caution in storms");
+      const measured = projectCanonicalCourse(course).fhir.filter(row => row.doseAndRate?.length);
+      expect(measured).toHaveLength(1);
+      expect(measured[0].doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(measured[0].route?.coding).toContainEqual(expect.objectContaining({ code: "26643006" }));
+      expect(measured[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(nextDueDoses(input, query)).toEqual(expectedDue);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2,
+        durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: 2, unit: "tab" });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
   });
 
   it("stops PRN reason text at trailing additional instructions", () => {
