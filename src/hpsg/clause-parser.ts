@@ -7871,16 +7871,8 @@ function procedureInstruction(context: HpsgClauseContext, starts: LexicalBoundar
 
 /** Each Time is a signed complement of the terminal Method. A further
  * warning joins as its own marked adjunct to that entire continuation. */
-function markedSupportTail(context: HpsgClauseContext, starts: LexicalBoundaries, link: HpsgSign,
-  support: HpsgSign, frame: AdviceFrame, stop: number, limit = context.limit,
-  cadence?: HpsgSign, manner?: HpsgSign): HpsgSign | undefined {
-  let timed: HpsgSign = support;
-  if (cadence) {
-    const frequency = registeredNativeDaughter(UNIFY_ADJACENT, context, support, cadence);
-    const reading = frequency && manner ? registeredNativeDaughter(UNIFY_ADJACENT, context, frequency, manner) : frequency;
-    if (!reading) return;
-    timed = reading;
-  }
+function supportTimeArguments(context: HpsgClauseContext, starts: LexicalBoundaries, timed: HpsgSign,
+  frame: AdviceFrame, stop: number) {
   for (const arg of frame.args) {
     const event = sole(starts[timed.span.end], s => s.type === "event-complement-phrase" &&
       s.synsem.cont.eventSelections?.length === 1 &&
@@ -7891,7 +7883,22 @@ function markedSupportTail(context: HpsgClauseContext, starts: LexicalBoundaries
     timed = joined;
   }
   if (timed.span.end !== stop) return;
-  const tail = registeredNativeDaughter(UTTERANCE_RULE, context, link, timed);
+  return timed;
+}
+
+function markedSupportTail(context: HpsgClauseContext, starts: LexicalBoundaries, link: HpsgSign,
+  support: HpsgSign, frame: AdviceFrame, stop: number, limit = context.limit,
+  cadence?: HpsgSign, manner?: HpsgSign): HpsgSign | undefined {
+  let timed: HpsgSign = support;
+  if (cadence) {
+    const frequency = registeredNativeDaughter(UNIFY_ADJACENT, context, support, cadence);
+    const reading = frequency && manner ? registeredNativeDaughter(UNIFY_ADJACENT, context, frequency, manner) : frequency;
+    if (!reading) return;
+    timed = reading;
+  }
+  const complete = supportTimeArguments(context, starts, timed, frame, stop);
+  if (!complete) return;
+  const tail = registeredNativeDaughter(UTTERANCE_RULE, context, link, complete);
   if (!tail) return;
   return closeSupportWarning(context, starts, tail, limit);
 }
@@ -7909,8 +7916,9 @@ function closeSupportWarning(context: HpsgClauseContext, starts: LexicalBoundari
  * selects the one prepared Amount and its actual receiving Action. */
 function closedPreparedWorkflow(context: HpsgClauseContext, starts: LexicalBoundaries): HpsgSign | undefined {
   const { tokens, limit } = context, cache = context.clinicalCache;
-  if (!cache.explicitConjunction && !cache.beforeOvertSequence?.size) return;
   const destinations = cache.preparationDestinations;
+  const implicit = !cache.explicitConjunction && !cache.beforeOvertSequence?.size;
+  if (implicit && !destinations?.size) return;
   if (destinations && destinations.size !== 1) return;
   const adjacent = (p?: HpsgSign, q?: HpsgSign) => p && q && registeredNativeDaughter(UNIFY_ADJACENT, context, p, q);
   const utterance = (p?: HpsgSign, q?: HpsgSign) => p && q && registeredNativeDaughter(UTTERANCE_RULE, context, p, q);
@@ -7921,7 +7929,7 @@ function closedPreparedWorkflow(context: HpsgClauseContext, starts: LexicalBound
   const lead = !destinations && cache.beforeOvertSequence?.size ? oneStep(0, limit) : undefined;
   const entry = destinations?.entries().next().value;
   const onset = entry ? exactSourceTokenIndex(tokens, "starts", entry[1].frame.span.start) : lead?.activity?.span.end;
-  if (onset === undefined) return;
+  if (onset === undefined || implicit && !onset) return;
   const preparation = sole(starts[onset], sign => {
     const binding = sign.synsem.head.dose?.actionBinding;
     return (entry ? sign.span.end === entry[0].span.end && binding === entry[1] :
@@ -7982,7 +7990,12 @@ function closedPreparedWorkflow(context: HpsgClauseContext, starts: LexicalBound
     });
     const need = target && sole(starts[target.span.end], completeIndication);
     if (need && !selectedApplicationNeed(owner, target.synsem.valence.site, need.synsem.valence.prn)) return;
-    const located = target ? adjacent(method, target) : exact ?? procedureInstruction(context, starts, at, owner, end);
+    // An open procedural Site has a nominal daughter, just as a
+    // material has an Event daughter. Keep the local Action as owner.
+    const located = target ? adjacent(method, target) : exact ??
+      (owner.args.length === 1 && owner.args[0].role === AdviceArgumentRole.Site &&
+       !method?.synsem.head.method?.applicationVerb ? closedLocalProcedurePrefix(context, starts, at, end, true)
+        : procedureInstruction(context, starts, at, owner, end));
     const base = need ? adjacent(located, need) : located;
     if (!base || base.span.end !== (need ? need.span.end : end) || !selectedDirectiveClosure(base).closed || base.warnings?.length ||
         base.synsem.valence.instructionActions?.length !== 1 ||
@@ -8092,11 +8105,14 @@ function closedPreparedWorkflow(context: HpsgClauseContext, starts: LexicalBound
     }
     return observed.size === events.size;
   }
-  // An independently counted support selects its own dayparts.
+  // Both an independent count and a support with selected Time
+  // arguments can own the cadence after a sequence of procedures.
   // Close the preceding procedures without giving any of them that
   // schedule. All joins consume original signs, including zero-gap
   // boundaries between complete instructions.
-  if (cadence) {
+  const timing = !cadence && entry ? terminalSupportTime(context, starts, support) : undefined;
+  const ordered = !cache.explicitConjunction && preparation.span.start && action.args.length && timing;
+  if (cadence || ordered) {
     const first = lead ?? oneStep(0);
     if (!first?.activity || !preparation.span.start) return;
     const initial = adjacent(first.base, first.activity);
@@ -8126,19 +8142,24 @@ function closedPreparedWorkflow(context: HpsgClauseContext, starts: LexicalBound
         ? adjacent(left, adjacent(marker, right)) : adjacent(adjacent(left, marker), right);
     });
     if (!procedures) return;
-    const counted = adjacent(support, cadence);
-    if (!counted) return;
-    const positions: HpsgSign[] = [];
-    for (let at = counted.span.end; at < limit;) {
-      const position = sole(starts[at], s => s.synsem.head.schedule?.when?.length === 1 &&
-        (s.type === "event-complement-phrase" && s.synsem.cont.eventSelections?.length === 1 ||
-         s.type === "schedule-sign" && !!s.synsem.valence.temporal?.eventAnchors?.[0]?.bare));
-      if (!position || position.span.end <= at) break;
-      positions.push(position);
-      at = position.span.end;
+    let timed: HpsgSign | undefined;
+    if (cadence) {
+      const counted = adjacent(support, cadence);
+      if (!counted) return;
+      const positions: HpsgSign[] = [];
+      for (let at = counted.span.end; at < limit;) {
+        const position = sole(starts[at], s => s.synsem.head.schedule?.when?.length === 1 &&
+          (s.type === "event-complement-phrase" && s.synsem.cont.eventSelections?.length === 1 ||
+           s.type === "schedule-sign" && !!s.synsem.valence.temporal?.eventAnchors?.[0]?.bare));
+        if (!position || position.span.end <= at) break;
+        positions.push(position);
+        at = position.span.end;
+      }
+      timed = positions.length ? adjacent(counted,
+        joinIndependentOperands(positions, (left, _, right) => adjacent(left, right))) : counted;
+    } else if (timing && edge) {
+      timed = supportTimeArguments(context, starts, support, action, timing.stop);
     }
-    const timed = positions.length ? adjacent(counted,
-      joinIndependentOperands(positions, (left, _, right) => adjacent(left, right))) : counted;
     if (!timed) return;
     const last = soleSequenceLink(starts[limit - 1]);
     const final = last && terminalDelimiter(last) ? last : undefined;
@@ -8159,7 +8180,8 @@ function closedPreparedWorkflow(context: HpsgClauseContext, starts: LexicalBound
     const actual = body ? body.members.length === 1 && !body.pending && body.members[0].synsem : root?.synsem;
     if (!root || !actual || !closedRoot(root, limit) || root.warnings?.length ||
         !actual.head.method?.supportVerb || !selectedActionOwnsMethod(action, actual.head.method) ||
-        !cadenceSupport(cadence).ownsSupport(actual) ||
+        (cadence ? !cadenceSupport(cadence).ownsSupport(actual) :
+          actual.valence.site?.administrationOwner || !timing?.ownsSupport(actual)) ||
         !equalStructuredValues(actual.head.schedule?.when, timed.synsem.head.schedule?.when) ||
         !equalStructuredValues(actual.valence.temporal?.eventAnchors, timed.synsem.valence.temporal?.eventAnchors)) return;
     const binding = actual.head.dose?.actionBinding;
@@ -8168,9 +8190,7 @@ function closedPreparedWorkflow(context: HpsgClauseContext, starts: LexicalBound
     selected.push(selectedActionOrigin(action));
     return workflowSources(actual, selected, activities) ? root : undefined;
   }
-  if (!entry) return;
-  const timing = terminalSupportTime(context, starts, support);
-  if (!timing) return;
+  if (!entry || !timing || implicit) return;
   const open = preparation.span.start;
   let prefix: HpsgSign | undefined = preparation;
   let leading: { body: HpsgSign; marker: HpsgSign } | undefined;
