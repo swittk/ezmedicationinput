@@ -40734,7 +40734,7 @@ function selectedDistributiveAdministration(sign: HpsgSign): boolean {
       valence.prn || valence.instructionCondition || cont.utterance || cont.guard ||
       sign.consumedTokenIndices.length !== sign.span.end - sign.span.start ||
       !selectedDirectiveClosure(sign).closed) return false;
-  return owner.args.includes(binding.argument) && owner.args.some(argument =>
+  return owner.args.indexOf(binding.argument) >= 0 && owner.args.some(argument =>
     argument.role === AdviceArgumentRole.Site && argument.administrationTargetCount === site.administrationTargetCount &&
     equalStructuredValues(argument.span, site.range));
 }
