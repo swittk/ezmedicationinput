@@ -191,6 +191,41 @@ it("restarts a paused complete reader on the same graph before all support", () 
   expect(f.state.compose).toBe(pure);
 });
 
+it("only publishes current original Work slots across refusal, renewal and withdrawal", () => {
+  const f = fixture("ranked"), forest = f.open();
+  const original = f.roots(forest);
+  expect(original.map(amount)).toEqual([3, 12]);
+
+  function fragments() {
+    const delivered: HpsgSign[] = [];
+    forest.selectFragments(undefined, (slots, slot) => delivered.push(slots[slot]));
+    return delivered;
+  }
+
+  expect(fragments()).toEqual(original);
+  for (let wake = 0; wake < 4; wake++) {
+    f.state.allowed = false;
+    expect(f.open()).toBe(forest);
+    expect(fragments()).toEqual([]);
+    expect(forest.output).toEqual([]);
+    f.state.allowed = true;
+    expect(f.open()).toBe(forest);
+    const delivered = fragments();
+    expect(delivered.map(amount)).toEqual([3, 12]);
+    expect(delivered[0]).toBe(original[0]);
+    expect(delivered[1]).toBe(original[1]);
+    expect(forest.output).toEqual(delivered);
+  }
+
+  // Retiring a genuine source removes only its result. The still-live
+  // original result moves to the first compact delivery, not a stale slot.
+  expect(f.open([f.leaves[1], f.leaves[2]])).toBe(forest);
+  const delivered = fragments();
+  expect(delivered).toHaveLength(1);
+  expect(delivered[0]).toBe(original[1]);
+  expect(forest.output).toEqual(delivered);
+});
+
 it("reevaluates the same span predicate before retaining structural exclusions", () => {
   const f = fixture();
   f.state.span = false;

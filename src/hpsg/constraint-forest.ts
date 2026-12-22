@@ -203,6 +203,8 @@ export interface ConstraintProducer {
   readonly delivery: DaughterRelationIndex<Operand>;
   readonly output: LiveValue[];
   publishOutput(): HpsgSign[];
+  retireOutput(slot: number, value: Operand): void;
+  publishFragment(value: LiveValue, deliver: (slots: HpsgSign[], index: number) => void): void;
   /** Original support observed by this explicit producing-current request.
    * Every actual current row, including unknown rows, retains its original
    * source conjunction. Raw requests keep their independent source support.
@@ -2124,6 +2126,8 @@ interface Work {
   order: AgendaOrder; cursor?: Cursor;
   observation?: ConstraintWorkObservation;
   accepted?: LiveValue;
+  /** Stable publication slot of this original Work, even across withdrawal. */
+  outputSlot?: number;
   attempted?: boolean;
   queued?: boolean;
   cancelled?: boolean;
@@ -3332,6 +3336,8 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       const value = pending.pop()!;
       if (!value.live) continue;
       value.live = false;
+      if ("slot" in value && typeof value.slot === "number" && value.slot >= 0)
+        value.node.producer!.retireOutput(value.slot, value);
       for (const changed of value.postingChanged ?? []) changed();
       value.postingChanged = undefined;
       currentPair?.writeLiveProperty?.(value, "live", true, false);
@@ -4101,9 +4107,30 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     let values = retained?.actual;
     const output: LiveValue[] = [];
     const published: HpsgSign[] = [];
+    // Publication follows the live occupants of the original Work slots.
+    // Only a retired slot makes their compact delivery indices diverge.
+    const publicationOffsets: number[] = [0];
+    let publishThrough = 0;
+    function invalidateOutput(slot: number): void {
+      if (slot >= publishThrough) return;
+      publishThrough = slot;
+      published.length = publicationOffsets[slot];
+    }
     function publishOutput(): HpsgSign[] {
-      while (published.length < output.length) published.push(operandSign(output[published.length]));
+      while (publishThrough < output.length) {
+        const value = output[publishThrough++];
+        if (value.live) published.push(operandSign(value));
+        publicationOffsets[publishThrough] = published.length;
+      }
       return published;
+    }
+    function retireOutput(slot: number, value: Operand): void {
+      if (output[slot] === value) invalidateOutput(slot);
+    }
+    function publishFragment(value: LiveValue, deliver: (slots: HpsgSign[], index: number) => void): void {
+      if (!value.live || output[value.slot] !== value) return;
+      const slots = publishOutput();
+      deliver(slots, publicationOffsets[value.slot]);
     }
     let unchangedRank: ((from: number) => boolean) | undefined;
     let nativeRankSource: HpsgNativeRankSource | undefined;
@@ -4536,7 +4563,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       return realizeSource(left, right, accept, pending, order);
     }
     producer = {
-      plan, rule: ruleIndex, ranking: production.ranking, output, publishOutput,
+      plan, rule: ruleIndex, ranking: production.ranking, output, publishOutput, retireOutput, publishFragment,
       currentSources: receivingQuery ? (node, partial) => producingSources(node, !!partial) : undefined,
       get delivery() { return delivery; },
       receive(value) { finish().receive(value); },
@@ -7012,24 +7039,30 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         const priorFirst = replacement ? operandOrder(replacement).first : undefined;
         const firstOrder = priorFirst && compareAgendaOrder(priorFirst, work.order) <= 0 ? priorFirst : work.order;
         const rank = { created: work.order, first: firstOrder };
+        const ownSlot = work.outputSlot;
+        const earlier = ownSlot === undefined ? undefined : output[ownSlot];
+        const resumed = earlier?.source === work && !earlier.live ? ownSlot : undefined;
+        const slot = replacement?.slot ?? (source === producer ? resumed ?? output.length : -1);
         const value: LiveValue = { sign, payload, payloadOwner: payload ? source.plan.constraint!.nativePayload : undefined,
-          rank, node: work.node, source: work, live: true,
-          slot: replacement ? replacement.slot : source === producer ? output.length : -1 };
+          rank, node: work.node, source: work, live: true, slot };
         work.accepted = value;
         (left.dependents ??= new Set()).add(value);
         (right.dependents ??= new Set()).add(value);
         if (sign) orders.set(sign, rank);
         if (replacement) {
           retireOperand(replacement);
-          if (value.slot >= 0) {
-            output[value.slot] = value;
-            if (value.slot < published.length) published[value.slot] = operandSign(value);
-          }
           pendingAccept.bucket![pendingAccept.replacementIndex] = value;
         } else {
-          if (value.slot >= 0) output.push(value);
           stats.accepted++;
           if (pendingAccept.bucket) pendingAccept.bucket.push(value); else pendingAccept.cell!.set(pendingAccept.hash, [value]);
+        }
+        if (slot >= 0) {
+          const previousOwner = output[slot]?.source;
+          if (previousOwner && previousOwner !== work && previousOwner.outputSlot === slot)
+            previousOwner.outputSlot = undefined;
+          work.outputSlot = slot;
+          output[slot] = value;
+          invalidateOutput(slot);
         }
         if (source === producer && work.node.start === 0 && work.node.end === limit) completed.push(value);
         publishValue(value);
@@ -7972,7 +8005,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
           stats.releasedContinuations++;
           value = stepWork(pop(deferredContinuations));
         } else value = stepWork();
-        if (value && value.slot >= 0) publish?.(value.node.producer!.publishOutput(), value.slot);
+        if (value && value.slot >= 0 && publish) value.node.producer!.publishFragment(value, publish);
       }
     }
   }
