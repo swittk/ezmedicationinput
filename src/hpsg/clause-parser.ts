@@ -16464,7 +16464,8 @@ function groundedSentenceBoundaries(
         observeOperand(independentRuntimeReading(rate), true);
         continue;
       }
-      const advice = groundedResultActivityProgram(context, starts, start, end) ?? measuredRecommendationMember(context, starts, start, end) ?? runtimeScopes?.get(start) ??
+      const advice = groundedResultActivityProgram(context, starts, start, end) ?? measuredRecommendationMember(context, starts, start, end) ??
+        measuredReviewedMealCadence(context, starts, start, end) ?? runtimeScopes?.get(start) ??
         (runtimeScopes && measuredRuntimeMember(context, starts, start, end, true));
       if (advice) {
         const closed = durationBoundRateOwner(advice) ? independentRuntimeReading(advice) : advice;
@@ -21570,6 +21571,86 @@ function groundedDirectionalEventChoices(context: HpsgClauseContext, starts: Lex
   return root;
 }
 
+/** Append only an actual independent course bound to the complete Event-bearing medication. */
+function finishReviewedEventCourse(context: HpsgClauseContext, starts: LexicalBoundaries, local: HpsgSign, end: number) {
+  if (local.span.end === end) return local;
+  if (local.span.end > end) return;
+  const course = sole(starts[local.span.end], sign => {
+    const durations = sign.synsem.valence.temporal?.durations;
+    const calendar = sign.synsem.head.schedule;
+    return sign.type === "schedule-sign" && sign.span.end === end && durations?.length === 1 &&
+      durations[0].sourceRange.start === sign.tokens[0].sourceStart &&
+      durations[0].sourceRange.end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
+      !!calendar?.duration && !!calendar.durationUnit && !sign.warnings?.length;
+  });
+  const result = course && registeredNativeDaughter(UNIFY_ADJACENT, context, local, course);
+  if (!result || result.synsem.head.schedule?.duration !== course.synsem.head.schedule!.duration ||
+      result.synsem.head.schedule?.durationUnit !== course.synsem.head.schedule!.durationUnit) return;
+  return result;
+}
+
+/** Keep the bounded meal instruction on its measured dose. Its independently
+ * authored cadence and an optional selected With substance do not make the
+ * unidentified meal position computable. */
+function measuredReviewedMealCadence(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number) {
+  const method = sole(starts[start], s => s.type === "method-sign" && s.synsem.head.method?.headClass === "administration" &&
+    !s.synsem.head.method.doseReference && s.synsem.valence.instructionActions?.length === 1);
+  const action = method?.synsem.valence.instructionActions?.[0];
+  if (!method || !action || action.polarity || action.modality) return;
+  const amount = selectedMeasure(starts, start, action);
+  const measure = amount && sole(starts[amount.span.end], s => {
+    const m = s.synsem.cont.eventSyntax;
+    return m?.kind === "measure" && m.quantity.ranged === true && m.quantity.bound === "maximum" && m.quantity.next === s.span.end;
+  });
+  const qty = measure?.synsem.cont.eventSyntax;
+  if (!amount || !measure || qty?.kind !== "measure" || measure.span.end >= end) return;
+  const meal = sole(starts[measure.span.end], s => {
+    const ev = directUnownedEventDaughter(s);
+    return ev?.event.representation === "instruction" && ev.daughter.nominal.kind === "qualified-meal" &&
+      (ev.daughter.relation === AdviceRelation.Before || ev.daughter.relation === AdviceRelation.After) && !ev.daughter.quantity;
+  });
+  if (!meal || meal.span.end >= end) return;
+  const companion = sole(starts[meal.span.end], s => {
+    const item = directUnownedEventDaughter(s), arg = item?.daughter.nominal.argument;
+    return item?.event.representation === "instruction" && item.daughter.relation === AdviceRelation.With &&
+      item.daughter.nominal.kind === "substance" && !!arg?.span && !!arg.coding &&
+      action.args.some(a => a.role === AdviceArgumentRole.Substance && a.relation === AdviceRelation.With &&
+        a.span?.start === arg.span!.start && a.span.end === arg.span!.end && !!a.coding && a.coding.code === arg.coding!.code &&
+        a.coding.system === arg.coding!.system);
+  });
+  const cadence = sole(starts[companion?.span.end ?? meal.span.end], s => s.span.end <= end && completeCadence(s, starts));
+  if (!cadence) return;
+  const bound = registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, measure, meal);
+  const receipted = bound && directUnownedEventDaughter(bound);
+  if (!bound || !receipted || receipted.daughter.quantity !== qty.quantity || !receipted.event.instruction ||
+      receipted.event.representation !== "instruction" || receipted.event.timing ||
+      selectedEventNominalOrigin(receipted.daughter.nominal) !== selectedEventNominalOrigin(directUnownedEventDaughter(meal)!.daughter.nominal)) return;
+  const amountOwner = witnessedSentenceAmount(context, method, amount, selectedActionOrigin(action), false);
+  const read = amountOwner && registeredNativeDaughter(UNIFY_ADJACENT, context, amountOwner, bound);
+  const withMaterial = read && companion ? registeredNativeDaughter(UNIFY_ADJACENT, context, read, companion) : read;
+  const local = withMaterial && registeredNativeDaughter(UNIFY_ADJACENT, context, withMaterial, cadence);
+  const terminal = end === context.limit && sole(starts[end - 1], s => terminalDelimiter(s) && s.span.end === end);
+  const stop = terminal ? terminal.span.start : end;
+  const full = local && finishReviewedEventCourse(context, starts, local, stop);
+  if (!full || full.span.end !== stop || full.consumedTokenIndices.length !== stop - start || full.warnings?.length ||
+      full.synsem.head.dose?.actionBinding?.argument !== amount.synsem.head.dose?.actionBinding?.argument ||
+      full.synsem.head.schedule?.frequency !== cadence.synsem.head.schedule?.frequency ||
+      full.synsem.head.schedule?.periodUnit !== cadence.synsem.head.schedule?.periodUnit ||
+      full.synsem.head.schedule?.when?.length || full.synsem.head.schedule?.timeOfDay?.length ||
+      full.synsem.valence.prn || full.synsem.cont.utterance || full.synsem.valence.instructionActions?.length !== 1 ||
+      selectedActionOrigin(full.synsem.valence.instructionActions[0]) !== selectedActionOrigin(action)) return;
+  const es = full.synsem.cont.eventSelections;
+  if (es?.length !== (companion ? 2 : 1) || es[0].source !== receipted.event.source ||
+      es[0].daughters !== receipted.event.daughters || es[0].representation !== "instruction" ||
+      es[0].owner !== full.synsem.valence.instructionActions[0]) return;
+  if (companion) {
+    const material = companion.synsem.cont.eventSelections![0];
+    if (es[1].source !== material.source || es[1].daughters !== material.daughters ||
+        es[1].representation !== "instruction" || es[1].owner !== es[0].owner) return;
+  }
+  return terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, full, terminal) : full;
+}
+
 /** A qualified displacement that cannot denote an exact Time is part
  * of the selected Event, not a short course. A separately authored
  * duration can still bind the same medication's provisional schedule. */
@@ -21608,21 +21689,8 @@ function closedPostposedQualifiedEvent(context: HpsgClauseContext, starts: Lexic
   const host = cadence ? combine(owned, cadence) : owned;
   const local = host && combine(host, event);
   if (!local) return;
-  let completed = local;
-  if (local.span.end < end) {
-    const course = sole(starts[local.span.end], sign => {
-      const durations = sign.synsem.valence.temporal?.durations;
-      const calendar = sign.synsem.head.schedule;
-      return sign.type === "schedule-sign" && sign.span.end === end && durations?.length === 1 &&
-        durations[0].sourceRange.start === sign.tokens[0].sourceStart &&
-        durations[0].sourceRange.end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
-        !!calendar?.duration && !!calendar.durationUnit && !sign.warnings?.length;
-    });
-    const result = course && combine(local, course);
-    if (!result || result.synsem.head.schedule?.duration !== course.synsem.head.schedule!.duration ||
-        result.synsem.head.schedule?.durationUnit !== course.synsem.head.schedule!.durationUnit) return;
-    completed = result;
-  }
+  const completed = finishReviewedEventCourse(context, starts, local, end);
+  if (!completed) return;
   const { head, valence, cont } = completed.synsem, schedule = head.schedule;
   if (completed.span.start !== start || completed.span.end !== end || completed.consumedTokenIndices.length !== end - start ||
       completed.warnings?.length || head.dose?.actionBinding?.argument !== binding.argument ||
@@ -21645,7 +21713,8 @@ function groundedPostposedQualifiedEvents(context: HpsgClauseContext, starts: Le
   let start = 0, terminal: HpsgSign | undefined;
   for (let i = 0; i <= (marks?.length ?? 0); i++) {
     const cut = marks?.[i], end = cut?.span.start ?? context.limit;
-    const part = start < end && closedPostposedQualifiedEvent(context, starts, start, end);
+    const part = start < end && (closedPostposedQualifiedEvent(context, starts, start, end) ??
+      measuredReviewedMealCadence(context, starts, start, end));
     if (!part) return;
     parts.push(part);
     if (!cut) break;
