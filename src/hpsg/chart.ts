@@ -1585,6 +1585,49 @@ function displacesBareTail(dosed: HpsgSign, tail: HpsgSign): boolean {
   return true;
 }
 
+/** A detached warning can retain the spelling of an authored Then
+ * only as boundary metadata. Where both candidates select the same
+ * members, prefer the one retaining the original Action-to-Action edge. */
+function retainsMeasuredProcedureSequence(direct: HpsgSign, detached: HpsgSign): boolean {
+  if (direct.span.start !== detached.span.start || direct.span.end !== detached.span.end) return false;
+  const closed = direct.synsem.cont.utterance, u = detached.synsem.cont.utterance;
+  const primary = u?.members[0], tail = u?.adjuncts?.[0];
+  const before = primary?.synsem, after = tail?.synsem;
+  const complete = direct.type === "procedure-sequence-phrase" ? direct.synsem :
+    closed?.members.length === 1 && !closed.links.length && !closed.pending && !closed.mealPattern &&
+    !closed.adjuncts?.length && !closed.members[0].daughters?.length && !closed.members[0].allowance &&
+    !closed.members[0].administrationGroup && closed.members[0].phase === primary?.phase &&
+    equalStructuredValues(closed.members[0].sourceRange, primary?.sourceRange) ? closed.members[0].synsem : undefined;
+  if (!complete) return false;
+  const { head, valence, cont } = complete;
+  if (!u || !primary || !before || !tail || !after || u.pending || u.mealPattern || u.members.length !== 1 ||
+      u.links.length || u.adjuncts!.length !== 1 || primary.daughters?.length || primary.allowance ||
+      primary.administrationGroup || tail.from !== 0 || tail.to !== 0 || tail.alternativeGroup ||
+      tail.boundaryPending || tail.pendingPhaseQualifier || tail.recipientBoundary ||
+      !head.dose?.actionBinding || !head.schedule?.frequency || !equalStructuredValues(head, before.head) ||
+      after.head.dose || after.head.method || after.head.schedule || cont.clinicalAdjunct || cont.utterance) return false;
+  for (const value of [complete, before, after]) {
+    if (value.valence.prn || value.cont.condition || value.cont.guard || value.cont.scopedAdministrations?.length ||
+        value.valence.instructionCondition || value.valence.instructionConditionAntecedents?.length) return false;
+  }
+  const actions = valence.instructionActions, first = before.valence.instructionActions, peer = after.valence.instructionActions;
+  const links = cont.instructionRelations, own = links?.[0], then = links?.[1];
+  const marker = after.cont.clinicalAdjunct?.programBoundary;
+  if (actions?.length !== 2 || !first || first.length < 1 || first.length > 2 ||
+      peer?.length !== 1 || !peer[0].polarity ||
+      first.length === 2 && !equalStructuredValues(first[1], peer[0]) ||
+      !equalStructuredValues(actions[0], first[0]) || !equalStructuredValues(actions[1], peer[0]) ||
+      links?.length !== 2 || own?.kind !== AdviceRelation.After || !own.from.action || !own.to.action ||
+      before.cont.instructionRelations?.length !== 1 || !equalStructuredValues(own, before.cont.instructionRelations[0]) ||
+      then?.kind !== AdviceRelation.Then || then.implicit || !then.from.action || !then.to.action ||
+      marker?.kind !== AdviceRelation.Then || marker.implicit ||
+      !equalStructuredValues(marker.sourceRange, then.sourceRange) || tail.sourceRange.start !== marker.sourceRange.start ||
+      tail.sourceRange.end !== peer[0].span.end) return false;
+  const owner = selectedActionOrigin(actions[0]);
+  return selectedActionOrigin(own.from.action) === owner && selectedActionOrigin(then.from.action) === owner &&
+    selectedActionOrigin(then.to.action) === selectedActionOrigin(actions[1]);
+}
+
 function measuredRecurrence(sign: HpsgSign): boolean {
   const { head, valence } = sign.synsem;
   return !!head.dose && !!head.schedule && !!valence.temporal?.independentCadence;
@@ -1709,6 +1752,9 @@ function isBetterSign(
   if (retainsMeasuredTime(best.synsem, candidate.synsem)) return false;
   if (closesCalendarTarget(candidate.synsem, best.synsem)) return true;
   if (closesCalendarTarget(best.synsem, candidate.synsem)) return false;
+  if (retainsMeasuredProcedureSequence(candidate, best)) return true;
+  if (retainsMeasuredProcedureSequence(best, candidate)) return false;
+
   const candidateFeatures = featureCount(candidate);
   const bestFeatures = featureCount(best);
   if (candidateFeatures !== bestFeatures) {

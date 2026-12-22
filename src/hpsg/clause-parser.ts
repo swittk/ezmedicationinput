@@ -36395,6 +36395,34 @@ function indicatedProcedureSequence(left: HpsgSign, right: HpsgSign): boolean {
     action.span.start === right.tokens[0].sourceStart && action.span.end === right.tokens[right.tokens.length - 1].sourceEnd;
 }
 
+/** Offer a completed procedural Action with its selected administration
+ * reference to the original overt-Then receiver. The referenced Amount is
+ * not an endpoint for a successor of the enclosing procedure. */
+function ownedMeasuredProcedureSequel(left: HpsgSign, right: HpsgSign): boolean {
+  if (!left.synsem.head.schedule?.frequency || !measuredProcedureElapsed(left) ||
+      left.synsem.valence.prn || left.synsem.cont.utterance) return false;
+  const links = left.synsem.cont.instructionRelations, nested = links?.[0];
+  const owner = left.synsem.valence.instructionActions![0];
+  if (links?.length !== 1 || nested?.kind !== AdviceRelation.After || !nested.from.action || !nested.to.action ||
+      selectedActionOrigin(nested.from.action) !== selectedActionOrigin(owner) ||
+      !selectedActionDoseArgument(nested.to.action)) return false;
+  const opening = right.type === "connector-sign", carrier = opening ? right : left;
+  const markers = carrier.synsem.cont.instructionRelationMarkers, marker = markers?.[0];
+  if (markers?.length !== 1 || marker?.kind !== AdviceRelation.Then || marker.implicit ||
+      marker.sourceRange.start < nested.to.sourceRange.end ||
+      marker.sourceRange.end !== carrier.tokens[carrier.tokens.length - 1].sourceEnd) return false;
+  if (opening) return left.type === "head-adjunct-phrase" &&
+    nested.to.sourceRange.end === left.tokens[left.tokens.length - 1].sourceEnd;
+  const actions = right.synsem.valence.instructionActions, target = actions?.[0];
+  const duration = target?.args.length === 1 ? target.args[0] : undefined;
+  return left.type === "head-marker-phrase" && actions?.length === 1 && !!target &&
+    duration?.role === AdviceArgumentRole.Duration && !!duration.quantity &&
+    !right.synsem.head.method && !right.synsem.head.dose && !right.synsem.head.schedule &&
+    !right.synsem.valence.prn && !right.synsem.cont.utterance && !right.warnings?.length &&
+    target.span.start === right.tokens[0].sourceStart && target.span.end === right.tokens[right.tokens.length - 1].sourceEnd &&
+    duration.span?.end === target.span.end && selectedDirectiveClosure(right).closed;
+}
+
 /** Publish the actual head with its intervening complement so the
  * elapsed-complement rule can receive its own Duration nominal. */
 function ownsAdjacentElapsedComplement(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign): boolean {
@@ -36788,7 +36816,7 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
       if (selectedCourseEventDaughters(context, left, right))
         return registeredNativeDaughter(courseEventReceiver(right), context, left, right, acceptMother);
       if (selectedRepeatDaughter(context, left, right) || ownsAdjacentProcedureIndication(left, right) ||
-          indicatedProcedureSequence(left, right) || ownsAdjacentProcedureResult(left, right))
+          indicatedProcedureSequence(left, right) || ownedMeasuredProcedureSequel(left, right) || ownsAdjacentProcedureResult(left, right))
         return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
       // The two material receipts select the same original unifier.
       // Unlike the Course case above, neither changes its receiving ports.
