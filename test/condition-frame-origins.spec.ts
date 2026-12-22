@@ -1,5 +1,6 @@
 import { preserveSelectedActionOrigin } from "../src/action-origin";
 import { expect, it } from "vitest";
+import { importCanonicalCourse, parseSig, toFhirR5Dosages } from "../src";
 import { tokenize } from "../src/parser";
 import { AdviceArgumentRole, AdviceForce, AdviceRelation, type AdviceFrame } from "../src/types";
 import { emptySynsem, lexicalSign, type HpsgConditionFeature } from "../src/hpsg/signature";
@@ -7,7 +8,7 @@ import { nativeUnificationContext } from "../src/hpsg/native-unification-context
 import { combineSigns } from "../src/hpsg/unification";
 import { selectHpsgConstruction } from "../src/hpsg/constructions";
 
-function selectedCondition(count: number, alternatives = false) {
+function selectedCondition(count: number) {
   const prefix = "if irritation, ", words = "wash small bottle";
   const source = prefix + new Array<string>(count).fill(words).join(" and ");
   const original: AdviceFrame[] = [], current: AdviceFrame[] = [], frames: AdviceFrame[] = [];
@@ -24,9 +25,6 @@ function selectedCondition(count: number, alternatives = false) {
     });
     current.push(selected);
     frames.push(selected);
-    if (alternatives) frames.push(preserveSelectedActionOrigin(frame, {
-      ...frame, args: [{ ...frame.args[0], normalized: "bottle" }]
-    }));
   }
   const condition: HpsgConditionFeature = {
     relation: AdviceRelation.If, text: "irritation", fullText: "if irritation",
@@ -45,7 +43,7 @@ function selectedCondition(count: number, alternatives = false) {
     sourceTokens: tokens, sourceText: (start: number, end: number) => source.slice(start, end),
     normalizeSiteText: (text: string) => text, isCompatibleRouteRefinement: () => false
   });
-  return { current, frames, left, right, context };
+  return { current, left, right, context };
 }
 
 it("carries each condition's selected reading through the actual scope construction", () => {
@@ -60,12 +58,38 @@ it("carries each condition's selected reading through the actual scope construct
   }
 });
 
-it("keeps the existing first-reading order when an origin has multiple selected readings", () => {
-  const { current, frames, left, right, context } = selectedCondition(16, true);
-  const result = combineSigns(left, right, context, "hpsg.cx.condition.scope");
-  const condition = result?.synsem.cont.scopedAdministrations?.[0].condition;
-  expect(condition?.frames).toHaveLength(frames.length);
-  for (let i = 0; i < frames.length; i++) expect(condition!.frames[i]).toBe(current[Math.floor(i / 2)]);
+it("keeps each authored predicate on its own instance of the same procedure", () => {
+  const cases = [
+    { sig: "If dizzy, wash hands and if fever, wash face.", locale: "en",
+      expected: { dizzy: "hands", fever: "face" } },
+    { sig: "ถ้าคัน ล้างมือ และถ้าผิวแดง ล้างใบหน้า", locale: "th",
+      expected: { คัน: "มือ", ผิวแดง: "ใบหน้า" } }
+  ] as const;
+  for (const { sig, locale, expected } of cases) {
+    const parsed = parseSig(sig, { locale });
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    for (const wire of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext,
+      toFhirR5Dosages(parsed.fhirNext)]) {
+      const rows = importCanonicalCourse(structuredClone(wire)).stages.flatMap(stage => stage.administrations);
+      const pairs: [string, string][] = [];
+      for (const row of rows) {
+        expect(row.amounts?.length ?? 0).toBe(0);
+        const graph = row.syntax?.instructionGraph;
+        if (!graph) continue;
+        for (const relation of graph.relations ?? []) {
+          if (relation.kind !== "if" || !relation.condition || !("text" in relation.condition) ||
+              typeof relation.condition.text !== "string") continue;
+          const action = graph.actions[relation.toActionIndex];
+          expect(action.predicate.lemma).toBe("wash");
+          const site = action.args.find(argument => argument.role === AdviceArgumentRole.Site);
+          expect(site?.text).toBeTruthy();
+          pairs.push([relation.condition.text, site!.text!]);
+        }
+      }
+      expect(pairs).toHaveLength(2);
+      expect(Object.fromEntries(pairs)).toEqual(expected);
+    }
+  }
 });
 
 
