@@ -21,7 +21,7 @@ import { shouldJoinAdjacentSourceTokens } from "./locale-detection";
 import { getMedicationInstructionAction, resolveMedicationInstructionAction, normalizeActionSurface, resolveMedicationInstructionActionByMethod, resolveMedicationInstructionActionForMethod } from "./instruction-action-terminology";
 import { flattenLocaleAliases, localizedValue, quantityComparatorText } from "./localization";
 import { getMedicationInstructionConcept, instructionConceptDefinitionForWording } from "./instruction-concept-terminology";
-import { canonicalSiteOwnsPrimaryPhrase, realizeClauseInstructions, type InstructionGraphPrimaryCondition } from "./instruction-graph";
+import { canonicalSiteOwnsPrimaryPhrase, realizeClauseInstructions, realizeCompleteTemporalAdministration, type InstructionGraphPrimaryCondition } from "./instruction-graph";
 import { instructionGraphPreparationOwnsDose, primaryDoseAmountOwner, quantityCoveredByDose, siteArgumentCoveredByClause } from "./instruction-graph-ownership";
 
 import { relationHasGrammarFeature, relationHasSemanticClass } from "./relation-terminology";
@@ -1071,6 +1071,13 @@ export function formatNativeCanonicalClause(
     }, style, localization, options, authoredPrimary, deferredDirections,
         sharedCountAlreadyDisplayed, administrationTimingNote, displayedWarnings);
     return identityOnly || sharedCountAlreadyDisplayed ? rendered : formatSharedAdministration(rendered, shared, localization);
+  }
+  if (style === "long" && options?.realizationMode !== "roundtrip" && !options?.sitePlacement &&
+      !authoredPrimary && !administrationTimingNote && !deferredDirections?.current &&
+      !deferredDirections?.text && !deferredDirections?.postInstructions?.length) {
+    const whole = realizeCompleteTemporalAdministration(clause, localization?.locale ?? "en",
+      { instructionActionMap: options?.instructionActionMap });
+    if (whole) return /[.!?]$/u.test(whole) ? whole : whole + ".";
   }
   const native = resolveNativeClauseRendering(localization);
   const cycle = clause.schedule?.cycleDayConstraint;

@@ -37,7 +37,7 @@ import { PRODUCT_FORM_HINTS, routeCodeFromCodings } from "./maps";
 import { conditionFindingSelection } from "./prn";
 import { findSymptomDefinitionByCoding, readDefaultSymptomDefinition, resolveSymptomDefinition } from "./symptom-terminology";
 import { baseLanguageTag, localeKeys, localizedValue, type CourseLanguage } from "./localization";
-import { withoutBodySiteNominalArticles } from "./body-site-grammar";
+import { resolveBodySiteAnatomyDefinition, routeHintFromAnatomy, withoutBodySiteNominalArticles } from "./body-site-grammar";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens, withMedicationSourceI18n } from "./locale-detection";
 import {
   conditionNegationPrefixLength, conditionSourceLexemes, medicationConditionAtomLexeme,
@@ -4977,6 +4977,60 @@ export function realizeClauseInstructions(
   if (context.result.patient && context.result.patient === clause.patientInstruction)
     context.result.patient = localizedValue(clause.patientInstructionI18n, locale) ?? context.result.patient;
   return context.result;
+}
+
+/** A selected temporal edge and both live endpoints can already be a
+ * complete instruction. Render that graph once instead of taking its
+ * primary out of the graph and guessing a bridge back to the procedure.
+ * Anything not discharged by these original operands stays on the normal
+ * clause renderer: it can still author its own independent qualifiers. */
+export function realizeCompleteTemporalAdministration(
+  clause: CanonicalSigClause, locale: string, options?: Parameters<typeof realizeInstructionGraph>[2]
+): string | undefined {
+  const graph = clause.instructionGraph, dose = clause.dose, schedule = clause.schedule;
+  const clinical = clause.clinicalAdjuncts;
+  if (!graph?.coverage?.complete || graph.opaqueSpans?.length || graph.actions.length !== 2 ||
+      graph.relations?.length !== 1 || !dose?.unit || dose.value === undefined || dose.defaulted ||
+      dose.range || dose.comparator || dose.allocation === "per-target" ||
+      clause.provisionalSchedule || clause.prn ||
+      clinical && (Object.keys(clinical) as (keyof typeof clinical)[]).some(field => clinical[field] !== undefined) ||
+      clause.patientInstruction ||
+      clause.patientInstructionI18n || clause.additionalInstructions?.length || clause.leftovers.length ||
+      clause.administrationTechnique || clause.administrationTargetGroup ||
+      clause.site?.spatialRelation || clause.site?.restrictions?.length ||
+      clause.site?.administrationTargetCount !== undefined ||
+      schedule?.timeOfDay?.length !== 1) return;
+  for (const key of Object.keys(schedule) as (keyof typeof schedule)[])
+    if (key !== "timeOfDay" && key !== "evidence" && schedule[key] !== undefined) return;
+  const [before, administration] = graph.actions;
+  const link = graph.relations[0];
+  const ownership = graph.primaryOwnership, amount = ownership?.dose;
+  if (link.kind !== AdviceRelation.Before || link.fromActionIndex !== 0 || link.toActionIndex !== 1 ||
+      !link.span || link.span.start < before.span.end || link.span.end > administration.span.start ||
+      before.polarity || before.modality || administration.polarity || administration.modality ||
+      before.args.some(arg => arg.role !== AdviceArgumentRole.Site) ||
+      ownership?.administrationActionIndex !== 1 || amount?.actionIndex !== 1 || amount.preparation ||
+      !actionMatchesCanonicalMethod(administration, clause, options)) return;
+  const measured = administration.args[amount.argumentIndex];
+  if (!measured || measured.role !== AdviceArgumentRole.Amount || !quantityCoveredByDose(measured, dose)) return;
+  let site: AdviceArgument | undefined, clock = false;
+  for (const arg of administration.args) {
+    if (arg === measured) continue;
+    if (arg.role === AdviceArgumentRole.Site && !site && codingEquivalent(arg.coding, clause.site?.coding)) site = arg;
+    else if (arg.role === AdviceArgumentRole.Time && !clock && scheduledClockForTimeArgument(administration, arg, clause))
+      clock = true;
+    else return;
+  }
+  if (!site || !clock || !clause.site?.text ||
+      normalizedInstructionSurface(site.normalized ?? site.text) !== normalizedInstructionSurface(clause.site.text)) return;
+  if (clause.route) {
+    if (clause.route.codingDisplay) return;
+    const name = site.normalized ?? site.text;
+    const anatomy = resolveBodySiteAnatomyDefinition(name);
+    const route = routeHintFromAnatomy(anatomy, name);
+    if (!codingEquivalent(anatomy?.coding, site.coding) || !route || route !== clause.route.code) return;
+  }
+  return realizeInstructionGraph(graph, locale, options);
 }
 
 export function realizeInstructionGraph(
