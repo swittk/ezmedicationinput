@@ -81,3 +81,27 @@ it.each([
       .toEqual([["2027-01-01T09:00:00+00:00", 1], ["2027-01-02T09:00:00+00:00", 1]]);
   }
 });
+
+it.each([
+  { text: "May cause drowsiness. If affected do not drive or operate machinery.",
+    condition: "If affected", codes: ["418639000", "418954008"] },
+  { text: "อาจทำให้ง่วงซึม. หากง่วงซึม ห้ามขับรถ.", condition: "หากง่วงซึม", codes: [] }
+])("keeps an independent modal Effect and its following scoped Action undosed: $text", ({ text, condition, codes }) => {
+  const parsed = parseSig(text), r6 = fresh(parsed.fhirNext);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const input of [fresh(parsed.meta.canonical.course!), fresh(parsed.fhir), r6, fresh(toFhirR5Dosages(r6))]) {
+    const canonical = importCanonicalCourse(input), members = canonical.stages.flatMap(stage => stage.administrations);
+    expect(members).toHaveLength(1);
+    expect(members[0].amounts?.length ?? 0).toBe(0);
+    expect(members[0].schedule).toBeUndefined();
+    const graph = members[0].syntax?.instructionGraph;
+    expect(graph?.actions.map(action => [action.predicate.lemma, action.modality, action.polarity]))
+      .toEqual([["cause", "may", undefined], ["drive", undefined, "negate"]]);
+    expect(graph?.relations?.map(relation => [relation.kind, relation.text, relation.toActionIndex]))
+      .toEqual([["if", condition, 1]]);
+    const instructions = projectCanonicalCourse(canonical).fhir[0].additionalInstruction ?? [];
+    expect(instructions.flatMap(row => row.coding?.map(coding => coding.code) ?? [])).toEqual(codes);
+    expect(nextDueDosesDetailed(input, { from, orderedAt: from, timeZone: "UTC", limit: 2,
+      frequencyDefaults: { 1: ["09:00"] } })).toEqual([]);
+  }
+});

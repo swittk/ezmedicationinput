@@ -20902,14 +20902,50 @@ function closedEffectCounselOperand(sign: HpsgSign, context: HpsgClauseContext):
       object.span && object.span.start > action.span.start && object.span.end === action.span.end) return action;
 }
 
+/** The original closed counsel attachment takes exactly one recipient,
+ * retaining each selected occurrence and its own pre-existing scope. */
+function attachSelectedCounsel(context: HpsgClauseContext, host: HpsgSign, edge: HpsgSign,
+  advice: HpsgSign): HpsgSign | undefined {
+  const initial = host.synsem, prior = initial.valence.instructionActions;
+  const { valence } = advice.synsem, actions = valence.instructionActions;
+  const guarded = valence.instructionConditionAntecedents, end = advice.span.end;
+  if (!prior?.length || !actions?.length || !terminalDelimiter(edge) ||
+      host.span.end !== edge.span.start || edge.span.end !== advice.span.start) return;
+  const marked = registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, edge, advice);
+  const joined = marked && registeredNativeDaughter(UTTERANCE_RULE, context, host, marked);
+  const current = joined?.synsem, body = current?.cont.utterance, members = current?.valence.instructionActions;
+  if (!joined || !current || current.head.dose !== initial.head.dose || current.head.method !== initial.head.method ||
+      !equalStructuredValues(current.head.route, initial.head.route) ||
+      !equalStructuredValues(current.head.schedule, initial.head.schedule) || current.valence.prn !== initial.valence.prn ||
+      body?.pending || body?.members.length !== 1 || members?.length !== prior.length + actions.length ||
+      joined.span.end !== end || joined.consumedTokenIndices.length !== end - host.span.start) return;
+  const selected = selectedActionOccurrences(members);
+  for (let i = 0; i < members.length; i++) {
+    const source = i < prior.length ? prior[i] : actions[i - prior.length], target = members[i];
+    if (selected.current(source) !== target || source.polarity !== target.polarity ||
+        source.modality !== target.modality || !equalStructuredValues(source.args, target.args)) return;
+  }
+  const source = [...initial.valence.instructionConditionAntecedents ?? [], ...guarded ?? []];
+  const retained = current.valence.instructionConditionAntecedents ?? [];
+  if (source.length !== retained.length) return;
+  for (let i = 0; i < source.length; i++) {
+    const old = source[i], next = retained[i];
+    if (old.predicate !== next.predicate || old.sourceStart !== next.sourceStart || old.sourceEnd !== next.sourceEnd ||
+        old.targetStart !== next.targetStart || old.targetEnd !== next.targetEnd || old.frames.length !== next.frames.length) return;
+    for (let j = 0; j < old.frames.length; j++) {
+      const frame = selected.current(old.frames[j]);
+      if (!frame || frame !== selected.current(next.frames[j])) return;
+    }
+  }
+  return joined;
+}
+
 /** Keep an actually scoped or separately authored warning on its
  * measured counsel receiver, using the registered marked adjunct. A
  * different clinical owner, open text, or competing target is not a tail. */
 function closeMeasuredCounselTail(context: HpsgClauseContext, starts: LexicalBoundaries,
   host: HpsgSign, edge: HpsgSign, end: number): HpsgSign | undefined {
-  const start = edge.span.end, prior = host.synsem.valence.instructionActions;
-  if (!prior?.length || !terminalDelimiter(edge) || host.span.end !== edge.span.start) return;
-  const initial = host.synsem;
+  const start = edge.span.end;
   let chosen: HpsgSign | undefined;
   const consider = (advice: HpsgSign | undefined) => {
     if (chosen || advice?.span.start !== start || advice.span.end !== end ||
@@ -20922,30 +20958,7 @@ function closeMeasuredCounselTail(context: HpsgClauseContext, starts: LexicalBou
     // Action-only daughter has not necessarily retained its instruction row.
     if (guarded?.length ? !closedScopedInstruction(advice) :
         !s.valence.instructions?.length || !independentWarningAdvice(advice)) return;
-    const marked = registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, edge, advice);
-    const joined = marked && registeredNativeDaughter(UTTERANCE_RULE, context, host, marked);
-    const current = joined?.synsem, body = current?.cont.utterance, members = current?.valence.instructionActions;
-    if (!joined || !current || current.head.dose !== initial.head.dose || current.head.method !== initial.head.method ||
-        !equalStructuredValues(current.head.route, initial.head.route) ||
-        !equalStructuredValues(current.head.schedule, initial.head.schedule) || current.valence.prn !== initial.valence.prn ||
-        body?.pending || body?.members.length !== 1 || members?.length !== prior.length + actions.length ||
-        joined.span.end !== end || joined.consumedTokenIndices.length !== end - host.span.start) return;
-    const selected = selectedActionOccurrences(members);
-    for (let i = 0; i < members.length; i++)
-      if (selected.current(i < prior.length ? prior[i] : actions[i - prior.length]) !== members[i]) return;
-    const source = [...initial.valence.instructionConditionAntecedents ?? [], ...guarded ?? []];
-    const retained = current.valence.instructionConditionAntecedents ?? [];
-    if (source.length !== retained.length) return;
-    for (let i = 0; i < source.length; i++) {
-      const old = source[i], next = retained[i];
-      if (old.predicate !== next.predicate || old.sourceStart !== next.sourceStart || old.sourceEnd !== next.sourceEnd ||
-          old.targetStart !== next.targetStart || old.targetEnd !== next.targetEnd || old.frames.length !== next.frames.length) return;
-      for (let j = 0; j < old.frames.length; j++) {
-        const frame = selected.current(old.frames[j]);
-        if (!frame || frame !== selected.current(next.frames[j])) return;
-      }
-    }
-    chosen = joined;
+    chosen = attachSelectedCounsel(context, host, edge, advice);
   };
   for (const { sign } of starts[start] ?? []) {
     consider(sign);
@@ -22696,19 +22709,19 @@ function closedIndependentDirective(context: HpsgClauseContext, starts: LexicalB
   return result;
 }
 
-/** A measured member can have a series of separately authored warning
- * sentences. Each warning supplies a completely selected local witness;
- * its opening link and any original predicate remain on that occurrence.
- * Keep every local source reading in the native chart and fold only
- * after those readings certify the same measured recipient. */
-function measuredWarningDomains(context: HpsgClauseContext, starts: LexicalBoundaries, grammar: HpsgGrammar<HpsgClauseContext>,
+/** One closed original member can receive marked warnings without
+ * releasing their local predicates. Only measured recipients can license
+ * independent native domains around the existing administration. */
+function selectedWarningDomains(context: HpsgClauseContext, starts: LexicalBoundaries, grammar: HpsgGrammar<HpsgClauseContext>,
   offer: (sign: HpsgSign) => void) {
-  if (!starts[0]?.some(({ sign }) => !!sign?.synsem.head.method || !!sign?.synsem.head.dose)) return;
+  const opening = starts[0];
+  const effect = sole(opening, sign => !!closedEffectCounselOperand(sign, context)?.modality);
+  if (!effect && !opening?.some(({ sign }) => !!sign?.synsem.head.method || !!sign?.synsem.head.dose)) return;
   const marks = authoredSentenceDelimiters(context, starts, true);
-  if (!marks || marks.length < 2) return;
-  const last = marks[marks.length - 1], terminal = last.span.end === context.limit;
+  if (!marks?.length) return;
+  const first = marks[0], last = marks[marks.length - 1], terminal = last.span.end === context.limit;
   const count = marks.length - Number(terminal);
-  if (count < 2) return;
+  if (!count || (!effect ? count < 2 : effect.span.end !== first.span.start)) return;
   let ordered: ReturnType<typeof orderedRightOperands<HpsgClauseContext>> | undefined;
   const plan = () => ordered ??= orderedRightOperands(UNIFY_ADJACENT, context, "port");
   const parts: HpsgSign[] = [];
@@ -22720,7 +22733,7 @@ function measuredWarningDomains(context: HpsgClauseContext, starts: LexicalBound
           sign.consumedTokenIndices.length !== end - start || sign.warnings?.length ||
           sign.synsem.valence.instructionActions?.length !== 1 || !sign.synsem.valence.instructions?.length ||
           sign.synsem.valence.instructionActions[0].force !== AdviceForce.Warning ||
-          !completeWarning(sign, end) && !closedScopedInstruction(sign)) return;
+          (effect ? !closedScopedInstruction(sign) : !completeWarning(sign, end) && !closedScopedInstruction(sign))) return;
       // An uncoded nominal can offer the same Action but no selected warning
       // row. Only a scope that actually received the original warning can
       // witness a warning sequence. Other constituents stay in the chart.
@@ -22739,22 +22752,17 @@ function measuredWarningDomains(context: HpsgClauseContext, starts: LexicalBound
     if (!selected || conflict) return;
     parts.push(selected);
   }
-  // A terminal fragment cannot establish a new fixed medication. Prove the
-  // actual complete measured recipient, without choosing its action from text.
-  const first = marks[0], dose = measuredPhaseDomains({ ...context, limit: first.span.start },
+  // A terminal fragment cannot establish a new medication. The
+  // closed lexical Effect is advice-only; other hosts must have their
+  // independently selected measured Amount and Schedule.
+  const dose = effect ?? measuredPhaseDomains({ ...context, limit: first.span.start },
     starts, UTTERANCE_RULE, UNIFY_ADJACENT, 0)?.product;
   const binding = dose?.synsem.head.dose?.actionBinding;
-  if (!dose || !binding || dose.span.start || dose.span.end !== first.span.start ||
-      dose.consumedTokenIndices.length !== first.span.start || !dose.synsem.head.schedule ||
-      dose.synsem.head.dose?.attachmentClass === "procedure" || dose.synsem.valence.instructionActions?.length !== 1 ||
-      dose.synsem.cont.utterance || dose.synsem.cont.guard || dose.synsem.valence.prn ||
-      !selectedDirectiveClosure(dose).closed) return;
-  // Every marked warning selects the same original measured host. These
-  // dependencies cannot be balanced as independent administrations. Close
-  // each registered adjunct once in authored order; never combine prefixes
-  // with every possible suffix.
-  const join = (left: HpsgSign, right: HpsgSign) =>
-    registeredNativeDaughter(terminalDelimiter(left) ? MARKED_ADJUNCT_RULE : UTTERANCE_RULE, context, left, right);
+  if (!dose || !effect && (!binding || !dose.synsem.head.schedule ||
+      dose.synsem.head.dose?.attachmentClass === "procedure") ||
+      dose.span.start || dose.span.end !== first.span.start || dose.consumedTokenIndices.length !== first.span.start ||
+      dose.synsem.valence.instructionActions?.length !== 1 || dose.synsem.cont.utterance || dose.synsem.cont.guard ||
+      dose.synsem.valence.prn || !selectedDirectiveClosure(dose).closed) return;
   let root: HpsgSign | undefined = dose;
   const guardHosts = new Map<number, HpsgSign>();
   for (let i = 0; i < parts.length; i++) {
@@ -22766,22 +22774,14 @@ function measuredWarningDomains(context: HpsgClauseContext, starts: LexicalBound
         break;
       }
     }
-    const marked = join(marks[i], part);
-    root = marked && join(root, marked);
+    root = attachSelectedCounsel(context, root, marks[i], part);
     if (!root) return;
-  }
-  if (root.synsem.head.dose?.actionBinding !== binding || !equalStructuredValues(root.synsem.head.schedule, dose.synsem.head.schedule)) return;
-  const actions = root.synsem.valence.instructionActions;
-  if (actions?.length !== parts.length + 1 || selectedActionOrigin(actions[0]) !== selectedActionOrigin(dose.synsem.valence.instructionActions[0])) return;
-  for (let i = 0; i < parts.length; i++) {
-    const action = parts[i].synsem.valence.instructionActions![0], retained = actions[i + 1];
-    if (selectedActionOrigin(retained) !== selectedActionOrigin(action) || retained.polarity !== action.polarity ||
-        retained.modality !== action.modality || !equalStructuredValues(retained.args, action.args)) return;
   }
   if (terminal) root = registeredNativeDaughter(UTTERANCE_RULE, context, root, last);
   if (!root || root.span.start !== 0 || root.span.end !== context.limit ||
       root.consumedTokenIndices.length !== context.limit || root.warnings?.length) return;
   offer(root);
+  if (!binding) return;
   const sourced = [dose, ...parts], spans = sourced.map((proof, i) => ({
     start: proof.span.start, end: proof.span.end, proof, index: i, link: marks[i]
   }));
@@ -22869,7 +22869,8 @@ function measuredWarningDomains(context: HpsgClauseContext, starts: LexicalBound
         const first = choices[0];
         for (let i = 1; i < choices.length; i++) if (!equalSynsemMeaning(first.synsem, choices[i].synsem)) return;
         return rank(choices, first.span.end, undefined, first.span.start);
-      }, join, (winners, attach) => {
+      }, (left, right) => registeredNativeDaughter(terminalDelimiter(left) ? MARKED_ADJUNCT_RULE : UTTERANCE_RULE,
+        context, left, right), (winners, attach) => {
         let host: HpsgSign | undefined = winners[0];
         for (let i = 1; i < winners.length && host; i++) host = attach(host, i, winners[i]);
         return host;
@@ -29667,7 +29668,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       offerClosedProcedureSequence(context, starts, offer);
       const scopedProcedures = offerScopedTimedSequence(context, starts, offer);
       if (scopedProcedures) return scopedProcedures;
-      const warnings = measuredWarningDomains(context, starts, grammar, offer);
+      const warnings = selectedWarningDomains(context, starts, grammar, offer);
       if (warnings) return warnings;
       offerRestrictedPhase(context, starts, offer);
       offerMixedPositionRestriction(context, starts, offer);
