@@ -5200,6 +5200,28 @@ function courseAfterChoice(prior: HpsgUtteranceMember, next: HpsgUtteranceMember
     separateMeasuredAmounts(prior, next);
 }
 
+/** A measured Repeat can inherit the previous Method without making
+ * its separately authored Amount and trailing recurrence shared. */
+function locallyMeasuredRepeatCadence(first: HpsgUtteranceMember, next: HpsgUtteranceMember): boolean {
+  const original = first.synsem, following = next.synsem;
+  const lead = original.valence.instructionActions, owner = lead?.[0], method = original.head.method;
+  if (method?.headClass !== "administration" || method.procedureHead || !owner || lead?.length !== 1 ||
+      owner.force !== AdviceForce.Sequence ||
+      owner.modality || owner.polarity || !selectedActionOwnsMethod(owner, method)) return false;
+  const actors = following.valence.instructionActions, action = actors?.[0];
+  if (original.valence.prn || following.valence.prn || original.cont.guard || following.cont.guard ||
+      !original.head.dose || !following.head.dose || !action || actors?.length !== 1 ||
+      !affirmativeSequenceRepeat(action) || action.args.length !== 1) return false;
+  const argument = repeatCadenceNominal(action)?.span;
+  const amount = doseSource(following), prior = doseSource(original);
+  const recurrence = following.valence.temporal?.recurrenceRanges;
+  return !!prior && !!argument && !!amount && prior.end <= action.span.start &&
+    argument.start === amount.start && argument.end === amount.end &&
+    recurrence?.length === 1 && recurrence[0].end === next.sourceRange.end &&
+    !hasScheduleKeys(following.head.schedule, COURSE) && !hasAnchors(following.head.schedule) &&
+    ownsMeasuredCadence(following, amount, next.sourceRange.end);
+}
+
 /** A repeated lexical Method has a new source identity; an inherited head
  * retains the actual selected Method feature of its antecedent. */
 function sharedCadenceHead(left: HpsgUtteranceMember, right: HpsgUtteranceMember): boolean {
@@ -18869,7 +18891,9 @@ function join(
     // this newly bound Amount and its own Clock keep a later cadence local.
     // A Repeat alternative can select a following cadence for its
     // own predicate, even when both branches omit their Method.
-    if (!condition && !alternativeSlot && !calendarAmountEllipsis && !instructionChoice && sharedCadenceHead(predecessor, donor) &&
+    if (!condition && !alternativeSlot && !calendarAmountEllipsis && !instructionChoice &&
+        !(connective.kind === "coordination" && connective.implicit && locallyMeasuredRepeatCadence(predecessor, donor)) &&
+        sharedCadenceHead(predecessor, donor) &&
         !(connective.kind === "alternative" && indicationBetweenAmounts(predecessor, rightMembers[0])))
       cadenceDonor = donorIndex;
     // Only the actual cadence daughter licenses this fronted shared scope.
