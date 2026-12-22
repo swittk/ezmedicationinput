@@ -1521,6 +1521,23 @@ describe("reviewed current amount coverage after object reconciliation", () => {
 });
 
 
+function expectScopedDrowsinessWarningCodes(codes: readonly string[], hasUnscopedAlcohol: boolean) {
+  const compound = codes.includes("418914006");
+  const localDrivingWarning = codes.includes("418954008");
+  const alcoholWarning = codes.includes("419822006");
+  // The stock compound has the same content as the two standard codes
+  // together. Its use cannot erase a guard or imply unconditional Alcohol.
+  expect(compound || localDrivingWarning).toBe(true);
+  expect(compound || alcoholWarning).toBe(hasUnscopedAlcohol);
+}
+
+function hasUnscopedAlcoholWitness(graph: CanonicalInstructionGraph | undefined) {
+  return graph?.actions.some((action, index) => action.predicate.lemma === "avoid" &&
+    action.args.some(arg => arg.role === AdviceArgumentRole.Substance && arg.conceptId === "alcohol") &&
+    action.args.every(arg => arg.role !== AdviceArgumentRole.Time && arg.role !== AdviceArgumentRole.Activity) &&
+    !graph.relations?.some(edge => edge.toActionIndex === index && edge.condition)) ?? false;
+}
+
 describe("scoped alcohol compound warning evidence", () => {
   const prefix = "Take 1 tablet daily. May cause drowsiness. If affected do not drive or operate machinery. ";
   const query = { from: "2026-11-23T00:00:00Z", orderedAt: "2026-11-23T00:00:00Z", timeZone: "UTC", limit: 2 };
@@ -1533,18 +1550,18 @@ describe("scoped alcohol compound warning evidence", () => {
     { tail: "Avoid alcohol if dizzy. Avoid alcohol.", compound: true, conditional: true }
   ])("requires an unscoped alcohol witness for $tail", ({ tail, compound, conditional }) => {
     const source = prefix + tail, parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
-    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
-      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    const r6 = structuredClone(parsed.fhirNext);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), r6, toFhirR5Dosages(r6)]) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input), projected = projectCanonicalCourse(course);
       const member = course.stages[0].administrations[0], graph = member.syntax?.instructionGraph;
+      expect(hasUnscopedAlcoholWitness(graph)).toBe(compound);
       expect(member.amounts![0].quantity).toMatchObject({ value: 1, unit: "tab" });
       expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day });
       for (const rows of [projected.fhir[0].additionalInstruction ?? [],
         projected.fhirNext.step![0].component![0].additionalInstruction ?? []]) {
         const codes = rows.flatMap(row => row.coding?.map(coding => coding.code) ?? []);
-        expect(codes.includes("418914006")).toBe(compound);
-        expect(codes.includes("419822006")).toBe(compound);
-        expect(codes).toContain("418954008");
+        expectScopedDrowsinessWarningCodes(codes, compound);
         expect(codes).not.toContain("418071006");
       }
       const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
@@ -1587,10 +1604,12 @@ describe("generated warning preview coverage", () => {
     { tail: "Do not drive if dizzy. Avoid alcohol.", independentDrive: true, conditionalAlcohol: false }
   ])("renders a stock summary only when its witness remains uncovered: $tail", fixture => {
     const source = prefix + fixture.tail, parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
-    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
-      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    const r6 = structuredClone(parsed.fhirNext);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), r6, toFhirR5Dosages(r6)]) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input), projected = projectCanonicalCourse(course);
       const member = course.stages[0].administrations[0], graph = member.syntax!.instructionGraph!;
+      expect(hasUnscopedAlcoholWitness(graph)).toBe(!fixture.conditionalAlcohol);
       expect(course.stages.flatMap(stage => stage.administrations)).toHaveLength(1);
       expect(member.amounts![0].quantity).toMatchObject({ value: 1, unit: "tab" });
       expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day });
@@ -1615,8 +1634,7 @@ describe("generated warning preview coverage", () => {
       for (const rows of [projected.fhir[0].additionalInstruction!, projected.fhirNext.step![0].component[0].additionalInstruction!]) {
         const codes = rows.flatMap(row => row.coding?.map(coding => coding.code) ?? []);
         expect(codes).toContain("418639000");
-        expect(codes).toContain("418954008");
-        expect(codes.includes("418914006")).toBe(!fixture.conditionalAlcohol);
+        expectScopedDrowsinessWarningCodes(codes, !fixture.conditionalAlcohol);
       }
       expect(nextDueDoses(input, query)).toEqual(dates);
       expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
