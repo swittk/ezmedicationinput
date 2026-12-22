@@ -2056,6 +2056,18 @@ function followsDistinctSite(graph: CanonicalInstructionGraph, frame: AdviceFram
       prior.coding?.system === SNOMED_SYSTEM && prior.coding.code && prior.coding.code !== site.coding!.code)));
 }
 
+/** An emitted authored Then joins two selected Actions, not an implicit
+ * independent boundary or an anchor whose other endpoint is a schedule. */
+export function hasAuthoredActionSequence(
+  graph: CanonicalInstructionGraph, first?: number, second?: number
+): boolean {
+  return Boolean(graph.relations?.some(relation => relation.kind === AdviceRelation.Then && !relation.implicit &&
+    !relation.administrationSource && !relation.administrationTarget && relation.fromActionIndex !== undefined &&
+    graph.actions[relation.fromActionIndex] && graph.actions[relation.toActionIndex] &&
+    (first === undefined || relation.fromActionIndex === first) &&
+    (second === undefined || relation.toActionIndex === second)));
+}
+
 function realizeAction(
   frame: AdviceFrame, locale: string, roundtripSafe = false,
   coverage?: ActionRealizationCoverage, clause?: CanonicalSigClause, useAdviceWording = true,
@@ -2658,6 +2670,8 @@ export function realizeRichPrimaryWithCanonicalDose(
   trailingPreparations?: string[], stopPhrases?: string[]
 ): string {
   const sourceFrame = frame;
+  const roundtripSafe = options?.realizationMode === "roundtrip" && clause.instructionGraph !== undefined &&
+    hasAuthoredActionSequence(clause.instructionGraph, clause.instructionGraph.actions.indexOf(frame));
   const sourceAmount = amountOwner?.action === sourceFrame ? amountOwner.argument : undefined;
   frame = frameWithCanonicalPrimaryContext(frame, clause, usesNativeTimeWording(clause, locale), coverage);
   const conflictingAmount = primaryAmountConflicts(sourceAmount, clause.dose,
@@ -2709,13 +2723,13 @@ export function realizeRichPrimaryWithCanonicalDose(
     // when a saved graph is read. Its selected dose binding is persistent.
     const directDose = realizer === "mix-substance" && dose && sourceAmount?.role === AdviceArgumentRole.Amount &&
       clause.instructionGraph?.primaryOwnership?.dose?.preparation === "amount";
-    return realizeAction(frame, locale, false, coverage, clause, true, trailingPreparations,
+    return realizeAction(frame, locale, roundtripSafe, coverage, clause, true, trailingPreparations,
       directDose ? "dose" : undefined, undefined, stopPhrases);
   }
   // A preceding preparation already supplies the unchanged amount. Add the
   // live dose only when no independently rendered owner still supplies it.
   if (amountOwner && amountOwner.action !== sourceFrame)
-    return realizeAction(frame, locale, false, coverage, clause, true, trailingPreparations, undefined, undefined, stopPhrases);
+    return realizeAction(frame, locale, roundtripSafe, coverage, clause, true, trailingPreparations, undefined, undefined, stopPhrases);
   const { value, range, unit, comparator } = dose;
   return realizeAction({
     ...frame, sourceText: "",
@@ -2723,7 +2737,7 @@ export function realizeRichPrimaryWithCanonicalDose(
       role: AdviceArgumentRole.Amount,
       text: "", quantity: { value, range, unit, comparator }
     }, ...frame.args.filter(arg => arg.role !== AdviceArgumentRole.Amount)]
-  }, locale, false, coverage, clause, true, trailingPreparations, undefined, undefined, stopPhrases);
+  }, locale, roundtripSafe, coverage, clause, true, trailingPreparations, undefined, undefined, stopPhrases);
 }
 
 function conditionRelationBody(text: string, kind: AdviceRelation): string | undefined {
@@ -6534,6 +6548,12 @@ function realizeInstructionGraphInternal(
             preview.result.postAdministrationSeparator = connective;
           }
         }
+      } else if (options.omitRenderedAction && coveredPrimaryAction !== undefined &&
+          firstPost?.completeAction && firstPost.actionIndex !== undefined &&
+          hasAuthoredActionSequence(graph, coveredPrimaryAction, firstPost.actionIndex)) {
+        // The generated primary represented this exact left Action. Keep its
+        // authored link to the first emitted Action, not an artificial period.
+        preview.result.postFlowsFromAdministration = true;
       }
     } else preview.result.whole = output || undefined;
   }

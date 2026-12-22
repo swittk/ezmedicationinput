@@ -24,11 +24,12 @@ import { matchesCadenceArgument } from "../locale-realization";
 import { canonicalClauseHasAdministrationSemantics } from "../ir";
 import { equalStructuredValues } from "../stable-structure";
 import { authoredWarningOccurrence } from "../instruction-occurrence";
+import { hasAuthoredActionSequence } from "../instruction-graph";
 import { resolveMedicationInstructionActionForMethod } from "../instruction-action-terminology";
 import { localizedInstructionConceptText } from "../instruction-concept-terminology";
 import { getDoseQuantityUnit, wordingIncludesLabel } from "../maps";
 import { firstTranslationContent, getPrimitiveTranslation } from "../fhir-translations";
-import { localizedValue } from "../localization";
+import { baseLanguageTag, localizedValue } from "../localization";
 import { temporalRelationWidth } from "../relation-terminology";
 import { eventPrepositions, nextDayStartLeads, temporalRelationLeadWords } from "../hpsg/lexical-classes.json";
 import { getQuantityDurationUnit } from "../unit-lexicon";
@@ -1854,6 +1855,20 @@ function formatStageScope(
   return rendered.trim() ? heading ? `${heading}: ${rendered}` : rendered : heading;
 }
 
+function hasForeignLinkedDirections(course: CanonicalCourse, options: FormatOptions): boolean {
+  const requested = baseLanguageTag(options.i18n?.locale ?? options.locale);
+  if (!requested) return false;
+  for (const stage of course.stages) for (const administration of stage.administrations) {
+    const graph = administration.syntax?.instructionGraph;
+    const authored = baseLanguageTag(graph?.sourceLocale);
+    // Do not let unchanged source replay hide the selected Action sequence
+    // when the caller explicitly asks for parse-safe output in another locale.
+    if (authored && authored !== requested && graph?.coverage?.complete &&
+        graph.sourceText === course.instruction && hasAuthoredActionSequence(graph)) return true;
+  }
+  return false;
+}
+
 export function formatCanonicalCourse(
   oneOrCourse: CanonicalCourse,
   style: "short" | "long" = "long",
@@ -1883,7 +1898,7 @@ export function formatCanonicalCourse(
   if (
     sourceReplayAllowed && oneOrCourse.instruction && !headerAction &&
     (options === undefined ||
-      options.realizationMode === "roundtrip" ||
+      options.realizationMode === "roundtrip" && !hasForeignLinkedDirections(oneOrCourse, options) ||
       (oneOrCourse.stages.length === 0 && !courseHasClinicalFacts(oneOrCourse)) ||
       (options.realizationMode !== "normalized" && prefersSourceInstruction(oneOrCourse)))
   ) {

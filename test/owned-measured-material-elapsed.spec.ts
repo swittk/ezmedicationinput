@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import {
-  AdviceArgumentRole, AdviceRelation, calculateTotalUnits, FhirPeriodUnit, importCanonicalCourse,
+  AdviceArgumentRole, AdviceRelation, calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse,
   nextDueDosesDetailed, parseSig, toFhirR5Dosages
 } from "../src";
 
@@ -33,6 +33,24 @@ it.each([
     if (sequel) {
       expect(graph?.relations).toContainEqual(expect.objectContaining({ kind: AdviceRelation.Then }));
       expect(graph?.actions[1].args).toHaveLength(0);
+      for (const locale of ["en", "th"] as const) {
+        const wording = formatSig(wire, "long", { locale, realizationMode: "roundtrip" });
+        expect(wording).toMatch(locale === "th" ? /ล้างออก.*บ้วนทิ้ง/u : /rinse.*spit/iu);
+        const generated = parseSig(wording, { locale });
+        expect(generated.meta.leftoverText).toBeFalsy();
+        const generatedRows = generated.meta.canonical.course!.stages.flatMap(stage => stage.administrations);
+        const generatedGraph = generatedRows[0].syntax?.instructionGraph;
+        expect(generatedGraph?.actions.map(frame => frame.predicate.lemma)).toEqual(["rinse", "spit"]);
+        expect(generatedGraph?.actions[0].args).toEqual(expect.arrayContaining([
+          expect.objectContaining({ role: AdviceArgumentRole.Substance, relation: AdviceRelation.With, conceptId: "water" }),
+          expect.objectContaining({ role: AdviceArgumentRole.Amount, quantity: { value: ml, unit: "mL" } }),
+          expect.objectContaining({ role: AdviceArgumentRole.Duration, quantity: { value: seconds, unit: "s" } })
+        ]));
+        expect(generatedGraph?.relations).toContainEqual(expect.objectContaining({
+          kind: AdviceRelation.Then, fromActionIndex: 0, toActionIndex: 1,
+        }));
+        expect(nextDueDosesDetailed(generated.meta.canonical.course!, query)).toEqual([]);
+      }
     }
     expect(nextDueDosesDetailed(wire, query)).toEqual([]);
     expect(() => calculateTotalUnits({ dosage: wire, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))

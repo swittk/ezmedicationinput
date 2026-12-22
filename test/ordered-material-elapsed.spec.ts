@@ -36,7 +36,9 @@ it.each([
       const wire = structuredClone(value);
       ownsBothProcedures(wire, substances, seconds);
       for (const target of ["th", "en"] as const) {
-        const rendered = formatSig(wire, "long", { locale: target, realizationMode: "normalized" });
+        const preview = formatSig(wire, "long", { locale: target, realizationMode: "normalized" });
+        expect(preview).toContain(target === "en" ? "warm water" : "น้ำอุ่น");
+        const rendered = formatSig(wire, "long", { locale: target, realizationMode: "roundtrip" });
         expect(rendered).toContain(target === "en" ? "warm water" : "น้ำอุ่น");
         const reparsed = parseSig(rendered, { locale: target });
         expect(reparsed.meta.leftoverText).toBeFalsy();
