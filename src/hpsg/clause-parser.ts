@@ -89,7 +89,7 @@ import { argumentEventTiming, codingEquivalent, frameActionDefinition, isSupplem
 import { eventOffsetMinutes, eventOffsetQuantityAt, licensesTrailingEventOffset, mealRelationFromToken } from "./event-lexicon";
 import { resolveAdviceRelationSurface } from "../relation-terminology";
 import { positionedCadence, admittedActivity, witnessedLocalEventTail, isCalendarGovernor, openEventDisplacement, eventMeasureArgument, selectedEventNominalOrigin, needsLeftEventGovernor, eventConstituentLexicalRule, eventConstituentPhraseRule, eventComplementCandidatesAt, unownedQuantifiedDirectionalEvent, type HpsgEventSelection, lexicalEventComplement, lexicalSubstanceClosure } from "./event-constituents";
-import { selectClauseDurationValence, elapsedComplement, ownedUnmeasuredRuntime, unmeasuredRuntimeArgument, selectedElapsedStart, intrinsicElapsedPoint } from "./duration-valence";
+import { explicitScalarTreatmentCourse, selectClauseDurationValence, elapsedComplement, ownedUnmeasuredRuntime, unmeasuredRuntimeArgument, selectedElapsedStart, intrinsicElapsedPoint } from "./duration-valence";
 import { eventTimingExpressionAt } from "../event-timing-expression";
 import { HpsgGrammar, lexicalSign, HpsgLexicalRule, HpsgNativePhraseRule, HpsgDaughterJoin, HpsgDaughterRelation, HpsgSign, HpsgSynsem, HpsgInstructionManner, HpsgTemporalValence, ProhibitionSlot } from "./signature";
 import { combineSignFeatureStructures, signFeatureStructure, synsemFeatureStructure } from "./feature-structure";
@@ -22242,10 +22242,10 @@ function selectedDirectionalNominals(starts: LexicalBoundaries, at: number, end:
   return { coordinated, selected, initial };
 }
 
-/** An independent cadence does not separate the governed offsets from
- * their nominal. Observe only one complete lexical reading for each operand
+/** Governed offsets select the same complete nominal with or without a
+ * separately authored cadence. Observe one registered reading for each operand
  * and verify the original daughter identities in the completed Event. */
-function selectedOffsetPairNominal(starts: LexicalBoundaries, at: number, end: number,
+function selectedOffsetPairNominal(starts: LexicalBoundaries, at: number, end: number, hasCadence: boolean,
   combine: (left: HpsgSign, right: HpsgSign) => HpsgSign | undefined) {
   const first = sole(starts[at], s => s.synsem.cont.eventSyntax?.kind === "measure");
   const or = first && sole(starts[first.span.end], s => s.synsem.cont.eventSyntax?.kind === "connector" &&
@@ -22254,9 +22254,11 @@ function selectedOffsetPairNominal(starts: LexicalBoundaries, at: number, end: n
   const governor = last && sole(starts[last.span.end], s => s.synsem.cont.eventSyntax?.kind === "head");
   const noun = governor && sole(starts[governor.span.end], s => {
     const syntax = s.synsem.cont.eventSyntax;
-    return syntax?.kind === "nominal" && (s.span.end === end || s.span.end < end && !!reviewedEventCourseAt(starts, s.span.end, end)) &&
-      (!!syntax.nominal.event || syntax.nominal.kind === "qualified-meal" &&
-        syntax.nominal.argument?.role === AdviceArgumentRole.MealState && !!syntax.nominal.argument.coding);
+    if (syntax?.kind !== "nominal" || !syntax.nominal.event && !(syntax.nominal.kind === "qualified-meal" &&
+        syntax.nominal.argument?.role === AdviceArgumentRole.MealState && syntax.nominal.argument.coding)) return false;
+    if (s.span.end === end) return hasCadence;
+    const course = s.span.end < end && reviewedEventCourseAt(starts, s.span.end, end);
+    return !!course && (hasCadence || !!explicitScalarTreatmentCourse(course.synsem));
   });
   if (!first || !or || !last || !governor || !noun) return;
   const head = sharedMeasuredEventHeads(first, or, last, governor, combine);
@@ -22490,7 +22492,7 @@ function closedMeasuredDirectionalEvent(context: HpsgClauseContext, starts: Lexi
   const stop = terminal ? terminal.span.start : end;
   const at = cadence?.span.end ?? amount.span.end;
   const plan = orderedRightOperands(EVENT_CONSTITUENT_PHRASE_RULE, context, "port");
-  const selected = cadence && selectedOffsetPairNominal(starts, at, stop, plan.combine);
+  const selected = selectedOffsetPairNominal(starts, at, stop, !!cadence, plan.combine);
   const event = selected ?? postposedMeasuredEventOperand(starts, at, stop, plan.combine);
   if (!event) return;
   const receipt = event.synsem.cont.eventSelections?.[0];

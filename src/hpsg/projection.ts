@@ -18,7 +18,7 @@ import { eventChoiceBranch, eventChoiceGroup, type HpsgUtterance } from "./utter
 import type { CanonicalChoice } from "../canonical/course";
 import { scopeClockSchedule, unownedRelativeClock, unownedMeasuredClockBound, selectedReviewOnlyFollowUp, selectedUnresolvedEventTiming } from "./action-scope";
 import { selectedInstructionActions } from "./instruction-relations";
-import { selectedRelativePhaseInterval, singleDurationComplement } from "./duration-valence";
+import { explicitScalarTreatmentCourse, selectedRelativePhaseInterval, singleDurationComplement } from "./duration-valence";
 import { mergeSelectedActionReadings, selectedActionOccurrences,
   unannotatedCoordinatedArgument } from "./action-binding";
 import { closedLocalSiteQualifier } from "./operand-closure";
@@ -1208,11 +1208,11 @@ export function projectHpsgSignToState(
   const rowSchedule = schedule?.attachmentClass !== "procedure" || !!procedureOwner;
   // Keep an unresolved quantity, Clock, or actual preceding administration
   // available for review without publishing that schedule to execution or supply.
-  const provisional = (dose?.unresolvedAmount && dose.attachmentClass !== "procedure" ||
-      schedule?.unresolvedClock || schedule?.unresolvedCalendar || schedule?.unresolvedPhaseStart ||
-      singleDurationComplement(sign.synsem.valence.temporal, "relative-interval")?.timingReference === "actual-previous" ||
-      selectedUnresolvedEventTiming(sign, selectedActions)) &&
-    schedule && rowSchedule ? new ParserState(state.input, tokens) : undefined;
+  const openSchedule = dose?.unresolvedAmount && dose.attachmentClass !== "procedure" ||
+    schedule?.unresolvedClock || schedule?.unresolvedCalendar || schedule?.unresolvedPhaseStart ||
+    singleDurationComplement(sign.synsem.valence.temporal, "relative-interval")?.timingReference === "actual-previous";
+  const openEvent = !openSchedule && schedule && rowSchedule && selectedUnresolvedEventTiming(sign, selectedActions);
+  const provisional = (openSchedule || openEvent) && schedule && rowSchedule ? new ParserState(state.input, tokens) : undefined;
   if (schedule && provisional) {
     applySchedule(provisional, schedule, deps);
     state.primaryClause.provisionalSchedule = provisional.primaryClause.schedule;
@@ -1366,7 +1366,15 @@ export function projectHpsgSignToState(
   // original timing span with its selected evidence in the review text.
   if (provisional && schedule?.sourceRanges?.length) {
     const ranges: TextRange[] = [];
+    const course = openEvent && explicitScalarTreatmentCourse(sign.synsem);
+    // The unresolved Event has its own review instruction. A disjoint,
+    // explicitly governed course already survives as a typed provisional
+    // bound, with its own source evidence; it is not another instruction.
+    const retainedCourse = course && course.sourceRange.start >= openEvent.source.end &&
+      state.primaryClause.provisionalSchedule?.duration === schedule.duration &&
+      state.primaryClause.provisionalSchedule?.durationUnit === schedule.durationUnit ? course.sourceRange : undefined;
     for (const range of schedule.sourceRanges) {
+      if (retainedCourse && range.start === retainedCourse.start && range.end === retainedCourse.end) continue;
       if (schedule.unresolvedCalendar && schedule.unresolvedCalendar.start === range.start &&
           schedule.unresolvedCalendar.end === range.end) continue;
       // The earlier Clock remains in provisional evidence. Only the local
