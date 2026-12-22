@@ -16319,7 +16319,10 @@ function localProcedureDelay(member: HpsgUtteranceMember): boolean {
 
 function preparationStep(value: HpsgUtterance): boolean {
   const link = value.links[0];
-  if (!link || !(link.implicit || link.kind === "sequence" && link.phaseBoundary) ||
+  // An explicit Then linking a locally timed procedure may already
+  // be within the same phase. It still needs its local scope closed.
+  if (!link || !(link.implicit || link.kind === "sequence" &&
+      (link.phaseBoundary || !link.condition && frontedProcedureTime(value.members[1]))) ||
       value.members[0].synsem.head.schedule || value.members[1].choice ||
       !localPreparationStep(value.members[1]) && !localProcedureDelay(value.members[1])) return false;
   return !!preparationRecipients(value, recipientChoice(value));
@@ -16433,7 +16436,7 @@ function closeRoutineEventTransitions(
     if (step && index === 1) {
       const s = item.synsem, method = s.head.method!;
       if (frontedProcedureTime(item)) {
-        const timed = procedureActivityCadence(item, context);
+        const timed = s.head.schedule?.attachmentClass === "procedure" ? s : procedureActivityCadence(item, context);
         if (timed) {
           const local = scopedProcedureMember(item, timed, true, true);
           return changedMember(local, local.synsem, undefined, phase);
@@ -23408,6 +23411,15 @@ function sequencedProcedureOperand(sign: HpsgSign,
   if (selectedRelation ? closedMaterialProcedure(sign) :
       closedIndependentProcedure(sign) || closedLiteralInstructionOperand(sign) || guardedInstruction(sign)) return true;
   const s = sign.synsem, actions = s.valence.instructionActions, site = s.valence.site;
+  // A fronted Time and a selected Activity can both be arguments
+  // of a single procedure after Then. The Time stays with that step.
+  if (!selectedRelation && s.head.schedule && !s.head.dose && s.head.method?.headClass === "procedure" &&
+      site?.actionOwner && actions?.length === 1 && actions[0] === site.actionOwner &&
+      !actions[0].polarity && !actions[0].modality && actions[0].force === AdviceForce.Sequence &&
+      !s.cont.guard && !s.cont.condition && !s.valence.instructionCondition &&
+      s.cont.eventSelections?.some(e => e.owner === site.actionOwner && e.representation === "instruction" &&
+        e.timing?.schedule.activityTiming?.length) &&
+      closed(sign) && selectedDirectiveClosure(sign).closed && frontedProcedureTime(member(sign))) return true;
   if (s.head.dose || s.head.schedule || s.head.method?.headClass === "administration" ||
       s.cont.utterance || s.cont.condition || s.cont.guard || s.cont.clinicalAdjunct ||
       s.valence.prn || s.valence.instructionCondition || s.valence.instructionReferences?.length ||

@@ -11275,12 +11275,13 @@ function procedureArguments(context: HpsgClauseContext, starts: LexicalBoundarie
 function signedArguments(context: HpsgClauseContext, starts: LexicalBoundaries, stop: number,
   entrance?: HpsgSign, grammar?: HpsgGrammar<HpsgClauseContext>, localAlternativeCourses = false,
   procedureStepStart?: number) {
-  const spans: SignedArgumentSpan[] = [];
+  const spans: (SignedArgumentSpan & { leadingTime?: HpsgSign })[] = [];
+  let leadingTime: HpsgSign | undefined;
   let hasDuration: boolean | undefined, ownsEarlierCourse = false;
   for (let at = 0; at < stop;) {
     const readings = starts[at];
     const lexical = readings?.find(entry => entry.sign?.type === "event-complement-phrase")?.sign;
-    if (lexical && lexical.span.end <= stop) {
+    if (!leadingTime && lexical && lexical.span.end <= stop) {
       let event = lexical;
       const elapsed = grammar && selectedActivityDuration(starts, lexical);
       const verb = elapsed?.method;
@@ -11346,13 +11347,24 @@ function signedArguments(context: HpsgClauseContext, starts: LexicalBoundaries, 
           !sign.synsem.head.dose && !sign.synsem.head.schedule && !sign.synsem.valence.prn &&
           !sign.synsem.valence.instructionCondition && !sign.selectedScheduleDaughters?.length &&
           selectedDirectiveClosure(sign).closed);
-      spans.push({ start: at, end: span.end, owner, incoming, closed });
+      spans.push({ start: at, end: span.end, owner, incoming, closed, ...(leadingTime ? { leadingTime } : {}) });
+      leadingTime = undefined;
       at = span.end;
       continue;
     }
+    if (leadingTime) return;
     const link = readings?.find(entry => entry.sign?.type === "connector-sign")?.sign;
     if (!link || link.span.end > stop) return;
-    at = link.span.end;
+    // Only the actual overt sequence edge can introduce a preposed
+    // schedule here. Retain that daughter for its adjacent Method.
+    const edge = link.synsem.cont.instructionRelationMarkers?.[0];
+    if (procedureStepStart !== undefined && spans.length > 1 && edge?.kind === AdviceRelation.Then &&
+        !edge.implicit && link.synsem.cont.instructionRelationMarkers?.length === 1) {
+      leadingTime = sole(starts[link.span.end], s => s.type === "schedule-sign" && !!s.synsem.head.schedule &&
+        s.span.end > link.span.end && s.span.end < stop &&
+        !!starts[s.span.end]?.some(d => d.sign?.synsem.head.method?.procedureHead));
+    }
+    at = (leadingTime ?? link).span.end;
   }
   return spans;
 }
@@ -11698,8 +11710,9 @@ function selectedRecipientProduct(context: HpsgClauseContext, starts: LexicalBou
   const transferIndex = possibleStep && !disjunction ? spans.findIndex((local, i) => i > 0 && !!local.owner &&
     spans[i + 1]?.event && localActivity(starts, local.end)?.phrase === spans[i + 1].event) : -1;
   const firstStep = spans[transferIndex], governingActivity = spans[transferIndex + 1]?.event;
+  const front = firstStep?.leadingTime;
   const incoming = transferIndex > 1 ? sole(starts[spans[transferIndex - 1].end], sign =>
-    sign.type === "connector-sign" && sign.span.end === firstStep.start &&
+    sign.type === "connector-sign" && sign.span.end === (front?.span.start ?? firstStep.start) &&
     sign.synsem.cont.instructionRelationMarkers?.length === 1 &&
     sign.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then &&
     !sign.synsem.cont.instructionRelationMarkers[0].implicit) : entrance;
@@ -11725,15 +11738,15 @@ function selectedRecipientProduct(context: HpsgClauseContext, starts: LexicalBou
   const timedSupport = !run && last.end === (terminal?.span.start ?? context.limit) &&
     last.owner?.args[0]?.role === AdviceArgumentRole.Time &&
     !!starts[last.start]?.some(d => d.sign?.synsem.head.method?.supportVerb);
-  // A direct procedure between a preparation and additive recipients
-  // has no Activity. Its Site opens the local step only with independent
-  // timed support and at least two subsequent application heads.
-  const localIndex = possibleStep && !disjunction && transferIndex < 0 && timedSupport ?
-    spans.findIndex((span, i) => i > 0 && span.owner?.args.length === 1 &&
-      span.owner.args[0].role === AdviceArgumentRole.Site) : -1;
+  // A fronted procedure keeps its own Activity. Without an Activity,
+  // a direct Site may open the local step before additive recipients
+  // and independent timed support.
+  const localIndex = !timedSupport ? -1 : front ? transferIndex :
+    possibleStep && !disjunction && transferIndex < 0 ? spans.findIndex((span, i) =>
+      i > 0 && span.owner?.args.length === 1 && span.owner.args[0].role === AdviceArgumentRole.Site) : -1;
   const direct = localIndex > 0 && localIndex + 3 < spans.length &&
     !!starts[spans[localIndex].start]?.some(({ sign }) => sign?.synsem.head.method?.procedureHead);
-  if (!disjunction && !run && !bare && !step && !transfer && !direct) return;
+  if (front && !direct || !disjunction && !run && !bare && !step && !transfer && !direct) return;
   const timed = (!!entrance || bare || direct) && timedSupport;
   if (!bare && !timed && !context.clinicalCache.explicitConjunction &&
       !starts[entrance!.span.end]?.some(d => d.sign?.synsem.head.method?.procedureHead)) return;
@@ -11763,7 +11776,12 @@ function selectedRecipientProduct(context: HpsgClauseContext, starts: LexicalBou
           !owner.args.length || owner.args.some(arg =>
             arg.role !== AdviceArgumentRole.Material && arg.role !== AdviceArgumentRole.Substance)) return;
       const link = soleSequenceLink(starts[carried.span.end]) ?? sole(starts[carried.span.end], implicitCoordinationDelimiter);
-      const member = procedureInstruction(context, starts, part.start, owner, part.end);
+      // A material may be internal to the complete lexical Action or
+      // supplied by a separate event complement of the same governor.
+      const lexical = sole(starts[part.start], s => s.type === "instruction-sign" && s.span.end === part.end &&
+        s.synsem.valence.instructionActions?.length === 1 &&
+        selectedActionOrigin(s.synsem.valence.instructionActions[0]) === owner);
+      const member = lexical ?? procedureInstruction(context, starts, part.start, owner, part.end);
       if (!member || !link || link.span.end !== member.span.start || member.synsem.head.dose || member.synsem.head.method ||
           member.synsem.head.schedule || !selectedDirectiveClosure(member).closed) return;
       const marked = a(link, member), joined = marked && a(carried, marked);
@@ -11772,8 +11790,8 @@ function selectedRecipientProduct(context: HpsgClauseContext, starts: LexicalBou
           !joined.synsem.valence.instructionActions?.some(frame => selectedActionOrigin(frame) === owner)) return;
       carried = joined;
     }
-    edge = direct ? soleSequenceLink(starts[carried.span.end]) : incoming;
-    if (!edge && !direct || (edge ?? carried).span.end !== spans[procedureIndex].start ||
+    edge = direct && !front ? soleSequenceLink(starts[carried.span.end]) : incoming;
+    if (!edge && !direct || (edge ?? carried).span.end !== (front?.span.start ?? spans[procedureIndex].start) ||
         edge && carried.span.end !== edge.span.start) return;
     initial = carried;
     firstSite = procedureIndex;
@@ -11991,6 +12009,11 @@ function selectedRecipientProduct(context: HpsgClauseContext, starts: LexicalBou
         if (!member || !ownsActivity(member, event, owner)) return;
       }
     }
+    if (front && direct && !members.length) {
+      if (!event || !procedure || front.span.end !== member.span.start) return;
+      member = a(front, member);
+      if (!member || !ownsActivity(member, event, owner)) return;
+    }
     if (prefix && !joinFirst) {
       member = a(prefix, member);
       if (!member) return;
@@ -12165,7 +12188,9 @@ function selectedRecipientProduct(context: HpsgClauseContext, starts: LexicalBou
     if (root && closedRoot(root, context.limit) && !root.warnings?.length && value && !value.pending &&
         value.members.length === members.length + 2 && coordinatedPreparation(root) === 2 &&
         value.members[0].synsem.head.dose?.actionBinding?.argument === binding.argument &&
-        !value.members[1].synsem.head.dose && !value.members[1].synsem.head.schedule &&
+        !value.members[1].synsem.head.dose &&
+        (front ? value.members[1].synsem.head.schedule?.attachmentClass === "procedure" :
+          !value.members[1].synsem.head.schedule) &&
         value.members[1].synsem.valence.site?.actionOwner &&
         selectedActionOrigin(value.members[1].synsem.valence.site.actionOwner) === owners[0] &&
         equalStructuredValues(value.members[1].synsem.valence.site.range, members[0].synsem.valence.site?.range) &&
