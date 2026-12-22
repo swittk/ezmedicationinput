@@ -32,3 +32,26 @@ it.each(["hold the morning dose on Tuesday", "hold the noon dose on Sunday"])(
         .toEqual(["07T08:00", "07T22:00", "10T08:00", "10T22:00"]);
     }
   });
+
+it.each([
+  ["Wash your face.", "your face"],
+  ["ล้างมือ.", "มือ"]
+])("keeps the preparation Site and earlier signed weekday separate from the next medication: %s", (intro, site) => {
+  const source = intro + " " + first + ", hold the morning dose on Sunday, then take 3 mg daily.";
+  for (const dosage of views(source)) {
+    const stages = importCanonicalCourse(dosage).stages;
+    const initial = stages[0].administrations;
+    expect(stages).toHaveLength(2);
+    expect(initial.map(row => [row.schedule?.recurrence?.anchors, row.excludedWeekdays]))
+      .toEqual([[["MORN"], ["sun"]], [["HS"], undefined]]);
+    const procedure = initial[0].syntax?.instructionGraph?.actions[0];
+    expect(procedure).toMatchObject({ predicate: { lemma: "wash" }, args: [{ role: "site", text: site }] });
+    const next = stages[1].administrations[0];
+    expect(next.syntax?.instructionGraph?.actions?.length ?? 0).toBe(0);
+    expect(next.excludedWeekdays).toBeUndefined();
+    expect(calculateTotalUnits({ ...query, dosage: next, durationValue: 7, durationUnit: "d" }))
+      .toMatchObject({ totalUnits: 21, unit: "mg" });
+    expect(nextDueDoses(dosage, query).filter(x => x < "2027-01-11").map(x => x.slice(8, 16)))
+      .toEqual(["07T08:00", "07T22:00", "10T22:00"]);
+  }
+});
