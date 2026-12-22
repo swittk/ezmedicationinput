@@ -14952,6 +14952,29 @@ function extendSelectedScope(
     }
   }
   if (!scope.alternativeGroup && scope.from === scope.to && expanding) {
+    // A separately measured phase may refer to the earlier Times. A weekday
+    // warning already executed on its named share is not part of that Time.
+    const target = scope.synsem.cont.clinicalAdjunct?.conditionTarget;
+    if (from === scope.from && to === scope.to + 1 && targetFrame?.length === 1 &&
+        target?.when?.length === 1 && target.excludedWeekdays?.length && !target.members &&
+        !target.condition && !target.dose && !target.site && !target.quantifier &&
+        !target.allocationUnresolved && !target.hasUnconsumedSource && !target.durationBounded) {
+      const prior = members[from], next = members[to], a = prior.synsem.head.dose?.actionBinding;
+      const b = next.synsem.head.dose?.actionBinding, after = next.synsem.head.schedule;
+      const relation = links.find(link => link.from === from && link.to === to);
+      const sibling = members[from - 1];
+      if (prior.allowance?.sameAdministration && sibling?.allowance?.groupId === prior.allowance.groupId &&
+          sibling.phase === prior.phase && !sibling.choice && a && sibling.synsem.head.dose?.actionBinding?.argument === a.argument &&
+          !eventCalendarTargetMatches(target, sibling, false, adjunct.synsem) && b && a.argument !== b.argument && !b.preparation &&
+          next.phase === prior.phase + 1 && !prior.choice && !next.choice &&
+          !next.synsem.valence.prn && !next.synsem.cont.guard && !next.synsem.cont.clinicalAdjunct?.conditionTarget &&
+          next.synsem.valence.instructionActions?.length === 1 && selectedActionOrigin(b.frame) !== selectedActionOrigin(a.frame) &&
+          selectedActionOrigin(next.synsem.valence.instructionActions[0]) === selectedActionOrigin(b.frame) &&
+          prior.synsem.head.schedule?.duration && after?.timingReference === "previous" && after.duration &&
+          relation?.kind === "sequence" && relation.phaseBoundary && !relation.implicit && !relation.condition &&
+          scope.sourceRange.end <= relation.sourceRange.start && relation.sourceRange.end <= b.frame.span.start &&
+          eventCalendarTargetMatches(target, prior, false, adjunct.synsem) && executesSelectedCalendar(prior, targetFrame[0], target)) return scope;
+    }
     // A marked warning can have gained a coordinated predicate on the
     // selected recipient after its initial attachment. Its original daughter
     // cannot carry just one half of shared negation to another recipient.

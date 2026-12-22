@@ -5352,6 +5352,57 @@ function offerMixedPositionRestriction(context: HpsgClauseContext, starts: Lexic
   }
 }
 
+/** A new measured Action can refer to both earlier positions without
+ * borrowing the earlier weekday exception. The explicit phase marker,
+ * new Amount, prior-Time daughter and new Course supply separate ports. */
+function offerMixedPositionContinuation(context: HpsgClauseContext, starts: LexicalBoundaries,
+  offer: (sign: HpsgSign) => void) {
+  if (!context.clinicalCache.previousTimingDaughter) return;
+  const terminal = sole(starts[context.limit - 1], s => s.span.end === context.limit && terminalDelimiter(s));
+  const end = terminal?.span.start ?? context.limit;
+  for (let stop = 1; stop < end; stop++) {
+    const link = alignedSequenceLink(starts, stop);
+    if (!link || link.synsem.cont.instructionRelationMarkers![0].implicit) continue;
+    const actor = independentSuccessor(starts, link), dose = actor && selectedMeasure(starts, link, actor);
+    if (!dose) continue;
+    const ref = sole(starts[dose.span.end], s => s.type === "schedule-sign" &&
+      s.synsem.head.schedule?.timingReference === "previous" && s.span.end < end);
+    const duration = ref && sole(starts[ref.span.end], s => s.type === "schedule-sign" &&
+      s.span.end === end && !!s.synsem.head.schedule?.duration && s.synsem.valence.temporal?.durations?.length === 1);
+    if (!duration || !ref) continue;
+    const referenced = measuredTimeAdjunct(context, starts, link.span.end, ref.span.end);
+    const next = referenced && registeredNativeDaughter(UNIFY_ADJACENT, context, referenced.member, duration);
+    const schedule = next?.synsem.head.schedule, binding = next?.synsem.head.dose?.actionBinding;
+    if (!next || !schedule?.duration || !binding || binding.argument !== dose.synsem.head.dose?.actionBinding?.argument ||
+        schedule.timingReference !== "previous" || schedule.duration !== duration.synsem.head.schedule?.duration ||
+        schedule.durationUnit !== duration.synsem.head.schedule?.durationUnit || next.consumedTokenIndices.length !== end - link.span.end) continue;
+    const pending = registeredNativeDaughter(UTTERANCE_RULE, context, link, next);
+    if (!pending) continue;
+    offerMixedPositionRestriction({ ...context, limit: stop }, starts, prior => {
+      const before = prior.synsem.cont.utterance!;
+      if (before.members.some(m => !m.synsem.head.schedule?.duration)) return;
+      const joined = registeredNativeDaughter(UTTERANCE_RULE, context, prior, pending);
+      const root = joined && terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, joined, terminal) : joined;
+      const program = root?.synsem.cont.utterance, last = program?.members[2]?.synsem;
+      const relation = program?.links[1], timing = last?.head.schedule;
+      if (!root || !program || program.pending || root.warnings?.length || root.consumedTokenIndices.length !== context.limit ||
+          program.members.length !== 3 || program.links.length !== 2 || !relation?.phaseBoundary || relation.kind !== "sequence" ||
+          relation.implicit || relation.from !== 1 || relation.to !== 2 ||
+          !equalStructuredValues(relation.sourceRange, link.synsem.cont.instructionRelationMarkers![0].sourceRange) ||
+          !equalSynsemMeaning(before.members[0].synsem, program.members[0].synsem) ||
+          !equalSynsemMeaning(before.members[1].synsem, program.members[1].synsem) ||
+          !last || last.head.dose?.actionBinding?.argument !== binding.argument ||
+          last.cont.clinicalAdjunct?.conditionTarget || last.cont.clinicalAdjunct?.excludedWeekdays?.length ||
+          last.valence.instructionActions?.length !== 1 || selectedActionOrigin(last.valence.instructionActions[0]) !== selectedActionOrigin(binding.frame) ||
+          !timing || timing.timingReference || timing.duration !== schedule.duration || timing.durationUnit !== schedule.durationUnit ||
+          timing.when?.length !== 1 || timing.timeOfDay?.length !== 1 ||
+          !before.members.some(m => equalStructuredValues(m.synsem.head.schedule?.when, timing.when)) ||
+          !before.members.some(m => equalStructuredValues(m.synsem.head.schedule?.timeOfDay, timing.timeOfDay))) return;
+      offer(root);
+    });
+  }
+}
+
 /** A finite procedure must discharge its own Site, cadence and Need
  * before its authored sentence boundary can join a medication. */
 function closedProcedureNeed(context: HpsgClauseContext, starts: LexicalBoundaries, end: number) {
@@ -22697,6 +22748,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (warnings) return warnings;
       offerRestrictedPhase(context, starts, offer);
       offerMixedPositionRestriction(context, starts, offer);
+      offerMixedPositionContinuation(context, starts, offer);
       const independentRestriction = independentWeekdayRestriction(context, starts);
       if (independentRestriction) return independentRestriction;
       const mixedDirective = closedMixedDirectiveSequence(context, starts);
