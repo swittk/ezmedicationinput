@@ -4,7 +4,7 @@ import { evidenceLength } from "./evidence-history";
 import { foldPhaseRow, SourceCursor, nativeSourceMeaning } from "./source-history";
 import { fillLateralSite, retainsScheduleContribution } from "./unification";
 import type { IndependentActionSource, NativeProcedureSequenceSource, NativeUnificationSource } from "./unification";
-import { directCourseResultRange, indicationSelectsConsequent, withholdingBounds } from "./guarded-directive-domains";
+import { completeExplicitProhibition, directCourseResultRange, indicationSelectsConsequent, withholdingBounds } from "./guarded-directive-domains";
 import { coordinatedClockHead, preparedMaterialUse } from "./action-scope";
 import { coordinatedTime, selectedEventPart, sole, terminalInstruction } from "./procedure-sequence-domains";
 import { displacedTime } from "./calendar-position-domains";
@@ -3987,6 +3987,56 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     return first && last && link;
   }
 
+  /** The original adjacent choice already owns both sites, amounts and
+   * independent Activities. Offer its original outer operator so a trailing
+   * Course or an unpositioned warning need not reopen either local Action. */
+  function closeMeasuredActivityChoice(left: HpsgSign, right: HpsgSign, marker: HpsgSign,
+    utterance: HpsgPhraseRule<HpsgClauseContext>) {
+    if (!lexical || begin || intro || mixed || competing || relation !== "alternative" || members.length !== 2 ||
+        end >= limit || !members.every(m => m.owner && selectedActivityTiming(m) && !m.prn)) return;
+    const a = left.synsem, b = right.synsem;
+    if (!a.valence.site?.range || !b.valence.site?.range || !a.head.dose?.actionBinding || !b.head.dose?.actionBinding ||
+        a.head.dose.actionBinding.argument === b.head.dose.actionBinding.argument ||
+        !a.head.schedule?.activityTiming || !b.head.schedule?.activityTiming ||
+        a.head.schedule.duration !== undefined || b.head.schedule.duration !== undefined) return;
+    const at = sole(starts[end], s => s.type === "procedure-duration-sign" && !!s.synsem.valence.nominalArgument);
+    const course = at && closedCourseDurationAt(context, starts, end,
+      final.time?.synsem.cont.eventSelections?.[0], at.synsem.valence.nominalArgument);
+    const warning = !course && sole(starts[end], s => {
+      const actions = s.synsem.valence.instructionActions;
+      return completeExplicitProhibition(s) !== undefined && actions?.length === 1 && !actions[0].args.length &&
+        !s.synsem.head.dose && !s.synsem.head.schedule && !s.synsem.cont.clinicalAdjunct;
+    });
+    const modifier = course || warning;
+    if (!modifier || !atClauseEnd(starts, modifier.span.end, limit)) return;
+    const pending = registeredNativeDaughter(utterance, context, marker, right);
+    const original = pending && registeredNativeDaughter(utterance, context, left, pending);
+    const base = original?.synsem.cont.utterance;
+    if (!original || !base || base.pending || base.members.length !== 2 || base.links.length !== 1 ||
+        base.links[0].kind !== "alternative") return;
+    const joined = registeredNativeDaughter(utterance, context, original, modifier);
+    const row = joined?.synsem.cont.utterance;
+    const expected = warning && warning.synsem.valence.instructionActions?.[0];
+    if (!joined || !row || row.pending || row.members.length !== 2 || row.links.length !== 1 ||
+        !equalStructuredValues(row.links[0], base.links[0]) ||
+        !row.members.every(({ synsem: value, choice }, i) => {
+          const before = i ? b : a;
+          return !!choice && equalStructuredValues(choice, base.members[i].choice) &&
+            value.head.dose?.actionBinding?.argument === before.head.dose!.actionBinding!.argument &&
+            equalStructuredValues(value.valence.site, before.valence.site) &&
+            equalStructuredValues(value.head.schedule?.activityTiming, before.head.schedule?.activityTiming) &&
+            equalStructuredValues(value.cont.eventSelections, before.cont.eventSelections) &&
+            !value.cont.clinicalAdjunct && !value.valence.prn &&
+            (course ? realizes(context, course.synsem, value, members[i].owner, true, true) :
+              !!expected && value.valence.instructionActions?.length === 2 &&
+              value.valence.instructionActions[1] === expected);
+        })) return;
+    const terminal = joined.span.end < limit && sole(starts[joined.span.end], terminalDelimiter);
+    const full = terminal ? registeredNativeDaughter(utterance, context, joined, terminal) : joined;
+    if (full?.span.end === limit && full.consumedTokenIndices.length === limit && !full.warnings?.length)
+      return full;
+  }
+
   function ownsAdvisoryProjection(result: HpsgSign, body: HpsgSign, modifier: HpsgSign): boolean {
     if (!retainedAdviceOnly(modifier)) return false;
     const compiled = result.synsem.cont.utterance, prior = body.synsem.cont.utterance;
@@ -5041,6 +5091,8 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
         }
         commands?.push(local);
         if (root && members[i].end === end && end < limit && !lexical?.fronted) {
+          const closedChoice = member.marker && closeMeasuredActivityChoice(root, local, member.marker, utterance);
+          if (closedChoice && this.owns(closedChoice)) return closedChoice;
           const readings = commands && member.marker && independentWarnings(unify, utterance, commands, root, member.marker);
           // Without a complete local reading retain both attachment
           // orders: the final member or the complete prefix can select

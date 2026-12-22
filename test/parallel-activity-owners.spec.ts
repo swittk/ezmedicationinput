@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import {
-  formatCanonicalCourse, getInstructionActionLocaleAdapter, importCanonicalCourse, parseSig,
+  calculateTotalUnits, formatCanonicalCourse, getInstructionActionLocaleAdapter, importCanonicalCourse,
+  nextDueDosesDetailed, parseSig,
   registerInstructionActionLocaleAdapter,
   toFhirR5Dosages
 } from "../src";
@@ -11,7 +12,8 @@ function timedApplications(source: string, locale: "en" | "th", sites: string[],
   expect(p.meta.canonical.course?.instruction).toBe(source);
   for (const input of [p.meta.canonical.course, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course),
     toFhirR5Dosages(p.fhirNext)]) {
-    const { stages } = importCanonicalCourse(JSON.parse(JSON.stringify(input)));
+    const fresh = JSON.parse(JSON.stringify(input));
+    const { stages } = importCanonicalCourse(fresh);
     expect(stages).toHaveLength(1);
     const members = stages[0].administrations;
     expect(members.map(m => [m.target?.text, m.amounts?.[0]?.quantity?.value,
@@ -22,6 +24,12 @@ function timedApplications(source: string, locale: "en" | "th", sites: string[],
     expect(members[0].choice?.groupId).toBeTruthy();
     expect(members[0].choice?.groupId).toBe(members[1].choice?.groupId);
     expect(members[0].choice?.branchId).not.toBe(members[1].choice?.branchId);
+    // Recovering the second Site must not make both alternative rows executable.
+    const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 3 };
+    const unresolved = expect.objectContaining({ code: "alternative-choice-required" });
+    expect(() => nextDueDosesDetailed(fresh, query)).toThrowError(unresolved);
+    expect(() => calculateTotalUnits({ dosage: fresh, ...query, durationValue: 7, durationUnit: "d" }))
+      .toThrowError(unresolved);
   }
 }
 
