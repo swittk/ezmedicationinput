@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import {
   calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses, nextDueDosesDetailed,
-  parseSig, projectCanonicalCourse, type CanonicalCourse
+  parseSig, projectCanonicalCourse, toFhirR5Dosages, type CanonicalCourse
 } from "../src";
 
 const options = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
@@ -47,6 +47,28 @@ it("retains both a finite pause and a dialysis opening when a sibling has its ow
       ]) expect(read).toThrow(/RelativeTime: requires a treatment-start offset/);
       expect(input).toStrictEqual(saved);
     }
+  }
+});
+
+it("keeps an explicitly dated alternative distinct from the selected dialysis boundary", () => {
+  const parsed = parseSig(prefix + "dialysis or take 3 tablets on 10 January 2027 at 07:00");
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  const r6 = fresh(parsed.fhirNext);
+  for (const input of [parsed.meta.canonical.course!, fresh(parsed.meta.canonical.course!),
+    fresh(parsed.fhir), r6, fresh(toFhirR5Dosages(r6))]) {
+    const step = importCanonicalCourse(input).stages[1];
+    const [local, separate] = step.administrations;
+    expect(step.administrations).toHaveLength(2);
+    expect(local.amounts?.[0].quantity?.value).toBe(2);
+    expect(local.phaseStart).toMatchObject({ anchor: "coded-event", description: "starting at dialysis" });
+    expect(local).toMatchObject({ onsetReference: "previous-phase-end", onsetDays: 2 });
+    expect(separate.amounts?.[0].quantity?.value).toBe(3);
+    expect(separate.schedule?.explicitEvents).toEqual(["2027-01-10"]);
+    expect(separate.phaseStart).toBeUndefined();
+    expect(separate.onsetDays).toBeUndefined();
+    expect(() => nextDueDoses(input, options)).toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
+    expect(() => calculateTotalUnits({ ...options, dosage: input }))
+      .toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
   }
 });
 

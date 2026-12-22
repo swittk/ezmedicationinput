@@ -1764,7 +1764,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly courseResult?: TextRange;
   readonly pendingSignedResult?: TextRange;
   readonly pendingCourseResult?: TextRange;
-  readonly directCourseResult?: true | "selected";
+  readonly directCourseResult?: true | "selected" | "pending-start" | "marked-start";
   readonly directiveScope?: DirectiveScope;
   readonly signedNegative?: true;
   /** Intrinsic Hold owns a named measured target without syntactic negation. */
@@ -4552,7 +4552,8 @@ function courseResultConstraint(sign: HpsgSign): ScalarUnificationConstraint | u
     if (owned === undefined) return;
     const selected = valence.instructions?.[0].frames?.[0]?.args[0].span;
     return retainCourseResult(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
-      cont.clauseKind, 0, owned, false, sign.tokens.length, false), selected ?? range, selected ? "selected" : true);
+      cont.clauseKind, 0, owned, false, sign.tokens.length, false), selected ?? range,
+      selected ? "selected" : cont.clinicalAdjunct?.courseStart && !cont.clinicalAdjunct.courseEnd ? "pending-start" : true);
   }
   if (evidenceAt(sign, 0)?.rule !== "hpsg.lex.action.resultComplement") return;
   const owned = scalarSourceOwned(sign), actions = valence.instructionActions;
@@ -4571,8 +4572,10 @@ function courseResultConstraint(sign: HpsgSign): ScalarUnificationConstraint | u
 }
 
 function retainCourseResult<T extends ScalarUnificationConstraint | GuardedScalarConstraint>(source: T,
-  range: TextRange, direct?: true | "selected"): T {
-  const key = source.key + (direct === "selected" ? "|selected-course-result:" : direct ? "|direct-course-result:" : "|course-result:") + range.start + ":" + range.end;
+  range: TextRange, direct?: ScalarUnificationConstraint["directCourseResult"]): T {
+  const port = direct === "pending-start" ? "|pending-course-start:" : direct === "marked-start" ? "|marked-course-start:" :
+    direct === "selected" ? "|selected-course-result:" : direct ? "|direct-course-result:" : "|course-result:";
+  const key = source.key + port + range.start + ":" + range.end;
   return { ...source, courseResult: range, directCourseResult: direct, key, countFreeKey: key };
 }
 
@@ -8675,6 +8678,11 @@ export function composeScalarScopeConstraint(
       return standaloneWarning ? withTerminalStandaloneWarning(bound, standaloneWarning) : bound;
     }
   }
+  // An outward marker does not give an unbound CourseStart an owner
+  // on its far side. If the right is a true independent member, its
+  // marked form cannot consume this still-pending local CourseStart.
+  if (left.directCourseResult === "pending-start" && left.members === 0 && right.members &&
+      (left.type === "head-marker-phrase" || right.scopeCoordination === "leading")) return;
   const direct = right.directCourseResult;
   if (direct && (left.courseResult || !right.courseResult || left.members !== 1 ||
       !(left.traits & SIGN_TRAIT_BITS.dose) || !left.scopeOwner || left.preparationBinding || left.signedNegative ||
@@ -8702,7 +8710,17 @@ export function composeScalarScopeConstraint(
       return localProcedureRecipient(result, !left.bareModalAdvice);
   }
   if (result && direct && right.courseResult)
-    return retainCourseResult(result, right.courseResult, true);
+    // A complete owner can bind the marked adjunct locally. Its
+    // already-consumed outward marker is not an Utterance receiver;
+    // the original unmarked owner can still take the separate tail.
+    return retainCourseResult(result, right.courseResult,
+      direct === "pending-start" && right.type === "head-marker-phrase" ? "marked-start" : true);
+  // A trailing coordinator can form an original head-marker while this
+  // CourseStart still owes its measured owner. Preserve its exact range;
+  // the marker has not discharged the pending original argument.
+  if (result?.type === "head-marker-phrase" && left.directCourseResult === "pending-start" &&
+      !left.members && left.courseResult && right.type === "connector-sign" && right.siteCoordinator)
+    return retainCourseResult(result, left.courseResult, "pending-start");
   return result && right.courseResult && left.kind === "scalar-unification" &&
     left.type === "connector-sign" && !left.members && result.type === "head-marker-phrase"
     ? retainCourseResult(result, right.courseResult) : result;

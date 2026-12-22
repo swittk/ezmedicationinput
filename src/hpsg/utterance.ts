@@ -29375,6 +29375,15 @@ function awaitingBriefRetentionRecipient(active: HpsgActiveConstraint): boolean 
     source.briefPhysicalRetention === true;
 }
 
+/** A CourseStart can carry a marker inside scalar unification, either
+ * before or after binding its measured owner. That compound cannot also
+ * supply the exterior Utterance link; the separately marked tail can. */
+function hasOnlyLocalMarkedCourseStart(active: HpsgActiveConstraint): boolean {
+  const source = active as ScalarUnificationConstraint;
+  return source.kind === "scalar-unification" && (source.directCourseResult === "marked-start" ||
+    source.type === "head-marker-phrase" && source.directCourseResult === "pending-start" && source.members === 0);
+}
+
 function scalarProcedureSource(active: HpsgActiveConstraint | undefined): ScalarUnificationConstraint | GuardedScalarConstraint | undefined {
   const source = active as ScalarUnificationConstraint | GuardedScalarConstraint | undefined;
   if (source && (source.kind === "scalar-unification" || source.kind === "guarded-scalar") &&
@@ -35532,7 +35541,7 @@ export function utteranceCurrentQuery(
           query.source.key === active.key && query.receiving?.kind === "scalar-administration")
         return projectScalarReceiving(context, query.source, query.receiving, start);
       if (producer === independentActions && (awaitingSignedCoordinator(active) || awaitingMeasureOwner(active) ||
-          awaitingBriefRetentionRecipient(active))) return undefined;
+          awaitingBriefRetentionRecipient(active) || hasOnlyLocalMarkedCourseStart(active))) return undefined;
 
       if (producer === independentActions && query.stage === "measured-site-obligation" &&
           currentMeasuredSite(active)?.key === query.key)
@@ -36441,7 +36450,7 @@ export function utterancePhraseRule(
     },
     project(context, producer, active, start, end, inputs?: HpsgDaughterProjectionInputs) {
       if (producer === independentActions && (awaitingSignedCoordinator(active) || awaitingMeasureOwner(active) ||
-          awaitingBriefRetentionRecipient(active))) return undefined;
+          awaitingBriefRetentionRecipient(active) || hasOnlyLocalMarkedCourseStart(active))) return undefined;
       const scalar = active as ScalarUnificationConstraint | GuardedScalarConstraint;
       if (producer === independentActions && scalar.kind === "scalar-unification" &&
           scalar.sequencedDirective === "trailing" && scalar.locatedMeasuredMedium)
