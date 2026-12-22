@@ -9641,6 +9641,16 @@ function heldCourseBound(context: HpsgClauseContext, starts: LexicalBoundaries, 
   };
 }
 
+/** The registered slot establishes the same daughter for either signed or
+ * unsigned owners. Neither caller reselects its Time from the whole span. */
+function nominatedScheduleOperand(starts: LexicalBoundaries, slot: ScheduleSlot,
+  qualifies: (sign: HpsgSign) => boolean): HpsgSign | undefined {
+  return sole(starts[slot.span.start], sign => sign.span.end === slot.span.end &&
+    !sign.warnings?.length && sign.tokens[0].sourceStart === slot.sourceRange.start &&
+    sign.tokens[sign.tokens.length - 1].sourceEnd === slot.sourceRange.end &&
+    equalStructuredValues(sign.consumedTokenIndices, slot.tokenIndices) && qualifies(sign));
+}
+
 /** An interior schedule is nominated by the lexical Action. Its Amount
  * and the later measured argument are both incident to that Action.
  * Close the actual selected slots before exposing either endpoint to
@@ -9656,10 +9666,7 @@ function dischargeNominatedSchedules(context: HpsgClauseContext, starts: Lexical
   let local = source;
   const vehicle = selectedPreparationVehicle(action, binding.argument.span.end);
   for (const slot of open) {
-    const complement = sole(starts[slot.span.start], s => s.span.end === slot.span.end &&
-      selectedScheduleOperand(s) && !s.warnings?.length && s.tokens[0].sourceStart === slot.sourceRange.start &&
-      s.tokens[s.tokens.length - 1].sourceEnd === slot.sourceRange.end &&
-      equalStructuredValues(s.consumedTokenIndices, slot.tokenIndices));
+    const complement = nominatedScheduleOperand(starts, slot, selectedScheduleOperand);
     if (!complement || binding.argument.span.end > slot.sourceRange.start ||
         !(vehicle && vehicle[0].span!.start >= slot.sourceRange.end ||
           action.args.some(arg => arg.span && arg.span.start >= slot.sourceRange.end && arg.span.end === action.span.end &&
@@ -26557,6 +26564,57 @@ function witnessedUnmarkedSignedContinuation(
   if (ownsSignedMembers(actions, edges, { members, separators, polarity: AdvicePolarity.Negate })) return selected;
 }
 
+/** Finish the original selected cadence inside a negative Action before the
+ * outer receiver sees a separate administration at either boundary. */
+function completedSignedInteriorSchedule(context: HpsgClauseContext, starts: LexicalBoundaries,
+  source: HpsgSign): HpsgSign | undefined {
+  const slots = availableSchedules(source);
+  const slot = slots?.length === 1 && slots[0];
+  const frame = source.synsem.valence.instructionActions?.[0];
+  if (!slot || frame?.polarity !== AdvicePolarity.Negate ||
+      frame.modality || source.synsem.valence.instructionActions?.length !== 1) return;
+  const cadence = nominatedScheduleOperand(starts, slot, sign => signedLocalCadenceSource(context, sign));
+  const local = cadence && registeredNativeDaughter(SELECTED_SCHEDULE_DAUGHTER_RULE, context, source, cadence);
+  if (local && completeExplicitProhibition(local) !== undefined &&
+      selectedActionDescendsFrom(local.synsem.valence.instructionActions![0], frame)) return local;
+}
+
+/** The original signed preparation owns its medium and cadence before it
+ * selects a weekday. A later amount-free directive is not a dosing head. */
+function signedInteriorWeekday(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number) {
+  let seen: HpsgSign | undefined;
+  for (const { sign } of starts[start] ?? []) {
+    if (!sign || sign.span.end >= end || !sign.selectedScheduleDaughters?.length) continue;
+    const owner = sign.synsem.valence.instructionActions?.[0];
+    if (owner?.predicate.semanticClass !== "prepare") continue;
+    const medium = owner.args.find(argument =>
+      (argument.role === AdviceArgumentRole.Material || argument.role === AdviceArgumentRole.Substance) &&
+      argument.span?.end === sign.tokens[sign.tokens.length - 1].sourceEnd);
+    if (!medium) continue;
+    const local = completedSignedInteriorSchedule(context, starts, sign);
+    if (!local) continue;
+    const frame = local.synsem.valence.instructionActions![0];
+    const conflict = localScheduleDaughters(context, starts, local.span.end, end, weekday => {
+      const timing = weekday.synsem.head.schedule;
+      const source = timing?.sourceRanges?.length === 1 && timing.sourceRanges[0];
+      if (weekday.span.end !== end || timing?.dayOfWeek?.length !== 1 || !source ||
+          timing.frequency !== undefined || timing.duration !== undefined || timing.count !== undefined ||
+          timing.timeOfDay?.length || timing.when?.length || timing.boundsStart || timing.boundsEnd) return false;
+      const result = registeredNativeDaughter(UNIFY_ADJACENT, context, local, weekday);
+      const action = result?.synsem.valence.instructionActions?.[0];
+      if (!result || !action || completeExplicitProhibition(result) === undefined ||
+          !selectedActionDescendsFrom(action, frame) || action.args.indexOf(medium) < 0 ||
+          !action.args.some(arg => arg.role === AdviceArgumentRole.Time &&
+            arg.span?.start === source.start && arg.span.end === source.end)) return false;
+      if (seen && seen !== result && !equalSynsemMeaning(seen.synsem, result.synsem)) return true;
+      seen ??= result;
+      return false;
+    });
+    if (conflict) return;
+  }
+  return seen;
+}
+
 /** Observe the actual registered Action/coordinator incidence at this
  * independent boundary. It proposes local demand, not an interpretation:
  * original packed Work must return every signed owner, Amount and link. */
@@ -26633,6 +26691,13 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
     return { members: [owner], separators, polarity: AdvicePolarity.Negate, owners: new Set([owner]), links,
       closed: lexical, timing: localCadence ? "cadence" : "unpositioned", tail: undefined } as const;
   }
+  const weekday = !pointHead && !guard
+    ? signedInteriorWeekday(context, starts, start, end) : undefined;
+  if (weekday) {
+    const owner = selectedActionOrigin(weekday.synsem.valence.instructionActions![0]);
+    return { members: [owner], separators, polarity: AdvicePolarity.Negate, owners: new Set([owner]), links,
+      closed: weekday, timing: "cadence", tail: undefined } as const;
+  }
   const first = pointHead?.start ?? start;
   let at = first;
   let completeHead: HpsgSign | undefined;
@@ -26662,13 +26727,8 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
         // in for the one original closed head before the authored OR.
         for (const { sign: leaf } of starts[first] ?? []) {
           if (!leaf || leaf.span.end >= end || !sole(starts[leaf.span.end], authoredSignedCadenceMarker)) continue;
-          let head: HpsgSign | undefined = leaf;
-          if (leaf.consumedTokenIndices.length !== leaf.span.end - first) {
-            const slot = leaf.selectedScheduleDaughters?.length === 1 && leaf.selectedScheduleDaughters[0];
-            const cadence = slot && sole(starts[slot.span.start], sign => sign.span.end === slot.span.end &&
-              signedLocalCadenceSource(context, sign) && equalStructuredValues(sign.consumedTokenIndices, slot.tokenIndices));
-            head = cadence ? registeredNativeDaughter(SELECTED_SCHEDULE_DAUGHTER_RULE, context, leaf, cadence) : undefined;
-          }
+          const head = leaf.consumedTokenIndices.length === leaf.span.end - first
+            ? leaf : completedSignedInteriorSchedule(context, starts, leaf);
           if (!head || head.consumedTokenIndices.length !== head.span.end - first ||
               completeExplicitProhibition(head) === undefined) continue;
           if (completeHead && completeHead !== head) return;
@@ -31281,6 +31341,11 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         sign.span.end === context.limit && isSentenceBoundaryChar(context.state.input, sign.tokens[0].sourceStart));
       const warnings = groundedStandaloneWithholdingCalendars(context, starts, last);
       if (warnings) return warnings;
+      const signedWeekday = signedInteriorWeekday(context, starts, 0, last?.span.start ?? context.limit);
+      if (signedWeekday) {
+        const complete = last ? registeredNativeDaughter(UTTERANCE_RULE, context, signedWeekday, last) : signedWeekday;
+        if (complete) return complete;
+      }
       const signed = witnessedUnmarkedSignedContinuation(context, starts, 0, last?.span.start ?? context.limit);
       if (signed) {
         const complete = last ? registeredNativeDaughter(UTTERANCE_RULE, context, signed, last) : signed;
