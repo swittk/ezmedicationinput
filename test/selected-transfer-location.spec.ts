@@ -52,14 +52,32 @@ it("preserves an explicit coded Theme on the same span as an Amount", () => {
 });
 
 it("preserves an explicit recipient sharing the destination spelling and the original request", () => {
-  const starts: number[] = [];
   const source = "Pour 3 mL into a cup; apply to a cup";
+  const recipient = source.lastIndexOf("cup");
+  const system = "urn:clinic:sites";
+  const requests: { input: string; start: number | undefined; end: number | undefined }[] = [];
   const result = parseSig(source, { siteCodeResolvers: request => {
-    starts.push(request.range!.start);
-    return undefined;
+    const { start, end } = request.range ?? {};
+    requests.push({ input: request.inputText, start, end });
+    return { text: "cup", coding: { system, code: start === recipient ? "recipient-cup" : "destination-cup" } };
   } });
-  expect(starts).toEqual([source.indexOf("cup")]);
-  expect(result.fhir[0].site?.text).toBe("cup");
+  expect(requests).toContainEqual({ input: source, start: recipient, end: recipient + 3 });
+  const r6 = structuredClone(result.fhirNext);
+  for (const view of [result.meta.canonical.course!, result.fhir, r6, toFhirR5Dosages(r6)]) {
+    const members = importCanonicalCourse(structuredClone(view)).stages.flatMap(stage => stage.administrations);
+    const [receiver] = members.filter(member => member.target?.coding?.some(coding => coding.code === "recipient-cup"));
+    expect(receiver?.target).toMatchObject({ text: "cup", coding: [{ system, code: "recipient-cup" }] });
+    expect(receiver?.amounts?.[0].quantity).toMatchObject({ value: 3, unit: "mL" });
+    expect(receiver?.schedule).toBeUndefined();
+    const frames = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
+    const destination = frames.find(action => action.predicate.lemma === "pour")?.args
+      .find(argument => argument.role === AdviceArgumentRole.Destination);
+    const site = frames.find(action => action.predicate.lemma === "apply")?.args
+      .find(argument => argument.role === AdviceArgumentRole.Site);
+    expect(destination?.span?.start).toBe(source.indexOf("a cup"));
+    expect(site?.span?.start).toBe(source.lastIndexOf("a cup"));
+    expect(destination?.coding?.code).not.toBe("recipient-cup");
+  }
 });
 
 it("keeps provisional lookups in source order and propagates resolver errors", async () => {
