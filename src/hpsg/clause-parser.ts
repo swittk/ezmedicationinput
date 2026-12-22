@@ -16441,7 +16441,8 @@ function closedFrontedTime(context: HpsgClauseContext, starts: LexicalBoundaries
 /** Complete only original closed schedule daughters following this same
  * local native program. Ambiguous local continuations stay in the chart. */
 function completeLocalSchedule(context: HpsgClauseContext, starts: LexicalBoundaries,
-  initial: HpsgSign, end: number, keepRegimenAdjuncts = false, beforeLink?: (at: number) => boolean): HpsgSign | undefined {
+  initial: HpsgSign, end: number, keepRegimenAdjuncts = false, beforeLink?: (at: number) => boolean,
+  closedEventGroup = false): HpsgSign | undefined {
   let current = initial;
   const members = initial.synsem.cont.utterance?.members.length;
   while (current.span.end < end && !beforeLink?.(current.span.end)) {
@@ -16458,7 +16459,20 @@ function completeLocalSchedule(context: HpsgClauseContext, starts: LexicalBounda
       if (!selected || selected.score < value.score) selected = value;
       return false;
     };
-    localScheduleDaughters(context, starts, current.span.end, end, visit);
+    // Finish an overt group through the original Event productions
+    // before offering it to its measured Method as one argument.
+    let group: HpsgSign | undefined;
+    if (closedEventGroup) for (const { sign } of starts[current.span.end] ?? []) {
+      if (!sign || (sign.type === "event-complement-phrase" ? !sign.synsem.head.schedule?.when?.length :
+          sign.type !== "event-nominal-sign" || sign.synsem.cont.eventSyntax?.kind !== "nominal" ||
+          sign.synsem.cont.eventSyntax.nominal.kind !== "event")) continue;
+      const joined = conjunctiveTimePrefix(context, starts, sign, context.tokens[end - 1].sourceEnd);
+      if (!joined || joined.span.end > end) continue;
+      if (group && !equalSynsemMeaning(group.synsem, joined.synsem)) return;
+      group = joined;
+    }
+    if (group) visit(group);
+    else localScheduleDaughters(context, starts, current.span.end, end, visit);
     if (keepRegimenAdjuncts) for (const { sign } of starts[current.span.end] ?? []) {
       if (!sign || sign.span.end > end ||
           !(sign.type === "route-sign" || sign.type === "site-sign" || ownsAdministrationNote(sign, context))) continue;
@@ -23775,9 +23789,101 @@ function selectedFrontedVerbalAdvice(context: HpsgClauseContext, starts: Lexical
     selectedDirectiveClosure(sign).closed && sign.synsem.valence.instructionActions?.length === 1 &&
     !sign.synsem.valence.instructionActions[0].polarity && !sign.synsem.valence.instructionActions[0].modality &&
     sign.synsem.valence.instructionActions[0].span.end === sign.tokens[sign.tokens.length - 1].sourceEnd;
+  function primaryRegimen(method: HpsgSign, owner: AdviceFrame, boundary: number, requireSelectedAmount: boolean) {
+    let primary: HpsgSign | undefined;
+    for (const { sign: amount } of starts[method.span.end] ?? []) {
+      if (!amount || amount.span.end > boundary) continue;
+      const measured = witnessedSentenceAmount(context, method, amount, selectedActionOrigin(owner), false);
+      const complete = measured && completeLocalSchedule(context, starts, measured, boundary, true, undefined, true);
+      if (complete) {
+        if (primary && !equalSynsemMeaning(primary.synsem, complete.synsem)) { primary = undefined; break; }
+        primary = complete;
+      }
+    }
+    if (!primary) {
+      if (requireSelectedAmount && starts[method.span.end]?.some(d => d.sign?.synsem.head.dose?.actionBinding)) return;
+      const timed = completeLocalSchedule(context, starts, method, boundary, true, undefined, true);
+      if (timed?.synsem.head.dose || !timed?.synsem.head.schedule?.frequency ||
+          timed.synsem.valence.instructionActions?.length !== 1 ||
+          selectedActionOrigin(timed.synsem.valence.instructionActions[0]) !== selectedActionOrigin(owner)) return;
+      primary = timed;
+    }
+    return primary;
+  }
+  /** A locally selected Activity can instead close a conditional sign
+   * directly. Verify that selected consequent and the preceding actual
+   * application separately; no procedure participates in the dose timing. */
+  function scopedApplicationAdvice(activity: HpsgSign) {
+    const event = activity.synsem.cont.eventSelections?.[0], argument = event?.arguments?.[0];
+    if (!activity.span.start || activity.span.end >= end || event?.representation !== "instruction" ||
+        event.daughters.length !== 1 || event.owner || event.condition || event.administration ||
+        event.inheritedAdministration || event.initialActivity || event.daughters[0].quantity ||
+        event.daughters[0].nominal.action || event.daughters[0].nominal.actionSynsem ||
+        !event.daughters[0].nominal.temporalActivity || event.arguments?.length !== 1 ||
+        argument?.role !== AdviceArgumentRole.Activity || argument.conceptId !== "application" ||
+        argument.relation !== AdviceRelation.After || !argument.coding || !argument.span ||
+        argument.span.end !== event.source.end) return;
+    const method = sole(starts[0], sign => sign.type === "method-sign" &&
+      !!sign.synsem.head.method?.applicationVerb && sign.synsem.head.method.headClass === "administration");
+    const owner = method?.synsem.valence.instructionActions?.[0];
+    if (!method || !owner || owner.polarity || owner.modality || owner.force !== AdviceForce.Sequence) return;
+    let selected: HpsgSign | undefined;
+    for (const { sign } of starts[activity.span.end] ?? []) {
+      const body = sign?.synsem.valence.instructionActions?.[0];
+      if (!sign || sign.type !== "instruction-sign" || sign.span.end !== end ||
+          sign.synsem.valence.instructionActions?.length !== 1 || !body ||
+          sign.synsem.head.dose || sign.synsem.head.schedule || sign.synsem.valence.prn ||
+          !selectedDirectiveClosure(sign).closed) continue;
+      if (body.modality || body.polarity) {
+        const directive = intrinsicActionDirective(body), definition = frameActionDefinition(body, context.options);
+        if (body.force !== AdviceForce.Warning || body.polarity !== AdvicePolarity.Negate ||
+            !directive?.explicit || !directive.safetyScopeTarget || !definition || definition.definesDose ||
+            definition.primaryAdministrationHead || sign.synsem.valence.instructionWithholding?.length) continue;
+      }
+      const local = registeredNativeDaughter(UNIFY_ADJACENT, context, activity, sign);
+      const scope = local?.synsem.cont.scopedAdministrations?.[0]?.condition;
+      const localMember = local?.synsem.valence.instructionActions?.[0];
+      if (!local || local.type !== "conditional-instruction-phrase" || !scope || !localMember ||
+          local.synsem.cont.scopedAdministrations?.length !== 1 || scope.relation !== AdviceRelation.After ||
+          scope.sourceStart !== event.source.start || scope.sourceEnd !== event.source.end ||
+          scope.targetStart !== body.span.start || scope.targetEnd !== body.span.end ||
+          scope.frames.length !== 1 || selectedActionOrigin(scope.frames[0]) !== selectedActionOrigin(body) ||
+          scope.frames[0].polarity !== body.polarity || scope.frames[0].modality !== body.modality ||
+          scope.predicateTiming?.role !== AdviceArgumentRole.Activity ||
+          !codingEquivalent(scope.predicateTiming.coding, argument.coding) ||
+          !equalStructuredValues(scope.predicateTiming.span, argument.span) ||
+          local.synsem.head.dose || local.synsem.head.schedule || local.synsem.valence.prn) continue;
+      if (selected && !equalSynsemMeaning(selected.synsem, local.synsem)) return;
+      selected = local;
+    }
+    if (!selected) return;
+    // A long document can contain many Activity references. Do not
+    // reopen the earlier regimen for any unfinished consequent.
+    const primary = primaryRegimen(method, owner, activity.span.start, true);
+    if (!primary?.synsem.head.schedule?.when?.length || primary.synsem.head.schedule.activityTiming?.length ||
+        !primary.synsem.valence.site?.actionOwner ||
+        selectedActionOrigin(primary.synsem.valence.site.actionOwner) !== selectedActionOrigin(owner)) return;
+    const root = registeredNativeDaughter(UNIFY_ADJACENT, context, primary, selected);
+    return root && !root.span.start && root.span.end === end && !root.warnings?.length &&
+      root.consumedTokenIndices.length === end &&
+      root.synsem.head.dose?.actionBinding?.argument === primary.synsem.head.dose?.actionBinding?.argument &&
+      equalStructuredValues(root.synsem.head.schedule, primary.synsem.head.schedule) &&
+      root.synsem.cont.scopedAdministrations?.length === 1 &&
+      equalStructuredValues(root.synsem.cont.scopedAdministrations[0].condition,
+        selected.synsem.cont.scopedAdministrations?.[0].condition) ? root : undefined;
+  }
+
   let result: HpsgSign | undefined;
   for (let at = 0; at < end; at++) for (const { sign: governor } of starts[at] ?? []) {
     const syntax = governor?.synsem.cont.eventSyntax;
+    if (governor?.type === "event-complement-phrase") {
+      const scoped = scopedApplicationAdvice(governor);
+      const root = scoped && terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, scoped, terminal) : scoped;
+      if (root?.consumedTokenIndices.length === limit && !root.warnings?.length) {
+        if (result && !equalSynsemMeaning(result.synsem, root.synsem)) return;
+        result = root;
+      }
+    }
     if (!governor || syntax?.kind !== "head" || syntax.heads.length !== 1 ||
         syntax.heads[0].relation !== AdviceRelation.Before && syntax.heads[0].relation !== AdviceRelation.After) continue;
     for (const { sign: verbal } of starts[governor.span.end] ?? []) {
@@ -23845,23 +23951,8 @@ function selectedFrontedVerbalAdvice(context: HpsgClauseContext, starts: Lexical
             sign.synsem.head.method?.headClass === "administration");
           const owner = method?.synsem.valence.instructionActions?.[0];
           if (!method || !owner || selectedActionOrigin(owner).predicate.lemma !== reference.predicate.lemma) continue;
-          let primary: HpsgSign | undefined;
-          for (const { sign: amount } of starts[method.span.end] ?? []) {
-            if (!amount || amount.span.end > boundary) continue;
-            const measured = witnessedSentenceAmount(context, method, amount, selectedActionOrigin(owner), false);
-            const complete = measured && completeLocalSchedule(context, starts, measured, boundary, true);
-            if (complete) {
-              if (primary && !equalSynsemMeaning(primary.synsem, complete.synsem)) { primary = undefined; break; }
-              primary = complete;
-            }
-          }
-          if (!primary) {
-            const timed = completeLocalSchedule(context, starts, method, boundary, true);
-            if (timed?.synsem.head.dose || !timed?.synsem.head.schedule?.frequency ||
-                timed.synsem.valence.instructionActions?.length !== 1 ||
-                selectedActionOrigin(timed.synsem.valence.instructionActions[0]) !== selectedActionOrigin(owner)) continue;
-            primary = timed;
-          }
+          const primary = primaryRegimen(method, owner, boundary, false);
+          if (!primary) continue;
           const marker = edge && registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, edge, advice);
           root = edge ? (marker && registeredNativeDaughter(UTTERANCE_RULE, context, primary, marker)) ??
             joinMarkedProcedure(context, primary, edge, advice) : registeredNativeDaughter(UNIFY_ADJACENT, context, primary, advice);

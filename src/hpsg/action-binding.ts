@@ -4781,7 +4781,17 @@ function frontedAdviceComplement(event: HpsgEventSelection): boolean {
 /** A sole selected verbal reference supplies its original local relation
  * without also providing an executable administration or elapsed limit. */
 export function selectedVerbalAdviceReference(event: HpsgEventSelection): AdviceFrame | undefined {
-  if (event.administration || event.condition || event.timing || !selectedVerbalActivity(event) ||
+  const timing = event.timing;
+  // A marked verbal Activity can expose the same intrinsic temporal
+  // daughter as a candidate schedule. Its instruction reading still
+  // names one undosed local event; no executable positional fact closes.
+  const intrinsic = timing && event.initialActivity && timing.arguments.length === 1 &&
+    timing.arguments[0] === event.arguments?.[0] && timing.schedule.activityTiming?.length === 1 &&
+    timing.schedule.activityTiming[0].offset === undefined &&
+    timing.schedule.activityTiming[0].offsetMin === undefined && timing.schedule.activityTiming[0].offsetMax === undefined &&
+    Object.keys(timing.schedule).every(key => key === "activityTiming" ||
+      key === "sourceRanges" || timing.schedule[key as keyof HpsgScheduleFeature] === undefined);
+  if (event.administration || event.condition || timing && !intrinsic || !selectedVerbalActivity(event) ||
       !frontedAdviceComplement(event)) return;
   const part = event.daughters[0], nominal = part.nominal, source = nominal.actionSynsem!;
   const actions = source.valence.instructionActions, directive = source.valence.instructionDirectives?.[0];
