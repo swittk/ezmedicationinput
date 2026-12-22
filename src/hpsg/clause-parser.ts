@@ -18607,12 +18607,65 @@ function unmarkedStandingWeekdayProof(context: HpsgClauseContext, starts: Lexica
   return selected && localStandingWindow(context, starts, start, undefined, end, selected);
 }
 
+/** Retain the actual registered Day predicate bound to the original
+ * Hold. A second procedure, a partly consumed noun or an unrelated
+ * recipient cannot nominate this locally closed witness. */
+function selectedStandingActivityDayHold(context: HpsgClauseContext, starts: LexicalBoundaries,
+  host: HpsgSign, marker: HpsgSign, end: number): HpsgSign | undefined {
+  const amount = host.synsem.head.dose?.actionBinding, schedule = host.synsem.head.schedule;
+  if (!amount || !schedule || !terminalDelimiter(marker) || marker.span.end >= end) return;
+  let proof: HpsgSign | undefined;
+  for (const { sign: head } of starts[marker.span.end] ?? []) {
+    const members = head?.synsem.valence.instructionWithholding;
+    const action = head?.synsem.valence.instructionActions?.[0];
+    if (!head || !action || members?.length !== 1 || members[0].requiresNegation || members[0].adviceOnly ||
+        action.polarity || action.modality || head.span.end >= end) continue;
+    for (const { sign: day } of starts[head.span.end] ?? []) {
+      const predicate = day?.synsem.cont.clinicalAdjunct?.calendarDayCondition;
+      if (!day || day.span.end !== end || !predicate ||
+          predicate !== day.synsem.cont.clinicalAdjunct?.condition) continue;
+      const local = registeredNativeDaughter(UNIFY_ADJACENT, context, head, day);
+      const authored = local?.synsem.valence.instructionActions;
+      const clinical = local?.synsem.cont.clinicalAdjunct, target = clinical?.conditionTarget;
+      const frame = authored?.[0], range = clinical?.localRanges[0], original = clinical?.withholding;
+      const display = local?.synsem.valence.instructions;
+      if (!local || local.warnings?.length || authored?.length !== 1 || !frame || !selectedActionDescendsFrom(frame, action) ||
+          !clinical || !range || clinical.localRanges.length !== 1 || target?.hasUnconsumedSource ||
+          original?.antecedent !== predicate || original.frames.length !== 1 ||
+          original.frames[0] !== frame ||
+          !frame.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.span?.start === range.start && arg.span.end === range.end) ||
+          display?.length !== 1 || display[0].frames?.length !== 1 || display[0].frames[0] !== frame ||
+          display[0].text !== frame.sourceText)
+        continue;
+      const marked = registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, marker, local);
+      const made = marked && registeredNativeDaughter(UTTERANCE_RULE, context, host, marked);
+      const joined = made?.synsem.cont.utterance, row = joined?.members[0]?.synsem;
+      const applied = row?.cont.clinicalAdjunct;
+      if (!made || joined?.pending || joined?.members.length !== 1 || joined.links.length || !row ||
+          row.head.dose?.actionBinding?.argument !== amount.argument || !equalStructuredValues(row.head.schedule, schedule) ||
+          applied?.excludedWeekdays?.length || applied?.excludedDates?.length ||
+          !row.valence.instructionActions?.some(owner => selectedActionDescendsFrom(owner, frame)) ||
+          (!equalStructuredValues(applied?.calendarDayCondition, clinical.condition) &&
+            !equalStructuredValues(applied?.conditionTarget?.condition, clinical.condition)) ||
+          made.consumedTokenIndices.length !== end - host.span.start) continue;
+      if (proof && !equalSynsemMeaning(proof.synsem, made.synsem)) return;
+      proof ??= made;
+    }
+  }
+  return proof;
+}
+
 function localStandingWindow(context: HpsgClauseContext, starts: LexicalBoundaries, start: number,
   marker: HpsgSign | undefined, end: number, unmarked?: FrontedStandingWeekday): HpsgSign | undefined {
   const cut = marker?.span.start ?? unmarked?.calendar.span.start;
   if (cut === undefined) return;
   const from = marker?.span.end ?? cut;
   const host = witnessedStandingHead(context, starts, start, cut, true);
+  // The literal boundary can also select a single authored, fully
+  // consumed external Day predicate. The original A→MARK→U chooses
+  // the recipient and keeps unknown membership as a predicate, not a Day set.
+  const activityDay = marker && host && selectedStandingActivityDayHold(context, starts, host, marker, end);
+  if (activityDay) return activityDay;
   const schedule = host?.synsem.head.schedule, literal = !!schedule?.timeOfDay?.length;
   if (literal && schedule?.when?.length) return;
   const clocks = literal ? schedule?.timeOfDay : schedule?.when, amount = host?.synsem.head.dose?.actionBinding;
