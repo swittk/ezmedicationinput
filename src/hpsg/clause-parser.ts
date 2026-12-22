@@ -17403,7 +17403,8 @@ function foldGroundedSentencePrograms(context: HpsgClauseContext, members: HpsgS
  * into another program. Closed singleton and multi-member products share
  * this receipt, rather than separately deriving recipient count/scope. */
 function retainsGroundedPrograms(root: HpsgSign, groups: readonly HpsgSign[], markers: readonly HpsgSign[],
-  equivalent: boolean, terminal?: HpsgSign): boolean {
+  equivalent: boolean, terminal?: HpsgSign,
+  exterior: "independent" | "coordination" = "independent"): boolean {
   const program = root.synsem.cont.utterance;
   if (!program) return groups.length === 1 && root === groups[0];
   if (program.pending || markers.length + 1 !== groups.length ||
@@ -17415,8 +17416,10 @@ function retainsGroundedPrograms(root: HpsgSign, groups: readonly HpsgSign[], ma
     if (!width || local && (local.pending || local.links.length !== width - 1)) return false;
     if (groupIndex) {
       const marker = markers[groupIndex - 1], link = program.links[at - 1];
-      const selected = marker.synsem.cont.instructionRelationMarkers?.[0]?.sourceRange;
-      if (!terminalDelimiter(marker) || link?.kind !== "independent" || !link.implicit || link.condition ||
+      const selected = exterior === "independent" ? marker.synsem.cont.instructionRelationMarkers?.[0]?.sourceRange :
+        marker.synsem.cont.coordinationMarker?.sourceRange;
+      if (!(exterior === "independent" ? terminalDelimiter(marker) : implicitCoordinationDelimiter(marker)) ||
+          link?.kind !== exterior || !link.implicit || link.condition ||
           link.from !== at - 1 || link.to !== at ||
           link.sourceRange.start !== (selected?.start ?? marker.tokens[0].sourceStart) ||
           link.sourceRange.end !== (selected?.end ?? marker.tokens[marker.tokens.length - 1].sourceEnd)) return false;
@@ -18348,6 +18351,29 @@ function groundedDeclaredDateChoice(context: HpsgClauseContext, starts: LexicalB
   return proof;
 }
 
+/** A selected Immediate stands outside the following locally guarded
+ * Date group even when the original authored link is an implicit
+ * conjunction rather than a separate sentence. */
+function groundedImmediateBeforeDateChoice(context: HpsgClauseContext, starts: LexicalBoundaries,
+  start: number, end: number, dates: readonly DeclaredDate[]): HpsgSign | undefined {
+  const method = sole(starts[start], sign => sign.type === "method-sign");
+  const action = method?.synsem.valence.instructionActions?.[0];
+  const amount = action && selectedMeasure(starts, start, action);
+  const when = amount && sole(starts[amount.span.end], sign =>
+    sign.synsem.head.schedule?.when?.length === 1 && sign.synsem.head.schedule.when[0] === EventTiming.Immediate);
+  const marker = when && sole(starts[when.span.end], implicitCoordinationDelimiter);
+  const earlier = marker && selectedImmediateMeasurement(context, starts, start, marker.span.start);
+  if (!marker || !earlier) return;
+  const right = groundedDeclaredDateChoice(context, starts, marker.span.end, end, dates);
+  const pending = right && registeredNativeDaughter(UTTERANCE_RULE, context, marker, right);
+  const whole = pending && registeredNativeDaughter(UTTERANCE_RULE, context, earlier, pending);
+  if (!whole || !right || !groundedSentenceRegion(context, starts, start, end, true, true, true, true,
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+      { sign: whole, receives: selectedLocalConnectives(whole) })) return;
+  const closed = completeLocalUtterance(whole, context);
+  if (closed && retainsGroundedPrograms(closed, [earlier, right], [marker], true, undefined, "coordination")) return closed;
+}
+
 function groundedDeclaredDatePrograms(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const grouped = new Map<TextRange, DeclaredDate[]>();
   for (const date of context.dateSpans) if (date.eventChoice) {
@@ -18366,7 +18392,9 @@ function groundedDeclaredDatePrograms(context: HpsgClauseContext, starts: Lexica
     const end = markers[i]?.span.start ?? terminal?.span.start ?? context.limit, [range, dates] = groups[i];
     if (end <= start || range.start < context.tokens[start].sourceStart ||
         range.end > context.tokens[end - 1].sourceEnd || dates.length < 2) return;
-    const body = groundedDeclaredDateChoice(context, starts, start, end, dates.sort((a, b) => a.start - b.start));
+    dates.sort((a, b) => a.start - b.start);
+    const body = groundedDeclaredDateChoice(context, starts, start, end, dates) ??
+      groundedImmediateBeforeDateChoice(context, starts, start, end, dates);
     if (!body) return;
     members.push(body);
     start = markers[i]?.span.end ?? end;
