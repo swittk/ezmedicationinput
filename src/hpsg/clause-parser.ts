@@ -16461,6 +16461,11 @@ function groundedSentenceBoundaries(
         observeOperand(scopedProcedure, true);
         continue;
       }
+      const retained = retainedProcedureSequence(context, starts, start, end);
+      if (retained) {
+        observeOperand(retained, true);
+        continue;
+      }
       const prepared = governedMeasuredActivity(context, starts, start, end) ??
         groundedBoundedCadenceEvent(context, starts, start, end);
       const program = prepared?.synsem.cont.utterance;
@@ -26339,26 +26344,42 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
 /** Complete the original located treatment before offering its local
  * retention and aftercare. Each leaf is proved by its existing producer;
  * only an independently headed measured successor uses a separate U member. */
-function retainedProcedureSequence(context: HpsgClauseContext, starts: LexicalBoundaries) {
+function retainedProcedureSequence(context: HpsgClauseContext, starts: LexicalBoundaries,
+  from = 0, localEnd?: number) {
   const { limit, tokens } = context;
   const adjacent = (a: HpsgSign, b: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, a, b);
-  const method = sole(starts[0], sign => sign.type === "method-sign" && !!sign.synsem.head.method?.procedureHead);
+  const method = sole(starts[from], sign => sign.type === "method-sign" &&
+    !!(sign.synsem.head.method?.procedureHead || sign.synsem.head.method?.applicationVerb));
   const action = method?.synsem.valence.instructionActions?.[0];
   const first = action?.args[0], site = first?.role === AdviceArgumentRole.Site ? first : undefined;
   const time = action?.args[site ? 1 : 0];
+  const application = !!method?.synsem.head.method?.applicationVerb;
+  const quantity = application ? action?.args[Number(!!site) + Number(!!time)] : undefined;
   if (!method || !action || action.polarity || action.modality || (!site && !time) ||
       (site && !site.span) || (time && (time.role !== AdviceArgumentRole.Time || !time.span)) ||
-      action.args.length !== Number(!!site) + Number(!!time) ||
+      (application && (!site?.conceptId || !time?.relation || !selectedActionOwnsMethod(action, method.synsem.head.method!))) ||
+      (localEnd !== undefined && !application) ||
+      (quantity && (quantity.role !== AdviceArgumentRole.Amount || !quantity.quantity?.unit || !quantity.span)) ||
+      action.args.length !== Number(!!site) + Number(!!time) + Number(!!quantity) ||
       !prepareInstructionCandidates(context).actions.some(({ frame }) =>
         frame.predicate.semanticClass === "retain" && !!selectedActionLocalDuration(frame))) return;
-  const terminal = sole(starts[limit - 1], terminalDelimiter), end = terminal?.span.start ?? limit;
-  let located: HpsgSign | undefined = site ? undefined : method;
-  if (site) for (const { sign: candidate } of starts[method.span.end] ?? []) {
+  const amount = quantity && sole(starts[method.span.end], s => s.type === "dose-sign" &&
+    !!s.synsem.head.dose?.unit && !s.synsem.head.dose.defaulted && !s.synsem.head.dose.unresolvedAmount &&
+    s.tokens[0].sourceStart === quantity.span!.start && s.tokens[s.tokens.length - 1].sourceEnd === quantity.span!.end);
+  const head = quantity ? amount && adjacent(method, amount) : method;
+  const binding = head?.synsem.head.dose?.actionBinding;
+  if (!head || quantity && (!binding || binding.preparation || binding.argument !== quantity ||
+      selectedActionOrigin(binding.administration ?? binding.frame) !== selectedActionOrigin(action))) return;
+  const terminal = localEnd === undefined ? sole(starts[limit - 1], terminalDelimiter) : undefined;
+  const end = localEnd ?? terminal?.span.start ?? limit;
+  let located: HpsgSign | undefined = site ? undefined : head;
+  if (site) for (const { sign: candidate } of starts[head.span.end] ?? []) {
     if (!candidate || !visitLocalProcedureSite(context, starts, candidate, end, actual => {
       const anatomical = actual.synsem.valence.site;
       if (!anatomical || !boundProcedureSiteArgument(site, anatomical)) return true;
-      const proof = adjacent(method, actual);
-      if (!proof || proof.synsem.head.method !== method.synsem.head.method) return true;
+      const proof = adjacent(head, actual);
+      if (!proof || proof.synsem.head.method !== method.synsem.head.method ||
+          proof.synsem.head.dose !== head.synsem.head.dose) return true;
       if (located && !equalSynsemMeaning(located.synsem, proof.synsem)) return false;
       located = proof;
       return true;
@@ -26396,7 +26417,7 @@ function retainedProcedureSequence(context: HpsgClauseContext, starts: LexicalBo
       next = route.span.end;
     }
   }
-  if (located.synsem.head.dose || located.synsem.valence.instructionActions?.length !== 1 ||
+  if (located.synsem.head.dose !== head.synsem.head.dose || located.synsem.valence.instructionActions?.length !== 1 ||
       !selectedDirectiveClosure(located).closed) return;
 
   const therapy = located.synsem.head, target = located.synsem.valence.site;
@@ -26445,7 +26466,8 @@ function retainedProcedureSequence(context: HpsgClauseContext, starts: LexicalBo
           frame.predicate.semanticClass === "prepare" && !!frameActionDefinition(frame, context.options)?.procedural) &&
         selectedDirectiveClosure(sign).closed;
     });
-    if (!step && retained) step = closedLocalProcedurePrefix(context, starts, start, end);
+    if (!step && retained) step = closedLocalProcedurePrefix(context, starts, start, end) ??
+      (application ? closedLocatedAftercare(context, starts, start, end) : undefined);
     const frame = step?.synsem.valence.instructionActions?.[0];
     if (!step || !frame || step.synsem.head.method || step.synsem.head.dose || step.synsem.head.schedule ||
         step.consumedTokenIndices.length !== step.span.end - start ||
@@ -26480,8 +26502,45 @@ function retainedProcedureSequence(context: HpsgClauseContext, starts: LexicalBo
           !equalStructuredValues(members[0].synsem.valence.instructionActions, actions) ||
         !equalStructuredValues(members[1].synsem.head, successor.sign.synsem.head)) return;
   }
-  if (!root || root.consumedTokenIndices.length !== end || !selectedDirectiveClosure(root).closed) return;
+  if (!root || root.consumedTokenIndices.length !== end - from || !selectedDirectiveClosure(root).closed) return;
   return terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, root, terminal) : root;
+}
+
+/** A methodless cleansing Action may close its original Manner
+ * or Event without adding a measured or scheduled recipient. */
+function closedLocatedAftercare(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number) {
+  const lexical = sole(starts[start], sign => sign.type === "instruction-sign" &&
+    !!sign.synsem.valence.instructionActions?.[0] &&
+    unlocatedCleansingAction(sign.synsem.valence.instructionActions[0]));
+  const frame = lexical?.synsem.valence.instructionActions?.[0];
+  if (!lexical || !frame || frame.modality || frame.polarity || lexical.synsem.head.method ||
+      frame.span.start !== context.tokens[start].sourceStart || frame.span.end !== context.tokens[end - 1].sourceEnd) return;
+  let current = lexical;
+  for (const argument of frame.args) {
+    const daughter = sole(starts[current.span.end], sign => {
+      if (!argument.span || sign.span.end > end || sign.warnings?.length) return false;
+      if (argument.role === AdviceArgumentRole.Manner)
+        return sign.synsem.valence.instructionManners?.[0]?.frame === frame &&
+          sign.tokens[sign.tokens.length - 1].sourceEnd === argument.span.end;
+      const event = sign.synsem.cont.eventSelections?.[0];
+      const time = event?.timing?.arguments?.[0];
+      return argument.role === AdviceArgumentRole.Time && !!event && !event.owner &&
+        event.daughters.length === 1 && event.daughters[0].argumentRelation === argument.relation &&
+        event.timing?.arguments?.length === 1 && equalStructuredValues(time?.span, argument.span);
+    });
+    const closed = daughter && registeredNativeDaughter(UNIFY_ADJACENT, context, current, daughter);
+    const before = current.synsem.valence.instructionActions![0].args;
+    const anchor = daughter?.synsem.cont.eventSelections?.[0]?.timing?.schedule.when?.[0];
+    if (!closed || closed.synsem.head.method || closed.synsem.head.dose || closed.synsem.head.schedule ||
+        closed.synsem.valence.instructionActions?.length !== 1 ||
+        selectedActionOrigin(closed.synsem.valence.instructionActions[0]) !== selectedActionOrigin(frame) ||
+        closed.synsem.valence.instructionActions[0].args.length !== before.length ||
+        closed.synsem.valence.instructionActions[0].args.some((selected, i) =>
+          !equalStructuredValues(selected, before[i]) &&
+          (!anchor || before[i] !== argument || !equalStructuredValues(selected, { ...before[i], normalized: anchor })))) return;
+    current = closed;
+  }
+  if (current.span.end === end && selectedDirectiveClosure(current).closed) return current;
 }
 
 function joinMarkedProcedure(context: HpsgClauseContext, left: HpsgSign, link: HpsgSign, right: HpsgSign) {
