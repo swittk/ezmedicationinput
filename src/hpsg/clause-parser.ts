@@ -7763,12 +7763,13 @@ function terminalClosedDirectiveDomain(context: HpsgClauseContext, starts: Lexic
  * argument, the original Action and each position's calendar. */
 function measuredApplicationPositions(
   context: HpsgClauseContext, starts: LexicalBoundaries, head: HpsgSign, amount: HpsgSign,
-  owner: AdviceFrame, transferEnd?: number
+  owner: AdviceFrame, transferEnd?: number, completeChoice = false
 ) {
   const { tokens, limit } = context;
   const binding = amount.synsem.head.dose?.actionBinding;
   const method = head.synsem.head.method, start = head.span.start;
   if (!binding || !method?.sourceRange || method.doseReference || !selectedActionOwnsMethod(owner, method)) return;
+  const originalAmount = binding.argument;
   const prepared = transferEnd !== undefined;
   const args = prepared ? owner.args : owner.args.filter(arg => arg !== binding.argument);
   const [target, time] = args;
@@ -7779,6 +7780,7 @@ function measuredApplicationPositions(
     // A fresh measured Method brings its own Site and selects a
     // different Amount. Otherwise the first Action is shared.
     const local = alternative ? independentSuccessor(starts, at, true, true) : undefined;
+    let ownMethod: HpsgSign | undefined, ownAmount: HpsgSign | undefined;
     if (local) {
       const verb = starts[at]?.find(x => x.sign?.type === "method-sign")?.sign;
       const amount = local.args.find(arg => arg.role === AdviceArgumentRole.Amount);
@@ -7787,6 +7789,8 @@ function measuredApplicationPositions(
       const dose = starts[verb.span.end]?.find(x => x.sign?.type === "dose-sign" &&
         x.sign.synsem.head.dose?.actionBinding?.argument === amount)?.sign;
       if (!dose || dose.warnings?.length) return;
+      ownMethod = verb;
+      ownAmount = dose;
       at = dose.span.end;
     }
     const site = starts[at]?.find(x => x.sign?.type === "site-sign" &&
@@ -7803,7 +7807,7 @@ function measuredApplicationPositions(
     const neutral = calendar && emptyCalendarMarker(
       starts[point.time.span.start === begin ? point.time.span.end : begin], calendar.daySign.span.start);
     if (calendar && (calendar.daySign.warnings?.length || !neutral)) return;
-    return { site, nominal, local, alternative, begin, on: point.time.span.end, ...point, day: calendar?.day,
+    return { site, nominal, local, ownMethod, ownAmount, alternative, begin, on: point.time.span.end, ...point, day: calendar?.day,
       neutral, dayEnd: calendar?.daySign.span.end, end: calendar?.end ?? point.time.span.end };
   }
   const first = position(prepared ? head.span.end : amount.span.end);
@@ -7811,11 +7815,14 @@ function measuredApplicationPositions(
       first.site.tokens[1]?.sourceStart !== target.span.start || first.nominal.range?.end !== target.span.end ||
       time && tokens[first.on - 1].sourceEnd !== time.span!.end &&
       (!first.dayEnd || tokens[first.dayEnd - 1].sourceEnd !== time.span!.end)) return;
+  const firstSite = first.site;
   const positions = [first];
+  type Position = (typeof positions)[number];
   let end = first.end;
   // Each overt link belongs to its own occurrence. A conjunction
   // continues its branch, even when a disjunction preceded it.
   let following: number | undefined;
+  let separateRecipient: { point: Position; marker: HpsgSign } | undefined;
   let alternatives = 0;
   for (;;) {
     const choice = coordinationEnd(starts, end, "disjunction");
@@ -7828,6 +7835,17 @@ function measuredApplicationPositions(
         starts[at]?.some(({ sign }) => sign?.synsem.valence.instructionWithholding?.length)) {
       following = at;
       break;
+    }
+    if (!next && completeChoice && !choice && alternatives && first.day && first.clock) {
+      const marker = sole(starts[end], sign => sign.type === "connector-sign" && sign.span.end === at &&
+        sign.synsem.cont.coordinationMarker?.coordination === "conjunction" &&
+        !sign.synsem.cont.coordinationMarker.implicit && !sign.synsem.cont.instructionRelationMarkers?.length);
+      const point = marker && position(at, true);
+      if (marker && point && point.ownMethod && point.ownAmount && point.site && point.day && point.clock &&
+          point.ownAmount.synsem.head.dose?.actionBinding?.argument !== binding.argument) {
+        separateRecipient = { marker, point };
+        break;
+      }
     }
     if (!next || !!next.day !== !!first.day) return;
     if (choice) alternatives++;
@@ -7893,7 +7911,7 @@ function measuredApplicationPositions(
     return !!rightSignSemantic?.cont.utterance?.pending && current?.argument === binding.argument &&
       !!action && site?.actionOwner === action;
   };
-  return {
+  const domain = {
     end, independent, duration,
     admits(a: number, b: number) {
       // The withholding directive cannot take just the last Day
@@ -7954,8 +7972,14 @@ function measuredApplicationPositions(
               positions[i].alternative !== (rows[i - 1].choice!.branchId !== rows[i].choice!.branchId)) return false;
         }
       }
-      return positions.every((p, i) => members.some(({ synsem: s }, index) => {
-        if (alternative && i !== index) return false;
+      let nominal = first.nominal;
+      for (const [i, p] of positions.entries()) {
+        nominal = p.nominal ?? nominal;
+        if (alternative ? !members[i] || !matches(members[i].synsem, p, nominal, i)
+          : !members.some(({ synsem }) => matches(synsem, p, nominal, i))) return false;
+      }
+      return true;
+      function matches(s: HpsgSynsem, p: Position, expected: typeof nominal, i: number) {
         const schedule = s.head.schedule;
         if (predicate) {
           const prn = s.valence.prn;
@@ -7977,7 +8001,7 @@ function measuredApplicationPositions(
               !independentApplicationChoice(members[0].synsem, s, link.sourceRange)) return false;
         } else {
           const action = prepared ? current?.administration : current?.frame;
-          if (!action || current?.argument !== binding.argument || selectedActionOrigin(action) !== owner) return false;
+          if (!action || current?.argument !== originalAmount || selectedActionOrigin(action) !== owner) return false;
         }
         if (!schedule || p.day && !schedule.dayOfWeek?.some(day => day === p.day) ||
             p.when && !schedule.when?.some(value => value === p.when) ||
@@ -7989,13 +8013,125 @@ function measuredApplicationPositions(
         // A repeated Time can select the preceding Site within a
         // branch, including one introduced after the first alternative.
         const actual = s.valence.site;
-        let expected = p.nominal;
-        for (let j = i - 1; !expected && j >= 0; j--) expected = positions[j].nominal;
+
         return actual?.range?.start === expected?.range?.start && actual?.range?.end === expected?.range?.end &&
           !!s.head.method && selectedActionOwnsMethod(p.local ?? owner, s.head.method);
-      }));
+      }
     }
   };
+  // A single original candidate can discharge the existing owner
+  // requests. Apply the same clock/day and Site evidence collected
+  // above to the registered adjacent and utterance operations.
+  function composeSelectedChoice() {
+    if (!alternative || independent || duration || predicate || following ||
+        !positions.every(position => !!position.day && !!position.clock)) return;
+    const suffix = sole(starts[end], sign => !!sign.synsem.cont.clinicalAdjunct?.excludedWeekdays?.length &&
+      !sign.warnings?.length);
+    const final = separateRecipient?.point.end ?? suffix?.span.end ?? end;
+    if (suffix && separateRecipient) return;
+    const closing = sole(starts[final], terminalDelimiter);
+    if ((closing?.span.end ?? final) !== limit) return;
+    const combine = (left: HpsgSign, right: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, left, right);
+    const utterance = (left: HpsgSign, right: HpsgSign) => registeredNativeDaughter(UTTERANCE_RULE, context, left, right);
+    const method = prepared ? head : combine(head, amount);
+    let root: HpsgSign | undefined = method && combine(method, firstSite);
+    if (root && prepared) {
+      const link = sole(starts[transferEnd], sign => sign.type === "connector-sign" && sign.span.end === start &&
+        sign.synsem.cont.coordinationMarker?.coordination === "conjunction" &&
+        !sign.synsem.cont.coordinationMarker.implicit);
+      const marked = link && combine(link, root);
+      root = marked && combine(amount, marked);
+    }
+    if (!root) return;
+    function localPosition(point: Position, base?: HpsgSign) {
+      const dayFirst = point.time.span.start !== point.begin;
+      const from = dayFirst ? point.begin : point.time.span.end;
+      const weekday = point.dayEnd && governedWeekdayOperand(context, starts, from, point.dayEnd, UNIFY_ADJACENT);
+      if (!weekday) return;
+      const [first, second] = dayFirst ? [weekday, point.time] : [point.time, weekday];
+      const local = base ? combine(base, first) : first;
+      return local && combine(local, second);
+    }
+    for (let i = 0; i < positions.length; i++) {
+      if (!root) return;
+      const point = positions[i];
+      let local: HpsgSign | undefined = localPosition(point, i === 0 ? root : point.site);
+      if (local && i === positions.length - 1 && suffix) local = combine(local, suffix);
+      if (!local) return;
+      if (i) {
+        const marker = sole(starts[positions[i - 1].end], sign =>
+          sign.span.end === local!.span.start &&
+          sign.synsem.cont.coordinationMarker?.coordination === (point.alternative ? "disjunction" : "conjunction") &&
+          !sign.synsem.cont.coordinationMarker.implicit);
+        const tail: HpsgSign | undefined = marker && utterance(marker, local);
+        root = tail && utterance(root, tail);
+        if (!root) return;
+      } else root = local;
+    }
+    if (!root) return;
+    const selected = root.synsem.cont.utterance;
+    if (!selected || selected.pending || !domain.owns(selected.members, selected)) return;
+    if (suffix) {
+      const imposed = suffix.synsem.cont.clinicalAdjunct!.excludedWeekdays;
+      if (selected.members.some((member, i) => i + 1 === selected.members.length ?
+        !equalStructuredValues(member.synsem.cont.clinicalAdjunct?.excludedWeekdays, imposed) :
+        !!member.synsem.cont.clinicalAdjunct?.excludedWeekdays?.length)) return;
+    }
+    let independentMeaning: HpsgSynsem | undefined;
+    if (separateRecipient) {
+      const { marker, point } = separateRecipient;
+      const measured = combine(point.ownMethod!, point.ownAmount!);
+      const target = measured && combine(measured, point.site!);
+      const local = target && localPosition(point, target);
+      const tail = local && utterance(marker, local);
+      root = tail && utterance(root, tail);
+      const whole = root?.synsem.cont.utterance;
+      if (!local || !whole || whole.pending || whole.members.length !== positions.length + 1 ||
+          whole.members[positions.length].choice ||
+          !equalSynsemMeaning(whole.members[positions.length].synsem, local.synsem)) return;
+      independentMeaning = local.synsem;
+    }
+    if (root && closing) root = utterance(root, closing);
+    const result = root?.synsem.cont.utterance;
+    if (root?.span.end !== limit || root.consumedTokenIndices.length !== limit || root.warnings?.length ||
+        !result || result.pending || result.members.length !== positions.length + Number(!!separateRecipient)) return;
+    if (independentMeaning && separateRecipient) {
+      const member = result.members[positions.length], edge = result.links[positions.length - 1];
+      if (member.choice || !equalSynsemMeaning(member.synsem, independentMeaning) ||
+          edge?.kind !== "coordination" || edge.implicit || edge.condition ||
+          !equalStructuredValues(edge.sourceRange, separateRecipient.marker.synsem.cont.coordinationMarker?.sourceRange)) return;
+    }
+    for (const [i, row] of selected.members.entries()) {
+      const member = result.members[i];
+      if (!equalStructuredValues(row.choice, member.choice) || !equalSynsemMeaning(row.synsem, member.synsem)) return;
+    }
+    return root;
+  }
+  return { ...domain, composeSelectedChoice };
+}
+
+function selectedTopicalPositions(context: HpsgClauseContext, starts: LexicalBoundaries,
+  amount: HpsgSign, head: HpsgSign, transferEnd?: number) {
+  const action = head.synsem.valence.instructionActions?.[0], method = head.synsem.head.method;
+  if (!action || !method?.applicationVerb || action.polarity || action.modality || action.force !== AdviceForce.Sequence) return;
+  return measuredApplicationPositions(context, starts, head, amount, selectedActionOrigin(action), transferEnd, true);
+}
+
+function selectedTopicalPositionProduct(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const head = sole(starts[0], sign => sign.type === "method-sign" && !!sign.synsem.head.method?.applicationVerb);
+  if (head) {
+    const amount = sole(starts[head.span.end], sign => sign.type === "dose-sign" &&
+      !!sign.synsem.head.dose?.actionBinding && !sign.synsem.head.dose.actionBinding.preparation);
+    return amount && selectedTopicalPositions(context, starts, amount, head)?.composeSelectedChoice();
+  }
+  const prep = sole(starts[0], sign => {
+    const selected = sign.synsem.head.dose?.actionBinding;
+    return sign.type === "instruction-sign" && !!selected?.preparation && !selected.administration &&
+      selected.frame.args.some(arg => arg.role === AdviceArgumentRole.Destination && !!arg.span);
+  });
+  const at = prep && coordinationEnd(starts, prep.span.end);
+  const recipient = at && sole(starts[at], sign => sign.type === "method-sign" && !!sign.synsem.head.method?.applicationVerb);
+  return prep && recipient && selectedTopicalPositions(context, starts, prep, recipient, prep.span.end)?.composeSelectedChoice();
 }
 
 /** Only lexical data is shared. Immediate and predicate support depend
@@ -22512,6 +22648,10 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     // A provisional domain can precede discovery of another registered whole
     // reading. Offer that reading before choosing which deductions to stage.
     const recipients = native && !partial ? selectedRecipientProduct(context, starts, grammar, offer) : undefined;
+    if (native && !partial && !recipients && canPlanNativeUnification(context.deps)) {
+      const positions = selectedTopicalPositionProduct(context, starts);
+      if (positions) return positions;
+    }
     const frontedCourse = native && !partial ? selectedFrontedCourse(context, starts) : undefined;
     if (native && !partial && context.options?.enableMealDashSyntax) {
       const vector = qualifiedMealVector(context, starts, offer);
