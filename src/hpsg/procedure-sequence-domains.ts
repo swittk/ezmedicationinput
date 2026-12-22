@@ -669,7 +669,12 @@ export function procedureSequenceDomains(context: HpsgClauseContext, starts: Inv
     const technique = selectedMeasuredRinseTechnique(context, starts, adjacent, utterance);
     if (technique) return technique;
   }
-  if (native && utterance && (context.clinicalCache.explicitConjunction || context.clinicalCache.supportActivities?.size)) {
+  if (native && utterance && (context.clinicalCache.explicitConjunction || context.clinicalCache.supportActivities?.size ||
+      starts[0]?.some(({ sign }) => {
+        const frame = sign?.synsem.valence.instructionActions?.[0], site = frame?.args[0];
+        return sign?.synsem.head.method?.procedureHead && frame && site?.role === AdviceArgumentRole.Site &&
+          site.span && site.span.end < frame.span.end;
+      }))) {
     const product = closedCoordinatedProcedures(context, starts, adjacent, utterance);
     if (product) return product;
   }
@@ -3765,7 +3770,11 @@ function closedCoordinatedProcedures(context: HpsgClauseContext, starts: Invento
   const terms: HpsgSign[] = [], markers: HpsgSign[] = [], frames: AdviceFrame[] = [];
   let trailing: HpsgSign | undefined, explicit = false, implicit = false;
   let complements: ProcedurePartners | undefined;
-  let dualDelimiter = false;
+  let dualDelimiter = false, routed = false, alternative = false;
+  // A Method can share its lexical occurrence with a product form.
+  // Only the same Route with an independent overt confirmation can
+  // discharge that projection in a directed procedure.
+  const product = sole(starts[0], s => s.type === "phrase-sign" && !!s.synsem.head.route?.productFormKey);
   // A marked head can take its own Manner and then its local Activity.
   // Retain the selected daughters in source order for that deduction.
   const manners: { head: HpsgSign; modifier: HpsgSign; activity?: HpsgSign }[] = [];
@@ -3825,6 +3834,9 @@ function closedCoordinatedProcedures(context: HpsgClauseContext, starts: Invento
       const explicitRoute = sign.type === "route-sign" && route?.sourceRange && !route.productFormKey &&
         chosen && chosen.code === route.code && (equalStructuredValues(chosen.sourceRange, route.sourceRange) ||
           chosen.sourceRanges?.some(range => equalStructuredValues(range, route.sourceRange)));
+      if (explicitRoute && !start) routed = true;
+      if (sign === product && !i && route?.sourceRange && method && chosen?.code === route.code &&
+          method.span.end === sign.span.end && equalStructuredValues(route.sourceRange, method.synsem.head.method?.sourceRange)) continue;
       // An inner form or anatomical projection can discharge only
       // its complete, signed argument. No external Route is consumed.
       if (sign.warnings?.length || sign.span.end > end || sign.synsem.nonlocal?.scopeRequirements?.length) return;
@@ -3855,6 +3867,7 @@ function closedCoordinatedProcedures(context: HpsgClauseContext, starts: Invento
       const actions = sign?.synsem.valence.instructionActions;
       if (!sign) continue;
       if (!independent(sign)) {
+        if (!start && sign === product) continue;
         if (start || !support || measured || !sign.synsem.head.method?.supportVerb || actions?.length !== 1) return;
         measured = sign;
       }
@@ -3900,9 +3913,11 @@ function closedCoordinatedProcedures(context: HpsgClauseContext, starts: Invento
           sign.synsem.cont.eventSyntax.coordination === "conjunction") continue;
       if (marker || sign.type !== "connector-sign") return;
       const coord = sign.synsem.cont.coordinationMarker;
-      if (coord?.coordination === "conjunction" && !coord.implicit &&
-          !sign.synsem.cont.instructionRelationMarkers?.length) explicit = true;
-      else if (sign.synsem.cont.instructionRelationMarkers?.length === 1 &&
+      if (coord && !coord.implicit && !sign.synsem.cont.instructionRelationMarkers?.length) {
+        if (explicit && alternative !== (coord.coordination === "disjunction")) return;
+        alternative = coord.coordination === "disjunction";
+        explicit = true;
+      } else if (sign.synsem.cont.instructionRelationMarkers?.length === 1 &&
           sign.synsem.cont.instructionRelationMarkers[0].implicit &&
           sign.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then && !coord) implicit = true;
       else if (support && implicitCoordinationDelimiter(sign)) dualDelimiter = implicit = true;
@@ -3916,12 +3931,21 @@ function closedCoordinatedProcedures(context: HpsgClauseContext, starts: Invento
     } else markers.push(marker);
     start = marker.span.end;
   }
-  if (!implicit || frames.length < 2 || markers.length !== frames.length - 1) return;
-  if (hasActivity ? explicit : !explicit || measured || safety) return;
+  if (frames.length < 2 || markers.length !== frames.length - 1) return;
+
   const primary = terms[0].synsem;
-  const directed = primary.head.method?.headClass === "administration" && primary.head.route &&
-    primary.valence.site?.actionOwner && terms.slice(1).every(t =>
-      !t.synsem.valence.site && (!t.synsem.head.method || t.synsem.head.method.headClass === "procedure"));
+  // A subsequent instruction may select both a Site and an Activity.
+  // They must belong to that same Action and leave the primary Site intact.
+  const localActivity = hasActivity && explicit && !measured && !safety;
+  const directed = primary.head.method?.headClass === "administration" && (primary.head.route || localActivity) &&
+    primary.valence.site?.actionOwner && terms.slice(1).every(({ synsem }) => {
+      const { site } = synsem.valence, method = synsem.head.method;
+      if (!site) return !method || method.headClass === "procedure";
+      return localActivity && !method && site.actionOwner && synsem.cont.eventSelections?.some(e => e.owner === site.actionOwner);
+    });
+  const directedSequence = directed && !measured && !safety && (routed || localActivity);
+  if (product && !routed) return;
+  if (!directedSequence && (alternative || !implicit || (hasActivity ? explicit : !explicit || measured || safety))) return;
   let carrier: HpsgSign | undefined;
   if (hasActivity) for (const term of terms) {
     if (!term.synsem.valence.site || !term.synsem.head.method?.procedureHead) continue;
@@ -3976,7 +4000,7 @@ function closedCoordinatedProcedures(context: HpsgClauseContext, starts: Invento
       }
       return marked && combineAdjacent(a, marked);
     }
-    if (mannerProgram || marker.synsem.cont.coordinationMarker || b === carrier && !measured) {
+    if (mannerProgram || marker.synsem.cont.coordinationMarker && !directedSequence || b === carrier && !measured) {
       const marked = combineAdjacent(a, marker);
       return marked && combineAdjacent(marked, b);
     }
@@ -3985,7 +4009,7 @@ function closedCoordinatedProcedures(context: HpsgClauseContext, starts: Invento
     return marked && combine(a, marked);
   }
   let joined: HpsgSign | undefined;
-  if (hasActivity) {
+  if (hasActivity && !directedSequence) {
     joined = terms[0];
     for (let i = 1; joined && i < terms.length; i++) joined = attach(joined, i, terms[i]);
   } else joined = joinLinkedOperands(terms, i => markers[i].synsem.cont.coordinationMarker?.coordination, attach);
