@@ -85,7 +85,7 @@ import { unlocatedCleansingAction } from "./action-scope";
 import { argumentEventTiming, codingEquivalent, frameActionDefinition, isSupplementalHydrationInstruction } from "../instruction-graph-ownership";
 import { eventOffsetQuantityAt, mealRelationFromToken } from "./event-lexicon";
 import { resolveAdviceRelationSurface } from "../relation-terminology";
-import { positionedCadence, admittedActivity, witnessedLocalEventTail, isCalendarGovernor, openEventDisplacement, needsLeftEventGovernor, eventConstituentLexicalRule, eventConstituentPhraseRule, eventComplementCandidatesAt, unownedQuantifiedDirectionalEvent, type HpsgEventSelection, lexicalEventComplement, lexicalSubstanceClosure } from "./event-constituents";
+import { positionedCadence, admittedActivity, witnessedLocalEventTail, isCalendarGovernor, openEventDisplacement, eventMeasureArgument, selectedEventNominalOrigin, needsLeftEventGovernor, eventConstituentLexicalRule, eventConstituentPhraseRule, eventComplementCandidatesAt, unownedQuantifiedDirectionalEvent, type HpsgEventSelection, lexicalEventComplement, lexicalSubstanceClosure } from "./event-constituents";
 import { selectClauseDurationValence, elapsedComplement, ownedUnmeasuredRuntime, unmeasuredRuntimeArgument, selectedElapsedStart, intrinsicElapsedPoint } from "./duration-valence";
 import { eventTimingExpressionAt } from "../event-timing-expression";
 import { HpsgGrammar, lexicalSign, HpsgLexicalRule, HpsgNativePhraseRule, HpsgDaughterJoin, HpsgDaughterRelation, HpsgSign, HpsgSynsem, HpsgInstructionManner, HpsgTemporalValence, ProhibitionSlot } from "./signature";
@@ -19634,6 +19634,134 @@ function closeGroundedMeasuredAdvice(context: HpsgClauseContext, standing: HpsgS
   return joined;
 }
 
+/** A registered review-only nominal cannot donate a shorter executable
+ * Time. The original quantified heads select the full conjunctive noun. */
+function reviewedDirectionalOffsetChoice(starts: LexicalBoundaries,
+  offsets: HpsgSign, first: HpsgEventSelection, and: HpsgSign, end: number,
+  combine: (left: HpsgSign, right: HpsgSign) => HpsgSign | undefined
+): HpsgSign | undefined {
+  const list = offsets.synsem.cont.eventSyntax;
+  if (list?.kind !== "measure-choice" || list.tail.daughter.kind !== "measure" ||
+      and.synsem.cont.eventSyntax?.kind !== "connector" || and.synsem.cont.eventSyntax.coordination !== "conjunction") return;
+  const noun = sole(starts[and.span.end], sign => {
+    const nom = sign.synsem.cont.eventSyntax;
+    return sign.span.end === end && nom?.kind === "nominal" && nom.nominal.kind === "qualified-meal" &&
+      nom.nominal.argument?.role === AdviceArgumentRole.MealState && !!nom.nominal.argument.coding?.code;
+  });
+  const nounSyntax = noun?.synsem.cont.eventSyntax;
+  if (!noun || nounSyntax?.kind !== "nominal") return;
+  const second = list.tail.daughter;
+  const governor = sole(starts[offsets.span.end], sign => {
+    const event = sign.synsem.cont.eventSyntax;
+    return event?.kind === "head" && event.heads.length === 1 &&
+      event.heads[0].relation === first.daughters[0].relation;
+  });
+  const bare = governor && sole(starts[governor.span.end], sign => sign.span.end === and.span.start &&
+    sign.synsem.cont.eventSyntax?.kind === "nominal" &&
+    selectedEventNominalOrigin(first.daughters[0].nominal) === selectedEventNominalOrigin(sign.synsem.cont.eventSyntax.nominal));
+  const firstMeasure = sole(starts[offsets.span.start], sign => sign.synsem.cont.eventSyntax?.kind === "measure" &&
+    sign.synsem.cont.eventSyntax.quantity === list.quantity);
+  const lastMeasure = sole(starts[second.start], sign => sign.synsem.cont.eventSyntax?.kind === "measure" &&
+    sign.synsem.cont.eventSyntax.quantity === second.quantity);
+  const or = sole(starts[list.quantity.next], sign => sign.synsem.cont.eventSyntax?.kind === "connector" &&
+    sign.synsem.cont.eventSyntax.coordination === "disjunction" && sign.span.end === lastMeasure?.span.start);
+  if (!governor || !bare || !firstMeasure || !lastMeasure || !or) return;
+  const last = combine(lastMeasure, governor);
+  const other = last && combine(or, last);
+  const heads = other && combine(firstMeasure, other);
+  const rest = combine(and, noun);
+  const nouns = rest && combine(bare, rest);
+  const event = heads && nouns && combine(heads, nouns);
+  const selected = event?.synsem.cont.eventSelections?.[0];
+  if (!selected || selected.representation !== "instruction" || !selected.instruction ||
+      selected.timing || selected.owner || selected.alternativeDaughters?.length !== 2 ||
+      !selected.alternativeDaughters.every(group => group.length === 2 &&
+        selectedEventNominalOrigin(group[1].nominal) === selectedEventNominalOrigin(nounSyntax.nominal))) return;
+  return event;
+}
+
+/** Consume a fully witnessed measured Event product at its original
+ * recipient. Each optional offset and each nominal still come from the
+ * registered Event equation; no agenda release orders or timings are
+ * inferred from a partial read. */
+function groundedDirectionalEventChoices(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const method = sole(starts[0], sign => sign.type === "method-sign" &&
+    sign.synsem.head.method?.headClass === "administration");
+  const owner = method?.synsem.valence.instructionActions?.[0];
+  const amount = owner && selectedMeasure(starts, 0, owner);
+  if (!method || !owner || owner.polarity || owner.modality || !amount) return;
+  const offsets = eventMeasureArgument(context, starts, amount.span.end);
+  if (offsets?.synsem.cont.eventSyntax?.kind !== "measure-choice") return;
+  const first = sole(starts[offsets.span.end], sign => sign.type === "event-complement-phrase" &&
+    sign.synsem.cont.eventSelections?.length === 1);
+  const initial = first?.synsem.cont.eventSelections?.[0];
+  if (!first || !initial || initial.representation !== "schedule" || initial.owner ||
+      initial.daughters.length !== 1 || !openEventDisplacement(initial) ||
+      !initial.daughters[0].nominal.event) return;
+  const plan = orderedRightOperands(EVENT_CONSTITUENT_PHRASE_RULE, context, "port");
+  const terminal = sole(starts[context.limit - 1], sign => sign.span.end === context.limit && terminalDelimiter(sign));
+  const end = terminal?.span.start ?? context.limit;
+  let coordinated = first, selected = initial, review: HpsgSign | undefined;
+  let coordination: "conjunction" | "disjunction" | undefined;
+  // Each selected timing value can certify one position. A duplicate or
+  // unresolved nominal leaves this closed-product shortcut unproved.
+  const timing = initial.timing?.schedule.when?.[0];
+  if (!timing) return;
+  const positions = new Set<EventTiming>([timing]);
+  while (coordinated.span.end < context.limit) {
+    const connector = sole(starts[coordinated.span.end], sign => sign.type === "event-coordinator-sign");
+    const cue = connector?.synsem.cont.eventSyntax;
+    if (!connector || cue?.kind !== "connector") break;
+    if (coordination && coordination !== cue.coordination) return;
+    const nominal = sole(starts[connector.span.end], sign => sign.synsem.cont.eventSyntax?.kind === "nominal");
+    const noun = nominal?.synsem.cont.eventSyntax;
+    if (!nominal || noun?.kind === "nominal" && noun.nominal.kind === "qualified-meal") {
+      if (coordinated !== first) return;
+      review = reviewedDirectionalOffsetChoice(starts, offsets, initial, connector, end, plan.combine);
+      if (!review) return;
+      break;
+    }
+    const tail = plan.combine(connector, nominal);
+    const full = tail && plan.combine(coordinated, tail);
+    const value = full?.synsem.cont.eventSelections?.[0], last = value?.daughters[selected.daughters.length];
+    if (!full || !value || value.representation !== "schedule" || value.daughters.length !== selected.daughters.length + 1 ||
+        !last?.nominal.event || !last.bare || last.relation !== initial.daughters[0].relation || !openEventDisplacement(value)) return;
+    const known = last.timing ?? value.timing?.schedule.when?.[value.daughters.length - 1] ??
+      value.timing?.schedule.eventAlternatives?.[value.daughters.length - 1]?.when?.[0];
+    if (!known || positions.has(known)) return;
+    positions.add(known);
+    coordinated = full;
+    selected = value;
+    coordination = cue.coordination;
+  }
+  if (!review && (!coordination || selected.daughters.length < 2 || selected.coordination !== coordination)) return;
+  const event = review ?? plan.combine(offsets, coordinated);
+  const receipt = event?.synsem.cont.eventSelections?.[0];
+  const alternatives = receipt?.timing?.schedule.eventAlternatives;
+  if (!event || !receipt || receipt.owner || !receipt.alternativeDaughters?.length ||
+      (review ? receipt.representation !== "instruction" || !receipt.instruction || !!receipt.timing :
+        receipt.representation !== "schedule" || !alternatives?.length)) return;
+  const retainsEvent = (sign: HpsgSign): boolean => review ?
+    !sign.synsem.head.schedule && sign.synsem.cont.eventSelections?.some(e =>
+      e.representation === "instruction" && e.source === receipt.source && e.daughters === receipt.daughters &&
+      e.alternativeDaughters === receipt.alternativeDaughters &&
+      e.instruction?.text === receipt.instruction?.text && e.instruction?.attachment === receipt.instruction?.attachment) === true :
+    equalStructuredValues(sign.synsem.head.schedule?.eventAlternatives, alternatives);
+  const initialAmount = witnessedSentenceAmount(context, method, amount, selectedActionOrigin(owner), false);
+  const binding = initialAmount?.synsem.head.dose?.actionBinding;
+  const qualified = initialAmount && registeredNativeDaughter(UNIFY_ADJACENT, context, initialAmount, event);
+  if (!qualified || !binding || binding.preparation || binding.administration ||
+      qualified.synsem.head.dose?.actionBinding?.argument !== binding.argument || !retainsEvent(qualified)) return;
+  const completed = review ? qualified.span.end === end ? qualified : undefined : completeLocalSchedule(context, starts, qualified, end);
+  const root = completed && terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, completed, terminal) : completed;
+  if (!root || root.span.start || root.span.end !== context.limit || root.consumedTokenIndices.length !== context.limit ||
+      root.synsem.head.dose?.actionBinding?.argument !== binding.argument || !retainsEvent(root) ||
+      root.synsem.valence.instructionActions?.length !== 1 ||
+      selectedActionOrigin(root.synsem.valence.instructionActions[0]) !== selectedActionOrigin(owner) ||
+      !selectedDirectiveClosure(root).closed) return;
+  return root;
+}
+
 /** Select the original timed disjunction on its own procedure. A whole
  * lexical Action can claim the same text before both Event daughters bind. */
 function selectedProcedureOffsetChoice(context: HpsgClauseContext, starts: LexicalBoundaries,
@@ -27135,6 +27263,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   independentMembers(context, starts, grammar, partial, offer) {
     const native = nativePhraseGrammar(context, grammar);
     if (native && canPlanNativeUnification(context.deps)) {
+      const eventProduct = !partial && groundedDirectionalEventChoices(context, starts);
+      if (eventProduct) return eventProduct;
       const counted = groundedImmediateIndicatedLimit(context, starts);
       if (counted) return counted;
     }
