@@ -14,6 +14,8 @@ import { licensesTrailingEventOffset } from "./event-lexicon";
 import { type HpsgEventNominal, type HpsgEventSelection, admittedActivity, measuredClockOf, EVENT_CONSTITUENT_PHRASE_RULE, isCalendarGovernor, openEventDisplacement, sharedDaypartMeal, timedAccompaniment } from "./event-constituents";
 import { administrationRoutePort, anatomicalRecipientParts, completeIndication, closedCourseDurationAt, eventCalendarTargetMatches, closedMeasurementDaughter, markedAdjunctRule, parallelPositions, parallelMeasuredChoice, postposedNeed, scalarCountAt, selectedRouteDaughter, selectedTimeDaughter, realizesWeekdayReference, selectsAnatomicalSite, terminalDelimiter } from "./utterance";
 import { isPerDoseMarker, mealTimingForRelation, normalizeTokenLower } from "./lexical-classes";
+import { timeOfDayRule } from "./rules/timing-rules";
+import { LexKind } from "../lexer/token-types";
 import { uniqueIndependentMaximum, type HpsgChartProvisional } from "./chart";
 import { selectedMeasuredAmountNominal, unannotatedCoordinatedArgument, sourceEventMatches, sourceHasActionOrigin, retainedEvents } from "./action-binding";
 import { equalEventComplement } from "./native-relation-admission";
@@ -1465,12 +1467,13 @@ function sameMeasuredInstructionBody(instruction: HpsgSign, method: HpsgSign,
 }
 
 function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: number,
-  unify?: HpsgPhraseRule<HpsgClauseContext>, inputs?: Administration[], allowSingle = false, limit = context.limit) {
+  unify?: HpsgPhraseRule<HpsgClauseContext>, inputs?: Administration[], allowSingle = false, limit = context.limit,
+  positionedClocks?: ReturnType<typeof timeOfDayRule>) {
   const members: Administration[] = [];
   let selectedMedium = false, markedAmount = false;
   let dated = false, indicated = false, independentCadence = false, bounded: boolean | undefined, calendar: boolean | undefined;
   let mixed = false, groupedCalendar = false, partition = false, sharedAmount = false;
-  let openCourse: HpsgSign | undefined;
+  let openCourse: HpsgSign | undefined, selectedJuxtaposedClock = false;
   let at = begin, marker: HpsgSign | undefined, relation: Boundary | undefined;
   let competingOpaque: HpsgSign[] | undefined;
   let unanchoredSite = false;
@@ -1582,6 +1585,15 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
               !nominal.argument || member.owner.args.indexOf(nominal.argument) < 0) continue;
           if (medium) return;
           medium = actual = sign;
+        }
+      }
+      if (positionedClocks && dose?.synsem.head.dose?.unit && !time && actual?.synsem.head.schedule?.timeOfDay) {
+        const selected = sole(positionedClocks.match(context, at).map(sign => ({ sign })), sign =>
+          sign.span.end > actual!.span.end && !!sign.synsem.head.schedule?.timeOfDay &&
+          sign.synsem.head.schedule.timeOfDay.length > actual!.synsem.head.schedule!.timeOfDay!.length);
+        if (selected && selected.span.end <= limit) {
+          actual = selected;
+          selectedJuxtaposedClock = true;
         }
       }
       if (unify && dose && !time && actual?.synsem.head.schedule?.when) {
@@ -1822,7 +1834,7 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
       }
       const end = actual.span.end;
       if (actual.consumedTokenIndices.length !== end - at) return;
-      const clocks = inputs && head.schedule?.timeOfDay && head.schedule.timeOfDay.length > 1
+      const clocks = (inputs || positionedClocks) && head.schedule?.timeOfDay && head.schedule.timeOfDay.length > 1
         ? valence.temporal?.clocks?.[0]?.arguments : undefined;
       let clock = 0;
       let excludedDate: HpsgSign | undefined;
@@ -2393,7 +2405,8 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
   if (partition && !clockNeed && members.some((m, i) => m.antecedent || openArgument(m) ||
       m.link === "alternative" && members[i + 1]?.link === "coordination" ||
       m.link === "coordination" && members[i + 1]?.link === "alternative")) return;
-  return { members, relation, mixed, partition, openAttachments, competingChoices, fronted, independent, intervening, clockNeed, end: at };
+  return { members, relation, mixed, partition, openAttachments, competingChoices, fronted, independent, intervening, clockNeed,
+    selectedJuxtaposedClock, end: at };
 }
 
 // A patient Method with a Site may select a verbal Activity whose
@@ -3071,11 +3084,55 @@ export function localMeasuredActivity(context: HpsgClauseContext, starts: Daught
   }
 }
 
+function assembleMeasuredClockMember(context: HpsgClauseContext, unify: HpsgPhraseRule<HpsgClauseContext>,
+  member: Administration): HpsgSign | undefined {
+  let sign: HpsgSign | undefined;
+  for (const d of member.daughters) {
+    sign = sign ? registeredNativeDaughter(unify, context, sign, d) : d;
+    if (!sign) return;
+  }
+  if (!sign || sign.warnings?.length || sign.span.start !== member.start || sign.span.end !== member.end ||
+      sign.consumedTokenIndices.length !== member.end - member.start) return;
+  return sign;
+}
+
+/** The existing simple measured member may close on its own authored
+ * Clock list and finite Course. Neither qualifier can be omitted merely
+ * because the shorter positioned Amount already forms a full scalar. */
+function closedMeasuredClockCourse(context: HpsgClauseContext, unify: HpsgPhraseRule<HpsgClauseContext>,
+  member: Administration): HpsgSign | undefined {
+  const clock = member.time, owner = member.owner, bound = member.daughters[member.daughters.length - 1];
+  const timing = clock?.synsem.head.schedule, course = bound?.synsem.head.schedule;
+  const points = clock?.synsem.valence.temporal?.clocks?.[0];
+  if (!owner || owner.polarity || owner.modality || member.prn || member.instruction || member.postposed ||
+      !clock || !timing?.timeOfDay || timing.timeOfDay.length < 2 || timing.eventAlternatives ||
+      clock.synsem.valence.temporal?.clocks?.length !== 1 || !points?.arguments ||
+      points.values !== timing.timeOfDay || points.arguments.length !== timing.timeOfDay.length ||
+      !course?.duration || !course.durationUnit || !course.sourceRanges?.length || clock.span.end !== bound.span.start ||
+      bound.span.end !== member.end) return;
+  const originalAmount = sole(member.daughters.map(sign => ({ sign })), d =>
+    d.synsem.head.dose?.actionBinding !== undefined)?.synsem.head.dose?.actionBinding;
+  const sign = originalAmount && !originalAmount.preparation && selectedActionOrigin(originalAmount.frame) === owner &&
+    assembleMeasuredClockMember(context, unify, member);
+  if (!sign || sign.synsem.head.dose?.actionBinding?.argument !== originalAmount.argument ||
+      sign.synsem.head.schedule?.duration !== course.duration ||
+      !equalStructuredValues(sign.synsem.head.schedule.timeOfDay, timing.timeOfDay) ||
+      !sign.synsem.valence.temporal?.clocks?.some(actual => actual.sourceRange === points.sourceRange &&
+        actual.arguments === points.arguments)) return;
+  for (const d of member.daughters)
+    if (!realizes(context, d.synsem, sign.synsem, owner, true, false)) return;
+  return sign;
+}
+
 function closedMeasuredActivity(context: HpsgClauseContext, starts: Daughters,
   unify: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>,
   member: Administration, end: number, bare?: HpsgSynsem["head"]["dose"]): HpsgSign | undefined {
   if (member.start || !atClauseEnd(starts, end, context.limit)) return;
-  let sign = measuredActivityRoot(context, unify, member, bare);
+  return finishMeasuredMember(context, starts, utterance, measuredActivityRoot(context, unify, member, bare), end);
+}
+
+function finishMeasuredMember(context: HpsgClauseContext, starts: Daughters,
+  utterance: HpsgPhraseRule<HpsgClauseContext>, sign: HpsgSign | undefined, end: number): HpsgSign | undefined {
   if (!sign) return;
   if (end < context.limit) {
     const stop = sole(starts[end], terminalDelimiter);
@@ -3110,10 +3167,74 @@ function unheadedActivityAmount(context: HpsgClauseContext, starts: Daughters,
   return closedMeasuredActivity(context, starts, unify, utterance, { start: 0, end, daughters, time }, end, dose);
 }
 
+/** Preview the registered lexical Clock list only inside a completely
+ * proved original measured program. Partial, guarded or unlicensed
+ * competing shapes receive the ordinary lexical inventory unchanged. */
+function groundedJuxtaposedClockCourse(context: HpsgClauseContext, starts: Daughters,
+  unify: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>): HpsgSign | undefined {
+  const { limit, tokens } = context;
+  if (!starts[0]?.some(({ sign }) => sign?.synsem.head.method) || !tokens.some((token, i) =>
+      token.kind === LexKind.TimeLike && tokens[i - 1]?.kind === LexKind.TimeLike)) return;
+  const selection = lexicalArguments(context, starts, 0, unify, undefined, true, limit, timeOfDayRule(true));
+  if (!selection?.selectedJuxtaposedClock ||
+      selection.members.some(m => m.prn || m.instruction || m.postposed || m.antecedent ||
+        !m.time?.synsem.head.schedule?.timeOfDay || m.owner && (m.owner.polarity || m.owner.modality))) return;
+  if (selection.relation) {
+    if (selection.members.length !== 2 || selection.mixed ||
+        selection.relation !== "coordination" && selection.relation !== "alternative") return;
+    const [left, right] = selection.members;
+    const edge = right.marker, bound = sole(starts[selection.end], sign => sign.type === "schedule-sign" &&
+      !!sign.synsem.head.schedule?.duration && !!sign.synsem.head.schedule.durationUnit);
+    if (!edge || !bound || !atClauseEnd(starts, bound.span.end, limit)) return;
+    const a = left.daughters.find(d => d.synsem.head.dose?.unit), b = right.daughters.find(d => d.synsem.head.dose?.unit);
+    const sites = selection.members.map(m => m.daughters.find(d => d.synsem.valence.site)?.synsem.valence.site);
+    if (!a?.synsem.head.dose?.unit || a.synsem.head.dose.unit !== b?.synsem.head.dose?.unit ||
+        !sites[0]?.coding?.code || !sites[1]?.coding?.code ||
+        equalStructuredValues(sites[0].coding, sites[1].coding)) return;
+    const leftSign = assembleMeasuredClockMember(context, unify, left);
+    const rightSign = assembleMeasuredClockMember(context, unify, right);
+    if (!leftSign || !rightSign || rightSign.span.end !== bound.span.start) return;
+    const qualified = registeredNativeDaughter(unify, context, rightSign, bound);
+    const tail = qualified && registeredNativeDaughter(utterance, context, edge, qualified);
+    let group = tail && registeredNativeDaughter(utterance, context, leftSign, tail);
+    const program = group?.synsem.cont.utterance, link = program?.links[0];
+    if (!group || group.warnings?.length || !program || program.pending || program.members.length !== 2 ||
+        program.links.length !== 1 || link?.kind !== selection.relation || link.sourceRange !== edge.synsem.cont.coordinationMarker?.sourceRange) return;
+    for (let i = 0; i < program.members.length; i++) {
+      const m = selection.members[i], row = program.members[i], local = i ? rightSign : leftSign;
+      const expectedDose = i ? b.synsem.head.dose! : a.synsem.head.dose!;
+      if (!realizesAmount(expectedDose, row.synsem.head.dose) ||
+          row.sourceRange.start !== context.tokens[m.start].sourceStart ||
+          row.synsem.valence.site?.range !== local.synsem.valence.site?.range ||
+          !realizes(context, m.time!.synsem, row.synsem, m.owner, true, false) ||
+          !realizes(context, bound.synsem, row.synsem, m.owner, true, false) ||
+          selection.relation === "alternative" && (!row.choice || row.choice.nested) ||
+          selection.relation !== "alternative" && row.choice) return;
+    }
+    if (selection.relation === "alternative" &&
+        (program.members[0].choice!.groupId !== program.members[1].choice!.groupId ||
+         program.members[0].choice!.branchId === program.members[1].choice!.branchId)) return;
+    if (bound.span.end < limit) {
+      const stop = sole(starts[bound.span.end], terminalDelimiter);
+      if (!stop) return;
+      group = registeredNativeDaughter(utterance, context, group, stop);
+    }
+    return group?.span.end === limit && group.consumedTokenIndices.length === limit ? group : undefined;
+  }
+  if (!atClauseEnd(starts, selection.end, limit)) return;
+  const product = closedMeasuredClockCourse(context, unify, selection.members[0]);
+  return finishMeasuredMember(context, starts, utterance, product, selection.end);
+}
+
 export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: Daughters,
   unify?: HpsgPhraseRule<HpsgClauseContext>,
-  completeSingle?: { utterance: HpsgPhraseRule<HpsgClauseContext>; selectedAmount?: HpsgPhraseRule<HpsgClauseContext>; receive(sign: HpsgSign): void }, scopeStart = 0) {
+  completeSingle?: { utterance: HpsgPhraseRule<HpsgClauseContext>; selectedAmount?: HpsgPhraseRule<HpsgClauseContext>; receive(sign: HpsgSign): void },
+  scopeStart = 0) {
   const { limit, tokens } = context;
+  if (!scopeStart && unify && completeSingle) {
+    const grounded = groundedJuxtaposedClockCourse(context, starts, unify, completeSingle.utterance);
+    if (grounded) { completeSingle.receive(grounded); return; }
+  }
   // The first independently measured Action need not start the clause.
   // Locate the Method by its Amount's actual frame. No prefix reading
   // is chosen here, including the preceding connector and its governor.

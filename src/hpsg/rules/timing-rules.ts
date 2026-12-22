@@ -3962,7 +3962,7 @@ function unresolvedClockRange(context: HpsgClauseContext, start: number, end: nu
   });
 }
 
-export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
+export function timeOfDayRule(allowJuxtaposed = false): HpsgLexicalRule<HpsgClauseContext> {
   const terminal = new WeakMap<HpsgClauseContext, HpsgSign | null>();
   function match(context: HpsgClauseContext, start: number, allowClosedChoice: boolean): HpsgSign[] {
     const windowHead = context.tokens[start];
@@ -4114,6 +4114,11 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
       if (!separator || context.state.consumed.has(separator.index)) {
         break;
       }
+      // Adjacent complete numeric Clock atoms can share the authored
+      // Clock head; a later unheaded number or a signed choice cannot.
+      if (allowJuxtaposed && !choiceRun && CLOCK_LEAD_TOKENS.has(leadLower) &&
+          token.kind === LexKind.TimeLike && separator.kind === LexKind.TimeLike &&
+          parsed.tokens.length === 1) continue;
       const separatorLower = normalizeTokenLower(separator);
       const disjunction = !isClockListSeparator(separatorLower) &&
         coordinationConnectorKind(separatorLower) === "disjunction";
