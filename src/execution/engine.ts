@@ -11143,8 +11143,8 @@ function calculateTotalUnitsSingle(
   const orderedAtDate = options.orderedAt === undefined ? null : coerceDate(options.orderedAt, "orderedAt");
   const config = resolveExecutionConfig(options, timeZone);
   const repeat = dosage.schedule?.recurrence;
-  const unresolvedActivity = !sourceDosage.schedule?.explicitEvents?.length &&
-    requiresActivityClock(sourceDosage);
+  const unresolvedActivity = !dosage.schedule?.explicitEvents?.length &&
+    requiresActivityClock(dosage);
   // Maximum-supply preparation has already realized executable bare codes.
   // Missing cadence is unknown, including conditional/capped scalar paths;
   // an explicit event list or already accepted event count still owns a plan.
