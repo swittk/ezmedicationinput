@@ -53,7 +53,7 @@
   ["unclassified",1,"src/hpsg/unification.ts","sharedWarningRoute","preserveSelectedActionOrigin","owner",["owner"],[["owner","parameter"]]],
   ["coordination",1,"src/hpsg/unification.ts","unifyClinicalAdjunctsAndCoordination","preserveSelectedActionOrigin","owner",["owner"],[["owner","instructionActions ?. find ( action => selectedActionOrigin ( action ) === selectedActionOrigin ( conflict . frame ) )"]]],
   ["event",1,"src/hpsg/unification.ts","unifySelectedScheduleAndRelative","preserveSelectedActionOrigin","owner",["owner"],[["owner","instructionActions [ 0 ]"]]],
-  ["unclassified",1,"src/hpsg/unification.ts","warningRepeatAdjuncts","preserveSelectedActionOrigin","owner",["owner"],[["owner","actions [ i ]"]]],
+  ["argument",1,"src/hpsg/unification.ts","warningRepeatAdjuncts","preserveSelectedActionOrigin","owner",["owner"],[["owner","actions [ i ]"]]],
   ["event",1,"src/hpsg/utterance.ts","bindAdjustmentEventHead","preserveSelectedActionOrigin","head",["head"],[["head","owners . current ( binding . administration ?? binding . frame )"]]],
   ["phase",1,"src/hpsg/utterance.ts","bindSelectedProcedureCourse","preserveSelectedActionOrigin","action",["action"],[["action","parameter"]]],
   ["argument",1,"src/hpsg/utterance.ts","bindTimeReferenceAmount","preserveSelectedActionOrigin","base",["base"],[["base","selectActionArguments ( owner , [ object ] )"]]],

@@ -13302,7 +13302,8 @@ function sharedWarningAdjuncts(
 /** The original direct Object and a provisional, unbound medication
  * Amount can cover exactly the same authored source. A completed warning
  * with no external affirmative antecedent cannot donate that Amount. */
-function unboundWarningRepeatObject(value: HpsgSynsem, warning: AdviceFrame, repeat: AdviceFrame): AdviceArgument | undefined {
+function unboundWarningRepeatObject(value: HpsgSynsem, warning: AdviceFrame, repeat: AdviceFrame,
+  occurrences: ReturnType<typeof selectedActionOccurrences>): AdviceArgument | undefined {
   const { dose, method } = value.head, { prn, temporal, instructionConditionAntecedents: guards } = value.valence;
   if (prn || method || !dose?.unit || dose.value === undefined || dose.actionBinding || dose.attachmentClass ||
       dose.defaulted || dose.unresolvedAmount || temporal?.doseRanges?.length !== 1 ||
@@ -13312,7 +13313,7 @@ function unboundWarningRepeatObject(value: HpsgSynsem, warning: AdviceFrame, rep
   if (object?.role !== AdviceArgumentRole.Object || object.span?.end !== repeat.span.end ||
       source.start !== object.span.start || source.end !== object.span.end) return;
   if (guards?.some(guard => !guard.alternative && guard.frames.length === 1 && !!guard.predicate &&
-      selectedActionOrigin(guard.frames[0]) === selectedActionOrigin(warning) &&
+      occurrences.current(guard.frames[0]) === warning &&
       guard.targetStart === warning.span.start && guard.targetEnd === warning.span.end &&
       warning.span.end <= guard.sourceStart && guard.sourceEnd <= repeat.span.start)) return object;
 }
@@ -13330,8 +13331,10 @@ export function warningRepeatAdjuncts(
   const i = actions.findIndex(a => a.polarity !== AdvicePolarity.Negate);
   const owner = actions[i];
   if (!owner || owner.predicate.semanticClass !== "repeat" || owner.force !== AdviceForce.Sequence ||
-      owner.polarity || owner.modality || actions[i - 1].span.end > owner.span.start ||
-      value.valence.instructionConditionAntecedents?.some(d => d.frames.indexOf(owner) >= 0)) return value;
+      owner.polarity || owner.modality || actions[i - 1].span.end > owner.span.start) return value;
+  const occurrences = selectedActionOccurrences(actions);
+  if (value.valence.instructionConditionAntecedents?.some(d =>
+      d.frames.some(frame => occurrences.current(frame) === owner))) return value;
   const directive = value.valence.instructionDirectives?.find(d => d.frame === owner && !d.dependent);
   if (!directive) return value;
   const countDaughter = temporal?.constraints?.length === 1 ? temporal.constraints[0] : undefined;
@@ -13345,8 +13348,8 @@ export function warningRepeatAdjuncts(
   // Time recipient, not the outer administration schedule.
   const markedRepeat = !directive.complementSource && !dose && !method && !prn && !!countDaughter &&
     value.cont.instructionRelations?.some(link => link.kind === AdviceRelation.Then && !link.implicit &&
-      link.from.action && selectedActionOrigin(link.from.action) === selectedActionOrigin(warning) &&
-      link.to.action && selectedActionOrigin(link.to.action) === selectedActionOrigin(owner) &&
+      link.from.action && occurrences.current(link.from.action) === warning &&
+      link.to.action && occurrences.current(link.to.action) === owner &&
       warning.span.end <= link.sourceRange.start && link.sourceRange.end <= directive.head.start);
   const markedCadence = markedRepeat && countDaughter && localCadence?.span && isCadenceArgument(localCadence) &&
     localCadence !== countDaughter.argument && localCadence.span.end <= countDaughter.sourceRange.start &&
@@ -13368,7 +13371,7 @@ export function warningRepeatAdjuncts(
       owner.args[cadenceIndex].span.end !== existing.end)) return value;
 
   const measuredNominal = noExternalRepeatAntecedent && !existing && countDaughter
-    ? unboundWarningRepeatObject(value, actions[i - 1], owner) : undefined;
+    ? unboundWarningRepeatObject(value, warning, owner, occurrences) : undefined;
   const args: AdviceArgument[] = [];
   // A bound can close with the cadence or after that cadence has
   // already selected its owner. No independent dose or clock is consumed.
