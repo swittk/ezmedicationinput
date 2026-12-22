@@ -3,12 +3,11 @@ import { describe, expect, it } from "vitest";
 import { AdviceArgumentRole, AdviceForce, AdviceRelation, EventTiming, type AdviceArgument, type ParseOptions } from "../src/types";
 import { lexInput } from "../src/lexer/lex";
 import { parseClauseSign } from "../src/parser";
-import { calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src/index";
+import { calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses, nextDueDosesDetailed, parseSig, toFhirR5Dosages } from "../src/index";
 import { buildInstructionGraphExtension, parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
 import { realizeSelectedInstructionAction } from "../src/instruction-graph";
 import { HPSG_TYPE_SYSTEM, validateFeatureStructure, type HpsgFeatureNode } from "../src/hpsg/type-system";
 import { eventChart } from "./helpers/event-chart";
-import { selectEventDaughters } from "../src/hpsg/action-scope";
 
 function content(sign: NonNullable<ReturnType<typeof parseClauseSign>>) {
   return ((sign.fs.features.SYNSEM as HpsgFeatureNode).features.CONT as HpsgFeatureNode).features;
@@ -18,26 +17,38 @@ describe("main-chart event candidate selection", () => {
   it.each(["morning", "evening"])("retains event order when binding an admitted %s daughter", first => {
     const second = first === "morning" ? "evening" : "morning";
     const text = `Use in the ${first} in the ${second}`;
-    const parsed = parseClauseSign(text)!;
-    const range = parsed.synsem.head.schedule!.sourceRanges![0];
-    const prefix = `Use in the ${first}`;
-    const event = eventChart(lexInput(prefix), undefined, undefined, prefix).signs
-      .flatMap(sign => sign.synsem.cont.eventSelections ?? [])
-      .find(value => value.timing && value.source.start === range.start && value.source.end === range.end)!;
-    expect(event).toBeDefined();
-    const source = { ...parsed.synsem, cont: { ...parsed.synsem.cont,
-      eventSelections: [{ ...event, owner: undefined, administration: undefined }] } };
-    const before = JSON.stringify(source);
-    const selected = selectEventDaughters(source, source.valence.instructionActions, source.head.dose, source.head.method);
-    expect(selected.cont.eventSelections![0].administration).toBeDefined();
-    expect(selected.head.schedule).toBe(source.head.schedule);
-    expect(selected.head.schedule!.when).toBe(source.head.schedule!.when);
-    expect(selected.head.schedule!.sourceRanges).toBe(source.head.schedule!.sourceRanges);
-    expect(selected.valence.temporal!.eventAnchors!.map(anchor => [anchor.event, anchor.sourceRange]))
-      .toEqual(source.valence.temporal!.eventAnchors!.map(anchor => [anchor.event, anchor.sourceRange]));
-    expect(selected.valence.temporal!.eventAnchors![1]).toBe(source.valence.temporal!.eventAnchors![1]);
-    expect(JSON.stringify(source)).toBe(before);
-    expect(selectEventDaughters(selected, selected.valence.instructionActions, selected.head.dose, selected.head.method)).toBe(selected);
+    const parsed = parseSig(text);
+    const query = { from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 2 };
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    const r6 = structuredClone(parsed.fhirNext);
+    let selectedMeaning: string | undefined;
+    for (const input of [structuredClone(parsed.meta.canonical.course!), structuredClone(parsed.fhir),
+      r6, structuredClone(toFhirR5Dosages(r6))]) {
+      const before = JSON.stringify(input);
+      const course = importCanonicalCourse(input);
+      expect(course.instruction).toBe(text);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members.flatMap(member => member.amounts ?? [])).toEqual([]);
+      expect(members.every(member => member.choice === undefined)).toBe(true);
+      const args = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? [])
+        .filter(action => action.predicate.lemma === "use")
+        .flatMap(action => action.args.filter(arg => arg.role === AdviceArgumentRole.Time));
+      const anchors = members.flatMap(member => member.schedule?.recurrence?.anchors ?? []);
+      const meaning = args.length ? "local-time" : "recurrence";
+      selectedMeaning ??= meaning;
+      expect(meaning).toBe(selectedMeaning);
+      if (meaning === "local-time") {
+        expect(args.map(arg => [arg.conceptId, arg.relation, text.slice(arg.span?.start, arg.span?.end)]))
+          .toEqual([first, second].map(point => [point, "in", "the " + point]));
+        expect(anchors).toEqual([]);
+        expect(nextDueDoses(input, query)).toEqual([]);
+      } else {
+        expect(anchors.slice().sort()).toEqual(["EVE", "MORN"]);
+        expect(nextDueDosesDetailed(input, query).every(event =>
+          !event.administration.amounts?.length)).toBe(true);
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
   });
 
   it("keeps a completed Substance with its actual action across a sequence", () => {
@@ -201,7 +212,7 @@ describe("main-chart event candidate selection", () => {
       expect(selected[0].args.filter(arg => arg.role === AdviceArgumentRole.Duration))
         .toMatchObject([{ quantity: { value: 30, unit: "s" } }]);
       expect(nextDueDoses(wire, query)).toEqual([]);
-      const supply = () => calculateTotalUnits({ dosage: wire, ...query, durationValue: 2, durationUnit: "d" });
+      const supply = () => calculateTotalUnits({ dosage: wire, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day });
       let total;
       try { total = supply(); }
       catch (error) {
@@ -505,11 +516,30 @@ describe("main-chart event candidate selection", () => {
   });
 
   it("does not discharge an open event head through generic clause adjacency", () => {
-    const selected = parseClauseSign("Take 1 tablet before daily")!;
-    expect(selected.synsem.cont.eventSyntax).toBeUndefined();
-    expect(selected.synsem.cont.eventSelections).toBeUndefined();
-    expect(selected.synsem.head.schedule?.when ?? []).toEqual([]);
-    expect(selected.synsem.head.schedule).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+    const source = "Take 1 tablet before daily";
+    const parsed = parseSig(source);
+    const configured = { from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z", timeZone: "UTC",
+      limit: 2, durationValue: 2, durationUnit: FhirPeriodUnit.Day, eventClock: { CM: "08:00" } };
+    const wireViews = (value: ReturnType<typeof parseSig>) => [
+      value.meta.canonical.course!, value.fhir, value.fhirNext, toFhirR5Dosages(value.fhirNext)
+    ].map(input => structuredClone(input));
+    for (const input of wireViews(parsed)) {
+      const course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(course.instruction).toBe(source);
+      expect(members.flatMap(member => member.amounts ?? [])).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+      expect(members.every(member => member.schedule?.recurrence === undefined)).toBe(true);
+      expect(nextDueDoses(input, configured)).toEqual([]);
+      expect(() => calculateTotalUnits({ ...configured, dosage: input }))
+        .toThrowError(expect.objectContaining({ code: "timing-required" }));
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toMatch(/\bbefore daily\b/iu);
+    }
+    for (const control of ["Take 1 tablet daily", "Take 1 tablet daily before breakfast"]) {
+      for (const input of wireViews(parseSig(control))) {
+        expect(nextDueDoses(input, configured)).toHaveLength(2);
+        expect(calculateTotalUnits({ ...configured, dosage: input })).toMatchObject({ totalUnits: 2, unit: "tab" });
+      }
+    }
   });
 });
 

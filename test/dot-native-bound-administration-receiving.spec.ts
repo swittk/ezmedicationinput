@@ -1,5 +1,6 @@
 import { selectedActionOrigin } from "../src/action-origin";
-import "../src/index";
+import { calculateTotalUnits, FhirPeriodUnit, importCanonicalCourse, nextDueDoses, parseSig,
+  toFhirR5Dosages } from "../src/index";
 import { expect, it, vi } from "vitest";
 import { clauseProjectionDependencies, tokenize } from "../src/parser";
 import * as chart from "../src/hpsg/chart";
@@ -66,25 +67,39 @@ it.each([
   const receiver=UTTERANCE_RULE.restricted!;
   const original=actual(receiver.classify(context,ordinary,0),"ordinary bound Clock receiver");
   const read=actual(current.native(ordinary),"current read of the completed bound Clock");
-  const readKey=current.classify(read);
+  const readKey=actual(current.classify(read),"classified original bound Clock");
   const pending=actual(current.native(measured),"original incomplete Amount owner observation");
-  if (time.timeOfDay) {
-    expect(pending.stage).toBe("bound-amount-owner");
-    expect(factory.native(measured)).toBeUndefined();
-  } else {
-    expect(pending.stage).toBe("scalar-source");
-    expect(factory.native(measured)).toBeDefined();
-  }
+  // The earlier Amount is not licensed to receive the upcoming positional
+  // facts until this exact original Time/cadence daughter closes the clause.
+  expect(measured.synsem.head.schedule?.timeOfDay).toBeUndefined();
+  expect(measured.synsem.head.schedule?.frequency).toBeUndefined();
   const timeRead=actual(current.native(clock),"original Clock input observation");
-  const derived=actual(current.compose(active,state,current.classify(pending),current.classify(timeRead),0,3,5),
+  const leftInput=actual(current.classify(pending),"classified original Amount");
+  const rightInput=actual(current.classify(timeRead),"classified original Time");
+  const derived=actual(current.compose(active,state,leftInput,rightInput,0,3,5),
     "pure current carrier for bound Clock");
   const transferred=actual(current.transfer(active,state,pending,timeRead,0,3,5),"original bound Clock transfer");
   expect(derived.key).toBe(readKey.key);
-  expect(current.classify(transferred).key).toBe(readKey.key);
+  expect(actual(current.classify(transferred),"classified transferred bound Clock").key).toBe(readKey.key);
   const projected=actual(current.project(active,state,derived,0,5),"bound Clock receiving projection");
   expect(receiver.daughterRoles!(projected)).toEqual(receiver.daughterRoles!(original));
   const roles=actual(receiver.daughterRoles!(projected),"observed receiver roles");
   const bound=actual(receiver.constructedRoles!(context,active),"original producer's receiving role bound");
   expect(roles.left & ~bound.left).toBe(0);
   expect(roles.right & ~bound.right).toBe(0);
+
+  const parsed = parseSig(text);
+  const r6 = structuredClone(parsed.fhirNext);
+  const query = { from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 2 };
+  for (const wire of [structuredClone(parsed.meta.canonical.course!), structuredClone(parsed.fhir),
+    r6, structuredClone(toFhirR5Dosages(r6))]) {
+    const amounts = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations)
+      .flatMap(row => row.amounts ?? []);
+    expect(amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+    if ("timeOfDay" in time) {
+      expect(nextDueDoses(wire, query)).toEqual(["2027-01-04T08:00:00+00:00", "2027-01-05T08:00:00+00:00"]);
+    }
+    expect(calculateTotalUnits({ ...query, dosage: wire, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+      .toMatchObject({ totalUnits: 2, unit: "tab" });
+  }
 });
