@@ -27009,6 +27009,15 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         }
       }
     }
+    // A complete Manner can also lead an instruction-only sequence.
+    // Resolve its original procedure arguments before a methodless reading
+    // can hide the administration selected by a subsequent Site.
+    const leadingManner = native && !partial && canPlanNativeUnification(context.deps) &&
+      starts[0]?.some(({ sign }) => sign?.synsem.valence.instructionActions?.[0]?.args[0]?.role === AdviceArgumentRole.Manner);
+    const localProcedure = leadingManner
+      ? procedureSequenceDomains(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE, native) : undefined;
+    if (localProcedure && "span" in localProcedure && localProcedure.synsem.valence.site &&
+        localProcedure.synsem.head.method) return localProcedure;
     // A provisional domain can precede discovery of another registered whole
     // reading. Offer that reading before choosing which deductions to stage.
     const recipients = native && !partial ? selectedRecipientProduct(context, starts, grammar, offer) : undefined;
@@ -27221,7 +27230,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
           (start, end) => measuredConsequent(context, starts, start, UNIFY_ADJACENT, UTTERANCE_RULE, end),
           (marker, end) => selectedFinalSiteCadence(context, starts, marker, end)));
       if (prepared) return prepared;
-      const sequence = procedureSequenceDomains(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE, native);
+      const sequence = leadingManner ? localProcedure :
+        procedureSequenceDomains(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE, native);
       if (sequence) return sequence;
       const selectedActivities = completeSelectedActivityCover(context, starts, UTTERANCE_RULE);
       if (selectedActivities) return selectedActivities;

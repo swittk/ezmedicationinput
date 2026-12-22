@@ -1159,28 +1159,24 @@ export function procedureSequenceDomains(context: HpsgClauseContext, starts: Inv
             !equalStructuredValues(marked.synsem.valence.instructionActions, sem.valence.instructionActions)) return;
         terminals[i] = marked;
       }
-      const finalSite = !nominal && siteOwner === last && trailing;
-      if (localModifiers && trailing && !closedTail && (siteOwner >= 0 ||
+      const terminalSite = !nominal && siteOwner >= 0 && trailing;
+      if (!terminalSite && localModifiers && trailing && !closedTail && (siteOwner >= 0 ||
           terminals[last].synsem.valence.instructionManners?.length && terminals[0].synsem.head.method?.headClass !== "procedure")) {
-        const closed = (finalSite ? combineUtterance! : combineAdjacent)(terminals[last], trailing);
+        const closed = combineAdjacent(terminals[last], trailing);
         if (!closed) return;
         terminals[last] = closed;
         closedTail = true;
       }
-      // A terminal Utterance is closed to further adjacent procedures.
-      // Keep it outside the balanced reduction until its entire prefix
-      // is available as the left daughter of the utterance rule.
-      const terminal = finalSite ? terminals.pop() : undefined;
+      // Keep the terminal delimiter outside a Site-bearing procedure.
+      // Closing a single step as an Utterance would hide its administration
+      // Method from the adjacent steps of that same procedure.
       const root = joinIndependentOperands(terminals, (left, i, right) => {
         if (left.span.end === right.span.start) return combineAdjacent(left, right);
         const marked = combineAdjacent(left, steps[i - 1].link!);
         return marked && combineAdjacent(marked, right);
       });
       if (!root) return;
-      if (terminal) {
-        const marked = combineAdjacent(root, steps[last - 1].link!);
-        return marked && combineUtterance!(marked, terminal);
-      }
+      if (terminalSite) return combineUtterance!(root, terminalSite);
       return trailing && !closedTail ? combineAdjacent(root, trailing) : root;
     },
     admits(start: number, end: number): boolean {
@@ -1281,7 +1277,7 @@ export function procedureSequenceDomains(context: HpsgClauseContext, starts: Inv
   // If the original local Action and Event closure is already proved
   // from lexical incidences, do not prepare a second global chart for
   // those same independent cells. The native chart reuses this product.
-  if (ownedLocalArguments) {
+  if (ownedLocalArguments || native && localModifiers) {
     const inventory = starts.slice();
     const combine = orderedRightOperands(adjacent, context, "ordinal").combine;
     let complete = true;
@@ -1299,7 +1295,9 @@ export function procedureSequenceDomains(context: HpsgClauseContext, starts: Inv
         for (const { sign: possible } of starts[sign.span.end] ?? []) {
           if (!possible || possible.span.end !== step.end) continue;
           const { site, nominalArgument } = possible.synsem.valence;
-          if (!(site && ownsProcedureSite(argument, site) || nominalArgument &&
+          const manner = possible.synsem.valence.instructionManners?.[0];
+          if (!argument || !(site && ownsProcedureSite(argument, site) ||
+              manner && manner.argument === argument && selectedActionOrigin(manner.frame) === step.origin || nominalArgument &&
               nominalArgument.role === argument.role && equalStructuredValues(nominalArgument.coding, argument.coding) &&
               equalStructuredValues(nominalArgument.span, argument.span))) continue;
           if (daughter) { daughter = undefined; break; }
@@ -1311,6 +1309,7 @@ export function procedureSequenceDomains(context: HpsgClauseContext, starts: Inv
             result.synsem.valence.instructionActions?.length !== 1 ||
             selectedActionOrigin(result.synsem.valence.instructionActions[0]) !== step.origin ||
             !equalStructuredValues(result.synsem.valence.instructionActions[0].args, step.origin.args)) continue;
+        domains.retainDaughters?.(result, sign, daughter);
         row.push({ sign: result });
         available = true;
       }
@@ -1320,7 +1319,7 @@ export function procedureSequenceDomains(context: HpsgClauseContext, starts: Inv
     if (complete) {
       const root = domains.completeProduct(inventory, uniqueIndependentMaximum);
       if (root && domains.owns(root)) {
-        const course = root.synsem.cont.utterance;
+        const course = root === certifiedCourse ? root.synsem.cont.utterance : undefined;
         const actions = root.synsem.valence.instructionActions;
         let own = true;
         for (let i = 0; i < steps.length; i++) {
