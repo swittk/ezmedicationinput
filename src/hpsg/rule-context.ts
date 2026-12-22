@@ -1099,8 +1099,13 @@ export function maximumConstituentAt(
   const episode = context.observation && occurrenceSurface && OBSERVATION_EPISODE_WORDS.has(occurrenceSurface);
   const explicitOccurrence = occurrenceToken && quantityTokenAvailable(context, cursor + 1) &&
     (episode || OCCURRENCE_COUNT_WORDS.has(countPeriod?.unitSurface ?? occurrenceSurface!));
+  // A bare count with its own prepositional denominator ("max 4 per day") is
+  // the medication's occurrence cap; the omitted noun is the administration.
+  const barePeriod = !explicitOccurrence && fusedCount === undefined && valueToken?.kind === LexKind.Number &&
+    occurrenceToken && MAXIMUM_PERIOD_PREPOSITIONS.has(normalizeTokenLower(occurrenceToken))
+    ? maximumDosePeriodAt(context, cursor + 1) : undefined;
   if (valueToken && quantityTokenAvailable(context, cursor) && count !== undefined &&
-      (explicitOccurrence || fusedCount !== undefined)) {
+      (explicitOccurrence || fusedCount !== undefined || barePeriod && barePeriod.tokens.length > 1)) {
     const countTokens = explicitOccurrence ? [valueToken, occurrenceToken] : [valueToken];
     const trailing = countPeriod?.period ?? maximumDosePeriodAt(context, cursor + countTokens.length);
     if (periodFirst && trailing) return;
