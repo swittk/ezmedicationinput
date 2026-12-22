@@ -1524,7 +1524,13 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
       }
     }
     if (timingText) eventParts.push(timingText);
-    const eventWindowPart = describeEventWindowEnglish(schedule, words);
+    // The registered "while awake" instruction already says the WAKE-to-bedtime
+    // window in the patient's words; the coded window stays in the schedule.
+    const windowStatedByInstruction = schedule.eventWindow?.start === EventTiming.Wake &&
+      schedule.eventWindow.end === EventTiming["Before Sleep"] &&
+      clause.additionalInstructions?.some(instruction =>
+        /^(?:only )?while awake(?: only)?$/iu.test(instruction.text?.trim() ?? ""));
+    const eventWindowPart = windowStatedByInstruction ? undefined : describeEventWindowEnglish(schedule, words);
     let clockPart: string | undefined;
     if (schedule.timeOfDay?.length) {
       const timeStrings: string[] = [];
