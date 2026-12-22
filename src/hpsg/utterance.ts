@@ -35,7 +35,7 @@ import { medicationLimit } from "./condition-source";
 import { signedAdministrationClocks } from "./signed-clock-support";
 import { equalSynsemMeaning, NativePortIndex, nativeDaughterPorts, sourceDaughterPort, type NativeObservedPort } from "./native-relation-admission";
 import { overlapKeys } from "./daughter-relation";
-import { WithholdingSources, ownsMeasuredTargetClock, withholdingCalendarOccurrence, retainsWithholdingCalendarOwner } from "./withholding-source";
+import { WithholdingSources, ownsMeasuredTargetClock, withholdingCalendarOccurrence, retainsWithholdingCalendarOwner, selectedWithholdingClockGroup } from "./withholding-source";
 import { getDoseUnitKind, getDoseUnitSemantics } from "../unit-lexicon";
 import { resolveAdviceRelationSurface } from "../relation-terminology";
 import { hasProcedureSpan, procedureRun, selectedLocalSite } from "./procedure-spans";
@@ -10617,6 +10617,39 @@ function selectedWindowRecipient(
     ? selectedActionOccurrences(actions).current(occurrence.owner)
     : actions?.find(frame => frame.span.start === source.start && frame.span.end === source.end);
   return deferredMeasuredWindow(target, member, warning);
+}
+
+/** A second exact calendar Time selects its own position in the
+ * existing original Amount partition. Syntactic adjacency is not a Time. */
+function exactClockPartitionRecipient(value: HpsgUtterance, adjunct: HpsgSign,
+  target: SelectedCalendarTarget): number | undefined {
+  if (value.pending || value.members.length < 2 || !target.excludedWeekdays?.length ||
+      target.timeOfDay?.length !== 1 || !onlyDefinedFields(target, ["timeOfDay", "excludedWeekdays", "sourceActionRanges"]))
+    return;
+  const occurrence = withholdingCalendarOccurrence(adjunct.synsem.cont.clinicalAdjunct?.conditionTarget);
+  const actions = adjunct.synsem.valence.instructionActions;
+  if (!occurrence || !actions || !selectedActionOccurrences(actions).current(occurrence.owner)) return;
+  const first = value.members[0], amount = first.synsem.head.dose?.actionBinding;
+  if (!amount || !value.links.every(link => link.kind === "coordination" && link.implicit && !link.condition)) return;
+  let selected: number | undefined, earlier = false;
+  for (let i = 0; i < value.members.length; i++) {
+    const { phase, choice, allowance, daughters, synsem } = value.members[i], clocks = synsem.head.schedule?.timeOfDay;
+    const binding = synsem.head.dose?.actionBinding, owner = binding?.administration ?? binding?.frame;
+    if (phase !== first.phase || choice || allowance || daughters?.length || !clocks?.length ||
+        binding?.argument !== amount.argument || !owner ||
+        !selectedActionDescendsFrom(owner, amount.administration ?? amount.frame) ||
+        !clocks.every(time => synsem.valence.temporal?.clocks?.some(source =>
+          source.selectedScope === "administration" && source.owner && selectedActionDescendsFrom(owner, source.owner) &&
+          source.arguments?.some(argument => argument.role === AdviceArgumentRole.Time && argument.normalized === time)))) return;
+    const prior = withholdingCalendarOccurrence(synsem.cont.clinicalAdjunct?.conditionTarget);
+    if (prior && prior.owner !== occurrence.owner && prior.owner.span.end <= occurrence.owner.span.start &&
+        selectedWithholdingClockGroup(prior.daughter.target)) earlier = true;
+    if (eventCalendarTargetMatches(target, value.members[i], false, adjunct.synsem)) {
+      if (selected !== undefined) return;
+      selected = i;
+    }
+  }
+  return earlier ? selected : undefined;
 }
 
 function bindWindowRecipient(value: HpsgUtterance, adjunct: HpsgSign): HpsgSign {
@@ -22017,7 +22050,9 @@ function extendCore(
   const eventTargets = eventCalendarTargets(adjunct), target = conditional?.conditionTarget;
   const conditionalTargets = target && selectedClockTargetDomains(value, target);
   let targets = conditionalTargets ?? eventTargets;
-  let linkedAmount = false, measuredCalendarRecipient: number | undefined;
+  let linkedAmount = false;
+  let measuredCalendarRecipient = headSide === "left" && !conditionalTargets && eventTargets?.length === 1
+    ? exactClockPartitionRecipient(value, adjunct, eventTargets[0]) : undefined;
   // A bare Amount selects one actual Dose owner with all of its Times.
   // Keep ambiguous references as advice, never as an occurrence count
   // or a decrement to each unrelated administration.
