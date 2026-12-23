@@ -40,7 +40,8 @@ it("qualifies genuine active holder data for every stock and customized anatomic
  const {checkLexicalWork}=await import("../../src/composition/bounded"),{certifiedAnatomyGrammar:g}=await import("../../src/composition/grammar/anatomy/certified");
  for(const f of [g,g.configured!.using({siteCodeMap:{"clinic spot":{system:"urn:clinic",code:"spot",display:"Clinic spot"}}})]){
   const evidence=checkLexicalWork(f);expect(evidence.supported).toBe(true);
-  expect(evidence.ports.map(p=>p.work?.basis)).toEqual(["immutable-trie","immutable-trie","immutable-trie"]);
+  expect(evidence.ports.map(p=>p.id).sort()).toEqual(f.lexicalPorts.map(p=>p.id).sort());
+  expect(evidence.ports.every(p=>p.work?.basis==="immutable-trie")).toBe(true);
   expect(evidence.ports.find(p=>p.id==="anatomy.original")?.selected).toBe("deferred");
  }
 });

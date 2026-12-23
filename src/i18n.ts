@@ -1449,7 +1449,11 @@ function formatSiteThai(
   ) {
     return translatedSite;
   }
-  const preposition = grammar.sitePreposition ?? "ที่";
+  // An anatomy standing in for the full injectable route has to express
+  // entry into that compartment. "At" names only a landmark.
+  const preposition = grammar.injectionCompartment && injectionSiteConveysRoute(clause, grammar.injectionCompartment)
+    ? localizeAdviceRelation(AdviceRelation.Into, "th") ?? grammar.sitePreposition ?? "ที่"
+    : grammar.sitePreposition ?? "ที่";
   if (translatedSite.startsWith(preposition)) {
     return translatedSite;
   }
