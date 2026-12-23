@@ -3049,7 +3049,7 @@ export function signedSentenceQualifier(argument: AdviceArgument): boolean {
   return isCadenceArgument(argument) || argument.role === AdviceArgumentRole.Activity || argument.role === AdviceArgumentRole.Result;
 }
 
-function signedSentenceOwnsClockChoice(synsem: HpsgSynsem, owner = localSignedMeasure(synsem, true)): boolean {
+function selectedProcedureClockAlternative(synsem: HpsgSynsem, owner: AdviceFrame | undefined): boolean {
   const { head, valence } = synsem;
   const schedule = head.schedule, actions = valence.instructionActions;
   const clocks = valence.temporal?.clocks, ranges = valence.temporal?.coordinationRanges;
@@ -3080,7 +3080,7 @@ export function closedSignedSentenceMember(synsem: HpsgSynsem, source: TextRange
       return false;
   }
   const schedule = head.schedule, fronted = schedule && frontedSignedClockArguments(synsem, source.start);
-  const ownedChoice = signedSentenceOwnsClockChoice(synsem, owner);
+  const ownedChoice = selectedProcedureClockAlternative(synsem, owner);
   if (schedule && !fronted && !ownedChoice) return false;
   const members = links.length ? selectedActionOccurrences(actions) : undefined;
   let shared = fronted ? new Set(fronted) : undefined;
@@ -10900,6 +10900,15 @@ export function selectedDirectionalWithholdingAdvice(sign: HpsgSign) {
       valence.instructionDirectives[0].frame !== owner || !selectedProcedureClock(sign.synsem, owner, position[0], true) ||
       clock?.arguments?.length !== 1 || !equalStructuredValues(clock.arguments[0], argument) || clock.relation !== argument.relation) return;
   return { owner, sense, argument };
+}
+
+/** The original Amount remains preparation material, not a medication Amount. */
+export function preparedClockAlternative(s: HpsgSynsem): boolean {
+  const amount = s.head.dose?.actionBinding, owner = amount?.frame;
+  return !!owner && amount.preparation === "amount" && !amount.administration &&
+    s.valence.instructionActions?.length === 1 && !owner.polarity && !owner.modality &&
+    owner.force === AdviceForce.Sequence && owner.args.indexOf(amount.argument) >= 0 &&
+    selectedProcedureClockAlternative(s, owner);
 }
 
 /** A finite procedure owns its selected, source-complete point. Neither
@@ -38263,7 +38272,7 @@ export function utterancePhraseRule(
     const closedAdvice = pending?.kind === "independent" && !pending.condition && firstMember &&
       measuredAdministrationOwner(firstMember.synsem) &&
       (groundedSignedSentences.get(context)?.get(left.span.start)?.independentScope?.(left) ||
-       signedSentenceOwnsClockChoice(left.synsem) &&
+       selectedProcedureClockAlternative(left.synsem, localSignedMeasure(left.synsem, true)) &&
        signedSentencePredecessor(left, context, pending.sourceRange.start));
     if (pending?.kind === "independent" && pending.implicit && (frontedMeasuredWarning(left, context) || closedAdvice)) {
       const marker = connectiveSigns.get(pending);
