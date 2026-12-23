@@ -152,3 +152,19 @@ it("observes only an original registered enclosure and never joins a term halfwa
  expect(chart.at(group,1,4)).toHaveLength(0);expect(compileGrammar({lexicalPorts:[token,pair],phraseRules:[open,fill,close]}).parse(4,lex).at(group,1,3)).toHaveLength(0);
  expect(()=>compileGrammar({lexicalPorts:[token],phraseRules:[open]})).toThrow(/not registered lexical/);
 });
+
+it("never ranks original ownership by source interning or provider arrival order",()=>{
+ const all=port<{tag:string}>("in",()=>"same"),out=recordPort<{tag:string}>("out",{tag:true});
+ const same=unary({id:"shared",input:all,out,apply:i=>({tag:i.value.tag})});
+ const grammar=compileGrammar({lexicalPorts:[all],phraseRules:[same]});
+ const x=lexeme(all,0,1,{tag:"A"},{}),y=lexeme(all,0,1,{tag:"B"},{});
+ for(const facts of [[x,y],[y,x]]){
+   const c=grammar.parse(1,facts);expect(c.best(out)?.value.tag).toBe("A");
+   expect(c.at(out,0,1).map(f=>f.value.tag)).toEqual(["A","B"]);expect(c.at(all,0,1)).toHaveLength(2);}
+ const owner=port<{tag:string}>("private",()=>"same",v=>v.tag==="B"?"0":"1");
+ const hidden=factoredPort<true,string>("obligation",String);
+ const read=unary({id:"read",input:owner,out:hidden,apply:()=>true as const,realize:(_f,o)=>o.value.tag});
+ for(const tags of [["A","B"],["B","A"]]){
+   const c=compileGrammar({lexicalPorts:[owner],phraseRules:[read]}).parse(1,tags.map(tag=>lexeme(owner,0,1,{tag},{})));
+   expect(c.best(hidden)?.value).toBe("B");expect(c.best(hidden)?.supports).toHaveLength(2);}
+});

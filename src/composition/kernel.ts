@@ -11,8 +11,11 @@ export interface Port<T,Result=T> {
   readonly [resultType]?: Result;
   readonly id: string;
   readonly key: (value: T) => SemanticKey;
+  /** Stable grammar preference for otherwise equal-score readings. Objects are
+   * identities for packing, never an implicit declaration of preference. */
+  readonly preference?: (value:T)=>string;
 }
-export function port<T>(id: string, key: (value: T) => SemanticKey): Port<T> { return { id, key }; }
+export function port<T>(id: string, key: (value: T) => SemanticKey, preference?:(value:T)=>string): Port<T> { return { id, key, preference }; }
 
 /** Opaque object carriers never pack on a shortened key alone. A grammar may
  * instead declare a record's *complete* immutable carrier as named slots.
@@ -117,7 +120,8 @@ export interface Metrics {
   spans: number; states: number; lexicalOffers: number; unaryAttempts: number; binaryAttempts: number;
   accepted: number; packed: number; indexedLookups: number; indexedPostings: number; maxCellWidth: number;
 }
-interface State { fact: Constituent<Any>; selected:Selected<Any>; input: Operand<Any>; meaning: string; tie: string; reads?:Map<Field<Any>,KeyPart> }
+interface Rank {readonly preference?:string;readonly local:string;readonly left?:Rank;readonly right?:Rank}
+interface State { fact: Constituent<Any>; selected:Selected<Any>; input: Operand<Any>; meaning: string; tie: Rank; reads?:Map<Field<Any>,KeyPart> }
 type Cell = Map<P,Map<string,State>>;
 function append<K,V>(map: Map<K,V[]>, key: K, value: V) {
   const bucket=map.get(key); if(bucket)bucket.push(value); else map.set(key,[value]);
@@ -201,11 +205,30 @@ export function compileGrammar(grammar: Grammar) {
         else result+=typeof v==="string"?"s"+part(v):typeof v==="boolean"?(v?"t":"f"):"d"+(Object.is(v,-0)?"-0":v)+";";
       }return result;
     }
-    function offer<T>(p:Port<T>, start:number,end:number,value:T,score:number,proof:Proof,tie:string,realize?:(v:T)=>Any){
+    function stable(k:SemanticKey):string {
+      if(typeof k==="string")return "s"+part(k);
+      let result="k";for(const v of k){
+        if(typeof v==="object"&&v!==null||typeof v==="function")result+="o";
+        else if(typeof v==="symbol")result+="y"+part(Symbol.keyFor(v)??v.description??"");
+        else result+=key([v]);
+      }return result;
+    }
+    function compare(a:Rank,b:Rank):number {
+      // Persistent proof ordering, not copied history strings. Identical
+      // shared subproofs terminate immediately; comparison never realizes them.
+      const todo:[Rank|undefined,Rank|undefined][]=[[a,b]];
+      while(todo.length){const [x,y]=todo.pop()!;if(x===y)continue;
+        if(!x||!y)return x?1:-1;
+        if(x.preference!==y.preference)return (x.preference??"")<(y.preference??"")?-1:1;
+        if(x.local!==y.local)return x.local<y.local?-1:1;
+        todo.push([x.right,y.right],[x.left,y.left]);
+      }return 0;
+    }
+    function offer<T>(p:Port<T>, start:number,end:number,value:T,score:number,proof:Proof,order:Rank,realize?:(v:T)=>Any){
       const endCells=charts[end]??=new Map();let cell=endCells.get(start);
       if(!cell){endCells.set(start,cell=new Map());(spans[end]??=new Order()).push(-start);metrics.spans++;}
       let states=cell.get(p);if(!states)cell.set(p,states=new Map());
-      const semantic=key(p.key(value)), slots=recordSlots.get(p);
+      const proposal=p.key(value),semantic=key(proposal), slots=recordSlots.get(p);
       if(slots){
         const obj=value as object;
         if(Object.getPrototypeOf(obj)!==Object.prototype)throw TypeError("Non-record value at "+p.id);
@@ -221,13 +244,15 @@ export function compileGrammar(grammar: Grammar) {
       // downstream apply may inspect must survive even when its key is lossy.
       const exact=key([value as KeyPart]), meaning=id(semantic)+exact+
         (proof.kind==="lexical"?key([proof.source,proof.producer]):""),old=states.get(meaning);
+      const tie:Rank={preference:p.preference?.(value),local:part(stable(proposal))+
+        part(stable([value as KeyPart]))+order.local,left:order.left,right:order.right};
       const facet=value;
       let realized:Any,done=false;
       const arm:Support<Any>={score,proof,get value(){if(!realize)return facet;
         if(!done){realized=realize(facet);done=true;}return realized;}};
       const supports=old?.fact.supports as Support<Any>[]|undefined??[];
       supports.push(arm);
-      if(old){metrics.packed++;if(old.fact.score>score||old.fact.score===score&&old.tie<=tie)return old;}
+      if(old){metrics.packed++;if(old.fact.score>score||old.fact.score===score&&compare(old.tie,tie)<=0)return old;}
       else metrics.states++;
       const input={port:p,start,end,value};
       const selected={port:p,start,end,get value(){return arm.value;}};
@@ -242,7 +267,7 @@ export function compileGrammar(grammar: Grammar) {
         throw RangeError("Invalid lexical composition interval");
       if(!Number.isFinite(e.score))throw TypeError("Invalid lexical composition score");
       if(!lexical.has(e.port))throw TypeError("Unregistered lexical port identity: "+e.port.id);
-      metrics.lexicalOffers++;const state=offer(e.port,e.start,e.end,e.value,e.score,{kind:"lexical",source:e.source,...(e.producer?{producer:e.producer}:{})},"0"+id(e.port.id));
+      metrics.lexicalOffers++;const state=offer(e.port,e.start,e.end,e.value,e.score,{kind:"lexical",source:e.source,...(e.producer?{producer:e.producer}:{})},{local:"0"+id(e.port.id)});
       if(observed.has(e.port)){let row=evidence.get(e.port);if(!row)evidence.set(e.port,row={starts:new Map(),ends:new Map()});
         append(row.starts,e.start,state);append(row.ends,e.end,state);}
       if(enclosures.has(e.port))append(covered,e.port,{i:e.start,j:e.end});
@@ -298,13 +323,13 @@ export function compileGrammar(grammar: Grammar) {
                   if(b.input.start>start||b.input.end<end||r.at==="exact"&&b.input.end!==end)continue;
                   metrics.unaryAttempts++;const value=r.apply(a.input,b.input);if(value===undefined)continue;metrics.accepted++;
                   offer(r.out,start,end,value,a.fact.score+(r.weight??0),{kind:"binary",rule:r.id,left:a.fact,right:b.fact},
-                    "3"+id(r.id)+id(a.meaning)+id(b.meaning),r.realize?facet=>r.realize!(facet,a.selected,b.selected):undefined);
+                    {local:"3"+id(r.id),left:a.tie,right:b.tie},r.realize?facet=>r.realize!(facet,a.selected,b.selected):undefined);
                 }
                 if(!cell.has(r.out))continue;
               }else{
                 metrics.unaryAttempts++;const value=r.apply(a.input);if(value===undefined)continue;metrics.accepted++;
                 offer(r.out,start,end,value,a.fact.score+(r.weight??0),{kind:"unary",rule:r.id,input:a.fact},
-                  "1"+id(r.id)+id(a.meaning),r.realize ? facet=>r.realize!(facet,a.selected):undefined);
+                  {local:"1"+id(r.id),left:a.tie},r.realize ? facet=>r.realize!(facet,a.selected):undefined);
               }
               if(unaryBy.has(r.out)&&!seen.has(r.out)){todo.push(rank.get(r.out)!);seen.add(r.out);}
             }
@@ -319,7 +344,7 @@ export function compileGrammar(grammar: Grammar) {
                 const value=r.apply(left.input,right.input);if(value===undefined)continue;metrics.accepted++;
                 offer(r.out,left.fact.start,end,value,left.fact.score+right.fact.score+(r.weight??0),
                   {kind:"binary",rule:r.id,left:left.fact,right:right.fact},
-                  "2"+id(r.id)+start+":"+id(left.meaning)+id(right.meaning),r.realize ? facet=>r.realize!(facet,left.selected,right.selected):undefined);
+                  {local:"2"+id(r.id)+start+":",left:left.tie,right:right.tie},r.realize ? facet=>r.realize!(facet,left.selected,right.selected):undefined);
               }
             }
           }
@@ -334,7 +359,7 @@ export function compileGrammar(grammar: Grammar) {
     function at<T,R>(p:Port<T,R>,start:number,end:number): readonly Constituent<R>[] {
       const states=charts[end]?.get(start)?.get(p);if(!states)return [];
       const values=[...states.values()];values.sort((a,b)=>b.fact.score-a.fact.score||
-        (a.tie<b.tie?-1:a.tie>b.tie?1:a.meaning<b.meaning?-1:a.meaning>b.meaning?1:0));
+        compare(a.tie,b.tie));
       return values.map(s=>s.fact);
     }
     return {metrics, at, best<T,R>(p:Port<T,R>):Constituent<R>|undefined {return at(p,0,tokenCount)[0];}};
