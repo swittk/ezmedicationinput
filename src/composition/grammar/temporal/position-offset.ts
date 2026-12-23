@@ -7,8 +7,8 @@ import type {FhirPeriodUnit,TextRange} from "../../../types";
 import {termPort} from "./productions";
 import {TimeSlot,type TimeValue} from "./values";
 
-interface Measure {readonly value:number; readonly unit:FhirPeriodUnit;readonly origin:object;readonly range:TextRange}
-interface Operator {readonly direction:1|-1;readonly preposed:boolean;readonly origin:object;readonly range:TextRange}
+export interface Measure {readonly value:number; readonly unit:FhirPeriodUnit;readonly origin:object;readonly range:TextRange}
+export interface Operator {readonly direction:1|-1;readonly preposed:boolean;readonly origin:object;readonly range:TextRange}
 const elapsed=port<Measure>("time.fixed-magnitude",q=>[q.origin,q.value,q.unit]);
 const shift=port<Operator>("time.occurrence-displacement",s=>[s.origin,s.preposed,s.direction]);
 export const offsetPorts=[elapsed,shift];
