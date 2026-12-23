@@ -1,5 +1,6 @@
 import {publishMember} from "../program/completion";
-import {boundedPort,oneOf,deriveBinary,deriveUnary,slot,lexicalFact,literal,fromLeft,fromRight} from "../../bounded";
+import {boundedPort,oneOf,deriveBinary,deriveUnary,slot,literal,fromLeft,fromRight} from "../../bounded";
+import {originalFact,originalReading} from "../../original-source";
 import {is,type Lexeme} from "../../kernel";
 import type {GrammarFamily} from "../../family";
 import type {CompositionMember} from "../../domain";
@@ -32,12 +33,12 @@ export function measuredLexicalReceipts(ctx:CompositionSourceContext){
     lexicalActionHeadsAt(ctx,i,src,(start,end,h)=>{
       const use:HeadUse=h.directive.activityForm==="nonfinite" ? "nonfinite" : quantityLicense(h.definition);
       const eligible=use!=="medication" || definitionCanRepresentPrimaryAdministration(h.definition) && !h.frame.polarity && !h.frame.modality && !h.requiredConcepts?.length;
-      out.push(lexicalFact(lexicalMeasuredHead,start,end,{use:eligible?use:"none"},h.source,h));
+      out.push(originalReading(ctx,lexicalMeasuredHead,start,end,{use:eligible?use:"none"},h));
     },"unit");
-    quantityNominalsAt(ctx,i,src,(start,end,n)=>out.push(lexicalFact(lexicalMeasure,start,end,{quantity:true},n.source,n)));
+    quantityNominalsAt(ctx,i,src,(start,end,n)=>out.push(originalReading(ctx,lexicalMeasure,start,end,{quantity:true},n)));
     if(isPerDoseMarker(normalizeTokenLower(ctx.tokens[i]))){
       const original=src("amount-marker",i,i+1);
-      out.push(lexicalFact(lexicalPerDose,i,i+1,{marker:true},original,original));
+      out.push(originalFact(ctx,lexicalPerDose,i,i+1,{marker:true},original,original));
     }
   }
   return out;

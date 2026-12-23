@@ -1,3 +1,4 @@
+import {issuedIn} from "./original-source";
 import {compileBoundedGrammar} from "./bounded";
 import type {Grammar,Lexeme} from "./kernel";
 import type {CompositionSourceContext} from "./source-context";
@@ -21,9 +22,13 @@ export function install(families: readonly GrammarFamily[], roots?:Grammar["lexi
     const facts: Lexeme<any>[] = [];
     // Only the installed original provider issues facts. Another family's
     // output port being valid for the union grammar grants no authority here.
-    for (const {producer, ports} of providers) for (const receipt of producer(context)) {
-      if (!ports.has(receipt.port)) throw TypeError("Undeclared provider output port: " + receipt.port.id);
-      facts.push({ ...receipt, producer });
+    for (const {producer,ports} of providers) {
+      const scope={...context};
+      for(const receipt of producer(scope)){
+        if(!ports.has(receipt.port))throw TypeError("Undeclared provider output port: "+receipt.port.id);
+        if(!issuedIn(receipt,scope))throw TypeError("Unissued original lexical reading: "+receipt.port.id);
+        facts.push({...receipt,producer});
+      }
     }
     return grammar.parse(context.limit, facts, roots, context.tokens);
   };

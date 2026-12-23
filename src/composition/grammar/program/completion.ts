@@ -1,4 +1,5 @@
-import {boundedPort,deriveBinary,deriveUnary,lexicalFact,oneOf,slot,lexicalVocabulary} from "../../bounded";
+import {originalFact} from "../../original-source";
+import {boundedPort,deriveBinary,deriveUnary,oneOf,slot,lexicalVocabulary} from "../../bounded";
 import type {CompositionProgram,CompositionMember} from "../../domain";
 import type {GrammarFamily} from "../../family";
 import {is,type Port} from "../../kernel";
@@ -29,9 +30,8 @@ export const completionGrammar:GrammarFamily={
     const facts=[];
     for(let i=0;i<ctx.limit;i++){
       const token=ctx.tokens[i];
-      for(const match of punctuation.at(ctx.tokens,i))facts.push({
-        ...lexicalFact(stop,i,i+1,{terminal:isTerminalDelimiter(match.row)},token,token),vocabularyMatch:match
-      });
+      for(const match of punctuation.at(ctx.tokens,i))facts.push(
+        originalFact(ctx,stop,i,i+1,{terminal:isTerminalDelimiter(match.row)},token,token,0,match));
     }
     return facts;
   },

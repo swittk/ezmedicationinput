@@ -1,16 +1,14 @@
 import {it,expect} from "vitest";
 import {AdviceArgumentRole, type ParseOptions} from "../../src/types";
-import {tokenize,clauseProjectionDependencies} from "../../src/parser";
+import {tokenize} from "../../src/parser";
 import {ParserState} from "../../src/parser-state";
-import {lexInput} from "../../src/lexer/lex";
-import type {HpsgClauseContext} from "../../src/hpsg/rule-context";
+import type {CompositionSourceContext} from "../../src/composition/source-context";
 import {actionLexicalReceipts} from "../../src/composition/grammar/action/lexicon";
 import {headPort,nominalPort,type Source,type LocalNominal,type LexicalHead} from "../../src/composition/grammar/action/terms";
 
 function lexical(text:string,options:ParseOptions={}){
   const tokens=tokenize(text,options),state=new ParserState(text,tokens);
-  const ctx:HpsgClauseContext={tokens,state,rawTokens:lexInput(text,options),limit:tokens.length,
-    dateSpans:[],clinicalCache:{},options,deps:clauseProjectionDependencies(state,options)};
+  const ctx:CompositionSourceContext={tokens,state,limit:tokens.length,dateSpans:[],options};
   const receipts=actionLexicalReceipts(ctx);
   for(const r of receipts){
     const source=r.source as Source;

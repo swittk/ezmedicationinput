@@ -7,12 +7,9 @@ import { actionPhraseSpan, medicationInstructionActionCodings, medicationInstruc
   resolveMedicationInstructionAction, definitionCanRepresentPrimaryAdministration } from "../../../instruction-action-terminology";
 import { registeredMethodFeature } from "../../../hpsg/method-lexicon";
 import { registerActionLexicalValence, registerIntrinsicActionDirective } from "../../../hpsg/action-binding";
+import {sourceOccurrence} from "../../original-source";
 export function sourceOf(ctx:CompositionSourceContext){
-  const {tokens}=ctx,input=ctx.state.input;
-  return (provider:string,i:number,j:number):Source=>{
-    const first=tokens[i],last=tokens[j-1],range={start:first.sourceStart,end:last.sourceEnd};
-    return Object.freeze({provider,first,last,range:Object.freeze(range),text:input.slice(range.start,range.end),input});
-  };
+  return (provider:string,i:number,j:number):Source=>sourceOccurrence(ctx,provider,i,j);
 }
 export function lexicalActionHeadsAt(ctx:CompositionSourceContext,i:number,src:ReturnType<typeof sourceOf>,emit:(i:number,j:number,head:LexicalHead)=>void,extent:"unit"|"registered"="registered"){
   const {tokens,options,limit}=ctx,lower=normalizeTokenLower(tokens[i]);
