@@ -595,7 +595,7 @@ function separatedIntervalAt(context: QuantityLexicalContext, start: number): Ca
   const quantityLower = normalizeTokenLower(quantity);
   // "every third day" / "every 3rd day": the ordinal counts the interval.
   const ordinalCount = INTERVAL_ORDINAL_WORDS[quantityLower] ??
-    (/^[0-9]+(?:st|nd|rd|th)$/.test(quantityLower) ? parseInt(quantityLower, 10) : undefined);
+    (quantity.kind === LexKind.Ordinal ? parseInt(quantityLower, 10) : undefined);
   const ordinalUnit = ordinalCount && ordinalCount > 1 && quantityTokenAvailable(context, start + 2)
     ? mapIntervalUnit(normalizeTokenLower(context.tokens[start + 2])) : undefined;
   if (ordinalCount && ordinalUnit) {
