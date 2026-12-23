@@ -76,7 +76,7 @@ import { hasOpenInstructionRelation, measuredSequenceRelation } from "./instruct
 import { selectedUndosedContainer, selectedLexicalActionDefinition, selectedActionDoseArgument, selectedPreparationArgument } from "./action-binding";
 import { DURATION_LEAD_TOKENS, previousTimeConcept } from "./lexical-classes";
 import { selectedBareMethodTime, matchesBareMethodTime, selectedRecommendationEvent, selectedUnboundMealTime, selectedSiteOwnerView, opaqueWorkflowArgument, selectsCompleteSite, selectedRelativeClockChoice, typedMeasuredSiteArgument, measuredSiteManner, selectedMeasuredAmountNominal, selectedMaterialEvent, directUnownedEventDaughter, directUnownedEventSelection, measuredWithAccompanimentDose, selectedVerbalAdviceReference, preposedActivityRelation, selectedMeasuredActivityMaterial, selectedApplicationCompanionEvent, selectedCadencedApplication } from "./action-binding";
-import { clockAlternativeSelection, selectedBoundedAvoidanceNominal, mealCounselAction, sameMedicationMeal, independentApplicationChoice, selectedActionLocalDuration, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, sourceHasActionOrigin, sourceEventRangeMatches, sourceEventEndsAt, selectedPreparationVehicle, registerPairedMeasuredNominal, isSelectedPairedMeasuredNominal, selectedRepeatedApplicationActivity, selectedActionOwnsMethod, unannotatedCoordinatedArgument, ownsProcedureSite as boundProcedureSiteArgument } from "./action-binding";
+import { clockAlternativeSelection, ownsClockAlternative, selectedBoundedAvoidanceNominal, mealCounselAction, sameMedicationMeal, independentApplicationChoice, selectedActionLocalDuration, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, sourceHasActionOrigin, sourceEventRangeMatches, sourceEventEndsAt, selectedPreparationVehicle, registerPairedMeasuredNominal, isSelectedPairedMeasuredNominal, selectedRepeatedApplicationActivity, selectedActionOwnsMethod, unannotatedCoordinatedArgument, ownsProcedureSite as boundProcedureSiteArgument } from "./action-binding";
 import { measuredWordingTargets } from "./instruction-wording";
 import { selectedDoseArgumentBinding } from "./rules/core-rules";
 import { selectHpsgClauseDefaults } from "./defaults";
@@ -21578,25 +21578,68 @@ function groundedContextualNominalCalendars(context: HpsgClauseContext, starts: 
   return contextual && (!adjoining || quantified) ? foldGroundedSentencePrograms(context, groups, cuts, true, terminal) : undefined;
 }
 
+/** A selected adjunct may share the real administration's member. Its
+ * material and temporal disjunction must survive on the original Action,
+ * without changing any of the recipient's medication fields. */
+function scopedPreparationClockProgram(context: HpsgClauseContext, left: HpsgSign, marker: HpsgSign, right: HpsgSign) {
+  const before = preparedClockAlternative(left.synsem);
+  const preparation = before ? left : right, receiver = before ? right : left;
+  if (!before && !preparedClockAlternative(preparation.synsem) || !terminalDelimiter(marker) ||
+      preparation.synsem.cont.utterance || receiver.synsem.cont.utterance) return;
+  const bound = receiver.synsem.head.dose?.actionBinding;
+  if (!bound || bound.preparation || !receiver.synsem.head.method || receiver.synsem.head.method.headClass !== "administration") return;
+  const marked = registeredNativeDaughter(UTTERANCE_RULE, context, marker, right);
+  const root = marked && registeredNativeDaughter(UTTERANCE_RULE, context, left, marked);
+  const scope = root?.synsem.cont.utterance, member = scope?.members[0]?.synsem;
+  if (!root || !scope || scope.pending || scope.members.length !== 1 || scope.links.length ||
+      !member || member.head.dose !== receiver.synsem.head.dose || member.head.method !== receiver.synsem.head.method ||
+      !equalStructuredValues(member.head.route, receiver.synsem.head.route) ||
+      !equalStructuredValues(member.head.schedule, receiver.synsem.head.schedule) ||
+      !equalStructuredValues(member.valence.prn, receiver.synsem.valence.prn) ||
+      root.span.start !== left.span.start || root.span.end !== right.span.end ||
+      root.consumedTokenIndices.length !== right.span.end - left.span.start) return;
+  const actions = member.valence.instructionActions;
+  if (!actions || actions.length !== (left.synsem.valence.instructionActions?.length ?? 0) +
+      (right.synsem.valence.instructionActions?.length ?? 0)) return;
+  const selected = selectedActionOccurrences(actions);
+  for (const sign of [left, right]) for (const original of sign.synsem.valence.instructionActions ?? []) {
+    const actual = selected.current(original);
+    if (!actual || actual.polarity !== original.polarity || actual.modality !== original.modality ||
+        !equalStructuredValues(actual.args, original.args)) return;
+  }
+  const owner = selected.current(preparation.synsem.head.dose!.actionBinding!.frame);
+  const original = preparation.synsem.valence.temporal!.coordinationRanges![0];
+  const time = member.valence.temporal, fresh = time?.coordinationRanges?.find(edge => edge.start === original.start &&
+    edge.end === original.end && edge.coordination === original.coordination && !edge.implicit);
+  const clocks = time?.clocks?.filter(clock => clock.owner === owner && clock.selectedScope === "procedure");
+  return owner && fresh && clocks?.length === 2 && ownsClockAlternative(owner, fresh, clocks) ? root : undefined;
+}
+
 /** The preparer's own implicit delimiter is internal only after its
- * original located application closes. Independent surrounding doses
- * reuse the same registered fold, with every selected position intact. */
-function groundedLocatedPreparationPrograms(context: HpsgClauseContext, starts: LexicalBoundaries,
+ * original located application closes. A procedure with its own alternative
+ * clocks instead attaches through the existing scoped adjunct receiver. */
+function groundedSelectedPreparationPrograms(context: HpsgClauseContext, starts: LexicalBoundaries,
   terminal: HpsgSign | undefined) {
   if (!prepareInstructionCandidates(context).actions.some(({ dose }) =>
     dose?.actionBinding?.preparation && dose.actionBinding.frame.args.some(a =>
-      a.role === AdviceArgumentRole.Destination && !!a.span && !!a.coding?.code))) return;
+      a.role === AdviceArgumentRole.Destination && !!a.span && !!a.coding?.code ||
+      a.role === AdviceArgumentRole.Time && a.relation === AdviceRelation.On && !!a.span))) return;
   const cuts = authoredSentenceDelimiters(context, starts, false, true);
   if (!cuts?.length) return;
   const programs: HpsgSign[] = [], marks: HpsgSign[] = [];
   const stop = terminal?.span.start ?? context.limit;
-  let start = 0, transferred = false, exteriorTerminal = terminal;
+  let start = 0, selectedPreparation = false, clocked = false, presentedOnly = false, exteriorTerminal = terminal;
   for (let i = 0; i <= cuts.length; i++) {
     let edge = cuts[i], end = edge?.span.start ?? stop;
     const preparation = starts[start]?.some(({ sign }) => sign &&
       sign.synsem.head.dose?.actionBinding?.preparation && !sign.synsem.head.dose.actionBinding.administration);
     let local: HpsgSign | undefined;
-    if (preparation) {
+    const timed = preparation && selectedPreparationClockChoice(context, starts, start, end);
+    if (timed) {
+      local = timed;
+      clocked = true;
+      selectedPreparation = true;
+    } else if (preparation) {
       const internal = edge && starts[start]?.some(({ sign }) => sign?.span.end === end &&
         sign.synsem.head.dose?.actionBinding?.preparation && !sign.synsem.head.dose.actionBinding.administration);
       if (internal) {
@@ -21631,9 +21674,15 @@ function groundedLocatedPreparationPrograms(context: HpsgClauseContext, starts: 
       const members = value?.members ?? (local ? [{ synsem: local.synsem }] : []);
       if (!members.length || members.some(member => !member.synsem.head.dose?.actionBinding?.administration) ||
           value?.pending) return;
-      transferred = true;
+      selectedPreparation = true;
     } else {
-      const standing = witnessedStandingHead(context, starts, start, end);
+      let standing = witnessedStandingHead(context, starts, start, end);
+      if (!standing) {
+        // The formatter can spell out the original Route or per-dose marker.
+        // Only a paid preparation scope can receive this alternative below.
+        standing = witnessedStandingHead(context, starts, start, end, false, true);
+        if (standing) presentedOnly = true;
+      }
       if (standing && groundedSentenceRegion(context, starts, start, end, true, true, true, true,
           undefined, undefined, undefined, undefined, undefined, undefined, undefined,
           { sign: standing, receives: selectedLocalConnectives(standing) })) local = standing;
@@ -21645,7 +21694,25 @@ function groundedLocatedPreparationPrograms(context: HpsgClauseContext, starts: 
     marks.push(edge);
     start = edge.span.end;
   }
-  return transferred && programs.length > 1 ? foldGroundedSentencePrograms(context, programs, marks, true, exteriorTerminal) : undefined;
+  if (clocked) {
+    // Compose each proved procedure and recipient once, before the
+    // independent exterior checks the original groups it really received.
+    const groups: HpsgSign[] = [], boundaries: HpsgSign[] = [];
+    for (let i = 0; i < programs.length; i++) {
+      const adjacent = marks[i] && scopedPreparationClockProgram(context, programs[i], marks[i], programs[i + 1]);
+      if (adjacent) { groups.push(adjacent); i++; }
+      else groups.push(programs[i]);
+      if (marks[i]) boundaries.push(marks[i]);
+    }
+    if (groups.length < programs.length) {
+      if (groups.length === 1) {
+        const root = exteriorTerminal ? registeredNativeDaughter(UTTERANCE_RULE, context, groups[0], exteriorTerminal) : groups[0];
+        if (root?.span.start === 0 && root.span.end === context.limit && root.consumedTokenIndices.length === context.limit) return root;
+      } else return foldGroundedSentencePrograms(context, groups, boundaries, true, exteriorTerminal);
+    }
+    return;
+  }
+  return !presentedOnly && selectedPreparation && programs.length > 1 ? foldGroundedSentencePrograms(context, programs, marks, true, exteriorTerminal) : undefined;
 }
 
 /** A mark is internal only after the actual standing and Clock/Day
@@ -37214,7 +37281,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (workflow) return workflow;
       const last = sole(starts[context.limit - 1], sign => terminalDelimiter(sign) &&
         sign.span.end === context.limit && isSentenceBoundaryChar(context.state.input, sign.tokens[0].sourceStart));
-      const located = groundedLocatedPreparationPrograms(context, starts, last);
+      const located = groundedSelectedPreparationPrograms(context, starts, last);
       if (located) return located;
       const warnings = groundedStandaloneWithholdingCalendars(context, starts, last);
       if (warnings) return warnings;

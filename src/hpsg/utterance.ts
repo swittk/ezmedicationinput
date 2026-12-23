@@ -640,8 +640,9 @@ function measuredObjectDuration(action: AdviceFrame): boolean {
 function closedLocalProcedureBody(sign: HpsgSign, context: HpsgClauseContext): boolean {
   sign = terminalInstructionBodies.get(sign) ?? sign;
   const { head, valence, cont, nonlocal } = sign.synsem, frames = valence.instructionActions;
-  const clock = !!head.schedule && ownedPreparationClock(sign.synsem);
-  if (!frames?.length || head.method || head.dose || head.schedule && !clock || valence.site ||
+  const prepared = !!head.dose && preparedClockAlternative(sign.synsem);
+  const clock = prepared || !!head.schedule && ownedPreparationClock(sign.synsem);
+  if (!frames?.length || head.method || head.dose && !prepared || head.schedule && !clock || valence.site ||
       valence.prn || valence.instructionCondition || valence.instructionConditionAntecedents?.length ||
       valence.instructionReferences?.length || nonlocal?.scopeRequirements?.length || cont.utterance ||
       cont.clinicalAdjunct || cont.condition || cont.guard || sign.warnings?.length ||
@@ -658,7 +659,7 @@ function closedLocalProcedureBody(sign: HpsgSign, context: HpsgClauseContext): b
     !frames.some(selectedActionDoseArgument);
   return action.span.start === sign.tokens[0]?.sourceStart &&
     action.span.end === sign.tokens[sign.tokens.length - 1]?.sourceEnd &&
-    closedProcedureTimeFrame(action, context.options);
+    (prepared || closedProcedureTimeFrame(action, context.options));
 }
 
 /** A source-complete administration Method need not specify an Amount. Its
@@ -10911,9 +10912,9 @@ export function preparedClockAlternative(s: HpsgSynsem): boolean {
     selectedProcedureClockAlternative(s, owner);
 }
 
-/** A finite procedure owns its selected, source-complete point. Neither
- * its material nor another Action can receive that point as a dose time. */
+/** A finite procedure owns these points. No other Action can use them as dose times. */
 export function ownedPreparationClock(s: HpsgSynsem): boolean {
+  if (preparedClockAlternative(s)) return true;
   const clock = s.valence.temporal?.clocks?.[0], action = clock?.owner, time = clock?.values[0];
   if (!action || !time || !s.valence.instructionActions?.some(frame => frame === action) ||
       !directPreparationNominal(action, action.args[0]) || !selectedProcedureClock(s, action, time)) return false;
@@ -21177,7 +21178,8 @@ function completedSequenceWarning(sign: HpsgSign, context: HpsgClauseContext): b
 
 function closedFrontedProcedure(sign: HpsgSign, context: HpsgClauseContext): boolean {
   const { head, valence, cont } = sign.synsem, actions = valence.instructionActions;
-  if (head.schedule || valence.prn || cont.utterance || cont.guard || cont.condition || !actions?.length ||
+  const prepared = preparedClockAlternative(sign.synsem);
+  if (head.schedule && !prepared || valence.prn || cont.utterance || cont.guard || cont.condition || !actions?.length ||
       actions.some(frame => frame.force !== AdviceForce.Sequence || frame.polarity || frame.modality)) return false;
   if (head.dose) {
     const binding = head.dose.actionBinding, frame = binding?.frame, range = sourceRange(sign);
@@ -21185,8 +21187,8 @@ function closedFrontedProcedure(sign: HpsgSign, context: HpsgClauseContext): boo
       actions[0] === frame && frame.args.indexOf(binding.argument) >= 0 && preparationSource(sign.synsem) &&
       closed(sign) && selectedDirectiveClosure(sign).closed &&
       frame.span.start === range.start && frame.span.end === range.end &&
-      frame.args.some(arg => arg.role === AdviceArgumentRole.Material && arg.relation === AdviceRelation.With &&
-        arg.span?.end === range.end);
+      (prepared || frame.args.some(arg => arg.role === AdviceArgumentRole.Material && arg.relation === AdviceRelation.With &&
+        arg.span?.end === range.end));
   }
   return closedTerminalInstruction(sign) || !!closedProcedureActionObservation(sign, "closed-arguments", context);
 }
@@ -38293,7 +38295,7 @@ export function utterancePhraseRule(
       }
     }
     // The actual following measured recipient gets the already closed
-    // clock warning through the original scope receiver. A failed
+    // timed procedure through the original scope receiver. A failed
     // observation of this receiver does not publish a separate advice
     // row for the same pair. Other grammatical associations remain.
     const projection = acceptMother?.nativeInstructionRelations || acceptMother?.sharedDaughterDemand
@@ -38301,7 +38303,8 @@ export function utterancePhraseRule(
     const first = right.synsem.cont.utterance?.members[0];
     if (pending?.kind === "independent" && pending.implicit && !pending.condition &&
         first && measuredAdministrationOwner(first.synsem) &&
-        signedProcedureClock(left) && completedSequenceWarning(left, context)) {
+        (signedProcedureClock(left) && completedSequenceWarning(left, context) ||
+         preparedClockAlternative(left.synsem) && closedFrontedProcedure(left, context))) {
       const bound = extend(right, left, "right", context, projection, acceptMother);
       const selected = bound && composeUtteranceDaughters(bound, context,
         left.span.start === 0 && right.span.end === context.limit);
