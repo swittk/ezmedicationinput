@@ -24,4 +24,6 @@ export function createDirectiveScopeGrammar(catalog?:Pick<ParseOptions,"symptomM
     lexicalReceipts:c=>[...findings.conditionLexicalReceipts(c),...operatorReceipts(c)],
     phraseRules:[...findings.conditionRules,signedMeasured,publishMember(signedMember)]};
 }
-export const certifiedDirectiveGrammar=createDirectiveScopeGrammar();
+export const certifiedDirectiveGrammar:GrammarFamily={...createDirectiveScopeGrammar(),configured:{
+  catalogKeys:["symptomMap","prnReasonMap"],using:createDirectiveScopeGrammar
+}};

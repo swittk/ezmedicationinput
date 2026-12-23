@@ -12,7 +12,7 @@ export type {GrammarFamily} from "./family";
 // One installed grammar. A family without a proven composition contract
 // remains uninstalled; it is never tried as a fallback on unsupported input.
 export const families: readonly GrammarFamily[] = [measuredActionGrammar,certifiedTemporalGrammar,certifiedDirectiveGrammar,completionGrammar];
-export function install(families: readonly GrammarFamily[], roots?:Grammar["lexicalPorts"]) {
+function compileInstallation(families: readonly GrammarFamily[], roots?:Grammar["lexicalPorts"]) {
   const lexicalPorts: Array<Grammar["lexicalPorts"][number]> = [];
   const phraseRules: Array<Grammar["phraseRules"][number]> = [];
   for (const family of families) { lexicalPorts.push(...family.lexicalPorts); phraseRules.push(...family.phraseRules); }
@@ -34,6 +34,33 @@ export function install(families: readonly GrammarFamily[], roots?:Grammar["lexi
       }
     }
     return grammar.parse(context.limit, facts, roots, context.tokens,undefined,scopes);
+  };
+}
+/** One compiled registry per combination of actual terminology sources. The
+ * weak keys are catalog objects, never the input SIG or emitted values. */
+export function install(declarations:readonly GrammarFamily[], roots?:Grammar["lexicalPorts"]){
+  const stock=compileInstallation(declarations,roots);
+  const configured=declarations.filter(f=>f.configured);
+  if(!configured.length)return stock;
+  type Cache={byCatalog:WeakMap<object,Cache>;parse?:typeof stock};
+  const root:Cache={byCatalog:new WeakMap()},absent={};
+  return (ctx:CompositionSourceContext)=>{
+    const opts=ctx.options;
+    if(!opts)return stock(ctx);
+    let cursor=root,changed=false;
+    for(const family of configured)for(const key of family.configured!.catalogKeys){
+      const ref=opts[key];
+      if(ref!==undefined && (ref===null || typeof ref!=="object"))throw TypeError("The configured lexical catalog must be an object: "+key);
+      if(ref!==undefined)changed=true;
+      const id=(ref??absent) as object;
+      let next=cursor.byCatalog.get(id);
+      if(!next){next={byCatalog:new WeakMap()};cursor.byCatalog.set(id,next);}
+      cursor=next;
+    }
+    if(!changed)return stock(ctx);
+    if(!cursor.parse)cursor.parse=compileInstallation(declarations.map(f=>
+      f.configured?.catalogKeys.some(key=>opts[key]!==undefined)?f.configured.using(opts):f),roots);
+    return cursor.parse(ctx);
   };
 }
 export const recognize = install(families,[completedUtterance]);

@@ -34,12 +34,18 @@ it("accepts registered long multi-token findings with the configured definition 
  const custom="eyes feel unusually dry after waking";
  const options:ParseOptions={symptomMap:{[custom]:{coding:{system:"urn:test",code:"configured"},aliases:["custom extended ocular irritation"]},
    "dizzy":{coding:{system:"urn:test",code:"override"}}}};
- const family=createDirectiveScopeGrammar(options),recognize=install([family],[guardPort]);
+ const family=createDirectiveScopeGrammar(options),recognize=install(families,[guardPort]);
  for(const [s,code] of [["if "+custom,"configured"],["unless custom extended ocular irritation","configured"],["if dizzy","override"],["if red imaginary finding",null]]){
   const tokens=tokenize(s!,options),context={state:new ParserState(s!,tokens),tokens,limit:tokens.length,dateSpans:[],options};
   const g=recognize(context).best(guardPort);
   if(code){expect(g?.value.predicate.coding?.code).toBe(code);expect(g?.value.sourceStart).toBe(0);}
   else expect(g).toBeUndefined();
  }
+ // The same installed registry sees a new catalog and then stock again; no
+ // per-input source rescanning, no leakage of a custom term into stock.
+ const sample="if "+custom,tokens=tokenize(sample,options);
+ const base={state:new ParserState(sample,tokens),tokens,limit:tokens.length,dateSpans:[]};
+ expect(recognize(base).best(guardPort)).toBeUndefined();
+ expect(recognize({...base,options}).best(guardPort)?.value.predicate.coding?.code).toBe("configured");
  expect(family).not.toBe(certifiedDirectiveGrammar);
 });
