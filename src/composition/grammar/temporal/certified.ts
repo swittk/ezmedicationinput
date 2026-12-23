@@ -1,5 +1,6 @@
 import {dependentRepeatRules} from "./dependent-repeat";
 import {absoluteDateGrammar} from "./absolute-date";
+import {monthlyFamily} from "./monthly";
 import {positivePhaseRules} from "./positive-phase";
 import {magnitude} from "../quantity/magnitude";
 import {objectEntries} from "../../../utils/object";
@@ -10,7 +11,7 @@ import {registeredTimeLists} from "./homogeneous";
 import {eventGrammar,bareEvent,governedEvent} from "./events";
 import {originalTimeWord,tokenReading,wordTable} from "./word-ports";
 import {publishMeasuredMember} from "../program/completion";
-import {boundedPort,deriveBinary,deriveUnary,slot,oneOf,literal,fromLeft,fromRight,lexRead,lexConst} from "../../bounded";
+import {boundedPort,deriveBinary,deriveUnary,slot,oneOf,literal,fromLeft,fromRight,lexRead,lexConst,lexCase} from "../../bounded";
 import {agree,is,type Lexeme} from "../../kernel";
 import type {GrammarFamily} from "../../family";
 import type {CompositionSourceContext} from "../../source-context";
@@ -30,7 +31,7 @@ import type {HpsgScheduleFeature} from "../../../hpsg/signature";
 import {realizeOwnedTime} from "./owned-time";
 
 type TK=TimingAtom;
-const kinds=oneOf("clock","event","weekday","cadence","anchored-cadence","course","count","limit","date-event","date-start","date-end"),yes=oneOf(true),period=oneOf("period");
+const kinds=oneOf("clock","event","weekday","calendar-member","cadence","anchored-cadence","course","count","limit","date-event","date-start","date-end"),yes=oneOf(true),period=oneOf("period");
 interface TF{readonly kind:TK}
 type Single={readonly original:true};
 interface Period{readonly kind:"period"; readonly precision:"point"|"range"}
@@ -43,8 +44,8 @@ const single={original:lexConst(true)},identity=(_row:unknown,s:SourceOf)=>s;
 type Annotation<K extends keyof TokenAnnotations>=NonNullable<TokenAnnotations[K]>;
 const clockSource=originalTimeWord<TF,TimeValue,string>("time.original-clock",{kind:kinds},tokenReading<string>("clockValue"),{kind:lexConst("clock")},
  (v,s)=>time(s,{timeOfDay:[v]},v));
-const weekdaySource=originalTimeWord<TF,TimeValue,Annotation<"dayOfWeek">>("time.original-weekday",{kind:kinds},
- tokenReading("dayOfWeek"),{kind:lexConst("weekday")},(v,s)=>time(s,{dayOfWeek:v}));
+const weekdaySource=originalTimeWord<TF&{single:boolean},TimeValue,Annotation<"dayOfWeek">>("time.original-weekday",{kind:kinds,single:oneOf(false,true)},
+ tokenReading("dayOfWeek"),{kind:lexConst("weekday"),single:lexCase(lexRead("row","length"),[[1,lexConst(true)]],lexConst(false))},(v,s)=>time(s,{dayOfWeek:v}));
 const cadenceSource=originalTimeWord<TF,TimeValue,Annotation<"standingAbbreviation">>("time.original-abbreviation",{kind:kinds},
  tokenReading("standingAbbreviation"),{kind:lexRead("row","kind")},({descriptor:d},s)=>time(s,{
  frequency:d.frequency,frequencyMax:d.frequencyMax,period:d.period,periodUnit:d.periodUnit,when:d.when,timingCode:d.code}));
@@ -85,7 +86,7 @@ export type TimedFrontier=MeasuredFrontier;
 export const timedMeasuredMemberPort=boundedPort<TimedFrontier,CompositionMember>("time.measured-holder",{
  kind:oneOf("measured"),qualified:flag,timeAuthority,before:flag,after:flag,owner:ownerOccurrence,negative:negativeLicense});
 function time(source:SourceOf,s:HpsgScheduleFeature,clock?:string):TimeValue{
- const range=source.range,schedule={...s,sourceRanges:[range]};return {range,slots:timeSlots(s),schedule,origins:[source.first,source.last],
+ const range=source.range,schedule={...s,sourceRanges:[range]};return {lexicalSource:source,range,slots:timeSlots(s),schedule,origins:[source.first,source.last],
   daughters:[{value:schedule,sourceRange:range,argument:{role:Role.Time,normalized:clock,span:range,text:source.text}}]};
 }
 /** Publish an already selected original Clock as an ordinary Time constituent. */
@@ -107,6 +108,7 @@ function frequency(c:NumberValue,t:TimeValue,prefix:boolean):TimeValue{
 }
 export const certifiedAbsoluteDates=absoluteDateGrammar(certifiedTimePort);
 const bounds=courseBoundFamily(certifiedTimePort,number,unit,measuredDuration);
+export const certifiedMonthlyGrammar=monthlyFamily(certifiedTimePort,weekdaySource.port,unit,every,periodPort,governors[2].port);
 const lists=registeredTimeLists(certifiedTimePort,kinds);
 export const certifiedTimeLists:GrammarFamily={lexicalPorts:[],phraseRules:lists};
 export const certifiedTemporalGrammar:GrammarFamily={

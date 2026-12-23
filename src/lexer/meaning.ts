@@ -15,7 +15,7 @@ import { resolveMedicationInstructionAction } from "../instruction-action-termin
 import type {ParseOptions} from "../types";
 import { arrayIncludes } from "../utils/array";
 import { EventTiming, FhirDayOfWeek, RouteCode } from "../types";
-import { LexToken } from "./token-types";
+import { LexKind, LexToken } from "./token-types";
 import meaningTerminologySource from "./meaning-terminology.json";
 
 const CONNECTOR_WORDS = new Set([
@@ -248,6 +248,9 @@ export interface TokenAnnotations {
   eventTiming?: EventTiming;
   timingAbbreviation?: FrequencyDescriptor;
   dayOfWeek?: FhirDayOfWeek[];
+  ordinalPosition?: {value:number;withinMonth:boolean;interval:boolean};
+  /** Configured reference for a selected relative calendar, never a date of the weekday word itself. */
+  calendarReference?:string;
   routeCandidates?: RouteMeaningCandidate[];
   /** Explicit route word, distinct from the default route of an Action head. */
   explicitRoute?: RouteSynonym;
@@ -345,7 +348,7 @@ export function resolveDayMeaning(tokenLower: string): FhirDayOfWeek[] | undefin
   return undefined;
 }
 
-export function annotateLexToken(token: LexToken, options?:Pick<ParseOptions,"routeMap">): AnnotatedLexToken {
+export function annotateLexToken(token: LexToken, options?:Pick<ParseOptions,"routeMap"|"datePolicy">): AnnotatedLexToken {
   const normalized = normalizeMeaningKey(token.canonical ?? token.lower);
   let annotations: TokenAnnotations | undefined;
 
@@ -365,11 +368,16 @@ export function annotateLexToken(token: LexToken, options?:Pick<ParseOptions,"ro
   if (dayOfWeek) {
     annotations = annotations || {};
     annotations.dayOfWeek = dayOfWeek;
+    if(options?.datePolicy?.referenceDate)annotations.calendarReference=options.datePolicy.referenceDate;
   }
 
   // Read each original temporal morphology once at the ordinary lexical
   // boundary. No neighbor, pending Action, schedule or grammar is consulted.
   const word=normalizeTokenLower(token);
+  if(token.kind===LexKind.Ordinal){
+    const value=parseInt(token.original,10);
+    if(Number.isSafeInteger(value)&&value>0)(annotations??={}).ordinalPosition={value,withinMonth:value<=5,interval:value>1};
+  }
   const clock=parseClockToken(token);
   const hour=clock?Number(clock.value.slice(0,2)):token.value;
   if(clock)(annotations??={}).clockValue=clock.value;
@@ -517,7 +525,7 @@ export function annotateLexToken(token: LexToken, options?:Pick<ParseOptions,"ro
   return annotations?{...token,grammarText:word,annotations}:{...token,grammarText:word};
 }
 
-export function annotateLexTokens(tokens: LexToken[], options?:Pick<ParseOptions,"routeMap">): AnnotatedLexToken[] {
+export function annotateLexTokens(tokens: LexToken[], options?:Pick<ParseOptions,"routeMap"|"datePolicy">): AnnotatedLexToken[] {
   return tokens.map((token) => annotateLexToken(token, options));
 }
 

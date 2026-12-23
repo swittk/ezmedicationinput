@@ -21,7 +21,18 @@ export interface MedicationLocaleLexeme {
   canonical: string;
 }
 
+/** Original words licensed by a language pack; numbered calendar, position and
+ * interval relations are shared. Missing terminology grants no surface form. */
+export interface MonthlyCalendarLexicon {
+  readonly ordinalWords?: Readonly<Record<string,number>>;
+  readonly ordinalArticles?: readonly (readonly string[])[];
+  readonly dayHeads?: readonly (readonly string[])[];
+  readonly monthFrames?: readonly (readonly string[])[];
+  readonly postOrdinalMarker?: readonly (readonly string[])[];
+  readonly postLast?: readonly (readonly string[])[];
+}
 export interface MedicationLexerLocalePack {
+  monthlyCalendar?: MonthlyCalendarLexicon;
   /** A registered script can delimit adjacent words without an ICU segmenter. */
   scriptBoundary?: RegExp;
   locale: string;
@@ -82,6 +93,7 @@ function installLexer(pack:MedicationLexerLocalePack,replacing:boolean):void {
   const retainDates = !("dateLexicon" in pack) && !("dateLexicalFeatures" in pack);
   const scriptBoundary = "scriptBoundary" in pack ? pack.scriptBoundary : previous?.scriptBoundary;
   LOCALE_PACKS.set(locale, { ...pack, locale, scriptBoundary,
+    monthlyCalendar:"monthlyCalendar" in pack?pack.monthlyCalendar:previous?.monthlyCalendar,
     completeTokens: pack.completeTokens ?? previous?.completeTokens,
     clockSuffixSequences: "clockSuffixSequences" in pack ? pack.clockSuffixSequences : previous?.clockSuffixSequences,
     joinedMethodAuxiliaries,
@@ -169,11 +181,17 @@ export function listMedicationLocaleLexemes(locale: string): MedicationLocaleLex
 }
 
 registerMedicationLexerLocalePack({
-  locale: "en", scriptBoundary: englishScriptBoundary, apply: applyEnglishLocaleLexicon, completeTokens: applyEnglishLocaleLexicon
+  locale: "en", monthlyCalendar:{
+    ordinalWords:{...lexicalSource.intervalOrdinalWords,...lexicalSource.monthlyWeekdayOrdinals}, ordinalArticles:[["the"]],dayHeads:[["day"],["days"]],
+    monthFrames:[["of","each","month"],["of","every","month"],["each","month"],["every","month"]]
+  }, scriptBoundary: englishScriptBoundary, apply: applyEnglishLocaleLexicon, completeTokens: applyEnglishLocaleLexicon
 });
 
 registerMedicationLexerLocalePack({
-  locale: "th",
+  locale: "th",monthlyCalendar:{
+    dayHeads:[["วัน","ที่"],["วันที่"]],monthFrames:[["ของ","ทุกเดือน"],["ทุกเดือน"],["ของ","แต่ละ","เดือน"]],
+    postOrdinalMarker:[["ครั้ง","ที่"]],postLast:[["สุดท้าย"]]
+  },
   clockSuffixSequences: lexicalSource.clockSuffixSequences,
   joinedMethodAuxiliaries: ["use"],
   requiresWordSegmentation: true,

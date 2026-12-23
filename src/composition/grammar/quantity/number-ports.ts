@@ -1,4 +1,4 @@
-import {boundedPort,declaredLexical,oneOf,fromLeft,fromRight,lexRead,lexConst,observedScalar} from "../../bounded";
+import {boundedPort,declaredLexical,oneOf,fromLeft,fromRight,lexRead,lexConst,lexCase,observedScalar} from "../../bounded";
 import {storedToken,lexicalVocabulary,tokenText} from "../../vocabulary";
 import type {Token} from "../../../parser-state";
 import type {OriginalNumber} from "../../../lexer/token-types";
@@ -16,10 +16,10 @@ export const unscaledValue={op:"add",left:"whole",right:{op:"divide",left:"numer
 export const fullValue={op:"multiply",left:unscaledValue,right:"scale"} as const;
 export const form=(side:typeof fromLeft=fromLeft)=>({whole:side("whole"),numerator:side("numerator"),denominator:side("denominator"),scale:side("scale")});
 export const words=tokenText<Token>("grammarText");
-type Atom=Precision & Form & {scalarUnit:string;numberKind:OriginalNumber["numberKind"]};
+type Atom=Precision & Form & {upperEndpoint:number;scalarUnit:string;numberKind:OriginalNumber["numberKind"]};
 const numTable=storedToken<Token,OriginalNumber>("originalNumber");
-export const number=boundedPort<Atom,NumberValue>("quantity.native-number",{...precisionLayout,...formLayout,scalarUnit:unitIdentity,numberKind:oneOf("whole","fraction","other")},
- declaredLexical<typeof numTable,Atom,Source,NumberValue>(numTable,{precision:lexRead("row","precision"),positive:lexRead("row","positive"),upperPositive:lexRead("row","upperPositive"),integral:lexRead("row","integral"),whole:lexConst(0),numerator:lexRead("row","low"),denominator:lexConst(1),scale:lexConst(1),scalarUnit:lexConst(""),numberKind:lexRead("row","numberKind")},
+export const number=boundedPort<Atom,NumberValue>("quantity.native-number",{...precisionLayout,...formLayout,upperEndpoint:witnessedNumber,scalarUnit:unitIdentity,numberKind:oneOf("whole","fraction","other")},
+ declaredLexical<typeof numTable,Atom,Source,NumberValue>(numTable,{precision:lexRead("row","precision"),positive:lexRead("row","positive"),upperPositive:lexRead("row","upperPositive"),integral:lexRead("row","integral"),upperEndpoint:lexCase(lexRead("row","precision"),[["point",lexRead("row","low")]],lexRead("row","range","high")),whole:lexConst(0),numerator:lexRead("row","low"),denominator:lexConst(1),scale:lexConst(1),scalarUnit:lexConst(""),numberKind:lexRead("row","numberKind")},
  {realize:({source,match})=>match.row.precision==="point"?{source,value:match.row.value}:{source,range:match.row.range}},{source:"occurrence"}));
 export type PointFacet=Pick<Precision,"positive"|"integral"> & Form & {scaled:boolean;scalarUnit:string};
 export const pointLayout={positive:bits,integral:integers,...formLayout,scaled:bits,scalarUnit:unitIdentity};

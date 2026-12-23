@@ -251,7 +251,7 @@ export function listMedicationDateResolvers(): string[] {
   return [...DATE_RESOLVERS.keys()];
 }
 
-function referenceIsoDate(policy: MedicationDatePolicy | undefined): string {
+export function referenceIsoDate(policy: MedicationDatePolicy | undefined): string {
   const value = policy?.referenceDate?.trim();
   if (value && /^\d{4}-\d{2}-\d{2}$/u.test(value)) {
     const parsed = new Date(`${value}T00:00:00Z`);

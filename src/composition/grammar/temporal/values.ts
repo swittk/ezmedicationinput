@@ -13,6 +13,13 @@ export const enum TimeSlot {
 }
 export interface TimeDaughter { readonly value:HpsgScheduleFeature; readonly sourceRange:TextRange; readonly argument:AdviceArgument }
 export interface TimeValue {
+  /** Source-qualified selector supplies this cadence only in the absence of
+   * a separately authored frequency. It is not an occupied cadence slot. */
+  readonly defaultCadence?:HpsgScheduleFeature;
+  /** An ordinal civil position (e.g. last Friday) is relative to its
+   * named calendar unit, unlike ordinary weekday or month-day membership. */
+  readonly calendarBasis?:{readonly cadence:HpsgScheduleFeature;readonly firstDate:string};
+  readonly lexicalSource?:import("../action/terms").Source;
   readonly daughters?:readonly TimeDaughter[];
   /** Original quantified period; a course retains its authored unit, not its frequency-normalized equivalent. */
   readonly magnitude?:{readonly value:number;readonly high?:number;readonly unit:import("../../../types").FhirPeriodUnit;readonly source:import("../action/terms").Source};
