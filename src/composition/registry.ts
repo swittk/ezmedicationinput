@@ -25,7 +25,7 @@ export function install(families: readonly GrammarFamily[], roots?:Grammar["lexi
       if (!ports.has(receipt.port)) throw TypeError("Undeclared provider output port: " + receipt.port.id);
       facts.push({ ...receipt, producer });
     }
-    return grammar.parse(context.limit, facts, roots);
+    return grammar.parse(context.limit, facts, roots, context.tokens);
   };
 }
 export const recognize = install(families,[completedUtterance]);
