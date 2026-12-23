@@ -10,7 +10,7 @@ function inputs(s:string){const tokens=tokenize(s,{});return {state:new ParserSt
 it("every actual temporal source, including its distinct homograph licenses, has the installed original row mapping and a physical fixture",()=>{
  const sources=new Set(certifiedTemporalGrammar.lexicalPorts);
  const seen=new Set<string>();
- for(const text of ["Monday at 8:00 pm","on Monday","in the early morning","before breakfast","twice every 24 hours","2 times q6–8h","BID"]){
+ for(const text of ["Monday at 8:00 pm","on Monday","in the early morning","before breakfast","twice every 24 hours","2 times q6–8h","BID","for 3 doses","maximum 2 tablets per day","ไม่เกิน 2 ครั้งต่อวัน"]){
   const ctx=inputs(text);for(const f of originalReceipts(certifiedTemporalGrammar.lexicalPorts,ctx)){expect(sources.has(f.port)).toBe(true);
    expect(f.mappedReading).toBeTruthy();expect(f.vocabularyMatch).toBeTruthy();expect(hasLexicalMapping(f.port)).toBe(true);seen.add(f.port.id);}
  }

@@ -3,7 +3,7 @@
  * exist in deferred results, never as hidden fields of active operands. */
 import { binary, unary, field, factoredPort, compileGrammar, type Port, type Grammar, type RegisteredRule,
   type Unary, type Binary, type Field, type KeyPart, type Lexeme } from "./kernel";
-import { oneOf,original,tokenOccurrence,observedScalar,shapes,setShape,type LexicalExtent,type Layout,type Literal,type Domain } from "./shape";
+import { oneOf,original,tokenOccurrence,observedScalar,witnessedAtMost,shapes,setShape,type LexicalExtent,type Layout,type Literal,type Domain } from "./shape";
 import {genuineRegion} from "./region";
 import {capacities,type BoundExpression,type Capacity} from "./cardinality";
 import {checkLexicalWork,requireLexicalWork} from "./lexical-equations";
@@ -55,10 +55,18 @@ export function deriveUnary<I extends object,O extends object,IR,OR>(d:Omit<Unar
  return trusted(unary({...d,requires:requirements(d.requires),scopes:d.scopes&&Object.freeze([...d.scopes]),
    apply:a=>project(a.value) as O}),d.assign);
 }
-export function deriveBinary<L extends object,R extends object,O extends object,LR,RR,OR>(d:Omit<Binary<L,R,O,LR,RR,OR>,"apply"|"index"|"selectedInputs">&{selectedInputs:import("./kernel/selected-result").SelectedInputs;assign:Assign<O>}){
- const project=assignments(d.out,[d.left,d.right],d.assign);
+export function deriveBinary<L extends object,R extends object,O extends object,LR,RR,OR>(d:Omit<Binary<L,R,O,LR,RR,OR>,"apply"|"index"|"selectedInputs">&{selectedInputs:import("./kernel/selected-result").SelectedInputs;assign:Assign<O>;
+ /** A fixed scalar comparison narrows admission. It is NOT an equality
+  * posting key and supplies no density, span or work evidence to the compiler. */
+ atMost?:{readonly lower:keyof L & string; readonly upper:keyof R & string}}){
+ const project=assignments(d.out,[d.left,d.right],d.assign),lower=d.atMost?.lower,upper=d.atMost?.upper;
+ if(d.atMost){
+   if(typeof lower!=="string"||typeof upper!=="string")throw TypeError("Incomplete ordered scalar pair");
+   const x=shapes.get(d.left)?.layout[lower],y=shapes.get(d.right)?.layout[upper];
+   if(x?.kind!=="scalar"||x.type!=="number"||y!==x)throw TypeError("An ordered pair requires matching witnessed numeric slots");
+ }
  return trusted(binary({...d,leftRequires:requirements(d.leftRequires),rightRequires:requirements(d.rightRequires),unify:requirements(d.unify),scopes:d.scopes&&Object.freeze([...d.scopes]),
-   apply:(a,b)=>project(a.value,b.value) as O}),d.assign);
+   apply:(a,b)=>lower!==undefined&&upper!==undefined&&!witnessedAtMost((a.value as RecordValue)[lower],(b.value as RecordValue)[upper])?undefined:project(a.value,b.value) as O}),d.assign);
 }
 const disjointUnions=new WeakMap<object,readonly string[]>();
 /** Merge independent, nonempty valences only. Every active field of the

@@ -30,7 +30,7 @@ function family(heads:ReturnType<typeof actionHeadVocabulary>,routes=routePhrase
   lexicalPorts:[...heads.ports,lexicalMeasure,lexicalDottedMeasure,lexicalPerDose,routeAtom,routes],
   phraseRules:[...heads.rules,...certifiedCareRules,
     publishMeasuredMember(measuredMemberPort),
-    ...quantitySources.map(([,input])=>deriveUnary({id:"quantity.nominal/"+input.id,input,out:bareMeasure,assign:{quantity:fromLeft("quantity"),dimension:fromLeft("dimension"),precision:fromLeft("precision")},selectedInputs:"left",realize:(_f,n)=>n.value})),
+    ...quantitySources.map(([,input])=>deriveUnary({id:"quantity.nominal/"+input.id,input,out:bareMeasure,assign:{positive:fromLeft("positive"),visitClassifier:fromLeft("visitClassifier"),quantity:fromLeft("quantity"),dimension:fromLeft("dimension"),precision:fromLeft("precision")},selectedInputs:"left",realize:(_f,n)=>n.value})),
     deriveUnary({id:"quantity.bare",input:bareMeasure,out:unmarkedQuantifiedNominal,assign:{quantity:fromLeft("quantity"),basis:literal("ordinary")},selectedInputs:"left",realize:(_f,n)=>n.value}),
     deriveUnary({id:"quantity.unmarked",input:unmarkedQuantifiedNominal,out:quantifiedNominal,assign:{quantity:fromLeft("quantity"),basis:fromLeft("basis")},selectedInputs:"left",realize:(_f,n)=>n.value}),
     // The numeral's own span is not expanded to the marker. Grammar incidence

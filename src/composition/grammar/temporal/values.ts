@@ -14,6 +14,8 @@ export const enum TimeSlot {
 export interface TimeDaughter { readonly value:HpsgScheduleFeature; readonly sourceRange:TextRange; readonly argument:AdviceArgument }
 export interface TimeValue {
   readonly daughters?:readonly TimeDaughter[];
+  /** Original quantified period; a course retains its authored unit, not its frequency-normalized equivalent. */
+  readonly magnitude?:{readonly value:number;readonly high?:number;readonly unit:import("../../../types").FhirPeriodUnit;readonly source:import("../action/terms").Source};
   readonly schedule: HpsgScheduleFeature;
   readonly slots: number;
   readonly range: TextRange;

@@ -1,0 +1,91 @@
+import {boundedPort,deriveUnary,deriveBinary,oneOf,literal,fromLeft,fromRight,slot,lexRead,lexicalVocabulary,tokenText} from "../../bounded";
+import {is,isOneOf,type Port} from "../../kernel";
+import type {GrammarFamily} from "../../family";
+import type {Source} from "../action/terms";
+import {bareMeasure} from "../action/certified-ports";
+import {punctuationPort} from "../program/terminal";
+import {DURATION_LEAD_TOKENS,OCCURRENCE_COUNT_WORDS,OCCURRENCE_CAP_PERIOD_PHRASES,FREQUENCY_ADVERB_UNITS_DATA,MAXIMUM_COUNT_LEAD_SEQUENCES,MAXIMUM_PERIOD_PREPOSITIONS} from "../../../hpsg/lexical-classes";
+import {COUNT_MARKER_TOKENS,mapFrequencyAdverb} from "../../../hpsg/timing-lexicon";
+import vocab from "../../../hpsg/lexical-classes.json";
+import type {Token} from "../../../parser-state";
+import {AdviceArgumentRole as R,AdviceRelation,type AdviceArgument,type FhirPeriodUnit} from "../../../types";
+import type {HpsgScheduleFeature} from "../../../hpsg/signature";
+import type {TimingAtom} from "./intersection";
+import {timeSlots,type TimeValue} from "./values";
+import {originalTimeWord} from "./word-ports";
+
+type Mode="for"|"total"|"upper";
+type Sort="duration"|"visits"|"amount";
+type Precision={readonly precision:"point"|"range"};
+interface Quantity {readonly n:number;readonly unit:string;readonly high?:number;readonly source:Source}
+interface Header {readonly mode:Mode;readonly words:readonly string[]}
+const modes=oneOf("for","total","upper"),sorts=oneOf("duration","visits","amount");
+const words:Header[]=[];
+for(const s of DURATION_LEAD_TOKENS)words.push({mode:"for",words:[s]});
+for(const s of COUNT_MARKER_TOKENS)words.push({mode:s==="total"?"total":"for",words:[s]});
+for(const s of vocab.occurrenceTotalHeads)words.push({mode:"total",words:[s]});
+for(const s of MAXIMUM_COUNT_LEAD_SEQUENCES){words.push({mode:"upper",words:s});
+ // The source lexer keeps a heading's terminal colon on the same word.
+ words.push({mode:"upper",words:[...s.slice(0,-1),s[s.length-1]+":"]});}
+const headSource=originalTimeWord<{mode:Mode},Source,Header>("bound.original-operator",{mode:modes},
+ lexicalVocabulary<Header,Token>(words,r=>r.words,tokenText<Token>("canonical","lower")),{mode:lexRead("row","mode")},(_row,s)=>s).port;
+const nounSource=originalTimeWord<Record<never,never>,Source,string>("bound.original-visit-classifier",{},
+ lexicalVocabulary<string,Token>([...OCCURRENCE_COUNT_WORDS],s=>[s],tokenText<Token>("canonical","lower")),{},(_r,s)=>s).port;
+const perWords=[...MAXIMUM_PERIOD_PREPOSITIONS].filter(([,x])=>x.unitDenominator).map(([k])=>k);
+const perSource=originalTimeWord<Record<never,never>,Source,string>("bound.original-per",{},
+ lexicalVocabulary<string,Token>(perWords,s=>[s],tokenText<Token>("lower")),{},(_r,s)=>s).port;
+const compactPeriods=new Map<string,{word:string;n:number;unit:FhirPeriodUnit}>();
+for(const p of OCCURRENCE_CAP_PERIOD_PHRASES)if(p.parts.length===1)compactPeriods.set(p.parts[0],{word:p.parts[0],n:p.period,unit:p.periodUnit as FhirPeriodUnit});
+for(const word of FREQUENCY_ADVERB_UNITS_DATA.keys()){const unit=mapFrequencyAdverb(word);if(unit)compactPeriods.set(word,{word,n:1,unit});}
+const perWord=originalTimeWord<Record<never,never>,{n:number;unit:FhirPeriodUnit;source:Source},{word:string;n:number;unit:FhirPeriodUnit}>("bound.contracted-denominator",{},
+ lexicalVocabulary([...compactPeriods.values()],r=>[r.word],tokenText<Token>("canonical","lower")),{},({n,unit},source)=>({n,unit,source})).port;
+const header=boundedPort<{mode:Mode},Source>("bound.operator",{mode:modes});
+const q=boundedPort<{sort:Sort},Quantity>("bound.selected-quantity",{sort:sorts});
+const bound=boundedPort<{mode:Mode;sort:Sort},{mode:Mode;sort:Sort;governor:Source;q:Quantity}>("bound.quantified",{mode:modes,sort:sorts});
+const denominator=boundedPort<Record<never,never>,{n:number;unit:FhirPeriodUnit;source:Source}>("bound.per-period",{});
+function through(a:Source,b:Source):Source{const range={start:a.range.start,end:b.range.end};
+ return {...a,last:b.last,range,text:a.input.slice(range.start,range.end)};}
+function receipt(h:Source,quant:Quantity,s:HpsgScheduleFeature,argument:Partial<AdviceArgument>,end=quant.source):TimeValue{
+ const original=through(h,end),range=original.range,schedule={...s,sourceRanges:[range]};
+ return {slots:timeSlots(s),schedule,range,origins:[h.first,quant.source.first,quant.source.last,end.last],
+  daughters:[{value:schedule,sourceRange:range,argument:{role:R.Time,span:range,text:original.text,...argument}}]};
+}
+/** The operator selects a dimension, not an Action. A whole-course magnitude,
+ * a count of visits, and an amount of medicine have different valence. Only
+ * the first two can be whole-course bounds; a dose ceiling requires its
+ * own original denominator. All number/Unit/order evidence is deferred. */
+export function courseBoundFamily(out:Port<{readonly kind:TimingAtom},TimeValue>,
+ number:Port<Precision & {readonly integer:boolean},{readonly n:number;readonly high?:number;readonly source:Source}>,
+ unit:Port<{readonly original:true},{readonly unit:FhirPeriodUnit;readonly source:Source}>,
+ duration:Port<Precision,TimeValue>):GrammarFamily{
+ return {lexicalPorts:[headSource,nounSource,perSource,perWord],phraseRules:[
+  deriveUnary({id:"bound.bare-operator",input:headSource,out:header,assign:{mode:fromLeft("mode")},selectedInputs:"left",realize:(_f,h)=>h.value}),
+  deriveBinary({id:"bound.introduced-upper",left:headSource,right:headSource,out:header,leftRequires:[isOneOf(slot(headSource,"mode"),"for","total")],
+   rightRequires:[is(slot(headSource,"mode"),"upper")],assign:{mode:literal("upper")},selectedInputs:"both",realize:(_f,l,r)=>through(l.value,r.value)}),
+  deriveBinary({id:"bound.punctuated-upper",left:punctuationPort,right:headSource,out:header,leftRequires:[isOneOf(slot(punctuationPort,"kind"),"comma","semicolon")],
+   rightRequires:[is(slot(headSource,"mode"),"upper")],assign:{mode:literal("upper")},selectedInputs:"right",realize:(_f,_l,r)=>r.value}),
+  deriveBinary({id:"bound.cardinal-occurrences",left:number,right:nounSource,out:q,leftRequires:[is(slot(number,"precision"),"point"),is(slot(number,"integer"),true)],
+   assign:{sort:literal("visits")},selectedInputs:"both",realize:(_f,n,c)=>({n:n.value.n,unit:"1",source:through(n.value.source,c.value)})}),
+  deriveUnary({id:"bound.elapsed-quantity",input:duration,out:q,assign:{sort:literal("duration")},selectedInputs:"left",
+   realize:(_f,t)=>({...t.value.magnitude!,n:t.value.magnitude!.value})}),
+  deriveUnary({id:"bound.medicine-quantity",input:bareMeasure,out:q,requires:[is(slot(bareMeasure,"precision"),"point"),is(slot(bareMeasure,"visitClassifier"),false),is(slot(bareMeasure,"positive"),true)],
+   assign:{sort:literal("amount")},selectedInputs:"left",realize:(_f,v)=>({n:v.value.dose!.value!,unit:v.value.dose!.unit!,source:v.value.source})}),
+  deriveBinary({id:"bound.operator-selects-quantity",left:header,right:q,out:bound,assign:{mode:fromLeft("mode"),sort:fromRight("sort")},
+   selectedInputs:"both",realize:(f,h,n)=>({mode:f.mode,sort:f.sort,governor:h.value,q:n.value})}),
+  deriveUnary({id:"bound.course-span",input:bound,out,requires:[is(slot(bound,"mode"),"for"),is(slot(bound,"sort"),"duration")],
+   assign:{kind:literal("course")},selectedInputs:"left",realize:(_f,{value:{governor:h,q:n}})=>receipt(h,n,{duration:n.n,durationMax:n.high,durationUnit:n.unit as FhirPeriodUnit},
+    {role:R.Duration,relation:AdviceRelation.For,quantity:n.high===undefined?{value:n.n,unit:n.unit}:{range:{low:n.n,high:n.high},unit:n.unit}})}),
+  deriveUnary({id:"bound.whole-course-count",input:bound,out,requires:[is(slot(bound,"sort"),"visits")],assign:{kind:literal("count")},selectedInputs:"left",
+   realize:(_f,v)=>{const {governor:h,q:n}=v.value,upper=v.value.mode==="upper";return receipt(h,n,upper?{countMax:n.n}:{count:n.n},
+    {quantity:{value:n.n,unit:"1",...(upper?{comparator:"<=" as const}:{})}});}}),
+  deriveUnary({id:"bound.per-word",input:perWord,out:denominator,assign:{},selectedInputs:"left",realize:(_f,v)=>v.value}),
+  deriveBinary({id:"bound.per-unit",left:perSource,right:unit,out:denominator,assign:{},selectedInputs:"both",
+   realize:(_f,m,u)=>({n:1,unit:u.value.unit,source:through(m.value,u.value.source)})}),
+  deriveBinary({id:"bound.per-measure",left:perSource,right:duration,out:denominator,rightRequires:[is(slot(duration,"precision"),"point")],assign:{},selectedInputs:"both",
+   realize:(_f,m,t)=>{const v=t.value.magnitude!;return {n:v.value,unit:v.unit,source:through(m.value,v.source)};}}),
+  deriveBinary({id:"bound.maximum-per-period",left:bound,right:denominator,out,leftRequires:[is(slot(bound,"mode"),"upper"),isOneOf(slot(bound,"sort"),"amount","visits")],
+   assign:{kind:literal("limit")},selectedInputs:"both",realize:(_f,b,p)=>{const {q:n,governor:h}=b.value,period=p.value.n,periodUnit=p.value.unit;
+    const s=b.value.sort==="visits"?{occurrenceCap:{max:n.n,period,periodUnit}}:{maxDosePerPeriod:[{amount:n.n,unit:n.unit,period,periodUnit}]};
+    return receipt(h,n,s,{quantity:{value:n.n,unit:n.unit,comparator:"<="}},p.value.source);}})
+ ]};
+}

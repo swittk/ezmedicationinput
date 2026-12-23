@@ -1,4 +1,6 @@
+import {magnitude} from "../quantity/magnitude";
 import {objectEntries} from "../../../utils/object";
+import {courseBoundFamily} from "./course-bounds";
 import {openActionTimeRules} from "./open-action";
 import {standingTime,temporalIntersection,type TimingAtom} from "./intersection";
 import {eventGrammar,bareEvent,governedEvent} from "./events";
@@ -24,7 +26,7 @@ import type {HpsgScheduleFeature} from "../../../hpsg/signature";
 import {realizeOwnedTime} from "./owned-time";
 
 type TK=TimingAtom;
-const kinds=oneOf("clock","event","weekday","cadence","anchored-cadence"),yes=oneOf(true),period=oneOf("period");
+const kinds=oneOf("clock","event","weekday","cadence","anchored-cadence","course","count","limit"),yes=oneOf(true),period=oneOf("period");
 interface TF{readonly kind:TK}
 type Single={readonly original:true};
 interface Period{readonly kind:"period"; readonly precision:"point"|"range"}
@@ -97,9 +99,10 @@ function interval(n:number,unit:FhirPeriodUnit,high?:number):HpsgScheduleFeature
 function frequency(c:NumberValue,t:TimeValue,prefix:boolean):TimeValue{
  const scope=endpoint(t,c.source,prefix),schedule={...scope.schedule,frequency:c.n,timingCode:undefined,sourceRanges:[scope.range]};return {...scope,schedule,daughters:scope.daughters?.map(d=>({...d,value:schedule}))};
 }
+const bounds=courseBoundFamily(certifiedTimePort,number,unit,measuredDuration);
 export const certifiedTemporalGrammar:GrammarFamily={
- lexicalPorts:[...eventGrammar.lexicalPorts,...sources.map(s=>s.port)],
- phraseRules:[...eventGrammar.phraseRules,...openActionTimeRules,...temporalIntersection(certifiedTimePort),publishMeasuredMember(timedMeasuredMemberPort),
+ lexicalPorts:[...bounds.lexicalPorts,...eventGrammar.lexicalPorts,...sources.map(s=>s.port)],
+ phraseRules:[...bounds.phraseRules,...eventGrammar.phraseRules,...openActionTimeRules,...temporalIntersection(certifiedTimePort),publishMeasuredMember(timedMeasuredMemberPort),
   deriveUnary({id:"time.intrinsic-event",input:bareEvent,out:position,assign:{kind:literal("event")},selectedInputs:"left",realize:(_f,t)=>t.value}),
   deriveUnary({id:"time.related-event",input:governedEvent,out:certifiedTimePort,assign:{kind:literal("event")},selectedInputs:"left",realize:(_f,t)=>t.value}),
   ...positions.map(s=>deriveUnary({id:"time.position/"+s.port.id,input:s.port,out:position,assign:{kind:fromLeft("kind")},selectedInputs:"left",realize:(_f,t)=>t.value})),
@@ -110,8 +113,9 @@ export const certifiedTemporalGrammar:GrammarFamily={
   deriveBinary({id:"time.position-selection",left:governor,right:position,out:certifiedTimePort,
    unify:[agree(slot(governor,"kind"),slot(position,"kind"))],assign:{kind:fromRight("kind")},selectedInputs:"both",realize:(_f,l,r)=>endpoint(r.value,l.value,true)}),
   deriveUnary({id:"time.standing-period",input:barePeriod,out:periodPort,assign:{kind:fromLeft("kind"),precision:fromLeft("precision")},selectedInputs:"left",realize:(_f,t)=>t.value}),
-  deriveBinary({id:"time.interval-quantity",left:number,right:unit,out:measuredDuration,assign:{precision:fromLeft("precision")},
-   selectedInputs:"both",realize:(_f,n,u)=>time(combined(n.value.source,u.value.source),interval(n.value.n,u.value.unit,n.value.high))}),
+  deriveBinary({id:"time.interval-quantity",left:magnitude,right:unit,out:measuredDuration,leftRequires:[is(slot(magnitude,"positive"),true)],assign:{precision:fromLeft("precision")},
+   selectedInputs:"both",realize:(_f,n,u)=>{const value=n.value.value??n.value.range!.low,high=n.value.range?.high,unit=u.value.unit,source=combined(n.value.source,u.value.source);
+     return {...time(source,interval(value,unit,high)),magnitude:{value,high,unit,source}};}}),
   deriveBinary({id:"time.period-of-unit",left:every,right:unit,out:periodPort,assign:{kind:literal("period"),precision:literal("point")},
    selectedInputs:"both",realize:(_f,g,u)=>time(combined(g.value,u.value.source),buildPeriodScheduleFeature(1,u.value.unit))}),
   deriveBinary({id:"time.period-of-measure",left:every,right:measuredDuration,out:periodPort,assign:{kind:literal("period"),precision:fromRight("precision")},

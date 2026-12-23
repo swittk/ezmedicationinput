@@ -30,9 +30,9 @@ export interface HeadFacet {readonly carrierRuntime:boolean;readonly standingTim
 export const headLayout={carrierRuntime:flag,standingTimeEligible:flag,siteSlot:siteSlots,owner:ownerOccurrence,use:uses,guard:guardability,negative:negativeLicense,route:registeredRoute,method:flag,productSlot:product};
 export const lexicalMeasuredHead=boundedPort<HeadFacet,LexicalHead>("action.finite-head",headLayout);
 const dimensionDomain=oneOf("mass","volume","biologic-activity","administration-unit"),precision=oneOf("point","range");
-export type MeasureFacet={quantity:true;dimension:ReturnType<typeof dimension>;precision:"point"|"range"};
-const quantityLayout={quantity:yes,dimension:dimensionDomain,precision};
-const measureFields={quantity:lexConst(true),dimension:lexRead("row","dimension"),precision:lexRead("row","precision")};
+export type MeasureFacet={positive:boolean;visitClassifier:boolean;quantity:true;dimension:ReturnType<typeof dimension>;precision:"point"|"range"};
+const quantityLayout={positive:flag,visitClassifier:flag,quantity:yes,dimension:dimensionDomain,precision};
+const measureFields={positive:lexRead("row","positive"),visitClassifier:lexRead("row","visitClassifier"),quantity:lexConst(true),dimension:lexRead("row","dimension"),precision:lexRead("row","precision")};
 export const lexicalMeasure=boundedPort<MeasureFacet,LocalNominal>("action.quantity-atom",quantityLayout,declaredLexical(originalQuantity,measureFields,lexRead("row"),{source:"row.source"}));
 export const lexicalDottedMeasure=boundedPort<MeasureFacet,LocalNominal>("action.dotted-quantity-atom",quantityLayout,declaredLexical(dottedQuantity,measureFields,lexRead("row"),{source:"row.source"}));
 export const bareMeasure=boundedPort<MeasureFacet,LocalNominal>("action.bare-measure",quantityLayout);

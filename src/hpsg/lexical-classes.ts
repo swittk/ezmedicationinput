@@ -487,6 +487,10 @@ export const OBSERVATION_PERIOD_LEAD = new RegExp("^(?:" + source.medicationCond
 export const OBSERVATION_PERIOD_MODIFIERS = source.observationPeriodModifiers;
 export const OBSERVATION_EPISODE_WORDS = setOf(source.observationEpisodeWords);
 export const OCCURRENCE_COUNT_WORDS = setOf(source.occurrenceCountWords ?? []);
+/** The actual selected unit word can classify administrations as occurrences.
+ * A different configured unit alias need not have this grammatical reading
+ * merely because it maps to the same canonical dose unit. */
+export function isOriginalVisitClassifier(token:LexToken):boolean{return OCCURRENCE_COUNT_WORDS.has(normalizeTokenLower(token));}
 export const OCCURRENCE_COUNT_MODIFIERS = setOf(source.occurrenceCountModifiers);
 export const MAXIMUM_PERIOD_PREPOSITIONS = new Map<string, MaximumPeriodPreposition>(
   Object.keys(source.maximumPeriodPrepositions).map(key => [key,

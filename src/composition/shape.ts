@@ -24,6 +24,13 @@ export function setShape(port:object,layout:Layout,lexical?:LexicalExtent){
   if(Object.keys(layout).some(k=>!domains.has(layout[k])))throw TypeError("Unregistered active axis domain");
   shapes.set(port,{layout:Object.freeze({...layout}),lexical});
 }
+// This table grants no general payload access: the only operation exposed on
+// two original finite-number witnesses is the declared order predicate.
+const orderedValues=new WeakMap<object,number>();
+export function witnessedAtMost(a:object,b:object):boolean{
+  const l=orderedValues.get(a),r=orderedValues.get(b);
+  return l!==undefined&&r!==undefined&&l<=r;
+}
 export function sourceAtoms(){
   const handles=new WeakMap<object,Map<Domain,Map<string,Map<object|undefined,object>>>>(),issued=new WeakMap<object,Domain>();
   const scalars=new Map<Domain,Map<string|number,object>>(),tokens=new Map<Domain,Map<number,object>>();
@@ -39,7 +46,7 @@ export function sourceAtoms(){
       if(d.kind==="finite"){if(d.values.indexOf(v)<0)throw TypeError("Value outside declared finite domain: "+name);}
       else if(lexical){const {source,start,end,producer}=lexical;
         if(d.kind==="scalar"){if(typeof v!==d.type||d.type==="number"&&!Number.isFinite(v))throw TypeError("Invalid witnessed scalar: "+name);
-          let table=scalars.get(d);if(!table)scalars.set(d,table=new Map());let a=table.get(v);if(!a){a=fresh(d);table.set(v,a);}v=a;}
+          let table=scalars.get(d);if(!table)scalars.set(d,table=new Map());let a=table.get(v);if(!a){a=fresh(d);table.set(v,a);if(typeof v==="number")orderedValues.set(a,v);}v=a;}
         else{
           if(v!==source)throw TypeError("Origin is not the licensed original lexical receipt: "+name);
           if(d.kind==="token"){if(end!==start+1)throw TypeError("A token origin requires its one original coordinate");

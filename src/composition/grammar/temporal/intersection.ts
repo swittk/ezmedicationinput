@@ -3,18 +3,17 @@ import {is,type Port} from "../../kernel";
 import type {TimeValue} from "./values";
 import type {HpsgScheduleFeature} from "../../../hpsg/signature";
 
-export type TimingAtom="clock"|"event"|"weekday"|"cadence"|"anchored-cadence";
+export type TimingAtom="clock"|"event"|"weekday"|"cadence"|"anchored-cadence"|"course"|"count"|"limit";
 /** Absolute clock and relative daypart both occupy the basic visit-position
  * role. A second position requires a registered coordination or a compatible
  * refinement, never blind overwrite. A compound coded frequency can occupy
  * both cadence and position. Neither slot encodes an earlier clinical owner. */
 const flag=oneOf(false,true);
-interface Occupancy {readonly position:boolean;readonly calendar:boolean;readonly cadence:boolean}
-export const standingTime=boundedPort<Occupancy,TimeValue>("time.standing-valences",{position:flag,calendar:flag,cadence:flag});
-const atomRoles:Record<TimingAtom,Occupancy>={
- clock:{position:true,calendar:false,cadence:false},event:{position:true,calendar:false,cadence:false},
- weekday:{position:false,calendar:true,cadence:false},cadence:{position:false,calendar:false,cadence:true},
- "anchored-cadence":{position:true,calendar:false,cadence:true}
+interface Occupancy {readonly position:boolean;readonly calendar:boolean;readonly cadence:boolean;readonly course:boolean;readonly count:boolean;readonly limit:boolean}
+export const standingTime=boundedPort<Occupancy,TimeValue>("time.standing-valences",{position:flag,calendar:flag,cadence:flag,course:flag,count:flag,limit:flag});
+const atomRoles:Record<TimingAtom,readonly (keyof Occupancy)[]>={
+ clock:["position"],event:["position"],weekday:["calendar"],cadence:["cadence"],"anchored-cadence":["position","cadence"],
+ course:["course"],count:["count"],limit:["limit"]
 };
 function selectedUnion(a:TimeValue,b:TimeValue):TimeValue{
  const schedule:HpsgScheduleFeature={...a.schedule};
@@ -25,8 +24,8 @@ function selectedUnion(a:TimeValue,b:TimeValue):TimeValue{
   daughters:[...a.daughters??[],...b.daughters??[]]};
 }
 export function temporalIntersection(raw:Port<{readonly kind:TimingAtom},TimeValue>){
- return [...(Object.keys(atomRoles) as TimingAtom[]).map(kind=>{const r=atomRoles[kind];return deriveUnary({
+ return [...(Object.keys(atomRoles) as TimingAtom[]).map(kind=>{const has=(role:keyof Occupancy)=>literal(atomRoles[kind].indexOf(role)>=0);return deriveUnary({
   id:"time.occupancy/"+kind,input:raw,out:standingTime,requires:[is(slot(raw,"kind"),kind)],
-  assign:{position:literal(r.position),calendar:literal(r.calendar),cadence:literal(r.cadence)},selectedInputs:"left",realize:(_f,t)=>t.value});}),
+  assign:{position:has("position"),calendar:has("calendar"),cadence:has("cadence"),course:has("course"),count:has("count"),limit:has("limit")},selectedInputs:"left",realize:(_f,t)=>t.value});}),
   disjointUnion({id:"time.independent-slot-union",port:standingTime,selectedInputs:"both",realize:(_f,l,r)=>selectedUnion(l.value,r.value)})];
 }
