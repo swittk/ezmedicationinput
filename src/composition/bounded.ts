@@ -5,7 +5,7 @@ import { binary, unary, field, factoredPort, compileGrammar, type Port, type Gra
   type Unary, type Binary, type Field, type KeyPart, type Lexeme } from "./kernel";
 import { oneOf,original,tokenOccurrence,observedScalar,shapes,setShape,type LexicalExtent,type Layout,type Literal,type Domain } from "./shape";
 import { isVocabulary } from "./vocabulary";
-export { lexicalVocabulary,type VocabularyMatch } from "./vocabulary";
+export { lexicalVocabulary,functionalSource,tokenText,type VocabularyMatch } from "./vocabulary";
 export { oneOf,original,tokenOccurrence,observedScalar };
 type Any=any;type P=Port<Any,Any>;type RecordValue=Record<string,Any>;
 const slotNames=new WeakMap<object,string>(),eq=new WeakSet<object>(),assignmentInfo=new WeakMap<object,Record<string,Ref>>(),slots=new WeakMap<P,Map<string,Field<Any>>>();
@@ -138,7 +138,7 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
        else{L.add(l);R.add(q);}}
      function bucket(p:P,bound:Set<string>,left:boolean,f:Filters){const shape=shapes.get(p);if(!shape)return null;
        const direct=lex.has(p)&&!producers.get(p)?.length;
-       if(direct&&isVocabulary(shape.lexical))return left?shape.lexical.perEnd:shape.lexical.perStart;
+       if(direct&&isVocabulary(shape.lexical)){const n=left?shape.lexical.perEnd:shape.lexical.perStart;if(n!==null)return n;}
        const w=width(p,f),extent=(left?atStart:atEnd).get(p)?1:w;if(extent===null)return null;
        const factors:number[]=[extent];for(const k of Object.keys(shape.layout))if(!bound.has(k)&&!f.has(k)){const d=shape.layout[k];
          if(d.kind==="token"&&w!==null){factors.push(w);continue;}
@@ -158,7 +158,7 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
  function endpointAxes(left:boolean) {
    const facts=new Map<P,Set<string>>();for(const p of ps)facts.set(p,new Set(sources(p).filter(k=>{
      if(!lex.has(p))return true;const shape=shapes.get(p)!;
-     return shape.layout[k].kind==="token"||isVocabulary(shape.lexical);
+     return shape.layout[k].kind==="token"||isVocabulary(shape.lexical)&&(left?shape.lexical.perStart:shape.lexical.perEnd)!==null;
    })));
    let changed=true;while(changed){changed=false;for(const p of ps)for(const k of facts.get(p)!){
      for(const r of producers.get(p)??[]){const e=assignmentInfo.get(r)?.[k];

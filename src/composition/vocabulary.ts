@@ -2,35 +2,66 @@
  * the installed token sequences, not a caller's numerical assertion. The key
  * is fixed at installation and read once per original token identity/vector. */
 export interface Vocabulary {
- readonly maxWidth:number;readonly perStart:number;readonly perEnd:number;
+ readonly maxWidth:number|null;readonly perStart:number;readonly perEnd:number|null;
 }
 export interface VocabularyMatch<T,R> {readonly row:R;readonly start:number;readonly end:number;readonly first:T;readonly last:T}
 type Entry<R>={readonly row:R;readonly serial:number};
 type Node<R>={children:Map<string,Node<R>>;leaves:Entry<R>[]};
-const tables=new WeakSet<object>(), evidence=new WeakMap<object,{table:Vocabulary;input:readonly unknown[];start:number;end:number}>();
+const tables=new WeakSet<object>(), evidence=new WeakMap<object,{table:Vocabulary;input:readonly unknown[];start:number;end:number;context?:object;valid?:()=>boolean}>();
+/** Choose existing lexical-token fields, never a callback over the utterance.
+ * No projection means the input tokens themselves are strings. */
+export function tokenText<T extends object>(...fields:(keyof T & string)[]){return Object.freeze(fields.slice());}
+function readKey(t:unknown,fields?:readonly string[]){
+ if(!fields){if(typeof t!=="string")throw TypeError("String source token required");return t;}
+ if(!t||typeof t!=="object")throw TypeError("Original lexical token required");
+ for(const f of fields){const d=Object.getOwnPropertyDescriptor(t,f);if(!d)continue;if(!("value" in d))throw TypeError("Original token text must be a stored field");
+   if(typeof d.value==="string")return d.value;}
+ throw TypeError("Missing original token text");
+}
 const node=<R>():Node<R>=>({children:new Map(),leaves:[]});
-export function lexicalVocabulary<T,R>(rows:readonly R[],sequence:(r:R)=>readonly string[],key:(token:T)=>string){
+export function lexicalVocabulary<R,T=string>(rows:readonly R[],sequence:(r:R)=>readonly string[],tokenFields?:readonly (keyof T & string)[]){
+ if(tokenFields!==undefined&&!Array.isArray(tokenFields))throw TypeError("Original token field sequence required");const fields=tokenFields&&Object.freeze(tokenFields.slice());
  const root=node<R>(),reverse=node<R>();let maxWidth=0;
  function add(n:Node<R>,words:readonly string[],e:Entry<R>){for(const w of words){let c=n.children.get(w);if(!c)n.children.set(w,c=node());n=c;}n.leaves.push(e);}
  for(let i=0;i<rows.length;i++){const row=rows[i],words=Array.from(sequence(row));if(words.length===0||words.some(w=>typeof w!=="string"||w.length===0))throw TypeError("Vocabulary rule requires nonempty original token sequence");
    maxWidth=Math.max(maxWidth,words.length);const e={row,serial:i};add(root,words,e);add(reverse,words.reverse(),e);}
  function fanout(r:Node<R>){const stack=[{r,count:0}];let m=0;while(stack.length){const a=stack.pop()!,count=a.count+a.r.leaves.length;if(count>m)m=count;for(const c of a.r.children.values())stack.push({r:c,count});}return m;}
  const perStart=fanout(root),perEnd=fanout(reverse);
- type Cache={keys:Map<number,string>;matches:Map<number,readonly VocabularyMatch<T,R>[]>};
+ type Cache={keys:Map<number,{ref:T;text:string}>;matches:Map<number,readonly VocabularyMatch<T,R>[]>};
  const cache=new WeakMap<readonly T[],Cache>();
  const table=Object.freeze({maxWidth,perStart,perEnd,at(input:readonly T[],start:number):readonly VocabularyMatch<T,R>[]{
    if(!Number.isInteger(start)||start<0||start>input.length)throw RangeError("Invalid lexical start");
    let state=cache.get(input);if(!state)cache.set(input,state={keys:new Map(),matches:new Map()});
    const seen=state.matches.get(start);if(seen)return seen;
    const out:VocabularyMatch<T,R>[]=[];let p=root;
-   for(let i=start;i<input.length&&p.children.size;i++){let k=state.keys.get(i);if(k===undefined){k=key(input[i]);if(typeof k!=="string")throw TypeError("Invalid vocabulary token key");state.keys.set(i,k);}
-    const c=p.children.get(k);if(!c)break;p=c;for(const e of p.leaves){const match=Object.freeze({row:e.row,first:input[start],last:input[i],start,end:i+1});
-      evidence.set(match,{table,input,start,end:i+1});out.push(match);}}
+   for(let i=start;i<input.length&&p.children.size;i++){let k=state.keys.get(i);if(k===undefined){k={ref:input[i],text:readKey(input[i],fields)};state.keys.set(i,k);}
+    const c=p.children.get(k.text);if(!c)break;p=c;for(const e of p.leaves){const match=Object.freeze({row:e.row,first:input[start],last:input[i],start,end:i+1});
+      const end=i+1,cache=state;
+      evidence.set(match,{table,input,start,end,valid:()=>{for(let j=start;j<end;j++){const stored=cache.keys.get(j)!;if(input[j]!==stored.ref||readKey(input[j],fields)!==stored.text)return false;}return true;}});out.push(match);}}
    state.matches.set(start,Object.freeze(out));return out;
  }});
  tables.add(table);return table;
 }
 export function isVocabulary(x:unknown):x is Vocabulary{return !!x&&typeof x==="object"&&tables.has(x);}
-export function verifyVocabulary(v:Vocabulary,match:object,input:readonly unknown[]|undefined,start:number,end:number){
- const e=evidence.get(match);if(!e||e.table!==v||e.input!==input||e.start!==start||e.end!==end)throw TypeError("Unlicensed vocabulary occurrence, token vector or extent");
+export function verifyVocabulary(v:Vocabulary,match:object,input:readonly unknown[]|undefined,start:number,end:number,context?:object){
+ const e=evidence.get(match);if(!e||e.table!==v||e.context!==undefined&&e.context!==context||e.input!==input||e.start!==start||e.end!==end||e.valid&&!e.valid())throw TypeError("Unlicensed vocabulary occurrence, token vector or extent");
+}
+
+/** Preserve the original position recognizer's true cardinality. A functional
+ * source is not an arbitrary callback emitting a list: one cached result per
+ * input/start is addressable and issued. No width, per-end, or recognition
+ * time bound is inferred. In particular, the result's extent is not clipped.
+ * Context (including immutable options) is closed over by this per-run source.
+ * Input is supplied by the actual registered scanner, not by source metadata. */
+export function functionalSource<T,R,C extends object|undefined=undefined>(recognize:(input:readonly T[],start:number,context:C)=>{readonly end:number;readonly row:R}|undefined){
+ const cache=new WeakMap<object,WeakMap<readonly T[],Map<number,VocabularyMatch<T,R>|null>>>();
+ const table=Object.freeze({maxWidth:null,perStart:1,perEnd:null,at(input:readonly T[],start:number,...contextArg:C extends undefined?[]:[C]):VocabularyMatch<T,R>|undefined{
+   if(!Number.isInteger(start)||start<0||start>=input.length)throw RangeError("Invalid original functional source start");
+   const context=contextArg[0] as C;let runs=cache.get(context??input);if(!runs)cache.set(context??input,runs=new WeakMap());
+   let c=runs.get(input);if(!c)runs.set(input,c=new Map());if(c.has(start))return c.get(start)??undefined;
+   const x=recognize(input,start,context);if(x===undefined){c.set(start,null);return;}
+   if(!Number.isInteger(x.end)||x.end<=start||x.end>input.length)throw RangeError("Invalid original functional source extent");
+   const end=x.end,first=input[start],last=input[end-1],match=Object.freeze({row:x.row,start,end,first,last});
+   evidence.set(match,{table,input,context,start,end,valid:()=>input[start]===first&&input[end-1]===last});c.set(start,match);return match;
+ }});tables.add(table);return table;
 }

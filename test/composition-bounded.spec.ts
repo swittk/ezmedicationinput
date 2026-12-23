@@ -1,4 +1,4 @@
-import {lexicalVocabulary} from "../src/composition/bounded";
+import {functionalSource,lexicalVocabulary,tokenText} from "../src/composition/bounded";
 import {it,expect} from "vitest";
 import {is,agree,unary,binary,port,lexeme,compileGrammar} from "../src/composition/kernel";
 import {boundedPort,oneOf,original,observedScalar,tokenOccurrence,slot,deriveBinary,deriveUnary,fromLeft,fromRight,literal,lexicalFact,checkBoundedGrammar,compileBoundedGrammar} from "../src/composition/bounded";
@@ -94,7 +94,7 @@ it("does not equate a reused dictionary object at different authored occurrences
 
 it("derives width and both endpoint densities from genuine immutable lexical aliases, not arbitrary extent hints",()=>{
  const rows=[{t:["a"],v:1},{t:["a","b"],v:2},{t:["b"],v:3},{t:["a","b"],v:4},{t:["d","b"],v:5}];
- const vocab=lexicalVocabulary(rows,x=>x.t,(x:string)=>x);
+ const vocab=lexicalVocabulary(rows,x=>x.t);
  expect(vocab).toMatchObject({maxWidth:2,perStart:3,perEnd:3});
  const p=boundedPort<{owner:object},number>("finite.orig",{owner:o},{lexical:vocab});
  const q=boundedPort<{owner:object},number>("arbitrary",{owner:o},{lexical:"span"});
@@ -142,4 +142,24 @@ it("proves monotone open-role filling in either order from original slot equatio
  }
  const reset=deriveBinary({id:"reset",left:act,right:route,out:act,assign:{owner:fromLeft("owner"),measured:literal(false),routed:literal(false)},realize:(_f,a)=>a.value});
  expect(checkBoundedGrammar({...g,phraseRules:[...g.phraseRules,reset]}).supported).toBe(false);
+});
+
+it("issues one original functional span per start without asserting a width or per-end bound",()=>{
+ const a=boundedPort<{o:object},number>("arbitrary-left",{o},{lexical:"span"});
+ const v=functionalSource<string,number>((input,start)=>input[start]==="numeral"?{row:start,end:input.length}:undefined);
+ const b=boundedPort<{o:object},number>("original-one-per-start",{o},{lexical:v});
+ const out=boundedPort<{yes:boolean},number>("closed",{yes:one});
+ const make=(left:typeof a,right:typeof a)=>deriveBinary({id:"original",left,right,out,assign:{yes:literal(true)},realize:(_f,x,y)=>x.value+y.value});
+ const g=compileBoundedGrammar({lexicalPorts:[a,b],phraseRules:[make(a,b)]});
+ expect(g.certificate.rows[0]).toMatchObject({leftBucket:"unbounded",rightBucket:"1"});
+ expect(checkBoundedGrammar({lexicalPorts:[a,b],phraseRules:[make(b,a)]}).supported).toBe(false);
+ const input=["take","numeral","unit","period"],m=v.at(input,1)!,x={};
+ expect(m).toBe(v.at(input,1));expect(g.parse(4,[lexicalFact(a,0,1,{o:x},x,1),lexicalFact(b,m.start,m.end,{o:m},m,2)],[out],input).best(out)?.value).toBe(3);
+ expect(()=>g.parse(4,[lexicalFact(b,m.start,m.end,{o:m},m,2),lexicalFact(b,m.start,m.end,{o:m},m,3)],[out],input)).toThrow(/Duplicate/);
+});
+it("cannot reuse an originally genuine vocabulary receipt with changed source text at an interior position",()=>{
+ type T={lower:string};const v=lexicalVocabulary([{words:["a","b","c"]}],x=>x.words,tokenText<T>("lower"));
+ const p=boundedPort<{},number>("leaf",{},{lexical:v}),g=compileBoundedGrammar({lexicalPorts:[p],phraseRules:[]}),tokens=[{lower:"a"},{lower:"b"},{lower:"c"}];
+ const m=v.at(tokens,0)[0],fact=lexicalFact(p,0,3,{},m,1);tokens[1].lower="d";
+ expect(()=>g.parse(3,[fact],[p],tokens)).toThrow(/Unlicensed vocabulary occurrence/);
 });

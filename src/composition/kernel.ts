@@ -191,7 +191,7 @@ export function compileGrammar(grammar: Grammar) {
   for(let i=0;i<ready.length;i++){const p=ready[i];rank.set(p,order.length);order.push(p);
     for(const r of unaryBy.get(p)??[]){const n=incoming.get(r.out)!-1;incoming.set(r.out,n);if(!n)ready.push(r.out);}}
   if(order.length!==ports.size)throw TypeError("Cyclic equal-width composition rules");
-  return { parse(tokenCount:number, entries:readonly Lexeme<Any>[], roots?:readonly P[],sourceTokens?:readonly unknown[]) {
+  return { parse(tokenCount:number, entries:readonly Lexeme<Any>[], roots?:readonly P[],sourceTokens?:readonly unknown[],sourceContext?:object) {
     const metrics: Metrics = {spans:0,states:0,predictions:0,lexicalOffers:0,unaryAttempts:0,binaryAttempts:0,accepted:0,
       packed:0,indexedLookups:0,indexedPostings:0,maxCellWidth:0};
     // The unscoped query exposes all legal cells; requesting root ports
@@ -293,7 +293,7 @@ export function compileGrammar(grammar: Grammar) {
       if(!lexical.has(e.port))throw TypeError("Unregistered lexical port identity: "+e.port.id);
       const shape=shapes.get(e.port);if(shape){
         if(!shape.lexical||!e.selectedResult)throw TypeError("Missing licensed lexical facet/result: "+e.port.id);
-        if(isVocabulary(shape.lexical)){const match=e.vocabularyMatch??e.source;verifyVocabulary(shape.lexical,match,sourceTokens,e.start,e.end);
+        if(isVocabulary(shape.lexical)){const match=e.vocabularyMatch??e.source;verifyVocabulary(shape.lexical,match,sourceTokens,e.start,e.end,sourceContext);
           let used=seenVocabulary.get(e.port);if(!used)seenVocabulary.set(e.port,used=new WeakSet());
           if(used.has(match))throw TypeError("Duplicate installed vocabulary occurrence at "+e.port.id);
           used.add(match);}
