@@ -29,7 +29,7 @@ function selected(source:Source,s:HpsgScheduleFeature):TimeValue{
  * date. An original multiplier can select any temporal unit, including
  * the recurrence week of a selected weekday set. */
 export function weeklyFamily(out:Port<{readonly kind:TimingAtom},TimeValue>,position:Port<{readonly kind:TimingAtom},TimeValue>,
- weekday:Port<{readonly kind:TimingAtom;single:boolean},TimeValue>,unit:Port<Orig,{readonly unit:FhirPeriodUnit;readonly source:Source}>,
+ weekday:Port<{readonly kind:TimingAtom;single:boolean},TimeValue>,unit:Port<Orig&{fixedCivil:boolean},{readonly unit:FhirPeriodUnit;readonly source:Source}>,
  every:Port<Orig,Source>,period:Port<{readonly kind:"period";readonly precision:"point"|"range"},TimeValue>):GrammarFamily{
  const configure=(entries:readonly PeriodMultiplierTerm[]=[]):GrammarFamily=>{
   const table=lexicalVocabulary<PeriodMultiplierTerm,Token>(entries.filter(r=>Number.isSafeInteger(r.multiplier)&&r.multiplier>0),r=>r.words,tokenText<Token>("lower"));

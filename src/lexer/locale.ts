@@ -23,6 +23,15 @@ export interface MedicationLocaleLexeme {
 
 /** Original words licensed by a language pack; numbered calendar, position and
  * interval relations are shared. Missing terminology grants no surface form. */
+/** Local nouns referring to one complete program, its repetitions, and whether the first one is included. */
+export interface TreatmentCycleLexicon {
+ readonly countNouns?:readonly (readonly string[])[];
+ readonly programInstruction?:readonly (readonly string[])[];
+ readonly intervalHeads?:readonly (readonly string[])[];
+ readonly selfReference?:readonly (readonly string[])[];
+ readonly inclusiveCountTails?:readonly (readonly string[])[];
+ readonly countIntroducers?:readonly (readonly string[])[];
+}
 export interface MonthlyCalendarLexicon {
   readonly ordinalWords?: Readonly<Record<string,number>>;
   readonly ordinalArticles?: readonly (readonly string[])[];
@@ -35,6 +44,7 @@ export interface MonthlyCalendarLexicon {
  * ("every other") selects an original temporal unit/civil weekday. */
 export interface PeriodMultiplierTerm {readonly words:readonly string[];readonly scope:"governed"|"standalone";readonly multiplier:number}
 export interface MedicationLexerLocalePack {
+  treatmentCycle?:TreatmentCycleLexicon;
   readonly periodMultipliers?:readonly PeriodMultiplierTerm[];
   monthlyCalendar?: MonthlyCalendarLexicon;
   /** A registered script can delimit adjacent words without an ICU segmenter. */
@@ -98,6 +108,7 @@ function installLexer(pack:MedicationLexerLocalePack,replacing:boolean):void {
   const retainDates = !("dateLexicon" in pack) && !("dateLexicalFeatures" in pack);
   const scriptBoundary = "scriptBoundary" in pack ? pack.scriptBoundary : previous?.scriptBoundary;
   LOCALE_PACKS.set(locale, { ...pack, locale, scriptBoundary,
+    treatmentCycle:"treatmentCycle" in pack?pack.treatmentCycle:previous?.treatmentCycle,
     periodMultipliers:"periodMultipliers" in pack?pack.periodMultipliers:previous?.periodMultipliers,
     monthlyCalendar:"monthlyCalendar" in pack?pack.monthlyCalendar:previous?.monthlyCalendar,
     completeTokens: pack.completeTokens ?? previous?.completeTokens,
@@ -188,7 +199,8 @@ export function listMedicationLocaleLexemes(locale: string): MedicationLocaleLex
 }
 
 registerMedicationLexerLocalePack({
-  locale: "en",periodMultipliers:[
+  locale: "en",treatmentCycle:{countNouns:[["cycle"],["cycles"]],programInstruction:[["perform","this","schedule"],["perform","this","regimen"]],intervalHeads:[["cycle","interval:"],["cycle","interval"]],selfReference:[["this","schedule"],["this","regimen"],["this","course"]],
+   inclusiveCountTails:[["total"],["total",",","including","the","first","cycle"]]},periodMultipliers:[
     ...lexicalSource.alternateIntervalQuantities.map(w=>({words:[w],scope:"governed" as const,multiplier:2})),
     ...lexicalSource.alternateIntervalLeads.map(w=>({words:[w],scope:"standalone" as const,multiplier:2}))
   ], monthlyCalendar:{
@@ -198,7 +210,8 @@ registerMedicationLexerLocalePack({
 });
 
 registerMedicationLexerLocalePack({
-  locale: "th",monthlyCalendar:{
+  locale: "th",treatmentCycle:{countNouns:[["รอบ"]],programInstruction:[["ใช้","แผนการ","ใช้","ยา","นี้"]],intervalHeads:[["ระยะ","รอบ","การ","ใช้","ยา",":"]],countIntroducers:[["รวม"],["จำนวน"]],selfReference:[["แผนการ","ใช้ยา","นี้"]],
+   inclusiveCountTails:[["นับ","รวม","รอบ","แรก"]]},monthlyCalendar:{
     dayHeads:[["วัน","ที่"],["วันที่"]],monthFrames:[["ของ","ทุกเดือน"],["ทุกเดือน"],["ของ","แต่ละ","เดือน"]],
     postOrdinalMarker:[["ครั้ง","ที่"]],postLast:[["สุดท้าย"]]
   },

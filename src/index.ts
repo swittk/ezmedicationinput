@@ -259,6 +259,7 @@ export type {
   MedicationLexerLocalePack,
   MonthlyCalendarLexicon,
   PeriodMultiplierTerm,
+  TreatmentCycleLexicon,
   MedicationLocaleLexeme
 } from "./lexer/locale";
 export {

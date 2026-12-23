@@ -1,4 +1,5 @@
 import {occurrenceCount as count,type OccurrenceCount as NumberValue} from "../quantity/occurrence-count";
+import {durationLayout,type DurationFacet,treatmentCycleFamily} from "./treatment-cycle";
 import {dependentRepeatRules} from "./dependent-repeat";
 import {absoluteDateGrammar} from "./absolute-date";
 import {weeklyFamily} from "./weekly";
@@ -6,7 +7,7 @@ import {monthlyFamily} from "./monthly";
 import {positivePhaseRules} from "./positive-phase";
 import {magnitude} from "../quantity/magnitude";
 import {objectEntries} from "../../../utils/object";
-import {courseBoundFamily} from "./course-bounds";
+import {courseBoundFamily,courseBoundOperator} from "./course-bounds";
 import {openActionTimeRules} from "./open-action";
 import {preposedTime,postposedTime,temporalIntersection,type TimingAtom} from "./intersection";
 import {registeredTimeLists} from "./homogeneous";
@@ -27,7 +28,7 @@ import type {TokenAnnotations} from "../../../lexer/meaning";
 import {INTERVAL_UNIT_TOKENS_DATA,mapIntervalUnit,normalizePeriodRange} from "../../../timing-period";
 
 import {resolveActionRelationSurface,getAdviceRelationSurfaceForms} from "../../../relation-terminology";
-import {AdviceArgumentRole as Role,AdviceRelation,type FhirPeriodUnit} from "../../../types";
+import {AdviceArgumentRole as Role,AdviceRelation,FhirPeriodUnit} from "../../../types";
 import {timeSlots,type TimeValue} from "./values";
 import type {HpsgScheduleFeature} from "../../../hpsg/signature";
 import {realizeOwnedTime} from "./owned-time";
@@ -63,10 +64,10 @@ const governors=(["clock","event","weekday"] as const).map(kind=>originalTimeWor
  wordTable([...governorWords[kind]],s=>s),{kind:lexConst(kind)},identity));
 const periodSource=originalTimeWord<Period,TimeValue,Annotation<"periodWord">>("time.lexical-period",{kind:period,precision},
  tokenReading("periodWord"),{kind:lexConst("period"),precision:lexRead("row","precision")},(v,s)=>time(s,interval(v.n,v.unit,v.high)));
-const units:{word:string;unit:FhirPeriodUnit}[]=[];
-for(const word of INTERVAL_UNIT_TOKENS_DATA.keys()){const unit=mapIntervalUnit(word);if(unit)units.push({word,unit});}
-const unitSource=originalTimeWord<Single,PeriodValue,typeof units[number]>("time.unit-nominal",{original:yes},wordTable(units,r=>r.word),
- single,(r,source)=>({unit:r.unit,source}));
+const units:{word:string;unit:FhirPeriodUnit;fixedCivil:boolean}[]=[];
+for(const word of INTERVAL_UNIT_TOKENS_DATA.keys()){const unit=mapIntervalUnit(word);if(unit)units.push({word,unit,fixedCivil:unit===FhirPeriodUnit.Day||unit===FhirPeriodUnit.Week});}
+const unitSource=originalTimeWord<Single&{fixedCivil:boolean},PeriodValue,typeof units[number]>("time.unit-nominal",{original:yes,fixedCivil:flag},wordTable(units,r=>r.word),
+ {...single,fixedCivil:lexRead("row","fixedCivil")},(r,source)=>({unit:r.unit,source}));
 const numberSource=originalTimeWord<Pick<Period,"precision">&{integer:boolean},NumberValue,Annotation<"positiveCardinal">>("time.positive-cardinal",{precision,integer:oneOf(false,true)},
  tokenReading("positiveCardinal"),{precision:lexRead("row","precision"),integer:lexRead("row","integer")},(v,source)=>({n:v.n,high:v.high,source}));
 const everySource=originalTimeWord<Single,SourceOf,string>("time.period-governor",{original:yes},wordTable([...EVERY_INTERVAL_TOKENS],s=>s),single,identity);
@@ -81,7 +82,7 @@ const sources=[...positions,weekdaySource,hourSource,meridiemSource,...governors
 export const positiveCardinal=numberSource.port;
 const hour=hourSource.port,meridiem=meridiemSource.port,barePeriod=periodSource.port,unit=unitSource.port,number=numberSource.port,
  every=everySource.port,times=timesSource.port,exactCount=exactSource.port;
-export const measuredDuration=boundedPort<Pick<Period,"precision">,TimeValue>("time.measured-period",{precision});
+export const measuredDuration=boundedPort<DurationFacet,TimeValue>("time.measured-period",durationLayout);
 export const periodPort=boundedPort<Period,TimeValue>("time.period-only",{kind:period,precision});
 export const certifiedTimePort=boundedPort<TF,TimeValue>("time.standing-expression",{kind:kinds});
 export type TimedFrontier=MeasuredFrontier;
@@ -110,6 +111,7 @@ function frequency(c:NumberValue,t:TimeValue,prefix:boolean):TimeValue{
 }
 export const certifiedAbsoluteDates=absoluteDateGrammar(certifiedTimePort);
 const bounds=courseBoundFamily(certifiedTimePort,number,unit,measuredDuration);
+export const certifiedTreatmentCycles=treatmentCycleFamily(number,courseBoundOperator,measuredDuration,periodPort);
 export const certifiedWeeklyGrammar=weeklyFamily(certifiedTimePort,position,weekdaySource.port,unit,every,periodPort);
 export const certifiedMonthlyGrammar=monthlyFamily(certifiedTimePort,weekdaySource.port,every,governors[2].port);
 const lists=registeredTimeLists(certifiedTimePort,kinds);
@@ -127,7 +129,7 @@ export const certifiedTemporalGrammar:GrammarFamily={
   deriveBinary({id:"time.position-selection",left:governor,right:position,out:certifiedTimePort,
    unify:[agree(slot(governor,"kind"),slot(position,"kind"))],assign:{kind:fromRight("kind")},selectedInputs:"both",realize:(_f,l,r)=>endpoint(r.value,l.value,true)}),
   deriveUnary({id:"time.standing-period",input:barePeriod,out:periodPort,assign:{kind:fromLeft("kind"),precision:fromLeft("precision")},selectedInputs:"left",realize:(_f,t)=>t.value}),
-  deriveBinary({id:"time.interval-quantity",left:magnitude,right:unit,out:measuredDuration,leftRequires:[is(slot(magnitude,"positive"),true)],assign:{precision:fromLeft("precision")},
+  deriveBinary({id:"time.interval-quantity",left:magnitude,right:unit,out:measuredDuration,leftRequires:[is(slot(magnitude,"positive"),true)],assign:{precision:fromLeft("precision"),fixedCivil:fromRight("fixedCivil"),integral:fromLeft("integral")},
    selectedInputs:"both",realize:(_f,n,u)=>{const value=n.value.value??n.value.range!.low,high=n.value.range?.high,unit=u.value.unit,source=combined(n.value.source,u.value.source);
      return {...time(source,interval(value,unit,high)),magnitude:{value,high,unit,source}};}}),
   deriveBinary({id:"time.period-of-measure",left:every,right:measuredDuration,out:periodPort,assign:{kind:literal("period"),precision:fromRight("precision")},

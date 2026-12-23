@@ -1,6 +1,6 @@
 import {LexKind,type LexToken} from "./token-types";
 import type {MedicationDateLexicon} from "../date-interpretation";
-import type {MedicationLexerLocalePack,MonthlyCalendarLexicon,PeriodMultiplierTerm} from "./locale";
+import type {MedicationLexerLocalePack,MonthlyCalendarLexicon,TreatmentCycleLexicon,PeriodMultiplierTerm} from "./locale";
 import {clinicalQuantityDimension} from "../utils/units";
 /** Declared, per-original-token lexical input. A pack cannot introduce,
  * delete, regroup or scan through medication directions from this interface.
@@ -18,6 +18,7 @@ export interface DeclaredMedicationLexicon {
  readonly namedDateLayouts?:MedicationDateLexicon["namedLayouts"];
  readonly calendars?:readonly string[];
  readonly monthlyCalendar?:MonthlyCalendarLexicon;
+ readonly treatmentCycle?:TreatmentCycleLexicon;
  readonly periodMultipliers?:readonly PeriodMultiplierTerm[];
  /** The caller may explicitly override this civil numeric ordering per parse. */
  readonly dateOrder?:import("../types").MedicationDateOrder;
@@ -46,7 +47,7 @@ export function declaredLocaleLexer(locale:string,declaration:DeclaredMedication
  const dateLexicon={months:declaration.months,governors:declaration.dateGovernors,namedLayouts:declaration.namedDateLayouts};
  // Reading is linear in original tokens and their spelling; no callback from
  // the pack is invoked. Each lookup changes only the meaning of that token.
- return {locale,dateOrder:declaration.dateOrder,monthlyCalendar:declaration.monthlyCalendar,periodMultipliers:declaration.periodMultipliers,defaultCalendars:declaration.calendars?.slice(),dateLexicon,
+ return {locale,dateOrder:declaration.dateOrder,monthlyCalendar:declaration.monthlyCalendar,periodMultipliers:declaration.periodMultipliers,treatmentCycle:declaration.treatmentCycle,defaultCalendars:declaration.calendars?.slice(),dateLexicon,
   apply(tokens){const result=new Array<LexToken>(tokens.length);
    for(let i=0;i<tokens.length;i++){const t=tokens[i],row=words.get(t.lower),x={...t,index:i};result[i]=x;if(!row)continue;
     if(row.lexeme!==undefined)x.canonical=row.lexeme;
