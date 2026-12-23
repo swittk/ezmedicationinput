@@ -10,6 +10,7 @@ export const actionMember = unary({ id: "action.member", input: clinicalActionPo
     if (a.frame.polarity || a.frame.modality || a.withholding && !a.withholding.requiresNegation || a.directive.activityForm === "nonfinite") return;
     const valence: HpsgSynsem["valence"] = { instructionActions: [a.frame], instructionDirectives: [a.directive] };
     if (a.site) valence.site = a.site;
+    if (a.repeatAmount) valence.instructionAmounts = [{dose:a.repeatAmount.amount}];
     const head: HpsgSynsem["head"] = {};
     if (a.method) head.method = a.method;
     if (a.route) head.route = a.route;
