@@ -1359,7 +1359,8 @@ describe("Thai selected action directive ownership", () => {
         if (id !== "missed-en-control") expect(en).toContain("If you miss a dose, do not double.");
         else for (const [locale, label] of [["en", en], ["th", th]] as const) {
           const own = parsePublicSig(label, { locale }).meta.canonical.course!;
-          const rows = own.stages.flatMap(stage => stage.administrations);
+          const rows: typeof own.stages[number]["administrations"] = [];
+          for (const stage of own.stages) rows.push(...stage.administrations);
           expect(rows).toContainEqual(expect.objectContaining({
             amounts: [expect.objectContaining({ quantity: expect.objectContaining({ value: 1, unit: "tab" }) })],
             schedule: expect.objectContaining({ recurrence: expect.objectContaining({ frequency: 3, anchors: ["AC"], offset: 30 }) }),
