@@ -9,7 +9,7 @@ import { listMedicationInstructionConcepts } from "../instruction-concept-termin
 import { getRelationLocaleSuggestionLexemes } from "../relation-terminology";
 import { LexToken } from "./token-types";
 import lexicalSource from "../hpsg/lexical-classes.json";
-import { setMedicationScriptBoundaries } from "./surface-segmenter";
+import { setMedicationScriptBoundaries,intlMedicationWordSegmenter,type MedicationSurfaceSegmenter } from "./surface-segmenter";
 import { applyEnglishLocaleLexicon, englishScriptBoundary } from "./locales/en";
 import {
   applyThaiLocaleLexicon,
@@ -51,7 +51,10 @@ const LOCALE_PACKS = new Map<string, MedicationLexerLocalePack>();
 const JOINED_METHOD_LOCALES = new Map<string, Set<string>>();
 let localePackRevision = 0;
 
-const declaredLocales=new Set<string>();
+const declaredLocales=new Map<string,{readonly segment?:MedicationSurfaceSegmenter["segment"]}>();
+/** When present, this locale's whole input uses the registered standard
+ * tokenizer, not a mutable procedural script segmenter or foreign detector. */
+export const declaredSurfaceTokenizer=(locale:string|undefined)=>locale?declaredLocales.get(baseLanguageTag(locale)??locale.toLowerCase()):undefined;
 /** A verified pack cannot be silently replaced with a procedural pre-parser
  * under the same public locale. Explicit re-registration of declarations is
  * the supported replacement. Existing independent legacy locales retain their API. */
@@ -65,12 +68,14 @@ export function registerDeclaredMedicationLexer(locale:string,declaration:Declar
     throw TypeError("A declared medication lexicon cannot install a procedural token callback");
   const key=baseLanguageTag(locale)??locale.toLowerCase();
   const pack=declaredLocaleLexer(key,declaration);
-  installLexer(pack,true);declaredLocales.add(key);
+  const segment=declaration.tokenization==="intl-words"?intlMedicationWordSegmenter(key):undefined;
+  if(declaration.tokenization==="intl-words"&&!segment)throw Error("Intl word segmentation is not available for "+key);
+  installLexer(pack,true);declaredLocales.set(key,{segment});
 }
 function installLexer(pack:MedicationLexerLocalePack,replacing:boolean):void {
   changeProvider();
   const locale = baseLanguageTag(pack.locale) ?? pack.locale.toLowerCase();
-  const previous = replacing?undefined:LOCALE_PACKS.get(locale);
+  const installed = LOCALE_PACKS.get(locale),previous = replacing?undefined:installed;
   const joinedMethodAuxiliaries = "joinedMethodAuxiliaries" in pack
     ? pack.joinedMethodAuxiliaries : previous?.joinedMethodAuxiliaries;
   // A saved pack can restore absent date fields explicitly; only omission inherits.
@@ -87,8 +92,8 @@ function installLexer(pack:MedicationLexerLocalePack,replacing:boolean):void {
       ? compileMedicationDateLexicon(pack.dateLexicon)
       : pack.dateLexicalFeatures ?? (retainDates ? previous?.dateLexicalFeatures : undefined)
   });
-  if (scriptBoundary !== previous?.scriptBoundary) setMedicationScriptBoundaries(LOCALE_PACKS.values());
-  if (joinedMethodAuxiliaries !== previous?.joinedMethodAuxiliaries) {
+  if (scriptBoundary !== installed?.scriptBoundary) setMedicationScriptBoundaries(LOCALE_PACKS.values());
+  if (joinedMethodAuxiliaries !== installed?.joinedMethodAuxiliaries) {
     JOINED_METHOD_LOCALES.clear();
     for (const [registeredLocale, registeredPack] of LOCALE_PACKS) {
       for (const lead of registeredPack.joinedMethodAuxiliaries ?? []) {

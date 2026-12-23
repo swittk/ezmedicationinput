@@ -63,7 +63,7 @@ function pushSingleScriptRun(
   tokens: SurfaceToken[],
   original: string,
   start: number,
-  segmenter?: ReturnType<typeof splitMedicationScriptRuns>[number]["segmenter"]
+  segmenter?: Pick<import("./surface-segmenter").MedicationSurfaceSegmenter,"segment">
 ): void {
   if (!segmenter) {
     tokens.push({
@@ -199,7 +199,7 @@ function markExteriorSentenceStops(input:string,tokens:SurfaceToken[]){
  }
  for(const t of candidates)if(t.start>lastForeignClose)t.exteriorSentenceStop=true;
 }
-export function scanSurfaceTokens(input: string): SurfaceToken[] {
+export function scanSurfaceTokens(input: string,declared?:{readonly segment?:import("./surface-segmenter").MedicationSurfaceSegmenter["segment"]}): SurfaceToken[] {
   const tokens: SurfaceToken[] = [];
   let cursor = 0;
 
@@ -249,7 +249,8 @@ export function scanSurfaceTokens(input: string): SurfaceToken[] {
     }
 
     const original = input.slice(start, cursor);
-    pushTextRun(tokens, original, start);
+    if(declared)pushSingleScriptRun(tokens,original,start,declared.segment?{segment:declared.segment}:undefined);
+    else pushTextRun(tokens,original,start);
   }
 
   if(tokens.some(t=>t.kind===SurfaceTokenKind.Separator&&(t.original==="."||t.original==="!"||t.original==="?")))markExteriorSentenceStops(input,tokens);
