@@ -3,7 +3,7 @@ import type {sourceOccurrence} from "../../original-source";
 import {is} from "../../kernel";
 import {boundedPort,declaredLexical,deriveBinary,deriveUnary,fromRight,lexRead,lexicalVocabulary,literal,oneOf,slot,tokenText} from "../../bounded";
 import type {LexToken} from "../../../lexer/token-types";
-import {AS_NEEDED_LEAD_PHRASES,PRN_LEADS,SYMPTOM_ONSET_PREFIX_PATTERNS} from "../../../hpsg/lexical-classes";
+import {AS_NEEDED_LEAD_PHRASES,EMBEDDED_VERBAL_NEED,PRN_LEADS,SYMPTOM_ONSET_PREFIX_PATTERNS} from "../../../hpsg/lexical-classes";
 import {resolveActionRelationSurface,relationHasGrammarFeature} from "../../../relation-terminology";
 import {clinicalFindingPort,type Finding} from "../finding";
 import {actionSlots} from "../action/certified-ports";
@@ -35,15 +35,27 @@ const governed=deriveBinary({id:"indication.for-nominal",selectedInputs:"right",
 const phrase=deriveBinary({id:"indication.governed-reason",selectedInputs:"both",left:marker,right:reason,out:completed,assign:{},
  realize:(_f,m,r)=>({range:{start:m.value.range.start,end:r.value.range.end},finding:r.value,
    ...(m.value.kind==="onset"?{phase:"onset" as const}:{}),...(m.value.conditional?{conditional:true as const}:{})})});
+// In an original verbal suffix the same physical temporal conjunction has
+// a second reading: its actual affirmative host selects a nominal reason.
+// An explicit IF, a fronted condition and a signed warning are not that host.
+const verbalTable=lexicalVocabulary<string,LexToken>(Object.keys(EMBEDDED_VERBAL_NEED).map(k=>EMBEDDED_VERBAL_NEED[k as keyof typeof EMBEDDED_VERBAL_NEED]),s=>[s],tokenText<LexToken>("lower"));
+const verbalSuffix=boundedPort<{},Physical>("indication.medication-verb-suffix",{},declaredLexical(verbalTable,{},lexRead("source"),{source:"occurrence"}));
+const verbalNeed=boundedPort<{},Indication>("indication.verbal-local-need",{});
+const embedded=deriveBinary({id:"indication.verbal-finding",left:verbalSuffix,right:clinicalFindingPort,out:verbalNeed,assign:{},selectedInputs:"both",
+ realize:(_f,l,r)=>({range:{start:l.value.range.start,end:r.value.range.end},finding:r.value})});
 const unsigned=is(slot(actionSlots,"use"),"medication"),open=is(slot(actionSlots,"selectedIndication"),false);
+function attachRight(p:typeof completed,id:string,verbal=false){return deriveBinary({id,left:actionSlots,right:p,out:actionSlots,selectedInputs:"both",
+ leftRequires:verbal?[unsigned,open,is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"selectedSite"),false),
+   is(slot(actionSlots,"selectedTime"),false),is(slot(actionSlots,"explicitRoute"),false)]:[unsigned,open],
+ assign:{...forwardSlots(),selectedIndication:literal(true),...(verbal?{negative:literal("none")}:{})},
+ realize:(_f,a,r)=>({...a.value,indication:r.value})});}
 const local=[
- deriveBinary({id:"indication.postposed",selectedInputs:"both",left:actionSlots,right:completed,out:actionSlots,leftRequires:[unsigned,open],
-   assign:{...forwardSlots(),selectedIndication:literal(true)},realize:(_f,a,r)=>({...a.value,indication:r.value})}),
+ attachRight(completed,"indication.postposed"),attachRight(verbalNeed,"indication.medication-verbal-complement",true),
  deriveBinary({id:"indication.fronted",selectedInputs:"both",left:completed,right:actionSlots,out:actionSlots,rightRequires:[unsigned,open],
    assign:{...forwardSlots(fromRight),selectedIndication:literal(true)},realize:(_f,r,a)=>({...a.value,indication:r.value})})
 ];
-export const indicationGrammar:GrammarFamily={lexicalPorts:[marker,forMarker],phraseRules:[
- neutral,governed,phrase,...local,
+export const indicationGrammar:GrammarFamily={lexicalPorts:[marker,forMarker,verbalSuffix],phraseRules:[
+ neutral,governed,phrase,embedded,...local,
  deriveUnary({id:"indication.unqualified-need",selectedInputs:"left",input:marker,out:completed,requires:[is(slot(marker,"standalone"),true)],
   assign:{},realize:(_f,m)=>({range:m.value.range})})
 ]};

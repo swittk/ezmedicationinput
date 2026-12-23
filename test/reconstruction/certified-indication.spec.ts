@@ -40,3 +40,24 @@ it("transports the same original negative Dose, Time and Need without executing 
 it("uses sealed original lexical lookup and shared open-valence equations",()=>{
  expect(()=>requireLexicalWork(indicationGrammar)).not.toThrow();
 });
+
+it("a positive verbal suffix may govern a symptom; fronted WHEN, explicit IF and an inhibitory warning keep their actual scope",()=>{
+ for(const text of ["ผสม1 ซอง จากนั้นดื่มเมื่อปวด.","Mix 1 sachet then drink as needed for pain.","Mix 1 sachet then as needed for pain drink."])
+  for(const w of views(text)){
+   const rows=importCanonicalCourse(w).stages.flatMap(s=>s.administrations),d=rows.find(x=>x.amounts?.length)!;
+   expect(d.amounts![0].quantity.value).toBe(1);expect(d.asNeeded).toBe(true);expect(d.predicate).toBeUndefined();
+   expect(d.syntax?.prn?.reason?.coding?.code).toBe("22253000");
+   expect(d.syntax?.instructionGraph?.actions.map(a=>a.predicate.lemma)).toEqual(["mix","drink"]);
+  }
+ for(const text of ["เมื่อเวียนศีรษะ กิน 1 เม็ดตอนเที่ยง","ถ้าเวียนศีรษะ กิน 1 เม็ดตอนเที่ยง","กิน 1 เม็ดเมื่อปวด"])
+  for(const w of views(text)){
+   const d=importCanonicalCourse(w).stages.flatMap(s=>s.administrations).find(x=>x.amounts?.length)!;
+   expect(d?.predicate?.kind).toBe("state");expect(d.asNeeded).not.toBe(true);
+  }
+ for(const w of views("ห้ามกิน 3 เม็ดเมื่อเวียนศีรษะ. กิน 1 เม็ดตอนเที่ยง")){
+   const rows=importCanonicalCourse(w).stages.flatMap(s=>s.administrations);
+   const g=rows.map(r=>r.syntax?.instructionGraph).find(v=>v?.relations?.some(k=>k.kind==="if"))!;
+   expect(g.actions[g.relations!.find(e=>e.kind==="if")!.toActionIndex!].polarity).toBe("negate");
+   expect(rows.find(r=>r.amounts?.length)?.asNeeded).not.toBe(true);
+ }
+});

@@ -1014,6 +1014,7 @@ export const SITE_TRAILING_INSTRUCTION_WORDS = setOf(source.siteTrailingInstruct
 export const WORKFLOW_CONTINUATION_LICENSES = setOf(source.workflowContinuationLicenses);
 export const WORKFLOW_ACTION_RELATION_LEADS =
   getAdviceRelationCanonicalSetByGrammarFeature("workflowActionLead");
+export const EMBEDDED_VERBAL_NEED=source.embeddedVerbalNeed;
 export const AS_NEEDED_LEAD_PHRASES = setOf(source.asNeededLeadPhrases);
 export const PRN_BREAKING_COORDINATORS = setOf(source.prnBreakingCoordinators);
 export const SYMPTOM_ADJUSTMENT_LEADS = setOf(source.symptomAdjustmentLeads);

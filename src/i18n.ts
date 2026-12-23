@@ -73,6 +73,7 @@ import { resolveSymptomDefinition } from "./symptom-terminology";
 import {
   ADMINISTRATION_WINDOW_INSTRUCTIONS,
   BODY_SITE_ATTRIBUTIVE_MODIFIERS,
+  EMBEDDED_VERBAL_NEED,
 } from "./hpsg/lexical-classes";
 import { realizeCodedCondition,
   instructionGraphPrimaryAdministrationModality,
@@ -1847,7 +1848,7 @@ function formatAsNeededThai(
   if (!clause.prn?.enabled) {
     return undefined;
   }
-  const lead = embeddedAfterVerb ? "เมื่อ" : "ใช้เมื่อ";
+  const lead = embeddedAfterVerb ? EMBEDDED_VERBAL_NEED.th : "ใช้เมื่อ";
   const hasOnset = clause.prn.reasons?.length
     ? clause.prn.reasons.some(reason => reason.triggerPhase === "onset")
     : clause.prn.reason?.triggerPhase === "onset";
