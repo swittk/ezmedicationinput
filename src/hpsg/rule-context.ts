@@ -1,5 +1,5 @@
-import { exactCountCardinalValue, maximumCountLeadAt, maximumCountValueIndex, maximumDosePeriodAt, maximumTokensAvailable, MaximumDosePeriod, occurrenceCapPeriodAt } from "./occurrence-quantity-lexicon";
-export { exactCountCardinalValue, maximumCountLeadAt, maximumCountValueIndex, maximumDosePeriodAt, maximumTokensAvailable, MaximumDosePeriod, occurrenceCapPeriodAt } from "./occurrence-quantity-lexicon";
+import { exactCountCardinalValue, maximumCountLeadAt, maximumCountValueIndex, maximumDosePeriodAt, maximumTokensAvailable, type MaximumDosePeriod, occurrenceCapPeriodAt } from "./occurrence-quantity-lexicon";
+export { exactCountCardinalValue, maximumCountLeadAt, maximumCountValueIndex, maximumDosePeriodAt, maximumTokensAvailable, type MaximumDosePeriod, occurrenceCapPeriodAt } from "./occurrence-quantity-lexicon";
 import { mapIntervalUnit } from "../timing-period";
 import type { HpsgChartContext } from "./chart-contracts";
 import type { NativeUnificationSource } from "./unification";
