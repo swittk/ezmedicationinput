@@ -15,6 +15,8 @@ export const standingTime=boundedPort<Occupancy,TimeValue>("time.standing-valenc
  * position and selected value matter. Original occupancy stays on the
  * registered Time operands that actually unify independent dimensions. */
 export const postposedTime=boundedPort<{},TimeValue>("time.postposed-valences",{});
+export const preposedTime=boundedPort<{},TimeValue>("time.preposed-valences",{});
+const ordinaryPreposedTime=deriveUnary({id:"time.ordinary-preposed",input:standingTime,out:preposedTime,assign:{},selectedInputs:"left",realize:(_f,t)=>t.value});
 export const ordinaryPostposedTime=deriveUnary({id:"time.ordinary-postposed",input:standingTime,out:postposedTime,
  assign:{},selectedInputs:"left",realize:(_f,t)=>t.value});
 const atomRoles:Record<TimingAtom,readonly (keyof Occupancy)[]>={
@@ -30,7 +32,7 @@ function selectedUnion(a:TimeValue,b:TimeValue):TimeValue{
   daughters:[...a.daughters??[],...b.daughters??[]]};
 }
 export function temporalIntersection(raw:Port<{readonly kind:TimingAtom},TimeValue>){
- return [ordinaryPostposedTime,...(Object.keys(atomRoles) as TimingAtom[]).map(kind=>{const has=(role:keyof Occupancy)=>literal(atomRoles[kind].indexOf(role)>=0);return deriveUnary({
+ return [ordinaryPreposedTime,ordinaryPostposedTime,...(Object.keys(atomRoles) as TimingAtom[]).map(kind=>{const has=(role:keyof Occupancy)=>literal(atomRoles[kind].indexOf(role)>=0);return deriveUnary({
   id:"time.occupancy/"+kind,input:raw,out:standingTime,requires:[is(slot(raw,"kind"),kind)],
   assign:{position:has("position"),calendar:has("calendar"),cadence:has("cadence"),course:has("course"),count:has("count"),limit:has("limit")},selectedInputs:"left",realize:(_f,t)=>t.value});}),
   disjointUnion({id:"time.independent-slot-union",port:standingTime,selectedInputs:"both",realize:(_f,l,r)=>selectedUnion(l.value,r.value)})];
