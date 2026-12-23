@@ -3,8 +3,8 @@ import {boundedPort,checkBoundedGrammar,compileBoundedGrammar,deriveUnary,disjoi
 import {install,families} from "../../src/composition/registry";
 import {completedUtterance} from "../../src/composition/grammar/program/completion";
 import {tokenize} from "../../src/parser";import {ParserState} from "../../src/parser-state";
-function schema(share:boolean){
- const source=functionalSource<string,string>((a,i)=>({end:i+1,row:a[i]})),p=(id:string)=>boundedPort<{},string>(id,{}, {lexical:source});
+function schema(share:boolean,endOf:(a:readonly string[],i:number)=>number=(_a,i)=>i+1){
+ const source=functionalSource<string,string>((a,i)=>({end:endOf(a,i),row:a[i]})),p=(id:string)=>boundedPort<{},string>(id,{}, {lexical:source});
  const x=p("genuine-x"),y=p("genuine-y"),t=boundedPort<{},string>("literal-time",{}, {lexical:"unit"});
  const flag=oneOf(false,true),g=boundedPort<{a:boolean;b:boolean;c:boolean},string>("syntactic-features",{a:flag,b:flag,c:flag});
  const seed=(input:typeof x,a:boolean,b:boolean,c:boolean)=>deriveUnary({id:"from-"+input.id,input,out:g,assign:{a:literal(a),b:literal(b),c:literal(c)},selectedInputs:"left",realize:(_f,s)=>s.value});
@@ -28,6 +28,18 @@ it("indexes only observed role sets and never visits incompatible pivot rows on 
    expect(q.at(g,n-1,n+1)).toHaveLength(0);
    const one=grammar.parse(2,[lexicalFact(x,0,1,{},source.at(tokens,0)!,"A"),lexicalFact(t,1,2,{},tokens as object,"T")],undefined,tokens);
    expect(one.best(g)?.value).toBe("AT");expect(one.metrics.binaryAttempts).toBe(1);
+ }
+});
+it("refuses a whole crowded incompatible posting with one mask compare and keeps every legal origin",()=>{
+ for(const n of [8,32,128]){const tokens=Array.from({length:n+1},(_,i)=>String(i));
+  const {registry,source,x,y,t,g}=schema(true,(_a,i)=>i<n?n:i+1),grammar=compileBoundedGrammar(registry);
+  const left=tokens.slice(0,n).map((_s,i)=>lexicalFact(x,i,n,{},source.at(tokens,i)!,"left"+i));
+  const other=lexicalFact(y,n,n+1,{},source.at(tokens,n)!,"closed");
+  const rejected=grammar.parse(n+1,[...left,other],undefined,tokens);
+  expect(rejected.metrics.binaryAttempts).toBe(0);expect(rejected.metrics.supportSetComparisons).toBe(1);
+  const accepted=grammar.parse(n+1,[...left,lexicalFact(t,n,n+1,{},tokens as object,"T")],undefined,tokens);
+  expect(accepted.metrics.binaryAttempts).toBe(n);expect(accepted.metrics.supportSetComparisons).toBe(1);
+  for(let i=0;i<n;i++)expect(accepted.at(g,i,n+1)[0].value).toBe("left"+i+"T");
  }
 });
 it("proves input bounds through one authentic installed source tape without parsing to estimate them",()=>{
