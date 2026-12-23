@@ -135,7 +135,7 @@ export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeVal
    // A selected week domain distributes over the original closed day
    // group, never over an independent prescription or a group of clocks.
    if(!front)rules.push(deriveBinary({id:"calendar.period-of-named-week-group",left:periodMultiplier,right:source,out,...scope,
-     rightRequires:[is(slot(source,"kind"),"weekday"),is(slot(source,"cadence"),false)],assign:{choice:fromRight("choice")},selectedInputs:"both",
+     rightRequires:[is(slot(source,"kind"),"weekday"),is(slot(source,"cadence"),false)],assign:{...rightRoles,immediate:literal(false),cadence:literal(true),choice:fromRight("choice")},selectedInputs:"both",
      realize:(_f,n,g)=>({...g.value,cycle:{...n.value,position:{start:n.start,end:n.end}}})}));
    return out;
  }
