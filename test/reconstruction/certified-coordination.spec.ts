@@ -23,8 +23,8 @@ it("does not reopen a flat growing group at every interior position",()=>{
  for(let i=1;i<seen.length;i++)expect(seen[i]).toBeLessThan(seen[i-1]*2.4);
 });
 
-it.each([["and",[6]],["or",[2,4]]] as const)("public carriers and independently parsed normalized English/Thai preserve actual recipient alternatives: %s",(operator,supplies)=>{
- const raw=parseSig("Take 1 tablet at noon "+operator+" take 2 tablets at 08:00"),e={from:"2027-01-04T00:00:00Z",orderedAt:"2027-01-04T00:00:00Z",timeZone:"UTC",durationValue:2,durationUnit:"d" as const,limit:2};
+it.each([["and","at 08:00",[6]],["or","at 08:00",[2,4]],["and","at bedtime",[6]],["or","at bedtime",[2,4]]] as const)("public carriers and independently parsed normalized English/Thai preserve actual recipient alternatives: %s %s",(operator,rightTime,supplies)=>{
+ const raw=parseSig("Take 1 tablet at noon "+operator+" take 2 tablets "+rightTime),e={from:"2027-01-04T00:00:00Z",orderedAt:"2027-01-04T00:00:00Z",timeZone:"UTC",durationValue:2,durationUnit:"d" as const,limit:2};
  const check=(p:typeof raw)=>{
   const stages=p.meta.canonical.course!.stages,rr=stages.reduce((acc,x)=>acc.concat(x.administrations),[] as typeof stages[number]["administrations"]);
   const options=operator==="and"?[{}]:rr.map(m=>({alternativeChoices:{[m.choice!.groupId]:m.choice!.branchId}}));

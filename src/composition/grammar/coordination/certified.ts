@@ -6,7 +6,7 @@ import type {ControlMarker,CompositionProgram} from "../../domain";
 import type {Token} from "../../../parser-state";
 import {hardBoundaryPort,positiveMeasuredTerm,completeCourse} from "../program/completion";
 import {connectivePort} from "../program/markers";
-import {sourceOccurrence,originalMatch} from "../../original-source";
+import {originalMatch} from "../../original-source";
 import {materialize,type Local} from "./realization";
 import {tokenBoundaryAtOrAfter} from "../../../lexer/lex";
 import {resolveCourseLanguage} from "../../../localization-registry";
@@ -37,8 +37,8 @@ const base=(p:CompositionProgram):Local=>({expr:p});
 export const certifiedCoordinationGrammar:GrammarFamily={
  lexicalPorts:[heading,pair],lexicalReceipts:c=>{const out=[];
   for(let i=0;i<c.limit;i++){
-   const h=headingSource.at(c.tokens,i,c);if(h)out.push(originalMatch(c,heading,h,sourceOccurrence(c,"choice-heading",i,h.end)));
-   const p=pairSource.at(c.tokens,i+1,c);if(p)out.push(originalMatch(c,pair,p,sourceOccurrence(c,"source-enclosure",p.start,p.end)));
+   const h=headingSource.at(c.tokens,i,c);if(h)out.push(originalMatch(c,heading,h));
+   const p=pairSource.at(c.tokens,i+1,c);if(p)out.push(originalMatch(c,pair,p));
   }return out;
  },
  phraseRules:[
