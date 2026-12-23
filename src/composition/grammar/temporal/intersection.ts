@@ -1,5 +1,6 @@
 import {physicalEnclosures} from "../coordination/enclosures";
-import {boundedPort,deriveUnary,disjointUnion,oneOf,slot,literal} from "../../bounded";
+import {punctuationPort} from "../program/terminal";
+import {boundedPort,deriveUnary,deriveBinary,disjointUnion,oneOf,slot,literal,fromLeft} from "../../bounded";
 import {is,type Port} from "../../kernel";
 import type {TimeValue} from "./values";
 import type {HpsgScheduleFeature} from "../../../hpsg/signature";
@@ -14,6 +15,7 @@ export const positionalDomain=oneOf(...positionalSorts);
 const flag=oneOf(false,true);
 export interface Occupancy {readonly position:boolean;readonly calendar:boolean;readonly cadence:boolean;readonly course:boolean;readonly count:boolean;readonly limit:boolean;readonly start:boolean;readonly end:boolean;readonly exclusion:boolean}
 export const roleLayout={position:flag,calendar:flag,cadence:flag,course:flag,count:flag,limit:flag,start:flag,end:flag,exclusion:flag};
+export const occupiedRoleNames=Object.keys(roleLayout) as (keyof Occupancy)[];
 export const standingTime=boundedPort<Occupancy,TimeValue>("time.standing-valences",roleLayout);
 export const positionalTime=boundedPort<Occupancy&{kind:TimingAtom},TimeValue>("time.original-positional-roles",{...roleLayout,kind:positionalDomain});
 /** A completed schedule is opaque to its receiving Action: only its source
@@ -21,7 +23,14 @@ export const positionalTime=boundedPort<Occupancy&{kind:TimingAtom},TimeValue>("
  * registered Time operands that actually unify independent dimensions. */
 export const postposedTime=boundedPort<{},TimeValue>("time.postposed-valences",{});
 export const preposedTime=boundedPort<{},TimeValue>("time.preposed-valences",{});
-const ordinaryPreposedTime=deriveUnary({id:"time.ordinary-preposed",input:standingTime,out:preposedTime,assign:{},selectedInputs:"left",realize:(_f,t)=>t.value});
+/** A comma may delimit a fronted modifier from its local owner. It does
+ * not terminate a signed scope or license another positive administration. */
+export const frontedTemporalRoles=boundedPort<Occupancy,TimeValue>("time.fronted-roles",roleLayout);
+const originalFrontedRoles=deriveUnary({id:"time.original-fronted-roles",input:standingTime,out:frontedTemporalRoles,
+ assign:roleEquations(fromLeft),selectedInputs:"left",realize:(_f,t)=>t.value});
+const delimitedFrontedRoles=deriveBinary({id:"time.delimited-fronted-roles",left:standingTime,right:punctuationPort,out:frontedTemporalRoles,
+ rightRequires:[is(slot(punctuationPort,"kind"),"comma")],assign:roleEquations(fromLeft),selectedInputs:"left",realize:(_f,t)=>t.value});
+const ordinaryPreposedTime=deriveUnary({id:"time.ordinary-preposed",input:frontedTemporalRoles,out:preposedTime,assign:{},selectedInputs:"left",realize:(_f,t)=>t.value});
 export const ordinaryPostposedTime=deriveUnary({id:"time.ordinary-postposed",input:standingTime,out:postposedTime,
  assign:{},selectedInputs:"left",realize:(_f,t)=>t.value});
 const atomRoles:Record<TimingAtom,readonly (keyof Occupancy)[]>={
@@ -36,7 +45,7 @@ export function selectedUnion(a:TimeValue,b:TimeValue):TimeValue{
  return {calendarRestriction:a.calendarRestriction??b.calendarRestriction,calendarBasis:a.calendarBasis??b.calendarBasis,defaultCadence:a.defaultCadence??b.defaultCadence,range:{start:a.range.start,end:b.range.end},slots:a.slots|b.slots,schedule,origins:[...a.origins,...b.origins],
   daughters:[...a.daughters??[],...b.daughters??[]]};
 }
-export const occupiedRoleNames=Object.keys(roleLayout) as (keyof Occupancy)[];
+
 export function roleEquations<T>(f:(key:keyof Occupancy)=>T):{[K in keyof Occupancy]:T}{
  const out={} as Record<keyof Occupancy,T>;for(const k of occupiedRoleNames)out[k]=f(k);return out;
 }
@@ -46,7 +55,7 @@ function rolesOf(kind:TimingAtom){const has=(role:keyof Occupancy)=>literal(atom
 export function occupiedTimeAtoms(raw:Port<{readonly kind:TimingAtom},TimeValue>,kinds:readonly TimingAtom[],prefix="time.occupancy/"){return kinds.map(kind=>deriveUnary({
   id:prefix+kind,input:raw,out:standingTime,requires:[is(slot(raw,"kind"),kind)],assign:rolesOf(kind),selectedInputs:"left",realize:(_f,t)=>t.value}));}
 export function temporalIntersection(raw:Port<{readonly kind:TimingAtom},TimeValue>){
- return [ordinaryPreposedTime,ordinaryPostposedTime,...occupiedTimeAtoms(raw,Object.keys(atomRoles) as TimingAtom[]),...positionalSorts.map(kind=>deriveUnary({
+ return [originalFrontedRoles,delimitedFrontedRoles,ordinaryPreposedTime,ordinaryPostposedTime,...occupiedTimeAtoms(raw,Object.keys(atomRoles) as TimingAtom[]),...positionalSorts.map(kind=>deriveUnary({
   id:"time.positional-valence/"+kind,input:raw,out:positionalTime,requires:[is(slot(raw,"kind"),kind)],
   assign:{...rolesOf(kind),kind:literal(kind)},selectedInputs:"left",realize:(_f,t)=>t.value})),independentTimeSlots];
 }

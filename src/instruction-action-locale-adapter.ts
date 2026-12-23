@@ -2219,9 +2219,9 @@ function thaiDirectTime(time: string, selected?: AdviceArgument, relation?: Advi
   if (authoredWeekday && isRecurringWeekdayForm(selected!.text.trim().toLowerCase()))
     return `ทุก${authoredWeekday}`;
   const weekday = localizedWeekdayArgument(time, "th");
-  if (weekday) return joinLocalizedTokens("th", [
-    localizeAdviceRelation(AdviceRelation.On, "th", "temporal"), weekday
-  ]);
+  // A named weekly position is not a WHEN predicate. Keep the original
+  // day distinct from an immediately preceding clock (20:00:00 ในวันจันทร์).
+  if (weekday) return " ใน" + weekday;
   if (CLOCK_ARGUMENT.test(time)) return ` เวลา ${time}`;
   return time === "กลางคืน" ? "ตอนกลางคืน"
     : time === "นอน" || time === "bedtime" ? "ก่อนนอน"

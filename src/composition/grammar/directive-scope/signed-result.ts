@@ -1,3 +1,4 @@
+import {TimeSlot,type TimeValue} from "../temporal/values";
 import {boundedPort,oneOf} from "../../bounded";
 import {preserveSelectedActionOrigin} from "../../../action-origin";
 import {AdviceArgumentRole,AdviceForce,AdvicePolarity,type AdviceArgument,type AdviceFrame,type TextRange} from "../../../types";
@@ -12,8 +13,8 @@ export interface SignedAction {
 /** Only a genuine negative on the original bare medication head can
  * select a governed duration ceiling; a completed or nonmedication Action
  * retains ordinary signed semantics but cannot offer that unused valence. */
-export type SignedValence={bareWitness:boolean;bareMedication:boolean};
-export const signedValence={bareWitness:oneOf(false,true),bareMedication:oneOf(false,true)};
+export type SignedValence={bareWitness:boolean;bareMedication:boolean;standingTimeEligible:boolean;selectedTime:boolean};
+export const signedValence={bareWitness:oneOf(false,true),bareMedication:oneOf(false,true),standingTimeEligible:oneOf(false,true),selectedTime:oneOf(false,true)};
 export const originalSigned=boundedPort<SignedValence,SignedAction>("directive-scope.selected-negative",signedValence);
 /** Project the selected Action, not a cache keyed only by its lexical frame.
  * Two completions of the same verb can have different owned Time/Need.
@@ -28,12 +29,7 @@ function scopedReading(a:ClinicalAction,operator:object,start:number,shared:bool
   const span={start:Math.min(start,t?.range.start??start,need?.range.start??start),end};
   const frame=preserveSelectedActionOrigin(a.frame,{...a.frame,span,args,force:AdviceForce.Warning,polarity:AdvicePolarity.Negate,
     ...(shared?{polaritySource:"shared" as const}:{}),sourceText:input?.slice(span.start,end)??((markerText??"")+a.frame.sourceText)});
-  const sched=t?.schedule;
-  const target=a.withholding && {...a.withholding,frame,target:{...a.withholding.target,
-    ...(sched?.timeOfDay?{timeOfDay:sched.timeOfDay}:{}),...(sched?.when?{when:sched.when}:{}),
-    ...(sched?.offset!==undefined?{offset:sched.offset}:{}),...(sched?.offsetMin!==undefined?{offsetMin:sched.offsetMin}:{}),
-    ...(sched?.offsetMax!==undefined?{offsetMax:sched.offsetMax}:{}),...(sched?.clockWindow?{clockWindow:sched.clockWindow}:{})},
-    ...(t?{targetSource:[...(a.withholding.targetSource??[]),t.range]}:{})};
+  const target=signedTemporalTarget(a.withholding,frame,t);
   return {...directiveReading(a,operator,span.start),directive:{...a.directive,frame},frame,target,end};
 }
 export function markNegative(m:NegativeOperator,a:ClinicalAction):SignedAction {
@@ -46,12 +42,21 @@ export function directiveReading(a:ClinicalAction,operator:object,start:number):
   return {directive:a.directive,frame:a.frame,input:a.head?.source.input,target:a.withholding,route:a.route,amount:a.amount,operator,start,end:a.frame.span.end};
 }
 
+function signedTemporalTarget(target:SignedAction["target"],frame:AdviceFrame,t?:TimeValue):SignedAction["target"]{
+  const sched=t?.schedule;
+  return target && {...target,frame,target:{...target.target,
+    ...(sched?.dayOfWeek?.length && !sched.weekdayOrdinal && t && !t.calendarRestriction && !(t.slots&~(TimeSlot.Calendar|TimeSlot.Clock|TimeSlot.Anchor))?{excludedWeekdays:sched.dayOfWeek}:{}),
+    ...(sched?.timeOfDay?{timeOfDay:sched.timeOfDay}:{}),...(sched?.when?{when:sched.when}:{}),
+    ...(sched?.offset!==undefined?{offset:sched.offset}:{}),...(sched?.offsetMin!==undefined?{offsetMin:sched.offsetMin}:{}),
+    ...(sched?.offsetMax!==undefined?{offsetMax:sched.offsetMax}:{}),...(sched?.clockWindow?{clockWindow:sched.clockWindow}:{})},
+    ...(t?{targetSource:[...(target.targetSource??[]),t.range]}:{})};
+}
 /** A selected local modifier belongs to the same signed occurrence, never
  * an executable medication or an independently selected dose. */
-export function withSignedArguments(a:SignedAction,t:import("../temporal/values").TimeValue):SignedAction{
+export function withSignedArguments(a:SignedAction,t:TimeValue):SignedAction{
  const span={start:Math.min(a.start,t.range.start),end:Math.max(a.end,t.range.end)};
- const frame=preserveSelectedActionOrigin(a.frame,{...a.frame,span,args:[...a.frame.args,...t.daughters!.map(d=>d.argument)],
+ const frame=preserveSelectedActionOrigin(a.frame,{...a.frame,span,args:[...a.frame.args,...t.daughters?.map(d=>d.argument)??[]],
   sourceText:a.input?.slice(span.start,span.end)??a.frame.sourceText});
  return {...a,...span,frame,directive:{...a.directive,frame},
-  target:a.target&&{...a.target,frame,targetSource:[...a.target.targetSource??[],t.range]}};
+  target:signedTemporalTarget(a.target,frame,t)};
 }

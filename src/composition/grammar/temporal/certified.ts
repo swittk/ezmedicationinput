@@ -48,9 +48,9 @@ const governor=boundedPort<TF,SourceOf>("time.position-governor",{kind:kinds});
 const single={original:lexConst(true)},identity=(_row:unknown,s:SourceOf)=>s;
 type Annotation<K extends keyof TokenAnnotations>=NonNullable<TokenAnnotations[K]>;
 const clockSource=originalTimeWord<TF,TimeValue,string>("time.original-clock",{kind:kinds},tokenReading<string>("clockValue"),{kind:lexConst("clock")},
- (v,s)=>time(s,{timeOfDay:[v]},v));
+ (v,s)=>time(s,{timeOfDay:[v]},{normalized:v}));
 const weekdaySource=originalTimeWord<TF&{single:boolean},TimeValue,Annotation<"dayOfWeek">>("time.original-weekday",{kind:kinds,single:oneOf(false,true)},
- tokenReading("dayOfWeek"),{kind:lexConst("weekday"),single:lexCase(lexRead("row","length"),[[1,lexConst(true)]],lexConst(false))},(v,s)=>time(s,{dayOfWeek:v}));
+ tokenReading("dayOfWeek"),{kind:lexConst("weekday"),single:lexCase(lexRead("row","length"),[[1,lexConst(true)]],lexConst(false))},(v,s)=>time(s,{dayOfWeek:v},v.length===1?{normalized:v[0],relation:AdviceRelation.On}:undefined));
 const cadenceSource=originalTimeWord<TF,TimeValue,Annotation<"standingAbbreviation">>("time.original-abbreviation",{kind:kinds},
  tokenReading("standingAbbreviation"),{kind:lexRead("row","kind")},({descriptor:d},s)=>time(s,{
  frequency:d.frequency,frequencyMax:d.frequencyMax,period:d.period,periodUnit:d.periodUnit,when:d.when,timingCode:d.code}));
@@ -91,12 +91,12 @@ export const certifiedTimePort=boundedPort<TF,TimeValue>("time.standing-expressi
 export type TimedFrontier=MeasuredFrontier;
 export const timedMeasuredMemberPort=boundedPort<TimedFrontier,CompositionMember>("time.measured-holder",{
  kind:oneOf("measured"),qualified:flag,timeAuthority,before:flag,after:flag,negative:negativeLicense});
-function time(source:SourceOf,s:HpsgScheduleFeature,clock?:string):TimeValue{
+function time(source:SourceOf,s:HpsgScheduleFeature,argument?:Pick<import("../../../types").AdviceArgument,"normalized"|"relation">):TimeValue{
  const range=source.range,schedule={...s,sourceRanges:[range]};return {lexicalSource:source,range,slots:timeSlots(s),schedule,origins:[source.first,source.last],
-  daughters:[{value:schedule,sourceRange:range,argument:{role:Role.Time,normalized:clock,span:range,text:source.text}}]};
+  daughters:[{value:schedule,sourceRange:range,argument:{role:Role.Time,...argument,span:range,text:source.text}}]};
 }
 /** Publish an already selected original Clock as an ordinary Time constituent. */
-export function originalClockValue(source:SourceOf,clock:string):TimeValue{return time(source,{timeOfDay:[clock]},clock);}
+export function originalClockValue(source:SourceOf,clock:string):TimeValue{return time(source,{timeOfDay:[clock]},{normalized:clock});}
 const combined=(a:SourceOf,b:SourceOf):SourceOf=>({...a,last:b.last,range:{start:a.range.start,end:b.range.end},
  text:a.input.slice(a.range.start,b.range.end)});
 function endpoint(a:TimeValue,s:SourceOf,prefix:boolean):TimeValue{
@@ -133,7 +133,7 @@ export const certifiedTemporalGrammar:GrammarFamily={
   ...positions.map(s=>deriveUnary({id:"time.position/"+s.port.id,input:s.port,out:position,assign:{kind:fromLeft("kind")},selectedInputs:"left",realize:(_f,t)=>t.value})),
   ...governors.map(s=>deriveUnary({id:"time.governor/"+s.port.id,input:s.port,out:governor,assign:{kind:fromLeft("kind")},selectedInputs:"left",realize:(_f,t)=>t.value})),
   deriveBinary({id:"time.clock-meridiem",left:hour,right:meridiem,out:position,assign:{kind:literal("clock")},
-   selectedInputs:"both",realize:(_f,h,m)=>{const c=parseClockToken(h.value.first,m.value.first)!;return time(combined(h.value,m.value),{timeOfDay:[c.value]},c.value);}}),
+   selectedInputs:"both",realize:(_f,h,m)=>{const c=parseClockToken(h.value.first,m.value.first)!;return time(combined(h.value,m.value),{timeOfDay:[c.value]},{normalized:c.value});}}),
   deriveUnary({id:"time.selected-bare-position",input:position,out:simplePositions,assign:{kind:fromLeft("kind")},selectedInputs:"left",realize:(_f,t)=>t.value}),
   deriveBinary({id:"time.position-selection",left:governor,right:position,out:simplePositions,
    unify:[agree(slot(governor,"kind"),slot(position,"kind"))],assign:{kind:fromRight("kind")},selectedInputs:"both",realize:(_f,l,r)=>endpoint(r.value,l.value,true)}),

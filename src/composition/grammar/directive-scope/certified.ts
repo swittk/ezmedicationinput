@@ -1,4 +1,5 @@
 import {unmeasuredTreatment} from "../action/undosed";
+import {frontedOwnerTime} from "../temporal/fronted-owner";
 import {elapsedPoint} from "../temporal/elapsed-point";
 import {negativeSiteEllipsis} from "./site-ellipsis";
 import {offerInstruction} from "../procedure/certified-sequence";
@@ -7,8 +8,8 @@ import type {ClinicalAction} from "../action/terms";
 import {signedList} from "./signed-list";
 import type {SignedAction} from "./signed-result";
 import {alternativeLead} from "./alternative-source";
-import {boundedPort,deriveBinary,deriveUnary,slot,oneOf,literal,fromRight} from "../../bounded";
-import {isOneOf} from "../../kernel";
+import {boundedPort,deriveBinary,deriveUnary,slot,oneOf,literal,fromRight,fromLeft} from "../../bounded";
+import {is,isOneOf} from "../../kernel";
 import {positiveCareMember} from "../action/certified-care";
 import {scopeHolder,scopeAttachmentRules} from "./scope-attachment";
 import {timedMeasuredMemberPort} from "../temporal/certified";
@@ -33,13 +34,17 @@ const signable=boundedPort<SignedValence,ClinicalAction>("directive-scope.polari
 const signedAction=[
  deriveUnary({id:"directive-scope.signable-action",input:actionSlots,out:signable,
   requires:[isOneOf(slot(actionSlots,"negative"),"finite","switchable"),isOneOf(slot(actionSlots,"basis"),"none","ordinary")],
-  assign:{bareWitness:literal(false),bareMedication:literal(false)},selectedInputs:"left",realize:(_f,a)=>a.value}),
+  assign:{bareWitness:literal(false),bareMedication:literal(false),standingTimeEligible:fromLeft("standingTimeEligible"),selectedTime:fromLeft("selectedTime")},selectedInputs:"left",realize:(_f,a)=>a.value}),
  ...([["medication"],["withholding","repeat","preparation","none","nonfinite"]]as const).map((uses,k)=>deriveUnary({
   id:k?"directive-scope.nonmedication-lexical-head":"directive-scope.signable-lexical-head",input:lexicalMeasuredHead,out:signable,
   requires:[isOneOf(slot(lexicalMeasuredHead,"negative"),"finite","switchable"),isOneOf(slot(lexicalMeasuredHead,"use"),...uses)],
-  assign:{bareWitness:literal(true),bareMedication:literal(k===0)},selectedInputs:"left",realize:(_f,h)=>initialAction(h.value)})),
+  assign:{bareWitness:literal(true),bareMedication:literal(k===0),standingTimeEligible:fromLeft("standingTimeEligible"),selectedTime:literal(false)},selectedInputs:"left",realize:(_f,h)=>initialAction(h.value)})),
  deriveBinary({id:"directive-scope.explicit-negative-head",left:negativeOperator,right:signable,out:originalSigned,
-  assign:{bareWitness:fromRight("bareWitness"),bareMedication:fromRight("bareMedication")},selectedInputs:"both",realize:(_f,op,a)=>markNegative(op.value,a.value)})];
+  assign:{bareWitness:fromRight("bareWitness"),bareMedication:fromRight("bareMedication"),standingTimeEligible:fromRight("standingTimeEligible"),selectedTime:fromRight("selectedTime")},selectedInputs:"both",realize:(_f,op,a)=>markNegative(op.value,a.value)}),
+ ...frontedOwnerTime({port:originalSigned,layout:signedValence,eligible:[is(slot(originalSigned,"standingTimeEligible"),true),is(slot(originalSigned,"selectedTime"),false)],
+  source:side=>({bareWitness:side("bareWitness"),bareMedication:side("bareMedication"),standingTimeEligible:side("standingTimeEligible"),selectedTime:side("selectedTime")}),
+  filled:side=>({bareWitness:literal(false),bareMedication:literal(false),standingTimeEligible:side("standingTimeEligible"),selectedTime:literal(true)}),
+  joined:withSignedArguments,ids:["directive-scope.negative-left-time","directive-scope.original-fronted-time","directive-scope.negative-selects-left-roles","directive-scope.negative-complementary-right-roles"]})];
 const scalar=deriveUnary({id:"directive-scope.original-warning",input:originalSigned,out:signedMember,assign:{},selectedInputs:"left",
  realize:(_f,x)=>warning(x.value)});
 function warning(a:SignedAction){return instructionMember([a],{start:a.start,end:a.end},[a.operator,a.frame]);}
