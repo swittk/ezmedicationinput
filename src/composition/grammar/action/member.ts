@@ -1,3 +1,4 @@
+import { selectedQuantityFreeCare } from "./care";
 import { unary } from "../../kernel";
 import { memberPort, type CompositionMember } from "../../domain";
 import { clinicalActionPort, actionPortKey } from "./index";
@@ -9,11 +10,15 @@ export const actionMember = unary({ id: "action.member", input: clinicalActionPo
   apply({value: a}): CompositionMember | undefined {
     if (a.frame.polarity || a.frame.modality || a.withholding && !a.withholding.requiresNegation || a.directive.activityForm === "nonfinite") return;
     const valence: HpsgSynsem["valence"] = { instructionActions: [a.frame], instructionDirectives: [a.directive] };
+    if (selectedQuantityFreeCare(a)) valence.instructionOnlyActions = valence.instructionActions;
     if (a.site) valence.site = a.site;
     if (a.repeatAmount) valence.instructionAmounts = [{dose:a.repeatAmount.amount}];
     const head: HpsgSynsem["head"] = {};
     if (a.method) head.method = a.method;
     if (a.route) head.route = a.route;
     if (a.amount && a.attachmentClass === "administration" && !a.amount.actionBinding?.preparation) head.dose = a.amount;
-    return { key: actionPortKey(a), sourceRange: a.frame.span, synsem: { head, valence, cont: {} } };
+    const b=head.dose?.actionBinding;
+    const administration=head.dose && b?.frame===a.frame && a.frame.args.indexOf(b.argument)>=0
+      ? {owner:a.frame,quantity:head.dose} : undefined;
+    return { administration, temporalBoundary:{before:a.frame,after:a.frame}, key: actionPortKey(a), sourceRange: a.frame.span, synsem: { head, valence, cont: {} } };
   } });

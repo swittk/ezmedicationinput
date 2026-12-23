@@ -934,6 +934,8 @@ export interface HpsgSynsem {
     /** A maximum head awaiting its actual measured quantity and duration daughter. */
     maximumBound?: { sourceRange: TextRange };
     /** Action constituents selected by this sign, distinct from their display/coding rows. */
+    /** Entire selected constituent is explicitly finite quantity-free care, not an incomplete medication. */
+    instructionOnlyActions?: readonly AdviceFrame[];
     instructionActions?: AdviceFrame[];
     instructionDirectives?: readonly HpsgInstructionDirective[];
     instructionCoordinations?: readonly HpsgInstructionCoordination[];

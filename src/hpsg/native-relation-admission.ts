@@ -74,7 +74,7 @@ type CompleteNonlocalFields = AssertNoMissingFields<
 type CompleteValenceFields = AssertNoMissingFields<
   Exclude<keyof HpsgSynsem["valence"],
     "site" | "prn" | "temporal" | "nominalArgument" | "opaqueInstruction" | "maximumBound" |
-    "instructionActions" | "instructionDirectives" | "instructionCoordinations" | "instructionAmounts" |
+    "instructionOnlyActions" | "instructionActions" | "instructionDirectives" | "instructionCoordinations" | "instructionAmounts" |
     "instructionReferences" | "instructionCondition" | "instructionConditionAntecedents" |
     "instructionWithholding" | "instructionSupports" | "instructionManners" | "relativeInterval" |
     "instructionSiteEllipsis" | "instructions" | "patientInstruction">

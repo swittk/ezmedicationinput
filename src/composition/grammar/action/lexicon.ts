@@ -84,7 +84,7 @@ export function actionLexicalReceipts(ctx:HpsgClauseContext) {
       const value=resolveBodySiteLexemeMeaning(source.text,options?.siteCodeMap,undefined,true);
       if(!value?.definition)continue;
       const {definition:d}=value;
-      const site={text:value.displayText,coding:value.coding,i18n:value.siteI18n??d.i18n,range:source.range,routeHint:d.routeHint,
+      const site={source:"text" as const,text:value.displayText,coding:value.coding,i18n:value.siteI18n??d.i18n,range:source.range,routeHint:d.routeHint,
         treatmentLocus:d.treatmentLocus,administrationTargetCount:d.administrationTargetCount,nominalWording:value.nominalWording};
       out.push(lexeme<LocalNominal>(nominalPort,i,end,{source,site,argument:{role:AdviceArgumentRole.Site,text:source.text,
         normalized:value.canonical,coding:value.coding,i18n:site.i18n,span:source.range}},source));

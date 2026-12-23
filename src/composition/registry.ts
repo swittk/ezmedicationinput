@@ -1,3 +1,4 @@
+import {procedureRules} from "./grammar/procedure";
 import { compileGrammar, type Grammar, type Lexeme } from "./kernel";
 import type { HpsgClauseContext } from "../hpsg/rule-context";
 import { actionLexicalPorts, actionLexicalReceipts, actionRules } from "./grammar/action";
@@ -14,6 +15,7 @@ export interface GrammarFamily {
   readonly lexicalReceipts: (context: HpsgClauseContext) => readonly Lexeme<any>[];
 }
 const families: readonly GrammarFamily[] = [
+  {lexicalPorts:[],lexicalReceipts:()=>[],phraseRules:procedureRules},
   { lexicalPorts: actionLexicalPorts, lexicalReceipts: actionLexicalReceipts, phraseRules: [...actionRules, actionMember] },
   { lexicalPorts: directiveScopeLexicalPorts, lexicalReceipts: directiveScopeLexicalReceipts, phraseRules: directiveScopeRules },
   { lexicalPorts: temporalLexicalPorts, lexicalReceipts: temporalLexicalReceipts, phraseRules: temporalRules },

@@ -1321,6 +1321,11 @@ function finalizeInstructionGraph(
   const ownership: NonNullable<CanonicalInstructionGraph["primaryOwnership"]> = {};
   graph.primaryOwnership = ownership;
   if (selection.unresolvedFollowUpDose) ownership.unresolvedFollowUpDose = true;
+  // The grammar selected an explicitly care-only whole constituent. Verify
+  // exact source occurrence identities, not wording, counts or missing doses.
+  const care = selection.coordinationValence?.instructionOnlyActions;
+  if (care && care === selection.coordinationValence?.instructionActions)
+    ownership.instructionOnly = true;
   const binding = selection.dose;
   const administration = binding?.administration ?? selectedPrimaryAction;
   const administrationOrigin = administration && selectedActionOrigin(administration);

@@ -35,6 +35,11 @@ const boundary = factoredPort<ControlMarker,{program:CompositionProgram;marker:C
 // also what a following dependent operation is licensed to observe.
 const term=factoredPort<ProgramFrontier,CompositionProgram>("clinical.independent-term",{last:true,carry:true});
 export const programRules = [
+  // A punctuation delimiter may introduce an independently authored overt
+  // connective. The latter alone contributes its semantic scope and endpoints.
+  binary({id:"program.punctuated-connective",left:markerPort,right:markerPort,out:markerPort,
+    apply:({value:a},{value:b})=>a.kind==="boundary" && !a.terminal && b.kind!=="boundary" &&
+      b.sourceRange.start>a.sourceRange.start ? {...b,key:[a,b]} : undefined}),
   unary({id:"program.member",input:memberPort,out:term,
     apply:m=>({last:m.value,carry:null}),realize:(_f,m)=>({key:m.value.key,members:[m.value],links:[]})}),
   unary({id:"program.closed-group",input:closedProgramPort,out:term,
