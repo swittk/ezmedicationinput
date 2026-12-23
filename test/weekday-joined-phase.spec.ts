@@ -19,11 +19,17 @@ function checkHandWashing(rows: Rows, hands: string) {
   // amount or clock of its own, even when the following dose has two days.
   const actions = rows.flatMap(row => row.syntax?.instructionGraph?.actions ?? []);
   expect(actions).toHaveLength(1);
-  expect(rows[0].syntax?.instructionGraph?.actions?.[0]).toBe(actions[0]);
+  // The directive can be carried by a measured member or by a
+  // separate quantity-free member. In either case it is not a dose.
+  const measured = rows.filter(row => row.amounts?.length);
+  for (const row of rows) if (!row.amounts?.length) {
+    expect(row.syntax?.instructionGraph?.actions).toContain(actions[0]);
+    expect(row.schedule?.recurrence).toBeUndefined();
+  }
   expect(actions[0].predicate.lemma).toBe("wash");
   expect(actions[0].args).toHaveLength(1);
   expect(actions[0].args[0]).toMatchObject({ role: "site", text: hands });
-  for (const row of rows) {
+  for (const row of measured) {
     expect(row.method?.text).toBe("Take");
     expect(row.route?.text).toBe("by mouth");
     expect(row.target).toBeUndefined();
@@ -39,12 +45,11 @@ function checkPair(source: string, locale?: "en" | "th", prepared = false) {
       expect(rows[0].amounts?.length ?? 0).toBe(0);
       expect(rows[0].schedule?.recurrence?.dayOfWeek).toBeUndefined();
     } else {
-      expect(rows).toHaveLength(2);
       checkHandWashing(rows, locale === "th" ? "มือ" : "your hands");
       expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
         .toMatchObject({ totalUnits: 4, unit: "tab" });
     }
-    const doses = prepared ? rows.slice(1) : rows;
+    const doses = prepared ? rows.slice(1) : rows.filter(row => row.amounts?.length);
     expect(doses.map(m => m.schedule?.recurrence?.dayOfWeek)).toEqual([["mon"], ["wed"]]);
     expect(doses.map(m => m.schedule?.recurrence?.anchors)).toEqual([["MORN"], ["HS"]]);
     for (const row of doses) {
