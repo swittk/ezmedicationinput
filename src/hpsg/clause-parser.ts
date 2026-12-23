@@ -28663,6 +28663,10 @@ function governedActionCoordination(context: HpsgClauseContext, starts: LexicalB
         // lexical occurrence, even if this coextensive sign lacks a Dose.
         const due = selectedActionDoseArgument(peer);
         if (due && binding?.argument !== due) return;
+        // A complete affirmative medication without its dose is still an
+        // independent prescription, never a quantity-free procedural peer.
+        if (hard && !binding && peer.force === AdviceForce.Sequence && !peer.polarity &&
+            !finiteUndosedActivityHead(peer)) return;
         const marked = join(separator, right), result = marked && join(left, marked);
         const value = result?.synsem, actual = value?.valence.instructionActions;
         if (!result || !value || !actual || actual.length !== prior.length + 1 ||

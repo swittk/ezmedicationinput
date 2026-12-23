@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import {
-  AdviceArgumentRole, calculateTotalUnits, FhirPeriodUnit, importCanonicalCourse, nextDueDoses,
+  AdviceArgumentRole, calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses,
   parseSig, toFhirR5Dosages, type ParseOptions
 } from "../src";
 
@@ -71,13 +71,22 @@ it.each([
 });
 
 it("does not use quantity-free procedural ownership to clear an unresolved medication", () => {
-  for (const dosage of views("Wash your hands. Take Zorbix at 18:00.")) {
+  const source = "Wash your hands. Take Zorbix at 18:00.";
+  const first = parseSig(source);
+  const inputs = [first.meta.canonical.course!, first.fhir, first.fhirNext, toFhirR5Dosages(first.fhir, first.course)];
+  const readings = [source];
+  for (const locale of ["en", "th"] as const) for (const input of inputs) {
+    const text = formatSig(structuredClone(input), "long", { locale, realizationMode: "normalized" });
+    if (readings.indexOf(text) < 0) readings.push(text);
+  }
+  for (const text of readings) for (const dosage of views(text)) {
     const [procedure, medicine] = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
     expect(procedure.syntax?.instructionGraph?.primaryOwnership?.instructionOnly).toBe(true);
     expect(medicine.syntax?.instructionGraph?.primaryOwnership?.instructionOnly).toBeUndefined();
     const action = medicine.syntax?.instructionGraph?.actions[0];
     expect(action?.predicate.lemma).toBe("take");
-    expect(action?.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Object, text: "Zorbix" }));
+    expect(action?.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Object, text: expect.stringMatching(/^Zorbix$/iu) }));
+    expect(action?.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Time, text: expect.stringMatching(/^18:00(?::00)?$/u) }));
     expect(nextDueDoses(dosage, query)).toEqual([]);
     expect(() => calculateTotalUnits({ ...query, dosage })).toThrow(
       expect.objectContaining({ code: "timing-required" }));
