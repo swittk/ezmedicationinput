@@ -933,13 +933,13 @@ function sourceJoin(start: (sign: HpsgSign) => number | undefined,
 const CHOICE_HEADER_LEXICON: HpsgLexicalRule<HpsgClauseContext> = {
   id: "hpsg.lex.choice-header", type: "choice-header-sign",
   match(context, at) {
-    if (at !== 0 || !context.limit) return [];
+    if (!context.limit) return [];
     const locale = context.options?.locale, i18n = context.options?.i18n;
     const prefix = resolveCourseLanguage(locale, i18n).choicePrefix.trim();
     const { input } = context.state, start = context.tokens[at].sourceStart, end = start + prefix.length;
     if (!prefix || input.slice(start, end).toLowerCase() !== prefix.toLowerCase()) return [];
     const last = exactSourceTokenIndex(context.tokens, "ends", end);
-    const source = last >= at && last + 1 < context.limit && tokensAvailable(context, at, last + 1);
+    const source = last >= at && last + 1 < context.limit && tokensAvailable(context, at, last + 1 - at);
     if (!source) return [];
     return [lexicalSign({ type: this.type, rule: this.id, lexicalCategory: "connector",
       tokens: source, synsem: { head: {}, valence: {}, cont: {} } })];
@@ -37235,8 +37235,13 @@ function immediateAdministrationAdjunct(sign: HpsgSign): boolean {
   return sign.type === "event-complement-phrase" && !!cont.eventSelections?.length;
 }
 
+// The winner may be a genuine generated choice following an independent
+// medication. Borrow the original live rows only for this chart's final
+// nomination; best-only charts need not materialize a list of every sign.
+const originalChoiceRows = new WeakMap<HpsgClauseContext, LexicalBoundaries>();
 const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   observeLexicalInventory(context, starts) {
+    originalChoiceRows.set(context, starts);
     context.clinicalCache.frontedDirectiveAt = undefined;
     context.clinicalCache.governedMarkerRelation = undefined;
     context.clinicalCache.afterOvertSequence = undefined;
@@ -45458,6 +45463,42 @@ const NATIVE_PHRASE_FAMILIES = new Set<HpsgGrammar<HpsgClauseContext>["phraseRul
   [...PLAIN_COURSE_GRAMMARS, ...COURSE_RECEIVER_GRAMMARS].map(grammar => grammar.phraseRules)
 );
 
+/** A normalized heading can follow an independent medication. The chart
+ * has already selected the actual disjunction; the header cannot establish
+ * a choice or borrow an unconsumed dose. Retain the preceding program only
+ * through the original delimiter and the registered independent join. */
+function headedClinicalChoice(context: HpsgClauseContext, rows: LexicalBoundaries | undefined, choice: HpsgSign) {
+  const start = choice.span.start, end = choice.span.end;
+  if (end === context.limit) {
+    const initial = CHOICE_HEADER_LEXICON.match(context, 0)[0];
+    if (initial?.span.end === start) return registeredNativeDaughter(CHOICE_HEADER_RULE, context, initial, choice);
+  } else if (!rows || !sole(rows[end], terminalDelimiter)) return;
+  if (!rows) return;
+  // A following separate warning remains outside this selected interval.
+  const local = end === context.limit ? context : { ...context, limit: end };
+  for (let i = 1; i < start; i++) {
+    const marker = sole(rows[i], terminalDelimiter);
+    if (!marker || marker.span.end >= start) continue;
+    const header = CHOICE_HEADER_LEXICON.match(local, marker.span.end)[0];
+    if (header?.span.end !== start) continue;
+    const right = registeredNativeDaughter(CHOICE_HEADER_RULE, local, header, choice);
+    if (!right) return;
+    const until = marker.span.start;
+    let left = restrictedPositionProgram(local, rows, 0, until);
+    if (!left) for (const { sign } of rows[0] ?? []) {
+      const binding = sign?.synsem.head.dose?.actionBinding;
+      if (!sign || sign.span.end > until || !binding || binding.preparation || binding.frame.modality || binding.frame.polarity ||
+          sign.synsem.head.method?.headClass !== "administration" || sign.synsem.cont.utterance) continue;
+      const full = completeLocalSchedule(local, rows, sign, until, true);
+      if (full?.span.end !== until || !full.synsem.head.schedule || full.warnings?.length ||
+          full.synsem.head.dose?.actionBinding?.argument !== binding.argument || !selectedDirectiveClosure(full).closed) continue;
+      if (left && !equalSynsemMeaning(left.synsem, full.synsem)) return;
+      if (!left || full.score > left.score) left = full;
+    }
+    return left && foldGroundedSentencePrograms(local, [left, right], [marker], true);
+  }
+}
+
 export function parseHpsgClause(context: HpsgClauseContext): HpsgSign | undefined {
   const result = parseHpsgChart(context, buildGrammar(context), {
     limit: context.limit, bestOnly: true,
@@ -45486,18 +45527,16 @@ export function parseHpsgClause(context: HpsgClauseContext): HpsgSign | undefine
   if (context.clinicalCache.localProcedureArguments) context.clinicalCache.localProcedureArguments = undefined;
   if (context.clinicalCache.temporalEndpoints) context.clinicalCache.temporalEndpoints = undefined;
   if (context.clinicalCache.closedProcedureCover) context.clinicalCache.closedProcedureCover = undefined;
+  const originalRows = originalChoiceRows.get(context);
+  originalChoiceRows.delete(context);
   let best = result.best;
   // An otherwise unparsed presentation prefix cannot participate in
   // scalar unification and must not affect competition on the actual
   // clinical body. Nominate its original lexical daughter only against
   // the already selected, complete native choice; a header before AND,
   // a single branch or an incomplete fragment remains ordinary leftover.
-  if (best && best.span.start > 0 && best.span.end === context.limit &&
-      closedExplicitChoice(best) === best.span.start) {
-    const header = CHOICE_HEADER_LEXICON.match(context, 0)[0];
-    if (header?.span.end === best.span.start)
-      best = registeredNativeDaughter(CHOICE_HEADER_RULE, context, header, best) ?? best;
-  }
+  if (best && best.span.start > 0 && closedExplicitChoice(best) === best.span.start)
+    best = headedClinicalChoice(context, originalRows, best) ?? best;
   // Every selected fragment, including a licensed discontinuous daughter,
   // is already a chart mother. Projection never assembles another reading.
   const selected = best && !best.synsem.nonlocal?.scopeRequirements?.length &&

@@ -809,3 +809,33 @@ it.each([
     expect(positions.map(p => p.amounts?.[0].quantity?.value)).toEqual(expected === 2 ? [1, 2] : [2]);
   }
 });
+
+it("keeps the independent bedtime and the projected dose pair on cold bilingual calendar labels", () => {
+  const source = "Take 1 tablet 30 minutes before or 1 hour after breakfast at bedtime. " +
+    "Skip the after-breakfast dose on Mondays. Hold both doses on Fridays.";
+  const carriers = (text: string) => {
+    const p = parseSig(text);
+    return [p.meta.canonical.course!, fresh(toFhirR5Dosages(p.fhir, p.course)), fresh(p.fhirNext),
+      fresh(toFhirR5Dosages(fresh(p.fhirNext)))];
+  };
+  const labels = new Set<string>();
+  for (const carrier of carriers(source)) for (const locale of ["en", "th"] as const)
+    labels.add(formatSig(carrier, "long", { locale, realizationMode: "normalized" }));
+  for (const text of [source, ...labels]) for (const view of carriers(text)) {
+    const members = importCanonicalCourse(view).stages.flatMap(stage => stage.administrations);
+    const bedtime = members.find(m => !m.choice && m.schedule?.recurrence?.anchors?.includes(EventTiming["Before Sleep"]));
+    expect(bedtime?.amounts?.[0]?.quantity?.value).toBe(1);
+    for (const [anchor, time, units] of [[EventTiming["Before Breakfast"], "07:30", 12], [EventTiming["After Breakfast"], "09:00", 11]] as const) {
+      const c = members.find(m => m.schedule?.recurrence?.anchors?.includes(anchor))?.choice;
+      expect(c).toBeDefined();
+      const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+        eventClock: { CM: "08:00", HS: "22:00" }, alternativeChoices: { [c!.groupId]: c!.branchId }, limit: units };
+      const expected = [2,3,4,5,6,7].flatMap(day => units === 11 && day === 4 ? [[day, "22:00"]]
+        : [[day, time], [day, "22:00"]]);
+      expect(nextDueDosesDetailed(view, query).map(d => [d.time, d.administration.amounts?.[0]?.quantity?.value]))
+        .toEqual(expected.map(([day, clock]) => ["2027-01-0" + day + "T" + clock + ":00+00:00", 1]));
+      expect(calculateTotalUnits({ ...query, dosage: view, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: units, unit: "tab" });
+    }
+  }
+});

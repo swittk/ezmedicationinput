@@ -20652,6 +20652,27 @@ function sharedPositionCalendar(sign: HpsgSign, value: HpsgUtterance, phase: num
   return true;
 }
 
+/** Plural withholding is open until its measured recipient is known. One
+ * authored Amount may have an independent position beside projected choices.
+ * The selected Action supplies the words once; each of its two actual
+ * positions inherits only the calendar it selects. */
+function sharedMeasuredPairCalendar(sign: HpsgSign, value: HpsgUtterance, phase: number, edge: HpsgUtteranceMember) {
+  const { head, valence, cont } = sign.synsem;
+  const target = cont.clinicalAdjunct?.conditionTarget, hold = valence.instructionWithholding?.[0];
+  if (value.pending || !target || target.quantifier !== "both" || !onlyDefinedFields(target,
+      ["quantifier", "sourceActionRanges", "excludedWeekdays", "excludedDates"]) ||
+      !(target.excludedWeekdays?.length || target.excludedDates?.length) || cont.clinicalAdjunct?.condition ||
+      head.method || head.dose || head.schedule || valence.instructionCondition || valence.prn || !hold ||
+      hold.adviceOnly || hold.target.quantifier !== "both" || valence.instructionWithholding?.length !== 1 ||
+      target.sourceActionRanges?.length !== 1 || valence.instructionActions?.length !== 1 ||
+      hold.frame !== valence.instructionActions[0] || target.sourceActionRanges[0].start !== hold.frame.span.start ||
+      target.sourceActionRanges[0].end !== hold.frame.span.end) return false;
+  const binding = edge.synsem.head.dose?.actionBinding;
+  return !!binding && value.members.every(item => item.phase !== phase ||
+    item.synsem.head.dose?.actionBinding?.argument === binding.argument) &&
+    eventCalendarPair(value, 0, value.members.length - 1, phase);
+}
+
 function sharedAdjunct(sign: HpsgSign, phrase: HpsgUtterance, phase: number, recipient: HpsgUtteranceMember): boolean {
   const s = sign.synsem;
   if (s.head.schedule?.timingReference === "previous-weekday-complement") return false;
@@ -22526,7 +22547,8 @@ function extendCore(
   }
   const localAdvice = headSide === "left" && (selectedCalendar || selectedMarkedAdvice.has(adjunct) || localMannerAdvice(adjunct) || locallyOwnedScopedAdvice(adjunct) ||
     closedRecipientAdvice(adjunct, adjunct.construction?.kind === "head-marker" ? 1 : 0, AdjunctSlot.Independent, context));
-  const distribute = !localAdvice && (earlier !== undefined || preparation || markedCalendar && anatomical || !!continuation || patternHead || patternRoute || Boolean(mealRelation) ||
+  const pairedCalendar = !localAdvice && headSide === "left" && sharedMeasuredPairCalendar(adjunct, value, phase, edgeMember);
+  const distribute = !localAdvice && (pairedCalendar || earlier !== undefined || preparation || markedCalendar && anatomical || !!continuation || patternHead || patternRoute || Boolean(mealRelation) ||
     !boundedPosition && !localCourse && (course || !localEvent && !distinctEvent && !localProgram && sharedAdjunct(adjunct, value, phase, edgeMember)));
   // The pending conjunct retains its actual Clock while the shared head and
   // any later cadence are still outside this daughter.
@@ -23149,7 +23171,7 @@ function extendCore(
     const boundEdge = index === edge && (recipientSelection ?? completedCourseEdge ?? repeatCourseEdge ?? selectedCalendar);
     // A proven Event view selects the exact same direct Manner daughter.
     // It is not inherited calendar/schedule or conditional advice.
-    let selected = boundEdge || ((anatomical || linkedAmount) && index !== edge ? inheritCalendarAdjunct(original, adjunct, selectedTargets!, context)
+    let selected = boundEdge || ((anatomical || linkedAmount || pairedCalendar) && index !== edge ? inheritCalendarAdjunct(original, adjunct, selectedTargets!, context)
       : mealRelation ? refineMealPatternMember(original, adjunct, value.mealPattern!, mealRelation, context, headSide)
       : scope(original, adjunct, context, headSide, selectedTargets, unresolved, incompatible,
           !!continuation, mannerStart === undefined && index !== warningOwner, requiredHead, true));
