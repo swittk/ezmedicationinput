@@ -697,6 +697,17 @@ export function selectedProcedureAmount(frame: AdviceFrame): AdviceArgument | un
   return license && !license.dose && origin.args.indexOf(amount) >= 0 ? amount : undefined;
 }
 
+/** Original direct anatomical complement of a finite procedure. It can
+ * license a care reading of a polysemous Method but not choose it over a
+ * real medication: the receiving sign still has to bind this very Site. */
+export function unmeasuredDirectCareSite(frame: AdviceFrame): AdviceArgument | undefined {
+  const origin = selectedActionOrigin(frame), site = origin.args[0];
+  if (origin.polarity || origin.modality || origin.force !== AdviceForce.Sequence ||
+      origin.args.length !== 1 || site?.role !== AdviceArgumentRole.Site || site.relation || site.quantity ||
+      !site.span || site.span.end !== origin.span.end || site.administrationSiteReference || site.medicationReferenceI18n ||
+      !site.coding?.code && !site.conceptId) return;
+  return site;
+}
 /** A head which may define a Dose can still select an unmeasured procedure.
  * Use the very lexical occurrence that accepted its arguments, not the absence
  * of a dose on the exported row or another Action with the same name. */
@@ -2435,6 +2446,28 @@ function localApplicationNeed(s: HpsgSynsem, patient: AdviceFrame) {
   return selectedApplicationNeed(patient, s.valence.site, s.valence.prn);
 }
 
+/** The original Event can realize several Time arguments of one Method.
+ * Its own ordered daughters, not the number of event envelopes, identify
+ * what was selected. A disjunction is not a standing list of all positions. */
+export function conjunctiveSupportArguments(owner: AdviceFrame, event: HpsgEventSelection | undefined, first = 0): boolean {
+  const terms = event?.timing?.arguments;
+  if (!event || event.kind !== "coordination" || event.coordination !== "conjunction" ||
+      event.representation !== "schedule" || event.condition || event.initialActivity ||
+      event.owner && selectedActionOrigin(event.owner) !== selectedActionOrigin(owner) ||
+      event.administration && (!event.owner || event.administration.head.start !== owner.span.start ||
+        event.administration.head.end !== owner.span.end || !!event.administration.refines) ||
+      !terms || terms.length < 2 || terms.length !== owner.args.length - first ||
+      event.daughters.length !== terms.length || event.source.end !== owner.span.end) return false;
+  for (let i = 0; i < terms.length; i++) {
+    const expected = owner.args[first + i], actual = terms[i];
+    if (expected.role !== AdviceArgumentRole.Time || actual.role !== expected.role || !expected.span || !actual.span ||
+        expected.span.start !== actual.span.start || expected.span.end !== actual.span.end || expected.quantity || actual.quantity ||
+        expected.relation !== actual.relation || !actual.normalized || actual.normalized !== (argumentEventTiming(expected) ?? expected.normalized) ||
+        expected.coding && !equalStructuredValues(actual.coding, expected.coding)) return false;
+  }
+  return true;
+}
+
 /** A transfer may have closed on its actual application before the
  * support head arrives. A local Activity qualifies that application
  * without setting an independent cadence. Preserve competing times,
@@ -2747,16 +2780,17 @@ export function preparationUseDaughters(
       preparation.args.some(arg => arg.role === AdviceArgumentRole.Destination && arg.span) &&
       patient.args.some(arg => arg.role === AdviceArgumentRole.Site && arg.span)) {
     const events = rightSynsem.cont.eventSelections;
-    if (use.args.length && events?.length === use.args.length) {
-      let complete = true;
+    let complete = events?.length === 1 && events[0].owner === use && conjunctiveSupportArguments(use, events[0]);
+    if (!complete && use.args.length && events?.length === use.args.length) {
+      complete = true;
       for (let i = 0; i < events.length; i++) {
         const arg = use.args[i], event = events[i];
         if (arg.role !== AdviceArgumentRole.Time || !arg.span || event.owner !== use ||
             event.representation !== "schedule" || event.source.start > arg.span.start ||
             event.source.end !== arg.span.end) { complete = false; break; }
       }
-      if (complete) application = patient;
     }
+    if (complete) application = patient;
   }
   // Once discharged, the Amount cannot acquire a different recipient.
   if (binding.administration && !application) return;

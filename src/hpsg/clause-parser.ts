@@ -75,7 +75,7 @@ import { adviceNominalLexicalRule, isInstructionSeparator } from "./rules/advice
 import { hasOpenInstructionRelation, measuredSequenceRelation } from "./instruction-relations";
 import { sameStandingApplicationSchedule, declaredApplicationSite, selectedUndosedContainer, selectedLexicalActionDefinition, selectedActionDoseArgument, selectedPreparationArgument } from "./action-binding";
 import { DURATION_LEAD_TOKENS, previousTimeConcept } from "./lexical-classes";
-import { selectedBareMethodTime, matchesBareMethodTime, selectedRecommendationEvent, selectedUnboundMealTime, selectedSiteOwnerView, opaqueWorkflowArgument, selectsCompleteSite, selectedRelativeClockChoice, typedMeasuredSiteArgument, measuredSiteManner, selectedMeasuredAmountNominal, selectedMaterialEvent, directUnownedEventDaughter, directUnownedEventSelection, measuredWithAccompanimentDose, selectedVerbalAdviceReference, preposedActivityRelation, selectedMeasuredActivityMaterial, selectedApplicationCompanionEvent, selectedCadencedApplication } from "./action-binding";
+import { conjunctiveSupportArguments, unmeasuredDirectCareSite, selectedBareMethodTime, matchesBareMethodTime, selectedRecommendationEvent, selectedUnboundMealTime, selectedSiteOwnerView, opaqueWorkflowArgument, selectsCompleteSite, selectedRelativeClockChoice, typedMeasuredSiteArgument, measuredSiteManner, selectedMeasuredAmountNominal, selectedMaterialEvent, directUnownedEventDaughter, directUnownedEventSelection, measuredWithAccompanimentDose, selectedVerbalAdviceReference, preposedActivityRelation, selectedMeasuredActivityMaterial, selectedApplicationCompanionEvent, selectedCadencedApplication } from "./action-binding";
 import { clockAlternativeSelection, ownsClockAlternative, directAvoidanceNominal, selectedBoundedAvoidanceNominal, mealCounselAction, sameMedicationMeal, independentApplicationChoice, selectedActionLocalDuration, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, sourceHasActionOrigin, sourceEventRangeMatches, sourceEventEndsAt, selectedPreparationVehicle, registerPairedMeasuredNominal, isSelectedPairedMeasuredNominal, selectedRepeatedApplicationActivity, selectedActionOwnsMethod, unannotatedCoordinatedArgument, ownsProcedureSite as boundProcedureSiteArgument } from "./action-binding";
 import { measuredWordingTargets } from "./instruction-wording";
 import { selectedDoseArgumentBinding } from "./rules/core-rules";
@@ -6137,7 +6137,11 @@ function closedNominalProcedureNeed(context: HpsgClauseContext, starts: LexicalB
   const located = closedLocalProcedurePrefix(context, starts, 0, end, true);
   const action = located?.synsem.valence.instructionActions?.[0];
   const definition = action && frameActionDefinition(action, context.options);
-  if (!located || !action || !definition?.procedural || definition.definesDose ||
+  const ownSite = located?.synsem.valence.site;
+  if (!located || !action || !definition?.procedural || definition.definesDose && !unmeasuredDirectCareSite(action) ||
+      located.synsem.head.method || !ownSite ||
+      ownSite.attachmentClass !== "procedure" || ownSite.actionOwner !== action || ownSite.administrationOwner ||
+      !selectsProcedureSiteArgument(action, ownSite) ||
       located.span.end >= end || located.synsem.head.dose || located.synsem.head.schedule ||
       action.polarity || action.modality || action.args.length !== 1 ||
       action.args[0].role !== AdviceArgumentRole.Site || !(action.args[0].coding || action.args[0].conceptId)) return;
@@ -6204,13 +6208,17 @@ function selectedIndicatedProcedurePair(context: HpsgClauseContext, starts: Lexi
 
 /** Nominate at most one incident edge from the lexical Need. Prove
  * each actual operand before resolving a dual-role delimiter. */
-function timedProcedureBoundary(context: HpsgClauseContext, starts: LexicalBoundaries) {
+function localIndicationEdge(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const needs = context.clinicalCache.prnLookahead?.byStart;
   if (needs?.size !== 1) return;
   const need = sole(starts[needs.keys().next().value!], completeIndication);
   const edge = need && sole(starts[need.span.end], terminalDelimiter);
-  const owner = edge && selectedMeasuredAction(starts, edge);
-  if (!need || !edge || !owner) return;
+  return need && edge ? { need, edge } : undefined;
+}
+function timedProcedureBoundary(context: HpsgClauseContext, starts: LexicalBoundaries,
+  { need, edge }: NonNullable<ReturnType<typeof localIndicationEdge>>) {
+  const owner = selectedMeasuredAction(starts, edge);
+  if (!owner) return;
   let left = closedProcedureNeed(context, starts, edge.span.start);
   if (!left) {
     const prefix = selectedDirectiveDomains(context, starts, edge.span.start);
@@ -6223,7 +6231,27 @@ function timedProcedureBoundary(context: HpsgClauseContext, starts: LexicalBound
  * schedule, including any local weekday restriction, before the join. */
 function independentProcedureRegimen(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const authored = sourceTerminalRestriction(context, starts, true);
-  const timed = timedProcedureBoundary(context, starts);
+  const boundary = localIndicationEdge(context, starts);
+  const timed = boundary && timedProcedureBoundary(context, starts, boundary);
+  if (!authored && !timed && boundary) {
+    const { edge } = boundary;
+    const method = sole(starts[edge.span.end], sign => sign.type === "method-sign" &&
+      !!sign.synsem.head.method?.supportVerb && !sign.synsem.head.dose &&
+      sign.synsem.valence.instructionActions?.length === 1);
+    const action = method?.synsem.valence.instructionActions?.[0];
+    const terminal = sole(starts[context.limit - 1], terminalDelimiter);
+    const end = terminal?.span.start ?? context.limit;
+    const time = method && action?.args.length && !action.polarity && !action.modality
+      ? terminalSupportTime(context, starts, method, end) : undefined;
+    if (method && action && time?.stop === end) {
+      const right = time.local ?? supportTimeArguments(context, starts, method, action, end);
+      const local = right && time.ownsSupport(right.synsem) && closedNominalProcedureNeed(context, starts, edge.span.start);
+      if (local) {
+        const fullyOwned = foldGroundedSentencePrograms(context, [local, right!], [edge], true, terminal);
+        if (fullyOwned) return fullyOwned;
+      }
+    }
+  }
   if (timed && !authored) {
     const { left, edge, owner } = timed;
     const terminal = sole(starts[context.limit - 1], terminalDelimiter);
@@ -7809,17 +7837,64 @@ function scheduledProcedurePeer(context: HpsgClauseContext, starts: LexicalBound
   };
 }
 
-/** Follow the signed Time arguments of one actual support Method and
- * retain any final warning. A lexical Time without its owning Action is
- * insufficient to close either a transfer or an independent member. */
+/** A single registered Event may already own the entire ordered Time
+ * complement. Its lexical Method and the Event must select the same
+ * original argument ranges, relations and meanings. The original registered
+ * join supplies the schedule; do not reassemble the daughter word by word. */
+function coordinatedSupportTime(context: HpsgClauseContext, starts: LexicalBoundaries, method: HpsgSign) {
+  const owner = method.synsem.valence.instructionActions?.[0], head = method.synsem.head.method;
+  if (method.type !== "method-sign" || !head || head.headClass !== "administration" ||
+      method.synsem.head.dose || !owner || owner.args.length < 2 || owner.polarity || owner.modality ||
+      !selectedActionOwnsMethod(owner, head)) return;
+  // A named, unmeasured Theme is the original Method's own reference,
+  // never a dose. Complete it before considering a following Time.
+  let recipient = method, first = 0;
+  const ref = head.doseReference, theme = owner.args[0];
+  if (theme.role === AdviceArgumentRole.Theme) {
+    if (!ref || ref.unit || ref.frame !== owner || ref.argument !== theme || !theme.span || theme.quantity) return;
+    const completed = sole(starts[method.span.start], s => s.construction?.kind === "head-complement" &&
+      s.selectedNominalDaughter?.span?.start === theme.span!.start && s.tokens[s.tokens.length - 1].sourceEnd === theme.span!.end &&
+      s.synsem.head.method?.doseReference === ref && s.synsem.valence.instructionActions?.[0] === owner);
+    if (!completed || completed.synsem.head.dose || completed.synsem.head.schedule) return;
+    recipient = completed;
+    first = 1;
+  }
+  if (owner.args.length - first < 2) return;
+  // The original coordinated-Time production is also used for measured heads.
+  // Start it at this recipient's own first complement or bare nominal.
+  const arg = owner.args[first];
+  if (arg.role !== AdviceArgumentRole.Time || !arg.span || arg.quantity) return;
+  const part = sole(starts[recipient.span.end], s => {
+    const e = s.synsem.cont.eventSelections?.[0], nominal = s.synsem.cont.eventSyntax;
+    return s.type === "event-complement-phrase" && s.synsem.cont.eventSelections?.length === 1 &&
+      e?.representation === "schedule" && e.source.end === arg.span!.end ||
+      !arg.relation && s.type === "event-nominal-sign" && nominal?.kind === "nominal" &&
+      !!nominal.nominal.event?.timing && nominal.nominal.event.timing === (argumentEventTiming(arg) ?? arg.normalized) &&
+      s.tokens[0].sourceStart === arg.span!.start && s.tokens[s.tokens.length - 1].sourceEnd === arg.span!.end;
+  });
+  const combined = part && coordinatedTime(context, starts, part, owner);
+  if (!combined) return;
+  const e = combined.synsem.cont.eventSelections?.[0];
+  if (combined.type !== "event-coordination-phrase" || combined.synsem.cont.eventSelections?.length !== 1 ||
+      !e || e.owner || !conjunctiveSupportArguments(owner, e, first)) return;
+  const local = registeredNativeDaughter(UNIFY_ADJACENT, context, recipient, combined);
+  const actual = local?.synsem.cont.eventSelections?.[0], frame = local?.synsem.valence.instructionActions?.[0];
+  if (!local?.synsem.head.schedule || !frame || local.synsem.head.method !== recipient.synsem.head.method || local.synsem.head.dose ||
+      local.synsem.cont.eventSelections?.length !== 1 || !actual || actual.daughters !== e.daughters ||
+      actual.source !== e.source || actual.owner !== frame || !selectedActionDescendsFrom(frame, owner) ||
+      !selectedDirectiveClosure(local).closed || local.warnings?.length) return;
+  return { local, source: e };
+}
+
 function terminalSupportTime(context: HpsgClauseContext, starts: LexicalBoundaries, support: HpsgSign, limit = context.limit) {
   const { tokens } = context;
   const frame = support.synsem.valence.instructionActions![0], origin = selectedActionOrigin(frame);
   // Bare times select an Event anchor directly. Preserve the exact
   // anchor along with its source and owner, never just a matching label.
   let direct: NonNullable<HpsgTemporalValence["eventAnchors"]>[number] | undefined;
-  let stop = support.span.end;
-  for (const argument of frame.args) {
+  const group = coordinatedSupportTime(context, starts, support);
+  let stop = group?.local.span.end ?? support.span.end;
+  for (const argument of group ? [] : frame.args) {
     if (argument.role !== AdviceArgumentRole.Time || !argument.span) return;
     let next = 0;
     for (const { sign } of starts[stop] ?? []) {
@@ -7860,6 +7935,9 @@ function terminalSupportTime(context: HpsgClauseContext, starts: LexicalBoundari
   function ownsSupport(b: HpsgSynsem): boolean {
     if (warning && !b.valence.instructionActions?.some(a => selectedActionOrigin(a) === warning &&
           a.polarity === AdvicePolarity.Negate && a.force === AdviceForce.Warning)) return false;
+    if (group) return b.cont.eventSelections?.some(e => e.owner && selectedActionOrigin(e.owner) === origin &&
+      e.daughters === group.source.daughters && e.source === group.source.source && e.representation === "schedule") === true &&
+      equalStructuredValues(b.head.schedule?.when, group.local.synsem.head.schedule?.when);
     if (direct) {
       const points = b.valence.temporal?.eventAnchors, point = points?.[0];
       return !!point?.owner && points!.length === 1 && selectedActionOrigin(point.owner) === origin &&
@@ -7888,7 +7966,7 @@ function terminalSupportTime(context: HpsgClauseContext, starts: LexicalBoundari
     }
     return i === frame.args.length;
   }
-  return { stop, ownsSupport };
+  return { stop, ownsSupport, local: group?.local };
 }
 
 /** A support whose Method opens after both overt recipients can be
@@ -8015,6 +8093,8 @@ function procedureInstruction(context: HpsgClauseContext, starts: LexicalBoundar
  * warning joins as its own marked adjunct to that entire continuation. */
 function supportTimeArguments(context: HpsgClauseContext, starts: LexicalBoundaries, timed: HpsgSign,
   frame: AdviceFrame, stop: number) {
+  const group = coordinatedSupportTime(context, starts, timed);
+  if (group?.local.span.end === stop) return group.local;
   for (const arg of frame.args) {
     const event = sole(starts[timed.span.end], s => s.type === "event-complement-phrase" &&
       s.synsem.cont.eventSelections?.length === 1 &&
@@ -8908,17 +8988,31 @@ function scheduledSupport(context: HpsgClauseContext, starts: LexicalBoundaries,
     const u = (l: HpsgSign, r: HpsgSign) => registeredNativeDaughter(UTTERANCE_RULE, context, l, r);
     // With no intervening procedure the marked Application itself
     // takes the transfer. Close its Site and PRN before adding Use.
-    if (initialTransfer && recipient && indication && !run && !cadence && selected && link && support) {
+    if (initialTransfer && recipient && !run && !choice && !peer && !cadence && selected && link && support) {
       const marker = soleSequenceLink(starts[bound.end]);
       if (!marker || marker.span.end !== target || !implicitSequenceDelimiter(marker)) return;
       const patient = recipient, need = indication;
       const method = sole(starts[target], sign => sign.type === "method-sign" && !!sign.synsem.head.method?.applicationVerb &&
         selectedActionOwnsMethod(patient, sign.synsem.head.method));
       if (!method) return;
-      const site = sole(starts[method.span.end], sign => sign.type === "site-sign" &&
-        sign.span.end === need.span.start && !!selectedApplicationNeed(patient, sign.synsem.valence.site, need.synsem.valence.prn));
-      const located = site && a(method, site);
-      const qualified = located && a(located, need);
+      const end = need?.span.start ?? seam;
+      const site = sole(starts[method.span.end], sign => sign.type === "site-sign" && !!sign.synsem.valence.site?.range &&
+        (need ? sign.span.end === end && !!selectedApplicationNeed(patient, sign.synsem.valence.site, need.synsem.valence.prn)
+          : sign.span.end <= end));
+      let located = site && a(method, site);
+      const received = located?.synsem.valence.site;
+      if (!received?.range || !received.actionOwner || !selectedActionDescendsFrom(received.actionOwner, patient) ||
+          !patient.args.some(arg => arg.role === AdviceArgumentRole.Site && arg.span &&
+            arg.span.start <= received.range!.start && (need || arg.span.end === received.range!.end))) return;
+      if (!need && located && located.span.end < end) {
+        const event = incidentActivity(context, starts, located.span.end);
+        const qualified = event?.phrase.span.end === end && a(located, event.phrase);
+        if (!qualified || !qualified.synsem.cont.eventSelections?.some(e => e.owner &&
+            selectedActionOrigin(e.owner) === patient && e.daughters === event!.event.daughters)) return;
+        located = qualified;
+      }
+      if (!located || located.span.end !== end) return;
+      const qualified = need ? a(located, need) : located;
       const marked = qualified && u(marker, qualified);
       const application = marked && u(selected, marked);
       if (!application) return;

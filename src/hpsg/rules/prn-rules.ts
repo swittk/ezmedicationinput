@@ -1,3 +1,4 @@
+import { unmeasuredDirectCareSite } from "../action-binding";
 import { localAsNeededLabels } from "../../locale-realization";
 import { publishLexicalWithholdingDaughters } from "./condition-rules";
 import { selectedSymptomOnset, symptomOnsetLead } from "../symptom-onset-lexicon";
@@ -1454,8 +1455,10 @@ function localProcedureIndication(context: HpsgClauseContext, start: number): bo
   // this local Manner. A medication guard retains its original reading.
   for (let i = start; i > 0; i--) {
     for (const original of actionValencesEndingAtSource(context, context.tokens[i - 1].sourceEnd)) {
-      if (!original.definition?.procedural || original.definition.definesDose || original.dose ||
-          original.frame.polarity || original.frame.modality ||
+      if (!original.definition?.procedural || original.dose || original.frame.polarity || original.frame.modality) continue;
+      // A procedure may also license a measured Method elsewhere. Here the
+      // original occurrence has selected just its own direct anatomical Site.
+      if (original.definition.definesDose ? !unmeasuredDirectCareSite(original.frame) :
           !original.frame.args.some(arg => arg.role === AdviceArgumentRole.Site)) continue;
       if (i === start || closedCadenceNominalEnd(context, i) === start) return true;
     }
