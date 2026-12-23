@@ -3,8 +3,8 @@
  * exist in deferred results, never as hidden fields of active operands. */
 import { binary, unary, field, factoredPort, compileGrammar, type Port, type Grammar, type RegisteredRule,
   type Unary, type Binary, type Field, type KeyPart, type Lexeme } from "./kernel";
-import { oneOf,original,shapes,setShape,type Layout,type Literal,type Domain } from "./shape";
-export { oneOf,original };
+import { oneOf,original,tokenOccurrence,observedScalar,shapes,setShape,type Layout,type Literal,type Domain } from "./shape";
+export { oneOf,original,tokenOccurrence,observedScalar };
 type Any=any;type P=Port<Any,Any>;type RecordValue=Record<string,Any>;
 const slotNames=new WeakMap<object,string>(),eq=new WeakSet<object>(),assignmentInfo=new WeakMap<object,Record<string,Ref>>(),slots=new WeakMap<P,Map<string,Field<Any>>>();
 export function boundedPort<I extends object,R>(id:string,layout:{readonly [K in keyof Required<I>]:Domain},options?:{lexical:"unit"|"span"}):Port<I,R>{
@@ -79,7 +79,7 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
    if(!shape)issues.push("opaque/undeclared active value; no finite or original-slot schema");
    if(lex.has(p)&&!shape?.lexical)issues.push("lexical occurrence extent not licensed");
    const ds=shape&&Object.keys(shape.layout).map(k=>shape.layout[k]);
-   return {id:p.id,issues,...(ds?{finiteFactor:String(product(ds.filter(d=>d.kind==="finite").map(d=>d.values.length))),openAxes:ds.filter(d=>d.kind==="origin").length}:{})};
+   return {id:p.id,issues,...(ds?{finiteFactor:String(product(ds.filter(d=>d.kind==="finite").map(d=>d.values.length))),openAxes:ds.filter(d=>d.kind!=="finite").length}:{})};
  });
  // Greatest invariant: every available producer must preserve this endpoint.
  const anchored=(left:boolean)=>{const a=new Map<P,boolean>();for(const p of ps)a.set(p,!lex.has(p)&&!!producers.get(p)?.length);
@@ -119,7 +119,7 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
      function bucket(p:P,bound:Set<string>,left:boolean){const shape=shapes.get(p);if(!shape)return null;
        const extent=(left?atStart:atEnd).get(p)?1:width(p);if(extent===null)return null;
        const factors:number[]=[extent];for(const k of Object.keys(shape.layout))if(!bound.has(k)){const d=shape.layout[k];
-         if(d.kind==="origin")return null;factors.push(d.values.length);}
+         if(d.kind!=="finite")return null;factors.push(d.values.length);}
        const result=product(factors);return Number.isFinite(result)?result:null;}
      const bl=bucket(r.left,L,true),br=bucket(r.right,R,false);
      row.leftBucket=bl===null?"unbounded":String(bl);row.rightBucket=br===null?"unbounded":String(br);
@@ -131,7 +131,7 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
  // cycle with a proved population bound, then propagate actual occurrence
  // incidence through the remaining finite grammar DAG. No whole-input
  // restriction is added to grant a certificate.
- function sources(p:P){return Object.keys(shapes.get(p)?.layout??{}).filter(k=>shapes.get(p)!.layout[k].kind==="origin");}
+ function sources(p:P){return Object.keys(shapes.get(p)?.layout??{}).filter(k=>shapes.get(p)!.layout[k].kind!=="finite");}
  function endpointAxes(left:boolean) {
    const facts=new Map<P,Set<string>>();for(const p of ps)facts.set(p,new Set(sources(p)));
    let changed=true;while(changed){changed=false;for(const p of ps)for(const k of facts.get(p)!){
@@ -145,8 +145,8 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
  for(const p of ps){if(!shapes.has(p))continue;
    if(!producers.get(p)?.length&&lex.has(p)){pop.set(p,"direct registered lexical source count L");continue;}
    const w=width(p);if(w!==null){pop.set(p,"finite source neighborhood W="+w);continue;}
-   if((atStart.get(p)||atEnd.get(p))&&sources(p).every(k=>atLeft.get(p)!.has(k)||atRight.get(p)!.has(k))){
-     pop.set(p,"declared root/end relation + original axes at actual outer source occurrences");}
+   if((atStart.get(p)||atEnd.get(p))&&sources(p).every(k=>shapes.get(p)!.layout[k].kind==="token"&&(atLeft.get(p)!.has(k)||atRight.get(p)!.has(k)))){
+     pop.set(p,"declared root/end relation + unit-coordinate source axes with proved endpoint density");}
  }
  // A nonrecursive chain of functional joins transports a constant amount of
  // work per original lexical/previously certified occurrence, even when its

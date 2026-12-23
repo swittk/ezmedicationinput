@@ -249,7 +249,7 @@ export function compileGrammar(grammar: Grammar) {
       if(!cell){endCells.set(start,cell=new Map());(spans[end]??=new Order()).push(-start);metrics.spans++;}
       let states=cell.get(p);if(!states)cell.set(p,states=new Map());
       const shape=shapes.get(p);
-      if(shape)value=projectOrigin(shape.layout,value as Record<string,unknown>,proof.kind==="lexical"?proof.source:undefined) as T;
+      if(shape)value=projectOrigin(shape.layout,value as Record<string,unknown>,proof.kind==="lexical"?{source:proof.source,producer:proof.producer,start,end}:undefined) as T;
       const proposal=p.key(value),semantic=key(proposal), slots=recordSlots.get(p);
       if(slots){
         const obj=value as object;

@@ -1,18 +1,19 @@
 import {it,expect} from "vitest";
 import {agree,unary,binary,port,lexeme,compileGrammar} from "../src/composition/kernel";
-import {boundedPort,oneOf,original,slot,deriveBinary,deriveUnary,fromLeft,fromRight,literal,lexicalFact,checkBoundedGrammar,compileBoundedGrammar} from "../src/composition/bounded";
+import {boundedPort,oneOf,original,observedScalar,tokenOccurrence,slot,deriveBinary,deriveUnary,fromLeft,fromRight,literal,lexicalFact,checkBoundedGrammar,compileBoundedGrammar} from "../src/composition/bounded";
 const one=oneOf(true),role=oneOf("active","other"),o=original(),q=original();
 it("certifies a true source diagonal independently of lexical candidate population; selected result is still deferred",()=>{
- const left=boundedPort<{owner:object;role:string},string>("l",{owner:o,role},{lexical:"unit"});
- const right=boundedPort<{owner:object},number>("r",{owner:o},{lexical:"unit"});
- const out=boundedPort<{owner:object},string>("j",{owner:o});
+ const value=observedScalar("number");
+ const left=boundedPort<{owner:object;role:string},string>("l",{owner:value,role},{lexical:"unit"});
+ const right=boundedPort<{owner:object},number>("r",{owner:value},{lexical:"unit"});
+ const out=boundedPort<{owner:object},string>("j",{owner:value});
  let calls=0;
  const r=deriveBinary({id:"same",left,right,out,unify:[agree(slot(left,"owner"),slot(right,"owner"))],assign:{owner:fromLeft("owner")},
    realize:(_f,l,r)=>{calls++;return l.value+":"+r.value;}});
  const g=compileBoundedGrammar({lexicalPorts:[left,right],phraseRules:[r]});
  expect(g.certificate.rows[0]).toMatchObject({leftBucket:"2",rightBucket:"1",issues:[]});
  const people=Array.from({length:31},(_,i)=>({privatePayload:["never expose",i]}));
- const facts=people.flatMap((owner,i)=>[lexicalFact(left,0,1,{owner,role:"active"},owner,"v"+i),lexicalFact(right,1,2,{owner},owner,i)]);
+ const facts=people.flatMap((owner,i)=>[lexicalFact(left,0,1,{owner:i as any,role:"active"},owner,"v"+i),lexicalFact(right,1,2,{owner:i as any},owner,i)]);
  const c=g.parse(2,facts,[out]);expect(c.metrics.binaryAttempts).toBe(31);const all=c.at(out,0,2);
  expect(all).toHaveLength(31);expect(calls).toBe(0);expect(all.map(x=>x.value).sort()).toEqual(people.map((_,i)=>"v"+i+":"+i).sort());
  expect(Reflect.ownKeys(all[0].proof.kind==="binary"?all[0].proof.left.port:{})).not.toContain("privatePayload");
@@ -70,4 +71,22 @@ it("certifies acyclic variable source extent only via the actual functional lexi
  const bind=deriveBinary({id:"bind",left:head,right:amount,out:closed,assign:{owner:fromRight("owner")},realize:(_f,_h,a)=>a.value});
  const report=compileBoundedGrammar({lexicalPorts:[head,amount],phraseRules:[bind]}).certificate;
  expect(report.global.find(x=>x.port==="closed")?.via).toMatch(/acyclic original-source incidence/);
+});
+
+it("does not equate a reused dictionary object at different authored occurrences or propagate unbounded endpoint ambiguity",()=>{
+ const p=boundedPort<{owner:object},number>("p",{owner:o},{lexical:"unit"});
+ const out=boundedPort<{yes:boolean},number>("o",{yes:one});
+ const same=deriveBinary({id:"identity",left:p,right:p,out,unify:[agree(slot(p,"owner"),slot(p,"owner"))],assign:{yes:literal(true)},realize:()=>1});
+ const src={},c=compileBoundedGrammar({lexicalPorts:[p],phraseRules:[same]}).parse(2,[
+  lexicalFact(p,0,1,{owner:src},src,1),lexicalFact(p,1,2,{owner:src},src,1)]);
+ expect(c.best(out)).toBeUndefined();expect(c.metrics.binaryAttempts).toBe(0);
+ for(const input of ["unit","span"] as const){
+  const x=boundedPort<{owner:object},number>("source",{owner:o},{lexical:input});
+  const unit=boundedPort<{yes:boolean},number>("token",{yes:one},{lexical:"unit"});
+  const seq=boundedPort<{owner:object},number>("seq",{owner:o});
+  const start=deriveUnary({id:"base",input:x,out:seq,atStart:true,assign:{owner:fromLeft("owner")},realize:(_f,l)=>l.value});
+  const next=deriveBinary({id:"next",left:seq,right:unit,out:seq,atStart:true,assign:{owner:fromLeft("owner")},realize:(_f,l,r)=>l.value+r.value});
+  const report=checkBoundedGrammar({lexicalPorts:[x,unit],phraseRules:[start,next]});
+  expect(report.rows.every(x=>x.issues.length===0)).toBe(true);expect(report.unboundedExtents).toContain("seq");
+ }
 });
