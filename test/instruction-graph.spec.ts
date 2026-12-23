@@ -17112,6 +17112,11 @@ describe("registered compound method polarity", () => {
       expect(text).toMatch(/rinse with water/iu);
       expect(text).not.toContain("Do not rinse");
       expect(text.toLowerCase().match(/shampoo/gu)).toHaveLength(1);
+      const translated = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      const cold = parsePublicSig(translated, { locale: "th" }).meta.canonical.clauses[0].instructionGraph!.actions;
+      expect(cold).toMatchObject([{ predicate: { lemma: "shampoo" }, polarity: AdvicePolarity.Negate },
+        { predicate: { lemma: "rinse" }, args: [{ conceptId: "water", relation: AdviceRelation.With }] }]);
+      expect(cold[1].polarity).not.toBe(AdvicePolarity.Negate);
     }
   });
 

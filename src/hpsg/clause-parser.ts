@@ -76,7 +76,7 @@ import { adviceNominalLexicalRule, isInstructionSeparator } from "./rules/advice
 import { hasOpenInstructionRelation, measuredSequenceRelation } from "./instruction-relations";
 import { sameStandingApplicationSchedule, declaredApplicationSite, selectedUndosedContainer, procedureWithoutSelectedDose, selectedLexicalActionDefinition, selectedActionDoseArgument, selectedPreparationArgument } from "./action-binding";
 import { DURATION_LEAD_TOKENS, previousTimeConcept } from "./lexical-classes";
-import { conjunctiveSupportArguments, unmeasuredDirectCareSite, selectedBareMethodTime, matchesBareMethodTime, selectedRecommendationEvent, selectedUnboundMealTime, selectedSiteOwnerView, opaqueWorkflowArgument, selectsCompleteSite, selectedRelativeClockChoice, typedMeasuredSiteArgument, measuredSiteManner, selectedMeasuredAmountNominal, selectedMaterialEvent, directUnownedEventDaughter, directUnownedEventSelection, measuredWithAccompanimentDose, selectedVerbalAdviceReference, preposedActivityRelation, selectedMeasuredActivityMaterial, selectedApplicationCompanionEvent, selectedCadencedApplication } from "./action-binding";
+import { conjunctiveSupportArguments, unmeasuredDirectCareSite, selectedBareMethodTime, matchesBareMethodTime, selectedRecommendationEvent, selectedUnboundMealTime, selectedSiteOwnerView, opaqueWorkflowArgument, selectsCompleteSite, selectedRelativeClockChoice, typedMeasuredSiteArgument, measuredSiteManner, selectedMeasuredAmountNominal, selectedMaterialAdvice, selectedMaterialEvent, directUnownedEventDaughter, directUnownedEventSelection, measuredWithAccompanimentDose, selectedVerbalAdviceReference, preposedActivityRelation, selectedMeasuredActivityMaterial, selectedApplicationCompanionEvent, selectedCadencedApplication } from "./action-binding";
 import { clockAlternativeSelection, ownsClockAlternative, directAvoidanceNominal, selectedBoundedAvoidanceNominal, mealCounselAction, sameMedicationMeal, independentApplicationChoice, selectedActionLocalDuration, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, sourceHasActionOrigin, sourceEventRangeMatches, sourceEventEndsAt, selectedPreparationVehicle, registerPairedMeasuredNominal, isSelectedPairedMeasuredNominal, selectedRepeatedApplicationActivity, selectedActionOwnsMethod, unannotatedCoordinatedArgument, ownsProcedureSite as boundProcedureSiteArgument } from "./action-binding";
 import { measuredWordingTargets } from "./instruction-wording";
 import { selectedDoseArgumentBinding } from "./rules/core-rules";
@@ -28647,10 +28647,11 @@ function governedActionCoordination(context: HpsgClauseContext, starts: LexicalB
         const due = selectedActionDoseArgument(peer);
         if (due && binding?.argument !== due) return;
         // A dose-capable verb is not proof of an unresolved prescription:
-        // its actual selected Method can close a procedure, or its selected
-        // Manner/With may already be closed administration counsel.
+        // its selected material can close the original procedure with or
+        // without a Method projection; its Manner/With may itself be counsel.
         if (hard && !binding && peer.force === AdviceForce.Sequence && !peer.polarity &&
             !finiteUndosedActivityHead(peer) && !closedIndependentProcedure(right, context) &&
+            !(selectedMaterialNominal(peer.args[0]) && selectedMaterialAdvice(right.synsem, peer, context.options)) &&
             !isMedicationAdministrationAdvice(peer, context.options)) return;
         const marked = join(separator, right), result = marked && join(left, marked);
         const value = result?.synsem, actual = value?.valence.instructionActions;
