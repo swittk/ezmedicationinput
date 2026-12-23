@@ -5,6 +5,7 @@ import { actionLexicalPorts, actionLexicalReceipts, actionRules } from "./gramma
 import { actionMember } from "./grammar/action/member";
 import { directiveScopeLexicalPorts, directiveScopeLexicalReceipts, directiveScopeRules } from "./grammar/directive-scope";
 import { temporalLexicalPorts, temporalLexicalReceipts, temporalRules } from "./grammar/temporal";
+import { coordinationPorts, coordinationReceipts, positiveCoordination } from "./grammar/coordination";
 import { markerLexicalReceipts, programLexicalPorts, programRules } from "./grammar/program";
 
 /** A family may supply only registered lexical sources and productions.
@@ -19,6 +20,7 @@ const families: readonly GrammarFamily[] = [
   { lexicalPorts: actionLexicalPorts, lexicalReceipts: actionLexicalReceipts, phraseRules: [...actionRules, actionMember] },
   { lexicalPorts: directiveScopeLexicalPorts, lexicalReceipts: directiveScopeLexicalReceipts, phraseRules: directiveScopeRules },
   { lexicalPorts: temporalLexicalPorts, lexicalReceipts: temporalLexicalReceipts, phraseRules: temporalRules },
+  { lexicalPorts: coordinationPorts, lexicalReceipts: coordinationReceipts, phraseRules: positiveCoordination },
   { lexicalPorts: programLexicalPorts, lexicalReceipts: markerLexicalReceipts, phraseRules: programRules }
 ];
 export function install(families: readonly GrammarFamily[]) {

@@ -1,14 +1,25 @@
+import { tokenBoundaryAtOrAfter } from "../../../lexer/lex";
+import { paired,preserveScope,type Enclosure } from "./delimiters";
+import { boundary, term, termFrontier, localGroup } from "./term";
 import { appendGroup } from "./sequence";
-import { lexeme, unary, binary, factoredPort } from "../../kernel";
-import { memberPort, markerPort, programPort, closedProgramPort, type ProgramFrontier, type ControlMarker, type CompositionProgram } from "../../domain";
+import { lexeme, unary, binary } from "../../kernel";
+import { memberPort, markerPort, programPort, closedProgramPort, type ControlMarker } from "../../domain";
 import type { CompositionSourceContext } from "../../source-context";
 import { coordinationConnectorKind, sequenceConnectorEnd, HARD_SEGMENT_BOUNDARY_TOKENS, normalizeTokenLower } from "../../../hpsg/lexical-classes";
-export const programLexicalPorts = [markerPort];
+export const programLexicalPorts = [markerPort,paired];
 export function markerLexicalReceipts(context: CompositionSourceContext) {
   const result = [];
-  const tokens = context.tokens;
+  const tokens = context.tokens, reported=new Set<Enclosure>();
   for (let i = 0; i < context.limit; i++) {
     const first = tokens[i];
+    // A locale split can replace one endpoint token. The retained original
+    // pair already names BOTH source boundaries; never infer one from spacing.
+    for(const receipt of [first.parenthesis,first.closingParenthesis])if(receipt&&!reported.has(receipt)){
+      reported.add(receipt);
+      const start=tokenBoundaryAtOrAfter(tokens,"sourceStart",receipt.start),end=tokenBoundaryAtOrAfter(tokens,"sourceEnd",receipt.end,start);
+      if(end<tokens.length&&tokens[start].sourceStart===receipt.start&&tokens[end].sourceEnd===receipt.end)
+        result.push(lexeme(paired,start,end+1,receipt,receipt));
+    }
     const word = normalizeTokenLower(first), order = sequenceConnectorEnd(tokens, i);
     const coordination = coordinationConnectorKind(word);
     const terminal = first.original === "." || first.original === "!" || first.original === "?";
@@ -25,15 +36,6 @@ export function markerLexicalReceipts(context: CompositionSourceContext) {
   }
   return result;
 }
-// This port is private to independent append. No successor inspects the closed
-// left meaning, its size or an alternative owner: only the original boundary
-// is external to the optimal prefix. Keep the winning prefix as its proof.
-const boundary = factoredPort<ControlMarker,{program:CompositionProgram;marker:ControlMarker}>(
-  "clinical.independent-left", value => value.key);
-// A local term may be one selected member or a sealed registered group,
-// never another independently appended prefix. Its original frontier is
-// also what a following dependent operation is licensed to observe.
-const term=factoredPort<ProgramFrontier,CompositionProgram>("clinical.independent-term",{last:true,carry:true});
 export const programRules = [
   // A punctuation delimiter may introduce an independently authored overt
   // connective. The latter alone contributes its semantic scope and endpoints.
@@ -41,15 +43,15 @@ export const programRules = [
     apply:({value:a},{value:b})=>a.kind==="boundary" && !a.terminal && b.kind!=="boundary" &&
       b.sourceRange.start>a.sourceRange.start ? {...b,key:[a,b]} : undefined}),
   unary({id:"program.member",input:memberPort,out:term,
-    apply:m=>({last:m.value,carry:null}),realize:(_f,m)=>({key:m.value.key,members:[m.value],links:[]})}),
+    apply:m=>({last:m.value,measured:!!m.value.administration,exclusive:false}),realize:(_f,m)=>({key:m.value.key,members:[m.value],links:[]})}),
   unary({id:"program.closed-group",input:closedProgramPort,out:term,
-    apply:()=>({last:null,carry:null}),realize:(_f,p)=>p.value}),
-  unary({id:"program.local-term",input:term,out:programPort,apply:t=>t.value,realize:(_f,t)=>t.value}),
-  binary({id:"program.independent-marker",left:programPort,right:markerPort,out:boundary,atStart:true,
+    apply:p=>localGroup(p.value),realize:(_f,p)=>p.value}),
+  unary({id:"program.local-term",input:term,out:programPort,apply:t=>termFrontier(t.value),realize:(_f,t)=>t.value}),
+  binary({id:"program.independent-marker",left:programPort,right:markerPort,out:boundary,atStart:true,scopes:preserveScope,
     apply:(_p,m)=> m.value.kind==="boundary"?m.value:undefined,
     realize:(_facet,p,m)=>({program:p.value,marker:m.value})}),
-  binary({id:"program.independent-term",left:boundary,right:term,out:programPort,atStart:true,
-    apply:(_b,t)=>t.value,
+  binary({id:"program.independent-term",left:boundary,right:term,out:programPort,atStart:true,scopes:preserveScope,
+    apply:(_b,t)=>termFrontier(t.value),
     realize:(_facet,{value:{program,marker}},t)=>appendGroup(program,t.value,{kind:"independent",implicit:true,sourceRange:marker.sourceRange},marker.key)}),
   binary({id:"program.terminal-delimiter",left:programPort,right:markerPort,out:programPort,atEnd:true,
     apply:(p,m)=>m.value.terminal?p.value:undefined,realize:(_facet,p)=>p.value})
