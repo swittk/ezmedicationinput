@@ -944,8 +944,8 @@ function coordinationSurfaceSet(canonical: string, defaults: readonly string[]):
   }
   return result;
 }
-const CONJUNCTIVE_COORDINATION_SURFACES = coordinationSurfaceSet("and", ["and"]);
-const DISJUNCTIVE_COORDINATION_SURFACES = coordinationSurfaceSet("or", ["or", "and/or"]);
+export const CONJUNCTIVE_COORDINATION_SURFACES: ReadonlySet<string> = coordinationSurfaceSet("and", ["and"]);
+export const DISJUNCTIVE_COORDINATION_SURFACES: ReadonlySet<string> = coordinationSurfaceSet("or", ["or", "and/or"]);
 export function coordinationConnectorKind(surface: string):
   "conjunction" | "disjunction" | "unknown" {
   const normalized = surface.trim().replace(/^[,;]+|[,;]+$/gu, "").trim().replace(/\s+/gu, " ").toLowerCase();
