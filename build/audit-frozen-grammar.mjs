@@ -115,6 +115,9 @@ const extraOriginal={baseCondition:"CONDITION_RULE",procedureDurationExtension:"
 for(const [role,name] of Object.entries(extraOriginal)){const a=namedVar(sfFor(oldParser),name);
   const file=a?oldParser:"src/hpsg/rules/instruction-rules.ts",n=a??namedVar(sfFor(file),name);
   if(n)staticRow(oldParser+"#buildGrammar","["+name+"]",n,{declaredIn:file,registrationRole:role});}
+// This hook is a direct reference to a production, not an anonymous callback.
+const closureRule=namedVar(sfFor(oldParser),"lexicalClosure").initializer.properties.find(p=>p.name?.getText()==="rule");
+if(closureRule?.initializer)staticRow(oldParser+"#lexicalClosure",".rule",closureRule,{originalProduction:referenced(closureRule.initializer)});
 // Type-only source commitments are verified against actual declarations but never counted as runtime-reachable.
 const typeAnchors=new Map();for(const sf of program.getSourceFiles())if(sf.fileName.endsWith(".ts")){
   function walk(n,context=""){if(ts.isInterfaceDeclaration(n)||ts.isTypeAliasDeclaration(n)||ts.isEnumDeclaration(n)){
