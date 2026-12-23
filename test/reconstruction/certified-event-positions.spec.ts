@@ -2,11 +2,11 @@ import {it,expect} from "vitest";
 import {EN_EVENT_POSITION_TERMS,TH_EVENT_POSITION_TERMS} from "../../src/locales/event-terms";
 import {parseSig,importCanonicalCourse,formatSig,toFhirR5Dosages,calculateTotalUnits,nextDueDoses} from "../../src";
 import {install,families} from "../../src/composition/registry";
-import {timedMeasuredMemberPort} from "../../src/composition/grammar/temporal/certified";
+import {measuredMemberPort} from "../../src/composition/grammar/action/certified";
 import {tokenize} from "../../src/parser";
 import {ParserState} from "../../src/parser-state";
-const chart=install(families,[timedMeasuredMemberPort]);
-function selected(s:string){const tokens=tokenize(s,{});return chart({state:new ParserState(s,tokens),tokens,limit:tokens.length,dateSpans:[]}).best(timedMeasuredMemberPort)?.value;}
+const chart=install(families,[measuredMemberPort]);
+function selected(s:string){const tokens=tokenize(s,{});return chart({state:new ParserState(s,tokens),tokens,limit:tokens.length,dateSpans:[]}).best(measuredMemberPort)?.value;}
 const env={orderedAt:"2027-01-04T00:00:00Z",from:"2027-01-04T00:00:00Z",timeZone:"UTC",durationValue:2,durationUnit:"d" as const,limit:4};
 for(const [lang,table] of [["en",EN_EVENT_POSITION_TERMS],["th",TH_EVENT_POSITION_TERMS]] as const)for(const [code,surface] of Object.entries(table)){
  it("round-trips actual original "+lang+" "+code+" event position "+surface+" across all four wire meanings",()=>{
