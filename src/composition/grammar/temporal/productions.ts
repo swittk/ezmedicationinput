@@ -20,18 +20,20 @@ const moreChoices=port<MarkedChoices>("time.choice.marked",t=>[...t.times.key,..
 /** Discharge a Time slot on the selected clinical constituent. An undosed care
  * instruction may retain its own timing; no rule here supplies a medication
  * or turns a negative instruction into an executable administration. */
-export function bindTime(m:CompositionMember,t:TimeValue):CompositionMember|undefined {
+type Side="before"|"after";
+export function bindTime(m:CompositionMember,t:TimeValue,side:Side):CompositionMember|undefined {
   const {head,valence}=m.synsem;
+  // Only the original Action still exposed on this side can own this Time.
+  // An interior dose surviving a grouped instruction is not a receiving port.
+  const owner=m.temporalBoundary?.[side];
+  if(!owner || owner.polarity || owner.modality) return;
+  const measured=m.administration?.owner===owner && m.administration.quantity===head.dose;
+  // Procedure Time can be carried on the member's schedule only when this
+  // single undosed procedure is its head; a compound keeps it on that Action.
   const actions=valence.instructionActions;
-  const owner=actions?.length===1 ? actions[0] : undefined;
-  const measured=!!head.dose && !head.dose.defaulted && head.dose.attachmentClass !== "procedure" &&
-    (!head.dose.actionBinding?.preparation || !!head.dose.actionBinding.administration) &&
-    !owner?.polarity && !owner?.modality && !valence.instructionWithholding?.length;
-  if (!owner && !measured) return;
-  if (t.schedule.attachmentClass==="procedure" && !owner ||
-      t.schedule.attachmentClass==="administration" && !measured) return;
-  if (owner && (owner.polarity || owner.modality || valence.instructionWithholding?.length)) return;
-  if (!measured && !owner) return;
+  const procedural=!m.administration && !head.dose && actions?.length===1 && actions[0]===owner;
+  if(!measured && !procedural || t.schedule.attachmentClass==="procedure" && !procedural ||
+     t.schedule.attachmentClass==="administration" && !measured) return;
   // Relative timing references belong to a selected predecessor, never the
   // preceding token or a nominal schedule nearby.
   let schedule:HpsgScheduleFeature=t.schedule;
@@ -50,10 +52,10 @@ export function bindTime(m:CompositionMember,t:TimeValue):CompositionMember|unde
     synsem:{...m.synsem,head:{...head,schedule:measured?schedule:{...schedule,attachmentClass:"procedure"}},
       valence:{...valence,temporal:{...temporal,constraints:[...(temporal?.constraints??[]),constraint]}}}};
 }
-function bindChoices(m:CompositionMember,c:ExclusiveTimes):CompositionProgram|undefined {
+function bindChoices(m:CompositionMember,c:ExclusiveTimes,side:Side):CompositionProgram|undefined {
   const first=c.markers[0],groupId="time-choice-"+first.sourceRange.start+"-"+first.sourceRange.end, members=[];
   for(let i=0;i<c.members.length;i++){
-    const time=c.members[i],selected=bindTime(m,time); if(!selected)return;
+    const time=c.members[i],selected=bindTime(m,time,side); if(!selected)return;
     members.push({...selected,choice:{groupId,branchId:"branch-"+(i+1),...(m.choice?{nested:m.choice}:{})}});
   }
   const links=c.markers.map((marker,i)=>({from:i,to:i+1,kind:"alternative" as const,sourceRange:marker.sourceRange}));
@@ -88,8 +90,8 @@ export const temporalRules=[
   binary({id:"time.continued-choice",left:moreChoices,right:termPort,out:choices,
     apply:({value:{times,marker}},r)=>times.members[0].slots===r.value.slots?
       {members:[...times.members,r.value],markers:[...times.markers,marker],key:[...times.key,...keyParts(marker.key),...r.value.origins]}:undefined}),
-  binary({id:"time.postposed",left:memberPort,right:timePort,out:memberPort,apply:(m,t)=>bindTime(m.value,t.value)}),
-  binary({id:"time.fronted",left:timePort,right:memberPort,out:memberPort,apply:(t,m)=>bindTime(m.value,t.value)}),
-  binary({id:"time.postposed-choice",left:memberPort,right:choices,out:closedProgramPort,apply:(m,t)=>bindChoices(m.value,t.value)}),
-  binary({id:"time.fronted-choice",left:choices,right:memberPort,out:closedProgramPort,apply:(t,m)=>bindChoices(m.value,t.value)})
+  binary({id:"time.postposed",left:memberPort,right:timePort,out:memberPort,apply:(m,t)=>bindTime(m.value,t.value,"after")}),
+  binary({id:"time.fronted",left:timePort,right:memberPort,out:memberPort,apply:(t,m)=>bindTime(m.value,t.value,"before")}),
+  binary({id:"time.postposed-choice",left:memberPort,right:choices,out:closedProgramPort,apply:(m,t)=>bindChoices(m.value,t.value,"after")}),
+  binary({id:"time.fronted-choice",left:choices,right:memberPort,out:closedProgramPort,apply:(t,m)=>bindChoices(m.value,t.value,"before")})
 ];

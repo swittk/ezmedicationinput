@@ -9,7 +9,7 @@ import { annotateLexTokens } from "../src/lexer/meaning";
 import { ParserState } from "../src/parser-state";
 import { clauseProjectionDependencies } from "../src/parser";
 import type { HpsgClauseContext } from "../src/hpsg/rule-context";
-import { EventTiming, FhirDayOfWeek } from "../src/types";
+import { AdviceForce, type AdviceFrame, EventTiming, FhirDayOfWeek } from "../src/types";
 
 const fixture=port<CompositionMember>("fixture.clinical",m=>m.key);
 const admission=unary({id:"fixture.original-clinical-member",input:fixture,out:memberPort,apply:m=>m.value});
@@ -22,8 +22,10 @@ function selected(s:string) {
     deps:clauseProjectionDependencies(state),project:false};
   // The deliberately fixed three-token measured host supplies the same
   // original dose object; it may not absorb or fabricate a Time daughter.
-  const member:CompositionMember={key:[tablet],sourceRange:{start:0,end:tokens[2].sourceEnd},
-    synsem:{head:{dose:tablet},valence:{},cont:{}}};
+  const range={start:0,end:tokens[2].sourceEnd};
+  const owner:AdviceFrame={force:AdviceForce.Instruction,predicate:{lemma:"take"},args:[],span:range,sourceText:s.slice(0,range.end)};
+  const member:CompositionMember={key:[owner,tablet],sourceRange:range,temporalBoundary:{before:owner,after:owner},
+    administration:{owner,quantity:tablet},synsem:{head:{dose:tablet},valence:{instructionActions:[owner]},cont:{}}};
   const p=g.parse(tokens.length,[lexeme(fixture,0,3,member,tablet),...temporalLexicalReceipts(ctx),...markerLexicalReceipts(ctx)]).best(programPort);
   expect(p).toBeDefined();
   for(const m of p!.value.members)expect(m.synsem.head.dose).toBe(tablet);
@@ -88,5 +90,28 @@ describe("registered phase predecessor",()=>{
       if(previous)expect(r.metrics.binaryAttempts).toBeLessThan(previous*3);
       previous=r.metrics.binaryAttempts;
     }
+  });
+});
+
+describe("temporal attachment consumes the original open exterior side",()=>{
+  it.each([". ","; "])("keeps the prohibited clock on its own amount regardless of order (%s)",sep=>{
+    for(const segments of [["Take 1 tablet at noon","Do not take 3 tablets at 08:00"],["Do not take 3 tablets at 08:00","Take 1 tablet at noon"]]){
+      const p=parseSig(segments.join(sep)+".");
+      for(const data of [p.meta.canonical.course,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)]){
+        const dosage=JSON.parse(JSON.stringify(data));
+        expect(calculateTotalUnits({...evaluation,dosage}).totalUnits).toBe(2);
+        for(const locale of ["en","th"] as const){
+          const label=formatSig(dosage,"long",{locale,realizationMode:"normalized"});
+          expect(label).toContain("08");
+          const fresh=parseSig(label,{locale});
+          expect(fresh.meta.leftoverText).toBeFalsy();
+          expect(calculateTotalUnits({...evaluation,dosage:fresh.fhirNext}).totalUnits).toBe(2);
+        }
+      }
+    }
+  });
+  it("retains a genuinely independent positive morning amount",()=>{
+    const p=parseSig("Take 1 tablet at noon. Take 3 tablets at 08:00.");
+    expect(calculateTotalUnits({...evaluation,dosage:p.fhirNext}).totalUnits).toBe(8);
   });
 });
