@@ -26,3 +26,12 @@ it("a real per-period maximum still applies; a standalone claim cannot become a 
   }
  }
 });
+it("retains authored Thai review-only wording alongside a normalized English medication without changing the selected locale",()=>{
+ for(const w of wires("กิน 1 เม็ด ทุก 6 ชั่วโมง ไม่เกิน 3-5 ครั้ง ต่อวัน","th")){
+  for(const l of ["en","th"])for(const c of wires(formatSig(w,"long",{locale:l,realizationMode:"normalized"}),l)){
+   const a=facts(c).find(r=>r.amounts?.length);expect(a?.amounts?.[0].quantity).toMatchObject({value:1,unit:"tab"});
+   expect(a?.limits?.[0]).toMatchObject({text:"ไม่เกิน 3-5 ครั้ง ต่อวัน",valueAsText:"count",scope:"period"});
+   expect(a?.schedule?.recurrence?.occurrenceCap).toBeUndefined();expect(calculateTotalUnits({...q,dosage:c}).totalUnits).toBe(12);
+  }
+ }
+});

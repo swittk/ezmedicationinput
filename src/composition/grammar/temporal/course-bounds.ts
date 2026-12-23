@@ -1,3 +1,4 @@
+import {measuredQuotient} from "../quantity-division/period-total";
 import {reviewOnlyLimits} from "./unresolved-limit";
 import {courseSpan,type DurationFacet,ordinaryCourseSpan} from "./treatment-cycle";
 import {boundedPort,deriveUnary,deriveBinary,oneOf,literal,fromLeft,fromRight,slot,lexRead,lexicalVocabulary,tokenText} from "../../bounded";
@@ -57,6 +58,8 @@ const range=oneOf("point","range");
 const q=boundedPort<{sort:Sort;precision:"point"|"range"},Quantity>("bound.selected-quantity",{sort:sorts,precision:range});
 export type SelectedBound={mode:Mode;sort:Sort;governor:Source;q:Quantity};
 const bound=boundedPort<{mode:Mode;sort:Sort;precision:"point"|"range"},SelectedBound>("bound.quantified",{mode:modes,sort:sorts,precision:range});
+export type BoundPeriod={n:number;unit:FhirPeriodUnit;source:Source};
+export const periodBound=boundedPort<{sort:Sort;precision:"point"|"range"},SelectedBound&{period:BoundPeriod}>("bound.selected-ceiling-period",{sort:sorts,precision:range});
 const denominator=boundedPort<Record<never,never>,{n:number;unit:FhirPeriodUnit;source:Source}>("bound.per-period",{});
 function through(a:Source,b:Source):Source{const range={start:a.range.start,end:b.range.end};
  return {...a,last:b.last,range,text:a.input.slice(range.start,range.end)};}
@@ -101,10 +104,17 @@ export function courseBoundFamily(out:Port<{readonly kind:TimingAtom},TimeValue>
    realize:(_f,m,u)=>({n:1,unit:u.value.unit,source:through(m.value,u.value.source)})}),
   deriveBinary({id:"bound.per-measure",left:perSource,right:duration,out:denominator,rightRequires:[is(slot(duration,"precision"),"point")],assign:{},selectedInputs:"both",
    realize:(_f,m,t)=>{const v=t.value.magnitude!;return {n:v.value,unit:v.unit,source:through(m.value,v.source)};}}),
-  ...reviewOnlyLimits(bound,denominator),
-  deriveBinary({id:"bound.maximum-per-period",left:bound,right:denominator,out,leftRequires:[is(slot(bound,"mode"),"upper"),is(slot(bound,"precision"),"point"),isOneOf(slot(bound,"sort"),"amount","visits")],
-   assign:{kind:literal("limit")},selectedInputs:"both",realize:(_f,b,p)=>{const {q:n,governor:h}=b.value,period=p.value.n,periodUnit=p.value.unit;
+  deriveBinary({id:"bound.number-with-period",left:bound,right:denominator,out:periodBound,leftRequires:[is(slot(bound,"mode"),"upper")],
+   assign:{sort:fromLeft("sort"),precision:fromLeft("precision")},selectedInputs:"both",realize:(_f,b,p)=>({...b.value,period:p.value})}),
+  ...(["visits","amount"] as const).map(sort=>deriveBinary({id:"bound.compact-unit-period/"+sort,left:header,right:measuredQuotient,out:periodBound,
+   leftRequires:[is(slot(header,"mode"),"upper")],rightRequires:[is(slot(measuredQuotient,"sort"),sort),...(sort==="visits"?[is(slot(measuredQuotient,"integral"),"yes")]:[])],
+   assign:{sort:literal(sort),precision:fromRight("precision")},selectedInputs:"both",realize:(_f,h,v)=>{const {n,u}=v.value;
+    return {mode:"upper" as const,sort,governor:h.value,q:{n:n.value??n.range!.low,high:n.range?.high,unit:u.unit.unit,source:through(n.source,u.source)},
+     period:{n:u.unit.period,unit:u.unit.periodUnit,source:u.source}};}})),
+  ...reviewOnlyLimits(bound,periodBound),
+  deriveUnary({id:"bound.maximum-per-period",input:periodBound,out,requires:[is(slot(periodBound,"precision"),"point")],
+   assign:{kind:literal("limit")},selectedInputs:"left",realize:(_f,b)=>{const {q:n,governor:h,period:p}=b.value,period=p.n,periodUnit=p.unit;
     const s=b.value.sort==="visits"?{occurrenceCap:{max:n.n,period,periodUnit}}:{maxDosePerPeriod:[{amount:n.n,unit:n.unit,period,periodUnit}]};
-    return receipt(h,n,s,{quantity:{value:n.n,unit:n.unit,comparator:"<="}},p.value.source);}})
+    return receipt(h,n,s,{quantity:{value:n.n,unit:n.unit,comparator:"<="}},p.source);}})
  ]};
 }
