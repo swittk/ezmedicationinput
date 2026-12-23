@@ -93,10 +93,10 @@ function projectedTimeHead(action: AdviceFrame, prior: AdviceFrame, events: Hpsg
 /** A closed Site belongs to one selected Action. Preserve every
  * Method and Route projection of that Action. An open target, competing
  * Site or unbound nominal still needs ordinary attachment. */
-export function selectedLocalSite(synsem: HpsgSynsem): AdviceFrame | undefined {
+export function selectedLocalSite(synsem: HpsgSynsem, allowProceduralLocus = false): AdviceFrame | undefined {
   const site = synsem.valence.site, owner = site?.actionOwner, range = site?.range;
   const actions = synsem.valence.instructionActions;
-  if (!owner || !range || !actions || site.administrationOwner || site.treatmentLocus ||
+  if (!owner || !range || !actions || site.administrationOwner || site.treatmentLocus && !(allowProceduralLocus && site.attachmentClass === "procedure") ||
       site.destination || site.coordination || site.lateralComplement || site.lateralComplementRequired ||
       site.restrictions || site.distributive || site.administrationTargetCount ||
       actions.indexOf(owner) < 0) return;

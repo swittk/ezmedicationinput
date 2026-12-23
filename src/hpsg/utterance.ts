@@ -1937,16 +1937,17 @@ function changedMember(
   return value;
 }
 /** Defaults discharge each selected clause's existing valence, never a second parse. */
-export function selectUtteranceDefaults(sign: HpsgSign, options?: ParseOptions): HpsgSign {
+export function selectUtteranceDefaults(sign: HpsgSign, context: HpsgClauseContext): HpsgSign {
   const value = sign.synsem.cont.utterance;
   if (!value || value.pending) return sign;
   let changed = false;
   const members = value.members.map(item => {
-    const original = memberSigns.get(item)!;
-    const selected = selectHpsgClauseDefaults(selectClauseDurationValence(original), options)!;
-    if (selected === original) return item;
+    const local = !item.choice && !item.allowance ? closeUndosedIndication(item, context, true) : item;
+    const original = memberSigns.get(local)!;
+    const selected = selectHpsgClauseDefaults(selectClauseDurationValence(original), context.options)!;
+    if (selected === original && local === item) return item;
     changed = true;
-    return changedMember(item, selected.synsem, selected);
+    return changedMember(local, selected.synsem, selected);
   });
   if (!changed) return sign;
   const synsem = { ...sign.synsem, cont: { ...sign.synsem.cont, utterance: { ...value, members } } };
@@ -14705,7 +14706,7 @@ function closeProcedureLocalTime(member: HpsgUtteranceMember, selected: HpsgSyns
 
 /** Keep the original isolated, non-medication procedure and its own
  * cadence and plain indication. Typed Time/Manner, not a medication row. */
-function closeUndosedIndication(member: HpsgUtteranceMember, context: HpsgClauseContext): HpsgUtteranceMember {
+function closeUndosedIndication(member: HpsgUtteranceMember, context: HpsgClauseContext, selected = false): HpsgUtteranceMember {
   const s = member.synsem, { instructionActions, prn, temporal } = s.valence;
   const action = instructionActions?.length === 1 ? instructionActions[0] : undefined;
   const definition = action && frameActionDefinition(action, context.options);
@@ -14713,7 +14714,7 @@ function closeUndosedIndication(member: HpsgUtteranceMember, context: HpsgClause
   const when = temporal?.recurrenceRanges?.length === 1 ? temporal.recurrenceRanges[0] : undefined;
   const schedule = s.head.schedule, span = prn?.sourceRange, source = context.deps.sourceText;
   if (!definition?.procedural || definition.definesDose || !action || !source || !need || !when || !schedule || !span ||
-      s.head.dose || s.head.method || s.head.route || !selectedLocalSite(s) || prn?.conditional || prn?.reasonText ||
+      s.head.dose || s.head.method || s.head.route || selectedLocalSite(s, selected) !== action || prn?.conditional || prn?.reasonText ||
       prn?.reasons?.length || prn?.lookupRequest || need.role !== AdviceArgumentRole.Manner ||
       need.span?.start !== span.start || need.span.end !== span.end ||
       schedule.sourceRanges?.length !== 1 || schedule.sourceRanges[0].start !== when.start ||
@@ -14722,8 +14723,16 @@ function closeUndosedIndication(member: HpsgUtteranceMember, context: HpsgClause
         !CADENCE.some(field => field === key))) return member;
   const time = selectedCadenceTimeArgument(s, when, action.args, source(when.start, when.end));
   const frame = selectLocalActionAdjuncts(action, [time, need], span.end, source, prn);
-  const selected = publishSelectedActionOccurrences(s, s.head.method, [frame]);
-  return closeProcedureLocalTime(member, selected, selected.valence.temporal, frame, time, when, schedule);
+  const final = publishSelectedActionOccurrences(s, s.head.method, [frame]);
+  return closeProcedureLocalTime(member, final, final.valence.temporal, frame, time, when, schedule);
+}
+
+/** An already selected single clause discharges the identical local
+ * course without requiring a second exterior utterance. */
+export function closeSelectedUndosedProcedure(sign: HpsgSign, context: HpsgClauseContext): HpsgSign {
+  if (!sign.synsem.valence.prn || !sign.synsem.head.schedule || sign.synsem.head.dose) return sign;
+  const prior = member(sign), selected = closeUndosedIndication(prior, context, true);
+  return selected === prior ? sign : memberSigns.get(selected)!;
 }
 
 /** Close the same registered procedural indication on an already
