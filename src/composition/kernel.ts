@@ -1,3 +1,4 @@
+import {readResult,type ResultNode,type SelectedInputs} from "./kernel/selected-result";
 import {proofOrder, Rank, RankInput, RankWork} from "./kernel/proof-order";
 import { compileRegions,genuineRegion,type Region,type RegionTest } from "./region";
 export {sourceRegion} from "./region";
@@ -97,7 +98,7 @@ interface Boundaries { readonly atStart?: true; readonly atEnd?: true;
    * but never straddle. The evidence must come from a registered lexical port. */
   readonly scopes?:readonly Port<any,any>[];
 }
-interface BaseRule<O,OR=O> extends Boundaries { readonly id: string; readonly out: Port<O,OR>; readonly weight?: number }
+interface BaseRule<O,OR=O> extends Boundaries { readonly selectedInputs?:SelectedInputs; readonly id: string; readonly out: Port<O,OR>; readonly weight?: number }
 export interface Unary<I,O,IR=I,OR=O> extends BaseRule<O,OR> {
   readonly input: Port<I,IR>; readonly requires?: readonly Requirement<I>[]; readonly apply: (i: Operand<I>) => O | undefined;
   readonly realize?: (facet:O,input:Selected<IR>)=>OR;
@@ -134,10 +135,10 @@ export type RegisteredRule = Rule;
 export interface Grammar { readonly lexicalPorts: readonly Port<Any>[]; readonly phraseRules: readonly Rule[] }
 export interface Metrics extends RankWork {
   spans: number; states: number; predictions:number; lexicalOffers: number; unaryAttempts: number; binaryAttempts: number;
-  accepted: number; packed: number; indexedLookups: number; indexedPostings: number; maxCellWidth: number;
+  realizationCalls:number; accepted: number; packed: number; indexedLookups: number; indexedPostings: number; maxCellWidth: number;
 }
 
-interface State { fact: Constituent<Any>; selected:Selected<Any>; input: Operand<Any>; meaning: string; tie: Rank; reads?:Map<Field<Any>,KeyPart> }
+interface State { fact: Constituent<Any>; selected:Selected<Any>; result:ResultNode<Any>; input: Operand<Any>; meaning: string; tie: Rank; reads?:Map<Field<Any>,KeyPart> }
 type Cell = Map<P,Map<string,State>>;
 function append<K,V>(map: Map<K,V[]>, key: K, value: V) {
   const bucket=map.get(key); if(bucket)bucket.push(value); else map.set(key,[value]);
@@ -207,7 +208,7 @@ export function compileGrammar(grammar: Grammar) {
   if(order.length!==ports.size)throw TypeError("Cyclic equal-width composition rules");
   return { parse(tokenCount:number, entries:readonly Lexeme<Any>[], roots?:readonly P[],sourceTokens?:readonly unknown[],sourceContext?:object,sourceContextsByIssuer?:ReadonlyMap<object,object>) {
     const metrics: Metrics = {spans:0,states:0,predictions:0,lexicalOffers:0,unaryAttempts:0,binaryAttempts:0,accepted:0,
-      packed:0,indexedLookups:0,indexedPostings:0,maxCellWidth:0,rankNodes:0,rankComparisons:0,rankTreeSteps:0};
+      realizationCalls:0,packed:0,indexedLookups:0,indexedPostings:0,maxCellWidth:0,rankNodes:0,rankComparisons:0,rankTreeSteps:0};
     // The unscoped query exposes all legal cells; requesting root ports
     // demands only their reachable deductions. Both use this identical
     // chart, ranking and proof construction. Prediction is an overestimate:
@@ -249,7 +250,11 @@ export function compileGrammar(grammar: Grammar) {
     }
     const {compare,intern}=proofOrder(metrics);
     const projectOrigin=sourceAtoms();
-    function offer<T>(p:Port<T>, start:number,end:number,value:T,score:number,proof:Proof,order:RankInput,realize?:(v:T)=>Any){
+    function child(s:State,side:"left"|"right",select:SelectedInputs|undefined):Selected<Any> {
+      if(select===undefined||select==="both"||select===side)return s.selected;
+      const {start,end,port}=s.selected;return {start,end,port,get value():never{throw TypeError("Undeclared selected-result daughter: "+side);}};
+    }
+    function offer<T>(p:Port<T>, start:number,end:number,value:T,score:number,proof:Proof,order:RankInput,realize?:(v:T)=>Any,left?:State,right?:State,select?:SelectedInputs){
       const endCells=charts[end]??=new Map();let cell=endCells.get(start);
       if(!cell){endCells.set(start,cell=new Map());(spans[end]??=new Order()).push(-start);metrics.spans++;}
       let states=cell.get(p);if(!states)cell.set(p,states=new Map());
@@ -274,16 +279,16 @@ export function compileGrammar(grammar: Grammar) {
       const tie=intern({preference:order.preference??p.preference?.(value),local:part(stable(proposal))+
         part(stable([value as KeyPart]))+order.local,left:order.left,right:order.right});
       const facet=value;
-      let realized:Any,done=false;
-      const arm:Support<Any>={score,proof,get value(){if(!realize)return facet;
-        if(!done){realized=realize(facet);done=true;}return realized;}};
+      const result:ResultNode<Any>=realize?{done:false,value:undefined,run:()=>{metrics.realizationCalls++;return realize(facet);},
+        left:select==="right"||select==="none"?undefined:left?.result,right:select==="left"||select==="none"?undefined:right?.result}:{done:true,value:facet};
+      const arm:Support<Any>={score,proof,get value(){return readResult(result);}};
       const supports=old?.fact.supports as Support<Any>[]|undefined??[];
       supports.push(arm);
       if(old){metrics.packed++;if(old.fact.score>score||old.fact.score===score&&compare(old.tie,tie)<=0)return old;}
       else metrics.states++;
       const input={port:p,start,end,value};
       const selected={port:p,start,end,get value(){return arm.value;}};
-      const state={input,selected,fact:{port:p,start,end,get value(){return arm.value;},score,proof,supports},meaning,tie};
+      const state={input,selected,result,fact:{port:p,start,end,get value(){return arm.value;},score,proof,supports},meaning,tie};
       states.set(meaning,state);
       if(states.size>metrics.maxCellWidth)metrics.maxCellWidth=states.size;return state;
     }
@@ -365,13 +370,13 @@ export function compileGrammar(grammar: Grammar) {
                   if(b.input.start>start||b.input.end<end||r.at==="exact"&&b.input.end!==end)continue;
                   metrics.unaryAttempts++;const value=r.apply(a.input,b.input);if(value===undefined)continue;metrics.accepted++;
                   offer(r.out,start,end,value,a.fact.score+(r.weight??0),{kind:"binary",rule:r.id,left:a.fact,right:b.fact},
-                    {local:"3"+id(r.id),left:a.tie,right:b.tie},r.realize?facet=>r.realize!(facet,a.selected,b.selected):undefined);
+                    {local:"3"+id(r.id),left:a.tie,right:b.tie},r.realize?facet=>r.realize!(facet,child(a,"left",r.selectedInputs),child(b,"right",r.selectedInputs)):undefined,a,b,r.selectedInputs);
                 }
                 if(!cell.has(r.out))continue;
               }else{
                 metrics.unaryAttempts++;const value=r.apply(a.input);if(value===undefined)continue;metrics.accepted++;
                 offer(r.out,start,end,value,a.fact.score+(r.weight??0),{kind:"unary",rule:r.id,input:a.fact},
-                  {local:"1"+id(r.id),left:a.tie},r.realize ? facet=>r.realize!(facet,a.selected):undefined);
+                  {local:"1"+id(r.id),left:a.tie},r.realize ? facet=>r.realize!(facet,child(a,"left",r.selectedInputs)):undefined,a,undefined,r.selectedInputs);
               }
               if(unaryBy.has(r.out)&&!seen.has(r.out)){todo.push(rank.get(r.out)!);seen.add(r.out);}
             }
@@ -386,7 +391,7 @@ export function compileGrammar(grammar: Grammar) {
                 const value=r.apply(left.input,right.input);if(value===undefined)continue;metrics.accepted++;
                 offer(r.out,left.fact.start,end,value,left.fact.score+right.fact.score+(r.weight??0),
                   {kind:"binary",rule:r.id,left:left.fact,right:right.fact},
-                  {local:"2"+id(r.id)+start+":",left:left.tie,right:right.tie},r.realize ? facet=>r.realize!(facet,left.selected,right.selected):undefined);
+                  {local:"2"+id(r.id)+start+":",left:left.tie,right:right.tie},r.realize ? facet=>r.realize!(facet,child(left,"left",r.selectedInputs),child(right,"right",r.selectedInputs)):undefined,left,right,r.selectedInputs);
               }
             }
           }

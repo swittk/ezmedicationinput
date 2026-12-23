@@ -35,10 +35,10 @@ export const scopeAttachmentRules=(consequentPort:Port<{},object>)=>[
  // an overt consequent introducer. These transports have no clinical say.
  deriveUnary({id:"directive-scope.bare-guard",input:guardPort,out:lead,requires:[known],
    assign:{overt:literal(false)},realize:(_f,g)=>g.value}),
- deriveBinary({id:"directive-scope.predicate-comma",left:guardPort,right:punctuationPort,out:lead,
+ deriveBinary({id:"directive-scope.predicate-comma",selectedInputs:"left",left:guardPort,right:punctuationPort,out:lead,
    leftRequires:[known],rightRequires:[is(slot(punctuationPort,"kind"),"comma")],
    assign:{overt:literal(false)},realize:(_f,g)=>g.value}),
- deriveBinary({id:"directive-scope.overt-consequent",left:lead,right:consequentPort,out:lead,
+ deriveBinary({id:"directive-scope.overt-consequent",selectedInputs:"left",left:lead,right:consequentPort,out:lead,
    leftRequires:[is(slot(lead,"overt"),false)],assign:{overt:literal(true)},realize:(_f,g)=>g.value}),
  deriveBinary({id:"directive-scope.fronted",left:lead,right:subject,out:qualified,
    assign:{role:fromRight("role")},realize:(f,g,m)=>realizeScope(m.value,g.value,f.role)}),

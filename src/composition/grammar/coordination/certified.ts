@@ -44,7 +44,7 @@ export const certifiedCoordinationGrammar:GrammarFamily={
   deriveUnary({id:"coordinate.measured-operand",input:positiveMeasuredTerm,out:operand,assign:{},realize:(_f,m)=>base(m.value)}),
   deriveUnary({id:"coordinate.closed-operand",input:joined,out:operand,fromRegion:region.exact,requires:[is(slot(joined,"needsChoice"),false)],assign:{},realize:(_f,g)=>({expr:{sealed:g.value.expr}})}),
   deriveUnary({id:"coordinate.start",input:operand,out:opened,...scope,assign:{needsChoice:literal(false)},realize:(_f,p)=>p.value}),
-  deriveBinary({id:"coordinate.stated-choice",left:heading,right:operand,out:opened,...scope,assign:{needsChoice:literal(true)},realize:(_f,_h,p)=>p.value}),
+  deriveBinary({id:"coordinate.stated-choice",left:heading,right:operand,out:opened,...scope,assign:{needsChoice:literal(true)},selectedInputs:"right",realize:(_f,_h,p)=>p.value}),
   deriveUnary({id:"coordinate.extend",input:joined,out:opened,...scope,assign:{needsChoice:fromLeft("needsChoice")},realize:transport}),
   deriveBinary({id:"coordinate.and",left:opened,right:connectivePort,out:marked,...ongoing,rightRequires:[is(slot(connectivePort,"kind"),"and")],
    assign:{needsChoice:fromLeft("needsChoice")},realize:(_f,l,r)=>({local:l.value,operator:r.value})}),

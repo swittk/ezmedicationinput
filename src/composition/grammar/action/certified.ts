@@ -34,7 +34,7 @@ function family(heads:ReturnType<typeof actionHeadVocabulary>):GrammarFamily{ret
     // The numeral's own span is not expanded to the marker. Grammar incidence
     // already requires true adjacency and prohibits a second per-dose marker.
     deriveBinary({id:"quantity.per-dose",left:lexicalPerDose,right:bareMeasure,out:quantifiedNominal,
-      assign:{quantity:fromRight("quantity"),basis:literal("ordinary")},realize:(_f,_marker,n)=>n.value}),
+      assign:{quantity:fromRight("quantity"),basis:literal("ordinary")},selectedInputs:"right",realize:(_f,_marker,n)=>n.value}),
     deriveUnary({id:"action.open-valence",input:lexicalMeasuredHead,out:actionSlots,
       assign:{...forwardHead(),selectedAmount:literal(false),explicitRoute:literal(false),basis:literal("none")},realize:(_f,h)=>initialAction(h.value)}),
     deriveBinary({id:"action.discharge-measured-quantity",left:actionSlots,right:quantifiedNominal,out:actionSlots,

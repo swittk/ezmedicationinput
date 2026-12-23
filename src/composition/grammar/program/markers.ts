@@ -32,6 +32,6 @@ export const connectiveGrammar:GrammarFamily={
   deriveUnary({id:"connective.bare",input:original,out:connectivePort,assign:{kind:fromLeft("kind")},realize:(_f,c)=>c.value}),
   deriveBinary({id:"connective.punctuated",left:punctuationPort,right:original,out:connectivePort,
    leftRequires:[isOneOf(slot(punctuationPort,"kind"),"semicolon","comma")],assign:{kind:fromRight("kind")},
-   realize:(_f,_p,c)=>c.value})
+   selectedInputs:"right",realize:(_f,_p,c)=>c.value})
  ]
 };

@@ -13,7 +13,7 @@ function verify(n:number,reverse=false,prefer=true){
  deriveBinary({id:"next",left:sequence,right:unit,out:sequence,atStart:true,assign:{o:fromLeft("o")},realize:(_f,a,b)=>a.value+b.value}),
  deriveUnary({id:"closed",input:sequence,out,assign:{},realize:(_f,a)=>a.value})]});
  const tokens=Array.from({length:n},(_,i)=>({index:i,sourceStart:i,sourceEnd:i+1,lower:i?"x":"h",original:i?"x":"h"})),c={tokens,limit:n,state:{input:"h"+"x".repeat(n-1)},dateSpans:[]};
- const facts=originalReceipts([head,unit],c as any),chart=g.parse(n,reverse?[...facts].reverse():facts,[out],tokens,c);const best=chart.best(out)!;return {m:chart.metrics,supports:best.supports.length,value:best.value};
+ const facts=originalReceipts([head,unit],c as any),chart=g.parse(n,reverse?[...facts].reverse():facts,[out],tokens,c);const best=chart.best(out)!;expect(chart.metrics.realizationCalls).toBe(0);return {m:chart.metrics,supports:best.supports.length,value:best.value};
 }
 it("keeps both original readings and the same preferred complete meaning without scanning ranked proof histories",()=>{
  for(const n of [8,16,32,64,128,256])for(const reverse of [false,true]){
@@ -42,4 +42,10 @@ it("matches recursive lexical order after rotations on distinct mixed left/right
   for(let i=0;i<items.length;i++)for(let j=i%13;j<items.length;j+=13)
    expect(Math.sign(o.compare(items[i],items[j]))).toBe(Math.sign(reference(items[i],items[j])));
  }
+});
+
+it("only materializes the winning proof once, without the host call stack even at depth 4096",()=>{
+ const {m,supports,value}=verify(4096);expect(value).toBe(4096);expect(supports).toBe(2);
+ // 4096 original lexical readings, one open, 4095 extensions, one close.
+ expect(m.realizationCalls).toBe(8193);
 });

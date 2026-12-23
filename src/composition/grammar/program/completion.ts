@@ -42,6 +42,6 @@ export const completionGrammar:GrammarFamily={
       realize:(_f,p,g)=>{const {previous,marker}=p.value;return appendGroup(previous,g.value,{kind:"independent",implicit:true,
         sourceRange:{start:marker.sourceStart,end:marker.sourceEnd}},[marker]);}}),
     deriveUnary({id:"program.complete",input:body,out:completedUtterance,assign:{},realize:(_f,p)=>p.value}),
-    deriveBinary({id:"program.final-punctuation",left:body,right:hardBoundaryPort,out:completedUtterance,rightRequires:[is(slot(hardBoundaryPort,"kind"),"sentence")],assign:{},realize:(_f,p)=>p.value})
+    deriveBinary({id:"program.final-punctuation",left:body,right:hardBoundaryPort,out:completedUtterance,rightRequires:[is(slot(hardBoundaryPort,"kind"),"sentence")],assign:{},selectedInputs:"left",realize:(_f,p)=>p.value})
   ]
 };
