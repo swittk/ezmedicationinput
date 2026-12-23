@@ -12565,6 +12565,8 @@ function procedureMemberFields(synsem: Pick<HpsgSynsem, "head" | "valence">): nu
     if (method.applicationVerb) fields |= ProcedureMemberField.Application;
     if (method.procedureHead) fields |= ProcedureMemberField.Procedure;
   }
+  if (!method && valence.instructionCoordinations?.length && selectedLocalSite(synsem))
+    fields |= ProcedureMemberField.Procedure;
   if (site) {
     fields |= ProcedureMemberField.Site;
     if (site.actionOwner) fields |= ProcedureMemberField.SiteOwner;
@@ -12920,9 +12922,9 @@ function selectedMeasuredProcedure(
   if ((!sequence && !independent && (link.kind !== "coordination" || link.implicit && !comma || left.phase !== right.phase)) ||
       left.choice || right.choice || left.allowance || right.allowance || !dose || dose.defaulted ||
       dose.attachmentClass === "procedure" || (!binding || !a.head.method) && !unheaded ||
-      !method?.procedureHead || method.doseReference || b.head.dose || !site?.actionOwner) return undefined;
+      (method ? !method.procedureHead || method.doseReference : !independent || !b.valence.instructionCoordinations?.length) || b.head.dose || !site?.actionOwner) return undefined;
   const owner = binding && (binding.administration ?? binding.frame);
-  const action = selectedMethodAction(localIndex.actions, method);
+  const action = method ? selectedMethodAction(localIndex.actions, method) : selectedLocalSite(b);
   // A cadence-only successor inherits the selected Amount and Method, not
   // a new occurrence of the Action. Its actual predecessor can witness that
   // binding without borrowing the predecessor's timing or instruction rows.
@@ -12986,14 +12988,14 @@ function selectedMeasuredProcedure(
     // A treatment locus can license a separate administration. Only the
     // procedure's own Site is evidence for this local Activity reading.
     if (site.treatmentLocus || site.administrationOwner || site.actionOwner !== action ||
-        site.attachmentClass !== "procedure" || method.headClass !== "procedure" ||
+        site.attachmentClass !== "procedure" || method?.headClass !== "procedure" ||
         !b.head.schedule || event?.representation !== "instruction" || event.administration ||
         event.arguments?.[0]?.role !== AdviceArgumentRole.Activity || !nestedProcedureTiming(b, action) ||
         temporal && Object.keys(temporal).some(key => temporal[key as keyof typeof temporal] !== undefined))
       return undefined;
     localEvent = event;
   }
-  const scoped = scopedProcedureMember(procedure, transfer ? {
+  const scoped = !method ? procedure : scopedProcedureMember(procedure, transfer ? {
     ...b, valence: { ...b.valence, site: undefined }
   } : localCourse ?? b, true, true);
   const sequenceEndpoint = fronted ? localActions[localActions.length - 1] : action;
