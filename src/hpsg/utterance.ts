@@ -26403,6 +26403,19 @@ function awaitingMeasureOwner(input: HpsgActiveConstraint): boolean {
       scalar.administrationMeasure === "unheaded-amount");
 }
 
+/** The original pair already closed both polarities and has no Dose,
+ * Time, Site or condition to offer an exterior medication. */
+function signedSequenceReceiving(source: ScalarUnificationConstraint): UtteranceConstraint {
+  const frontedPendingRight = UtteranceRole.BeforeImplicitCoordination | UtteranceRole.BeforeIndependent;
+  return { key: "foreign-signed-sequence:" + source.key, members: 1, rankMode: 12,
+    actionCount: source.members, ownCore: source.owned, ownFull: source.owned,
+    featureBound: source.features, hasExternalRange: false,
+    nativeConstraints: { administration: false, juxtaposition: false, terminalBody: true, adjunct: true,
+      terminal: false, acceptsMarker: 0, frontedPendingRight: 0 },
+    nativeRoles: { left: UtteranceRole.BeforePhrase | UtteranceRole.Terminal,
+      right: UtteranceRole.AfterPhrase | UtteranceRole.Following } };
+}
+
 function projectIndependentActions(context: HpsgClauseContext, input: HpsgActiveConstraint, start: number): UtteranceConstraint | null {
   const scalar = input as ScalarUnificationConstraint | GuardedScalarConstraint;
   if (scalar.kind === "scalar-unification" && scalar.lateralSite) {
@@ -26418,6 +26431,7 @@ function projectIndependentActions(context: HpsgClauseContext, input: HpsgActive
   if (scalar.kind === "scalar-unification" && scalar.leadingSwish)
     return measuredAdministrationObservation(scalar, "foreign-procedure-administration:");
   if (scalar.kind === "scalar-unification" && scalar.scheduledWithAdvice) return timedAdviceReceiving(scalar);
+  if (scalar.kind === "scalar-unification" && scalar.signedSequence) return signedSequenceReceiving(scalar);
   if ((scalar.kind === "scalar-unification" || scalar.kind === "guarded-scalar") && (scalar.repeatSlots || scalar.elapsedClosed)) {
     const administration = !!(scalar.traits & SIGN_TRAIT_BITS.dose);
     const juxtaposition = selectedSuccessorTime(scalar);
@@ -29209,6 +29223,7 @@ function projectScalarReceiving(context: HpsgClauseContext, source: ScalarUnific
     nativeRoles: { left: UtteranceRole.BeforeIndependent, right: UtteranceRole.ImplicitIndependent } };
   if (source.repeatSlots || source.elapsedClosed) return projectIndependentActions(context, source, start);
   if (source.kind === "scalar-unification" && source.scheduledWithAdvice) return timedAdviceReceiving(source);
+  if (source.kind === "scalar-unification" && source.signedSequence) return signedSequenceReceiving(source);
   if ((source.precedingProcedure || timedFollowUp(source) || source.sequencedDirective === "trailing") && source.type === "head-marker-phrase")
     return { key: "foreign-marked-procedure-administration:" + source.key, members: 1, rankMode: 12,
       actionCount: source.members, featureBound: source.features, ownCore: source.owned, ownFull: source.owned,

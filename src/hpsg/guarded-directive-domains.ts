@@ -1869,6 +1869,9 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   /** The selected Time and independent advice retain their original
    * host role; local Actions do not themselves create another Amount. */
   readonly scheduledWithAdvice?: "administration" | "modifier";
+  /** A closed prohibition followed by its own affirmative Action. Both
+   * polarities stay on the original daughters; neither owns a medication. */
+  readonly signedSequence?: true;
   readonly localSiteGovernor?: { readonly relation: AdviceRelation; readonly system?: string; readonly code: string };
   readonly siteBoundary?: ProcedureSequenceBoundary;
   readonly procedureSequence?: ProcedureSequenceConstraint;
@@ -6837,6 +6840,9 @@ function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentA
   if (markerFirst || markerLast) {
     const guarded = markerFirst === "disjunction" && guardedMeasuredAlternative(b) ? b : undefined;
     const source = guarded ?? (markerFirst ? second : first);
+    // The ordered pair already owns its boundary. A further marker joins
+    // the adjacent member, not both polarities as one directive.
+    if (source?.kind === "scalar-unification" && source.signedSequence) return;
     if (!source || source.directiveCoordination && source.directiveCoordination !== "ancillary" &&
         source.directiveCoordination !== "coordinated" ||
         !guarded && !signedConjunct(source) && source.directiveCoordination !== "ancillary" &&
@@ -8871,6 +8877,9 @@ export function composeScopePredicateConstraint(
   if (predicate.periodConsequent && (!leftPredicate || !(target.traits & SIGN_TRAIT_BITS.dose) ||
       target.preparationBinding || target.directiveScope || target.signedNegative ||
       target.pendingStart !== undefined || target.pendingEnd !== undefined)) return;
+  // A guard selects its adjacent member. The closed ordered pair has two
+  // polarities, so neither edge gives the predicate scope over both.
+  if (target.kind === "scalar-unification" && target.signedSequence) return;
   const roles = scalarScopeReceivingRoles(target);
   const postposedProcedure = !leftPredicate && target.kind === "scalar-unification" && target.postposedLocalProcedureScopeTarget;
   const nestedDirective = leftPredicate && nestedWithholdingTarget(target);
@@ -9041,6 +9050,11 @@ function retainIndependentAdvice(value: ScalarUnificationConstraint, advice: boo
   if (!advice || value.independentAdvice) return value;
   const key = value.key + "|independent-advice";
   return { ...value, independentAdvice: true, key, countFreeKey: key };
+}
+
+function signedSequence(value: ScalarUnificationConstraint): ScalarUnificationConstraint {
+  const key = value.key + "|signed-sequence";
+  return { ...value, signedSequence: true, key, countFreeKey: key };
 }
 
 /** A daughter refining a local procedure without adding an Action retains
@@ -9371,6 +9385,31 @@ export function procedureSequenceHead(value: IndependentActionInput): value is S
     value.pendingStart === undefined && value.pendingEnd === undefined && value.pendingProcedureAdjunctEnd === undefined &&
     !value.directiveScope && !(value.traits & (SIGN_TRAIT_BITS.marked | SIGN_TRAIT_BITS.dose)) &&
     (independentAdviceOperand(value) || independentScopeOperand(value));
+}
+
+/** A closed prohibition is complete on its own target. An authored
+ * boundary can introduce the next affirmative Action, but the signed
+ * scope stays on this daughter and never reaches that successor. */
+function closedSignedSequencePeer(value: IndependentActionInput | undefined): value is ScalarUnificationConstraint | GuardedScalarConstraint {
+  // A guard already closed on the prohibition stays with that daughter.
+  // A preceding ordered pair takes the next command as its last member.
+  if (value?.kind === "scalar-unification" && value.signedSequence) return true;
+  return (value?.kind === "scalar-unification" && signedConjunct(value) ||
+      value?.kind === "guarded-scalar" && (value.directiveScope === "fronted" || value.directiveScope === "postposed") &&
+        value.pendingEnd === undefined) && !!value.signedNegative &&
+    value.members > 0 && !value.schedule && !value.prn && !value.cycle && !value.preparationBinding &&
+    value.pendingStart === undefined && value.pendingProcedureAdjunctEnd === undefined &&
+    !value.measuredProhibition && !value.positionedWithholdTarget && !value.unboundWithholdTarget &&
+    !value.signedAlternative && !value.pendingActionOperator &&
+    !(value.traits & (SIGN_TRAIT_BITS.marked | SIGN_TRAIT_BITS.dose));
+}
+
+/** The successor retains its own explicit or sentence-level boundary. */
+function markedSequenceSuccessor(value: ProcedureSequenceInputConstraint | undefined): value is ProcedureSequenceConstraint {
+  return value?.kind === "procedure-sequence" && value.markerSide === "leading" &&
+    value.method.kind === "absent-method" && !value.events && !value.rows &&
+    value.marker?.relation === AdviceRelation.Then && !value.marker.coordinates &&
+    value.marker.sourceEnd <= value.sourceStart;
 }
 
 function localDurationCadenceOwner(value: IndependentActionInput | undefined): ProcedureSequenceConstraint | undefined {
@@ -11857,7 +11896,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const eventDelimiter = state.kind === "scalar-unification" && state.frontedDoseDelimiter && !state.members &&
           !state.directiveScope && !(state.traits & SIGN_TRAIT_BITS.marked);
         const appointment = state.sequencedDirective === "trailing" ? MeasuredSuccessor : timedFollowUp(state) ? MeasuredSuccessor |
-          (state.traits & SIGN_TRAIT_BITS.marked ? 0 : SequenceMarker) : procedureSequenceHead(state) ? SequenceMarker : 0;
+          (state.traits & SIGN_TRAIT_BITS.marked ? 0 : SequenceMarker) : procedureSequenceHead(state) ? SequenceMarker :
+          closedSignedSequencePeer(state) ? UnprovedLeftSequence : 0;
         // A marked independent Action admits a scalar host on its left;
         // a measured host already advertises ordinary scalar unification.
         const markedAdvice = state.directiveCoordination === "marked-ancillary" && (state.independentAdvice || state.followUp);
@@ -12690,6 +12730,15 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             measured.clause, proceduralPeer.members + measured.members, proceduralPeer.owned + measured.owned, true, end - start, false);
           return first ? retainProceduralAdministration(result) : result;
         }
+      }
+      // An earlier member already takes each following sentence separately.
+      // Only a source-initial prohibition has no such host for its successor.
+      if (!start && closedSignedSequencePeer(a) && markedSequenceSuccessor(rightSequence)) {
+        const schema = selectSchema(a.traits, rightSequence.traits, undefined, undefined, false);
+        if (schema?.construction.operation !== "unify" || schema.construction.kind !== "procedure-sequence") return;
+        const ordered = scalarConstraint(schema, a.traits, false, false, false, false, a.clause,
+          a.members + rightSequence.members, a.owned + rightSequence.owned, false, end - start, false);
+        return signedSequence(retainIndependentAdvice(withDirectiveCoordination(ordered, "coordinated"), true));
       }
       if (leftSequence && rightSequence) {
         const sequence = composeProcedureSequenceConstraint(context, leftSequence, rightSequence, packed);
