@@ -35,4 +35,22 @@ describe("'hold for <finding>' states when to withhold", () => {
   ])("keeps a duration as a duration in %s", sig => {
     expect(parsed(sig).result.meta.canonical.clauses[0].clinicalAdjuncts?.condition).toBeUndefined();
   });
+
+  it("keeps a typed alternative between two findings", () => {
+    expect(parsed("1 tab daily. Hold for SBP < 100 or HR < 60").result.meta.canonical.clauses[0]
+      .clinicalAdjuncts?.condition).toMatchObject({ kind: "not", condition: { kind: "any" } });
+  });
+
+  it("treats repeated separated holds as 'hold if' does", () => {
+    const [byFor, byIf] = ["for", "if"].map(marker =>
+      parsed("1 tab daily. Hold " + marker + " SBP < 100. Hold " + marker + " HR < 60."));
+    expect(byFor.doses).toEqual([1]);
+    expect(byFor.result.meta.canonical.clauses[0].clinicalAdjuncts?.condition)
+      .toEqual(byIf.result.meta.canonical.clauses[0].clinicalAdjuncts?.condition);
+  });
+
+  it("does not turn an unregistered complement into a condition", () => {
+    expect(parsed("1 tab daily. Hold for surgery").result.meta.canonical.clauses[0]
+      .clinicalAdjuncts?.condition).toBeUndefined();
+  });
 });

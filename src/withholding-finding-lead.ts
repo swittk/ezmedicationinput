@@ -1,5 +1,6 @@
 import { getMedicationInstructionAction, resolveMedicationInstructionActionCandidate } from "./instruction-action-terminology";
-import { medicationConditionAtomLexeme, medicationConditionLexicalFeatures } from "./medication-condition";
+import { conditionSourceLexemes, medicationConditionAtomLexeme, medicationConditionLexicalFeatures,
+  medicationGuardClauseBoundary } from "./medication-condition";
 import { resolveSymptomDefinition } from "./symptom-terminology";
 
 /** A registered withholding Action can receive "for <finding>" as its
@@ -10,9 +11,12 @@ export function withholdingFindingLead(verb: string, complement: string, locale?
   const action = resolveMedicationInstructionActionCandidate(verb);
   if (action?.semanticClass !== "withhold-administration" &&
       (!action || action !== getMedicationInstructionAction("hold"))) return false;
-  const atom = complement.split(/[,;!?\n]|\.(?!\d)|\s(?:and|or)\s/iu)[0].trim();
-  if (!atom) return false;
-  const expression = medicationConditionAtomLexeme(atom, medicationConditionLexicalFeatures(locale)).expression;
+  // The locale provider owns the clause boundary and Boolean atom extents.
+  const lexicon = medicationConditionLexicalFeatures(locale);
+  const first = conditionSourceLexemes(complement, 0, medicationGuardClauseBoundary(complement), lexicon)[0];
+  if (!first || first.operator) return false;
+  const atom = complement.slice(first.start, first.end);
+  const expression = medicationConditionAtomLexeme(atom, lexicon).expression;
   return expression?.kind === "predicate" && expression.value.kind === "measurement" ||
     !!resolveSymptomDefinition(atom);
 }
