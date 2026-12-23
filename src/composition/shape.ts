@@ -1,10 +1,12 @@
 /** Structural declarations have no clinical dependencies. A finite domain is
  * its actual table, not a claimed width. Only issued source atoms can occupy
  * an open axis; their original payload is never placed in the active chart. */
+import { isVocabulary,type Vocabulary } from "./vocabulary";
+export type LexicalExtent="unit"|"span"|Vocabulary;
 export type Literal = string|number|boolean|null;
 export type Domain={readonly kind:"finite";readonly values:readonly Literal[]}|{readonly kind:"origin"|"token"}|{readonly kind:"scalar";readonly type:"number"|"string"};
 export type Layout=Readonly<Record<string,Domain>>;
-export interface Shape { readonly layout:Layout;readonly lexical?:"unit"|"span" }
+export interface Shape { readonly layout:Layout;readonly lexical?:LexicalExtent }
 export const shapes=new WeakMap<object,Shape>();
 const domains=new WeakSet<object>();
 export function oneOf(...values:Literal[]):Domain {
@@ -17,7 +19,8 @@ export function original():Domain {const d=Object.freeze({kind:"origin" as const
  * feature; all original provider proofs remain packed, never silently lost. */
 export function tokenOccurrence():Domain {const d=Object.freeze({kind:"token" as const});domains.add(d);return d;}
 export function observedScalar(type:"number"|"string"):Domain {const d=Object.freeze({kind:"scalar" as const,type});domains.add(d);return d;}
-export function setShape(port:object,layout:Layout,lexical?:"unit"|"span"){
+export function setShape(port:object,layout:Layout,lexical?:LexicalExtent){
+  if(lexical!==undefined&&lexical!=="unit"&&lexical!=="span"&&!isVocabulary(lexical))throw TypeError("Unlicensed lexical table");
   if(Object.keys(layout).some(k=>!domains.has(layout[k])))throw TypeError("Unregistered active axis domain");
   shapes.set(port,{layout:Object.freeze({...layout}),lexical});
 }

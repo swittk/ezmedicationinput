@@ -3,16 +3,18 @@
  * exist in deferred results, never as hidden fields of active operands. */
 import { binary, unary, field, factoredPort, compileGrammar, type Port, type Grammar, type RegisteredRule,
   type Unary, type Binary, type Field, type KeyPart, type Lexeme } from "./kernel";
-import { oneOf,original,tokenOccurrence,observedScalar,shapes,setShape,type Layout,type Literal,type Domain } from "./shape";
+import { oneOf,original,tokenOccurrence,observedScalar,shapes,setShape,type LexicalExtent,type Layout,type Literal,type Domain } from "./shape";
+import { isVocabulary } from "./vocabulary";
+export { lexicalVocabulary,type VocabularyMatch } from "./vocabulary";
 export { oneOf,original,tokenOccurrence,observedScalar };
 type Any=any;type P=Port<Any,Any>;type RecordValue=Record<string,Any>;
 const slotNames=new WeakMap<object,string>(),eq=new WeakSet<object>(),assignmentInfo=new WeakMap<object,Record<string,Ref>>(),slots=new WeakMap<P,Map<string,Field<Any>>>();
-export function boundedPort<I extends object,R>(id:string,layout:{readonly [K in keyof Required<I>]:Domain},options?:{lexical:"unit"|"span"}):Port<I,R>{
+export function boundedPort<I extends object,R>(id:string,layout:{readonly [K in keyof Required<I>]:Domain},options?:{lexical:LexicalExtent}):Port<I,R>{
  const names=Object.keys(layout),fields:Record<string,true>={};for(const key of names)fields[key]=true;
  const p=factoredPort<I,R>(id,fields as never);setShape(p,layout as Layout,options?.lexical);return Object.freeze(p);
 }
-export function lexicalFact<I,R>(p:Port<I,R>,start:number,end:number,facet:I,source:object,value:R,score=0):Lexeme<I>{
- return {port:p,start,end,value:facet,source,score,selectedResult:{value}};
+export function lexicalFact<I,R>(p:Port<I,R>,start:number,end:number,facet:I,source:object,value:R,score=0,preference?:string):Lexeme<I>{
+ return {port:p,start,end,value:facet,source,score,preference,selectedResult:{value}};
 }
 export function slot<T,R,K extends keyof T & string>(p:Port<T,R>,name:K):Field<T,Extract<T[K],KeyPart>>{
  if(!shapes.get(p)?.layout[name])throw TypeError("Unknown bounded axis "+p.id+"."+name);
@@ -90,7 +92,7 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
  // recursive width is unknown; having only finitely many rules is not a bound.
  const widths=new Map<P,number|null>(),visiting=new Set<P>();
  const width=(p:P):number|null=>{if(widths.has(p))return widths.get(p)!;if(visiting.has(p))return null;
-   visiting.add(p);let max:number|null=lex.has(p)?(shapes.get(p)?.lexical==="unit"?1:null):0;
+   visiting.add(p);const origin=shapes.get(p)?.lexical;let max:number|null=lex.has(p)?(origin==="unit"?1:isVocabulary(origin)?origin.maxWidth:null):0;
    for(const r of producers.get(p)??[]){if(max===null)break;
      let n=width(r.kind==="binary"?r.left:r.input);if(n!==null&&r.kind==="binary"){const right=width(r.right);n=right===null||n>Number.MAX_SAFE_INTEGER-right?null:n+right;}
      if(n===null){max=null;break;}if(n>max)max=n;
@@ -117,8 +119,11 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
        if(!l||!q||pair.left.port!==r.left||pair.right.port!==r.right||shapes.get(r.left)?.layout[l]!==shapes.get(r.right)?.layout[q])issues.push("unproven axis equality");
        else{L.add(l);R.add(q);}}
      function bucket(p:P,bound:Set<string>,left:boolean){const shape=shapes.get(p);if(!shape)return null;
+       const direct=lex.has(p)&&!producers.get(p)?.length;
+       if(direct&&isVocabulary(shape.lexical))return left?shape.lexical.perEnd:shape.lexical.perStart;
        const extent=(left?atStart:atEnd).get(p)?1:width(p);if(extent===null)return null;
        const factors:number[]=[extent];for(const k of Object.keys(shape.layout))if(!bound.has(k)){const d=shape.layout[k];
+         if(direct&&shape.lexical==="unit"&&d.kind==="token")continue;
          if(d.kind!=="finite")return null;factors.push(d.values.length);}
        const result=product(factors);return Number.isFinite(result)?result:null;}
      const bl=bucket(r.left,L,true),br=bucket(r.right,R,false);
@@ -133,7 +138,10 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
  // restriction is added to grant a certificate.
  function sources(p:P){return Object.keys(shapes.get(p)?.layout??{}).filter(k=>shapes.get(p)!.layout[k].kind!=="finite");}
  function endpointAxes(left:boolean) {
-   const facts=new Map<P,Set<string>>();for(const p of ps)facts.set(p,new Set(sources(p)));
+   const facts=new Map<P,Set<string>>();for(const p of ps)facts.set(p,new Set(sources(p).filter(k=>{
+     if(!lex.has(p))return true;const shape=shapes.get(p)!;
+     return shape.layout[k].kind==="token"||isVocabulary(shape.lexical);
+   })));
    let changed=true;while(changed){changed=false;for(const p of ps)for(const k of facts.get(p)!){
      for(const r of producers.get(p)??[]){const e=assignmentInfo.get(r)?.[k];
        if(!e||!("from" in e)||r.kind==="binary"&&e.from!==(left?0:1)||!facts.get(r.kind==="binary"?(left?r.left:r.right):r.input)?.has(e.name)){
@@ -145,8 +153,8 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
  for(const p of ps){if(!shapes.has(p))continue;
    if(!producers.get(p)?.length&&lex.has(p)){pop.set(p,"direct registered lexical source count L");continue;}
    const w=width(p);if(w!==null){pop.set(p,"finite source neighborhood W="+w);continue;}
-   if((atStart.get(p)||atEnd.get(p))&&sources(p).every(k=>shapes.get(p)!.layout[k].kind==="token"&&(atLeft.get(p)!.has(k)||atRight.get(p)!.has(k)))){
-     pop.set(p,"declared root/end relation + unit-coordinate source axes with proved endpoint density");}
+   if((atStart.get(p)||atEnd.get(p))&&sources(p).every(k=>atLeft.get(p)!.has(k)||atRight.get(p)!.has(k))){
+     pop.set(p,"declared root/end relation + live source axes with oriented, provider-derived endpoint density");}
  }
  // A nonrecursive chain of functional joins transports a constant amount of
  // work per original lexical/previously certified occurrence, even when its

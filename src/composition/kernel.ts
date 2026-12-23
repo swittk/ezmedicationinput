@@ -1,3 +1,4 @@
+import { isVocabulary, verifyVocabulary } from "./vocabulary";
 import { shapes,sourceAtoms } from "./shape";
 /** The generic composition kernel knows only ports, registered deductions, token
  * intervals and native witness identity. It cannot establish a clinical owner.
@@ -74,7 +75,7 @@ export type Proof = { readonly kind: "lexical"; readonly source: object; readonl
   { readonly kind: "unary"; readonly rule: string; readonly input: Constituent<unknown> } |
   { readonly kind: "binary"; readonly rule: string; readonly left: Constituent<unknown>; readonly right: Constituent<unknown> };
 export interface Lexeme<T> extends Operand<T> {
-  readonly source: object; readonly producer?: object; readonly score: number; readonly selectedResult?: {readonly value:unknown};
+  readonly source: object; readonly producer?: object; readonly score: number; readonly preference?:string; readonly vocabularyMatch?:object; readonly selectedResult?: {readonly value:unknown};
 }
 export function lexeme<T>(p: Port<T>, start: number, end: number, value: T, source: object, score = 0, producer?: object): Lexeme<T> {
   return { port: p, start, end, value, source, score, producer };
@@ -190,7 +191,7 @@ export function compileGrammar(grammar: Grammar) {
   for(let i=0;i<ready.length;i++){const p=ready[i];rank.set(p,order.length);order.push(p);
     for(const r of unaryBy.get(p)??[]){const n=incoming.get(r.out)!-1;incoming.set(r.out,n);if(!n)ready.push(r.out);}}
   if(order.length!==ports.size)throw TypeError("Cyclic equal-width composition rules");
-  return { parse(tokenCount:number, entries:readonly Lexeme<Any>[], roots?:readonly P[]) {
+  return { parse(tokenCount:number, entries:readonly Lexeme<Any>[], roots?:readonly P[],sourceTokens?:readonly unknown[]) {
     const metrics: Metrics = {spans:0,states:0,predictions:0,lexicalOffers:0,unaryAttempts:0,binaryAttempts:0,accepted:0,
       packed:0,indexedLookups:0,indexedPostings:0,maxCellWidth:0};
     // The unscoped query exposes all legal cells; requesting root ports
@@ -266,7 +267,7 @@ export function compileGrammar(grammar: Grammar) {
       // downstream apply may inspect must survive even when its key is lossy.
       const exact=key([value as KeyPart]), meaning=id(semantic)+exact+
         (proof.kind==="lexical"&&!shape?key([proof.source,proof.producer]):""),old=states.get(meaning);
-      const tie:Rank={preference:p.preference?.(value),local:part(stable(proposal))+
+      const tie:Rank={preference:order.preference??p.preference?.(value),local:part(stable(proposal))+
         part(stable([value as KeyPart]))+order.local,left:order.left,right:order.right};
       const facet=value;
       let realized:Any,done=false;
@@ -284,6 +285,7 @@ export function compileGrammar(grammar: Grammar) {
     }
     const evidence=new Map<P,{starts:Map<number,State[]>;ends:Map<number,State[]>}>();
     const covered=new Map<P,{i:number;j:number}[]>(),fences=new Map<P,{open:Int32Array;close:Int32Array}>();
+    const seenVocabulary=new Map<P,WeakSet<object>>();
     for(const e of entries) {
       if(!Number.isInteger(e.start)||!Number.isInteger(e.end)||e.start<0||e.end>tokenCount||e.start>=e.end)
         throw RangeError("Invalid lexical composition interval");
@@ -291,9 +293,13 @@ export function compileGrammar(grammar: Grammar) {
       if(!lexical.has(e.port))throw TypeError("Unregistered lexical port identity: "+e.port.id);
       const shape=shapes.get(e.port);if(shape){
         if(!shape.lexical||!e.selectedResult)throw TypeError("Missing licensed lexical facet/result: "+e.port.id);
+        if(isVocabulary(shape.lexical)){const match=e.vocabularyMatch??e.source;verifyVocabulary(shape.lexical,match,sourceTokens,e.start,e.end);
+          let used=seenVocabulary.get(e.port);if(!used)seenVocabulary.set(e.port,used=new WeakSet());
+          if(used.has(match))throw TypeError("Duplicate installed vocabulary occurrence at "+e.port.id);
+          used.add(match);}
         if(shape.lexical==="unit"&&e.end!==e.start+1)throw TypeError("Lexical unit must cover its one original token: "+e.port.id);
       }
-      metrics.lexicalOffers++;const state=offer(e.port,e.start,e.end,e.value,e.score,{kind:"lexical",source:e.source,...(e.producer?{producer:e.producer}:{})},{local:"0"+id(e.port.id)},e.selectedResult?()=>e.selectedResult!.value:undefined);
+      metrics.lexicalOffers++;const state=offer(e.port,e.start,e.end,e.value,e.score,{kind:"lexical",source:e.source,...(e.producer?{producer:e.producer}:{})},{local:"0"+id(e.port.id),preference:e.preference},e.selectedResult?()=>e.selectedResult!.value:undefined);
       if(observed.has(e.port)){let row=evidence.get(e.port);if(!row)evidence.set(e.port,row={starts:new Map(),ends:new Map()});
         append(row.starts,e.start,state);append(row.ends,e.end,state);}
       if(enclosures.has(e.port))append(covered,e.port,{i:e.start,j:e.end});

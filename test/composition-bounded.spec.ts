@@ -1,3 +1,4 @@
+import {lexicalVocabulary,tokenOccurrence} from "../src/composition/bounded";
 import {it,expect} from "vitest";
 import {agree,unary,binary,port,lexeme,compileGrammar} from "../src/composition/kernel";
 import {boundedPort,oneOf,original,observedScalar,tokenOccurrence,slot,deriveBinary,deriveUnary,fromLeft,fromRight,literal,lexicalFact,checkBoundedGrammar,compileBoundedGrammar} from "../src/composition/bounded";
@@ -89,4 +90,36 @@ it("does not equate a reused dictionary object at different authored occurrences
   const report=checkBoundedGrammar({lexicalPorts:[x,unit],phraseRules:[start,next]});
   expect(report.rows.every(x=>x.issues.length===0)).toBe(true);expect(report.unboundedExtents).toContain("seq");
  }
+});
+
+it("derives width and both endpoint densities from genuine immutable lexical aliases, not arbitrary extent hints",()=>{
+ const rows=[{t:["a"],v:1},{t:["a","b"],v:2},{t:["b"],v:3},{t:["a","b"],v:4},{t:["d","b"],v:5}];
+ const vocab=lexicalVocabulary(rows,x=>x.t,(x:string)=>x);
+ expect(vocab).toMatchObject({maxWidth:2,perStart:3,perEnd:3});
+ const p=boundedPort<{owner:object},number>("finite.orig",{owner:o},{lexical:vocab});
+ const q=boundedPort<{owner:object},number>("arbitrary",{owner:o},{lexical:"span"});
+ const out=boundedPort<{yes:boolean},number>("close",{yes:one});
+ const rule=deriveBinary({id:"adjacent",left:p,right:q,out,assign:{yes:literal(true)},realize:(_f,a,b)=>a.value+b.value});
+ const grammar=compileBoundedGrammar({lexicalPorts:[p,q],phraseRules:[rule]});
+ expect(grammar.certificate.rows[0]).toMatchObject({leftBucket:"3",rightBucket:"unbounded"});
+ const input=["a","b","tail"],matches=vocab.at(input,0),a=matches.find(m=>m.row.v===2)!,src={};
+ const licensed=lexicalFact(p,a.start,a.end,{owner:a},a,a.row.v);
+ const other=lexicalFact(q,2,3,{owner:src},src,3);
+ expect(grammar.parse(3,[licensed,other],[out],input).best(out)?.value).toBe(5);
+ expect(()=>grammar.parse(3,[licensed,other],[out],input.slice())).toThrow(/token vector/);
+ expect(()=>grammar.parse(3,[{...licensed,end:1}],[out],input)).toThrow(/extent/);
+ expect(()=>grammar.parse(3,[{...licensed,vocabularyMatch:{...a}}],[out],input)).toThrow(/Unlicensed/);
+ expect(()=>grammar.parse(3,[licensed,licensed],[out],input)).toThrow(/Duplicate/);
+ expect(()=>boundedPort("fake",{}, {lexical:{maxWidth:1,perStart:1,perEnd:1}})).toThrow(/Unlicensed lexical table/);
+ expect(vocab.at(input,0)[0]).toBe(matches[0]);
+});
+it("separates genuine unit coordinate from a reading and uses authored preference without widening the active facet",()=>{
+ const t=tokenOccurrence(),a=boundedPort<{owner:object},string>("head",{owner:t},{lexical:"unit"});
+ const b=boundedPort<{owner:object},string>("amount",{owner:o},{lexical:"span"});
+ const out=boundedPort<{own:object},string>("result",{own:t});
+ const r=deriveBinary({id:"bind",left:a,right:b,out,assign:{own:fromLeft("owner")},realize:(_f,h,q)=>h.value+q.value});
+ const g=compileBoundedGrammar({lexicalPorts:[a,b],phraseRules:[r]});
+ expect(g.certificate.rows[0].leftBucket).toBe("1");
+ const x={},y={},z={},entries=[lexicalFact(a,0,1,{owner:x},x,"authored",0,"0"),lexicalFact(a,0,1,{owner:y},y,"normalized",0,"1")],amount=lexicalFact(b,1,2,{owner:z},z," NP");
+ for(const e of [entries,entries.slice().reverse()])expect(g.parse(2,[...e,amount],[out]).best(out)?.value).toBe("authored NP");
 });
