@@ -63,8 +63,6 @@ export class ParserState {
   warnings: string[];
   siteTokenIndices: Set<number>;
   siteLookupRequest?: SiteCodeLookupRequest;
-  /** Original lexical requests available to an unresolved transfer argument. */
-  locativeDaughters?: import("./hpsg/signature").HpsgSiteFeature[];
   siteLookups: SiteLookupDetail[];
   prnReasonPredicates?: Map<PrnReasonLookupRequest, NonNullable<CanonicalPrnReasonExpr["predicate"]>>;
   /** Actual WHEN recipients whose selected atom also supplies nominal wording. */
