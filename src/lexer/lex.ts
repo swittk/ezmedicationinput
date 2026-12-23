@@ -1,3 +1,4 @@
+import {isDoseFormPresentationUnit} from "../unit-lexicon";
 import {annotateLiteralDates} from "./literal-dates";
 import {compactUnitQuotient} from "./quantity-quotient";
 import {clinicalQuantityDimension} from "../utils/units";
@@ -1606,10 +1607,10 @@ export function lexInput(input: string, options?: ParseOptions): LexToken[] {
     }
     const u=directDoseUnitAt(unitContext,i);
     if(u){
-      const unit=u.unit,dimension=clinicalQuantityDimension(unit),start=t.sourceStart,visitClassifier=isOriginalVisitClassifier(tokens[u.end-1]);
-      t.originalDoseUnit={unit,dimension,visitClassifier,start,end:tokens[u.end-1].sourceEnd};
+      const unit=u.unit,presentation=isDoseFormPresentationUnit(unit),dimension=clinicalQuantityDimension(unit),start=t.sourceStart,visitClassifier=isOriginalVisitClassifier(tokens[u.end-1]);
+      t.originalDoseUnit={unit,dimension,visitClassifier,presentation,start,end:tokens[u.end-1].sourceEnd};
       if(dottedDoseUnitAt(tokens,u.end-1)===unit)
-        t.dottedDoseUnit={unit,dimension,visitClassifier,start,end:tokens[u.end].sourceEnd};
+        t.dottedDoseUnit={unit,dimension,visitClassifier,presentation,start,end:tokens[u.end].sourceEnd};
     }
   }
   annotateLiteralDates(tokens,input,locale,options);

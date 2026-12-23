@@ -50,3 +50,21 @@ it.each([["1 tablet PO at noon then Wash hands.","administrationSource"],["Wash 
   }
  }
 });
+
+it.each([["1 tab q6h",8],["1 เม็ด ทุก 6 ชั่วโมง",8],["0.5 tab q8h",3],["1 to 2 tablets daily",4],["2 puffs q12h",8],["2 drops every 8 hours",12],["1 tab q6h then wash hands",8]] as const)("keeps an original discrete presentation's actual cadence without inventing a Method or Route: %s",(raw,n)=>{
+ const views=wires(raw);
+ for(const w of views){const med=importCanonicalCourse(w).stages.flatMap(s=>s.administrations).filter(a=>a.amounts?.length);
+  expect(med).toHaveLength(1);expect(med[0].route?.coding?.length??0).toBe(0);expect(med[0].method?.coding?.length??0).toBe(0);}
+ const labels=new Set(views.flatMap(w=>["en","th"].map(locale=>formatSig(w,"long",{locale,realizationMode:"normalized"}))));
+ for(const w of [...views,...Array.from(labels).flatMap(wires)])expect(calculateTotalUnits({...days,dosage:w}).totalUnits).toBe(n);
+});
+it("requires an actual measured presentation and affirmative cadence; packaging, positive care, warnings and ceilings cannot dispense it",()=>{
+ for(const raw of ["1 tablet","1 tablet for 3 days","1 tablet max 3 doses/day","1 bottle q6h","1 vial q6h","2 mL daily","1 dose twice daily","1 swab daily","Dissolve 1 tablet daily","Do not take 1 tab q6h","1 tablet in 5 mL water every 6 hours"])
+ for(const w of wires(raw))expect(importCanonicalCourse(w).stages.flatMap(s=>s.administrations).filter(a=>a.amounts?.length),raw).toEqual([]);
+});
+it("binds the actual original nominal occurrence through every selected temporal component",()=>{
+ const source="1 tablet q6h. 1 tablet q8h.",ts=tokenize(source),chart=install(families,[completedUtterance])({tokens:ts,state:new ParserState(source,ts),limit:ts.length,dateSpans:[]});
+ const ms=chart.best(completedUtterance)!.value.members;expect(ms.length).toBe(2);expect(ms[0].administration!.nominal).not.toBe(ms[1].administration!.nominal);
+ for(const [i,m] of ms.entries()){const owner=m.administration!.nominal;expect(owner).toBeDefined();expect(m.synsem.head.schedule?.period).toBe(i?8:6);
+  expect(m.synsem.valence.temporal!.constraints!.every(c=>c.nominalOwner===owner&&!c.owner)).toBe(true);}
+});

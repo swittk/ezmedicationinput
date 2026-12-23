@@ -6,14 +6,14 @@ import type {TextRange} from "../../../types";
 import type {OriginalDoseUnit} from "../../../lexer/token-types";
 import type {Source} from "../action/terms";
 import {DOSE_UNIT_CONNECTORS} from "../../../hpsg/lexical-classes";
-type UnitFacet=Pick<OriginalDoseUnit,"dimension"|"visitClassifier"|"unit">;
+type UnitFacet=Pick<OriginalDoseUnit,"dimension"|"visitClassifier"|"presentation"|"unit">;
 export interface Unit {readonly unit:string;readonly range:TextRange;readonly last:Token}
 const coords={first:"sourceStart",last:"sourceEnd"};
 export const unitIdentity=observedScalar("string");
-export const unitLayout={unit:unitIdentity,visitClassifier:oneOf(false,true),dimension:oneOf("mass","volume","biologic-activity","administration-unit")};
+export const unitLayout={unit:unitIdentity,visitClassifier:oneOf(false,true),presentation:oneOf(false,true),dimension:oneOf("mass","volume","biologic-activity","administration-unit")};
 function lexicalUnit(id:string,path:string){
  const table=locatedTokenRecord<Token,OriginalDoseUnit>("start",[path],["start"],["end"],coords);
- return boundedPort<UnitFacet,Unit>(id,unitLayout,declaredLexical(table,{dimension:lexRead("row","dimension"),unit:lexRead("row","unit"),visitClassifier:lexRead("row","visitClassifier")},
+ return boundedPort<UnitFacet,Unit>(id,unitLayout,declaredLexical(table,{dimension:lexRead("row","dimension"),unit:lexRead("row","unit"),visitClassifier:lexRead("row","visitClassifier"),presentation:lexRead("row","presentation")},
   {realize:({match})=>({unit:match.row.unit,range:{start:match.row.start,end:match.row.end},last:match.last})}));
 }
 export const bareDoseUnit=lexicalUnit("quantity.original-dose-unit","originalDoseUnit");
@@ -23,8 +23,8 @@ const determiner=boundedPort<Record<never,never>,Source>("quantity.unit-determin
 export const doseUnitTerm=boundedPort<UnitFacet,Unit>("quantity.selected-dose-unit",unitLayout);
 const unitNoun=boundedPort<UnitFacet,Unit>("quantity.unit-noun",unitLayout);
 export const unitGrammar:GrammarFamily={lexicalPorts:[bareDoseUnit,dottedUnit,determiner],phraseRules:[
- ...[bareDoseUnit,dottedUnit].map(input=>deriveUnary({id:"unit.spelling/"+input.id,input,out:unitNoun,assign:{dimension:fromLeft("dimension"),unit:fromLeft("unit"),visitClassifier:fromLeft("visitClassifier")},selectedInputs:"left",realize:(_f,n)=>n.value})),
- deriveUnary({id:"unit.bare",input:unitNoun,out:doseUnitTerm,assign:{dimension:fromLeft("dimension"),unit:fromLeft("unit"),visitClassifier:fromLeft("visitClassifier")},selectedInputs:"left",realize:(_f,n)=>n.value}),
- deriveBinary({id:"unit.introduced",left:determiner,right:unitNoun,out:doseUnitTerm,assign:{dimension:fromRight("dimension"),unit:fromRight("unit"),visitClassifier:fromRight("visitClassifier")},selectedInputs:"both",
+ ...[bareDoseUnit,dottedUnit].map(input=>deriveUnary({id:"unit.spelling/"+input.id,input,out:unitNoun,assign:{dimension:fromLeft("dimension"),unit:fromLeft("unit"),visitClassifier:fromLeft("visitClassifier"),presentation:fromLeft("presentation")},selectedInputs:"left",realize:(_f,n)=>n.value})),
+ deriveUnary({id:"unit.bare",input:unitNoun,out:doseUnitTerm,assign:{dimension:fromLeft("dimension"),unit:fromLeft("unit"),visitClassifier:fromLeft("visitClassifier"),presentation:fromLeft("presentation")},selectedInputs:"left",realize:(_f,n)=>n.value}),
+ deriveBinary({id:"unit.introduced",left:determiner,right:unitNoun,out:doseUnitTerm,assign:{dimension:fromRight("dimension"),unit:fromRight("unit"),visitClassifier:fromRight("visitClassifier"),presentation:fromRight("presentation")},selectedInputs:"both",
   realize:(_f,d,n)=>({...n.value,range:{start:d.value.range.start,end:n.value.range.end}})})
 ]};

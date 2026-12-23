@@ -187,6 +187,18 @@ export function getDoseUnitKind(unit: string | undefined): DoseUnitKind | undefi
   return getDoseUnitTerminologyEntry(unit)?.kind;
 }
 
+/** A unit can stand for the medication itself only when the registered dosage
+ * form uses it as a discrete presentation, not merely as the unit used to
+ * measure mass/volume, a package count, or a visit classifier. No route is
+ * inferred from this membership. */
+const presentationUnits = new Set<string>();
+for(const form in DEFAULT_UNIT_BY_NORMALIZED_FORM)presentationUnits.add(DEFAULT_UNIT_BY_NORMALIZED_FORM[form]);
+export function isDoseFormPresentationUnit(unit:string):boolean {
+  if(!presentationUnits.has(unit)) return false;
+  const kind=getDoseUnitKind(unit);
+  return kind==="counted_presentation" || kind==="device_actuation" || kind==="product_specific_amount";
+}
+
 export function getDoseUnitApproximation(
   unit: string | undefined,
   context?: MedicationContext | null

@@ -36,8 +36,8 @@ export interface HeadFacet {readonly material:MaterialState;readonly courseOpera
 export const headLayout={material:materialState,courseOperator:oneOf("pause","repeat","none"),adjustment:flag,carrierRuntime:flag,standingTimeEligible:flag,siteSlot:siteSlots,owner:ownerOccurrence,use:uses,guard:guardability,negative:negativeLicense,route:registeredRoute,method:flag,productSlot:product};
 export const lexicalMeasuredHead=boundedPort<HeadFacet,LexicalHead>("action.finite-head",headLayout);
 const dimensionDomain=oneOf("mass","volume","biologic-activity","administration-unit"),precision=oneOf("point","range");
-export type MeasureFacet={positive:boolean;visitClassifier:boolean;quantity:true;dimension:ReturnType<typeof dimension>;precision:"point"|"range"};
-const quantityLayout={positive:flag,visitClassifier:flag,quantity:yes,dimension:dimensionDomain,precision};
+export type MeasureFacet={positive:boolean;visitClassifier:boolean;presentation:boolean;quantity:true;dimension:ReturnType<typeof dimension>;precision:"point"|"range"};
+const quantityLayout={positive:flag,visitClassifier:flag,presentation:flag,quantity:yes,dimension:dimensionDomain,precision};
 export const bareMeasure=boundedPort<MeasureFacet,LocalNominal>("action.bare-measure",quantityLayout);
 export const lexicalPerDose=boundedPort<{marker:true},Source>("action.per-dose-atom",{marker:yes},declaredLexical(lexicalVocabulary<string,Token>([PER_DOSE_MARKER],row=>[row],tokenText<Token>("canonical","lower")),{marker:lexConst(true)},lexRead("source"),{source:"occurrence"}));
 export const unmarkedQuantifiedNominal=boundedPort<{quantity:true;basis:QuantityBasis},LocalNominal>("action.unmarked-measured-complement",{quantity:yes,basis});
