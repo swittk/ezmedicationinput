@@ -22,3 +22,18 @@ it.each(cases)("preserves the original civil cycle and the actual number of visi
 it.each(["Take 1 tablet every other weekday","Take 1 tablet other Monday","Take 1 tablet every other tablet","Take 1 tablet every other Monday through 5 tablets"])("does not turn a different right operand into an obligatory week cycle: %s",s=>{
  for(const d of carriers(parseSig(s))) expect(nextDueDoses(d,env)).toEqual([]);
 });
+it.each([
+ ["Take 2 tablets PO every other morning","tab",2,8,2,"d"],
+ ["Instill 1 drop in both eyes four times a day for seven days","drop",1,56,1,"d"],
+ ["Take 1 tablet twice a week","tab",1,2,1,"wk"],["Take 1 tablet twice an hour","tab",1,336,1,"h"]
+] as const)("discharges the count denominator or the selected civil position, not another drug quantity: %s",(s,unit,amount,total,period,periodUnit)=>{
+ function check(w:any){const a=importCanonicalCourse(w).stages.flatMap(s=>s.administrations)[0];
+  expect(a.amounts[0].quantity).toMatchObject({value:amount,unit});
+  expect(a.schedule?.recurrence).toMatchObject({period,periodUnit});
+  expect(calculateTotalUnits({...env,dosage:w}).totalUnits).toBe(total);
+  if(period===2)expect(nextDueDoses(w,env).map(t=>t.slice(5,16))).toEqual(["01-04T08:00","01-06T08:00","01-08T08:00","01-10T08:00"]);}
+ for(const w of carriers(parseSig(s))){check(w);for(const locale of ["en","th"] as const){const label=formatSig(w,"long",{locale,realizationMode:"normalized"}),p=parseSig(label,{locale});expect(p.meta.leftoverText,label).toBeFalsy();for(const t of carriers(p))check(t);}}
+});
+it.each(["Take 1 tablet every other meal","Take 1 tablet every other immediately","twice a capsule","four times a wound"])("a non-period operand or an indeterminate meal cannot become an every-other-day medication: %s",s=>{
+ for(const w of carriers(parseSig(s)))expect(nextDueDoses(w,env)).toEqual([]);
+});

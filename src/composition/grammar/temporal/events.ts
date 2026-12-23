@@ -75,7 +75,7 @@ function extend(left:Source,right:Source):Source {const range={start:left.range.
 const relationsToAdvice={before:AdviceRelation.Before,after:AdviceRelation.After,with:AdviceRelation.With};
 function complete(s:Source,when:EventTiming,rel?:Relation):TimeValue{
  const range=s.range,schedule={when:[when],sourceRanges:[range]};
- return {schedule,range,slots:TimeSlot.Anchor,origins:[s.first,s.last],daughters:[{value:schedule,sourceRange:range,
+ return {lexicalSource:s,schedule,range,slots:TimeSlot.Anchor,origins:[s.first,s.last],daughters:[{value:schedule,sourceRange:range,
   argument:{role:AdviceArgumentRole.Time,span:range,text:s.text,normalized:when,...(rel?{relation:relationsToAdvice[rel]}:{})}}]};
 }
 /** The original finite nominal advertises the relation selectors it accepts.

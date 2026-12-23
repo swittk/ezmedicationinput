@@ -4,9 +4,10 @@ import type {GrammarFamily} from "../../family";
 import type {Source} from "../action/terms";
 import {rangeConnector} from "../quantity/interval";
 import {originalTimeWord} from "./word-ports";
+import {bareEvent,governedEvent} from "./events";
 import {periodMultiplier} from "./period-multiplier";
 import {timeSlots,type TimeValue} from "./values";
-import type {TimingAtom} from "./intersection";
+import {selectedUnion,type TimingAtom} from "./intersection";
 import type {HpsgScheduleFeature} from "../../../hpsg/signature";
 import {AdviceArgumentRole,FhirPeriodUnit} from "../../../types";
 import type {Token} from "../../../parser-state";
@@ -33,16 +34,27 @@ export function weeklyFamily(out:Port<{readonly kind:TimingAtom},TimeValue>,posi
  weekday:Port<{readonly kind:TimingAtom;single:boolean},TimeValue>,unit:Port<Orig&{basis:UnitBasis},{readonly unit:FhirPeriodUnit;readonly source:Source}>,
  every:Port<Orig,Source>,period:Port<{readonly kind:"period";readonly precision:"point"|"range"},TimeValue>):GrammarFamily{
  const configure=(entries:readonly PeriodMultiplierTerm[]=[]):GrammarFamily=>{
-  const table=lexicalVocabulary<PeriodMultiplierTerm,Token>(entries.filter(r=>Number.isSafeInteger(r.multiplier)&&r.multiplier>0),r=>r.words,tokenText<Token>("lower"));
+  const table=lexicalVocabulary<PeriodMultiplierTerm,Token>(entries.filter(r=>!r.position&&Number.isSafeInteger(r.multiplier)&&r.multiplier>0),r=>r.words,tokenText<Token>("lower"));
   const terms=originalTimeWord<{scope:PeriodMultiplierTerm["scope"];unitStep:boolean},{n:number;source:Source},PeriodMultiplierTerm>("time.registered-period-operator",
     {scope:oneOf("governed","standalone"),unitStep:oneOf(false,true)},table,{scope:lexRead("row","scope"),unitStep:lexCase(lexRead("row","multiplier"),[[1,lexConst(true)]],lexConst(false))},(r,source)=>({n:r.multiplier,source})).port;
-  return {lexicalPorts:[terms],phraseRules:[
+  const fixed=entries.filter((r):r is PeriodMultiplierTerm&{position:NonNullable<PeriodMultiplierTerm["position"]>}=>!!r.position&&Number.isSafeInteger(r.multiplier)&&r.multiplier>0);
+  const fixedTable=lexicalVocabulary<typeof fixed[number],Token>(fixed,r=>r.words,tokenText<Token>("canonical","lower"));
+  const idiom=originalTimeWord<{},TimeValue,typeof fixed[number]>("time.original-cyclic-position",{},fixedTable,{},(r,source)=>
+   selected(source,buildPeriodScheduleFeature(r.multiplier,r.position.unit,r.position.when))).port;
+  return {lexicalPorts:[terms,idiom],phraseRules:[
+   deriveUnary({id:"time.cyclic-position",input:idiom,out,assign:{kind:literal("anchored-cadence")},selectedInputs:"left",realize:(_f,t)=>t.value}),
    deriveUnary({id:"time.unmarked-period-distance",input:every,out:periodMultiplier,assign:{unitStep:literal(true)},selectedInputs:"left",realize:(_f,s)=>({n:1,source:s.value})}),
    deriveUnary({id:"time.lexical-period-distance",input:terms,out:periodMultiplier,requires:[is(slot(terms,"scope"),"standalone")],assign:{unitStep:fromLeft("unitStep")},selectedInputs:"left",realize:(_f,n)=>n.value}),
    deriveBinary({id:"time.governed-period-distance",left:every,right:terms,out:periodMultiplier,rightRequires:[is(slot(terms,"scope"),"governed")],
     assign:{unitStep:fromRight("unitStep")},selectedInputs:"both",realize:(_f,h,n)=>({n:n.value.n,source:through(h.value,n.value.source)})}),
    deriveBinary({id:"time.multiplied-period-unit",left:periodMultiplier,right:unit,out:period,assign:{kind:literal("period"),precision:literal("point")},
     selectedInputs:"both",realize:(_f,n,u)=>selected(through(n.value.source,u.value.source),buildPeriodScheduleFeature(n.value.n,u.value.unit))}),
+   // A named daily position licenses the civil unit, not an arbitrary
+   // elapsed duration. Generic meal, IMD and external Activity do not.
+   ...[bareEvent,governedEvent].map(p=>deriveBinary({id:"time.civil-event-period/"+p.id,left:periodMultiplier,right:p,out,
+    rightRequires:[is(slot(p,"meal"),"none"),...(p===bareEvent?[is(slot(bareEvent,"immediate"),false)]:[])],assign:{kind:literal("anchored-cadence")},selectedInputs:"both",
+    realize:(_f,n,e)=>{const source=through(n.value.source,e.value.lexicalSource!),cadence=buildPeriodScheduleFeature(n.value.n,FhirPeriodUnit.Day);
+     return {...selectedUnion(selected(n.value.source,cadence),e.value),lexicalSource:source};}})),
    deriveUnary({id:"calendar.original-week-members",input:weekday,out:days,assign:{named:fromLeft("single")},selectedInputs:"left",realize:(_f,d)=>d.value}),
    deriveBinary({id:"calendar.week-range-start",left:weekday,right:rangeConnector,out:part,
     leftRequires:[is(slot(weekday,"single"),true)],rightRequires:[is(slot(rangeConnector,"role"),"plain")],assign:{},selectedInputs:"left",realize:(_f,d)=>d.value}),

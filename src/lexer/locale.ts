@@ -1,5 +1,5 @@
 import {declaredLocaleLexer,type DeclaredMedicationLexicon} from "./declared-locale";
-import type { ParseOptions } from "../types";
+import {EventTiming,FhirPeriodUnit,type ParseOptions} from "../types";
 import { changeProvider } from "../native-callbacks";
 import { compileMedicationDateLexicon, type MedicationDateLexicon, type MedicationDateLexicalFeatures } from "../date-interpretation";
 import { baseLanguageTag, localizedConfig } from "../localization";
@@ -51,7 +51,9 @@ export interface MonthlyCalendarLexicon {
 }
 /** A multiplicative interval head ("alternate") or its cardinal modifier
  * ("every other") selects an original temporal unit/civil weekday. */
-export interface PeriodMultiplierTerm {readonly words:readonly string[];readonly scope:"governed"|"standalone";readonly multiplier:number}
+export interface PeriodMultiplierTerm {readonly words:readonly string[];readonly scope:"governed"|"standalone";readonly multiplier:number;
+ /** An idiomatic closed recurrent position, as opposed to an open unit selector. */
+ readonly position?:{readonly when:EventTiming;readonly unit:FhirPeriodUnit}}
 export interface MedicationLexerLocalePack {
   treatmentCycle?:TreatmentCycleLexicon;
   readonly periodMultipliers?:readonly PeriodMultiplierTerm[];
@@ -234,7 +236,9 @@ registerMedicationLexerLocalePack({
 });
 
 registerMedicationLexerLocalePack({
-  locale: "th",treatmentCycle:stockCycle,monthlyCalendar:{
+  locale: "th",treatmentCycle:stockCycle,periodMultipliers:lexicalSource.alternateEventCadences
+    .filter(r=>lexicalSource.everyIntervalTokens.indexOf(r.parts[0])<0).map(r=>({words:r.parts,scope:"standalone",
+      multiplier:r.period,position:{when:EventTiming[r.when as keyof typeof EventTiming],unit:r.periodUnit as FhirPeriodUnit}})),monthlyCalendar:{
     dayHeads:[["วัน","ที่"],["วันที่"]],monthFrames:[["ของ","ทุกเดือน"],["ทุกเดือน"],["ของ","แต่ละ","เดือน"]],
     postOrdinalMarker:[["ครั้ง","ที่"]],postLast:[["สุดท้าย"]]
   },

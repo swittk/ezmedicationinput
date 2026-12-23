@@ -26,7 +26,7 @@ import {externalPrescriptionTime} from "./held-prescription";
 import {timeAuthority,negativeLicense,flag,type MeasuredFrontier} from "../action/certified";
 import type {Source as SourceOf} from "../action/terms";
 import {parseClockToken,MERIDIEM_TOKENS,CLOCK_LEAD_TOKENS,EVENT_PREPOSITIONS} from "../../../hpsg/lexical-classes";
-import {buildPeriodScheduleFeature,EVERY_INTERVAL_TOKENS,FREQUENCY_SIMPLE_WORDS,FREQUENCY_TIMES_WORDS} from "../../../hpsg/timing-lexicon";
+import {buildPeriodScheduleFeature,EVERY_INTERVAL_TOKENS,FREQUENCY_CONNECTOR_WORDS,FREQUENCY_SIMPLE_WORDS,FREQUENCY_TIMES_WORDS} from "../../../hpsg/timing-lexicon";
 import type {TokenAnnotations} from "../../../lexer/meaning";
 
 import {INTERVAL_UNIT_TOKENS_DATA,mapIntervalUnit,normalizePeriodRange} from "../../../timing-period";
@@ -75,6 +75,11 @@ const unitSource=originalTimeWord<Single&{basis:UnitBasis},PeriodValue,typeof un
 const numberSource=originalTimeWord<Pick<Period,"precision">&{integer:boolean},NumberValue,Annotation<"positiveCardinal">>("time.positive-cardinal",{precision,integer:oneOf(false,true)},
  tokenReading("positiveCardinal"),{precision:lexRead("row","precision"),integer:lexRead("row","integer")},(v,source)=>({n:v.n,high:v.high,source}));
 const everySource=originalTimeWord<Single,SourceOf,string>("time.period-governor",{original:yes},wordTable([...EVERY_INTERVAL_TOKENS],s=>s),single,identity);
+// A denominator determiner ("a day", "per hour") needs its own
+// frequency numerator. It is not an independent recurring time.
+const denominatorSource=originalTimeWord<Single,SourceOf,string>("time.original-frequency-denominator",{original:yes},
+ wordTable([...FREQUENCY_CONNECTOR_WORDS].filter(w=>!EVERY_INTERVAL_TOKENS.has(w)),s=>s),single,identity);
+const classifiedPeriod=boundedPort<{},TimeValue>("time.frequency-denominator",{});
 const classifiers=[...FREQUENCY_TIMES_WORDS].map(word=>({word,countNoun:word==="time"||word==="times"}));
 const timesSource=originalTimeWord<{countNoun:boolean},SourceOf,typeof classifiers[number]>("time.frequency-classifier",{countNoun:flag},
  wordTable(classifiers,s=>s.word),{countNoun:lexRead("row","countNoun")},identity);
@@ -82,7 +87,7 @@ const countWords=objectEntries(FREQUENCY_SIMPLE_WORDS).filter(x=>x[1]>0);
 const exactSource=originalTimeWord<Single,NumberValue,typeof countWords[number]>("time.simple-frequency",{original:yes},wordTable(countWords,r=>r[0]),
  single,([,n],source)=>({n,source}));
 const positions=[clockSource,cadenceSource];
-const sources=[...positions,weekdaySource,hourSource,meridiemSource,...governors,periodSource,unitSource,numberSource,everySource,timesSource,exactSource];
+const sources=[...positions,weekdaySource,hourSource,meridiemSource,...governors,periodSource,unitSource,numberSource,everySource,denominatorSource,timesSource,exactSource];
 export const positiveCardinal=numberSource.port;
 const hour=hourSource.port,meridiem=meridiemSource.port,barePeriod=periodSource.port,unit=unitSource.port,number=numberSource.port,
  every=everySource.port,times=timesSource.port,exactCount=exactSource.port;
@@ -149,7 +154,10 @@ export const certifiedTemporalGrammar:GrammarFamily={
   deriveUnary({id:"time.single-word-frequency",input:exactCount,out:count,assign:{integral:literal(true),countNoun:literal(false)},selectedInputs:"left",realize:(_f,t)=>t.value}),
   deriveBinary({id:"time.classified-frequency",left:number,right:times,out:count,leftRequires:[is(slot(number,"precision"),"point")],assign:{integral:fromLeft("integer"),countNoun:fromRight("countNoun")},
    selectedInputs:"both",realize:(_f,n,t)=>({n:n.value.n,source:combined(n.value.source,t.value)})}),
-  deriveBinary({id:"time.frequency-per-period",left:count,right:periodPort,out:certifiedTimePort,assign:{kind:literal("cadence")},
+  deriveUnary({id:"time.cadence-denominator",input:periodPort,out:classifiedPeriod,assign:{},selectedInputs:"left",realize:(_f,p)=>p.value}),
+  deriveBinary({id:"time.determined-denominator",left:denominatorSource.port,right:unit,out:classifiedPeriod,assign:{},selectedInputs:"both",
+   realize:(_f,g,u)=>time(combined(g.value,u.value.source),interval(1,u.value.unit))}),
+  deriveBinary({id:"time.frequency-per-period",left:count,right:classifiedPeriod,out:certifiedTimePort,assign:{kind:literal("cadence")},
    selectedInputs:"both",realize:(_f,n,t)=>frequency(n.value,t.value,true)}),
   deriveBinary({id:"time.period-with-frequency",left:periodPort,right:count,out:certifiedTimePort,assign:{kind:literal("cadence")},
    selectedInputs:"both",realize:(_f,t,n)=>frequency(n.value,t.value,false)}),
