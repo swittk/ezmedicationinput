@@ -90,11 +90,11 @@ export function actionLexicalReceipts(context: HpsgClauseContext): Receipt[] {
   for(let start=0;start<context.limit;start++){
     const token=context.tokens[start];
     for(const kind of resolveActionRelationSurfaceCandidates(normalizeTokenLower(token)))
-      out.push(lexeme(relationPort,start,start+1,{kind,source:token},token));
+      out.push(lexeme<{kind:AdviceRelation;source:object}>(relationPort,start,start+1,{kind,source:token},token));
     for(const r of routes.match(context,start)) if(r.synsem.head.route)
       out.push(lexeme(routePort,start,r.span.end,r.synsem.head.route,r));
     if(isPerDoseMarker(normalizeTokenLower(context.tokens[start]))) {
-      const source=context.tokens[start];out.push(lexeme(quantityPrefix,start,start+1,source,source));
+      const source=context.tokens[start];out.push(lexeme<object>(quantityPrefix,start,start+1,source,source));
     }
     for(const provider of siteProviders) for(const r of provider.match(context,start)) if(r.synsem.valence.site){
       const end=r.span.end,row=sites.get(end);if(row)row.push(r);else sites.set(end,[r]);
@@ -120,17 +120,17 @@ export function actionLexicalReceipts(context: HpsgClauseContext): Receipt[] {
       const left=at(arg.span!.start),right=until(arg.span!.end);
       if(left<0 || right<=left) continue;
       const value:Argument={owner:frame,value:arg,amount:amount?.actionBinding?.argument===arg?amount:undefined};
-      out.push(lexeme(argPort,left,right,value,arg));
+      out.push(lexeme<Argument>(argPort,left,right,value,arg));
       if(arg.role===AdviceArgumentRole.Site) for(const sign of sites.get(right)??[]){
         const site=sign.synsem.valence.site!;
         if(sign.span.start>left || site.actionOwner && site.actionOwner!==frame ||
            site.range && (site.range.end!==arg.span!.end || site.range.start>arg.span!.start)) continue;
-        out.push(lexeme(argPort,sign.span.start,right,{...value,site},sign,1));
+        out.push(lexeme<Argument>(argPort,sign.span.start,right,{...value,site},sign,1));
       }
     }
     const sourceHead={frame,directive,definition,attachmentClass:selection.attachmentClass};
     const submit=(head:ClinicalAction,source:object,score:number)=>{
-      const plan={head,args};out.push(lexeme(openPort,start,end,{plan,index:0},source,score));
+      const plan={head,args};out.push(lexeme<OpenAction>(openPort,start,end,{plan,index:0},source,score));
     };
     // A method reading belongs only to the actual registered Action on its
     // original head. A free lexical action reading is also retained.
