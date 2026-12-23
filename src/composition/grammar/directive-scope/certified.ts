@@ -26,7 +26,7 @@ const signedAction=deriveBinary({id:"directive-scope.explicit-negative-head",lef
 export function createDirectiveScopeGrammar(catalog?:Pick<ParseOptions,"symptomMap"|"prnReasonMap">):GrammarFamily{
   const findings=catalog?.symptomMap || catalog?.prnReasonMap ? registeredConditionVocabulary(catalog) : stockConditionVocabulary;
   const lexicalPorts=[conditionLeadPort,consequentPort,findings.findingPort,negativeOperator];
-    phraseRules:[...findings.conditionRules,signedAction,scopeHolder(signedMember,"instruction"),scopeHolder(measuredMemberPort,"medication"),scopeHolder(timedMeasuredMemberPort,"medication"),...scopeAttachmentRules,publishMember(signedMember)]};
+  return {lexicalPorts,phraseRules:[...findings.conditionRules,signedAction,scopeHolder(signedMember,"instruction"),scopeHolder(measuredMemberPort,"medication"),scopeHolder(timedMeasuredMemberPort,"medication"),...scopeAttachmentRules,publishMember(signedMember)]};
 }
 export const certifiedDirectiveGrammar:GrammarFamily={...createDirectiveScopeGrammar(),configured:{
   catalogKeys:["symptomMap","prnReasonMap"],using:createDirectiveScopeGrammar
