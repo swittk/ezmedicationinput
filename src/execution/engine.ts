@@ -11784,13 +11784,22 @@ function maximumChronologicalTimedCourseUnits(
   const independent = hasIndependentClockAlternatives(course, zone, anchor);
   const upperMembers = independent ? new Map<string, SupplyEntry>() : undefined;
   const upperUsage = lifetimeUsage ? new Map(lifetimeUsage) : undefined;
-  // A discarded clock plan must not contribute a member's rounding ceiling.
+  // A discarded clock plan must not contribute a member's rounding ceiling or shortfall.
+  const callerShortfall = (options as PhaseCountOptions).shortfall;
+  const upperShortfall: SupplyShortfall | undefined = callerShortfall ? {} : undefined;
+  const mergeShortfall = (target: SupplyShortfall | undefined, source: SupplyShortfall | undefined): void => {
+    if (!target || !source) return;
+    if (source.visit) target.visit = source.visit;
+    if (source.rounds) target.rounds = source.rounds;
+    if (source.coincident) target.coincident = source.coincident;
+  };
   const roundingLimits = (options as PhaseCountOptions).roundingLimits;
   const upperLimits = roundingLimits ? new Map(roundingLimits) : undefined;
-  const upperOptions = upperLimits ? { ...options, roundingLimits: upperLimits } : options;
+  const upperOptions = upperLimits || upperShortfall
+    ? { ...options, ...(upperLimits ? { roundingLimits: upperLimits } : {}), ...(upperShortfall ? { shortfall: upperShortfall } : {}) }
+    : options;
   const upperEntry = optionalUpperPlan(() => calculateChronologicalCourseUnits(maximum.course, maximum.originalOf,
-    upperOptions, zone, queryStart, queryEnd, anchor, upperUsage, upperMembers),
-    (options as PhaseCountOptions).shortfall);
+    upperOptions, zone, queryStart, queryEnd, anchor, upperUsage, upperMembers), upperShortfall);
   if (upperEntry && attainedChronologicalSupplyBound(maximum.course, upperEntry.total, options, queryStart, queryEnd)) {
     if (lifetimeUsage && upperUsage) {
       lifetimeUsage.clear();
@@ -11798,6 +11807,7 @@ function maximumChronologicalTimedCourseUnits(
     }
     if (roundingLimits && upperLimits)
       for (const [key, limit] of upperLimits) roundingLimits.set(key, limit);
+    mergeShortfall(callerShortfall, upperShortfall);
     return upperEntry;
   }
   const authored = maximumChronologicalSupplyCourse(course, options, true);
@@ -11808,6 +11818,11 @@ function maximumChronologicalTimedCourseUnits(
   const concreteEntry = calculateChronologicalCourseUnits(authored.course, authored.originalOf,
     authoredOptions, zone, queryStart, queryEnd, anchor, authoredUsage, authoredMembers);
   const selected = upperEntry ? largerSupplyPlan(upperEntry, concreteEntry, options.context) : concreteEntry;
+  if (selected === upperEntry) mergeShortfall(callerShortfall, upperShortfall);
+  else if (callerShortfall && !upperEntry && upperShortfall?.rounds &&
+      !attainedChronologicalSupplyBound(authored.course, concreteEntry.total, options, queryStart, queryEnd)) {
+    callerShortfall.rounds ??= upperShortfall.rounds;
+  }
   const selectedLimits = selected === concreteEntry ? authoredLimits : upperLimits;
   if (independent && !upperEntry && upperMembers && authoredMembers) {
     upperMembers.clear();
