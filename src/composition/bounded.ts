@@ -1,9 +1,10 @@
+import {orderedTest,type ScalarExpression} from "./scalar-order";
 /** Enforceable supported fragment for registered composition. Admission is
  * a finite substitution of declared live slots. Opaque clinical values only
  * exist in deferred results, never as hidden fields of active operands. */
 import { binary, unary, field, factoredPort, compileGrammar, type Port, type Grammar, type RegisteredRule,
   type Unary, type Binary, type Field, type KeyPart, type Lexeme } from "./kernel";
-import { oneOf,original,tokenOccurrence,observedScalar,witnessedAtMost,shapes,setShape,type LexicalExtent,type Layout,type Literal,type Domain } from "./shape";
+import { oneOf,original,tokenOccurrence,observedScalar,shapes,setShape,type LexicalExtent,type Layout,type Literal,type Domain } from "./shape";
 import {genuineRegion} from "./region";
 import {capacities,type BoundExpression,type Capacity} from "./cardinality";
 import {checkLexicalWork,requireLexicalWork} from "./lexical-equations";
@@ -14,6 +15,7 @@ import { isVocabulary } from "./vocabulary";
 export { lexicalVocabulary,tokenRunSuffix,endingSource,functionalSource,functionalTokenSource,tokenText,type VocabularyMatch } from "./vocabulary";
 export { oneOf,original,tokenOccurrence,observedScalar };
 type Any=any;type P=Port<Any,Any>;type RecordValue=Record<string,Any>;
+const comparisonCosts=new WeakMap<object,number>();
 const slotNames=new WeakMap<object,string>(),eq=new WeakSet<object>(),assignmentInfo=new WeakMap<object,Record<string,Ref>>(),slots=new WeakMap<P,Map<string,Field<Any>>>();
 export function boundedPort<I extends object,R>(id:string,layout:{readonly [K in keyof Required<I>]:Domain},options?:{lexical:LexicalExtent}):Port<I,R>{
  const names=Object.keys(layout),fields:Record<string,true>={};for(const key of names)fields[key]=true;
@@ -27,46 +29,70 @@ export function slot<T,R,K extends keyof T & string>(p:Port<T,R>,name:K):Field<T
  let set=slots.get(p);if(!set)slots.set(p,set=new Map());const prior=set.get(name);if(prior)return prior as never;
  const f=Object.freeze(field(p,name,(v:T)=>v[name] as Extract<T[K],KeyPart>));slotNames.set(f,name);set.set(name,f);return f;
 }
-type Ref={from:0|1;name:string}|{literal:Literal};
+type Projection={from:0|1;name:string};
+type Ref=Projection|{literal:Literal}|{meet:readonly Literal[];left:string;right:string};
+/** Greatest common proved rank in a finite, explicitly ordered domain. */
+export const finiteMeet=(left:string,right:string,...ranks:Literal[]):Ref=>Object.freeze({left,right,meet:Object.freeze([...ranks])});
 export const fromLeft=(name:string):Ref=>({from:0,name});
 export const fromRight=(name:string):Ref=>({from:1,name});
 export const literal=(value:Literal):Ref=>({literal:value});
 type Assign<O>={readonly [K in keyof Required<O>]:Ref};
-function assignments(out:P,inputs:readonly P[],plan:RecordValue){
+function assignments(out:P,inputs:readonly P[],plan:RecordValue,guards:readonly (readonly any[]|undefined)[]=[]){
  const os=shapes.get(out);if(!os)throw TypeError("Uncertified result "+out.id);
  const ops:{name:string;ref:Ref}[]=[];const names=Object.keys(os.layout);
  if(Reflect.ownKeys(plan).length!==names.length)throw TypeError("Output slots not assigned exactly once at "+out.id);
  for(const name of names){const dest=os.layout[name],r:Ref=plan[name];if(!r)throw TypeError("Missing result equation "+name);
    if("literal" in r){if(dest.kind!=="finite"||dest.values.indexOf(r.literal)<0)throw TypeError("Invalid literal for "+name);}
-   else{const source=shapes.get(inputs[r.from])?.layout[r.name];if(!source||dest!==source&&(source.kind!=="finite"||dest.kind!=="finite"||!source.values.every(x=>dest.values.indexOf(x)>=0)))
-     throw TypeError("Incompatible slot projection: "+r.name+" -> "+name);}
+   else if("meet" in r){
+     const l=shapes.get(inputs[0])?.layout[r.left],q=shapes.get(inputs[1])?.layout[r.right];
+     if(dest.kind!=="finite"||l?.kind!=="finite"||q?.kind!=="finite"||!Object.isFrozen(r.meet)||new Set(r.meet).size!==r.meet.length||
+       !r.meet.every(x=>dest.values.indexOf(x)>=0)||!l.values.every(x=>r.meet.indexOf(x)>=0)||!q.values.every(x=>r.meet.indexOf(x)>=0))
+       throw TypeError("Invalid finite rank meet for "+name);
+   }
+   else{const input=inputs[r.from],source=shapes.get(input)?.layout[r.name];
+     let compatible=source===dest;
+     if(source?.kind==="finite"&&dest.kind==="finite"){
+       let admitted=source.values;
+       for(const g of guards[r.from]??[])if(g.field?.port===input&&slotNames.get(g.field)===r.name)
+         if(g.kind==="is")admitted=admitted.filter(v=>v===g.value);else if(g.kind==="oneOf")admitted=admitted.filter(v=>g.values.indexOf(v)>=0);
+       compatible=admitted.every(v=>dest.values.indexOf(v)>=0);
+     }
+     if(!source||!compatible)throw TypeError("Incompatible slot projection: "+r.name+" -> "+name);}
    ops.push({name,ref:Object.freeze({...r})});
  }
  return (a:RecordValue,b?:RecordValue)=>{const v:RecordValue={};for(const {name,ref:r} of ops)
-   v[name]="literal" in r?r.literal:(r.from===0?a:b!)[r.name];return v;};
+   v[name]="literal" in r?r.literal:"meet" in r?r.meet[Math.min(r.meet.indexOf(a[r.left]),r.meet.indexOf(b![r.right]))]:(r.from===0?a:b!)[r.name];return v;};
 }
 function trusted<T extends object>(r:T,assign:Record<string,Ref>){const plan:Record<string,Ref>={};for(const k of Object.keys(assign))plan[k]=Object.freeze({...assign[k]});assignmentInfo.set(r,Object.freeze(plan));eq.add(r);return Object.freeze(r);}
 function requirements<T>(items:T|undefined):T|undefined{
  if(!items)return items;
  return Object.freeze((items as any[]).map(x=>Object.freeze(x.kind==="oneOf"?{...x,values:Object.freeze(x.values.slice())}:{...x}))) as T;
 }
-export function deriveUnary<I extends object,O extends object,IR,OR>(d:Omit<Unary<I,O,IR,OR>,"apply"|"selectedInputs">&{selectedInputs:"left"|"none";assign:Assign<O>}){
- const project=assignments(d.out,[d.input],d.assign);
- return trusted(unary({...d,requires:requirements(d.requires),scopes:d.scopes&&Object.freeze([...d.scopes]),
-   apply:a=>project(a.value) as O}),d.assign);
+type OrderConstraint={readonly lower:ScalarExpression;readonly upper:ScalarExpression;readonly strict?:true;readonly reverse?:true};
+type OrderPlan=OrderConstraint | readonly OrderConstraint[];
+function orderPlan(left:P,right:P,plan?:OrderPlan){
+ if(!plan)return;
+ const entries:readonly OrderConstraint[]=Array.isArray(plan)?plan:([plan] as readonly OrderConstraint[]);
+ const ll=shapes.get(left)!.layout,rr=shapes.get(right)!.layout;
+ const tests=entries.map(c=>c.reverse?{test:orderedTest(rr,c.upper,ll,c.lower,c.strict),reverse:true}:{test:orderedTest(ll,c.lower,rr,c.upper,c.strict),reverse:false});
+ return {steps:tests.reduce((s,x)=>s+x.test.steps,0),accept:(a:object,b:object)=>{for(const x of tests){
+   if(!x.test.accept((x.reverse?b:a) as RecordValue,(x.reverse?a:b) as RecordValue))return false;
+ }return true;}};
+}
+export function deriveUnary<I extends object,O extends object,IR,OR>(d:Omit<Unary<I,O,IR,OR>,"apply"|"selectedInputs">&{selectedInputs:"left"|"none";assign:Assign<O>;atMost?:OrderPlan}){
+ const project=assignments(d.out,[d.input],d.assign,[d.requires]),checks=orderPlan(d.input,d.input,d.atMost);
+ const rule=trusted(unary({...d,requires:requirements(d.requires),scopes:d.scopes&&Object.freeze([...d.scopes]),
+   apply:a=>checks&&!checks.accept(a.value,a.value)?undefined:project(a.value) as O}),d.assign);
+ if(checks)comparisonCosts.set(rule,checks.steps);return rule;
 }
 export function deriveBinary<L extends object,R extends object,O extends object,LR,RR,OR>(d:Omit<Binary<L,R,O,LR,RR,OR>,"apply"|"index"|"selectedInputs">&{selectedInputs:import("./kernel/selected-result").SelectedInputs;assign:Assign<O>;
  /** A fixed scalar comparison narrows admission. It is NOT an equality
   * posting key and supplies no density, span or work evidence to the compiler. */
- atMost?:{readonly lower:keyof L & string; readonly upper:keyof R & string}}){
- const project=assignments(d.out,[d.left,d.right],d.assign),lower=d.atMost?.lower,upper=d.atMost?.upper;
- if(d.atMost){
-   if(typeof lower!=="string"||typeof upper!=="string")throw TypeError("Incomplete ordered scalar pair");
-   const x=shapes.get(d.left)?.layout[lower],y=shapes.get(d.right)?.layout[upper];
-   if(x?.kind!=="scalar"||x.type!=="number"||y!==x)throw TypeError("An ordered pair requires matching witnessed numeric slots");
- }
- return trusted(binary({...d,leftRequires:requirements(d.leftRequires),rightRequires:requirements(d.rightRequires),unify:requirements(d.unify),scopes:d.scopes&&Object.freeze([...d.scopes]),
-   apply:(a,b)=>lower!==undefined&&upper!==undefined&&!witnessedAtMost((a.value as RecordValue)[lower],(b.value as RecordValue)[upper])?undefined:project(a.value,b.value) as O}),d.assign);
+ atMost?:OrderPlan}){
+ const project=assignments(d.out,[d.left,d.right],d.assign,[d.leftRequires,d.rightRequires]),checks=orderPlan(d.left,d.right,d.atMost);
+ const rule=trusted(binary({...d,leftRequires:requirements(d.leftRequires),rightRequires:requirements(d.rightRequires),unify:requirements(d.unify),scopes:d.scopes&&Object.freeze([...d.scopes]),
+   apply:(a,b)=>checks&&!checks.accept(a.value,b.value)?undefined:project(a.value,b.value) as O}),d.assign);
+ if(checks)comparisonCosts.set(rule,checks.steps);return rule;
 }
 const disjointUnions=new WeakMap<object,readonly string[]>();
 /** Merge independent, nonempty valences only. Every active field of the
@@ -85,7 +111,7 @@ export function disjointUnion<I extends object,R>(d:{id:string;port:Port<I,R>;se
  }});
  disjointUnions.set(rule,Object.freeze(ks));eq.add(rule);return Object.freeze(rule);
 }
-type Row={id:string;issues:string[];leftBucket?:string;rightBucket?:string;pairFactor?:string};
+type Row={id:string;issues:string[];scalarSteps?:number;leftBucket?:string;rightBucket?:string;pairFactor?:string};
 /** For n tokens, L distinct supplied original facts and port p with f_p
  * finite configurations and k_p live origin axes, states(p) <=
  * n(n+1)/2 * f_p * max(1,L)^k_p. Each accepted rule is a fixed substitution.
@@ -134,7 +160,7 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
    const plan=assignmentInfo.get(r);
    if(plan)for(const [name,v] of want){const a=plan[name];if(!a)continue;
      if("literal" in a){if(a.literal!==v)return null;}
-     else {const f=filters[a.from];if(!valid(operands[a.from],a.name,v)||f.has(a.name)&&f.get(a.name)!==v)return null;f.set(a.name,v);}
+     else if("from" in a){const f=filters[a.from];if(!valid(operands[a.from],a.name,v)||f.has(a.name)&&f.get(a.name)!==v)return null;f.set(a.name,v);}
    }return operands.map((p,i)=>[p,filters[i]]);
  }
  // A disjoint union expression over k Boolean slots contains at most k
@@ -194,7 +220,7 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
        const near=r.kind==="binary"&&!start?1:0,plan=assignmentInfo.get(r);if(!plan){failed=true;break;}
        const b:Axis[]=[];let carrier:number|undefined;
        for(const e of a){if("literal" in e){b.push(e);continue;}const x=plan[e.field];
-         if(!x){failed=true;break;}if("literal" in x)b.push({literal:x.literal});else{
+         if(!x){failed=true;break;}if("literal" in x)b.push({literal:x.literal});else if("meet" in x){failed=true;break;}else{
            if(carrier!==undefined&&carrier!==x.from){failed=true;break;}carrier=x.from;b.push({field:x.name});}}
        if(failed)break;const side=carrier??near,other=side!==near?width(ds[near][0],ds[near][1]):0;
        // A far owner needs a proved local *physical* displacement. Unique
@@ -255,7 +281,7 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
    for(const r of producers.get(p)??[]){if(n===null)break;if(u&&disjointUnions.has(r))continue;
      const ds=dependencies(r,u?empty:f);if(!ds)continue;const plan=assignmentInfo.get(r);
      const sub=ds.map(([q])=>new Set<string>(u||!plan?fullAxes(q):[]));
-     if(plan&&!u)for(const k of axes){const a=plan[k];if(a&&!("literal" in a))sub[a.from].add(a.name);}
+     if(plan&&!u)for(const k of axes){const a=plan[k];if(a&&"from" in a)sub[a.from].add(a.name);else if(a&&"meet" in a){sub[0].add(a.left);sub[1].add(a.right);}}
      // A producer's own original scope gives at most one far endpoint
      // at this fixed split, even when other producers of the SAME port
      // are ordinary bounded local terms. One unioned semantic role needn't
@@ -288,7 +314,7 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
  const visit=(p:P)=>{if(color.get(p)===2)return;if(color.get(p)===1){for(const q of path.slice(path.indexOf(p)))cycle.add(q.id);return;}
    color.set(p,1);path.push(p);for(const r of producers.get(p)??[])if(r.kind!=="binary")visit(r.input);path.pop();color.set(p,2);};
  for(const p of ps)visit(p);
- const rows=g.phraseRules.map(r=>{const issues:string[]=[],row:Row={id:r.id,issues};
+ const rows=g.phraseRules.map(r=>{const issues:string[]=[],row:Row={id:r.id,issues}; const sc=comparisonCosts.get(r);if(sc!==undefined)row.scalarSteps=sc;
    if(r.fromRegion&&(!genuineRegion(r.fromRegion)||[r.fromRegion.region.boundary,...r.fromRegion.region.enclosures].some(p=>!lex.has(p)||!shapes.has(p))))issues.push("scope must derive only from registered original lexical enclosures");
    if(r.fromBoundary&&(!lex.has(r.fromBoundary)||!shapes.has(r.fromBoundary)))issues.push("local start delimiter is not a registered original lexical source");
    for(const fence of r.scopes??[])if(!lex.has(fence)||!shapes.has(fence))issues.push("scope evidence is not a certified registered lexical fact");
