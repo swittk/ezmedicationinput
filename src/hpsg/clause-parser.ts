@@ -23,7 +23,7 @@ import { complementaryAdministrationFlow, procedureSequencePayload, type Procedu
   procedureMethodPayload, procedureEventPayload, nativePreparedTransferSource, markedPreparedTransferSource,
   preparedAdministrationSource, materializePreparedTransferSource, materializeNativeConditionScope,
   nativeScalarSource, composeNativeScalarSource, composeNativeCoordinatedIndication, composeNativeConditionScope, materializeNativeScalarSource,
-  independentModalAdviceAction, unheadedAdviceAction, permissiveSafetyAdvice, selectedActionRecurrence, selectedActionElapsedComplement,
+  independentModalAdviceAction, unheadedAdviceAction, permissiveSafetyAdvice, measuredModalCadenceSource, selectedActionRecurrence, selectedActionElapsedComplement,
   type ProcedureMethodInputSource, type BoundProcedureMethodSource, type ProcedureEventInputSource, type BoundProcedureEventSource } from "./unification";
 import { detachedInstructionSource, closedAuthoredAdministrationAdjunct, ownsAdministrationNote, scalarMealStateAdvice, procedureEventInputConstraint, type IndependentActionConstraint,
   type PreparedTransferConstraint, type ProcedureEventInputConstraint,
@@ -165,7 +165,7 @@ import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
 import { selectedUnitPeriod } from "./quantity-lexicon";
 import { type AdviceArgument, AdviceArgumentRole, AdviceForce, type AdviceFrame, AdviceModality, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, RouteCode, type TextRange } from "../types";
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
-import { DEPENDENT_MODAL_RECURRENCE, retainsPlacedUtteranceLink, eventCalendarTargetMatches, indexedAdministrationPair, independentlyPositionedMeasuredPair, continuedMeasureSource, localWeekdayReference, displacedEventConflict, closedPositionNeeds,
+import { retainsPlacedUtteranceLink, eventCalendarTargetMatches, indexedAdministrationPair, independentlyPositionedMeasuredPair, continuedMeasureSource, localWeekdayReference, displacedEventConflict, closedPositionNeeds,
   completeLocalUtterance, localMannerAdvice, indicatedAdministrationHead, indicatedLimit, postposedLimitObservation, closedScopedInstruction, closedSignedSequencePredecessor, terminalInstructionBody, independentInstructionOperand, regimenAdjustmentObservation, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner, refinesClosedScheduleEvidence,
   independentInstructionHead, independentWarningAdvice, ownedPreparationClock, preparedClockAlternative, sourceClosedProcedure, independentWarnings, independentWarningRecipient, selectedTimeDaughter, closedCourseDurationAt, terminalDelimiter, terminalDelimiterOperand, utteranceLink, compoundRecipientOrigin, selectedRecipientFollower,
   selectedMeasuredActivitySite, sharedRecipientPosition, coordinatedPreparation, governedMannerOccurrence, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardReadings, guardedMemberDomains, admittedMeasuredMembers, measuredCounselContext, scalarEventAt, crossesProcedureIndication, retainedLocalProcedureIndication, markedAdjunctRule, completeResultActivityAdvice, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, closeSelectedUndosedProcedure, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
@@ -4884,31 +4884,6 @@ function closedCountedRepeatSequel(context: HpsgClauseContext, starts: LexicalBo
       (predicate ? scopes?.length !== 1 || scopes[0].predicate !== predicate || scopes[0].frames.length !== 1 ||
         selectedActionOrigin(scopes[0].frames[0]) !== selectedActionOrigin(owner) : !!scopes?.length)) return;
   return root;
-}
-
-/** Present the same independently closed clinical members to the registered
- * utterance rule; their original typed Amount, Time and ceiling decide scope. */
-function scheduledModalRepeat(context: HpsgClauseContext, starts: LexicalBoundaries, end: number) {
-  if (!starts[0]?.some(({ sign }) => sign?.synsem.head.method?.headClass === "administration")) return;
-  const adjacent = (a: HpsgSign, b: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, a, b);
-  for (let at = 1; at < end; at++) for (const { sign: local } of starts[at] ?? []) {
-    const frame = local?.synsem.valence.instructionActions?.[0];
-    if (local?.type !== "instruction-sign" || !frame || !measuredModalRepeat(frame) || local.span.end >= end) continue;
-    const marker = sole(starts[at - 1], s => s.span.end === at && (implicitCoordinationDelimiter(s) || terminalDelimiter(s)));
-    const cadence = sole(starts[local.span.end], s => s.type === "schedule-sign" && !!procedureRecurrence(s.synsem));
-    if (!marker || !cadence || cadence.span.end > end) continue;
-    const limit = cadence.span.end < end ? sole(starts[cadence.span.end], s => s.span.end === end &&
-      s.type === "schedule-sign" && !!s.synsem.head.schedule?.countMax) : undefined;
-    if (!limit && cadence.span.end !== end) continue;
-    const timed = adjacent(local, cadence), body = timed && limit ? adjacent(timed, limit) : timed;
-    if (!body) continue;
-    const prior = witnessedStandingHead(context, starts, 0, marker.span.start, false, true);
-    if (!prior) continue;
-    const marked = registeredNativeDaughter(UTTERANCE_RULE, context, marker, body);
-    const whole = marked && registeredNativeDaughter(UTTERANCE_RULE, context, prior, marked);
-    if (whole && whole.span.end === end && whole.consumedTokenIndices.length === end &&
-        evidenceAt(whole, evidenceLength(whole) - 1)?.rule === DEPENDENT_MODAL_RECURRENCE) return whole;
-  }
 }
 
 function measuredRepeatDomains(context: HpsgClauseContext, starts: LexicalBoundaries, staged = false) {
@@ -38709,11 +38684,6 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       const warning = standaloneWithholdingCalendar(context, starts, 0, last?.span.start ?? context.limit, UNIFY_ADJACENT);
       const completeWarning = warning && (last ? registeredNativeDaughter(UTTERANCE_RULE, context, warning, last) : warning);
       if (completeWarning) offer(completeWarning);
-      const modal = scheduledModalRepeat(context, starts, last?.span.start ?? context.limit);
-      if (modal) {
-        const root = last ? registeredNativeDaughter(UTTERANCE_RULE, context, modal, last) : modal;
-        if (root) return root;
-      }
       const cadence = unanchoredRepeatCadence(context, starts, last?.span.start ?? context.limit, UNIFY_ADJACENT);
       const coordinated = cadence && (last ? registeredNativeDaughter(UTTERANCE_RULE, context, cadence, last) : cadence);
       if (coordinated) offer(coordinated);
@@ -45606,6 +45576,12 @@ const COURSE_CONDITION_PORT = {
  * receipt; the receiver, not the lexical index, decides clinical ownership. */
 function selectedRepeatDaughter(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign): boolean {
   const receipt = context.clinicalCache.repeatDaughters;
+  const actual = left.synsem.valence.instructionActions?.[0], local = left.synsem;
+  if (left.span.start && context.clinicalCache.localRepeatHeads?.has(left.span.start) &&
+      actual && local.valence.instructionActions?.length === 1 && !local.valence.prn && !local.cont.guard &&
+      (measuredModalRepeat(actual) && selectedActionRecurrence(local, right.synsem, context.options) ||
+       measuredModalCadenceSource(local) && right.synsem.head.schedule?.countMax &&
+         right.synsem.valence.temporal?.constraints?.length === 1)) return true;
   if (!context.clinicalCache.immediateSuccessors?.has(left.span.start)) return false;
   const value = left.synsem, adjacent = right.synsem;
   const actions = value.valence.instructionActions;

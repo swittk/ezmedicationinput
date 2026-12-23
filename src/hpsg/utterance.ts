@@ -15250,11 +15250,7 @@ function composeUtteranceDaughters(
             local.valence.prn.sourceRange.end === prior.synsem.valence.prn.sourceRange.end &&
             repeatIndicationWithCadence(local, localDose.frame, prior.synsem)) return undefined;
         if ((link.kind === "sequence" || link.implicit) && !prior.choice && !successor.choice &&
-            prior.synsem.head.dose?.unit && localDose && !localDose.administration &&
-            (modalRepeatCadence(localDose.frame) || measuredModalRepeat(localDose.frame) ||
-              localDose.frame.modality && selectedPrnRepeatTime(localDose.frame)) &&
-            local.valence.instructionActions?.length === 1 &&
-            selectedActionOrigin(localDose.frame) === selectedActionOrigin(local.valence.instructionActions[0]))
+            prior.synsem.head.dose?.unit && dependentModalOwner(local, localDose))
           return undefined;
         // A direct nominal selected by a conditional Repeat has the
         // same owner whether its indication is a Manner or a predicate.
@@ -25230,7 +25226,11 @@ export const positionAgreement = {
   }
 };
 interface UtteranceConstraint extends HpsgActiveConstraint {
+  /** Typed operand read already present in the scalar projection key. */
+  readonly scalarRead?: ScalarReceivingRead;
+  readonly openModalAmount?: true;
   readonly markedRecommendation?: true;
+  readonly dependentModalBody?: true;
   readonly frontedClockChoice?: TextRange;
   readonly attachedCourse?: TextRange;
   /** Selected projected Route can constrain an adjacent Amount incidence. */
@@ -29654,7 +29654,7 @@ function projectScalarReceiving(context: HpsgClauseContext, source: ScalarUnific
     featureBound: source.features, ownCore: source.owned, ownFull: source.owned, hasExternalRange: false,
     detachedRoute: read.kind === "scalar-modifier" && read.route && !source.members ? true : undefined,
     selectedPositionCadence: read.kind === "scalar-administration" ? positionCadenceSource(read)?.positionCadence : undefined,
-    nativeConstraints: read.constraints,
+    nativeConstraints: read.constraints, scalarRead: read,
     nativeRoles: { left: read.left, right: read.right }, position, scalarTemporal: position ? true : undefined };
 }
 
@@ -30128,6 +30128,7 @@ interface OpenDirectivePrefix {
 }
 
 interface TerminalDirectiveObservation extends HpsgActiveConstraint {
+  readonly measuredModal?: TextRange;
   readonly completedWarningMarker?: TextRange;
   readonly postposedHold?: true;
   readonly independentAuthoredScope?: true;
@@ -33807,6 +33808,20 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
 ): TerminalDirectiveObservation | ClosedDirectivePair | OpenAlternativePair | UtterancePositionedTail | P | undefined {
   const state = active as UtteranceConstraint | undefined;
   if (state?.kind !== "utterance") return;
+  if (state.dependentModalBody && state.pending && right.stage === "terminal-directive-observation" &&
+      right.measuredModal && (left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker") &&
+      equalStructuredValues(state.pending.sourceRange, left.pending.sourceRange) && state.pending.sourceRange.end <= right.measuredModal.start)
+    return { ...right, outerPending: state.pending, key: right.key + ":marked:" + state.pending.sourceRange.start };
+  if (state.dependentModalBody && state.pending && left.stage === "terminal-directive-observation" && left.measuredModal &&
+      left.outerPending && right.stage === "implicit-delimiter" && end === context.limit) return left;
+  if (!state.pending && state.members === 1 && right.stage === "terminal-directive-observation" && right.measuredModal &&
+      right.outerPending?.implicit && left.stage === "scalar-source" && left.source.schedule && !left.source.immediate &&
+      !left.source.prn && left.receiving?.kind === "scalar-administration" && left.receiving.bound && left.receiving.directiveClosed &&
+      left.receiving.doseRange && !left.receiving.guarded && !left.receiving.incoming && !left.receiving.outgoing) {
+    const recipient = left.receiving;
+    return { stage: "closed-directive-pair", hasAmountSource: true, memberCount: 1,
+      firstSelectedAdministration: recipient, lastSelectedAdministration: recipient, key: "closed-modal:" + left.source.key + ":" + right.key };
+  }
   if (!state.pending && state.members === 1 && left.stage === "scalar-source" &&
       left.source.ownedBoundedWithholding?.end === context.tokens[split - 1].sourceEnd &&
       right.stage === "pending-scalars" && right.hasAmountSource && right.marker.stage === "implicit-then-marker" &&
@@ -36491,6 +36506,12 @@ export function utteranceCurrentQuery(
   return {
     operation: procedureMemberInputs,
     native(sign) {
+      const body = sign.span.start && context.clinicalCache.localRepeatHeads?.has(sign.span.start) && measuredModalCadenceSource(sign.synsem);
+      if (body && selectedDirectiveClosure(sign).closed && !sign.warnings?.length &&
+          body.frame.span.start === sign.tokens[0].sourceStart) {
+        const frame = body.frame.span, original = terminalDirectiveBound(2 * sign.tokens.length + 4);
+        return { ...original, measuredModal: frame, key: original.key + ":modal:" + frame.start + ":" + frame.end };
+      }
       const repeat = context.clinicalCache.repeatDaughters;
       const route = repeat?.routes?.get(sign.span.start);
       if (route && repeat?.siteChoiceStarts?.has(sign.span.end) &&
@@ -37888,6 +37909,11 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       const value = make(left.pending, left.pendingIdentity, left.members, left.rankMode, undefined,
         left.literalDoseRun, Boolean(left.hasLiteralClock), left.position, left.pendingDirectiveAlternative);
       const course = left.attachedCourse;
+      if (left.dependentModalBody && left.pending) {
+        const suffix = ":modal:" + left.key;
+        return { ...value, dependentModalBody: left.dependentModalBody, key: value.key + suffix,
+          countFreeKey: value.countFreeKey && value.countFreeKey + suffix };
+      }
       return course ? { ...value, attachedCourse: course, key: value.key + ":course:" + course.start + ":" + course.end } : value;
     }
     const connective = a && b ? resolvedUtteranceLink(context, a, b, ac?.connective) : ac?.connective;
@@ -37902,11 +37928,23 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     }
     const originalBody = connective && a && b ? selectedUtteranceLinkBody(b, !!bc?.administration, context, connective) : undefined;
     if (originalBody === false) return undefined;
-    if (connective && (a && b ? originalBody : bc ? bc.acceptsMarker & markerDomain(connective) : !right.pending))
-      return make(connective, left.identity, right.members, right.rankMode, undefined,
+    if (connective && (a && b ? originalBody : bc ? bc.acceptsMarker & markerDomain(connective) : !right.pending)) {
+      const value = make(connective, left.identity, right.members, right.rankMode, undefined,
         right.literalDoseRun, Boolean(right.hasLiteralClock),
         (b || right.scalarTemporal) && connective.kind === "coordination" ? right.position : undefined,
         connective.condition && bc?.localAlternateDirective ? true : undefined);
+      if (connective.implicit && !connective.condition && b && measuredModalCadenceSource(b.synsem) &&
+          selectedDirectiveClosure(b).closed) {
+        const suffix = ":modal:" + right.identity;
+        return { ...value, dependentModalBody: true, key: value.key + suffix, countFreeKey: value.countFreeKey && value.countFreeKey + suffix };
+      }
+      const local = connective.implicit && !connective.condition && b && dependentModalOwner(b.synsem);
+      if (local && measuredModalRepeat(local)) {
+        const suffix = ":local-amount:" + right.identity;
+        return { ...value, openModalAmount: true, key: value.key + suffix, countFreeKey: value.countFreeKey && value.countFreeKey + suffix };
+      }
+      return value;
+    }
     const choiceEnd = ac?.pendingPositionChoiceEnd;
     const selectedPositionTail = choiceEnd !== undefined && right.members === 1 && right.pending &&
       pendingSlots(right.pending) === UtteranceRole.LeadingChoice && right.pending.sourceRange.end < choiceEnd &&
@@ -37919,6 +37957,14 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
         right.pending.kind === "independent" && right.pending.implicit ||
        ac?.closedLocalProcedure && (right.pending.kind === "sequence" ||
         ac.scheduledLocalSite && (right.pending.kind === "coordination" || right.pending.kind === "alternative" && !right.pending.implicit)));
+    // A dose-defining provider may publish the procedure's Amount as a
+    // Dose feature. The original link still forbids a second measured
+    // member, and only the original modal Action may select its cadence.
+    const measuredPrior = ac?.administration && left.members === 1 &&
+      (a?.synsem.head.dose?.unit || left.scalarRead?.kind === "scalar-administration" && left.scalarRead.bound && left.scalarRead.doseRange);
+    if (right.openModalAmount && measuredPrior) return;
+    if (left.openModalAmount && left.pending && !right.pending && bc?.adjunct && !bc.administration &&
+        (b ? procedureRecurrence(b.synsem) : right.scalarRead?.kind === "scalar-modifier" && right.scalarRead.cadenceRange)) return;
     const scopedRecommendation = right.markedRecommendation && ac?.scopedRecommendationPredecessor &&
       right.pending && authoredRecommendationBoundary(right.pending);
     if (rightComposed && right.pending &&
@@ -37936,7 +37982,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       const separateScopes = left.selectedCalendarScope && right.selectedCalendarScope && !left.pending &&
         right.pending.kind === "independent" && right.pending.implicit && !right.pending.condition &&
         right.pending.sourceRange.start === context.tokens[_split].sourceStart;
-      return make(undefined, undefined, right.pendingDirectiveAlternative || scopedRecommendation ? left.members : left.members + right.members,
+      return make(undefined, undefined, right.pendingDirectiveAlternative || scopedRecommendation || right.dependentModalBody && measuredPrior ? left.members : left.members + right.members,
         left.rankMode !== undefined && right.rankMode !== undefined ? Math.max(left.rankMode, right.rankMode) as 4 | 5 | 6 | 7 | 8 | 9 | 12 : undefined,
         undefined, right.pending.kind === "coordination" ? joinedLiteralDoseRun(left, right) : undefined,
         Boolean(left.hasLiteralClock || right.hasLiteralClock), right.position, undefined, separateScopes ? true : undefined);
@@ -38239,8 +38285,16 @@ function continuationCourseJoin(
 
 export const DEPENDENT_MODAL_RECURRENCE = "hpsg.cx.utterance.dependent-modal-recurrence";
 
-/** A permitted repeat is not an independently scheduled medication. Receive its
- * actual measured Action and attach the original link between the two owners. */
+/** A provider's original modal Amount is never an additional administration
+ * member after a separate measured host. Native and packed receivers agree. */
+function dependentModalOwner(value: HpsgSynsem, binding = value.head.dose?.actionBinding): AdviceFrame | undefined {
+  const frame = value.valence.instructionActions?.[0];
+  if (binding && !binding.administration && frame && value.valence.instructionActions?.length === 1 &&
+      selectedActionOrigin(binding.frame) === selectedActionOrigin(frame) && (measuredModalRepeat(binding.frame) ||
+        modalRepeatCadence(binding.frame) || binding.frame.modality && selectedPrnRepeatTime(binding.frame))) return frame;
+}
+
+/** Receive the permitted Action on its own original measured predecessor. */
 function measuredModalContinuation(context: HpsgClauseContext, first: HpsgSign, tail: HpsgSign, accept?: HpsgMotherAcceptance) {
   const program = tail.synsem.cont.utterance, edge = program?.pending, prior = first.synsem;
   if (!program || program.members.length !== 1 || !edge?.implicit || edge.condition ||
@@ -38341,6 +38395,11 @@ export function utterancePhraseRule(
       };
     },
     seed(context, left, right, acceptMother) {
+      const edge = marker(left), pending = right.synsem.cont.utterance?.pending;
+      const body = right.synsem.cont.utterance?.members[0]?.synsem;
+      if (edge?.implicit && measuredModalCadenceSource(right.synsem) ||
+          pending?.implicit && body && measuredModalCadenceSource(body) && left.synsem.head.dose && left.synsem.head.schedule)
+        return registeredNativeDaughter(rule, context, left, right, acceptMother);
       if (markedApplicationDaughters(context, left, right, marker(left)))
         return registeredNativeDaughter(rule, context, left, right, acceptMother);
     },
