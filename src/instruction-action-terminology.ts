@@ -800,6 +800,23 @@ export function resolveMedicationInstructionAction(
   return candidate?.objectLicensedAliases?.[target] ? undefined : candidate;
 }
 
+/** The exact bare lexical vocabulary, using the same built-in and configured
+ * postings as direct lexical lookup. Sequence-only/object-licensed aliases
+ * and saved caller codes are intentionally not independent head entries. */
+export function* bareInstructionActionVocabulary(options?:ParseOptions){
+  const custom=options?.instructionActionMap&&actionPostings(options.instructionActionMap).ordinary.exact;
+  for(const [surface,stock] of DEFAULT_BY_ALIAS){
+    const row=custom?.get(surface);
+    const definition=row?normalizeCustomDefinition(row.surface,row.input):stock;
+    if(!definition.objectLicensedAliases?.[surface])yield {surface,definition};
+  }
+  if(custom)for(const [surface,row] of custom){
+    if(DEFAULT_BY_ALIAS.has(surface))continue;
+    const definition=normalizeCustomDefinition(row.surface,row.input);
+    if(!definition.objectLicensedAliases?.[surface])yield {surface,definition};
+  }
+}
+
 /** Only the finite lexical production with the following typed nominal
  * can admit an object-licensed alias. Other lookups must not create a bare
  * Action, including the opaque instruction fallback and renderer. */

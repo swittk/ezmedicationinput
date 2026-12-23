@@ -1,60 +1,41 @@
-import {productLicenseForOriginalHead} from "../preparation/valence";
 import {publishMeasuredMember} from "../program/completion";
 import {deriveBinary,deriveUnary,slot,literal,fromLeft,fromRight} from "../../bounded";
-import {originalFact,originalReading} from "../../original-source";
+import {originalFact,originalReading,originalMatch} from "../../original-source";
 import {is,type Lexeme} from "../../kernel";
+import type {ParseOptions} from "../../../types";
+import {actionHeadVocabulary} from "./head-vocabulary";
 import type {GrammarFamily} from "../../family";
 import type {CompositionSourceContext} from "../../source-context";
-import {lexicalActionHeadsAt,sourceOf} from "./head-source";
+import {sourceOf} from "./head-source";
 import {originalQuantity,dottedQuantity} from "./quantity-source";
-import {quantityLicense,bindSelectedQuantity} from "./quantity";
+import {bindSelectedQuantity} from "./quantity";
 import {publishActionMember} from "./member";
 import {initialAction} from "./initial";
-import type {LexicalHead} from "./terms";
-import {affirmativeProcedure,procedureWithoutSelectedDose} from "../../../hpsg/action-binding";
-import {isMedicationWithholdingHeadCandidate} from "../../../instruction-action-terminology";
 import {forwardHead} from "./slot-projection";
 import {routeEquations} from "./route";
 import {routeVocabulary} from "./route-vocabulary";
 import {explicitRouteAt} from "./route-source";
-import {lexicalMeasuredHead,lexicalMeasure,lexicalDottedMeasure,bareMeasure,lexicalPerDose,quantifiedNominal,measuredMemberPort,actionSlots,routeAtom,routePhrase,
-  type HeadUse,type HeadFacet} from "./certified-ports";
+import {lexicalMeasuredHead,lexicalMeasure,lexicalDottedMeasure,bareMeasure,lexicalPerDose,quantifiedNominal,measuredMemberPort,actionSlots,routeAtom,routePhrase} from "./certified-ports";
 export * from "./certified-ports";
 import {isPerDoseMarker,normalizeTokenLower} from "../../../hpsg/lexical-classes";
-import {definitionCanRepresentPrimaryAdministration} from "../../../instruction-action-terminology";
 
-function witnessedHead(h:LexicalHead):HeadFacet {
-  const d=h.definition,finite=h.directive.activityForm!=="nonfinite" && h.directive.frame===h.frame &&
-    !h.frame.polarity && !h.frame.modality && !h.directive.dependent;
-  const use:HeadUse=!finite ? "nonfinite" : quantityLicense(d);
-  const care=finite && affirmativeProcedure(h.frame,d) && !h.directive.explicit && !h.directive.complementRelation && use!=="withholding";
-  return {owner:h.source,productSlot:productLicenseForOriginalHead(h),method:!!h.method,route:h.route?.code??null,
-    use:use!=="medication" || definitionCanRepresentPrimaryAdministration(d) && !h.requiredConcepts?.length ? use:"none",
-    guard:care?(procedureWithoutSelectedDose(h.frame,d)?"care":"requires-local-complement"):"none",
-    negative:!finite?"none":use==="withholding"?"intrinsic":isMedicationWithholdingHeadCandidate(d,true)?"switchable":"finite"};
-}
 /** One source pass: a finite registered head and an independently measured NP
  * offer their lexical valences, not proposed sentence ownerships. The original
  * entities stay in the sealed payload. No raw text, accumulating argument list,
  * or unique head/amount IDs flow through Cartesian chart buckets. */
 const quantitySources=[[originalQuantity,lexicalMeasure],[dottedQuantity,lexicalDottedMeasure]] as const;
-export function measuredLexicalReceipts(ctx:CompositionSourceContext){
+export function measuredLexicalReceipts(ctx:CompositionSourceContext,heads=stockHeads){
   const out:Lexeme<any>[]=[],src=sourceOf(ctx);
   for(let i=0;i<ctx.limit;i++){
-    lexicalActionHeadsAt(ctx,i,src,(start,end,h)=>{
-      out.push(originalReading(ctx,lexicalMeasuredHead,start,end,witnessedHead(h),h,0,undefined,(h.surfaceAuthority==="authored"?"0:":"1:")+h.definition.code));
-    },"unit");
+    heads.emit(ctx,i,out);
     for(const [table,p] of quantitySources){
-      const m=table.at(ctx.tokens,i,ctx);if(m)out.push(originalReading(ctx,p,i,m.end,{quantity:true},m.row,0,m));
+      const m=table.at(ctx.tokens,i,ctx);if(m)out.push(originalMatch(ctx,p,m,m.row.source));
     }
 
     const route=explicitRouteAt(ctx,i,src("route-vocabulary",i,i+1));if(route)out.push(originalReading(ctx,routeAtom,i,i+1,{route:route.route.code},route));
     for(const match of routeVocabulary.at(ctx.tokens,i)){
       if(match.end>ctx.limit)continue;
-      const source=src("route-vocabulary",i,match.end),code=match.row.code;
-      const configured=ctx.options?.routeMap?.[source.text]??ctx.options?.routeMap?.[source.text.toLowerCase()];
-      const value={source,route:{code:configured??code,text:configured&&configured!==code?undefined:match.row.text,sourceRange:source.range}};
-      out.push(originalReading(ctx,routePhrase,i,match.end,{route:value.route.code},value,0,match));
+      out.push(originalMatch(ctx,routePhrase,match,src("route-vocabulary",i,match.end)));
     }
     if(isPerDoseMarker(normalizeTokenLower(ctx.tokens[i]))){
       const original=src("amount-marker",i,i+1);
@@ -63,9 +44,11 @@ export function measuredLexicalReceipts(ctx:CompositionSourceContext){
   }
   return out;
 }
-export const measuredActionGrammar:GrammarFamily={
-  lexicalPorts:[lexicalMeasuredHead,lexicalMeasure,lexicalDottedMeasure,lexicalPerDose,routeAtom,routePhrase],lexicalReceipts:measuredLexicalReceipts,
-  phraseRules:[
+const stockHeads=actionHeadVocabulary();
+function family(heads:ReturnType<typeof actionHeadVocabulary>):GrammarFamily{return {
+  configured:{catalogKeys:["instructionActionMap"],using:(options:ParseOptions)=>family(actionHeadVocabulary(options))},
+  lexicalPorts:[...heads.ports,lexicalMeasure,lexicalDottedMeasure,lexicalPerDose,routeAtom,routePhrase],lexicalReceipts:ctx=>measuredLexicalReceipts(ctx,heads),
+  phraseRules:[...heads.rules,
     publishMeasuredMember(measuredMemberPort),
     ...quantitySources.map(([,input])=>deriveUnary({id:"quantity.nominal/"+input.id,input,out:bareMeasure,assign:{quantity:fromLeft("quantity")},realize:(_f,n)=>n.value})),
     deriveUnary({id:"quantity.bare",input:bareMeasure,out:quantifiedNominal,assign:{quantity:fromLeft("quantity"),basis:literal("ordinary")},realize:(_f,n)=>n.value}),
@@ -85,4 +68,5 @@ export const measuredActionGrammar:GrammarFamily={
       assign:{kind:literal("measured"),before:literal(true),after:literal(true),owner:fromLeft("owner"),negative:fromLeft("negative")},
       realize:(_f,a)=>publishActionMember(a.value)})
   ]
-};
+};}
+export const measuredActionGrammar=family(stockHeads);
