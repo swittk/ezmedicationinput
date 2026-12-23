@@ -884,7 +884,7 @@ function inheritSequentialPhases(
         // Keep differing positions only where the recipient can project daughters.
         if (schedule && (schedule.offset !== sibling?.offset || schedule.offsetMin !== sibling?.offsetMin ||
             schedule.offsetMax !== sibling?.offsetMax)) {
-          if (!canProject || projection?.alternativeIndex === undefined) return false;
+          if (!canProject) return false;
           separateOffsets = true;
         }
         return projection !== undefined && projection.source === projectedSource.source &&

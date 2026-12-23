@@ -2222,7 +2222,8 @@ function stockProhibitionTime(time: AdviceArgument, code: string, locale: string
       return joinLocalizedTokens(locale, [cadence, missing ? translatedArgument(time, locale) : label]);
     const phrase = label.trim(), lower = phrase.toLowerCase();
     let remainder = phrase;
-    for (const value of [cadence, cadence.replace(/ daily$/u, " a day"), code]) {
+    const aliases = getInstructionActionLocaleAdapter(locale).cadenceAliases?.(cadence) ?? [];
+    for (const value of [cadence, ...aliases, code]) {
       const key = value.toLowerCase();
       if (lower.startsWith(key)) remainder = phrase.slice(key.length).trim();
       else if (lower.endsWith(key)) remainder = phrase.slice(0, -key.length).trim();

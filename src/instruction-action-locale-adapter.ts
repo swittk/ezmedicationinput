@@ -131,6 +131,8 @@ export interface InstructionActionLocaleAdapter {
   directTime?(time: string, selected?: AdviceArgument, relation?: AdviceRelation, locale?: string): string | undefined;
   /** Recognize and render one complete raw site cadence. Decline to keep its supplied wording. */
   cadenceAdjunct?(text: string, locale: string): string | undefined;
+  /** Language-specific aliases for a stock cadence wording (e.g. "a day" for "daily"). */
+  cadenceAliases?(cadence: string): readonly string[];
   /** Wording for a typed meal qualification beside an authored clock. */
   mealInstruction?(events: readonly EventTiming[], defaultText: string): string | undefined;
   /** Language-owned completeness decision for an opaque nominal complement.
@@ -2227,6 +2229,10 @@ const EN_PERSISTENT_READING = new RegExp(
 
 const EN_ADAPTER: InstructionActionLocaleAdapter = {
   locale: "en",
+  cadenceAliases: cadence => {
+    const alias = cadence.replace(/ daily$/u, " a day");
+    return alias !== cadence ? [alias] : [];
+  },
   collectiveDose: /\btotal\b|\bcombined\b/iu,
   removeAmountLinker: text => text.replace(/^\s*of\s+/i, ""),
   hasContrastiveNominal: text => /\b(?:new|replacement|another|fresh)\b/i.test(text),

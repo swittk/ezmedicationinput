@@ -18,9 +18,9 @@ import { argumentEventTiming } from '../instruction-graph-ownership';
 import { relationHasGrammarFeature } from '../relation-terminology';
 import { ParserState } from '../parser-state';
 import { hasEventScheduleAnchor, hasRecurringSchedule, administrationTargetProjections, unexpandedAdministrationTargets, projectAdministrationTargetClauses, selectedAdministrationTargetIndex } from '../hpsg/projection';
-import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, FhirDayOfWeek, FhirPeriodUnit } from '../types';
-import { inferDailyOccurrenceCount, isSpecificMealTimingEvent } from '../timing-summary';
-import { clockHourInRange, MEAL_TIMING_BY_RELATION } from '../hpsg/lexical-classes';
+import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, EventTiming, FhirDayOfWeek, FhirPeriodUnit } from '../types';
+import { inferDailyOccurrenceCount, isSingleDailyClockAnchor, isSpecificMealTimingEvent } from '../timing-summary';
+import { clockHourInRange, MEAL_TIMING_BY_RELATION, positionQualifiesClock } from '../hpsg/lexical-classes';
 import { resolveEventTimingExpression } from '../event-timing-expression';
 import { EVENT_TIMING_TOKENS } from '../maps';
 import { ordinalWeekStageHeaderAt } from '../hpsg/rules/timing-rules';
@@ -2664,9 +2664,17 @@ function partitionCoordinatedDailyMealCadence(
     if (alternativeStart !== undefined && index < alternativeStart) {
       // An independent daughter can carry both clocks and named events.
       // Count each once before assigning the remainder to each option.
-      const count = inferDailyOccurrenceCount({ timeOfDay: local.timeOfDay, when: local.when },
+      const rawCount = inferDailyOccurrenceCount({ timeOfDay: local.timeOfDay, when: local.when },
         { includeTimesPerDaySummary: true });
-      if (!count || count !== (local.timeOfDay?.length ?? 0) + (local.when?.length ?? 0)) return undefined;
+      if (!rawCount || rawCount !== (local.timeOfDay?.length ?? 0) + (local.when?.length ?? 0)) return undefined;
+      const qualified = local.offset === undefined && local.offsetMin === undefined && local.offsetMax === undefined &&
+        local.timeOfDay?.length && local.when?.length
+        ? local.when.filter(event => local.timeOfDay!.some(clock =>
+            event === EventTiming["Before Sleep"] ? isSingleDailyClockAnchor(event, clock) : positionQualifiesClock(event, clock)
+          )).length
+        : 0;
+      const count = rawCount - qualified;
+      if (count < 1) return undefined;
       for (const clock of local.timeOfDay ?? []) {
         const normalized = normalizeClock(clock);
         if (!normalized || clocks?.has(normalized)) return undefined;

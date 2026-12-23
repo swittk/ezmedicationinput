@@ -1483,6 +1483,13 @@ function daypartEventAdjunctSynsem(
  * @param mealSign Daughter supplying a recognized meal or daypart modifier.
  * @param context Existing source ranges, used only for adjacency/coordination.
  */
+function isMealTimingEvent(event: NonNullable<HpsgScheduleFeature["when"]>[number]): boolean {
+  for (const values of MEAL_TIMING_BY_RELATION.values()) {
+    for (const value of values.values()) if (value === event) return true;
+  }
+  return false;
+}
+
 function fixedClockEventAdjunctSynsem(
   clockSign: HpsgSign, mealSign: HpsgSign, context: HpsgUnificationContext,
   mealSynsem: HpsgSynsem = mealSign.synsem
@@ -1492,13 +1499,7 @@ function fixedClockEventAdjunctSynsem(
   if (!clock?.timeOfDay?.length || !meal?.when?.length ||
       !context.sourceText ||
       (clockSign.synsem.head.dose && mealSynsem.head.dose)) return undefined;
-  const isMeal = (event: NonNullable<HpsgScheduleFeature["when"]>[number]) => {
-    for (const values of MEAL_TIMING_BY_RELATION.values()) {
-      for (const value of values.values()) if (value === event) return true;
-    }
-    return false;
-  };
-  const mealQualification = meal.when.every(isMeal);
+  const mealQualification = meal.when.every(isMealTimingEvent);
   let qualifiedDayparts: Set<EventTiming> | undefined;
   if (meal.offset === undefined && meal.offsetMin === undefined && meal.offsetMax === undefined) {
     for (const event of meal.when) {
@@ -1714,8 +1715,7 @@ function bindDailyPositions(
     if (schedule.timeOfDay?.length && !schedule.when?.length &&
         mother.cont.coordinationMarker?.coordination !== "conjunction" &&
         schedule.eventAlternatives.every(option =>
-          option.when?.length && option.when.every(event =>
-            event === EventTiming.Meal || event === EventTiming["Before Meal"] || event === EventTiming["After Meal"]))) {
+          option.when?.length && option.when.every(isMealTimingEvent))) {
       return mother;
     }
     let daily = false;
