@@ -5445,10 +5445,13 @@ export function eventHeadDaughters(
   const localTiming = advice && event.representation === "instruction" &&
     provisional?.attachmentClass === "procedure" && ranges?.length === 1 &&
     ranges[0].start === event.source.start && ranges[0].end === event.source.end;
+  // The original relation and the selected daughter must discharge the
+  // same delimiter, including a local Activity selected through its Site.
+  const discharge = advice || exactMeasured || initialSite && marked || localActivity && delimited;
   const bound = { ...adjunct, valence, ...(localTiming ? { head: { ...adjunct.head, schedule: undefined } } : {}),
     cont: { ...adjunct.cont,
       eventSelections: selected.length ? selected : undefined,
-      ...(advice || exactMeasured || initialSite && marked || localActivity && delimited ? { coordinationMarker: undefined, instructionRelationMarkers: undefined } : {}),
+      ...(discharge ? { coordinationMarker: undefined, instructionRelationMarkers: undefined } : {}),
       ...(syntax?.kind === "phrase" ? { eventSyntax: selectedSyntax
         ? { ...syntax, selection: selectedSyntax } : undefined } : {}) } };
   const method = head.head.method;
@@ -5460,7 +5463,7 @@ export function eventHeadDaughters(
     : localActivity && !initialSite && method?.procedureHead && !method.doseReference &&
         selectedActionOwnsMethod(owner, method) && method.headClass !== "procedure"
       ? { ...head, head: { ...head.head, method: { ...method, headClass: "procedure" as const } } } : head;
-  if ((advice || initialSite || exactMeasured) && marked) return { left: bound, right: selectedHead, dischargedDelimiter: true };
+  if (discharge && marked) return { left: bound, right: selectedHead, dischargedDelimiter: true };
   return headSide === "left" ? { left: selectedHead, right: bound } : { left: bound, right: selectedHead };
 }
 
