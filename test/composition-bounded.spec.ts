@@ -52,3 +52,22 @@ it("bounds remote span multiplicity structurally by an anchored progressive recu
    expect(c.best(seq)?.value).toBe(n);expect(c.metrics.binaryAttempts).toBe(n-1);
  }
 });
+
+it("rejects reopening an unanchored recursive suffix at every rooted prefix end even though each local join bucket is one",()=>{
+ const group=(name:string,unit=false)=>boundedPort<{yes:boolean},number>(name,{yes:one},unit?{lexical:"unit"}:undefined);
+ const t=group("unit",true),prefix=group("prefix"),suffix=group("suffix"),root=group("root");
+ const start=(id:string,out:typeof t,anchored=false)=>deriveUnary({id,input:t,out,...(anchored?{atStart:true as const}:{}),assign:{yes:fromLeft("yes")},realize:(_f,x)=>x.value});
+ const chain=(id:string,l:typeof t,r:typeof t,out:typeof t,atStart=false)=>deriveBinary({id,left:l,right:r,out,...(atStart?{atStart:true as const}:{}),assign:{yes:literal(true)},realize:(_f,a,b)=>a.value+b.value});
+ const spec={lexicalPorts:[t],phraseRules:[start("p",prefix,true),chain("pp",prefix,t,prefix,true),start("s",suffix),chain("ss",suffix,t,suffix),chain("end",prefix,suffix,root,true)]};
+ const cert=checkBoundedGrammar(spec);expect(cert.rows.every(r=>r.issues.length===0)).toBe(true);
+ expect(cert.unboundedExtents).toContain("suffix");expect(cert.supported).toBe(false);
+ expect(()=>compileBoundedGrammar(spec)).toThrow(/unbounded recursive extent/);
+});
+it("certifies acyclic variable source extent only via the actual functional lexical anchor",()=>{
+ const head=boundedPort<{yes:boolean},number>("head",{yes:one},{lexical:"unit"});
+ const amount=boundedPort<{owner:object},number>("amount",{owner:o},{lexical:"span"});
+ const closed=boundedPort<{owner:object},number>("closed",{owner:o});
+ const bind=deriveBinary({id:"bind",left:head,right:amount,out:closed,assign:{owner:fromRight("owner")},realize:(_f,_h,a)=>a.value});
+ const report=compileBoundedGrammar({lexicalPorts:[head,amount],phraseRules:[bind]}).certificate;
+ expect(report.global.find(x=>x.port==="closed")?.via).toMatch(/acyclic original-source incidence/);
+});

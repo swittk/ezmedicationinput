@@ -13,7 +13,7 @@ export function oneOf(...values:Literal[]):Domain {
 }
 export function original():Domain {const d=Object.freeze({kind:"origin" as const});domains.add(d);return d;}
 export function setShape(port:object,layout:Layout,lexical?:"unit"|"span"){
-  if(Object.values(layout).some(v=>!domains.has(v)))throw TypeError("Unregistered active axis domain");
+  if(Object.keys(layout).some(k=>!domains.has(layout[k])))throw TypeError("Unregistered active axis domain");
   shapes.set(port,{layout:Object.freeze({...layout}),lexical});
 }
 export function sourceAtoms(){
@@ -26,7 +26,7 @@ export function sourceAtoms(){
     for(const name of names){const d=layout[name],desc=Object.getOwnPropertyDescriptor(raw,name);
       if(!desc||!("value" in desc))throw TypeError("Undeclared active getter/slot "+name);
       let v=desc.value;
-      if(d.kind==="finite"){if(!d.values.includes(v))throw TypeError("Value outside declared finite domain: "+name);}
+      if(d.kind==="finite"){if(d.values.indexOf(v)<0)throw TypeError("Value outside declared finite domain: "+name);}
       else if(lexicalSource){
         if(v!==lexicalSource)throw TypeError("Origin is not the licensed original lexical receipt: "+name);
         let map=handles.get(v);if(!map)handles.set(v,map=new Map());

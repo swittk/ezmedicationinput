@@ -6,9 +6,9 @@ import { binary, unary, field, factoredPort, compileGrammar, type Port, type Gra
 import { oneOf,original,shapes,setShape,type Layout,type Literal,type Domain } from "./shape";
 export { oneOf,original };
 type Any=any;type P=Port<Any,Any>;type RecordValue=Record<string,Any>;
-const slotNames=new WeakMap<object,string>(),eq=new WeakSet<object>(),slots=new WeakMap<P,Map<string,Field<Any>>>();
+const slotNames=new WeakMap<object,string>(),eq=new WeakSet<object>(),assignmentInfo=new WeakMap<object,Record<string,Ref>>(),slots=new WeakMap<P,Map<string,Field<Any>>>();
 export function boundedPort<I extends object,R>(id:string,layout:{readonly [K in keyof Required<I>]:Domain},options?:{lexical:"unit"|"span"}):Port<I,R>{
- const names=Object.keys(layout);const fields=Object.fromEntries(names.map(k=>[k,true]));
+ const names=Object.keys(layout),fields:Record<string,true>={};for(const key of names)fields[key]=true;
  const p=factoredPort<I,R>(id,fields as never);setShape(p,layout as Layout,options?.lexical);return Object.freeze(p);
 }
 export function lexicalFact<I,R>(p:Port<I,R>,start:number,end:number,facet:I,source:object,value:R,score=0):Lexeme<I>{
@@ -29,15 +29,15 @@ function assignments(out:P,inputs:readonly P[],plan:RecordValue){
  const ops:{name:string;ref:Ref}[]=[];const names=Object.keys(os.layout);
  if(Reflect.ownKeys(plan).length!==names.length)throw TypeError("Output slots not assigned exactly once at "+out.id);
  for(const name of names){const dest=os.layout[name],r:Ref=plan[name];if(!r)throw TypeError("Missing result equation "+name);
-   if("literal" in r){if(dest.kind!=="finite"||!dest.values.includes(r.literal))throw TypeError("Invalid literal for "+name);}
-   else{const source=shapes.get(inputs[r.from])?.layout[r.name];if(!source||dest!==source&&(source.kind!=="finite"||dest.kind!=="finite"||!source.values.every(x=>dest.values.includes(x))))
+   if("literal" in r){if(dest.kind!=="finite"||dest.values.indexOf(r.literal)<0)throw TypeError("Invalid literal for "+name);}
+   else{const source=shapes.get(inputs[r.from])?.layout[r.name];if(!source||dest!==source&&(source.kind!=="finite"||dest.kind!=="finite"||!source.values.every(x=>dest.values.indexOf(x)>=0)))
      throw TypeError("Incompatible slot projection: "+r.name+" -> "+name);}
    ops.push({name,ref:Object.freeze({...r})});
  }
  return (a:RecordValue,b?:RecordValue)=>{const v:RecordValue={};for(const {name,ref:r} of ops)
    v[name]="literal" in r?r.literal:(r.from===0?a:b!)[r.name];return v;};
 }
-function trusted<T extends object>(r:T){eq.add(r);return Object.freeze(r);}
+function trusted<T extends object>(r:T,assign:Record<string,Ref>){const plan:Record<string,Ref>={};for(const k of Object.keys(assign))plan[k]=Object.freeze({...assign[k]});assignmentInfo.set(r,Object.freeze(plan));eq.add(r);return Object.freeze(r);}
 function requirements<T>(items:T|undefined):T|undefined{
  if(!items)return items;
  return Object.freeze((items as any[]).map(x=>Object.freeze({...x}))) as T;
@@ -45,12 +45,12 @@ function requirements<T>(items:T|undefined):T|undefined{
 export function deriveUnary<I extends object,O extends object,IR,OR>(d:Omit<Unary<I,O,IR,OR>,"apply">&{assign:Assign<O>}){
  const project=assignments(d.out,[d.input],d.assign);
  return trusted(unary({...d,requires:requirements(d.requires),scopes:d.scopes&&Object.freeze([...d.scopes]),
-   apply:a=>project(a.value) as O}));
+   apply:a=>project(a.value) as O}),d.assign);
 }
 export function deriveBinary<L extends object,R extends object,O extends object,LR,RR,OR>(d:Omit<Binary<L,R,O,LR,RR,OR>,"apply"|"index">&{assign:Assign<O>}){
  const project=assignments(d.out,[d.left,d.right],d.assign);
  return trusted(binary({...d,leftRequires:requirements(d.leftRequires),rightRequires:requirements(d.rightRequires),unify:requirements(d.unify),scopes:d.scopes&&Object.freeze([...d.scopes]),
-   apply:(a,b)=>project(a.value,b.value) as O}));
+   apply:(a,b)=>project(a.value,b.value) as O}),d.assign);
 }
 type Row={id:string;issues:string[];leftBucket?:string;rightBucket?:string};
 /** For n tokens, L distinct supplied original facts and port p with f_p
@@ -64,8 +64,10 @@ type Row={id:string;issues:string[];leftBucket?:string;rightBucket?:string};
  * Generic joins/indexing are at most polynomial for a fixed certified grammar;
  * this is not a universal linear-time bound on intervals or final rendering. */
 export interface Certificate { readonly supported:boolean;readonly rows:Row[];readonly ports:{id:string;issues:string[];finiteFactor?:string;openAxes?:number}[];
- readonly nullableCycles:string[] }
-function product(values:bigint[]){return values.reduce((a,b)=>a*b,1n);}
+ readonly nullableCycles:string[]; readonly global:{port:string;via:string}[]; readonly unboundedExtents:string[] }
+// Overflow means we cannot prove a numerical constant with this target; it
+// never truncates a parse or narrows any certified grammar value.
+function product(values:number[]){let n=1;for(const x of values){if(x&&n>Number.MAX_SAFE_INTEGER/x)return Infinity;n*=x;}return n;}
 export function checkBoundedGrammar(g:Grammar):Certificate{
  const lex=new Set(g.lexicalPorts),ps=new Set<P>(g.lexicalPorts),producers=new Map<P,RegisteredRule[]>(),ruleIds=new Set<string>(),dups=new Set<string>();
  for(const r of g.phraseRules){if(ruleIds.has(r.id))dups.add(r.id);ruleIds.add(r.id);ps.add(r.out);
@@ -76,8 +78,8 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
    if(colliding.has(p.id))issues.push("conflicting port identity for same name");
    if(!shape)issues.push("opaque/undeclared active value; no finite or original-slot schema");
    if(lex.has(p)&&!shape?.lexical)issues.push("lexical occurrence extent not licensed");
-   const ds=shape&&Object.values(shape.layout);
-   return {id:p.id,issues,...(ds?{finiteFactor:String(product(ds.filter(d=>d.kind==="finite").map(d=>BigInt(d.values.length)))),openAxes:ds.filter(d=>d.kind==="origin").length}:{})};
+   const ds=shape&&Object.keys(shape.layout).map(k=>shape.layout[k]);
+   return {id:p.id,issues,...(ds?{finiteFactor:String(product(ds.filter(d=>d.kind==="finite").map(d=>d.values.length))),openAxes:ds.filter(d=>d.kind==="origin").length}:{})};
  });
  // Greatest invariant: every available producer must preserve this endpoint.
  const anchored=(left:boolean)=>{const a=new Map<P,boolean>();for(const p of ps)a.set(p,!lex.has(p)&&!!producers.get(p)?.length);
@@ -86,11 +88,11 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
  const atStart=anchored(true),atEnd=anchored(false);
  // Acyclic finite unit-derived widths give a finite interval range. A
  // recursive width is unknown; having only finitely many rules is not a bound.
- const widths=new Map<P,bigint|null>(),visiting=new Set<P>();
- const width=(p:P):bigint|null=>{if(widths.has(p))return widths.get(p)!;if(visiting.has(p))return null;
-   visiting.add(p);let max:bigint|null=lex.has(p)?(shapes.get(p)?.lexical==="unit"?1n:null):0n;
+ const widths=new Map<P,number|null>(),visiting=new Set<P>();
+ const width=(p:P):number|null=>{if(widths.has(p))return widths.get(p)!;if(visiting.has(p))return null;
+   visiting.add(p);let max:number|null=lex.has(p)?(shapes.get(p)?.lexical==="unit"?1:null):0;
    for(const r of producers.get(p)??[]){if(max===null)break;
-     let n=width(r.kind==="binary"?r.left:r.input);if(n!==null&&r.kind==="binary"){const right=width(r.right);n=right===null?null:n+right;}
+     let n=width(r.kind==="binary"?r.left:r.input);if(n!==null&&r.kind==="binary"){const right=width(r.right);n=right===null||n>Number.MAX_SAFE_INTEGER-right?null:n+right;}
      if(n===null){max=null;break;}if(n>max)max=n;
    }visiting.delete(p);widths.set(p,max);return max;};
  const cycle=new Set<string>(),color=new Map<P,number>(),path:P[]=[];
@@ -115,16 +117,48 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
        if(!l||!q||pair.left.port!==r.left||pair.right.port!==r.right||shapes.get(r.left)?.layout[l]!==shapes.get(r.right)?.layout[q])issues.push("unproven axis equality");
        else{L.add(l);R.add(q);}}
      function bucket(p:P,bound:Set<string>,left:boolean){const shape=shapes.get(p);if(!shape)return null;
-       const extent=(left?atStart:atEnd).get(p)?1n:width(p);if(extent===null)return null;
-       const factors:bigint[]=[extent];for(const [k,d] of Object.entries(shape.layout))if(!bound.has(k)){
-         if(d.kind==="origin")return null;factors.push(BigInt(d.values.length));}
-       return product(factors);}
+       const extent=(left?atStart:atEnd).get(p)?1:width(p);if(extent===null)return null;
+       const factors:number[]=[extent];for(const k of Object.keys(shape.layout))if(!bound.has(k)){const d=shape.layout[k];
+         if(d.kind==="origin")return null;factors.push(d.values.length);}
+       const result=product(factors);return Number.isFinite(result)?result:null;}
      const bl=bucket(r.left,L,true),br=bucket(r.right,R,false);
      row.leftBucket=bl===null?"unbounded":String(bl);row.rightBucket=br===null?"unbounded":String(br);
      if(bl===null&&br===null)issues.push("both actual endpoint/key buckets may multiply (unfixed live origin or remote span)");
    }return row;
  });
- return {supported:!ports.some(p=>p.issues.length)&&!rows.some(r=>r.issues.length)&&!cycle.size,ports,rows,nullableCycles:[...cycle]};
+ // Independent of a local posting certificate, a recursive producer may
+ // reopen at every boundary and span every substring. Cut each dependency
+ // cycle with a proved population bound, then propagate actual occurrence
+ // incidence through the remaining finite grammar DAG. No whole-input
+ // restriction is added to grant a certificate.
+ function sources(p:P){return Object.keys(shapes.get(p)?.layout??{}).filter(k=>shapes.get(p)!.layout[k].kind==="origin");}
+ function endpointAxes(left:boolean) {
+   const facts=new Map<P,Set<string>>();for(const p of ps)facts.set(p,new Set(sources(p)));
+   let changed=true;while(changed){changed=false;for(const p of ps)for(const k of facts.get(p)!){
+     for(const r of producers.get(p)??[]){const e=assignmentInfo.get(r)?.[k];
+       if(!e||!("from" in e)||r.kind==="binary"&&e.from!==(left?0:1)||!facts.get(r.kind==="binary"?(left?r.left:r.right):r.input)?.has(e.name)){
+         facts.get(p)!.delete(k);changed=true;break;}
+     }}}
+   return facts;
+ }
+ const atLeft=endpointAxes(true),atRight=endpointAxes(false),pop=new Map<P,string>();
+ for(const p of ps){if(!shapes.has(p))continue;
+   if(!producers.get(p)?.length&&lex.has(p)){pop.set(p,"direct registered lexical source count L");continue;}
+   const w=width(p);if(w!==null){pop.set(p,"finite source neighborhood W="+w);continue;}
+   if((atStart.get(p)||atEnd.get(p))&&sources(p).every(k=>atLeft.get(p)!.has(k)||atRight.get(p)!.has(k))){
+     pop.set(p,"declared root/end relation + original axes at actual outer source occurrences");}
+ }
+ // A nonrecursive chain of functional joins transports a constant amount of
+ // work per original lexical/previously certified occurrence, even when its
+ // sources have variable width. This covers unit head + variable-span NP.
+ let promoted=true;while(promoted){promoted=false;for(const p of ps){if(pop.has(p)||!shapes.has(p))continue;
+   const rs=producers.get(p)??[];
+   if(rs.length&&rs.every(r=>r.kind==="binary"?pop.has(r.left)&&pop.has(r.right):pop.has(r.input))){
+     pop.set(p,"acyclic original-source incidence through certified local operations");promoted=true;}
+ }}
+ const global=[...pop].map(([p,via])=>({port:p.id,via})),unboundedExtents=[...ps].filter(p=>shapes.has(p)&&!pop.has(p)).map(p=>p.id);
+ for(const entry of ports)if(unboundedExtents.indexOf(entry.id)!==-1)entry.issues.push("unbounded recursive extent/live origin neighborhood: no certified source incidence");
+ return {supported:!ports.some(p=>p.issues.length)&&!rows.some(r=>r.issues.length)&&!cycle.size,ports,rows,nullableCycles:[...cycle],global,unboundedExtents};
 }
 export function compileBoundedGrammar(g:Grammar){
  const certificate=checkBoundedGrammar(g);if(!certificate.supported){const issues=[
