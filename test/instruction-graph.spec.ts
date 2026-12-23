@@ -872,6 +872,7 @@ describe("procedural instruction graph", () => {
     } };
     for (const [source, relation, dose] of [
       ["หมุนวนขวดหลังใช้", "after", false],
+      ["หมุนวนขวดก่อนใช้. รับประทานครั้งละ 2 เม็ด เวลา 22:00.", "before", true],
       ["Take 2 tablets at 22:00. Twirl bottle before use.", "before", true],
       ["Twirl bottle before use. Take 2 tablets at 22:00.", "before", true]
     ] as const) {

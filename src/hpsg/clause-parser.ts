@@ -29264,13 +29264,16 @@ function selectedBoundedProcedureActivity(sign: HpsgSign): AdviceFrame | undefin
 
 /** Complete one original administration against its own cadence, after
  * either a directly selected Amount or its typed per-dose introducer. */
-function witnessedCadencedProcedureRecipient(context: HpsgClauseContext, starts: LexicalBoundaries,
-  start: number, end: number, requireDistributive = false) {
+function witnessedScheduledProcedureRecipient(context: HpsgClauseContext, starts: LexicalBoundaries,
+  start: number, end: number, port: "cadence" | "distributed" | "position" = "cadence") {
   let selected: HpsgSign | undefined, conflict = false;
   const visit = (local: HpsgSign | undefined) => {
     const measured = local && completeLocalSchedule(context, starts, local, end, true, undefined, false,
-      requireDistributive ? selectedDistributiveAdministration : undefined);
-    if (!measured?.synsem.head.schedule?.frequency || !measured.synsem.head.dose?.actionBinding ||
+      port === "distributed" ? selectedDistributiveAdministration : undefined);
+    if (!measured || !(measured.synsem.head.schedule?.frequency ||
+        port === "position" && measured.synsem.head.schedule?.timeOfDay?.length === 1 &&
+        measured.synsem.valence.temporal?.clocks?.length === 1) ||
+        !measured.synsem.head.dose?.actionBinding ||
         measured.synsem.head.dose.actionBinding !== local?.synsem.head.dose?.actionBinding ||
         measured.synsem.valence.instructionActions?.length !== 1 || measured.synsem.cont.utterance ||
         measured.synsem.valence.prn || measured.synsem.cont.guard || !selectedDirectiveClosure(measured).closed) return;
@@ -29330,7 +29333,7 @@ function offerOriginalPreparationOpaqueTail(context: HpsgClauseContext, starts: 
           !local.synsem.valence.instructions?.some(row => equalStructuredValues(row, note)) ||
           local.synsem.head.dose || local.synsem.head.schedule || local.warnings?.length ||
           !selectedDirectiveClosure(local).closed) continue;
-      const host = witnessedStandingHead(context, starts, 0, at) ?? witnessedCadencedProcedureRecipient(context, starts, 0, at);
+      const host = witnessedStandingHead(context, starts, 0, at) ?? witnessedScheduledProcedureRecipient(context, starts, 0, at);
       if (!host?.synsem.head.dose || !host.synsem.head.schedule || host.span.end !== at ||
           !selectedDirectiveClosure(host).closed) continue;
       const body = joinMarkedProcedure(context, host, marker, local);
@@ -29600,7 +29603,7 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
     if (independentReadings.has(edge)) return independentReadings.get(edge);
     const terminal = sole(starts[limit - 1], mark => terminalDelimiter(mark) && mark.span.end === limit);
     const end = terminal?.span.start ?? limit;
-    const result = witnessedCadencedProcedureRecipient(context, starts, edge.span.end, end);
+    const result = witnessedScheduledProcedureRecipient(context, starts, edge.span.end, end, "position");
     independentReadings.set(edge, result);
     return result;
   }
@@ -29981,7 +29984,7 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
       const prefix = local(leaves.slice(), 0);
       const terminal = sole(starts[limit - 1], mark => terminalDelimiter(mark) && mark.span.end === limit);
       const end = terminal?.span.start ?? limit;
-      const measured = witnessedCadencedProcedureRecipient(context, starts, from, end, true);
+      const measured = witnessedScheduledProcedureRecipient(context, starts, from, end, "distributed");
       const direction = measured ? undefined : witnessedUnmeasuredCarePosition(from, end);
       const recipient = measured ?? direction;
       const binding = recipient?.synsem.head.dose?.actionBinding;
