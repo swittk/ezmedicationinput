@@ -2,7 +2,7 @@
  * the installed token sequences, not a caller's numerical assertion. The key
  * is fixed at installation and read once per original token identity/vector. */
 export interface Vocabulary {
- readonly maxWidth:number|null;readonly perStart:number;readonly perEnd:number|null;
+ readonly maxWidth:number|null;readonly perStart:number|null;readonly perEnd:number|null;
 }
 export interface VocabularyMatch<T,R> {readonly row:R;readonly start:number;readonly end:number;readonly first:T;readonly last:T}
 type Entry<R>={readonly row:R;readonly serial:number};
@@ -53,15 +53,23 @@ export function verifyVocabulary(v:Vocabulary,match:object,input:readonly unknow
  * time bound is inferred. In particular, the result's extent is not clipped.
  * Context (including immutable options) is closed over by this per-run source.
  * Input is supplied by the actual registered scanner, not by source metadata. */
-export function functionalSource<T,R,C extends object|undefined=undefined>(recognize:(input:readonly T[],start:number,context:C)=>{readonly end:number;readonly row:R}|undefined){
+function sourceFromEndpoint<T,R,C extends object|undefined>(startOrEnd:"start"|"end",recognize:(input:readonly T[],point:number,context:C)=>{readonly other:number;readonly row:R}|undefined){
  const cache=new WeakMap<object,WeakMap<readonly T[],Map<number,VocabularyMatch<T,R>|null>>>();
- const table=Object.freeze({maxWidth:null,perStart:1,perEnd:null,at(input:readonly T[],start:number,...contextArg:C extends undefined?[]:[C]):VocabularyMatch<T,R>|undefined{
-   if(!Number.isInteger(start)||start<0||start>=input.length)throw RangeError("Invalid original functional source start");
+ const table=Object.freeze({maxWidth:null,perStart:startOrEnd==="start"?1:null,perEnd:startOrEnd==="end"?1:null,at(input:readonly T[],point:number,...contextArg:C extends undefined?[]:[C]):VocabularyMatch<T,R>|undefined{
+   if(!Number.isInteger(point)||point<0||point>input.length||startOrEnd==="start"&&point===input.length||startOrEnd==="end"&&point===0)throw RangeError("Invalid original functional source endpoint");
    const context=contextArg[0] as C;let runs=cache.get(context??input);if(!runs)cache.set(context??input,runs=new WeakMap());
-   let c=runs.get(input);if(!c)runs.set(input,c=new Map());if(c.has(start))return c.get(start)??undefined;
-   const x=recognize(input,start,context);if(x===undefined){c.set(start,null);return;}
-   if(!Number.isInteger(x.end)||x.end<=start||x.end>input.length)throw RangeError("Invalid original functional source extent");
-   const end=x.end,first=input[start],last=input[end-1],match=Object.freeze({row:x.row,start,end,first,last});
-   evidence.set(match,{table,input,context,start,end,valid:()=>input[start]===first&&input[end-1]===last});c.set(start,match);return match;
+   let c=runs.get(input);if(!c)runs.set(input,c=new Map());if(c.has(point))return c.get(point)??undefined;
+   const x=recognize(input,point,context);if(x===undefined){c.set(point,null);return;}
+   const start=startOrEnd==="start"?point:x.other,end=startOrEnd==="end"?point:x.other;
+   if(!Number.isInteger(x.other)||start<0||end<=start||end>input.length)throw RangeError("Invalid original functional source extent");
+   const first=input[start],last=input[end-1],match=Object.freeze({row:x.row,start,end,first,last});
+   evidence.set(match,{table,input,context,start,end,valid:()=>input[start]===first&&input[end-1]===last});c.set(point,match);return match;
  }});tables.add(table);return table;
+}
+
+export function functionalSource<T,R,C extends object|undefined=undefined>(recognize:(input:readonly T[],start:number,context:C)=>{readonly end:number;readonly row:R}|undefined){
+ return sourceFromEndpoint<T,R,C>("start",(input,point,context)=>{const v=recognize(input,point,context);return v&&{other:v.end,row:v.row};});
+}
+export function endingSource<T,R,C extends object|undefined=undefined>(recognize:(input:readonly T[],end:number,context:C)=>{readonly start:number;readonly row:R}|undefined){
+ return sourceFromEndpoint<T,R,C>("end",(input,point,context)=>{const v=recognize(input,point,context);return v&&{other:v.start,row:v.row};});
 }
