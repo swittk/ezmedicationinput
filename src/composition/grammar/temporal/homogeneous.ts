@@ -1,8 +1,8 @@
+import {overtNextMedication,overtCommandRegion} from "../coordination/overt-command";
 import {physicalEnclosures} from "../coordination/enclosures";
 import {fencedCalendarOperands} from "./exception";
 import {boundedPort,pairedSeries,deriveUnary,deriveBinary,slot,oneOf,literal,fromLeft,fromRight,finiteMeet} from "../../bounded";
 import {agree,is,isOneOf,type Port,type RegisteredRule} from "../../kernel";
-import {clinicalSourceRegion as region} from "../program/source-region";
 import {punctuationPort} from "../program/terminal";
 import {connectivePort} from "../program/markers";
 import {disjunctiveLinks} from "../program/serial-list";
@@ -24,6 +24,8 @@ const flag=oneOf(false,true);
 // source extension direction differs; neither loop can start at every token.
 export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeValue>){
  const layout={...roleLayout,kind:positionalDomain,choice:flag},op=oneOf("and","or","then"),rules:RegisteredRule[]=[];
+ rules.push(overtNextMedication);
+ const region=overtCommandRegion;
  const separator=boundedPort<{op:string},ControlMarker>("time.original-list-connector",{op});
  rules.push(deriveUnary({id:"time.list-marker",input:connectivePort,out:separator,requires:[isOneOf(slot(connectivePort,"kind"),"and","or")],
    assign:{op:fromLeft("kind")},selectedInputs:"left",realize:(_f,m)=>m.value}),

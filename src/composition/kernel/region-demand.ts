@@ -1,0 +1,26 @@
+import type {Port,RegisteredRule} from "../kernel";
+import {pairedRelations} from "./paired-rule";
+type P=Port<any,any>;
+/** Reuse precisely the installed deductions which can establish an original
+ * exterior incidence. No word tables, region-generated inputs, nullable
+ * productions or unrestricted recursive search are a source boundary. */
+export function originalEndDeductions(rules:readonly RegisteredRule[],ends:Set<P>,lexical:ReadonlySet<P>){
+ const by=new Map<P,RegisteredRule[]>(),part=new Set<RegisteredRule>(),done=new Set<P>(),stack=new Set<P>();
+ for(const r of rules){let v=by.get(r.out);if(!v)by.set(r.out,v=[]);v.push(r);}
+ function visit(p:P){if(done.has(p))return;if(stack.has(p))throw TypeError("Cyclic exterior demand at "+p.id);stack.add(p);
+  const ps=by.get(p)??[];for(const r of ps){if(r.fromRegion||r.fromBoundary||r.atStart||r.atEnd||r.scopes?.length||pairedRelations.has(r))throw TypeError("Exterior demand depends on an enclosing region at "+r.id);
+   part.add(r);if(r.kind==="binary"){visit(r.left);visit(r.right);}else{visit(r.input);if(r.kind==="observe")visit(r.evidence);}}
+  stack.delete(p);done.add(p);
+ }
+ for(const p of ends){if(!by.has(p))throw TypeError("Exterior demand has no original derivation: "+p.id);visit(p);}
+ // A necessary, not sufficient, reachability test. No lexical spelling,
+ // active feature or geometry is duplicated here. A port can legitimately
+ // have lexical AND derived sources, and every binary needs both operands.
+ function possible(seeded:ReadonlySet<P>){
+  const memo=new Map<P,boolean>();function sourced(p:P):boolean{if(lexical.has(p)&&seeded.has(p))return true;
+   if(memo.has(p))return memo.get(p)!;const hit=(by.get(p)??[]).some(r=>r.kind==="binary"?sourced(r.left)&&sourced(r.right):
+    sourced(r.input)&&(r.kind!=="observe"||sourced(r.evidence)));memo.set(p,hit);return hit;}
+  for(const p of ends)if(sourced(p))return true;return false;
+ }
+ return {part,ports:new Set([...part].map(r=>r.out)),possible};
+}

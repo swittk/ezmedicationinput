@@ -1,3 +1,4 @@
+import {originalEndDeductions} from "./kernel/region-demand";
 import {localMaskEnvelope} from "./kernel/local-mask-envelope";
 import {pairedRelations,pairedStrata,boxedUnions,originalBoxes,type PhysicalBoxes} from "./kernel/paired-rule";
 import {sourceWork} from "./vocabulary";
@@ -271,7 +272,7 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
        // width cohort; it cannot donate another shifted source here.
        let need=current.wanted;
        if(need){
-        if((r.fromRegion?.mode===(start?"suffix":"prefix")&&r.fromRegion.region===need) || (need===absoluteFence && (start?r.atEnd:r.atStart)))need=undefined;
+        if((r.fromRegion?.mode===(start?"suffix":"prefix")&&(r.fromRegion.region===need||start&&r.fromRegion.region.ends.length>0&&r.fromRegion.region.ends===need)) || (need===absoluteFence && (start?r.atEnd:r.atStart)))need=undefined;
         else {
           const reaching=ds.map(([v,c])=>footprint(v,c,start)?.pivots.has(need!));
           if(!reaching.some(Boolean))continue;
@@ -459,7 +460,7 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
   for(const r of producers.get(p)??[]){
    const deps=dependencies(r,f);if(!deps)continue;
    const region=r.fromRegion?.mode===(start?"suffix":"prefix")?r.fromRegion.region:undefined;
-   if(region|| (start?r.atEnd:r.atStart)){include(total,onePhysicalFence(region??absoluteFence));continue;}
+   if(region|| (start?r.atEnd:r.atStart)){include(total,onePhysicalFence(region??absoluteFence));if(start&&region?.ends.length)include(total,onePhysicalFence(region.ends));continue;}
    if(deps.some(([q,c])=>width(q,c)===0))continue;
    const parts=deps.map(([q,c])=>footprint(q,c,start));
    if(parts.some(part=>!part)){total=null;break;}
@@ -515,7 +516,7 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
      // become a separate attachment rule per licensed source of evidence.
      const single=start?(r.atEnd||r.fromRegion?.mode==="suffix"):
        (r.atStart||r.fromBoundary||r.fromRegion?.mode==="prefix"||r.fromRegion?.mode==="enclosedPrefix");
-     let scoped:Capacity|null=null;if(single){let finite:Capacity=1,possible=true;
+     let scoped:Capacity|null=null;if(single){let finite:Capacity=start&&r.fromRegion?.region.ends.length?2:1,possible=true;
        for(const k of axes){const d=shape?.layout[k];if(d?.kind!=="finite"){possible=false;break;}finite=product([finite,d.values.length]);}
        if(possible)scoped=finite;
      }
@@ -538,7 +539,9 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
  const localStartCount=new Map<P,number>(),localEndCount=new Map<P,number>(),localRegionPopulation=new Set<P>();for(const p of ps){
    const rs=producers.get(p)??[];if(lex.has(p)||!rs.length)continue;
    if(rs.every(r=>r.atStart||r.fromBoundary||r.fromRegion))localRegionPopulation.add(p);
-   if(rs.every(r=>r.atEnd||r.fromRegion?.mode==="suffix"))localEndCount.set(p,new Set(rs.map(r=>r.atEnd?null:r.fromRegion!.region)).size);
+   if(rs.every(r=>r.atEnd||r.fromRegion?.mode==="suffix")){const es=new Set<object|null>();for(const r of rs){
+     if(r.atEnd){es.add(null);continue;}const w=r.fromRegion!.region;es.add(w);if(w.ends.length)es.add(w.ends);}
+    localEndCount.set(p,es.size);}
     if(rs.every(r=>r.fromBoundary||r.atStart||r.fromRegion?.mode==="prefix"||r.fromRegion?.mode==="enclosedPrefix"))
      localStartCount.set(p,new Set(rs.map(r=>r.atStart?null:r.fromBoundary??r.fromRegion?.region)).size);
  }
@@ -556,6 +559,11 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
     if(ds.some(([q,c])=>!solelyOriginal(q,c,seen))){genuine=false;break;}}
   seen.delete(k);if(!genuine||seen.size===0)originalSeriesReads.set(k,genuine);return genuine;
  }
+ let badEnd:string|undefined;const endInputs=new Set<P>();
+ for(const r of g.phraseRules)if(r.fromRegion?.mode==="suffix")for(const p of r.fromRegion.region.ends)endInputs.add(p);
+ try{originalEndDeductions(g.phraseRules,endInputs,lex);for(const p of endInputs){const w=width(p,empty);
+  if(lex.has(p)||w===null||!shapes.has(p))throw TypeError("Exterior site needs a derived finite source neighborhood");}}
+ catch(e){badEnd=String(e);}
  let invalidSeries:string|undefined;try{pairedStrata(g.phraseRules);}catch(e){invalidSeries=String(e);}
  const rows=g.phraseRules.map(r=>{const issues:string[]=[],row:Row={id:r.id,issues};
    const box=boxedUnions.get(r);if(box){const l=shapes.get(box.opening)?.lexical,h=shapes.get(box.closing)?.lexical;
@@ -571,6 +579,7 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
     else if(!solelyOriginal(pair.stem,selected)||!solelyOriginal(pair.link,empty))issues.push("demanded series must not promote an unanalysed original partition");
     else if(isVocabulary(spec)&&isVocabulary(second)&&spec.perStart!==null&&second.perEnd!==null)row.series={stemWidth:String(sw),stemPerStart:String(sp),linkWidth:String(lw),linkPerStart:String(lp),demandsPerStart:spec.perStart,demandsPerEnd:second.perEnd};
    } const sc=comparisonCosts.get(r);if(sc!==undefined)row.scalarSteps=sc;
+   if(badEnd&&r.fromRegion?.region.ends.length)issues.push(badEnd);
    if(r.fromRegion&&(!genuineRegion(r.fromRegion)||[r.fromRegion.region.boundary,...r.fromRegion.region.enclosures,...r.fromRegion.region.starts].some(p=>!lex.has(p)||!shapes.has(p))))issues.push("scope must derive only from registered original lexical enclosures");
    if(r.fromBoundary&&(!lex.has(r.fromBoundary)||!shapes.has(r.fromBoundary)))issues.push("local start delimiter is not a registered original lexical source");
    for(const fence of r.scopes??[])if(!lex.has(fence)||!shapes.has(fence))issues.push("scope evidence is not a certified registered lexical fact");

@@ -1,3 +1,4 @@
+import {originalEndDeductions} from "./kernel/region-demand";
 import {pairedRelations,pairedStrata,boxedUnions,boxedDomain,type PhysicalBoxes,type BoxReceipt} from "./kernel/paired-rule";
 import {demandedSeams,type InputArc} from "./kernel/series-seam";
 import {indexedSupports,DisjointPosting} from "./kernel/disjoint-support";
@@ -239,9 +240,19 @@ export function compileGrammar(grammar: Grammar) {
   if(order.length!==ports.size)throw TypeError("Cyclic equal-width composition rules");
   const boxedPorts=new Map<P,PhysicalBoxes>(),boxProviders=new Set<P>();for(const r of installed){const b=boxedUnions.get(r);if(!b)continue;boxedPorts.set(r.out,b);boxProviders.add(b.opening);boxProviders.add(b.closing);}
   const pairBoxes=new Set<PhysicalBoxes>(boxedPorts.values());for(const r of installed){const c=pairedRelations.get(r);if(!c)continue;pairBoxes.add(c.boxes);boxProviders.add(c.boxes.opening);boxProviders.add(c.boxes.closing);}
-  const naked=[{unary:unaryBy,byLeft,byRight,build:[] as RegisteredRule[],demands:new Set<P>()}];
+  const endHints=new Set<P>();for(const r of suffixes)for(const p of r.ends)endHints.add(p);
+  const influence=originalEndDeductions(installed,endHints,lexical);
+  const all=new Set(installed);
+  function stageMap(s:{rules:Set<RegisteredRule>;demands:Set<P>;build:RegisteredRule[]},omit?:Set<RegisteredRule>){
+    const transform=<K,V extends RegisteredRule>(map:Map<K,V[]>)=>new Map([...map].map(([p,rs])=>[p,rs.filter(r=>s.rules.has(r)&&!omit?.has(r))] as const).filter(e=>e[1].length));
+    return {...s,unary:transform(unaryBy),byLeft:transform(byLeft),byRight:transform(byRight)};
+  }
+  const base={rules:all,demands:new Set<P>(),build:[] as RegisteredRule[]};
+  const naked=[{...base,unary:unaryBy,byLeft,byRight}];
   const pairEntrances=new Set(installed.filter(r=>r.kind!=="binary"&&pairedRelations.has(r)).map(r=>(r as Unary<any,any>).input));
-  const staged=pairedStrata(installed).map(s=>({...s,unary:new Map([...unaryBy].map(([p,rs])=>[p,rs.filter(r=>s.rules.has(r))] as const).filter(e=>e[1].length)),byLeft:new Map([...byLeft].map(([p,rs])=>[p,rs.filter(r=>s.rules.has(r))] as const).filter(e=>e[1].length)),byRight:new Map([...byRight].map(([p,rs])=>[p,rs.filter(r=>s.rules.has(r))] as const).filter(e=>e[1].length))}));
+  const levels=pairedStrata(installed),staged=levels.map(s=>stageMap(s));
+  const primed=stageMap({rules:influence.part,demands:influence.ports,build:[]});
+  const hinted=[primed,stageMap(base,influence.part)],hintedPairs=[primed,...levels.map(s=>stageMap(s,influence.part))];
   return { parse(tokenCount:number, entries:readonly Lexeme<Any>[], roots?:readonly P[],sourceTokens?:readonly unknown[],sourceContext?:object,sourceContextsByIssuer?:ReadonlyMap<object,object>) {
     const metrics: Metrics = {seriesArcs:0,seriesVisited:0,seriesStored:0,seriesQueries:0,spans:0,states:0,predictions:0,lexicalOffers:0,unaryAttempts:0,binaryAttempts:0,accepted:0,
       realizationCalls:0,packed:0,indexedLookups:0,indexedPostings:0,supportSetComparisons:0,supportIndexWordReads:0,maxCellWidth:0,rankNodes:0,rankComparisons:0,rankTreeSteps:0};
@@ -284,6 +295,7 @@ export function compileGrammar(grammar: Grammar) {
         else result+=key([v]);
       }return result;
     }
+    const hints=new Map<P,Uint8Array>();
     const {compare,intern}=proofOrder(metrics);
     const projectOrigin=sourceAtoms();
     function child(s:State,side:"left"|"right",select:SelectedInputs|undefined):Selected<Any> {
@@ -291,6 +303,7 @@ export function compileGrammar(grammar: Grammar) {
       const {start,end,port}=s.selected;return {start,end,port,get value():never{throw TypeError("Undeclared selected-result daughter: "+side);}};
     }
     function offer<T>(p:Port<T>, start:number,end:number,value:T,score:number,proof:Proof,order:RankInput,realize?:(v:T)=>Any,left?:State,right?:State,select?:SelectedInputs){
+      if(endHints.has(p)){let positions=hints.get(p);if(!positions)hints.set(p,positions=new Uint8Array(tokenCount+1));positions[start]=1;}
       const endCells=charts[end]??=new Map();let cell=endCells.get(start);
       if(!cell){endCells.set(start,cell=new Map());(spans[end]??=new Order()).push(-start);metrics.spans++;}
       let states=cell.get(p);if(!states)cell.set(p,states=new Map());
@@ -343,12 +356,12 @@ export function compileGrammar(grammar: Grammar) {
         if(required===true||required&&e.vocabularyMatch&&required.has((e.vocabularyMatch as {row:object}).row)){blocked[e.start]++;blocked[e.end]--;}}
       let open=0,total=0;for(let i=0;i<tokenCount;i++){open+=blocked[i];blocked[i]=total;if(open)total++;}blocked[tokenCount]=total;
     }
-    const boxesObserved=new Map<P,BoxReceipt[]>();let hasPhysicalNomination=false;
+    const seeded=endHints.size?new Set<P>():undefined,boxesObserved=new Map<P,BoxReceipt[]>();let hasPhysicalNomination=false;
     const verifyInput=lexicalInputVerifier(lexical,tokenCount,sourceTokens,sourceContext,sourceContextsByIssuer);
     for(const e of entries) {
       const shape=verifyInput(e);
       if(blocked&&opaqueCoverageSource(shape?.lexical)&&blocked[e.end]!==blocked[e.start])continue;
-      if(pairEntrances.has(e.port))hasPhysicalNomination=true;
+      seeded?.add(e.port);if(pairEntrances.has(e.port))hasPhysicalNomination=true;
       if(boxProviders.has(e.port)&&e.vocabularyMatch){const row=(e.vocabularyMatch as {row:object}).row;if(row&&typeof row==="object")append(boxesObserved,e.port,{start:e.start,end:e.end,row});}
       metrics.lexicalOffers++;const state=offer(e.port,e.start,e.end,e.value,e.score,{kind:"lexical",source:e.source,...(e.vocabularyMatch?{vocabularyMatch:e.vocabularyMatch}:isVocabulary(shape?.lexical)?{vocabularyMatch:e.source}:{}),...(e.producer?{producer:e.producer}:{})},{local:"0"+id(e.port.id),preference:e.preference},e.selectedResult?()=>e.selectedResult!.value:undefined);
       if(observed.has(e.port)){let row=evidence.get(e.port);if(!row)evidence.set(e.port,row={starts:new Map(),ends:new Map()});
@@ -358,7 +371,7 @@ export function compileGrammar(grammar: Grammar) {
       const partition=localStarts.get(e.port);if(partition)partition[e.end]=e.end;
     }
     for(const ends of localStarts.values())for(let i=1;i<ends.length;i++)if(!ends[i])ends[i]=ends[i-1];
-    const inRegion=compileRegions(regions,localStarts,covered,tokenCount,hardEvidence,suffixes);
+    let inRegion=compileRegions(regions,localStarts,covered,tokenCount,hardEvidence,suffixes);
     // Sweep once per actually present delimiter type. At a typed boundary,
     // only the innermost active opening/closing limit can be crossed first.
     for(const [p,intervals] of covered){
@@ -399,7 +412,8 @@ export function compileGrammar(grammar: Grammar) {
     for(const [p,b] of boxedPorts){const d=geometry.get(b);if(d)boxAllow.set(p,d.admits);}
     const outside=(p:P,s:number,e:number)=>{const f=boxAllow.get(p);return !!f&&!f(s,e);};
     const pairs=new Map<RegisteredRule,ReturnType<typeof demandedSeams<State>>>();
-    const stages=hasPhysicalNomination&&geometry.size?staged:naked;
+    const boxed=hasPhysicalNomination&&geometry.size,hasHint=!!seeded&&influence.possible(seeded);
+    const stages=hasHint?(boxed?hintedPairs:hinted):(boxed?staged:naked);
     for(let strata=0;strata<stages.length;strata++){const stage=stages[strata],unaryBy=stage.unary,byLeft=stage.byLeft,byRight=stage.byRight;
     if(strata){posts.length=0;for(let end=1;end<charts.length;end++)if(charts[end])for(const start of charts[end]!.keys())(spans[end]??=new Order()).push(-start);}
     if(needed)for(const p of stage.demands)for(let i=0;i<tokenCount;i++)expect(i,p);
@@ -462,6 +476,7 @@ export function compileGrammar(grammar: Grammar) {
         }
       }
     }
+    if(hasHint&&stage===primed&&hints.size)inRegion=compileRegions(regions,localStarts,covered,tokenCount,hardEvidence,suffixes,hints);
     if(stage.build.length){const cache=new Map<P,State[]>();for(const p of stage.demands)cache.set(p,[]);
      for(const cells of charts)if(cells)for(const cell of cells.values())for(const [p,states] of cell){const list=cache.get(p);if(list)for(const s of states.values())list.push(s);}
      for(const r of stage.build){const p=pairedRelations.get(r)!,arcs:InputArc<State>[]=[];

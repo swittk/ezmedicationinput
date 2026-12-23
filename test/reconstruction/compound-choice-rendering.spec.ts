@@ -2,8 +2,9 @@ import {tokenize} from "../../src/parser";
 import {expect,it} from "vitest";
 import {parseSig,formatSig,importCanonicalCourse,toFhirR5Dosages,calculateTotalUnits} from "../../src";
 const week={from:"2027-01-04T00:00:00Z",orderedAt:"2027-01-04T00:00:00Z",timeZone:"UTC",durationValue:7,durationUnit:"d" as const};
-it("renders the conjunction inside each complete medication alternative, not across the choice",()=>{
- const source="Choose one: Take 1 tablet (at 08:00 and at 20:00) on Monday or Take 2 tablets (at 09:00 and at 18:00) on Friday.";
+it.each(["Choose one: Take 1 tablet (at 08:00 and at 20:00) on Monday or Take 2 tablets (at 09:00 and at 18:00) on Friday.",
+ "Choose one: Take 1 tablet at 08:00, 20:00 on Monday or Take 2 tablets at 09:00, 18:00 on Friday.",
+ "เลือกอย่างใดอย่างหนึ่ง: รับประทานครั้งละ 1 เม็ด เวลา 08:00, 20:00 ในวันจันทร์ หรือ รับประทานครั้งละ 2 เม็ด เวลา 09:00, 18:00 ในวันศุกร์"])("keeps each complete alternative and its own conjunction: %s",source=>{
  const p=parseSig(source);
  function verify(wire:Parameters<typeof importCanonicalCourse>[0],label:string){
    const items=importCanonicalCourse(wire).stages.flatMap(s=>s.administrations);
