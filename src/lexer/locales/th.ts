@@ -88,6 +88,8 @@ function isKnownThaiDomainTerm(value: string): boolean {
   );
 }
 
+const CONDITIONAL_HOLD: LocalePhrase = { parts: ["งด", "การ", "ให้", "ยา"], canonical: "withhold-administration" };
+
 // Both vocabularies are complete module-owned snapshots. A phrase can only
 // match its first Word token; retain the original declaration-first order
 // within each bucket and leave complete matching to the same predicate.
@@ -1511,6 +1513,13 @@ export function applyThaiLocaleLexicon(
         matchedPhrase = phrase;
         break;
       }
+    }
+    // Only the condition licenses a single Hold head. Before a product,
+    // preserve the negative operator and its administration complement.
+    if (!matchedPhrase && token.lower === CONDITIONAL_HOLD.parts[0] && phraseMatches(prepared, cursor, CONDITIONAL_HOLD)) {
+      const next = prepared[cursor + CONDITIONAL_HOLD.parts.length];
+      if (next && relationHasGrammarFeature(resolveActionRelationSurface(next.lower), "conditionalTail"))
+        matchedPhrase = CONDITIONAL_HOLD;
     }
     if (matchedPhrase) {
       normalized.push(mergePhrase(prepared, cursor, matchedPhrase, input));
