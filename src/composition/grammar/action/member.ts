@@ -23,6 +23,9 @@ export const actionMember = unary({ id: "action.member", input: clinicalActionPo
     if(received.site)valence.site=received.site;
     if(received.route)head.route=received.route;
     if(received.dose)head.dose=received.dose;
+    const retained=head.dose?.divisionInstruction;
+    if(retained && !head.dose?.clinicalQuantity?.dividedDoseCount && (valence.instructions?.indexOf(retained)??-1)<0)
+      valence.instructions=[...valence.instructions??[],retained];
     const b=head.dose?.actionBinding;
     const administration=head.dose && b?.frame===a.frame && a.frame.args.indexOf(b.argument)>=0
       ? {owner:a.frame,quantity:head.dose} : undefined;

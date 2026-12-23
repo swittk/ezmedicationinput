@@ -1,3 +1,4 @@
+import {divisionGrammar} from "./grammar/quantity-division";
 import {compileGrammar, type Grammar, type Lexeme} from "./kernel";
 import {programPort} from "./domain";
 import type {CompositionSourceContext} from "./source-context";
@@ -11,7 +12,7 @@ import {preparationGrammar} from "./grammar/preparation";
 import {procedureGrammar} from "./grammar/procedure";
 import {directiveScopeGrammar} from "./grammar/directive-scope";
 
-export const families: readonly GrammarFamily[] = [preparationGrammar,procedureGrammar,actionGrammar,directiveScopeGrammar,temporalGrammar,coordinationGrammar,programGrammar];
+export const families: readonly GrammarFamily[] = [divisionGrammar,preparationGrammar,procedureGrammar,actionGrammar,directiveScopeGrammar,temporalGrammar,coordinationGrammar,programGrammar];
 export function install(families: readonly GrammarFamily[], roots?:Grammar["lexicalPorts"]) {
   const lexicalPorts: Array<Grammar["lexicalPorts"][number]> = [];
   const phraseRules: Array<Grammar["phraseRules"][number]> = [];
