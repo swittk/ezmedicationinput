@@ -8,11 +8,12 @@ import type {NegativeOperator} from "./signed-result";
 
 const entries=ACTION_DIRECTIVE_PREFIXES.filter(e=>e.polarity===AdvicePolarity.Negate&&!e.complement);
 const vocabulary=lexicalVocabulary<(typeof entries)[number],LexToken>(entries,e=>e.parts,tokenText<LexToken>("canonical","lower"));
+export function originalNegative(source:ReturnType<typeof sourceOccurrence>):NegativeOperator{
+  let next=source.range.end;while(next<source.input.length&&/\s/u.test(source.input[next]))next++;
+  return {range:source.range,occurrence:source,next,prefixText:source.input.slice(source.range.start,next)};
+}
 export const negativeOperator=boundedPort<{},NegativeOperator>("directive-scope.prohibitive-marker",{},
   declaredLexical<typeof vocabulary,{},ReturnType<typeof sourceOccurrence>,NegativeOperator>(vocabulary,{},
-   {realize:({source})=>{
-      let next=source.range.end;while(next<source.input.length && /\s/u.test(source.input[next]))next++;
-      return {range:source.range,occurrence:source,next,prefixText:source.input.slice(source.range.start,next)};
-   }},{source:"occurrence"}));
+   {realize:({source})=>originalNegative(source)},{source:"occurrence"}));
 
 requiresComplement(negativeOperator);
