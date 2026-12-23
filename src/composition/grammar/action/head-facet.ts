@@ -31,7 +31,8 @@ export function witnessedHead(h:LexicalHead):HeadFacet {
   // recipient-specific communication cannot borrow this ordinary noun right.
   const cfg=d.argumentParserConfig;
   const procedureObject= !finite||!d.procedural||h.requiredConcepts?.length?"none":
-    d.semanticClass==="cleanse"||d.semanticClass==="discard"?"care":
+    d.argumentParser==="container-activity"?"container":
+    d.semanticClass==="cleanse"||d.semanticClass==="discard"||cfg?.directObjectDuration?"care":
     d.semanticClass==="avoidance"&&d.defaultForce==="warning"&&d.argumentParser==="object-duration"?"avoidance":
     !cfg?.medicationConditionEffect&&!cfg?.implicitComplement&&!cfg?.directObjectCategory&&
       (cfg?.directObjectRole==="object"||d.argumentParser==="object-duration"||d.argumentParser==="object-time"||d.argumentParser==="object-amount-material")?"direct":"none";

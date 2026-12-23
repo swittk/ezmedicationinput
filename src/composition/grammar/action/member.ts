@@ -22,7 +22,10 @@ export function publishActionMember(a:ClinicalAction,reading?:"material-instruct
     const valence: HpsgSynsem["valence"] = { ...carried?.valence,instructionOnlyActions:undefined,instructionActions:frames, instructionDirectives: [a.directive] };
     if (reading==="material-instruction"||reading!=="unmeasured-medication"&&selectedQuantityFreeCare(a)) valence.instructionOnlyActions = valence.instructionActions;
 
-    if(a.manner)valence.instructions=[...valence.instructions??[],mannerInstruction(a)];
+    // On selected nondispensing care, Manner is already an argument of the
+    // original instruction. An extra standalone Manner would erase its
+    // Container, Activity and action/sequence linkage during realization.
+    if(a.manner&&!valence.instructionOnlyActions)valence.instructions=[...valence.instructions??[],mannerInstruction(a)];
     if(a.selectedMaterial){
       const instruction=materialInstruction(a,!!a.amount||reading==="unmeasured-medication");
       // A selected care frame already owns all of its Site, Activity, Time
