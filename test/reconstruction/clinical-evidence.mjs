@@ -70,7 +70,12 @@ function inspect(api,c,w){
     a.args?.some(x=>x.role==='substance'&&(i===0?x.relation==='with':!x.relation))))))findings.push(['lost-material-owner',c.substances]);
   for(const wanted of [c.frame,c.extraFrame])if(wanted){
     const [lemma,polarity,role,value,unit,relation]=wanted;
-    const holds=graphs.some(g=>g.actions?.some(a=>a.predicate.lemma===lemma && (a.polarity??null)===polarity &&
+    // A selected compound Rinse mouth or a selected Rinse action plus its actual coded mouth Site
+    // mean the same thing. The similar generic Wash code does not.
+    const ownsAction=a=>a.predicate.lemma===lemma || (lemma==='rinse_mouth' &&
+      (a.predicate.lemma==='rinse'||a.predicate.codings?.some(c=>c.system==='http://snomed.info/sct'&&c.code==='782155003')) &&
+      a.args.some(x=>x.role==='site'&&[x.coding,...x.codings??[]].some(c=>c?.system==='http://snomed.info/sct'&&c.code==='123851003')));
+    const holds=graphs.some(g=>g.actions?.some(a=>ownsAction(a) && (a.polarity??null)===polarity &&
       a.args.some(x=>x.role===role && (typeof value==='number'?x.quantity?.value===value && x.quantity?.unit===unit:
         typeof value==='object'?[x.coding,...x.codings??[]].some(c=>c?.system===value.system&&c.code===value.code):x.conceptId===value) &&
         (!relation||x.relation===relation))));
