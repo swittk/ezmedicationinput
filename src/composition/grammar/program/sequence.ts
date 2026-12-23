@@ -1,4 +1,5 @@
-import { keyParts, type CompositionMember, type CompositionProgram, type ControlMarker } from "../../domain";
+import { keyParts, type CompositionMember, type CompositionProgram } from "../../domain";
+import type { SemanticKey } from "../../kernel";
 import type { HpsgUtteranceLink } from "../../../hpsg/utterance-model";
 
 interface Tail {
@@ -11,9 +12,12 @@ const tails = new WeakMap<CompositionProgram, Tail>();
 
 /** The chart extends this family in constant space per appended member.
  * Materialize only when a consumer actually reads the selected program. */
-export function appendIndependent(previous: CompositionProgram, marker: ControlMarker, member: CompositionMember): CompositionProgram {
+export function lastProgramMember(program: CompositionProgram): CompositionMember {
+  return tails.get(program)?.appended ?? program.members[program.members.length-1];
+}
+export function appendMember(previous: CompositionProgram, member: CompositionMember, link: Omit<HpsgUtteranceLink,"from"|"to">, markerKey: SemanticKey): CompositionProgram {
   const count = tails.get(previous)?.count ?? previous.members.length;
-  const edge: HpsgUtteranceLink = {kind:"independent", implicit:true, from:count-1, to:count, sourceRange:marker.sourceRange};
+  const edge: HpsgUtteranceLink = {...link, from:count-1, to:count};
   const tail = {previous, appended:member, edge, count:count+1};
   let flat: {members:CompositionMember[];links:HpsgUtteranceLink[]} | undefined;
   function materialize() {
@@ -27,7 +31,7 @@ export function appendIndependent(previous: CompositionProgram, marker: ControlM
     return flat = {members,links};
   }
   const result: CompositionProgram = {
-    key: [previous, "independent", ...keyParts(marker.key), ...keyParts(member.key)],
+    key: [previous, link.kind, ...keyParts(markerKey), ...keyParts(member.key)],
     get members() { return materialize().members; },
     get links() { return materialize().links; }
   };

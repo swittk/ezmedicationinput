@@ -22,7 +22,7 @@ export function temporalLexicalReceipts(context:HpsgClauseContext):(Lexeme<TimeV
     const clock=CLOCK_LEAD_TOKENS.has(word), event=EVENT_PREPOSITIONS.has(word), relation=resolveActionRelationSurface(word);
     const accepts=(clock ? TimeSlot.Clock|TimeSlot.Anchor:0)|(event||relation===AdviceRelation.In ? TimeSlot.Anchor:0)|
       (relation===AdviceRelation.On ? TimeSlot.Calendar:0);
-    if(accepts)out.push(lexeme(positionMarkerPort,i,i+1,{source:token,range:{start:token.sourceStart,end:token.sourceEnd},accepts},token));
+    if(accepts)out.push(lexeme<PositionMarker>(positionMarkerPort,i,i+1,{source:token,range:{start:token.sourceStart,end:token.sourceEnd},accepts},token));
     for(const producer of vocabulary) for(const sign of producer.match(context,i)){
       const value=timeFromLexical(sign);
       if(value && sign.span.start===i && sign.span.end<=context.limit)

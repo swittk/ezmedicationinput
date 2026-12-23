@@ -1,4 +1,4 @@
-import { appendIndependent } from "./sequence";
+import { appendMember } from "./sequence";
 import { lexeme, unary, binary, port } from "../../kernel";
 import { memberPort, markerPort, programPort, type ControlMarker, type CompositionProgram } from "../../domain";
 import type { HpsgClauseContext } from "../../../hpsg/rule-context";
@@ -36,7 +36,7 @@ export const programRules = [
   binary({ id: "program.independent-marker", left: programPort, right: markerPort, out: boundary, atStart: true,
     apply: (p, m) => m.value.kind === "boundary" ? { program: p.value, marker: m.value } : undefined }),
   binary({ id: "program.independent-member", left: boundary, right: memberPort, out: programPort, atStart: true,
-    apply: ({value: {program, marker}}, {value: member}) => appendIndependent(program, marker, member) }),
+    apply: ({value: {program, marker}}, {value: member}) => appendMember(program, member, {kind:"independent", implicit:true, sourceRange:marker.sourceRange}, marker.key) }),
   binary({ id: "program.terminal-delimiter", left: programPort, right: markerPort, out: programPort, atEnd: true,
     apply: (p, marker) => marker.value.terminal ? p.value : undefined })
 ];
