@@ -803,6 +803,13 @@ export function resolveMedicationInstructionAction(
   return candidate?.objectLicensedAliases?.[target] ? undefined : candidate;
 }
 
+/** Original exact configured lexical entries, including aliases whose
+ * actual definition requires an object and must not be bypassed by a
+ * canonical stock head. Does not include saved codes or sequence-only names. */
+export function configuredInstructionActionSurfaces(map:CustomActionMap){
+ return actionPostings(map).ordinary.exact.keys();
+}
+
 /** The exact bare lexical vocabulary, using the same built-in and configured
  * postings as direct lexical lookup. Sequence-only/object-licensed aliases
  * and saved caller codes are intentionally not independent head entries. */

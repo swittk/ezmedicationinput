@@ -1,7 +1,7 @@
 import {boundedPort,declaredLexical,deriveUnary,lexicalVocabulary,lexRead,tokenText} from "../../bounded";
 import {literalSpelling} from "../../lexical-spelling";
 import type {LexicalFields} from "../../lexical-equations";
-import {ACTION_WORD_SEPARATORS,bareInstructionActionVocabulary} from "../../../instruction-action-terminology";
+import {ACTION_WORD_SEPARATORS,bareInstructionActionVocabulary,configuredInstructionActionSurfaces} from "../../../instruction-action-terminology";
 import {lexInput} from "../../../lexer/lex";
 import type {Token} from "../../../parser-state";
 import type {MedicationInstructionActionDefinition,ParseOptions} from "../../../types";
@@ -46,7 +46,9 @@ export function actionHeadVocabulary(options?:ParseOptions) {
  const make=(rows:HeadRow[],keys:readonly (keyof Token & string)[],authority:Authority)=>{
   const table=lexicalVocabulary<HeadRow,Token>(rows,r=>r.words,keys);
   const spelling=literalSpelling({text:["surface"],mode:"separated-words",caseFold:true,
-    extraWordSeparators:ACTION_WORD_SEPARATORS,comparison:authority==="authored"?"equal":"different"});
+    extraWordSeparators:ACTION_WORD_SEPARATORS,
+    shadowedWords:authority==="normalized"&&options?.instructionActionMap?configuredInstructionActionSurfaces(options.instructionActionMap):undefined,
+    comparison:authority==="authored"?"equal":"different"});
   const port=boundedPort<HeadFacet,LexicalHead>("action.vocabulary."+authority,headLayout,
    declaredLexical<typeof table,HeadFacet,Source,LexicalHead>(table,fields(),{realize:({match:m,source})=>
     headFromOriginal(m.row.definition,source,m.row.surface,m.end-m.start,authority)},

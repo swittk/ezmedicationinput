@@ -42,6 +42,8 @@ it("prefers the exact caller's authorized lexical reading independent of posting
   procedural:false,definesDose:true,acceptsAmount:true,administrationMethod:{system:"urn:clinic",code:"configured",display:"Custom"}}}};
  const tokens=tokenize(s,options),ctx={tokens,options,state:new ParserState(s,tokens),dateSpans:[],limit:tokens.length};
  const family=measuredActionGrammar.configured!.using(options),facts=originalReceipts(family.lexicalPorts,ctx),g=compileBoundedGrammar(family);
+ expect(facts.filter(f=>f.port.id.startsWith("action.vocabulary.")).map(f=>f.selectedResult!.value.definition.code)).toEqual(["z-configured-method"]);
+ const control="Take 2 tablets";for(const w of wires(control,options))expect(measured(w)).toHaveLength(1);
  for(const fs of [facts,[...facts].reverse()])expect(g.parse(tokens.length,fs,[measuredMemberPort],tokens,ctx).best(measuredMemberPort)?.value.selectedAction?.definition.code).toBe("z-configured-method");
 });
 
