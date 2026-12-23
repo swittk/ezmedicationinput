@@ -26,3 +26,18 @@ export const bareGuardGroups=source.bareGuardHeads.map(group=>({
  lead:"(?:"+group.surfaces.map(text=>guardExpression({text,marker:"if",english:group.english})).join("|")+")",
  contextDayAhead:group.contextDayAhead
 }));
+
+
+/** Existing position-based compatibility API returns one match; the original
+ * finite source itself keeps all candidates. A configured vocabulary is
+ * authoritative, never paired with an unrelated inherited stock regex. */
+export function finiteGuardCompatibility(rows:readonly ConditionMarkerSurface[]){
+ const expressions=(accept:(r:ConditionMarkerSurface)=>boolean)=>{
+   const selected=rows.filter(accept).slice().sort((a,b)=>b.text.length-a.text.length);
+   return selected.length?"(?:"+selected.map(guardExpression).join("|")+")":"(?!)";
+ };
+ return {guardLead:new RegExp(expressions(r=>r.marker!=="if"),"iu"),
+    unlessLead:new RegExp("^"+expressions(r=>r.marker==="unless"),"iu"),
+    bareLead:new RegExp(expressions(r=>r.marker==="if"&&!r.circumstance),"iu"),
+    circumstantialGuard:new RegExp(expressions(r=>!!r.circumstance),"iu")};
+}

@@ -1,4 +1,4 @@
-import {explicitGuardExpression,unlessExpression,bareGuardGroups,registeredGuardSurfaces,type ConditionMarkerSurface} from "./condition-guard-vocabulary";
+import {finiteGuardCompatibility,explicitGuardExpression,unlessExpression,bareGuardGroups,registeredGuardSurfaces,type ConditionMarkerSurface} from "./condition-guard-vocabulary";
 import { hasRegisteredInstructionActionWording } from "./instruction-locale-providers";
 import { changeProvider } from "./native-callbacks";
 import { stockLetterClass } from "./unicode-patterns";
@@ -172,6 +172,10 @@ export function registerAdviceLocaleAdapter(adapter: AdviceLocaleAdapter): void 
         }
       }
     };
+    if(features.finiteGuardSurfaces){
+      const rows=Object.freeze(features.finiteGuardSurfaces.map(r=>Object.freeze({...r})));
+      Object.assign(medicationConditions,finiteGuardCompatibility(rows),{finiteGuardSurfaces:rows});
+    }
     if (stockAspectLexicons.has(features)) stockAspectLexicons.add(medicationConditions);
   }
   ADAPTERS.set(locale, { ...adapter, locale,

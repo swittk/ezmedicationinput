@@ -3,7 +3,7 @@ import type { CompositionSourceContext } from "../../source-context";
 import type { HpsgInstructionConditionDaughter } from "../../../hpsg/signature";
 import { medicationConditionAtomLexeme } from "../../../medication-condition";
 import { resolveSymptomDefinition, symptomVocabularySurfaces, normalizeSymptomKey } from "../../../symptom-terminology";
-import {conditionSources,leadSource,consequentSource} from "./guard-source";
+import {registeredGuardHeads} from "./guard-source";
 
 import {lexInput} from "../../../lexer/lex";
 import type {LexToken} from "../../../lexer/token-types";
@@ -18,25 +18,22 @@ export interface LeadFacet {readonly relation:AdviceRelation.If|AdviceRelation.U
 export interface FindingFacet {readonly known:boolean; readonly source:object}
 export interface GuardFacet extends LeadFacet,FindingFacet {}
 const relation=oneOf(AdviceRelation.If,AdviceRelation.Unless),known=oneOf(false,true),source=original();
-export const conditionLeadPort=boundedPort<LeadFacet,Lead>("directive-scope.condition-lead",{relation},
-  mappedLexical(leadSource,m=>({facet:{relation:m.row.relation as LeadFacet["relation"]},value:m.row})));
-export const consequentPort=boundedPort<{},object>("directive-scope.consequent-operator",{},mappedLexical(consequentSource,m=>({facet:{},value:m.row})));
-
 export const guardPort=boundedPort<GuardFacet,HpsgInstructionConditionDaughter>("directive-scope.guard",{relation,known,source});
 /** The live result contains only a finite relation/state class and the
  * authenticated original predicate occurrence. Code, wording, span and
  * observation payload can be recovered only from the selected daughters. */
-function registeredConditionRules(findingPort:ReturnType<typeof boundedPort<FindingFacet,Finding>>) {return [
+function registeredConditionRules(conditionLeadPort:ReturnType<typeof registeredGuardHeads>["conditionLeadPort"],findingPort:ReturnType<typeof boundedPort<FindingFacet,Finding>>) {return [
   deriveBinary({id:"directive-scope.condition",left:conditionLeadPort,right:findingPort,out:guardPort,
     assign:{relation:fromLeft("relation"),known:fromRight("known"),source:fromRight("source")},
     realize:(_f,{value:lead},{value:finding})=>({relation:lead.relation,text:finding.argument.text,
       sourceStart:lead.range.start,sourceEnd:finding.range.end,predicate:finding.argument,clinicalCondition:finding.state,
       ...(lead.restrictive?{restrictive:true as const}:{})})})
 ];}
-type CatalogOptions=Pick<ParseOptions,"symptomMap"|"prnReasonMap">;
+type CatalogOptions=Pick<ParseOptions,"symptomMap"|"prnReasonMap"|"locale">;
 /** A configured catalog is finite at installation, without a maximum surface
  * length. Immutable trie receipts bound incidence of arbitrary-length leads. */
 export function registeredConditionVocabulary(catalog?:CatalogOptions) {
+  const {conditionLeadPort,consequentPort,language}=registeredGuardHeads(catalog?.locale??"en");
   const keys=new Set(symptomVocabularySurfaces());
   for(const map of [catalog?.symptomMap,catalog?.prnReasonMap])if(map)for(const key of symptomVocabularySurfaces(map))keys.add(key);
   type Entry={tokens:string[];surface:string;definition:SymptomDefinition};
@@ -50,7 +47,6 @@ export function registeredConditionVocabulary(catalog?:CatalogOptions) {
   const findingPort=boundedPort<FindingFacet,Finding>("directive-scope.registered-finding",{known,source},
     mappedLexical(vocabulary,(match,c:CompositionSourceContext,evidence:ReturnType<typeof sourceOccurrence>)=>{
       const {text,range}=evidence,definition=match.row.definition;
-      const language=conditionSources(c).language;
       const argument:AdviceArgument={role:AdviceArgumentRole.Condition,text,span:range,
         ...(definition.coding?{coding:definition.coding}:{}),...(definition.i18n?{i18n:definition.i18n}:{})};
       const expr=medicationConditionAtomLexeme(text,language).expression;
@@ -60,8 +56,8 @@ export function registeredConditionVocabulary(catalog?:CatalogOptions) {
     },{accept:(m,local)=>
       local.options?.symptomMap===catalog?.symptomMap && local.options?.prnReasonMap===catalog?.prnReasonMap &&
       normalizeSymptomKey(local.text)===m.row.surface}));
-  return {conditionRules:registeredConditionRules(findingPort),findingPort,vocabulary};
+  return {conditionRules:registeredConditionRules(conditionLeadPort,findingPort),findingPort,vocabulary,conditionLeadPort,consequentPort};
 }
 export const stockConditionVocabulary=registeredConditionVocabulary();
-export const {conditionRules,findingPort}=stockConditionVocabulary;
+export const {conditionRules,findingPort,conditionLeadPort,consequentPort}=stockConditionVocabulary;
 

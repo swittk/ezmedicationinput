@@ -1,3 +1,6 @@
+import {medicationConditionLexicalFeatures,medicationGuardLeadLexeme} from "../../src/medication-condition";
+import {getAdviceLocaleAdapter,registerAdviceLocaleAdapter} from "../../src/advice-locale-adapter";
+import {originalReceipts} from "../../src/composition/registered-source";
 import {it,expect} from "vitest";
 import {parseSig,formatSig,importCanonicalCourse,toFhirR5Dosages,calculateTotalUnits,evaluateMedicationCondition} from "../../src";
 import {tokenize} from "../../src/parser";
@@ -93,4 +96,28 @@ it("qualifies the original positive or signed owner, never the independently tim
     }
   }
  }
+});
+
+
+it("offers overlapping original guard heads rather than choosing the longest before composition",()=>{
+ const stock=getAdviceLocaleAdapter("en"),locale="qz";
+ registerAdviceLocaleAdapter({...stock,locale,medicationConditions:{...stock.medicationConditions!,
+   finiteGuardSurfaces:[{text:"provided",marker:"only-if",english:true},{text:"provided that",marker:"unless",english:true}]}});
+ const options={locale},family=createDirectiveScopeGrammar(options);
+ const port=family.lexicalPorts.find(p=>p.id==="directive-scope.condition-lead")!;
+ const input="provided that dizzy";
+ expect(medicationGuardLeadLexeme(input,true,medicationConditionLexicalFeatures(locale),"prefix")?.marker).toBe("unless");
+ const tokens=tokenize(input,options),context={tokens,options,state:new ParserState(input,tokens),limit:tokens.length,dateSpans:[]};
+ const matches=originalReceipts([port],context).filter(r=>r.start===0);
+ expect(matches.map(r=>[r.end,r.value.relation])).toEqual([[1,"if"],[2,"unless"]]);
+ const recognize=install(families,[guardPort]);
+ expect(recognize(context).best(guardPort)?.value.relation).toBe("unless");
+ // A finite locale registration can change source meaning. The compiled
+ // family must not silently preserve the older table or reuse the stock rows.
+ registerAdviceLocaleAdapter({...stock,locale,medicationConditions:{...stock.medicationConditions!,finiteGuardSurfaces:[{text:"provided that",marker:"only-if"}]}});
+ expect(recognize(context).best(guardPort)?.value.relation).toBe("if");
+ // A custom opaque matcher is legal for the old parser but is not evidence
+ // of a certified stock lexical source. No invocation of the custom regex.
+ registerAdviceLocaleAdapter({...stock,locale,medicationConditions:{...stock.medicationConditions!,guardLead:/custom.*only/u}});
+ expect(recognize(context).best(guardPort)).toBeUndefined();
 });

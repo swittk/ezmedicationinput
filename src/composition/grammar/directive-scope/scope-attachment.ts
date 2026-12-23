@@ -6,7 +6,7 @@ import {keyParts,type CompositionMember} from "../../domain";
 import {publishMember} from "../program/completion";
 import {withClinicalPredicate} from "./eligibility";
 import {withInstructionGuard} from "./publication";
-import {guardPort,consequentPort} from "./condition";
+import {guardPort} from "./condition";
 import {punctuationPort} from "../program/terminal";
 
 type Member=CompositionMember;
@@ -30,7 +30,7 @@ function realizeScope(m:Member,g:HpsgInstructionConditionDaughter,role:Role):Mem
 }
 const known=is(slot(guardPort,"known"),true);
 const lead=boundedPort<{overt:boolean},HpsgInstructionConditionDaughter>("directive-scope.introduced-predicate",{overt:oneOf(false,true)});
-export const scopeAttachmentRules=[
+export const scopeAttachmentRules=(consequentPort:Port<{},object>)=>[
  // An unpunctuated or comma-delimited antecedent, optionally followed by
  // an overt consequent introducer. These transports have no clinical say.
  deriveUnary({id:"directive-scope.bare-guard",input:guardPort,out:lead,requires:[known],
