@@ -1,64 +1,28 @@
-import { AdviceArgumentRole, AdviceForce, type AdviceFrame } from "../../../types";
+import {lexicalActionHeadsAt,sourceOf} from "./head-source";
+import { AdviceArgumentRole } from "../../../types";
 import { ROUTE_TEXT } from "../../../maps";
 import {BODY_SITE_SOURCE_LEAD_PREFIXES} from "../../../body-site-context-terminology";
 import {anatomicalNominalsAt} from "../anatomy/nominal";
 import { medicationInstructionConceptSpanLimit, resolveMedicationInstructionConcept, argumentFromConceptDefinition } from "../../../instruction-concept-terminology";
-import { actionPhraseSpan, medicationInstructionActionCodings, medicationInstructionActionCoding, isMedicationInstructionActivityOnlyAlias,
-  resolveMedicationInstructionAction, definitionCanRepresentPrimaryAdministration } from "../../../instruction-action-terminology";
 import { resolveActionRelationSurfaceCandidates } from "../../../relation-terminology";
 import { getRouteMeaning } from "../../../lexer/meaning";
-import { registeredMethodFeature } from "../../../hpsg/method-lexicon";
-import { registerActionLexicalValence, registerIntrinsicActionDirective } from "../../../hpsg/action-binding";
 import {quantityNominalsAt} from "./quantity-source";
 import { DOSE_PARTITIVE_CONNECTORS, INSTRUCTION_NOMINAL_ARTICLES, isPerDoseMarker, normalizeTokenLower } from "../../../hpsg/lexical-classes";
 import type { CompositionSourceContext } from "../../source-context";
 import {lexeme,type Lexeme} from "../../kernel";
-import { headPort, nominalPort, governorPort, perDosePort, partitivePort, articlePort, routePort, type Source, type LexicalHead, type LocalNominal } from "./terms";
+import { headPort, nominalPort, governorPort, perDosePort, partitivePort, articlePort, routePort, type LocalNominal } from "./terms";
 
 /** Input boundary: every positive reading of each registered surface at
  * a given position. No chart, prior Action frame, previous article list,
  * downstream guard, sequence or selected clinical owner is consulted. */
 export function actionLexicalReceipts(ctx:CompositionSourceContext) {
   const out:Lexeme<any>[]=[];
-  const {tokens,options,limit}=ctx, input=ctx.state.input;
-  const src=(provider:string,i:number,j:number):Source=>{
-    const first=tokens[i],last=tokens[j-1],range={start:first.sourceStart,end:last.sourceEnd};
-    return Object.freeze({provider,first,last,range:Object.freeze(range),text:input.slice(range.start,range.end),input});
-  };
+  const {tokens,options,limit}=ctx;
+  const src=sourceOf(ctx);
   for(let i=0;i<limit;i++){
     const token=tokens[i],lower=normalizeTokenLower(token),raw=token.original;
-    const max=actionPhraseSpan(lower,options,tokens,i,limit);
-    let canonical="",canonicalComplete=true;
-    for(let n=1;n<=max;n++){
-      const part=normalizeTokenLower(tokens[i+n-1]);
-      // Canonical normalization may erase punctuation. A missing lexical
-      // token cannot silently extend this head into an adjacent sentence.
-      // Exact authored multi-token aliases, including punctuation, still work.
-      canonicalComplete &&= !!part;
-      canonical+=(n===1?"":" ")+part;
-      const source=src("action-vocabulary",i,i+n), seen=new Set<string>();
-      for(const surface of canonicalComplete?[source.text,canonical]:[source.text]){
-        const def=resolveMedicationInstructionAction(surface,options);
-        if(!def || seen.has(def.code)) continue;
-        seen.add(def.code);
-        const frame:AdviceFrame={predicate:{lemma:def.code,semanticClass:def.semanticClass,display:def.display,i18n:def.i18n,
-          realizer:def.realizer,realizerConfig:def.realizerConfig,codings:medicationInstructionActionCodings(def),semanticComponents:def.semanticComponents},
-          coding:medicationInstructionActionCoding(def),force:def.defaultForce??AdviceForce.Sequence,args:[],span:source.range,
-          sourceText:source.text,origin:"grammar"};
-        const directive=registerIntrinsicActionDirective(frame,{head:source.range,
-          ...(isMedicationInstructionActivityOnlyAlias(def,surface)?{activityForm:"nonfinite" as const}:{}),
-          ...(def.safetyScopeTarget?{safetyScopeTarget:true as const}:{})});
-        const method=def.administrationMethod ? {...registeredMethodFeature(def,def.code,
-          definitionCanRepresentPrimaryAdministration(def)?"administration":"procedure",undefined,n),
-          actionOwner:frame,sourceRange:source.range}:undefined;
-        const code=def.methodRouteOverride??(!def.suppressMethodRouteHint?def.verbRouteHint:undefined);
-        const route=code?{code,text:ROUTE_TEXT[code],sourceRange:source.range}:undefined;
-        registerActionLexicalValence(frame,undefined,undefined,undefined,def,method?.headClass==="administration");
-        const value:LexicalHead={source,frame,definition:def,directive,method,route};
-        out.push(lexeme(headPort,i,i+n,value,source));
-      }
-    }
-    quantityNominalsAt(ctx,i,src,out);
+    lexicalActionHeadsAt(ctx,i,src,(start,end,value)=>out.push(lexeme(headPort,start,end,value,value.source)));
+    quantityNominalsAt(ctx,i,src,(start,end,n)=>out.push(lexeme(nominalPort,start,end,n,n.source)));
     const cn=Math.max(medicationInstructionConceptSpanLimit(lower,options),medicationInstructionConceptSpanLimit(raw.toLowerCase(),options));
     let spelling="",conceptComplete=true;
     for(let n=1;n<=cn&&i+n<=limit;n++){

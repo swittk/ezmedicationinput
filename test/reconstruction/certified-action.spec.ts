@@ -1,0 +1,32 @@
+import {it,expect} from "vitest";
+import {compileBoundedGrammar} from "../../src/composition/bounded";
+import {measuredActionGrammar,measuredMemberPort,measuredLexicalReceipts,lexicalMeasuredHead} from "../../src/composition/grammar/action/certified";
+import type {LocalNominal, LexicalHead} from "../../src/composition/grammar/action/terms";
+import {ParserState} from "../../src/parser-state";
+import {tokenize} from "../../src/parser";
+import type {CompositionSourceContext} from "../../src/composition/source-context";
+
+const g=compileBoundedGrammar(measuredActionGrammar);
+function probe(s:string){
+  const tokens=tokenize(s,{}),ctx:CompositionSourceContext={state:new ParserState(s,tokens),tokens,limit:tokens.length,dateSpans:[]};
+  const facts=measuredLexicalReceipts(ctx);
+  return {facts,c:g.parse(tokens.length,facts,[measuredMemberPort]),tokens};
+}
+it("certifies the original single-token head and independent lexical quantity without a free Cartesian axis",()=>{
+ expect(g.certificate.supported).toBe(true);
+ expect(g.certificate.rows.find(r=>r.id==="action.discharge-measured-quantity")).toMatchObject({leftBucket:"6",issues:[]});
+ for(const [text,quantity,unit] of [["Take 2 tablets",2,"tab"],["รับประทานครั้งละ 2 เม็ด",2,"tab"],["Apply 1 g",1,"g"],["Instill 3 drops",3,"drop"]] as const){
+   const {facts,c}=probe(text),m=c.best(measuredMemberPort)?.value;
+   const a=facts.find(f=>f.port===lexicalMeasuredHead)?.selectedResult?.value as LexicalHead;
+   const n=facts.find(f=>f.port.id==="action.quantity-atom")?.selectedResult?.value as LocalNominal;
+   expect(m?.administration?.quantity).toBe(m?.synsem.head.dose);
+   expect(m?.administration?.owner).toBe(m?.synsem.head.dose?.actionBinding?.frame);
+   expect(m!.selectedAction!.head!.frame).toBe(a.frame);
+   expect(m!.administration!.owner.args).toContain(n.argument);
+   expect(m!.synsem.head.dose?.actionBinding?.argument).toBe(n.argument);
+   expect(m!.synsem.head.dose).toMatchObject({value:quantity,unit});
+ }
+});
+it.each(["Do not take 3 tablets","Hold 3 tablets","Repeat 3 tablets","Mix 3 tablets","Zorbix 3 tablets","Wash hands","3 tablets","Take","Take ครั้งละ ครั้งละ 3 เม็ด"])("cannot publish an eligible measured member for %s",(text)=>{
+ expect(probe(text).c.best(measuredMemberPort)).toBeUndefined();
+});

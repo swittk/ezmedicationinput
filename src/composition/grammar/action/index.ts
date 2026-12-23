@@ -6,7 +6,7 @@ export {actionLexicalReceipts} from "./lexicon";
 export {clinicalActionPort,actionPortKey,actionLexicalPorts,type ClinicalAction} from "./terms";
 import {binary,unary} from "../../kernel";
 import {clinicalActionPort,headPort,routePort,type ClinicalAction} from "./terms";
-import {definitionCanRepresentPrimaryAdministration} from "../../../instruction-action-terminology";
+import {initialAction} from "./initial";
 import {openRules,openPort} from "./discharge";
 import {selectQuantity} from "./quantity";
 import {selectSite} from "./site";
@@ -15,8 +15,7 @@ import {nominalRules} from "./arguments";
 export const actionRules=[
   unary({id:"action.head",input:headPort,out:clinicalActionPort,apply:({value:h}):ClinicalAction|undefined=>{
     if(h.requiredConcepts?.length)return;
-    return {head:h,receipts:[],frame:h.frame,directive:h.directive,definition:h.definition,method:h.method,route:h.route,
-      attachmentClass:definitionCanRepresentPrimaryAdministration(h.definition)?"administration":"procedure"};
+    return initialAction(h);
   }}),
   ...openRules, ...nominalRules, selectQuantity, selectSite,
   binary({id:"action.route",left:openPort,right:routePort,out:clinicalActionPort,

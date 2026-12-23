@@ -2,14 +2,18 @@ import {selectedRecipient} from "../anatomy/recipient";
 import { selectedQuantityFreeCare } from "./care";
 import { unary } from "../../kernel";
 import { memberPort, type CompositionMember } from "../../domain";
-import { clinicalActionPort, actionPortKey } from "./terms";
+import { clinicalActionPort, actionPortKey, type ClinicalAction } from "./terms";
 import type { HpsgSynsem } from "../../../hpsg/signature";
 
 /** Publish the patient-facing clause only from the Action's own selected
  * arguments. Signed/referenced quantities remain arguments, never a new order. */
 export const actionMember = unary({ id: "action.member", input: clinicalActionPort, out: memberPort,
-  apply({value: a}): CompositionMember | undefined {
+  apply:({value:a})=>asActionMember(a) });
+export function asActionMember(a:ClinicalAction):CompositionMember|undefined{
     if (a.frame.polarity || a.frame.modality || a.withholding && !a.withholding.requiresNegation || a.directive.activityForm === "nonfinite") return;
+    return publishActionMember(a);
+}
+export function publishActionMember(a:ClinicalAction):CompositionMember {
     const carried=a.carrier?.synsem;
     const valence: HpsgSynsem["valence"] = { ...carried?.valence,instructionOnlyActions:undefined,instructionActions: [a.frame], instructionDirectives: [a.directive] };
     if (selectedQuantityFreeCare(a)) valence.instructionOnlyActions = valence.instructionActions;
@@ -30,4 +34,4 @@ export const actionMember = unary({ id: "action.member", input: clinicalActionPo
     const administration=head.dose && b?.frame===a.frame && a.frame.args.indexOf(b.argument)>=0
       ? {owner:a.frame,quantity:head.dose} : undefined;
     return { selectedAction:a,administration, temporalBoundary:{before:a.frame,after:a.frame}, key: actionPortKey(a), sourceRange: a.carrier ? {start:a.carrier.sourceRange.start,end:Math.max(a.carrier.sourceRange.end,a.frame.span.end)} : a.frame.span, synsem: { head, valence, cont: carried?.cont??{} } };
-  } });
+}

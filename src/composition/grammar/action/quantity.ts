@@ -1,6 +1,6 @@
 import {binary,is} from "../../kernel";
-import {clinicalActionPort,nominalPort} from "./terms";
-import {openPort,quantity,discharge} from "./discharge";
+import {clinicalActionPort,nominalPort,type LocalNominal,type ClinicalAction} from "./terms";
+import {openPort,quantity,discharge,type Open} from "./discharge";
 import {AdviceArgumentRole as R} from "../../../types";
 import {acceptsElidedRepeatDose,definitionCanRepresentPrimaryAdministration,isMedicationWithholdingHeadCandidate,
   medicationInstructionActionTypedWithholdingTarget} from "../../../instruction-action-terminology";
@@ -10,16 +10,24 @@ import type {HpsgDoseFeature,HpsgInstructionWithholdingDaughter} from "../../../
  * distinguishes a preparation material, repeat reference, signed target and
  * a positive independent administration. No later carrier can choose again. */
 export const selectQuantity=binary({id:"action.selected-quantity",left:openPort,right:nominalPort,out:clinicalActionPort,
-  rightRequires:[is(quantity,true)],apply:({value:o},{value:n})=>{
-    const a=o.action,def=a.definition;
-    const prep=def.acceptsAmount && (def.semanticClass==="prepare" || !!def.procedural && def.definesDose && !definitionCanRepresentPrimaryAdministration(def));
-    const repeat=def.semanticClass==="repeat" && acceptsElidedRepeatDose(def);
-    const signed=!!def.argumentParserConfig?.medicationConditionEffect;
-    if(a.amount || a.repeatAmount || a.frame.args.some(x=>x.quantity && x.role===R.Amount) ||
-      !(def.definesDose && def.acceptsAmount!==false || prep || repeat || signed))return;
-    // A dose cannot retroactively convert an already discharged care clock
-    // into medication time. A still-unresolved temporal slot is separate.
-    if(!prep && !repeat && !signed && o.carrier?.synsem.head.schedule?.attachmentClass==="procedure")return;
+  rightRequires:[is(quantity,true)],apply:({value:o},{value:n})=>receiveQuantity(o,n)});
+export function receiveQuantity(o:Open,n:LocalNominal) {
+    const a=o.action,license=quantityLicense(a.definition);
+    if(license==="none" || a.amount || a.repeatAmount || a.frame.args.some(x=>x.quantity && x.role===R.Amount))return;
+    if(license==="medication" && o.carrier?.synsem.head.schedule?.attachmentClass==="procedure")return;
+    return bindSelectedQuantity(o,n,license);
+}
+/** Intrinsic lexical selection, independent of the sentence or target. */
+export function quantityLicense(def:ClinicalAction["definition"]):"preparation"|"withholding"|"repeat"|"medication"|"none" {
+  if(def.argumentParserConfig?.medicationConditionEffect)return "withholding";
+  if(def.semanticClass==="repeat" && acceptsElidedRepeatDose(def))return "repeat";
+  if(def.acceptsAmount && (def.semanticClass==="prepare" || def.procedural && def.definesDose && !definitionCanRepresentPrimaryAdministration(def)))return "preparation";
+  return def.definesDose && def.acceptsAmount!==false?"medication":"none";
+}
+/** Realization of the selected relation; its intrinsic license and original two
+ * daughters are already selected. No chart admission or winner choice here. */
+export function bindSelectedQuantity(o:Open,n:LocalNominal,license:Exclude<ReturnType<typeof quantityLicense>,"none">):ClinicalAction {
+    const def=o.action.definition,prep=license==="preparation",repeat=license==="repeat",signed=license==="withholding";
     const role=prep && def.argumentParser==="mix-substance"?R.Theme:n.argument.role;
     if(prep && role===R.Theme && a.frame.args.some(x=>x.role===role))return; // one selected Theme; a measured named NP is a single daughter
     const {action,selected}=discharge(o,n,role),frame=action.frame;
@@ -32,4 +40,4 @@ export const selectQuantity=binary({id:"action.selected-quantity",left:openPort,
         targetSource:selected.span?[selected.span]:[],...(!conditional?{requiresNegation:true as const}:{})};
     }
     return {...action,withholding,amount:!repeat&&!signed?d:action.amount,repeatAmount:repeat?{argument:selected,amount:d}:action.repeatAmount};
-  }});
+}
