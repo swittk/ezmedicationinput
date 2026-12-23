@@ -5,43 +5,48 @@ import { readFile } from 'node:fs/promises';
 import { withObservedPublicKernel } from './kernel-observer.mjs';
 const [checkout,clinicalFile,matrixFile]=process.argv.slice(2);if(!matrixFile)throw Error('checkout, clinical-evidence JSON, operation-matrix JSON required');
 const clinical=JSON.parse(await readFile(clinicalFile)), matrix=JSON.parse(await readFile(matrixFile));
-const dictionary={},relations={},failures=[],sourceViolations=[];let observing;
+const dictionary={},relations={},sourceViolations=[];let observing;
 function decorate(compile,g){
   const compiled=compile(g);
-  return {...compiled,parse(n,seeds){
+  return {...compiled,parse(n,seeds,...sourceArguments){
     if(observing)for(const e of seeds){
-      const v=e.value,s=e.source;
+      const s=e.source;
       if(e.start!==0||e.end!==n||s?.input!==observing.text||s.text!==observing.text)continue;
-      if(e.port.id==='action.head'&&v.definition?.code===observing.id){
+      if(observing.kind==='action' && (e.port.id==='action.vocabulary.authored'||e.port.id==='action.vocabulary.normalized') &&
+          e.vocabularyMatch?.row?.definition?.code===observing.id){
+        const v=e.selectedResult.value,tokens=sourceArguments[1];
         observing.seen=true;
-        if(v.source!==s||v.frame.span.start!==s.first.sourceStart||v.frame.span.end!==s.last.sourceEnd||
+        if(e.producer!==e.port||v.source!==s||s.first!==tokens[e.start]||s.last!==tokens[e.end-1]||v.frame.span.start!==s.first.sourceStart||v.frame.span.end!==s.last.sourceEnd||
           v.frame.args.length||s.range.start!==0||s.range.end!==observing.text.length)
           sourceViolations.push([observing.id,observing.text,'not an original unsaturated source head']);
       }
-      if(e.port.id==='action.argument-governor'&&v.relation===observing.id)observing.seen=true;
+      if(observing.kind==='relation'&&e.producer===e.port&&e.value?.relation===observing.id)observing.seen=true;
     }
-    return compiled.parse(n,seeds);
+    return compiled.parse(n,seeds,...sourceArguments);
   }};
 }
-function probe(api,id,spellings){
+function probe(api,kind,id,spellings){
   const chosen=new Map();for(const phrase of spellings){if(typeof phrase!=='string'||!phrase.trim())continue;
     const locale=/[ก-๛]/.test(phrase)?'th':'en';if(!chosen.has(locale))chosen.set(locale,phrase);}
   const results={};
-  for(const [locale,text] of chosen){observing={text,id,seen:false};
-    try{api.parseSig(text,{locale});}catch(e){failures.push([id,locale,e.message]);}
+  for(const [locale,text] of chosen){observing={text,id,kind,seen:false};
+    try{api.parseSig(text,{locale});}catch(e){throw Error("Coverage probe failed: "+JSON.stringify([kind,id,locale,text]),{cause:e});}
     results[locale]=observing.seen?'original-lexical-witness':'unwitnessed';}
   observing=undefined;return results;
 }
 await withObservedPublicKernel(checkout,decorate,api=>{
   for(const action of api.listMedicationInstructionActions()){
     const profile=action.argumentParser??'(intrinsic/default)';
-    (dictionary[profile]??={})[action.code]=probe(api,action.code,[...action.aliases??[],action.display,action.i18n?.th]);
+    (dictionary[profile]??={})[action.code]=probe(api,"action",action.code,[...action.aliases??[],action.display,action.i18n?.th]);
   }
   for(const r of api.listAdviceRelationDefinitions()){
     const th=(r.localeLexemes?.th??[]).map(x=>x.surface);
-    relations[r.relation]={semanticClass:r.semanticClass,surface:probe(api,r.relation,[...r.actionSurfaces??[],...r.adviceSurfaces??[],...th])};
+    relations[r.relation]={semanticClass:r.semanticClass,surface:probe(api,"relation",r.relation,[...r.actionSurfaces??[],...r.adviceSurfaces??[],...th])};
   }
 });
+const take=Object.values(dictionary).find(profile=>profile.take)?.take;
+if(take?.en!=='original-lexical-witness'||take?.th!=='original-lexical-witness')
+  throw Error('No verified original EN/TH Take source: '+JSON.stringify(take));
 const rows=matrix.operations.map(x=>({operation:x.id,status:x.selected?'selected-proof-observed':'pending-witness',examples:x.caseIds}));
 const invalidLegacyContracts={
  'procedure-as-dose':'Retain an undosed procedure and its source-local timing; it need not create an independently executable administration.',
@@ -74,5 +79,5 @@ console.log(JSON.stringify({registry:{actionCount:Object.values(dictionary).redu
   argumentProfileCount:Object.keys(dictionary).length,relationCount:Object.keys(relations).length,installedOperations:rows.length,
   witnessedOperations:rows.filter(x=>x.status==='selected-proof-observed').length},
   lexicalByProfile:dictionary,typedRelations:relations,operations:rows,behaviorDomains:behaviors,independentClinicalPromises:clinical.controls,
-  invalidLegacyContracts,sourceViolations,unparsableProbes:failures},null,2));
+  invalidLegacyContracts,sourceViolations,unparsableProbes:[]},null,2));
 if(sourceViolations.length)process.exitCode=1;
