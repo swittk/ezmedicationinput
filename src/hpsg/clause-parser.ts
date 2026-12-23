@@ -21182,8 +21182,8 @@ function localStandingSignedAlternative(context: HpsgClauseContext, starts: Lexi
  * standing action and a clock-elided OR use the same original receipt;
  * only the latter may have a Time complement still open at its first arm. */
 function standingAmountOwner(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number,
-  presented: boolean) {
-  const method = sole(starts[start], s => s.type === "method-sign");
+  presented: boolean, role?: NonNullable<HpsgSynsem["head"]["method"]>["headClass"]) {
+  const method = sole(starts[start], s => s.type === "method-sign" && (!role || s.synsem.head.method?.headClass === role));
   const owner = method?.synsem.valence.instructionActions?.[0];
   if (!method || !owner || owner.polarity || owner.modality) return;
   const nominal = selectedMeasure(starts, start, owner);
@@ -26159,7 +26159,7 @@ function independentlyMeasuredTimeChoices(context: HpsgClauseContext, starts: Le
       (s.synsem.cont.coordinationMarker && !s.synsem.cont.coordinationMarker.implicit || terminalDelimiter(s)));
     if (i !== stop && !edge) continue;
     if (i <= start) return;
-    const measured = standingAmountOwner(context, starts, start, i, true);
+    const measured = standingAmountOwner(context, starts, start, i, true, "administration");
     let operand = measured && completeLocalSchedule(context, starts, measured, i, true);
     if (operand) argument = operand.synsem.head.dose!.actionBinding!.argument;
     else if (alternative && group) {
