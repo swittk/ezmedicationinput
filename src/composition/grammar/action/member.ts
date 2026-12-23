@@ -47,6 +47,10 @@ export function publishActionMember(a:ClinicalAction,reading?:"material-instruct
     const administration=head.dose && b?.frame===a.frame && a.frame.args.indexOf(b.argument)>=0
       ? {owner:a.frame,quantity:head.dose} : undefined;
     const member:CompositionMember={ selectedAction:a,administration, temporalBoundary:{before:a.frame,after:a.frame}, key: actionPortKey(a), sourceRange: a.carrier ? {start:a.carrier.sourceRange.start,end:Math.max(a.carrier.sourceRange.end,a.frame.span.end)} : a.frame.span, synsem: { head, valence, cont: carried?.cont??{} } };
-    const timed=a.standingTime?realizeOwnedTime(member,a.standingTime,a.frame,administration||reading==="unmeasured-medication"?"administration":"procedure"):member;
+    let timed=a.standingTime?realizeOwnedTime(member,a.standingTime,a.frame,administration||reading==="unmeasured-medication"?"administration":"procedure"):member;
+    // Runtime is a dependent adjunct of this selected administration, not
+    // the duration of treatment or the denominator of a freestanding rate.
+    if(a.occurrenceTime&&administration)timed=realizeOwnedTime(timed,a.occurrenceTime,a.frame,"administration",
+      {...timed.synsem.head.schedule,...a.occurrenceTime.schedule});
     return withSelectedIndication(timed,a.indication);
 }

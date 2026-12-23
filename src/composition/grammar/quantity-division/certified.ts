@@ -33,7 +33,7 @@ export const certifiedDivisionGrammar:GrammarFamily={
  lexicalPorts:[...divisorGrammar.lexicalPorts,...periodTotalGrammar.lexicalPorts],
  phraseRules:[...divisorGrammar.phraseRules,...periodTotalGrammar.phraseRules,
    // The same original action's Amount discharge accepts either kind of noun.
-   deriveUnary({id:"quantity.period-total-as-nominal",input:compact,out:quantifiedNominal,assign:{ocularPermit:literal(false),quantity:literal(true),basis:literal("periodTotal")},selectedInputs:"left",realize:(_f,a)=>a.value}),
+   deriveUnary({id:"quantity.period-total-as-nominal",input:compact,out:quantifiedNominal,assign:{ocularPermit:literal(false),quantity:literal(true),basis:literal("periodTotal"),runtime:literal(false)},selectedInputs:"left",realize:(_f,a)=>a.value}),
    deriveBinary({id:"quantity.period-before-divisor",left:periodPort,right:divisor,out:modifier,
      leftRequires:[is(slot(periodPort,"precision"),"point")],assign:{},selectedInputs:"both",realize:(_f,t,d)=>({period:t.value,divisor:d.value})}),
    deriveBinary({id:"quantity.period-after-divisor",left:divisor,right:periodPort,out:modifier,

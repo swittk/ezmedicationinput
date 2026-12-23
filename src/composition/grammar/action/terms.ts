@@ -14,10 +14,12 @@ export interface Source { readonly first:CompositionSourceContext["tokens"][numb
 export interface LexicalHead { readonly surfaceAuthority?:"authored"|"normalized"; readonly source:Source; readonly definition:MedicationInstructionActionDefinition;
   readonly frame:AdviceFrame; readonly directive:HpsgInstructionDirective; readonly method?:HpsgMethodFeature;
   readonly route?:HpsgRouteFeature; readonly requiredConcepts?:readonly string[] }
-export interface LocalNominal { readonly source:Source; readonly argument:AdviceArgument; readonly dose?:HpsgDoseFeature;
+export interface LocalNominal { readonly infusionVehicle?:LocalNominal; readonly volumeMeasure?:true; readonly source:Source; readonly argument:AdviceArgument; readonly dose?:HpsgDoseFeature;
   readonly site?:HpsgSiteFeature; readonly governor?:Source }
 export interface Governor { readonly source:Source; readonly relation:AdviceRelation }
 export interface ClinicalAction {
+  readonly selectedQuantity?:LocalNominal;
+  readonly occurrenceTime?:TimeValue;
   readonly manner?:LocalNominal;
   readonly procedureObject?:LocalNominal;
   readonly selectedMaterial?:{readonly operand:LocalNominal; readonly dietary:boolean};

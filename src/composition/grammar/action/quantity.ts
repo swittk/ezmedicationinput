@@ -40,5 +40,5 @@ export function bindSelectedQuantity(o:Open,n:LocalNominal,license:Exclude<Retur
       withholding={frame,target:{dose:{value:d.value,range:d.range,unit:d.unit},sourceActionRanges:[frame.span]},targetComplete:true,
         targetSource:selected.span?[selected.span]:[],...(!conditional?{requiresNegation:true as const}:{})};
     }
-    return completeRecipient({...action,withholding,amount:!repeat&&!signed?d:action.amount,repeatAmount:repeat?{argument:selected,amount:d}:action.repeatAmount});
+    return completeRecipient({...action,selectedQuantity:n,withholding,amount:!repeat&&!signed?d:action.amount,repeatAmount:repeat?{argument:selected,amount:d}:action.repeatAmount});
 }

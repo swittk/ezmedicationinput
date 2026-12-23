@@ -55,3 +55,15 @@ it("certifies real registered dimensional words and projects original measured u
  expect(words.ports.map(p=>p.id).sort()).toEqual(["dimensional.in","dimensional.runtime-governor","dimensional.rate-label","dimensional.rate-per"].sort());
  for(const p of requireLexicalWork({lexicalPorts:[...magnitudeGrammar.lexicalPorts,...unitGrammar.lexicalPorts]}).ports)expect(p.activeProjectionSteps).toBeGreaterThan(0);
 });
+
+it.each(["Infuse 500 mL IV over 2 hours","Infuse IV 500 mL over 2 hours","Infuse 500 mL over 2 hours IV","Infuse 500 mL IV every 8 hours over 2 hours"])("attaches elapsed time to the same measured Action regardless of its already filled Route and cadence: %s",text=>{
+ for(const ms of members(text)){const m=ms.find(m=>m.amounts?.length)!;
+  expect(m.route?.coding?.[0]?.code).toEqual("47625008");expect(m.amounts?.[0].quantity?.value).toEqual(500);
+  expect(m.amounts?.[0].rateRatio?.denominator).toMatchObject({value:2,unit:"h"});
+  expect(m.schedule?.recurrence?.occurrenceDuration).toBe(2);
+  if(text.includes("every")) expect(m.schedule?.recurrence).toMatchObject({period:8,periodUnit:"h"});
+ }
+});
+it.each(["Infuse IV over 2 hours","Infuse 500 mL IV for 2 days","Mix 500 mL IV over 2 hours"])("never transfers an unowned elapsed interval to the medication: %s",text=>{
+ for(const ms of members(text))for(const m of ms){expect(m.schedule?.recurrence?.occurrenceDuration).toBeUndefined();for(const a of m.amounts??[])expect(a.rateRatio).toBeUndefined();}
+});
