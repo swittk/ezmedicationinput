@@ -1,0 +1,29 @@
+import {lexicalInputVerifier,type Grammar,type Lexeme,type Port} from "./kernel";
+import {hasLexicalMapping} from "./lexical-reading";
+import type {Literal} from "./shape";
+type P=Port<any,any>;
+export interface SourceGeometry {readonly tokens:number;readonly facts:number;endpoints(p:P,f:ReadonlyMap<string,Literal>,start:boolean,to:Set<number>):void;reads(p:P,f:ReadonlyMap<string,Literal>):{width:number;start:number;end:number;total:number}}
+type Group={finite:Map<string,Literal>;width:number;start:number;end:number;total:number;starts:Map<number,number>;ends:Map<number,number>};
+/** Before any grammar joins: one pass over authentic original lexical facts.
+ * Memorize observed finite facet tuples only, never combinations of histories.
+ * A partial query sums disjoint tuple postings; it cannot hide a legal offer. */
+export function originalIncidence(g:Grammar,n:number,entries:readonly Lexeme<any>[],tokens?:readonly unknown[],context?:object,issuers?:ReadonlyMap<object,object>):SourceGeometry{
+ const verify=lexicalInputVerifier(new Set(g.lexicalPorts),n,tokens,context,issuers),groups=new Map<P,Map<string,Group>>();
+ if(!Number.isSafeInteger(n)||n<0)throw RangeError("Invalid original token count");
+ for(const e of entries){const shape=verify(e);if(!shape)throw TypeError("Uncertified lexical port "+e.port.id);
+   if(hasLexicalMapping(e.port)&&!issuers&&e.producer!==e.port)throw TypeError("Unlicensed source incidence issuer for "+e.port.id);
+   const kv:[string,Literal][]=[];for(const k of Object.keys(shape.layout)){const d=shape.layout[k];if(d.kind!=="finite")continue;
+     const desc=Object.getOwnPropertyDescriptor(e.value,k);if(!desc||!("value" in desc)||d.values.indexOf(desc.value)<0)throw TypeError("Nonoriginal finite lexical facet "+k);kv.push([k,desc.value]);}
+   let port=groups.get(e.port);if(!port)groups.set(e.port,port=new Map());const key=JSON.stringify(kv);let group=port.get(key);
+   if(!group)port.set(key,group={finite:new Map(kv),width:0,start:0,end:0,total:0,starts:new Map(),ends:new Map()});
+   const a=(group.starts.get(e.start)??0)+1,b=(group.ends.get(e.end)??0)+1;group.starts.set(e.start,a);group.ends.set(e.end,b);
+   group.start=Math.max(group.start,a);group.end=Math.max(group.end,b);group.width=Math.max(group.width,e.end-e.start);group.total++;
+ }
+ function matches(v:Group,f:ReadonlyMap<string,Literal>){for(const [k,x] of f)if(v.finite.get(k)!==x)return false;return true;}
+ return {tokens:n,facts:entries.length,endpoints(p,f,start,to){const row=groups.get(p);if(row)for(const v of row.values()){
+   if(!matches(v,f))continue;for(const n of (start?v.starts:v.ends).keys())to.add(n);
+ }},reads(p,f){let width=0,start=0,end=0,total=0;const row=groups.get(p);
+   if(row)for(const v of row.values()){let possible=true;for(const [k,x] of f)if(v.finite.get(k)!==x){possible=false;break;}if(!possible)continue;
+     width=Math.max(width,v.width);start+=v.start;end+=v.end;total+=v.total;
+   }return {width,start,end,total};}};
+}

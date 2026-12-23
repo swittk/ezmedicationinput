@@ -1,3 +1,4 @@
+import {disjointUnions,DisjointPosting} from "./kernel/disjoint-support";
 import {readResult,type ResultNode,type SelectedInputs} from "./kernel/selected-result";
 import {proofOrder, Rank, RankInput, RankWork} from "./kernel/proof-order";
 import { compileRegions,genuineRegion,type Region,type RegionTest } from "./region";
@@ -140,9 +141,31 @@ export type RegisteredRule = Rule;
 export interface Grammar { readonly lexicalPorts: readonly Port<Any>[]; readonly phraseRules: readonly Rule[] }
 export interface Metrics extends RankWork {
   spans: number; states: number; predictions:number; lexicalOffers: number; unaryAttempts: number; binaryAttempts: number;
-  realizationCalls:number; accepted: number; packed: number; indexedLookups: number; indexedPostings: number; maxCellWidth: number;
+  realizationCalls:number; accepted: number; packed: number; indexedLookups: number; indexedPostings: number; supportSetComparisons:number; maxCellWidth: number;
 }
 
+/** Reused by the prospective work witness. It verifies original provider,
+ * physical interval and original-row licensing without constructing a chart. */
+export function lexicalInputVerifier(lexical:ReadonlySet<Port<any>>,tokenCount:number,sourceTokens?:readonly unknown[],sourceContext?:object,sourceContextsByIssuer?:ReadonlyMap<object,object>){
+ const seenVocabulary=new Map<Port<any>,WeakSet<object>>();
+ return (e:Lexeme<any>)=>{
+      if(!Number.isInteger(e.start)||!Number.isInteger(e.end)||e.start<0||e.end>tokenCount||e.start>=e.end)
+        throw RangeError("Invalid lexical composition interval");
+      if(!Number.isFinite(e.score))throw TypeError("Invalid lexical composition score");
+      if(!lexical.has(e.port))throw TypeError("Unregistered lexical port identity: "+e.port.id);
+      const shape=shapes.get(e.port);if(shape){
+        if(!shape.lexical||!e.selectedResult)throw TypeError("Missing licensed lexical facet/result: "+e.port.id);
+        if(isVocabulary(shape.lexical)){const match=e.vocabularyMatch??e.source;
+          const scope=sourceContextsByIssuer ? e.producer && sourceContextsByIssuer.get(e.producer) : sourceContext;
+          verifyVocabulary(shape.lexical,match,sourceTokens,e.start,e.end,scope);verifyMappedReading(e,scope);
+          let used=seenVocabulary.get(e.port);if(!used)seenVocabulary.set(e.port,used=new WeakSet());
+          if(used.has(match))throw TypeError("Duplicate installed vocabulary occurrence at "+e.port.id);
+          used.add(match);}
+        if(shape.lexical==="unit"&&e.end!==e.start+1)throw TypeError("Lexical unit must cover its one original token: "+e.port.id);
+      }
+ return shape;
+ };
+}
 interface State { fact: Constituent<Any>; selected:Selected<Any>; result:ResultNode<Any>; input: Operand<Any>; meaning: string; tie: Rank; reads?:Map<Field<Any>,KeyPart> }
 type Cell = Map<P,Map<string,State>>;
 function append<K,V>(map: Map<K,V[]>, key: K, value: V) {
@@ -214,7 +237,7 @@ export function compileGrammar(grammar: Grammar) {
   if(order.length!==ports.size)throw TypeError("Cyclic equal-width composition rules");
   return { parse(tokenCount:number, entries:readonly Lexeme<Any>[], roots?:readonly P[],sourceTokens?:readonly unknown[],sourceContext?:object,sourceContextsByIssuer?:ReadonlyMap<object,object>) {
     const metrics: Metrics = {spans:0,states:0,predictions:0,lexicalOffers:0,unaryAttempts:0,binaryAttempts:0,accepted:0,
-      realizationCalls:0,packed:0,indexedLookups:0,indexedPostings:0,maxCellWidth:0,rankNodes:0,rankComparisons:0,rankTreeSteps:0};
+      realizationCalls:0,packed:0,indexedLookups:0,indexedPostings:0,supportSetComparisons:0,maxCellWidth:0,rankNodes:0,rankComparisons:0,rankTreeSteps:0};
     // The unscoped query exposes all legal cells; requesting root ports
     // demands only their reachable deductions. Both use this identical
     // chart, ranking and proof construction. Prediction is an overestimate:
@@ -230,7 +253,7 @@ export function compileGrammar(grammar: Grammar) {
     }
     for(const p of roots??[]){if(ports.get(p.id)!==p)throw TypeError("Unknown requested composition result: "+p.id);expect(0,p);}
     const charts: (Map<number,Cell>|undefined)[] = [], spans: (Order|undefined)[] = [];
-    const posts: (Map<BRule,Map<JoinKey,State[]>>|undefined)[] = [];
+    const posts: (Map<BRule,Map<JoinKey,State[]>|DisjointPosting<State>>|undefined)[] = [];
     const ids=new WeakMap<object,number>(),symbols=new Map<symbol,number>();let nextIdentity=0;
     // Allocation order is only identity interning; stable semantic keys and
     // registered rule IDs rank competitors. Native owner objects must not
@@ -304,7 +327,6 @@ export function compileGrammar(grammar: Grammar) {
     const covered=new Map<P,{i:number;j:number}[]>(),fences=new Map<P,{open:Int32Array;close:Int32Array}>();
     const hardEvidence=new Map<P,{i:number;j:number}[]>();
     const localStarts=new Map<P,Int32Array>();for(const p of partitions)localStarts.set(p,new Int32Array(tokenCount+1));
-    const seenVocabulary=new Map<P,WeakSet<object>>();
     // O(N+L) occupancy from authentic lexical postings. No spelling list,
     // clinical payload read, second chart, or partial clause recognition.
     let blocked:Int32Array|undefined;
@@ -314,21 +336,9 @@ export function compileGrammar(grammar: Grammar) {
         if(required===true||required&&e.vocabularyMatch&&required.has((e.vocabularyMatch as {row:object}).row)){blocked[e.start]++;blocked[e.end]--;}}
       let open=0,total=0;for(let i=0;i<tokenCount;i++){open+=blocked[i];blocked[i]=total;if(open)total++;}blocked[tokenCount]=total;
     }
+    const verifyInput=lexicalInputVerifier(lexical,tokenCount,sourceTokens,sourceContext,sourceContextsByIssuer);
     for(const e of entries) {
-      if(!Number.isInteger(e.start)||!Number.isInteger(e.end)||e.start<0||e.end>tokenCount||e.start>=e.end)
-        throw RangeError("Invalid lexical composition interval");
-      if(!Number.isFinite(e.score))throw TypeError("Invalid lexical composition score");
-      if(!lexical.has(e.port))throw TypeError("Unregistered lexical port identity: "+e.port.id);
-      const shape=shapes.get(e.port);if(shape){
-        if(!shape.lexical||!e.selectedResult)throw TypeError("Missing licensed lexical facet/result: "+e.port.id);
-        if(isVocabulary(shape.lexical)){const match=e.vocabularyMatch??e.source;
-          const scope=sourceContextsByIssuer ? e.producer && sourceContextsByIssuer.get(e.producer) : sourceContext;
-          verifyVocabulary(shape.lexical,match,sourceTokens,e.start,e.end,scope);verifyMappedReading(e,scope);
-          let used=seenVocabulary.get(e.port);if(!used)seenVocabulary.set(e.port,used=new WeakSet());
-          if(used.has(match))throw TypeError("Duplicate installed vocabulary occurrence at "+e.port.id);
-          used.add(match);}
-        if(shape.lexical==="unit"&&e.end!==e.start+1)throw TypeError("Lexical unit must cover its one original token: "+e.port.id);
-      }
+      const shape=verifyInput(e);
       if(blocked&&opaqueCoverageSource(shape?.lexical)&&blocked[e.end]!==blocked[e.start])continue;
       metrics.lexicalOffers++;const state=offer(e.port,e.start,e.end,e.value,e.score,{kind:"lexical",source:e.source,...(e.vocabularyMatch?{vocabularyMatch:e.vocabularyMatch}:isVocabulary(shape?.lexical)?{vocabularyMatch:e.source}:{}),...(e.producer?{producer:e.producer}:{})},{local:"0"+id(e.port.id),preference:e.preference},e.selectedResult?()=>e.selectedResult!.value:undefined);
       if(observed.has(e.port)){let row=evidence.get(e.port);if(!row)evidence.set(e.port,row={starts:new Map(),ends:new Map()});
@@ -407,7 +417,7 @@ export function compileGrammar(grammar: Grammar) {
             const buckets=posts[start]?.get(r);if(!buckets)continue;
             for(const right of states.values()) {
               const matched=match(r,right,false);if(matched===undefined)continue;metrics.indexedLookups++;
-              for(const left of buckets.get(matched)??[]){if(r.fromBoundary&&localStarts.get(r.fromBoundary)![end]!==left.input.start||r.fromRegion&&!inRegion(r.fromRegion,left.input.start,end)||crosses(r.scopes,left.input.start,end))continue;metrics.binaryAttempts++;
+              for(const left of buckets instanceof DisjointPosting?buckets.candidates(right.input.value,metrics):buckets.get(matched)??[]){if(r.fromBoundary&&localStarts.get(r.fromBoundary)![end]!==left.input.start||r.fromRegion&&!inRegion(r.fromRegion,left.input.start,end)||crosses(r.scopes,left.input.start,end))continue;metrics.binaryAttempts++;
                 const value=r.apply(left.input,right.input);if(value===undefined)continue;metrics.accepted++;
                 offer(r.out,left.fact.start,end,value,left.fact.score+right.fact.score+(r.weight??0),
                   {kind:"binary",rule:r.id,left:left.fact,right:right.fact},
@@ -416,9 +426,9 @@ export function compileGrammar(grammar: Grammar) {
             }
           }
           for(const r of byLeft.get(p)??[]){if(needed&&!needed[start]?.has(r.out)||r.atStart&&start!==0||r.fromBoundary&&localStarts.get(r.fromBoundary)![end]!==start)continue;
-            const row=posts[end]??=new Map();let buckets=row.get(r);if(!buckets)row.set(r,buckets=new Map());
+            const row=posts[end]??=new Map();let buckets=row.get(r);if(!buckets){const support=disjointUnions.get(r);row.set(r,buckets=support?new DisjointPosting<State>(support):new Map());}
             for(const a of states.values()){const matched=match(r,a,true);
-              if(matched!==undefined){append(buckets,matched,a);expect(end,r.right);metrics.indexedPostings++;}}
+              if(matched!==undefined){if(buckets instanceof DisjointPosting)buckets.add(a.input.value,a);else append(buckets,matched,a);expect(end,r.right);metrics.indexedPostings++;}}
           }
         }
       }

@@ -38,9 +38,12 @@ function compileInstallation(families: readonly GrammarFamily[], roots?:Grammar[
   const grammar = compileBoundedGrammar({lexicalPorts, phraseRules},{requireLexicalWork:true});
   assertOriginalLexicalSources(lexicalPorts);
   if(new Set(lexicalPorts).size!==lexicalPorts.length)throw TypeError("Duplicate original lexical port owner");
-  return (context: CompositionSourceContext) => {
+  return (context: CompositionSourceContext,withProof=false) => {
     const facts=originalReceipts(lexicalPorts,context);
-    return grammar.parse(context.limit, facts, roots, context.tokens,context);
+    // Audit runs are indivisible: a caller cannot remove a legitimate
+    // competing reading from the proof while keeping it in this parse.
+    const sourceCertificate=withProof?grammar.sourceCertificate(context.limit,facts,context.tokens,context):undefined;
+    return {...grammar.parse(context.limit,facts,roots,context.tokens,context),sourceCertificate};
   };
 }
 /** One compiled registry per combination of actual terminology sources. The
@@ -48,12 +51,14 @@ function compileInstallation(families: readonly GrammarFamily[], roots?:Grammar[
 export function install(declarations:readonly GrammarFamily[], roots?:Grammar["lexicalPorts"]){
   const stock=compileInstallation(declarations,roots);
   const configured=declarations.filter(f=>f.configured);
-  if(!configured.length)return stock;
+  const expose=(select:typeof stock)=>Object.assign((ctx:CompositionSourceContext)=>select(ctx),{
+    withSourceCertificate:(ctx:CompositionSourceContext)=>select(ctx,true)});
+  if(!configured.length)return expose(stock);
   type Cache={byCatalog:WeakMap<object,Cache>;parse?:typeof stock};
   const root:Cache={byCatalog:new WeakMap()},absent={};
   const useLocale=configured.some(f=>f.configured!.byLocale);
   let locales=new Map<string,Cache>(),revision=providerRevision;
-  return (ctx:CompositionSourceContext)=>{
+  return expose((ctx:CompositionSourceContext,withProof=false)=>{
     const opts=ctx.options;
     let cursor=root,resolved:ParseOptions|undefined;
     if(useLocale){
@@ -74,10 +79,10 @@ export function install(declarations:readonly GrammarFamily[], roots?:Grammar["l
       if(!next){next={byCatalog:new WeakMap()};cursor.byCatalog.set(id,next);}
       cursor=next;
     }
-    if(!resolved)return stock(ctx);
+    if(!resolved)return stock(ctx,withProof);
     if(!cursor.parse)cursor.parse=compileInstallation(declarations.map(f=>
       f.configured&&(f.configured.byLocale||f.configured.catalogKeys.some(key=>opts?.[key]!==undefined))?f.configured.using(resolved!):f),roots);
-    return cursor.parse({...ctx,options:resolved});
-  };
+    return cursor.parse({...ctx,options:resolved},withProof);
+  });
 }
 export const recognize = install(families,[completedUtterance]);

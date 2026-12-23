@@ -1,4 +1,6 @@
+import {disjointUnions,unionValue} from "./kernel/disjoint-support";
 import {orderedTest,type ScalarExpression} from "./kernel/scalar-order";
+import {originalIncidence,type SourceGeometry} from "./lexical-incidence";
 /** Enforceable supported fragment for registered composition. Admission is
  * a finite substitution of declared live slots. Opaque clinical values only
  * exist in deferred results, never as hidden fields of active operands. */
@@ -94,7 +96,7 @@ export function deriveBinary<L extends object,R extends object,O extends object,
    apply:(a,b)=>checks&&!checks.accept(a.value,b.value)?undefined:project(a.value,b.value) as O}),d.assign);
  if(checks)comparisonCosts.set(rule,checks.steps);return rule;
 }
-const disjointUnions=new WeakMap<object,readonly string[]>();
+
 /** Merge independent, nonempty valences only. Every active field of the
  * operand is a registered boolean slot. Neither the historical value nor
  * a clinical string can influence applicability; overlapping evidence must
@@ -103,12 +105,7 @@ export function disjointUnion<I extends object,R>(d:{id:string;port:Port<I,R>;se
  const p=d.port,shape=shapes.get(p),ks=Object.keys(shape?.layout??{});
  if(!ks.length||!shape||ks.some(k=>{const v=shape.layout[k];return v.kind!=="finite"||v.values.length!==2||v.values.indexOf(true)<0||v.values.indexOf(false)<0;}))
    throw TypeError("Disjoint valences require an exact finite boolean slot set");
- const rule=binary({id:d.id,left:p,right:p,out:p,selectedInputs:d.selectedInputs,realize:d.realize,apply:(a,b)=>{
-   let left=false,right=false;const v:Record<string,boolean>={};
-   for(const k of ks){const x=(a.value as RecordValue)[k],y=(b.value as RecordValue)[k];if(x&&y)return;
-     left=left||x;right=right||y;v[k]=x||y;}
-   return left&&right?v as I:undefined;
- }});
+ const rule=binary({id:d.id,left:p,right:p,out:p,selectedInputs:d.selectedInputs,realize:d.realize,apply:(a,b)=>unionValue(ks,a.value as RecordValue,b.value as RecordValue) as I|undefined});
  disjointUnions.set(rule,Object.freeze(ks));eq.add(rule);return Object.freeze(rule);
 }
 type Row={id:string;issues:string[];scalarSteps?:number;leftBucket?:string;rightBucket?:string;pairFactor?:string};
@@ -122,9 +119,11 @@ type Row={id:string;issues:string[];scalarSteps?:number;leftBucket?:string;right
  * plus lexical facts and unary closures, not the product of past histories.
  * Generic joins/indexing are at most polynomial for a fixed certified grammar;
  * this is not a universal linear-time bound on intervals or final rendering. */
-export interface Certificate { readonly supported:boolean;readonly rows:Row[];readonly ports:{id:string;issues:string[];finiteFactor?:string;openAxes?:number}[];
+export interface DisjointExtentEvidence {port:string;direction:"start"|"end";fixedWidth:Capacity;nonemptyConfigurations:Capacity;fixedOnlyPerEndpoint:Capacity;variableAtoms:{roles:readonly string[];source:string;atEndpoint:Capacity|null;neighborWidth:Capacity;statesPerOriginal:Capacity;statesAtOneEndpoint:Capacity}[]}
+export interface Certificate { readonly disjointExtentEvidence:readonly DisjointExtentEvidence[]; readonly supported:boolean;readonly rows:Row[];readonly ports:{id:string;issues:string[];finiteFactor?:string;openAxes?:number}[];
  readonly boundExpressions:readonly BoundExpression[];readonly nullableCycles:string[]; readonly global:{port:string;via:string}[]; readonly unboundedExtents:string[] }
-export function checkBoundedGrammar(g:Grammar):Certificate{
+export function checkBoundedGrammar(g:Grammar):Certificate{return boundedCertificate(g);}
+function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:ReadonlySet<string>):Certificate{
  const cap=capacities(),product=cap.product;
  const lex=new Set(g.lexicalPorts),ps=new Set<P>(g.lexicalPorts),producers=new Map<P,RegisteredRule[]>(),ruleIds=new Set<string>(),dups=new Set<string>();
  for(const r of g.phraseRules){if(ruleIds.has(r.id))dups.add(r.id);ruleIds.add(r.id);ps.add(r.out);
@@ -194,11 +193,11 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
  }
  const widths=new Map<string,Capacity|null>(),visiting=new Set<string>();
  const width=(p:P,f:Filters=empty):Capacity|null=>{const tag=filterId(p,f);if(widths.has(tag))return widths.get(tag)!;if(visiting.has(tag))return null;
-   visiting.add(tag);const origin=shapes.get(p)?.lexical;let max:Capacity|null=lex.has(p)?(origin==="unit"?1:isVocabulary(origin)?origin.maxWidth:null):0;
+   visiting.add(tag);const origin=shapes.get(p)?.lexical;let max:Capacity|null=lex.has(p)?(input?input.reads(p,f).width:origin==="unit"?1:isVocabulary(origin)?origin.maxWidth:null):0;
    for(const r of producers.get(p)??[]){if(max===null)break;if(unionRanks.has(p)&&disjointUnions.has(r))continue;const deps=dependencies(r,unionRanks.has(p)?empty:f);if(!deps)continue;
-     let n:Capacity=0;for(const [q,cond] of deps){const v=width(q,cond);if(v===null){max=null;break;}n=cap.add(n,v);}
-     if(max!==null)max=cap.max(max,n);
-   }if(max!==null&&unionRanks.has(p)){max=product([max,unionRanks.get(p)!]);}visiting.delete(tag);widths.set(tag,max);return max;};
+     let n:Capacity|null=0;for(const [q,cond] of deps){const v=width(q,cond);if(v===0){n=0;break;}n=v===null||n===null?null:cap.add(n,v);}
+     if(n===null)max=null;else max=cap.max(max,n);
+   }if(max!==null&&unionRanks.has(p)){max=product([max,unionRanks.get(p)!]);}visiting.delete(tag);if(input)max=max===null?input.tokens:cap.min(input.tokens,max);widths.set(tag,max);return max;};
  // At a fixed start, each left reading determines exactly one start for
  // its adjacent right. Thus per-start incidence of a fixed production is
  // Lstart*Rstart, independent of both widths. At a fixed end the symmetric
@@ -227,7 +226,7 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
      if(a.every(e=>"literal" in e)){sinks.push({at:tag,source:JSON.stringify(["literals",a]),per:1,literal:true});continue;}
      if(lex.has(q)){
        const sh=shapes.get(q),v=sh?.lexical;let bound:Capacity|null=null;
-       if(isVocabulary(v))bound=start?v.perStart:v.perEnd;
+       if(input){const facts=input.reads(q,condition);bound=start?facts.start:facts.end;}else if(isVocabulary(v))bound=start?v.perStart:v.perEnd;
        else if(v==="unit"&&sh){const parts:number[]=[];let ok=true;for(const e of a)if("field" in e){
          const d=sh.layout[e.field];if(d.kind==="finite")parts.push(d.values.length);else if(d.kind!=="token"){ok=false;break;}}if(ok)bound=product(parts);}
        if(bound===null){failed=true;break;}sinks.push({at:tag,source:JSON.stringify([q.id,a]),per:bound,literal:false});
@@ -262,6 +261,88 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
    let total:Capacity=0;for(const v of sources.values())total=cap.add(total,v);
    const value=failed?null:total;rootedCache.set(rootTag,value);return value;
  }
+ // The outer boundary of a nonnullable constituent is an actual first
+ // or last lexical endpoint of some original reachable daughter. Project
+ // only that one coordinate from each registered production. This is graph
+ // reachability over finite slot filters, not a chart of possible intervals.
+ const pointCache=new Map<string,number>();
+ function originalPoints(p:P,f:Filters,left:boolean):number{
+   if(!input)throw Error("Original endpoints need the actual lexical tape");
+   const tag=(left?"L":"R")+filterId(p,f),old=pointCache.get(tag);if(old!==undefined)return old;
+   const positions=new Set<number>(),seen=new Set<string>(),todo:[P,Filters][]=[[p,f]];
+   while(todo.length){const [q,c]=todo.pop()!,id=filterId(q,c);if(seen.has(id))continue;seen.add(id);
+     if(lex.has(q))input.endpoints(q,c,left,positions);
+     for(const r of producers.get(q)??[]){const ds=dependencies(r,disjointUnions.has(r)?empty:c);if(!ds)continue;
+       // Disjoint self-daughters should not erase a requested false role:
+       // relaxing all filters is conservative. No history/role guessing.
+       if(ds.length===2&&width(ds[left?1:0][0],ds[left?1:0][1])===0)continue;
+       todo.push(ds.length===2&&!left?ds[1]:ds[0]);
+     }
+   }pointCache.set(tag,positions.size);return positions.size;
+ }
+ // A disjoint finite-feature term is a sequence of nonempty original atoms.
+ // Many bracketings or orders can land at the SAME (end, live feature set).
+ // Count that state once. One genuinely variable-width atom may occur if
+ // every pair of variable seed kinds shares an occupied slot. All other
+ // atoms spend one distinct occupied slot and have a proven width.
+ // For N coordinates and P original variable (pivot) atoms, if B is the
+ // fixedOnlyPerEndpoint bound and G=statesPerOriginal, this port holds
+ // <= N*B + P*G live states. Its indexed disjoint join sees no pivot/pivot
+ // row, so attempts <= N*B^2 + 2*P*G*B (use max B,G over directions).
+ // The support-set index does <= K comparisons in each observed mask pair
+ // per split; it never allocates all theoretical masks. The independent
+ // sourceCertificate tightens this proof before joining the original tape.
+ const unionEvidence=new Map<string,DisjointExtentEvidence>();
+ function disjointEndpointBound(p:P,f:Filters,start:boolean,axes:readonly string[]):Capacity|null{
+   if(lex.has(p))return null;
+   const keys=fullAxes(p),seeds:{source:string;roles:string[];width:Capacity|null;count:Capacity|null}[]=[];
+   for(const r of producers.get(p)??[]){if(disjointUnions.has(r))continue;
+     const plan=assignmentInfo.get(r);if(!plan)return null;
+     const roles:string[]=[];for(const k of keys){const a=plan[k];if(!a||!("literal" in a))return null;if(a.literal===true)roles.push(k);}
+     if(!roles.length)return null;
+     if(roles.some(k=>f.get(k)===false))continue;
+     const ds=dependencies(r,empty);if(!ds)continue;
+     let w:Capacity|null=0,d:Capacity|null=1;for(const [q,c] of ds){const qw=width(q,c),qd=density(q,c,start,[]);
+       w=qw===null||w===null?null:cap.add(w,qw);d=qd===null||d===null?null:product([d,qd]);}
+     if(input&&ds.length){const [last,cond]=ds[start?ds.length-1:0],pts=originalPoints(last,cond,!start);d=d===null?pts:cap.min(d,pts);}
+     if(w!==0&&d!==0)seeds.push({source:r.id,roles,width:staticPivots?.has(r.id)?null:w,count:d});
+   }
+   const variable=seeds.filter(s=>s.width===null),finite=seeds.filter(s=>s.width!==null);
+   for(const a of variable)if(variable.some(b=>!a.roles.some(k=>b.roles.indexOf(k)>=0)))return null;
+   // A seed with multiple occupied slots is charged once, to an actual
+   // occupied slot. No two admissible leaves can share that account.
+   const weights=(blocked:readonly string[])=>{
+     const ws=new Map<string,Capacity>();for(const a of finite){if(a.roles.some(k=>blocked.indexOf(k)>=0))continue;
+       const k=a.roles[0];ws.set(k,cap.max(ws.get(k)??0,a.width!));}return ws;};
+   const sum=(ws:Map<string,Capacity>)=>{let v:Capacity=0;for(const w of ws.values())v=cap.add(v,w);return v;};
+   const all=weights([]),W=sum(all);
+   // For a projected configuration, mandatory/unobservable slots may all
+   // contribute. Optional visible slots contribute only when present. Sum
+   // first and second moments symbolically, without enumerating 2^K masks.
+   const moments=(ws:Map<string,Capacity>,occupied:readonly string[],values:Set<string>)=>{
+     let n:Capacity=1,w:Capacity=0,tri:Capacity=1;
+     for(const k of keys){if(occupied.indexOf(k)>=0||f.get(k)===false||!values.has(k))continue;
+       const x=ws.get(k)??0,optional=axes.indexOf(k)>=0&&f.get(k)!==true;
+       const step=typeof x==="number"&&Number.isSafeInteger(x*(x+3)/2)?x*(x+3)/2:product([cap.add(x,2),cap.add(x,2)]);
+       const moreTri=cap.add(tri,cap.add(product([x,w]),product([step,n])));
+       const moreW=cap.add(w,product([n,x]));
+       if(optional){tri=cap.add(tri,moreTri);w=cap.add(w,moreW);n=product([n,2]);}
+       else {tri=moreTri;w=moreW;}
+     }return {n,w,tri};};
+   const values=(ss:typeof seeds)=>new Set(ss.reduce<string[]>((a,s)=>a.concat(s.roles),[]));
+   const fixedOnlyPerEndpoint=moments(all,[],values(finite)).w;let total:Capacity|null=fixedOnlyPerEndpoint;
+   const varEvidence:DisjointExtentEvidence["variableAtoms"]=[];
+   for(const pivot of variable){const neighbor=weights(pivot.roles),v=values(finite.filter(b=>!b.roles.some(k=>pivot.roles.indexOf(k)>=0)));
+     const Q=moments(neighbor,pivot.roles,v);varEvidence.push({source:pivot.source,roles:pivot.roles,atEndpoint:pivot.count,neighborWidth:sum(neighbor),statesPerOriginal:Q.tri,statesAtOneEndpoint:cap.add(Q.n,Q.w)});
+     // If the prefix shifts d genuine tokens, at most W-d remain for
+     // the suffix. Thus at most (W+1)(W+2)/2 placements per actual pivot
+     // occurrence; oriented density bounds its possible readings at each d.
+     if(total!==null){if(pivot.count===null)total=null;else total=cap.add(total,product([pivot.count,Q.tri]));}
+   }
+   if(!f.size&&axes.length===keys.length){let C:Capacity=0;for(const k of values(seeds))C=cap.add(product([2,C]),1);
+     unionEvidence.set(p.id+(start?"+":"-"),{port:p.id,direction:start?"start":"end",fixedWidth:W,nonemptyConfigurations:C,fixedOnlyPerEndpoint,variableAtoms:varEvidence});}
+   return total;
+ }
  // Count projected live results, not every possible producing proof. At a
  // fixed initial endpoint two equal (end, surviving slots) prefixes have
  // the same set of *possible* adjacent extensions after forgetting any
@@ -271,10 +352,11 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
    const axes=keep.filter(k=>!f.has(k)).sort(),tag=(start?"s":"e")+filterId(p,f)+JSON.stringify(axes);
    if(densities.has(tag))return densities.get(tag)!;if(densityStack.has(tag))return null;
    densityStack.add(tag);const shape=shapes.get(p),w=width(p,f),u=unionRanks.get(p);
-   let geometry:Capacity|null=w;
+   let geometry:Capacity|null=input?originalPoints(p,f,!start):w;
+   if(input&&w!==null)geometry=cap.min(geometry!,w);
    if(geometry!==null)for(const k of axes){const d=shape?.layout[k];
      if(d?.kind==="finite")geometry=product([geometry,d.values.length]);
-     else if(d?.kind==="token")geometry=product([geometry,w!]);else{geometry=null;break;}}
+     else if(d?.kind==="token")geometry=product([geometry,w??input!.tokens]);else{geometry=null;break;}}
    if(w!==null){const originalAxes=axes.filter(k=>shape?.layout[k]?.kind!=="finite");
      const joint=rooted(p,f,start,axes);if(joint!==null){const n=product([w,joint]);geometry=geometry===null?n:cap.min(geometry,n);}
      else if(originalAxes.length){const orig=rooted(p,f,start,originalAxes);
@@ -288,7 +370,7 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
      {let masks:Capacity=0;for(let i=0;i<u;i++)masks=cap.add(product([masks,2]),1);geometry=cap.min(geometry,product([w,masks]));}
    let n:Capacity|null=0;
    if(lex.has(p)){
-     if(isVocabulary(shape?.lexical))n=start?shape.lexical.perStart:shape.lexical.perEnd;
+     if(input){const a=input.reads(p,f);n=start?a.start:a.end;}else if(isVocabulary(shape?.lexical))n=start?shape.lexical.perStart:shape.lexical.perEnd;
      else if(shape?.lexical==="unit"){
        const fs:number[]=[];for(const k of axes){const d=shape.layout[k];if(d.kind==="token")continue;
          if(d.kind!=="finite"){n=null;break;}fs.push(d.values.length);}
@@ -314,6 +396,7 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
      n=v===null?null:cap.add(n,v);
    }
    if(n!==null&&u){const base=n;n=0;let power:Capacity=1;for(let j=0;j<u;j++){power=product([power,base]);n=cap.add(n,power);}}
+   if(u){const points=disjointEndpointBound(p,f,start,axes);if(points!==null)n=n===null?points:cap.min(n,points);}
    if(geometry!==null)n=n===null?geometry:cap.min(geometry,n);
    densityStack.delete(tag);densities.set(tag,n);return n;
  }
@@ -365,6 +448,8 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
      if(bl!==null||br!==null)row.pairFactor=cap.show(bl===null?br!:br===null?bl:cap.min(bl,br));
       row.leftBucket=bl===null?"unbounded":cap.show(bl);row.rightBucket=br===null?"unbounded":cap.show(br);
      if(bl===null&&br===null)issues.push("both actual endpoint/key buckets may multiply (unfixed live origin or remote span)");
+     if(disjointUnions.has(r)&&width(r.out,empty)===null&&!unionEvidence.has(r.out.id+"+")&&!unionEvidence.has(r.out.id+"-"))
+       issues.push("unbounded disjoint-support extent lacks a mutually exclusive variable pivot");
    }return row;
  });
  // Independent of a local posting certificate, a recursive producer may
@@ -415,7 +500,7 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
  for(const p of ps)if(!pop.has(p)&&shapes.has(p)&&stratified(p,empty))pop.set(p,"finite-height source-incidence DAG from actual valence slot equations");
  const global=[...pop].map(([p,via])=>({port:p.id,via})),unboundedExtents=[...ps].filter(p=>shapes.has(p)&&!pop.has(p)).map(p=>p.id);
  for(const entry of ports)if(unboundedExtents.indexOf(entry.id)!==-1)entry.issues.push("unbounded recursive extent/live origin neighborhood: no certified source incidence");
- return {boundExpressions:cap.expressions,supported:!ports.some(p=>p.issues.length)&&!rows.some(r=>r.issues.length)&&!cycle.size,ports,rows,nullableCycles:[...cycle],global,unboundedExtents};
+ return {disjointExtentEvidence:[...unionEvidence.values()],boundExpressions:cap.expressions,supported:!ports.some(p=>p.issues.length)&&!rows.some(r=>r.issues.length)&&!cycle.size,ports,rows,nullableCycles:[...cycle],global,unboundedExtents};
 }
 export function compileBoundedGrammar(g:Grammar,option?:{requireLexicalWork?:true}){
  const lexicalWork=option?.requireLexicalWork?requireLexicalWork(g):checkLexicalWork(g);
@@ -423,5 +508,10 @@ export function compileBoundedGrammar(g:Grammar,option?:{requireLexicalWork?:tru
    ...certificate.ports.filter(p=>p.issues.length).map(p=>p.id+": "+p.issues.join("; ")),
    ...certificate.rows.filter(r=>r.issues.length).map(r=>r.id+": "+r.issues.join("; ")),...certificate.nullableCycles.map(n=>"equal-width cycle: "+n)];
    throw TypeError("Uncertified composition registry\n"+issues.join("\n"));}
- return {...compileGrammar(g),certificate,lexicalWork};
+ const staticPivots=new Set<string>();for(const row of certificate.disjointExtentEvidence)for(const a of row.variableAtoms)staticPivots.add(a.source);
+ return {...compileGrammar(g),certificate,lexicalWork,
+   /** Optional prospective proof over the same installed registry, with no
+    * fabricated source or chart metrics. Not a parser or admission decision. */
+   sourceCertificate(tokens:number,facts:readonly Lexeme<any>[],original?:readonly unknown[],context?:object,issuers?:ReadonlyMap<object,object>){
+     return boundedCertificate(g,originalIncidence(g,tokens,facts,original,context,issuers),staticPivots);}};
 }
