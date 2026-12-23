@@ -1,6 +1,6 @@
 import { appendIndependent } from "./sequence";
 import { lexeme, unary, binary, port } from "../../kernel";
-import { memberPort, markerPort, programPort, keyParts, type ControlMarker, type CompositionProgram } from "../../domain";
+import { memberPort, markerPort, programPort, type ControlMarker, type CompositionProgram } from "../../domain";
 import type { HpsgClauseContext } from "../../../hpsg/rule-context";
 import { coordinationConnectorKind, sequenceConnectorEnd, HARD_SEGMENT_BOUNDARY_TOKENS, normalizeTokenLower } from "../../../hpsg/lexical-classes";
 export const programLexicalPorts = [markerPort];
@@ -25,8 +25,11 @@ export function markerLexicalReceipts(context: HpsgClauseContext) {
   }
   return result;
 }
+// This port is private to independent append. No successor inspects the closed
+// left meaning, its size or an alternative owner: only the original boundary
+// is external to the optimal prefix. Keep the winning prefix as its proof.
 const boundary = port<{ program: CompositionProgram; marker: ControlMarker }>("clinical.independent-left",
-  value => [value.program, "boundary", ...keyParts(value.marker.key)]);
+  value => value.marker.key);
 export const programRules = [
   unary({ id: "program.member", input: memberPort, out: programPort,
     apply: ({value}) => ({ key: value.key, members: [value], links: [] }) }),
