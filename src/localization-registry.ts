@@ -1,3 +1,4 @@
+import {changeProvider} from "./native-callbacks";
 import {compileMedicationClauseTemplate,type MedicationClauseTemplate} from "./locales/declared-clause";
 import type { SigLocalization, SigLocalizationConfig } from "./i18n";
 import {baseLanguageTag,type CourseLanguage} from "./localization";
@@ -52,6 +53,8 @@ function installLocalization(localization:SigLocalization):void {
   const key = localization.locale.toLowerCase();
   const native = (localization as NativeLocalization)[NATIVE_CLAUSE_RENDERING] ?? REGISTERED_LOCALIZATIONS.get(key)?.native;
   REGISTERED_LOCALIZATIONS.set(key, { localization, native });
+  // Course labels also supply original grammatical headings. Refresh only on registration.
+  changeProvider();
 }
 
 // Raw chart consumers can select the stock course vocabulary without loading

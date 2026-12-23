@@ -21,3 +21,13 @@ it("a warm public parse does not walk the caller's unchanged unit dictionary",()
  const parse=()=>parseSig("Take 2 sampleunit at noon.",opts).fhir[0]?.doseAndRate?.[0]?.doseQuantity?.value;
  expect(parse()).toBe(2);const warm=keys;expect(parse()).toBe(2);expect(keys).toBe(warm);
 });
+
+import {registerSigLocalization} from "../../src/localization-registry";
+import {ENGLISH_COURSE} from "../../src/locales/course/en";
+it("recompiles choice-heading vocabulary when its original course wording is replaced",()=>{
+ const locale="qgh",run=(prefix:string)=>parseSig(prefix+" Take 1 tablet at noon or take 2 tablets at bedtime.",{locale}).fhir.filter(d=>d.doseAndRate?.length).length;
+ registerSigLocalization({locale,course:{...ENGLISH_COURSE,choicePrefix:"Selector A:"}});
+ expect(run("Selector A:")).toBe(2);expect(run("Selector B:")).toBe(0);
+ registerSigLocalization({locale,course:{...ENGLISH_COURSE,choicePrefix:"Selector B:"}});
+ expect(run("Selector B:")).toBe(2);expect(run("Selector A:")).toBe(0);
+});
