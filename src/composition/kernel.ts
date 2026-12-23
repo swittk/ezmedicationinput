@@ -1,3 +1,4 @@
+import {proofOrder, Rank, RankInput, RankWork} from "./kernel/proof-order";
 import { compileRegions,genuineRegion,type Region,type RegionTest } from "./region";
 export {sourceRegion} from "./region";
 import { verifyMappedReading } from "./lexical-reading";
@@ -131,11 +132,11 @@ type URule = Exclude<Rule, { kind: "binary" }>;
 type P = Port<Any>;
 export type RegisteredRule = Rule;
 export interface Grammar { readonly lexicalPorts: readonly Port<Any>[]; readonly phraseRules: readonly Rule[] }
-export interface Metrics {
+export interface Metrics extends RankWork {
   spans: number; states: number; predictions:number; lexicalOffers: number; unaryAttempts: number; binaryAttempts: number;
   accepted: number; packed: number; indexedLookups: number; indexedPostings: number; maxCellWidth: number;
 }
-interface Rank {readonly preference?:string;readonly local:string;readonly left?:Rank;readonly right?:Rank}
+
 interface State { fact: Constituent<Any>; selected:Selected<Any>; input: Operand<Any>; meaning: string; tie: Rank; reads?:Map<Field<Any>,KeyPart> }
 type Cell = Map<P,Map<string,State>>;
 function append<K,V>(map: Map<K,V[]>, key: K, value: V) {
@@ -206,7 +207,7 @@ export function compileGrammar(grammar: Grammar) {
   if(order.length!==ports.size)throw TypeError("Cyclic equal-width composition rules");
   return { parse(tokenCount:number, entries:readonly Lexeme<Any>[], roots?:readonly P[],sourceTokens?:readonly unknown[],sourceContext?:object,sourceContextsByIssuer?:ReadonlyMap<object,object>) {
     const metrics: Metrics = {spans:0,states:0,predictions:0,lexicalOffers:0,unaryAttempts:0,binaryAttempts:0,accepted:0,
-      packed:0,indexedLookups:0,indexedPostings:0,maxCellWidth:0};
+      packed:0,indexedLookups:0,indexedPostings:0,maxCellWidth:0,rankNodes:0,rankComparisons:0,rankTreeSteps:0};
     // The unscoped query exposes all legal cells; requesting root ports
     // demands only their reachable deductions. Both use this identical
     // chart, ranking and proof construction. Prediction is an overestimate:
@@ -246,19 +247,9 @@ export function compileGrammar(grammar: Grammar) {
         else result+=key([v]);
       }return result;
     }
-    function compare(a:Rank,b:Rank):number {
-      // Persistent proof ordering, not copied history strings. Identical
-      // shared subproofs terminate immediately; comparison never realizes them.
-      const todo:[Rank|undefined,Rank|undefined][]=[[a,b]];
-      while(todo.length){const [x,y]=todo.pop()!;if(x===y)continue;
-        if(!x||!y)return x?1:-1;
-        const xp=x.preference??"",yp=y.preference??"";if(xp!==yp)return xp<yp?-1:1;
-        if(x.local!==y.local)return x.local<y.local?-1:1;
-        todo.push([x.right,y.right],[x.left,y.left]);
-      }return 0;
-    }
+    const {compare,intern}=proofOrder(metrics);
     const projectOrigin=sourceAtoms();
-    function offer<T>(p:Port<T>, start:number,end:number,value:T,score:number,proof:Proof,order:Rank,realize?:(v:T)=>Any){
+    function offer<T>(p:Port<T>, start:number,end:number,value:T,score:number,proof:Proof,order:RankInput,realize?:(v:T)=>Any){
       const endCells=charts[end]??=new Map();let cell=endCells.get(start);
       if(!cell){endCells.set(start,cell=new Map());(spans[end]??=new Order()).push(-start);metrics.spans++;}
       let states=cell.get(p);if(!states)cell.set(p,states=new Map());
@@ -280,8 +271,8 @@ export function compileGrammar(grammar: Grammar) {
       // downstream apply may inspect must survive even when its key is lossy.
       const exact=key([value as KeyPart]), meaning=id(semantic)+exact+
         (proof.kind==="lexical"&&!shape?key([proof.source,proof.producer]):""),old=states.get(meaning);
-      const tie:Rank={preference:order.preference??p.preference?.(value),local:part(stable(proposal))+
-        part(stable([value as KeyPart]))+order.local,left:order.left,right:order.right};
+      const tie=intern({preference:order.preference??p.preference?.(value),local:part(stable(proposal))+
+        part(stable([value as KeyPart]))+order.local,left:order.left,right:order.right});
       const facet=value;
       let realized:Any,done=false;
       const arm:Support<Any>={score,proof,get value(){if(!realize)return facet;
