@@ -7,7 +7,7 @@ import type {LexToken} from "../../../lexer/token-types";
 import type {NegativeOperator} from "./signed-result";
 
 const entries=ACTION_DIRECTIVE_PREFIXES.filter(e=>e.polarity===AdvicePolarity.Negate&&!e.complement);
-const vocabulary=lexicalVocabulary(entries,e=>e.parts,tokenText<LexToken>("canonical","lower"));
+const vocabulary=lexicalVocabulary<(typeof entries)[number],LexToken>(entries,e=>e.parts,tokenText<LexToken>("canonical","lower"));
 export const negativeOperator=boundedPort<{},NegativeOperator>("directive-scope.prohibitive-marker",{},{lexical:vocabulary});
 export function operatorReceipts(c:CompositionSourceContext){
   const facts=[];

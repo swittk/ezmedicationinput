@@ -44,7 +44,7 @@ export function registeredConditionVocabulary(catalog?:CatalogOptions) {
     const sig=JSON.stringify(tokens);if(!tokens.length || tokens.some(t=>!t) || surfaces.has(sig))continue;
     surfaces.add(sig);entries.push({tokens});
   }
-  const vocabulary=lexicalVocabulary(entries,s=>s.tokens,tokenText<LexToken>("lower"));
+  const vocabulary=lexicalVocabulary<(typeof entries)[number],LexToken>(entries,s=>s.tokens,tokenText<LexToken>("lower"));
   const findingPort=boundedPort<FindingFacet,Finding>("directive-scope.registered-finding",{known,source},{lexical:vocabulary});
   const conditionRules=registeredConditionRules(findingPort);
   function conditionLexicalReceipts(c:CompositionSourceContext) {
