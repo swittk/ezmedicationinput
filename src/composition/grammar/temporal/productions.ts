@@ -1,12 +1,14 @@
 import { binary, port, unary, type KeyPart } from "../../kernel";
 import { memberPort, programPort, markerPort, keyParts, type CompositionMember, type CompositionProgram, type ControlMarker } from "../../domain";
-import type { TextRange } from "../../../types";
+import { eventTimingForRelation } from "../../../hpsg/lexical-classes";
+import type { AdviceRelation, TextRange } from "../../../types";
 import { TimeSlot,timeSlots, timeMeet, timeConjunct, type TimeValue } from "./values";
 import type { HpsgScheduleFeature } from "../../../hpsg/signature";
 
-export interface PositionMarker { readonly source:object; readonly range:TextRange; readonly accepts:number }
-export const positionMarkerPort=port<PositionMarker>("time.position-preposition", p=>[p.source,p.accepts]);
+export interface PositionMarker { readonly source:object; readonly range:TextRange; readonly accepts:number; readonly relation?:AdviceRelation.Before|AdviceRelation.After|AdviceRelation.With }
+export const positionMarkerPort=port<PositionMarker>("time.position-preposition", p=>[p.source,p.accepts,p.relation??null]);
 export const timeAtomPort=port<TimeValue>("time.atom", t=>t.origins);
+const termPort=port<TimeValue>("time.term",t=>t.origins);
 export const timePort=port<TimeValue>("time.expression", t=>t.origins);
 interface MarkedTime {time:TimeValue; marker:ControlMarker}
 const marked=port<MarkedTime>("time.marked",t=>[...t.time.origins,...keyParts(t.marker.key)]);
@@ -58,22 +60,32 @@ function bindChoices(m:CompositionMember,c:ExclusiveTimes):CompositionProgram|un
   return {key:[...keyParts(m.key),"time-choice",...c.key],members,links};
 }
 export const temporalRules=[
-  binary({id:"time.position-complement",left:positionMarkerPort,right:timeAtomPort,out:timeAtomPort,
-    apply:({value:p},{value:t})=>t.slots && !(t.slots & ~p.accepts) ?
-      {...t,range:{start:p.range.start,end:t.range.end},origins:[p.source,...t.origins]}:undefined}),
-  unary({id:"time.atom",input:timeAtomPort,out:timePort,apply:a=>a.value}),
-  binary({id:"time.intersection",left:timePort,right:timeAtomPort,out:timePort,apply:(a,b)=>timeMeet(a.value,b.value)}),
+  unary({id:"time.lexical-term",input:timeAtomPort,out:termPort,apply:t=>t.value}),
+  binary({id:"time.position-complement",left:positionMarkerPort,right:timeAtomPort,out:termPort,
+    apply:({value:p},{value:t})=>{
+      if(!t.slots || (t.slots & ~p.accepts))return;
+      let schedule=t.schedule;
+      if(p.relation){
+        const when=t.schedule.when;if(when?.length!==1)return;
+        const event=eventTimingForRelation({timing:when[0],length:1},t.eventHead,p.relation);
+        if(!event)return;
+        schedule={...t.schedule,when:[event.timing]};
+      }
+      return {...t,schedule,range:{start:p.range.start,end:t.range.end},origins:[p.source,...t.origins]};
+    }}),
+  unary({id:"time.atom",input:termPort,out:timePort,apply:a=>a.value}),
+  binary({id:"time.intersection",left:timePort,right:termPort,out:timePort,apply:(a,b)=>timeMeet(a.value,b.value)}),
   binary({id:"time.coordinator",left:timePort,right:markerPort,out:marked,
-    apply:(t,m)=>m.value.kind==="or"||m.value.kind==="and"||m.value.kind==="boundary"&&!m.value.terminal ? {time:t.value,marker:m.value}:undefined}),
-  binary({id:"time.coordination",left:marked,right:timeAtomPort,out:timePort,
+    apply:(t,m)=>m.value.kind==="or"||m.value.kind==="and"||m.value.listDelimiter ? {time:t.value,marker:m.value}:undefined}),
+  binary({id:"time.coordination",left:marked,right:termPort,out:timePort,
     apply:({value:{time,marker}},r)=>marker.kind==="and" ? timeConjunct(time,r.value,marker) :
-      marker.kind==="boundary" ? timeMeet(time,r.value):undefined}),
-  binary({id:"time.disjunction",left:marked,right:timeAtomPort,out:choices,
+      marker.listDelimiter ? timeMeet(time,r.value):undefined}),
+  binary({id:"time.disjunction",left:marked,right:termPort,out:choices,
     apply:({value:{time,marker}},r)=>marker.kind==="or" && time.slots===r.value.slots ?
       {members:[time,r.value],markers:[marker],key:[...time.origins,...keyParts(marker.key),...r.value.origins]}:undefined}),
   binary({id:"time.continued-choice-marker",left:choices,right:markerPort,out:moreChoices,
     apply:(t,m)=>m.value.kind==="or"?{times:t.value,marker:m.value}:undefined}),
-  binary({id:"time.continued-choice",left:moreChoices,right:timeAtomPort,out:choices,
+  binary({id:"time.continued-choice",left:moreChoices,right:termPort,out:choices,
     apply:({value:{times,marker}},r)=>times.members[0].slots===r.value.slots?
       {members:[...times.members,r.value],markers:[...times.markers,marker],key:[...times.key,...keyParts(marker.key),...r.value.origins]}:undefined}),
   binary({id:"time.postposed",left:memberPort,right:timePort,out:memberPort,apply:(m,t)=>bindTime(m.value,t.value)}),

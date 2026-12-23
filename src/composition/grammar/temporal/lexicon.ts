@@ -1,32 +1,107 @@
 import { lexeme, type Lexeme } from "../../kernel";
 import type { HpsgClauseContext } from "../../../hpsg/rule-context";
-import { countFrequencyRule, compactIntervalRule, separatedIntervalRule, timingLexicalRule,
-  eventTimingPhraseRule, dayRangeLexicalRule, calendarDateListRule, countAndDurationRule,
-  maximumDosePerPeriodRule, timeOfDayRule, singleOccurrencePhraseRule, monthlyDayOfMonthLexicalRule } from "../../../hpsg/rules/timing-rules";
-import { CLOCK_LEAD_TOKENS, EVENT_PREPOSITIONS, normalizeTokenLower } from "../../../hpsg/lexical-classes";
+import { exactCountCardinalValue, maximumCountLeadAt, maximumCountValueIndex, maximumDosePeriodAt } from "../../../hpsg/rule-context";
+import type { HpsgScheduleFeature } from "../../../hpsg/signature";
+import { CLOCK_LEAD_TOKENS, EVENT_PREPOSITIONS, normalizeTokenLower, parseClockAt, eventTimingExpressionAt, clinicalDurationAt,
+  MAXIMUM_COUNT_LEAD_FIRST_TOKENS, OCCURRENCE_COUNT_WORDS, TIMING_ANAPHORA_PHRASES, matchesTimingAnaphora, weeklyWeekdayFromSurface } from "../../../hpsg/lexical-classes";
+import { EVERY_INTERVAL_TOKENS, FREQUENCY_TIMES_WORDS, FREQUENCY_SIMPLE_WORDS, COUNT_MARKER_TOKENS, weekdayComplementNominalEnd, mapFrequencyAdverb, buildPeriodScheduleFeature } from "../../../hpsg/timing-lexicon";
+import { getDayOfWeekMeaning } from "../../../lexer/meaning";
+import { TIMING_ABBREVIATIONS, WORD_FREQUENCIES } from "../../../maps";
+import { compactIntervalParts, mapIntervalUnit } from "../../../timing-period";
 import { resolveActionRelationSurface } from "../../../relation-terminology";
-import { AdviceRelation } from "../../../types";
-import { TimeSlot,timeFromLexical, type TimeValue } from "./values";
+import { AdviceRelation, type EventTiming } from "../../../types";
+import { TimeSlot,timeSlots,type TimeValue } from "./values";
 import { timeAtomPort,positionMarkerPort,type PositionMarker } from "./productions";
+import { directDoseUnitAfter } from "../../../hpsg/quantity-lexicon";
 
-// Existing lexical productions supply typed, source-bounded daughters; no
-// clause controller, Utterance planner, full-input scan or unifier is called.
-const vocabulary=[compactIntervalRule(), separatedIntervalRule(), countFrequencyRule(), singleOccurrencePhraseRule(),
-  timingLexicalRule(), eventTimingPhraseRule(), dayRangeLexicalRule(), monthlyDayOfMonthLexicalRule(), calendarDateListRule(),
-  countAndDurationRule(), maximumDosePerPeriodRule(), timeOfDayRule()];
 export const temporalLexicalPorts=[timeAtomPort,positionMarkerPort];
-export function temporalLexicalReceipts(context:HpsgClauseContext):(Lexeme<TimeValue>|Lexeme<PositionMarker>)[] {
-  const out:(Lexeme<TimeValue>|Lexeme<PositionMarker>)[]=[];
-  for(let i=0;i<context.limit;i++){
-    const token=context.tokens[i],word=normalizeTokenLower(token);
-    const clock=CLOCK_LEAD_TOKENS.has(word), event=EVENT_PREPOSITIONS.has(word), relation=resolveActionRelationSurface(word);
-    const accepts=(clock ? TimeSlot.Clock|TimeSlot.Anchor:0)|(event||relation===AdviceRelation.In ? TimeSlot.Anchor:0)|
-      (relation===AdviceRelation.On ? TimeSlot.Calendar:0);
-    if(accepts)out.push(lexeme<PositionMarker>(positionMarkerPort,i,i+1,{source:token,range:{start:token.sourceStart,end:token.sourceEnd},accepts},token));
-    for(const producer of vocabulary) for(const sign of producer.match(context,i)){
-      const value=timeFromLexical(sign);
-      if(value && sign.span.start===i && sign.span.end<=context.limit)
-        out.push(lexeme(timeAtomPort,i,sign.span.end,value,sign,sign.score));
+type Receipt=Lexeme<TimeValue>|Lexeme<PositionMarker>;
+/** Publish only a local vocabulary reading: the registered lexical pack,
+ * dates, numbers and units. No action candidate lookup or whole-clause grammar. */
+export function temporalLexicalReceipts(c:HpsgClauseContext):Receipt[] {
+  const out:Receipt[]=[], {tokens,limit}=c;
+  const words=tokens.map(normalizeTokenLower), dates=new Map(c.dateSpans.map(d=>[d.start,d]));
+  for(let i=0;i<limit;i++){
+    const first=tokens[i],w=words[i],next=words[i+1],follow=words[i+2], pos=first.sourceStart;
+    function emit(end:number,tag:string,schedule:HpsgScheduleFeature,anchor?:string){
+      if(end>limit)return;
+      const last=tokens[end-1],range={start:pos,end:last.sourceEnd},slots=timeSlots(schedule);
+      if(!slots)return;
+      const v:TimeValue={schedule:{...schedule,sourceRanges:[range]},slots,range,
+        origins:[tag,first,last],eventHead:anchor};
+      out.push(lexeme(timeAtomPort,i,end,v,first,end-i));
+    }
+    const rel=resolveActionRelationSurface(w), clock=CLOCK_LEAD_TOKENS.has(w),event=EVENT_PREPOSITIONS.has(w);
+    const governed=rel===AdviceRelation.Before||rel===AdviceRelation.After||rel===AdviceRelation.With?rel:undefined;
+    const accepts=(clock ? TimeSlot.Clock|TimeSlot.Anchor:0)|(event||rel===AdviceRelation.In||governed?TimeSlot.Anchor:0)|
+      (rel===AdviceRelation.On?TimeSlot.Calendar:0);
+    if(accepts)out.push(lexeme(positionMarkerPort,i,i+1,{source:first,range:{start:pos,end:first.sourceEnd},accepts,relation:governed},first));
+    const point=parseClockAt(tokens,i,limit);
+    if(point)emit(i+point.tokens.length,"clock",{timeOfDay:[point.value]});
+    const anchor=eventTimingExpressionAt(tokens,i,undefined,limit);
+    if(anchor)emit(i+anchor.length,"event",{when:[anchor.timing]},w);
+    const days=getDayOfWeekMeaning(first), weekly=weeklyWeekdayFromSurface(w);
+    if(days?.length||weekly)emit(i+1,"day",{dayOfWeek:days??[weekly!]});
+    const timing=first.annotations?.timingAbbreviation??TIMING_ABBREVIATIONS[w];
+    if(timing && (!anchor||timing.frequency!==undefined || timing.period!==undefined)){
+      const {frequency,frequencyMax,period,periodMax,periodUnit,when,code}=timing;
+      emit(i+1,"abbreviation",{frequency,frequencyMax,period,periodMax,periodUnit,when:when?.slice(),timingCode:code},when?.length===1?w:undefined);
+    }
+    const simple=FREQUENCY_SIMPLE_WORDS[w], wf=WORD_FREQUENCIES[w], unit=mapFrequencyAdverb(w);
+    if(wf&&!timing)emit(i+1,"frequency",{frequency:wf.frequency,period:1,periodUnit:wf.periodUnit});
+    if(simple&&next){
+      const per=mapFrequencyAdverb(next);
+      if(per)emit(i+2,"frequency",{frequency:simple,period:1,periodUnit:per});
+    }
+    const n=exactCountCardinalValue(first), n2=exactCountCardinalValue(tokens[i+1]);
+    if(unit && n2 && FREQUENCY_TIMES_WORDS.has(follow))emit(i+3,"period-count",{frequency:n2,period:1,periodUnit:unit});
+    if(n && FREQUENCY_TIMES_WORDS.has(next) && follow){
+      const per=mapFrequencyAdverb(follow);
+      if(per)emit(i+3,"frequency",{frequency:n,period:1,periodUnit:per});
+    }
+    if(EVERY_INTERVAL_TOKENS.has(w)&&next){
+      const d=clinicalDurationAt(c,i+1,true),per=mapIntervalUnit(next);
+      if(d)emit(d.end,"interval",{...buildPeriodScheduleFeature(d.value,d.unit),periodMax:d.maximum});
+      else if(per)emit(i+2,"interval",buildPeriodScheduleFeature(1,per));
+      else {const weekly=getDayOfWeekMeaning(tokens[i+1]);if(weekly?.length)emit(i+2,"weekday",{dayOfWeek:weekly});}
+    }
+    const compact=compactIntervalParts(w);
+    if(compact&&!timing){const u=mapIntervalUnit(compact.unitSurface);
+      if(u)emit(i+1,"interval",{...buildPeriodScheduleFeature(compact.period,u),periodMax:compact.periodMax});}
+    if(rel===AdviceRelation.For || COUNT_MARKER_TOKENS.has(w)) {
+      const d=clinicalDurationAt(c,i+1,true);
+      if(d)emit(d.end,"course",{duration:d.value,durationMax:d.maximum,durationUnit:d.unit,durationComparator:d.comparator});
+      else if(n2&&OCCURRENCE_COUNT_WORDS.has(follow))emit(i+3,"total",{count:n2});
+    }
+    if(rel===AdviceRelation.After||rel===AdviceRelation.In){
+      const delay=clinicalDurationAt(c,i+1);
+      if(delay && !delay.comparator)emit(delay.end,"delay",{relativeAdministrationInterval:{value:delay.value,unit:delay.unit}});
+    }
+    if(MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(w)){
+      const head=maximumCountLeadAt(c,i,w);
+      if(head && head.headStart===i){
+        const at=maximumCountValueIndex(c,head),count=exactCountCardinalValue(tokens[at]);
+        if(count){
+          const noun=words[at+1], isOccurrence=OCCURRENCE_COUNT_WORDS.has(noun), q=isOccurrence?undefined:directDoseUnitAfter(c,at+1);
+          const after=isOccurrence?at+2:q?.end??at+1, denom=maximumDosePeriodAt(c,after);
+          if(denom && "period" in denom){
+            const {period,periodUnit}=denom;
+            emit(after+denom.tokens.length,"limit",q?{maxDosePerPeriod:[{amount:count,unit:q.unit,period,periodUnit}]}:{occurrenceCap:{max:count,period,periodUnit}});
+          }else if(denom && "administration" in denom && q)
+            emit(after+denom.tokens.length,"dose-limit",{maxDosePerAdministration:[{amount:count,unit:q.unit}]});
+          else if(!denom && isOccurrence)emit(after,"upper-total",{countMax:count});
+        }
+      }
+    }
+    for(const phrase of TIMING_ANAPHORA_PHRASES)if(phrase[0]===w && matchesTimingAnaphora(tokens,i,limit,phrase)){
+      emit(i+phrase.length,"reference",{timingReference:"previous"});break;
+    }
+    const complement=weekdayComplementNominalEnd(tokens,i,limit);
+    if(complement!==undefined)emit(complement,"complement",{timingReference:"previous-weekday-complement"});
+    const date=dates.get(pos);
+    if(date&&!date.unresolved){
+      let end=i+1;while(end<limit && tokens[end].sourceEnd<=date.end)end++;
+      if(tokens[end-1].sourceEnd===date.end && date.relation==="event")emit(end,"calendar-date",{calendarEvents:date.events});
     }
   }
   return out;

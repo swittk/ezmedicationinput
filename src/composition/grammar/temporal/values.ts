@@ -1,4 +1,4 @@
-import type { HpsgScheduleFeature, HpsgSign } from "../../../hpsg/signature";
+import type { HpsgScheduleFeature } from "../../../hpsg/signature";
 import type { TextRange } from "../../../types";
 import type { KeyPart } from "../../kernel";
 
@@ -13,6 +13,7 @@ export interface TimeValue {
   readonly slots: number;
   readonly range: TextRange;
   /** Original lexical source object(s), in source order. */
+  readonly eventHead?:string;
   readonly origins: readonly KeyPart[];
 }
 export function timeSlots(t: HpsgScheduleFeature): number {
@@ -31,23 +32,6 @@ export function timeSlots(t: HpsgScheduleFeature): number {
   if (t.timingReference) m |= TimeSlot.Reference;
   if (t.repeatCycle || t.repeatCount !== undefined || t.cycleDayConstraint) m |= TimeSlot.Cycle;
   return m;
-}
-/** A selector's generated weekly default is not an authored cadence. Meeting an
- * independent Q8/BID keeps it and the Day, rather than overwriting either. */
-export function timeFromLexical(sign: HpsgSign): TimeValue | undefined {
-  const s=sign.synsem.head.schedule, t=sign.synsem.valence.temporal;
-  if (sign.type !== "schedule-sign" || !s || s.eventAlternatives?.length ||
-      sign.synsem.head.dose || sign.synsem.valence.instructionActions?.length || !sign.tokens.length) return;
-  const schedule=t?.weeklySelectorFrequency && s.dayOfWeek?.length && !t.independentCadence
-    ? omitCadence(s) : s;
-  const slots=timeSlots(schedule);
-  if (!slots) return;
-  const range={start:sign.tokens[0].sourceStart,end:sign.tokens[sign.tokens.length-1].sourceEnd};
-  return { schedule,slots,range,origins:[sign] };
-}
-function omitCadence(s: HpsgScheduleFeature): HpsgScheduleFeature {
-  const {frequency, frequencyMax,period,periodMax,periodUnit,timingCode, ...rest}=s;
-  return rest;
 }
 export function timeMeet(a: TimeValue,b: TimeValue): TimeValue | undefined {
   if (a.slots & b.slots) return;
