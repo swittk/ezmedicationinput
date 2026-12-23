@@ -593,6 +593,7 @@
     },
     {
       "code": "cream",
+      "measuredProductForm": true,
       "coding": {"system": "http://snomed.info/sct", "code": "385099005", "display": "Cream"},
       "role": "material",
       "display": "cream",
@@ -610,6 +611,7 @@
     },
     {
       "code": "ointment",
+      "measuredProductForm": true,
       "coding": {"system": "http://snomed.info/sct", "code": "385101003", "display": "Ointment"},
       "role": "material",
       "display": "ointment",
@@ -627,6 +629,7 @@
     },
     {
       "code": "gel",
+      "measuredProductForm": true,
       "coding": {"system": "http://snomed.info/sct", "code": "385100002", "display": "Gel"},
       "role": "material",
       "display": "gel",

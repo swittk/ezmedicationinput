@@ -42,7 +42,10 @@ const quantityLayout={ocularPermit:flag,positive:flag,visitClassifier:flag,prese
 export const bareMeasure=boundedPort<MeasureFacet,LocalNominal>("action.bare-measure",quantityLayout);
 export const lexicalPerDose=boundedPort<{marker:true},Source>("action.per-dose-atom",{marker:yes},declaredLexical(lexicalVocabulary<string,Token>([PER_DOSE_MARKER],row=>[row],tokenText<Token>("canonical","lower")),{marker:lexConst(true)},lexRead("source"),{source:"occurrence"}));
 export const unmarkedQuantifiedNominal=boundedPort<{ocularPermit:boolean;quantity:true;basis:QuantityBasis;runtime:boolean},LocalNominal>("action.unmarked-measured-complement",{ocularPermit:flag,quantity:yes,basis,runtime:flag});
-export const quantifiedNominal=boundedPort<{ocularPermit:boolean;quantity:true;basis:QuantityBasis;runtime:boolean},LocalNominal>("action.measured-complement",{ocularPermit:flag,quantity:yes,basis,runtime:flag});
+export const measureComplementLayout={ocularPermit:flag,quantity:yes,basis,runtime:flag};
+export type MeasureComplement={ocularPermit:boolean;quantity:true;basis:QuantityBasis;runtime:boolean};
+export const markedMeasure=boundedPort<MeasureComplement,LocalNominal>("quantity.originally-measured-nominal",measureComplementLayout);
+export const quantifiedNominal=boundedPort<MeasureComplement,LocalNominal>("action.measured-complement",measureComplementLayout);
 type RouteFacet={route:RouteCode};type RouteReading={source:Source;route:HpsgRouteFeature};
 const routeFields={route:lexRead("row","code")};
 function selectedRoute(row:{code:RouteCode;text:string},source:Source):RouteReading{

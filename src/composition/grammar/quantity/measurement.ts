@@ -15,7 +15,8 @@ function physical(n:NumberValue,u:Unit){
  return {source,dose,argument:{role:AdviceArgumentRole.Amount,normalized:unit,span:source.range,text:source.text,quantity:dose}};
 }
 const dimensions=["mass","volume","biologic-activity","administration-unit"] as const;
-const partitive=marker("quantity.unit-of",DOSE_PARTITIVE_CONNECTORS),ofOne=boundedPort<{},Source>("quantity.unit-singular-partitive",{}),eligible=boundedPort<PointFacet,NumberValue>("quantity.measure-point",pointLayout);
+export const partitive=marker("quantity.unit-of",DOSE_PARTITIVE_CONNECTORS);
+const ofOne=boundedPort<{},Source>("quantity.unit-singular-partitive",{}),eligible=boundedPort<PointFacet,NumberValue>("quantity.measure-point",pointLayout);
 const eligibleRange=boundedPort<{positive:boolean},NumberValue>("quantity.measure-range",{positive:bits});
 const tail=(n:string,d:string)=>({op:"divide",left:n,right:d} as const);
 const carry={...form(),positive:fromLeft("positive"),integral:fromLeft("integral"),scaled:fromLeft("scaled"),scalarUnit:fromLeft("scalarUnit")};

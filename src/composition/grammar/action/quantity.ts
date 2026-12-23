@@ -31,7 +31,8 @@ export function quantityLicense(def:ClinicalAction["definition"]):"preparation"|
 export function bindSelectedQuantity(o:Open,n:LocalNominal,license:Exclude<ReturnType<typeof quantityLicense>,"none">):ClinicalAction {
     const def=o.action.definition,prep=license==="preparation",repeat=license==="repeat",signed=license==="withholding";
     const role=prep && def.argumentParser==="mix-substance"?R.Theme:n.argument.role;
-    const {action,selected}=discharge(o,n,role),frame=action.frame;
+    const part=discharge(o,n,role),selected=part.selected;
+    const action=n.productForm?discharge({...o,action:part.action},n.productForm,n.productForm.argument.role).action:part.action,frame=action.frame;
     const d:HpsgDoseFeature={...n.dose!,attachmentClass:prep||signed||repeat?"procedure":"administration",
       actionBinding:{frame,argument:selected,...(prep?{preparation:role===R.Theme?"theme" as const:"amount" as const}:{})}};
     let withholding:HpsgInstructionWithholdingDaughter|undefined=action.withholding;

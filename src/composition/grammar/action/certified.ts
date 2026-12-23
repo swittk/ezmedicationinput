@@ -22,7 +22,7 @@ import {routeEquations,nominateRoutes} from "./route";
 import {routeVocabulary} from "./route-vocabulary";
 import {originalRoute} from "./route-source";
 import {nominalRegimens} from "./nominal-regimen";
-import {completedOrdinaryAmount,lexicalMeasuredHead,bareMeasure,lexicalPerDose,quantifiedNominal,unmarkedQuantifiedNominal,measuredMemberPort,actionSlots,routeAtom,routePhrase,routePhrasePort} from "./certified-ports";
+import {completedOrdinaryAmount,lexicalMeasuredHead,bareMeasure,lexicalPerDose,markedMeasure,quantifiedNominal,unmarkedQuantifiedNominal,measuredMemberPort,actionSlots,routeAtom,routePhrase,routePhrasePort} from "./certified-ports";
 export * from "./certified-ports";
 
 /** One source pass: a finite registered head and an independently measured NP
@@ -43,10 +43,10 @@ function family(heads:ReturnType<typeof actionHeadVocabulary>,routes=routePhrase
       ["quantity.bare-volume-point",true,[is(slot(bareMeasure,"dimension"),"volume"),is(slot(bareMeasure,"precision"),"point")]],
       ["quantity.bare-active",true,[isOneOf(slot(bareMeasure,"dimension"),"mass","biologic-activity")]]
     ] as const).map(([id,eligible,requires])=>deriveUnary({id,input:bareMeasure,out:unmarkedQuantifiedNominal,requires:[...requires],assign:{ocularPermit:fromLeft("ocularPermit"),quantity:fromLeft("quantity"),basis:literal("ordinary"),runtime:literal(eligible)},selectedInputs:"left",realize:(_f,n)=>id==="quantity.bare-volume-point"?{...n.value,volumeMeasure:true as const}:n.value})),
-    deriveUnary({id:"quantity.unmarked",input:unmarkedQuantifiedNominal,out:quantifiedNominal,assign:{ocularPermit:fromLeft("ocularPermit"),quantity:fromLeft("quantity"),basis:fromLeft("basis"),runtime:fromLeft("runtime")},selectedInputs:"left",realize:(_f,n)=>n.value}),
+    deriveUnary({id:"quantity.unmarked",input:unmarkedQuantifiedNominal,out:markedMeasure,assign:{ocularPermit:fromLeft("ocularPermit"),quantity:fromLeft("quantity"),basis:fromLeft("basis"),runtime:fromLeft("runtime")},selectedInputs:"left",realize:(_f,n)=>n.value}),
     // The numeral's own span is not expanded to the marker. Grammar incidence
     // already requires true adjacency and prohibits a second per-dose marker.
-    deriveBinary({id:"quantity.per-dose",left:lexicalPerDose,right:unmarkedQuantifiedNominal,out:quantifiedNominal,
+    deriveBinary({id:"quantity.per-dose",left:lexicalPerDose,right:unmarkedQuantifiedNominal,out:markedMeasure,
       rightRequires:[isOneOf(slot(unmarkedQuantifiedNominal,"basis"),"ordinary","carrier")],
       assign:{ocularPermit:fromRight("ocularPermit"),quantity:fromRight("quantity"),basis:fromRight("basis"),runtime:fromRight("runtime")},selectedInputs:"right",realize:(_f,_marker,n)=>n.value}),
     deriveUnary({id:"action.open-valence",input:lexicalMeasuredHead,out:actionSlots,

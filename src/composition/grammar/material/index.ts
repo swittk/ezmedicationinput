@@ -1,3 +1,4 @@
+import {measuredProductForm,quantifiedProductRules} from "../quantity/product";
 import {adviceSubstanceNominals} from "../../../advice";
 import {getMedicationInstructionConcept} from "../../../instruction-concept-terminology";
 import {substanceOperand} from "./operand";
@@ -21,9 +22,9 @@ import type {GrammarFamily} from "../../family";
 type Kind="dietary"|"other";
 const kinds=oneOf("dietary","other"),shape={material:kinds};
 type OriginalKind=Kind|"object";
-const originalShape={warning:oneOf("implicit","explicit","none"),material:oneOf("dietary","other","object")};
+const originalShape={product:oneOf(true,false),warning:oneOf("implicit","explicit","none"),material:oneOf("dietary","other","object")};
 type WarningKind="implicit"|"explicit"|"none";
-type Row={warning:WarningKind;surface:string;words:string[];definition:MedicationInstructionConceptDefinition;material:OriginalKind};
+type Row={product:boolean;warning:WarningKind;surface:string;words:string[];definition:MedicationInstructionConceptDefinition;material:OriginalKind};
 type Nominal=LocalNominal&{dietary:boolean};
 type Mark={source:Source;relation:AdviceRelation};
 const spelling=literalSpelling({text:["surface"],mode:"fold-whitespace",caseFold:true});
@@ -34,15 +35,15 @@ function originalNoun(o?:ParseOptions){
  function add(surface:string,definition:MedicationInstructionConceptDefinition){
   if(seen.has(surface))return;seen.add(surface);
   if((definition.role!==R.Substance&&definition.role!==R.Material&&definition.role!==R.Object&&definition.role!==R.Container)||definition.impliedArgument)return;
-  const words=lexInput(surface).map(x=>x.lower);if(words.length)rows.push({surface,words,definition,warning:definition.role!==R.Substance?"none":senses.has(definition.code)?"implicit":"explicit",material:definition.role===R.Object||definition.role===R.Container?"object":definition.dietaryMaterial?"dietary":"other"});
+  const words=lexInput(surface).map(x=>x.lower);if(words.length)rows.push({product:definition.role===R.Material&&definition.measuredProductForm===true,surface,words,definition,warning:definition.role!==R.Substance?"none":senses.has(definition.code)?"implicit":"explicit",material:definition.role===R.Object||definition.role===R.Container?"object":definition.dietaryMaterial?"dietary":"other"});
  }
  for(const {surface,definition} of originalInstructionConceptForms(o))add(surface,definition);
  // Short forms such as alc come from the original advice lexicon. A configured
  // spelling (even one of a different role) is never overwritten by this alias.
  for(const row of adviceSubstanceNominals){const d=getMedicationInstructionConcept(row.conceptId);if(d)add(row.surface,d);}
  const t=lexicalVocabulary<Row,Token>(rows,r=>r.words,keys);
- return boundedPort<{material:OriginalKind;warning:WarningKind},Nominal>("material.original-substance",originalShape,
-  declaredLexical<typeof t,{material:OriginalKind;warning:WarningKind},Source,Nominal>(t,{warning:lexRead("row","warning"),material:lexRead("row","material")},{realize:({match,source})=>({
+ return boundedPort<{material:OriginalKind;warning:WarningKind;product:boolean},Nominal>("material.original-substance",originalShape,
+  declaredLexical<typeof t,{material:OriginalKind;warning:WarningKind;product:boolean},Source,Nominal>(t,{product:lexRead("row","product"),warning:lexRead("row","warning"),material:lexRead("row","material")},{realize:({match,source})=>({
    source,argument:{...argumentFromConceptDefinition(match.row.definition,source.text),span:source.range},dietary:match.row.material==="dietary"
   })},{source:"occurrence",spelling,preference:lexRead("row","definition","code")}));
 }
@@ -62,7 +63,8 @@ const both=[unfilled,isOneOf(slot(actionSlots,"material"),"governed","direct-or-
 export function materialGrammar(o?:ParseOptions):GrammarFamily{
  const base=originalNoun(o),noun=boundedPort<{material:Kind},Nominal>("material.noun-phrase",shape),assignment={...forwardSlots(),material:fromRight("material"),selectedMaterial:literal(true)};
  return {lexicalPorts:[base,governor,unclassifiedWords],phraseRules:[
-  ...procedureObjectRules,
+  ...procedureObjectRules,...quantifiedProductRules,
+  deriveUnary({id:"material.original-product-form",input:base,out:measuredProductForm,requires:[is(slot(base,"product"),true)],assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
   deriveUnary({id:"material.original-warning-substance",input:base,out:substanceOperand,requires:[isOneOf(slot(base,"warning"),"implicit","explicit")],
    assign:{warning:fromLeft("warning")},selectedInputs:"left",realize:(_f,n)=>n.value}),
   deriveUnary({id:"nominal.select-original-object",input:base,out:knownProcedureObject,requires:[is(slot(base,"material"),"object")],assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),

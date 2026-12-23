@@ -1731,6 +1731,8 @@ export interface MedicationInstructionActionInput
 export interface MedicationInstructionConceptDefinition {
   /** Wording of an explicitly quantified occurrence of this same noun. */
   quantifiedLabels?: Partial<Record<"all"|"both",Readonly<Record<string,string>>>>;
+  /** This material can be the pharmaceutical form of an authored measured product. */
+  measuredProductForm?: true;
   /** A dietary material can be an independent ingestive direction without a measured medication. */
   dietaryMaterial?: true;
   /** An instruction-owned Object retains its own temporal complements. */

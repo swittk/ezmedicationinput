@@ -168,6 +168,7 @@ export interface MedicationInstructionConceptCodeSystem {
 
 interface ConceptSource {
   quantifiedLabels?: MedicationInstructionConceptDefinition["quantifiedLabels"];
+  measuredProductForm?: true;
   dietaryMaterial?: true;
   localInstructionObject?: true;
   clinicalContact?: true;
@@ -347,6 +348,7 @@ function normalizeDefinition(sourceDefinition: ConceptSource): MedicationInstruc
     code: sourceDefinition.code,
     quantifiedLabels: sourceDefinition.quantifiedLabels,
     role: sourceDefinition.role,
+    measuredProductForm: sourceDefinition.measuredProductForm,
     dietaryMaterial: sourceDefinition.dietaryMaterial,
     localInstructionObject: sourceDefinition.localInstructionObject,
     eventTiming: sourceDefinition.eventTiming,
@@ -375,6 +377,7 @@ function normalizeCustomDefinition(
     code: input.code?.trim() || normalizedSurface.replace(/\s+/g, "-"),
     role: input.role ?? AdviceArgumentRole.Free,
     quantifiedLabels: input.quantifiedLabels,
+    measuredProductForm: input.measuredProductForm,
     dietaryMaterial: input.dietaryMaterial,
     localInstructionObject: input.localInstructionObject,
     eventTiming: input.eventTiming,
