@@ -1821,7 +1821,12 @@ function buildParseResult(
     ? administration.provenance?.sourceTextAgreed === true &&
       (administration.safety?.requiresReview === true || !administrationHasAmountFacts(administration))
     : Boolean(clause.instructionGraph?.actions.length) && !fhir.doseAndRate?.length,
-    !useOriginalText && !customLong,
+    // Keep the text-coverage receipt separate from clinical replay authority.
+    // A formatter that returned the *actual fully selected original row* added
+    // no independent directions. Arbitrary callback text, an opaque component
+    // or a changed projection still has no such receipt.
+    !useOriginalText && (!customLong || fhir.text===clause.rawText && !!clause.dose &&
+      clause.sourceProjectionVerified!==false && !clause.leftovers.length && !clause.instructionGraph?.opaqueSpans?.length),
     derivedTimingCode(clause.schedule?.cadenceCodeDerived, fhir.timing?.code, fhir.timing?.repeat));
   const tokenUnderstoodByGraph = (value: { sourceStart: number; sourceEnd: number }): boolean =>
     sourceRangeUnderstoodByGraph({ start: value.sourceStart, end: value.sourceEnd });
