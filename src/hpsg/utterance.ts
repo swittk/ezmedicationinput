@@ -3149,9 +3149,14 @@ function exclusivelyAdjunct(context: HpsgClauseContext, left: HpsgSign, right: H
     }
   }
   if (!selectedClauseAdjunct(left, right, context) || independentClosedWarningBody(left, right, context)) return false;
-  // The delimiter can attach this procedure to a measured recipient. Its
-  // independently closed Action is still a valid next procedure or phase.
-  if (closedIndependentProcedure(right, context)) return false;
+  // A complete lexical material adjunct can own its own Activity. Closing
+  // that argument does not detach the selected advice as another dose.
+  // A separately composed procedure remains a possible independent step.
+  if (closedIndependentProcedure(right, context)) {
+    const actions = right.synsem.valence.instructionActions;
+    return right.type === "instruction-sign" && actions?.length === 1 &&
+      !right.synsem.cont.eventSelections?.length && selectedMaterialAdvice(right.synsem, actions[0], context.options);
+  }
   // A guarded observation can stand as its own procedure. A closed
   // condition alone does not detach advice from its medication.
   const link = utteranceLink(left);

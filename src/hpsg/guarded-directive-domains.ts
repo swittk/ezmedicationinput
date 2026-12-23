@@ -4862,9 +4862,11 @@ function localProcedureActivity(sign: HpsgSign, context?: HpsgClauseContext): Sc
   const postposedMedicationAdvice = arguments_?.some(value => value.role === AdviceArgumentRole.Activity &&
     value.relation === AdviceRelation.After && value.conceptId === "medication-administration")
     ? "activity" as const : undefined;
+  // A possible complement of a preceding preparation is still available
+  // to a following procedure. Only the actual head selects its direction.
   const frontedLocalActivity = event.kind === "complement" && !!schedule && !!argument?.span &&
     !!nominal.temporalActivity && !nominal.action && !nominal.actionSynsem && !event.daughters[0].quantity &&
-    !openNominal && !preparationActivity;
+    !openNominal;
   const id = argument && directionalActivityIdentity(argument);
   const key = scalar.key + "|local-procedure-activity:" + event.daughters.length +
     (openNominal ? ":open-material-nominal" : "") + (preparationActivity ? ":consumption" : "") +
