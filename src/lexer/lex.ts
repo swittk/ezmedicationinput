@@ -1,3 +1,4 @@
+import {annotatePositionalQuantities} from "./positional-quantity";
 import { STARTS_DECIMAL, ALL_DECIMAL, DECIMAL_RANGE } from "../unicode-patterns";
 import type { ParseOptions } from "../types";
 import { DAY_OF_WEEK_TOKENS, EVENT_TIMING_TOKENS } from "../maps";
@@ -5,12 +6,12 @@ import { EventTiming } from "../types";
 import lexicalVocabulary, {
   hardSegmentBoundaryTokens as fixedLexicalHardSegmentBoundaryTokens
 } from "../hpsg/lexical-classes.json";
-import { compactFrequencyParts, DOSE_COMPARATOR_SYMBOLS, doseComparatorNumberAt, EVENT_OFFSET_MAXIMUM_LEAD_SEQUENCES, DURATION_LEAD_TOKENS, INSTRUCTION_DURATION_UNITS,
+import { normalizeTokenLower,DOSE_UNIT_CONNECTORS,compactFrequencyParts, DOSE_COMPARATOR_SYMBOLS, doseComparatorNumberAt, EVENT_OFFSET_MAXIMUM_LEAD_SEQUENCES, DURATION_LEAD_TOKENS, INSTRUCTION_DURATION_UNITS,
   RELATIVE_INTERVAL_TRAILING_RELATIONS, MEAL_RELATION_BY_TOKEN, CLOCK_LEAD_TOKENS, isClockListSeparator,
   parseClockToken, parseClockAt, attachedNumberUnitAt, COMPOUND_DOSE_UNITS, DOSE_NUMBER_WORDS, DOSE_FRACTION_WORDS,
   DOSE_FRACTION_DENOMINATOR_WORDS, DOSE_ADDITIVE_QUANTITY_CONNECTORS, additiveDoseContinuationAt, millionDoseNumberAt,
   INSTRUCTION_NOMINAL_ARTICLES, RANGE_CONNECTORS, RANGE_HEAD_CONNECTORS, doseRangeNumberAt } from "../hpsg/lexical-classes";
-import { directDoseUnitAfter, dottedDoseUnitAt, dividedDoseCountAt, doseNumberValue, medicationAmountAt, normalizeClinicalDoseUnit,
+import { directDoseUnitAfter,directDoseUnitAt, dottedDoseUnitAt, dividedDoseCountAt, doseNumberValue, medicationAmountAt, normalizeClinicalDoseUnit,
   plainClinicalNumberAt } from "../hpsg/quantity-lexicon";
 import { LexKind, LexToken, SurfaceToken, SurfaceTokenKind } from "./token-types";
 import { classifyLexKind, scanSurfaceTokens } from "./surface";
@@ -1493,7 +1494,12 @@ function completeNumericLexemes(tokens: LexToken[], input: string, options?: Par
 
 /** Detected source language takes precedence; the selected locale fills undetected input. */
 export function lexInput(input: string, options?: ParseOptions): LexToken[] {
+  const inputOptions=options;
   const locale = inferMedicationLocale(input, options?.locale ?? "en");
+  // The catalog is immutable for this parse; bounded compound unit lookups
+  // in locale expansion and final source annotation use the same trie.
+  if(options?.unitMap&&!Object.isFrozen(options.unitMap))
+    options={...options,unitMap:Object.freeze({...options.unitMap})};
   const surfaces = scanSurfaceTokens(input);
   const output: LexToken[] = [];
   let parentheses: { surface: number; token: number }[] | undefined;
@@ -1587,7 +1593,18 @@ export function lexInput(input: string, options?: ParseOptions): LexToken[] {
     index += 1;
   }
 
-  return completeNumericLexemes(applyLocaleLexicon(output, input, locale, options), input, options, hasCompactRange);
+  const tokens=completeNumericLexemes(applyLocaleLexicon(output,input,locale,options),input,options,hasCompactRange);
+  const unitContext={tokens,options};
+  let run=-1;
+  for(let i=0;i<=tokens.length;i++){
+    const t=tokens[i],determiner=t&&DOSE_UNIT_CONNECTORS.has(normalizeTokenLower(t));
+    if(determiner){if(run<0)run=i;}
+    else if(run>=0){tokens[run].doseUnitIntroducer={start:tokens[run].sourceStart,end:tokens[i-1].sourceEnd};run=-1;}
+    if(!t)break;
+    const u=directDoseUnitAt(unitContext,i);
+    if(u)t.originalDoseUnit={unit:u.unit,start:t.sourceStart,end:tokens[u.end-1].sourceEnd};
+  }
+  return annotatePositionalQuantities(tokens,input,inputOptions);
 }
 
 /** First token whose selected source boundary is at or beyond the

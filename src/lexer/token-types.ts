@@ -24,6 +24,11 @@ export interface SurfaceToken {
 }
 
 export interface LexToken {
+  /** Original positive numeric positions; no Event or frequency supplied at this lexical boundary. */
+  /** Maximal contiguous original Dose determiner/partitive vocabulary, no unit/quantity itself. */
+  doseUnitIntroducer?:{readonly start:number;readonly end:number};
+  originalDoseUnit?: {readonly unit:string;readonly start:number;readonly end:number};
+  positionalQuantity?: import("./positional-quantity").PositionalQuantity;
   original: string;
   lower: string;
   /** Canonical grammar lexeme when locale-aware normalization has one. */

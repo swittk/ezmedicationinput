@@ -292,7 +292,13 @@ export function directDoseUnitAfter(
   terminalUnit?: (index: number, surface: string) => string | undefined
 ): { unit: string; end: number } | undefined {
   const cursor = doseUnitIndexAfter(context, start);
-  if (cursor === undefined) return undefined;
+  return cursor===undefined?undefined:directDoseUnitAt(context,cursor,terminalUnit);
+}
+
+/** A genuine Unit noun begins here, not at a preceding article/partitive. */
+export function directDoseUnitAt(context:QuantityLexicalContext,cursor:number,
+ terminalUnit?:(index:number,surface:string)=>string|undefined):{unit:string;end:number}|undefined{
+  if(!quantityTokenAvailable(context,cursor))return;
   const compound = compoundDoseUnitAt(context, cursor, terminalUnit);
   if (compound) return compound;
   const lower = normalizeTokenLower(context.tokens[cursor]);

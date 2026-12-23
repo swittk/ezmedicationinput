@@ -13,7 +13,7 @@ import { parseComposition } from "./composition/parse";
 import { projectHpsgSignToState, type HpsgProjectionPresentation } from "./hpsg/projection";
 import type { HpsgSign } from "./hpsg/signature";
 import type { HpsgProjectionDeps } from "./hpsg/projection";
-import { scanMedicationDateListSpans } from "./date-interpretation";
+import {originalMedicationDates} from "./lexer/positional-quantity";
 import { coordinationConnectorKind } from "./hpsg/lexical-classes";
 import { buildTranslationPrimitiveElement } from "./fhir-translations";
 import { lexInput, tokenBoundaryAtOrAfter } from "./lexer/lex";
@@ -368,7 +368,7 @@ function parseTypedClauseSign(
     tokens: state.tokens,
     rawTokens,
     options,
-    dateSpans: scanMedicationDateListSpans(state.input, options, false),
+    dateSpans: originalMedicationDates(rawTokens,state.input,options),
     limit: state.tokens.length
   });
   if (project && selected && !selected.synsem.cont.utterance)

@@ -2,7 +2,7 @@ import {wordWindow,windowMatches} from "../utils/lexical-window";
 import {normalizeTokenLower,parseClockToken,pad2,ANTE_MERIDIEM_TOKENS,POST_MERIDIEM_TOKENS,MERIDIEM_TOKENS,type ClockReading} from "../lexer/clock-reading";
 export {normalizeTokenLower,parseClockToken,ANTE_MERIDIEM_TOKENS,POST_MERIDIEM_TOKENS,MERIDIEM_TOKENS} from "../lexer/clock-reading";
 import { INTERVAL_UNIT_TOKENS_DATA, FIXED_TIMING_PERIOD_SECONDS, mapIntervalUnit } from "../timing-period";
-import { DeclaredWordSuffix } from "../declared-surface-postings";
+import { CompactSurfaceTrie,DeclaredWordSuffix } from "../declared-surface-postings";
 import { normalizeUnit } from "../unit-lexicon";
 import { SHORT_DECIMAL } from "../unicode-patterns";
 import { LexKind, type LexToken } from "../lexer/token-types";
@@ -1486,6 +1486,19 @@ export const BODY_SITE_PARTITIVE_HEAD_LEMMAS: Readonly<Record<string, string>> =
 export const BODY_SITE_ATTRIBUTIVE_LATERALITY = new Map<string, string>(objectEntries(source.bodySiteAttributiveLaterality));
 
 
+// A catalog is fixed for one original lexical input. Frozen caller catalogs
+// can share an index across inputs. Mutable callers see their next edit.
+const fixedUnitSpellings=new WeakMap<object,CompactSurfaceTrie>();
+const localUnitSpellings=new WeakMap<readonly LexToken[],WeakMap<object,CompactSurfaceTrie>>();
+function originalUnitSpellings(tokens:readonly LexToken[],units:object){
+ let index=fixedUnitSpellings;
+ if(!Object.isFrozen(units)){
+  let scoped=localUnitSpellings.get(tokens);if(!scoped)localUnitSpellings.set(tokens,scoped=new WeakMap());
+  index=scoped;
+ }
+ let trie=index.get(units);if(!trie){trie=new CompactSurfaceTrie();for(const word of Object.keys(units))trie.add(word);index.set(units,trie);}return trie;
+}
+
 /** A declaration licenses its exact authored spelling, including contiguous
  * words. Locale segmentation can ask about the first word as well. */
 export function declaredDoseUnitAt(
@@ -1494,14 +1507,15 @@ export function declaredDoseUnitAt(
   const { tokens, options } = context;
   const units = options?.unitMap;
   if (!units || !quantityTokenAvailable(context, start)) return undefined;
-  let surface = "";
+  let trie:CompactSurfaceTrie|undefined=originalUnitSpellings(tokens,units);
   let declared: { unit: string; end: number } | undefined;
   for (let end = start; quantityTokenAvailable(context, end); end++) {
     const token = tokens[end];
     if (token.kind !== LexKind.Word || end > start && tokens[end - 1].sourceEnd !== token.sourceStart) break;
-    surface += token.sourceText ?? token.original;
-    if (end === start && !includeSingle || !Object.prototype.hasOwnProperty.call(units, surface.toLowerCase())) continue;
-    const unit = normalizeUnit(surface, options);
+    const word=(token.sourceText??token.original).toLowerCase();
+    trie=trie.step(word);if(!trie)break;
+    if ((end===start&&!includeSingle)||!trie.terminal)continue;
+    const unit = normalizeUnit(trie.spelling!, options);
     if (unit) declared = { unit, end: end + 1 };
   }
   return declared;

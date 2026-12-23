@@ -26,6 +26,7 @@ export class DeclaredSurfacePostings<T> {
  * Only exact declared endings extend the candidate range. */
 export class CompactSurfaceTrie {
   terminal = false;
+  spelling?:string;
   private children?: Map<string, CompactSurfaceTrie>;
 
   add(term: string): void {
@@ -41,6 +42,7 @@ export class CompactSurfaceTrie {
       node = child;
     }
     node.terminal = true;
+    node.spelling=term;
   }
 
   step(text: string): CompactSurfaceTrie | undefined {
