@@ -45,7 +45,10 @@ const controls = [
 ];
 const request={from:'2027-01-04T00:00:00Z',orderedAt:'2027-01-04T00:00:00Z',durationValue:2,
   durationUnit:'d',timeZone:'UTC',limit:2,eventClock:{NOON:'12:00',HS:'22:00'},
-  frequencyDefaults:{byFrequency:{'freq:1/d':['08:00']}}};
+  // For unclocked daily directions the diagnostic clinic uses 08:00 for both
+  // codes and equivalent frequency. The executor prioritizes a coded QD over
+  // byFrequency, so specifying only the latter did not mean 08:00 in both.
+  frequencyDefaults:{byCode:{QD:['08:00']},byFrequency:{'freq:1/d':['08:00']}}};
 const carriers=['canonical','r5','r6','r6-as-r5'];
 function emit(api,p){return [p.meta.canonical.course,p.fhir,p.fhirNext,api.toFhirR5Dosages(p.fhirNext)].map(w=>JSON.parse(JSON.stringify(w)));}
 function read(f){try{return f()}catch(e){return {error:e.code||e.message}}}
