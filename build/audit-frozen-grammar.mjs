@@ -164,7 +164,49 @@ for(const e of entries.values())for(const [field,table] of [["installedOps",inst
     invalid.push([e.id,field,"operation without reviewed relation or explicit compound disposition"]);
   for(const id of ids)(table[id]??=[]).push({sourceClass:e.id,kind:e.relationKind,status:e.status});
 }
-const report={reference:SHA,method:"Conservative symbol/registered-method reachability from the frozen public clause + construction pipeline, not dynamic observation and not a semantic completion metric. Includes infrastructure/data; unlinked requires triage, not presumed missing grammar. Dynamic dispatch gaps remain explicit.",
+// Count concrete inputs to former whole-program winner/offer dispatchers.
+// Follow the value that can actually be returned/offered rather than treating
+// every conditional, helper, datum or TypeScript symbol in these methods as a rule.
+const dispatchKeys=["independentMembers","directiveDomains","stagedDirectiveDomains"];
+const dispatcherSource=sfFor(oldParser),closure=namedVar(dispatcherSource,"lexicalClosure");
+const returnSites=[],dispatchCandidates=new Map(),dispatchUnresolved=[];
+for(const method of closure.initializer.properties.filter(p=>dispatchKeys.includes(p.name?.getText()))){
+ const methodName=method.name.getText(),bindingSeen=new Set();
+ const line=n=>dispatcherSource.getLineAndCharacterOfPosition(n.getStart()).line+1;
+ function selected(n,at,visited=new Set()){
+  if(!n||visited.has(n))return;visited.add(n);
+  if(ts.isParenthesizedExpression(n)||ts.isAsExpression(n)||ts.isNonNullExpression(n)||ts.isSatisfiesExpression(n)){selected(n.expression,at,visited);return;}
+  if(ts.isConditionalExpression(n)){selected(n.whenTrue,at,visited);selected(n.whenFalse,at,visited);return;}
+  if(ts.isBinaryExpression(n)){
+   if([ts.SyntaxKind.QuestionQuestionToken,ts.SyntaxKind.BarBarToken].includes(n.operatorToken.kind))selected(n.left,at,visited);
+   if([ts.SyntaxKind.QuestionQuestionToken,ts.SyntaxKind.BarBarToken,ts.SyntaxKind.AmpersandAmpersandToken].includes(n.operatorToken.kind))selected(n.right,at,visited);
+   return;
+  }
+  if(ts.isCallExpression(n)){
+   const key=ts.isPropertyAccessExpression(n.expression)?n.expression.name:n.expression;
+   const ids=referenced(key).filter(id=>anchors.get(id)?.kind==="callable");
+   if(!ids.length)dispatchUnresolved.push({method:methodName,line:line(at),expression:n.expression.getText().slice(0,110)});
+   for(const id of ids){const places=dispatchCandidates.get(id)??[];places.push({method:methodName,line:line(at)});dispatchCandidates.set(id,places);}
+   if(ts.isPropertyAccessExpression(n.expression)&&ts.isCallExpression(n.expression.expression))selected(n.expression.expression,at,visited);
+   return;
+  }
+  if(ts.isIdentifier(n)){
+   const decl=checker.getSymbolAtLocation(n)?.valueDeclaration;
+   if(decl?.initializer&&decl.getSourceFile()===dispatcherSource&&decl.pos>=method.pos&&decl.end<=method.end)selected(decl.initializer,at,visited);
+  }
+  if(ts.isPropertyAccessExpression(n)||ts.isElementAccessExpression(n))dispatchUnresolved.push({method:methodName,line:line(at),expression:n.getText().slice(0,110)});
+ }
+ function visit(n){
+  if(n!==method&&ts.isFunctionLike(n))return;
+  if(ts.isReturnStatement(n)&&n.expression){returnSites.push([methodName,line(n),"return"]);selected(n.expression,n);}
+  if(ts.isCallExpression(n)&&n.expression.getText()==="offer"&&n.arguments.length){returnSites.push([methodName,line(n),"offer"]);selected(n.arguments[0],n);}
+  ts.forEachChild(n,visit);
+ }visit(method);
+}
+const provedDispatch=[...dispatchCandidates].map(([id,sites])=>({id,sites,knowledgeClasses:map.get(id)??[],inventoryOnly:inventory.get(id)??[]}));
+const dispatcherSummary={methods:dispatchKeys,scope:"Concrete original return/offer value producers in these exact methods, resolving local declaration initializers. Missing dynamic object/cache/assignments remain open; this frontier is not every old grammar or a count of implemented operations.",returnOfferSites:returnSites.length,directRegisteredOrNamedProducers:provedDispatch.length,reviewed:provedDispatch.filter(x=>x.knowledgeClasses.length).length,unlinked:provedDispatch.filter(x=>!x.knowledgeClasses.length).length,unresolvedObservedExpressions:dispatchUnresolved,producers:provedDispatch};
+
+const report={dispatcherSummary,reference:SHA,method:"Conservative symbol/registered-method reachability from the frozen public clause + construction pipeline, not dynamic observation and not a semantic completion metric. Includes infrastructure/data; unlinked requires triage, not presumed missing grammar. Dynamic dispatch gaps remain explicit.",
   rootCount:roots.length,unresolvedRoots:seed.filter(v=>!byShort.has(v)),allLocalDeclarations:anchors.size,reachableAcrossSource:queue.length,hpsgReachable:details.length,
   hpsgReachableUnlinked:details.filter(x=>!x.reviewedBy.length).length,reachableHpsgWithUnresolvedDispatch:details.filter(x=>x.unresolvedDispatch.length).length,
   physical,inventoryRecords,inventoryOnlyLinkedRuntimeAnchors:details.filter(a=>!a.reviewedBy.length&&a.inventoryOnly.length).length,reviewedSemanticRows:entries.size-inventoryRecords.length,installedTaxonomy,prototypeTaxonomy,structuralInfrastructureReasons:Object.fromEntries(infrastructure),unreachedHpsgByStaticWalk:unreachable.map(a=>a.id).sort(),unknownTargetPaths,typeOnlyReviewed,dataOnly,ledgerReportedKnowledgeClasses:status,ledgerClasses:entries.size,invalid,duplicate,unresolvedLedgerAnchors:unresolved,byFile:counts,anchors:details};
