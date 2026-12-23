@@ -69,7 +69,7 @@ const positions=[clockSource,weekdaySource,cadenceSource];
 const sources=[...positions,hourSource,meridiemSource,...governors,periodSource,unitSource,numberSource,everySource,timesSource,exactSource];
 const hour=hourSource.port,meridiem=meridiemSource.port,barePeriod=periodSource.port,unit=unitSource.port,number=numberSource.port,
  every=everySource.port,times=timesSource.port,exactCount=exactSource.port;
-const measuredDuration=boundedPort<Pick<Period,"precision">,TimeValue>("time.measured-period",{precision});
+export const measuredDuration=boundedPort<Pick<Period,"precision">,TimeValue>("time.measured-period",{precision});
 const count=boundedPort<Single,NumberValue>("time.frequency-numerator",{original:yes});
 export const periodPort=boundedPort<Period,TimeValue>("time.period-only",{kind:period,precision});
 export const certifiedTimePort=boundedPort<TF,TimeValue>("time.standing-expression",{kind:kinds});

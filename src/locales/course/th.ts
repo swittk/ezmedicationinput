@@ -81,6 +81,7 @@ export const THAI_COURSE: CourseLanguage = {
     const label = kind === "dose" ? "ขนาดยา" : kind === "rate" ? "อัตราการให้ยา" : "ช่วงอัตราการให้ยา";
     return label + (role === "ordered" ? "ที่สั่ง" : role === "calculated" ? "ที่คำนวณ" : " (" + sourceRole + ")") + ": ";
   },
+  occurrenceRuntimePrefix: "โดยให้ยานาน",
   rateLabel: "อัตราการให้ยา: ",
   rateRangeLabel: "ช่วงอัตราการให้ยา: ",
   carrierVolumeLabel: "ปริมาตรสารละลาย: ",

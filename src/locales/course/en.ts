@@ -81,6 +81,7 @@ export const ENGLISH_COURSE: CourseLanguage = {
     return role ? (role === "ordered" ? "Ordered " : "Calculated ") + label + ": "
       : label[0].toUpperCase() + label.slice(1) + " (" + sourceRole + "): ";
   },
+  occurrenceRuntimePrefix: "over",
   rateLabel: "Rate: ",
   rateRangeLabel: "Rate range: ",
   carrierVolumeLabel: "Carrier volume: ",

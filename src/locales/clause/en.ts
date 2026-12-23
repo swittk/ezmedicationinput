@@ -1084,7 +1084,7 @@ function describeOccurrenceCapEnglish(schedule: CanonicalScheduleExpr | undefine
 }
 
 const ENGLISH_DURATION_WORDING: DurationWording = {
-  locale: "en", coursePrefix: "for", administrationPrefix: "over",
+  locale: "en", coursePrefix: "for", administrationPrefix: ENGLISH_COURSE.occurrenceRuntimePrefix!,
   administrationShortPrefix: "over", range: " to ", upper: "up to ", lower: "at least ",
   administrationUnit: (unit, value, maximum, short, words) => short ? unit : words.timeUnit(unit, maximum ?? value) ?? unit
 };

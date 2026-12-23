@@ -192,6 +192,8 @@ export interface CourseLanguage {
   readonly amountRoleNames?: Readonly<Record<"ordered" | "calculated", string>>;
   amountRoleLabel(kind: "dose" | "rate" | "rateRange", role: "ordered" | "calculated" | undefined, sourceRole: string): string;
   applicationSites(count: number): string;
+  /** Local authored wording for elapsed duration of one administration, distinct from a course. */
+  readonly occurrenceRuntimePrefix?: string;
   readonly rateLabel: string;
   readonly rateRangeLabel: string;
   readonly carrierVolumeLabel: string;

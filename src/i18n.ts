@@ -1697,7 +1697,7 @@ function describeDurationThai(schedule: CanonicalScheduleExpr | undefined, words
 }
 
 const THAI_DURATION_WORDING: DurationWording = {
-  locale: "th", coursePrefix: "เป็นเวลา", administrationPrefix: "โดยให้ยานาน",
+  locale: "th", coursePrefix: "เป็นเวลา", administrationPrefix: THAI_COURSE.occurrenceRuntimePrefix!,
   administrationShortPrefix: "นาน", range: " ถึง ", upper: "ไม่เกิน ", lower: "อย่างน้อย ",
   administrationUnit: (unit, value, maximum, short, words) => short
     ? unit === FhirPeriodUnit.Minute ? "นาที" : unit === FhirPeriodUnit.Hour ? "ชั่วโมง"

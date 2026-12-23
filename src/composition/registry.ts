@@ -1,3 +1,4 @@
+import {dimensionalGrammar} from "./grammar/dimensional/certified";
 import {inferMedicationLocale} from "../locale-detection";
 import {providerRevision} from "../native-callbacks";
 import type {ParseOptions} from "../types";
@@ -21,7 +22,7 @@ export type {GrammarFamily} from "./family";
 
 // One installed grammar. A family without a proven composition contract
 // remains uninstalled; it is never tried as a fallback on unsupported input.
-export const families: readonly GrammarFamily[] = [measuredActionGrammar,certifiedTemporalGrammar,certifiedMealVectorGrammar,certifiedDivisionGrammar,certifiedDirectiveGrammar,connectiveGrammar,certifiedProductGrammar,certifiedCoordinationGrammar,completionGrammar];
+export const families: readonly GrammarFamily[] = [measuredActionGrammar,dimensionalGrammar,certifiedTemporalGrammar,certifiedMealVectorGrammar,certifiedDivisionGrammar,certifiedDirectiveGrammar,connectiveGrammar,certifiedProductGrammar,certifiedCoordinationGrammar,completionGrammar];
 function compileInstallation(families: readonly GrammarFamily[], roots?:Grammar["lexicalPorts"]) {
   const lexicalPorts: Array<Grammar["lexicalPorts"][number]> = [];
   const phraseRules: Array<Grammar["phraseRules"][number]> = [];

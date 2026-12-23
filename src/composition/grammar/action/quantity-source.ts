@@ -1,3 +1,4 @@
+import {dimension} from "../quantity-division/numeric-values";
 import {dottedDoseUnitAt,medicationAmountAt,plainClinicalNumberAt,type QuantityLexicalContext} from "../../../hpsg/quantity-lexicon";
 import {AdviceArgumentRole} from "../../../types";
 import type {CompositionSourceContext} from "../../source-context";
@@ -18,16 +19,17 @@ export function originalScan(ctx:CompositionSourceContext):QuantityLexicalContex
 /** Both lexical relations are functions of one original start. A true
  * numeric expression may have arbitrary width; its end is never capped.
  * The dotted alternative reuses the cached ordinary reading, not a rescan. */
-export const originalQuantity=functionalSource<Token,LocalNominal,CompositionSourceContext>((_tokens,i,ctx)=>{
+type SourceMeasure=LocalNominal & {readonly dimension:ReturnType<typeof dimension>;readonly precision:"range"|"point"};
+export const originalQuantity=functionalSource<Token,SourceMeasure,CompositionSourceContext>((_tokens,i,ctx)=>{
   const qctx=originalScan(ctx),q=medicationAmountAt(qctx,i);
   if(!q?.unit)return;
   const unit=q.unit,value=q.range?undefined:plainClinicalNumberAt(qctx,i)?.value;
   if(value===undefined&&!q.range)return;
   const source=sourceOccurrence(ctx,"quantity-vocabulary",i,q.end),dose={value,range:q.range,unit};
   const argument={role:AdviceArgumentRole.Amount,text:source.text,normalized:unit,span:source.range,quantity:{value,range:q.range,unit}};
-  return {row:{source,argument,dose},end:q.end};
+  return {row:{source,argument,dose,dimension:dimension(unit),precision:q.range?"range":"point"},end:q.end};
 });
-export const dottedQuantity=functionalSource<Token,LocalNominal,CompositionSourceContext>((tokens,i,ctx)=>{
+export const dottedQuantity=functionalSource<Token,SourceMeasure,CompositionSourceContext>((tokens,i,ctx)=>{
   const primary=originalQuantity.at(tokens,i,ctx);if(!primary)return;
   const {end,row}=primary;
   if(end>=ctx.limit || dottedDoseUnitAt(tokens,end-1)!==row.dose!.unit)return;

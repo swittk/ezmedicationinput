@@ -1,0 +1,56 @@
+import {expect,it} from "vitest";
+import {parseSig,formatSig,importCanonicalCourse,toFhirR5Dosages} from "../../src/index";
+function members(text:string){
+ const p=parseSig(text);
+ return [p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)].map(c=>importCanonicalCourse(c).stages.flatMap(s=>s.administrations));
+}
+it.each([
+ ["Give 20 mg in 500 mL over 4 hours",20,"mg",500,4],
+ ["Infuse 500 mL over 2 hours",500,"mL",500,2],
+ ["Give 10 mg in 250 mL over 30 minutes",10,"mg",250,30]
+] as const)("preserves the true active dose, carrier and authored occurrence duration: %s",(text,active,unit,volume,time)=>{
+ const u=time===30?"min":"h";
+ for(const ms of members(text)){
+  const amounts=ms.flatMap(m=>m.amounts??[]);expect(amounts).toHaveLength(1);
+  expect(amounts[0].quantity).toMatchObject({value:active,unit});
+  expect(amounts[0].rateRatio).toMatchObject({numerator:{value:volume,unit:"mL"},denominator:{value:time,unit:u}});
+  expect(ms.find(m=>m.amounts?.length)?.schedule?.recurrence).toMatchObject({occurrenceDuration:time,occurrenceDurationUnit:u});
+ }
+});
+it.each(["Mix 20 mg in 500 mL over 4 hours","Take 20 mg in 500 mL over 4 hours","Infuse 1 tablet in 500 mL over 4 hours","Infuse 20 mg in 500 mg over 4 hours","Infuse 20 mg in 500 mL over 1 to 2 hours"])("does not invent a point infusion from an incompatible head, numerator, vehicle or runtime: %s",text=>{
+ for(const ms of members(text))for(const m of ms)for(const a of m.amounts??[]) expect(a.rateRatio).toBeUndefined();
+});
+it("keeps the independently measured medicine out of the compound infusion",()=>{
+ for(const ms of members("Give 20 mg in 500 mL over 4 hours. Take 2 tablets at noon.")){
+  const values=ms.flatMap(m=>m.amounts??[]);
+  expect(values).toHaveLength(2);expect(values[0].quantity).toMatchObject({value:20,unit:"mg"});expect(values[1].quantity).toMatchObject({value:2,unit:"tab"});expect(values[1].rateRatio).toBeUndefined();
+ }
+});
+
+it.each([["Give 20 mg in 500 mL over 4 hours",20,"mg",500,4],["Infuse 500 mL over 2 hours",500,"mL",500,2]] as const)(
+ "reopens all four actual carriers' own English and Thai labels, keeping active drug, fluid rate and distinct elapsed runtime: %s",(text,active,unit,volume,time)=>{
+ const prior=parseSig(text);
+ for(const input of [prior.meta.canonical.course!,prior.fhir,prior.fhirNext,toFhirR5Dosages(prior.fhirNext)])
+  for(const locale of ["en","th"]){const label=formatSig(input,"long",{locale,realizationMode:"normalized"});for(const ms of members(label)){
+   const as=ms.flatMap(m=>m.amounts??[]);expect(as).toHaveLength(1);expect(as[0].quantity).toMatchObject({value:active,unit});
+   expect(as[0].rateRatio).toMatchObject({numerator:{value:volume,unit:"mL"},denominator:{value:time,unit:"h"}});
+   expect(ms[0].schedule?.recurrence).toMatchObject({occurrenceDuration:time,occurrenceDurationUnit:"h"});
+  }}
+});
+it("does not manufacture a runtime from a labelled ratio nor replace a different explicit one",()=>{
+ for(const [source,elapsed] of [["Give 20 mg; Rate: 500 mL / 4 h",undefined],["Give 20 mg over 2 hours; Rate: 500 mL / 4 h",2]] as const){
+  for(const ms of members(source)){
+   const a=ms.flatMap(m=>m.amounts??[])[0];expect(a.quantity).toMatchObject({value:20,unit:"mg"});expect(a.rateRatio?.denominator).toMatchObject({value:4,unit:"h"});
+   expect(ms[0].schedule?.recurrence?.occurrenceDuration).toBe(elapsed);
+  }
+ }
+});
+
+import {requireLexicalWork,checkLexicalWork} from "../../src/composition/lexical-equations";
+import {dimensionalGrammar} from "../../src/composition/grammar/dimensional/certified";
+import {lexicalMeasure,lexicalDottedMeasure} from "../../src/composition/grammar/action/certified-ports";
+it("certifies real registered dimensional words and projects original measured unit/precision without eager callbacks",()=>{
+ const words=requireLexicalWork(dimensionalGrammar);
+ expect(words.ports.map(p=>p.id).sort()).toEqual(["dimensional.in","dimensional.runtime-governor","dimensional.rate-label","dimensional.rate-per"].sort());
+ for(const p of checkLexicalWork({lexicalPorts:[lexicalMeasure,lexicalDottedMeasure]}).ports)expect(p.activeProjectionSteps).toBeGreaterThan(0);
+});

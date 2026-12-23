@@ -1,3 +1,4 @@
+import {dimension} from "../quantity-division/numeric-values";
 import {boundedPort,oneOf,original,mappedLexical,declaredLexical,lexConst,lexRead} from "../../bounded";
 import type {CompositionMember} from "../../domain";
 import {originalQuantity,dottedQuantity,perDoseVocabulary} from "./quantity-source";
@@ -17,19 +18,24 @@ import type {HpsgRouteFeature} from "../../../hpsg/signature";
 export type HeadUse=ReturnType<typeof quantityLicense>|"nonfinite";
 export type Guardability="care"|"requires-local-complement"|"none";
 export type NegativeLicense="intrinsic"|"switchable"|"finite"|"none";
-export type QuantityBasis="ordinary"|"periodTotal";
-const product=oneOf("supply","receive","neither"),basis=oneOf("ordinary","periodTotal"),emptyOrBasis=oneOf("none","ordinary","periodTotal");
+export type QuantityBasis="ordinary"|"periodTotal"|"infusion";
+const product=oneOf("supply","receive","neither"),basis=oneOf("ordinary","periodTotal","infusion"),emptyOrBasis=oneOf("none","ordinary","periodTotal","infusion");
 const uses=oneOf("medication","withholding","repeat","preparation","none","nonfinite");
 export const ownerOccurrence=original(),yes=oneOf(true),flag=oneOf(false,true),
   negativeLicense=oneOf("intrinsic","switchable","finite","none"),guardability=oneOf("care","requires-local-complement","none");
 export const registeredRoute=oneOf(null,...Object.keys(ROUTE_TEXT)),measured=oneOf("measured");
-export interface HeadFacet {readonly owner:object;readonly use:HeadUse;readonly guard:Guardability;readonly negative:NegativeLicense;readonly route:RouteCode|null;readonly method:boolean;readonly productSlot:ProductLicense}
-export const headLayout={owner:ownerOccurrence,use:uses,guard:guardability,negative:negativeLicense,route:registeredRoute,method:flag,productSlot:product};
+export interface HeadFacet {readonly owner:object;readonly use:HeadUse;readonly guard:Guardability;readonly negative:NegativeLicense;readonly route:RouteCode|null;readonly method:boolean;readonly productSlot:ProductLicense;readonly carrierRuntime:boolean}
+export const headLayout={owner:ownerOccurrence,use:uses,guard:guardability,negative:negativeLicense,route:registeredRoute,method:flag,productSlot:product,carrierRuntime:flag};
 export const lexicalMeasuredHead=boundedPort<HeadFacet,LexicalHead>("action.finite-head",headLayout);
-export const lexicalMeasure=boundedPort<{quantity:true},LocalNominal>("action.quantity-atom",{quantity:yes},declaredLexical(originalQuantity,{quantity:lexConst(true)},lexRead("row"),{source:"row.source"}));
-export const lexicalDottedMeasure=boundedPort<{quantity:true},LocalNominal>("action.dotted-quantity-atom",{quantity:yes},declaredLexical(dottedQuantity,{quantity:lexConst(true)},lexRead("row"),{source:"row.source"}));
-export const bareMeasure=boundedPort<{quantity:true},LocalNominal>("action.bare-measure",{quantity:yes});
+const dimensionDomain=oneOf("mass","volume","biologic-activity","administration-unit"),precision=oneOf("point","range");
+export type MeasureFacet={quantity:true;dimension:ReturnType<typeof dimension>;precision:"point"|"range"};
+const quantityLayout={quantity:yes,dimension:dimensionDomain,precision};
+const measureFields={quantity:lexConst(true),dimension:lexRead("row","dimension"),precision:lexRead("row","precision")};
+export const lexicalMeasure=boundedPort<MeasureFacet,LocalNominal>("action.quantity-atom",quantityLayout,declaredLexical(originalQuantity,measureFields,lexRead("row"),{source:"row.source"}));
+export const lexicalDottedMeasure=boundedPort<MeasureFacet,LocalNominal>("action.dotted-quantity-atom",quantityLayout,declaredLexical(dottedQuantity,measureFields,lexRead("row"),{source:"row.source"}));
+export const bareMeasure=boundedPort<MeasureFacet,LocalNominal>("action.bare-measure",quantityLayout);
 export const lexicalPerDose=boundedPort<{marker:true},Source>("action.per-dose-atom",{marker:yes},declaredLexical(perDoseVocabulary,{marker:lexConst(true)},lexRead("source"),{source:"occurrence"}));
+export const unmarkedQuantifiedNominal=boundedPort<{quantity:true;basis:QuantityBasis},LocalNominal>("action.unmarked-measured-complement",{quantity:yes,basis});
 export const quantifiedNominal=boundedPort<{quantity:true;basis:QuantityBasis},LocalNominal>("action.measured-complement",{quantity:yes,basis});
 export const routeAtom=boundedPort<{route:RouteCode},{source:Source;route:HpsgRouteFeature}>("action.explicit-route",{route:registeredRoute},mappedLexical(originalRoute,m=>({facet:{route:m.row.route.code},value:m.row}),{source:"row.source"}));
 export const routePhrase=boundedPort<{route:RouteCode},{source:Source;route:HpsgRouteFeature}>("action.route-phrase",{route:registeredRoute},mappedLexical(routeVocabulary,(m,ctx:CompositionSourceContext,source:Source)=>{
