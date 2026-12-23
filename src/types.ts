@@ -2360,6 +2360,14 @@ export interface CanonicalInstructionGraph {
   sourceLocale?: string;
 }
 
+/** Authored pieces of a selected constituent. Positions are absolute in the
+ * original input. A discontinuous selection has an enclosing range, but its
+ * display text is an excerpt (ellipses), not a verbatim contiguous sentence. */
+export interface SelectedSourceText extends TextRange {
+  text: string;
+  fragments?: readonly (TextRange & {text:string})[];
+}
+
 export interface CanonicalSourceSpan extends TextRange {
   /** Opaque FHIR annotations stay with this source span. */
   sourceId?: string;
@@ -2488,7 +2496,7 @@ export interface CanonicalSigClause {
   regimenAdjustment?: "replace" | "add" | "replace-target";
   rawText: string;
   span?: TextRange;
-  raw: CanonicalSourceSpan;
+  raw: CanonicalSourceSpan & SelectedSourceText;
   dose?: CanonicalDoseExpr;
   route?: CanonicalRouteExpr;
   site?: CanonicalSiteExpr;
@@ -2581,6 +2589,8 @@ export interface ConceptSiteDetail {
 }
 
 export interface ParseBatchSegmentMeta {
+  /** Exact authored fragments when this selection is not contiguous. */
+  fragments?: SelectedSourceText["fragments"];
   index: number;
   text: string;
   range: TextRange;

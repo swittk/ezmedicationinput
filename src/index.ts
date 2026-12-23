@@ -183,7 +183,7 @@ import {
   projectSelectedClauseSign,
   tokenize
 } from "./parser";
-import type { HpsgSigSegment } from "./hpsg/segmenter";
+import { selectedMemberSource, type HpsgSigSegment } from "./hpsg/segmenter";
 import { cloneBodySiteSpatialRelation } from "./body-site-spatial";
 import { cloneExtensions, cloneI18nRecord } from "./fhir-translations";
 import { getDoseUnitSemantics, getQuantityDurationUnit } from "./unit-lexicon";
@@ -439,8 +439,7 @@ export {
 function selectedSourceSegments(plan: BoundaryPlan, input: string): HpsgSigSegment[] {
   const utterance = plan.selectedHpsgSign?.synsem.cont.utterance;
   if (!utterance || utterance.pending) return plan.segments;
-  plan.segments = utterance.members.map(member => ({ ...member.sourceRange,
-    text: input.slice(member.sourceRange.start, member.sourceRange.end) }));
+  plan.segments = utterance.members.map(member => selectedMemberSource(input,member));
   plan.relations = utterance.links.map(link => ({ from: link.from, to: link.to,
     kind: link.kind,
     connectorKind: link.kind === "alternative" ? "disjunction" : link.kind === "coordination" ? "conjunction" : "unknown",
@@ -452,6 +451,7 @@ function toSegmentMeta(segments: HpsgSigSegment[]): ParseBatchSegmentMeta[] {
   return segments.map((segment, index) => ({
     index,
     text: segment.text,
+    ...(segment.fragments ? {fragments: segment.fragments} : {}),
     range: { start: segment.start, end: segment.end }
   }));
 }
@@ -637,7 +637,7 @@ function* iterateCoordinatedSegmentStates(
   for (let index = 0; index < selected.length; index++) {
     const segment = segments[index];
     const state = projectSelectedClauseSign(input, whole.tokens, selected[index], options,
-      { start: segment.start, end: segment.end }, selected[index].tokens, sources?.repeats?.get(index));
+      segment, selected[index].tokens, sources?.repeats?.get(index));
     if (sources?.owners) projectSequenceEvidence(selected[index], state.primaryClause, sources.owners);
     const member = members[index];
     const selectedSite = member.synsem.valence.site, selectedDose = member.synsem.head.dose;
@@ -668,8 +668,11 @@ function* iterateCoordinatedSegmentStates(
     if (member.authored === false) state.selectedSourceClauses = [];
     else if (member.daughters) {
       state.selectedSourceClauses = [];
-      for (const daughter of member.daughters) state.selectedSourceClauses.push(...
-        projectSelectedClauseSign(input, whole.tokens, memberSigns.get(daughter)!, options, daughter.sourceRange).clauses);
+      for (const daughter of member.daughters) {
+        const sign=memberSigns.get(daughter)!;
+        state.selectedSourceClauses.push(...projectSelectedClauseSign(input,whole.tokens,sign,options,
+          selectedMemberSource(input,daughter),sign.tokens).clauses);
+      }
     }
     yield state;
   }
@@ -828,9 +831,10 @@ function finishParsedBatch(
 
   const results = rawResults;
   const primary = resolvePrimaryParseResult(results, input, options);
-  const authored = selectedUtteranceSourceMembers(boundaryPlan.selectedHpsgSign);
-  const sourceSegments = authored ? authored.map(member => ({ ...member.sourceRange,
-    text: input.slice(member.sourceRange.start, member.sourceRange.end) })) : segments;
+  const selectedMembers=boundaryPlan.selectedHpsgSign?.synsem.cont.utterance?.members;
+  const authored=selectedMembers?.some(m=>m.authored===false||m.daughters)
+    ? selectedUtteranceSourceMembers(boundaryPlan.selectedHpsgSign) : undefined;
+  const sourceSegments=authored ? authored.map(m=>selectedMemberSource(input,m)) : segments;
   return buildWholeCourseResult(input, results, primary, sourceSegments, regimenGraph, options,
     parallel ? { canonical: parallel } : undefined);
 }
@@ -887,7 +891,7 @@ export function lintSig(input: string, options?: ParseOptions): LintBatchResult 
       issues.push(
         ...buildSemanticLintIssues(result, input, {
           start: segment.start,
-          end: segment.start + segment.text.length
+          end: segment.end
         }, options)
       );
       results.push({ result, issues });

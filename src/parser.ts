@@ -8,7 +8,7 @@ import { realizeAdviceFramesText } from "./advice";
 import { formatCycleScheduleWarning, resolveCourseLanguage, resolveSigLocalization } from "./i18n";
 import { selectedActionOccurrences, selectedOpaqueCoordination } from "./hpsg/action-binding";
 import { selectedInstructionActions } from "./hpsg/instruction-relations";
-import type { CanonicalEvidence, CanonicalLexicalCategory, CanonicalSourceSpan, CanonicalSiteExpr } from "./types";
+import type { CanonicalEvidence, CanonicalLexicalCategory, CanonicalSourceSpan, CanonicalSiteExpr, SelectedSourceText } from "./types";
 import { parseComposition } from "./composition/parse";
 import { projectHpsgSignToState, type HpsgProjectionPresentation } from "./hpsg/projection";
 import type { HpsgSign } from "./hpsg/signature";
@@ -483,7 +483,7 @@ export function projectInstructionActions(sign: HpsgSign, input: string, baseOff
 
 /** Lower one actual selected clause daughter using the original token coordinates. */
 export function projectSelectedClauseSign(
-  input: string, tokens: Token[], sign: HpsgSign, options?: ParseOptions, sourceRange?: TextRange, sourceTokens?: Token[],
+  input: string, tokens: Token[], sign: HpsgSign, options?: ParseOptions, sourceRange?: TextRange & Partial<Pick<SelectedSourceText,"text"|"fragments">>, sourceTokens?: Token[],
   repeatedAdministration?: AdviceFrame
 ): ParserState {
   const state = new ParserState(input, tokens);
@@ -503,9 +503,12 @@ export function projectSelectedClauseSign(
   const schedule = sign.synsem.head.schedule;
   finalizeClause(state, options, schedule?.attachmentClass !== "procedure" ? schedule?.sourceRanges : undefined, sourceRange);
   if (sourceRange) {
-    state.primaryClause.span = sourceRange;
-    state.primaryClause.raw = sourceSpan(input, sourceRange);
-    state.primaryClause.rawText = state.primaryClause.raw.text;
+    const {start,end,text,fragments}=sourceRange;
+    state.primaryClause.span={start,end};
+    state.primaryClause.raw={start,end,text:text??input.slice(start,end),...(fragments?{fragments}:{})};
+    state.primaryClause.rawText=state.primaryClause.raw.text;
+    // The excerpt is diagnostic provenance, never a contiguous prescription.
+    if(fragments)state.primaryClause.sourceProjectionVerified=false;
   }
   return state;
 }
