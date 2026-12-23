@@ -1,35 +1,16 @@
-import { preserveSelectedActionOrigin } from "../../../action-origin";
-import { AdviceForce, AdvicePolarity, type AdviceFrame, type TextRange } from "../../../types";
-import { type HpsgRouteFeature, type HpsgDoseFeature, type HpsgInstructionDirective, type HpsgInstructionWithholdingDaughter } from "../../../hpsg/signature";
+import {markNegative,directiveReading,type SignedAction,type NegativeOperator} from "./signed-result";
+export {directiveReading,inheritOperator,type SignedAction,type NegativeOperator} from "./signed-result";
+import {operatorReceipts} from "./negative-source";
 import type { CompositionSourceContext } from "../../source-context";
-import { DIRECTIVES_BY_FIRST, normalizeTokenLower } from "../../../hpsg/lexical-classes";
 import { clinicalActionPort, type ClinicalAction } from "../action";
 import { agree, binary, field, is, present, recordPort, same, unary, lexeme, port, type Lexeme } from "../../kernel";
 
-export interface NegativeOperator { readonly range:TextRange; readonly occurrence:object; readonly next:number; readonly prefixText:string }
-export interface SignedAction {
-  readonly directive:HpsgInstructionDirective; readonly frame:AdviceFrame; readonly input?:string; readonly start:number; readonly end:number; readonly amount?:HpsgDoseFeature;
-  readonly route?:HpsgRouteFeature; readonly target?:HpsgInstructionWithholdingDaughter; readonly operator:object;
-}
 export const negativePort=port<NegativeOperator>("directive-scope.prohibitive-marker",v=>[v.occurrence,v.range.start,v.range.end]);
 export const signedPort=recordPort<SignedAction>("directive-scope.signed-head",{directive:true,frame:true,input:true,start:true,end:true,amount:true,route:true,target:true,operator:true});
 export function negativeLexicalReceipts(c:CompositionSourceContext) {
-  const out:Lexeme<NegativeOperator>[]=[];
-  for(let i=0;i<c.limit;i++) {
-    const token=c.tokens[i];
-    for(const prefix of DIRECTIVES_BY_FIRST.get(normalizeTokenLower(token))??[]) {
-      if(prefix.polarity!==AdvicePolarity.Negate || prefix.requiresCoordination || prefix.complement)continue;
-      const end=i+prefix.parts.length;
-      if(end>c.limit)continue;
-      let j=i+1;
-      while(j<end && normalizeTokenLower(c.tokens[j])===prefix.parts[j-i])j++;
-      if(j!==end || end>=c.limit)continue;
-      const next=c.tokens[end].sourceStart;
-      out.push(lexeme<NegativeOperator>(negativePort,i,end,{range:{start:token.sourceStart,end:c.tokens[end-1].sourceEnd},occurrence:token,next,
-        prefixText:c.state.input.slice(token.sourceStart,next)},token));
-    }
-  }
-  return out;
+  // The retired prototype can inspect an issued operator result, but
+  // cannot define which source spans license a second negative reading.
+  return operatorReceipts(c).map(f=>lexeme(negativePort,f.start,f.end,f.selectedResult!.value as NegativeOperator,f.source));
 }
 
 const head=field(clinicalActionPort,"head",a=>a.frame);
@@ -43,30 +24,8 @@ const intrinsic=field(clinicalActionPort,"intrinsic-withholding",a=>!!a.definiti
   !a.withholding?.requiresNegation);
 const nextHead=field(negativePort,"next-head.start",m=>m.next);
 const headStart=field(clinicalActionPort,"head.start",a=>a.directive.head.start);
-const projectedFrames=new WeakMap<object,WeakMap<AdviceFrame,AdviceFrame>>();
-function markNegative(m:NegativeOperator,a:ClinicalAction):SignedAction {
-  let readings=projectedFrames.get(m.occurrence);
-  if(!readings)projectedFrames.set(m.occurrence,readings=new WeakMap());
-  let frame=readings.get(a.frame);
-  if(!frame) {
-    frame=preserveSelectedActionOrigin(a.frame,{...a.frame,force:AdviceForce.Warning,polarity:AdvicePolarity.Negate,
-      span:{start:m.range.start,end:a.frame.span.end},sourceText:m.prefixText+a.frame.sourceText});
-    readings.set(a.frame,frame);
-  }
-  return {...directiveReading(a,m.occurrence,m.range.start),frame};
-}
-/** A syntactically bound bare conjunct keeps its own source frame and every
- * argument. Only directive polarity is shared with the original overt marker. */
-export function inheritOperator(witness:object,a:ClinicalAction):SignedAction {
-  const frame=preserveSelectedActionOrigin(a.frame,{...a.frame,
-    force:AdviceForce.Warning,polarity:AdvicePolarity.Negate,polaritySource:"shared"});
-  return {...directiveReading(a,witness,a.frame.span.start),frame};
-}
 const originalOwner=[same(head,director),same(head,holder),same(head,doseOwner)];
 
-export function directiveReading(a:ClinicalAction,operator:object,start:number):SignedAction {
-  return {directive:a.directive,frame:a.frame,input:a.head?.source.input,target:a.withholding,route:a.route,amount:a.amount,operator,start,end:a.frame.span.end};
-}
 export const ownedActionRules=[
   binary({id:"directive-scope.explicit-negative-head",left:negativePort,right:clinicalActionPort,out:signedPort,
     rightRequires:[...originalOwner,is(polarity,undefined),is(independent,true)],

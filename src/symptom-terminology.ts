@@ -83,6 +83,12 @@ function findingPostings(catalog: SymptomCatalog): SymptomPostings {
   return postings;
 }
 
+/** Registration consumes exactly the terminology provider's real configured
+ * keys (including localized aliases), not an independently maintained list. */
+export function symptomVocabularySurfaces(map?: SymptomCatalog): readonly string[] {
+  return map ? Array.from(findingPostings(map).exact.keys()) : Object.keys(DEFAULT_SYMPTOM_DEFINITIONS);
+}
+
 /** The same aliases that can own an exact finding can extend through
  * a proposed predicate boundary. */
 export function hasSymptomPrefix(prefix: string, map: SymptomCatalog | undefined): boolean {

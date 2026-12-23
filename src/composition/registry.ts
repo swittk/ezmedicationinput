@@ -3,6 +3,7 @@ import {compileBoundedGrammar} from "./bounded";
 import type {Grammar,Lexeme} from "./kernel";
 import type {CompositionSourceContext} from "./source-context";
 import type {GrammarFamily} from "./family";
+import {certifiedDirectiveGrammar} from "./grammar/directive-scope/certified";
 import {measuredActionGrammar} from "./grammar/action/certified";
 import {certifiedTemporalGrammar} from "./grammar/temporal/certified";
 import {completionGrammar,completedUtterance} from "./grammar/program/completion";
@@ -10,7 +11,7 @@ export type {GrammarFamily} from "./family";
 
 // One installed grammar. A family without a proven composition contract
 // remains uninstalled; it is never tried as a fallback on unsupported input.
-export const families: readonly GrammarFamily[] = [measuredActionGrammar,certifiedTemporalGrammar,completionGrammar];
+export const families: readonly GrammarFamily[] = [measuredActionGrammar,certifiedTemporalGrammar,certifiedDirectiveGrammar,completionGrammar];
 export function install(families: readonly GrammarFamily[], roots?:Grammar["lexicalPorts"]) {
   const lexicalPorts: Array<Grammar["lexicalPorts"][number]> = [];
   const phraseRules: Array<Grammar["phraseRules"][number]> = [];

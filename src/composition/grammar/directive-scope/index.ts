@@ -1,8 +1,9 @@
+import {scopeMember} from "./publication";
 import type {GrammarFamily} from "../../family";
 import type { CompositionSourceContext } from "../../source-context";
-import type { HpsgInstructionConditionDaughter, HpsgConditionFeature, HpsgSynsem } from "../../../hpsg/signature";
-import { AdvicePolarity,type TextRange } from "../../../types";
-import { binary, field, is, factoredPort, unary, port, type SemanticKey } from "../../kernel";
+import type { HpsgInstructionConditionDaughter } from "../../../hpsg/signature";
+import { AdvicePolarity } from "../../../types";
+import { binary, field, is, factoredPort, unary, port } from "../../kernel";
 import { keyParts, memberPort, markerPort, type CompositionMember, type ControlMarker, type CompositionProgram } from "../../domain";
 import {term as localTerm,type LocalTerm} from "../program/term";
 import {type GuardFacet,conditionRules,conditionLeadPort,findingPort,consequentPort,guardPort,conditionLexicalReceipts} from "./condition";
@@ -40,37 +41,6 @@ function firstScope(guard:GuardFacet|undefined,action:SignedAction,fronted=false
   const operator=action.frame.polarity===AdvicePolarity.Negate && !action.frame.modality && !action.directive.dependent &&
     !action.directive.complementRelation? action.operator:undefined;
   return {guard,singleton:action,operator,bareHead:!!operator && !action.frame.args.length,fronted,proceduralOnly:procedure(action)};
-}
-function memberOf(actions:readonly SignedAction[],sourceRange:TextRange,key:SemanticKey,
-    scope?:HpsgInstructionConditionDaughter,links?:readonly ControlMarker[]):CompositionMember {
-  const frames=actions.map(a=>a.frame), directives=actions.map(a=>a.directive);
-  const holding:NonNullable<HpsgSynsem["valence"]["instructionWithholding"]>[number][]=[];
-  for(const a of actions)if(a.target)holding.push(a.target);
-  const valence:HpsgSynsem["valence"]={instructionActions:frames,instructionDirectives:directives,
-    instructions:frames.map(frame=>({frames:[frame],attachment:"independent",text:frame.sourceText,wordingIntent:"selected-action-or-source"}))};
-  if(holding.length)valence.instructionWithholding=holding;
-  if(links?.length) valence.instructionCoordinations=links.map((link,i)=>({left:frames[i],right:frames[i+1],
-    coordination:link.kind==="or"?"disjunction":"conjunction",sourceRange:link.sourceRange,...(link.listDelimiter?{implicit:true as const}:{})}));
-  const synsem:HpsgSynsem={head:{},valence,cont:{}};
-  if(scope) {
-    const condition:HpsgConditionFeature={relation:scope.relation,text:scope.text,fullText:scope.text,
-      predicateDaughter:scope,predicate:scope.predicate,predicateTiming:scope.predicateTiming,
-      sourceStart:scope.sourceStart,sourceEnd:scope.sourceEnd,targetStart:actions[0].start,
-      targetEnd:actions[actions.length-1].end,targetRanges:frames.map(f=>f.span),frames,
-      safety:true};
-    synsem.cont.scopedAdministrations=[{condition,head:{},instructions:valence.instructions}];
-  }
-  return {key,sourceRange,synsem};
-}
-function scopeMember(scope:ScopeTrace):CompositionMember {
-  const actions:SignedAction[]=[], links:ControlMarker[]=[];
-  for(let current:ScopeTrace|undefined=scope;current;current=current.prior){
-    actions.push(current.action);if(current.link)links.push(current.link);
-  }
-  actions.reverse();links.reverse();
-  const start=Math.min(scope.condition?.sourceStart??actions[0].start,actions[0].start);
-  const end=Math.max(scope.condition?.sourceEnd??scope.action.end,scope.action.end);
-  return memberOf(actions,{start,end},[scope.condition,...actions.map(a=>a.frame),...links],scope.condition,links);
 }
 const nonMedicationTerm:LocalTerm={last:null,measured:false,exclusive:false};
 const sole=(m:CompositionMember):CompositionProgram=>({key:m.key,members:[m],links:[]});
