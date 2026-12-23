@@ -32,7 +32,7 @@ function placed(l:Location,base?:LocalNominal):LocalNominal{
  const site=h?{...h,i18n:undefined,coding:h.coding?{...h.coding,i18n:h.coding.i18n??h.i18n}:undefined,spatialRelation:r,range:src.range}:{source:"text" as const,locationOnly:true as const,spatialRelation:r,range:src.range};
  return {source:src,argument,site};
 }
-export function spatialFamily(core:Port<Noun,LocalNominal>,bare:Port<Noun,LocalNominal>,nominal:Port<Noun,LocalNominal>,clinical:Port<SiteFacet,LocalNominal>){
+export function spatialFamily(core:Port<Noun,LocalNominal>,bare:Port<Noun,LocalNominal>,nominal:Port<Noun,LocalNominal>,clinical:Port<SiteFacet,LocalNominal>,governedAnatomicalSite:Port<SiteFacet,LocalNominal>){
  const location=boundedPort<Noun&{use:LocationUse},Location>("anatomy.locative-phrase",{origin,compartment:registeredRoute,hint:registeredRoute,anchored:flag,targetCountEligible:flag,spatialOpen:flag,use:usage});
  const source=deriveBinary({id:"anatomy.preposition-selects-landmark",left:op,right:nominal,out:location,
   assign:{targetCountEligible:fromRight("targetCountEligible"),use:fromLeft("use"),hint:fromRight("hint"),origin:fromRight("origin"),compartment:fromRight("compartment"),anchored:fromRight("anchored"),spatialOpen:fromRight("spatialOpen")},selectedInputs:"both",realize:(_f,g,t)=>landmark(g.value,t.value)});
@@ -44,10 +44,11 @@ export function spatialFamily(core:Port<Noun,LocalNominal>,bare:Port<Noun,LocalN
   leftRequires:[openHead,head==="locus"?isOneOf(slot(core,"origin"),"locus","coded-locus"):isOneOf(slot(core,"origin"),"coded")],
   rightRequires:head==="coded"?[openTarget,isOneOf(slot(location,"origin"),"coded","coded-locus")]:[openTarget],
   assign:{targetCountEligible:literal(false),spatialOpen:literal(false),origin:fromLeft("origin"),hint:fromLeft("hint"),compartment:fromLeft("compartment"),anchored:fromLeft("anchored")},selectedInputs:"both",realize:(_f,h,l)=>placed(l.value,h.value)});
- const argument=(use:"interior"|"exterior")=>deriveUnary({id:"anatomy.locative-government/"+use,input:location,out:clinical,
+ const argument=(use:"interior"|"exterior")=>deriveUnary({id:"anatomy.locative-government/"+use,input:location,out:governedAnatomicalSite,
   requires:[is(slot(location,"use"),use)],assign:{targetCountEligible:fromLeft("targetCountEligible"),hint:fromLeft("hint"),compartment:use==="interior"?fromLeft("compartment"):literal(null),anchored:literal(true)},selectedInputs:"left",
   realize:(_f,l)=>{const {target,operator,source}=l.value;return {...target,source,governor:operator.source,argument:{...target.argument,relation:operator.governor}};}});
  return {lexicalPorts:[op],phraseRules:[source,argument("interior"),argument("exterior"),
+  deriveUnary({id:"anatomy.offer-governed-site",input:governedAnatomicalSite,out:clinical,assign:{targetCountEligible:fromLeft("targetCountEligible"),hint:fromLeft("hint"),compartment:fromLeft("compartment"),anchored:fromLeft("anchored")},selectedInputs:"left",realize:(_f,x)=>x.value}),
   deriveUnary({id:"anatomy.standalone-placement",input:location,out:bare,requires:[openTarget,is(slot(location,"use"),"spatial")],assign:{targetCountEligible:literal(false),spatialOpen:literal(false),origin:fromLeft("origin"),hint:literal(null),compartment:literal(null),anchored:literal(true)},selectedInputs:"left",realize:(_f,l)=>placed(l.value)}),
   site("locate-declared-locus","locus"),site("locate-known-anatomy","coded")]};
 }

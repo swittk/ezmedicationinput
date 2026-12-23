@@ -1,3 +1,4 @@
+import {negativeSiteEllipsis} from "./site-ellipsis";
 import {offerInstruction} from "../procedure/certified-sequence";
 import {initialAction} from "../action/initial";
 import type {ClinicalAction} from "../action/terms";
@@ -44,7 +45,7 @@ const scalar=deriveUnary({id:"directive-scope.original-warning",input:originalSi
 export function createDirectiveScopeGrammar(catalog?:ParseOptions):GrammarFamily{
   const {conditionLeadPort,consequentPort,findingPort,conditionRules}=catalog?registeredConditionVocabulary(catalog):stockConditionVocabulary;
   const alt=alternativeLead(catalog);
-  return {lexicalPorts:[conditionLeadPort,consequentPort,findingPort,negativeOperator,alt],phraseRules:[...conditionRules,...signedAction,scalar,...signedList(originalSigned,signedMember),
+  return {lexicalPorts:[conditionLeadPort,consequentPort,findingPort,negativeOperator,alt,...negativeSiteEllipsis.lexicalPorts],phraseRules:[...negativeSiteEllipsis.phraseRules,...conditionRules,...signedAction,scalar,...signedList(originalSigned,signedMember),
     scopeHolder(signedMember,"instruction"),scopeHolder(positiveCareMember,"instruction",careAsInstruction),scopeHolder(measuredMemberPort,"medication"),scopeHolder(timedMeasuredMemberPort,"medication"),
     ...scopeAttachmentRules(consequentPort,alt),offerInstruction(signedMember),publishMember(signedMember)]};
 }

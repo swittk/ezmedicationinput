@@ -23,7 +23,9 @@ const bare=boundedPort<OriginFacet,LocalNominal>("anatomy.noun",originLayout);
 const coreNoun=boundedPort<OriginFacet,LocalNominal>("anatomy.core-noun-phrase",originLayout);
 const nominal=boundedPort<OriginFacet,LocalNominal>("anatomy.noun-phrase",originLayout);
 export const anatomicalPhrase=boundedPort<SiteFacet,LocalNominal>("anatomy.argument",layout);
-const geometry=spatialFamily(coreNoun,bare,nominal,anatomicalPhrase);
+/** An actual locative governor and selected noun, not a bare site code. */
+export const governedAnatomicalSite=boundedPort<SiteFacet,LocalNominal>("anatomy.governed-site",layout);
+const geometry=spatialFamily(coreNoun,bare,nominal,anatomicalPhrase,governedAnatomicalSite);
 const copy=(f:typeof fromLeft)=>({targetCountEligible:f("targetCountEligible"),hint:f("hint"),compartment:f("compartment"),anchored:f("anchored")});
 function determined(s:Source,n:LocalNominal){
  const tail=n.source,range={start:s.range.start,end:tail.range.end};
