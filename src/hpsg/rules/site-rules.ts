@@ -98,6 +98,7 @@ import {
 } from "../rule-context";
 import { HpsgLexicalRule, HpsgSign, type HpsgSynsem, type HpsgSiteFeature, lexicalSign } from "../signature";
 import { actionArgumentSpan, coveringFrames, framesStartingAt, selectedActionValenceAt } from "../procedural-context";
+import { BODY_SITE_SOURCE_LEAD_PREFIXES } from "../../body-site-context-terminology";
 import { productRouteHint } from "./product-route";
 import {
   startsMaximumCountLead,
@@ -1160,6 +1161,11 @@ function collectAnchoredSite(
           : undefined),
       range
     };
+    // A registered nominal lead belongs to the full anatomical constituent,
+    // although the lookup and code refer to its nucleus. A true locative
+    // governor is not part of this nominal. Reuse the article-Site receipt.
+    if (range && displayTokens[0] === phraseTokens[1] && range.end === phraseTokens[phraseTokens.length - 1].sourceEnd &&
+        BODY_SITE_SOURCE_LEAD_PREFIXES.indexOf(lower) !== -1) site.nominalRange = { start: token.sourceStart, end: range.end };
     if (lateral) site.lateralComplement = lateral.code;
     if (context.project && site.locativeGovernor && range &&
         (context.options?.siteCodeResolvers || context.options?.siteCodeSuggestionResolvers))

@@ -17064,7 +17064,7 @@ function visitLocalProcedureSite(context: HpsgClauseContext, starts: LexicalBoun
  * prefix. Certify the original published target, not a lexical prefix
  * that still owes its selected Site or Time. */
 function closedLocalProcedurePrefix(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number,
-  includeTreatmentLocus = false) {
+  includeTreatmentLocus = false, input: "instruction-sign" | "method-sign" = "instruction-sign") {
   let selected: HpsgSign | undefined;
   const remember = (closed: HpsgSign): boolean => {
     if (selected && !equalStructuredValues(selected.synsem, closed.synsem)) return false;
@@ -17073,7 +17073,7 @@ function closedLocalProcedurePrefix(context: HpsgClauseContext, starts: LexicalB
   };
 
   for (const { sign: lexical } of starts[start] ?? []) {
-    if (!lexical || lexical.type !== "instruction-sign" || lexical.span.end >= end ||
+    if (!lexical || lexical.type !== input || lexical.span.end >= end ||
         lexical.synsem.valence.instructionActions?.length !== 1) continue;
     const action = lexical.synsem.valence.instructionActions[0];
     // A signed local Event can close before an independently marked procedure.
@@ -29827,9 +29827,73 @@ function offerConditionalResumption(context: HpsgClauseContext, starts: LexicalB
   if (whole?.span.end === end && whole.consumedTokenIndices.length === end) offer(whole);
 }
 
+/** A Site/Activity can belong to a lexical procedure Method. Keep that
+ * original Method reading (not just the same-source instruction projection)
+ * through coordination or adjacency. Each entire member must independently
+ * close; this additional offer never removes an original mixed reading. */
+function offerIndependentProcedureEvents(context: HpsgClauseContext, starts: LexicalBoundaries,
+  offer: (product: HpsgSign) => void) {
+  const limit = context.limit, leaves: HpsgSign[] = [], owners: AdviceFrame[] = [], marks: (HpsgSign | undefined)[] = [];
+  function begins(at: number) {
+    return starts[at]?.some(({ sign }) => sign?.type === "method-sign" && sign.synsem.head.method?.procedureHead ||
+      sign?.type === "instruction-sign" && sign.synsem.valence.instructionDirectives?.length === 1 &&
+      selectedLexicalActionDefinition(sign.synsem.valence.instructionDirectives[0].frame)?.procedural);
+  }
+  const marker = (at: number) => sole(starts[at], s => s.type === "connector-sign" &&
+    (s.span.end === limit ? terminalDelimiter(s) : !!begins(s.span.end) &&
+      (terminalDelimiter(s) || s.synsem.cont.coordinationMarker?.coordination === "conjunction" ||
+       s.synsem.cont.instructionRelationMarkers?.length === 1 && s.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then)));
+  for (let at = 0; at < limit;) {
+    if (!begins(at)) return;
+    // The outer head is the originating Method when available. A later
+    // selected care is its own instruction, not a competing medication Method.
+    const prefix = (!leaves.length ? closedLocalProcedurePrefix(context, starts, at, limit, false, "method-sign") : undefined) ??
+      closedLocalProcedurePrefix(context, starts, at, limit);
+    const owner = prefix?.synsem.valence.instructionActions?.[0];
+    if (!prefix || !owner || prefix.synsem.head.method && !prefix.synsem.head.method.procedureHead ||
+        prefix.synsem.valence.site?.actionOwner !== owner || prefix.synsem.head.dose) return;
+    let local: HpsgSign | undefined, conflict = false;
+    visitLocalProcedureActivity(context, starts, prefix, stop => stop === limit || !!marker(stop) || !!begins(stop), term => {
+      const frame = term.synsem.valence.instructionActions?.[0];
+      if (!frame || !selectedActionDescendsFrom(frame, owner) ||
+          !closedIndependentProcedure(term, context) || term.synsem.valence.site?.actionOwner !== frame ||
+          term.synsem.head.dose || term.consumedTokenIndices.length !== term.span.end - at) return;
+      if (local && !equalSynsemMeaning(local.synsem, term.synsem)) conflict = true;
+      else local = term;
+    });
+    if (!local || conflict) return;
+    const frame = local.synsem.valence.instructionActions![0], edge = marker(local.span.end);
+    at = edge?.span.end ?? local.span.end;
+    if (at === limit && edge) {
+      const closed = registeredNativeDaughter(UNIFY_ADJACENT, context, local, edge);
+      if (!closed) return;
+      local = closed;
+    }
+    owners.push(frame); leaves.push(local);
+    if (at !== limit) marks.push(edge);
+  }
+  if (leaves.length < 2) return;
+  // This is head-driven rather than an associative sum: each right daughter
+  // is an instruction; the partial sequence carries the single selected head.
+  let result: HpsgSign | undefined = leaves[0];
+  for (let i = 1; i < leaves.length && result; i++) {
+    const mark = marks[i - 1], right = leaves[i];
+    result = mark ? joinMarkedProcedure(context, result, mark, right)
+      : registeredNativeDaughter(UNIFY_ADJACENT, context, result, right);
+  }
+  const frames = result?.synsem.valence.instructionActions;
+  if (!result || result.span.start || result.span.end !== limit || result.consumedTokenIndices.length !== limit ||
+      result.synsem.head.dose || frames?.length !== owners.length || !selectedDirectiveClosure(result).closed) return;
+  const selected = selectedActionOccurrences(frames);
+  for (let i = 0; i < frames.length; i++) if (selected.current(owners[i]) !== frames[i] ||
+      !equalStructuredValues(frames[i].args, owners[i].args)) return;
+  offer(result);
+}
+
 function offerClosedProcedureSequence(context: HpsgClauseContext, starts: LexicalBoundaries,
   offer: (sign: HpsgSign) => void, predicate?: HpsgSign, limit = context.limit) {
   if (!predicate && limit === context.limit) {
+    offerIndependentProcedureEvents(context, starts, offer);
     offerConditionalResumption(context, starts, offer);
     offerIndependentDirectiveWithOpaqueTail(context, starts, offer);
     offerOriginalPreparationOpaqueTail(context, starts, offer);

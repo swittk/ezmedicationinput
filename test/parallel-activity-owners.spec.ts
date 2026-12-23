@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { expectNoMedicineSupply } from "./helpers/registered-source-meaning";
 import {
   calculateTotalUnits, formatCanonicalCourse, getInstructionActionLocaleAdapter, importCanonicalCourse,
   nextDueDosesDetailed, parseSig,
@@ -145,5 +146,43 @@ it.each([
     expect(members.map(m => m.schedule?.recurrence?.courseLength?.value)).toEqual(expected);
     expect(members.every(m => m.choice?.groupId && m.choice.groupId === members[0].choice?.groupId)).toBe(true);
     expect(new Set(members.map(m => m.choice?.branchId)).size).toBe(expected.length);
+  }
+});
+
+it.each([", ", " ", " then "])("keeps each completed Site and Activity with its own head through %j", separator => {
+  const authored = ["Wash the hands after use", "rinse the mouth before use", "wipe the face after use"];
+  const p = parseSig(authored.join(separator) + ".", { locale: "en" });
+  expect(p.meta.leftoverText).toBeFalsy();
+  const q = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 3 };
+  for (const original of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir)]) {
+    const input = structuredClone(original);
+    const frames = importCanonicalCourse(input).stages.flatMap(s => s.administrations)
+      .flatMap(m => m.syntax?.instructionGraph?.actions ?? []);
+    expect(frames.map(f => [f.predicate.lemma, f.args.find(a => a.role === "site")?.text,
+      f.args.find(a => a.role === "activity")?.relation])).toEqual([
+      ["wash", "the hands", "after"], ["rinse", "the mouth", "before"], ["wipe", "the face", "after"]
+    ]);
+    expect(nextDueDosesDetailed(input, q)).toEqual([]);
+    // In the unchanged supply engine, advice-only responses may be
+    // explicitly zero or a non-executable diagnostic, never a drug dose.
+    expectNoMedicineSupply(input);
+  }
+});
+
+it("keeps independently selected anatomy and Event polarity through its own bilingual labels", () => {
+  const p = parseSig("Wash the hands after use then wash the face before use then wash the hands after use.");
+  for (const locale of ["en", "th"] as const) {
+    const label = formatCanonicalCourse(p.meta.canonical.course!, "long", { locale, realizationMode: "normalized" });
+    const reread = parseSig(label, { locale });
+    expect(reread.meta.leftoverText).toBeFalsy();
+    for (const input of [reread.meta.canonical.course!, reread.fhir, reread.fhirNext, toFhirR5Dosages(reread.fhir, reread.course)]) {
+      const rows = importCanonicalCourse(structuredClone(input)).stages.flatMap(stage => stage.administrations);
+      const frames = rows.flatMap(row => row.syntax?.instructionGraph?.actions ?? []);
+      expect(frames.map(f => [f.predicate.lemma, f.polarity, f.args.find(a => a.role === "site")?.coding?.code,
+        f.args.find(a => a.role === "activity")?.relation])).toEqual([
+        ["wash", undefined, "85562004", "after"], ["wash", undefined, "89545001", "before"], ["wash", undefined, "85562004", "after"]
+      ]);
+      expect(rows.some(row => row.amounts?.length)).toBe(false);
+    }
   }
 });
