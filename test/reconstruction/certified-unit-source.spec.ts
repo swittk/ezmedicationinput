@@ -13,7 +13,7 @@ import {parseSig,calculateTotalUnits} from "../../src";
 const q={orderedAt:"2027-01-04T00:00:00Z",from:"2027-01-04T00:00:00Z",durationValue:2,durationUnit:"d" as const,timeZone:"UTC"};
 it("stored original positions and unit receipts have independently bounded recognition/intake and recover actual multiword/source semantics",()=>{
  const report=requireLexicalWork({lexicalPorts:[...unitGrammar.lexicalPorts,...certifiedMealVectorGrammar.lexicalPorts]});
- expect(report.ports.map(p=>p.work?.basis).sort()).toEqual(["indexed-original-endpoints","indexed-original-endpoints","token-record"]);
+ expect(report.ports.map(p=>p.work?.basis).sort()).toEqual(["indexed-original-endpoints","indexed-original-endpoints","indexed-token-run","token-record"]);
  const units={"แคปพิเศษ":"cap","แคปพิเศษมาก":"tab","ช้อนยาพิเศษ":"tsp"};
  const opts={unitMap:units,enableMealDashSyntax:true} as const;
  for(const [s,unit] of [["1-0-1 of a tablet","tab"],["1-0-1 แคปพิเศษ","cap"],["1-0-1 แคปพิเศษมาก","tab"],["1-0-1 of whole drops","drop"],["1-0-1 mg/kg","mg/kg"]] as const){

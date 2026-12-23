@@ -1,3 +1,4 @@
+import {clinicalQuantityDimension} from "../utils/units";
 import {annotatePositionalQuantities} from "./positional-quantity";
 import { STARTS_DECIMAL, ALL_DECIMAL, DECIMAL_RANGE } from "../unicode-patterns";
 import type { ParseOptions } from "../types";
@@ -1595,14 +1596,23 @@ export function lexInput(input: string, options?: ParseOptions): LexToken[] {
 
   const tokens=completeNumericLexemes(applyLocaleLexicon(output,input,locale,options),input,options,hasCompactRange);
   const unitContext={tokens,options};
-  let run=-1;
-  for(let i=0;i<=tokens.length;i++){
-    const t=tokens[i],determiner=t&&DOSE_UNIT_CONNECTORS.has(normalizeTokenLower(t));
-    if(determiner){if(run<0)run=i;}
-    else if(run>=0){tokens[run].doseUnitIntroducer={start:tokens[run].sourceStart,end:tokens[i-1].sourceEnd};run=-1;}
-    if(!t)break;
+  for(let i=0;i<tokens.length;i++){
+    const t=tokens[i];
+    if(t.kind===LexKind.NumberRange){
+      if(t.low!==undefined&&t.high!==undefined&&Number.isFinite(t.low)&&Number.isFinite(t.high)&&t.low<=t.high)
+        t.originalNumber={precision:"range",numberKind:"other",range:{low:t.low,high:t.high}};
+    }else{
+      const n=doseNumberValue(t)??DOSE_FRACTION_WORDS.get(normalizeTokenLower(t));
+      if(n!==undefined&&Number.isFinite(n))
+        t.originalNumber={precision:"point",numberKind:n>0&&Number.isInteger(n)?"whole":n>0&&n<1?"fraction":"other",value:n};
+    }
     const u=directDoseUnitAt(unitContext,i);
-    if(u)t.originalDoseUnit={unit:u.unit,start:t.sourceStart,end:tokens[u.end-1].sourceEnd};
+    if(u){
+      const unit=u.unit,dimension=clinicalQuantityDimension(unit),start=t.sourceStart;
+      t.originalDoseUnit={unit,dimension,start,end:tokens[u.end-1].sourceEnd};
+      if(dottedDoseUnitAt(tokens,u.end-1)===unit)
+        t.dottedDoseUnit={unit,dimension,start,end:tokens[u.end].sourceEnd};
+    }
   }
   return annotatePositionalQuantities(tokens,input,inputOptions);
 }

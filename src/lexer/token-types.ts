@@ -23,11 +23,16 @@ export interface SurfaceToken {
   end: number;
 }
 
+export interface OriginalDoseUnit {readonly unit:string;readonly dimension:ReturnType<typeof import("../utils/units").clinicalQuantityDimension>;readonly start:number;readonly end:number}
+/** One native numeric occurrence, never its following Unit, amount or owner. */
+export type OriginalNumber = {readonly precision:"point";readonly numberKind:"whole"|"fraction"|"other";readonly value:number} |
+  {readonly precision:"range";readonly numberKind:"other";readonly range:{readonly low:number;readonly high:number}};
+
 export interface LexToken {
   /** Original positive numeric positions; no Event or frequency supplied at this lexical boundary. */
-  /** Maximal contiguous original Dose determiner/partitive vocabulary, no unit/quantity itself. */
-  doseUnitIntroducer?:{readonly start:number;readonly end:number};
-  originalDoseUnit?: {readonly unit:string;readonly start:number;readonly end:number};
+  originalDoseUnit?: OriginalDoseUnit;
+  dottedDoseUnit?: OriginalDoseUnit;
+  originalNumber?: OriginalNumber;
   positionalQuantity?: import("./positional-quantity").PositionalQuantity;
   original: string;
   lower: string;

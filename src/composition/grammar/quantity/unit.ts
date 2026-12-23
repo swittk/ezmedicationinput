@@ -1,18 +1,29 @@
-import {boundedPort,declaredLexical,deriveBinary,deriveUnary,lexRead} from "../../bounded";
-import {locatedTokenRecord} from "../../vocabulary";
+import {boundedPort,declaredLexical,deriveBinary,deriveUnary,fromLeft,fromRight,lexRead,oneOf} from "../../bounded";
+import {locatedTokenRecord,tokenRunSuffix} from "../../vocabulary";
 import type {GrammarFamily} from "../../family";
 import type {Token} from "../../../parser-state";
 import type {TextRange} from "../../../types";
-interface Unit {readonly unit:string;readonly range:TextRange}
+import type {OriginalDoseUnit} from "../../../lexer/token-types";
+import type {Source} from "../action/terms";
+import {DOSE_UNIT_CONNECTORS} from "../../../hpsg/lexical-classes";
+type UnitFacet=Pick<OriginalDoseUnit,"dimension">;
+export interface Unit {readonly unit:string;readonly range:TextRange;readonly last:Token}
 const coords={first:"sourceStart",last:"sourceEnd"};
-const nouns=locatedTokenRecord<Token,NonNullable<Token["originalDoseUnit"]>>("start",["originalDoseUnit"],["start"],["end"],coords);
-const introducers=locatedTokenRecord<Token,TextRange>("start",["doseUnitIntroducer"],["start"],["end"],coords);
-export const bareDoseUnit=boundedPort<Record<never,never>,Unit>("quantity.original-dose-unit",{},declaredLexical(nouns,{},
- {realize:({match})=>({unit:match.row.unit,range:{start:match.row.start,end:match.row.end}})}));
-const determiner=boundedPort<Record<never,never>,TextRange>("quantity.unit-determiner",{},declaredLexical(introducers,{},lexRead("row")));
-export const doseUnitTerm=boundedPort<Record<never,never>,Unit>("quantity.selected-dose-unit",{});
-export const unitGrammar:GrammarFamily={lexicalPorts:[bareDoseUnit,determiner],phraseRules:[
- deriveUnary({id:"unit.bare",input:bareDoseUnit,out:doseUnitTerm,assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
- deriveBinary({id:"unit.introduced",left:determiner,right:bareDoseUnit,out:doseUnitTerm,assign:{},selectedInputs:"both",
-  realize:(_f,d,n)=>({unit:n.value.unit,range:{start:d.value.start,end:n.value.range.end}})})
+const unitLayout={dimension:oneOf("mass","volume","biologic-activity","administration-unit")};
+function lexicalUnit(id:string,path:string){
+ const table=locatedTokenRecord<Token,OriginalDoseUnit>("start",[path],["start"],["end"],coords);
+ return boundedPort<UnitFacet,Unit>(id,unitLayout,declaredLexical(table,{dimension:lexRead("row","dimension")},
+  {realize:({match})=>({unit:match.row.unit,range:{start:match.row.start,end:match.row.end},last:match.last})}));
+}
+export const bareDoseUnit=lexicalUnit("quantity.original-dose-unit","originalDoseUnit");
+const dottedUnit=lexicalUnit("quantity.dotted-dose-unit","dottedDoseUnit");
+const introducers=tokenRunSuffix<Token>(DOSE_UNIT_CONNECTORS,["grammarText"]);
+const determiner=boundedPort<Record<never,never>,Source>("quantity.unit-determiner",{},declaredLexical(introducers,{},lexRead("source"),{source:"occurrence"}));
+export const doseUnitTerm=boundedPort<UnitFacet,Unit>("quantity.selected-dose-unit",unitLayout);
+const unitNoun=boundedPort<UnitFacet,Unit>("quantity.unit-noun",unitLayout);
+export const unitGrammar:GrammarFamily={lexicalPorts:[bareDoseUnit,dottedUnit,determiner],phraseRules:[
+ ...[bareDoseUnit,dottedUnit].map(input=>deriveUnary({id:"unit.spelling/"+input.id,input,out:unitNoun,assign:{dimension:fromLeft("dimension")},selectedInputs:"left",realize:(_f,n)=>n.value})),
+ deriveUnary({id:"unit.bare",input:unitNoun,out:doseUnitTerm,assign:{dimension:fromLeft("dimension")},selectedInputs:"left",realize:(_f,n)=>n.value}),
+ deriveBinary({id:"unit.introduced",left:determiner,right:unitNoun,out:doseUnitTerm,assign:{dimension:fromRight("dimension")},selectedInputs:"both",
+  realize:(_f,d,n)=>({...n.value,range:{start:d.value.range.start,end:n.value.range.end}})})
 ]};

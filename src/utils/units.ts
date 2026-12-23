@@ -41,6 +41,12 @@ export function getUnitCategory(unit?: string): "mass" | "volume" | "other" {
     return "other";
 }
 
+/** Physical dimension of the originally selected quantity unit (not a dose or role). */
+export function clinicalQuantityDimension(unit:string) {
+    const c=getUnitCategory(unit);
+    return c!=="other" ? c : unit==="[iU]"||unit==="U" ? "biologic-activity" as const : "administration-unit" as const;
+}
+
 /** Conversion groups retain the patient-weight denominator as a separate dimension. */
 export function getUnitComparisonCategory(unit?: string): ReturnType<typeof getUnitCategory> | "mass-per-weight" | "volume-per-weight" {
     const category = getUnitCategory(unit);
