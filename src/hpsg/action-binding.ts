@@ -20,7 +20,7 @@ import { hasRegisteredReferenceWording } from "../advice-locale-adapter";
 import { getMedicationInstructionConcept, isReciprocalManner, repeatObject, isElapsedRepeatReference, isMedicationDosageFormConcept } from "../instruction-concept-terminology";
 import { composedAdviceCodingDefinition, composedCodedAdviceActions, hasAdviceArgumentFacts,
   isStockAdditionalInstructionWording, registeredMedicationMaterialReference } from "../advice";
-import { AdviceArgumentRole, AdviceForce, AdviceModality, AdvicePolarity, AdviceRelation, EventTiming } from "../types";
+import { AdviceArgumentRole, AdviceForce, AdviceModality, AdvicePolarity, AdviceRelation, EventTiming, RouteCode } from "../types";
 import { relationHasGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";
 import { ACTION_DIRECTIVE_PREFIXES, coordinationConnectorKind, CLOCK_LEAD_TOKENS, CONNECTORS, EVERY_INTERVAL_TOKENS_DATA, normalizeTokenLower, isInstructionQuantityNominalConnector } from "./lexical-classes";
 import { hasRecurringSchedule } from "./schedule-recurrence";
@@ -2318,11 +2318,21 @@ export function selectedSpatialApplication(site: HpsgSynsem["valence"]["site"], 
     arg.text.slice(offset, range.end - nominal.start) === inner.sourceText;
 }
 
+/** Deliberately uncoded registered anatomy has the same topical Site
+ * port as its coded sibling. A speculative raw-text look-up does not. */
+export function declaredApplicationSite(site: HpsgSiteFeature, siteMap?: ParseOptions["siteCodeMap"]): boolean {
+  if (site.treatmentLocus || site.coding?.code) return true;
+  const lookup = site.lookupRequest;
+  if (!lookup?.canonical || lookup.isProbe || site.routeHint !== RouteCode["Topical route"]) return false;
+  const registered = resolveBodySiteAnatomyDefinition(lookup.canonical, siteMap);
+  return !!registered && !registered.coding?.code && registered.routeHint === site.routeHint;
+}
+
 /** An adjacent, complete anatomical daughter can finish an already
  * positioned application. It contributes the actual Site, not a new dose
  * or an argument of the selected Time. */
 export function selectPostposedApplicationSite(left: HpsgConditionInput, right: HpsgConditionInput,
-  value: HpsgSynsem, sourceText: HpsgUnificationContext["sourceText"]): HpsgSynsem {
+  value: HpsgSynsem, sourceText: HpsgUnificationContext["sourceText"], siteMap?: ParseOptions["siteCodeMap"]): HpsgSynsem {
   const method = left.synsem.head.method, original = left.synsem.valence.instructionActions?.[0];
   const schedule = left.synsem.head.schedule, site = right.synsem.valence.site;
   const selected = value.valence.site, owner = value.valence.instructionActions?.[0];
@@ -2336,7 +2346,7 @@ export function selectPostposedApplicationSite(left: HpsgConditionInput, right: 
       original.force !== AdviceForce.Sequence || !selectedActionOwnsMethod(original, method) ||
       !selectedActionDescendsFrom(owner, original) || selected.actionOwner ||
       right.synsem.head.dose || right.synsem.head.method || right.synsem.head.schedule ||
-      !site?.range || !site.locativeGovernor && !site.treatmentLocus || !site.coding?.code && !site.treatmentLocus ||
+      !site?.range || !site.locativeGovernor && !site.treatmentLocus || !declaredApplicationSite(site, siteMap) ||
       site.destination || site.locationOnly || site.coordination || site.spatialRelation || site.restrictions?.length ||
       site.actionOwner || site.administrationOwner || site.lookupRequest?.isProbe ||
       !(original.args.every(argument => argument.role === AdviceArgumentRole.Amount || argument.role === AdviceArgumentRole.Time))) return value;

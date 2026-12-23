@@ -13894,7 +13894,7 @@ export function finalizeCombinedSynsem(
       synsem.valence.temporal?.clocks?.length)
     synsem = completePreparedMaterialClock(left, right, synsem, context.sourceText);
   if (operation === "unify" && right.type === "site-sign")
-    synsem = selectPostposedApplicationSite(left, right, synsem, context.sourceText);
+    synsem = selectPostposedApplicationSite(left, right, synsem, context.sourceText, context.options?.siteCodeMap);
   if (synsem.head.dose?.actionBinding?.administration && synsem.valence.site &&
       (synsem.valence.prn || synsem.valence.temporal?.clocks?.length))
     synsem = selectPreparedApplicationSite(synsem, context.sourceTokens);

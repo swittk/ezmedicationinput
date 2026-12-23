@@ -1671,7 +1671,7 @@ export function selectedPreparedMethod(starts: Inventory, at: number) {
 /** Both a conditional Event choice and a sequence of measured procedures
  * must select one signed transfer. Keep the actual endpoints and marker
  * together so an alternative cannot substitute an equal Amount. */
-function preparedTransfer(context: HpsgClauseContext, starts: Inventory, leading: number,
+export function preparedTransfer(context: HpsgClauseContext, starts: Inventory, leading: number,
   adjacent?: HpsgPhraseRule<HpsgClauseContext>, preparation = selectedPreparation(starts, leading)) {
   const dose = preparation?.synsem.head.dose, binding = dose?.actionBinding;
   if (!preparation || !dose?.unit || !binding) return;

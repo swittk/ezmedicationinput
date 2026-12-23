@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import {
-  calculateTotalUnits, FhirPeriodUnit, importCanonicalCourse, nextDueDosesDetailed, parseSig, toFhirR5Dosages
+  calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDosesDetailed, parseSig, toFhirR5Dosages
 } from "../src";
 
 it("requires a choice between two timed treatment sites sharing a prepared amount", () => {
@@ -225,6 +225,47 @@ it.each([
       const due = nextDueDosesDetailed(dosage, selected).filter(event => event.time < "2027-01-11");
       expect(due.map(event => event.time.slice(11, 16))).toEqual(Array(days).fill(times[i]));
       expect(calculateTotalUnits({ ...selected, dosage }).totalUnits).toBe(days * dose);
+    }
+  }
+});
+
+it("retains each prepared recipient's own amount and calendar through either normalized label", () => {
+  const from = "2027-01-04T00:00:00Z";
+  const week = { from, orderedAt: from, timeZone: "UTC", durationValue: 7, durationUnit: FhirPeriodUnit.Day, limit: 8 };
+  for (const [source, expected] of [
+    ["Pour 3 mL into a cup; apply to the wound at 08:00 or to the rash at 19:00 on Friday.",
+      [["wound", 3, 7, "2027-01-04T08:00"], ["rash", 3, 1, "2027-01-08T19:00"]]],
+    ["Pour 3 mL into a cup, then apply to the wound at 08:00 or apply 2 mL to the rash at 19:00.",
+      [["wound", 3, 7, "2027-01-04T08:00"], ["rash", 2, 7, "2027-01-04T19:00"]]]
+  ] as const) {
+    const original = parseSig(source);
+    const views = (p: ReturnType<typeof parseSig>) =>
+      [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)];
+    const labels = new Set<string>([source]);
+    for (const value of views(original)) for (const locale of ["en", "th"] as const)
+      labels.add(formatSig(value, "long", { locale, realizationMode: "normalized" }));
+    for (const label of labels) {
+      const result = parseSig(label);
+      expect(result.meta.leftoverText).toBeFalsy();
+      for (const value of views(result)) {
+        const dosage = JSON.parse(JSON.stringify(value));
+        expect(() => calculateTotalUnits({ ...week, dosage })).toThrowError(
+          expect.objectContaining({ code: "alternative-choice-required" }));
+        const choices = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+        for (const [site, amount, visits, first] of expected) {
+          const choice = choices.find(row => row.target?.text === site)?.choice;
+          expect(choice).toBeDefined();
+          const selected = { ...week, alternativeChoices: { [choice!.groupId]: choice!.branchId } };
+          const due = nextDueDosesDetailed(dosage, selected).filter(x => x.time < "2027-01-11");
+          expect(due).toHaveLength(visits);
+          expect(due[0].time.slice(0, 16)).toBe(first);
+          for (const visit of due) {
+            expect(visit.administration.target?.text).toBe(site);
+            expect(visit.administration.amounts?.[0].quantity).toMatchObject({ value: amount, unit: "mL" });
+          }
+          expect(calculateTotalUnits({ ...selected, dosage })).toMatchObject({ totalUnits: visits * amount, unit: "mL" });
+        }
+      }
     }
   }
 });
