@@ -1,3 +1,4 @@
+import {reviewOnlyLimits} from "./unresolved-limit";
 import {courseSpan,type DurationFacet,ordinaryCourseSpan} from "./treatment-cycle";
 import {boundedPort,deriveUnary,deriveBinary,oneOf,literal,fromLeft,fromRight,slot,lexRead,lexicalVocabulary,tokenText} from "../../bounded";
 import {is,isOneOf,type Port} from "../../kernel";
@@ -17,9 +18,11 @@ import {originalTimeWord} from "./word-ports";
 import {THAI_PHRASES} from "../../../lexer/locales/th-lexical-tables";
 
 type Mode="for"|"total"|"upper";
-type Sort="visits"|"amount";
+export type BoundSort="visits"|"amount";
+type Sort=BoundSort;
 type Precision={readonly precision:"point"|"range"};
-interface Quantity {readonly n:number;readonly unit:string;readonly high?:number;readonly source:Source}
+export interface BoundQuantity {readonly n:number;readonly unit:string;readonly high?:number;readonly source:Source}
+type Quantity=BoundQuantity;
 interface Header {readonly mode:Mode;readonly words:readonly string[]}
 const modes=oneOf("for","total","upper"),sorts=oneOf("visits","amount");
 const words:Header[]=[];
@@ -50,8 +53,10 @@ const perWord=originalTimeWord<Record<never,never>,{n:number;unit:FhirPeriodUnit
  lexicalVocabulary([...compactPeriods.values()],r=>[r.word],tokenText<Token>("canonical","lower")),{},({n,unit},source)=>({n,unit,source})).port;
 export const courseBoundOperator=boundedPort<{mode:Mode},Source>("bound.operator",{mode:modes});
 const header=courseBoundOperator;
-const q=boundedPort<{sort:Sort},Quantity>("bound.selected-quantity",{sort:sorts});
-const bound=boundedPort<{mode:Mode;sort:Sort},{mode:Mode;sort:Sort;governor:Source;q:Quantity}>("bound.quantified",{mode:modes,sort:sorts});
+const range=oneOf("point","range");
+const q=boundedPort<{sort:Sort;precision:"point"|"range"},Quantity>("bound.selected-quantity",{sort:sorts,precision:range});
+export type SelectedBound={mode:Mode;sort:Sort;governor:Source;q:Quantity};
+const bound=boundedPort<{mode:Mode;sort:Sort;precision:"point"|"range"},SelectedBound>("bound.quantified",{mode:modes,sort:sorts,precision:range});
 const denominator=boundedPort<Record<never,never>,{n:number;unit:FhirPeriodUnit;source:Source}>("bound.per-period",{});
 function through(a:Source,b:Source):Source{const range={start:a.range.start,end:b.range.end};
  return {...a,last:b.last,range,text:a.input.slice(range.start,range.end)};}
@@ -76,11 +81,11 @@ export function courseBoundFamily(out:Port<{readonly kind:TimingAtom},TimeValue>
    rightRequires:[is(slot(headSource,"mode"),"upper")],assign:{mode:literal("upper")},selectedInputs:"both",realize:(_f,l,r)=>through(l.value,r.value)}),
   deriveBinary({id:"bound.punctuated-upper",left:punctuationPort,right:headSource,out:header,leftRequires:[isOneOf(slot(punctuationPort,"kind"),"comma","semicolon")],
    rightRequires:[is(slot(headSource,"mode"),"upper")],assign:{mode:literal("upper")},selectedInputs:"right",realize:(_f,_l,r)=>r.value}),
-  deriveBinary({id:"bound.cardinal-occurrences",left:number,right:nounSource,out:q,leftRequires:[is(slot(number,"precision"),"point"),is(slot(number,"integer"),true)],
-   assign:{sort:literal("visits")},selectedInputs:"both",realize:(_f,n,c)=>({n:n.value.n,unit:"1",source:through(n.value.source,c.value)})}),
-  deriveUnary({id:"bound.medicine-quantity",input:bareMeasure,out:q,requires:[is(slot(bareMeasure,"precision"),"point"),is(slot(bareMeasure,"visitClassifier"),false),is(slot(bareMeasure,"positive"),true)],
-   assign:{sort:literal("amount")},selectedInputs:"left",realize:(_f,v)=>({n:v.value.dose!.value!,unit:v.value.dose!.unit!,source:v.value.source})}),
-  deriveBinary({id:"bound.operator-selects-quantity",left:header,right:q,out:bound,assign:{mode:fromLeft("mode"),sort:fromRight("sort")},
+  deriveBinary({id:"bound.cardinal-occurrences",left:number,right:nounSource,out:q,leftRequires:[is(slot(number,"integer"),true)],
+   assign:{sort:literal("visits"),precision:fromLeft("precision")},selectedInputs:"both",realize:(_f,n,c)=>({n:n.value.n,high:n.value.high,unit:"1",source:through(n.value.source,c.value)})}),
+  deriveUnary({id:"bound.medicine-quantity",input:bareMeasure,out:q,requires:[is(slot(bareMeasure,"visitClassifier"),false),is(slot(bareMeasure,"positive"),true)],
+   assign:{sort:literal("amount"),precision:fromLeft("precision")},selectedInputs:"left",realize:(_f,v)=>({n:v.value.dose!.value??v.value.dose!.range!.low!,high:v.value.dose!.range?.high,unit:v.value.dose!.unit!,source:v.value.source})}),
+  deriveBinary({id:"bound.operator-selects-quantity",left:header,right:q,out:bound,assign:{mode:fromLeft("mode"),sort:fromRight("sort"),precision:fromRight("precision")},
    selectedInputs:"both",realize:(f,h,n)=>({mode:f.mode,sort:f.sort,governor:h.value,q:n.value})}),
   deriveBinary({id:"bound.course-span",left:header,right:duration,out:courseSpan,leftRequires:[is(slot(header,"mode"),"for")],
    assign:{precision:fromRight("precision"),fixedCivil:fromRight("fixedCivil"),integral:fromRight("integral")},selectedInputs:"both",realize:(_f,h,t)=>{
@@ -88,7 +93,7 @@ export function courseBoundFamily(out:Port<{readonly kind:TimingAtom},TimeValue>
     return {...receipt(h.value,n,{duration:n.n,durationMax:n.high,durationUnit:m.unit},{role:R.Duration,relation:AdviceRelation.For,
      quantity:n.high===undefined?{value:n.n,unit:n.unit}:{range:{low:n.n,high:n.high},unit:n.unit}}),lexicalSource:through(h.value,m.source)};}}),
   ordinaryCourseSpan(out),
-  deriveUnary({id:"bound.whole-course-count",input:bound,out,requires:[is(slot(bound,"sort"),"visits")],assign:{kind:literal("count")},selectedInputs:"left",
+  deriveUnary({id:"bound.whole-course-count",input:bound,out,requires:[is(slot(bound,"sort"),"visits"),is(slot(bound,"precision"),"point")],assign:{kind:literal("count")},selectedInputs:"left",
    realize:(_f,v)=>{const {governor:h,q:n}=v.value,upper=v.value.mode==="upper";return receipt(h,n,upper?{countMax:n.n}:{count:n.n},
     {quantity:{value:n.n,unit:"1",...(upper?{comparator:"<=" as const}:{})}});}}),
   deriveUnary({id:"bound.per-word",input:perWord,out:denominator,assign:{},selectedInputs:"left",realize:(_f,v)=>v.value}),
@@ -96,7 +101,8 @@ export function courseBoundFamily(out:Port<{readonly kind:TimingAtom},TimeValue>
    realize:(_f,m,u)=>({n:1,unit:u.value.unit,source:through(m.value,u.value.source)})}),
   deriveBinary({id:"bound.per-measure",left:perSource,right:duration,out:denominator,rightRequires:[is(slot(duration,"precision"),"point")],assign:{},selectedInputs:"both",
    realize:(_f,m,t)=>{const v=t.value.magnitude!;return {n:v.value,unit:v.unit,source:through(m.value,v.source)};}}),
-  deriveBinary({id:"bound.maximum-per-period",left:bound,right:denominator,out,leftRequires:[is(slot(bound,"mode"),"upper"),isOneOf(slot(bound,"sort"),"amount","visits")],
+  ...reviewOnlyLimits(bound,denominator),
+  deriveBinary({id:"bound.maximum-per-period",left:bound,right:denominator,out,leftRequires:[is(slot(bound,"mode"),"upper"),is(slot(bound,"precision"),"point"),isOneOf(slot(bound,"sort"),"amount","visits")],
    assign:{kind:literal("limit")},selectedInputs:"both",realize:(_f,b,p)=>{const {q:n,governor:h}=b.value,period=p.value.n,periodUnit=p.value.unit;
     const s=b.value.sort==="visits"?{occurrenceCap:{max:n.n,period,periodUnit}}:{maxDosePerPeriod:[{amount:n.n,unit:n.unit,period,periodUnit}]};
     return receipt(h,n,s,{quantity:{value:n.n,unit:n.unit,comparator:"<="}},p.value.source);}})
