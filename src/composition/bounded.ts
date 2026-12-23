@@ -161,7 +161,24 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
    if(plan)for(const [name,v] of want){const a=plan[name];if(!a)continue;
      if("literal" in a){if(a.literal!==v)return null;}
      else if("from" in a){const f=filters[a.from];if(!valid(operands[a.from],a.name,v)||f.has(a.name)&&f.get(a.name)!==v)return null;f.set(a.name,v);}
-   }return operands.map((p,i)=>[p,filters[i]]);
+   }
+   // True equality can refine a remote daughter even when the result only
+   // forwards one side. A variable-span sibling must not poison a conditioned
+   // numerical range if the original join requires *both* endpoints unitless.
+   const pair=(i:number,x:Field<Any>,j:number,y:Field<Any>):number=>{
+     const a=slotNames.get(x),b=slotNames.get(y);if(!a||!b||x.port!==operands[i]||y.port!==operands[j])return 0;
+     const av=filters[i].get(a),bv=filters[j].get(b);
+     if(av!==undefined&&bv!==undefined)return av===bv?0:-1;
+     if(av!==undefined){if(!valid(operands[j],b,av))return 0;filters[j].set(b,av);return 1;}
+     if(bv!==undefined){if(!valid(operands[i],a,bv))return 0;filters[i].set(a,bv);return 1;}
+     return 0;
+   };
+   for(let change=1;change;){change=0;
+     if(r.kind==="binary")for(const x of r.unify??[]){const n=pair(0,x.left,1,x.right);if(n<0)return null;change+=n;}
+     const reqs=r.kind==="binary"?[r.leftRequires,r.rightRequires]:[r.requires];
+     for(let i=0;i<reqs.length;i++)for(const x of reqs[i]??[])if(x.kind==="same"){const n=pair(i,x.field,i,x.other);if(n<0)return null;change+=n;}
+   }
+   return operands.map((p,i)=>[p,filters[i]]);
  }
  // A disjoint union expression over k Boolean slots contains at most k
  // nonempty leaves. Other routes out of the same port may not reset its
