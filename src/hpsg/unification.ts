@@ -9022,14 +9022,18 @@ export function unifySynsem(
     left.valence.instructionDirectives?.some(d => d.frame.polarity === AdvicePolarity.Negate &&
       d.head.start === leftRoute.sourceRange!.start && d.head.end === leftRoute.sourceRange!.end &&
       d.frame.span.end <= rightRoute.sourceRange!.start && selectedActionOwnsMethod(d.frame, leftMethod));
-  // The oral route a verb such as Take supplies is only its default. It yields
-  // to the route stated by the selected Site; an authored route does not.
-  const yieldsToSite = (verb: HpsgRouteFeature | undefined, other: HpsgRouteFeature | undefined,
-    site: HpsgSiteFeature | undefined) => verb?.code === RouteCode["Oral route"] && !verb.sourceRanges && !!other &&
-    other.code === site?.routeHint && !!method?.sourceRange &&
-    verb.sourceRange?.start === method.sourceRange.start && verb.sourceRange.end === method.sourceRange.end;
-  let route = yieldsToSite(leftRoute, rightRoute, rightRouteSite) ? rightRoute
-    : yieldsToSite(rightRoute, leftRoute, leftRouteSite) ? leftRoute
+  // An oral hint carried only by the verb yields to a selected Site
+  // or a separately authored Route. Retain matching lexical sources.
+  const yieldsToRoute = (verb: HpsgRouteFeature | undefined, other: HpsgRouteFeature | undefined,
+    site: HpsgSiteFeature | undefined, otherMethod: HpsgMethodFeature | undefined) =>
+    verb?.code === RouteCode["Oral route"] && !verb.sourceRanges && !!other && !!method?.sourceRange &&
+    verb.sourceRange?.start === method.sourceRange.start && verb.sourceRange.end === method.sourceRange.end &&
+    (other.code === site?.routeHint ||
+      !otherMethod && !site && method.headClass === "administration" && verb.attachmentClass !== "procedure" &&
+      other.attachmentClass !== "procedure" && !other.productFormKey && other.code !== verb.code &&
+      !!other.sourceRange && (other.sourceRange.start >= verb.sourceRange.end || other.sourceRange.end <= verb.sourceRange.start));
+  let route = yieldsToRoute(leftRoute, rightRoute, rightRouteSite, rightMethod) ? rightRoute
+    : yieldsToRoute(rightRoute, leftRoute, leftRouteSite, leftMethod) ? leftRoute
     : mergeRoute(leftRoute, matchingProcedureRoute
       ? { ...rightRoute, attachmentClass: "procedure" } : rightRoute, context);
   if (route === undefined && left.head.route && right.head.route) {
