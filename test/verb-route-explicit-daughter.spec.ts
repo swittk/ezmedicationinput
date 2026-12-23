@@ -49,3 +49,18 @@ it("respects a configured route even when its spelling also introduces a site", 
   expect(parsed.fhir[0].route?.coding?.[0]?.code).toBe("46713006");
   expect(parsed.fhir[0].timing?.repeat).toMatchObject({ period: 12, periodUnit: "h" });
 });
+
+it.each([
+  ["Take 1 spray IN BID", { frequency: 2, period: 1, periodUnit: "d" }],
+  ["Take 1 spray in every 12 hours", { period: 12, periodUnit: "h" }]
+] as const)("retains the device route before a separate schedule in %s", (source, schedule) => {
+  const parsed = parseSig(source);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const form of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
+    const rows = projectCanonicalCourse(importCanonicalCourse(structuredClone(form))).fhir;
+    expect(rows).toHaveLength(1);
+    expect(rows[0].route?.coding?.[0]?.code).toBe("46713006");
+    expect(rows[0].doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "spray" });
+    expect(rows[0].timing?.repeat).toMatchObject(schedule);
+  }
+});

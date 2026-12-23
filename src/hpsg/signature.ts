@@ -275,7 +275,7 @@ export interface HpsgMethodFeature {
 
 export interface HpsgRouteFeature {
   /** A bare stock alias that also introduces a Site cannot displace an existing route by itself. */
-  ambiguousAnchor?: "terminal" | "internal";
+  ambiguousAnchor?: "closed" | "open";
   code: RouteCode;
   /** Source of the actual lexical route daughter, including a method/site entailment. */
   sourceRange?: TextRange;

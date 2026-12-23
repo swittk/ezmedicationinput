@@ -4,7 +4,7 @@ import { clinicalQuantityAt } from "./clinical-quantity-rules";
 import { measuredParticipantRole } from "../../action-complements";
 import { preserveSelectedActionOrigin, selectedActionOrigin } from "../../action-origin";
 import { mapIntervalUnit } from "../../timing-period";
-import { courseTotalAmountAt } from "./timing-rules";
+import { courseTotalAmountAt, timingAbbreviationAt } from "./timing-rules";
 import { countedStrengthPresentation, presentationWithStrength } from "./product-strength";
 import { parseClockAt, isClockListSeparator, clockOperandEndsAt, clockOperandStartBefore, clockRangeAt, EVERY_INTERVAL_TOKENS_DATA } from "../lexical-classes";
 import { selectedRegimenEventNominal } from "../event-constituents";
@@ -846,6 +846,12 @@ function routeAliasPrefixes(entries: object): Readonly<Record<string, true>> {
 }
 const DEFAULT_ROUTE_PREFIXES = routeAliasPrefixes(DEFAULT_ROUTE_SYNONYMS);
 
+function siteAnchorPosition(next: Token | undefined): "closed" | "open" {
+  if (!next || next.kind === LexKind.Separator && INSTRUCTION_LEADING_SEPARATORS.has(next.original)) return "closed";
+  const lower = normalizeTokenLower(next);
+  return EVERY_INTERVAL_TOKENS.has(lower) || timingAbbreviationAt(next, lower) ? "closed" : "open";
+}
+
 export function routeLexicalRule(exactEnd?: number): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.route", (context, start) => {
     const cached = context.clinicalCache.routeLookahead?.get(start);
@@ -928,7 +934,7 @@ export function routeLexicalRule(exactEnd?: number): HpsgLexicalRule<HpsgClauseC
               code: route.code,
               text: route.text,
               ...(span === 1 && !customCode && SITE_ANCHORS.has(normalized)
-                ? { ambiguousAnchor: end === tokens.length ? "terminal" as const : "internal" as const } : {})
+                ? { ambiguousAnchor: siteAnchorPosition(tokens[end]) } : {})
             }
           },
           valence: {},
