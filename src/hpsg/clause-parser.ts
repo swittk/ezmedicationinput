@@ -6139,9 +6139,8 @@ function closedNominalProcedureNeed(context: HpsgClauseContext, starts: LexicalB
   const definition = action && frameActionDefinition(action, context.options);
   const ownSite = located?.synsem.valence.site;
   if (!located || !action || !definition?.procedural || definition.definesDose && !unmeasuredDirectCareSite(action) ||
-      located.synsem.head.method || !ownSite ||
-      ownSite.attachmentClass !== "procedure" || ownSite.actionOwner !== action || ownSite.administrationOwner ||
-      !selectsProcedureSiteArgument(action, ownSite) ||
+      located.synsem.head.method || ownSite?.attachmentClass !== "procedure" ||
+      selectedLocalSite(located.synsem, true) !== action ||
       located.span.end >= end || located.synsem.head.dose || located.synsem.head.schedule ||
       action.polarity || action.modality || action.args.length !== 1 ||
       action.args[0].role !== AdviceArgumentRole.Site || !(action.args[0].coding || action.args[0].conceptId)) return;

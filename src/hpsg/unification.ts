@@ -4726,6 +4726,11 @@ export function independentProcedureNominal(frame: AdviceFrame, options?: ParseO
   // An original local Duration may itself close a procedural head. Mixed units
   // can occupy that same argument without a common numeric quantity.
   const elapsed = duration && first === duration &&
+    // A bare contact length is an internal part of its Action, not an
+    // independent course boundary. It can still select its recurrence and
+    // outer course. Only the original finite duration/activity slot or the
+    // actual relational For daughter closes this nominal directly.
+    (duration.relation === AdviceRelation.For || selectedLexicalActionDefinition(frame)?.argumentParser === "duration-activity") &&
     frame.args.every((arg, index) => index === 0 || withTime && isCadenceArgument(arg));
   const direct = elapsed || procedureObjectHead(frame) &&
     frame.args.every(arg => arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Manner ||
@@ -15930,7 +15935,10 @@ export function procedureSequencePayload(_context: HpsgUnificationContext,
       directives: semantic.valence.instructionDirectives!, instructions: semantic.valence.instructions,
       events: semantic.cont.eventSelections, relations: semantic.cont.instructionRelations,
       clause: semantic.cont.clauseKind,
-      sourceStart: source.firstToken.sourceStart, sourceEnd: source.lastToken.sourceEnd
+      // The marked scalar spans its exterior connector; that connector is
+      // not part of the original Action body when its relation is discharged.
+      sourceStart: producing && "markerSide" in producing && producing.markerSide ? producing.sourceStart : source.firstToken.sourceStart,
+      sourceEnd: producing && "markerSide" in producing && producing.markerSide ? producing.sourceEnd : source.lastToken.sourceEnd
     });
     bodies.set(source, result);
     return result;
@@ -15981,8 +15989,13 @@ export function procedureSequencePayload(_context: HpsgUnificationContext,
         if (terminal?.length !== 1) throw new TypeError("Declared procedure marker lost its actual boundary");
         procedure = body(marker === left ? right : left);
       } else {
-        const marker = left.kind === "procedure-sequence" && left.terminal?.length ? left.terminal :
-          right.kind === "procedure-sequence" ? right.terminal : undefined;
+        // The declared daughter identifies the *side*. Its actual marker is
+        // retained either in the sparse sequence or in the selected scalar
+        // semantic. Never reconstruct a relation from the admission summary.
+        const owner = "markerSide" in a && a.markerSide === "trailing" ? left :
+          "markerSide" in b && b.markerSide === "leading" ? right : undefined;
+        const marker = owner?.kind === "procedure-sequence" ? owner.terminal :
+          owner && "semantic" in owner ? owner.semantic.cont.instructionRelationMarkers : undefined;
         if (marker?.length !== 1) throw new TypeError("Declared procedure sequence lost its selected boundary");
         const joined = joinDisjointProcedureSequenceSources(body(left), body(right), marker[0]);
         if (!joined) throw new TypeError("Declared procedure Method scalar equation did not unify");
