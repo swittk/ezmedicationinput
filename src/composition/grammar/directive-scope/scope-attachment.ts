@@ -1,3 +1,4 @@
+import {offerInstruction} from "../procedure/certified-sequence";
 import {AdviceRelation,type TextRange} from "../../../types";
 import type {HpsgInstructionConditionDaughter} from "../../../hpsg/signature";
 import {boundedPort,deriveBinary,deriveUnary,slot,oneOf,literal,fromLeft,fromRight} from "../../bounded";
@@ -49,6 +50,7 @@ export const scopeAttachmentRules=(consequentPort:Port<{},object>,alternative:Po
     assign:{role:fromLeft("role")},selectedInputs:"both",realize:(f,m,g)=>realizeScope(m.value,g.value,f.role)}),
  // A guard refines the admitted subject. Guarding a measured prescription
  // does not turn it into a warning; guarding a warning does not make it a dose.
+ offerInstruction(qualified,[is(slot(qualified,"role"),"instruction")]),
  publishMember(qualified,[is(slot(qualified,"role"),"instruction")]),
  publishMeasuredMember(qualified,literal(true),[is(slot(qualified,"role"),"medication")])
 ];

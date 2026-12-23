@@ -1,3 +1,4 @@
+import {offerInstruction} from "../procedure/certified-sequence";
 import {boundedPort,deriveUnary,fromLeft,slot} from "../../bounded";
 import {is,isOneOf} from "../../kernel";
 import type {CompositionMember} from "../../domain";
@@ -15,5 +16,5 @@ export const certifiedCareRules=[
   requires:[undosed,is(slot(actionSlots,"guard"),kind),
     ...(kind==="care"?[]:[is(slot(actionSlots,"selectedSite"),true),isOneOf(slot(actionSlots,"siteSlot"),"direct","med-site","locative")])],
   assign:{owner:fromLeft("owner")},selectedInputs:"left",realize:(_f,a)=>publishActionMember(a.value)})),
- publishMember(positiveCareMember)
+ offerInstruction(positiveCareMember),publishMember(positiveCareMember)
 ];

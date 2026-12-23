@@ -1,44 +1,53 @@
 import {boundedPort,deriveBinary,deriveUnary,literal,oneOf,slot,fromLeft} from "../../bounded";
-import {is,agree,type Port} from "../../kernel";
+import {agree,isOneOf,type Port} from "../../kernel";
 import type {GrammarFamily} from "../../family";
-import {keyParts,type CompositionMember,type ControlMarker} from "../../domain";
-import {positiveCareMember} from "../action/certified-care";
-import {measuredMemberPort} from "../action/certified-ports";
-import {timedMeasuredMemberPort} from "../temporal/certified";
+import type {CompositionMember,CompositionProgram,ControlMarker,SelectedTokenSpan} from "../../domain";
 import {clinicalSourceRegion} from "../program/source-region";
 import {connectivePort} from "../program/markers";
-import {publishMember} from "../program/completion";
+import {completeCourse,positiveLocalTerm,selectedMember,type MemberRequirements} from "../program/completion";
 import {AdviceRelation} from "../../../types";
+import {keyParts} from "../../domain";
+import {appendAtPhase} from "../program/sequence";
 
-const roles=oneOf("instruction","administration");
-type Role="instruction"|"administration";type Entry={role:Role;needs:Role};
-const term=boundedPort<Entry,CompositionMember>("procedure.selected-event",{role:roles,needs:roles});
-const first=boundedPort<{needs:Role},CompositionMember>("procedure.original-local-step",{needs:roles});
-const linked=boundedPort<{needs:Role},{first:CompositionMember;edge:ControlMarker;careFirst:boolean}>("procedure.requires-event",{needs:roles});
-const sequence=boundedPort<{},CompositionMember>("procedure.mixed-sequence",{});
-function offer<T extends object>(p:Port<T,CompositionMember>,role:Role,needs:Role){return deriveUnary({id:"procedure.event/"+p.id,input:p,out:term,assign:{role:literal(role),needs:literal(needs)},selectedInputs:"left",realize:(_f,v)=>v.value});}
-/** A care step is an authored instruction, not an independent dose stage.
- * The order of the actual head occurrences becomes one relation; dose,
- * clinical constraints and existing local timing retain their exact owner. */
-function sequenceMember(first:CompositionMember,second:CompositionMember,link:ControlMarker,careFirst:boolean):CompositionMember{
- const medication=careFirst?second:first,care=careFirst?first:second;
- const m=medication.synsem,v=m.valence,c=care.synsem.valence;
- const a=care.selectedAction!.frame,b=medication.administration!.owner;
- const sourceCare={action:a,sourceRange:a.span},sourceMed={action:b,administration:true as const,sourceRange:b.span};
- const rel={kind:AdviceRelation.Then,from:careFirst?sourceCare:sourceMed,to:careFirst?sourceMed:sourceCare,sourceRange:link.sourceRange};
- const join=<T>(l:readonly T[]|undefined,r:readonly T[]|undefined)=>[...l??[],...r??[]];
- const lv=first.synsem.valence,rv=second.synsem.valence;
- return {...medication,key:[...keyParts(first.key),...keyParts(link.key),...keyParts(second.key)],sourceRange:{start:first.sourceRange.start,end:second.sourceRange.end},
-   temporalBoundary:{before:first.temporalBoundary?.before,after:second.temporalBoundary?.after},
-   synsem:{...m,valence:{...v,instructionActions:join(lv.instructionActions,rv.instructionActions),instructionDirectives:join(lv.instructionDirectives,rv.instructionDirectives),
-    instructions:join(lv.instructions,rv.instructions),temporal:c.temporal?{
-     ...v.temporal,constraints:join(first.synsem.valence.temporal?.constraints,second.synsem.valence.temporal?.constraints)}:v.temporal},
-   cont:{...m.cont,instructionRelations:[...first.synsem.cont.instructionRelations??[],rel,...second.synsem.cont.instructionRelations??[]]}}};
+/** The two original completed daughters have different, explicit roles. A
+ * bare verb may share an operator elsewhere; it is never a positive dose
+ * witness here. A signed or guarded instruction remains its own member. */
+const roles=oneOf("instruction","treatment");
+type Role="instruction"|"treatment";type Entry={role:Role;opposite:Role};
+const operand=boundedPort<Entry,CompositionProgram>("procedure.selected-event",{role:roles,opposite:roles});
+const first=boundedPort<{opposite:Role},CompositionProgram>("procedure.original-local-step",{opposite:roles});
+const marked=boundedPort<{opposite:Role},{l:CompositionProgram;op:ControlMarker;span:SelectedTokenSpan;careFirst:boolean}>("procedure.requires-event",{opposite:roles});
+/** Only a family which has completed an original local instruction may
+ * offer it. The word 'not' or absence of a dose are not capabilities. */
+export function offerInstruction<I extends object>(p:Port<I,CompositionMember>,requires?:MemberRequirements<I>){return deriveUnary({
+ id:"procedure.event/"+p.id,input:p,out:operand,requires,assign:{role:literal("instruction"),opposite:literal("treatment")},selectedInputs:"left",realize:(_f,m)=>selectedMember(m)});}
+function result(l:CompositionProgram,r:CompositionProgram,op:ControlMarker,span:SelectedTokenSpan,careFirst:boolean):CompositionProgram{
+ const i=careFirst?l:r,m=careFirst?r:l;
+ if(op.kind!=="then" || i.members.length!==1 || m.members.length!==1)return appendAtPhase(l,r,
+   {kind:op.kind==="then"?"sequence":"coordination",sourceRange:op.sourceRange},op.key,false);
+ const care=i.members[0],med=m.members[0],c=care.synsem,v=med.synsem.valence;
+ const fs=c.valence.instructionActions,admin=med.administration?.owner;
+ if(!fs?.length||!admin)return appendAtPhase(l,r,{kind:"sequence",sourceRange:op.sourceRange},op.key,false);
+ const f=fs[careFirst?fs.length-1:0],ad={action:admin,administration:true as const,sourceRange:admin.span},x={action:f,sourceRange:f.span};
+ const edge={kind:AdviceRelation.Then,from:careFirst?x:ad,to:careFirst?ad:x,sourceRange:op.sourceRange};
+ const left=l.members[0],right=r.members[0],lv=left.synsem.valence,rv=right.synsem.valence;
+ const join=<T>(a:readonly T[]|undefined,b:readonly T[]|undefined)=>a&&b?[...a,...b]:a??b;
+ const member={...med,key:[...keyParts(l.key),...keyParts(op.key),...keyParts(r.key)],sourceRange:{start:left.sourceRange.start,end:right.sourceRange.end},
+  tokenSpans:[...left.tokenSpans??[],span,...right.tokenSpans??[]],
+  temporalBoundary:{before:left.temporalBoundary?.before,after:right.temporalBoundary?.after},
+  synsem:{...med.synsem,valence:{...v,instructionActions:join(lv.instructionActions,rv.instructionActions),instructionDirectives:join(lv.instructionDirectives,rv.instructionDirectives),
+   instructions:join(lv.instructions,rv.instructions),instructionOnlyActions:join(lv.instructionOnlyActions,rv.instructionOnlyActions),
+   instructionCoordinations:join(lv.instructionCoordinations,rv.instructionCoordinations),instructionWithholding:join(lv.instructionWithholding,rv.instructionWithholding),
+   temporal:c.valence.temporal?{...v.temporal,constraints:[...lv.temporal?.constraints??[],...rv.temporal?.constraints??[]]}:v.temporal},
+   cont:{...med.synsem.cont,scopedAdministrations:[...left.synsem.cont.scopedAdministrations??[],...right.synsem.cont.scopedAdministrations??[]],
+    instructionRelations:[...left.synsem.cont.instructionRelations??[],edge,...right.synsem.cont.instructionRelations??[]]}}};
+ return {key:member.key,members:[member],links:[]};
 }
 export const finiteCareSequence:GrammarFamily={lexicalPorts:[],phraseRules:[
- offer(positiveCareMember,"instruction","administration"),offer(measuredMemberPort,"administration","instruction"),offer(timedMeasuredMemberPort,"administration","instruction"),
- deriveUnary({id:"procedure.start-selection",input:term,out:first,fromRegion:clinicalSourceRegion.prefix,assign:{needs:fromLeft("needs")},selectedInputs:"left",realize:(_f,v)=>v.value}),
- deriveBinary({id:"procedure.explicit-sequence",left:first,right:connectivePort,out:linked,rightRequires:[is(slot(connectivePort,"kind"),"then")],assign:{needs:fromLeft("needs")},selectedInputs:"both",realize:(f,s,c)=>({first:s.value,edge:c.value,careFirst:f.needs==="administration"})}),
- deriveBinary({id:"procedure.sequence-instruction-and-administration",left:linked,right:term,out:sequence,unify:[agree(slot(linked,"needs"),slot(term,"role"))],assign:{},selectedInputs:"both",realize:(_f,p,r)=>sequenceMember(p.value.first,r.value,p.value.edge,p.value.careFirst)}),
- publishMember(sequence)
+ deriveUnary({id:"procedure.prescribed-term",input:positiveLocalTerm,out:operand,assign:{role:literal("treatment"),opposite:literal("instruction")},selectedInputs:"left",realize:(_f,m)=>m.value}),
+ deriveUnary({id:"procedure.start-selection",input:operand,out:first,fromRegion:clinicalSourceRegion.prefix,assign:{opposite:fromLeft("opposite")},selectedInputs:"left",realize:(_f,v)=>v.value}),
+ deriveBinary({id:"procedure.explicit-mixed-link",left:first,right:connectivePort,out:marked,rightRequires:[isOneOf(slot(connectivePort,"kind"),"then","and")],
+  assign:{opposite:fromLeft("opposite")},selectedInputs:"both",realize:(f,s,c)=>({l:s.value,op:c.value,span:{start:c.start,end:c.end},careFirst:f.opposite==="treatment"})}),
+ deriveBinary({id:"procedure.mixed-events",left:marked,right:operand,out:completeCourse,unify:[agree(slot(marked,"opposite"),slot(operand,"role"))],assign:{tail:literal("group")},
+  selectedInputs:"both",realize:(_f,s,r)=>{const {l,op,span,careFirst}=s.value;return result(l,r.value,op,span,careFirst);}})
 ]};

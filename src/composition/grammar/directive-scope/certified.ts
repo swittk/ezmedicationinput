@@ -1,3 +1,4 @@
+import {offerInstruction} from "../procedure/certified-sequence";
 import {initialAction} from "../action/initial";
 import type {ClinicalAction} from "../action/terms";
 import {signedList} from "./signed-list";
@@ -45,7 +46,7 @@ export function createDirectiveScopeGrammar(catalog?:ParseOptions):GrammarFamily
   const alt=alternativeLead(catalog);
   return {lexicalPorts:[conditionLeadPort,consequentPort,findingPort,negativeOperator,alt],phraseRules:[...conditionRules,...signedAction,scalar,...signedList(originalSigned,signedMember),
     scopeHolder(signedMember,"instruction"),scopeHolder(positiveCareMember,"instruction",careAsInstruction),scopeHolder(measuredMemberPort,"medication"),scopeHolder(timedMeasuredMemberPort,"medication"),
-    ...scopeAttachmentRules(consequentPort,alt),publishMember(signedMember)]};
+    ...scopeAttachmentRules(consequentPort,alt),offerInstruction(signedMember),publishMember(signedMember)]};
 }
 export const certifiedDirectiveGrammar:GrammarFamily={...createDirectiveScopeGrammar(),configured:{
   catalogKeys:["symptomMap","prnReasonMap","i18n"],byLocale:true,using:createDirectiveScopeGrammar

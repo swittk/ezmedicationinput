@@ -28,7 +28,7 @@ export function selectedMember(m:Selected<CompositionMember>):CompositionProgram
   const v=m.value;
   return {key:v.key,members:[v.tokenSpans?v:{...v,tokenSpans:[{start:m.start,end:m.end}]}],links:[]};
 }
-type MemberRequirements<I extends object>=Unary<I,{},CompositionMember,CompositionProgram>["requires"];
+export type MemberRequirements<I extends object>=Unary<I,{},CompositionMember,CompositionProgram>["requires"];
 export function publishMember<I extends object>(input:Port<I,CompositionMember>,requires?:MemberRequirements<I>){
   return deriveUnary({id:"program.publish/"+input.id,input,out:completeCourse,requires,assign:{tail:literal("nonpositive")},
     selectedInputs:"left",realize:(_facet,m)=>selectedMember(m)});
