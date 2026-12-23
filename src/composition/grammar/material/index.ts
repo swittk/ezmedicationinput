@@ -65,7 +65,7 @@ export function materialGrammar(o?:ParseOptions):GrammarFamily{
     leftRequires:[unfilled,is(slot(actionSlots,"material"),"incorporated")],assign:{...assignment,material:literal("accompaniment")},selectedInputs:"both",
     realize:(_f,a,n)=>selectMaterial(a.value,{...n.value,governor:a.value.head!.source,argument:{...n.value.argument,relation:withRelation}},n.value.dietary)}),
   deriveBinary({id:"action.select-material-object",left:actionSlots,right:noun,out:actionSlots,
-    leftRequires:[unfilled,is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"material"),"direct-or-governed")],assign:{...assignment,use:literal("none"),productSlot:literal("neither")},selectedInputs:"both",
+    leftRequires:[unfilled,is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"namedMedication"),false),is(slot(actionSlots,"material"),"direct-or-governed")],assign:{...assignment,use:literal("none"),productSlot:literal("neither")},selectedInputs:"both",
     realize:(_f,a,n)=>selectMaterial(a.value,n.value,n.value.dietary)})
  ]};
 }

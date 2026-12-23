@@ -13,5 +13,8 @@ export const originalMedicationSite=[is(slot(actionSlots,"use"),"medication"),is
 export const undosedTreatmentRules=[
  deriveUnary({id:"action.prescribed-location-without-amount",input:actionSlots,out:unmeasuredTreatment,
   requires:[...originalMedicationSite,is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"guard"),"none")],
+  assign:{},selectedInputs:"left",realize:(_f,a)=>publishActionMember(a.value,"unmeasured-medication")}),
+ deriveUnary({id:"action.named-medication-without-amount",input:actionSlots,out:unmeasuredTreatment,
+  requires:[is(slot(actionSlots,"namedMedication"),true),is(slot(actionSlots,"selectedAmount"),false)],
   assign:{},selectedInputs:"left",realize:(_f,a)=>publishActionMember(a.value,"unmeasured-medication")}),publishMember(unmeasuredTreatment)
 ];

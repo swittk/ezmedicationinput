@@ -1,7 +1,7 @@
 import {determined,nominalDeterminer} from "../nominal/determiner";
 import {originalInstructionConceptForms,argumentFromConceptDefinition} from "../../../instruction-concept-terminology";
 import {AdviceArgumentRole as R,type MedicationInstructionConceptDefinition,type ParseOptions} from "../../../types";
-import {boundedPort,declaredLexical,deriveBinary,deriveUnary,lexRead,lexicalVocabulary,slot,tokenText} from "../../bounded";
+import {boundedPort,declaredLexical,deriveBinary,deriveUnary,literal,lexRead,lexicalVocabulary,slot,tokenText} from "../../bounded";
 import {literalSpelling} from "../../lexical-spelling";
 import {is} from "../../kernel";
 import {lexInput} from "../../../lexer/lex";
@@ -28,5 +28,5 @@ export function medicationTheme(options?:ParseOptions){
   deriveBinary({id:"action.determined-product-nominal",left:nominalDeterminer,right:noun,out:phrase,leftRequires:[is(slot(nominalDeterminer,"general"),true)],assign:{},selectedInputs:"both",realize:(_f,d,n)=>determined(d.value,n.value)}),
   deriveBinary({id:"action.govern-medication-theme",left:lexicalMeasuredHead,right:phrase,out:actionSlots,
    leftRequires:[is(slot(lexicalMeasuredHead,"use"),"medication"),is(slot(lexicalMeasuredHead,"method"),true)],
-   assign:freshActionSlots(),selectedInputs:"both",realize:(_f,h,n)=>discharge({action:initialAction(h.value)},n.value,R.Theme).action})]};
+   assign:{...freshActionSlots(),namedMedication:literal(true)},selectedInputs:"both",realize:(_f,h,n)=>discharge({action:initialAction(h.value)},n.value,R.Theme).action})]};
 }

@@ -36,3 +36,16 @@ it("an original product noun can complete a medication Theme but cannot supply a
  const p=parseSig(s,{instructionConceptMap:{"medication":{code:"new-unrelated-observation",role:AdviceArgumentRole.Condition,display:"not a product"}}});
  expect(p.meta.canonical.course!.stages.flatMap(st=>st.administrations).some(a=>a.target?.coding?.some(c=>c.code==="1290031003")&&a.method?.coding?.length)).toBe(false);
 });
+
+it("a real drug Theme and its governed water are different arguments; a second bare substance cannot replace the drug",()=>{
+ for(const [s,total,expected] of [["Drink the medication with water.","missing-dose",true],["Drink water.",0,false]] as const){
+  for(const w of wires(s))for(const l of [s,...(["en","th"] as const).map(locale=>formatSig(w,"long",{locale,realizationMode:"normalized"}))])for(const f of wires(l)){
+   const rows=importCanonicalCourse(f).stages.flatMap(st=>st.administrations),act=rows.flatMap(r=>r.syntax?.instructionGraph?.actions??[]).find(a=>a.predicate.lemma==="drink")!;
+   expect(act.args.some(a=>a.role==="theme"&&a.conceptId==="product"),l).toBe(expected);
+   expect(act.args.some(a=>a.role==="substance"&&a.conceptId==="water"&&(expected?a.relation==="with":a.relation===undefined)),l).toBe(true);
+   expect(supply(f),l).toBe(total);
+  }
+ }
+ const wrong=chart("Drink the medication water.").best(completedUtterance)?.value;
+ expect(wrong?.members.some(m=>m.selectedAction?.frame.args.some(a=>a.conceptId==="product")&&m.selectedAction.frame.args.some(a=>a.conceptId==="water"))).toBeFalsy();
+});

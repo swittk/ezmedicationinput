@@ -10,11 +10,11 @@ export function selectMaterial(a:ClinicalAction,n:LocalNominal,dietary:boolean):
 /** Material is an instruction argument. The local published advice excludes
  * the medication's Amount, Route and clock; its original Action remains the
  * owner. Use the existing typed coding registry, not a second scanner. */
-export function materialInstruction(a:ClinicalAction):HpsgInstructionFeature {
+export function materialInstruction(a:ClinicalAction,administration=!!a.amount):HpsgInstructionFeature {
  const n=a.selectedMaterial!.operand,source=n.source,local=preserveSelectedActionOrigin(a.frame,{...a.frame,
    args:a.procedureObject?[a.procedureObject.argument,n.argument]:[n.argument],relation:n.argument.relation,span:{start:a.frame.span.start,end:source.range.end},
    sourceText:a.procedureObject?a.frame.sourceText:n.governor?source.text:n.argument.text});
  const {instruction}=planAdditionalInstructionFromFrames("",[local]);
  return {...instruction,text:instruction.text||local.sourceText,frames:[local],
-   attachment:a.amount?"administration":"independent",wordingIntent:instruction.coding?"selected-action-with-locales":"selected-action-or-source"};
+   attachment:administration?"administration":"independent",wordingIntent:instruction.coding?"selected-action-with-locales":"selected-action-or-source"};
 }

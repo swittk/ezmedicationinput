@@ -20,7 +20,7 @@ export function publishActionMember(a:ClinicalAction,reading?:"material-instruct
     const valence: HpsgSynsem["valence"] = { ...carried?.valence,instructionOnlyActions:undefined,instructionActions: [a.frame], instructionDirectives: [a.directive] };
     if (reading==="material-instruction"||reading!=="unmeasured-medication"&&selectedQuantityFreeCare(a)) valence.instructionOnlyActions = valence.instructionActions;
 
-    if(a.selectedMaterial){const instruction=materialInstruction(a);valence.instructions=[...valence.instructions??[],instruction];}
+    if(a.selectedMaterial){const instruction=materialInstruction(a,!!a.amount||reading==="unmeasured-medication");valence.instructions=[...valence.instructions??[],instruction];}
     if (a.repeatAmount) valence.instructionAmounts = [{dose:a.repeatAmount.amount}];
     const head: HpsgSynsem["head"] = {...carried?.head};
     if (a.method && reading!=="material-instruction") head.method = a.method;
