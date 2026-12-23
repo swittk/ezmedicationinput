@@ -1,8 +1,8 @@
 import {registerMedicationGrammarFamilies} from "./composition/language-families";
 import {registerDeclaredMedicationLexer} from "./lexer/locale";
 import type {DeclaredMedicationLexicon} from "./lexer/declared-locale";
-import {registerPackPresentation} from "./localization-registry";
-import type {SigLocalization} from "./i18n";
+import {registerDeclaredClauseRendering} from "./localization-registry";
+import type {MedicationClauseTemplate} from "./locales/declared-clause";
 import {baseLanguageTag} from "./localization";
 import type {GrammarFamily} from "./composition/family";
 import {registeredRouteForms,type MedicationRouteForm} from "./language-grammar";
@@ -15,12 +15,14 @@ export interface MedicationLanguagePack {
  /** Construct only declarations at registration, not an input-dependent
   * grammar. The ordinary checked compiler admits every installed relation. */
  readonly grammar?:()=>readonly GrammarFamily[];
- readonly rendering:Omit<SigLocalization,"locale">;
+ readonly rendering:MedicationClauseTemplate;
 }
 export function registerMedicationLanguagePack(pack:MedicationLanguagePack):void{
  const locale=baseLanguageTag(pack.locale)??pack.locale.toLowerCase();
  registerDeclaredMedicationLexer(locale,pack.lexicon);
  const grammar=pack.grammar?.()??[];
  registerMedicationGrammarFamilies(locale,pack.routes?.length?[registeredRouteForms(locale,pack.routes),...grammar]:grammar);
- registerPackPresentation({...pack.rendering,locale});
+ registerDeclaredClauseRendering(locale,pack.rendering);
 }
+
+export type {MedicationClauseTemplate,ClauseWord} from "./locales/declared-clause";
