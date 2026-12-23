@@ -240,7 +240,20 @@ function registeredHooks(object){
 registeredHooks(closure.initializer);const closureHooks=[...declaredHooks.values()];
 const dispatcherSummary={methods:dispatchKeys,scope:"Concrete original return/offer value producers in these exact methods, resolving local declaration initializers. Missing dynamic object/cache/assignments remain open; this frontier is not every old grammar or a count of implemented operations.",returnOfferSites:returnSites.length,directRegisteredOrNamedProducers:provedDispatch.length,reviewed:provedDispatch.filter(x=>x.knowledgeClasses.length).length,unlinked:provedDispatch.filter(x=>!x.knowledgeClasses.length).length,observedPropertyExpressions:dynamicResultDispositions,unresolvedObservedExpressions:dynamicResultDispositions.filter(x=>!x.bindings.length),producers:provedDispatch};
 
-const report={dispatcherSummary,closureHooks,closureWrapperSources,reference:SHA,method:"Conservative symbol/registered-method reachability from the frozen public clause + construction pipeline, not dynamic observation and not a semantic completion metric. Includes infrastructure/data; unlinked requires triage, not presumed missing grammar. Dynamic dispatch gaps remain explicit.",
+// Only the concrete named producer's own returned evidence callbacks are in
+// this frontier. Delegated helpers and anonymous property factories remain
+// separate: a reviewed outer producer never credits any nested body.
+const publicationNames=new Set(["completeProduct","coversArguments"]);
+const publicationCallbacks=[];
+for(const a of anchors.values()){
+ if(a.kind!=="callable"||!publicationNames.has(a.name))continue;
+ let owner=a.id.slice(0,a.id.lastIndexOf("."));
+ while(owner.includes("#")){
+  if(dispatchCandidates.has(owner)){publicationCallbacks.push({producer:owner,source:a.id,line:a.line,operation:a.name,sourceClasses:map.get(a.id)??[]});break;}
+  const i=owner.lastIndexOf(".");if(i<owner.indexOf("#"))break;owner=owner.slice(0,i);
+ }
+}
+const report={publicationCallbacks,dispatcherSummary,closureHooks,closureWrapperSources,reference:SHA,method:"Conservative symbol/registered-method reachability from the frozen public clause + construction pipeline, not dynamic observation and not a semantic completion metric. Includes infrastructure/data; unlinked requires triage, not presumed missing grammar. Dynamic dispatch gaps remain explicit.",
   rootCount:roots.length,unresolvedRoots:seed.filter(v=>!byShort.has(v)),allLocalDeclarations:anchors.size,reachableAcrossSource:queue.length,hpsgReachable:details.length,
   hpsgReachableUnlinked:details.filter(x=>!x.reviewedBy.length).length,reachableHpsgWithUnresolvedDispatch:details.filter(x=>x.unresolvedDispatch.length).length,
   physical,inventoryRecords,inventoryOnlyLinkedRuntimeAnchors:details.filter(a=>!a.reviewedBy.length&&a.inventoryOnly.length).length,reviewedSemanticRows:entries.size-inventoryRecords.length,installedTaxonomy,prototypeTaxonomy,structuralInfrastructureReasons:Object.fromEntries(infrastructure),unreachedHpsgByStaticWalk:unreachable.map(a=>a.id).sort(),unknownTargetPaths,typeOnlyReviewed,dataOnly,ledgerReportedKnowledgeClasses:status,ledgerClasses:entries.size,invalid,duplicate,unresolvedLedgerAnchors:unresolved,byFile:counts,anchors:details};
