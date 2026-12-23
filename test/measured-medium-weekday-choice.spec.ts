@@ -92,3 +92,51 @@ it("leaves the daily tablet independent of an unconsumed weekday preparation", (
       .toThrowError(expect.objectContaining({ code: "missing-dose" }));
   }
 });
+
+it("keeps actual branch visits and product quantities after reading its own choice labels", () => {
+  const cases: [string, [number, string, string[]][]][] = [
+    ["Mix 1 sachet twice daily in 30 mL Monday and Tuesday or Friday and drink", [
+      [1, "sachet", ["04T08", "04T20", "05T08", "05T20"]], [1, "sachet", ["08T08", "08T20"]]]],
+    ["Choose one: Mix 2 sachets in 75 mL and drink twice daily on Monday and Tuesday or " +
+      "Mix 3 sachets in 80 mL and drink once daily on Friday.", [
+      [2, "sachet", ["04T08", "04T20", "05T08", "05T20"]], [3, "sachet", ["08T08"]]]],
+    ["Take 1 tablet in the morning or Take 2 tablets at bedtime.", [
+      [1, "tab", ["04T08","05T08","06T08","07T08","08T08","09T08","10T08"]],
+      [2, "tab", ["04T22","05T22","06T22","07T22","08T22","09T22","10T22"]]]]
+  ];
+  for (const [text, expected] of cases) {
+    const original = parseSig(text);
+    for (const label of new Set([text, ...labels(original.meta.canonical.course!)])) {
+      const reparsed = parseSig(label);
+      expect(reparsed.meta.leftoverText).toBeFalsy();
+      for (const dosage of views(reparsed)) {
+        const members = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(expected.length);
+        expect(new Set(members.map(m => m.choice?.groupId)).size).toBe(1);
+        expect(new Set(members.map(m => m.choice?.branchId)).size).toBe(expected.length);
+        for (const [i, [value, unit, positions]] of expected.entries()) {
+          const choice = members[i].choice!;
+          expect(members[i].amounts?.[0]?.quantity).toMatchObject({ value, unit });
+          const options = { ...week, limit: positions.length + 1, eventClock: { MORN: "08:00", HS: "22:00" },
+            alternativeChoices: { [choice.groupId]: choice.branchId } };
+          expect(nextDueDoses(dosage, options).filter(point => point < "2027-01-11")).toEqual(
+            positions.map(local => "2027-01-" + local + ":00:00+00:00"));
+          expect(calculateTotalUnits({ ...options, dosage })).toMatchObject({ totalUnits: value * positions.length, unit });
+        }
+      }
+    }
+  }
+});
+
+it("does not let a localized heading manufacture an alternative", () => {
+  for (const text of ["Choose one: Take 1 tablet daily.",
+    "Choose one: Take 1 tablet daily and Take 2 tablets daily."]) {
+    const input = parseSig(text);
+    expect(input.meta.leftoverText).toBe("Choose one:");
+    for (const dosage of views(input)) {
+      const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+      expect(rows.every(m => !m.choice)).toBe(true);
+      expect(calculateTotalUnits({ ...week, dosage }).totalUnits).toBe(text.indexOf(" and ") >= 0 ? 21 : 7);
+    }
+  }
+});

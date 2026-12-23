@@ -403,7 +403,7 @@ const SIGN_TYPES = [
   "method-sign", "route-sign", "site-sign", "dose-sign", "schedule-sign",
   "prn-sign", "procedure-duration-sign", "instruction-sign", "conditional-sign", "clinical-adjunct-sign",
   "guard-predicate-sign", "guard-operator-sign", "guard-marker-sign",
-  "adjustment-sign", "connector-sign", "site-relative-marker-sign",
+  "adjustment-sign", "choice-header-sign", "connector-sign", "site-relative-marker-sign",
   "site-predicate-sign"
 ];
 

@@ -45,7 +45,7 @@ import { getDoseUnitKind } from "../unit-lexicon";
 import { previousTimeOfAmount } from "../instruction-action-parser";
 import { modalRepeat, configuredInstructionConcept, isDirectElapsedRepeat, isElapsedRepeatReference, repeatMedicationReference } from "../instruction-concept-terminology";
 import { dependentRepeatLimit, isCadenceArgument, repeatCourse } from "./cadence-argument";
-import { equalSynsemMeaning, NativePortIndex, rankedInterfaceWitnesses, sourceDaughterPorts } from "./native-relation-admission";
+import { equalSynsemMeaning, nativeDaughterPorts, NativePortIndex, rankedInterfaceWitnesses, sourceDaughterPorts } from "./native-relation-admission";
 import { closedOwnerIncidence, earlierSequenceLink, sharesDisjointScope, signedBranchScopeFrontier, signedDependencyPrefixDomain, signedPrefixSpanFrontier, soleSequenceLink } from "./signed-dependency-domain";
 import { memberSigns, selectedUtteranceClauseSigns, type HpsgUtteranceMember } from "./utterance-model";
 import { closedMeasuredCondition, measuredPhaseDomains, datedRuntimePhase } from "./measured-phase-sequence";
@@ -81,6 +81,7 @@ import { measuredWordingTargets } from "./instruction-wording";
 import { selectedDoseArgumentBinding } from "./rules/core-rules";
 import { selectHpsgClauseDefaults } from "./defaults";
 import { medicationConditionLexicalFeatures } from "../medication-condition";
+import { resolveCourseLanguage } from "../i18n";
 import { inferMedicationLocale } from "../locale-detection";
 import { closedRoot, completesProceduralIndication, parseHpsgChart, type HpsgLexicalClosure } from "./chart";
 import { canPlanNativeUnification } from "./native-unification-context";
@@ -925,6 +926,57 @@ function sourceJoin(start: (sign: HpsgSign) => number | undefined,
     admits: (left, right) => left !== -1 && left === right
   };
 }
+
+/** Presentation can name a choice, never create one. The same locale
+ * authority that names the group when realized supplies its lexical extent:
+ * spaces and punctuation do not have to tokenize alike across languages. */
+const CHOICE_HEADER_LEXICON: HpsgLexicalRule<HpsgClauseContext> = {
+  id: "hpsg.lex.choice-header", type: "choice-header-sign",
+  match(context, at) {
+    if (at !== 0 || !context.limit) return [];
+    const locale = context.options?.locale, i18n = context.options?.i18n;
+    const prefix = resolveCourseLanguage(locale, i18n).choicePrefix.trim();
+    const { input } = context.state, start = context.tokens[at].sourceStart, end = start + prefix.length;
+    if (!prefix || input.slice(start, end).toLowerCase() !== prefix.toLowerCase()) return [];
+    const last = exactSourceTokenIndex(context.tokens, "ends", end);
+    const source = last >= at && last + 1 < context.limit && tokensAvailable(context, at, last + 1);
+    if (!source) return [];
+    return [lexicalSign({ type: this.type, rule: this.id, lexicalCategory: "connector",
+      tokens: source, synsem: { head: {}, valence: {}, cont: {} } })];
+  }
+};
+
+function closedExplicitChoice(sign: HpsgSign) {
+  const u = sign.synsem.cont.utterance, choice = u?.members[0]?.choice;
+  if (!u || u.pending || !choice || sign.warnings?.length ||
+      sign.synsem.nonlocal?.scopeRequirements?.length ||
+      sign.consumedTokenIndices.length !== sign.span.end - sign.span.start) return;
+  let distinct = false;
+  for (const member of u.members) {
+    if (member.choice?.groupId !== choice.groupId) return;
+    if (member.choice.branchId !== choice.branchId) distinct = true;
+  }
+  if (distinct) return sign.span.start;
+}
+
+const headerEnd = (sign: HpsgSign) => sign.type === "choice-header-sign" ? sign.span.end : undefined;
+const CHOICE_HEADER_RULE: HpsgNativePhraseRule<HpsgClauseContext> = {
+  id: "hpsg.phrase.choice-header", admission: "join", immutableDaughters: true,
+  left: "choice-header-sign", right: "utterance-phrase",
+  daughterPorts: context => nativeDaughterPorts(undefined, false, undefined, context.tokens),
+  daughterRelation: () => sourceJoin(headerEnd, closedExplicitChoice),
+  combine(context, header, body) {
+    const end = headerEnd(header);
+    if (end === undefined || !end || end !== closedExplicitChoice(body) || body.span.end !== context.limit) return;
+    const synsem = body.synsem;
+    const fs = combineSignFeatureStructures(header.fs, body.fs, body.type, "right", synsem);
+    if (!fs) return;
+    return { ...body, span: { start: header.span.start, end: body.span.end }, fs, synsem,
+      tokens: [...header.tokens, ...body.tokens], consumedTokenIndices: [...header.consumedTokenIndices, ...body.consumedTokenIndices],
+      evidence: [...header.evidence, ...body.evidence], score: header.score + body.score,
+      construction: { kind: "head-marker", operation: "unify", headSide: "right", leftType: header.type, rightType: body.type } };
+  }
+};
 
 function fragmentStart(sign: HpsgSign): number | undefined {
   const { head, valence, cont } = sign.synsem, daughter = valence.instructionCondition;
@@ -9842,8 +9894,8 @@ function nominatedBareMeasured(context: HpsgClauseContext, starts: LexicalBounda
       !selected.synsem.valence.instructionActions?.length) return selected;
 }
 
-function nominatedActionDomain(context: HpsgClauseContext, starts: LexicalBoundaries) {
-  const source = sole(starts[0], s => !!s.selectedScheduleDaughters?.length && !!s.synsem.head.dose?.actionBinding);
+function nominatedActionDomain(context: HpsgClauseContext, starts: LexicalBoundaries, opening = 0) {
+  const source = sole(starts[opening], s => !!s.selectedScheduleDaughters?.length && !!s.synsem.head.dose?.actionBinding);
   let selected = dischargeNominatedSchedules(context, starts, source);
   if (!source) {
     // A selected recurrence just outside the original prepared Action
@@ -9855,10 +9907,11 @@ function nominatedActionDomain(context: HpsgClauseContext, starts: LexicalBounda
         sign.synsem.cont.instructionRelationMarkers?.length === 1 &&
         sign.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then &&
         !sign.synsem.cont.instructionRelationMarkers[0].implicit ||
-        !!vehicle && terminalDelimiter(sign)));
+        !!vehicle && (terminalDelimiter(sign) || sign.synsem.cont.coordinationMarker?.coordination === "conjunction" &&
+          !sign.synsem.cont.coordinationMarker.implicit)));
     const preparationVehicle = (binding: NonNullable<HpsgSynsem["head"]["dose"]>["actionBinding"]) =>
       binding?.argument.span && selectedPreparationVehicle(selectedActionOrigin(binding.frame), binding.argument.span.end);
-    const prep = sole(starts[0], sign => {
+    const prep = sole(starts[opening], sign => {
       const amount = sign.synsem.head.dose?.actionBinding;
       return !!amount?.preparation && !amount.administration && !sign.synsem.head.schedule &&
         selectedDirectiveClosure(sign).closed && sign.synsem.valence.instructionActions?.length === 1 &&
@@ -9991,7 +10044,7 @@ function nominatedActionDomain(context: HpsgClauseContext, starts: LexicalBounda
           selected.polarity !== warning.polarity || !equalStructuredValues(selected.args, warning.args) ||
           !terminalDelimiter(edge) && (link?.coordination !== coordinated?.coordination ||
             link?.sourceRange !== coordinated?.sourceRange)) return;
-    } else if (vehicle && (preparedTiming ? exterior : written)) {
+    } else if (vehicle && exterior) {
       // An undosed consumer is a different output of the same original
       // preparation. The receiving operation must bind this exact Amount
       // and original Method; it cannot make the vehicle executable.
@@ -10005,7 +10058,7 @@ function nominatedActionDomain(context: HpsgClauseContext, starts: LexicalBounda
           selectedActionOwnsMethod(owner, head.method);
       });
       const receiver = preparedRecipient && (preparedTiming ? preparedRecipient :
-        completeLocalSchedule(context, starts, preparedRecipient, stop));
+        completeLocalSchedule(context, starts, preparedRecipient, stop, true, undefined, true));
       if (!preparedTiming) {
         preparedTiming = receiver?.synsem.head.schedule;
         if (!preparedTiming || receiver?.synsem.head.dose || receiver?.synsem.valence.prn || receiver?.synsem.cont.guard ||
@@ -10018,7 +10071,7 @@ function nominatedActionDomain(context: HpsgClauseContext, starts: LexicalBounda
     if (!root) return;
     result = root;
   }
-  if (result.warnings?.length || result.consumedTokenIndices.length !== context.limit ||
+  if (result.warnings?.length || result.consumedTokenIndices.length !== context.limit - opening ||
       result.synsem.nonlocal?.scopeRequirements?.length || result.synsem.cont.utterance?.pending) return;
   const members = result.synsem.cont.utterance?.members;
   if (members && (members.length !== 1 || members[0].choice)) return;
@@ -10044,6 +10097,41 @@ function nominatedActionDomain(context: HpsgClauseContext, starts: LexicalBounda
       !recipient.synsem.head.dose?.actionBinding && value.head.dose !== recipient.synsem.head.dose ||
       !equalStructuredValues(value.head.schedule, recipient.synsem.head.schedule))) return;
   return result;
+}
+
+/** The exterior OR receives entire independently prepared and consumed
+ * products. Its interior Amount, medium and weekday list are not its arms.
+ * A localized heading can only be discharged by the resulting real choice. */
+function preparedOptionProduct(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const header = CHOICE_HEADER_LEXICON.match(context, 0)[0];
+  const start = header?.span.end ?? 0;
+  if (!starts[start]?.some(({ sign }) => sign?.synsem.head.dose?.actionBinding?.preparation)) return;
+  const terminal = sole(starts[context.limit - 1], terminalDelimiter);
+  const stop = terminal?.span.start ?? context.limit, links: HpsgSign[] = [];
+  for (let i = start + 1; i < stop; i++) {
+    const mark = sole(starts[i], s => s.type === "connector-sign" &&
+      s.synsem.cont.coordinationMarker?.coordination === "disjunction" &&
+      !s.synsem.cont.coordinationMarker.implicit);
+    if (!mark) continue;
+    if (!starts[mark.span.end]?.some(({ sign }) => sign?.synsem.head.dose?.actionBinding?.preparation)) return;
+    links.push(mark);
+  }
+  if (!links.length) return;
+  const parts: HpsgSign[] = [];
+  let from = start;
+  for (let i = 0; i <= links.length; i++) {
+    const cut = links[i]?.span.start ?? stop;
+    const part = nominatedActionDomain({ ...context, limit: cut }, starts, from);
+    if (!part || part.span.start !== from || part.span.end !== cut ||
+        !part.synsem.head.dose?.actionBinding?.administration || !part.synsem.head.schedule ||
+        part.consumedTokenIndices.length !== cut - from) return;
+    parts.push(part);
+    from = links[i]?.span.end ?? stop;
+  }
+  let body = joinIndependentOperands(parts, (l, i, r) => joinMeasuredChoice(context, l, links[i - 1], r));
+  if (!body || closedExplicitChoice(body) !== start) return;
+  if (terminal) body = registeredNativeDaughter(UTTERANCE_RULE, context, body, terminal);
+  return body && header ? registeredNativeDaughter(CHOICE_HEADER_RULE, context, header, body) : body;
 }
 
 /** A signed course may own a Count or a Cycle comprising several
@@ -17622,6 +17710,10 @@ function completeLocalSchedule(context: HpsgClauseContext, starts: LexicalBounda
       if (!joined || joined.span.end > end) continue;
       if (group && !equalSynsemMeaning(group.synsem, joined.synsem)) return;
       group = joined;
+    }
+    if (!group && closedEventGroup) {
+      const days = governedWeekdays(starts, current.span.end, end);
+      if (days && days.last === end) group = governedWeekdayOperand(context, starts, current.span.end, end, UNIFY_ADJACENT);
     }
     if (group) visit(group);
     else localScheduleDaughters(context, starts, current.span.end, end, visit);
@@ -37336,6 +37428,10 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   independentMembers(context, starts, grammar, partial, offer) {
     const native = nativePhraseGrammar(context, grammar);
     if (native && canPlanNativeUnification(context.deps)) {
+      const option = preparedOptionProduct(context, starts);
+      if (option) return option;
+    }
+    if (native && canPlanNativeUnification(context.deps)) {
       const preparedCare = groundedScheduledPreparationCare(context, starts);
       if (preparedCare) return preparedCare;
       const qualifiedSite = groundedMeasuredSiteQualifiers(context, starts);
@@ -45024,7 +45120,7 @@ const MARKED_ADJUNCT_RULE = markedAdjunctRule(UNIFY_ADJACENT.restricted, UTTERAN
 const PHRASE_RULES: ClauseGrammar["phraseRules"] = [MARKED_ADJUNCT_RULE, UTTERANCE_RULE, UNIFY_ADJACENT,
   MAXIMUM_BOUND_PHRASE_RULE, EVENT_CONSTITUENT_PHRASE_RULE, NEGATIVE_SITE_ELLIPSIS_PHRASE_RULE,
   SELECTED_AMOUNT_DAUGHTER_RULE, SELECTED_SCHEDULE_DAUGHTER_RULE, MEASURED_PRODUCT_SITE_RULE,
-  CONDITION_FRAGMENT_RULE, PARTIAL_CLAUSE_RULE];
+  CONDITION_FRAGMENT_RULE, CHOICE_HEADER_RULE, PARTIAL_CLAUSE_RULE];
 const BASE_LEXICON = [CONDITION_RULE, ...BOUND_LEXICAL_RULES];
 
 // The Duration nominal requires its actual signed head on either reading.
@@ -45079,7 +45175,18 @@ export function parseHpsgClause(context: HpsgClauseContext): HpsgSign | undefine
   if (context.clinicalCache.localProcedureArguments) context.clinicalCache.localProcedureArguments = undefined;
   if (context.clinicalCache.temporalEndpoints) context.clinicalCache.temporalEndpoints = undefined;
   if (context.clinicalCache.closedProcedureCover) context.clinicalCache.closedProcedureCover = undefined;
-  const best = result.best;
+  let best = result.best;
+  // An otherwise unparsed presentation prefix cannot participate in
+  // scalar unification and must not affect competition on the actual
+  // clinical body. Nominate its original lexical daughter only against
+  // the already selected, complete native choice; a header before AND,
+  // a single branch or an incomplete fragment remains ordinary leftover.
+  if (best && best.span.start > 0 && best.span.end === context.limit &&
+      closedExplicitChoice(best) === best.span.start) {
+    const header = CHOICE_HEADER_LEXICON.match(context, 0)[0];
+    if (header?.span.end === best.span.start)
+      best = registeredNativeDaughter(CHOICE_HEADER_RULE, context, header, best) ?? best;
+  }
   // Every selected fragment, including a licensed discontinuous daughter,
   // is already a chart mother. Projection never assembles another reading.
   const selected = best && !best.synsem.nonlocal?.scopeRequirements?.length &&

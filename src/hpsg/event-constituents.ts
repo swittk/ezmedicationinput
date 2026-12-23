@@ -725,6 +725,7 @@ export function eventConstituentLexicalRule(): HpsgLexicalRule<HpsgClauseContext
         const lower = normalizeTokenLower(token), relation = resolveAdviceRelationSurface(lower);
         return Boolean(EVENT_TIMING_TOKENS[lower] || mealRelationFromToken(lower) ||
           relation === AdviceRelation.Without || relation === AdviceRelation.With || relation === AdviceRelation.On ||
+          relation === AdviceRelation.In && !!context.tokens[index + 1] && hasDayOfWeekMeaning(context.tokens[index + 1]) ||
           relationHasGrammarFeature(relation, "activityFallback") ||
           resolveCompoundAdviceNominalAt(context.tokens, index)?.argument.relation);
       }) || hasRegisteredConceptSource(context));
@@ -757,7 +758,8 @@ export function eventConstituentLexicalRule(): HpsgLexicalRule<HpsgClauseContext
     const adviceRelation = resolveAdviceRelationSurface(lower);
     const relation = mealRelationFromToken(lower) ??
       (adviceRelation === AdviceRelation.Without || negatesMeal(context, start) ? "without" : undefined);
-    if (relation || EVENT_PREPOSITIONS.has(lower) || relationHasGrammarFeature(adviceRelation, "activityFallback"))
+    if (relation || EVENT_PREPOSITIONS.has(lower) || relationHasGrammarFeature(adviceRelation, "activityFallback") ||
+        adviceRelation === AdviceRelation.In && !!context.tokens[start + 1] && hasDayOfWeekMeaning(context.tokens[start + 1]))
       signs.push(eventLexeme(context, start, start + 1, "event-head-sign",
         { kind: "head", heads: [{ start, end: start + 1, ...(relation ? { relation } : { argumentRelation: resolveActionRelationSurface(lower) ?? adviceRelation }),
           ...(EVERY_INTERVAL_TOKENS_DATA.has(lower)

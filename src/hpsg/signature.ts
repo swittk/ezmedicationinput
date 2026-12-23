@@ -54,6 +54,7 @@ export const enum ProhibitionSlot { Head = 1, Time = 2, Need = 4, Course = 8, Ca
 export type HpsgType =
   | "sign"
   | "word-sign"
+  | "choice-header-sign"
   | "event-nominal-sign"
   | "event-modifier-sign"
   | "event-nominal-phrase"
