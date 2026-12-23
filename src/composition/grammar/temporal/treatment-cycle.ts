@@ -19,8 +19,10 @@ import {getMedicationLexerLocalePack,type TreatmentCycleLexicon} from "../../../
 import {FhirPeriodUnit,AdviceArgumentRole} from "../../../types";
 import type {Token} from "../../../parser-state";
 
-export interface DurationFacet {precision:"point"|"range";fixedCivil:boolean;integral:"yes"|"no"|"unproved"}
-export const durationLayout={precision:oneOf("point","range"),fixedCivil:oneOf(true,false),integral:oneOf("yes","no","unproved")};
+export type UnitBasis="elapsed"|"fixed-civil"|"calendar";
+export const unitBasis=oneOf("elapsed","fixed-civil","calendar");
+export interface DurationFacet {precision:"point"|"range";basis:UnitBasis;integral:"yes"|"no"|"unproved"}
+export const durationLayout={precision:oneOf("point","range"),basis:unitBasis,integral:oneOf("yes","no","unproved")};
 export const courseSpan=boundedPort<DurationFacet,TimeValue>("course.governed-duration",durationLayout);
 type Fixed={source:Source;value:number;unit:FhirPeriodUnit};
 type CycleArguments={end:Source;period?:TimeValue;count?:number};
@@ -56,7 +58,7 @@ function localSeams<R>(src:Port<{},R>,out:Port<{},R>,id:string){
 // tape of owners. Amounts, counts, member history and real calendar values
 // are materialized only for a selected proof.
 const fixedRules=[
- deriveUnary({id:"course.exact-civil-span",input:courseSpan,out:fixed,requires:[is(slot(courseSpan,"precision"),"point"),is(slot(courseSpan,"fixedCivil"),true),is(slot(courseSpan,"integral"),"yes")],
+ deriveUnary({id:"course.exact-civil-span",input:courseSpan,out:fixed,requires:[is(slot(courseSpan,"precision"),"point"),is(slot(courseSpan,"basis"),"fixed-civil"),is(slot(courseSpan,"integral"),"yes")],
   assign:{},selectedInputs:"left",realize:(_f,c)=>({source:c.value.lexicalSource!,value:c.value.schedule.duration!,unit:c.value.schedule.durationUnit!})}),
  deriveUnary({id:"course.finite-pause-operator",input:lexicalMeasuredHead,out:pause,requires:[is(slot(lexicalMeasuredHead,"courseOperator"),"pause")],assign:{},selectedInputs:"left",realize:(_f,h)=>h.value}),
  deriveUnary({id:"course.original-replay-operator",input:lexicalMeasuredHead,out:replay,requires:[is(slot(lexicalMeasuredHead,"courseOperator"),"repeat")],assign:{},selectedInputs:"left",realize:(_f,h)=>h.value}),
@@ -109,7 +111,7 @@ export function treatmentCycleFamily(
     sourceRanges:[...old?.sourceRanges??[],...cycle.sourceRanges??[t.value.range]]};
    }})}),
   deriveUnary({id:"course.governed-rest-length",input:fixed,out:restLength,assign:{},selectedInputs:"left",realize:(_f,t)=>t.value}),
-  deriveUnary({id:"course.bare-rest-length",input:duration,out:restLength,requires:[is(slot(duration,"precision"),"point"),is(slot(duration,"integral"),"yes"),is(slot(duration,"fixedCivil"),true)],
+  deriveUnary({id:"course.bare-rest-length",input:duration,out:restLength,requires:[is(slot(duration,"precision"),"point"),is(slot(duration,"integral"),"yes"),is(slot(duration,"basis"),"fixed-civil")],
    assign:{},selectedInputs:"left",realize:(_f,t)=>{const q=t.value.magnitude!;return {value:q.value,unit:q.unit,source:q.source};}}),
   deriveUnary({id:"course.implicit-program-reference",input:replay,out:self,assign:{},selectedInputs:"left",realize:(_f,h)=>h.value.source}),
   deriveUnary({id:"course.deictic-program-instruction",input:program,out:self,assign:{},selectedInputs:"left",realize:(_f,h)=>h.value}),
@@ -117,7 +119,7 @@ export function treatmentCycleFamily(
   deriveUnary({id:"course.unqualified-replay",input:self,out:invoke,assign:{stated:literal(false)},selectedInputs:"left",realize:(_f,h)=>({head:h.value,end:h.value})}),
   deriveUnary({id:"course.stated-interval",input:period,out:args,requires:[is(slot(period,"precision"),"point")],assign:{period:literal(true),count:literal(false)},selectedInputs:"left",
    realize:(_f,p)=>({period:p.value,end:p.value.lexicalSource??p.value.magnitude!.source})}),
-  deriveBinary({id:"course.named-interval",left:intervalHead,right:duration,out:args,rightRequires:[is(slot(duration,"precision"),"point"),is(slot(duration,"fixedCivil"),true)],
+  deriveBinary({id:"course.named-interval",left:intervalHead,right:duration,out:args,rightRequires:[is(slot(duration,"precision"),"point"),is(slot(duration,"basis"),"fixed-civil")],
    assign:{period:literal(true),count:literal(false)},selectedInputs:"right",realize:(_f,_h,t)=>({period:t.value,end:t.value.magnitude!.source})}),
   deriveUnary({id:"course.number-of-iterations",input:countClosed,out:args,assign:{period:literal(false),count:literal(true)},selectedInputs:"left",realize:(_f,n)=>({count:n.value.n,end:n.value.source})}),
   disjointUnion({id:"course.independent-replay-arguments",port:args,selectedInputs:"both",realize:(_f,a,b)=>({end:b.value.end,period:a.value.period??b.value.period,count:a.value.count??b.value.count})}),

@@ -13,6 +13,7 @@ import type {Token} from "../../../parser-state";
 import {getMedicationLexerLocalePack,type PeriodMultiplierTerm} from "../../../lexer/locale";
 import {expandDayMeaningRange} from "../../../lexer/meaning";
 import {buildPeriodScheduleFeature} from "../../../hpsg/timing-lexicon";
+import type {UnitBasis} from "./treatment-cycle";
 type Orig={readonly original:true};
 const part=boundedPort<{},TimeValue>("calendar.week-range-open",{}),days=boundedPort<{named:boolean},TimeValue>("calendar.week-members",{named:oneOf(true,false)});
 function through(a:Source,b:Source):Source{
@@ -29,7 +30,7 @@ function selected(source:Source,s:HpsgScheduleFeature):TimeValue{
  * date. An original multiplier can select any temporal unit, including
  * the recurrence week of a selected weekday set. */
 export function weeklyFamily(out:Port<{readonly kind:TimingAtom},TimeValue>,position:Port<{readonly kind:TimingAtom},TimeValue>,
- weekday:Port<{readonly kind:TimingAtom;single:boolean},TimeValue>,unit:Port<Orig&{fixedCivil:boolean},{readonly unit:FhirPeriodUnit;readonly source:Source}>,
+ weekday:Port<{readonly kind:TimingAtom;single:boolean},TimeValue>,unit:Port<Orig&{basis:UnitBasis},{readonly unit:FhirPeriodUnit;readonly source:Source}>,
  every:Port<Orig,Source>,period:Port<{readonly kind:"period";readonly precision:"point"|"range"},TimeValue>):GrammarFamily{
  const configure=(entries:readonly PeriodMultiplierTerm[]=[]):GrammarFamily=>{
   const table=lexicalVocabulary<PeriodMultiplierTerm,Token>(entries.filter(r=>Number.isSafeInteger(r.multiplier)&&r.multiplier>0),r=>r.words,tokenText<Token>("lower"));

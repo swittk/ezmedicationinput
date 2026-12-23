@@ -45,13 +45,14 @@ const quantity = (
 
 /** Preserve the authored safety limit without inventing a scalar or period. */
 export function unresolvedMaximumLimits(clause: CanonicalSigClause):
-  (NonNullable<import("../types").CanonicalAdditionalInstructionExpr["unresolvedMaximum" | "textualMaximum"]> & { text?: string })[] | undefined {
+  (NonNullable<import("../types").CanonicalAdditionalInstructionExpr["unresolvedMaximum" | "textualMaximum"]> & { text?: string;authoredCountWording?:import("./course").AuthoredCountWording })[] | undefined {
   const instructions = clause.additionalInstructions;
   if (!instructions?.length) return undefined;
   let limits: ReturnType<typeof unresolvedMaximumLimits>;
   for (const instruction of instructions) {
     const maximum = instruction.unresolvedMaximum ?? instruction.textualMaximum;
-    if (maximum) (limits ??= []).push({ ...maximum, text: instruction.text });
+    if (maximum) (limits ??= []).push({ ...maximum, text: instruction.text,
+      ...(instruction.unresolvedMaximum && instruction.text ? {authoredCountWording:{...instruction.unresolvedMaximum,text:instruction.text}} : {}) });
   }
   return limits;
 }

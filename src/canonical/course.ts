@@ -173,7 +173,11 @@ export function primaryAdministrationAmount(administration: CanonicalAdministrat
  * period and source identity. Unlike R5's three maximum fields, this list can
  * represent several differently qualified or expression-based limits without
  * demoting the extras into an active compatibility extension. */
+export interface AuthoredCountWording {count:number;scope:"period"|"administration";text:string}
 export interface CanonicalDoseLimit {
+  /** Original complete wording licensed by a selected count/scope. A change
+   * to any of the three fields makes it an ordinary supplemental note. */
+  authoredCountWording?:AuthoredCountWording;
   /** The authored text is the only representation of this limit's value. */
   valueAsText?: "count" | "quantity";
   /** Absent only for a supplied annotation-only wire scope; it is not an executable ceiling. */

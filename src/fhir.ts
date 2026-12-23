@@ -7,6 +7,7 @@ import { anchoredScheduleDurationEnd } from "./schedule-duration";
 import { administrationTechniqueFromCodings, serializeAdministrationTechnique } from "./administration-technique";
 import { resolveCourseLanguage } from "./i18n";
 import { getMedicationInstructionConcept } from "./instruction-concept-terminology";
+import {countWordingMetadata} from "./fhir-quantity-operator";
 import { clinicalQuantityTimeDenominator, rateFromClinicalQuantity, unresolvedMaximumLimits } from "./canonical/compile";
 import { resolveMedicationInstructionActionForMethod, selectMedicationInstructionMethodCoding, matchesMedicationInstructionMethodDisplay } from "./instruction-action-terminology";
 import { codingSystemWithSnomedDefault } from "./snomed";
@@ -2572,7 +2573,7 @@ export function canonicalToFhir(
       clause.clinicalQuantity?.administrationDuration?.comparator)
     attachQualifiedR5Details(dosage, unresolvedLimits ? {
       doseLimit: unresolvedLimits.map(limit => ({ scope: limit.scope, text: limit.text,
-        ...("valueAsText" in limit ? limitValueAsText(limit.valueAsText) : { valueInteger: limit.count }) }))
+        ...("valueAsText" in limit ? limitValueAsText(limit.valueAsText) : { valueInteger: limit.count, ...(limit.authoredCountWording?{_valueInteger:countWordingMetadata(limit.authoredCountWording)}:{}) }) }))
     } : undefined);
 
   // The HPSG clinical scope is already resolved in CanonicalSigClause.

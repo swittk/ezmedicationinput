@@ -1,7 +1,7 @@
 import {elapsedPointRules} from "./elapsed-point";
 import {calendarOperands,calendarExceptionHead,calendarExclusion} from "./exception";
 import {occurrenceCount as count,type OccurrenceCount as NumberValue} from "../quantity/occurrence-count";
-import {durationLayout,type DurationFacet,treatmentCycleFamily} from "./treatment-cycle";
+import {durationLayout,type UnitBasis,unitBasis,type DurationFacet,treatmentCycleFamily} from "./treatment-cycle";
 import {dependentRepeatRules} from "./dependent-repeat";
 import {absoluteDateGrammar} from "./absolute-date";
 import {weeklyFamily} from "./weekly";
@@ -67,10 +67,10 @@ const governors=(["clock","event","weekday"] as const).map(kind=>originalTimeWor
  wordTable([...governorWords[kind]],s=>s),{kind:lexConst(kind)},identity));
 const periodSource=originalTimeWord<Period,TimeValue,Annotation<"periodWord">>("time.lexical-period",{kind:period,precision},
  tokenReading("periodWord"),{kind:lexConst("period"),precision:lexRead("row","precision")},(v,s)=>time(s,interval(v.n,v.unit,v.high)));
-const units:{word:string;unit:FhirPeriodUnit;fixedCivil:boolean}[]=[];
-for(const word of INTERVAL_UNIT_TOKENS_DATA.keys()){const unit=mapIntervalUnit(word);if(unit)units.push({word,unit,fixedCivil:unit===FhirPeriodUnit.Day||unit===FhirPeriodUnit.Week});}
-const unitSource=originalTimeWord<Single&{fixedCivil:boolean},PeriodValue,typeof units[number]>("time.unit-nominal",{original:yes,fixedCivil:flag},wordTable(units,r=>r.word),
- {...single,fixedCivil:lexRead("row","fixedCivil")},(r,source)=>({unit:r.unit,source}));
+const units:{word:string;unit:FhirPeriodUnit;basis:UnitBasis}[]=[];
+for(const word of INTERVAL_UNIT_TOKENS_DATA.keys()){const unit=mapIntervalUnit(word);if(unit)units.push({word,unit,basis:unit===FhirPeriodUnit.Day||unit===FhirPeriodUnit.Week?"fixed-civil":unit===FhirPeriodUnit.Month||unit===FhirPeriodUnit.Year?"calendar":"elapsed"});}
+const unitSource=originalTimeWord<Single&{basis:UnitBasis},PeriodValue,typeof units[number]>("time.unit-nominal",{original:yes,basis:unitBasis},wordTable(units,r=>r.word),
+ {...single,basis:lexRead("row","basis")},(r,source)=>({unit:r.unit,source}));
 const numberSource=originalTimeWord<Pick<Period,"precision">&{integer:boolean},NumberValue,Annotation<"positiveCardinal">>("time.positive-cardinal",{precision,integer:oneOf(false,true)},
  tokenReading("positiveCardinal"),{precision:lexRead("row","precision"),integer:lexRead("row","integer")},(v,source)=>({n:v.n,high:v.high,source}));
 const everySource=originalTimeWord<Single,SourceOf,string>("time.period-governor",{original:yes},wordTable([...EVERY_INTERVAL_TOKENS],s=>s),single,identity);
@@ -138,7 +138,7 @@ export const certifiedTemporalGrammar:GrammarFamily={
   deriveBinary({id:"time.position-selection",left:governor,right:position,out:simplePositions,
    unify:[agree(slot(governor,"kind"),slot(position,"kind"))],assign:{kind:fromRight("kind")},selectedInputs:"both",realize:(_f,l,r)=>endpoint(r.value,l.value,true)}),
   deriveUnary({id:"time.standing-period",input:barePeriod,out:periodPort,assign:{kind:fromLeft("kind"),precision:fromLeft("precision")},selectedInputs:"left",realize:(_f,t)=>t.value}),
-  deriveBinary({id:"time.interval-quantity",left:magnitude,right:unit,out:measuredDuration,leftRequires:[is(slot(magnitude,"positive"),true)],assign:{precision:fromLeft("precision"),fixedCivil:fromRight("fixedCivil"),integral:fromLeft("integral")},
+  deriveBinary({id:"time.interval-quantity",left:magnitude,right:unit,out:measuredDuration,leftRequires:[is(slot(magnitude,"positive"),true)],assign:{precision:fromLeft("precision"),basis:fromRight("basis"),integral:fromLeft("integral")},
    selectedInputs:"both",realize:(_f,n,u)=>{const value=n.value.value??n.value.range!.low,high=n.value.range?.high,unit=u.value.unit,source=combined(n.value.source,u.value.source);
      return {...time(source,interval(value,unit,high)),magnitude:{value,high,unit,source}};}}),
   deriveBinary({id:"time.period-of-measure",left:every,right:measuredDuration,out:periodPort,assign:{kind:literal("period"),precision:fromRight("precision")},

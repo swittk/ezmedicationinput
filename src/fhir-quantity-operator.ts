@@ -36,6 +36,20 @@ export function limitValueAsText(kind: "count" | "quantity") {
   return kind === "count" ? { _valueInteger: reason } : { valueQuantity: { _value: reason } };
 }
 
+/** Source agreement on one FHIR limit is narrower than row wording: a
+ * changed value, scope, or comment never licenses the previous count label. */
+const COUNT_WORDING_URL="urn:ezmedicationinput:StructureDefinition:authored-count-wording";
+type CountWording=import("./canonical/course").AuthoredCountWording;
+export function countWordingMetadata(r:CountWording):FhirR6PrimitiveElement{return {extension:[{url:COUNT_WORDING_URL,extension:[
+ {url:"count",valueInteger:r.count},{url:"scope",valueCode:r.scope},{url:"text",valueString:r.text}]}]};}
+export function originalCountWording(v:import("./types").FhirR6DoseLimit):CountWording|undefined{
+ if(v.valueInteger===undefined||!v.text||v.period||v.scope!=="period"&&v.scope!=="administration")return;
+ for(const e of v._valueInteger?.extension??[])if(e.url===COUNT_WORDING_URL){
+  let count:number|undefined,text:string|undefined,scope:string|undefined;
+  for(const part of e.extension??[]){if(part.url==="count")count=part.valueInteger;else if(part.url==="scope")scope=part.valueCode;else if(part.url==="text")text=part.valueString;}
+  if(count===v.valueInteger&&scope===v.scope&&text===v.text)return {count,scope:v.scope,text};
+ }
+}
 function declaredAsText(value: FhirPrimitiveElement | FhirR6PrimitiveElement | undefined) {
   return value?.extension?.some(item =>
     item.url === "http://hl7.org/fhir/StructureDefinition/data-absent-reason" && item.valueCode === "as-text");

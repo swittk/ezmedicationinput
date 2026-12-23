@@ -36,7 +36,7 @@ export function namedCycleFeatures(lex:TreatmentCycleLexicon,options:ParseOption
   deriveBinary({id:"cycle.imperative-day-ceiling",left:lexicalMeasuredHead,right:op,out:upper,leftRequires:[is(slot(lexicalMeasuredHead,"use"),"medication")],
    rightRequires:[is(slot(op,"mode"),"upper")],assign:{},selectedInputs:"both",realize:(_f,h,c)=>span(h.value.source,c.value)}),
   deriveBinary({id:"cycle.upper-selects-civil-duration",left:upper,right:duration,out:boundedDays,
-   rightRequires:[is(slot(duration,"precision"),"point"),is(slot(duration,"integral"),"yes"),is(slot(duration,"fixedCivil"),true)],assign:{},selectedInputs:"both",
+   rightRequires:[is(slot(duration,"precision"),"point"),is(slot(duration,"integral"),"yes"),is(slot(duration,"basis"),"fixed-civil")],assign:{},selectedInputs:"both",
    realize:(_f,a,b)=>{const m=b.value.magnitude!;return {source:span(a.value,m.source),n:m.value*(m.unit==="wk"?7:1)};}})
  ];
  const ids=new Set((lex.domainFrames??[]).map(f=>f.concept).filter((s):s is string=>!!s));

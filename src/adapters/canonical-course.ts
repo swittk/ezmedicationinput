@@ -157,7 +157,7 @@ import {
   quantityFromWire,
   quantityForR6,
   quantityAnnotationExtensions, quantityConceptForWire, quantityExpressionForWire, quantityPrimitiveForWire, quantityTimingForWire,
-  limitValueAsText, textLimitKind,
+  limitValueAsText, textLimitKind,originalCountWording,countWordingMetadata,
 } from "../fhir-quantity-operator";
 import { equalStructuredValues } from "../stable-structure";
 import { clauseForAdministration } from "../canonical/compile";
@@ -569,9 +569,10 @@ function onlyOwnedMemberQuantityLimits(safety: FhirR6DosageSafety): boolean {
 /** Every understood safety rule is typed. Unknown element metadata stays
  * only on the retained external source object, never in an executable bag. */
 export function doseLimitFromWire(limit: FhirR6DoseLimit): CanonicalDoseLimit {
-  const valueAsText = textLimitKind(limit);
+  const valueAsText = textLimitKind(limit),authoredCountWording=originalCountWording(limit);
   return {
     scope: limit.scope,
+    ...(authoredCountWording?{authoredCountWording}:{}),
     ...(valueAsText ? { valueAsText } : { amount: measureFromWire(limit.valueQuantity) }),
     count: limit.valueInteger,
     expression: limit.valueExpression,
@@ -661,7 +662,7 @@ export function safetyToWire(
         } satisfies FhirR6DoseLimit;
       if (limit.count !== undefined)
         return { ...common, valueInteger: limit.count,
-          ...(countMetadata ? { _valueInteger: countMetadata } : {}) } satisfies FhirR6DoseLimit;
+          ...(countMetadata ? { _valueInteger: countMetadata } : limit.authoredCountWording ? {_valueInteger:countWordingMetadata(limit.authoredCountWording)} : {}) } satisfies FhirR6DoseLimit;
       if (limit.expression) return { ...common, valueExpression: limit.expression } satisfies FhirR6DoseLimit;
       if (limit.valueAsText && limit.text) {
         if (saved && textLimitKind(saved) === limit.valueAsText) {

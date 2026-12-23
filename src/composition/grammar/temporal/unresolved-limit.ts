@@ -23,7 +23,7 @@ function retained(first:Source,end:Source,sort:BoundSort,scope:"dosage"|"period"
 /** An upper bound with no numerical denominator, or a range that does not
  * name a unique ceiling, is a patient instruction, never an Amount or Time.
  * Its original host may retain its own due and supplied units. */
-export function reviewOnlyLimits(operator:Port<{mode:Bound["mode"]},Source>,bound:Port<Bound,SelectedBound>,period:Port<{sort:BoundSort;precision:"point"|"range"},SelectedBound&{period:BoundPeriod;end:Source}>){
+export function reviewOnlyLimits(operator:Port<{mode:Bound["mode"]},Source>,bound:Port<Bound,SelectedBound>,period:Port<{sort:BoundSort;precision:"point"|"range"},SelectedBound&{period:BoundPeriod;end:Source}>,civilRolling:Port<{},BoundPeriod>){
  const upper=is(slot(bound,"mode"),"upper"),amount=is(slot(bound,"sort"),"amount"),range=is(slot(bound,"precision"),"range");
  const plain=(id:string,requires:typeof upper[])=>deriveUnary({id,input:bound,out:report,requires,assign:{},selectedInputs:"left",realize:(_f,b)=>retained(b.value.governor,b.value.q.source,b.value.sort,"dosage")});
  return [
@@ -33,6 +33,10 @@ export function reviewOnlyLimits(operator:Port<{mode:Bound["mode"]},Source>,boun
    leftRequires:[is(slot(magnitude,"upperPositive"),true)],assign:{},selectedInputs:"both",realize:(_f,n,u)=>excerpt(n.value.source,u.value)}),
   deriveBinary({id:"bound.upper-unknown-quantity",left:operator,right:unclassifiedQuantity,out:report,leftRequires:[is(slot(operator,"mode"),"upper")],
    assign:{},selectedInputs:"both",realize:(_f,h,n)=>retained(h.value,n.value,"amount","dosage")}),
+  deriveBinary({id:"bound.review-rolling-calendar",left:bound,right:civilRolling,out:report,leftRequires:[upper],assign:{},selectedInputs:"both",
+   realize:(_f,b,p)=>{const {governor,sort,q}=b.value,r=retained(governor,p.value.source,sort,"period");
+    if(sort!=="visits"||q.high!==undefined)return r;
+    const {textualMaximum:_,...note}=r.note;return {...r,note:{...note,unresolvedMaximum:{scope:"period",count:q.n}}};}}),
   plain("bound.quantity-without-period",[upper,amount]),
   plain("bound.indeterminate-count",[upper,range,is(slot(bound,"sort"),"visits")]),
   deriveUnary({id:"bound.unresolved-period-range",input:period,out:report,requires:[is(slot(period,"precision"),"range")],assign:{},selectedInputs:"left",realize:(_f,b)=>retained(b.value.governor,b.value.end,b.value.sort,"period")}),
