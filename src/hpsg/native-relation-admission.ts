@@ -102,7 +102,7 @@ type CompleteDirectiveFields = AssertNoMissingFields<
   Exclude<keyof HpsgInstructionDirective,
     "frame" | "head" | "explicit" | "dependent" | "safetyScopeTarget" | "activityForm" | "implicitComplement" |
     "directObjectRole" | "directObjectCategory" | "directDoseNominal" | "directObjectCoordinations" | "indicatedSite" | "independentRightBoundary" |
-    "pendingCalendar" | "pendingEvent" | "unresolvedCoordinationTail" | "possibleRepeatAmount" | "terminalMethodManner" | "preparedMedium" | "prefixMethodManner" | "accompanimentAmounts" | "complementRelation" | "complementSource" | "requiredPolarity">
+    "alternativeTime" | "pendingCalendar" | "pendingEvent" | "unresolvedCoordinationTail" | "possibleRepeatAmount" | "terminalMethodManner" | "preparedMedium" | "prefixMethodManner" | "accompanimentAmounts" | "complementRelation" | "complementSource" | "requiredPolarity">
 >;
 type CompleteCoordinationFields = AssertNoMissingFields<
   Exclude<keyof HpsgInstructionCoordination, "left" | "right" | "coordination" | "sourceRange" | "implicit">
@@ -225,7 +225,7 @@ type CompleteInstructionAmountFields = AssertNoMissingFields<
 >;
 type CompleteInstructionWithholdingFields = AssertNoMissingFields<
   Exclude<keyof HpsgInstructionWithholdingDaughter,
-    "frame" | "target" | "calendarAdviceOnly" | "adviceOnly" | "alternativeTime" | "requiresNegation" | "targetSource" | "targetComplete" | "clockWindowRange">
+    "frame" | "target" | "calendarAdviceOnly" | "adviceOnly" | "requiresNegation" | "targetSource" | "targetComplete" | "clockWindowRange">
 >;
 type CompleteAdminTechniqueFields = AssertNoMissingFields<
   Exclude<keyof HpsgAdministrationTechnique, "kind" | "head" | "complement" | "continuation">
@@ -964,8 +964,6 @@ function equalWithholdingList(a: readonly HpsgInstructionWithholdingDaughter[] |
     const x = a[i], y = b[i];
     if (x === y) continue;
     if (x.calendarAdviceOnly !== y.calendarAdviceOnly || !equalRange(x.clockWindowRange, y.clockWindowRange) ||
-        !equalRange(x.alternativeTime?.marker, y.alternativeTime?.marker) ||
-        !equalAdviceArgument(x.alternativeTime?.argument, y.alternativeTime?.argument) ||
         x.adviceOnly !== y.adviceOnly || x.requiresNegation !== y.requiresNegation ||
         x.targetComplete !== y.targetComplete || !equalRangeList(x.targetSource, y.targetSource) ||
         !equalAdviceFrame(x.frame, y.frame) ||
@@ -1083,6 +1081,8 @@ function equalDirective(
       a.activityForm !== b.activityForm || a.implicitComplement !== b.implicitComplement ||
       a.directObjectRole !== b.directObjectRole || a.directObjectCategory !== b.directObjectCategory ||
       a.complementRelation !== b.complementRelation || a.requiredPolarity !== b.requiredPolarity) return false;
+  if (!equalRange(a.alternativeTime?.marker, b.alternativeTime?.marker) ||
+      !equalAdviceArgument(a.alternativeTime?.argument, b.alternativeTime?.argument)) return false;
   if (!equalRange(a.complementSource, b.complementSource) || !equalRange(a.pendingCalendar, b.pendingCalendar) ||
       !equalRange(a.pendingEvent, b.pendingEvent)) return false;
   if (!equalActionReference(a.frame, b.frame, left, right, at)) return false;
@@ -2450,7 +2450,6 @@ export class NativeRelationAdmissionHash {
       if (w.calendarAdviceOnly !== undefined) { wh = (wh + Math.imul(K_CAL_ADVICE_ONLY ^ hashBool(w.calendarAdviceOnly), 0x01000193)) >>> 0; cnt++; }
       if (w.adviceOnly !== undefined) { wh = (wh + Math.imul(K_ADVICE_ONLY ^ hashBool(w.adviceOnly), 0x01000193)) >>> 0; cnt++; }
       if (w.requiresNegation !== undefined) { wh = (wh + Math.imul(K_REQ_NEG ^ hashBool(w.requiresNegation), 0x01000193)) >>> 0; cnt++; }
-      if (w.alternativeTime) { wh = (wh + Math.imul(K_ALTERNATIVE_TIME ^ appendArrayHash(hashRange(w.alternativeTime.marker), this.hashAdviceArgument(w.alternativeTime.argument)), 0x01000193)) >>> 0; cnt++; }
       if (w.clockWindowRange !== undefined) { wh = (wh + Math.imul(K_CLOCK_WINDOW_RANGE ^ hashRange(w.clockWindowRange), 0x01000193)) >>> 0; cnt++; }
       if (w.targetSource !== undefined) { wh = (wh + Math.imul(K_TARGET_SOURCE ^ this.hashList(w.targetSource, hashRange), 0x01000193)) >>> 0; cnt++; }
       if (w.targetComplete !== undefined) { wh = (wh + Math.imul(K_TARGET_COMPLETE ^ hashBool(w.targetComplete), 0x01000193)) >>> 0; cnt++; }
@@ -2574,6 +2573,7 @@ export class NativeRelationAdmissionHash {
     let count = 2;
     if (d.explicit !== undefined) { hash = (hash + Math.imul(K_EXPLICIT ^ hashBool(d.explicit), 0x01000193)) >>> 0; count++; }
     if (d.dependent !== undefined) { hash = (hash + Math.imul(K_DEPENDENT ^ hashBool(d.dependent), 0x01000193)) >>> 0; count++; }
+    if (d.alternativeTime) { hash = (hash + Math.imul(K_ALTERNATIVE_TIME ^ appendArrayHash(hashRange(d.alternativeTime.marker), this.hashAdviceArgument(d.alternativeTime.argument)), 0x01000193)) >>> 0; count++; }
     if (d.pendingCalendar) { hash = (hash + Math.imul(K_PENDING_CALENDAR ^ hashRange(d.pendingCalendar), 0x01000193)) >>> 0; count++; }
     if (d.pendingEvent) { hash = (hash + Math.imul(K_PENDING_EVENT ^ hashRange(d.pendingEvent), 0x01000193)) >>> 0; count++; }
     if (d.safetyScopeTarget !== undefined) { hash = (hash + Math.imul(K_DIR_SAFETY ^ hashBool(d.safetyScopeTarget), 0x01000193)) >>> 0; count++; }
@@ -3563,6 +3563,7 @@ function observeNominalOwner(origin: object, emit: NominalName): void {
 }
 function observeDirectiveOwners(item: HpsgInstructionDirective, emit: NominalName): void {
   emit(item.frame);
+  if (item.alternativeTime) { emit(item.alternativeTime.argument); emit(item.alternativeTime.marker); }
 }
 function observeCoordinationOwners(pair: HpsgInstructionCoordination, emit: NominalName): void {
   emit(pair.left); emit(pair.right);

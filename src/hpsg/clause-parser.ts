@@ -70,7 +70,7 @@ import { isExplicitlyUndosedTest, isUndosedTestProcedure, acceptsElidedRepeatDos
 import { reviewOnlyTimedMedication, repeatEventPosition, modalObjectRepeat, affirmativeSequenceRepeat, signedPostfixIndex, elapsedRepeatHead, directRepeatNominal, selectedRepeatObjectMeasure, timedNominalRepeat, proceduralRepeatObject, procedureOperand, measuredRepeatMethod, singleMeasuredEventDaughter, unownedRelativeClock, implicitCoordinationDelimiter, independentlyGuardedConjunct, markedRepeatIndication, selectedActivityCondition, unboundConjunctiveClockPositions, completeIndicationManner, unmeasuredRepeat } from "./action-scope";
 import { visitConditionSyntax } from "./guard-support";
 import { hardConditionDelimiter } from "./condition-source";
-import { crossesPendingCalendar, hasDirectiveGovernor, hasOpenInstructionDirective, hasWithoutComplement } from "./action-directives";
+import { crossesPendingCalendar, ownsDirectiveAlternativeTime, hasDirectiveGovernor, hasOpenInstructionDirective, hasWithoutComplement } from "./action-directives";
 import { adviceNominalLexicalRule, isInstructionSeparator } from "./rules/advice-nominal-rules";
 import { hasOpenInstructionRelation, measuredSequenceRelation } from "./instruction-relations";
 import { sameStandingApplicationSchedule, declaredApplicationSite, selectedUndosedContainer, procedureWithoutSelectedDose, selectedLexicalActionDefinition, selectedActionDoseArgument, selectedPreparationArgument } from "./action-binding";
@@ -22000,13 +22000,11 @@ function localSignedWeekdayChoice(context: HpsgClauseContext, starts: LexicalBou
     const marked = plan().combine(link, right);
     const choice = governed && marked && plan().combine(governed, marked);
     const product = choice && registeredLocalProduct(UNIFY_ADJACENT, context, body, choice);
-    const closed = product?.result, warning = closed?.synsem.valence.instructionWithholding;
-    const target = warning?.length === 1 ? warning[0] : undefined;
+    const closed = product?.result;
     // The registered signed Calendar operation already selected its Action,
-    // both Days and this exact connective. Do not reconstruct the grammar here.
-    const time = target?.adviceOnly && target.alternativeTime;
-    if (!closed || !target || !time || time.marker !== link.synsem.cont.coordinationMarker?.sourceRange ||
-        target.frame.args.indexOf(time.argument) < 0) continue;
+    // both Days and this exact connective, for measured and unmeasured heads alike.
+    const marker = link.synsem.cont.coordinationMarker?.sourceRange;
+    if (!closed || !ownsDirectiveAlternativeTime(closed.synsem, marker)) continue;
     const scoped = guard ? registeredLocalProduct(UNIFY_ADJACENT, context, closed, guard)?.result : closed;
     if (!scoped || guard && !closedScopedInstruction(scoped)) continue;
     if (proof && !equalSynsemMeaning(proof.synsem, scoped.synsem)) return;

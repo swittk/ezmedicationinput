@@ -369,6 +369,8 @@ export interface HpsgInstructionRelation {
 }
 
 export interface HpsgInstructionDirective {
+  /** This selected calendar disjunction filled this frame’s Time, not its executable exclusion. */
+  alternativeTime?: { readonly argument: AdviceArgument; readonly marker: TextRange };
   /** Independently authored Event needed to close this Action at its exact source. */
   pendingEvent?: TextRange;
   /** A competing short reading leaves this Time to a separate governor. */
@@ -571,8 +573,6 @@ export interface HpsgInstructionWithholdingDaughter {
   calendarAdviceOnly?: true;
   /** Retain the actual medication Action/Time without licensing any executable target. */
   adviceOnly?: true;
-  /** This selected calendar disjunction filled this frame’s Time, not its executable exclusion. */
-  alternativeTime?: { readonly argument: AdviceArgument; readonly marker: TextRange };
   /** A positive lexical head supplies only a possible medication target. */
   requiresNegation?: true;
   /** Selected interval argument remains a position after recipient binding. */

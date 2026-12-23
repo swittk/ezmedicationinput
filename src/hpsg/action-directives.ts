@@ -118,6 +118,18 @@ export function mergeInstructionCoordinations(left: HpsgSynsem["valence"]["instr
   return result ?? left;
 }
 
+/** Observe the exact Time already filled by this registered Calendar
+ * operation. An equal marker, argument, or unrelated Action is not its owner. */
+export function ownsDirectiveAlternativeTime(synsem: HpsgSynsem, marker: TextRange | undefined): boolean {
+  if (!marker) return false;
+  for (const d of synsem.valence.instructionDirectives ?? []) {
+    const time = d.alternativeTime;
+    if (time?.marker === marker && d.frame.args.indexOf(time.argument) >= 0 &&
+        (synsem.valence.instructionActions?.indexOf(d.frame) ?? -1) >= 0) return true;
+  }
+  return false;
+}
+
 /** A shorter directive can leave a calendar available to another head.
  * The actual right daughter must have discharged that Time before a
  * larger phrase can consume it. The original full directive is unrestricted. */

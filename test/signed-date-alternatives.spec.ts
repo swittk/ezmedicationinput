@@ -209,11 +209,16 @@ it("keeps an unresolved weekday warning from narrowing a Thai standing dose", ()
 
 it("keeps a separate exact clock and quantity beside a completed unresolved weekday warning", () => {
   const p = parseSig("Take 1 tablet daily. Do not crush or take 1 tablet daily on Monday or on Thursday. Take 2 tablets daily at 20:00.");
-  for (const input of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhirNext)]) {
+  const reads = [p, ...(["en", "th"] as const).map(locale =>
+    parseSig(formatSig(p.meta.canonical.course!, "long", { locale, realizationMode: "normalized" }), { locale }))];
+  for (const read of reads) for (const view of views(read)) {
+    const input = JSON.parse(JSON.stringify(view));
     const members = importCanonicalCourse(input).stages.flatMap(s => s.administrations);
     expect(members.map(m => m.amounts?.[0]?.quantity.value)).toEqual([1, 2]);
-    expect(members[0].syntax?.instructionGraph?.actions.some(action =>
-      action.polarity === "negate" && action.args.some(arg => arg.text === "on Monday or on Thursday"))).toBe(true);
+    const actions = members[0].syntax?.instructionGraph?.actions ?? [];
+    expect(actions.map(a => [a.predicate.lemma, a.polarity])).toEqual([["crush","negate"], ["take","negate"]]);
+    for (const a of actions) expect(a.args.some(arg => arg.role === "time" &&
+      /Monday|จันทร์/i.test(arg.text) && /Thursday|พฤหัส/i.test(arg.text))).toBe(true);
     expect(members[1].syntax?.instructionGraph?.actions.some(action => action.polarity === "negate")).toBeFalsy();
     expect(nextDueDoses(input, query)).toEqual(["2027-01-04T08:00:00+00:00", "2027-01-04T20:00:00+00:00"]);
     expect(calculateTotalUnits({ dosage: input, ...query, ...week })).toMatchObject({ totalUnits: 21 });

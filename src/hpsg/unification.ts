@@ -6388,6 +6388,9 @@ function selectedActionCalendarDaughters(
     // can license an Amount without licensing a second scheduled dose.
     if (bound && occurrences.current(bound.frame) === action)
       target = publishSelectedActionOccurrences(target, target.head.method, actions.map(replace));
+    const alternativeTime = frame.polarity === AdvicePolarity.Negate &&
+      (choice && calendarMarker?.sourceRange ? { argument: choice.argument, marker: calendarMarker.sourceRange } :
+        weekdays && alternatives && link ? { argument, marker: link } : undefined);
     return {
       target: { ...target,
         ...(choice || bounded && priorDay ? { cont: { ...target.cont, clinicalAdjunct: undefined } } : {}),
@@ -6396,11 +6399,11 @@ function selectedActionCalendarDaughters(
           constraints: target.valence.temporal!.constraints!.map(value => ({ ...value, owner: frame })) } } : {}),
         instructionActions: target.valence.instructionActions!.map(replace),
         instructionDirectives: target.valence.instructionDirectives?.map(value => {
-          if (occurrences.current(value.frame)!== action) return value;
+          if (value.frame !== frame && occurrences.current(value.frame) !== action) return value;
           // The actual Day daughter has filled this directive's Time valence.
           // Publish its current frame and owned complement together, preserving
           // a separately selected complement already carried by the directive.
-          return { ...value, frame, ...(!member && activityDay && !value.complementSource
+          return { ...value, frame, ...(alternativeTime ? { alternativeTime } : {}), ...(!member && activityDay && !value.complementSource
             ? { complementSource: activityDay.localRanges[0] } : {}) };
         }),
         instructionWithholding: target.valence.instructionWithholding?.map(value =>
@@ -6416,9 +6419,7 @@ function selectedActionCalendarDaughters(
               : measured === value ? { ...value, frame, adviceOnly: undefined,
                  ...(limit ? { target: { ...value.target, clockLimit: limit } }
                    : anchored ? { target: { ...value.target, timeOfDay: anchored.values.slice() } } : {}) }
-              : { ...value, frame, ...(choice || timeRange || restricted ? { adviceOnly: true as const } : {}),
-                  ...(choice && calendarMarker?.sourceRange ? { alternativeTime: { argument: choice.argument, marker: calendarMarker.sourceRange } } :
-                    weekdays && alternatives && link ? { alternativeTime: { argument, marker: link } } : {}) } : value),
+              : { ...value, frame, ...(choice || timeRange || restricted ? { adviceOnly: true as const } : {}) } : value),
         instructions: target.valence.instructions?.map(value => {
           if (!value.frames) return value;
           const frames = value.frames.map(replace);
