@@ -6209,7 +6209,7 @@ function realizeInstructionGraphInternal(
   let postOutput = "";
   let prePrevious: typeof previous;
   let postPrevious: typeof previous;
-  let firstPost: typeof previous;
+  let firstPost: typeof previous, firstCompletePost: typeof previous;
   // The endpoint fact already supplies polarity. Keep the provider's entire
   // continuation when it also supplies the localized affirmative prefix.
   function affirmativeContinuation(prefix: string, continuation: string): string {
@@ -6531,7 +6531,7 @@ function realizeInstructionGraphInternal(
     previous = node;
     if (preview && primary) {
       if (beforePrimary) { preOutput = output; prePrevious = node; }
-      else { postOutput = output; postPrevious = node; firstPost ??= node; }
+      else { postOutput = output; postPrevious = node; firstPost ??= node; if(node.completeAction)firstCompletePost ??= node; }
     }
   }
   if (preview) {
@@ -6545,14 +6545,14 @@ function realizeInstructionGraphInternal(
       // visible predecessor's explicit edge. A semicolon in that edge
       // does not turn it into an independent administration.
       const authoredEntry = !options?.roundtripSafe && prePrevious?.completeAction &&
-        prePrevious.actionIndex !== undefined && lastPreAction && lastPreAction.polarity !== AdvicePolarity.Negate &&
+        prePrevious.actionIndex !== undefined && lastPreAction &&
         hasAuthoredActionSequence(graph, prePrevious.actionIndex, primaryAction >= 0 ? primaryAction : "administration",
           { start: prePrevious.end, end: primary.start });
       // A preparation that needs its selected use to supply the dose must
       // retain that explicit link in parse-safe realization as well as display.
-      preview.result.preFlowsIntoAdministration = Boolean(prePrevious?.completeAction && lastPreAction &&
+      preview.result.preFlowsIntoAdministration = Boolean(authoredEntry || prePrevious?.completeAction && lastPreAction &&
         lastPreAction.polarity !== AdvicePolarity.Negate &&
-        (authoredEntry || preparation?.semanticClass === "prepare" && !preparation.definesDose ||
+        (preparation?.semanticClass === "prepare" && !preparation.definesDose ||
           !options?.roundtripSafe && !/[.!?;]/u.test(graph.sourceText.slice(prePrevious.end, primary.start))));
       // A separately rendered dose owner still precedes its selected use.
       // Carry only the edge from the actual last emitted preparation; an
@@ -6646,8 +6646,9 @@ function realizeInstructionGraphInternal(
       }
       // The primary is already realized outside this graph. Its actual Then
       // edge still orders the complete visible dependent on its own dose.
-      if (authoredPrimaryThen && firstPost?.actionIndex === authoredPrimaryThen.toActionIndex &&
-          firstPost.completeAction && !preview.result.postAdministrationSeparator)
+      if (authoredPrimaryThen && firstCompletePost?.actionIndex === authoredPrimaryThen.toActionIndex &&
+          (firstPost === firstCompletePost || firstPost?.conditionTargetActionIndex === authoredPrimaryThen.toActionIndex) &&
+          !preview.result.postAdministrationSeparator)
         preview.result.postFlowsFromAdministration = true;
     } else preview.result.whole = output || undefined;
   }
