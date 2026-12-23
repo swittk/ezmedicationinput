@@ -2163,15 +2163,24 @@ function sharedProhibitionsAgree(members: readonly HpsgUtteranceMember[]): boole
   return true;
 }
 function sharedProhibition(sign: HpsgSign): boolean {
+  return coordinatedProhibition(sign, true);
+}
+
+/** All the original endpoints must be signed. Only a construction which
+ * shares polarity requires the right endpoint to inherit it. */
+function coordinatedProhibition(sign: HpsgSign, requireShared: boolean): boolean {
   const { valence, head, cont } = sign.synsem;
   const actions = valence.instructionActions, edges = valence.instructionCoordinations;
   if (!actions || !edges?.length || edges.length + 1 !== actions.length ||
-      head.schedule || valence.prn || cont.condition || cont.guard ||
+      head.schedule && (requireShared || !actions.some(action => nestedProcedureTiming(sign.synsem, action))) || valence.prn || cont.condition || cont.guard ||
       cont.utterance && (cont.utterance.pending || cont.utterance.members.length !== 1)) return false;
   const occurrences = selectedActionOccurrences(actions);
   return actions.every(frame => frame.polarity === AdvicePolarity.Negate) &&
-    edges.every(edge => occurrences.current(edge.left) &&
-      occurrences.current(edge.right)?.polaritySource === "shared") && selectedDirectiveClosure(sign).closed;
+    edges.every(edge => {
+      const right = occurrences.current(edge.right);
+      return occurrences.current(edge.left) && right && (right.polaritySource === "shared" ||
+        !requireShared && intrinsicActionDirective(right)?.explicit);
+    }) && selectedDirectiveClosure(sign).closed;
 }
 /** An affirmative procedure and a separate prohibition cannot share
  * the prohibition's left delimiter. The independent rows already select
@@ -30330,11 +30339,13 @@ function baseMarkedDirectiveObservation(sign: HpsgSign): MarkedDirectiveObservat
   // A shared prohibition may retain its Method and final Action's local
   // Amount. Neither is a positive administration in the preceding clause.
   const owners = valence.instructionActions;
-  const shared = !cont.scopeClosed && !!owners?.length && sharedProhibition(sign);
-  if (!cont.scopeClosed && owners?.length && (shared || frontedClockBoundary(sign.synsem)) &&
+  // Explicit and inherited prohibitions have the same terminal port.
+  // A measured selector still needs genuine shared polarity.
+  const coordinated = !cont.scopeClosed && !!owners?.length && coordinatedProhibition(sign, !!head.dose);
+  if (!cont.scopeClosed && owners?.length && (coordinated || frontedClockBoundary(sign.synsem)) &&
       (!head.dose || localSignedMeasure(sign.synsem) === owners[owners.length - 1])) {
     const bound = markedDirectiveBound(2 * sign.tokens.length + 4, undefined, true);
-    const warning = markedMeasuredWarningScope(sign, shared);
+    const warning = coordinated && valence.instructionWithholding?.[0]?.target.dose && markedMeasuredWarningScope(sign);
     if (warning) {
       const authoredScope = warning.authored;
       return { ...bound, authoredScope, key: bound.key + ":authored:" + authoredScope.start + ":" + authoredScope.end };

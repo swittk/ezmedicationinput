@@ -368,9 +368,9 @@ export interface HpsgClauseContext extends HpsgChartContext {
     signedCoordinationIncoming?: ReadonlySet<number>;
     /** The same lexical signed connector used for coarse incoming incidence, by its actual start. */
     signedCoordinationSources?: ReadonlyMap<number, HpsgSign | null>;
-    /** Known authored OR after exact locally cadenced signed source.
+    /** Authored coordination after a signed source and its own local modifier.
      * Admission nominates; the registered compound still selects owners. */
-    signedCadenceLinks?: { governors: Map<number, Set<number>>; incoming: Set<number> };
+    signedModifierLinks?: { governors: Map<number, Set<number>>; incoming: Set<number> };
     /** Open signed-compilation candidates; not a proof against independent scope. */
     compatibleSignedIncoming?: ReadonlySet<number>;
     scopedSignedRoots?: ReadonlySet<number>;

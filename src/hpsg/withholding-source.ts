@@ -107,12 +107,22 @@ export function wholeMedicationNominal(hold: HpsgInstructionWithholdingDaughter 
 /** An explicit negative Method can emit its own empty target without
  * selecting a dose, Clock, nominal, or another clause's recipient. */
 export function emptyNegativeWithholding(target: HpsgInstructionWithholdingDaughter, owner: AdviceFrame): boolean {
+  return !target.target.site && localNegativeWithholding(target, owner);
+}
+
+/** A selected anatomical argument may also be projected onto this same
+ * negative Action's target. It supplies no independent Dose or Time. */
+export function localNegativeWithholding(target: HpsgInstructionWithholdingDaughter, owner: AdviceFrame): boolean {
   if (owner.polarity !== AdvicePolarity.Negate || selectedActionOrigin(target.frame) !== selectedActionOrigin(owner))
     return false;
   for (const key in target)
     if (key !== "frame" && key !== "target" && target[key as keyof typeof target] !== undefined) return false;
-  for (const key in target.target) if (target.target[key as keyof typeof target.target] !== undefined) return false;
-  return true;
+  for (const key in target.target)
+    if (key !== "site" && target.target[key as keyof typeof target.target] !== undefined) return false;
+  if (!target.target.site) return true;
+  const coding = target.target.site.coding, site = owner.args[0];
+  return owner.args.length === 1 && site.role === AdviceArgumentRole.Site && site.span?.end === owner.span.end &&
+    !!coding?.code && coding.code === site.coding?.code && coding.system === site.coding.system;
 }
 
 type Target = NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]>;

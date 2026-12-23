@@ -5,7 +5,7 @@ import { explicitDoseLexicalEnd, explicitRouteEnd } from "./rules/core-rules";
 import { AUTHORED_QUALIFIED_MATERIAL_RULE } from "./instruction-occurrences";
 import { isSentenceBoundaryChar } from "../lexer/surface";
 import { coordinatedRightSiteTokens, selectedAnchoredSites, independentSite, timedSiteNominal } from "./rules/site-rules";
-import { emptyNegativeWithholding, withholdingSenseOwner } from "./withholding-source";
+import { localNegativeWithholding, withholdingSenseOwner } from "./withholding-source";
 import { unmeasuredProcedureRecipient, closedIndependentProcedure, closedOperand, selectedElapsedCareOwner } from "./operand-closure";
 import { getDoseQuantityUnit, normalizeBodySiteKey } from "../maps";
 import { resolveBodySiteAnatomyDefinition } from "../body-site-grammar";
@@ -5963,10 +5963,10 @@ export function completeExplicitProhibition(sign: HpsgSign): number | undefined 
       !onlyProcedureFields(cont, ownsLocalDirectiveEvents(cont.eventSelections, frame, directive, last.sourceEnd)
         ? ["clauseKind", "eventSelections"] : ["clauseKind"]) || nonlocal && !onlyProcedureFields(nonlocal, []) ||
       !selectedDirectiveClosure(sign).closed) return;
-  // Some native negative Methods also carry their own empty latent
-  // withholding target. It does not own an independent dose, time or guard.
+  // A negative Method can also project its own selected Site onto
+  // the latent target without opening an independent restriction.
   const withholding = valence.instructionWithholding;
-  if (withholding?.length && (withholding.length !== 1 || !emptyNegativeWithholding(withholding[0], frame))) return;
+  if (withholding?.length && (withholding.length !== 1 || !localNegativeWithholding(withholding[0], frame))) return;
   // A provisional Object covering a separately signed, unresolved operand
   // is not one closed scope owner. Its original opaque coordinate survives.
   if (directive.directObjectCoordinations) for (const peer of directive.directObjectCoordinations)
@@ -5974,12 +5974,15 @@ export function completeExplicitProhibition(sign: HpsgSign): number | undefined 
   return scalarSourceOwned(sign);
 }
 
+function acceptsSignedClockArgument(sign: HpsgSign): boolean {
+  // An independent negative necessity already owns its own calendar.
+  return !sign.synsem.head.method && !sign.synsem.head.route && !selectedNegativeNecessityCalendar(sign);
+}
+
 /** A surfaced Point can select this signed Action; it has no executable
  * schedule and does not manufacture a withholding dose or a PRN receiver. */
 export function signedClockArgumentOwner(sign: HpsgSign, scalar?: ScalarUnificationConstraint): ScalarUnificationConstraint | undefined {
-  // A negative necessity is advice, not a recipient for a new prohibition's Time.
-  if (sign.synsem.head.method || sign.synsem.head.route ||
-      selectedNegativeNecessityCalendar(sign)) return;
+  if (!acceptsSignedClockArgument(sign)) return;
   const owned = completeExplicitProhibition(sign);
   if (owned === undefined) return;
   return clockSourceRole(scalar ?? scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
@@ -6009,6 +6012,18 @@ function acceptsInheritedNegation(frame: AdviceFrame, coordinated = false): bool
   const directive = intrinsicActionDirective(frame);
   return !!directive && !directive.explicit && (coordinated || !directive.dependent) && !directive.complementRelation &&
     !frame.polarity && !frame.modality;
+}
+
+/** Sparse nomination only. The original coordination still proves
+ * polarity, attachment and the actual Site or measured argument. */
+export function signedModifierPeer(sign: HpsgSign, alternative: boolean, recurrence: boolean): boolean {
+  const action = sign.synsem.valence.instructionActions?.[0];
+  if (!action) return false;
+  if (action.polarity === AdvicePolarity.Negate)
+    return !!signedClockArgumentOwner(sign) || recurrence && alternative &&
+      !!sign.synsem.valence.instructionWithholding?.[0]?.target.dose;
+  return alternative && sign.type === "method-sign" && action.args.length === 1 &&
+    action.args[0].role === AdviceArgumentRole.Site && acceptsInheritedNegation(action);
 }
 
 function explicitIndependentDirective(frame: AdviceFrame): boolean {
@@ -6056,7 +6071,7 @@ function signedPeerAdmission(sign: HpsgSign, frame: AdviceFrame, context?: HpsgC
   const directlyGoverned = previous && actionValencesEndingAtSource(context, previous.sourceEnd).some(({ frame }) =>
     explicitNegativeGovernor(frame));
   const ordinaryAdmission = ordinary && (directlyGoverned || context.clinicalCache.signedCoordinationIncoming?.has(sign.span.start) ||
-    operator === "disjunction" && context.clinicalCache.signedCadenceLinks?.incoming.has(sign.span.start));
+    operator === "disjunction" && context.clinicalCache.signedModifierLinks?.incoming.has(sign.span.start));
   if (!certified && !ordinaryAdmission && !optional) return;
   return { role: directlyGoverned ? "action" as const : "peer" as const, certified, tail: list?.opaqueEnd,
     optional: !certified && !ordinaryAdmission && optional };
@@ -6148,7 +6163,8 @@ function signedExplicitPeer(sign: HpsgSign, context: HpsgClauseContext | undefin
   if (!frame || !explicitIndependentDirective(frame) || operator !== "disjunction" && operator !== "conjunction") return;
   // An ordinary measured administration can also coordinate a warning.
   // Only a signed governor selects the explicit peer through conjunction.
-  if (operator === "conjunction") {
+  const linked = context?.clinicalCache.signedModifierLinks?.incoming.has(sign.span.start);
+  if (operator === "conjunction" && !(linked && frame.polarity === AdvicePolarity.Negate)) {
     const prior = context?.tokens[sign.span.start - 2];
     if (!context || !prior || !actionValencesEndingAtSource(context, prior.sourceEnd).some(({ frame }) => {
       if (explicitNegativeGovernor(frame)) return true;
@@ -6161,7 +6177,7 @@ function signedExplicitPeer(sign: HpsgSign, context: HpsgClauseContext | undefin
   if (frame.polarity === AdvicePolarity.Negate) {
     // A separately signed peer keeps its original measured source; the
     // marked left Action supplies neither its polarity nor its recurrence.
-    if (operator === "disjunction" && context?.clinicalCache.signedCadenceLinks?.incoming.has(sign.span.start) &&
+    if (operator === "disjunction" && linked &&
         scalar?.measuredProhibition && scalar.directiveScope === "target" && scalar.pendingEnd === undefined &&
         selectedDirectiveClosure(sign).closed)
       return signedAlternativeScope(scalar, "explicit-peer");
@@ -6170,6 +6186,10 @@ function signedExplicitPeer(sign: HpsgSign, context: HpsgClauseContext | undefin
     const peer = signedAlternativeScope(scalarConstraint(sign.type, signTraits(sign), false, false,
       false, false, cont.clauseKind, 1, owned, false, sign.tokens.length, false, undefined, undefined,
       "target", true), "explicit-peer");
+    // Preserve both obligations on the same explicit peer. Its own
+    // recurrence closes before coordination can select the full Action.
+    if (linked && valence.instructionWithholding?.[0]?.target.site && acceptsSignedClockArgument(sign))
+      return clockSourceRole(peer, "signed-recipient");
     return operator === "disjunction" && independentBareSignedAction(frame) ? withIndependentSignedPeer(peer) : peer;
   }
   if (!onlyProcedureFields(head, ["method", "route"]) || head.method && head.method.headClass !== "procedure" ||
@@ -6187,7 +6207,7 @@ function signedExplicitPeer(sign: HpsgSign, context: HpsgClauseContext | undefin
 }
 
 function signedAlternativePeer(value: ScalarUnificationConstraint): boolean {
-  return value.signedAlternative === "explicit-peer" || !value.pendingSignedResult && value.selectedProcedureSite !== "pending" &&
+  return value.signedAlternative === "explicit-peer" || !value.pendingSignedResult && !value.pendingSiteHead && value.selectedProcedureSite !== "pending" &&
     (value.signedAlternative === "action" || value.signedAlternative === "peer") || !!value.localMeasuredAdviceTarget && value.members === 1 && value.pendingEnd === undefined &&
     !value.directiveScope && !value.preparationBinding && value.scopeOwner;
 }
@@ -7886,6 +7906,11 @@ function composeScalarConstraintFields(
       result = { ...result, markedImmediate: true, key: result.key + "|marked-immediate",
         countFreeKey: result.countFreeKey + "|marked-immediate" };
   }
+  // A signed peer with an outstanding governed Site cannot coordinate
+  // until its original Method and exact Site have unified.
+  if (left.pendingSiteHead && left.signedAlternative && left.pendingEnd === sourceEnd &&
+      kind === "head-complement" && headSide === "left" && right.localSiteGovernor && !right.members)
+    result = signedAlternativeScope(withSignedRoute(result, left.signedRouteCode), left.signedAlternative);
   // Preserve the plain target on its original head, after the local
   // timing observations, in the same order as concrete classification.
   if (headed.scopeCoordination === "target" && !headed.preparationBinding && (retainsScope ||
@@ -8437,7 +8462,8 @@ export function scalarScopeConstraint(sign: HpsgSign, options?: ParseOptions, co
       if (peer?.pendingSignedResult) return peer;
       // An outstanding typed Site stays local to this same signed
       // participant. It gains the coordination port only after binding.
-      if (scalar.selectedProcedureSite === "pending" && raw && acceptsInheritedNegation(raw)) {
+      if ((scalar.selectedProcedureSite === "pending" || scalar.pendingSiteHead &&
+          context?.clinicalCache.signedModifierLinks?.incoming.has(sign.span.start)) && raw && acceptsInheritedNegation(raw)) {
         const sitePeer = signedPeerAdmission(sign, raw, context);
         if (sitePeer) return signedAlternativeScope(withSignedRoute(scalar,
           frameActionDefinition(raw, context?.options)?.verbRouteHint), sitePeer.role);
@@ -12970,8 +12996,9 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         // Preserve the actual recurrence proof at the receiving boundary.
         const closed = prohibitedModifier(a, b, a, ProhibitionSlot.Time);
         if (!closed) return;
-        const followed = context.clinicalCache.signedCadenceLinks?.governors.get(end)?.has(start);
-        return procedureCadenceState(followed ? signedAlternativeScope(closed, "governor") : closed, "bound");
+        const followed = context.clinicalCache.signedModifierLinks?.governors.get(end)?.has(start);
+        const role = followed ? "governor" : a.signedAlternative;
+        return procedureCadenceState(role ? signedAlternativeScope(closed, role) : closed, "bound");
       }
       if (a.kind === "scalar-unification" && a.displacedClock === "point" &&
           b.kind === "scalar-unification" && (receivesProhibitionModifier(b) || b.displacedClock === "signed-recipient" || receivesSharedSignedClock(b)))
@@ -13092,6 +13119,10 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           leftScalar.kind === "scope-predicate" && (frontedWarning || witnessedFrontedTarget(context, start, _split, end) ||
             !initial && rightScalar.kind !== "scope-predicate" && rightScalar.followUp &&
             directiveSurfaceLicensed(context.tokens, start)));
+        if (result?.kind === "scalar-unification" && leftScalar.kind === "scalar-unification" &&
+            leftScalar.displacedClock === "signed-recipient" && rightScalar.kind === "scalar-unification" &&
+            rightScalar.localProcedureActivity === "open" && context.clinicalCache.signedModifierLinks?.governors.get(end)?.has(start))
+          return signedAlternativeScope(result, "governor");
         if (result?.kind === "guarded-scalar" && !result.members && result.prn && !result.directiveScope &&
             !result.signedNegative && !result.route && !result.cycle && !result.preparationBinding) {
           if (!result.schedule && leftScalar.kind === "scalar-unification" &&
