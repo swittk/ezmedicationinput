@@ -150,5 +150,132 @@
         "expression": "lexicalClosure.stagedDirectiveDomains"
       }
     ]
+  },
+  "nextFrontier": {
+    "scope": "22 other effective hooks on the same frozen lexicalClosure object. The other 3 hook return sites were source-accounted in the first pass. Assignment does not mean the full returned behavior is migrated or individually clinically valid.",
+    "hooks": {
+      "audit": [
+        {
+          "hook": "pending",
+          "line": 39077,
+          "binding": "src/hpsg/clause-parser.ts#lexicalClosure.pending"
+        },
+        {
+          "hook": "requestsArgumentBinding",
+          "line": 40067,
+          "binding": "src/hpsg/clause-parser.ts#lexicalClosure.requestsArgumentBinding"
+        },
+        {
+          "hook": "resolve",
+          "line": 39068,
+          "binding": "src/hpsg/clause-parser.ts#lexicalClosure.resolve"
+        }
+      ],
+      "language": [
+        {
+          "hook": "incidentDomains",
+          "line": 38263,
+          "binding": "src/hpsg/clause-parser.ts#activityDomains"
+        },
+        {
+          "hook": "closedCoverage",
+          "line": 39009,
+          "binding": "src/hpsg/clause-parser.ts#lexicalClosure.closedCoverage"
+        },
+        {
+          "hook": "apply",
+          "line": 39869,
+          "binding": "src/hpsg/clause-parser.ts#lexicalClosure.apply"
+        },
+        {
+          "hook": "bindArguments",
+          "line": 40082,
+          "binding": "src/hpsg/clause-parser.ts#lexicalClosure.bindArguments"
+        }
+      ],
+      "repeat": [
+        {
+          "hook": "observeLexicalInventory",
+          "line": 38076,
+          "binding": "src/hpsg/clause-parser.ts#lexicalClosure.observeLexicalInventory"
+        },
+        {
+          "hook": "prepare",
+          "line": 39078,
+          "binding": "src/hpsg/clause-parser.ts#lexicalClosure.prepare"
+        },
+        {
+          "hook": "rule",
+          "line": 38952,
+          "binding": "src/hpsg/clause-parser.ts#EVENT_CONSTITUENT_PHRASE_RULE"
+        }
+      ],
+      "architecture": [
+        {
+          "hook": "fragmentDomain",
+          "line": 38165,
+          "binding": "src/hpsg/clause-parser.ts#lexicalClosure.fragmentDomain"
+        },
+        {
+          "hook": "compareOwnedRoots",
+          "line": 38216,
+          "binding": "src/hpsg/clause-parser.ts#lexicalClosure.compareOwnedRoots"
+        },
+        {
+          "hook": "connectedLexicon",
+          "line": 38255,
+          "binding": "src/hpsg/clause-parser.ts#lexicalClosure.connectedLexicon"
+        },
+        {
+          "hook": "completedNativeRoot",
+          "line": 38953,
+          "binding": "src/hpsg/clause-parser.ts#lexicalClosure.completedNativeRoot"
+        }
+      ],
+      "algorithm": [
+        {
+          "hook": "nativeDependencyCut",
+          "line": 38096,
+          "binding": "src/hpsg/clause-parser.ts#lexicalClosure.nativeDependencyCut"
+        },
+        {
+          "hook": "daughterFactors",
+          "line": 38122,
+          "binding": "src/hpsg/clause-parser.ts#lexicalClosure.daughterFactors"
+        },
+        {
+          "hook": "rankGoal",
+          "line": 38264,
+          "binding": "src/hpsg/clause-parser.ts#lexicalClosure.rankGoal"
+        }
+      ],
+      "gate": [
+        {
+          "hook": "observedGoal",
+          "line": 38272,
+          "binding": "src/hpsg/clause-parser.ts#lexicalClosure.observedGoal"
+        },
+        {
+          "hook": "closedEnding",
+          "line": 38996,
+          "binding": "src/hpsg/clause-parser.ts#lexicalClosure.closedEnding"
+        },
+        {
+          "hook": "competingGrammar",
+          "line": 39003,
+          "binding": "src/hpsg/clause-parser.ts#lexicalClosure.competingGrammar"
+        },
+        {
+          "hook": "retainsDeductions",
+          "line": 39007,
+          "binding": "src/hpsg/clause-parser.ts#nativePhraseGrammar"
+        },
+        {
+          "hook": "adjacentSpans",
+          "line": 39008,
+          "binding": "src/hpsg/clause-parser.ts#nativePhraseGrammar"
+        }
+      ]
+    }
   }
 }
