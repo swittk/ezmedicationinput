@@ -19,6 +19,7 @@ import {alternativeLead} from "./alternative-source";
 import {boundedPort,deriveBinary,deriveUnary,slot,oneOf,literal,fromRight,fromLeft} from "../../bounded";
 import {is,isOneOf} from "../../kernel";
 import {positiveCareMember} from "../action/certified-care";
+import {methodReferenceRules} from "./method-reference";
 import {doseReferenceRules,doseTargetCount} from "./dose-reference";
 import {scopeHolder,scopeAttachmentRules} from "./scope-attachment";
 import {timedMeasuredMemberPort} from "../temporal/certified";
@@ -59,10 +60,10 @@ const signedAction=[
  deriveUnary({id:"directive-scope.signable-action",input:actionSlots,out:signable,
   requires:[isOneOf(slot(actionSlots,"negative"),"finite","switchable"),isOneOf(slot(actionSlots,"basis"),"none","ordinary")],
   assign:{bareWitness:literal(false),bareMedication:literal(false),standingTimeEligible:fromLeft("standingTimeEligible"),selectedTime:fromLeft("selectedTime")},selectedInputs:"left",realize:(_f,a)=>a.value}),
- ...([["medication"],["withholding","repeat","preparation","none","nonfinite"]]as const).map((uses,k)=>deriveUnary({
-  id:k?"directive-scope.nonmedication-lexical-head":"directive-scope.signable-lexical-head",input:lexicalMeasuredHead,out:signable,
-  requires:[isOneOf(slot(lexicalMeasuredHead,"negative"),"finite","switchable"),isOneOf(slot(lexicalMeasuredHead,"use"),...uses)],
-  assign:{bareWitness:literal(true),bareMedication:literal(k===0),standingTimeEligible:fromLeft("standingTimeEligible"),selectedTime:literal(false)},selectedInputs:"left",realize:(_f,h)=>initialAction(h.value)})),
+ deriveUnary({id:"directive-scope.nonmedication-lexical-head",input:lexicalMeasuredHead,out:signable,
+  requires:[isOneOf(slot(lexicalMeasuredHead,"negative"),"finite","switchable"),isOneOf(slot(lexicalMeasuredHead,"use"),"withholding","repeat","preparation","none","nonfinite")],
+  assign:{bareWitness:literal(true),bareMedication:literal(false),standingTimeEligible:fromLeft("standingTimeEligible"),selectedTime:literal(false)},selectedInputs:"left",realize:(_f,h)=>initialAction(h.value)}),
+ ...methodReferenceRules,
  deriveBinary({id:"directive-scope.explicit-negative-head",left:negativeOperator,right:signable,out:originalSigned,
   assign:{bareWitness:fromRight("bareWitness"),bareMedication:fromRight("bareMedication"),standingTimeEligible:fromRight("standingTimeEligible"),selectedTime:fromRight("selectedTime")},selectedInputs:"both",realize:(_f,op,a)=>markNegative(op.value,a.value)}),
  ...frontedOwnerTime({port:originalSigned,layout:signedValence,eligible:[is(slot(originalSigned,"standingTimeEligible"),true),is(slot(originalSigned,"selectedTime"),false)],

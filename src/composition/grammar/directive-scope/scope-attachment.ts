@@ -16,14 +16,14 @@ type Role="medication"|"instruction"|"unmeasured-treatment"|"dose-reference"|"su
 type Facet={role:Role};
 const roleDomain=oneOf("medication","instruction","unmeasured-treatment","dose-reference","subset-reference");
 const subject=boundedPort<Facet,Member>("directive-scope.eligible-owner",{role:roleDomain});
-type Governed=Member&{readonly governingGuard:HpsgInstructionConditionDaughter};
+export type Governed=Member&{readonly governingGuard:HpsgInstructionConditionDaughter};
 export const qualified=boundedPort<Facet,Governed>("directive-scope.governed-member",{role:roleDomain});
 /** An already selected original owner may expose this valence. This bridge
  * does not discover a medication in an arbitrary completed program. */
 export function scopeHolder<I extends object>(p:Port<I,Member>,role:Role,reading?:(m:Member)=>Member){
   return deriveUnary({id:"directive-scope.offer/"+p.id,input:p,out:subject,assign:{role:literal(role)},selectedInputs:"left",realize:(_f,x)=>reading?reading(x.value):x.value});
 }
-function realizeScope(m:Member,g:HpsgInstructionConditionDaughter,role:Role):Governed {
+export function realizeScope(m:Member,g:HpsgInstructionConditionDaughter,role:Role):Governed {
   const range={start:g.sourceStart,end:g.sourceEnd};
   const p=g.clinicalCondition!;
   const result=role!=="instruction" && role!=="dose-reference" && role!=="subset-reference"?withClinicalPredicate(m,
@@ -33,6 +33,17 @@ function realizeScope(m:Member,g:HpsgInstructionConditionDaughter,role:Role):Gov
 }
 const known=is(slot(guardPort,"known"),true);
 const lead=boundedPort<{overt:boolean},HpsgInstructionConditionDaughter>("directive-scope.introduced-predicate",{overt:oneOf(false,true)});
+/** A genuine guard refines only the adjacent subject which exposed it.
+ * A caller may preserve an original agreement feature, but cannot supply
+ * another predicate scanner, move the guard or inspect another reading. */
+export function guardAttachments<I extends object,O extends object,A,B>(subject:Port<I,A>,out:Port<O,B>,
+ project:(side:typeof fromLeft)=>{readonly [K in keyof Required<O>]:ReturnType<typeof fromLeft>},
+ apply:(f:O,v:A,g:HpsgInstructionConditionDaughter)=>B,id:string) {return [
+ deriveBinary({id:id+".fronted",left:lead,right:subject,out,
+   assign:project(fromRight),selectedInputs:"both",realize:(f,g,m)=>apply(f,m.value,g.value)}),
+ deriveBinary({id:id+".postposed",left:subject,right:guardPort,out,rightRequires:[known],
+   assign:project(fromLeft),selectedInputs:"both",realize:(f,m,g)=>apply(f,m.value,g.value)})
+];}
 export const scopeAttachmentRules=(consequentPort:Port<{},object>,alternative:Port<{},TextRange>)=>[
  ...oppositeRules(alternative),
  // An unpunctuated or comma-delimited antecedent, optionally followed by
@@ -44,10 +55,7 @@ export const scopeAttachmentRules=(consequentPort:Port<{},object>,alternative:Po
    assign:{overt:literal(false)},realize:(_f,g)=>g.value}),
  deriveBinary({id:"directive-scope.overt-consequent",selectedInputs:"left",left:lead,right:consequentPort,out:lead,
    leftRequires:[is(slot(lead,"overt"),false)],assign:{overt:literal(true)},realize:(_f,g)=>g.value}),
- deriveBinary({id:"directive-scope.fronted",left:lead,right:subject,out:qualified,
-   assign:{role:fromRight("role")},selectedInputs:"both",realize:(f,g,m)=>realizeScope(m.value,g.value,f.role)}),
- deriveBinary({id:"directive-scope.postposed",left:subject,right:guardPort,out:qualified,rightRequires:[known],
-    assign:{role:fromLeft("role")},selectedInputs:"both",realize:(f,m,g)=>realizeScope(m.value,g.value,f.role)}),
+ ...guardAttachments(subject,qualified,side=>({role:side("role")}),(f,m,g)=>realizeScope(m,g,f.role),"directive-scope"),
  // A guard refines the admitted subject. Guarding a measured prescription
  // does not turn it into a warning; guarding a warning does not make it a dose.
  offerInstruction(qualified,[is(slot(qualified,"role"),"instruction")]),

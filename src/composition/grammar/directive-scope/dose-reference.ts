@@ -98,17 +98,19 @@ export function doseReferenceRules(){return [
   assign:{},selectedInputs:"left",realize:(_f,a)=>a.value}),
  deriveBinary({id:"directive-reference.bind-selected-dose",left:pending,right:completedReference,out:positiveMeasuredTerm,
   assign:{singularImmediate:literal(false),qualified:literal(true),plural:literal(false)},selectedInputs:"both",
-  realize:(_f,a,b)=>{
-   const prior=a.value.members[0],warning=b.value.member,guard=warning.governingGuard,p=guard.clinicalCondition!;
+  realize:(_f,a,b)=>projectDoseReference(a.value.members[0],b.value.member,b.value.selective,{start:b.start,end:b.end})})
+];}
+
+export function projectDoseReference(prior:CompositionMember,warning:CompositionMember&{readonly governingGuard:HpsgInstructionConditionDaughter},selective:boolean,extent:{start:number;end:number}):CompositionProgram {
+   const guard=warning.governingGuard,p=guard.clinicalCondition!;
    const range:TextRange={start:guard.sourceStart,end:guard.sourceEnd};
    const pred=guard.relation===AdviceRelation.Unless?p:{kind:"not" as const,condition:p};
    const held=warning.synsem.valence.instructionWithholding![0],t=held.target;
    const adj=prior.synsem.cont.clinicalAdjunct;
-   const m=b.value.selective?
+   const m=selective?
      {...prior,synsem:{...prior.synsem,cont:{...prior.synsem.cont,clinicalAdjunct:{...adj,conditionTarget:{...t,condition:pred,allocationUnresolved:true as const},
        withholding:{antecedent:p,frames:[held.frame]},localRanges:[...adj?.localRanges??[],range],evidence:[...adj?.evidence??[],{kind:"condition" as const,rule:"directive-reference.selected-position",ranges:[range]}]}}}}:
      withClinicalPredicate(prior,pred,range);
-   const combined={...withBoundWithholding(m,warning),tokenSpans:[...prior.tokenSpans??[],{start:b.start,end:b.end}]};
+   const combined={...withBoundWithholding(m,warning),tokenSpans:[...prior.tokenSpans??[],extent]};
    return {key:combined.key,members:[combined],links:[]};
-  }})
-];}
+}
