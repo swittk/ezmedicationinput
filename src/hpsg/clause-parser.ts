@@ -45561,8 +45561,10 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
           right.synsem.cont.instructionRelationMarkers[0].implicit && right.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then &&
           right.span.end < context.limit && framesStartingAt(context, context.tokens[right.span.end].sourceStart).some(frame => {
             const selected = intrinsicActionDirective(frame);
+            const argument = frame.args.length === 1 ? frame.args[0] : undefined;
             return selected?.explicit && !selected.dependent && !frame.polarity && !frame.modality &&
-              frame.span.start < selected.head.start;
+              frame.span.start < selected.head.start && argument?.role === AdviceArgumentRole.Site &&
+              !!argument.span && !!argument.coding?.code;
           })) {
         const marked = registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
         if (marked?.synsem.valence.instructionCondition === fronted &&
@@ -45579,8 +45581,8 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
         // The guard receives the Site-bound projection of this directive.
         // Its original lexical sign is still available to a coordinator
         // governing a different (possibly explicitly positive) peer.
-        const consequent = overtDirectiveSite(context, right) ?? right;
-        const selected = registeredNativeDaughter(UNIFY_ADJACENT, context, left, consequent, acceptMother);
+        const consequent = overtDirectiveSite(context, right);
+        const selected = consequent && registeredNativeDaughter(UNIFY_ADJACENT, context, left, consequent, acceptMother);
         const scope = selected?.synsem.valence.instructionConditionAntecedents;
         if (scope?.length === 1 && scope[0].predicate === fronted.predicate &&
             scope[0].relation === fronted.relation && scope[0].sourceStart === fronted.sourceStart &&
