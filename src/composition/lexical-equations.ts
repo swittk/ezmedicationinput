@@ -1,0 +1,61 @@
+import {mappedLexical,lexicalDeclaration} from "./lexical-reading";
+import {ownData,sourceWork,type Vocabulary} from "./vocabulary";
+import type {Grammar} from "./kernel";
+import type {Literal} from "./shape";
+type Root="row"|"first"|"last"|"source";
+type EV={row:unknown;first:unknown;last:unknown;source:object};
+interface E {readonly cost:number;readonly evaluate:(e:EV)=>unknown}
+const expressions=new WeakSet<object>(),reads=new WeakMap<object,{steps:number;selected:"projected"|"deferred"}>();
+function express(cost:number,evaluate:(e:EV)=>unknown):E{const x=Object.freeze({cost,evaluate});expressions.add(x);return x;}
+export const lexConst=(v:Literal):E=>{
+ if(v!==null&&typeof v!=="number"&&typeof v!=="string"&&typeof v!=="boolean")throw TypeError("Literal must be primitive");
+ return express(1,()=>v);
+};
+export function lexRead(root:Root,...path:string[]):E{
+ if(["row","first","last","source"].indexOf(root)<0||path.some(k=>typeof k!=="string"))throw TypeError("Invalid original lexical field");
+ const keys=Object.freeze(path.slice());return express(1+keys.length,e=>ownData(e[root],keys));
+}
+function checked(x:E){if(!x||!expressions.has(x))throw TypeError("Unlicensed lexical expression");return x;}
+/** An actual closed table may discriminate a finite position kind or assign
+ * a stable grammar priority. No compiled callback can scan beyond the row. */
+export function lexCase(x:E,rows:readonly (readonly [Literal,E])[],otherwise:E):E{
+ checked(x);checked(otherwise);const cases=new Map<Literal,E>();let max=otherwise.cost;
+ for(const [k,v] of rows){checked(v);if(cases.has(k))throw TypeError("Duplicate lexical case");cases.set(k,v);max=Math.max(max,v.cost);}
+ return express(2+x.cost+max,e=>(cases.get(x.evaluate(e) as Literal)??otherwise).evaluate(e));
+}
+export interface SelectedEvidence<M,S>{readonly match:M;readonly source:S}
+type Match<V>=V extends {at(...a:any[]):infer A}?NonNullable<A> extends readonly (infer E)[]?E:NonNullable<A>:never;
+type Sel<M,S,R>=E|{readonly realize:(v:SelectedEvidence<M,S>)=>R};
+export type LexicalFields<I>={readonly [K in keyof Required<I>]:E};
+export function declaredLexical<V extends Vocabulary,I extends object,S extends object,R>(v:V,facet:LexicalFields<I>,selected:Sel<Match<V>,S,R>,physical?:{
+ readonly source?:"first"|"match"|"row.source";readonly score?:number;readonly preference?:E;readonly where?:E;
+}){
+ // Snapshot the finite source equations at registration. Possible selected
+ // callbacks never participate in eligibility, lookup, ranking, or packing.
+ const assignments=Object.keys(facet).map(k=>[k,checked((facet as Record<string,E>)[k])] as const);
+ const where=physical?.where&&checked(physical.where),score=physical?.score??0,pref=physical?.preference&&checked(physical.preference);if(!Number.isFinite(score))throw TypeError("Invalid fixed lexical score");
+ const callback="realize" in selected?selected.realize:undefined,sel=callback?undefined:checked(selected as E);
+ const reader=(match:Match<V>,_context:{tokens:readonly unknown[]},source:S)=>{
+   const m=match as unknown as {row:unknown;first:unknown;last:unknown},e={row:m.row,first:m.first,last:m.last,source};
+   if(where){const accept=where.evaluate(e);if(typeof accept!=="boolean")throw TypeError("Lexical applicability must be a boolean");if(!accept)return;}
+   const shell:Record<string,unknown>={};for(const [k,x] of assignments)shell[k]=x.evaluate(e);
+   const preference=pref?.evaluate(e);if(preference!==undefined&&typeof preference!=="string")throw TypeError("Lexical tie preference must be a string");
+   return {facet:shell as I,score,preference:preference as string|undefined,get value(){return callback?callback({match,source}):sel!.evaluate(e) as R;}};
+ };
+ reads.set(reader,{steps:3+assignments.reduce((n,a)=>n+a[1].cost,0)+(pref?.cost??0)+(where?.cost??0),selected:callback?"deferred":"projected"});
+ return mappedLexical(v,reader,{source:physical?.source??"match"});
+}
+export function checkLexicalWork(g:Pick<Grammar,"lexicalPorts">){
+ const ports=g.lexicalPorts.map(port=>{const d=lexicalDeclaration(port),work=d&&sourceWork(d.v),map=d&&reads.get(d.read),issues:string[]=[];
+  if(!work)issues.push("no source-work proof: functional output cardinality does not bound recognition");
+  if(!map)issues.push("arbitrary eager lexical row mapper (no original data projection)");
+  if(d?.physical.accept)issues.push("arbitrary physical acceptance callback (local arguments do not bound its CPU)");
+  return {id:port.id,issues,...(work?{work}:{}),...(map?{activeProjectionSteps:map.steps,selected:map.selected}:{})};
+ });
+ return {supported:ports.every(p=>!p.issues.length),ports,
+  scope:"Original immutable token records and compiled finite dictionaries. Excludes external tokenizer/catalog construction and selected clinical realization. String operations are charged by inspected bytes.",
+  cost:"Per installed source: n*(setupUnitReads + maxPointReads) + L*(2*maxValidationReads + activeProjectionSteps + constant original-source bookkeeping); sum across installed sources."};
+}
+export function requireLexicalWork(g:Pick<Grammar,"lexicalPorts">){
+ const w=checkLexicalWork(g);if(!w.supported)throw TypeError("Uncertified original lexical work:\n"+w.ports.filter(p=>p.issues.length).map(p=>p.id+": "+p.issues.join("; ")).join("\n"));return w;
+}

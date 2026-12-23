@@ -7,12 +7,12 @@ type MatchOf<V>=V extends {at(...a:any[]):infer M}?NonNullable<M> extends readon
 type Scope={readonly tokens:readonly unknown[]};
 type Local<C extends Scope>={readonly text:string;readonly options:C extends {options?:infer O}?O|undefined:undefined;readonly nearby:readonly (C["tokens"][number]|undefined)[];readonly following:readonly (C["tokens"][number]|undefined)[]};
 type Physical<M,C extends Scope>={readonly source?:"match"|"first"|"row.source";readonly offsets?:readonly number[];readonly endOffsets?:readonly number[];readonly accept?:(m:M,local:Local<C>)=>boolean};
-const mappings=new WeakMap<object,{v:Vocabulary;read:(m:any,c:any,s:any)=>View<any,any>;physical:Physical<any,any>}>(), portMappings=new WeakMap<object,object>();
+const mappings=new WeakMap<object,{v:Vocabulary;read:(m:any,c:any,s:any)=>View<any,any>|undefined;physical:Physical<any,any>}>(), portMappings=new WeakMap<object,object>();
 const stamps=new WeakMap<object,{fact:Lexeme<any>;scope:Scope}>();
 /** The table chooses the exact original row; its installed mapping is the
  * only function allowed to construct that row's source facet and result.
  * Fact builders do not accept a second, potentially substituted payload. */
-export function mappedLexical<V extends Vocabulary,I,R,C extends Scope,S extends object>(v:V,read:(match:MatchOf<V>,context:C,original:S)=>View<I,R>,physical:Physical<MatchOf<V>,C>={}){
+export function mappedLexical<V extends Vocabulary,I,R,C extends Scope,S extends object>(v:V,read:(match:MatchOf<V>,context:C,original:S)=>View<I,R>|undefined,physical:Physical<MatchOf<V>,C>={}){
  if(physical.accept&&v.maxWidth===null)throw TypeError("A physical spelling restriction requires a finite lexical span");
  const offsets=Object.freeze((physical.offsets??[]).slice()),endOffsets=Object.freeze((physical.endOffsets??[]).slice());
  if(offsets.some(n=>!Number.isSafeInteger(n))||endOffsets.some(n=>!Number.isSafeInteger(n)))throw TypeError("Invalid original lexical incidence");
@@ -41,9 +41,9 @@ export function readAdmittedMatch<I,R>(port:Port<I,R>,match:object,context:Scope
    const local={text:(source as {text?:string}).text??"",options:(context as {options?:any}).options,nearby:(rule.offsets??[]).map(n=>context.tokens[start+n]),following:(rule.endOffsets??[]).map(n=>context.tokens[end+n])};
    if(!rule.accept(m,local))return;
  }
- const {facet,value,score=0,preference}=mapping.read(match,context,source);
+ const view=mapping.read(match,context,source);if(!view)return;const {facet,score=0,preference}=view;
  const reading=Object.freeze(Object.create(null)) as object;
- const fact=Object.freeze({port,start,end,value:Object.freeze(facet),source,score,preference,vocabularyMatch:match,mappedReading:reading,selectedResult:Object.freeze({value})});
+ const fact=Object.freeze({port,start,end,value:Object.freeze(facet),source,score,preference,vocabularyMatch:match,mappedReading:reading,selectedResult:Object.freeze({get value(){return view.value;}})});
  stamps.set(reading,{fact,scope:context});return fact;
 }
 export function readMatched<I,R>(port:Port<I,R>,match:object,context:Scope,source:object):Lexeme<I>{

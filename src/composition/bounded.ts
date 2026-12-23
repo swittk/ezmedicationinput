@@ -5,6 +5,8 @@ import { binary, unary, field, factoredPort, compileGrammar, type Port, type Gra
   type Unary, type Binary, type Field, type KeyPart, type Lexeme } from "./kernel";
 import { oneOf,original,tokenOccurrence,observedScalar,shapes,setShape,type LexicalExtent,type Layout,type Literal,type Domain } from "./shape";
 import {genuineRegion} from "./region";
+import {checkLexicalWork,requireLexicalWork} from "./lexical-equations";
+export {checkLexicalWork,requireLexicalWork,declaredLexical,lexRead,lexCase,lexConst} from "./lexical-equations";
 import { bindLexicalMapping } from "./lexical-reading";
 export { mappedLexical,readMatched,hasLexicalMapping } from "./lexical-reading";
 import { isVocabulary } from "./vocabulary";
@@ -269,10 +271,11 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
  for(const entry of ports)if(unboundedExtents.indexOf(entry.id)!==-1)entry.issues.push("unbounded recursive extent/live origin neighborhood: no certified source incidence");
  return {supported:!ports.some(p=>p.issues.length)&&!rows.some(r=>r.issues.length)&&!cycle.size,ports,rows,nullableCycles:[...cycle],global,unboundedExtents};
 }
-export function compileBoundedGrammar(g:Grammar){
+export function compileBoundedGrammar(g:Grammar,option?:{requireLexicalWork?:true}){
+ const lexicalWork=option?.requireLexicalWork?requireLexicalWork(g):checkLexicalWork(g);
  const certificate=checkBoundedGrammar(g);if(!certificate.supported){const issues=[
    ...certificate.ports.filter(p=>p.issues.length).map(p=>p.id+": "+p.issues.join("; ")),
    ...certificate.rows.filter(r=>r.issues.length).map(r=>r.id+": "+r.issues.join("; ")),...certificate.nullableCycles.map(n=>"equal-width cycle: "+n)];
    throw TypeError("Uncertified composition registry\n"+issues.join("\n"));}
- return {...compileGrammar(g),certificate};
+ return {...compileGrammar(g),certificate,lexicalWork};
 }

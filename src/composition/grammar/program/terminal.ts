@@ -5,7 +5,7 @@ export function isTerminalDelimiter(surface:string):boolean {
   return terminalDelimiters.some(t=>t===surface);
 }
 
-import {boundedPort,deriveUnary,fromLeft,lexicalVocabulary,mappedLexical,oneOf,tokenText} from "../../bounded";
+import {boundedPort,deriveUnary,fromLeft,lexicalVocabulary,declaredLexical,lexCase,lexRead,lexConst,oneOf,tokenText} from "../../bounded";
 import {originalMatch} from "../../original-source";
 import type {CompositionSourceContext} from "../../source-context";
 import type {Token} from "../../../parser-state";
@@ -15,9 +15,9 @@ type PunctKind=HardKind|"comma";
 const hard=lexicalVocabulary<string,Token>([...terminalDelimiters,";"],s=>[s],tokenText<Token>("original"));
 const list=lexicalVocabulary<string,Token>([",","，"],s=>[s],tokenText<Token>("original"));
 export const hardBoundaryPort=boundedPort<{kind:HardKind},Token>("program.stop",{kind:oneOf("sentence","semicolon")},
-  mappedLexical(hard,m=>({facet:{kind:isTerminalDelimiter(m.row)?"sentence" as const:"semicolon" as const},value:m.first}),{source:"first"}));
+  declaredLexical(hard,{kind:lexCase(lexRead("row"),[[";",lexConst("semicolon")]],lexConst("sentence"))},lexRead("first"),{source:"first"}));
 const commaPort=boundedPort<{kind:"comma"},Token>("program.comma",{kind:oneOf("comma")},
-  mappedLexical(list,m=>({facet:{kind:"comma" as const},value:m.first}),{source:"first"}));
+  declaredLexical(list,{kind:lexConst("comma")},lexRead("first"),{source:"first"}));
 /** A consumer that accepts punctuation may select its licensed subdomain.
  * The independent program consumes only the original hard-boundary port. */
 export const punctuationPort=boundedPort<{kind:PunctKind},Token>("program.punctuation",{kind:oneOf("sentence","semicolon","comma")});

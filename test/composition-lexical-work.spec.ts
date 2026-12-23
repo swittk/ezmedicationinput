@@ -1,0 +1,41 @@
+import {expect,it} from "vitest";
+import {boundedPort,compileBoundedGrammar,oneOf,original,lexRead,lexConst,lexCase,declaredLexical,readMatched,requireLexicalWork,mappedLexical} from "../src/composition/bounded";
+import {functionalSource,lexicalVocabulary,storedToken,locatedTokenRecord,sourceWork} from "../src/composition/vocabulary";
+it("rejects a real previously density-certified suffix scanner and an unrestricted eager mapper independently",()=>{
+ let visits=0;const bad=functionalSource<string,number>((tokens,i)=>{let n=0;for(let j=i;j<tokens.length;j++){visits++;n++;}return {row:n,end:i+1};});
+ const p=boundedPort<{},number>("one-per-start-scan",{},declaredLexical(bad,{},lexRead("row")));
+ const trie=lexicalVocabulary(["x"],w=>[w]);const q=boundedPort<{},number>("unbounded-row-map",{},mappedLexical(trie,(_m,c:{tokens:readonly string[]})=>({facet:{},value:c.tokens.reduce(n=>n+1,0)})));
+ const spec={lexicalPorts:[p,q],phraseRules:[]};const g=compileBoundedGrammar(spec);
+ expect(g.certificate.supported).toBe(true);expect(g.lexicalWork.supported).toBe(false);
+ expect(g.lexicalWork.ports[0].issues).toHaveLength(1);expect(g.lexicalWork.ports[1].issues).toHaveLength(1);
+ expect(()=>compileBoundedGrammar(spec,{requireLexicalWork:true})).toThrow(/Uncertified original lexical work/);
+ for(const n of [16,32,64,128]){visits=0;const tok=Array(n).fill("x");for(let i=0;i<n;i++)bad.at(tok,i);expect(visits).toBe(n*(n+1)/2);}
+});
+it("admits a certified real table row with no eager hidden computation and no context passed to winner realization",()=>{
+ type T={lower:string;id:number};const ts=[{lower:"a",id:1}];const rows=[{word:"a",kind:"primary",label:"A"},{word:"a",kind:"alternate",label:"B"}];
+ const vocab=lexicalVocabulary<typeof rows[number],T>(rows,r=>[r.word],["lower"]);let selected=0;
+ const realizer=({match}:any)=>{selected++;return match.row.label;};
+ const p=boundedPort<{role:string;owner:object},string>("choice",{role:oneOf("primary","alternate"),owner:original()},
+   declaredLexical(vocab,{role:lexRead("row","kind"),owner:lexRead("source")},{realize:realizer},{
+    preference:lexCase(lexRead("row","kind"),[["primary",lexConst("0")]],lexConst("1"))}));
+ const g=compileBoundedGrammar({lexicalPorts:[p],phraseRules:[]},{requireLexicalWork:true}),ctx={tokens:ts};
+ const matches=vocab.at(ts,0);const fs=matches.map(m=>readMatched(p,m,ctx,m));
+ expect(selected).toBe(0);const c=g.parse(1,fs,[p],ts,ctx);expect(selected).toBe(0);
+ expect(c.best(p)?.value).toBe("A");expect(selected).toBe(1);expect(c.at(p,0,1)).toHaveLength(2);
+});
+it("certifies data-only token and original endpoint lookup with one shared source pass, no remaining-suffix iteration",()=>{
+ type T={left:number;right:number;entry?:{start:number;end:number}};
+ const tries=locatedTokenRecord<T,{start:number;end:number}>("end",["entry"],["start"],["end"],{first:"left",last:"right"});
+ const t=storedToken<T,number>("left"),a=boundedPort<{},object>("pair",{},declaredLexical(tries,{},lexRead("row"))),
+ b=boundedPort<{},number>("original-token",{},declaredLexical(t,{},lexRead("row")));
+ const specs={lexicalPorts:[a,b],phraseRules:[]};expect(requireLexicalWork(specs).supported).toBe(true);expect(sourceWork(tries)?.basis).toBe("indexed-original-endpoints");
+ const ts:T[]=Array.from({length:128},(_,i)=>({left:i,right:i+1,entry:{start:0,end:i+1}})),ctx={tokens:ts},g=compileBoundedGrammar(specs,{requireLexicalWork:true});
+ const fs=ts.map((_,i)=>{const m=tries.at(ts,i+1)!;expect(m.start).toBe(0);return readMatched(a,m,ctx,m);});
+ expect(g.parse(128,fs,[a],ts,ctx).best(a)?.value).toBe(ts[127].entry);
+});
+
+it("qualifies the installed hard stops and comma, not every current clinical numerical reader",async()=>{
+ const {punctuationSources}=await import("../src/composition/grammar/program/terminal");
+ expect(requireLexicalWork({lexicalPorts:punctuationSources}).ports.map(p=>p.work?.basis)).toEqual(["immutable-trie","immutable-trie"]);
+ const {measuredActionGrammar}=await import("../src/composition/grammar/action/certified");expect(()=>requireLexicalWork(measuredActionGrammar)).toThrow(/functional output cardinality/);
+});

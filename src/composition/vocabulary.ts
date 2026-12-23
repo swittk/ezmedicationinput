@@ -7,6 +7,8 @@ export interface Vocabulary {
 export interface VocabularyMatch<T,R> {readonly row:R;readonly start:number;readonly end:number;readonly first:T;readonly last:T}
 type Entry<R>={readonly row:R;readonly serial:number};
 type Node<R>={children:Map<string,Node<R>>;leaves:Entry<R>[]};
+export interface SourceWork {readonly basis:"immutable-trie"|"token-record"|"indexed-original-endpoints";readonly setupUnitReads:number;readonly maxPointReads:number;readonly maxValidationReads:number}
+const work=new WeakMap<object,SourceWork>();export function sourceWork(v:object){return work.get(v);}
 const tables=new WeakSet<object>(), evidence=new WeakMap<object,{table:Vocabulary;input:readonly unknown[];start:number;end:number;context?:object;valid?:()=>boolean}>();
 /** Choose existing lexical-token fields, never a callback over the utterance.
  * No projection means the input tokens themselves are strings. */
@@ -40,7 +42,7 @@ export function lexicalVocabulary<R,T=string>(rows:readonly R[],sequence:(r:R)=>
       evidence.set(match,{table,input,start,end,valid:()=>{for(let j=start;j<end;j++){const stored=cache.keys.get(j)!;if(input[j]!==stored.ref||readKey(input[j],fields)!==stored.text)return false;}return true;}});out.push(match);}}
    state.matches.set(start,Object.freeze(out));return out;
  }});
- tables.add(table);return table;
+ tables.add(table);work.set(table,Object.freeze({basis:"immutable-trie",setupUnitReads:0,maxPointReads:maxWidth*(1+(fields?.length??0))+1,maxValidationReads:maxWidth*(1+(fields?.length??0))}));return table;
 }
 export function isVocabulary(x:unknown):x is Vocabulary{return !!x&&typeof x==="object"&&tables.has(x);}
 export function verifyVocabulary(v:Vocabulary,match:object,input:readonly unknown[]|undefined,start:number,end:number,context?:object){
@@ -81,4 +83,42 @@ export function functionalTokenSource<T,R,C extends object|undefined=undefined>(
  return sourceFromEndpoint<T,R,C>("token",(input,index,ctx)=>{
    const row=read(input[index],index,ctx);return row===undefined?undefined:{row};
  });
+}
+
+/** Original stored data paths, not a reader callback. This is a bounded
+ * source primitive; a user function that happens to return one is not. */
+export function ownData(record:unknown,path:readonly string[]):unknown{
+ let x=record;for(const k of path){if(x===null||typeof x!=="object")return;
+   const d=Object.getOwnPropertyDescriptor(x,k);if(!d)return;if(!("value" in d))throw TypeError("Lexical path traverses computed property "+k);x=d.value;}return x;
+}
+export function storedToken<T,R>(...path:string[]){
+ const keys=Object.freeze(path.slice());
+ const t=sourceFromEndpoint<T,R,undefined>("token",(input,i)=>{const v=ownData(input[i],keys);return v===undefined||v===null?undefined:{row:v as R};});
+ work.set(t,Object.freeze({basis:"token-record",setupUnitReads:0,maxPointReads:1+keys.length,maxValidationReads:2}));return t;
+}
+type Coordinates={readonly first:string;readonly last:string};
+const originalCoordinates=new WeakMap<readonly unknown[],Map<string,{starts:Map<number,number>;ends:Map<number,number>}>>();
+function coordinateIndex(tokens:readonly unknown[],p:Coordinates){
+ const id=JSON.stringify([p.first,p.last]);let maps=originalCoordinates.get(tokens);if(!maps)originalCoordinates.set(tokens,maps=new Map());const seen=maps.get(id);if(seen)return seen;
+ const starts=new Map<number,number>(),ends=new Map<number,number>();
+ for(let i=0;i<tokens.length;i++){const a=ownData(tokens[i],[p.first]),b=ownData(tokens[i],[p.last]);
+   if(typeof a!=="number"||typeof b!=="number"||!Number.isSafeInteger(a)||!Number.isSafeInteger(b))throw TypeError("Missing original physical coordinates");
+   // Same first matching coordinate as the original tokenizer's boundary lookup.
+   if(!starts.has(a))starts.set(a,i);if(!ends.has(b))ends.set(b,i+1);}
+ const index={starts,ends};maps.set(id,index);return index;
+}
+/** An actual source token stores the original first/last physical offsets.
+ * Index every physical token once; subsequent readings follow the stored
+ * endpoints. No inferred extent, suffix walk, free scanner or clipping. */
+export function locatedTokenRecord<T,R>(orientation:"start"|"end",tokenPath:readonly string[],rowStart:readonly string[],rowEnd:readonly string[],physical:Coordinates){
+ const path=Object.freeze([...tokenPath]),a=Object.freeze([...rowStart]),b=Object.freeze([...rowEnd]),coords=Object.freeze({...physical});
+ const table=sourceFromEndpoint<T,R,undefined>(orientation,(tokens,i)=>{
+   const row=ownData(tokens[orientation==="start"?i:i-1],path);if(row===undefined||row===null)return;
+   const start=ownData(row,a),end=ownData(row,b);if(typeof start!=="number"||typeof end!=="number")return;
+   const index=coordinateIndex(tokens,coords),l=index.starts.get(start),r=index.ends.get(end);
+   if(l===undefined||r===undefined||r<=l||(orientation==="start"?l:r)!==i)return;
+   if(ownData(tokens[l],[coords.first])!==start||ownData(tokens[r-1],[coords.last])!==end)return;
+   return {row:row as R,other:orientation==="start"?r:l};
+ });
+ work.set(table,Object.freeze({basis:"indexed-original-endpoints",setupUnitReads:2,maxPointReads:7+path.length+a.length+b.length,maxValidationReads:2}));return table;
 }
