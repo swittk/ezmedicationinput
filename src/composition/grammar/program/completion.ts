@@ -12,6 +12,7 @@ type Sealed = Record<never,never>;
 // No hidden clinical owner or list is readable from a completed phrase.
 // Families with a complete local course may return that same deferred term.
 export const completeCourse = boundedPort<Sealed,CompositionProgram>("program.complete-course",{});
+export const positiveMeasuredTerm=boundedPort<Sealed,CompositionProgram>("program.selected-positive-administration",{});
 export const completedUtterance = boundedPort<Sealed,CompositionProgram>("program.utterance",{});
 const punctuation=lexicalVocabulary<string,Token>([...terminalDelimiters,";"],s=>[s],tokenText<Token>("original"));
 export const hardBoundaryPort = boundedPort<{terminal:boolean},Token>("program.stop",{terminal:oneOf(true,false)}, {lexical:punctuation});
@@ -25,6 +26,12 @@ export function publishMember<I extends object>(input:Port<I,CompositionMember>)
     realize:(_facet,m)=>({key:m.value.key,members:[m.value],links:[]})});
 }
 
+/** This connection is installed by a producer that has positively proved
+ * an original measured administration. No late action/row inspection. */
+export function publishMeasuredMember<I extends object>(input:Port<I,CompositionMember>){
+  return deriveUnary({id:"program.selected-measured/"+input.id,input,out:positiveMeasuredTerm,assign:{},
+    realize:(_facet,m)=>({key:m.value.key,members:[m.value],links:[]})});
+}
 export const completionGrammar:GrammarFamily={
   lexicalPorts:[hardBoundaryPort],
   lexicalReceipts:ctx=>{
@@ -37,6 +44,7 @@ export const completionGrammar:GrammarFamily={
     return facts;
   },
   phraseRules:[
+    deriveUnary({id:"program.complete-measured",input:positiveMeasuredTerm,out:completeCourse,assign:{},realize:(_f,m)=>m.value}),
     // The root spine begins at input start. Its local daughters are available
     // at every true position. Growing histories have no live slots.
     deriveUnary({id:"program.start",input:completeCourse,out:body,atStart:true,assign:{},realize:(_f,p)=>p.value}),

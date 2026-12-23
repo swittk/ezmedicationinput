@@ -1,5 +1,5 @@
 import {originalFact} from "../../original-source";
-import {publishMember} from "../program/completion";
+import {publishMeasuredMember} from "../program/completion";
 import {boundedPort,deriveBinary,deriveUnary,slot,oneOf,literal,fromLeft,fromRight} from "../../bounded";
 import {agree,is,type Lexeme} from "../../kernel";
 import type {GrammarFamily} from "../../family";
@@ -101,7 +101,7 @@ export function certifiedTimeReceipts(ctx:CompositionSourceContext):Lexeme<any>[
 }
 export const certifiedTemporalGrammar:GrammarFamily={
  lexicalPorts:[finiteTime,hour,meridiem,governor,barePeriod,unit,number,every,times,exactCount],lexicalReceipts:certifiedTimeReceipts,
- phraseRules:[publishMember(timedMeasuredMemberPort),
+ phraseRules:[publishMeasuredMember(timedMeasuredMemberPort),
   deriveUnary({id:"time.original-position",input:finiteTime,out:position,assign:{kind:fromLeft("kind")},realize:(_f,t)=>t.value}),
   deriveBinary({id:"time.clock-meridiem",left:hour,right:meridiem,out:position,assign:{kind:literal("clock")},
    realize:(_f,h,m)=>{const c=parseClockToken(h.value.first,m.value.first)!;return time(combined(h.value,m.value),{timeOfDay:[c.value]},c.value);}}),

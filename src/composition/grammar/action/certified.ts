@@ -1,5 +1,5 @@
 import {productLicenseForOriginalHead} from "../preparation/valence";
-import {publishMember} from "../program/completion";
+import {publishMeasuredMember} from "../program/completion";
 import {deriveBinary,deriveUnary,slot,literal,fromLeft,fromRight} from "../../bounded";
 import {originalFact,originalReading} from "../../original-source";
 import {is,type Lexeme} from "../../kernel";
@@ -66,7 +66,7 @@ export function measuredLexicalReceipts(ctx:CompositionSourceContext){
 export const measuredActionGrammar:GrammarFamily={
   lexicalPorts:[lexicalMeasuredHead,lexicalMeasure,lexicalDottedMeasure,lexicalPerDose,routeAtom,routePhrase],lexicalReceipts:measuredLexicalReceipts,
   phraseRules:[
-    publishMember(measuredMemberPort),
+    publishMeasuredMember(measuredMemberPort),
     ...quantitySources.map(([,input])=>deriveUnary({id:"quantity.nominal/"+input.id,input,out:bareMeasure,assign:{quantity:fromLeft("quantity")},realize:(_f,n)=>n.value})),
     deriveUnary({id:"quantity.bare",input:bareMeasure,out:quantifiedNominal,assign:{quantity:fromLeft("quantity"),basis:literal("ordinary")},realize:(_f,n)=>n.value}),
     // The numeral's own span is not expanded to the marker. Grammar incidence
