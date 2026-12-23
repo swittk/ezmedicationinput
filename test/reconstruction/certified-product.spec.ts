@@ -42,3 +42,17 @@ it("N authentic producer→recipient pairs only fill their own quantities",()=>{
   if(prior)expect(g.metrics.binaryAttempts).toBeLessThan(3*prior);prior=g.metrics.binaryAttempts;
  }
 });
+
+it("packs the product recipient on its true original owner, not every unrelated Action facet",async()=>{
+ const {checkBoundedGrammar}=await import("../../src/composition/bounded");
+ const g={lexicalPorts:families.flatMap(f=>f.lexicalPorts),phraseRules:families.flatMap(f=>f.phraseRules)};
+ const c=checkBoundedGrammar(g),r=c.rows.find(r=>r.id==="product.fill-open-recipient")!;
+ // Recompute from the actual installed head sources, not observed runtime
+ // width: only these real per-start head readings can donate owner+sign.
+ const heads=g.lexicalPorts.filter(p=>p.id.startsWith("action.vocabulary."));
+ const {lexicalDeclaration}=await import("../../src/composition/lexical-reading");
+ const origins=heads.reduce((n,p)=>n+lexicalDeclaration(p)!.v.perStart!,0);
+ const w=c.global.find(x=>x.port==="product.open-recipient")!.via.match(/W=(\d+)/);
+ expect(Number(r.pairFactor)).toBeLessThanOrEqual(origins*Number(w![1]));
+ expect(r.rightBucket).toBe(r.pairFactor);
+});
