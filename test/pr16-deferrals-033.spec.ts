@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calculateTotalUnits, FhirPeriodUnit, nextDueDosesDetailed, parseSig, toFhirR5Dosages } from "../src/index";
+import { calculateTotalUnits, FhirPeriodUnit, formatSig, nextDueDosesDetailed, parseSig, toFhirR5Dosages } from "../src/index";
 import { importCanonicalCourse } from "../src/adapters/canonical-course";
 
 describe("PR #16 deferred 0.3.3 native HPSG root-cause fixes", () => {
@@ -51,27 +51,52 @@ describe("PR #16 deferred 0.3.3 native HPSG root-cause fixes", () => {
   });
 
   it("keeps bare temporal offsets before/after an activity relation out of duration role", () => {
-    const choice = parseSig("Take 1 tablet daily; rinse mouth 30 minutes before or 1 hour after breakfast");
-    expect(choice.longText).toBe("Take 1 tablet daily. Rinse mouth 30 minutes before or 1 hour after breakfast.");
-
-    const before = parseSig("Take 1 tablet daily; rinse mouth 30 minutes before breakfast");
-    expect(before.longText).toBe("Take 1 tablet daily. Rinse mouth 30 minutes before breakfast.");
-
-    const after = parseSig("Take 1 tablet daily; rinse mouth 30 minutes after breakfast");
-    expect(after.longText).toBe("Take 1 tablet daily. Rinse mouth 30 minutes after breakfast.");
-
-    const explicitFor = parseSig("Take 1 tablet daily; rinse mouth for 10 minutes before breakfast");
-    expect(explicitFor.longText).toBe("Take 1 tablet daily. Rinse mouth for 10 minutes before breakfast.");
-
-    const bareFor = parseSig("Take 1 tablet daily; rinse mouth for 10 minutes");
-    expect(bareFor.longText).toBe("Take 1 tablet orally once daily; Rinse mouth for 10 minutes.");
-
-    const wait = parseSig("Take 1 tablet daily; wait 30 minutes before eating");
-    // A wait duration and its activity anchor describe one authored procedure,
-    // not two separate instructions or a medication timing offset.
     const start = "2027-01-01T00:00:00Z";
     const query = { from: start, orderedAt: start, timeZone: "UTC", limit: 4,
       frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } }, durationValue: 2, durationUnit: FhirPeriodUnit.Day };
+    for (const [source, direction, duration, choice] of [
+      ["30 minutes before or 1 hour after breakfast", "before", false, true],
+      ["30 minutes before breakfast", "before", false, false],
+      ["30 minutes after breakfast", "after", false, false],
+      ["for 10 minutes before breakfast", "before", true, false],
+      ["for 10 minutes", undefined, true, false]
+    ] as const) {
+      const p = parseSig("Take 1 tablet daily; rinse mouth " + source);
+      const samples = [p, ...(["en", "th"] as const).map(locale => parseSig(
+        formatSig(p.meta.canonical.course!, "long", { locale, realizationMode: "normalized" }), { locale }))];
+      for (const sample of samples) {
+        expect(sample.meta.leftoverText).toBeFalsy();
+        for (const raw of [sample.meta.canonical.course!, sample.fhir, sample.fhirNext, toFhirR5Dosages(sample.fhirNext)]) {
+          const wire = structuredClone(raw);
+          const rows = importCanonicalCourse(wire).stages.flatMap(s => s.administrations);
+          const doses = rows.filter(r => r.amounts?.length);
+          expect(doses.map(r => r.amounts![0].quantity)).toMatchObject([{ value: 1, unit: "tab" }]);
+          expect(doses[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+          expect(doses[0].schedule?.recurrence?.anchors ?? []).toEqual([]);
+          const rinses = rows.flatMap(r => r.syntax?.instructionGraph?.actions ?? []).filter(a => a.predicate.lemma === "rinse_mouth");
+          expect(rinses).toHaveLength(1);
+          const times = rinses[0].args.filter(a => a.role === "time");
+          const lengths = rinses[0].args.filter(a => a.role === "duration");
+          if (duration) expect(lengths).toMatchObject([{ quantity: { value: 10, unit: "min" } }]);
+          else expect(lengths).toEqual([]);
+          if (direction) {
+            expect(times).toHaveLength(1);
+            expect(times[0].relation).toBe(direction);
+            if (duration) expect(times[0].quantity).toBeUndefined();
+            else expect(times[0].quantity).toMatchObject({ value: 30, unit: "min" });
+            if (choice) expect(times[0].text).toMatch(/or 1 hour after breakfast/i);
+            else expect(times[0].normalized).toBe("CM");
+            expect(calculateTotalUnits({ dosage: wire, ...query })).toMatchObject({ totalUnits: 2, unit: "tab" });
+          } else expect(times).toEqual([]);
+          expect(nextDueDosesDetailed(wire, query).filter(d => d.time < "2027-01-03")
+            .map(d => [d.time.slice(0, 10), d.administration.amounts?.[0].quantity?.value]))
+            .toEqual([["2027-01-01", 1], ["2027-01-02", 1]]);
+        }
+      }
+    }
+    const wait = parseSig("Take 1 tablet daily; wait 30 minutes before eating");
+    // A wait duration and its activity anchor describe one authored procedure,
+    // not two separate instructions or a medication timing offset.
     expect(wait.longText).toMatch(/wait (?:for )?30 minutes before eating/i);
     for (const input of [wait.meta.canonical.course!, wait.fhir, wait.fhirNext, toFhirR5Dosages(wait.fhir, wait.course)]) {
       const dosage = JSON.parse(JSON.stringify(input));
