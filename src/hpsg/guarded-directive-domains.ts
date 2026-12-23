@@ -4633,8 +4633,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   }
 
   const link = cont.coordinationMarker;
-  if (sign.type === "connector-sign" && link?.coordination === "disjunction" &&
-      !link.implicit && link.sourceRange) {
+  if (sign.type === "connector-sign" && explicitAlternativeMarker(link)) {
     const connector = signedAlternativeScope(result, "connector", link);
     if (!context?.clinicalCache.immediateSuccessors) return connector;
     const key = connector.key + "|alternative";
@@ -5122,6 +5121,10 @@ export function scalarUnificationConstraint(sign: HpsgSign, context?: HpsgClause
   // positioned Clock or Event has its own coordinator interpretation;
   // don't add an advice-host dependency to that temporal row.
   return source?.type === "connector-sign" ? retainOriginalCoordinationMarker(source, marker) : source;
+}
+
+function explicitAlternativeMarker(marker: HpsgSynsem["cont"]["coordinationMarker"]): boolean {
+  return marker?.coordination === "disjunction" && !marker.implicit && !!marker.sourceRange;
 }
 
 function retainOriginalCoordinationMarker<T extends Pick<ScalarUnificationConstraint, "originalCoordinationMarker" | "key" | "countFreeKey">>(
@@ -8441,13 +8444,20 @@ export function scalarScopeConstraint(sign: HpsgSign, options?: ParseOptions, co
     // Both the original source and its current query consume the same
     // recurrence operand, including when it also licenses a procedure.
     if (!scalar.members && scalar.schedule &&
-        (sign.type === "schedule-sign" || sign.type === "clause-sign" && !scalar.prn && !scalar.route) &&
         !sign.synsem.cont.eventSelections?.length && !sign.synsem.cont.instructionRelationMarkers?.length &&
-        !sign.synsem.cont.coordinationMarker && !sign.synsem.cont.clinicalAdjunct &&
-        !sign.synsem.valence.temporal?.constraints?.length) {
-      const course = procedureDurationRange(sign.synsem);
-      if ((course || sign.type === "schedule-sign") && procedureRecurrence(sign.synsem, course))
-        return procedureCadenceState(scalar, "operand", course ? LocalProcedureCalendar.Course : 0);
+        !sign.synsem.cont.clinicalAdjunct && !sign.synsem.valence.temporal?.constraints?.length) {
+      // A left-headed marked recurrence has already taken its connector.
+      // Read the outstanding marker without reopening the operand.
+      const rule = sign.construction;
+      const head = !marker ? sign.type : explicitAlternativeMarker(marker) &&
+        rule?.kind === "head-marker" && rule.operation === "unify" && rule.headSide === "left" &&
+        rule.rightType === "connector-sign" ? rule.leftType : undefined;
+      if (head === "schedule-sign" || head === "clause-sign" && !scalar.prn && !scalar.route) {
+        const course = procedureDurationRange(sign.synsem);
+        if ((course || head === "schedule-sign") && procedureRecurrence(sign.synsem, course))
+          return marker ? retainOriginalCoordinationMarker(scalar, marker)
+            : procedureCadenceState(scalar, "operand", course ? LocalProcedureCalendar.Course : 0);
+      }
     }
     // A Method with its entire authored complement is both a scalar
     // constituent and a permitted signed peer. Classification order must
