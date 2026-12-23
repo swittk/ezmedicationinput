@@ -1492,17 +1492,12 @@ export const BODY_SITE_PARTITIVE_HEAD_LEMMAS: Readonly<Record<string, string>> =
 export const BODY_SITE_ATTRIBUTIVE_LATERALITY = new Map<string, string>(objectEntries(source.bodySiteAttributiveLaterality));
 
 
-// A catalog is fixed for one original lexical input. Frozen caller catalogs
-// can share an index across inputs. Mutable callers see their next edit.
+// Terminology is immutable by identity; a replacement catalog builds one new index.
 const fixedUnitSpellings=new WeakMap<object,CompactSurfaceTrie>();
-const localUnitSpellings=new WeakMap<readonly LexToken[],WeakMap<object,CompactSurfaceTrie>>();
-function originalUnitSpellings(tokens:readonly LexToken[],units:object){
- let index=fixedUnitSpellings;
- if(!Object.isFrozen(units)){
-  let scoped=localUnitSpellings.get(tokens);if(!scoped)localUnitSpellings.set(tokens,scoped=new WeakMap());
-  index=scoped;
- }
- let trie=index.get(units);if(!trie){trie=new CompactSurfaceTrie();for(const word of Object.keys(units))trie.add(word);index.set(units,trie);}return trie;
+function originalUnitSpellings(units:object){
+ let trie=fixedUnitSpellings.get(units);
+ if(!trie){trie=new CompactSurfaceTrie();for(const word of Object.keys(units))trie.add(word);fixedUnitSpellings.set(units,trie);}
+ return trie;
 }
 
 /** A declaration licenses its exact authored spelling, including contiguous
@@ -1513,7 +1508,7 @@ export function declaredDoseUnitAt(
   const { tokens, options } = context;
   const units = options?.unitMap;
   if (!units || !quantityTokenAvailable(context, start)) return undefined;
-  let trie:CompactSurfaceTrie|undefined=originalUnitSpellings(tokens,units);
+  let trie:CompactSurfaceTrie|undefined=originalUnitSpellings(units);
   let declared: { unit: string; end: number } | undefined;
   for (let end = start; quantityTokenAvailable(context, end); end++) {
     const token = tokens[end];

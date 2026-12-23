@@ -18,7 +18,7 @@ import { directDoseUnitAfter,directDoseUnitAt, dottedDoseUnitAt, doseNumberValue
   plainClinicalNumberAt } from "../hpsg/quantity-lexicon";
 import { LexKind, LexToken, SurfaceToken, SurfaceTokenKind } from "./token-types";
 import { classifyLexKind, scanSurfaceTokens } from "./surface";
-import { applyLocaleLexicon, getMedicationLexerLocalePack } from "./locale";
+import { applyLocaleLexicon, getMedicationLexerLocalePack,declaredSurfaceTokenizer } from "./locale";
 import { inferMedicationLocale } from "../locale-detection";
 import { eventTimingExpressionAt } from "../event-timing-expression";
 
@@ -1497,12 +1497,9 @@ function completeNumericLexemes(tokens: LexToken[], input: string, options?: Par
 /** Detected source language takes precedence; the selected locale fills undetected input. */
 export function lexInput(input: string, options?: ParseOptions): LexToken[] {
   const inputOptions=options;
-  const locale = inferMedicationLocale(input, options?.locale ?? "en");
-  // The catalog is immutable for this parse; bounded compound unit lookups
-  // in locale expansion and final source annotation use the same trie.
-  if(options?.unitMap&&!Object.isFrozen(options.unitMap))
-    options={...options,unitMap:Object.freeze({...options.unitMap})};
-  const surfaces = scanSurfaceTokens(input);
+  const explicit=declaredSurfaceTokenizer(options?.locale);
+  const locale=explicit?options!.locale!:inferMedicationLocale(input,options?.locale??"en");
+  const surfaces=scanSurfaceTokens(input,explicit??declaredSurfaceTokenizer(locale));
   const output: LexToken[] = [];
   let parentheses: { surface: number; token: number }[] | undefined;
   let hasCompactRange = false;

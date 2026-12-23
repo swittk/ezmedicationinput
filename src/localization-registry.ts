@@ -1,5 +1,7 @@
+import {changeProvider} from "./native-callbacks";
+import {compileMedicationClauseTemplate,type MedicationClauseTemplate} from "./locales/declared-clause";
 import type { SigLocalization, SigLocalizationConfig } from "./i18n";
-import type { CourseLanguage } from "./localization";
+import {baseLanguageTag,type CourseLanguage} from "./localization";
 import type { RouteCode } from "./types";
 import type { formatLong as formatLongEnglish, formatShort as formatShortEnglish } from "./locales/clause/en";
 import { ENGLISH_COURSE, type ENGLISH_CLAUSE_TIMING } from "./locales/course/en";
@@ -31,10 +33,28 @@ const RESOLVED_REGIONAL_LOCALIZATIONS = new Map<string, {
   localization: SigLocalization;
 }>();
 
+// A declared renderer presents selected facts; its generated words do not
+// replace the original directions or confer authority on a per-call override.
+const normalizedPackRenderers=new WeakSet<NonNullable<SigLocalization["formatLong"]>>();
+export function isPackPresentation(view:SigLocalization|undefined):boolean{
+  return !!view?.formatLong&&normalizedPackRenderers.has(view.formatLong);
+}
+const declaredClauseLocales=new Set<string>();
 export function registerSigLocalization(localization: SigLocalization): void {
+  if(declaredClauseLocales.has(baseLanguageTag(localization.locale)??localization.locale.toLowerCase()))throw TypeError("This locale uses a declared medication rendering");
+  installLocalization(localization);
+}
+export function registerDeclaredClauseRendering(locale:string,template:MedicationClauseTemplate):void{
+  const render=compileMedicationClauseTemplate(template);normalizedPackRenderers.add(render);
+  installLocalization({locale,formatLong:render,formatShort:render});
+  declaredClauseLocales.add(locale.toLowerCase());
+}
+function installLocalization(localization:SigLocalization):void {
   const key = localization.locale.toLowerCase();
   const native = (localization as NativeLocalization)[NATIVE_CLAUSE_RENDERING] ?? REGISTERED_LOCALIZATIONS.get(key)?.native;
   REGISTERED_LOCALIZATIONS.set(key, { localization, native });
+  // Course labels also supply original grammatical headings. Refresh only on registration.
+  changeProvider();
 }
 
 // Raw chart consumers can select the stock course vocabulary without loading
@@ -51,6 +71,10 @@ export function getRegisteredSigLocalizations(): SigLocalization[] {
  * regional compositions are refreshed lazily after explicit registration. */
 export function registeredLocalization(key: string | undefined): SigLocalization | undefined {
   if (!key) return undefined;
+  // A regional name for a declared base selects the same checked template;
+  // an older arbitrary regional formatter is not a member of the new pack.
+  const baseKey=baseLanguageTag(key);
+  if(baseKey&&declaredClauseLocales.has(baseKey))return REGISTERED_LOCALIZATIONS.get(baseKey)?.localization;
   const exact = REGISTERED_LOCALIZATIONS.get(key)?.localization;
   if (exact?.formatShort && exact.formatLong && exact.course && exact.formatDose && exact.doseUnitLabels) return exact;
   const separator = key.indexOf("-");

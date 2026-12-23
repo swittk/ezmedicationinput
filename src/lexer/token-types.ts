@@ -32,7 +32,7 @@ export type OriginalNumber = {readonly upperPositive:boolean;readonly positive:b
 
 export interface LexToken {
   /** Genuine compact or named calendar literal; the numeric quantity reading is independent. */
-  originalCalendar?:Partial<Record<1|2|3|4,NonNullable<ReturnType<typeof import("../date-interpretation").resolveOriginalDateLiteral>>>>;
+  originalCalendar?:Partial<Record<string,NonNullable<ReturnType<typeof import("../date-interpretation").resolveOriginalDateLiteral>>>>;
   exteriorSentenceStop?:true;
   /** Original positive numeric positions; no Event or frequency supplied at this lexical boundary. */
   originalUnitQuotient?: import("./quantity-quotient").CompactUnitQuotient;

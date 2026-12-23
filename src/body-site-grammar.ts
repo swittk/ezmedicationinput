@@ -261,6 +261,12 @@ function buildOrGetBodySiteAliasIndex(map: Record<string, BodySiteDefinition>): 
     }
     index.normalized.set(key, definition);
   }
+  // Whole registered localized names are lexical aliases too. Explicit
+  // keys/aliases keep their original priority when a translation is shared.
+  for (const [, definition] of objectEntries(map))
+    if (definition.i18n) for (const locale of Object.keys(definition.i18n)) {
+      const text=definition.i18n[locale]; if(text&&!index.normalized.has(normalizeBodySiteKey(text)))add(text,definition);
+    }
   for (const [key, definition] of objectEntries(map)) {
     add(key, definition);
     for (const alias of definition.aliases ?? []) add(alias, definition);

@@ -29,7 +29,7 @@ it("stored original positions and unit receipts have independently bounded recog
   const receipts=originalReceipts([...unitGrammar.lexicalPorts,...certifiedMealVectorGrammar.lexicalPorts],{state:new ParserState(original,tokens),tokens,limit:tokens.length,options,dateSpans:[]});
   expect(receipts.filter(x=>x.port.id==="meal-vector.original-positions").map(r=>(r.source as {text:string}).text)).toEqual(enabled?["1-0-2"]:[]);
  }
- units["แคปพิเศษ"]="mL";expect(parseSig("1-0-1 แคปพิเศษ",opts).fhir[0].doseAndRate?.[0]?.doseQuantity?.unit).toBe("mL");
+ const revised={...opts,unitMap:{...units,"แคปพิเศษ":"mL"}};expect(parseSig("1-0-1 แคปพิเศษ",revised).fhir[0].doseAndRate?.[0]?.doseQuantity?.unit).toBe("mL");
 });
 it("a long contiguous source never scans its unrelated remaining suffix to recognize a fixed configured unit",()=>{
  for(const n of [8,32,128,512]){

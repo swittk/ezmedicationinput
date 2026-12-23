@@ -18,9 +18,10 @@ type DateReading=NonNullable<ReturnType<typeof resolveOriginalDateLiteral>>;
 type DateValue={readonly row:DateReading;readonly source:Source};
 const tuple=[["compact date"],["month or day","day or month"],["day or month","month or day","year"],["month","day",",","year"]];
 const date=boundedPort<{free:boolean},DateValue>("calendar.original-date",{free:oneOf(false,true)});
-const operands=tuple.map(parts=>boundedPort<{free:boolean},DateValue>("calendar.literal/"+parts.length,{free:oneOf(false,true)},
- declaredLexical(originalTokenTuple<Token,DateReading>(parts,"originalCalendar",""+parts.length),{free:lexRead("row","free")},
- {realize:({match,source})=>({row:match.row,source:source as Source})},{source:"occurrence"})));
+const originalDatePort=(parts:readonly string[],key:string)=>boundedPort<{free:boolean},DateValue>("calendar.literal/"+key,{free:oneOf(false,true)},
+ declaredLexical(originalTokenTuple<Token,DateReading>(parts,"originalCalendar",key),{free:lexRead("row","free")},
+ {realize:({match,source})=>({row:match.row,source:source as Source})},{source:"occurrence"}));
+const stockOperands=tuple.map(parts=>originalDatePort(parts,String(parts.length)));
 
 // The stock calendar provider declares a finite vocabulary modulo whitespace.
 // Expand only its literal alternatives, optional groups, boundaries and space
@@ -48,9 +49,11 @@ function originalHeads(locale:string){
  const rows:Head[]=[];
  // Regex-only custom lookaround/backreference inventories are not guessed.
  // Caller-supplied custom calendar meanings still use the original date resolver.
- for(const [rel,p]of dateLexicalFeatures(locale).headPatterns){
-  if(!STOCK.has(p))continue;
-  for(const spelling of forms(p)){const words=lexInput(spelling).map(t=>t.lower);if(words.length)rows.push({rel,kind:rel==="event"?"date-event":rel.startsWith("start")?"date-start":"date-end",spelling,words});}}
+ const lexicon=dateLexicalFeatures(locale);
+ function add(rel:Rel,spelling:string){const words=lexInput(spelling,{locale}).map(t=>t.lower);
+  if(words.length)rows.push({rel,kind:rel==="event"?"date-event":rel.startsWith("start")?"date-start":"date-end",spelling,words});}
+ if(lexicon.governors){for(const {surface,relation} of lexicon.governors)add(relation,surface);}
+ else for(const [rel,p]of lexicon.headPatterns){if(STOCK.has(p))for(const spelling of forms(p))add(rel,spelling);}
 const table=lexicalVocabulary<Head,Token>(rows,r=>r.words,tokenText<Token>("lower"));
 return boundedPort<{kind:TimingAtom},{rel:Rel;source:Source}>("calendar.original-governor",{kind:oneOf("date-event","date-start","date-end")},declaredLexical(table,
  {kind:lexRead("row","kind")},{realize:({match,source})=>({rel:match.row.rel,source:source as Source})},{source:"occurrence",spelling:literalSpelling({text:["spelling"],mode:"fold-whitespace",caseFold:true})}));
@@ -61,7 +64,8 @@ function meaning(v:DateValue,head?:{rel:Rel;source:Source}):TimeValue{
  return {range,schedule,slots:timeSlots(schedule),origins:head?[head.source.first,s.first,s.last]:[s.first,s.last],daughters:[{sourceRange:range,value:schedule,argument:{role:Role.Time,span:range,text}}]};
 }
 export function absoluteDateGrammar(out:Port<{readonly kind:TimingAtom},TimeValue>,options?:ParseOptions):GrammarFamily{
- const heads=originalHeads(options?.locale??"en");
+ const locale=options?.locale??"en",heads=originalHeads(locale),layouts=dateLexicalFeatures(locale).namedLayouts;
+ const operands=layouts.length?[...stockOperands,...layouts.map((parts,i)=>originalDatePort(parts.map(p=>typeof p==="string"?p:p.literal),"layout"+i))]:stockOperands;
  return {configured:{byLocale:true,catalogKeys:[],using:o=>absoluteDateGrammar(out,o)},lexicalPorts:[...operands,heads],phraseRules:[
  ...operands.map(input=>deriveUnary({id:"calendar.date/"+input.id,input,out:date,assign:{free:fromLeft("free")},selectedInputs:"left",realize:(_f,d)=>d.value})),
  deriveUnary({id:"calendar.free-event",input:date,out,requires:[is(slot(date,"free"),true)],assign:{kind:literal("date-event")},selectedInputs:"left",realize:(_f,d)=>meaning(d.value)}),

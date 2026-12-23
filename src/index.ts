@@ -1,3 +1,6 @@
+import {isPackPresentation} from "./localization-registry";
+export {registerMedicationGrammarFamilies} from "./composition/language-families";
+export type {GrammarFamily as MedicationGrammarFamily} from "./composition/family";
 import { selectedUtteranceClauseSigns, selectedUtteranceSourceMembers, memberSigns } from "./hpsg/utterance-model";
 import { normalizedPrnReasonText } from "./prn";
 import { firstTranslationContent, getPrimitiveTranslation } from "./fhir-translations";
@@ -254,6 +257,7 @@ export {
 } from "./lexer/locale";
 export type {
   MedicationLexerLocalePack,
+  MonthlyCalendarLexicon,
   MedicationLocaleLexeme
 } from "./lexer/locale";
 export {
@@ -1802,8 +1806,14 @@ function buildParseResult(
   // lowering owner, including non-calendar start/end and multiple-limit metadata.
   const nativeProjection = Boolean(choice || clause.schedule?.maxDosePerAdministration?.length || state.relativePhaseStart ||
     clause.clinicalAdjuncts?.courseStart || clause.clinicalAdjuncts?.courseEnd);
+  // Keep the author's original source on the wire when the pack presents
+  // selected clinical facts in another surface form (dates, inflection, etc.).
+  // A per-call text override remains independently authored. The preview still
+  // receives the exact selected language presentation.
+  const packSource=isPackPresentation(localization)&&!options?.i18n?.formatLong;
+  const memberText=packSource?clause.rawText:longText;
   const administration = compileStandaloneAdministration || nativeProjection
-    ? administrationFromClause(clause, longText, sequence, state.relativePhaseStart, !customLong) : undefined;
+    ? administrationFromClause(clause, memberText, sequence, state.relativePhaseStart, !customLong || packSource) : undefined;
   if (choice) administration!.choice = choice;
   const projectionOptions = {
     sequence,
@@ -1812,14 +1822,19 @@ function buildParseResult(
   };
   const fhir = nativeProjection
     ? projectNativeR5Administration(administration!, sequence, projectionOptions, clause)
-    : canonicalToFhir(clause, longText, projectionOptions);
+    : canonicalToFhir(clause, memberText, projectionOptions);
   // Mark immutable parser-origin source ownership. Defaulted amounts still
   // do not prove graph authorship; fresh submitted copies use persisted proof.
   markFreshDoseSource(fhir, clause.dose?.defaulted === true, administration
     ? administration.provenance?.sourceTextAgreed === true &&
       (administration.safety?.requiresReview === true || !administrationHasAmountFacts(administration))
     : Boolean(clause.instructionGraph?.actions.length) && !fhir.doseAndRate?.length,
-    !useOriginalText && !customLong,
+    // Keep the text-coverage receipt separate from clinical replay authority.
+    // A formatter that returned the *actual fully selected original row* added
+    // no independent directions. Arbitrary callback text, an opaque component
+    // or a changed projection still has no such receipt.
+    !useOriginalText && (!customLong || fhir.text===clause.rawText && !!clause.dose &&
+      clause.sourceProjectionVerified!==false && !clause.leftovers.length && !clause.instructionGraph?.opaqueSpans?.length),
     derivedTimingCode(clause.schedule?.cadenceCodeDerived, fhir.timing?.code, fhir.timing?.repeat));
   const tokenUnderstoodByGraph = (value: { sourceStart: number; sourceEnd: number }): boolean =>
     sourceRangeUnderstoodByGraph({ start: value.sourceStart, end: value.sourceEnd });
@@ -2000,3 +2015,7 @@ function resolvePrimaryLintResult(
   issues.push(...buildSemanticLintIssues(result, input, undefined, options));
   return { result, issues };
 }
+export type {MedicationDateLexicon,MedicationDateRelation,MedicationNamedDatePart} from "./date-interpretation";
+
+export {registerMedicationLanguagePack,type MedicationLanguagePack,type DeclaredMedicationLexicon,type LanguageLexeme,type MedicationRouteForm,type MedicationProhibitionForm,type MedicationIndicationLead,type MedicationClauseTemplate,type ClauseWord} from "./language-pack";
+export * as medicationGrammar from "./language-grammar";

@@ -13,10 +13,10 @@ import {forwardSlots} from "../action/slot-projection";
 import type {Indication} from "./meaning";
 import type {TextRange} from "../../../types";
 type Physical=ReturnType<typeof sourceOccurrence>;
-type Mark={kind:"plain"|"onset";standalone:boolean;conditional:boolean;range:TextRange};
+export type IndicationLead={kind:"plain"|"onset";standalone:boolean;conditional:boolean;range:TextRange};
 const markKind=oneOf("plain","onset"),flag=oneOf(false,true),wordFields=tokenText<LexToken>("canonical","lower");
-const heads:{words:readonly string[];kind:Mark["kind"];standalone:boolean;conditional:boolean}[]=[];
-function head(words:readonly string[],kind:Mark["kind"],standalone=false){
+const heads:{words:readonly string[];kind:IndicationLead["kind"];standalone:boolean;conditional:boolean}[]=[];
+function head(words:readonly string[],kind:IndicationLead["kind"],standalone=false){
  const conditional=relationHasGrammarFeature(resolveActionRelationSurface(words[0]),"conditionalTail");
  heads.push({words,kind,standalone,conditional});
 }
@@ -24,10 +24,12 @@ for(const w of PRN_LEADS)head([w],"plain",true);
 for(const phrase of AS_NEEDED_LEAD_PHRASES){const parts=phrase.split(" ");head(parts,"plain",parts[parts.length-1]==="needed");}
 for(const parts of SYMPTOM_ONSET_PREFIX_PATTERNS)head(parts,"onset");
 const table=lexicalVocabulary<typeof heads[number],LexToken>(heads,r=>r.words,wordFields);
-const marker=boundedPort<Pick<Mark,"kind"|"standalone"|"conditional">,Mark>("indication.licensing-head",{kind:markKind,standalone:flag,conditional:flag},
- declaredLexical<typeof table,Pick<Mark,"kind"|"standalone"|"conditional">,Physical,Mark>(table,
+export const indicationLeadLayout={kind:markKind,standalone:flag,conditional:flag};
+export const indicationOperator=boundedPort<Pick<IndicationLead,"kind"|"standalone"|"conditional">,IndicationLead>("indication.licensing-head",indicationLeadLayout,
+ declaredLexical<typeof table,Pick<IndicationLead,"kind"|"standalone"|"conditional">,Physical,IndicationLead>(table,
   {kind:lexRead("row","kind"),standalone:lexRead("row","standalone"),conditional:lexRead("row","conditional")},
   {realize:({match,source})=>({...match.row,range:source.range})},{source:"occurrence"}));
+const marker=indicationOperator;
 const forTable=lexicalVocabulary<string,LexToken>(["for"],w=>[w],wordFields);
 const forMarker=boundedPort<{},Physical>("indication.for",{ },declaredLexical(forTable,{},lexRead("source"),{source:"occurrence"}));
 requiresComplement(marker);requiresComplement(forMarker);requiresComplement(adjustmentBasis);

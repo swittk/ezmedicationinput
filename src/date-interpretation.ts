@@ -39,7 +39,14 @@ const DATE_RESOLVERS = new Map<string, MedicationDateResolver>();
 const YEARFUL_SLASH_DATE_SOURCE = String.raw`\d{1,2}\/\d{1,2}\/\d{2,4}`;
 const ISO_DATE_SOURCE = String.raw`\d{4}-\d{2}-\d{2}`;
 const NUMERIC_DATE_SOURCE = String.raw`(?:\d{1,2}\/\d{1,2}(?:\/\d{2,4})?|\d{1,2}-\d{1,2}(?:-\d{2,4})?)`;
+export type MedicationNamedDatePart="day"|"month"|"year"|{readonly literal:string};
 export interface MedicationDateLexicon {
+  /** Complete finite governor vocabulary for this pack. Regex-only compatibility
+   * matchers cannot invent additional licensed composition rows. */
+  governors?:ReadonlyArray<{readonly relation:MedicationDateRelation;readonly surface:string}>;
+  /** Each part occupies one original token; date coordinates use registered
+   * named months and the same civil-date policy as ordinary source literals. */
+  namedLayouts?:ReadonlyArray<readonly MedicationNamedDatePart[]>;
   months?: ReadonlyArray<{ month: number; forms: readonly string[] }>;
   listSeparator?: string;
   eventLead?: string;
@@ -49,6 +56,8 @@ export interface MedicationDateLexicon {
 }
 
 export interface MedicationDateLexicalFeatures {
+  readonly governors?:MedicationDateLexicon["governors"];
+  readonly namedLayouts:NonNullable<MedicationDateLexicon["namedLayouts"]>;
   readonly headPatterns:ReadonlyArray<readonly [MedicationDateRelation,string]>;
   namedMonths: ReadonlyMap<string, number>;
   monthToken: RegExp;
@@ -179,6 +188,7 @@ export function compileMedicationDateLexicon(configured: MedicationDateLexicon):
   const NAMED_MONTH_TOKEN_RE = new RegExp(configured.monthBoundary !== undefined || configured.months
     ? ordinary : ordinary + "|" + separated, "iu");
   return {
+    governors:configured.governors,namedLayouts:configured.namedLayouts??[],
     headPatterns:[["event",dateLexicon.eventLead],["start-inclusive",relations.startInclusive],["start-exclusive",relations.startExclusive],
       ["end-inclusive",relations.endInclusive],["end-inclusive",dateLexicon.endInclusiveExtra],["end-exclusive",relations.endExclusive]],
     namedMonths: NAMED_MONTHS,
@@ -241,7 +251,7 @@ export function listMedicationDateResolvers(): string[] {
   return [...DATE_RESOLVERS.keys()];
 }
 
-function referenceIsoDate(policy: MedicationDatePolicy | undefined): string {
+export function referenceIsoDate(policy: MedicationDatePolicy | undefined): string {
   const value = policy?.referenceDate?.trim();
   if (value && /^\d{4}-\d{2}-\d{2}$/u.test(value)) {
     const parsed = new Date(`${value}T00:00:00Z`);
@@ -341,8 +351,8 @@ function defaultCalendars(locale: string): string[] {
   return getMedicationLexerLocalePack(locale)?.defaultCalendars?.slice() ?? ["gregory"];
 }
 
-function effectiveDateOrder(options?: ParseOptions): MedicationDateOrder {
-  return options?.datePolicy?.dateOrder ?? "DMY";
+function effectiveDateOrder(locale:string,options?: ParseOptions): MedicationDateOrder {
+  return options?.datePolicy?.dateOrder ?? getMedicationLexerLocalePack(locale)?.dateOrder ?? "DMY";
 }
 
 function dateFields(
@@ -543,7 +553,7 @@ function resolveDatePart(
     };
   }
 
-  const order = effectiveDateOrder(options);
+  const order = effectiveDateOrder(locale,options);
   const fields = dateFields(source.day, source.month, part.namedMonth ? "DMY" : order);
   if (!fields) return undefined;
 
@@ -622,6 +632,13 @@ function resolveDatePart(
 /** Resolve one physically delimited original literal, never a list, a clause or
  * a neighboring dose. The original calendar provider exclusively decides year,
  * order and ambiguity. Missing-year dates require an authored calendar governor. */
+/** A declared named lexical layout supplies the field positions; calendar
+ * validity, DMY/MDY and two-digit year policies remain the single resolver's. */
+export function resolveNamedDateFields(day:number,month:number,year:string|undefined,text:string,locale:string,options?:ParseOptions){
+ const event=resolveDatePart({sourceText:text,start:0,end:text.length,day,month,namedMonth:true,
+   year:year===undefined?undefined:Number(year),yearDigits:year?.length,yearWasExplicit:year!==undefined},undefined,locale,options);
+ return event?{event,free:year!==undefined}:undefined;
+}
 export function resolveOriginalDateLiteral(text:string,locale:string,options?:ParseOptions){
  const lexicon=dateLexicalFeatures(locale);
  if(text.indexOf("-")>=0&&text.indexOf("/")>=0)return;

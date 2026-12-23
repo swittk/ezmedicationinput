@@ -1,3 +1,4 @@
+import {declaredLocaleLexer,type DeclaredMedicationLexicon} from "./declared-locale";
 import type { ParseOptions } from "../types";
 import { changeProvider } from "../native-callbacks";
 import { compileMedicationDateLexicon, type MedicationDateLexicon, type MedicationDateLexicalFeatures } from "../date-interpretation";
@@ -8,7 +9,7 @@ import { listMedicationInstructionConcepts } from "../instruction-concept-termin
 import { getRelationLocaleSuggestionLexemes } from "../relation-terminology";
 import { LexToken } from "./token-types";
 import lexicalSource from "../hpsg/lexical-classes.json";
-import { setMedicationScriptBoundaries } from "./surface-segmenter";
+import { setMedicationScriptBoundaries,intlMedicationWordSegmenter,type MedicationSurfaceSegmenter } from "./surface-segmenter";
 import { applyEnglishLocaleLexicon, englishScriptBoundary } from "./locales/en";
 import {
   applyThaiLocaleLexicon,
@@ -20,7 +21,18 @@ export interface MedicationLocaleLexeme {
   canonical: string;
 }
 
+/** Original words licensed by a language pack; numbered calendar, position and
+ * interval relations are shared. Missing terminology grants no surface form. */
+export interface MonthlyCalendarLexicon {
+  readonly ordinalWords?: Readonly<Record<string,number>>;
+  readonly ordinalArticles?: readonly (readonly string[])[];
+  readonly dayHeads?: readonly (readonly string[])[];
+  readonly monthFrames?: readonly (readonly string[])[];
+  readonly postOrdinalMarker?: readonly (readonly string[])[];
+  readonly postLast?: readonly (readonly string[])[];
+}
 export interface MedicationLexerLocalePack {
+  monthlyCalendar?: MonthlyCalendarLexicon;
   /** A registered script can delimit adjacent words without an ICU segmenter. */
   scriptBoundary?: RegExp;
   locale: string;
@@ -39,6 +51,7 @@ export interface MedicationLexerLocalePack {
   /** Word boundaries require this pack before advice can select lexical heads. */
   requiresWordSegmentation?: boolean;
   defaultCalendars?: string[];
+  dateOrder?:import("../types").MedicationDateOrder;
   /** Declarative lexical slots for the existing structural date grammar.
    * Omitting both date fields retains prior capabilities; explicit undefined clears them. */
   dateLexicon?: MedicationDateLexicon;
@@ -50,28 +63,51 @@ const LOCALE_PACKS = new Map<string, MedicationLexerLocalePack>();
 const JOINED_METHOD_LOCALES = new Map<string, Set<string>>();
 let localePackRevision = 0;
 
+const declaredLocales=new Map<string,{readonly segment?:MedicationSurfaceSegmenter["segment"]}>();
+/** When present, this locale's whole input uses the registered standard
+ * tokenizer, not a mutable procedural script segmenter or foreign detector. */
+export const declaredSurfaceTokenizer=(locale:string|undefined)=>locale?declaredLocales.get(baseLanguageTag(locale)??locale.toLowerCase()):undefined;
+/** A verified pack cannot be silently replaced with a procedural pre-parser
+ * under the same public locale. Explicit re-registration of declarations is
+ * the supported replacement. Existing independent legacy locales retain their API. */
 export function registerMedicationLexerLocalePack(pack: MedicationLexerLocalePack): void {
+  if(declaredLocales.has(baseLanguageTag(pack.locale)??pack.locale.toLowerCase()))
+    throw TypeError("This locale uses declared medication language registration");
+  installLexer(pack,false);
+}
+export function registerDeclaredMedicationLexer(locale:string,declaration:DeclaredMedicationLexicon):void {
+  if("apply" in declaration||"completeTokens" in declaration)
+    throw TypeError("A declared medication lexicon cannot install a procedural token callback");
+  const key=baseLanguageTag(locale)??locale.toLowerCase();
+  const pack=declaredLocaleLexer(key,declaration);
+  const segment=declaration.tokenization==="intl-words"?intlMedicationWordSegmenter(key):undefined;
+  if(declaration.tokenization==="intl-words"&&!segment)throw Error("Intl word segmentation is not available for "+key);
+  installLexer(pack,true);declaredLocales.set(key,{segment});
+}
+function installLexer(pack:MedicationLexerLocalePack,replacing:boolean):void {
   changeProvider();
   const locale = baseLanguageTag(pack.locale) ?? pack.locale.toLowerCase();
-  const previous = LOCALE_PACKS.get(locale);
+  const installed = LOCALE_PACKS.get(locale),previous = replacing?undefined:installed;
   const joinedMethodAuxiliaries = "joinedMethodAuxiliaries" in pack
     ? pack.joinedMethodAuxiliaries : previous?.joinedMethodAuxiliaries;
   // A saved pack can restore absent date fields explicitly; only omission inherits.
   const retainDates = !("dateLexicon" in pack) && !("dateLexicalFeatures" in pack);
   const scriptBoundary = "scriptBoundary" in pack ? pack.scriptBoundary : previous?.scriptBoundary;
   LOCALE_PACKS.set(locale, { ...pack, locale, scriptBoundary,
+    monthlyCalendar:"monthlyCalendar" in pack?pack.monthlyCalendar:previous?.monthlyCalendar,
     completeTokens: pack.completeTokens ?? previous?.completeTokens,
     clockSuffixSequences: "clockSuffixSequences" in pack ? pack.clockSuffixSequences : previous?.clockSuffixSequences,
     joinedMethodAuxiliaries,
     requiresWordSegmentation: pack.requiresWordSegmentation ?? previous?.requiresWordSegmentation,
     defaultCalendars: pack.defaultCalendars ?? previous?.defaultCalendars,
+    dateOrder:pack.dateOrder ?? previous?.dateOrder,
     dateLexicon: pack.dateLexicon ?? (retainDates ? previous?.dateLexicon : undefined),
     dateLexicalFeatures: pack.dateLexicon
       ? compileMedicationDateLexicon(pack.dateLexicon)
       : pack.dateLexicalFeatures ?? (retainDates ? previous?.dateLexicalFeatures : undefined)
   });
-  if (scriptBoundary !== previous?.scriptBoundary) setMedicationScriptBoundaries(LOCALE_PACKS.values());
-  if (joinedMethodAuxiliaries !== previous?.joinedMethodAuxiliaries) {
+  if (scriptBoundary !== installed?.scriptBoundary) setMedicationScriptBoundaries(LOCALE_PACKS.values());
+  if (joinedMethodAuxiliaries !== installed?.joinedMethodAuxiliaries) {
     JOINED_METHOD_LOCALES.clear();
     for (const [registeredLocale, registeredPack] of LOCALE_PACKS) {
       for (const lead of registeredPack.joinedMethodAuxiliaries ?? []) {
@@ -147,11 +183,17 @@ export function listMedicationLocaleLexemes(locale: string): MedicationLocaleLex
 }
 
 registerMedicationLexerLocalePack({
-  locale: "en", scriptBoundary: englishScriptBoundary, apply: applyEnglishLocaleLexicon, completeTokens: applyEnglishLocaleLexicon
+  locale: "en", monthlyCalendar:{
+    ordinalWords:{...lexicalSource.intervalOrdinalWords,...lexicalSource.monthlyWeekdayOrdinals}, ordinalArticles:[["the"]],dayHeads:[["day"],["days"]],
+    monthFrames:[["of","each","month"],["of","every","month"],["each","month"],["every","month"]]
+  }, scriptBoundary: englishScriptBoundary, apply: applyEnglishLocaleLexicon, completeTokens: applyEnglishLocaleLexicon
 });
 
 registerMedicationLexerLocalePack({
-  locale: "th",
+  locale: "th",monthlyCalendar:{
+    dayHeads:[["วัน","ที่"],["วันที่"]],monthFrames:[["ของ","ทุกเดือน"],["ทุกเดือน"],["ของ","แต่ละ","เดือน"]],
+    postOrdinalMarker:[["ครั้ง","ที่"]],postLast:[["สุดท้าย"]]
+  },
   clockSuffixSequences: lexicalSource.clockSuffixSequences,
   joinedMethodAuxiliaries: ["use"],
   requiresWordSegmentation: true,
