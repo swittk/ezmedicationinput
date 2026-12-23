@@ -5,7 +5,7 @@ import {lexInput} from "../../../lexer/lex";
 import {hardBoundaryPort} from "../program/terminal";
 import {keyParts} from "../../domain";
 import type {ClinicalAction} from "../action/terms";
-import {boundedPort,deriveUnary,deriveBinary,lexicalVocabulary,tokenText,declaredLexical,lexRead,slot,literal} from "../../bounded";
+import {boundedPort,deriveUnary,deriveBinary,lexicalVocabulary,tokenText,declaredLexical,lexRead,slot,literal,fromLeft,oneOf} from "../../bounded";
 import {is,isOneOf} from "../../kernel";
 import type {GrammarFamily} from "../../family";
 import {actionSlots,bareMeasure,unmarkedQuantifiedNominal} from "../action/certified-ports";
@@ -39,7 +39,7 @@ const vehicle=boundedPort<Empty,LocalNominal>("dimensional.carrier-complement",{
 type Fluid={readonly drug:LocalNominal;readonly volume?:LocalNominal};
 const fluid=boundedPort<Empty,Fluid>("dimensional.fluid-amount",{});
 const runtime=boundedPort<Empty,TimeValue>("dimensional.occurrence-duration",{});
-const done=boundedPort<Empty,CompositionMember>("dimensional.measured-infusion",{});
+const done=boundedPort<{qualified:boolean},CompositionMember>("dimensional.measured-infusion",{qualified:oneOf(false,true)});
 const rateMeasure=boundedPort<Empty,LocalNominal>("dimensional.labelled-fluid",{});
 const rateDivider=boundedPort<Empty,TimeValue>("dimensional.rate-period",{});
 type Rate={volume:LocalNominal;denominator:TimeValue};
@@ -93,12 +93,12 @@ export const dimensionalGrammar:GrammarFamily={lexicalPorts,phraseRules:[
  deriveBinary({id:"dimensional.labelled-ratio",left:rateMeasure,right:rateDivider,out:rate,assign:{},selectedInputs:"both",realize:(_f,v,t)=>({volume:v.value,denominator:t.value})}),
  deriveBinary({id:"dimensional.mark-rate",left:hardBoundaryPort,right:rate,out:appendRate,leftRequires:[is(slot(hardBoundaryPort,"kind"),"semicolon")],assign:{},selectedInputs:"right",realize:(_f,_b,r)=>r.value}),
  deriveBinary({id:"dimensional.select-directed-rate",left:actionSlots,right:appendRate,out:done,
-   leftRequires:[is(slot(actionSlots,"selectedAmount"),true),is(slot(actionSlots,"carrierRuntime"),true),isOneOf(slot(actionSlots,"basis"),"ordinary","infusion")],assign:{},selectedInputs:"both",realize:(_f,a,r)=>attachLabel(a.value,r.value)}),
+   leftRequires:[is(slot(actionSlots,"selectedAmount"),true),is(slot(actionSlots,"carrierRuntime"),true),isOneOf(slot(actionSlots,"basis"),"ordinary","infusion")],assign:{qualified:fromLeft("selectedIndication")},selectedInputs:"both",realize:(_f,a,r)=>attachLabel(a.value,r.value)}),
  deriveBinary({id:"dimensional.runtime",left:overWord,right:measuredDuration,out:runtime,
    rightRequires:[is(slot(measuredDuration,"precision"),"point")],assign:{},selectedInputs:"right",realize:(_f,_g,d)=>d.value}),
  deriveBinary({id:"dimensional.fluid-over-time",left:fluid,right:runtime,out:unmarkedQuantifiedNominal,
    assign:{quantity:literal(true),basis:literal("infusion")},selectedInputs:"both",realize:(_f,x,t)=>infusate(x.value,t.value)}),
  deriveUnary({id:"dimensional.complete-infusion",input:actionSlots,out:done,requires:[is(slot(actionSlots,"basis"),"infusion"),
-   is(slot(actionSlots,"selectedAmount"),true),is(slot(actionSlots,"carrierRuntime"),true)],assign:{},selectedInputs:"left",realize:(_f,h)=>complete(h.value)}),
- publishMeasuredMember(done)
+   is(slot(actionSlots,"selectedAmount"),true),is(slot(actionSlots,"carrierRuntime"),true)],assign:{qualified:fromLeft("selectedIndication")},selectedInputs:"left",realize:(_f,h)=>complete(h.value)}),
+ publishMeasuredMember(done,fromLeft("qualified"))
 ]};

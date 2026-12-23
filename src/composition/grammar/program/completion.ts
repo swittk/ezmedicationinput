@@ -17,7 +17,7 @@ export const completeCourse = boundedPort<Tail,CompositionProgram>("program.comp
 /** A sealed local regimen, whether a single real administration or a completed
  * coordinated group. A surrounding sequence never picks one of its branches. */
 export const positiveLocalTerm=boundedPort<{tail:PositiveTail},CompositionProgram>("program.positive-local-term",positiveTail);
-export const positiveMeasuredTerm=boundedPort<Sealed,CompositionProgram>("program.selected-positive-administration",{});
+export const positiveMeasuredTerm=boundedPort<{qualified:boolean;plural:boolean},CompositionProgram>("program.selected-positive-administration",{qualified:oneOf(false,true),plural:oneOf(false,true)});
 export const completedUtterance = boundedPort<Sealed,CompositionProgram>("program.utterance",{});
 export const courseBody = boundedPort<Tail,CompositionProgram>("program.body",tail);
 const pending = boundedPort<Sealed,{previous:CompositionProgram;marker:Token}>("program.boundary",{});
@@ -36,14 +36,16 @@ export function publishMember<I extends object>(input:Port<I,CompositionMember>,
 
 /** This connection is installed by a producer that has positively proved
  * an original measured administration. No late action/row inspection. */
-export function publishMeasuredMember<I extends object>(input:Port<I,CompositionMember>,requires?:MemberRequirements<I>){
-  return deriveUnary({id:"program.selected-measured/"+input.id,input,out:positiveMeasuredTerm,requires,assign:{},
+export function publishMeasuredMember<I extends object>(input:Port<I,CompositionMember>,qualified:ReturnType<typeof literal>,requires?:MemberRequirements<I>){
+  return deriveUnary({id:"program.selected-measured/"+input.id,input,out:positiveMeasuredTerm,requires,assign:{qualified,plural:literal(false)},
     selectedInputs:"left",realize:(_facet,m)=>selectedMember(m)});
 }
 export const completionGrammar:GrammarFamily={
   lexicalPorts:punctuationSources,
   phraseRules:[...punctuationRules,
-    deriveUnary({id:"program.complete-measured",input:positiveMeasuredTerm,out:positiveLocalTerm,assign:{tail:literal("single")},selectedInputs:"left",realize:(_f,m)=>m.value}),
+    ...([false,true] as const).map(qualified=>deriveUnary({id:qualified?"program.complete-qualified":"program.complete-measured",input:positiveMeasuredTerm,out:positiveLocalTerm,
+      requires:[is(slot(positiveMeasuredTerm,"qualified"),qualified),is(slot(positiveMeasuredTerm,"plural"),false)],assign:{tail:literal(qualified?"qualified":"single")},selectedInputs:"left",realize:(_f,m)=>m.value})),
+    deriveUnary({id:"program.complete-measured-group",input:positiveMeasuredTerm,out:positiveLocalTerm,requires:[is(slot(positiveMeasuredTerm,"plural"),true)],assign:{tail:literal("group")},selectedInputs:"left",realize:(_f,m)=>m.value}),
     deriveUnary({id:"program.positive-local-completion",input:positiveLocalTerm,out:completeCourse,assign:{tail:fromLeft("tail")},selectedInputs:"left",realize:(_f,p)=>p.value}),
     // The root spine begins at input start. Its local daughters are available
     // at every true position. A succeeding Then sees only whether the last complete term is a positive regimen.

@@ -81,7 +81,7 @@ export const periodPort=boundedPort<Period,TimeValue>("time.period-only",{kind:p
 export const certifiedTimePort=boundedPort<TF,TimeValue>("time.standing-expression",{kind:kinds});
 export type TimedFrontier=MeasuredFrontier;
 export const timedMeasuredMemberPort=boundedPort<TimedFrontier,CompositionMember>("time.measured-holder",{
- kind:oneOf("measured"),timeAuthority,before:flag,after:flag,owner:ownerOccurrence,negative:negativeLicense});
+ kind:oneOf("measured"),qualified:flag,timeAuthority,before:flag,after:flag,owner:ownerOccurrence,negative:negativeLicense});
 function time(source:SourceOf,s:HpsgScheduleFeature,clock?:string):TimeValue{
  const range=source.range,schedule={...s,sourceRanges:[range]};return {range,slots:timeSlots(s),schedule,origins:[source.first,source.last],
   daughters:[{value:schedule,sourceRange:range,argument:{role:Role.Time,normalized:clock,span:range,text:source.text}}]};
@@ -106,7 +106,7 @@ const lists=registeredTimeLists(certifiedTimePort,kinds);
 export const certifiedTimeLists:GrammarFamily={lexicalPorts:[],phraseRules:lists};
 export const certifiedTemporalGrammar:GrammarFamily={
  lexicalPorts:[...bounds.lexicalPorts,...eventGrammar.lexicalPorts,...sources.map(s=>s.port)],
- phraseRules:[...positivePhaseRules,...bounds.phraseRules,...eventGrammar.phraseRules,...openActionTimeRules,...temporalIntersection(certifiedTimePort),publishMeasuredMember(timedMeasuredMemberPort),
+ phraseRules:[...positivePhaseRules,...bounds.phraseRules,...eventGrammar.phraseRules,...openActionTimeRules,...temporalIntersection(certifiedTimePort),publishMeasuredMember(timedMeasuredMemberPort,fromLeft("qualified")),
   deriveUnary({id:"time.intrinsic-event",input:bareEvent,out:position,assign:{kind:literal("event")},selectedInputs:"left",realize:(_f,t)=>t.value}),
   deriveUnary({id:"time.related-event",input:governedEvent,out:certifiedTimePort,assign:{kind:literal("event")},selectedInputs:"left",realize:(_f,t)=>t.value}),
   ...positions.map(s=>deriveUnary({id:"time.position/"+s.port.id,input:s.port,out:position,assign:{kind:fromLeft("kind")},selectedInputs:"left",realize:(_f,t)=>t.value})),
@@ -133,9 +133,9 @@ export const certifiedTemporalGrammar:GrammarFamily={
   deriveBinary({id:"time.period-with-frequency",left:periodPort,right:count,out:certifiedTimePort,assign:{kind:literal("cadence")},
    selectedInputs:"both",realize:(_f,t,n)=>frequency(n.value,t.value,false)}),
   deriveBinary({id:"time.positive-holder-postposed",left:measuredMemberPort,right:postposedTime,out:timedMeasuredMemberPort,
-   leftRequires:[is(slot(measuredMemberPort,"after"),true),is(slot(measuredMemberPort,"timeAuthority"),"external-member")],assign:{kind:fromLeft("kind"),timeAuthority:fromLeft("timeAuthority"),before:fromLeft("before"),after:fromLeft("after"),owner:fromLeft("owner"),negative:fromLeft("negative")},
+   leftRequires:[is(slot(measuredMemberPort,"after"),true),is(slot(measuredMemberPort,"timeAuthority"),"external-member")],assign:{kind:fromLeft("kind"),qualified:fromLeft("qualified"),timeAuthority:fromLeft("timeAuthority"),before:fromLeft("before"),after:fromLeft("after"),owner:fromLeft("owner"),negative:fromLeft("negative")},
    selectedInputs:"both",realize:(_f,m,t)=>realizeOwnedTime(m.value,t.value,m.value.administration!.owner,"administration")}),
   deriveBinary({id:"time.positive-holder-fronted",left:preposedTime,right:measuredMemberPort,out:timedMeasuredMemberPort,
-   rightRequires:[is(slot(measuredMemberPort,"before"),true),is(slot(measuredMemberPort,"timeAuthority"),"external-member")],assign:{kind:fromRight("kind"),timeAuthority:fromRight("timeAuthority"),before:fromRight("before"),after:fromRight("after"),owner:fromRight("owner"),negative:fromRight("negative")},
+   rightRequires:[is(slot(measuredMemberPort,"before"),true),is(slot(measuredMemberPort,"timeAuthority"),"external-member")],assign:{kind:fromRight("kind"),qualified:fromRight("qualified"),timeAuthority:fromRight("timeAuthority"),before:fromRight("before"),after:fromRight("after"),owner:fromRight("owner"),negative:fromRight("negative")},
    selectedInputs:"both",realize:(_f,t,m)=>realizeOwnedTime(m.value,t.value,m.value.administration!.owner,"administration")})
  ]};

@@ -37,5 +37,5 @@ export const certifiedMealVectorGrammar:GrammarFamily={lexicalPorts:[vector],phr
   assign:{unit:literal(true),meal:fromLeft("meal")},realize:(_f,v,u)=>({...v.value,unit:u.value.unit,range:{start:v.value.range.start,end:u.value.range.end}})}),
  deriveBinary({id:"meal-vector.generic-meal",left:open,right:genericMealModifier,out:open,selectedInputs:"both",leftRequires:[is(slot(open,"meal"),false)],
   assign:{unit:fromLeft("unit"),meal:literal(true)},realize:(_f,v,m)=>({...v.value,meal:m.value.relation,range:{start:v.value.range.start,end:m.value.time.range.end}})}),
- deriveUnary({id:"meal-vector.publish-measured",input:open,out:positiveMeasuredTerm,selectedInputs:"left",assign:{},realize:(_f,v)=>publish(v.value)})
+ deriveUnary({id:"meal-vector.publish-measured",input:open,out:positiveMeasuredTerm,selectedInputs:"left",assign:{qualified:literal(false),plural:literal(true)},realize:(_f,v)=>publish(v.value)})
 ]};

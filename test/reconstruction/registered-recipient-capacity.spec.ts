@@ -11,7 +11,7 @@ import {tokenize} from "../../src/parser";
 import type {ParseOptions} from "../../src/types";
 import type {Port} from "../../src/composition/kernel";
 import type {GrammarFamily} from "../../src/composition/family";
-type Owner={owner:object;negative:NegativeLicense};
+type Owner={owner:object;negative:NegativeLicense;qualified:boolean};
 function actual(fs:readonly GrammarFamily[]){
  const g={lexicalPorts:fs.flatMap(f=>f.lexicalPorts),phraseRules:fs.flatMap(f=>f.phraseRules)};
  const r=g.phraseRules.find(r=>r.id==="product.fill-open-recipient");if(r?.kind!=="binary")throw Error("No product recipient");
@@ -25,12 +25,15 @@ function measure(fs:readonly GrammarFamily[],options:ParseOptions,text:string){
  const x=c.global.find(x=>x.port===port.id)!.via.match(/W=(\d+)/);expect(x).toBeTruthy();
  const width=Number(x![1]);const pre=g.phraseRules.find(r=>r.id==="indication.fronted");
  const prefix=pre?.kind==="binary"?Number(c.global.find(x=>x.port===pre.left.id)?.via.match(/W=(\d+)/)?.[1]):0;
+ const ordinaryPostposed=g.phraseRules.some(r=>r.id==="indication.postposed")?1:0;
  const narrowed=g.phraseRules.some(r=>r.id==="indication.medication-verbal-complement")?1:0;
  // Prefix at most once; its spelling shifts the actual head right, not its
  // provenance. A post-verbal affirmative complement can replace intrinsic
- // polarity with none at its own initial endpoint; it cannot coexist with
+ // polarity with none at its own initial endpoint. The ordinary postposed
+ // indication preserves original polarity but sets qualified; that is a
+ // separate possible endpoint reading. Neither postposed class can coexist with
  // the prefix because both discharge the same previously unoccupied slot.
- expect(upper).toBeLessThanOrEqual(originalPerStart*(1+prefix+narrowed)*width);
+ expect(upper).toBeLessThanOrEqual(originalPerStart*(1+prefix+ordinaryPostposed+narrowed)*width);
  const t=tokenize(text,options),ctx={state:new ParserState(text,t),tokens:t,dateSpans:[],limit:t.length,options};
  const run=compileBoundedGrammar(g).parse(t.length,originalReceipts(g.lexicalPorts,ctx),undefined,t,ctx);
  // Compare true chart states at every original start ALL the way to end; not
@@ -54,9 +57,9 @@ it("recomputes true incidence when a registered clinical head exceeds the old st
  expect(configured.widest).toBeGreaterThan(stock.width);expect(configured.width).toBeGreaterThanOrEqual(configured.widest);
 });
 it("will not certify an opposite-end original owner as a local medication head, even when polarity comes from the right head",()=>{
- const {g,port}=actual(families),far=boundedPort<Owner,ClinicalAction>("audit.far-unrestricted-owner",{owner:ownerOccurrence,negative:negativeLicense},{lexical:"span"});
+ const {g,port}=actual(families),far=boundedPort<Pick<Owner,"owner"|"negative">,ClinicalAction>("audit.far-unrestricted-owner",{owner:ownerOccurrence,negative:negativeLicense},{lexical:"span"});
  const mix=deriveBinary({id:"audit.forged-receiver-endpoint",left:port,right:far,out:port,
-    ...{selectedInputs:"right" as const},assign:{owner:fromRight("owner"),negative:fromLeft("negative")},realize:(_f,_orig,distant)=>distant.value});
+    ...{selectedInputs:"right" as const},assign:{owner:fromRight("owner"),negative:fromLeft("negative"),qualified:fromLeft("qualified")},realize:(_f,_orig,distant)=>distant.value});
  const bad={lexicalPorts:[...g.lexicalPorts,far],phraseRules:[...g.phraseRules,mix]};
  const proof=checkBoundedGrammar(bad);
  expect(proof.rows.find(r=>r.id==="product.fill-open-recipient")?.rightBucket).toBe("unbounded");

@@ -2,7 +2,7 @@ import {boundedPort,deriveBinary,deriveUnary,slot,literal,fromRight,fromLeft} fr
 import {is,isOneOf} from "../../kernel";
 import type {GrammarFamily} from "../../family";
 import {connectivePort} from "../program/markers";
-import {actionSlots,measuredMemberPort,quantifiedNominal,ownerOccurrence,negativeLicense,type NegativeLicense} from "../action/certified";
+import {actionSlots,measuredMemberPort,quantifiedNominal,flag,ownerOccurrence,negativeLicense,type NegativeLicense} from "../action/certified";
 import {bindSelectedQuantity} from "../action/quantity";
 import type {ClinicalAction} from "../action/terms";
 import {realizeProductRecipient,type PendingProduct} from "./discharge";
@@ -11,7 +11,7 @@ const linked=boundedPort<Record<never,never>,PendingProduct>("product.original-l
 // Preparation only needs the actual still-open medication owner. Site,
 // Route and other prior selections remain on that original packed Action;
 // none are independent evidence for a new product recipient.
-const recipient=boundedPort<{owner:object;negative:NegativeLicense},ClinicalAction>("product.open-recipient",{owner:ownerOccurrence,negative:negativeLicense});
+const recipient=boundedPort<{owner:object;negative:NegativeLicense;qualified:boolean},ClinicalAction>("product.open-recipient",{owner:ownerOccurrence,negative:negativeLicense,qualified:flag});
 /** One local dependency: the selected pharmaceutical quantity of an original
  * preparation can fill exactly one open, positive medication Method. A separate
  * quantity, disjunctive alternative, inhibitory target, or care-only Amount
@@ -26,7 +26,7 @@ export const certifiedProductGrammar:GrammarFamily={lexicalPorts:[],phraseRules:
    selectedInputs:"both",realize:(_f,a,m)=>({action:a.value,link:m.value})}),
  deriveUnary({id:"product.selected-recipient",input:actionSlots,out:recipient,
    requires:[is(slot(actionSlots,"productSlot"),"receive"),is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"selectedTime"),false)],
-   assign:{owner:fromLeft("owner"),negative:fromLeft("negative")},selectedInputs:"left",realize:(_f,x)=>x.value}),
+   assign:{owner:fromLeft("owner"),negative:fromLeft("negative"),qualified:fromLeft("selectedIndication")},selectedInputs:"left",realize:(_f,x)=>x.value}),
  deriveBinary({id:"product.fill-open-recipient",left:linked,right:recipient,out:measuredMemberPort,
-  assign:{kind:literal("measured"),timeAuthority:literal("external-member"),before:literal(false),after:literal(true),owner:fromRight("owner"),negative:fromRight("negative")},
+  assign:{kind:literal("measured"),qualified:fromRight("qualified"),timeAuthority:literal("external-member"),before:literal(false),after:literal(true),owner:fromRight("owner"),negative:fromRight("negative")},
   selectedInputs:"both",realize:(_f,p,b)=>realizeProductRecipient(p.value,b.value)})]};

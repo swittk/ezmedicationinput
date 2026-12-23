@@ -50,7 +50,7 @@ export const scopeAttachmentRules=(consequentPort:Port<{},object>,alternative:Po
  // A guard refines the admitted subject. Guarding a measured prescription
  // does not turn it into a warning; guarding a warning does not make it a dose.
  publishMember(qualified,[is(slot(qualified,"role"),"instruction")]),
- publishMeasuredMember(qualified,[is(slot(qualified,"role"),"medication")])
+ publishMeasuredMember(qualified,literal(true),[is(slot(qualified,"role"),"medication")])
 ];
 
 /** An explicit alternative is a reference to the original *adjacent* governed
