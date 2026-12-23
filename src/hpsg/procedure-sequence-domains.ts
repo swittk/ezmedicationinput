@@ -2632,7 +2632,8 @@ function preparedIngestion(context: HpsgClauseContext, starts: Inventory,
 export function selectedMarkedWeekdayHold(context: HpsgClauseContext, starts: Inventory, stop: number,
   adjacent: HpsgPhraseRule<HpsgClauseContext>, authoredClockPair = false) {
   if (!stop || stop >= context.limit - 1) return;
-  const edge = sole(starts[stop], sign => terminalDelimiter(sign) && !!sign.synsem.cont.coordinationMarker?.implicit);
+  const edge = sole(starts[stop], sign => terminalDelimiter(sign) && (!!sign.synsem.cont.coordinationMarker?.implicit ||
+    authoredClockPair && !!sign.synsem.cont.instructionRelationMarkers?.some(link => link.kind === "then" && link.implicit)));
   if (!edge) return;
   const hold = withholdingHead(starts[edge.span.end]);
   if (!hold || !selectsHoldCalendar(hold) || hold.warnings?.length) return;

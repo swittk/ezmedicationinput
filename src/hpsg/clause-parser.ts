@@ -20911,14 +20911,14 @@ function witnessedStandingHead(context: HpsgClauseContext, starts: LexicalBounda
       if (!link || link.span.end >= stop) continue;
       for (const { sign: second } of starts[link.span.end] ?? []) {
         const two = second && points(second);
-        if (!second || two?.[0] !== one[0] || two[1] === one[1] || second.span.end >= stop) continue;
+        if (!second || two?.[0] !== one[0] || two[1] === one[1] || second.span.end > stop) continue;
         const pending = join(link, second);
         const group = pending && join(first, pending);
         const owned = group && join(measured, group);
         const bound = owned && completeLocalSchedule(context, starts, owned, stop);
         const schedule = bound?.synsem.head.schedule;
         const ordered = one[0] === "clock" ? schedule?.timeOfDay : schedule?.when;
-        if (!bound || bound.span.end !== stop || schedule?.duration === undefined || !schedule.durationUnit ||
+        if (!bound || bound.span.end !== stop || second.span.end < stop && (schedule?.duration === undefined || !schedule.durationUnit) ||
             !equalStructuredValues(ordered, [one[1], two[1]]) ||
             bound.synsem.head.dose?.actionBinding?.argument !== actualAmount.argument) continue;
         if (selected && !equalSynsemMeaning(selected.synsem, bound.synsem)) return;
@@ -22006,6 +22006,40 @@ function groundedSelectedPreparationPrograms(context: HpsgClauseContext, starts:
  * sources select the complete local program. The semicolon is checked by
  * the same authored-boundary reader; it does not become a generic cut. */
 function groundedStandingWindows(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  // The marked source selects a genuine plural restriction, not a new
+  // administration. Only the original completed measured recipient and the
+  // actual weekday daughter may authorize an additional complete program.
+  const boundary = authoredSentenceDelimiters(context, starts, true, true);
+  const edge = boundary?.[0];
+  if (edge && boundary && edge.span.end < context.limit && boundary.length <= 2) {
+    const hold = selectedMarkedWeekdayHold(context, starts, edge.span.start, UNIFY_ADJACENT, true);
+    const signed = hold?.marked.synsem.cont.clinicalAdjunct?.conditionTarget;
+    if (hold && signed?.quantifier === "both" && signed.sourceActionRanges?.length === 1) {
+      const stop = edge.span.start;
+      let recipient = witnessedStandingHead(context, starts, 0, stop, true);
+      if (!recipient) {
+        const method = sole(starts[0], sign => sign.type === "method-sign" && sign.synsem.head.method?.headClass === "administration");
+        const owner = method?.synsem.valence.instructionActions?.[0];
+        const amount = owner && !owner.polarity && !owner.modality && selectedMeasure(starts, 0, owner);
+        if (method && owner && amount) {
+          const plan = orderedRightOperands(EVENT_CONSTITUENT_PHRASE_RULE, context, "port");
+          const event = selectedOffsetPairNominal(starts, amount.span.end, stop, false, plan.combine, true);
+          const measured = event && witnessedSentenceAmount(context, method, amount, selectedActionOrigin(owner), false);
+          const timed = measured && event && registeredNativeDaughter(UNIFY_ADJACENT, context, measured, event);
+          const complete = timed && completeLocalSchedule(context, starts, timed, stop);
+          if (complete?.span.end === stop && complete.synsem.head.dose?.actionBinding?.argument === measured?.synsem.head.dose?.actionBinding?.argument &&
+              equalStructuredValues(complete.synsem.head.schedule?.eventAlternatives, event?.synsem.head.schedule?.eventAlternatives) &&
+              selectedDirectiveClosure(complete).closed) recipient = complete;
+        }
+      }
+      const bound = recipient && applyPreparedWeekdayHold(context, recipient, hold, UTTERANCE_RULE);
+      const group = bound?.synsem.cont.utterance;
+      if (recipient && bound && bound.span.end === context.limit && group?.members.length && !group.pending &&
+          bound.consumedTokenIndices.length === context.limit && !bound.warnings?.length &&
+          group.members.every(row => row.synsem.head.dose?.actionBinding?.argument === recipient!.synsem.head.dose?.actionBinding?.argument &&
+            (row.synsem.cont.clinicalAdjunct?.excludedWeekdays?.indexOf(hold.weekday) ?? -1) >= 0)) return bound;
+    }
+  }
   function standaloneWindow(start: number, end: number) {
     const method = sole(starts[start], sign => sign.type === "method-sign");
     if (!method || method.span.end >= end) return;
@@ -22103,7 +22137,7 @@ function groundedStandingWindows(context: HpsgClauseContext, starts: LexicalBoun
         (finished.synsem.cont.utterance?.members.every((m, i) => m.synsem === root.synsem.cont.utterance!.members[i]?.synsem) ||
           retainsGroundedPrograms(finished, groups, exterior, true, terminal))) return finished;
   }
-  const ordinary = fold(authoredSentenceDelimiters(context, starts, true, true));
+  const ordinary = fold(boundary);
   if (ordinary) return ordinary;
   const bounded = authoredSentenceDelimiters(context, starts, true, true, true);
   if (bounded?.some((mark, i) => i % 2 === 0 && hardConditionDelimiter(context.tokens[mark.span.start]) &&
@@ -23326,9 +23360,13 @@ function reviewedDirectionalOffsetChoice(starts: LexicalBoundaries,
  * separately authored cadence. Observe one registered reading for each operand
  * and verify the original daughter identities in the completed Event. */
 function selectedOffsetPairNominal(starts: LexicalBoundaries, at: number, end: number, hasCadence: boolean,
-  combine: (left: HpsgSign, right: HpsgSign) => HpsgSign | undefined) {
+  combine: (left: HpsgSign, right: HpsgSign) => HpsgSign | undefined, followingPosition = false) {
   const first = sole(starts[at], s => s.synsem.cont.eventSyntax?.kind === "measure");
-  const or = first && sole(starts[first.span.end], s => s.synsem.cont.eventSyntax?.kind === "connector" &&
+  // An independent directional head can select the first quantity before
+  // the authored OR. The later quantity still selects its own governor.
+  const earlier = followingPosition && first ? sole(starts[first.span.end],
+    s => s.synsem.cont.eventSyntax?.kind === "head") : undefined;
+  const or = first && sole(starts[earlier?.span.end ?? first.span.end], s => s.synsem.cont.eventSyntax?.kind === "connector" &&
     s.synsem.cont.eventSyntax.coordination === "disjunction");
   const last = or && sole(starts[or.span.end], s => s.synsem.cont.eventSyntax?.kind === "measure");
   const governor = last && sole(starts[last.span.end], s => s.synsem.cont.eventSyntax?.kind === "head");
@@ -23336,12 +23374,16 @@ function selectedOffsetPairNominal(starts: LexicalBoundaries, at: number, end: n
     const syntax = s.synsem.cont.eventSyntax;
     if (syntax?.kind !== "nominal" || !syntax.nominal.event && !(syntax.nominal.kind === "qualified-meal" &&
         syntax.nominal.argument?.role === AdviceArgumentRole.MealState && syntax.nominal.argument.coding)) return false;
+    if (followingPosition) return s.span.end < end && !!starts[s.span.end]?.some(({sign: point}) =>
+      point?.span.end === end && !!(point.synsem.head.schedule?.when?.length || point.synsem.head.schedule?.timeOfDay?.length));
     if (s.span.end === end) return hasCadence;
     const course = s.span.end < end && reviewedEventCourseAt(starts, s.span.end, end);
     return !!course && (hasCadence || !!explicitScalarTreatmentCourse(course.synsem));
   });
   if (!first || !or || !last || !governor || !noun) return;
-  const head = sharedMeasuredEventHeads(first, or, last, governor, combine);
+  const directional = earlier && combine(first, earlier);
+  const head = earlier ? directional && sharedMeasuredEventHeads(directional, or, last, governor, combine)
+    : sharedMeasuredEventHeads(first, or, last, governor, combine);
   const event = head && combine(head, noun), selection = event?.synsem.cont.eventSelections?.[0];
   const left = first.synsem.cont.eventSyntax, right = last.synsem.cont.eventSyntax, target = noun.synsem.cont.eventSyntax;
   if (!event || left?.kind !== "measure" || right?.kind !== "measure" || target?.kind !== "nominal" ||

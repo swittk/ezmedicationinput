@@ -810,9 +810,9 @@ it.each([
   }
 });
 
-it("keeps the independent bedtime and the projected dose pair on cold bilingual calendar labels", () => {
+it.each([false, true])("keeps the independent bedtime and the projected dose pair on cold bilingual calendar labels (prior targeted restriction: %s)", targeted => {
   const source = "Take 1 tablet 30 minutes before or 1 hour after breakfast at bedtime. " +
-    "Skip the after-breakfast dose on Mondays. Hold both doses on Fridays.";
+    (targeted ? "Skip the after-breakfast dose on Mondays. " : "") + "Hold both doses on Fridays.";
   const carriers = (text: string) => {
     const p = parseSig(text);
     return [p.meta.canonical.course!, fresh(toFhirR5Dosages(p.fhir, p.course)), fresh(p.fhirNext),
@@ -825,7 +825,7 @@ it("keeps the independent bedtime and the projected dose pair on cold bilingual 
     const members = importCanonicalCourse(view).stages.flatMap(stage => stage.administrations);
     const bedtime = members.find(m => !m.choice && m.schedule?.recurrence?.anchors?.includes(EventTiming["Before Sleep"]));
     expect(bedtime?.amounts?.[0]?.quantity?.value).toBe(1);
-    for (const [anchor, time, units] of [[EventTiming["Before Breakfast"], "07:30", 12], [EventTiming["After Breakfast"], "09:00", 11]] as const) {
+    for (const [anchor, time, units] of [[EventTiming["Before Breakfast"], "07:30", 12], [EventTiming["After Breakfast"], "09:00", targeted ? 11 : 12]] as const) {
       const c = members.find(m => m.schedule?.recurrence?.anchors?.includes(anchor))?.choice;
       expect(c).toBeDefined();
       const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
