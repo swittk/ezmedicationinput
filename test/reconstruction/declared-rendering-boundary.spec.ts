@@ -10,6 +10,7 @@ it("reads only the selected fields; current facts with unsupported scope remain 
  const render=(c:CanonicalSigClause)=>fn({clause:new Proxy(c,{get(t,k,r){if(k==="raw"||k==="rawText")throw Error("selected rendering cannot reparse input");return Reflect.get(t,k,r);}}),defaultText:"full rendition"} as SigFormatContext);
  expect(render(m)).toBe("M 2 UU R T 06/01/2027.");
  for(const x of [
+  ...["2027-01-06T13:37:00Z","2027-01-06T13:37:00+07:00","2027-01-06T00:00:00-04:00"].flatMap(fhirDateTime=>[undefined,["08:00"]].map(timeOfDay=>({...m,schedule:{calendarEvents:[{...m.schedule!.calendarEvents![0],fhirDateTime}],timeOfDay}}))),
   {...m,route:undefined},
   {...m,route:{code:RouteCode["Nasal route"],text:"nasal"}},
   {...m,schedule:{...m.schedule,timeOfDay:["08:00","22:00"]}},

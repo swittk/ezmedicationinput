@@ -30,7 +30,7 @@ function word(w:ClauseWord):Reader{
   case "unit":return c=>{const u=c.dose?.unit&&w.forms[c.dose.unit];return u?c.dose?.value===1?u.one:u.other:undefined;};
   case "route":return c=>c.route?.code===undefined?(w.optional?"":undefined):w.forms[c.route.code];
   case "clock":return c=>{const t=c.schedule?.timeOfDay?.[0];return !t?"":w.forms[t]??(t.length===8&&t.slice(5)===":00"?w.forms[t.slice(0,5)]:undefined);};
-  case "civil-date":return c=>{const d=c.schedule?.calendarEvents?.[0];if(!d)return "";if(!d.isoDate||d.calendar&&d.calendar!=="gregory")return;
+  case "civil-date":return c=>{const d=c.schedule?.calendarEvents?.[0];if(!d)return "";if(d.fhirDateTime!==undefined||!d.isoDate||d.calendar&&d.calendar!=="gregory")return;
    const iso=d.isoDate,value=w.format==="iso"?iso:w.format==="dmy"?iso.slice(8)+"/"+iso.slice(5,7)+"/"+iso.slice(0,4):iso.slice(5,7)+"/"+iso.slice(8)+"/"+iso.slice(0,4);
    return (w.prefix??"")+value;};
  }
