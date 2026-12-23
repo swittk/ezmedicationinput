@@ -1,4 +1,5 @@
 import { AdviceArgumentRole, AdviceRelation, type AdviceArgument, type TextRange, type MedicationCondition } from "../../../types";
+import {clinicalFindingPort,findingLayout,type Finding,type FindingFacet} from "../finding";
 import {literalSpelling} from "../../lexical-spelling";
 import type { HpsgInstructionConditionDaughter } from "../../../hpsg/signature";
 import { medicationConditionAtomLexeme } from "../../../medication-condition";
@@ -8,22 +9,21 @@ import {registeredGuardHeads} from "./guard-source";
 import {lexInput} from "../../../lexer/lex";
 import type {LexToken} from "../../../lexer/token-types";
 import type {ParseOptions,SymptomDefinition} from "../../../types";
-import {boundedPort,declaredLexical,lexRead,lexicalVocabulary,tokenText,oneOf,original,deriveBinary,fromLeft,fromRight} from "../../bounded";
+import {boundedPort,declaredLexical,lexRead,lexicalVocabulary,tokenText,oneOf,deriveUnary,deriveBinary,fromLeft,fromRight} from "../../bounded";
 import {sourceOccurrence} from "../../original-source";
 
 
 export interface Lead { readonly relation: AdviceRelation; readonly range: TextRange; readonly restrictive?: true }
-export interface Finding { readonly argument: AdviceArgument; readonly range: TextRange; readonly state?:MedicationCondition }
 export interface LeadFacet {readonly relation:AdviceRelation.If|AdviceRelation.Unless}
-export interface FindingFacet {readonly known:boolean; readonly source:object}
 export interface GuardFacet extends LeadFacet,FindingFacet {}
-const relation=oneOf(AdviceRelation.If,AdviceRelation.Unless),known=oneOf(false,true),source=original();
+const relation=oneOf(AdviceRelation.If,AdviceRelation.Unless),{known,source}=findingLayout;
 export const guardPort=boundedPort<GuardFacet,HpsgInstructionConditionDaughter>("directive-scope.guard",{relation,known,source});
 /** The live result contains only a finite relation/state class and the
  * authenticated original predicate occurrence. Code, wording, span and
  * observation payload can be recovered only from the selected daughters. */
 function registeredConditionRules(conditionLeadPort:ReturnType<typeof registeredGuardHeads>["conditionLeadPort"],findingPort:ReturnType<typeof boundedPort<FindingFacet,Finding>>) {return [
-  deriveBinary({id:"directive-scope.condition",left:conditionLeadPort,right:findingPort,out:guardPort,
+  deriveUnary({id:"finding.original",selectedInputs:"left",input:findingPort,out:clinicalFindingPort,assign:{known:fromLeft("known"),source:fromLeft("source")},realize:(_f,n)=>n.value}),
+  deriveBinary({id:"directive-scope.condition",left:conditionLeadPort,right:clinicalFindingPort,out:guardPort,
     assign:{relation:fromLeft("relation"),known:fromRight("known"),source:fromRight("source")},
     selectedInputs:"both",realize:(_f,{value:lead},{value:finding})=>({relation:lead.relation,text:finding.argument.text,
       sourceStart:lead.range.start,sourceEnd:finding.range.end,predicate:finding.argument,clinicalCondition:finding.state,
@@ -53,7 +53,7 @@ export function registeredConditionVocabulary(catalog?:CatalogOptions) {
       const {text,range}=evidence,{state,definition}=match.row;
       const argument:AdviceArgument={role:AdviceArgumentRole.Condition,text,span:range,
         ...(definition.coding?{coding:definition.coding}:{}),...(definition.i18n?{i18n:definition.i18n}:{})};
-      return {argument,range,state:state&&{...state,text,
+      return {argument,range,input:evidence.input,normalized:match.row.surface,state:state&&{...state,text,
         ...(definition.coding?.system && definition.coding.code?{finding:{...definition.coding,system:definition.coding.system,code:definition.coding.code}}:{})}};
     }},{source:"occurrence",spelling:literalSpelling({text:["surface"],mode:"loose-phrase",caseFold:true})}));
   return {conditionRules:registeredConditionRules(conditionLeadPort,findingPort),findingPort,vocabulary,conditionLeadPort,consequentPort};

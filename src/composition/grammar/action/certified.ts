@@ -39,7 +39,7 @@ function family(heads:ReturnType<typeof actionHeadVocabulary>):GrammarFamily{ret
       rightRequires:[isOneOf(slot(unmarkedQuantifiedNominal,"basis"),"ordinary","infusion")],
       assign:{quantity:fromRight("quantity"),basis:fromRight("basis")},selectedInputs:"right",realize:(_f,_marker,n)=>n.value}),
     deriveUnary({id:"action.open-valence",input:lexicalMeasuredHead,out:actionSlots,
-      assign:{...forwardHead(),selectedTime:literal(false),selectedSite:literal(false),selectedAmount:literal(false),explicitRoute:literal(false),basis:literal("none")},selectedInputs:"left",realize:(_f,h)=>initialAction(h.value)}),
+      assign:{...forwardHead(),selectedIndication:literal(false),selectedTime:literal(false),selectedSite:literal(false),selectedAmount:literal(false),explicitRoute:literal(false),basis:literal("none")},selectedInputs:"left",realize:(_f,h)=>initialAction(h.value)}),
     deriveBinary({id:"action.discharge-measured-quantity",left:actionSlots,right:quantifiedNominal,out:actionSlots,
       leftRequires:[is(slot(actionSlots,"use"),"medication"),is(slot(actionSlots,"selectedAmount"),false)],
       assign:{...forwardSlots(),selectedAmount:literal(true),basis:fromRight("basis")},

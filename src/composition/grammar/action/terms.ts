@@ -1,3 +1,4 @@
+import type {Indication} from "../indication/meaning";
 import type {TimeValue} from "../temporal/values";
 import type { CompositionMember } from "../../domain";
 import { port, type SemanticKey } from "../../kernel";
@@ -17,6 +18,7 @@ export interface LocalNominal { readonly source:Source; readonly argument:Advice
   readonly site?:HpsgSiteFeature; readonly governor?:Source }
 export interface Governor { readonly source:Source; readonly relation:AdviceRelation }
 export interface ClinicalAction {
+  readonly indication?:Indication;
   readonly standingTime?:TimeValue;
   /** Immutable envelope of an already selected adjunct; no source is re-read to regain this Action. */
   readonly carrier?:CompositionMember;

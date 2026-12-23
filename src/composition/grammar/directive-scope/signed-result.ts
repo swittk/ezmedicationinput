@@ -1,5 +1,5 @@
 import {preserveSelectedActionOrigin} from "../../../action-origin";
-import {AdviceForce,AdvicePolarity,type AdviceFrame,type TextRange} from "../../../types";
+import {AdviceArgumentRole,AdviceForce,AdvicePolarity,type AdviceArgument,type AdviceFrame,type TextRange} from "../../../types";
 import type {HpsgInstructionDirective,HpsgInstructionWithholdingDaughter,HpsgDoseFeature,HpsgRouteFeature} from "../../../hpsg/signature";
 import type {ClinicalAction} from "../action/terms";
 
@@ -8,24 +8,32 @@ export interface SignedAction {
   readonly directive:HpsgInstructionDirective; readonly frame:AdviceFrame; readonly input?:string; readonly start:number; readonly end:number; readonly amount?:HpsgDoseFeature;
   readonly route?:HpsgRouteFeature; readonly target?:HpsgInstructionWithholdingDaughter; readonly operator:object;
 }
-const projectedFrames=new WeakMap<object,WeakMap<AdviceFrame,AdviceFrame>>();
-export function markNegative(m:NegativeOperator,a:ClinicalAction):SignedAction {
-  let readings=projectedFrames.get(m.occurrence);
-  if(!readings)projectedFrames.set(m.occurrence,readings=new WeakMap());
-  let frame=readings.get(a.frame);
-  if(!frame) {
-    frame=preserveSelectedActionOrigin(a.frame,{...a.frame,force:AdviceForce.Warning,polarity:AdvicePolarity.Negate,
-      span:{start:m.range.start,end:a.frame.span.end},sourceText:m.prefixText+a.frame.sourceText});
-    readings.set(a.frame,frame);
-  }
-  return {...directiveReading(a,m.occurrence,m.range.start),frame};
+/** Project the selected Action, not a cache keyed only by its lexical frame.
+ * Two completions of the same verb can have different owned Time/Need.
+ * Nothing here can make a withholding target an executable administration. */
+function scopedReading(a:ClinicalAction,operator:object,start:number,shared:boolean,markerText?:string):SignedAction {
+  const input=a.head?.source.input,t=a.standingTime,need=a.indication;
+  const args:AdviceArgument[]=a.frame.args.slice();
+  if(t?.daughters)for(const d of t.daughters)args.push(d.argument);
+  if(need && input!==undefined)args.push({role:AdviceArgumentRole.Manner,asNeeded:true,authoredPhrase:true,
+    text:input.slice(need.range.start,need.range.end),span:need.range});
+  const end=Math.max(a.frame.span.end,t?.range.end??0,need?.range.end??0);
+  const span={start:Math.min(start,t?.range.start??start,need?.range.start??start),end};
+  const frame=preserveSelectedActionOrigin(a.frame,{...a.frame,span,args,force:AdviceForce.Warning,polarity:AdvicePolarity.Negate,
+    ...(shared?{polaritySource:"shared" as const}:{}),sourceText:input?.slice(span.start,end)??((markerText??"")+a.frame.sourceText)});
+  const sched=t?.schedule;
+  const target=a.withholding && {...a.withholding,frame,target:{...a.withholding.target,
+    ...(sched?.timeOfDay?{timeOfDay:sched.timeOfDay}:{}),...(sched?.when?{when:sched.when}:{}),
+    ...(sched?.offset!==undefined?{offset:sched.offset}:{}),...(sched?.offsetMin!==undefined?{offsetMin:sched.offsetMin}:{}),
+    ...(sched?.offsetMax!==undefined?{offsetMax:sched.offsetMax}:{}),...(sched?.clockWindow?{clockWindow:sched.clockWindow}:{})},
+    ...(t?{targetSource:[...(a.withholding.targetSource??[]),t.range]}:{})};
+  return {...directiveReading(a,operator,span.start),directive:{...a.directive,frame},frame,target,end};
 }
-/** A syntactically bound bare conjunct keeps its own source frame and every
- * argument. Only directive polarity is shared with the original overt marker. */
+export function markNegative(m:NegativeOperator,a:ClinicalAction):SignedAction {
+  return scopedReading(a,m.occurrence,m.range.start,false,m.prefixText);
+}
 export function inheritOperator(witness:object,a:ClinicalAction):SignedAction {
-  const frame=preserveSelectedActionOrigin(a.frame,{...a.frame,
-    force:AdviceForce.Warning,polarity:AdvicePolarity.Negate,polaritySource:"shared"});
-  return {...directiveReading(a,witness,a.frame.span.start),frame};
+  return scopedReading(a,witness,a.frame.span.start,true);
 }
 export function directiveReading(a:ClinicalAction,operator:object,start:number):SignedAction {
   return {directive:a.directive,frame:a.frame,input:a.head?.source.input,target:a.withholding,route:a.route,amount:a.amount,operator,start,end:a.frame.span.end};

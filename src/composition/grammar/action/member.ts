@@ -1,7 +1,8 @@
+import {realizeIndication} from "../indication/meaning";
 import {realizeOwnedTime} from "../temporal/owned-time";
 import { selectedQuantityFreeCare } from "./care";
 import { unary } from "../../kernel";
-import { memberPort, type CompositionMember } from "../../domain";
+import { keyParts, memberPort, type CompositionMember } from "../../domain";
 import { clinicalActionPort, actionPortKey, type ClinicalAction } from "./terms";
 import type { HpsgSynsem } from "../../../hpsg/signature";
 
@@ -18,6 +19,7 @@ export function publishActionMember(a:ClinicalAction):CompositionMember {
     const valence: HpsgSynsem["valence"] = { ...carried?.valence,instructionOnlyActions:undefined,instructionActions: [a.frame], instructionDirectives: [a.directive] };
     if (selectedQuantityFreeCare(a)) valence.instructionOnlyActions = valence.instructionActions;
 
+    if(a.indication)valence.prn=realizeIndication(a.indication);
     if (a.repeatAmount) valence.instructionAmounts = [{dose:a.repeatAmount.amount}];
     const head: HpsgSynsem["head"] = {...carried?.head};
     if (a.method) head.method = a.method;
@@ -31,5 +33,7 @@ export function publishActionMember(a:ClinicalAction):CompositionMember {
     const administration=head.dose && b?.frame===a.frame && a.frame.args.indexOf(b.argument)>=0
       ? {owner:a.frame,quantity:head.dose} : undefined;
     const member:CompositionMember={ selectedAction:a,administration, temporalBoundary:{before:a.frame,after:a.frame}, key: actionPortKey(a), sourceRange: a.carrier ? {start:a.carrier.sourceRange.start,end:Math.max(a.carrier.sourceRange.end,a.frame.span.end)} : a.frame.span, synsem: { head, valence, cont: carried?.cont??{} } };
-    return a.standingTime ? realizeOwnedTime(member,a.standingTime,a.frame,administration?"administration":"procedure") : member;
+    const selected=a.indication?{...member,key:[...keyParts(member.key),a.indication],sourceRange:{start:Math.min(member.sourceRange.start,a.indication.range.start),
+      end:Math.max(member.sourceRange.end,a.indication.range.end)}}:member;
+    return a.standingTime ? realizeOwnedTime(selected,a.standingTime,a.frame,administration?"administration":"procedure") : selected;
 }

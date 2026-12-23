@@ -1,0 +1,42 @@
+import {it,expect} from "vitest";
+import {parseSig,formatSig,importCanonicalCourse,toFhirR5Dosages,calculateTotalUnits} from "../../src";
+import {requireLexicalWork} from "../../src/composition/bounded";
+import {indicationGrammar} from "../../src/composition/grammar/indication";
+const epoch="2027-01-04T00:00:00Z";
+function views(text:string){
+ const raw=parseSig(text),c=raw.meta.canonical.course!;
+ const parsed=[raw,...(["en","th"] as const).map(locale=>parseSig(formatSig(c,"long",{locale,realizationMode:"normalized"}),{locale}))];
+ return parsed.flatMap(p=>[p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhir,p.course)].map(source=>JSON.parse(JSON.stringify(source))));
+}
+it("retains the actual reason and onset on its own measured Action before or after a Time, including both generated labels",()=>{
+ for(const [text,code,phase,period] of [
+   ["Take 1 tablet PRN headache every 6 hours.","25064002",undefined,6],
+   ["Take 1 tablet every 6 hours as needed for headache.","25064002",undefined,6],
+   ["Take 1 tablet at onset of migraine.","37796009","onset",undefined],
+   ["Take 1 tablet as needed.",undefined,undefined,undefined]
+ ] as const)for(const wire of views(text)){
+   const rows=importCanonicalCourse(wire).stages.flatMap(s=>s.administrations);const owned=rows.find(r=>r.amounts?.some(a=>a.quantity.value===1))!;
+   expect(owned?.asNeeded).toBe(true);expect(owned.syntax?.prn?.reasons?.[0]?.coding?.code).toBe(code);
+   expect(owned.syntax?.prn?.reasons?.[0]?.triggerPhase).toBe(phase);expect(owned.schedule?.recurrence?.period).toBe(period);
+ }
+});
+it("does not turn an unlicensed nominal or an IF guard into a new PRN order",()=>{
+ for(const text of ["Take 1 tablet for headache.","If dizzy, take 1 tablet at noon."])
+   for(const r of parseSig(text).meta.canonical.course!.stages.flatMap(s=>s.administrations))expect(r.asNeeded).not.toBe(true);
+});
+it("transports the same original negative Dose, Time and Need without executing them on a real neighboring order",()=>{
+ for(const adjunct of ["Do not take 3 tablets at 08:00","Do not take 3 tablets as needed"])
+ for(const text of [adjunct+". Take 1 tablet at noon.","Take 1 tablet at noon. "+adjunct+"."])for(const dosage of views(text)){
+   const rows=importCanonicalCourse(dosage).stages.flatMap(s=>s.administrations);
+   const amounts=rows.flatMap(r=>r.amounts?.map(q=>q.quantity.value)??[]);expect(amounts).toEqual([1]);
+   expect(rows.find(r=>r.amounts?.length)?.asNeeded).not.toBe(true);
+   const neg=rows.flatMap(r=>r.syntax?.instructionGraph?.actions??[]).find(a=>a.polarity==="negate");
+   expect(neg?.args.some(a=>a.quantity?.value===3)).toBe(true);
+   if(adjunct.indexOf("08:00")>=0)expect(neg?.args.some(a=>a.role==="time"&&a.normalized?.slice(0,5)==="08:00")).toBe(true);
+   else expect(neg?.args.some(a=>a.role==="manner"&&(a.asNeeded||a.text))).toBe(true);
+   expect(calculateTotalUnits({dosage,from:epoch,orderedAt:epoch,timeZone:"UTC",eventClock:{NOON:"12:00"},durationValue:7,durationUnit:"d"}).totalUnits).toBe(7);
+ }
+});
+it("uses sealed original lexical lookup and shared open-valence equations",()=>{
+ expect(()=>requireLexicalWork(indicationGrammar)).not.toThrow();
+});
