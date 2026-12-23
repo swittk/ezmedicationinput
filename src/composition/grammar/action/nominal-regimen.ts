@@ -11,7 +11,7 @@ import type {LocalNominal,Source} from "./terms";
 function regimen(n:LocalNominal,r:{source:Source;route:HpsgRouteFeature}):CompositionMember{
  const quantity:HpsgDoseFeature={...n.dose!,attachmentClass:"administration"},sourceRange={start:Math.min(n.source.range.start,r.source.range.start),end:Math.max(n.source.range.end,r.source.range.end)};
  return {key:[n.argument,r.source.first,r.source.last],sourceRange,administration:{nominal:n.argument,quantity},
-    synsem:{head:{dose:quantity,route:r.route},valence:{},cont:{clauseKind:"administration"}}};
+    synsem:{head:{dose:quantity,route:r.route},valence:{nominalArgument:n.argument},cont:{clauseKind:"administration"}}};
 }
 const assign={kind:literal("measured"),qualified:literal(false),timeAuthority:literal("external-member"),before:literal(true),after:literal(true),negative:literal("none")};
 const physical=[is(slot(bareMeasure,"positive"),true),is(slot(bareMeasure,"visitClassifier"),false)];

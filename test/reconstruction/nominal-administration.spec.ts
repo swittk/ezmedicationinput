@@ -33,3 +33,20 @@ it("does not transfer the nominal amount to an adjacent positive care instructio
   expect(parsed.flatMap(x=>x.syntax?.instructionGraph?.actions??[]).some(x=>x.predicate.lemma==="wash")).toBe(true);
  }
 });
+
+it.each([["1 tablet PO at noon then Wash hands.","administrationSource"],["Wash hands; then 1 tablet PO at noon.","administrationTarget"]] as const)(
+ "keeps the original noun occurrence as the %s endpoint, without manufacturing a medication verb or absorbing care", (source,side)=>{
+ const ts=tokenize(source),selected=install(families,[completedUtterance])({tokens:ts,state:new ParserState(source,ts),limit:ts.length,dateSpans:[]}).best(completedUtterance)!.value.members[0];
+ const a=selected.administration!;expect(a.nominal).toBeDefined();expect(a.owner).toBeUndefined();
+ const edge=selected.synsem.cont.instructionRelations!.find(x=>x.kind==="then")!,ep=side==="administrationSource"?edge.from:edge.to;
+ expect(ep.nominal).toBe(a.nominal);expect(ep.action).toBeUndefined();expect(selected.synsem.valence.nominalArgument).toBe(a.nominal);
+ for(const w of wires(source)){const d=importCanonicalCourse(w),m=d.stages.flatMap(s=>s.administrations).find(x=>x.amounts?.length)!;
+  expect(m.method?.coding?.length??0).toBe(0);
+  for(const candidate of [w,...["en","th"].flatMap(locale=>wires(formatSig(w,"long",{locale,realizationMode:"normalized"})))]){
+   const row=importCanonicalCourse(candidate).stages.flatMap(s=>s.administrations).find(x=>x.amounts?.length)!,g=row.syntax!.instructionGraph!;
+   const idx=g.actions.findIndex(x=>x.predicate.lemma==="wash");expect(idx).toBeGreaterThanOrEqual(0);
+   expect(g.relations?.some(e=>e.kind==="then"&&e.toActionIndex===idx&&e[side])).toBe(true);
+   expect(calculateTotalUnits({...days,dosage:candidate}).totalUnits).toBe(2);
+  }
+ }
+});

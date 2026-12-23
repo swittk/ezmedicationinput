@@ -391,11 +391,11 @@ function availableInstructionSourceSpan(span: TextRange | undefined, sourceLengt
 /** An omitted head still has an actual selected administration endpoint.
  * Project its source only when every such endpoint identifies the same daughter. */
 function selectedAdministrationRange(
-  relations: readonly HpsgInstructionRelation[] | undefined
+  relations: readonly HpsgInstructionRelation[] | undefined, administrationNominal?: AdviceArgument
 ): TextRange | undefined {
   let range: TextRange | undefined;
   for (const relation of relations ?? []) for (const endpoint of [relation.from, relation.to]) {
-    if (!endpoint.administration) continue;
+    if (!endpoint.administration || endpoint.nominal && endpoint.nominal!==administrationNominal) continue;
     const source = endpoint.sourceRange;
     if (range && (range.start !== source.start || range.end !== source.end)) return undefined;
     range = source;
@@ -406,7 +406,7 @@ function selectedAdministrationRange(
 /** Projection indexes endpoints selected by the main-chart construction. */
 function projectInstructionRelations(
   input: string, actions: readonly AdviceFrame[], relations: readonly HpsgInstructionRelation[] | undefined,
-  administrationRange: TextRange | undefined, administrationHead: AdviceFrame | null
+  administrationRange: TextRange | undefined, administrationHead: AdviceFrame | null, administrationNominal?: AdviceArgument
 ): CanonicalInstructionRelation[] {
   const result: CanonicalInstructionRelation[] = [];
   if (!relations?.length) return result;
@@ -414,11 +414,22 @@ function projectInstructionRelations(
   const indexOf = (endpoint: HpsgInstructionRelationEndpoint): number =>
     endpoint.action ? occurrences.get(endpoint.action) ?? -1 : -1;
   for (const relation of relations) {
+    if (relation.from.nominal && relation.from.nominal!==administrationNominal ||
+        relation.to.nominal && relation.to.nominal!==administrationNominal) continue;
     const from = indexOf(relation.from), to = indexOf(relation.to);
     if (from >= 0 && to >= 0) result.push({ kind: relation.kind,
       ...(relation.implicit ? { implicit: true } : {}),
       fromActionIndex: from, toActionIndex: to,
       span: relation.sourceRange, text: input.slice(relation.sourceRange.start, relation.sourceRange.end).trim() || undefined });
+    else if (relation.kind === AdviceRelation.Then && administrationNominal &&
+        (to >= 0 && relation.from.administration && relation.from.nominal === administrationNominal ||
+         from >= 0 && relation.to.administration && relation.to.nominal === administrationNominal)) {
+      const source = relation.from.nominal === administrationNominal;
+      result.push({kind:relation.kind,toActionIndex:source?to:from,
+        ...(source?{administrationSource:true as const}:{administrationTarget:true as const}),
+        ...(relation.implicit?{implicit:true as const}:{}),span:relation.sourceRange,
+        text:input.slice(relation.sourceRange.start,relation.sourceRange.end).trim()||undefined});
+    }
     else if (from >= 0 && relation.to.administration &&
         (relation.kind === AdviceRelation.Before || relation.kind === AdviceRelation.After ||
           relation.kind === AdviceRelation.Then && administrationRange))
@@ -865,7 +876,7 @@ export function buildInstructionGraph(
   const opaqueSpans: CanonicalSourceSpan[] = selectedOpaqueSpans?.slice() ?? [];
   const sourceLocale = baseLanguageTag(options?.locale) ?? inferMedicationLocale(input, "en");
   lowerSelectedAdviceCodings(clause, fullInputFrames, input, sourceLocale);
-  const relationAdministrationRange = selectedAdministrationRange(selection.relations);
+  const relationAdministrationRange = selectedAdministrationRange(selection.relations,selection.coordinationValence?.nominalArgument);
   const primaryAdministrationSpan = selection.primaryAdministrationSpan ?? relationAdministrationRange;
   const projectedAdministrationRange = primaryAdministrationSpan === relationAdministrationRange
     ? relationAdministrationRange : undefined;
@@ -1204,7 +1215,7 @@ function finalizeInstructionGraph(
   };
   const conditionRelations = conditionRelationsFromHpsgScopes(clause, input, actions);
   const actionRelations = projectInstructionRelations(input, actions, selection.relations,
-    projectedAdministrationRange, primaryAdministrationSpan ? selectedPrimaryAction : null);
+    projectedAdministrationRange, primaryAdministrationSpan ? selectedPrimaryAction : null, selection.coordinationValence?.nominalArgument);
   const selectedRelations = conditionRelations.concat(actionRelations);
   // Both projection owners retain source ranges; their combined graph uses
   // that same source order without changing any selected edge.

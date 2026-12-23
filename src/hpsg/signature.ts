@@ -350,6 +350,8 @@ export interface HpsgSiteFeature extends HpsgAdministrationTargetFeature {
 /** A selected event endpoint, carried by an actual action or dose daughter. */
 export interface HpsgInstructionRelationEndpoint {
   sourceRange: TextRange;
+  /** Actual authored Amount of a headless administration, never an invented Action. */
+  nominal?: AdviceArgument;
   action?: AdviceFrame;
   administration?: true;
 }

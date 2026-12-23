@@ -6,7 +6,7 @@ import {clinicalSourceRegion} from "../program/source-region";
 import {connectivePort} from "../program/markers";
 import {completeCourse,positiveLocalTerm,selectedMember,type MemberRequirements} from "../program/completion";
 import {AdviceRelation} from "../../../types";
-import {keyParts} from "../../domain";
+import {keyParts,occurrenceRange} from "../../domain";
 import {appendAtPhase} from "../program/sequence";
 
 /** The two original completed daughters have different, explicit roles. A
@@ -26,9 +26,9 @@ function result(l:CompositionProgram,r:CompositionProgram,op:ControlMarker,span:
  if(op.kind!=="then" || i.members.length!==1 || m.members.length!==1)return appendAtPhase(l,r,
    {kind:op.kind==="then"?"sequence":"coordination",sourceRange:op.sourceRange},op.key,false);
  const care=i.members[0],med=m.members[0],c=care.synsem,v=med.synsem.valence;
- const fs=c.valence.instructionActions,admin=med.administration?.owner;
- if(!fs?.length||!admin||!("predicate" in admin))return appendAtPhase(l,r,{kind:"sequence",sourceRange:op.sourceRange},op.key,false);
- const f=fs[careFirst?fs.length-1:0],ad={action:admin,administration:true as const,sourceRange:admin.span},x={action:f,sourceRange:f.span};
+ const fs=c.valence.instructionActions,admin=med.administration;
+ if(!fs?.length||!admin)return appendAtPhase(l,r,{kind:"sequence",sourceRange:op.sourceRange},op.key,false);
+ const f=fs[careFirst?fs.length-1:0],ad={...(admin.owner?{action:admin.owner}:{nominal:admin.nominal}),administration:true as const,sourceRange:occurrenceRange(admin)},x={action:f,sourceRange:f.span};
  const edge={kind:AdviceRelation.Then,from:careFirst?x:ad,to:careFirst?ad:x,sourceRange:op.sourceRange};
  const left=l.members[0],right=r.members[0],lv=left.synsem.valence,rv=right.synsem.valence;
  const join=<T>(a:readonly T[]|undefined,b:readonly T[]|undefined)=>a||b?[...a??[],...b??[]]:undefined;
