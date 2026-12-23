@@ -14,7 +14,6 @@ export interface MarkedPath {readonly path:Path;readonly marker:ControlMarker}
 const ref=factoredPort<Reference,Path>("directive-reference.live",{scope:true,owner:true,many:true});
 const leftEdge=factoredPort<Reference,MarkedPath>("directive-reference.left-edge",{scope:true,owner:true,many:true});
 const rightEdge=factoredPort<Reference,MarkedPath>("directive-reference.right-edge",{scope:true,owner:true,many:true});
-const terminated=factoredPort<Reference,Path>("directive-reference.terminal",{scope:true,owner:true,many:true});
 export interface Allocation {readonly owner:M|null; readonly bound:M|null;readonly source:Scope}
 const resolved=factoredPort<Allocation,CompositionProgram>(
   "directive-reference.resolved",{owner:true,bound:true,source:true});
@@ -31,8 +30,6 @@ const neighbor=field(memberPort,"completed-reference-neighbor",m=>usable.read(m)
   !!m.synsem.valence.instructionActions?.length && !m.synsem.valence.instructionWithholding?.length);
 const unless=field(guardPort,"medication-exception",g=>g.relation===AdviceRelation.Unless && g.clinicalCondition?.kind==="state");
 const rightOwner=field(memberPort,"exterior.medication",m=>!!m.administration && m.temporalBoundary?.after===m.administration.owner);
-const unique=field(ref,"unique",s=>!!s.owner&&!s.many);
-const terminalUnique=field(terminated,"unique",s=>!!s.owner&&!s.many);
 
 function addCandidate(s:Reference,m:M):Reference {
   if(s.many||!m.administration)return s;
@@ -123,16 +120,13 @@ export function referenceRules(scopePort:Port<Scope>,scopeMember:(scope:Scope)=>
     binary({id:"directive-reference.following-candidate",left:rightEdge,right:memberPort,out:ref,atStart:true,
       rightRequires:[is(neighbor,true)],apply:(s,m)=>addCandidate(s.value,m.value),
       realize:(_f,s,m)=>({member:m.value,previous:s.value.path,marker:s.value.marker})}),
-    binary({id:"directive-reference.trailing-stop",left:ref,right:markerPort,out:terminated,atStart:true,atEnd:true,
+    binary({id:"directive-reference.trailing-stop",left:ref,right:markerPort,out:ref,atStart:true,atEnd:true,
       rightRequires:[is(field(markerPort,"terminal",m=>!!m.terminal),true)],apply:s=>s.value,realize:(_f,s)=>s.value}),
+    // Only this original source-domain close may decide whether the open
+    // reference has one compatible recipient; absent/ambiguous keeps advice.
     unary({id:"directive-reference.saturate",input:ref,out:resolved,atStart:true,atEnd:true,
-      requires:[is(unique,true)],apply:({value:s})=>close(s,scopeMember),realize:(f,s)=>materialize(f,s.value)}),
-    unary({id:"directive-reference.saturate-stop",input:terminated,out:resolved,atStart:true,atEnd:true,
-      requires:[is(terminalUnique,true)],apply:({value:s})=>close(s,scopeMember),realize:(f,s)=>materialize(f,s.value)}),
-    unary({id:"directive-reference.unallocated",input:ref,out:resolved,atStart:true,atEnd:true,
-      requires:[is(unique,false)],apply:({value:s})=>({owner:null,bound:null,source:s.scope}),realize:(f,s)=>materialize(f,s.value)}),
-    unary({id:"directive-reference.unallocated-stop",input:terminated,out:resolved,atStart:true,atEnd:true,
-      requires:[is(terminalUnique,false)],apply:({value:s})=>({owner:null,bound:null,source:s.scope}),realize:(f,s)=>materialize(f,s.value)}),
+      apply:({value:s})=>s.owner&&!s.many?close(s,scopeMember):{owner:null,bound:null,source:s.scope},
+      realize:(f,s)=>materialize(f,s.value)}),
     unary({id:"directive-reference.complete",input:resolved,out:programPort,atStart:true,atEnd:true,
       apply:()=>({last:null,carry:null}),realize:(_f,s)=>s.value})
   ];
