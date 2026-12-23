@@ -3566,14 +3566,26 @@
     "changeLead": "\\b(?:increases?|decreases?|rises?|falls?|gains?|drops?)\\s+by",
     "observationLeadWords": ["in", "over", "within", "during", "for"],
     "observationUnits": "(?:hours?|hrs?|h|days?|d|weeks?|wk|minutes?|mins?|min)",
-    "registeredStateLeads": [
-      "^(?:(?:(?:the\\s+)?patient\\s+|you\\s+)?(?:has|have|having|(?:is\\s+|are\\s+)?experiencing|is|are|experiences?|develops?)|(?:(?:the\\s+)?patient\\s+|you\\s+)(?:feels?|gets?)|there\\s+(?:is|are))\\s+(?:(?:a|an)\\s+)?",
-      "^เกิด(?:อาการ)?\\s*",
-      "\\s+(?:develops?|occurs?)$"
-    ],
-    "stateLeads": [
-      "^(?:the\\s+)?(?:patient\\s+)?(?:has|have|is|experiences|develops)\\s+",
-      "^(?:มีอาการ|มี)\\s*"
+    "stateMorphology": [
+      {"registered":true,"direction":"before","gap":"required","variants":[
+        {"parts":[["","the patient","patient","you"],["has","have","having","is experiencing","are experiencing","experiencing","is","are","experience","experiences"],["","a","an"]]},
+        {"parts":[["","the patient","patient","you"],["develop","develops"],["","a","an"]],"wording":{"en":[""," develops"],"th":["เกิด",""]}},
+        {"parts":[["the patient","patient","you"],["feel","feels","get","gets"],["","a","an"]]},
+        {"parts":[["there is","there are"],["","a","an"]]}
+      ]},
+      {"registered":true,"direction":"before","gap":"optional","variants":[
+        {"parts":[["เกิด","เกิดอาการ"]],"wording":{"en":[""," develops"],"th":["เกิด",""]}}
+      ]},
+      {"registered":true,"direction":"after","gap":"required","variants":[
+        {"parts":[["develop","develops"]],"wording":{"en":[""," develops"],"th":["เกิด",""]}},
+        {"parts":[["occur","occurs"]],"wording":{"en":[""," occurs"],"th":["เกิด",""]}}
+      ]},
+      {"registered":false,"direction":"before","gap":"required","variants":[
+        {"parts":[["","the"],["","patient"],["has","have","is","experiences","develops"]]}
+      ]},
+      {"registered":false,"direction":"before","gap":"optional","variants":[
+        {"parts":[["มีอาการ","มี"]]}
+      ]}
     ],
     "measurementCopula": "\\s+(?:is|are)$",
     "stateNoise": "^(?:the|and|or|then|only|when|if)$",

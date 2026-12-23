@@ -48,7 +48,8 @@ export function readAdmittedMatch<I,R>(port:Port<I,R>,match:object,context:Scope
     if(typeof after!=="number")throw TypeError("Original following source offset is required");
     following={gap:input.slice(b,after),token};
    }
-   if(!checkSpelling(rule.spelling,m.row,input.slice(a,b),following))return;
+   const preceding=spellingWork(rule.spelling).needsPreceding&&a>0?input[a-1]:undefined;
+   if(!checkSpelling(rule.spelling,m.row,input.slice(a,b),following,preceding))return;
  }
  if(rule.accept){
    const local={text:(source as {text?:string}).text??"",options:(context as {options?:any}).options,nearby:(rule.offsets??[]).map(n=>context.tokens[start+n]),following:(rule.endOffsets??[]).map(n=>context.tokens[end+n])};

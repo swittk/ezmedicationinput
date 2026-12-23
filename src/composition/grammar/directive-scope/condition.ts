@@ -1,9 +1,10 @@
 import {is} from "../../kernel";
 import {slot} from "../../bounded";
 import {observedFinding,measuredConditional} from "../indication/observation-ports";
+import {finiteFindingGrammar} from "../finding/finite-state";
 import {requiresComplement} from "../../kernel";
 import { AdviceArgumentRole, AdviceRelation, type AdviceArgument, type TextRange, type MedicationCondition } from "../../../types";
-import {clinicalFindingPort,findingLayout,type Finding,type FindingFacet} from "../finding";
+import {clinicalFindingPort,predicatedFinding,findingLayout,type Finding,type FindingFacet} from "../finding";
 import {literalSpelling} from "../../lexical-spelling";
 import type { HpsgInstructionConditionDaughter } from "../../../hpsg/signature";
 import { medicationConditionAtomLexeme } from "../../../medication-condition";
@@ -30,7 +31,7 @@ function registeredConditionRules(conditionLeadPort:ReturnType<typeof registered
     leftRequires:[is(slot(conditionLeadPort,"relation"),AdviceRelation.If),is(slot(conditionLeadPort,"restrictive"),false)],
     assign:{},selectedInputs:"both",realize:(_f,l,r)=>({range:{start:l.value.range.start,end:r.value.range.end},conditional:true as const,finding:r.value})}),
   deriveUnary({id:"finding.original",selectedInputs:"left",input:findingPort,out:clinicalFindingPort,assign:{known:fromLeft("known"),source:fromLeft("source")},realize:(_f,n)=>n.value}),
-  deriveBinary({id:"directive-scope.condition",left:conditionLeadPort,right:clinicalFindingPort,out:guardPort,
+  deriveBinary({id:"directive-scope.condition",left:conditionLeadPort,right:predicatedFinding,out:guardPort,
     assign:{relation:fromLeft("relation"),known:fromRight("known"),source:fromRight("source")},
     selectedInputs:"both",realize:(_f,{value:lead},{value:finding})=>({relation:lead.relation,text:finding.argument.text,
       sourceStart:lead.range.start,sourceEnd:finding.range.end,predicate:finding.argument,clinicalCondition:finding.state,
@@ -68,7 +69,8 @@ export function registeredConditionVocabulary(catalog?:CatalogOptions) {
       return {argument,range,origin:evidence,lemma:definition.text?.toLowerCase()??definition.coding?.display?.toLowerCase(),input:evidence.input,normalized:match.row.surface,state:state&&{...state,text,
         ...(definition.coding?.system && definition.coding.code?{finding:{...definition.coding,system:definition.coding.system,code:definition.coding.code}}:{})}};
     }},{source:"occurrence",spelling:literalSpelling({text:["surface"],mode:"loose-phrase",caseFold:true})}));
-  return {conditionRules:registeredConditionRules(conditionLeadPort,findingPort),findingPort,vocabulary,conditionLeadPort,consequentPort};
+  const finite=finiteFindingGrammar(language,catalog?.locale??"en");
+  return {statePorts:finite.lexicalPorts,conditionRules:[...finite.phraseRules,...registeredConditionRules(conditionLeadPort,findingPort)],findingPort,vocabulary,conditionLeadPort,consequentPort};
 }
 export const stockConditionVocabulary=registeredConditionVocabulary();
 export const {conditionRules,findingPort,conditionLeadPort,consequentPort}=stockConditionVocabulary;

@@ -1,3 +1,4 @@
+import {stockStateMorphology} from "./condition-state-vocabulary";
 import {finiteGuardCompatibility,explicitGuardExpression,unlessExpression,bareGuardGroups,registeredGuardSurfaces,type ConditionMarkerSurface} from "./condition-guard-vocabulary";
 import { hasRegisteredInstructionActionWording } from "./instruction-locale-providers";
 import { changeProvider } from "./native-callbacks";
@@ -280,8 +281,8 @@ const conditionLexicon = fixedLexicalMedicationConditionLexicon;
 const OPERATOR_MEANINGS = conditionLexicon.operators.map(entry => ({
   operation: entry.operation as "ge" | "le" | "gt" | "lt", pattern: new RegExp(entry.pattern, "iu")
 }));
-const STATE_LEADS = conditionLexicon.stateLeads.map(pattern => new RegExp(pattern, "iu"));
-const REGISTERED_STATE_LEADS = conditionLexicon.registeredStateLeads.map(pattern => new RegExp(pattern, "iu"));
+const STATE_LEADS=stockStateMorphology.stateLeads;
+const REGISTERED_STATE_LEADS=stockStateMorphology.registeredStateLeads;
 const MEASUREMENT_COPULA = new RegExp(conditionLexicon.measurementCopula, "iu");
 const STATE_NOISE = new RegExp(conditionLexicon.stateNoise, "iu");
 const APPROVAL_PREDICATE = new RegExp(conditionLexicon.approvalPredicate, "u");

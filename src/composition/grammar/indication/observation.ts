@@ -5,7 +5,7 @@ import {AdviceArgumentRole} from "../../../types";
 import type {Token} from "../../../parser-state";
 import type {Source} from "../action/terms";
 import {DOSE_COMPARATOR_PREFIXES,DOSE_COMPARATOR_SYMBOLS,OBSERVATION_EPISODE_WORDS} from "../../../hpsg/lexical-classes";
-import {clinicalFindingPort} from "../finding";
+import {predicatedFinding} from "../finding";
 import {magnitude,marker,quantityExtent} from "../quantity/number-ports";
 import {occurrenceCount,type OccurrenceCount} from "../quantity/occurrence-count";
 import {originalDenominator,measuredDuration} from "../temporal/period-port";
@@ -43,7 +43,7 @@ export const observationGrammar:GrammarFamily={lexicalPorts:[episode,comparison,
  deriveBinary({id:"finding.distributed-threshold",left:distributivePeriod,right:count,out:measured,assign:{},selectedInputs:"both",realize:(_f,p,n)=>through(p.value,n.value)}),
  deriveBinary({id:"finding.compared-distribution",left:comparison,right:distributivePeriod,out:frontDistributed,assign:{},selectedInputs:"both",realize:(_f,c,p)=>through(c.value,p.value)}),
  deriveBinary({id:"finding.distribution-selects-count",left:frontDistributed,right:named,out:measured,assign:{},selectedInputs:"both",realize:(_f,c,n)=>through(c.value,n.value.source)}),
- deriveBinary({id:"finding.measured-by-occurrence",left:clinicalFindingPort,right:measured,out:observedFinding,assign:{},selectedInputs:"both",
+ deriveBinary({id:"finding.measured-by-occurrence",left:predicatedFinding,right:measured,out:observedFinding,assign:{},selectedInputs:"both",
   realize:(_f,l,r)=>{const f=l.value,range={start:f.range.start,end:r.value.range.end},text=f.input.slice(range.start,range.end);
    // A code for a bare symptom is not a code for its complete threshold.
    return {origin:f.origin,input:f.input,range,normalized:text,observation:r.value.range,argument:{role:AdviceArgumentRole.Condition,text,span:range}};}}),

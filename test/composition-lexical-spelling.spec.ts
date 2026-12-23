@@ -31,3 +31,12 @@ it("can distinguish a registered word boundary from unrelated punctuation in eit
    expect(check(exact,row,s)).toBe(yes);expect(check(other,row,s)).toBe(!yes);
  }
 });
+
+it("an authored suffix can require its actual preceding whitespace unit but not a coincident token boundary",()=>{
+ const p=literalSpelling({text:["text"],mode:"literal",requirePrecedingGap:{field:["needs"]}});
+ const row={text:"t",needs:true};
+ expect(spellingWork(p).needsPreceding).toBe(true);
+ for(const gap of [" ","\t","\u00a0"])expect(check(p,row,"t",undefined,gap)).toBe(true);
+ for(const gap of ["a","—","",undefined])expect(check(p,row,"t",undefined,gap)).toBe(false);
+ expect(check(p,{...row,needs:false},"t",undefined,"a")).toBe(true);
+});

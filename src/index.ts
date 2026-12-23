@@ -2026,5 +2026,5 @@ function resolvePrimaryLintResult(
 }
 export type {MedicationDateLexicon,MedicationDateRelation,MedicationNamedDatePart} from "./date-interpretation";
 
-export {registerMedicationLanguagePack,type MedicationLanguagePack,type MedicationSourceObservation,type DeclaredMedicationLexicon,type LanguageLexeme,type MedicationRouteForm,type MedicationProhibitionForm,type MedicationIndicationLead,type MedicationClauseTemplate,type ClauseWord} from "./language-pack";
+export {registerMedicationLanguagePack,type MedicationLanguagePack,type MedicationSourceObservation,type DeclaredMedicationLexicon,type LanguageLexeme,type MedicationRouteForm,type MedicationProhibitionForm,type MedicationIndicationLead,type MedicationStateForm,type MedicationClauseTemplate,type ClauseWord} from "./language-pack";
 export * as medicationGrammar from "./language-grammar";

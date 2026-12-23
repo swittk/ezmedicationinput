@@ -17,6 +17,7 @@ import type {RouteCode} from "./types";
 import type {GrammarFamily} from "./composition/family";
 import {surfaceTerms} from "./composition/language-surfaces";
 export {surfaceTerms};
+export {registeredFindingForms,type MedicationStateForm} from "./composition/grammar/finding/finite-state";
 export {registeredScopeForms,type MedicationProhibitionForm,type MedicationIndicationLead} from "./composition/grammar/directive-scope/language-forms";
 export interface MedicationRouteForm {readonly surface:string;readonly route:RouteCode}
 export function registeredRouteForms(locale:string,rows:readonly MedicationRouteForm[]):GrammarFamily{
