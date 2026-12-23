@@ -7188,9 +7188,9 @@ function independentPreludePointProjection(
   const startSameDay = basis === "civil" && !usesOriginClock ? addCalendarDaysAtClock(start, 0, zone, clock) : undefined;
   const startKeptClock = Boolean(startSameDay && start.getTime() <= startSameDay.getTime());
   return origin => {
-    if (startKeptClock) {
+    if (startSameDay) {
       const originSameDay = addCalendarDaysAtClock(origin, 0, zone, clock);
-      if (originSameDay && origin.getTime() > originSameDay.getTime()) return undefined;
+      if (originSameDay && (origin.getTime() <= originSameDay.getTime()) !== startKeptClock) return undefined;
     }
     const moved = basis === "civil" ? addCalendarDaysAtClock(origin, distance, zone, clock)
       : new Date(origin.getTime() + distance);
@@ -11240,8 +11240,13 @@ function calculateTotalUnitsSingle(
     const concrete = measureRangedSchedule(maximalTiming.frequencyMaximum ? concreteSupplyCadence(dosage) : dosage,
       options, countFrom, endDay, baseTime, historyOrigin, timeZone, lifetimeMaximum);
     let selected = concrete;
+    const rangeFiniteCap = dosage.schedule?.recurrence ? repeatOccurrenceCap(dosage.schedule.recurrence) : undefined;
+    const rangeUsedCount = options.priorCount !== undefined
+      ? Math.floor(options.priorCount)
+      : recordedUseInWindow(options.priorDoseTimes, effectiveOrderedAt ?? boundsStart, countFrom)?.count ?? 0;
     const rangeAllowanceExhausted =
-      lifetimeMaximum !== undefined && concrete.quantity >= lifetimeMaximum - 1e-9;
+      (rangeFiniteCap !== undefined && concrete.count + rangeUsedCount >= rangeFiniteCap) ||
+      (lifetimeMaximum !== undefined && concrete.quantity >= lifetimeMaximum - 1e-9);
     if (!rangeAllowanceExhausted && maximalTiming.maximumRecurrence && dosage.schedule?.recurrence) {
       const maximum: CanonicalAdministration = { ...dosage, schedule: {
         ...dosage.schedule, code: undefined,

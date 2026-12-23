@@ -684,7 +684,10 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
         continue;
       }
       if (instructionFrameRelationOwnsTemporalArgument(frame, arg)) retainedFrameTime = true;
-      if (!arg.relation && frame.relation && inheritedFrameTimeRelation(frame) === frame.relation) retainedUnmarkedFrameTime = true;
+    }
+    if (arg.role === AdviceArgumentRole.Time && !arg.clockAlternatives?.length && !missingClockOptions(arg) &&
+        !arg.relation && frame.relation && inheritedFrameTimeRelation(frame) === frame.relation) {
+      retainedUnmarkedFrameTime = true;
     }
     // The graph's plain Site argument cannot express live spatial relations
     // or restrictions. The canonical site phrase owns this primary display;
