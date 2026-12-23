@@ -1212,6 +1212,18 @@ export function administrationOwnsSourceDirections(
     recurrence?.occurrenceDurationRange?.low?.value !== undefined ||
     recurrence?.occurrenceDurationRange?.high?.value !== undefined;
   if (administrationHasAmountFacts(administration, rateHasDuration)) return true;
+  // An undurationed physical rate is still a fully stated rate. Recognize
+  // only the exact, independently covered member wording from its producer.
+  // This suppresses that old preview; it does NOT replay the old quantity
+  // after a clinical edit, authorize a duration, or suppress an unverified
+  // external/opaque patient instruction.
+  const flow=administration.amounts?.length===1?administration.amounts[0]:undefined;
+  if (sourceText!==undefined && sourceText===administration.text &&
+      administration.provenance?.sourceTextAgreed===true && administration.method &&
+      flow?.rate?.value!==undefined && !flow.quantity && !flow.range &&
+      !administration.patientInstruction && !administration.additionalInstructions?.length &&
+      !administration.syntax?.leftovers?.length && !graph?.opaqueSpans?.length) return true;
+
   // The producer owns its default doseless wording, including retained opaque
   // spans. Semantic completeness does not establish an independent text owner.
   // An undurationed rate still requires its authored infusion directions.

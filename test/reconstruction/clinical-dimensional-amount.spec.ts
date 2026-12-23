@@ -95,3 +95,27 @@ it.each([
 it.each(["Take 2 mg/h","Infuse 5 tablets/h","Infuse 2 doses/h","Infuse 2 mg/day","Infuse over 2 hours 1 tablet"])("does not treat a time/dose total or unsupported Method as infusion flow: %s",s=>{
  for(const rows of members(s))expect(rows.flatMap(m=>m.amounts??[]).some(a=>a.rate||a.rateRatio)).toBe(false);
 });
+
+it("renders the certified, entirely covered local rate once, without inventing a dose or duration",()=>{
+ const source="Infuse 5 mg/h IV",p=parseSig(source),fresh=<T,>(v:T):T=>JSON.parse(JSON.stringify(v));
+ for(const w of [p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)])for(const locale of ["en","th"]){
+  const word=formatSig(fresh(w),"long",{locale,realizationMode:"normalized"});
+  expect(word.match(/5 mg\/h/g)).toHaveLength(1);
+  for (const ms of members(word)){const a=ms.find(x=>x.amounts?.length)!;expect(a.amounts?.[0].rate).toMatchObject({value:5,unit:"mg/h"});
+   expect(a.amounts?.[0].quantity).toBeUndefined();expect(a.schedule?.recurrence?.occurrenceDuration).toBeUndefined();
+   expect(a.route?.coding?.[0]?.code).toBe("47625008");expect(a.method?.coding?.[0]?.code).toBe("764794000");}
+ }
+});
+it("uses edited detached R5 and R6 rates, keeping genuinely independent or unverified pump instructions",()=>{
+ const p=parseSig("Infuse 5 mg/h IV"),r5=structuredClone(p.fhir),r6=structuredClone(p.fhirNext);
+ r5[0].doseAndRate![0].rateQuantity!.value=9;
+ r6.step![0].component![0].doseAndRate![0].rateQuantity!.value=9;
+ for(const w of [r5,r6])for(const locale of ["en","th"]){
+  const word=formatSig(w,"long",{locale,realizationMode:"normalized"});
+  expect(word).toContain("9 mg/h");expect(word).not.toContain("5 mg/h");
+ }
+ const note="Use the blue pump only.";r5[0].text=note;r6.renderedInstruction=note;
+ for(const w of [r5,r6])expect(formatSig(w,"long",{locale:"en",realizationMode:"normalized"})).toContain(note);
+ const external=structuredClone(r5);delete external[0].extension;
+ expect(formatSig(external,"long",{locale:"en",realizationMode:"normalized"})).toContain(note);
+});
