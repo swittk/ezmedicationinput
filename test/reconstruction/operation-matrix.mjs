@@ -1,5 +1,7 @@
 // Independent *observed* operation matrix. Unsupported wording is not evidence for a rule.
 // node test/reconstruction/operation-matrix.mjs <checkout>; errors in selected proof edges fail.
+import {readFileSync,readdirSync} from 'node:fs';
+import {join,resolve} from 'node:path';
 import { withObservedPublicKernel } from './kernel-observer.mjs';
 const controls=[
   ['measured','Take 1 tablet at noon.'],['measured-th','กิน 1 เม็ด ตอนเที่ยง','th'],
@@ -18,6 +20,11 @@ const controls=[
   ['laterality','Apply 1 g to the right arm at 08:00.'],['per-eye','Instill 1 drop in each eye twice daily.'],
   ['site-relative','Apply 1 mL to skin where there is rash.'],['prep','Clean wound and pat dry. Apply 1 g daily.'],
   ['scope','Take 1 tablet at 08:00 and (take 2 tablets at noon or take 3 tablets at 20:00).'],
+  ['weighted-divisor','Give 10 mg/kg/24h PO divided into 2 doses.'],
+  ['compact-total','Take 600 mg/day in 3 divided doses.'],
+  ['thai-total','รับประทาน 600 มก. ต่อวัน แบ่งเป็น 3 ครั้ง','th'],
+  ['postposed-period','Give 100 mg at noon. Give 600 mg in 3 divided doses daily.'],
+  ['bare-total-review','Take 600 mg/day'],['exact-ranged-period-opposite','Take 600 mg q6-8h in 3 divided doses.'],
   ['scope-th','กิน 1 เม็ด เวลา 08:00 และ (กิน 2 เม็ด ตอนเที่ยง หรือ กิน 3 เม็ด เวลา 20:00)']
 ];
 const rows=new Map(),runs=[],violations=[];let active;
@@ -33,15 +40,16 @@ function decorate(original,g){
     return {...rule,apply(...daughters){row.attempted++;const value=rule.apply(...daughters);if(value!==undefined)row.produced++;return value;}};
   });
   const compiled=original({...g,phraseRules:counted});
-  return {...compiled,parse(n,seeds){
-    const chart=compiled.parse(n,seeds);active?.parses.push({...chart.metrics});
+  return {...compiled,parse(n,seeds,...actualArguments){
+    const chart=compiled.parse(n,seeds,...actualArguments);active?.parses.push({...chart.metrics});
     const observed=new Set();
     const inspect=root=>{
       if(!root||observed.has(root))return;observed.add(root);
       const p=root.proof;
       if(p.kind==='lexical'){
         if(!ports.has(root.port)||!seeds.some(s=>s.port===root.port&&s.start===root.start&&s.end===root.end&&
-            s.source===p.source&&s.producer===p.producer&&sameCarrier(s.value,root.value)))witnessError(root,'unissued lexical source/port/value/extent');
+            s.source===p.source&&s.producer===p.producer&&(!p.vocabularyMatch||p.vocabularyMatch===(s.vocabularyMatch??s.source))&&
+            sameCarrier(s.selectedResult?s.selectedResult.value:s.value,root.value)))witnessError(root,'unissued lexical source/port/value/extent');
         if(!p.producer)witnessError(root,'actual original producer not stamped');return;
       }
       const r=rules.get(p.rule);
@@ -69,12 +77,22 @@ function decorate(original,g){
       at(port,start,end){const result=chart.at(port,start,end);if(start===0&&end===n){for(const v of result)inspect(v);active.completeReads+=result.length;}return result;}};
   }};
 }
-await withObservedPublicKernel(process.argv[2]??'.',decorate,api=>{
+const checkout=resolve(process.argv[2]??'.'),dir=join(checkout,'docs/composition-migration'),claimed=new Map(),retired=new Map();
+for(const file of readdirSync(dir))if(file.endsWith('.jsonl'))for(const line of readFileSync(join(dir,file),'utf8').split('\n')){if(!line.trim())continue;
+ const e=JSON.parse(line);if(e.inventoryOnly)continue;
+ for(const [field,target] of [['installedOps',claimed],['prototypeOps',retired]])for(const id of e[field]??[]){
+   const records=target.get(id)??[];records.push({sourceClass:e.id,kind:e.relationKind,status:e.status,pending:e.pending});target.set(id,records);
+ }}
+await withObservedPublicKernel(checkout,decorate,api=>{
   for(const [id,text,locale='en'] of controls){
     active={id,parses:[],completeReads:0};runs.push(active);
     try{api.parseSig(text,{locale});}catch(e){active.error=e.message;}
   }
 });
-console.log(JSON.stringify({declared:rows.size,selected:[...rows.values()].filter(r=>r.selected).length,
-  operations:[...rows.values()].map(r=>({...r,caseIds:[...r.caseIds]})),runs,violations},null,2));
-if(violations.length||!runs.some(x=>x.completeReads))process.exitCode=1;
+const missing=[...rows.keys()].filter(id=>!claimed.has(id));
+const stale=[...claimed.keys()].filter(id=>!rows.has(id));
+const inconsistent=[...claimed].filter(([,rr])=>rr.length!==1||rr.some(x=>!['primitive','transport','compound'].includes(x.kind)||x.kind==='compound'&&!x.pending)).map(([id])=>id);
+const taxonomy={missing,stale,inconsistent,claimed:claimed.size,prototypeOnly:[...retired.keys()].filter(id=>!rows.has(id))};
+console.log(JSON.stringify({taxonomy,declared:rows.size,selected:[...rows.values()].filter(r=>r.selected).length,
+  operations:[...rows.values()].map(r=>({...r,classification:claimed.get(r.id)??[],caseIds:[...r.caseIds]})),runs,violations},null,2));
+if(missing.length||stale.length||inconsistent.length||violations.length||!runs.some(x=>x.completeReads))process.exitCode=1;

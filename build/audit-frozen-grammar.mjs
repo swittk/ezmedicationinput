@@ -84,7 +84,14 @@ function staticRow(parent,suffix,n,knowledge){
 // Stable IDs refer to the FROZEN declaration table, not to ordinals in the replacement engine.
 for(const [i,n] of namedVar(sfFor(schemasFile),"CONSTRUCTION_SCHEMAS").initializer.elements.entries()){
   const row=Object.fromEntries(n.properties.map(p=>[p.name.getText(),orig(p.initializer)]));
-  staticRow(schemasFile+"#CONSTRUCTION_SCHEMAS","["+i+"]",n,row);
+  const table=schemasFile+"#CONSTRUCTION_SCHEMAS",id=table+"["+i+"]";
+  staticRow(table,"["+i+"]",n,row);
+  // The former schema has semantic names as well as immutable ordinal paths.
+  // Several mothers share a type; ambiguous aliases intentionally stay unresolved.
+  for(const name of new Set([row.operation&&JSON.parse(row.operation),JSON.parse(row.motherType),
+    [JSON.parse(row.left).join(","),JSON.parse(row.right).join(",")].join("+")].filter(Boolean))){
+    const alias=table+"["+name+"]",refs=byShort.get(alias)??[];refs.push(id);byShort.set(alias,refs);
+  }
 }
 const lexDecl=namedVar(sfFor(oldParser),"LEXICAL_RULES");
 for(const n of lexDecl.initializer.elements)staticRow(oldParser+"#LEXICAL_RULES","["+orig(n).split("(")[0]+"]",n,{provider:orig(n)});
@@ -114,13 +121,24 @@ for(const file of fs.existsSync(ledger)?fs.readdirSync(ledger).filter(n=>n.endsW
     entries.set(e.id,e);
   }
 }
-const map=new Map(),unresolved=[],unknownTargetPaths=[];
+const map=new Map(),inventory=new Map(),unresolved=[],unknownTargetPaths=[],dataOnly=[];
+function exactDataReference(ref){
+  const split=ref.indexOf("#"),file=ref.slice(0,split),ptr=ref.slice(split+1);
+  if(split<0||!file.endsWith(".json")||!files.has(root+file))return false;
+  const json=JSON.parse(files.get(root+file)),[id,...keys]=ptr.split(".");
+  // Strict source row identity, not the presence of a string somewhere in this file.
+  const candidates=(Array.isArray(json)?json:Object.values(json).filter(Array.isArray).flat()).filter(o=>o?.code===id);
+  if(candidates.length!==1||!keys.length)return false;
+  let value=candidates[0];for(const k of keys){if(!value||!Object.hasOwn(value,k))return false;value=value[k];}
+  return true;
+}
 for(const e of entries.values())for(const ref of [...e.target??[],...e.witness??[]]){const file=ref.split("#")[0];if(file.includes("/")&&!fs.existsSync(path.join(dir,file)))unknownTargetPaths.push([e.id,ref]);}
 for(const e of entries.values())for(const v of e.source??[]){
+  const links=e.inventoryOnly?inventory:map;
   const hits=anchors.has(v)?[v]:(byShort.get(v)??[]);
-  if(!hits.length){if(typeAnchors.has(v)){if(!map.has(v))map.set(v,[]);map.get(v).push(e.id);continue;}unresolved.push([e.id,v]);continue;} // a file/whole directory or substring never covers every child
+  if(!hits.length){if(exactDataReference(v)){dataOnly.push({ref:v,sourceClass:e.id,inventoryOnly:!!e.inventoryOnly});continue;}if(typeAnchors.has(v)){if(!links.has(v))links.set(v,[]);links.get(v).push(e.id);continue;}unresolved.push([e.id,v]);continue;} // a file/whole directory or substring never covers every child
   if(hits.length>1){unresolved.push([e.id,v,"ambiguous short anchor"]);continue;}
-  if(!map.has(hits[0]))map.set(hits[0],[]);map.get(hits[0]).push(e.id);
+  if(!links.has(hits[0]))links.set(hits[0],[]);links.get(hits[0]).push(e.id);
 }
 const retired=n=>n.startsWith("src/hpsg/");
 const unchanged=new Set();for(const [p,contents] of files){const rel=p.slice(root.length),current=path.join(dir,rel);if(fs.existsSync(current)&&fs.readFileSync(current,"utf8")===contents)unchanged.add(rel);}
@@ -132,15 +150,23 @@ const classify=a=>a.kind==="registered-source-row"?"registered-knowledge-row":in
   unchanged.has(a.file)&&retainedLexicalFiles.has(a.file)?"unchanged-lexical-provider-source (not proof of active use)":
   a.file.includes("/rules/")||["src/hpsg/constructions.ts","src/hpsg/unification.ts","src/hpsg/utterance.ts","src/hpsg/clause-parser.ts"].includes(a.file)?"composition-orchestrator-or-domain-source":"other-reachable-source";
 const details=queue.filter(id=>retired(anchors.get(id).file)).sort().map(id=>{const a=anchors.get(id);
-  return {id,line:a.line,kind:a.kind,disposition:classify(a),...(a.knowledge?{declaration:a.knowledge}:{}),parentInWalk:seen.get(id),reviewedBy:map.get(id)??[],unresolvedDispatch:[...a.uncertain]};});
+  return {id,line:a.line,kind:a.kind,disposition:classify(a),...(a.knowledge?{declaration:a.knowledge}:{}),parentInWalk:seen.get(id),reviewedBy:map.get(id)??[],inventoryOnly:inventory.get(id)??[],unresolvedDispatch:[...a.uncertain]};});
 const counts={};for(const r of details){const file=r.id.split("#")[0],s=counts[file]??={reachable:0,linked:0};s.reachable++;if(r.reviewedBy.length)s.linked++;}
 const physical={};for(const a of details){const c=physical[a.disposition]??={reachable:0,unlinked:0};c.reachable++;if(!a.reviewedBy.length)c.unlinked++;}
 const unreachable=Array.from(anchors.values()).filter(a=>retired(a.file)&&!seen.has(a.id));
 const typeOnlyReviewed=[...map].filter(([id])=>typeAnchors.has(id)&&!anchors.has(id)).map(([id,classes])=>({id,classes,line:typeAnchors.get(id)}));
-const status={};for(const e of entries.values())status[e.status]=(status[e.status]??0)+1;
+const status={},inventoryRecords=[];
+for(const e of entries.values())if(e.inventoryOnly)inventoryRecords.push(e.id);else status[e.status]=(status[e.status]??0)+1;
+const installedTaxonomy={},prototypeTaxonomy={};
+for(const e of entries.values())for(const [field,table] of [["installedOps",installedTaxonomy],["prototypeOps",prototypeTaxonomy]]){
+  const ids=e[field]??[];
+  if(ids.length&&(e.inventoryOnly||!["transport","primitive","compound"].includes(e.relationKind)||e.relationKind==="compound"&&!e.pending))
+    invalid.push([e.id,field,"operation without reviewed relation or explicit compound disposition"]);
+  for(const id of ids)(table[id]??=[]).push({sourceClass:e.id,kind:e.relationKind,status:e.status});
+}
 const report={reference:SHA,method:"Conservative symbol/registered-method reachability from the frozen public clause + construction pipeline, not dynamic observation and not a semantic completion metric. Includes infrastructure/data; unlinked requires triage, not presumed missing grammar. Dynamic dispatch gaps remain explicit.",
   rootCount:roots.length,unresolvedRoots:seed.filter(v=>!byShort.has(v)),allLocalDeclarations:anchors.size,reachableAcrossSource:queue.length,hpsgReachable:details.length,
   hpsgReachableUnlinked:details.filter(x=>!x.reviewedBy.length).length,reachableHpsgWithUnresolvedDispatch:details.filter(x=>x.unresolvedDispatch.length).length,
-  physical,structuralInfrastructureReasons:Object.fromEntries(infrastructure),unreachedHpsgByStaticWalk:unreachable.map(a=>a.id).sort(),unknownTargetPaths,typeOnlyReviewed,ledgerReportedKnowledgeClasses:status,ledgerClasses:entries.size,invalid,duplicate,unresolvedLedgerAnchors:unresolved,byFile:counts,anchors:details};
+  physical,inventoryRecords,inventoryOnlyLinkedRuntimeAnchors:details.filter(a=>!a.reviewedBy.length&&a.inventoryOnly.length).length,reviewedSemanticRows:entries.size-inventoryRecords.length,installedTaxonomy,prototypeTaxonomy,structuralInfrastructureReasons:Object.fromEntries(infrastructure),unreachedHpsgByStaticWalk:unreachable.map(a=>a.id).sort(),unknownTargetPaths,typeOnlyReviewed,dataOnly,ledgerReportedKnowledgeClasses:status,ledgerClasses:entries.size,invalid,duplicate,unresolvedLedgerAnchors:unresolved,byFile:counts,anchors:details};
 if(out)fs.writeFileSync(out,JSON.stringify(report,null,2));else console.log(JSON.stringify(report,null,2));
 if(invalid.length||duplicate.length||report.unresolvedRoots.length)process.exitCode=1;
