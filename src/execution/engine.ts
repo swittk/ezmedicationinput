@@ -2902,9 +2902,13 @@ function executableQuantityCaps(
     const equivalentDose = perTargetDose * getAdministrationTargetMultiplier(dosage, context);
     const doseCapacity = maximum / equivalentDose;
     const max = asQuantity ? doseCapacity * dose.value
-      : Math.max(0, maximumOperator === "<" ? Math.ceil(doseCapacity - 1e-9) - 1
-        : Math.floor(doseCapacity + 1e-9));
-    if (asQuantity && max <= 0) continue;
+      : maximumOperator === "<" ? Math.ceil(doseCapacity - 1e-9) - 1
+      : Math.floor(doseCapacity + 1e-9);
+    // A stated ceiling below the authored dose is contradictory. Preserve
+    // the clinician's editable schedule rather than turning a suggestion
+    // conflict into a universal zero-dose veto; supply will retain the
+    // unevaluable limit as a maximum instead.
+    if (asQuantity ? max <= 0 : max < 1) continue;
     const cap: ExecutableQuantityCap = { max, period, periodUnit: periodUnit as DurationUnit };
     if (asQuantity && maximumOperator === "<") cap.strict = true;
     caps.push(cap);

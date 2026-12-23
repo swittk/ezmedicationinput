@@ -6867,10 +6867,10 @@ describe("PR #16 0.3.2 clock-qualified meal choice", () => {
 
 describe("AgentBoard #58330 cumulative maximum enforcement", () => {
   it.each([
-    { max: 6, expectedSupply: 0, expectedDueCount: 0 },
-    { max: 20, expectedSupply: 20, expectedDueCount: 2 },
-    { max: 60, expectedSupply: 30, expectedDueCount: 3 }
-  ])("enforces no more than $max mg/48h consistently across canonical, R5, and R6", ({ max, expectedSupply, expectedDueCount }) => {
+    { max: 6, expectedSupply: 30, expectedDueCount: 3, contradictory: true },
+    { max: 20, expectedSupply: 20, expectedDueCount: 2, contradictory: false },
+    { max: 60, expectedSupply: 30, expectedDueCount: 3, contradictory: false }
+  ])("handles no more than $max mg/48h consistently across canonical, R5, and R6", ({ max, expectedSupply, expectedDueCount, contradictory }) => {
     const start = "2027-01-01T00:00:00Z";
     const parsed = parseSig(`Give 30 mg/48h by mouth in 3 divided doses, no more than ${max} mg/48h.`);
     const r6 = parsed.fhir;
@@ -6880,6 +6880,7 @@ describe("AgentBoard #58330 cumulative maximum enforcement", () => {
       const supply = calculateTotalUnits({ dosage: input as any, from: start, durationValue: 48, durationUnit: FhirPeriodUnit.Hour, timeZone: "UTC" });
       expect(supply.totalUnits).toBe(expectedSupply);
       expect(supply.unit).toBe("mg");
+      if (contradictory) expect(supply.explanation).toContain("unevaluable maximum-dose constraint");
       const due = nextDueDoses(input as any, { from: start, start, until: "2027-01-03T00:00:00Z", count: 10, timeZone: "UTC" } as any);
       const inFirst48h = due.filter((iso: string) => Date.parse(iso) < Date.parse("2027-01-03T00:00:00Z"));
       expect(inFirst48h).toHaveLength(expectedDueCount);

@@ -4226,13 +4226,13 @@ describe("daily positions, admitted visits and infusion occupancy", () => {
         { administrations: [prior] }, { administrations: [visit] },
         { start: { anchor: "previous-phase-next-day" }, administrations: [next] }
       ] };
-      const times = delayMinutes === 14 ? [] :
-        [delayMinutes === 15 ? "2027-01-03T08:15:00+00:00" : "2027-01-03T08:30:00+00:00"];
+      const visitTime = delayMinutes === 15 ? "2027-01-03T08:15:00+00:00" : "2027-01-03T08:30:00+00:00";
+      const times = delayMinutes === 14 ? [] : [visitTime, "2027-01-04T12:00:00+00:00"];
       for (const input of forms(course)) {
         expect(nextDueDoses(input, options)).toEqual(times);
         expect(nextDueDosesDetailed(input, options).map(d => d.time)).toEqual(times);
         expect(calculateTotalUnits({ ...options, dosage: input, durationValue: 2,
-          durationUnit: FhirPeriodUnit.Hour }).totalUnits).toBe(times.length * 2);
+          durationUnit: FhirPeriodUnit.Hour }).totalUnits).toBe(delayMinutes === 14 ? 0 : 2);
       }
     }
   });

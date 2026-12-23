@@ -3647,7 +3647,7 @@ function qualifyConditionAspect(
   const authored = condition.text.trim();
   return adapter.renderConditionWorsening?.(text) ||
     (retainSourceWording && authored && conditionBodyHasAspect(authored, "worsens", locale) ? authored : undefined) ||
-    (!adapter.renderConditionWorsening ? getInstructionActionLocaleAdapter("en").renderConditionWorsening?.(text) : undefined);
+    (!adapter.renderConditionWorsening && !authored ? getInstructionActionLocaleAdapter("en").renderConditionWorsening?.(text) : undefined);
 }
 
 export function realizeCodedCondition(condition: CanonicalInstructionCondition, locale: string, words?: CourseLanguage,
@@ -3721,7 +3721,7 @@ export function realizeCodedCondition(condition: CanonicalInstructionCondition, 
   return condition.aspect === "worsens"
     ? adapter.renderConditionWorsening?.(text) ||
       (retainSourceWording && authored && conditionBodyHasAspect(authored, "worsens", locale) ? authored : undefined) ||
-      (!adapter.renderConditionWorsening && text ? getInstructionActionLocaleAdapter("en").renderConditionWorsening?.(text) : undefined)
+      (!adapter.renderConditionWorsening && !authored && text ? getInstructionActionLocaleAdapter("en").renderConditionWorsening?.(text) : undefined)
     : text;
 }
 

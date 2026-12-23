@@ -2609,7 +2609,7 @@ describe("overlapping cycles use one chronological admission stream", () => {
     expect(calculateTotalUnits({ ...options, dosage: course, from: "2026-01-02T09:00:00Z",
       durationValue: 1, durationUnit: Unit.Hour }).totalUnits).toBe(4);
   });
-  it("enforces a periodic cap strictly below the authored dose range", () => {
+  it("does not use a retained inapplicable cap to discard a larger authored plan", () => {
     const member = dose();
     member.amounts = [{ range: { low: { value: 2, unit: "tab" }, high: { value: 3, unit: "tab" } } }];
     member.schedule!.recurrence = { frequency: 1, frequencyMax: 2, period: 1, periodUnit: Unit.Day,
@@ -2618,7 +2618,7 @@ describe("overlapping cycles use one chronological admission stream", () => {
     const course: CanonicalCourse = { kind: "course", cycleInterval: { value: 1, unit: "d" },
       stages: [{ administrations: [member] }] };
     expect(calculateTotalUnits({ ...options, dosage: course, from: "2026-01-01T05:00:00Z",
-      durationValue: 5, durationUnit: Unit.Hour }).totalUnits).toBe(0);
+      durationValue: 5, durationUnit: Unit.Hour }).totalUnits).toBe(6);
   });
   it("detects elapsed-phase overlap first introduced by a later shortened civil cycle", () => {
     const member = dose(); member.schedule!.recurrence = { frequency: 2, period: 1, periodUnit: Unit.Day,
@@ -8479,11 +8479,12 @@ describe("untimed finite capacity with quantity ceilings", () => {
     }
   });
 
-  it("enforces a periodic cap strictly below a conflicting fixed dose", () => {
+  it("retains a conflicting fixed dose and explains its unevaluated maximum", () => {
     for (const dosage of views("Take 2 tablets once as needed for pain, maximum 1 tablet per day")) {
       const before = JSON.stringify(dosage);
       const supply = calculateTotalUnits({ ...query, dosage });
-      expect(supply).toMatchObject({ totalUnits: 0, unit: "tab", quantityKind: "maximum" });
+      expect(supply).toMatchObject({ totalUnits: 2, unit: "tab", quantityKind: "maximum" });
+      expect(supply.explanation).toContain("unevaluable maximum-dose constraint");
       expect(nextDueDoses(dosage, query)).toEqual([]);
       expect(JSON.stringify(dosage)).toBe(before);
     }
