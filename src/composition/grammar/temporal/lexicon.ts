@@ -10,7 +10,7 @@ import { getDayOfWeekMeaning } from "../../../lexer/meaning";
 import { TIMING_ABBREVIATIONS, WORD_FREQUENCIES } from "../../../maps";
 import { compactIntervalParts, mapIntervalUnit } from "../../../timing-period";
 import { resolveActionRelationSurface } from "../../../relation-terminology";
-import { AdviceRelation, type EventTiming } from "../../../types";
+import { AdviceArgumentRole as R,AdviceRelation,type AdviceArgument, type EventTiming } from "../../../types";
 import { TimeSlot,timeSlots,type TimeValue } from "./values";
 import { timeAtomPort,positionMarkerPort,type PositionMarker } from "./productions";
 import { directDoseUnitAfter } from "../../../hpsg/quantity-lexicon";
@@ -24,11 +24,16 @@ export function temporalLexicalReceipts(c:CompositionSourceContext):Receipt[] {
   const words=tokens.map(normalizeTokenLower);
   for(let i=0;i<limit;i++){
     const first=tokens[i],w=words[i],next=words[i+1],follow=words[i+2], pos=first.sourceStart;
-    function emit(end:number,tag:string,schedule:HpsgScheduleFeature,anchor?:string){
+    const arg=(at:number,end:number,data:Omit<AdviceArgument,"span"|"text">):AdviceArgument=>{
+      const span={start:tokens[at].sourceStart,end:tokens[end-1].sourceEnd};
+      return {...data,span,text:c.state.input.slice(span.start,span.end)};
+    };
+    function emit(end:number,tag:string,schedule:HpsgScheduleFeature,anchor?:string,argument?:AdviceArgument){
       if(end>limit)return;
       const last=tokens[end-1],range={start:pos,end:last.sourceEnd},slots=timeSlots(schedule);
       if(!slots)return;
-      const v:TimeValue={schedule:{...schedule,sourceRanges:[range]},slots,range,
+      const value={...schedule,sourceRanges:[range]};
+      const v:TimeValue={schedule:value,slots,range,daughters:argument?[{value,sourceRange:range,argument}]:undefined,
         origins:[tag,first,last],eventHead:anchor};
       out.push(lexeme(timeAtomPort,i,end,v,first,end-i));
     }
@@ -38,7 +43,7 @@ export function temporalLexicalReceipts(c:CompositionSourceContext):Receipt[] {
       (rel===AdviceRelation.On || rel===AdviceRelation.In?TimeSlot.Calendar:0);
     if(accepts)out.push(lexeme(positionMarkerPort,i,i+1,{source:first,range:{start:pos,end:first.sourceEnd},accepts,relation:governed},first));
     const point=parseClockAt(tokens,i,limit);
-    if(point)emit(i+point.tokens.length,"clock",{timeOfDay:[point.value]});
+    if(point)emit(i+point.tokens.length,"clock",{timeOfDay:[point.value]},undefined,arg(i,i+point.tokens.length,{role:R.Time,normalized:point.value}));
     const anchor=eventTimingExpressionAt(tokens,i,undefined,limit);
     if(anchor)emit(i+anchor.length,"event",{when:[anchor.timing]},w);
     const days=getDayOfWeekMeaning(first), weekly=weeklyWeekdayFromSurface(w);
@@ -71,12 +76,15 @@ export function temporalLexicalReceipts(c:CompositionSourceContext):Receipt[] {
       if(u)emit(i+1,"interval",{...buildPeriodScheduleFeature(compact.period,u),periodMax:compact.periodMax});}
     if(rel===AdviceRelation.For || COUNT_MARKER_TOKENS.has(w)) {
       const d=clinicalDurationAt(c,i+1,true);
-      if(d)emit(d.end,"course",{duration:d.value,durationMax:d.maximum,durationUnit:d.unit,durationComparator:d.comparator});
+      if(d)emit(d.end,"course",{duration:d.value,durationMax:d.maximum,durationUnit:d.unit,durationComparator:d.comparator},undefined,
+        rel===AdviceRelation.For ? arg(i+1,d.end,{role:R.Duration,relation:rel,quantity:d.maximum===undefined?
+          {value:d.value,unit:d.unit,comparator:d.comparator}:{range:{low:d.value,high:d.maximum},unit:d.unit}}) : undefined);
       else if(n2&&OCCURRENCE_COUNT_WORDS.has(follow))emit(i+3,"total",{count:n2});
     }
     if(rel===AdviceRelation.After||rel===AdviceRelation.In){
       const delay=clinicalDurationAt(c,i+1);
-      if(delay && !delay.comparator)emit(delay.end,"delay",{relativeAdministrationInterval:{value:delay.value,unit:delay.unit}});
+      if(delay && !delay.comparator)emit(delay.end,"delay",{relativeAdministrationInterval:{value:delay.value,unit:delay.unit}},undefined,
+        arg(i+1,delay.end,{role:R.Duration,relation:rel,quantity:{value:delay.value,unit:delay.unit}}));
     }
     // Colons attached to registered heading words remain a single lexer token.
     const heading=w.endsWith(":")?w.slice(0,-1):w;

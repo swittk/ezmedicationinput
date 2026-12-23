@@ -47,10 +47,11 @@ export function bindTime(m:CompositionMember,t:TimeValue,side:Side):CompositionM
   const {temporal}=valence;
   // A procedure time is explicitly selected by that Action. It never lends
   // this schedule to a neighboring drug, even when the frame text is equal.
-  const constraint={value:t.schedule,sourceRange:t.range,owner,selectedScope:measured?"administration" as const:"procedure" as const};
+  const selectedScope=measured?"administration" as const:"procedure" as const;
+  const constraints=t.daughters?.map(d=>({...d,owner,selectedScope}))??[{value:t.schedule,sourceRange:t.range,owner,selectedScope}];
   return {...m,key:[...keyParts(m.key),...t.origins],sourceRange:{start,end},
     synsem:{...m.synsem,head:{...head,schedule:measured?schedule:{...schedule,attachmentClass:"procedure"}},
-      valence:{...valence,temporal:{...temporal,constraints:[...(temporal?.constraints??[]),constraint]}}}};
+      valence:{...valence,temporal:{...temporal,constraints:[...(temporal?.constraints??[]),...constraints]}}}};
 }
 function bindChoices(m:CompositionMember,c:ExclusiveTimes,side:Side):CompositionProgram|undefined {
   const first=c.markers[0],groupId="time-choice-"+first.sourceRange.start+"-"+first.sourceRange.end, members=[];

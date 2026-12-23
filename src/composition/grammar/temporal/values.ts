@@ -1,5 +1,5 @@
 import type { HpsgScheduleFeature } from "../../../hpsg/signature";
-import type { TextRange } from "../../../types";
+import type { AdviceArgument, TextRange } from "../../../types";
 import type { KeyPart } from "../../kernel";
 
 /** Independent modifier slots; a dose ceiling is neither a dose nor a frequency. */
@@ -8,7 +8,9 @@ export const enum TimeSlot {
   OccurrenceDuration=64, OccurrenceLimit=128, DoseLimit=256, Window=512,
   Relative=1024, Reference=2048, Cycle=4096, Start=8192, End=16384
 }
+export interface TimeDaughter { readonly value:HpsgScheduleFeature; readonly sourceRange:TextRange; readonly argument:AdviceArgument }
 export interface TimeValue {
+  readonly daughters?:readonly TimeDaughter[];
   readonly schedule: HpsgScheduleFeature;
   readonly slots: number;
   readonly range: TextRange;
@@ -50,7 +52,7 @@ export function timeMeet(a: TimeValue,b: TimeValue): TimeValue | undefined {
   if(schedule.boundsStart && schedule.boundsEnd && schedule.boundsStart>schedule.boundsEnd)return;
   schedule.sourceRanges=[...(x.sourceRanges??[a.range]),...(y.sourceRanges??[b.range])];
   return {schedule,slots:a.slots|b.slots,range:{start:Math.min(a.range.start,b.range.start),end:Math.max(a.range.end,b.range.end)},
-    origins:[...a.origins,...b.origins]};
+    daughters:joinDaughters(a,b),origins:[...a.origins,...b.origins]};
 }
 /** Only genuinely list-valued operands may be jointly selected. A range, an
  * event-relative offset and a calendar choice are not lists of point visits. */
@@ -66,10 +68,12 @@ export function timeConjunct(a: TimeValue,b: TimeValue, marker: object): TimeVal
     schedule={...x,when:orderedUnion(x.when,y.when)};
   else return;
   schedule.sourceRanges=[...(x.sourceRanges??[a.range]),...(y.sourceRanges??[b.range])];
-  return {schedule,slots:a.slots,range:{start:a.range.start,end:b.range.end},origins:[...a.origins,marker,...b.origins]};
+  return {schedule,slots:a.slots,range:{start:a.range.start,end:b.range.end},daughters:joinDaughters(a,b),origins:[...a.origins,marker,...b.origins]};
 }
 function orderedUnion<T>(a:T[],b:T[]):T[] {
   const result=a.slice(),known=new Set(a);
   for(const x of b) if(!known.has(x)){result.push(x);known.add(x);}
   return result;
 }
+
+function joinDaughters(a:TimeValue,b:TimeValue){return a.daughters && b.daughters ? [...a.daughters,...b.daughters] : a.daughters??b.daughters;}
