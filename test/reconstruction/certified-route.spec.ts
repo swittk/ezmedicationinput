@@ -44,3 +44,15 @@ it("distinguishes an original explicit Route from a verb's implicit route hint o
   expect(p.map(x=>x.issues)).toEqual([[],[]]);expect(p.map(x=>x.work?.basis)).toEqual(["token-record","immutable-trie"]);
  }
 });
+it("selects the established internal compartment only for its physical drug and genuine source Site, never an exterior or clinic homograph",()=>{
+ const ctrl:Parameters<typeof parseSig>[1]={siteCodeMap:{vein:{coding:{system:"urn:clinic",code:"access"},text:"vein"},"หลอดเลือดดำ":{coding:{system:"urn:clinic",code:"access"},text:"access landmark"}}};
+ for(const [raw,opts,route,site] of [
+  ["Give 2 mL into the vein",undefined,"47625008","181367001"],
+  ["Give 2 mL เข้าหลอดเลือดดำ",undefined,"47625008","181367001"],
+  ["Give 2 mL into the vein",ctrl,undefined,"access"],
+  ["Give 2 mL เข้าหลอดเลือดดำ",ctrl,undefined,"access"],
+  ["Give 2 mL on the vein",undefined,undefined,"181367001"],
+  ["Give 1 tablet into the vein",undefined,undefined,"181367001"],
+  ["Inject 2 mL into the vein",undefined,"47625008","181367001"]
+ ] as const){const a=parseSig(raw,opts).fhir[0];expect(a.route?.coding?.[0].code,raw).toBe(route);expect(a.site?.coding?.[0].code,raw).toBe(site);}
+});

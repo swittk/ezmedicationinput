@@ -24,7 +24,7 @@ const offer=roles.map(wants=>{
    assign:{ocularPermit:medication?fromLeft("ocularPermit"):literal(true),targetCountEligible:medication?fromLeft("targetCountEligible"):literal(false),wants:literal(wants),hint:medication?fromLeft("hint"):literal(null)},
    selectedInputs:"left",realize:(_f,n)=>n.value});
 });
-const internal=deriveUnary({id:"anatomy.internal-compartment",weight:1,input:anatomicalPhrase,out:offered,
+const internal=deriveUnary({id:"anatomy.internal-compartment",input:anatomicalPhrase,out:offered,
   requires:[isOneOf(slot(anatomicalPhrase,"compartment"),...compartmentRoutes)],assign:{ocularPermit:literal(true),targetCountEligible:fromLeft("targetCountEligible"),wants:literal("compartment"),hint:fromLeft("compartment")},selectedInputs:"left",realize:(_f,n)=>n.value});
 const selected=agree(slot(actionSlots,"siteSlot"),slot(offered,"wants"));
 const qualified=isOneOf(slot(offered,"hint"),...SITE_ROUTE_HINTS_ALLOWED_IN_GRAMMAR,...compartmentRoutes);
@@ -40,6 +40,15 @@ function bind(f:{readonly siteSlot:SiteSlot;readonly route:RouteCode|null},a:{va
  * A mere body surface/vehicle, or the object of local care, does not donate a
  * new route. Amount, cadence and target cardinality are not extra daughters. */
 const receive=[
+ // A fluid-licensed positive administration with its actual physical Amount
+ // and a genuinely governed registered internal compartment establishes both
+ // the original Site and its registered Route. A free landmark/skin surface,
+ // caller's homographic non-compartment, tablet, care and negative do not.
+ deriveBinary({id:"anatomy.administer-selected-fluid-into-compartment",left:actionSlots,right:offered,out:actionSlots,weight:1,
+   leftRequires:[unfilled,is(slot(actionSlots,"siteSlot"),"locative"),is(slot(actionSlots,"use"),"medication"),is(slot(actionSlots,"selectedAmount"),true),
+    is(slot(actionSlots,"carrierRuntime"),true),is(slot(actionSlots,"route"),null)],
+   rightRequires:[is(slot(offered,"wants"),"compartment"),isOneOf(slot(offered,"hint"),...compartmentRoutes)],
+   assign:{...assign,route:fromRight("hint")},selectedInputs:"both",realize:bind}),
  deriveBinary({id:"anatomy.select-argument",left:actionSlots,right:offered,out:actionSlots,
    unify:[selected],leftRequires:[unfilled],rightRequires:[is(slot(offered,"hint"),null)],assign,selectedInputs:"both",realize:bind}),
  ...selectOcularCompatible({id:"anatomy.bind-available-route",left:actionSlots,right:offered,out:actionSlots,
