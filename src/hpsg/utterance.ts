@@ -24470,6 +24470,7 @@ export function certifyAuthoredText(
   let sawCandidate = false;
   let independent: Map<number, DirectiveBoundary> | undefined, local: Set<number> | undefined;
   let prohibitions: Map<number, HpsgSign | null> | undefined;
+  const typedWarnings = new Set<number>();
   let previousStart = 0;
   let coordinatedAmount = false, links: Map<number, number> | undefined;
   let commands: Set<number> | undefined, procedure = false, linked = false;
@@ -24519,6 +24520,12 @@ export function certifyAuthoredText(
         if (!independent.has(sign.span.end)) {
           let predicate = false;
           for (const { sign: body } of starts[sign.span.end] ?? []) {
+            // A frame-free row is a competing literal reading, not proof
+            // that an independently selected signed owner never existed.
+            if (body && body.synsem.valence.instructionDirectives?.some(d => d.explicit && !d.dependent &&
+                d.frame.polarity === AdvicePolarity.Negate && d.frame.span.start === body.tokens[0].sourceStart &&
+                body.synsem.valence.instructionActions?.includes(d.frame)) && selectedDirectiveClosure(body).closed)
+              typedWarnings.add(sign.span.end);
             if (body?.synsem.valence.instructionCondition?.predicate) predicate = true;
             // The original registered whole opaque prohibition stays
             // uncoded even if an internal predicate makes generic prose open.
@@ -24527,6 +24534,7 @@ export function certifyAuthoredText(
               (prohibitions ??= new Map()).set(sign.span.end, prior === undefined || prior === body ? body : null);
             }
           }
+          if (typedWarnings.has(sign.span.end)) prohibitions?.delete(sign.span.end);
           const followsProcedure = predicate && !!starts[previousStart]?.some(({ sign }) =>
             sign?.synsem.valence.instructionCondition ||
             sign?.synsem.valence.instructionActions?.some(action => action.predicate.semanticClass === "observe"));
@@ -24575,7 +24583,7 @@ export function certifyAuthoredText(
 
   for (let i = 0; i < context.limit; i++) {
     const token = context.tokens[i], sentence = isSentenceBoundaryChar(token.original, 0);
-    if (!(sentence || hardConditionDelimiter(token)) || crossing[i] > i + 1) continue;
+    if (!(sentence || hardConditionDelimiter(token)) || crossing[i] > i + 1 || typedWarnings.has(i + 1)) continue;
     for (const { sign } of starts[i] ?? []) {
       if (!sign || !separatedAuthoredText(sign)) continue;
       const { end } = sign.span;
