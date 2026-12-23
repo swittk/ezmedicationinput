@@ -1,7 +1,7 @@
 import {expect,it} from "vitest";
 import {parseSig,importCanonicalCourse,formatSig,calculateTotalUnits,toFhirR5Dosages} from "../../src";
 import {families} from "../../src/composition/registry";import {lexicalInputVerifier} from "../../src/composition/kernel";import {checkLexicalWork,compileBoundedGrammar} from "../../src/composition/bounded";
-import {originalReceipts} from "../../src/composition/registered-source";import {literalProcedureObject} from "../../src/composition/grammar/nominal/procedure-object";import {tokenize} from "../../src/parser";import {ParserState} from "../../src/parser-state";
+import {originalReceipts} from "../../src/composition/registered-source";import {unclassifiedWords} from "../../src/composition/grammar/nominal/source";import {tokenize} from "../../src/parser";import {ParserState} from "../../src/parser-state";
 const g={lexicalPorts:families.flatMap(f=>f.lexicalPorts),phraseRules:families.flatMap(f=>f.phraseRules)};
 const query={orderedAt:"2027-01-04",from:"2027-01-04",durationValue:2,durationUnit:"d" as const,timeZone:"UTC",eventClock:{NOON:"12:00"}};
 function wires(s:string,locale?:string){const p=parseSig(s,locale?{locale}:{});return [p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)].map(x=>JSON.parse(JSON.stringify(x)));}
@@ -34,10 +34,10 @@ it("keeps longer original local sequences without converting OR to Then or trans
  const rr=importCanonicalCourse(choice.fhir).stages.flatMap(s=>s.administrations);expect(rr.some(r=>r.syntax?.instructionGraph?.relations?.some(l=>l.kind==="then"))).toBe(false);expect(rr.flatMap(r=>r.amounts??[])).toEqual([]);});
 it("issues only maximal original word runs; negative evidence cannot be transported to a different installed vocabulary",()=>{
  const c=ctx("Rinse the cobalt snifter with water, then take 2 tablets at noon."),facts=originalReceipts(g.lexicalPorts,c);
- expect(facts.filter(f=>f.port===literalProcedureObject).map(f=>c.tokens.slice(f.start,f.end).map(t=>t.original).join(" "))).toEqual(["cobalt snifter"]);
- const missing=originalReceipts(g.lexicalPorts.filter(p=>p.id!=="material.original-substance"),c),wrong=missing.find(f=>f.port===literalProcedureObject)!;
+ expect(facts.filter(f=>f.port===unclassifiedWords).map(f=>c.tokens.slice(f.start,f.end).map(t=>t.original).join(" "))).toEqual(["cobalt snifter"]);
+ const missing=originalReceipts(g.lexicalPorts.filter(p=>p.id!=="material.original-substance"),c),wrong=missing.find(f=>f.port===unclassifiedWords)!;
  expect(()=>lexicalInputVerifier(new Set(g.lexicalPorts),c.limit,c.tokens,c)(wrong)).toThrow(/different registered vocabulary/);
- expect(checkLexicalWork(g).ports.find(p=>p.id===literalProcedureObject.id)?.work).toMatchObject({basis:"uncovered-original-words",perOrdinaryPostingReads:2});});
+ expect(checkLexicalWork(g).ports.find(p=>p.id===unclassifiedWords.id)?.work).toMatchObject({basis:"uncovered-original-words",perOrdinaryPostingReads:2});});
 it("preserves N local Actions and N-1 actual directed edges without accumulating live clinical history",()=>{
  const e=compileBoundedGrammar(g),rows:number[][]=[];
  for(const n of [2,4,8,16,32,64]){const s=Array.from({length:n},(_,i)=>i%2?"discard the water":"rinse the cobalt snifter with water").join(" then "),c=ctx(s),f=originalReceipts(g.lexicalPorts,c);

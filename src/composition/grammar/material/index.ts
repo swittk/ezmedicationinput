@@ -1,4 +1,5 @@
-import {knownProcedureObject,literalProcedureObject,procedureObjectRules} from "../nominal/procedure-object";
+import {unclassifiedWords} from "../nominal/source";
+import {knownProcedureObject,procedureObjectRules} from "../nominal/procedure-object";
 import {nominalDeterminer,determined} from "../nominal/determiner";
 import {boundedPort,declaredLexical,deriveBinary,deriveUnary,fromLeft,fromRight,lexicalVocabulary,lexRead,literal,oneOf,slot,tokenText} from "../../bounded";
 import {isOneOf,is,requiresComplement} from "../../kernel";
@@ -50,7 +51,7 @@ const unfilled=is(slot(actionSlots,"selectedMaterial"),false);
 const both=[unfilled,isOneOf(slot(actionSlots,"material"),"governed","direct-or-governed")];
 export function materialGrammar(o?:ParseOptions):GrammarFamily{
  const base=originalNoun(o),noun=boundedPort<{material:Kind},Nominal>("material.noun-phrase",shape),assignment={...forwardSlots(),material:fromRight("material"),selectedMaterial:literal(true)};
- return {lexicalPorts:[base,governor,literalProcedureObject],phraseRules:[
+ return {lexicalPorts:[base,governor,unclassifiedWords],phraseRules:[
   ...procedureObjectRules,
   deriveUnary({id:"nominal.select-original-object",input:base,out:knownProcedureObject,requires:[is(slot(base,"material"),"object")],assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
   deriveUnary({id:"material.bare-noun",input:base,out:noun,requires:[isOneOf(slot(base,"material"),"dietary","other")],assign:{material:fromLeft("material")},selectedInputs:"left",realize:(_f,n)=>n.value}),

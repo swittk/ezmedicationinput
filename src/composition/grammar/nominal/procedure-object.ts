@@ -1,24 +1,21 @@
-import {boundedPort,deriveUnary,deriveBinary,declaredLexical,literal,slot} from "../../bounded";
-import {uncoveredOriginalWords} from "../../vocabulary";
+import {boundedPort,deriveUnary,deriveBinary,literal,slot} from "../../bounded";
+import {unclassifiedWords} from "./source";
 import {is} from "../../kernel";
-import {LexKind} from "../../../lexer/token-types";
-import type {Token} from "../../../parser-state";
 import {AdviceArgumentRole as R} from "../../../types";
-import type {Source,LocalNominal} from "../action/terms";
+import type {LocalNominal} from "../action/terms";
 import {nominalDeterminer,determined} from "./determiner";
 import {lexicalMeasuredHead,actionSlots} from "../action/certified-ports";
 import {freshActionSlots} from "../action/slot-projection";
 import {initialAction} from "../action/initial";
 import {discharge} from "../action/discharge";
 
-const gaps=uncoveredOriginalWords<Token>(["kind"],LexKind.Word);
-export const literalProcedureObject=boundedPort<{},LocalNominal>("nominal.unclassified-words",{},
- declaredLexical<typeof gaps,{},Source,LocalNominal>(gaps,{}, {realize:({source})=>({source,argument:{role:R.Object,text:source.text,span:source.range}})}, {source:"occurrence"}));
 export const knownProcedureObject=boundedPort<{},LocalNominal>("nominal.original-concrete-object",{});
 const bare=boundedPort<{},LocalNominal>("nominal.procedure-object",{});
 const noun=boundedPort<{},LocalNominal>("nominal.procedure-object-phrase",{});
 export const procedureObjectRules=[
- ...[literalProcedureObject,knownProcedureObject].map(input=>deriveUnary({id:"nominal.object-reading/"+input.id,input,out:bare,assign:{},selectedInputs:"left",realize:(_f,n)=>n.value})),
+ deriveUnary({id:"nominal.object-reading/"+unclassifiedWords.id,input:unclassifiedWords,out:bare,assign:{},selectedInputs:"left",
+  realize:(_f,n)=>({source:n.value,argument:{role:R.Object,text:n.value.text,span:n.value.range}})}),
+ deriveUnary({id:"nominal.object-reading/"+knownProcedureObject.id,input:knownProcedureObject,out:bare,assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
  deriveUnary({id:"nominal.unmarked-object",input:bare,out:noun,assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
  deriveBinary({id:"nominal.determined-object",left:nominalDeterminer,right:bare,out:noun,leftRequires:[is(slot(nominalDeterminer,"general"),true)],assign:{},selectedInputs:"both",realize:(_f,d,n)=>determined(d.value,n.value)}),
  // The written finite care head can select a direct ordinary Object
