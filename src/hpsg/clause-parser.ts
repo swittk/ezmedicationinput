@@ -21588,6 +21588,43 @@ function contextualQuantifiedCalendar(context: HpsgClauseContext, starts: Lexica
  * the measured predecessor and determine the resulting scope. */
 function contextualNominalCalendar(context: HpsgClauseContext, starts: LexicalBoundaries,
   start: number, end: number, verifyBoundary = false): HpsgSign | undefined {
+  // The same registered bare signed Day which closes as a standalone
+  // warning may restrict the one measured prescription on either side.
+  // The original utterance construction, not order or surface wording,
+  // decides whether the complete calendar belongs to that recipient.
+  if (!verifyBoundary && starts[start]?.some(({sign}) =>
+      sign?.type === "instruction-sign" || sign?.type === "method-sign")) {
+    const bareAt = (from: number) => starts[from]?.some(({ sign }) => sign?.type === "instruction-sign" &&
+      sign.synsem.valence.instructionWithholding?.length === 1 &&
+      !sign.synsem.valence.instructionWithholding[0].requiresNegation &&
+      !Object.keys(sign.synsem.valence.instructionWithholding[0].target).length);
+    const fronted = bareAt(start);
+    for (let at = start + 1; at < end; at++) {
+      const marker = sole(starts[at], s => terminalDelimiter(s) || implicitCoordinationDelimiter(s));
+      if (!marker || marker.span.end >= end || !fronted && !bareAt(marker.span.end)) continue;
+      const local = standaloneWithholdingCalendar(context, starts, fronted ? start : marker.span.end,
+        fronted ? at : end, UNIFY_ADJACENT);
+      const scope = local?.synsem.cont.clinicalAdjunct?.conditionTarget, signed = local?.synsem.valence.instructionActions?.[0];
+      if (!local || !signed || !scope?.excludedWeekdays?.length ||
+          !onlyPresentFields(scope, ["excludedWeekdays", "sourceActionRanges"])) continue;
+      const host = witnessedStandingHead(context, starts, fronted ? marker.span.end : start, fronted ? end : at, true);
+      const amount = host?.synsem.head.dose?.actionBinding, medication = amount?.administration ?? amount?.frame;
+      if (!host || !amount || !medication || !host.synsem.head.schedule || host.synsem.valence.prn ||
+          host.synsem.cont.clinicalAdjunct || medication.polarity || medication.modality ||
+          (signed.polarity === AdvicePolarity.Negate
+            ? !selectedLexicalActionDefinition(signed) || selectedLexicalActionDefinition(signed) !== selectedLexicalActionDefinition(medication)
+            : signed.predicate.semanticClass !== "withhold-administration")) continue;
+      const tail = registeredNativeDaughter(fronted ? UTTERANCE_RULE : MARKED_ADJUNCT_RULE, context, marker, fronted ? host : local);
+      const result = tail && registeredNativeDaughter(UTTERANCE_RULE, context, fronted ? local : host, tail);
+      const group = result?.synsem.cont.utterance, row = group?.members[0]?.synsem;
+      if (!result || !group || group.members.length !== 1 || group.pending || group.links.length ||
+          !row || row.head.dose?.actionBinding?.argument !== amount.argument ||
+          !row.valence.instructionActions?.some(a => selectedActionDescendsFrom(a, signed) && a.polarity === signed.polarity) ||
+          !equalStructuredValues(row.cont.clinicalAdjunct?.excludedWeekdays, scope.excludedWeekdays) ||
+          result.consumedTokenIndices.length !== end - start || result.span.start !== start || result.span.end !== end) continue;
+      return result;
+    }
+  }
   const method = sole(starts[start], sign => sign.type === "method-sign");
   const owner = method?.synsem.valence.instructionActions?.[0];
   if (!method || !owner || owner.polarity || owner.modality) return;
