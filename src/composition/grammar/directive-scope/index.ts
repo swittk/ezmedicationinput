@@ -4,11 +4,12 @@ import type { TextRange } from "../../../types";
 import { binary, field, is, recordPort, unary, port, type SemanticKey } from "../../kernel";
 import { keyParts, memberPort, markerPort, type CompositionMember, type ControlMarker } from "../../domain";
 import {conditionRules,conditionLeadPort,findingPort,consequentPort,guardPort,conditionLexicalReceipts} from "./condition";
+import { referenceRules } from "./reference";
 import {clinicalActionPort} from "../action";
 import {negativeTimeRule,independentTarget} from "./target";
 import {directiveReading,signedPort,negativePort,ownedActionRules,negativeLexicalReceipts,type SignedAction} from "./owned-action";
 
-interface Scope {
+export interface Scope {
   readonly condition?:HpsgInstructionConditionDaughter;
   readonly last:SignedAction;
   readonly prior?:Scope;
@@ -89,7 +90,7 @@ const positiveCare=field(clinicalActionPort,"guardable-nondosing-action",a=>
 const executable=field(memberPort,"selected-medication",m=>!!m.synsem.head.dose &&
   m.synsem.head.dose.attachmentClass!=="procedure"&&!m.synsem.cont.utterance);
 export const directiveScopeRules=[
-  ...conditionRules,...ownedActionRules,negativeTimeRule,
+  ...conditionRules,...ownedActionRules,negativeTimeRule,...referenceRules(scopePort,scopeMember),
   unary({id:"directive-scope.signed-target",input:signedPort,out:scopeTarget,apply:s=>s.value}),
   unary({id:"directive-scope.procedural-target",input:clinicalActionPort,out:scopeTarget,requires:[is(positiveCare,true)],
     apply:({value:a})=>directiveReading(a,a.directive,a.frame.span.start)}),

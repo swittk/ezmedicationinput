@@ -1,6 +1,7 @@
 import { preserveSelectedActionOrigin } from "../../../action-origin";
-import { AdviceForce, AdvicePolarity, type AdviceFrame, type TextRange } from "../../../types";
-import { type HpsgDoseFeature, type HpsgInstructionDirective, type HpsgInstructionWithholdingDaughter } from "../../../hpsg/signature";
+import { medicationInstructionActionTypedWithholdingTarget } from "../../../instruction-action-terminology";
+import { AdviceArgumentRole, AdviceForce, AdvicePolarity, type AdviceFrame, type TextRange } from "../../../types";
+import { type HpsgRouteFeature, type HpsgDoseFeature, type HpsgInstructionDirective, type HpsgInstructionWithholdingDaughter } from "../../../hpsg/signature";
 import type { CompositionSourceContext } from "../../source-context";
 import { DIRECTIVES_BY_FIRST, normalizeTokenLower } from "../../../hpsg/lexical-classes";
 import { clinicalActionPort, type ClinicalAction } from "../action";
@@ -9,10 +10,10 @@ import { agree, binary, field, is, present, recordPort, same, unary, lexeme, por
 export interface NegativeOperator { readonly range:TextRange; readonly occurrence:object; readonly next:number; readonly prefixText:string }
 export interface SignedAction {
   readonly directive:HpsgInstructionDirective; readonly frame:AdviceFrame; readonly input?:string; readonly start:number; readonly end:number; readonly amount?:HpsgDoseFeature;
-  readonly target?:HpsgInstructionWithholdingDaughter; readonly operator:object;
+  readonly route?:HpsgRouteFeature; readonly target?:HpsgInstructionWithholdingDaughter; readonly operator:object;
 }
 export const negativePort=port<NegativeOperator>("directive-scope.prohibitive-marker",v=>[v.occurrence,v.range.start,v.range.end]);
-export const signedPort=recordPort<SignedAction>("directive-scope.signed-head",{directive:true,frame:true,input:true,start:true,end:true,amount:true,target:true,operator:true});
+export const signedPort=recordPort<SignedAction>("directive-scope.signed-head",{directive:true,frame:true,input:true,start:true,end:true,amount:true,route:true,target:true,operator:true});
 export function negativeLexicalReceipts(c:CompositionSourceContext) {
   const out:Lexeme<NegativeOperator>[]=[];
   for(let i=0;i<c.limit;i++) {
@@ -58,9 +59,19 @@ function markNegative(m:NegativeOperator,a:ClinicalAction):SignedAction {
 const originalOwner=[same(head,director),same(head,holder),same(head,doseOwner)];
 
 export function directiveReading(a:ClinicalAction,operator:object,start:number):SignedAction {
-  return {directive:a.directive,frame:a.frame,input:a.head?.source.input,target:a.withholding,amount:a.amount,operator,start,end:a.frame.span.end};
+  return {directive:a.directive,frame:a.frame,input:a.head?.source.input,target:a.withholding,route:a.route,amount:a.amount,operator,start,end:a.frame.span.end};
 }
+const namedReference=field(clinicalActionPort,"original-medication-reference",a=>{
+  if(a.withholding || !a.definition.argumentParserConfig?.medicationConditionEffect ||
+      medicationInstructionActionTypedWithholdingTarget(a.definition,a.frame.args)!==true)return;
+  return a.frame.args.find(x=>!x.relation && (x.role===AdviceArgumentRole.Object || x.role===AdviceArgumentRole.Theme) &&
+    x.conceptId==="medication-dose" && x.span);
+});
 export const ownedActionRules=[
+  unary({id:"directive-scope.medication-reference",input:clinicalActionPort,out:signedPort,
+    requires:[...originalOwner,present(namedReference),is(independent,true)],
+    apply:({value:a})=>({...directiveReading(a,a.directive,a.frame.span.start),
+      target:{frame:a.frame,targetComplete:true as const,targetSource:[namedReference.read(a)!.span!],target:{sourceActionRanges:[a.frame.span]}}})}),
   binary({id:"directive-scope.explicit-negative-head",left:negativePort,right:clinicalActionPort,out:signedPort,
     rightRequires:[...originalOwner,is(polarity,undefined),is(independent,true)],
     unify:[agree(nextHead,headStart)],
