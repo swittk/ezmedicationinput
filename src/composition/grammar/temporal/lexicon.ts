@@ -1,6 +1,6 @@
 import { lexeme, type Lexeme } from "../../kernel";
 import type { HpsgClauseContext } from "../../../hpsg/rule-context";
-import { exactCountCardinalValue, maximumCountLeadAt, maximumCountValueIndex, maximumDosePeriodAt } from "../../../hpsg/rule-context";
+import { exactCountCardinalValue, maximumCountLeadAt, maximumCountValueIndex, maximumDosePeriodAt } from "../../../hpsg/occurrence-quantity-lexicon";
 import type { HpsgScheduleFeature } from "../../../hpsg/signature";
 import { CLOCK_LEAD_TOKENS, EVENT_PREPOSITIONS, normalizeTokenLower, parseClockAt, eventTimingExpressionAt, clinicalDurationAt,
   MAXIMUM_COUNT_LEAD_FIRST_TOKENS, OCCURRENCE_COUNT_WORDS, TIMING_ANAPHORA_PHRASES, matchesTimingAnaphora, weeklyWeekdayFromSurface } from "../../../hpsg/lexical-classes";
