@@ -10721,22 +10721,11 @@ function measuredProcedureProgram(context: HpsgClauseContext, starts: LexicalBou
   if (!source || exterior && !source.extended) return;
   const { steps, recipient, separateSites } = source;
   const limit = steps[0].marker.span.start;
-  const amount = sole(starts[method.span.end], s => s.type === "dose-sign" && !!s.synsem.head.dose?.actionBinding);
-  const measured = (amount && witnessedSentenceAmount(context, method, amount, origin, false)) ??
-    (source.extended ? witnessedFiniteAdministrationAmount(context, starts, method, origin, limit) : undefined);
-  if (!measured) return;
-  const first = sole(starts[measured.span.end], s => !!s.synsem.head.schedule?.when?.length);
-  if (!first) return;
-  const linker = first.span.end < limit && starts[first.span.end]?.some(d => d.sign?.type === "event-coordinator-sign");
-  const opening = linker && (first.type === "event-complement-phrase" ? first :
-    sole(starts[first.span.start], s => s.span.end === first.span.end && s.synsem.cont.eventSyntax?.kind === "nominal"));
-  const group = opening && coordinatedTime(context, starts, opening, origin);
+  const head = witnessedStandingHead(context, starts, start, limit, true, true);
+  const measured = head?.synsem.head.dose?.actionBinding;
+  if (!head?.synsem.head.schedule?.when?.length || !measured || measured.preparation ||
+      selectedActionOrigin(measured.administration ?? measured.frame) !== origin) return;
   const join = orderedRightOperands(UNIFY_ADJACENT, context, "port").combine;
-  const original = linker ? group && join(measured, group) : completeLocalSchedule(context, starts, measured, limit);
-  const head = original ?? (source.extended ? completeLocalSchedule(context, starts, measured, limit, true) ??
-    groupedStandingSchedule(context, starts, measured, limit) : undefined);
-  if (!head || head.span.end !== limit || !head.synsem.head.schedule?.when?.length ||
-      !selectedDirectiveClosure(head).closed) return;
   const terms = [head];
   const shared = !separateSites && implicitCoordinationDelimiter(steps[recipient].marker);
   for (let i = 0; i < steps.length; i++) {
@@ -10809,7 +10798,7 @@ function measuredProcedureProgram(context: HpsgClauseContext, starts: LexicalBou
   const program = local.synsem.cont.utterance;
   const firstMember = program?.members[0]?.synsem ?? local.synsem;
   if (program?.pending || separateSites && program?.members.length !== terms.length - recipient ||
-      firstMember.head.dose?.actionBinding?.argument !== measured.synsem.head.dose?.actionBinding?.argument ||
+      firstMember.head.dose?.actionBinding?.argument !== measured.argument ||
       !equalStructuredValues(firstMember.head.schedule, head.synsem.head.schedule)) return;
   let index = 0;
   for (const { synsem } of program?.members ?? [local]) {
@@ -18040,7 +18029,9 @@ function completeLocalSchedule(context: HpsgClauseContext, starts: LexicalBounda
       if (!sign || (sign.type === "event-complement-phrase" ? !sign.synsem.head.schedule?.when?.length :
           sign.type !== "event-nominal-sign" || sign.synsem.cont.eventSyntax?.kind !== "nominal" ||
           sign.synsem.cont.eventSyntax.nominal.kind !== "event")) continue;
-      const joined = conjunctiveTimePrefix(context, starts, sign, context.tokens[end - 1].sourceEnd);
+      const binding = current.synsem.head.dose?.actionBinding;
+      const owner = binding && !binding.preparation ? selectedActionOrigin(binding.administration ?? binding.frame) : undefined;
+      const joined = conjunctiveTimePrefix(context, starts, sign, context.tokens[end - 1].sourceEnd, owner);
       if (!joined || joined.span.end > end) continue;
       if (group && !equalSynsemMeaning(group.synsem, joined.synsem)) return;
       group = joined;
@@ -21181,7 +21172,7 @@ function witnessedStandingHead(context: HpsgClauseContext, starts: LexicalBounda
     }
     return selected;
   }
-  const host = measured && (completeLocalSchedule(context, starts, measured, end, presented) ??
+  const host = measured && (completeLocalSchedule(context, starts, measured, end, presented, undefined, allowGrouped) ??
     (allowGrouped ? groupedStandingSchedule(context, starts, measured, end) ?? completeClockHost(measured) : undefined));
   const amount = host?.synsem.head.dose?.actionBinding;
   if (!host || !amount || amount.preparation || host.synsem.cont.utterance || host.synsem.cont.clinicalAdjunct ||

@@ -18850,7 +18850,8 @@ function join(
   // Their ordered link alone introduces no new timed treatment phase.
   const separateTarget = nextMethod?.procedureHead && rightValue.members.length === 1 &&
     !next.choice && !next.allowance && !prior.choice && !prior.allowance &&
-    connective.kind === "sequence" && !connective.implicit && !connective.condition &&
+    !connective.condition && (connective.kind === "sequence" && !connective.implicit ||
+      connective.kind === "independent" && connective.implicit) &&
     separateProcedureRoutes(prior.synsem, next.synsem);
   if (nextMethod?.procedureHead && rightValue.members.length === 1 &&
       !next.choice && !next.allowance && !separateTarget &&
