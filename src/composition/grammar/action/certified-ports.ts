@@ -60,9 +60,9 @@ export {openHeadLayout};
 export const actionLayout={...openHeadLayout,targetCountEligible:flag,selectedIndication:flag,selectedTime:flag,selectedSite:flag,selectedAmount:flag,explicitRoute:flag,basis:emptyOrBasis};
 export const actionSlots=boundedPort<ActionSlots,ClinicalAction>("action.constituent",actionLayout);
 export const timeAuthority=oneOf("open-action","external-member");
-export interface MeasuredFrontier {readonly qualified:boolean;readonly timeAuthority:"open-action"|"external-member";readonly kind:"measured";readonly before:boolean;readonly after:boolean;readonly owner:object;readonly negative:NegativeLicense}
+export interface MeasuredFrontier {readonly qualified:boolean;readonly timeAuthority:"open-action"|"external-member";readonly kind:"measured";readonly before:boolean;readonly after:boolean;readonly negative:NegativeLicense}
 export const measuredMemberPort=boundedPort<MeasuredFrontier,CompositionMember>("action.measured-member",
-  {kind:measured,qualified:flag,timeAuthority,before:flag,after:flag,owner:ownerOccurrence,negative:negativeLicense});
+  {kind:measured,qualified:flag,timeAuthority,before:flag,after:flag,negative:negativeLicense});
 
 /** Ordinary measured completion and structure-preserving choice lifts must
  * observe the same original dose valence, not their own interpretation. */

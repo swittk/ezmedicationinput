@@ -189,6 +189,8 @@ export interface HpsgClockDaughter {
 export interface HpsgScheduleConstraintDaughter {
   /** A medication occurrence noun binds a dose ceiling, even next to a procedure. */
   occurrenceScope?: "medication" | "generic";
+  /** Actual Amount daughter of an unheaded prescription; not an inferred instruction Action. */
+  nominalOwner?: AdviceArgument;
   sourceRange: TextRange;
   /** The complete authored count nominal can attach to a selected local action. */
   argument?: AdviceArgument;

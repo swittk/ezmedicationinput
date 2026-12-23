@@ -4,7 +4,7 @@ import type {Domain} from "../../shape";
 import {clinicalSourceRegion as region} from "../program/source-region";
 import {punctuationPort} from "../program/terminal";
 import {connectivePort} from "../program/markers";
-import {keyParts,type CompositionMember,type CompositionProgram,type ControlMarker,type SelectedTokenSpan} from "../../domain";
+import {occurrenceSource,keyParts,type CompositionMember,type CompositionProgram,type ControlMarker,type SelectedTokenSpan} from "../../domain";
 import {availableStandingTime} from "./open-action";
 import {actionSlots,completedOrdinaryAmount,measuredMemberPort} from "../action/certified-ports";
 import {publishActionMember} from "../action/member";
@@ -103,7 +103,7 @@ function alternatives(member:CompositionMember,recipient:SelectedTokenSpan,list:
  let split:ControlMarker|undefined,start=list,groupId:string|undefined;
  function append(last:TimeList,end?:TimeList){
    const t=start.next===end?start.head:jointPositions(kind,start,end);
-   const m=realizeOwnedTime(member,t,member.administration!.owner,"administration");
+   const m=realizeOwnedTime(member,t,occurrenceSource(member.administration!),"administration");
    const choice={groupId:groupId!,branchId:"branch-"+(members.length+1),...(member.choice?{nested:member.choice}:{})};
    if(split)links.push({from:members.length-1,to:members.length,kind:"alternative",sourceRange:split.sourceRange});
    // The shared recipient and the selected continuous AND arm are original

@@ -1,3 +1,4 @@
+import {occurrenceRange} from "../../domain";
 import type {GrammarFamily} from "../../family";
 import {boundedPort,deriveUnary,deriveBinary,literal,oneOf,fromRight,slot} from "../../bounded";
 import {is,isOneOf} from "../../kernel";
@@ -46,7 +47,7 @@ function retained(m:CompositionMember|undefined,h:LexicalHead,t:TimeValue,marker
  const v=m.synsem.valence;
  return {...m,key:[m,frame],temporalBoundary:{before:m.temporalBoundary?.before},sourceRange:{start:m.sourceRange.start,end:span.end},synsem:{...m.synsem,cont:marker.kind==="then"?{...m.synsem.cont,
   instructionRelations:[...(m.synsem.cont.instructionRelations??[]),{kind:AdviceRelation.Then,
-    from:{administration:true,sourceRange:m.administration!.owner.span},to:{action:frame,sourceRange:span},sourceRange:marker.sourceRange}]}:m.synsem.cont,valence:{...v,
+    from:{administration:true,sourceRange:occurrenceRange(m.administration!)},to:{action:frame,sourceRange:span},sourceRange:marker.sourceRange}]}:m.synsem.cont,valence:{...v,
   instructionActions:[...(v.instructionActions??[]),frame],instructionDirectives:[...(v.instructionDirectives??[]),directive],
   instructions:[...(v.instructions??[]),instruction]}}};
 }

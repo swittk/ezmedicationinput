@@ -19,7 +19,8 @@ import {agree,is,type Lexeme} from "../../kernel";
 import type {GrammarFamily} from "../../family";
 import type {CompositionSourceContext} from "../../source-context";
 import type {CompositionMember} from "../../domain";
-import {measuredMemberPort,timeAuthority,negativeLicense,ownerOccurrence,flag,type MeasuredFrontier} from "../action/certified";
+import {occurrenceSource} from "../../domain";
+import {measuredMemberPort,timeAuthority,negativeLicense,flag,type MeasuredFrontier} from "../action/certified";
 import type {Source as SourceOf} from "../action/terms";
 import {parseClockToken,MERIDIEM_TOKENS,CLOCK_LEAD_TOKENS,EVENT_PREPOSITIONS} from "../../../hpsg/lexical-classes";
 import {buildPeriodScheduleFeature,EVERY_INTERVAL_TOKENS,FREQUENCY_SIMPLE_WORDS,FREQUENCY_TIMES_WORDS} from "../../../hpsg/timing-lexicon";
@@ -87,7 +88,7 @@ export const periodPort=boundedPort<Period,TimeValue>("time.period-only",{kind:p
 export const certifiedTimePort=boundedPort<TF,TimeValue>("time.standing-expression",{kind:kinds});
 export type TimedFrontier=MeasuredFrontier;
 export const timedMeasuredMemberPort=boundedPort<TimedFrontier,CompositionMember>("time.measured-holder",{
- kind:oneOf("measured"),qualified:flag,timeAuthority,before:flag,after:flag,owner:ownerOccurrence,negative:negativeLicense});
+ kind:oneOf("measured"),qualified:flag,timeAuthority,before:flag,after:flag,negative:negativeLicense});
 function time(source:SourceOf,s:HpsgScheduleFeature,clock?:string):TimeValue{
  const range=source.range,schedule={...s,sourceRanges:[range]};return {lexicalSource:source,range,slots:timeSlots(s),schedule,origins:[source.first,source.last],
   daughters:[{value:schedule,sourceRange:range,argument:{role:Role.Time,normalized:clock,span:range,text:source.text}}]};
@@ -143,9 +144,9 @@ export const certifiedTemporalGrammar:GrammarFamily={
   deriveBinary({id:"time.period-with-frequency",left:periodPort,right:count,out:certifiedTimePort,assign:{kind:literal("cadence")},
    selectedInputs:"both",realize:(_f,t,n)=>frequency(n.value,t.value,false)}),
   deriveBinary({id:"time.positive-holder-postposed",left:measuredMemberPort,right:postposedTime,out:timedMeasuredMemberPort,
-   leftRequires:[is(slot(measuredMemberPort,"after"),true),is(slot(measuredMemberPort,"timeAuthority"),"external-member")],assign:{kind:fromLeft("kind"),qualified:fromLeft("qualified"),timeAuthority:fromLeft("timeAuthority"),before:fromLeft("before"),after:fromLeft("after"),owner:fromLeft("owner"),negative:fromLeft("negative")},
-   selectedInputs:"both",realize:(_f,m,t)=>realizeOwnedTime(m.value,t.value,m.value.administration!.owner,"administration")}),
+   leftRequires:[is(slot(measuredMemberPort,"after"),true),is(slot(measuredMemberPort,"timeAuthority"),"external-member")],assign:{kind:fromLeft("kind"),qualified:fromLeft("qualified"),timeAuthority:fromLeft("timeAuthority"),before:fromLeft("before"),after:fromLeft("after"),negative:fromLeft("negative")},
+   selectedInputs:"both",realize:(_f,m,t)=>realizeOwnedTime(m.value,t.value,occurrenceSource(m.value.administration!),"administration")}),
   deriveBinary({id:"time.positive-holder-fronted",left:preposedTime,right:measuredMemberPort,out:timedMeasuredMemberPort,
-   rightRequires:[is(slot(measuredMemberPort,"before"),true),is(slot(measuredMemberPort,"timeAuthority"),"external-member")],assign:{kind:fromRight("kind"),qualified:fromRight("qualified"),timeAuthority:fromRight("timeAuthority"),before:fromRight("before"),after:fromRight("after"),owner:fromRight("owner"),negative:fromRight("negative")},
-   selectedInputs:"both",realize:(_f,t,m)=>realizeOwnedTime(m.value,t.value,m.value.administration!.owner,"administration")})
+   rightRequires:[is(slot(measuredMemberPort,"before"),true),is(slot(measuredMemberPort,"timeAuthority"),"external-member")],assign:{kind:fromRight("kind"),qualified:fromRight("qualified"),timeAuthority:fromRight("timeAuthority"),before:fromRight("before"),after:fromRight("after"),negative:fromRight("negative")},
+   selectedInputs:"both",realize:(_f,t,m)=>realizeOwnedTime(m.value,t.value,occurrenceSource(m.value.administration!),"administration")})
  ]};

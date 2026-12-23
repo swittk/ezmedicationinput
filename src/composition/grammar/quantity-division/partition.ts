@@ -1,10 +1,10 @@
-import {keyParts,type CompositionMember} from "../../domain";
+import {keyParts,type MeasuredOccurrence,type CompositionMember} from "../../domain";
 import type {HpsgClinicalQuantityFeature as Clinical,HpsgDoseFeature as Dose,HpsgScheduleFeature as Schedule} from "../../../hpsg/signature";
 import {FhirPeriodUnit as Period} from "../../../types";
 import {dimension,type Division,type PeriodDose} from "./numeric-values";
 export interface Partition {readonly m:CompositionMember;readonly d:Division}
 export function partition({m,d}:Partition):CompositionMember|undefined{
-  const a=m.administration!,old=a.quantity,owner=a.owner,head=m.synsem.head;
+  const a=m.administration!,old=a.quantity,head=m.synsem.head;
   // The original selected nominal's period-total reading is not itself an
   // infusion or a per-administration amount. Only its own divisor consumes it.
   const prior=(old as PeriodDose).periodTotal??old.clinicalQuantity;
@@ -20,11 +20,11 @@ export function partition({m,d}:Partition):CompositionMember|undefined{
   const numerator=prior?.numerator??(old.range?{range:old.range,unit:base,dimension:dimension(base)}:
     old.value!==undefined?{value:old.value,unit:base,dimension:dimension(base)}:undefined);
   if(!numerator)return;
-  return apportion(m,d,old,owner,prior,schedule,numerator);
+  return apportion(m,d,old,a,prior,schedule,numerator);
 }
 /** Arithmetic depends only on the selected original noun, admitted divisor and
  * period. The original clinical owner is passed by identity, never rediscovered. */
-export function apportion(m:CompositionMember,d:Division,old:Dose,owner:NonNullable<Dose["actionBinding"]>["frame"],
+export function apportion(m:CompositionMember,d:Division,old:Dose,occurrence:MeasuredOccurrence,
     prior:Clinical|undefined,schedule:Schedule|undefined,numerator:Clinical["numerator"]):CompositionMember {
   const head=m.synsem.head,period=schedule?.period,periodUnit=schedule?.periodUnit,unit=old.unit!,weighted=unit.endsWith("/kg");
   const count=d.count, instruction={text:d.source.text,attachment:"administration" as const,
@@ -36,7 +36,7 @@ export function apportion(m:CompositionMember,d:Division,old:Dose,owner:NonNulla
     const others=old.divisionInstruction?m.synsem.valence.instructions?.filter(i=>i!==old.divisionInstruction):m.synsem.valence.instructions;
     const instructions=exposed?others:[...others??[],instruction];
     return {...m,key:k,selectedAction:selected,sourceRange:newRange,
-      administration:exposed?{owner,quantity:dose}:undefined,temporalBoundary:exposed?m.temporalBoundary:undefined,
+      administration:exposed?{...occurrence,quantity:dose}:undefined,temporalBoundary:exposed?m.temporalBoundary:undefined,
       synsem:{...m.synsem,head:{...head,dose,schedule:time},valence:{...m.synsem.valence,
         instructions}}};
   };
@@ -50,7 +50,7 @@ export function apportion(m:CompositionMember,d:Division,old:Dose,owner:NonNulla
   if(count===undefined) {
     // The source total still belongs to its original Action argument. It is
     // neither a single administration nor a continuous infusion rate.
-    const range={start:old.actionBinding!.argument.span?.start??newRange.start,end:newRange.end};
+    const range={start:old.actionBinding?.argument.span?.start??occurrence.nominal?.span?.start??newRange.start,end:newRange.end};
     const text = d.source.input.slice(range.start,range.end);
     instruction.text=text;
     instruction.evidence[0].spans=[{...range,text}];

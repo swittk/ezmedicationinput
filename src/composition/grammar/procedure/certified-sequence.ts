@@ -27,7 +27,7 @@ function result(l:CompositionProgram,r:CompositionProgram,op:ControlMarker,span:
    {kind:op.kind==="then"?"sequence":"coordination",sourceRange:op.sourceRange},op.key,false);
  const care=i.members[0],med=m.members[0],c=care.synsem,v=med.synsem.valence;
  const fs=c.valence.instructionActions,admin=med.administration?.owner;
- if(!fs?.length||!admin)return appendAtPhase(l,r,{kind:"sequence",sourceRange:op.sourceRange},op.key,false);
+ if(!fs?.length||!admin||!("predicate" in admin))return appendAtPhase(l,r,{kind:"sequence",sourceRange:op.sourceRange},op.key,false);
  const f=fs[careFirst?fs.length-1:0],ad={action:admin,administration:true as const,sourceRange:admin.span},x={action:f,sourceRange:f.span};
  const edge={kind:AdviceRelation.Then,from:careFirst?x:ad,to:careFirst?ad:x,sourceRange:op.sourceRange};
  const left=l.members[0],right=r.members[0],lv=left.synsem.valence,rv=right.synsem.valence;

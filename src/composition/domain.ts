@@ -3,9 +3,13 @@ import { factoredPort, port, type KeyPart, type SemanticKey } from "./kernel";
 import type { HpsgSynsem, HpsgDoseFeature } from "../hpsg/signature";
 import type { HpsgUtteranceLink } from "../hpsg/utterance-model";
 import type { CanonicalChoice } from "../canonical/course";
-import type { AdviceFrame, TextRange } from "../types";
+import type { AdviceArgument, AdviceFrame, TextRange } from "../types";
 /** Half-open positions in the original parse token vector, never character offsets. */
 export interface SelectedTokenSpan {readonly start:number;readonly end:number}
+export type MeasuredOccurrence = {readonly quantity:HpsgDoseFeature}&
+ ({readonly owner:AdviceFrame;readonly nominal?:never}|{readonly owner?:never;readonly nominal:AdviceArgument});
+export function occurrenceSource(a:MeasuredOccurrence):AdviceFrame|AdviceArgument{return a.owner??a.nominal!;}
+export function occurrenceRange(a:MeasuredOccurrence):TextRange{return occurrenceSource(a).span!;}
 export interface CompositionMember {
   /** Exact source daughters in physical order. Their envelope is for display, not ownership. */
   readonly tokenSpans?:readonly SelectedTokenSpan[];
@@ -16,7 +20,7 @@ export interface CompositionMember {
   readonly selectedAction?:ClinicalAction;
   readonly uncoded?:true;
   /** Actual original measured occurrence, never inferred from output shape. */
-  readonly administration?: {readonly owner:AdviceFrame; readonly quantity:HpsgDoseFeature};
+  readonly administration?: MeasuredOccurrence;
   /** The exact local Action that still has temporal valence on each exterior
    * side. Retaining a clinical dose in the interior does not expose that
    * owner through an intervening independent directive. */

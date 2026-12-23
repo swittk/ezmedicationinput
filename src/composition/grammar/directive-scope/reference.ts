@@ -21,7 +21,7 @@ export interface Allocation {readonly owner:M|null; readonly source:Scope}
 const resolved=factoredPort<Allocation,CompositionProgram>(
   "directive-reference.resolved",{owner:true,source:true});
 const edge=field(markerPort,"independent-reference",m=>m.kind==="boundary" && !m.listDelimiter);
-const usable=field(memberPort,"reference.candidate",m=>!!m.administration &&
+const usable=field(memberPort,"reference.candidate",m=>!!m.administration?.owner &&
   m.administration.quantity===m.synsem.head.dose && m.administration.quantity.actionBinding?.frame===m.administration.owner &&
   !m.administration.owner.polarity && !m.administration.owner.modality && !m.choice &&
   !m.administration.quantity.actionBinding.preparation && !m.synsem.valence.instructionWithholding?.length &&
@@ -32,10 +32,10 @@ const neighbor=field(memberPort,"completed-reference-neighbor",m=>usable.read(m)
   !m.administration && !m.synsem.head.dose && !m.synsem.cont.utterance && !m.choice &&
   !!m.synsem.valence.instructionActions?.length && !m.synsem.valence.instructionWithholding?.length);
 const unless=field(guardPort,"medication-exception",g=>g.relation===AdviceRelation.Unless && g.known);
-const rightOwner=field(memberPort,"exterior.medication",m=>!!m.administration && m.temporalBoundary?.after===m.administration.owner);
+const rightOwner=field(memberPort,"exterior.medication",m=>!!m.administration?.owner && m.temporalBoundary?.after===m.administration.owner);
 
 function addCandidate(s:Reference,m:M):Reference {
-  if(s.many||!m.administration)return s;
+  if(s.many||!m.administration?.owner)return s;
   const target=s.scope.singleton!.target!.target,a=m.administration!,amount=target.dose;
   if(amount && (amount.comparator||amount.range||!amount.unit || amount.value===undefined ||
     a.quantity.range || a.quantity.comparator || a.quantity.value!==amount.value || a.quantity.unit!==amount.unit))return s;

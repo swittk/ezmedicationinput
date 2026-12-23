@@ -15,14 +15,14 @@ import type {CompositionMember,CompositionProgram} from "../../domain";
  * selected link geometry only: admission and the next positive-tail
  * obligation are identical whichever way the ordered positions realize. */
 function ordinaryPosition(m:CompositionMember){
- const owner=m.administration?.owner,s=m.synsem.head.schedule;
+ const occ=m.administration,owner=occ?.owner??occ?.nominal,s=m.synsem.head.schedule;
  if(!owner||!s||m.choice||m.synsem.valence.prn||m.synsem.cont.regimenAdjustment||
     timeSlots(s)&~(TimeSlot.Clock|TimeSlot.Anchor|TimeSlot.Cadence)||
     s.activityTiming?.length||s.offset!==undefined||s.offsetMin!==undefined||s.offsetMax!==undefined)return;
  const clocks=s.timeOfDay,events=s.when;
  if(!!clocks?.length===!!events?.length)return;
  const clockProof=new Set<string>(),eventProof=new Set<EventTiming>();
- for(const c of m.synsem.valence.temporal?.constraints??[])if(c.owner===owner&&c.selectedScope==="administration"){
+ for(const c of m.synsem.valence.temporal?.constraints??[])if((c.owner??c.nominalOwner)===owner&&c.selectedScope==="administration"){
   for(const k of c.value.timeOfDay??[])clockProof.add(k);
   for(const k of c.value.when??[])eventProof.add(k);
  }
@@ -48,8 +48,8 @@ export function selectedStep(previous:CompositionProgram,group:CompositionProgra
  if(marker.reference){
   const {anchor,source}=marker.reference,range=source.range,delta={phaseStartReference:anchor,sourceRanges:[range]};
   const members=group.members.map(m=>{
-   const s=m.synsem,temporal=s.valence.temporal,owner=m.administration!.owner;
-   const value={value:delta,sourceRange:range,owner,selectedScope:"administration" as const};
+   const s=m.synsem,temporal=s.valence.temporal,occ=m.administration!;
+   const value={value:delta,sourceRange:range,...(occ.owner?{owner:occ.owner}:{nominalOwner:occ.nominal}),selectedScope:"administration" as const};
    return {...m,key:[m,marker],synsem:{...s,head:{...s.head,schedule:{...s.head.schedule,phaseStartReference:anchor,
     sourceRanges:[...(s.head.schedule?.sourceRanges??[]),range]}},
     valence:{...s.valence,temporal:{...temporal,constraints:[...(temporal?.constraints??[]),value]}}}};

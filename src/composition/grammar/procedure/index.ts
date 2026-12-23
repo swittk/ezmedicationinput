@@ -23,7 +23,7 @@ const listMarker=field(markerPort,"procedure.ordered-link",m=>m.kind==="and" || 
 const grouped=field(care,"procedure.multiple",c=>c.size>1);
 // A selected independent dose must already have its own actual beneficiary.
 // An unrelated preparation Amount cannot silently become this dose.
-const measured=field(memberPort,"procedure.measured",m=>m.administration!==undefined &&
+const measured=field(memberPort,"procedure.measured",m=>m.administration?.owner!==undefined &&
   m.synsem.valence.instructionActions?.length===1 && !m.synsem.cont.scopedAdministrations?.length);
 function connect(a:AdviceFrame,link:ControlMarker,b:AdviceFrame,
     coords:HpsgInstructionCoordination[],rels:HpsgInstructionRelation[]):void{
@@ -51,7 +51,7 @@ function publish(c:Care, external?:{med:CompositionMember;link:ControlMarker;fir
   if(!external)return {temporalBoundary:{before:c.first.frame,after:c.last.frame},sourceRange:{start:left,end:right},key:[c],synsem:{head:{},valence:{instructionActions:frames,
     instructionDirectives:directives,instructions:rows,instructionCoordinations:coords,
     ...(chain.every(step=>selectedQuantityFreeCare(step.last))?{instructionOnlyActions:frames}:{})},cont:{instructionRelations:rels}}};
-  const {med,link,first}=external,s=med.synsem,v=s.valence,owner=med.administration!.owner;
+  const {med,link,first}=external,s=med.synsem,v=s.valence,owner=med.administration!.owner!;
   if(first)connect(owner,link,frames[0],coords,rels);
   else connect(frames[frames.length-1],link,owner,coords,rels);
   // The medication's own binding, site, route, dates and repeat count are

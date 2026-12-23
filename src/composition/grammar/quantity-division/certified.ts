@@ -3,7 +3,7 @@ import {boundedPort,deriveBinary,deriveUnary,slot,literal} from "../../bounded";
 import {is} from "../../kernel";
 import type {GrammarFamily} from "../../family";
 import {divisor,divisorGrammar} from "./cardinality";
-import type {CompositionMember} from "../../domain";
+import {occurrenceSource,type CompositionMember} from "../../domain";
 import {actionSlots,measuredMemberPort,quantifiedNominal} from "../action/certified-ports";
 import {publishActionMember} from "../action/member";
 import {periodPort} from "../temporal/certified";
@@ -19,15 +19,15 @@ interface Distribution{readonly period:TimeValue;readonly divisor:Division}
 const modifier=boundedPort<Empty,Distribution>("quantity.distribution-period",{});
 const done=boundedPort<Empty,CompositionMember>("quantity.allocated-member",{});
 function finish(m:CompositionMember,d:Division,t?:TimeValue){
-  const {owner,quantity:old}=m.administration!, prior=(old as PeriodDose).periodTotal;
+  const a=m.administration!,old=a.quantity, prior=(old as PeriodDose).periodTotal;
   const weighted=old.unit!.endsWith("/kg"),unit=weighted?old.unit!.slice(0,-3):old.unit!;
   const n=prior?.numerator??(old.range?{range:old.range,unit,dimension:dimension(unit)}:{value:old.value!,unit,dimension:dimension(unit)});
   if(t){
-    const timed=realizeOwnedTime(m,t,owner,"administration");
-    return apportion(timed,d,old,owner,prior,timed.synsem.head.schedule,n);
+    const timed=realizeOwnedTime(m,t,occurrenceSource(a),"administration");
+    return apportion(timed,d,old,a,prior,timed.synsem.head.schedule,n);
   }
   const den=prior!.denominators.find(x=>x.dimension==="time")!;
-  return apportion(m,d,old,owner,prior,{period:den.value,periodUnit:den.unit as FhirPeriodUnit},n);
+  return apportion(m,d,old,a,prior,{period:den.value,periodUnit:den.unit as FhirPeriodUnit},n);
 }
 export const certifiedDivisionGrammar:GrammarFamily={
  lexicalPorts:[...divisorGrammar.lexicalPorts,...periodTotalGrammar.lexicalPorts],

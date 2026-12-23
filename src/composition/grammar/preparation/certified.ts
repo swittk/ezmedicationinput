@@ -28,5 +28,5 @@ export const certifiedProductGrammar:GrammarFamily={lexicalPorts:[],phraseRules:
    requires:[is(slot(actionSlots,"productSlot"),"receive"),is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"selectedTime"),false)],
    assign:{owner:fromLeft("owner"),negative:fromLeft("negative"),qualified:fromLeft("selectedIndication")},selectedInputs:"left",realize:(_f,x)=>x.value}),
  deriveBinary({id:"product.fill-open-recipient",left:linked,right:recipient,out:measuredMemberPort,
-  assign:{kind:literal("measured"),qualified:fromRight("qualified"),timeAuthority:literal("external-member"),before:literal(false),after:literal(true),owner:fromRight("owner"),negative:fromRight("negative")},
+  assign:{kind:literal("measured"),qualified:fromRight("qualified"),timeAuthority:literal("external-member"),before:literal(false),after:literal(true),negative:fromRight("negative")},
   selectedInputs:"both",realize:(_f,p,b)=>realizeProductRecipient(p.value,b.value)})]};
