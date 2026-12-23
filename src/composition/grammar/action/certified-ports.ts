@@ -56,10 +56,10 @@ export function routePhrasePort(map?:import("../../../types").ParseOptions["rout
 }
 export const routePhrase=routePhrasePort();
 export const routeTerm=boundedPort<{route:RouteCode},{source:Source;route:HpsgRouteFeature}>("action.route-term",{route:registeredRoute});
-export interface ActionSlots extends Omit<HeadFacet,"adjustment"|"courseOperator"|"procedureObject"> {readonly namedMedication:boolean;readonly selectedMaterial:boolean;readonly targetCountEligible:boolean;readonly selectedIndication:boolean;readonly selectedTime:boolean;readonly selectedSite:boolean;readonly selectedAmount:boolean;readonly explicitRoute:boolean;readonly basis:"none"|QuantityBasis}
+export interface ActionSlots extends Omit<HeadFacet,"adjustment"|"courseOperator"|"procedureObject"> {readonly selectedActivity:boolean;readonly namedMedication:boolean;readonly selectedMaterial:boolean;readonly targetCountEligible:boolean;readonly selectedIndication:boolean;readonly selectedTime:boolean;readonly selectedSite:boolean;readonly selectedAmount:boolean;readonly explicitRoute:boolean;readonly basis:"none"|QuantityBasis}
 const {procedureObject:_objectHeadOnly,adjustment:_headOnly,courseOperator:_courseOnly,...openHeadLayout}=headLayout;
 export {openHeadLayout};
-export const actionLayout={...openHeadLayout,namedMedication:flag,selectedMaterial:flag,targetCountEligible:flag,selectedIndication:flag,selectedTime:flag,selectedSite:flag,selectedAmount:flag,explicitRoute:flag,basis:emptyOrBasis};
+export const actionLayout={...openHeadLayout,selectedActivity:flag,namedMedication:flag,selectedMaterial:flag,targetCountEligible:flag,selectedIndication:flag,selectedTime:flag,selectedSite:flag,selectedAmount:flag,explicitRoute:flag,basis:emptyOrBasis};
 export const actionSlots=boundedPort<ActionSlots,ClinicalAction>("action.constituent",actionLayout);
 export const timeAuthority=oneOf("open-action","external-member");
 export interface MeasuredFrontier {readonly qualified:boolean;readonly timeAuthority:"open-action"|"external-member";readonly kind:"measured";readonly before:boolean;readonly after:boolean;readonly negative:NegativeLicense}

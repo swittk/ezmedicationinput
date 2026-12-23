@@ -1,0 +1,25 @@
+import {expect,it} from "vitest";
+import {calculateTotalUnits,formatSig,importCanonicalCourse,parseSig,toFhirR5Dosages} from "../../src";
+const q={orderedAt:"2027-01-04",from:"2027-01-04",durationValue:2,durationUnit:"d" as const,timeZone:"UTC"};
+function wires(s:string,locale?:string){const p=parseSig(s,{locale});return [p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)].map(x=>structuredClone(x));}
+function views(s:string){const raw=wires(s),labels=new Map<string,string>();for(const w of raw)for(const locale of ["en","th"])labels.set(formatSig(w,"long",{locale,realizationMode:"normalized"}),locale);
+ return [...raw,...Array.from(labels,([s,l])=>wires(s,l)).flat()];}
+it.each([["Take 1 tablet every 8 hours before surgery.","before","surgery",6],["Take 1 tablet after rehearsal every 8 hours.","after","rehearsal",6],
+ ["Take 1 tablet during rehearsal at noon.","during","rehearsal",2]] as const)("keeps the authored activity on its own measured action, not an invented offset or treatment time: %s",(s,rel,text,n)=>{
+ for(const w of views(s)){const rows=importCanonicalCourse(w).stages.flatMap(x=>x.administrations);
+  const med=rows.find(x=>x.amounts?.some(a=>a.quantity?.value===1))!;
+  const f=med.syntax?.instructionGraph?.actions.find(f=>f.predicate.lemma==="take");expect(f?.args).toContainEqual(expect.objectContaining({role:"activity",text,relation:rel}));
+  expect(calculateTotalUnits({...q,dosage:w}).totalUnits).toBe(n);}
+});
+it.each(["Wash hands with water at noon before rehearsal.","Wash hands before rehearsal with water at noon."])("keeps Site/Material/Time/Activity on affirmative nonmedication care in either modifier order: %s",s=>{
+ for(const w of views(s)){const rows=importCanonicalCourse(w).stages.flatMap(x=>x.administrations),f=rows.flatMap(x=>x.syntax?.instructionGraph?.actions??[]).find(x=>x.predicate.lemma==="wash")!;
+  expect(f.args).toEqual(expect.arrayContaining([expect.objectContaining({role:"time",normalized:"NOON"}),expect.objectContaining({role:"substance",conceptId:"water",relation:"with"}),expect.objectContaining({role:"site"}),expect.objectContaining({role:"activity",relation:"before",text:"rehearsal"})]));expect(calculateTotalUnits({...q,dosage:w}).totalUnits).toBe(0);}
+});
+it("does not make a medication or schedule out of the Activity, transfer it past another Action, or borrow its sibling's positive dose",()=>{
+ const s="Do not take 1 tablet before surgery. Take 2 tablets at noon.";
+ for(const w of views(s)){const rows=importCanonicalCourse(w).stages.flatMap(x=>x.administrations),f=rows.flatMap(x=>x.syntax?.instructionGraph?.actions??[]).find(x=>x.polarity==="negate")!;
+  expect(f.args).toContainEqual(expect.objectContaining({role:"activity",relation:"before",text:"surgery"}));expect(rows.flatMap(r=>r.amounts?.map(x=>x.quantity?.value)??[])).toEqual([2]);expect(calculateTotalUnits({...q,dosage:w}).totalUnits).toBe(4);}
+ for(const text of ["Take 1 tablet before breakfast.","Take 1 tablet after 6 hours.","1 tablet before surgery."]){
+  const acts=importCanonicalCourse(wires(text)[0]).stages.flatMap(x=>x.administrations).flatMap(a=>a.syntax?.instructionGraph?.actions??[]);
+  expect(acts.flatMap(a=>a.args).some(x=>x.role==="activity")).toBe(false);}
+});
