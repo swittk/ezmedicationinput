@@ -34,10 +34,11 @@ it("certifies data-only token and original endpoint lookup with one shared sourc
  expect(g.parse(128,fs,[a],ts,ctx).best(a)?.value).toBe(ts[127].entry);
 });
 
-it("qualifies the installed hard stops and comma, not every current clinical numerical reader",async()=>{
+it("requires matching and active projection to be work-certified in every real installed family",async()=>{
  const {punctuationSources}=await import("../src/composition/grammar/program/terminal");
  expect(requireLexicalWork({lexicalPorts:punctuationSources}).ports.map(p=>p.work?.basis)).toEqual(["immutable-trie","immutable-trie"]);
- const {measuredActionGrammar}=await import("../src/composition/grammar/action/certified");expect(()=>requireLexicalWork(measuredActionGrammar)).toThrow(/functional output cardinality/);
+ const {families}=await import("../src/composition/registry");
+ for(const family of families)expect(requireLexicalWork(family).supported).toBe(true);
 });
 
 it("qualifies a registered spelling only on actual original bytes and adjacent gap, not reconstituted token text",async()=>{

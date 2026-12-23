@@ -3,12 +3,13 @@ import {join} from "node:path";
 import {it,expect} from "vitest";
 import {parseSig,importCanonicalCourse,toFhirR5Dosages} from "../../src/index";
 import {boundedPort,checkBoundedGrammar} from "../../src/composition/bounded";
+import {hardBoundaryPort} from "../../src/composition/grammar/program/terminal";
 import {unary} from "../../src/composition/kernel";
 import {families,install} from "../../src/composition/registry";
 
 it("refuses an uncertified extra rule at the same entry used to install the live grammar",()=>{
-  const port=boundedPort<{},number>("test.raw",{}, {lexical:"unit"}),out=boundedPort<{},number>("test.tainted",{});
-  expect(()=>install([...families,{lexicalPorts:[port],lexicalReceipts:()=>[],phraseRules:[
+  const port=hardBoundaryPort,out=boundedPort<{},number>("test.tainted",{});
+  expect(()=>install([...families,{lexicalPorts:[],phraseRules:[
     unary({id:"test.undeclared-admission",input:port,out,apply:()=>({}),realize:()=>1})
   ]}])).toThrow(/Uncertified composition registry/);
   const rules=families.reduce((r,f)=>r.concat(f.phraseRules),[] as Array<(typeof families)[number]["phraseRules"][number]>);
