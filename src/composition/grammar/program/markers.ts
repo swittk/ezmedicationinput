@@ -35,7 +35,7 @@ export const connectiveGrammar:GrammarFamily={
   deriveUnary({id:"connective.bare",input:original,out:connectivePort,assign:{kind:fromLeft("kind")},selectedInputs:"left",realize:(_f,c)=>c.value}),
   deriveBinary({id:"connective.punctuated",left:punctuationPort,right:original,out:connectivePort,
    leftRequires:[isOneOf(slot(punctuationPort,"kind"),"semicolon","comma")],assign:{kind:fromRight("kind")},
-   selectedInputs:"right",realize:(_f,_p,c)=>c.value}),
+   selectedInputs:"both",realize:(_f,p,c)=>({...c.value,sourceRange:{start:p.value.sourceStart,end:c.value.sourceRange.end},key:[p.value,c.value]})}),
   // A real sentence stop can introduce an overt successor, not turn a bare
   // conjunction or disjunction after punctuation into a durable phase.
   deriveBinary({id:"connective.sentence-initial-successor",left:punctuationPort,right:original,out:connectivePort,

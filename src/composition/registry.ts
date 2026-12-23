@@ -1,5 +1,6 @@
 import {uncodedSentenceGrammar} from "./grammar/program/opaque";
 import {measurementGrammar} from "./grammar/quantity/measurement";
+import {finiteCareSequence} from "./grammar/procedure/certified-sequence";
 import {magnitudeGrammar} from "./grammar/quantity/magnitude";
 import {dimensionalGrammar} from "./grammar/dimensional/certified";
 import {certifiedAnatomyGrammar} from "./grammar/anatomy/certified";
@@ -28,7 +29,7 @@ export type {GrammarFamily} from "./family";
 
 // One installed grammar. A family without a proven composition contract
 // remains uninstalled; it is never tried as a fallback on unsupported input.
-export const families: readonly GrammarFamily[] = [magnitudeGrammar,measurementGrammar,measuredActionGrammar,certifiedAnatomyGrammar,dimensionalGrammar,certifiedTemporalGrammar,certifiedTimeLists,unitGrammar,certifiedMealVectorGrammar,certifiedDivisionGrammar,certifiedDirectiveGrammar,indicationGrammar,connectiveGrammar,certifiedProductGrammar,certifiedCoordinationGrammar,uncodedSentenceGrammar,completionGrammar];
+export const families: readonly GrammarFamily[] = [magnitudeGrammar,measurementGrammar,measuredActionGrammar,certifiedAnatomyGrammar,dimensionalGrammar,certifiedTemporalGrammar,certifiedTimeLists,unitGrammar,certifiedMealVectorGrammar,certifiedDivisionGrammar,certifiedDirectiveGrammar,indicationGrammar,connectiveGrammar,finiteCareSequence,certifiedProductGrammar,certifiedCoordinationGrammar,uncodedSentenceGrammar,completionGrammar];
 function compileInstallation(families: readonly GrammarFamily[], roots?:Grammar["lexicalPorts"]) {
   const lexicalPorts: Array<Grammar["lexicalPorts"][number]> = [];
   const phraseRules: Array<Grammar["phraseRules"][number]> = [];
