@@ -13,9 +13,10 @@ it("keeps two actual measured owners under shared AND and OR without licensing a
  for(const text of ["Choose one: Take 1 tablet and take 2 tablets","Wash hands or take 2 tablets","Take 1 tablet or wash hands"])
   expect(c(text).best(completedUtterance)).toBeUndefined();
 });
-it("keeps nested right-hand parentheses from flattening into a different positive composition",()=>{
+it("preserves nested right-hand parentheses as one true exclusive operand",()=>{
  const p=c("Take 1 tablet or (take 2 tablets and take 3 tablets)").best(completedUtterance)?.value;
- expect(p).toBeUndefined(); // no certified nested term yet; do not silently flatten it
+ expect(p?.members.map(m=>m.administration!.quantity.value)).toEqual([1,2,3]);
+ expect(p!.members[1].choice).toEqual(p!.members[2].choice);expect(p!.members[0].choice).not.toEqual(p!.members[1].choice);
 });
 it("does not reopen a flat growing group at every interior position",()=>{
  const seen=[];for(const n of [2,4,8,16,32]){const text=Array.from({length:n},(_,i)=>"take "+(i+1)+" tablets at noon").join(" and ");
@@ -42,4 +43,30 @@ it("applies the same local group after a true hard boundary and does not consume
  const p=c("Take 3 tablets at 18:00; take 1 tablet at noon or take 2 tablets at 08:00").best(completedUtterance)!.value;
  expect(p.members.map(m=>m.administration!.quantity.value)).toEqual([3,1,2]);
  expect(p.members[0].choice).toBeUndefined();expect(p.members[1].choice!.groupId).toBe(p.members[2].choice!.groupId);
+});
+
+it("preserves two recipients sharing one chosen branch through own comma/semicolon labels and the alternate opposite reading",()=>{
+ const src="Take 1 tablet at noon or (take 2 tablets at 08:00 and take 3 tablets at bedtime)";
+ const settings={from:"2027-01-04T00:00:00Z",orderedAt:"2027-01-04T00:00:00Z",timeZone:"UTC",durationValue:2,durationUnit:"d" as const,limit:2};
+ const check=(p:ReturnType<typeof parseSig>)=>{
+   const members=p.meta.canonical.course!.stages[0].administrations;
+   expect(members.map(m=>m.amounts[0].quantity?.value)).toEqual([1,2,3]);
+   expect(members[1].choice).toEqual(members[2].choice);expect(members[1].choice).not.toEqual(members[0].choice);
+   for(const w of [p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)])for(const i of [0,1]){
+    const a=members[i].choice!,args={...settings,alternativeChoices:{[a.groupId]:a.branchId}};
+    expect(calculateTotalUnits({...args,dosage:w}).totalUnits).toBe(i===0?2:10);
+    const due=nextDueDoses(w,args);expect(due.length).toBe(2);
+   }
+ };
+ const p=parseSig(src);check(p);
+ for(const w of [p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)])for(const locale of ["en","th"] as const){
+   const label=formatSig(w,"long",{locale,realizationMode:"normalized"});check(parseSig(label,{locale}));
+ }
+ const opposite=c("(take 1 tablet at noon or take 2 tablets at 08:00) and take 3 tablets at bedtime").best(completedUtterance)!.value;
+ expect(opposite.members[1].choice).not.toEqual(opposite.members[0].choice);expect(opposite.members[2].choice).toBeUndefined();
+});
+it("does not copy each nested ancestor into a new active candidate",()=>{
+ const counts=[];for(const n of [2,4,8,16,32]){let text="take "+n+" tablets at noon";for(let i=n-1;i>=1;i--)text="take "+i+" tablets at noon "+(i%2?"or":"and")+" ("+text+")";
+  const g=c(text);expect(g.best(completedUtterance)?.value.members.length).toBe(n);counts.push(g.metrics.binaryAttempts);
+ }for(let i=1;i<counts.length;i++)expect(counts[i]).toBeLessThan(counts[i-1]*2.7);
 });

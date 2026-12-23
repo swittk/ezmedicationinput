@@ -1,7 +1,7 @@
 import type { CompositionMember, CompositionProgram, ControlMarker } from "../../domain";
 import type { CanonicalChoice } from "../../../canonical/course";
 import type { HpsgUtteranceLink } from "../../../hpsg/utterance-model";
-export type Expr = CompositionProgram | {readonly left:Expr;readonly marker:ControlMarker;readonly right:CompositionProgram};
+export type Expr = CompositionProgram | {readonly sealed:Expr} | {readonly left:Expr;readonly marker:ControlMarker;readonly right:Expr};
 export interface Local { readonly expr:Expr }
 interface Path {readonly groupId:string;readonly branchId:string;readonly outer?:Path}
 function withChoice(old:CanonicalChoice|undefined,path:Path):CanonicalChoice {
@@ -17,6 +17,7 @@ export function materialize({expr}:Local):CompositionProgram {
     const job=stack.pop()!;
     if("edge" in job){const e=job.edge;links.push({from:members.length-1,to:members.length,kind:e.kind==="or"?"alternative":e.kind==="and"?"coordination":"independent",sourceRange:e.sourceRange,...(e.kind==="boundary"?{implicit:true}:{})});continue;}
     const {expr:node,path}=job;
+    if("sealed" in node){stack.push({expr:node.sealed,path});continue;}
     if(!("left" in node)) {
       const offset=members.length;
       for(const m of node.members)members.push(path?{...m,choice:withChoice(m.choice,path)}:m);
