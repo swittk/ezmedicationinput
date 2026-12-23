@@ -433,8 +433,9 @@ export const DOSE_PARTITIVE_CONNECTORS = setOf(source.dosePartitiveConnectors);
 export const DOSE_UNIT_CONNECTORS = setOf(source.doseUnitConnectors);
 
 /** Canonical introducer of the actual Amount, never a medication Object. */
+export const PER_DOSE_MARKER="per-dose";
 export function isPerDoseMarker(lower: string): boolean {
-  return lower === "per-dose";
+  return lower === PER_DOSE_MARKER;
 }
 
 /** The quantity nominal construction and selected argument discharge use the

@@ -4,7 +4,8 @@ import type {CompositionSourceContext} from "../../source-context";
 import type {LocalNominal} from "./terms";
 import type {Token} from "../../../parser-state";
 import {sourceOccurrence} from "../../original-source";
-import {functionalSource} from "../../vocabulary";
+import {PER_DOSE_MARKER} from "../../../hpsg/lexical-classes";
+import {functionalSource,lexicalVocabulary,tokenText} from "../../vocabulary";
 
 // A provider invocation observes one original vector, options and extent.
 const scans=new WeakMap<CompositionSourceContext,QuantityLexicalContext>();
@@ -38,3 +39,5 @@ export function quantityNominalsAt(ctx:CompositionSourceContext,i:number,emit:(i
     const m=table.at(ctx.tokens,i,ctx);if(m)emit(i,m.end,m.row);
   }
 }
+
+export const perDoseVocabulary=lexicalVocabulary<string,Token>([PER_DOSE_MARKER],row=>[row],tokenText<Token>("canonical","lower"));

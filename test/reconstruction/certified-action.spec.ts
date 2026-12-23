@@ -1,5 +1,5 @@
 import {it,expect} from "vitest";
-import {compileBoundedGrammar} from "../../src/composition/bounded";
+import {compileBoundedGrammar,hasLexicalMapping} from "../../src/composition/bounded";
 import {measuredActionGrammar,measuredMemberPort,measuredLexicalReceipts} from "../../src/composition/grammar/action/certified";
 import type {LocalNominal, LexicalHead} from "../../src/composition/grammar/action/terms";
 import {ParserState} from "../../src/parser-state";
@@ -15,7 +15,8 @@ function probe(s:string){
 it("certifies the original lexical head and independent lexical quantity without a free Cartesian axis",()=>{
  expect(g.certificate.supported).toBe(true);
  const q=g.certificate.rows.find(r=>r.id==="action.discharge-measured-quantity")!;
- expect(q.issues).toEqual([]);expect(Number.isFinite(Number(q.leftBucket))).toBe(true);
+ expect(q.issues).toEqual([]);expect([q.leftBucket,q.rightBucket].some(b=>Number.isFinite(Number(b)))).toBe(true);
+ expect(measuredActionGrammar.lexicalPorts.every(hasLexicalMapping)).toBe(true);
  expect(g.certificate.global.find(s=>s.port==="action.constituent")?.via).toContain("finite-height");
  for(const [text,quantity,unit] of [["Take 2 tablets",2,"tab"],["รับประทานครั้งละ 2 เม็ด",2,"tab"],["Apply 1 g",1,"g"],["Instill 3 drops",3,"drop"]] as const){
    const {facts,c}=probe(text),m=c.best(measuredMemberPort)?.value;

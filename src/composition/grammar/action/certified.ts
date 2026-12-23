@@ -1,23 +1,22 @@
 import {publishMeasuredMember} from "../program/completion";
 import {deriveBinary,deriveUnary,slot,literal,fromLeft,fromRight} from "../../bounded";
-import {originalFact,originalReading,originalMatch} from "../../original-source";
+import {originalMatch} from "../../original-source";
 import {is,type Lexeme} from "../../kernel";
 import type {ParseOptions} from "../../../types";
 import {actionHeadVocabulary} from "./head-vocabulary";
 import type {GrammarFamily} from "../../family";
 import type {CompositionSourceContext} from "../../source-context";
 import {sourceOf} from "./head-source";
-import {originalQuantity,dottedQuantity} from "./quantity-source";
+import {originalQuantity,dottedQuantity,perDoseVocabulary} from "./quantity-source";
 import {bindSelectedQuantity} from "./quantity";
 import {publishActionMember} from "./member";
 import {initialAction} from "./initial";
 import {forwardHead} from "./slot-projection";
 import {routeEquations} from "./route";
 import {routeVocabulary} from "./route-vocabulary";
-import {explicitRouteAt} from "./route-source";
+import {originalRoute} from "./route-source";
 import {lexicalMeasuredHead,lexicalMeasure,lexicalDottedMeasure,bareMeasure,lexicalPerDose,quantifiedNominal,measuredMemberPort,actionSlots,routeAtom,routePhrase} from "./certified-ports";
 export * from "./certified-ports";
-import {isPerDoseMarker,normalizeTokenLower} from "../../../hpsg/lexical-classes";
 
 /** One source pass: a finite registered head and an independently measured NP
  * offer their lexical valences, not proposed sentence ownerships. The original
@@ -32,15 +31,12 @@ export function measuredLexicalReceipts(ctx:CompositionSourceContext,heads=stock
       const m=table.at(ctx.tokens,i,ctx);if(m)out.push(originalMatch(ctx,p,m,m.row.source));
     }
 
-    const route=explicitRouteAt(ctx,i,src("route-vocabulary",i,i+1));if(route)out.push(originalReading(ctx,routeAtom,i,i+1,{route:route.route.code},route));
+    const route=originalRoute.at(ctx.tokens,i,ctx);if(route)out.push(originalMatch(ctx,routeAtom,route,route.row.source));
     for(const match of routeVocabulary.at(ctx.tokens,i)){
       if(match.end>ctx.limit)continue;
       out.push(originalMatch(ctx,routePhrase,match,src("route-vocabulary",i,match.end)));
     }
-    if(isPerDoseMarker(normalizeTokenLower(ctx.tokens[i]))){
-      const original=src("amount-marker",i,i+1);
-      out.push(originalFact(ctx,lexicalPerDose,i,i+1,{marker:true},original,original));
-    }
+    for(const m of perDoseVocabulary.at(ctx.tokens,i))out.push(originalMatch(ctx,lexicalPerDose,m,src("amount-marker",i,m.end)));
   }
   return out;
 }

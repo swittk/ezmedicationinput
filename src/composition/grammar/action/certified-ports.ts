@@ -1,7 +1,8 @@
 import {boundedPort,oneOf,original,mappedLexical} from "../../bounded";
 import type {CompositionMember} from "../../domain";
-import {originalQuantity,dottedQuantity} from "./quantity-source";
+import {originalQuantity,dottedQuantity,perDoseVocabulary} from "./quantity-source";
 import type {CompositionSourceContext} from "../../source-context";
+import {originalRoute} from "./route-source";
 import {routeVocabulary} from "./route-vocabulary";
 import {ROUTE_TEXT} from "../../../maps";
 import type {RouteCode} from "../../../types";
@@ -28,9 +29,9 @@ export const lexicalMeasuredHead=boundedPort<HeadFacet,LexicalHead>("action.fini
 export const lexicalMeasure=boundedPort<{quantity:true},LocalNominal>("action.quantity-atom",{quantity:yes},mappedLexical(originalQuantity,m=>({facet:{quantity:true as const},value:m.row})));
 export const lexicalDottedMeasure=boundedPort<{quantity:true},LocalNominal>("action.dotted-quantity-atom",{quantity:yes},mappedLexical(dottedQuantity,m=>({facet:{quantity:true as const},value:m.row})));
 export const bareMeasure=boundedPort<{quantity:true},LocalNominal>("action.bare-measure",{quantity:yes});
-export const lexicalPerDose=boundedPort<{marker:true},Source>("action.per-dose-atom",{marker:yes},{lexical:"unit"});
+export const lexicalPerDose=boundedPort<{marker:true},Source>("action.per-dose-atom",{marker:yes},mappedLexical(perDoseVocabulary,(_m,_ctx:CompositionSourceContext,source:Source)=>({facet:{marker:true as const},value:source})));
 export const quantifiedNominal=boundedPort<{quantity:true;basis:QuantityBasis},LocalNominal>("action.measured-complement",{quantity:yes,basis});
-export const routeAtom=boundedPort<{route:RouteCode},{source:Source;route:HpsgRouteFeature}>("action.explicit-route",{route:registeredRoute},{lexical:"unit"});
+export const routeAtom=boundedPort<{route:RouteCode},{source:Source;route:HpsgRouteFeature}>("action.explicit-route",{route:registeredRoute},mappedLexical(originalRoute,m=>({facet:{route:m.row.route.code},value:m.row})));
 export const routePhrase=boundedPort<{route:RouteCode},{source:Source;route:HpsgRouteFeature}>("action.route-phrase",{route:registeredRoute},mappedLexical(routeVocabulary,(m,ctx:CompositionSourceContext,source:Source)=>{
   const code=ctx.options?.routeMap?.[source.text]??ctx.options?.routeMap?.[source.text.toLowerCase()]??m.row.code;
   return {facet:{route:code},value:{source,route:{code,text:code===m.row.code?m.row.text:ROUTE_TEXT[code],sourceRange:source.range}}};
