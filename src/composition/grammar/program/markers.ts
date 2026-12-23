@@ -33,13 +33,5 @@ export const connectiveGrammar:GrammarFamily={
   deriveBinary({id:"connective.punctuated",left:punctuationPort,right:original,out:connectivePort,
    leftRequires:[isOneOf(slot(punctuationPort,"kind"),"semicolon","comma")],assign:{kind:fromRight("kind")},
    realize:(_f,_p,c)=>c.value})
- ],lexicalReceipts(ctx){
-  const out=[];
-  for(let i=0;i<ctx.limit;i++)for(const m of vocab.at(ctx.tokens,i)){
-   const kind=m.row.kind;
-   if(m.end>ctx.limit||kind==="then"&&sequenceConnectorEnd(ctx.tokens,i)!==m.end)continue;
-   const source=sourceOccurrence(ctx,"program-connective",i,m.end);
-   out.push(originalMatch(ctx,original,m,source));
-  }
-  return out;
- }};
+ ]
+};

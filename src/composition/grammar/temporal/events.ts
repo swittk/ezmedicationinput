@@ -70,15 +70,6 @@ function complete(s:Source,when:EventTiming,rel?:Relation):TimeValue{
  * All meal types select the same relation, regardless of language. */
 export const eventGrammar:GrammarFamily={
  lexicalPorts:[word,marker,article],
- lexicalReceipts:ctx=>{
-  const result=[];
-  for(let i=0;i<ctx.limit;i++){
-   for(const m of events.at(ctx.tokens,i))if(m.end<=ctx.limit)result.push(originalMatch(ctx,word,m,sourceOccurrence(ctx,"event-vocabulary",i,m.end)));
-   for(const m of relations.at(ctx.tokens,i))result.push(originalMatch(ctx,marker,m,sourceOccurrence(ctx,"event-relation",i,m.end)));
-   for(const m of articles.at(ctx.tokens,i))result.push(originalMatch(ctx,article,m,sourceOccurrence(ctx,"event-article",i,m.end)));
-  }
-  return result;
- },
  phraseRules:[
   deriveUnary({id:"event.selected-noun",input:word,out:np,assign:{role:fromLeft("role")},realize:(_f,w)=>w.value}),
   deriveBinary({id:"event.determined-noun",left:article,right:word,out:np,assign:{role:fromRight("role")},realize:(_f,a,w)=>({...w.value,source:extend(a.value,w.value.source)})}),

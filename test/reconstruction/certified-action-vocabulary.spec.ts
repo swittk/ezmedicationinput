@@ -1,3 +1,4 @@
+import {originalReceipts} from "../../src/composition/registered-source";
 import {it,expect} from "vitest";
 import {parseSig,formatSig,importCanonicalCourse,toFhirR5Dosages} from "../../src";
 import type {ParseOptions} from "../../src/types";
@@ -30,7 +31,7 @@ it("installs the actual caller's multilingual vocabulary and excludes saved code
 });
 it("binds each actual selected original extent and rejects replacing its quantity with a same-position foreign reading",()=>{
  const s="Allow to dissolve in mouth 2 tablets",tokens=tokenize(s,{}),ctx={state:new ParserState(s,tokens),tokens,limit:tokens.length,dateSpans:[]};
- const facts=measuredActionGrammar.lexicalReceipts(ctx),g=compileBoundedGrammar(measuredActionGrammar);
+ const facts=originalReceipts(measuredActionGrammar.lexicalPorts,ctx),g=compileBoundedGrammar(measuredActionGrammar);
  const original=facts.find(x=>x.port.id==="action.quantity-atom")!,wrong={...original,selectedResult:{value:{...original.selectedResult!.value,dose:{value:999,unit:"tab"}}}};
  expect(()=>g.parse(tokens.length,facts.map(f=>f===original?wrong:f),[measuredMemberPort],tokens,ctx)).toThrow(/Substituted/);
  const result=g.parse(tokens.length,facts,[measuredMemberPort],tokens,ctx).best(measuredMemberPort)?.value;
@@ -40,6 +41,6 @@ it("prefers the exact caller's authorized lexical reading independent of posting
  const s="รับประทาน 2 เม็ด",options:ParseOptions={instructionActionMap:{"รับประทาน":{code:"z-configured-method",display:"Custom",
   procedural:false,definesDose:true,acceptsAmount:true,administrationMethod:{system:"urn:clinic",code:"configured",display:"Custom"}}}};
  const tokens=tokenize(s,options),ctx={tokens,options,state:new ParserState(s,tokens),dateSpans:[],limit:tokens.length};
- const family=measuredActionGrammar.configured!.using(options),facts=family.lexicalReceipts(ctx),g=compileBoundedGrammar(family);
+ const family=measuredActionGrammar.configured!.using(options),facts=originalReceipts(family.lexicalPorts,ctx),g=compileBoundedGrammar(family);
  for(const fs of [facts,[...facts].reverse()])expect(g.parse(tokens.length,fs,[measuredMemberPort],tokens,ctx).best(measuredMemberPort)?.value.selectedAction?.definition.code).toBe("z-configured-method");
 });

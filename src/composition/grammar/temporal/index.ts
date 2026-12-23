@@ -11,4 +11,4 @@ export { timeAtomPort, timePort, bindTime } from "./productions";
 export { temporalLexicalReceipts, temporalLexicalPorts } from "./lexicon";
 export type { TimeValue } from "./values";
 
-export const temporalGrammar: GrammarFamily = {lexicalPorts:temporalLexicalPorts, lexicalReceipts:temporalLexicalReceipts, phraseRules:temporalRules};
+export const temporalGrammar = {lexicalPorts:temporalLexicalPorts, lexicalReceipts:temporalLexicalReceipts, phraseRules:temporalRules};

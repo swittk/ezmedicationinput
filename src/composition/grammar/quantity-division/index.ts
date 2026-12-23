@@ -27,4 +27,4 @@ export const divisionRules=[
       const m=bindTime(p.m,t,"after");return m?partition({m,d:p.d}):undefined;}})
 ];
 
-export const divisionGrammar:GrammarFamily={lexicalPorts:divisionPorts,lexicalReceipts:divisionReceipts,phraseRules:divisionRules};
+export const divisionGrammar={lexicalPorts:divisionPorts,lexicalReceipts:divisionReceipts,phraseRules:divisionRules};

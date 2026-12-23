@@ -41,4 +41,4 @@ export const preparationRules:readonly RegisteredRule[]=[
   apply:({value:p},{value:b})=>receive(p,b)})
 ];
 
-export const preparationGrammar:GrammarFamily={lexicalPorts:[],lexicalReceipts:()=>[],phraseRules:preparationRules};
+export const preparationGrammar={lexicalPorts:[],lexicalReceipts:()=>[],phraseRules:preparationRules};

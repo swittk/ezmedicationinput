@@ -23,27 +23,10 @@ export * from "./certified-ports";
  * entities stay in the sealed payload. No raw text, accumulating argument list,
  * or unique head/amount IDs flow through Cartesian chart buckets. */
 const quantitySources=[[originalQuantity,lexicalMeasure],[dottedQuantity,lexicalDottedMeasure]] as const;
-export function measuredLexicalReceipts(ctx:CompositionSourceContext,heads=stockHeads){
-  const out:Lexeme<any>[]=[],src=sourceOf(ctx);
-  for(let i=0;i<ctx.limit;i++){
-    heads.emit(ctx,i,out);
-    for(const [table,p] of quantitySources){
-      const m=table.at(ctx.tokens,i,ctx);if(m)out.push(originalMatch(ctx,p,m,m.row.source));
-    }
-
-    const route=originalRoute.at(ctx.tokens,i,ctx);if(route)out.push(originalMatch(ctx,routeAtom,route,route.row.source));
-    for(const match of routeVocabulary.at(ctx.tokens,i)){
-      if(match.end>ctx.limit)continue;
-      out.push(originalMatch(ctx,routePhrase,match,src("route-vocabulary",i,match.end)));
-    }
-    for(const m of perDoseVocabulary.at(ctx.tokens,i))out.push(originalMatch(ctx,lexicalPerDose,m,src("amount-marker",i,m.end)));
-  }
-  return out;
-}
 const stockHeads=actionHeadVocabulary();
 function family(heads:ReturnType<typeof actionHeadVocabulary>):GrammarFamily{return {
   configured:{catalogKeys:["instructionActionMap"],using:(options:ParseOptions)=>family(actionHeadVocabulary(options))},
-  lexicalPorts:[...heads.ports,lexicalMeasure,lexicalDottedMeasure,lexicalPerDose,routeAtom,routePhrase],lexicalReceipts:ctx=>measuredLexicalReceipts(ctx,heads),
+  lexicalPorts:[...heads.ports,lexicalMeasure,lexicalDottedMeasure,lexicalPerDose,routeAtom,routePhrase],
   phraseRules:[...heads.rules,
     publishMeasuredMember(measuredMemberPort),
     ...quantitySources.map(([,input])=>deriveUnary({id:"quantity.nominal/"+input.id,input,out:bareMeasure,assign:{quantity:fromLeft("quantity")},realize:(_f,n)=>n.value})),

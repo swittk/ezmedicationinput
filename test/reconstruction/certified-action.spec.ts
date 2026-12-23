@@ -1,6 +1,7 @@
+import {originalReceipts} from "../../src/composition/registered-source";
 import {it,expect} from "vitest";
 import {compileBoundedGrammar,hasLexicalMapping} from "../../src/composition/bounded";
-import {measuredActionGrammar,measuredMemberPort,measuredLexicalReceipts} from "../../src/composition/grammar/action/certified";
+import {measuredActionGrammar,measuredMemberPort} from "../../src/composition/grammar/action/certified";
 import type {LocalNominal, LexicalHead} from "../../src/composition/grammar/action/terms";
 import {ParserState} from "../../src/parser-state";
 import {tokenize} from "../../src/parser";
@@ -9,7 +10,7 @@ import type {CompositionSourceContext} from "../../src/composition/source-contex
 const g=compileBoundedGrammar(measuredActionGrammar);
 function probe(s:string){
   const tokens=tokenize(s,{}),ctx:CompositionSourceContext={state:new ParserState(s,tokens),tokens,limit:tokens.length,dateSpans:[]};
-  const facts=measuredLexicalReceipts(ctx);
+  const facts=originalReceipts(measuredActionGrammar.lexicalPorts,ctx);
   return {facts,c:g.parse(tokens.length,facts,[measuredMemberPort],tokens,ctx),tokens};
 }
 it("certifies the original lexical head and independent lexical quantity without a free Cartesian axis",()=>{

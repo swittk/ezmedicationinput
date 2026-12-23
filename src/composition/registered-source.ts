@@ -20,7 +20,7 @@ export function originalReceipts(ports:Grammar["lexicalPorts"],context:Context) 
      const source=physical.source==="match"?m:physical.source==="first"?m.first:
        typeof physical.source==="function"?physical.source(m,context):
        sourceOccurrence(context,port.id,m.start,m.end);
-     const fact=issueAdmittedMatch(context,port,m,source);if(fact)result.push(fact);
+     const fact=issueAdmittedMatch(context,port,m,source);if(fact)result.push({...fact,producer:port});
    };
    for(let point=0;point<context.limit;point++){
      const found=table.at(context.tokens,byEnd?point+1:point,context);

@@ -44,15 +44,7 @@ function finish(m:CompositionMember,d:Division,t?:TimeValue){
   return apportion(m,d,old,owner,prior,{period:den.value,periodUnit:den.unit as FhirPeriodUnit},n);
 }
 export const certifiedDivisionGrammar:GrammarFamily={
- lexicalPorts:[divisor,compact],lexicalReceipts(c){
-   const out:Lexeme<any>[]=[];
-   for(let i=0;i<c.limit;i++){
-     const count=divisors.at(c.tokens,i,c);
-     if(count)out.push(originalMatch(c,divisor,count,count.row.source));
-     const total=totals.at(c.tokens,i,c);
-     if(total)out.push(originalMatch(c,compact,total,total.row.source));
-   }return out;
- },
+ lexicalPorts:[divisor,compact],
  phraseRules:[
    // The same original action's Amount discharge accepts either kind of noun.
    deriveUnary({id:"quantity.period-total-as-nominal",input:compact,out:quantifiedNominal,assign:{quantity:literal(true),basis:literal("periodTotal")},realize:(_f,a)=>a.value}),

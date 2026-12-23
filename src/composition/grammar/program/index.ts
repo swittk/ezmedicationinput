@@ -60,4 +60,4 @@ export const programRules = [
     apply:(p,m)=>m.value.terminal?p.value:undefined,realize:(_facet,p)=>p.value})
 ];
 
-export const programGrammar: GrammarFamily = {lexicalPorts:programLexicalPorts, lexicalReceipts:markerLexicalReceipts, phraseRules:programRules};
+export const programGrammar = {lexicalPorts:programLexicalPorts, lexicalReceipts:markerLexicalReceipts, phraseRules:programRules};

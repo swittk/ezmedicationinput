@@ -35,12 +35,7 @@ const joined=boundedPort<Requirements,Local>("coordinate.positive-group",{needsC
 const transport=(f:Requirements,x:{value:Local})=>x.value;
 const base=(p:CompositionProgram):Local=>({expr:p});
 export const certifiedCoordinationGrammar:GrammarFamily={
- lexicalPorts:[heading,pair],lexicalReceipts:c=>{const out=[];
-  for(let i=0;i<c.limit;i++){
-   const h=headingSource.at(c.tokens,i,c);if(h)out.push(originalMatch(c,heading,h));
-   const p=pairSource.at(c.tokens,i+1,c);if(p)out.push(originalMatch(c,pair,p));
-  }return out;
- },
+ lexicalPorts:[heading,pair],
  phraseRules:[
   deriveUnary({id:"coordinate.start",input:positiveMeasuredTerm,out:opened,...scope,assign:{needsChoice:literal(false)},realize:(_f,p)=>base(p.value)}),
   deriveBinary({id:"coordinate.stated-choice",left:heading,right:positiveMeasuredTerm,out:opened,...scope,assign:{needsChoice:literal(true)},realize:(_f,_h,p)=>base(p.value)}),

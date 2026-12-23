@@ -95,13 +95,8 @@ function interval(n:number,unit:FhirPeriodUnit,high?:number):HpsgScheduleFeature
 function frequency(c:NumberValue,t:TimeValue,prefix:boolean):TimeValue{
  const scope=endpoint(t,c.source,prefix),schedule={...scope.schedule,frequency:c.n,timingCode:undefined,sourceRanges:[scope.range]};return {...scope,schedule};
 }
-export function certifiedTimeReceipts(ctx:CompositionSourceContext):Lexeme<any>[]{
- const out=[...eventGrammar.lexicalReceipts(ctx)];
- for(let i=0;i<ctx.limit;i++)for(const source of sources)source.emit(ctx,i,out);
- return out;
-}
 export const certifiedTemporalGrammar:GrammarFamily={
- lexicalPorts:[...eventGrammar.lexicalPorts,...sources.map(s=>s.port)],lexicalReceipts:certifiedTimeReceipts,
+ lexicalPorts:[...eventGrammar.lexicalPorts,...sources.map(s=>s.port)],
  phraseRules:[...eventGrammar.phraseRules,publishMeasuredMember(timedMeasuredMemberPort),
   deriveUnary({id:"time.intrinsic-event",input:bareEvent,out:position,assign:{kind:literal("event")},realize:(_f,t)=>t.value}),
   deriveUnary({id:"time.related-event",input:governedEvent,out:certifiedTimePort,assign:{kind:literal("event")},realize:(_f,t)=>t.value}),

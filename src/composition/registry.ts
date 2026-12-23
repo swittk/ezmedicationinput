@@ -1,7 +1,8 @@
 import {catalogSnapshot} from "./catalog-snapshot";
-import {issuedIn} from "./original-source";
+import {originalReceipts} from "./registered-source";
+import {assertOriginalLexicalSources} from "./source-certificate";
 import {compileBoundedGrammar} from "./bounded";
-import type {Grammar,Lexeme} from "./kernel";
+import type {Grammar} from "./kernel";
 import type {CompositionSourceContext} from "./source-context";
 import type {GrammarFamily} from "./family";
 import {certifiedDivisionGrammar} from "./grammar/quantity-division/certified";
@@ -22,23 +23,11 @@ function compileInstallation(families: readonly GrammarFamily[], roots?:Grammar[
   const phraseRules: Array<Grammar["phraseRules"][number]> = [];
   for (const family of families) { lexicalPorts.push(...family.lexicalPorts); phraseRules.push(...family.phraseRules); }
   const grammar = compileBoundedGrammar({lexicalPorts, phraseRules});
-  const providers = families.map(family => ({
-    producer: family.lexicalReceipts, ports: new Set(family.lexicalPorts)
-  }));
+  assertOriginalLexicalSources(lexicalPorts);
+  if(new Set(lexicalPorts).size!==lexicalPorts.length)throw TypeError("Duplicate original lexical port owner");
   return (context: CompositionSourceContext) => {
-    const facts: Lexeme<any>[] = [];
-    const scopes=new Map<object,CompositionSourceContext>();
-    // Only the installed original provider issues facts. Another family's
-    // output port being valid for the union grammar grants no authority here.
-    for (const {producer,ports} of providers) {
-      const scope={...context};scopes.set(producer,scope);
-      for(const receipt of producer(scope)){
-        if(!ports.has(receipt.port))throw TypeError("Undeclared provider output port: "+receipt.port.id);
-        if(!issuedIn(receipt,scope))throw TypeError("Unissued original lexical reading: "+receipt.port.id);
-        facts.push({...receipt,producer});
-      }
-    }
-    return grammar.parse(context.limit, facts, roots, context.tokens,undefined,scopes);
+    const facts=originalReceipts(lexicalPorts,context);
+    return grammar.parse(context.limit, facts, roots, context.tokens,context);
   };
 }
 /** One compiled registry per combination of actual terminology sources. The

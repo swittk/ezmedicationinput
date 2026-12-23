@@ -12,7 +12,7 @@ const linked=boundedPort<Record<never,never>,PendingProduct>("product.original-l
  * preparation can fill exactly one open, positive medication Method. A separate
  * quantity, disjunctive alternative, inhibitory target, or care-only Amount
  * cannot consume the product. A product is not itself a clinical member. */
-export const certifiedProductGrammar:GrammarFamily={lexicalPorts:[],lexicalReceipts:()=>[],phraseRules:[
+export const certifiedProductGrammar:GrammarFamily={lexicalPorts:[],phraseRules:[
  deriveBinary({id:"product.prepare-material",left:actionSlots,right:quantifiedNominal,out:product,
    leftRequires:[is(slot(actionSlots,"productSlot"),"supply"),is(slot(actionSlots,"selectedAmount"),false)],
    rightRequires:[is(slot(quantifiedNominal,"basis"),"ordinary")],assign:{},

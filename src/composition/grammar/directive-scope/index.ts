@@ -144,4 +144,4 @@ export function directiveScopeLexicalReceipts(c:CompositionSourceContext) {
   return [...conditionLexicalReceipts(c),...negativeLexicalReceipts(c)];
 }
 
-export const directiveScopeGrammar: GrammarFamily = {lexicalPorts:directiveScopeLexicalPorts, lexicalReceipts:directiveScopeLexicalReceipts, phraseRules:directiveScopeRules};
+export const directiveScopeGrammar = {lexicalPorts:directiveScopeLexicalPorts, lexicalReceipts:directiveScopeLexicalReceipts, phraseRules:directiveScopeRules};

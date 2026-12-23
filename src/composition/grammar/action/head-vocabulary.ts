@@ -36,17 +36,6 @@ export function actionHeadVocabulary(options?:ParseOptions) {
  const sources=[make(authored,tokenText<Token>("lower"),"authored"),make(normalized,tokenText<Token>("canonical","lower"),"normalized")];
  return {ports:sources.map(x=>x.port),
    rules:sources.map(({port:input})=>deriveUnary({id:"action.original-head/"+input.id,input,out:lexicalMeasuredHead,
-     assign:forwardHead(),realize:(_f,h)=>h.value})),
-   emit(ctx:CompositionSourceContext,i:number,out:Lexeme<any>[]){
-    for(const {port,table,authority} of sources)for(const m of table.at(ctx.tokens,i)){
-      if(m.end>ctx.limit)continue;
-      const source=sourceOccurrence(ctx,"action-vocabulary",i,m.end);
-      // Authored token incidence may ignore a space in a compact locale
-      // spelling; only its exact registered surface is that lexical reading.
-      const direct=normalizeActionSurface(source.text)===m.row.surface;
-      if(authority==="authored"?!direct:direct)continue;
-      out.push(originalMatch(ctx,port,m,source));
-    }
-   }
+     assign:forwardHead(),realize:(_f,h)=>h.value}))
  };
 }

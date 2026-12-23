@@ -26,11 +26,3 @@ export const punctuationRules=[
   deriveUnary({id:"punctuation.comma",input:commaPort,out:punctuationPort,assign:{kind:fromLeft("kind")},realize:(_f,t)=>t.value})
 ];
 export const punctuationSources=[hardBoundaryPort,commaPort];
-export function punctuationReceipts(ctx:CompositionSourceContext){
-  const receipts=[];
-  for(let i=0;i<ctx.limit;i++){
-    for(const m of hard.at(ctx.tokens,i))receipts.push(originalMatch(ctx,hardBoundaryPort,m,m.first));
-    for(const m of list.at(ctx.tokens,i))receipts.push(originalMatch(ctx,commaPort,m,m.first));
-  }
-  return receipts;
-}

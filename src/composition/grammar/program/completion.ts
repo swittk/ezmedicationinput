@@ -4,7 +4,7 @@ import type {GrammarFamily} from "../../family";
 import {is,type Port} from "../../kernel";
 import type {Token} from "../../../parser-state";
 import {appendGroup} from "./sequence";
-import {hardBoundaryPort,punctuationReceipts,punctuationRules,punctuationSources} from "./terminal";
+import {hardBoundaryPort,punctuationRules,punctuationSources} from "./terminal";
 export {hardBoundaryPort} from "./terminal";
 
 type Sealed = Record<never,never>;
@@ -31,7 +31,6 @@ export function publishMeasuredMember<I extends object>(input:Port<I,Composition
 }
 export const completionGrammar:GrammarFamily={
   lexicalPorts:punctuationSources,
-  lexicalReceipts:punctuationReceipts,
   phraseRules:[...punctuationRules,
     deriveUnary({id:"program.complete-measured",input:positiveMeasuredTerm,out:completeCourse,assign:{},realize:(_f,m)=>m.value}),
     // The root spine begins at input start. Its local daughters are available

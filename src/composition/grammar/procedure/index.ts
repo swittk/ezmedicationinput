@@ -90,4 +90,4 @@ export const procedureRules=[
     apply:({value:{med,link}},c)=>publish(c.value,{med,link,first:true})})
 ];
 
-export const procedureGrammar: GrammarFamily = {lexicalPorts:[], lexicalReceipts:()=>[], phraseRules:procedureRules};
+export const procedureGrammar = {lexicalPorts:[], lexicalReceipts:()=>[], phraseRules:procedureRules};

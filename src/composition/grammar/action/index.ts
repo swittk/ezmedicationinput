@@ -23,4 +23,4 @@ export const actionRules=[
       {...a,carrier,route:r.route,receipts:[...a.receipts??[],r.route]}:undefined})
 ];
 
-export const actionGrammar: GrammarFamily = {lexicalPorts:actionLexicalPorts, lexicalReceipts:actionLexicalReceipts, phraseRules:[...actionRules,actionMember]};
+export const actionGrammar = {lexicalPorts:actionLexicalPorts, lexicalReceipts:actionLexicalReceipts, phraseRules:[...actionRules,actionMember]};

@@ -15,8 +15,5 @@ export function originalTimeWord<I extends object,R,W>(id:string,layout:Layout<I
  project:(row:W,original:Source)=>{facet:I;value:R}){
  const vocabulary=functionalTokenSource<Token,W,CompositionSourceContext>(read);
  const port=boundedPort<I,R>(id,layout,mappedLexical(vocabulary,(m,_ctx,source:Source)=>project(m.row as W,source)));
- return {port,emit(ctx:CompositionSourceContext,i:number,out:Lexeme<any>[]){
-  const match=vocabulary.at(ctx.tokens,i,ctx);
-  if(match)out.push(originalMatch(ctx,port,match,sourceOccurrence(ctx,id,i,i+1)));
- }};
+ return {port};
 }

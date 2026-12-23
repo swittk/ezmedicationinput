@@ -51,4 +51,4 @@ export const positiveCoordination=[
     apply:(p,e)=>p.value.fence===e.value?{last:null,measured:true,exclusive:p.value.exclusive}:undefined,realize:(_f,p)=>materialize(p.value)})
 ];
 
-export const coordinationGrammar: GrammarFamily = {lexicalPorts:coordinationPorts, lexicalReceipts:coordinationReceipts, phraseRules:positiveCoordination};
+export const coordinationGrammar = {lexicalPorts:coordinationPorts, lexicalReceipts:coordinationReceipts, phraseRules:positiveCoordination};
