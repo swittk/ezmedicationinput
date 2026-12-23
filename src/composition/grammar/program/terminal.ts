@@ -22,7 +22,7 @@ const commaPort=boundedPort<{kind:"comma"},Token>("program.comma",{kind:oneOf("c
  * The independent program consumes only the original hard-boundary port. */
 export const punctuationPort=boundedPort<{kind:PunctKind},Token>("program.punctuation",{kind:oneOf("sentence","semicolon","comma")});
 export const punctuationRules=[
-  deriveUnary({id:"punctuation.hard",input:hardBoundaryPort,out:punctuationPort,assign:{kind:fromLeft("kind")},realize:(_f,t)=>t.value}),
-  deriveUnary({id:"punctuation.comma",input:commaPort,out:punctuationPort,assign:{kind:fromLeft("kind")},realize:(_f,t)=>t.value})
+  deriveUnary({id:"punctuation.hard",input:hardBoundaryPort,out:punctuationPort,assign:{kind:fromLeft("kind")},selectedInputs:"left",realize:(_f,t)=>t.value}),
+  deriveUnary({id:"punctuation.comma",input:commaPort,out:punctuationPort,assign:{kind:fromLeft("kind")},selectedInputs:"left",realize:(_f,t)=>t.value})
 ];
 export const punctuationSources=[hardBoundaryPort,commaPort];

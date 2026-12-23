@@ -15,10 +15,10 @@ function bindRoute(a:ClinicalAction,r:HpsgRouteFeature):ClinicalAction {
 const available=[is(slot(actionSlots,"method"),true),is(slot(actionSlots,"explicitRoute"),false)];
 const after={...forwardHead(),route:fromRight("route"),selectedAmount:fromLeft("selectedAmount"),basis:fromLeft("basis"),explicitRoute:literal(true)};
 export const routeEquations=[
-  ...[routeAtom,routePhrase].map(input=>deriveUnary({id:"route.nominal/"+input.id,input,out:routeTerm,assign:{route:fromLeft("route")},realize:(_f,r)=>r.value})),
+  ...[routeAtom,routePhrase].map(input=>deriveUnary({id:"route.nominal/"+input.id,input,out:routeTerm,assign:{route:fromLeft("route")},selectedInputs:"left",realize:(_f,r)=>r.value})),
   deriveBinary({id:"action.fill-route",left:actionSlots,right:routeTerm,out:actionSlots,
-    leftRequires:[...available,is(slot(actionSlots,"route"),null)],assign:after,realize:(_f,l,r)=>bindRoute(l.value,r.value.route)}),
+    leftRequires:[...available,is(slot(actionSlots,"route"),null)],assign:after,selectedInputs:"both",realize:(_f,l,r)=>bindRoute(l.value,r.value.route)}),
   deriveBinary({id:"action.unify-route",left:actionSlots,right:routeTerm,out:actionSlots,
     leftRequires:available,unify:[agree(slot(actionSlots,"route"),slot(routeTerm,"route"))],
-    assign:after,realize:(_f,l,r)=>bindRoute(l.value,r.value.route)})
+    assign:after,selectedInputs:"both",realize:(_f,l,r)=>bindRoute(l.value,r.value.route)})
 ];

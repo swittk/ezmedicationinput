@@ -13,7 +13,7 @@ const make=(id:string,at:number)=>{
  return {table,p:boundedPort<{},Token>(id,{},mappedLexical(table,m=>({facet:{},value:m.row}),{source:"first"}))};
 };
 const left=make("example.left",0),right=make("example.right",1),out=boundedPort<{},string>("example.out",{});
-const join=deriveBinary({id:"example.join",left:left.p,right:right.p,out,assign:{},realize:()=>"joined"});
+const join=deriveBinary({id:"example.join",left:left.p,right:right.p,out,assign:{},selectedInputs:"none",realize:()=>"joined"});
 const A:GrammarFamily={lexicalPorts:[left.p],phraseRules:[join]},B:GrammarFamily={lexicalPorts:[right.p],phraseRules:[]};
 it("ignores an injected whole-family emitter; it cannot suppress the other original matched source",()=>{
  let calls=0;const injected={...A,lexicalReceipts(){calls++;throw Error("not an original source");}};

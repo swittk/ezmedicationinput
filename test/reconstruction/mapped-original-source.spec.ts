@@ -11,7 +11,7 @@ const words=["local","care"],rows=[{words,role:"admin" as const},{words,role:"ad
 const aliases=lexicalVocabulary<typeof rows[number],Token>(rows,row=>row.words,tokenText<Token>("lower"));
 const role=oneOf("admin","advice"),p=boundedPort<{role:"admin"|"advice"},typeof rows[number]>("receipt.origin",{role},mappedLexical(aliases,m=>({facet:{role:m.row.role},value:m.row,preference:m.row.role}),{source:"match"}));
 const q=boundedPort<{role:"admin"|"advice"},typeof rows[number]>("receipt.positive",{role});
-const allow=deriveUnary({id:"receipt.only-advice-role",input:p,out:q,requires:[is(slot(p,"role"),"advice")],assign:{role:fromLeft("role")},realize:(_f,a)=>a.value});
+const allow=deriveUnary({id:"receipt.only-advice-role",input:p,out:q,requires:[is(slot(p,"role"),"advice")],assign:{role:fromLeft("role")},selectedInputs:"left",realize:(_f,a)=>a.value});
 const text="local care",tokens=tokenize(text,{}),ctx:C={tokens,state:new ParserState(text,tokens),limit:tokens.length,dateSpans:[]};
 const family:GrammarFamily={lexicalPorts:[p],phraseRules:[allow]};
 it("keeps both homographic original rows; the eligible role selects its own mapped meaning",()=>{

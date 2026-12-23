@@ -9,9 +9,9 @@ function verify(n:number,reverse=false,prefer=true){
  const unit=boundedPort<{},number>("u",{},mappedLexical(tails,()=>({facet:{},value:1}),{source:"match"}));
  const sequence=boundedPort<{o:object},number>("s",{o:k}),out=boundedPort<{},number>("p",{});
  const g=compileBoundedGrammar({lexicalPorts:[head,unit],phraseRules:[
- deriveUnary({id:"first",input:head,out:sequence,atStart:true,assign:{o:fromLeft("o")},realize:(_f,a)=>a.value}),
- deriveBinary({id:"next",left:sequence,right:unit,out:sequence,atStart:true,assign:{o:fromLeft("o")},realize:(_f,a,b)=>a.value+b.value}),
- deriveUnary({id:"closed",input:sequence,out,assign:{},realize:(_f,a)=>a.value})]});
+ deriveUnary({id:"first",input:head,out:sequence,atStart:true,assign:{o:fromLeft("o")},selectedInputs:"left",realize:(_f,a)=>a.value}),
+ deriveBinary({id:"next",left:sequence,right:unit,out:sequence,atStart:true,assign:{o:fromLeft("o")},selectedInputs:"both",realize:(_f,a,b)=>a.value+b.value}),
+ deriveUnary({id:"closed",input:sequence,out,assign:{},selectedInputs:"left",realize:(_f,a)=>a.value})]});
  const tokens=Array.from({length:n},(_,i)=>({index:i,sourceStart:i,sourceEnd:i+1,lower:i?"x":"h",original:i?"x":"h"})),c={tokens,limit:n,state:{input:"h"+"x".repeat(n-1)},dateSpans:[]};
  const facts=originalReceipts([head,unit],c as any),chart=g.parse(n,reverse?[...facts].reverse():facts,[out],tokens,c);const best=chart.best(out)!;expect(chart.metrics.realizationCalls).toBe(0);return {m:chart.metrics,supports:best.supports.length,value:best.value};
 }

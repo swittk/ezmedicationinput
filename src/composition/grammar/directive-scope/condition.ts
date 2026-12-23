@@ -25,7 +25,7 @@ export const guardPort=boundedPort<GuardFacet,HpsgInstructionConditionDaughter>(
 function registeredConditionRules(conditionLeadPort:ReturnType<typeof registeredGuardHeads>["conditionLeadPort"],findingPort:ReturnType<typeof boundedPort<FindingFacet,Finding>>) {return [
   deriveBinary({id:"directive-scope.condition",left:conditionLeadPort,right:findingPort,out:guardPort,
     assign:{relation:fromLeft("relation"),known:fromRight("known"),source:fromRight("source")},
-    realize:(_f,{value:lead},{value:finding})=>({relation:lead.relation,text:finding.argument.text,
+    selectedInputs:"both",realize:(_f,{value:lead},{value:finding})=>({relation:lead.relation,text:finding.argument.text,
       sourceStart:lead.range.start,sourceEnd:finding.range.end,predicate:finding.argument,clinicalCondition:finding.state,
       ...(lead.restrictive?{restrictive:true as const}:{})})})
 ];}

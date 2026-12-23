@@ -20,7 +20,7 @@ it("permits the same original clinical annotation on either side with one partne
  const v=functionalTokenSource<Token,string,C>(t=>t.lower==="x"?"x":undefined);
  const q=boundedPort<{ok:true},string>("source.word",{ok:yes},mappedLexical(v,m=>({facet:{ok:true},value:m.row})));
  const out=boundedPort<{},string>("source.combined",{});
- const rules=[deriveBinary({id:"pre",left:p,right:q,out,assign:{},realize:(_f,l)=>l.value}),deriveBinary({id:"post",left:q,right:p,out,assign:{},realize:(_f,_l,r)=>r.value})];
+ const rules=[deriveBinary({id:"pre",left:p,right:q,out,assign:{},selectedInputs:"left",realize:(_f,l)=>l.value}),deriveBinary({id:"post",left:q,right:p,out,assign:{},selectedInputs:"right",realize:(_f,_l,r)=>r.value})];
  const g=compileBoundedGrammar({lexicalPorts:[p,q],phraseRules:rules});
  expect(g.certificate.rows.every(r=>r.leftBucket==="1"&&r.rightBucket==="1")).toBe(true);
  for(const s of ["x orally","orally x"]){

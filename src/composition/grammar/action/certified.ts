@@ -29,23 +29,23 @@ function family(heads:ReturnType<typeof actionHeadVocabulary>):GrammarFamily{ret
   lexicalPorts:[...heads.ports,lexicalMeasure,lexicalDottedMeasure,lexicalPerDose,routeAtom,routePhrase],
   phraseRules:[...heads.rules,
     publishMeasuredMember(measuredMemberPort),
-    ...quantitySources.map(([,input])=>deriveUnary({id:"quantity.nominal/"+input.id,input,out:bareMeasure,assign:{quantity:fromLeft("quantity")},realize:(_f,n)=>n.value})),
-    deriveUnary({id:"quantity.bare",input:bareMeasure,out:quantifiedNominal,assign:{quantity:fromLeft("quantity"),basis:literal("ordinary")},realize:(_f,n)=>n.value}),
+    ...quantitySources.map(([,input])=>deriveUnary({id:"quantity.nominal/"+input.id,input,out:bareMeasure,assign:{quantity:fromLeft("quantity")},selectedInputs:"left",realize:(_f,n)=>n.value})),
+    deriveUnary({id:"quantity.bare",input:bareMeasure,out:quantifiedNominal,assign:{quantity:fromLeft("quantity"),basis:literal("ordinary")},selectedInputs:"left",realize:(_f,n)=>n.value}),
     // The numeral's own span is not expanded to the marker. Grammar incidence
     // already requires true adjacency and prohibits a second per-dose marker.
     deriveBinary({id:"quantity.per-dose",left:lexicalPerDose,right:bareMeasure,out:quantifiedNominal,
       assign:{quantity:fromRight("quantity"),basis:literal("ordinary")},selectedInputs:"right",realize:(_f,_marker,n)=>n.value}),
     deriveUnary({id:"action.open-valence",input:lexicalMeasuredHead,out:actionSlots,
-      assign:{...forwardHead(),selectedAmount:literal(false),explicitRoute:literal(false),basis:literal("none")},realize:(_f,h)=>initialAction(h.value)}),
+      assign:{...forwardHead(),selectedAmount:literal(false),explicitRoute:literal(false),basis:literal("none")},selectedInputs:"left",realize:(_f,h)=>initialAction(h.value)}),
     deriveBinary({id:"action.discharge-measured-quantity",left:actionSlots,right:quantifiedNominal,out:actionSlots,
       leftRequires:[is(slot(actionSlots,"use"),"medication"),is(slot(actionSlots,"selectedAmount"),false)],
       assign:{...forwardHead(),explicitRoute:fromLeft("explicitRoute"),selectedAmount:literal(true),basis:fromRight("basis")},
-      realize:(_f,h,n)=>bindSelectedQuantity({action:h.value},n.value,"medication")}),
+      selectedInputs:"both",realize:(_f,h,n)=>bindSelectedQuantity({action:h.value},n.value,"medication")}),
     ...routeEquations,
     deriveUnary({id:"action.complete-measured",input:actionSlots,out:measuredMemberPort,
       requires:[is(slot(actionSlots,"selectedAmount"),true),is(slot(actionSlots,"basis"),"ordinary")],
       assign:{kind:literal("measured"),before:literal(true),after:literal(true),owner:fromLeft("owner"),negative:fromLeft("negative")},
-      realize:(_f,a)=>publishActionMember(a.value)})
+      selectedInputs:"left",realize:(_f,a)=>publishActionMember(a.value)})
   ]
 };}
 export const measuredActionGrammar=family(stockHeads);

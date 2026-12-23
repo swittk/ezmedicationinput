@@ -18,7 +18,7 @@ import {instructionMember} from "./publication";
 const signedMember=boundedPort<{},CompositionMember>("directive-scope.warning-member",{});
 const signedAction=deriveBinary({id:"directive-scope.explicit-negative-head",left:negativeOperator,right:actionSlots,out:signedMember,
   rightRequires:[isOneOf(slot(actionSlots,"negative"),"finite","switchable"),isOneOf(slot(actionSlots,"basis"),"none","ordinary")],
-  assign:{},realize:(_f,op,a)=>{
+  assign:{},selectedInputs:"both",realize:(_f,op,a)=>{
     const action=markNegative(op.value,a.value);
     return instructionMember([action],{start:op.value.range.start,end:action.end},[op.value.occurrence,action.frame]);
   }});

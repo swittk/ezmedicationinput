@@ -47,18 +47,18 @@ export const certifiedDivisionGrammar:GrammarFamily={
  lexicalPorts:[divisor,compact],
  phraseRules:[
    // The same original action's Amount discharge accepts either kind of noun.
-   deriveUnary({id:"quantity.period-total-as-nominal",input:compact,out:quantifiedNominal,assign:{quantity:literal(true),basis:literal("periodTotal")},realize:(_f,a)=>a.value}),
+   deriveUnary({id:"quantity.period-total-as-nominal",input:compact,out:quantifiedNominal,assign:{quantity:literal(true),basis:literal("periodTotal")},selectedInputs:"left",realize:(_f,a)=>a.value}),
    deriveBinary({id:"quantity.period-before-divisor",left:periodPort,right:divisor,out:modifier,
-     leftRequires:[is(slot(periodPort,"precision"),"point")],assign:{},realize:(_f,t,d)=>({period:t.value,divisor:d.value})}),
+     leftRequires:[is(slot(periodPort,"precision"),"point")],assign:{},selectedInputs:"both",realize:(_f,t,d)=>({period:t.value,divisor:d.value})}),
    deriveBinary({id:"quantity.period-after-divisor",left:divisor,right:periodPort,out:modifier,
-     rightRequires:[is(slot(periodPort,"precision"),"point")],assign:{},realize:(_f,d,t)=>({period:t.value,divisor:d.value})}),
+     rightRequires:[is(slot(periodPort,"precision"),"point")],assign:{},selectedInputs:"both",realize:(_f,d,t)=>({period:t.value,divisor:d.value})}),
    // One arithmetic and ownership relation, irrespective of the two surface orders.
    deriveBinary({id:"quantity.period-divides-amount",left:measuredMemberPort,right:modifier,out:done,
-     assign:{},realize:(_f,m,x)=>finish(m.value,x.value.divisor,x.value.period)}),
+     assign:{},selectedInputs:"both",realize:(_f,m,x)=>finish(m.value,x.value.divisor,x.value.period)}),
    // The counter is on the compact period noun's own clinical head; source-only
    // totals are deliberately not an executable member of the public course.
    deriveBinary({id:"quantity.compact-total-divisor",left:actionSlots,right:divisor,out:done,
      leftRequires:[is(slot(actionSlots,"selectedAmount"),true),is(slot(actionSlots,"basis"),"periodTotal")],
-     assign:{},realize:(_f,a,d)=>finish(publishActionMember(a.value),d.value)}),
+     assign:{},selectedInputs:"both",realize:(_f,a,d)=>finish(publishActionMember(a.value),d.value)}),
    publishMember(done)
  ]};

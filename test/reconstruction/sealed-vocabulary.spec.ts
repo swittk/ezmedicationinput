@@ -6,7 +6,7 @@ const aliases=[{surface:["rinse"],meaning:"gargle"},{surface:["rinse","mouth"],m
   {surface:["rinse","mouth","care"],meaning:"registered-three-word"}] as const;
 const table=lexicalVocabulary(aliases,r=>r.surface,tokenText<Word>("word"));
 const part=oneOf(true),p=boundedPort<{x:true},string>("audit.alias-reading",{x:part},{lexical:table}),root=boundedPort<{x:true},string>("audit.word-group",{x:part});
-const publish=deriveUnary({id:"audit.select-alias",input:p,out:root,assign:{x:fromLeft("x")},realize:(_f,x)=>x.value});
+const publish=deriveUnary({id:"audit.select-alias",input:p,out:root,assign:{x:fromLeft("x")},selectedInputs:"left",realize:(_f,x)=>x.value});
 const grammar=compileBoundedGrammar({lexicalPorts:[p],phraseRules:[publish]});
 const raw="rinse mouth care rinse mouth care".split(" ").map(word=>({word})), at=(i:number)=>table.at(raw,i);
 const issue=(m:ReturnType<typeof at>[number])=>({...lexicalFact(p,m.start,m.end,{x:true as const},m,m.row.meaning,0,m.row.meaning),vocabularyMatch:m});

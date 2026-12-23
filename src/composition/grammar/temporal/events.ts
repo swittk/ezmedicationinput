@@ -78,12 +78,12 @@ function complete(s:Source,when:EventTiming,rel?:Relation):TimeValue{
 export const eventGrammar:GrammarFamily={
  lexicalPorts:[word,marker,article],
  phraseRules:[
-  deriveUnary({id:"event.selected-noun",input:word,out:np,assign:{role:fromLeft("role"),meal:fromLeft("meal")},realize:(_f,w)=>w.value}),
-  deriveBinary({id:"event.determined-noun",left:article,right:word,out:np,assign:{role:fromRight("role"),meal:fromRight("meal")},realize:(_f,a,w)=>({...w.value,source:extend(a.value,w.value.source)})}),
-  deriveUnary({id:"event.intrinsic-position",input:np,out:bareEvent,requires:[is(slot(np,"role"),"unmarked")],assign:{meal:fromLeft("meal")},realize:(_f,n)=>complete(n.value.source,n.value.when)}),
+  deriveUnary({id:"event.selected-noun",input:word,out:np,assign:{role:fromLeft("role"),meal:fromLeft("meal")},selectedInputs:"left",realize:(_f,w)=>w.value}),
+  deriveBinary({id:"event.determined-noun",left:article,right:word,out:np,assign:{role:fromRight("role"),meal:fromRight("meal")},selectedInputs:"both",realize:(_f,a,w)=>({...w.value,source:extend(a.value,w.value.source)})}),
+  deriveUnary({id:"event.intrinsic-position",input:np,out:bareEvent,requires:[is(slot(np,"role"),"unmarked")],assign:{meal:fromLeft("meal")},selectedInputs:"left",realize:(_f,n)=>complete(n.value.source,n.value.when)}),
   deriveBinary({id:"event.governed-noun",left:marker,right:np,out:governedEvent,unify:[agree(slot(marker,"role"),slot(np,"role"))],assign:{meal:fromRight("meal")},
-   realize:(_f,m,n)=>complete(extend(m.value.source,n.value.source),n.value.when,m.value.relation)}),
+   selectedInputs:"both",realize:(_f,m,n)=>complete(extend(m.value.source,n.value.source),n.value.when,m.value.relation)}),
   ...[bareEvent,governedEvent].map(input=>deriveUnary({id:"event.generic-meal/"+input.id,input,out:genericMealModifier,
-   requires:[isOneOf(slot(input,"meal"),"before","after","with")],assign:{meal:fromLeft("meal")},realize:(f,t)=>({time:t.value,relation:f.meal as MealRelation})}))
+   requires:[isOneOf(slot(input,"meal"),"before","after","with")],assign:{meal:fromLeft("meal")},selectedInputs:"left",realize:(f,t)=>({time:t.value,relation:f.meal as MealRelation})}))
  ]
 };

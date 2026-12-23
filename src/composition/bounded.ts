@@ -50,12 +50,12 @@ function requirements<T>(items:T|undefined):T|undefined{
  if(!items)return items;
  return Object.freeze((items as any[]).map(x=>Object.freeze(x.kind==="oneOf"?{...x,values:Object.freeze(x.values.slice())}:{...x}))) as T;
 }
-export function deriveUnary<I extends object,O extends object,IR,OR>(d:Omit<Unary<I,O,IR,OR>,"apply">&{assign:Assign<O>}){
+export function deriveUnary<I extends object,O extends object,IR,OR>(d:Omit<Unary<I,O,IR,OR>,"apply"|"selectedInputs">&{selectedInputs:"left"|"none";assign:Assign<O>}){
  const project=assignments(d.out,[d.input],d.assign);
  return trusted(unary({...d,requires:requirements(d.requires),scopes:d.scopes&&Object.freeze([...d.scopes]),
    apply:a=>project(a.value) as O}),d.assign);
 }
-export function deriveBinary<L extends object,R extends object,O extends object,LR,RR,OR>(d:Omit<Binary<L,R,O,LR,RR,OR>,"apply"|"index">&{assign:Assign<O>}){
+export function deriveBinary<L extends object,R extends object,O extends object,LR,RR,OR>(d:Omit<Binary<L,R,O,LR,RR,OR>,"apply"|"index"|"selectedInputs">&{selectedInputs:import("./kernel/selected-result").SelectedInputs;assign:Assign<O>}){
  const project=assignments(d.out,[d.left,d.right],d.assign);
  return trusted(binary({...d,leftRequires:requirements(d.leftRequires),rightRequires:requirements(d.rightRequires),unify:requirements(d.unify),scopes:d.scopes&&Object.freeze([...d.scopes]),
    apply:(a,b)=>project(a.value,b.value) as O}),d.assign);
@@ -65,11 +65,11 @@ const disjointUnions=new WeakMap<object,readonly string[]>();
  * operand is a registered boolean slot. Neither the historical value nor
  * a clinical string can influence applicability; overlapping evidence must
  * first form an actual alternative/coordination through its own relation. */
-export function disjointUnion<I extends object,R>(d:{id:string;port:Port<I,R>;realize:(facet:I,l:import("./kernel").Selected<R>,r:import("./kernel").Selected<R>)=>R}){
+export function disjointUnion<I extends object,R>(d:{id:string;port:Port<I,R>;selectedInputs:import("./kernel/selected-result").SelectedInputs;realize:(facet:I,l:import("./kernel").Selected<R>,r:import("./kernel").Selected<R>)=>R}){
  const p=d.port,shape=shapes.get(p),ks=Object.keys(shape?.layout??{});
  if(!ks.length||!shape||ks.some(k=>{const v=shape.layout[k];return v.kind!=="finite"||v.values.length!==2||v.values.indexOf(true)<0||v.values.indexOf(false)<0;}))
    throw TypeError("Disjoint valences require an exact finite boolean slot set");
- const rule=binary({id:d.id,left:p,right:p,out:p,realize:d.realize,apply:(a,b)=>{
+ const rule=binary({id:d.id,left:p,right:p,out:p,selectedInputs:d.selectedInputs,realize:d.realize,apply:(a,b)=>{
    let left=false,right=false;const v:Record<string,boolean>={};
    for(const k of ks){const x=(a.value as RecordValue)[k],y=(b.value as RecordValue)[k];if(x&&y)return;
      left=left||x;right=right||y;v[k]=x||y;}
@@ -196,6 +196,8 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
    if(!eq.has(r))issues.push("admission is not an engine-owned slot equation");
    if(!shapes.has(r.out))issues.push("unbounded output facet");
    if(!r.realize)issues.push("no deferred output realization");
+   if(r.selectedInputs!=="left"&&r.selectedInputs!=="none"&&(r.kind==="unary"||r.selectedInputs!=="right"&&r.selectedInputs!=="both"))
+     issues.push("missing or inadmissible selected payload roles for "+r.kind);
    if(r.kind==="observe")issues.push("observation evidence bucket not yet certified");
    const req=(p:P,rs?:readonly any[])=>{for(const x of rs??[])for(const f of [x.field,...(x.kind==="same"?[x.other]:[])])
      if(!slotNames.has(f)||f.port!==p)issues.push("opaque feature predicate");

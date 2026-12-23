@@ -18,7 +18,7 @@ const qualified=boundedPort<Facet,Member>("directive-scope.governed-member",{rol
 /** An already selected original owner may expose this valence. This bridge
  * does not discover a medication in an arbitrary completed program. */
 export function scopeHolder<I extends object>(p:Port<I,Member>,role:Role){
-  return deriveUnary({id:"directive-scope.offer/"+p.id,input:p,out:subject,assign:{role:literal(role)},realize:(_f,x)=>x.value});
+  return deriveUnary({id:"directive-scope.offer/"+p.id,input:p,out:subject,assign:{role:literal(role)},selectedInputs:"left",realize:(_f,x)=>x.value});
 }
 function realizeScope(m:Member,g:HpsgInstructionConditionDaughter,role:Role):Member {
   const range={start:g.sourceStart,end:g.sourceEnd};
@@ -34,15 +34,15 @@ export const scopeAttachmentRules=(consequentPort:Port<{},object>)=>[
  // An unpunctuated or comma-delimited antecedent, optionally followed by
  // an overt consequent introducer. These transports have no clinical say.
  deriveUnary({id:"directive-scope.bare-guard",input:guardPort,out:lead,requires:[known],
-   assign:{overt:literal(false)},realize:(_f,g)=>g.value}),
+   assign:{overt:literal(false)},selectedInputs:"left",realize:(_f,g)=>g.value}),
  deriveBinary({id:"directive-scope.predicate-comma",selectedInputs:"left",left:guardPort,right:punctuationPort,out:lead,
    leftRequires:[known],rightRequires:[is(slot(punctuationPort,"kind"),"comma")],
    assign:{overt:literal(false)},realize:(_f,g)=>g.value}),
  deriveBinary({id:"directive-scope.overt-consequent",selectedInputs:"left",left:lead,right:consequentPort,out:lead,
    leftRequires:[is(slot(lead,"overt"),false)],assign:{overt:literal(true)},realize:(_f,g)=>g.value}),
  deriveBinary({id:"directive-scope.fronted",left:lead,right:subject,out:qualified,
-   assign:{role:fromRight("role")},realize:(f,g,m)=>realizeScope(m.value,g.value,f.role)}),
+   assign:{role:fromRight("role")},selectedInputs:"both",realize:(f,g,m)=>realizeScope(m.value,g.value,f.role)}),
  deriveBinary({id:"directive-scope.postposed",left:subject,right:guardPort,out:qualified,rightRequires:[known],
-    assign:{role:fromLeft("role")},realize:(f,m,g)=>realizeScope(m.value,g.value,f.role)}),
+    assign:{role:fromLeft("role")},selectedInputs:"both",realize:(f,m,g)=>realizeScope(m.value,g.value,f.role)}),
  publishMember(qualified)
 ];

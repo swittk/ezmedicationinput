@@ -29,7 +29,7 @@ export const connectivePort=boundedPort<{kind:Kind},ControlMarker>("program.orig
  * Punctuation and negative list linkers are not aliases for positive AND. */
 export const connectiveGrammar:GrammarFamily={
  lexicalPorts:[original],phraseRules:[
-  deriveUnary({id:"connective.bare",input:original,out:connectivePort,assign:{kind:fromLeft("kind")},realize:(_f,c)=>c.value}),
+  deriveUnary({id:"connective.bare",input:original,out:connectivePort,assign:{kind:fromLeft("kind")},selectedInputs:"left",realize:(_f,c)=>c.value}),
   deriveBinary({id:"connective.punctuated",left:punctuationPort,right:original,out:connectivePort,
    leftRequires:[isOneOf(slot(punctuationPort,"kind"),"semicolon","comma")],assign:{kind:fromRight("kind")},
    selectedInputs:"right",realize:(_f,_p,c)=>c.value})

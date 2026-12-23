@@ -41,20 +41,20 @@ const punctuation=(t:Token):ControlMarker=>({kind:"boundary",sourceRange:{start:
 export const certifiedCoordinationGrammar:GrammarFamily={
  lexicalPorts:[heading,pair,firstPair],
  phraseRules:[
-  deriveUnary({id:"coordinate.measured-operand",input:positiveMeasuredTerm,out:operand,assign:{},realize:(_f,m)=>base(m.value)}),
-  deriveUnary({id:"coordinate.closed-operand",input:joined,out:operand,fromRegion:region.exact,requires:[is(slot(joined,"needsChoice"),false)],assign:{},realize:(_f,g)=>({expr:{sealed:g.value.expr}})}),
-  deriveUnary({id:"coordinate.start",input:operand,out:opened,...scope,assign:{needsChoice:literal(false)},realize:(_f,p)=>p.value}),
+  deriveUnary({id:"coordinate.measured-operand",input:positiveMeasuredTerm,out:operand,assign:{},selectedInputs:"left",realize:(_f,m)=>base(m.value)}),
+  deriveUnary({id:"coordinate.closed-operand",input:joined,out:operand,fromRegion:region.exact,requires:[is(slot(joined,"needsChoice"),false)],assign:{},selectedInputs:"left",realize:(_f,g)=>({expr:{sealed:g.value.expr}})}),
+  deriveUnary({id:"coordinate.start",input:operand,out:opened,...scope,assign:{needsChoice:literal(false)},selectedInputs:"left",realize:(_f,p)=>p.value}),
   deriveBinary({id:"coordinate.stated-choice",left:heading,right:operand,out:opened,...scope,assign:{needsChoice:literal(true)},selectedInputs:"right",realize:(_f,_h,p)=>p.value}),
-  deriveUnary({id:"coordinate.extend",input:joined,out:opened,...scope,assign:{needsChoice:fromLeft("needsChoice")},realize:transport}),
+  deriveUnary({id:"coordinate.extend",input:joined,out:opened,...scope,assign:{needsChoice:fromLeft("needsChoice")},selectedInputs:"left",realize:transport}),
   deriveBinary({id:"coordinate.and",left:opened,right:connectivePort,out:marked,...ongoing,rightRequires:[is(slot(connectivePort,"kind"),"and")],
-   assign:{needsChoice:fromLeft("needsChoice")},realize:(_f,l,r)=>({local:l.value,operator:r.value})}),
+   assign:{needsChoice:fromLeft("needsChoice")},selectedInputs:"both",realize:(_f,l,r)=>({local:l.value,operator:r.value})}),
   deriveBinary({id:"coordinate.or",left:opened,right:connectivePort,out:marked,...ongoing,rightRequires:[is(slot(connectivePort,"kind"),"or")],
-   assign:{needsChoice:literal(false)},realize:(_f,l,r)=>({local:l.value,operator:r.value})}),
+   assign:{needsChoice:literal(false)},selectedInputs:"both",realize:(_f,l,r)=>({local:l.value,operator:r.value})}),
   deriveBinary({id:"coordinate.measured-list",left:opened,right:punctuationPort,out:marked,...ongoing,rightRequires:[is(slot(punctuationPort,"kind"),"comma")],
-   assign:{needsChoice:fromLeft("needsChoice")},realize:(_f,l,r)=>({local:l.value,operator:punctuation(r.value)})}),
+   assign:{needsChoice:fromLeft("needsChoice")},selectedInputs:"both",realize:(_f,l,r)=>({local:l.value,operator:punctuation(r.value)})}),
   deriveBinary({id:"coordinate.enclosed-separator",left:opened,right:hardBoundaryPort,out:marked,fromRegion:region.enclosedPrefix,
-   assign:{needsChoice:fromLeft("needsChoice")},realize:(_f,l,r)=>({local:l.value,operator:punctuation(r.value)})}),
+   assign:{needsChoice:fromLeft("needsChoice")},selectedInputs:"both",realize:(_f,l,r)=>({local:l.value,operator:punctuation(r.value)})}),
   deriveBinary({id:"coordinate.measured-recipient",left:marked,right:operand,out:joined,...scope,
-   assign:{needsChoice:fromLeft("needsChoice")},realize:(_f,l,r)=>({expr:{left:l.value.local.expr,marker:l.value.operator,right:r.value.expr}})}),
-  deriveUnary({id:"coordinate.discharge",input:joined,out:completeCourse,...scope,requires:[is(slot(joined,"needsChoice"),false)],assign:{},realize:(_f,g)=>materialize(g.value)})
+   assign:{needsChoice:fromLeft("needsChoice")},selectedInputs:"both",realize:(_f,l,r)=>({expr:{left:l.value.local.expr,marker:l.value.operator,right:r.value.expr}})}),
+  deriveUnary({id:"coordinate.discharge",input:joined,out:completeCourse,...scope,requires:[is(slot(joined,"needsChoice"),false)],assign:{},selectedInputs:"left",realize:(_f,g)=>materialize(g.value)})
  ]};

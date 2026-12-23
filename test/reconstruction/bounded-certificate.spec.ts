@@ -5,9 +5,9 @@ type Tag={t:"unit"};
 const tag=oneOf("unit");
 const p=(id:string,lexical?:"unit"|"span")=>boundedPort<Tag,string>(id,{t:tag},lexical?{lexical}:undefined);
 const copy=(id:string,input:Port<Tag,string>,out:Port<Tag,string>,atStart?:boolean)=>deriveUnary({
-  id,input,out,atStart,assign:{t:fromLeft("t")},realize:(_v,a)=>a.value});
+  id,input,out,atStart,assign:{t:fromLeft("t")},selectedInputs:"left",realize:(_v,a)=>a.value});
 const join=(id:string,left:Port<Tag,string>,right:Port<Tag,string>,out:Port<Tag,string>)=>deriveBinary({
-  id,left,right,out,assign:{t:literal("unit")},realize:(_v,a,b)=>a.value+b.value});
+  id,left,right,out,assign:{t:literal("unit")},selectedInputs:"both",realize:(_v,a,b)=>a.value+b.value});
 it("rejects an independently reopenable productive suffix even if every individual posting certificate passes",()=>{
   const t=p("ref.source","unit"),a=p("ref.prefix"),b=p("ref.suffix"),root=p("ref.whole");
   const g={lexicalPorts:[t],phraseRules:[copy("prefix-origin",t,a,true),copy("suffix-origin",t,b),
@@ -22,8 +22,8 @@ it.each(["unit","span"] as const)("rejects uncertified original-source populatio
   const heads=boundedPort<{owner:object},string>("audit.head",{owner:provenance},{lexical:width});
   const tokens=p("audit.tail","unit"),body=boundedPort<{owner:object},string>("audit.reading",{owner:provenance});
   const g={lexicalPorts:[heads,tokens],phraseRules:[
-    deriveUnary({id:"from-first",atStart:true,input:heads,out:body,assign:{owner:fromLeft("owner")},realize:(_v,a)=>a.value}),
-    deriveBinary({id:"retain-original",left:body,right:tokens,out:body,assign:{owner:fromLeft("owner")},realize:(_v,a,b)=>a.value+b.value})]};
+    deriveUnary({id:"from-first",atStart:true,input:heads,out:body,assign:{owner:fromLeft("owner")},selectedInputs:"left",realize:(_v,a)=>a.value}),
+    deriveBinary({id:"retain-original",left:body,right:tokens,out:body,assign:{owner:fromLeft("owner")},selectedInputs:"both",realize:(_v,a,b)=>a.value+b.value})]};
   // A legitimate provider can offer N distinct original analyses on the same first unit, or
   // one original span at each [0,1]..[0,N]. Together with N-1 literal tails these cost only 2N-1
   // source facts but carrying each original source through all later endpoints is quadratic.
@@ -34,14 +34,14 @@ it.each(["unit","span"] as const)("rejects uncertified original-source populatio
 it("rejects a same-key variable-extent product and a nullable cycle at registration",()=>{
   const a=p("a","span"),b=p("b","span"),x=p("x");
   const linked=deriveBinary({id:"identical-but-unbounded",left:a,right:b,out:x,unify:[agree(slot(a,"t"),slot(b,"t"))],
-    assign:{t:fromLeft("t")},realize:(_f,a,b)=>a.value+b.value});
+    assign:{t:fromLeft("t")},selectedInputs:"both",realize:(_f,a,b)=>a.value+b.value});
   expect(()=>compileBoundedGrammar({lexicalPorts:[a,b],phraseRules:[linked]})).toThrow();
   expect(()=>compileBoundedGrammar({lexicalPorts:[a],phraseRules:[copy("accept",a,x),copy("again",x,x)]})).toThrow();
 });
 it("independent legal registered family packs hidden readings, chooses by score, and never realizes them for admission",()=>{
   let realized=0;const t=p("sample.unit","unit"),n=p("sample.nominal","span"),o=p("sample.product");
   const shell=deriveBinary({id:"original-adjacency",left:t,right:n,out:o,assign:{t:literal("unit")},
-    realize:(_v,left,right)=>{realized++;return left.value+"="+right.value;}});
+    selectedInputs:"both",realize:(_v,left,right)=>{realized++;return left.value+"="+right.value;}});
   const g=compileBoundedGrammar({lexicalPorts:[t,n],phraseRules:[shell]});
   const s={position:0},a={meaning:"first"},b={meaning:"second"},facet:Tag={t:"unit"};
   const r=g.parse(3,[lexicalFact(t,0,1,facet,s,"x"),lexicalFact(n,1,3,facet,a,"A",-1),lexicalFact(n,1,3,facet,b,"B",4)],[o]);

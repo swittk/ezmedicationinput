@@ -27,6 +27,6 @@ function selectedUnion(a:TimeValue,b:TimeValue):TimeValue{
 export function temporalIntersection(raw:Port<{readonly kind:TimingAtom},TimeValue>){
  return [...(Object.keys(atomRoles) as TimingAtom[]).map(kind=>{const r=atomRoles[kind];return deriveUnary({
   id:"time.occupancy/"+kind,input:raw,out:standingTime,requires:[is(slot(raw,"kind"),kind)],
-  assign:{position:literal(r.position),calendar:literal(r.calendar),cadence:literal(r.cadence)},realize:(_f,t)=>t.value});}),
-  disjointUnion({id:"time.independent-slot-union",port:standingTime,realize:(_f,l,r)=>selectedUnion(l.value,r.value)})];
+  assign:{position:literal(r.position),calendar:literal(r.calendar),cadence:literal(r.cadence)},selectedInputs:"left",realize:(_f,t)=>t.value});}),
+  disjointUnion({id:"time.independent-slot-union",port:standingTime,selectedInputs:"both",realize:(_f,l,r)=>selectedUnion(l.value,r.value)})];
 }

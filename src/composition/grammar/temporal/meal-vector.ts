@@ -58,10 +58,10 @@ function publish(v:Vector):CompositionProgram{
  return {key:[v.source.first],members,links};
 }
 export const certifiedMealVectorGrammar:GrammarFamily={lexicalPorts:[vector,doseUnitTerm],phraseRules:[
- deriveUnary({id:"meal-vector.open",input:vector,out:open,assign:{unit:literal(false),meal:literal(false)},realize:(_f,v)=>v.value}),
+ deriveUnary({id:"meal-vector.open",input:vector,out:open,assign:{unit:literal(false),meal:literal(false)},selectedInputs:"left",realize:(_f,v)=>v.value}),
  deriveBinary({id:"meal-vector.explicit-unit",left:open,right:doseUnitTerm,out:open,leftRequires:[is(slot(open,"unit"),false)],
-  assign:{unit:literal(true),meal:fromLeft("meal")},realize:(_f,v,u)=>({...v.value,unit:u.value.unit,range:{start:v.value.range.start,end:u.value.range.end}})}),
+  assign:{unit:literal(true),meal:fromLeft("meal")},selectedInputs:"both",realize:(_f,v,u)=>({...v.value,unit:u.value.unit,range:{start:v.value.range.start,end:u.value.range.end}})}),
  deriveBinary({id:"meal-vector.generic-meal",left:open,right:genericMealModifier,out:open,leftRequires:[is(slot(open,"meal"),false)],
-  assign:{unit:fromLeft("unit"),meal:literal(true)},realize:(_f,v,m)=>({...v.value,meal:m.value.relation,range:{start:v.value.range.start,end:m.value.time.range.end}})}),
- deriveUnary({id:"meal-vector.publish-measured",input:open,out:positiveMeasuredTerm,assign:{},realize:(_f,v)=>publish(v.value)})
+  assign:{unit:fromLeft("unit"),meal:literal(true)},selectedInputs:"both",realize:(_f,v,m)=>({...v.value,meal:m.value.relation,range:{start:v.value.range.start,end:m.value.time.range.end}})}),
+ deriveUnary({id:"meal-vector.publish-measured",input:open,out:positiveMeasuredTerm,assign:{},selectedInputs:"left",realize:(_f,v)=>publish(v.value)})
 ]};

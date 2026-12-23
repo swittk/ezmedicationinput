@@ -36,6 +36,6 @@ export function actionHeadVocabulary(options?:ParseOptions) {
  const sources=[make(authored,tokenText<Token>("lower"),"authored"),make(normalized,tokenText<Token>("canonical","lower"),"normalized")];
  return {ports:sources.map(x=>x.port),
    rules:sources.map(({port:input})=>deriveUnary({id:"action.original-head/"+input.id,input,out:lexicalMeasuredHead,
-     assign:forwardHead(),realize:(_f,h)=>h.value}))
+     assign:forwardHead(),selectedInputs:"left",realize:(_f,h)=>h.value}))
  };
 }
