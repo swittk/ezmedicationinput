@@ -31,9 +31,11 @@ export function originalFact<I,R>(context:CompositionSourceContext,port:Port<I,R
  * score and preference. Retain its exact frozen tuple, never pair it with a
  * caller-supplied result or a different same-spelling interpretation. */
 export function originalMatch<I,R>(context:CompositionSourceContext,port:Port<I,R>,
-    match:VocabularyMatch<unknown,unknown>,source:object):Lexeme<I>{
-  checkSource(context,port.id,match.start,match.end,source);
-  const fact=readMatched(port,match,context,source);
+    match:VocabularyMatch<unknown,unknown>,source?:object):Lexeme<I>{
+  // The match itself already identifies its issuing table, original vector
+  // and physical extent. A separate interpreted source still needs checking.
+  if(source!==undefined && source!==match)checkSource(context,port.id,match.start,match.end,source);
+  const fact=readMatched(port,match,context,source??match);
   issued.set(fact,context);
   return fact;
 }

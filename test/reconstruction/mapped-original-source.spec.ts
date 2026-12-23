@@ -33,3 +33,15 @@ it("rejects substituting any same-spelling row, wrong source, duplicate or indep
   (c:C)=>{const f=make(c,aliases.at(c.tokens,0)[0]);return [f,f]}
  ])expect(()=>install([{...family,lexicalReceipts:bad}],[q])(ctx)).toThrow();
 });
+
+it("can retain a genuine table match as the complete source without materializing the covered substring",()=>{
+ const own:GrammarFamily={...family,lexicalReceipts:c=>aliases.at(c.tokens,0).map(m=>originalMatch(c,p,m))};
+ const root=install([own],[q])(ctx).best(q)!;
+ const child=root.proof.kind==="unary"?root.proof.input.proof:undefined;
+ expect(child?.kind).toBe("lexical");
+ if(child?.kind==="lexical"){
+  expect(child.vocabularyMatch).toBe(aliases.at(tokens,0)[1]);expect(child.source).toBe(child.vocabularyMatch);
+ }
+ const copied={...aliases.at(tokens,0)[1]};
+ expect(()=>install([{...family,lexicalReceipts:c=>[originalMatch(c,p,copied)]}])(ctx)).toThrow();
+});
