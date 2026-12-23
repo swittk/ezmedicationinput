@@ -189,7 +189,7 @@ type CompleteMethodFeatureFields = AssertNoMissingFields<
     "applicationVerb" | "procedureHead" | "headClass" | "text" | "textElement" | "coding">
 >;
 type CompleteRouteFeatureFields = AssertNoMissingFields<
-  Exclude<keyof HpsgRouteFeature, "code" | "sourceRange" | "sourceRanges" | "productFormKey" | "attachmentClass" | "text">
+  Exclude<keyof HpsgRouteFeature, "code" | "ambiguousAnchor" | "sourceRange" | "sourceRanges" | "productFormKey" | "attachmentClass" | "text">
 >;
 type CompleteDoseFeatureFields = AssertNoMissingFields<
   Exclude<keyof HpsgDoseFeature,
@@ -380,6 +380,7 @@ const K_EVENT = hashKey("event"), K_PHRASE_RANGE = hashKey("phraseRange"), K_ONS
 const K_NOMINAL_EVENT = hashKey("nominalEvent"), K_NOMINAL_ELLIPSIS = hashKey("nominalEllipsis");
 const K_LEXICAL_ARGUMENT = hashKey("lexicalArgument");
 const K_REFINES = hashKey("refines");
+const K_AMBIGUOUS_ANCHOR = hashKey("ambiguousAnchor");
 const K_DEFAULT_ROUTE = hashKey("defaultRoute"), K_USES_SITE_ROUTE = hashKey("usesSiteRoute"), K_VERB = hashKey("verb");
 const K_PROD_FORM_KEY = hashKey("productFormKey"), K_LEX_HEAD_LEN = hashKey("lexicalHeadLength");
 const K_REQUIRES_PREPARATION = hashKey("requiresPreparation");
@@ -723,7 +724,7 @@ function equalMethodFields(a: HpsgMethodFeature | undefined, b: HpsgMethodFeatur
 function equalRouteFeature(a: HpsgRouteFeature | undefined, b: HpsgRouteFeature | undefined): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
-  return a.code === b.code && a.productFormKey === b.productFormKey &&
+  return a.code === b.code && a.ambiguousAnchor === b.ambiguousAnchor && a.productFormKey === b.productFormKey &&
     a.attachmentClass === b.attachmentClass && a.text === b.text &&
     equalRange(a.sourceRange, b.sourceRange) && equalRangeList(a.sourceRanges, b.sourceRanges);
 }
@@ -2065,6 +2066,7 @@ export class NativeRelationAdmissionHash {
   private hashRouteFeature(r: HpsgRouteFeature): number {
     let hash = (0x6a09e667 + Math.imul(K_CODE ^ hashStr(r.code), 0x01000193)) >>> 0;
     let count = 1;
+    if (r.ambiguousAnchor !== undefined) { hash = (hash + Math.imul(K_AMBIGUOUS_ANCHOR ^ hashStr(r.ambiguousAnchor), 0x01000193)) >>> 0; count++; }
     if (r.sourceRange !== undefined) { hash = (hash + Math.imul(K_SOURCE_RANGE ^ hashRange(r.sourceRange), 0x01000193)) >>> 0; count++; }
     if (r.sourceRanges !== undefined) { hash = (hash + Math.imul(K_SOURCE_RANGES ^ this.hashList(r.sourceRanges, hashRange), 0x01000193)) >>> 0; count++; }
     if (r.productFormKey !== undefined) { hash = (hash + Math.imul(K_PROD_FORM_KEY ^ hashStr(r.productFormKey), 0x01000193)) >>> 0; count++; }
