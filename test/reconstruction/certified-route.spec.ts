@@ -30,3 +30,17 @@ it("uses a caller's explicitly registered route token, not an English list",()=>
  expect(a.amounts).toMatchObject([{quantity:{value:2,unit:"mL"}}]);
  }
 });
+
+it("distinguishes an original explicit Route from a verb's implicit route hint or a conflicting configured word",async()=>{
+ const {checkLexicalWork}=await import("../../src/composition/bounded"),{measuredActionGrammar}=await import("../../src/composition/grammar/action/certified");
+ const {tokenize}=await import("../../src/parser");
+ const t=tokenize("Take orally");expect(t[0].annotations?.explicitRoute).toBeUndefined();expect(t[1].annotations?.explicitRoute?.code).toBe(RouteCode["Oral route"]);
+ expect(t.map(x=>x.grammarText)).toEqual(["take","orally"]);
+ const opts={routeMap:{orally:RouteCode["Intravenous route"],"clinic special route":RouteCode["Intravenous route"]}};
+ for(const w of wires("Take 2 tablets orally",opts))expect(importCanonicalCourse(w).stages.flatMap(s=>s.administrations.flatMap(a=>a.amounts??[]))).toHaveLength(0);
+ for(const w of wires("Inject 2 mL clinic special route",opts))expect(importCanonicalCourse(w).stages[0].administrations[0].route?.coding?.[0].code).toBe(RouteCode["Intravenous route"]);
+ for(const family of [measuredActionGrammar,measuredActionGrammar.configured!.using(opts)]){
+  const p=checkLexicalWork(family).ports.filter(x=>x.id==="action.explicit-route"||x.id==="action.route-phrase");
+  expect(p.map(x=>x.issues)).toEqual([[],[]]);expect(p.map(x=>x.work?.basis)).toEqual(["token-record","immutable-trie"]);
+ }
+});

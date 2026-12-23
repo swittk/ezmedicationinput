@@ -39,11 +39,19 @@ export const bareMeasure=boundedPort<MeasureFacet,LocalNominal>("action.bare-mea
 export const lexicalPerDose=boundedPort<{marker:true},Source>("action.per-dose-atom",{marker:yes},declaredLexical(perDoseVocabulary,{marker:lexConst(true)},lexRead("source"),{source:"occurrence"}));
 export const unmarkedQuantifiedNominal=boundedPort<{quantity:true;basis:QuantityBasis},LocalNominal>("action.unmarked-measured-complement",{quantity:yes,basis});
 export const quantifiedNominal=boundedPort<{quantity:true;basis:QuantityBasis},LocalNominal>("action.measured-complement",{quantity:yes,basis});
-export const routeAtom=boundedPort<{route:RouteCode},{source:Source;route:HpsgRouteFeature}>("action.explicit-route",{route:registeredRoute},mappedLexical(originalRoute,m=>({facet:{route:m.row.route.code},value:m.row}),{source:"row.source"}));
-export const routePhrase=boundedPort<{route:RouteCode},{source:Source;route:HpsgRouteFeature}>("action.route-phrase",{route:registeredRoute},mappedLexical(routeVocabulary,(m,ctx:CompositionSourceContext,source:Source)=>{
-  const code=ctx.options?.routeMap?.[source.text]??ctx.options?.routeMap?.[source.text.toLowerCase()]??m.row.code;
-  return {facet:{route:code},value:{source,route:{code,text:code===m.row.code?m.row.text:ROUTE_TEXT[code],sourceRange:source.range}}};
-}));
+type RouteFacet={route:RouteCode};type RouteReading={source:Source;route:HpsgRouteFeature};
+const routeFields={route:lexRead("row","code")};
+function selectedRoute(row:{code:RouteCode;text:string},source:Source):RouteReading{
+ return {source,route:{code:row.code,text:row.text,sourceRange:source.range}};
+}
+export const routeAtom=boundedPort<RouteFacet,RouteReading>("action.explicit-route",{route:registeredRoute},
+ declaredLexical<typeof originalRoute,RouteFacet,Source,RouteReading>(originalRoute,routeFields,{realize:({match,source})=>selectedRoute(match.row,source)},{source:"occurrence"}));
+export function routePhrasePort(map?:import("../../../types").ParseOptions["routeMap"]){
+ const table=routeVocabulary(map);
+ return boundedPort<RouteFacet,RouteReading>("action.route-phrase",{route:registeredRoute},
+  declaredLexical<typeof table,RouteFacet,Source,RouteReading>(table,routeFields,{realize:({match,source})=>selectedRoute(match.row,source)},{source:"occurrence"}));
+}
+export const routePhrase=routePhrasePort();
 export const routeTerm=boundedPort<{route:RouteCode},{source:Source;route:HpsgRouteFeature}>("action.route-term",{route:registeredRoute});
 export interface ActionSlots extends HeadFacet {readonly selectedIndication:boolean;readonly selectedTime:boolean;readonly selectedSite:boolean;readonly selectedAmount:boolean;readonly explicitRoute:boolean;readonly basis:"none"|QuantityBasis}
 export const actionLayout={...headLayout,selectedIndication:flag,selectedTime:flag,selectedSite:flag,selectedAmount:flag,explicitRoute:flag,basis:emptyOrBasis};

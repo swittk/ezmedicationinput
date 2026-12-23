@@ -81,7 +81,7 @@ const ROUTE_REFINEMENTS = new Map<RouteCode, ReadonlySet<RouteCode>>([
 ]);
 
 export function tokenize(input: string, options?: ParseOptions): Token[] {
-  return annotateLexTokens(lexInput(input, options));
+  return annotateLexTokens(lexInput(input, options),options);
 }
 
 function markToken(state: ParserState, token: Token): void {
@@ -422,7 +422,7 @@ export function clauseProjectionPresentation(options?: ParseOptions, state?: Par
 /** Raw typed analysis for grammar/treebank tests; no canonical or FHIR projection. */
 export function parseClauseSign(input: string, options?: ParseOptions) {
   const rawTokens = lexInput(input, options);
-  const state = new ParserState(input, annotateLexTokens(rawTokens));
+  const state = new ParserState(input, annotateLexTokens(rawTokens,options));
   return parseTypedClauseSign(state, rawTokens, options, false);
 }
 
@@ -514,7 +514,7 @@ export function parseClauseState(
   inheritedAdministration?: true | Readonly<CanonicalSigClause>,
   inheritedSite?: CanonicalSiteExpr
 ): ParserState {
-  const tokens = annotateLexTokens(rawTokens);
+  const tokens = annotateLexTokens(rawTokens,options);
   const state = new ParserState(input, tokens);
 
   const sign = parseTypedClauseSign(state, rawTokens, options, true, inheritedAdministration, inheritedSite);

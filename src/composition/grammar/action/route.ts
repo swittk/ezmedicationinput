@@ -14,8 +14,8 @@ function bindRoute(a:ClinicalAction,r:HpsgRouteFeature):ClinicalAction {
 }
 const available=[is(slot(actionSlots,"method"),true),is(slot(actionSlots,"explicitRoute"),false)];
 const after={...forwardSlots(),route:fromRight("route"),explicitRoute:literal(true)};
+export const nominateRoutes=(routePhrases:typeof routePhrase)=>[routeAtom,routePhrases].map(input=>deriveUnary({id:"route.nominal/"+input.id,input,out:routeTerm,assign:{route:fromLeft("route")},selectedInputs:"left",realize:(_f,r)=>r.value}));
 export const routeEquations=[
-  ...[routeAtom,routePhrase].map(input=>deriveUnary({id:"route.nominal/"+input.id,input,out:routeTerm,assign:{route:fromLeft("route")},selectedInputs:"left",realize:(_f,r)=>r.value})),
   deriveBinary({id:"action.fill-route",left:actionSlots,right:routeTerm,out:actionSlots,
     leftRequires:[...available,is(slot(actionSlots,"route"),null)],assign:after,selectedInputs:"both",realize:(_f,l,r)=>bindRoute(l.value,r.value.route)}),
   deriveBinary({id:"action.unify-route",left:actionSlots,right:routeTerm,out:actionSlots,

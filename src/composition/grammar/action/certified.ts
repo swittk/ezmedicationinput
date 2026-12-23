@@ -13,10 +13,10 @@ import {bindSelectedQuantity} from "./quantity";
 import {publishActionMember} from "./member";
 import {initialAction} from "./initial";
 import {forwardHead,forwardSlots} from "./slot-projection";
-import {routeEquations} from "./route";
+import {routeEquations,nominateRoutes} from "./route";
 import {routeVocabulary} from "./route-vocabulary";
 import {originalRoute} from "./route-source";
-import {lexicalMeasuredHead,lexicalMeasure,lexicalDottedMeasure,bareMeasure,lexicalPerDose,quantifiedNominal,unmarkedQuantifiedNominal,measuredMemberPort,actionSlots,routeAtom,routePhrase} from "./certified-ports";
+import {lexicalMeasuredHead,lexicalMeasure,lexicalDottedMeasure,bareMeasure,lexicalPerDose,quantifiedNominal,unmarkedQuantifiedNominal,measuredMemberPort,actionSlots,routeAtom,routePhrase,routePhrasePort} from "./certified-ports";
 export * from "./certified-ports";
 
 /** One source pass: a finite registered head and an independently measured NP
@@ -25,9 +25,9 @@ export * from "./certified-ports";
  * or unique head/amount IDs flow through Cartesian chart buckets. */
 const quantitySources=[[originalQuantity,lexicalMeasure],[dottedQuantity,lexicalDottedMeasure]] as const;
 const stockHeads=actionHeadVocabulary();
-function family(heads:ReturnType<typeof actionHeadVocabulary>):GrammarFamily{return {
-  configured:{catalogKeys:["instructionActionMap"],using:(options:ParseOptions)=>family(actionHeadVocabulary(options))},
-  lexicalPorts:[...heads.ports,lexicalMeasure,lexicalDottedMeasure,lexicalPerDose,routeAtom,routePhrase],
+function family(heads:ReturnType<typeof actionHeadVocabulary>,routes=routePhrase):GrammarFamily{return {
+  configured:{catalogKeys:["instructionActionMap","routeMap"],using:(options:ParseOptions)=>family(options.instructionActionMap?actionHeadVocabulary(options):stockHeads,options.routeMap?routePhrasePort(options.routeMap):routePhrase)},
+  lexicalPorts:[...heads.ports,lexicalMeasure,lexicalDottedMeasure,lexicalPerDose,routeAtom,routes],
   phraseRules:[...heads.rules,...certifiedCareRules,
     publishMeasuredMember(measuredMemberPort),
     ...quantitySources.map(([,input])=>deriveUnary({id:"quantity.nominal/"+input.id,input,out:bareMeasure,assign:{quantity:fromLeft("quantity"),dimension:fromLeft("dimension"),precision:fromLeft("precision")},selectedInputs:"left",realize:(_f,n)=>n.value})),
@@ -44,7 +44,7 @@ function family(heads:ReturnType<typeof actionHeadVocabulary>):GrammarFamily{ret
       leftRequires:[is(slot(actionSlots,"use"),"medication"),is(slot(actionSlots,"selectedAmount"),false)],
       assign:{...forwardSlots(),selectedAmount:literal(true),basis:fromRight("basis")},
       selectedInputs:"both",realize:(_f,h,n)=>bindSelectedQuantity({action:h.value},n.value,"medication")}),
-    ...routeEquations,
+    ...nominateRoutes(routes),...routeEquations,
     deriveUnary({id:"action.complete-measured",input:actionSlots,out:measuredMemberPort,
       requires:[is(slot(actionSlots,"selectedAmount"),true),is(slot(actionSlots,"basis"),"ordinary")],
       assign:{kind:literal("measured"),timeAuthority:literal("open-action"),before:literal(true),after:literal(true),owner:fromLeft("owner"),negative:fromLeft("negative")},

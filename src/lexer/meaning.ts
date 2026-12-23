@@ -12,6 +12,7 @@ import {
   TIMING_ABBREVIATIONS
 } from "../maps";
 import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
+import type {ParseOptions} from "../types";
 import { arrayIncludes } from "../utils/array";
 import { EventTiming, FhirDayOfWeek, RouteCode } from "../types";
 import { LexToken } from "./token-types";
@@ -248,6 +249,8 @@ export interface TokenAnnotations {
   timingAbbreviation?: FrequencyDescriptor;
   dayOfWeek?: FhirDayOfWeek[];
   routeCandidates?: RouteMeaningCandidate[];
+  /** Explicit route word, distinct from the default route of an Action head. */
+  explicitRoute?: RouteSynonym;
   siteCandidates?: SiteMeaningCandidate[];
   prn?: true;
   connectorRoles?: ConnectorRole[];
@@ -342,7 +345,7 @@ export function resolveDayMeaning(tokenLower: string): FhirDayOfWeek[] | undefin
   return undefined;
 }
 
-export function annotateLexToken(token: LexToken): AnnotatedLexToken {
+export function annotateLexToken(token: LexToken, options?:Pick<ParseOptions,"routeMap">): AnnotatedLexToken {
   const normalized = normalizeMeaningKey(token.canonical ?? token.lower);
   let annotations: TokenAnnotations | undefined;
 
@@ -394,6 +397,14 @@ export function annotateLexToken(token: LexToken): AnnotatedLexToken {
         source: "synonym"
       }
     );
+  }
+
+  // A caller's explicit token mapping overrides the registered route word.
+  // A verb's route hint remains intrinsic to that verb, never a route adjunct.
+  const bareRoute=routeSynonym??DEFAULT_ROUTE_SYNONYMS[normalizeMeaningKey(token.lower)];
+  const explicit=options?.routeMap?.[token.original]??(options?.routeMap&&options.routeMap[normalizeTokenLower(token)])??bareRoute?.code;
+  if(explicit){
+    annotations??={};annotations.explicitRoute=bareRoute?.code===explicit?bareRoute:{code:explicit,text:ROUTE_TEXT[explicit]};
   }
 
   const administrationAction = resolveMedicationInstructionAction(normalized);
@@ -501,19 +512,13 @@ export function annotateLexToken(token: LexToken): AnnotatedLexToken {
     );
   }
 
-  if (!annotations&&word===(token.canonical??token.lower)) {
-    return token;
-  }
-
-  return {
-    ...token,
-    ...(word!==(token.canonical??token.lower)?{grammarText:word}:{}),
-    annotations
-  };
+  // Other certified source ports consume the same genuine normalized token
+  // key directly, including at original connector runs of arbitrary length.
+  return annotations?{...token,grammarText:word,annotations}:{...token,grammarText:word};
 }
 
-export function annotateLexTokens(tokens: LexToken[]): AnnotatedLexToken[] {
-  return tokens.map((token) => annotateLexToken(token));
+export function annotateLexTokens(tokens: LexToken[], options?:Pick<ParseOptions,"routeMap">): AnnotatedLexToken[] {
+  return tokens.map((token) => annotateLexToken(token, options));
 }
 
 export function hasConnectorRole(

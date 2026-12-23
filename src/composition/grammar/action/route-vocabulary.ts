@@ -3,25 +3,31 @@ import {DEFAULT_ROUTE_SYNONYMS,ROUTE_TEXT} from "../../../maps";
 import {ROUTE_TERMS} from "../../../locales/route-terms";
 import {lexInput} from "../../../lexer/lex";
 import type {LexToken} from "../../../lexer/token-types";
-import type {RouteCode} from "../../../types";
-interface RegisteredRoutePhrase {readonly words:readonly string[];readonly code:RouteCode;readonly text:string}
-const rows:RegisteredRoutePhrase[]=[],seen=new Set<string>();
-const add=(surface:string,code:RouteCode,text:string,includeSingle:boolean)=>{
-  const words=lexInput(surface).map(t=>t.original.toLowerCase());
-  if(!words.length||!includeSingle&&words.length===1)return;
-  const key=JSON.stringify([code,...words]);if(seen.has(key))return;seen.add(key);
-  rows.push({words,code,text});
-};
+import type {ParseOptions,RouteCode} from "../../../types";
+type Entry={readonly words:readonly string[];readonly code:RouteCode;readonly text:string};
+const stock:{surface:string;code:RouteCode;text:string;single:boolean}[]=[];
 for(const surface in DEFAULT_ROUTE_SYNONYMS){
-  const r=DEFAULT_ROUTE_SYNONYMS[surface];add(surface,r.code,r.text,false);
+ const r=DEFAULT_ROUTE_SYNONYMS[surface];stock.push({surface,code:r.code,text:r.text,single:false});
 }
-for(const k of Object.keys(ROUTE_TERMS) as (keyof typeof ROUTE_TERMS)[]){
-  const table=ROUTE_TERMS[k];
-  for(const code of Object.keys(table) as RouteCode[]){
-    const phrase=table[code]?.routePhrase;
-    // No verb/site preposition masquerades as a Route: only the registered
-    // complete route wording is a possible independent lexical reading.
-    if(phrase)add(phrase,code,ROUTE_TEXT[code],!DEFAULT_ROUTE_SYNONYMS[phrase]);
-  }
+for(const locale of Object.keys(ROUTE_TERMS) as (keyof typeof ROUTE_TERMS)[]){
+ const terms=ROUTE_TERMS[locale];for(const code of Object.keys(terms) as RouteCode[]){
+  const surface=terms[code]?.routePhrase;if(surface)stock.push({surface,code,text:ROUTE_TEXT[code],single:!DEFAULT_ROUTE_SYNONYMS[surface]});
+ }
 }
-export const routeVocabulary=lexicalVocabulary<RegisteredRoutePhrase,LexToken>(rows,r=>r.words,tokenText<LexToken>("lower"));
+/** An original spelling offered as a Route phrase is a terminal. Install
+ * the actual caller's terminology once; never consult a dictionary from an
+ * active or deferred handler or synthesize a Route from a preposition. */
+export function routeVocabulary(map?:ParseOptions["routeMap"]){
+ const rows:Entry[]=[],seen=new Set<string>();
+ const add=(surface:string,code:RouteCode,text:string,single:boolean)=>{
+  const words=lexInput(surface).map(t=>t.lower);if(!words.length||words.length===1&&!single)return;
+  const key=JSON.stringify([code,...words]);if(!seen.has(key)){seen.add(key);rows.push({words,code,text});}
+ };
+ const configured=new Map<string,RouteCode>();if(map)for(const name of Object.keys(map))configured.set(name.toLowerCase(),map[name]);
+ for(const {surface,code,text,single} of stock){
+  const replacement=configured.get(surface.toLowerCase());
+  add(surface,replacement??code,replacement!==undefined&&replacement!==code?ROUTE_TEXT[replacement]:text,single);
+ }
+ if(map)for(const name of Object.keys(map))add(name,map[name],ROUTE_TEXT[map[name]],false);
+ return lexicalVocabulary<Entry,LexToken>(rows,r=>r.words,tokenText<LexToken>("lower"));
+}
