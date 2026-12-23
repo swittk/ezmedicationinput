@@ -3707,11 +3707,16 @@ function measuredDirectSite(c: ActionArgumentParseContext, start: number, end: n
     // Resolve the actual Site before it, never the Site plus its marker.
     high = isPerDoseMarker(key(parts[index - 1])) ? index - 1 : index;
     if (high <= low) return;
-  } else if (allowPostposed && span.start === first && span.end < last &&
+  } else if (allowPostposed && (span.start === first || isPerDoseMarker(key(parts[start])) &&
+      start + 1 < end && span.start === offset + parts[start + 1].sourceStart) && span.end < last &&
       !definition.argumentParserConfig?.directObjectRole && !definition.argumentParserConfig?.directObjectCategory) {
     while (low < end && offset + parts[low].sourceEnd < span.end) low++;
     if (low >= end - 1 || offset + parts[low].sourceEnd !== span.end) return;
     low++;
+    // A registered locative head may also be a standalone nominal. After
+    // a complete measurement, select the actual coded anatomical daughter.
+    if (low + 1 < end && administrationSiteHead(parts[low], options) &&
+        siteCodingAt(parts, low + 1, end, options)) low++;
   } else return;
   let site = argumentFromParts(parts, low, high, input, undefined, options);
   if (site?.role !== AdviceArgumentRole.Site && high === low + 1) {
@@ -5500,6 +5505,10 @@ function quantifiedEntityArgument(
   if (quantity?.span) {
     const quantityStart = partIndexForAbsoluteSourceStart(parts, quantity.span.start, offset);
     const quantityEnd = partIndexAfterAbsoluteSourceEnd(parts, quantity.span.end, offset);
+    if (application && selectedQuantity && quantityStart === start + 1 && isPerDoseMarker(key(parts[start]))) {
+      const site = measuredDirectSite(application, start, end, true);
+      if (site) return site;
+    }
     if (quantityStart !== undefined && quantityStart > start) {
       const prefix = quantityStart === start + 1 ? key(parts[start]) : undefined;
       const determinerOnly = prefix !== undefined && INSTRUCTION_NOMINAL_ARTICLES.has(prefix);
@@ -7460,9 +7469,17 @@ function buildActionFrame(
       ({ ...argument, relation: measuredCompanions.relation })));
   }
   const direct = args.length === 1 ? args[0] as PresentationArgument : undefined;
-  if (direct && !direct.span && direct[argumentPresentation]?.kind === "coordinated-nominal" &&
-      direct.text === sourceFor(parts, argumentStart, semanticEnd, input))
-    direct.span = rangeFor(parts, argumentStart, semanticEnd, offset);
+  const selectedDirect = args[0] as PresentationArgument | undefined;
+  if (selectedDirect && !selectedDirect.span &&
+      (selectedDirect[argumentPresentation]?.kind === "coordinated-nominal" ||
+        !selectedDirect.relation && !selectedDirect.quantity && (selectedDirect.conceptId || selectedDirect.coding?.code))) {
+    // The registered constructor selected the same original nominal in its
+    // short reading and beside an overt governor. Keep the same source in
+    // both, so an unrelated measured Event does not erase the short reading.
+    const end = relIndex > argumentStart && relIndex < semanticEnd ? relIndex : semanticEnd;
+    if (selectedDirect.text === sourceFor(parts, argumentStart, end, input))
+      selectedDirect.span = rangeFor(parts, argumentStart, end, offset);
+  }
 
   // A determiner can refine a selected Object without taking the
   // adjacent interval. Keep that Time on the exact refined daughter.

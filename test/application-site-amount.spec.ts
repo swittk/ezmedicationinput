@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calculateTotalUnits, formatSig, importCanonicalCourse, parseSig } from "../src";
+import { calculateTotalUnits, formatSig, importCanonicalCourse, parseSig, toFhirR5Dosages } from "../src";
 import { parseClauseSign } from "../src/parser";
 
 describe("application site and amount", () => {
@@ -25,6 +25,21 @@ describe("application site and amount", () => {
         orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC" }).totalUnits).toBe(8);
       expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" }))
         .toBe("Apply 1 pump twice daily to each of the knees.");
+    }
+  });
+
+  it("retains the registered Site when a generated per-dose label puts it after the Amount", () => {
+    const parsed = parseSig("Apply 1 g to the cheek.");
+    for (const value of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
+      for (const locale of ["en", "th"] as const) {
+        const text = formatSig(structuredClone(value), "long", { locale, realizationMode: "normalized" });
+        const fresh = parseSig(text, { locale });
+        for (const wire of [fresh.meta.canonical.course!, fresh.fhir, fresh.fhirNext, toFhirR5Dosages(fresh.fhirNext)]) {
+          const member = importCanonicalCourse(structuredClone(wire)).stages[0].administrations[0];
+          expect(member.target?.coding?.[0].code).toBe("60819002");
+          expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "g" });
+        }
+      }
     }
   });
 
