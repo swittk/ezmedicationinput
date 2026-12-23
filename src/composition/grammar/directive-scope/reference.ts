@@ -8,9 +8,9 @@ import {field,is,unary,binary,factoredPort,type Port} from "../../kernel";
 import {memberPort,markerPort,programPort,type CompositionMember,type CompositionProgram,type ControlMarker,keyParts} from "../../domain";
 
 type M=CompositionMember;
-interface Reference {readonly scope:Scope; readonly owner:M|null; readonly many:boolean}
-type Path={readonly member:M;readonly previous?:Path;readonly before?:true;readonly marker?:ControlMarker};
-interface MarkedPath {readonly path:Path;readonly marker:ControlMarker}
+export interface Reference {readonly scope:Scope; readonly owner:M|null; readonly many:boolean}
+export type Path={readonly member:M;readonly previous?:Path;readonly before?:true;readonly marker?:ControlMarker};
+export interface MarkedPath {readonly path:Path;readonly marker:ControlMarker}
 const ref=factoredPort<Reference,Path>("directive-reference.live",{scope:true,owner:true,many:true});
 const leftEdge=factoredPort<Reference,MarkedPath>("directive-reference.left-edge",{scope:true,owner:true,many:true});
 const rightEdge=factoredPort<Reference,MarkedPath>("directive-reference.right-edge",{scope:true,owner:true,many:true});
