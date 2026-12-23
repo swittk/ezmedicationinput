@@ -7,7 +7,7 @@ export interface Vocabulary {
 export interface VocabularyMatch<T,R> {readonly row:R;readonly start:number;readonly end:number;readonly first:T;readonly last:T}
 type Entry<R>={readonly row:R;readonly serial:number};
 type Node<R>={children:Map<string,Node<R>>;leaves:Entry<R>[]};
-export interface SourceWork {readonly basis:"immutable-trie"|"token-record"|"indexed-original-endpoints";readonly setupUnitReads:number;readonly maxPointReads:number;readonly maxValidationReads:number}
+export interface SourceWork {readonly basis:"immutable-trie"|"token-record"|"indexed-original-endpoints"|"indexed-token-run";readonly setupUnitReads:number;readonly maxPointReads:number;readonly maxValidationReads:number}
 const work=new WeakMap<object,SourceWork>();export function sourceWork(v:object){return work.get(v);}
 const tables=new WeakSet<object>(), evidence=new WeakMap<object,{table:Vocabulary;input:readonly unknown[];start:number;end:number;context?:object;valid?:()=>boolean}>();
 /** Choose existing lexical-token fields, never a callback over the utterance.
@@ -121,4 +121,20 @@ export function locatedTokenRecord<T,R>(orientation:"start"|"end",tokenPath:read
    return {row:row as R,other:orientation==="start"?r:l};
  });
  work.set(table,Object.freeze({basis:"indexed-original-endpoints",setupUnitReads:2,maxPointReads:7+path.length+a.length+b.length,maxValidationReads:2}));return table;
+}
+
+/** Every suffix of a genuine contiguous stored-token run, including interior
+ * starts required by alternative licensed daughters. One reverse successor
+ * index per original immutable token vector; no longest-width limit and no
+ * false per-end claim. The row is a marker, not an invented quantity. */
+export function tokenRunSuffix<T>(accepted:ReadonlySet<string>|readonly string[],tokenPath:readonly string[]){
+ const words=new Set(accepted),path=Object.freeze(tokenPath.slice()),cache=new WeakMap<readonly T[],Uint32Array>();
+ const table=sourceFromEndpoint<T,true,undefined>("start",(input,i)=>{
+   let ends=cache.get(input);if(!ends){ends=new Uint32Array(input.length+1);ends[input.length]=input.length;
+    for(let j=input.length-1;j>=0;j--){const key=ownData(input[j],path);
+     ends[j]=typeof key==="string"&&words.has(key)?ends[j+1]:j;}
+    cache.set(input,ends);}
+   return ends[i]!==i?{other:ends[i],row:true}:undefined;
+ });
+ work.set(table,Object.freeze({basis:"indexed-token-run",setupUnitReads:3+path.length,maxPointReads:1,maxValidationReads:2}));return table;
 }

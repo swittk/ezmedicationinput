@@ -10,12 +10,12 @@ it("does not multiply duplicate derivations of an endpoint tuple or pretend a fa
  const M=boundedPort<{},string>("c.adjunct",{},{lexical:z});
  const N=boundedPort<{owner:object},string>("c.near",{owner}),F=boundedPort<{owner:object},string>("c.far",{owner});
  const whole=boundedPort<{},string>("c.output",{}),any=boundedPort<{},string>("c.input",{},{lexical:"span"});
- const rs=[deriveUnary({id:"literal-near",input:H,out:N,assign:{owner:fromLeft("owner")},realize:(_v,h)=>h.value}),
+ const rs=[deriveUnary({id:"literal-near",input:H,out:N,assign:{owner:fromLeft("owner")},selectedInputs:"left",realize:(_v,h)=>h.value}),
  ...["one","two","three","four","five","six"].map(id=>deriveBinary({id:"near/"+id,left:H,right:M,out:N,
-    assign:{owner:fromLeft("owner")},realize:(_v,h)=>h.value})),
- deriveBinary({id:"far",left:any,right:H,out:F,assign:{owner:fromRight("owner")},realize:(_v,_x,h)=>h.value}),
- deriveBinary({id:"a+near",left:any,right:N,out:whole,assign:{},realize:(_v,_x,h)=>h.value}),
- deriveBinary({id:"a+far",left:any,right:F,out:whole,assign:{},realize:(_v,_x,h)=>h.value})];
+    assign:{owner:fromLeft("owner")},selectedInputs:"left",realize:(_v,h)=>h.value})),
+ deriveBinary({id:"far",left:any,right:H,out:F,assign:{owner:fromRight("owner")},selectedInputs:"right",realize:(_v,_x,h)=>h.value}),
+ deriveBinary({id:"a+near",left:any,right:N,out:whole,assign:{},selectedInputs:"right",realize:(_v,_x,h)=>h.value}),
+ deriveBinary({id:"a+far",left:any,right:F,out:whole,assign:{},selectedInputs:"right",realize:(_v,_x,h)=>h.value})];
  const cert=checkBoundedGrammar({lexicalPorts:[H,M,any],phraseRules:rs});
  expect(cert.rows.find(r=>r.id==="a+near")?.rightBucket).toBe("4"); // two possible extents × two original homographs
  expect(cert.rows.find(r=>r.id==="a+far")?.rightBucket).toBe("unbounded");
