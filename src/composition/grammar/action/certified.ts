@@ -1,3 +1,5 @@
+import {medicationTheme} from "./nominal-theme";
+import {undosedTreatmentRules} from "./undosed";
 import {materialGrammar} from "../material";
 import {certifiedCareRules} from "./certified-care";
 import {publishMeasuredMember} from "../program/completion";
@@ -25,10 +27,10 @@ export * from "./certified-ports";
  * entities stay in the sealed payload. No raw text, accumulating argument list,
  * or unique head/amount IDs flow through Cartesian chart buckets. */
 const stockHeads=actionHeadVocabulary();
-function family(heads:ReturnType<typeof actionHeadVocabulary>,routes=routePhrase,material=materialGrammar()):GrammarFamily{return {
-  configured:{catalogKeys:["instructionActionMap","routeMap","instructionConceptMap"],using:(options:ParseOptions)=>family(options.instructionActionMap?actionHeadVocabulary(options):stockHeads,options.routeMap?routePhrasePort(options.routeMap):routePhrase,options.instructionConceptMap?materialGrammar(options):material)},
-  lexicalPorts:[...material.lexicalPorts,...heads.ports,lexicalPerDose,routeAtom,routes],
-  phraseRules:[...material.phraseRules,...heads.rules,...certifiedCareRules,
+function family(heads:ReturnType<typeof actionHeadVocabulary>,routes=routePhrase,material=materialGrammar(),theme=medicationTheme()):GrammarFamily{return {
+  configured:{catalogKeys:["instructionActionMap","routeMap","instructionConceptMap"],using:(options:ParseOptions)=>family(options.instructionActionMap?actionHeadVocabulary(options):stockHeads,options.routeMap?routePhrasePort(options.routeMap):routePhrase,options.instructionConceptMap?materialGrammar(options):material,options.instructionConceptMap?medicationTheme(options):theme)},
+  lexicalPorts:[...theme.lexicalPorts,...material.lexicalPorts,...heads.ports,lexicalPerDose,routeAtom,routes],
+  phraseRules:[...theme.phraseRules,...undosedTreatmentRules,...material.phraseRules,...heads.rules,...certifiedCareRules,
     ...nominalRegimens,publishMeasuredMember(measuredMemberPort,fromLeft("qualified")),
     deriveUnary({id:"quantity.bare",input:bareMeasure,out:unmarkedQuantifiedNominal,assign:{quantity:fromLeft("quantity"),basis:literal("ordinary")},selectedInputs:"left",realize:(_f,n)=>n.value}),
     deriveUnary({id:"quantity.unmarked",input:unmarkedQuantifiedNominal,out:quantifiedNominal,assign:{quantity:fromLeft("quantity"),basis:fromLeft("basis")},selectedInputs:"left",realize:(_f,n)=>n.value}),

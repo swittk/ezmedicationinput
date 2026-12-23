@@ -2,7 +2,7 @@ import {offerInstruction} from "../procedure/certified-sequence";
 import {AdviceRelation,type TextRange} from "../../../types";
 import type {HpsgInstructionConditionDaughter} from "../../../hpsg/signature";
 import {boundedPort,deriveBinary,deriveUnary,slot,oneOf,literal,fromLeft,fromRight} from "../../bounded";
-import {is,type Port} from "../../kernel";
+import {is,isOneOf,type Port} from "../../kernel";
 import {keyParts,type CompositionMember,type CompositionProgram} from "../../domain";
 import {publishMember,publishMeasuredMember,completeCourse} from "../program/completion";
 import {withClinicalPredicate} from "./eligibility";
@@ -12,9 +12,9 @@ import {clinicalSourceRegion as region} from "../program/source-region";
 import {punctuationPort} from "../program/terminal";
 
 type Member=CompositionMember;
-type Role="medication"|"instruction";
+type Role="medication"|"instruction"|"unmeasured-treatment";
 type Facet={role:Role};
-const roleDomain=oneOf("medication","instruction");
+const roleDomain=oneOf("medication","instruction","unmeasured-treatment");
 const subject=boundedPort<Facet,Member>("directive-scope.eligible-owner",{role:roleDomain});
 type Governed=Member&{readonly governingGuard:HpsgInstructionConditionDaughter};
 const qualified=boundedPort<Facet,Governed>("directive-scope.governed-member",{role:roleDomain});
@@ -26,7 +26,7 @@ export function scopeHolder<I extends object>(p:Port<I,Member>,role:Role,reading
 function realizeScope(m:Member,g:HpsgInstructionConditionDaughter,role:Role):Governed {
   const range={start:g.sourceStart,end:g.sourceEnd};
   const p=g.clinicalCondition!;
-  const result=role==="medication"?withClinicalPredicate(m,
+  const result=role!=="instruction"?withClinicalPredicate(m,
     g.relation===AdviceRelation.Unless?{kind:"not",condition:p}:p,range):withInstructionGuard(m,g);
   return {...result,governingGuard:g,key:[...keyParts(result.key),g],sourceRange:{
     start:Math.min(m.sourceRange.start,g.sourceStart),end:Math.max(m.sourceRange.end,g.sourceEnd)}};
@@ -51,7 +51,7 @@ export const scopeAttachmentRules=(consequentPort:Port<{},object>,alternative:Po
  // A guard refines the admitted subject. Guarding a measured prescription
  // does not turn it into a warning; guarding a warning does not make it a dose.
  offerInstruction(qualified,[is(slot(qualified,"role"),"instruction")]),
- publishMember(qualified,[is(slot(qualified,"role"),"instruction")]),
+ publishMember(qualified,[isOneOf(slot(qualified,"role"),"instruction","unmeasured-treatment")]),
  publishMeasuredMember(qualified,literal(true),[is(slot(qualified,"role"),"medication")])
 ];
 

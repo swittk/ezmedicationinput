@@ -15,18 +15,18 @@ export function asActionMember(a:ClinicalAction):CompositionMember|undefined{
     if (a.frame.polarity || a.frame.modality || a.withholding && !a.withholding.requiresNegation || a.directive.activityForm === "nonfinite") return;
     return publishActionMember(a);
 }
-export function publishActionMember(a:ClinicalAction,reading?:"material-instruction"):CompositionMember {
+export function publishActionMember(a:ClinicalAction,reading?:"material-instruction"|"unmeasured-medication"):CompositionMember {
     const carried=a.carrier?.synsem;
     const valence: HpsgSynsem["valence"] = { ...carried?.valence,instructionOnlyActions:undefined,instructionActions: [a.frame], instructionDirectives: [a.directive] };
-    if (selectedQuantityFreeCare(a)||reading==="material-instruction") valence.instructionOnlyActions = valence.instructionActions;
+    if (reading==="material-instruction"||reading!=="unmeasured-medication"&&selectedQuantityFreeCare(a)) valence.instructionOnlyActions = valence.instructionActions;
 
     if(a.selectedMaterial){const instruction=materialInstruction(a);valence.instructions=[...valence.instructions??[],instruction];}
     if (a.repeatAmount) valence.instructionAmounts = [{dose:a.repeatAmount.amount}];
     const head: HpsgSynsem["head"] = {...carried?.head};
-    if (a.method && !reading) head.method = a.method;
-    if (a.route && !reading) head.route = a.route;
+    if (a.method && reading!=="material-instruction") head.method = a.method;
+    if (a.route && reading!=="material-instruction") head.route = a.route;
     if (a.amount && a.attachmentClass === "administration" && !a.amount.actionBinding?.preparation) head.dose = a.amount;
-    if(a.site)valence.site=a.site;
+    if(a.site)valence.site=reading==="unmeasured-medication"&&a.site.attachmentClass!=="administration"?{...a.site,attachmentClass:"administration"}:a.site;
     const retained=head.dose?.divisionInstruction;
     if(retained && !head.dose?.clinicalQuantity?.dividedDoseCount && (valence.instructions?.indexOf(retained)??-1)<0)
       valence.instructions=[...valence.instructions??[],retained];
@@ -34,6 +34,6 @@ export function publishActionMember(a:ClinicalAction,reading?:"material-instruct
     const administration=head.dose && b?.frame===a.frame && a.frame.args.indexOf(b.argument)>=0
       ? {owner:a.frame,quantity:head.dose} : undefined;
     const member:CompositionMember={ selectedAction:a,administration, temporalBoundary:{before:a.frame,after:a.frame}, key: actionPortKey(a), sourceRange: a.carrier ? {start:a.carrier.sourceRange.start,end:Math.max(a.carrier.sourceRange.end,a.frame.span.end)} : a.frame.span, synsem: { head, valence, cont: carried?.cont??{} } };
-    const timed=a.standingTime?realizeOwnedTime(member,a.standingTime,a.frame,administration?"administration":"procedure"):member;
+    const timed=a.standingTime?realizeOwnedTime(member,a.standingTime,a.frame,administration||reading==="unmeasured-medication"?"administration":"procedure"):member;
     return withSelectedIndication(timed,a.indication);
 }

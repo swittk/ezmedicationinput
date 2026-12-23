@@ -27,7 +27,10 @@ export function recipientSourceEnvelope(g:Grammar,c:ReturnType<typeof checkBound
  // original modifier can occur on either side, but only once. A material
  // taken as a direct ingested object cannot receive a prepared dose; a
  // licensed accompaniment remains possible on an original drug recipient.
- const head=widthOf("action.finite-head");
+ // A genuine drug noun can attach to the lexical head exactly once, never
+ // after another modifier, never creating another original operand.
+ const theme=g.phraseRules.some(r=>r.id==="action.govern-medication-theme")?widthOf("action.product-noun-phrase"):0;
+ const head=widthOf("action.finite-head")+theme;
  const roles=[widthOf("anatomy.licensed-complement"),widthOf("action.route-term")];
  if(g.phraseRules.some(r=>r.id==="action.select-material-oblique"))roles.push(widthOf("material.governed-substance"));
  let rects=[{near:head,far:0}];

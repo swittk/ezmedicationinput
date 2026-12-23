@@ -1,0 +1,17 @@
+import {boundedPort,deriveUnary,slot} from "../../bounded";
+import {is,isOneOf} from "../../kernel";
+import type {CompositionMember} from "../../domain";
+import {actionSlots} from "./certified-ports";
+import {publishMember} from "../program/completion";
+import {publishActionMember} from "./member";
+/** The clinician selected a positive medication Method and its own anatomical
+ * target, but no quantitative dose. Preserve this real prescription for
+ * preview without turning it into either nondosing care or an executable unit. */
+export const unmeasuredTreatment=boundedPort<{},CompositionMember>("action.unmeasured-treatment",{});
+export const originalMedicationSite=[is(slot(actionSlots,"use"),"medication"),is(slot(actionSlots,"method"),true),
+ is(slot(actionSlots,"selectedSite"),true),isOneOf(slot(actionSlots,"siteSlot"),"med-site","locative","compartment")];
+export const undosedTreatmentRules=[
+ deriveUnary({id:"action.prescribed-location-without-amount",input:actionSlots,out:unmeasuredTreatment,
+  requires:[...originalMedicationSite,is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"guard"),"none")],
+  assign:{},selectedInputs:"left",realize:(_f,a)=>publishActionMember(a.value,"unmeasured-medication")}),publishMember(unmeasuredTreatment)
+];
