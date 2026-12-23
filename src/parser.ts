@@ -7,7 +7,6 @@ import { renderOpaqueInstructionScope } from "./opaque-directive-wording";
 import { realizeAdviceFramesText } from "./advice";
 import { formatCycleScheduleWarning, resolveCourseLanguage, resolveSigLocalization } from "./i18n";
 import { nativeUnificationContext } from "./hpsg/native-unification-context";
-import { selectedInstructionOnlyCare } from "./hpsg/operand-closure";
 import { selectedActionOccurrences, selectedOpaqueCoordination } from "./hpsg/action-binding";
 import { selectedInstructionActions } from "./hpsg/instruction-relations";
 import type { CanonicalEvidence, CanonicalLexicalCategory, CanonicalSourceSpan, CanonicalSiteExpr } from "./types";
@@ -258,7 +257,7 @@ function finalizeClause(
   state: ParserState,
   options?: ParseOptions,
   semanticOwnershipRanges?: readonly TextRange[],
-  memberSourceRange?: TextRange, elapsedCare?: AdviceFrame
+  memberSourceRange?: TextRange
 ): void {
   const clause = state.primaryClause;
   const range = computeTrimmedInputRange(state.input);
@@ -287,8 +286,6 @@ function finalizeClause(
       unresolvedFollowUpDose: state.unresolvedFollowUpDose,
       relations: state.selectedInstructionRelations,
       coordinationValence: state.selectedHpsgSign?.synsem.valence,
-      localCareStep: state.selectedHpsgSign &&
-        (elapsedCare ?? selectedInstructionOnlyCare(state.selectedHpsgSign)),
       coordinationEvents: state.selectedHpsgSign?.synsem.cont.eventSelections,
       administrationSpans: state.selectedAdministrationHeadRanges,
       clocks: state.temporalValence?.clocks
@@ -495,7 +492,7 @@ export function projectInstructionActions(sign: HpsgSign, input: string, baseOff
 /** Lower one actual selected clause daughter using the original token coordinates. */
 export function projectSelectedClauseSign(
   input: string, tokens: Token[], sign: HpsgSign, options?: ParseOptions, sourceRange?: TextRange, sourceTokens?: Token[],
-  repeatedAdministration?: AdviceFrame, elapsedCare?: AdviceFrame
+  repeatedAdministration?: AdviceFrame
 ): ParserState {
   const state = new ParserState(input, tokens);
   state.selectedHpsgSign = sign;
@@ -512,7 +509,7 @@ export function projectSelectedClauseSign(
     state.tokens = tokens.slice(first, tokenBoundaryAtOrAfter(tokens, "sourceEnd", sourceRange.end + 1, first));
   }
   const schedule = sign.synsem.head.schedule;
-  finalizeClause(state, options, schedule?.attachmentClass !== "procedure" ? schedule?.sourceRanges : undefined, sourceRange, elapsedCare);
+  finalizeClause(state, options, schedule?.attachmentClass !== "procedure" ? schedule?.sourceRanges : undefined, sourceRange);
   if (sourceRange) {
     state.primaryClause.span = sourceRange;
     state.primaryClause.raw = sourceSpan(input, sourceRange);

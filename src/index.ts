@@ -661,7 +661,7 @@ function* iterateCoordinatedSegmentStates(
   for (let index = 0; index < selected.length; index++) {
     const segment = segments[index];
     const state = projectSelectedClauseSign(input, whole.tokens, selected[index], options,
-      { start: segment.start, end: segment.end }, sourceTokens[index], sources?.repeats?.get(index), sources?.care?.get(index));
+      { start: segment.start, end: segment.end }, sourceTokens[index], sources?.repeats?.get(index));
     if (sources?.owners) projectSequenceEvidence(selected[index], state.primaryClause, sources.owners);
     const member = members[index];
     const selectedSite = member.synsem.valence.site, selectedDose = member.synsem.head.dose;

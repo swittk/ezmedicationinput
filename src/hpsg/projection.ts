@@ -21,11 +21,10 @@ import { selectedInstructionActions } from "./instruction-relations";
 import { explicitScalarTreatmentCourse, selectedRelativePhaseInterval, singleDurationComplement } from "./duration-valence";
 import { mergeSelectedActionReadings, selectedActionOccurrences,
   unannotatedCoordinatedArgument } from "./action-binding";
-import { closedLocalSiteQualifier } from "./operand-closure";
 import { exactPointSchedule } from "./schedule-recurrence";
 export { hasEventScheduleAnchor, hasRecurringSchedule, hasRecurringAdministrationSchedule } from "./schedule-recurrence";
 import { equalStructuredValues } from "../stable-structure";
-import { independentGovernedDurationAction, instructionOccurrenceSpan } from "./unification";
+import { instructionOccurrenceSpan } from "./instruction-occurrences";
 import { ParserState, Token } from "../parser-state";
 import {
   AdviceArgumentRole,
@@ -994,30 +993,6 @@ export function projectEventAlternativeClause(
   return { ...clause, instructionGraph: { ...graph, actions } };
 }
 
-/** A targeted procedure can itself be the scheduled row. Its exact clock
- * and anatomy must both belong to the selected Action, not a nearby dose. */
-function scheduledProcedureOwner(sign: HpsgSign, actions: readonly AdviceFrame[]): AdviceFrame | undefined {
-  const { head, valence } = sign.synsem, schedule = head.schedule, site = valence.site;
-  if (schedule?.attachmentClass !== "procedure" ||
-      site?.attachmentClass !== "procedure" || !site.actionOwner || head.dose ||
-      head.method && head.method.headClass !== "procedure" || actions.length !== 1) return;
-  const frame = actions[0], clocks = valence.temporal?.clocks;
-  if (!clocks?.length || frame.polarity === AdvicePolarity.Negate || frame.modality ||
-      frame.force !== AdviceForce.Sequence && frame.force !== AdviceForce.Instruction ||
-      sign.synsem.cont.guard || sign.synsem.cont.condition || valence.instructionCondition ||
-      valence.temporal?.coordinationRanges?.some(range => range.coordination === "disjunction")) return;
-  if (!exactPointSchedule(schedule)) return;
-  const owner = selectedActionOrigin(frame), points = new Set<string>();
-  if (selectedActionOrigin(site.actionOwner) !== owner) return;
-  for (const clock of clocks) {
-    if (!clock.owner || selectedActionOrigin(clock.owner) !== owner || clock.selectedScope !== "procedure" ||
-        clock.relation && clock.relation !== AdviceRelation.On || !clock.values.length) return;
-    for (const value of clock.values) points.add(value);
-  }
-  for (const value of schedule.timeOfDay) if (!points.delete(value)) return;
-  if (!points.size) return frame;
-}
-
 export function projectHpsgSignToState(
   sign: HpsgSign,
   state: ParserState,
@@ -1068,10 +1043,13 @@ export function projectHpsgSignToState(
   const site = sign.synsem.valence.site;
   // A procedure can carry its Site, indication and cadence entirely in its
   // own Action. Only independent row fields require a projected primary head.
-  const localProcedure = (sign.synsem.head.schedule || sign.synsem.valence.prn) && !sign.synsem.head.schedule?.timeOfDay?.length && site?.actionOwner &&
-    selectedActions.length === 1 && site.actionOwner === selectedActions[0] && closedLocalSiteQualifier(sign)
-    ? selectedActions[0] : undefined;
-  const procedureOwner = localProcedure ?? scheduledProcedureOwner(sign, selectedActions);
+  // A scheduled patient's procedure is the grammar's *same* selected Action
+  // at the Site and on the procedure Time constraint. Do not choose a new
+  // recipient by comparing surface clocks, field presence or row shape.
+  const siteOwner = site?.actionOwner;
+  const procedureOwner = siteOwner && selectedActions.indexOf(siteOwner) >= 0 &&
+    sign.synsem.valence.temporal?.constraints?.some(c=>c.owner===siteOwner && c.selectedScope==="procedure")
+    ? siteOwner : undefined;
   // The independent ordered procedure has one expressly shared locus.
   // Project its selected terminal Site without publishing a medication head.
   const rowSite = site?.attachmentClass !== "procedure" || !!procedureOwner || !!site.actionOwner && selectedActions.indexOf(site.actionOwner) >= 0;
@@ -1421,17 +1399,9 @@ export function projectHpsgSignToState(
 export function utteranceProjectionOwners(value: HpsgUtterance) {
   let owners: Map<object, CanonicalEvidence | undefined> | undefined;
   let repeats: Map<number, AdviceFrame> | undefined;
-  let care: Map<number, AdviceFrame> | undefined;
   for (const link of value.links) {
     if (link.kind !== "sequence" && link.kind !== "independent") continue;
     const left = value.members[link.from], right = value.members[link.to], a = left.synsem, b = right.synsem;
-    // Only a selected independent or ordered edge can separate the undosed
-    // elapsed action from an affirmative dose. Standalone and alternative
-    // procedures have no such recipient and keep their original reading.
-    if (!left.choice && !right.choice && left.authored !== false && right.authored !== false) {
-      recordCare(link.from, a, b);
-      recordCare(link.to, b, a);
-    }
     if (link.kind !== "sequence") continue;
     share(a.head.dose?.actionBinding?.argument ?? a.head.dose, b.head.dose?.actionBinding?.argument ?? b.head.dose);
     share(a.head.method, b.head.method);
@@ -1441,17 +1411,7 @@ export function utteranceProjectionOwners(value: HpsgUtterance) {
     share(a.head.route, b.head.route);
     share(a.valence.site, b.valence.site);
   }
-  return (owners || care) && { owners, repeats, care };
-
-  function recordCare(index: number, local: HpsgSign["synsem"], peer: HpsgSign["synsem"]) {
-    const dose = peer.head.dose, binding = dose?.actionBinding;
-    if (local.head.dose || local.head.method || local.head.route || local.head.schedule ||
-        !binding || binding.preparation || !dose?.unit || dose.unresolvedAmount || dose.defaulted ||
-        binding.frame.polarity || binding.frame.modality || binding.frame.force !== AdviceForce.Sequence ||
-        !binding.argument.quantity) return;
-    const frame = independentGovernedDurationAction(local);
-    if (frame) (care ??= new Map()).set(index, frame);
-  }
+  return (owners || repeats) && { owners, repeats };
 
   function share(source?: object, target?: object): void {
     if (source && source === target) (owners ??= new Map()).set(source, undefined);

@@ -850,8 +850,7 @@ export function buildInstructionGraph(
     relations?: readonly HpsgInstructionRelation[];
     coordinationValence?: HpsgSynsem["valence"];
     /** Exact original care-only Action after its own registered arguments close. */
-    localCareStep?: AdviceFrame;
-    coordinationEvents?: HpsgSynsem["cont"]["eventSelections"];
+      coordinationEvents?: HpsgSynsem["cont"]["eventSelections"];
   }
 ): CanonicalInstructionGraph | undefined {
   // The grammar has already selected action valence and directive scope.
@@ -1330,61 +1329,6 @@ function finalizeInstructionGraph(
   const administration = binding?.administration ?? selectedPrimaryAction;
   const administrationOrigin = administration && selectedActionOrigin(administration);
   const doseOrigin = binding && selectedActionOrigin(binding.frame);
-  // A provider-defined Action's no-dose valence cannot be recovered by
-  // the wire reader from a display, or inferred from a missing Amount.
-  // Publish the positive source ownership while the registered grammar
-  // and selected Actions are still present.
-  const selectedSite = selection.coordinationValence?.site;
-  const scheduledSite = selectedSite?.actionOwner;
-  if (!binding && !primaryAdministrationSpan && !clause.method && !clause.route && !clause.dose &&
-      clause.schedule && !graph.opaqueSpans?.length && graph.actions.length === 1 && administrationOrigin &&
-      scheduledSite && selectedActionOrigin(scheduledSite) === administrationOrigin &&
-      selectedActionOrigin(graph.actions[0]) === administrationOrigin) {
-    const action = graph.actions[0], definition = frameActionDefinition(action, options);
-    if (definition?.procedural && !definition.definesDose && !action.polarity && !action.modality &&
-        !action.args.some(argument => argument.role === AdviceArgumentRole.Amount))
-      ownership.instructionOnly = true;
-  }
-  if (!binding && !administration && !primaryAdministrationSpan && !clause.method &&
-      !clause.dose && !clause.route && !clause.schedule && !graph.opaqueSpans?.length && graph.actions.length) {
-    let instructionOnly = true;
-    instructionOwnership: for (const action of graph.actions) {
-      const definition = frameActionDefinition(action, options), careStep = selection.localCareStep;
-      const ownsLocalCare = careStep && selection.coordinationValence?.instructionActions?.length === 1 &&
-        selection.coordinationValence.instructionActions[0] === careStep &&
-        graph.actions.length === 1 && selectedActionOccurrences(graph.actions).current(careStep) === action;
-      if (!definition?.procedural || (!ownsLocalCare && !procedureWithoutSelectedDose(action, definition)) || action.polarity || action.modality) {
-        instructionOnly = false;
-        break;
-      }
-      const observation = definition.semanticClass === "observe" && !definition.primaryAdministrationHead &&
-        !definition.administrationMethod;
-      const site = action.args[0]?.role === AdviceArgumentRole.Site;
-      // A selected, complete anatomical object can close a genuinely
-      // quantity-free procedure without a relative time or indication.
-      const ownsUnscheduledSite = graph.actions.length === 1 && !selection.unresolvedFollowUpDose &&
-        action.force === AdviceForce.Sequence && !definition.definesDose &&
-        selectedSite?.source === "text" && selectedSite.attachmentClass === "procedure" &&
-        !!selectedSite.coding?.code && !!selectedSite.actionOwner &&
-        selectedActionOrigin(selectedSite.actionOwner) === selectedActionOrigin(action) &&
-        action.args[0]?.role === AdviceArgumentRole.Site && selectsCompleteSite(action, selectedSite);
-      let ownsQualifier = ownsUnscheduledSite || ownsLocalCare;
-      for (const argument of action.args) {
-        // A procedure-only Method cannot decide what an unresolved Amount measures.
-        if (argument.role === AdviceArgumentRole.Amount) {
-          instructionOnly = false;
-          break instructionOwnership;
-        }
-        if (observation && isCadenceArgument(argument) || site && ownsProcedureIndication(action, argument)) ownsQualifier = true;
-      }
-      if (!ownsQualifier) {
-        instructionOnly = false;
-        break;
-      }
-    }
-    if (instructionOnly) ownership.instructionOnly = true;
-  }
-
   for (let actionIndex = 0; actionIndex < graph.actions.length; actionIndex++) {
     const action = graph.actions[actionIndex];
     // Only the argument selected by this Action's PRN daughter owns
