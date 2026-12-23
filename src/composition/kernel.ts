@@ -1,3 +1,5 @@
+import { compileRegions,genuineRegion,type Region,type RegionTest } from "./region";
+export {sourceRegion} from "./region";
 import { verifyMappedReading } from "./lexical-reading";
 import { isVocabulary, verifyVocabulary } from "./vocabulary";
 import { shapes,sourceAtoms } from "./shape";
@@ -89,6 +91,7 @@ interface Boundaries { readonly atStart?: true; readonly atEnd?: true;
    * end, or zero before the first. Applies only to this declared production;
    * a nested constituent isn't silently licensed as a new local start. */
   readonly fromBoundary?: Port<any,any>;
+  readonly fromRegion?:RegionTest;
   /** Source enclosures which this production may contain or be contained by,
    * but never straddle. The evidence must come from a registered lexical port. */
   readonly scopes?:readonly Port<any,any>[];
@@ -175,7 +178,7 @@ export function compileGrammar(grammar: Grammar) {
     for(const r of req??[]){bind(p,r.field);if(r.kind==="same")bind(p,r.other);}
   }
   const first=new Map<P,P[]>();
-  const lexical = new Set<P>(grammar.lexicalPorts), observed=new Set<P>(), enclosures=new Set<P>(), partitions=new Set<P>();
+  const lexical = new Set<P>(grammar.lexicalPorts), observed=new Set<P>(), enclosures=new Set<P>(), partitions=new Set<P>(),regions=new Set<Region>();
   for(const p of lexical){if(deferred.has(p)&&!shapes.get(p)?.lexical)throw TypeError("Deferred port cannot be a lexical source: "+p.id);register(p);}
   const installed=[...grammar.phraseRules].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
   for(const rule of installed) {
@@ -183,6 +186,8 @@ export function compileGrammar(grammar: Grammar) {
     if(!Number.isFinite(rule.weight??0))throw TypeError("Invalid composition rule weight: "+rule.id);
     if(deferred.has(rule.out)!==!!rule.realize)throw TypeError("Deferred output requires its own realization: "+rule.id);
     rules.add(rule.id);register(rule.out);append(first,rule.out,rule.kind==="binary"?rule.left:rule.input);
+    if(rule.fromRegion){const q=rule.fromRegion,r=q.region;if(!genuineRegion(q)||!lexical.has(r.boundary)||r.enclosures.some(p=>!lexical.has(p)))throw TypeError("Unlicensed source region");
+      partitions.add(r.boundary);for(const p of r.enclosures)enclosures.add(p);regions.add(r);}
     if(rule.fromBoundary){if(!lexical.has(rule.fromBoundary))throw TypeError("Local start is not registered lexical evidence");partitions.add(rule.fromBoundary);}
     for(const p of rule.scopes??[]){if(!lexical.has(p))throw TypeError("Scope is not registered lexical evidence: "+p.id);enclosures.add(p);}
     if(rule.kind!=="binary"){
@@ -317,6 +322,7 @@ export function compileGrammar(grammar: Grammar) {
       const partition=localStarts.get(e.port);if(partition)partition[e.end]=e.end;
     }
     for(const ends of localStarts.values())for(let i=1;i<ends.length;i++)if(!ends[i])ends[i]=ends[i-1];
+    const inRegion=compileRegions(regions,localStarts,covered,tokenCount);
     // Sweep once per actually present delimiter type. At a typed boundary,
     // only the innermost active opening/closing limit can be crossed first.
     for(const [p,intervals] of covered){
@@ -360,7 +366,7 @@ export function compileGrammar(grammar: Grammar) {
         if(unaryBy.size){const todo=new Order(),seen=new Set<P>();
           for(const p of cell.keys())if(unaryBy.has(p)){todo.push(rank.get(p)!);seen.add(p);}
           while(todo.size){const p=order[todo.pop()];for(const r of unaryBy.get(p)??[]){
-            if(needed&&!needed[start]?.has(r.out)||r.atStart&&start!==0||r.atEnd&&end!==tokenCount||r.fromBoundary&&localStarts.get(r.fromBoundary)![end]!==start||crosses(r.scopes,start,end))continue;
+            if(needed&&!needed[start]?.has(r.out)||r.atStart&&start!==0||r.atEnd&&end!==tokenCount||r.fromBoundary&&localStarts.get(r.fromBoundary)![end]!==start||r.fromRegion&&!inRegion(r.fromRegion,start,end)||crosses(r.scopes,start,end))continue;
             for(const a of cell.get(p)!.values()){if(!satisfies(a,r.requires))continue;
               if(r.kind==="observe"){
                 const row=evidence.get(r.evidence);if(!row)continue;
@@ -385,7 +391,7 @@ export function compileGrammar(grammar: Grammar) {
             const buckets=posts[start]?.get(r);if(!buckets)continue;
             for(const right of states.values()) {
               const matched=match(r,right,false);if(matched===undefined)continue;metrics.indexedLookups++;
-              for(const left of buckets.get(matched)??[]){if(r.fromBoundary&&localStarts.get(r.fromBoundary)![end]!==left.input.start||crosses(r.scopes,left.input.start,end))continue;metrics.binaryAttempts++;
+              for(const left of buckets.get(matched)??[]){if(r.fromBoundary&&localStarts.get(r.fromBoundary)![end]!==left.input.start||r.fromRegion&&!inRegion(r.fromRegion,left.input.start,end)||crosses(r.scopes,left.input.start,end))continue;metrics.binaryAttempts++;
                 const value=r.apply(left.input,right.input);if(value===undefined)continue;metrics.accepted++;
                 offer(r.out,left.fact.start,end,value,left.fact.score+right.fact.score+(r.weight??0),
                   {kind:"binary",rule:r.id,left:left.fact,right:right.fact},

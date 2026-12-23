@@ -1,6 +1,6 @@
 import {disjointUnion,mappedLexical,readMatched,functionalSource,lexicalVocabulary,tokenText} from "../src/composition/bounded";
 import {it,expect} from "vitest";
-import {isOneOf,is,agree,unary,binary,port,lexeme,compileGrammar} from "../src/composition/kernel";
+import {sourceRegion,isOneOf,is,agree,unary,binary,port,lexeme,compileGrammar} from "../src/composition/kernel";
 import {boundedPort,oneOf,original,observedScalar,tokenOccurrence,slot,deriveBinary,deriveUnary,fromLeft,fromRight,literal,lexicalFact,checkBoundedGrammar,compileBoundedGrammar} from "../src/composition/bounded";
 const one=oneOf(true),role=oneOf("active","other"),o=original(),q=original();
 it("certifies a true source diagonal independently of lexical candidate population; selected result is still deferred",()=>{
@@ -230,4 +230,17 @@ it("merges orthogonal selected roles using one registered relation and derives a
  expect(g.parse(2,[empty,a],[merged]).best(merged)).toBeUndefined();
  const reset=deriveBinary({id:"forgets original incidence",left:merged,right:atom,out:merged,assign:{a:literal(false),b:literal(false),c:literal(true)},realize:(_f,a)=>a.value});
  expect(checkBoundedGrammar({...spec,phraseRules:[...spec.phraseRules,reset]}).supported).toBe(false);
+});
+
+it("distinguishes the one live prefix from multiple genuine closed nested source intervals at a shared endpoint",()=>{
+ const t=boundedPort<{},number>("local-atom",{},{lexical:"span"}),sep=boundedPort<{},number>("hard",{},{lexical:"unit"}),br=boundedPort<{},number>("enclosure",{},{lexical:"span"});
+ const open=boundedPort<{},number>("ongoing",{}),through=boundedPort<{},number>("prefix-or-closed",{}),closed=boundedPort<{},number>("sealed",{});
+ const index=sourceRegion(sep,br),rules=[[open,index.prefix],[through,index.through],[closed,index.exact]] as const;
+ const spec={lexicalPorts:[t,sep,br],phraseRules:rules.map(([out,fromRegion])=>deriveUnary({id:"licensed:"+out.id,input:t,out,fromRegion,assign:{},realize:(_f,d)=>d.value}))};
+ const g=compileBoundedGrammar(spec),f=[];for(let i=0;i<8;i++)for(let j=i+1;j<=8;j++)f.push(lexicalFact(t,i,j,{},{},j-i));
+ for(const [i,j] of [[2,7],[4,7]])f.push(lexicalFact(br,i,j,{},{},1));
+ const c=g.parse(8,f);
+ expect(c.at(open,0,7).length).toBe(1);expect(c.at(open,2,7).length).toBe(0);expect(c.at(open,4,6).length).toBe(1);
+ expect(c.at(closed,2,7).length).toBe(1);expect(c.at(closed,4,7).length).toBe(1);
+ expect(c.at(through,2,6)).toHaveLength(0);expect(c.at(through,1,7)).toHaveLength(0);
 });

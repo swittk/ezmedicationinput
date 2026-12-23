@@ -4,6 +4,7 @@
 import { binary, unary, field, factoredPort, compileGrammar, type Port, type Grammar, type RegisteredRule,
   type Unary, type Binary, type Field, type KeyPart, type Lexeme } from "./kernel";
 import { oneOf,original,tokenOccurrence,observedScalar,shapes,setShape,type LexicalExtent,type Layout,type Literal,type Domain } from "./shape";
+import {genuineRegion} from "./region";
 import { bindLexicalMapping } from "./lexical-reading";
 export { mappedLexical,readMatched,hasLexicalMapping } from "./lexical-reading";
 import { isVocabulary } from "./vocabulary";
@@ -175,15 +176,18 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
  // A lexical partition has exactly one preceding boundary for any end.
  // A port fed by several such declarations has <= number of distinct
  // declared partitions (+ root, if used) admissible starts per fixed end.
- const localStartCount=new Map<P,number>();for(const p of ps){
-   const rs=producers.get(p)??[];if(lex.has(p)||!rs.length||rs.some(r=>!r.fromBoundary&&!r.atStart))continue;
-   localStartCount.set(p,new Set(rs.map(r=>r.atStart?null:r.fromBoundary)).size);
+ const localStartCount=new Map<P,number>(),localRegionPopulation=new Set<P>();for(const p of ps){
+   const rs=producers.get(p)??[];if(lex.has(p)||!rs.length)continue;
+   if(rs.every(r=>r.atStart||r.fromBoundary||r.fromRegion))localRegionPopulation.add(p);
+   if(rs.every(r=>r.fromBoundary||r.atStart||r.fromRegion?.mode==="prefix"))
+     localStartCount.set(p,new Set(rs.map(r=>r.atStart?null:r.fromBoundary??r.fromRegion?.region)).size);
  }
  const cycle=new Set<string>(),color=new Map<P,number>(),path:P[]=[];
  const visit=(p:P)=>{if(color.get(p)===2)return;if(color.get(p)===1){for(const q of path.slice(path.indexOf(p)))cycle.add(q.id);return;}
    color.set(p,1);path.push(p);for(const r of producers.get(p)??[])if(r.kind!=="binary")visit(r.input);path.pop();color.set(p,2);};
  for(const p of ps)visit(p);
  const rows=g.phraseRules.map(r=>{const issues:string[]=[],row:Row={id:r.id,issues};
+   if(r.fromRegion&&(!genuineRegion(r.fromRegion)||[r.fromRegion.region.boundary,...r.fromRegion.region.enclosures].some(p=>!lex.has(p)||!shapes.has(p))))issues.push("scope must derive only from registered original lexical enclosures");
    if(r.fromBoundary&&(!lex.has(r.fromBoundary)||!shapes.has(r.fromBoundary)))issues.push("local start delimiter is not a registered original lexical source");
    for(const fence of r.scopes??[])if(!lex.has(fence)||!shapes.has(fence))issues.push("scope evidence is not a certified registered lexical fact");
    if(!Number.isFinite(r.weight??0))issues.push("invalid grammar weight");
@@ -239,8 +243,8 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
    const w=width(p);if(w!==null){pop.set(p,"finite source neighborhood W="+w);continue;}
    if(unionRanks.has(p)&&(density(p,empty,true)!==null||density(p,empty,false)!==null)){
      pop.set(p,"disjoint original slot union: <= "+unionRanks.get(p)+" nonempty seed daughters, finite oriented incidence");continue;}
-   if((atStart.get(p)||atEnd.get(p)||localStartCount.has(p))&&sources(p).every(k=>atLeft.get(p)!.has(k)||atRight.get(p)!.has(k))){
-     pop.set(p,localStartCount.has(p)?"original registered boundary partition and bounded live endpoint axes":"declared root/end relation + live source axes with oriented, provider-derived endpoint density");}
+   if((atStart.get(p)||atEnd.get(p)||localRegionPopulation.has(p))&&sources(p).every(k=>atLeft.get(p)!.has(k)||atRight.get(p)!.has(k))){
+     pop.set(p,localRegionPopulation.has(p)?"original registered boundary partition or exact enclosure: n + original lexical intervals, bounded live endpoint axes":"declared root/end relation + live source axes with oriented, provider-derived endpoint density");}
  }
  // A nonrecursive chain of functional joins transports a constant amount of
  // work per original lexical/previously certified occurrence, even when its
