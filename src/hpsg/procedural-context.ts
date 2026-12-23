@@ -133,16 +133,18 @@ function localProcedureDuration(
   // A Site-capable procedure may select a measured dose rather than an
   // anatomical Site. Its separately selected local elapsed argument keeps
   // that owner; a medication course has no such Duration on the Action.
-  const quantifiedHead = (definition.argumentParser === "amount-duration" ||
-    definition.argumentParser === "site-relation" && definition.acceptsAmount && definition.definesDose) &&
-    frameHasQuantifiedAmount(frame);
+  // The local duration of an amount/duration verb does not require an
+  // Amount. The selected original argument, not a missing dose, proves it.
+  const durationOrAmountHead = definition.argumentParser === "amount-duration" ||
+    definition.argumentParser === "site-relation" && definition.acceptsAmount && definition.definesDose &&
+      frameHasQuantifiedAmount(frame);
   const siteHead = (definition.argumentParser === "site-relation" ||
     definition.argumentParser === undefined && definition.semanticClass === "cleanse") &&
     frame.args.some(argument => argument.role === AdviceArgumentRole.Site);
   const durationHead = definition.argumentParser === "duration" || definition.argumentParser === "duration-activity";
   const objectHead = definition.argumentParserConfig?.directObjectDuration &&
     frame.args.some(argument => argument.role === AdviceArgumentRole.Object);
-  if (!quantifiedHead && !siteHead && !durationHead && !objectHead) return undefined;
+  if (!durationOrAmountHead && !siteHead && !durationHead && !objectHead) return undefined;
   const duration = frame.args.find(argument => argument.role === AdviceArgumentRole.Duration);
   return duration?.span ? duration : undefined;
 }

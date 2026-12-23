@@ -26,7 +26,7 @@ import { closedIndicatedProcedureSequence } from "./utterance";
 import { exactPointSchedule } from "./schedule-recurrence";
 export { hasEventScheduleAnchor, hasRecurringSchedule, hasRecurringAdministrationSchedule } from "./schedule-recurrence";
 import { equalStructuredValues } from "../stable-structure";
-import { instructionOccurrenceSpan } from "./unification";
+import { independentElapsedAction, instructionOccurrenceSpan } from "./unification";
 import { ParserState, Token } from "../parser-state";
 import {
   AdviceArgumentRole,
@@ -1417,14 +1417,23 @@ export function projectHpsgSignToState(
   }
 }
 
-/** Only repeated references across selected sequence links need a donor.
- * An overt second dose can have the same value with an independent source. */
-export function sequenceEvidenceOwners(value: HpsgUtterance) {
+/** Selected utterance relations distinguish explicitly independent ownership
+ * from shared lexical evidence. Equal quantities never establish either. */
+export function utteranceProjectionOwners(value: HpsgUtterance) {
   let owners: Map<object, CanonicalEvidence | undefined> | undefined;
   let repeats: Map<number, AdviceFrame> | undefined;
+  let care: Map<number, AdviceFrame> | undefined;
   for (const link of value.links) {
+    if (link.kind !== "sequence" && link.kind !== "independent") continue;
+    const left = value.members[link.from], right = value.members[link.to], a = left.synsem, b = right.synsem;
+    // Only a selected independent or ordered edge can separate the undosed
+    // elapsed action from an affirmative dose. Standalone and alternative
+    // procedures have no such recipient and keep their original reading.
+    if (!left.choice && !right.choice && left.authored !== false && right.authored !== false) {
+      recordCare(link.from, a, b);
+      recordCare(link.to, b, a);
+    }
     if (link.kind !== "sequence") continue;
-    const a = value.members[link.from].synsem, b = value.members[link.to].synsem;
     share(a.head.dose?.actionBinding?.argument ?? a.head.dose, b.head.dose?.actionBinding?.argument ?? b.head.dose);
     share(a.head.method, b.head.method);
     if (link.repeatedAdministration && a.head.method && a.head.method === b.head.method &&
@@ -1433,7 +1442,17 @@ export function sequenceEvidenceOwners(value: HpsgUtterance) {
     share(a.head.route, b.head.route);
     share(a.valence.site, b.valence.site);
   }
-  return owners && { owners, repeats };
+  return (owners || care) && { owners, repeats, care };
+
+  function recordCare(index: number, local: HpsgSign["synsem"], peer: HpsgSign["synsem"]) {
+    const dose = peer.head.dose, binding = dose?.actionBinding;
+    if (local.head.dose || local.head.method || local.head.route || local.head.schedule ||
+        !binding || binding.preparation || !dose?.unit || dose.unresolvedAmount || dose.defaulted ||
+        binding.frame.polarity || binding.frame.modality || binding.frame.force !== AdviceForce.Sequence ||
+        !binding.argument.quantity) return;
+    const frame = independentElapsedAction(local);
+    if (frame) (care ??= new Map()).set(index, frame);
+  }
 
   function share(source?: object, target?: object): void {
     if (source && source === target) (owners ??= new Map()).set(source, undefined);

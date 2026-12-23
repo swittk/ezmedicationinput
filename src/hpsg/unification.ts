@@ -4723,7 +4723,7 @@ export function independentProcedureNominal(frame: AdviceFrame, options?: ParseO
   const duration = first?.role === AdviceArgumentRole.Object || first?.role === AdviceArgumentRole.Duration
     ? selectedActionLocalDuration(frame) : undefined;
   const timed = first?.role === AdviceArgumentRole.Object && duration;
-  // A duration-activity head selects its Duration directly. Mixed units
+  // An original local Duration may itself close a procedural head. Mixed units
   // can occupy that same argument without a common numeric quantity.
   const elapsed = duration && first === duration &&
     frame.args.every((arg, index) => index === 0 || withTime && isCadenceArgument(arg));
@@ -4733,9 +4733,8 @@ export function independentProcedureNominal(frame: AdviceFrame, options?: ParseO
         arg.relation === AdviceRelation.For && arg.quantity ||
       isIndicatedRepeatEvent(arg) || withTime && isCadenceArgument(arg));
   if ((direct || timed && frame.args.indexOf(timed) >= 0) && (withTime || !frame.args.some(isCadenceArgument))) {
-    const definition = frameActionDefinition(frame, options);
+    const definition = selectedLexicalActionDefinition(frame) ?? frameActionDefinition(frame, options);
     return !!definition?.procedural && !definition.primaryAdministrationHead && !definition.administrationMethod &&
-      (!elapsed || definition.argumentParser === "duration-activity") &&
       // A procedure can license Amounts without defining a Dose.
       // Only a head that actually parses Amounts can also establish
       // their absence when its definition allows a Dose.
@@ -4796,6 +4795,14 @@ export function independentNominalDirective(value: HpsgSynsem, options?: ParseOp
       selectedActionOrigin(row.frames[0]) === selectedActionOrigin(frame);
   if (direct && frame.args.length === 1 && object.span?.end === frame.span.end &&
       opaqueApplication(frame, options)) return frame;
+}
+
+/** A finite independent step selected only its own intrinsic For+Duration.
+ * Neither an unfilled drug dose nor an offset from another event qualifies. */
+export function independentElapsedAction(value: HpsgSynsem): AdviceFrame | undefined {
+  const frame = durationProcedure(value);
+  if (frame && frame.args.length === 1 && frame.args[0] === selectedActionLocalDuration(frame) &&
+      frame.args[0].relation === AdviceRelation.For && independentNominalDirective(value) === frame) return frame;
 }
 
 /** The actual selected Time or bound extends this occurrence. Retain

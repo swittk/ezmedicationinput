@@ -168,7 +168,7 @@ import {
 } from "./regimen/regimen";
 import {
   administrationTargetProjections, selectedAdministrationTargetIndex,
-  cloneSiteRestrictions, projectSequenceEvidence, sequenceEvidenceOwners,
+  cloneSiteRestrictions, projectSequenceEvidence, utteranceProjectionOwners,
   projectAdministrationTargetClauses, projectEventAlternativeClause
 } from "./hpsg/projection";
 import { formatCanonicalClause, formatNativeCanonicalClause, independentTimingText } from "./format";
@@ -606,7 +606,7 @@ function* iterateCoordinatedSegmentStates(
   if (!selected) { yield whole; return; }
   const sourceTokens = selected.map(() => [] as ParserState["tokens"]);
   const utterance = boundaryPlan.selectedHpsgSign!.synsem.cont.utterance!;
-  const members = utterance.members, sources = sequenceEvidenceOwners(utterance);
+  const members = utterance.members, sources = utteranceProjectionOwners(utterance);
   // Scope depends on the actual bound frame or Amount, not just the
   // rendered dose. Read shared projection facts once across all siblings.
   type Member = (typeof members)[number];
@@ -661,8 +661,8 @@ function* iterateCoordinatedSegmentStates(
   for (let index = 0; index < selected.length; index++) {
     const segment = segments[index];
     const state = projectSelectedClauseSign(input, whole.tokens, selected[index], options,
-      { start: segment.start, end: segment.end }, sourceTokens[index], sources?.repeats?.get(index));
-    if (sources) projectSequenceEvidence(selected[index], state.primaryClause, sources.owners);
+      { start: segment.start, end: segment.end }, sourceTokens[index], sources?.repeats?.get(index), sources?.care?.get(index));
+    if (sources?.owners) projectSequenceEvidence(selected[index], state.primaryClause, sources.owners);
     const member = members[index];
     const selectedSite = member.synsem.valence.site, selectedDose = member.synsem.head.dose;
     // A shared measured transfer already selected its Destination as

@@ -185,6 +185,8 @@ export interface HpsgClauseContext extends HpsgChartContext {
     measuredAmountNominals?: WeakSet<AdviceArgument>;
     /** An actual rate daughter immediately followed by a lexical sequence. */
     continuedRateHeads?: Set<number>;
+    /** Original localized heading names a following choice; it is not part of that choice body. */
+    initialChoiceHeader?: HpsgSign;
     /** Exact predicate and target bounds witnessed by the selected fronted-directive partition. */
     frontedDirectiveAt?: readonly ({ readonly start: number; readonly predicateBodyEnd: number;
       readonly body: number; readonly end: number } | undefined)[];

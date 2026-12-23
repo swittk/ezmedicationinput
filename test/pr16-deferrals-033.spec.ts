@@ -50,6 +50,29 @@ describe("PR #16 deferred 0.3.3 native HPSG root-cause fixes", () => {
     expect(excludedAdms[0].schedule?.recurrence?.clocks).toBeUndefined();
   });
 
+  it("requires a choice between an elapsed care step and a daily tablet, including its own labels", () => {
+    const p = parseSig("Rinse mouth for 10 minutes or take 2 tablets daily.");
+    const start = "2027-01-01T00:00:00Z";
+    const q = { from: start, orderedAt: start, timeZone: "UTC", durationValue: 2, durationUnit: FhirPeriodUnit.Day };
+    for (const sample of [p, ...(["en", "th"] as const).map(locale =>
+      parseSig(formatSig(p.meta.canonical.course!, "long", { locale, realizationMode: "normalized" }), { locale }))]) {
+      for (const wire of [sample.meta.canonical.course!, sample.fhir, sample.fhirNext, toFhirR5Dosages(sample.fhirNext)]) {
+        const rows = importCanonicalCourse(wire).stages.flatMap(s => s.administrations);
+        const step = rows.find(row => row.syntax?.instructionGraph?.actions?.some(f =>
+          f.predicate.lemma === "rinse_mouth" && f.args.some(a => a.role === "duration" &&
+            a.quantity?.value === 10 && a.quantity.unit === "min")));
+        const tablets = rows.find(row => row.amounts?.some(a => a.quantity.value === 2 && a.quantity.unit === "tab"));
+        expect(step?.choice?.groupId).toBe(tablets?.choice?.groupId);
+        expect(step?.choice?.branchId).not.toBe(tablets?.choice?.branchId);
+        expect(() => calculateTotalUnits({ ...q, dosage: wire })).toThrowError(
+          expect.objectContaining({ code: "alternative-choice-required" }));
+        const selected = tablets!.choice!;
+        expect(calculateTotalUnits({ ...q, dosage: wire, alternativeChoices: { [selected.groupId]: selected.branchId } }))
+          .toMatchObject({ totalUnits: 4, unit: "tab" });
+      }
+    }
+  });
+
   it("keeps bare temporal offsets before/after an activity relation out of duration role", () => {
     const start = "2027-01-01T00:00:00Z";
     const query = { from: start, orderedAt: start, timeZone: "UTC", limit: 4,
@@ -86,8 +109,8 @@ describe("PR #16 deferred 0.3.3 native HPSG root-cause fixes", () => {
             else expect(times[0].quantity).toMatchObject({ value: 30, unit: "min" });
             if (choice) expect(times[0].text).toMatch(/or 1 hour after breakfast/i);
             else expect(times[0].normalized).toBe("CM");
-            expect(calculateTotalUnits({ dosage: wire, ...query })).toMatchObject({ totalUnits: 2, unit: "tab" });
           } else expect(times).toEqual([]);
+          expect(calculateTotalUnits({ dosage: wire, ...query })).toMatchObject({ totalUnits: 2, unit: "tab" });
           expect(nextDueDosesDetailed(wire, query).filter(d => d.time < "2027-01-03")
             .map(d => [d.time.slice(0, 10), d.administration.amounts?.[0].quantity?.value]))
             .toEqual([["2027-01-01", 1], ["2027-01-02", 1]]);

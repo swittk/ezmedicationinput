@@ -95,7 +95,7 @@ import { explicitScalarTreatmentCourse, selectClauseDurationValence, elapsedComp
 import { eventTimingExpressionAt } from "../event-timing-expression";
 import { HpsgGrammar, lexicalSign, HpsgLexicalRule, HpsgNativePhraseRule, HpsgDaughterJoin, HpsgDaughterRelation, HpsgSign, HpsgSynsem, HpsgInstructionManner, HpsgTemporalValence, ProhibitionSlot } from "./signature";
 import { combineSignFeatureStructures, signFeatureStructure, synsemFeatureStructure } from "./feature-structure";
-import { governedCalendarArguments, deferredMeasuredWindow, nominalRepeatTarget, measuredIndication, measuredPendingWindow, sameScalarTargetDose, selectsHoldCalendar, independentActionPayload, retainsPreposedAdministrationClock, durationProcedure, procedureRecurrence, selectsProcedureSiteArgument, independentNominalDirective, independentProcedureNominal, nativeMarkerSource, leadingIndependentActionSource, unificationDaughterPorts, qualifiesDaypartEvent, procedureOwnsScopedHead, selectedAdviceCadenceSource, combineSigns, selectedGovernedMaterialPair, detachedProcedureActivity, incompatibleProcedureSites, generalConstructionDaughter, selectedDirectiveClosure, selectedBareWithholdingTime, selectedSignedNominalCalendar, selectedNegativeNecessityCalendar, fixedCoordinationSource, measuredIndicationRelation, selectedCourseEndResult, selectedConditionPredicateSign, selectedWithholdingOccurrence } from "./unification";
+import { governedCalendarArguments, deferredMeasuredWindow, nominalRepeatTarget, measuredIndication, measuredPendingWindow, sameScalarTargetDose, selectsHoldCalendar, independentActionPayload, retainsPreposedAdministrationClock, independentElapsedAction, durationProcedure, procedureRecurrence, selectsProcedureSiteArgument, independentNominalDirective, independentProcedureNominal, nativeMarkerSource, leadingIndependentActionSource, unificationDaughterPorts, qualifiesDaypartEvent, procedureOwnsScopedHead, selectedAdviceCadenceSource, combineSigns, selectedGovernedMaterialPair, detachedProcedureActivity, incompatibleProcedureSites, generalConstructionDaughter, selectedDirectiveClosure, selectedBareWithholdingTime, selectedSignedNominalCalendar, selectedNegativeNecessityCalendar, fixedCoordinationSource, measuredIndicationRelation, selectedCourseEndResult, selectedConditionPredicateSign, selectedWithholdingOccurrence } from "./unification";
 import { selectHpsgConstruction, constructionDaughterJoin, generalEventOperandClosed, otherwiseConditionMarkerAt } from "./constructions";
 import {
   compactIntervalRule,
@@ -10321,14 +10321,18 @@ function nominatedActionDomain(context: HpsgClauseContext, starts: LexicalBounda
 }
 
 /** The exterior OR receives complete independently prepared products or
- * headed regimens with locally selected calendars. Neither an interior
+ * headed regimens with locally selected calendars or a complete elapsed
+ * procedure as an option opposite a measured medicine. Neither an interior
  * Amount, preparation medium nor a weekday list becomes a choice arm.
  * A localized heading can only be discharged by the resulting real choice. */
 function measuredOptionProduct(context: HpsgClauseContext, starts: LexicalBoundaries) {
-  const header = CHOICE_HEADER_LEXICON.match(context, 0)[0];
+  const header = context.clinicalCache.initialChoiceHeader;
   const start = header?.span.end ?? 0;
   const prepared = starts[start]?.some(({ sign }) => sign?.synsem.head.dose?.actionBinding?.preparation);
-  if (!prepared && (!header || !starts[start]?.some(({ sign }) => sign?.type === "method-sign"))) return;
+  const elapsed = (at: number) => header && sole(starts[at], s => s.type === "instruction-sign" &&
+    !!independentElapsedAction(s.synsem) && selectedDirectiveClosure(s).closed);
+  let withCare = !prepared && !!elapsed(start);
+  if (!prepared && (!header || !withCare && !starts[start]?.some(({ sign }) => sign?.type === "method-sign"))) return;
   const exclusions = new Map<number, HpsgSign>();
   const terminal = sole(starts[context.limit - 1], terminalDelimiter);
   const stop = terminal?.span.start ?? context.limit, links: HpsgSign[] = [];
@@ -10353,16 +10357,19 @@ function measuredOptionProduct(context: HpsgClauseContext, starts: LexicalBounda
         if (!method?.synsem.head.method?.applicationVerb || !frame ||
             !selectedActionOrigin(frame).args.some(a => a.role === AdviceArgumentRole.Amount && !!a.quantity)) return;
       }
-    } else if (!starts[next]?.some(({ sign }) => sign?.type === "method-sign")) return;
+    } else if (elapsed(next)) withCare = true;
+    else if (!starts[next]?.some(({ sign }) => sign?.type === "method-sign")) return;
     links.push(mark);
   }
-  if (!links.length || !prepared && !exclusions.size) return;
+  if (!links.length || !prepared && !withCare && !exclusions.size) return;
   const parts: HpsgSign[] = [];
   let from = start;
   for (let i = 0; i <= links.length; i++) {
     const cut = links[i]?.span.start ?? stop;
     let part: HpsgSign | undefined;
-    if (prepared) {
+    const step = withCare ? elapsed(from) : undefined;
+    if (step && step.span.end === cut) part = step;
+    else if (prepared) {
       const segment = { ...context, limit: cut };
       const prep = starts[from]?.some(({ sign }) => sign?.synsem.head.dose?.actionBinding?.preparation);
       part = closedPreparedApplication(segment, starts, from, cut) || (prep ? nominatedActionDomain(segment, starts, from) : undefined);
@@ -10376,11 +10383,12 @@ function measuredOptionProduct(context: HpsgClauseContext, starts: LexicalBounda
           part.synsem.head.dose?.actionBinding?.argument !== host.synsem.head.dose.actionBinding.argument ||
           !equalStructuredValues(part.synsem.cont.clinicalAdjunct, mark?.synsem.cont.clinicalAdjunct)) return;
     }
-    if (!part || part.span.start !== from || part.span.end !== cut || !part.synsem.head.schedule ||
+    if (!part || part.span.start !== from || part.span.end !== cut || part !== step && !part.synsem.head.schedule ||
         part.consumedTokenIndices.length !== cut - from) return;
     parts.push(part);
     from = links[i]?.span.end ?? stop;
   }
+  if (withCare && !parts.some(p => p.synsem.head.dose?.actionBinding)) return;
   let body = joinIndependentOperands(parts, (l, i, r) => joinMeasuredChoice(context, l, links[i - 1], r));
   if (!body || closedExplicitChoice(body) !== start) return;
   if (terminal) body = registeredNativeDaughter(UTTERANCE_RULE, context, body, terminal);
@@ -37999,6 +38007,7 @@ const originalChoiceRows = new WeakMap<HpsgClauseContext, LexicalBoundaries>();
 const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   observeLexicalInventory(context, starts) {
     originalChoiceRows.set(context, starts);
+    context.clinicalCache.initialChoiceHeader = CHOICE_HEADER_LEXICON.match(context, 0)[0];
     context.clinicalCache.frontedDirectiveAt = undefined;
     context.clinicalCache.governedMarkerRelation = undefined;
     context.clinicalCache.afterOvertSequence = undefined;
@@ -46233,7 +46242,7 @@ const NATIVE_PHRASE_FAMILIES = new Set<HpsgGrammar<HpsgClauseContext>["phraseRul
 function headedClinicalChoice(context: HpsgClauseContext, rows: LexicalBoundaries | undefined, choice: HpsgSign) {
   const start = choice.span.start, end = choice.span.end;
   if (end === context.limit) {
-    const initial = CHOICE_HEADER_LEXICON.match(context, 0)[0];
+    const initial = context.clinicalCache.initialChoiceHeader;
     if (initial?.span.end === start) return registeredNativeDaughter(CHOICE_HEADER_RULE, context, initial, choice);
   } else if (!rows || !sole(rows[end], terminalDelimiter)) return;
   if (!rows) return;

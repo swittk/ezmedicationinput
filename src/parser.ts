@@ -258,7 +258,7 @@ function finalizeClause(
   state: ParserState,
   options?: ParseOptions,
   semanticOwnershipRanges?: readonly TextRange[],
-  memberSourceRange?: TextRange
+  memberSourceRange?: TextRange, elapsedCare?: AdviceFrame
 ): void {
   const clause = state.primaryClause;
   const range = computeTrimmedInputRange(state.input);
@@ -288,7 +288,7 @@ function finalizeClause(
       relations: state.selectedInstructionRelations,
       coordinationValence: state.selectedHpsgSign?.synsem.valence,
       localCareStep: state.selectedHpsgSign &&
-        selectedInstructionOnlyCare(state.selectedHpsgSign),
+        (elapsedCare ?? selectedInstructionOnlyCare(state.selectedHpsgSign)),
       coordinationEvents: state.selectedHpsgSign?.synsem.cont.eventSelections,
       administrationSpans: state.selectedAdministrationHeadRanges,
       clocks: state.temporalValence?.clocks
@@ -496,7 +496,7 @@ export function projectInstructionActions(sign: HpsgSign, input: string, baseOff
 /** Lower one actual selected clause daughter using the original token coordinates. */
 export function projectSelectedClauseSign(
   input: string, tokens: Token[], sign: HpsgSign, options?: ParseOptions, sourceRange?: TextRange, sourceTokens?: Token[],
-  repeatedAdministration?: AdviceFrame
+  repeatedAdministration?: AdviceFrame, elapsedCare?: AdviceFrame
 ): ParserState {
   const state = new ParserState(input, tokens);
   state.selectedHpsgSign = sign;
@@ -513,7 +513,7 @@ export function projectSelectedClauseSign(
     state.tokens = tokens.slice(first, tokenBoundaryAtOrAfter(tokens, "sourceEnd", sourceRange.end + 1, first));
   }
   const schedule = sign.synsem.head.schedule;
-  finalizeClause(state, options, schedule?.attachmentClass !== "procedure" ? schedule?.sourceRanges : undefined, sourceRange);
+  finalizeClause(state, options, schedule?.attachmentClass !== "procedure" ? schedule?.sourceRanges : undefined, sourceRange, elapsedCare);
   if (sourceRange) {
     state.primaryClause.span = sourceRange;
     state.primaryClause.raw = sourceSpan(input, sourceRange);

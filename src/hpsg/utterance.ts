@@ -474,7 +474,7 @@ export function selectedActivityChoice(sign: HpsgSign): boolean {
 }
 /** Observe the same closed original Activity at each genuine sentence start. */
 function leadingChoiceScope(sign: HpsgSign, context: HpsgClauseContext): boolean {
-  return sign.span.start === 0 ? leadingChoiceOperand(sign) :
+  return (sign.span.start === 0 || sign.span.start === context.clinicalCache.initialChoiceHeader?.span.end) ? leadingChoiceOperand(sign) :
     beginsIndependentDirective(context, sign.span.start) && selectedActivityChoice(sign);
 }
 function leadingChoiceOperand(sign: HpsgSign): boolean {
