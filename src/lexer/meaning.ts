@@ -238,7 +238,7 @@ export interface RouteMeaningCandidate extends RouteSynonym {
 }
 
 interface PeriodWord {readonly n:number;readonly high?:number;readonly unit:FhirPeriodUnit;readonly precision:"point"|"range"}
-interface CardinalWord {readonly n:number;readonly high?:number;readonly precision:"point"|"range"}
+interface CardinalWord {readonly integer:boolean;readonly n:number;readonly high?:number;readonly precision:"point"|"range"}
 export interface TokenAnnotations {
   clockValue?: string;
   twelveHour?: true;
@@ -377,9 +377,9 @@ export function annotateLexToken(token: LexToken, options?:Pick<ParseOptions,"ro
     (annotations??={}).twelveHour=true;
   const count=originalPositiveCardinal(token,word);
   if(count!==undefined)
-    (annotations??={}).positiveCardinal={n:count,precision:"point"};
+    (annotations??={}).positiveCardinal={integer:true,n:count,precision:"point"};
   else if(token.low!==undefined&&token.low>0&&token.high!==undefined&&token.high>=token.low)
-    (annotations??={}).positiveCardinal={n:token.low,high:token.high,precision:"range"};
+    (annotations??={}).positiveCardinal={integer:Number.isInteger(token.low)&&Number.isInteger(token.high),n:token.low,high:token.high,precision:"range"};
   const adverb=mapFrequencyAdverb(word),compact=adverb?undefined:compactIntervalParts(word);
   const periodUnit=adverb??(compact&&mapIntervalUnit(compact.unitSurface));
   if(periodUnit)(annotations??={}).periodWord={n:adverb?1:compact!.period,high:compact?.periodMax,unit:periodUnit,

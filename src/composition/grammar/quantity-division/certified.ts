@@ -3,7 +3,7 @@ import {is,type Lexeme} from "../../kernel";
 import type {GrammarFamily} from "../../family";
 import type {CompositionSourceContext} from "../../source-context";
 import {originalMatch,sourceOccurrence} from "../../original-source";
-import {dividedDoseCountAt} from "../../../hpsg/quantity-lexicon";
+import {divisor,divisorGrammar} from "./cardinality";
 import type {Token} from "../../../parser-state";
 import type {CompositionMember} from "../../domain";
 import {actionSlots,measuredMemberPort,quantifiedNominal} from "../action/certified-ports";
@@ -17,17 +17,8 @@ import {apportion} from "./partition";
 import {dimension,type Division,type PeriodDose} from "./numeric-values";
 import type {FhirPeriodUnit} from "../../../types";
 
-/** The existing positional vocabulary offers exactly one complete reading
- * per start, or none. Neither recognizer returns an alternative list to slice.
- * No numerical or extent ceiling is inferred. */
-const divisors=functionalSource<Token,Division,CompositionSourceContext>((_tokens,start,c)=>{
-  const n=dividedDoseCountAt(c,start);if(!n)return;
-  const source=sourceOccurrence(c,"division-cardinality",start,n.end);
-  return {end:n.end,row:{source,count:n.unresolved?undefined:n.count}};
-});
 const totals=functionalSource<Token,PeriodTotal,CompositionSourceContext>((_tokens,start,c)=>compactPeriodTotalAt(c,start));
 type Empty=Record<never,never>;
-const divisor=boundedPort<Empty,Division>("quantity.original-cardinality",{},mappedLexical(divisors,m=>({facet:{},value:m.row}),{source:"row.source"}));
 const compact=boundedPort<Empty,PeriodTotal>("quantity.original-period-total",{},mappedLexical(totals,m=>({facet:{},value:m.row}),{source:"row.source"}));
 interface Distribution{readonly period:TimeValue;readonly divisor:Division}
 const modifier=boundedPort<Empty,Distribution>("quantity.distribution-period",{});
@@ -44,8 +35,8 @@ function finish(m:CompositionMember,d:Division,t?:TimeValue){
   return apportion(m,d,old,owner,prior,{period:den.value,periodUnit:den.unit as FhirPeriodUnit},n);
 }
 export const certifiedDivisionGrammar:GrammarFamily={
- lexicalPorts:[divisor,compact],
- phraseRules:[
+ lexicalPorts:[...divisorGrammar.lexicalPorts,compact],
+ phraseRules:[...divisorGrammar.phraseRules,
    // The same original action's Amount discharge accepts either kind of noun.
    deriveUnary({id:"quantity.period-total-as-nominal",input:compact,out:quantifiedNominal,assign:{quantity:literal(true),basis:literal("periodTotal")},selectedInputs:"left",realize:(_f,a)=>a.value}),
    deriveBinary({id:"quantity.period-before-divisor",left:periodPort,right:divisor,out:modifier,

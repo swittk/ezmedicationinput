@@ -12,13 +12,13 @@ it("binds both equal-spelling authored totals and unequal divisors to their actu
   const root=install(families,[completedUtterance])(ctx).best(completedUtterance)!;
   const receipts:{id:string;first:object;value?:number}[]=[];
   function inspect(f:Constituent<any>){const p=f.proof;
+    if(f.port.id==="quantity.original-cardinality"||f.port.id==="quantity.original-period-total"){
+      const v=f.value as {source:Source;count?:number};expect(v.source.first).toBe(tokens[f.start]);expect(v.source.last).toBe(tokens[f.end-1]);receipts.push({id:f.port.id,first:v.source.first,value:v.count});
+    }
     if(p.kind==="lexical"){
-      if(!["quantity.original-cardinality","quantity.original-period-total"].includes(f.port.id))return;
-      expect(hasLexicalMapping(f.port)).toBe(true);
-      const m=p.vocabularyMatch as VocabularyMatch<unknown,{source:Source;count?:number}>;
-      expect(m.start).toBe(f.start);expect(m.end).toBe(f.end);expect(m.first).toBe(tokens[f.start]);expect(m.last).toBe(tokens[f.end-1]);
-      expect(p.source).toBe(m.row.source);expect(f.value).toBe(m.row);expect(p.producer).toBeDefined();
-      receipts.push({id:f.port.id,first:m.first as object,value:m.row.count});
+      const m=p.vocabularyMatch as VocabularyMatch<unknown,unknown>;
+      expect(hasLexicalMapping(f.port)).toBe(true);expect(m.start).toBe(f.start);expect(m.end).toBe(f.end);
+      expect(m.first).toBe(tokens[f.start]);expect(m.last).toBe(tokens[f.end-1]);expect(p.producer).toBe(f.port);
     }else if(p.kind==="unary")inspect(p.input);else {inspect(p.left);inspect(p.right);}
   }
   inspect(root);

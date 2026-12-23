@@ -59,8 +59,8 @@ const units:{word:string;unit:FhirPeriodUnit}[]=[];
 for(const word of INTERVAL_UNIT_TOKENS_DATA.keys()){const unit=mapIntervalUnit(word);if(unit)units.push({word,unit});}
 const unitSource=originalTimeWord<Single,PeriodValue,typeof units[number]>("time.unit-nominal",{original:yes},wordTable(units,r=>r.word),
  single,(r,source)=>({unit:r.unit,source}));
-const numberSource=originalTimeWord<Pick<Period,"precision">,NumberValue,Annotation<"positiveCardinal">>("time.positive-cardinal",{precision},
- tokenReading("positiveCardinal"),{precision:lexRead("row","precision")},(v,source)=>({n:v.n,high:v.high,source}));
+const numberSource=originalTimeWord<Pick<Period,"precision">&{integer:boolean},NumberValue,Annotation<"positiveCardinal">>("time.positive-cardinal",{precision,integer:oneOf(false,true)},
+ tokenReading("positiveCardinal"),{precision:lexRead("row","precision"),integer:lexRead("row","integer")},(v,source)=>({n:v.n,high:v.high,source}));
 const everySource=originalTimeWord<Single,SourceOf,string>("time.period-governor",{original:yes},wordTable([...EVERY_INTERVAL_TOKENS],s=>s),single,identity);
 const timesSource=originalTimeWord<Single,SourceOf,string>("time.frequency-classifier",{original:yes},wordTable([...FREQUENCY_TIMES_WORDS],s=>s),single,identity);
 const countWords=objectEntries(FREQUENCY_SIMPLE_WORDS).filter(x=>x[1]>0);
@@ -68,6 +68,7 @@ const exactSource=originalTimeWord<Single,NumberValue,typeof countWords[number]>
  single,([,n],source)=>({n,source}));
 const positions=[clockSource,weekdaySource,cadenceSource];
 const sources=[...positions,hourSource,meridiemSource,...governors,periodSource,unitSource,numberSource,everySource,timesSource,exactSource];
+export const positiveCardinal=numberSource.port;
 const hour=hourSource.port,meridiem=meridiemSource.port,barePeriod=periodSource.port,unit=unitSource.port,number=numberSource.port,
  every=everySource.port,times=timesSource.port,exactCount=exactSource.port;
 export const measuredDuration=boundedPort<Pick<Period,"precision">,TimeValue>("time.measured-period",{precision});
