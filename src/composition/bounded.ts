@@ -140,11 +140,19 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
    }
    densityStack.delete(tag);densities.set(tag,n);return n;
  }
+ // A lexical partition has exactly one preceding boundary for any end.
+ // A port fed by several such declarations has <= number of distinct
+ // declared partitions (+ root, if used) admissible starts per fixed end.
+ const localStartCount=new Map<P,number>();for(const p of ps){
+   const rs=producers.get(p)??[];if(lex.has(p)||!rs.length||rs.some(r=>!r.fromBoundary&&!r.atStart))continue;
+   localStartCount.set(p,new Set(rs.map(r=>r.atStart?null:r.fromBoundary)).size);
+ }
  const cycle=new Set<string>(),color=new Map<P,number>(),path:P[]=[];
  const visit=(p:P)=>{if(color.get(p)===2)return;if(color.get(p)===1){for(const q of path.slice(path.indexOf(p)))cycle.add(q.id);return;}
    color.set(p,1);path.push(p);for(const r of producers.get(p)??[])if(r.kind!=="binary")visit(r.input);path.pop();color.set(p,2);};
  for(const p of ps)visit(p);
  const rows=g.phraseRules.map(r=>{const issues:string[]=[],row:Row={id:r.id,issues};
+   if(r.fromBoundary&&(!lex.has(r.fromBoundary)||!shapes.has(r.fromBoundary)))issues.push("local start delimiter is not a registered original lexical source");
    for(const fence of r.scopes??[])if(!lex.has(fence)||!shapes.has(fence))issues.push("scope evidence is not a certified registered lexical fact");
    if(!Number.isFinite(r.weight??0))issues.push("invalid grammar weight");
    if(dups.has(r.id))issues.push("duplicate production identifier");
@@ -165,7 +173,7 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
      function bucket(p:P,bound:Set<string>,left:boolean,f:Filters){const shape=shapes.get(p);if(!shape)return null;
        const direct=lex.has(p)&&!producers.get(p)?.length;
        const oriented=density(p,f,!left);
-       const w=width(p,f),extent=(left?atStart:atEnd).get(p)?1:w;if(extent===null)return oriented;
+       const w=width(p,f),extent=(left?atStart:atEnd).get(p)?1:left&&localStartCount.has(p)?localStartCount.get(p)!:w;if(extent===null)return oriented;
        const factors:number[]=[extent];for(const k of Object.keys(shape.layout))if(!bound.has(k)&&!f.has(k)){const d=shape.layout[k];
          if(d.kind==="token"&&w!==null){factors.push(w);continue;}
          if(d.kind!=="finite")return oriented;factors.push(d.values.length);}
@@ -197,8 +205,8 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
  for(const p of ps){if(!shapes.has(p))continue;
    if(!producers.get(p)?.length&&lex.has(p)){pop.set(p,"direct registered lexical source count L");continue;}
    const w=width(p);if(w!==null){pop.set(p,"finite source neighborhood W="+w);continue;}
-   if((atStart.get(p)||atEnd.get(p))&&sources(p).every(k=>atLeft.get(p)!.has(k)||atRight.get(p)!.has(k))){
-     pop.set(p,"declared root/end relation + live source axes with oriented, provider-derived endpoint density");}
+   if((atStart.get(p)||atEnd.get(p)||localStartCount.has(p))&&sources(p).every(k=>atLeft.get(p)!.has(k)||atRight.get(p)!.has(k))){
+     pop.set(p,localStartCount.has(p)?"original registered boundary partition and bounded live endpoint axes":"declared root/end relation + live source axes with oriented, provider-derived endpoint density");}
  }
  // A nonrecursive chain of functional joins transports a constant amount of
  // work per original lexical/previously certified occurrence, even when its

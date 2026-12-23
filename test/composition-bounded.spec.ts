@@ -200,3 +200,16 @@ it("checks a finite membership set on one installed operator category",()=>{
  const forged=deriveUnary({id:"wrong",input:x,out,requires:[isOneOf(slot(x,"k"),"foreign")],assign:{yes:literal(true)},realize:()=>""});
  expect(checkBoundedGrammar({lexicalPorts:[x],phraseRules:[forged]}).supported).toBe(false);
 });
+
+it("certifies a local left spine at actual registered internal boundaries, never at every word or a different delimiter",()=>{
+ const t=boundedPort<{},string>("unit",{},{lexical:"unit"}),boundary=boundedPort<{},string>("stop",{},{lexical:"unit"}),seq=boundedPort<{},string>("local",{});
+ const start=deriveUnary({id:"open",input:t,out:seq,fromBoundary:boundary,assign:{},realize:(_f,x)=>x.value});
+ const append=deriveBinary({id:"extend",left:seq,right:t,out:seq,fromBoundary:boundary,assign:{},realize:(_f,x,y)=>x.value+y.value});
+ const {parse,certificate}=compileBoundedGrammar({lexicalPorts:[t,boundary],phraseRules:[start,append]});
+ expect(certificate.global.find(x=>x.port==="local")?.via).toMatch(/partition/);
+ for(const n of [2,4,8,16,32]){const fs=[];for(let i=0;i<2*n+1;i++)
+  fs.push(i===n?lexicalFact(boundary,i,i+1,{},{},";"):lexicalFact(t,i,i+1,{},{},"x"));
+  const c=parse(2*n+1,fs);expect(c.at(seq,n+1,2*n+1)[0].value).toBe("x".repeat(n));
+  expect(c.at(seq,n+2,2*n+1)).toHaveLength(0);expect(c.at(seq,0,2*n+1)).toHaveLength(0);expect(c.metrics.binaryAttempts).toBe(2*(n-1));
+ }
+});
