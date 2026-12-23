@@ -204,9 +204,43 @@ for(const method of closure.initializer.properties.filter(p=>dispatchKeys.includ
  }visit(method);
 }
 const provedDispatch=[...dispatchCandidates].map(([id,sites])=>({id,sites,knowledgeClasses:map.get(id)??[],inventoryOnly:inventory.get(id)??[]}));
-const dispatcherSummary={methods:dispatchKeys,scope:"Concrete original return/offer value producers in these exact methods, resolving local declaration initializers. Missing dynamic object/cache/assignments remain open; this frontier is not every old grammar or a count of implemented operations.",returnOfferSites:returnSites.length,directRegisteredOrNamedProducers:provedDispatch.length,reviewed:provedDispatch.filter(x=>x.knowledgeClasses.length).length,unlinked:provedDispatch.filter(x=>!x.knowledgeClasses.length).length,unresolvedObservedExpressions:dispatchUnresolved,producers:provedDispatch};
+// A property access is a wrapper, not an additional production. Resolve it
+// only when a reviewed row names this exact original expression AND concrete,
+// symbol-resolved source bindings. Counting assignments in the queue is not enough.
+const keyOfResult=x=>JSON.stringify([x.method,x.line,x.expression]);
+const originalResults=new Set(dispatchUnresolved.map(keyOfResult)),resultLinks=new Map();
+for(const row of entries.values())for(const x of row.retiredResults??[]){
+ const key=keyOfResult(x);
+ if(row.inventoryOnly||!originalResults.has(key)||!x.bindings?.length||x.bindings.some(b=>!anchors.has(b)||!map.get(b)?.includes(row.id))){
+   invalid.push([row.id,key,"retired result without exact original expression and reviewed source binding"]);continue;
+ }
+ const links=resultLinks.get(key)??[];links.push({sourceClass:row.id,bindings:x.bindings});resultLinks.set(key,links);
+}
+const dynamicResultDispositions=dispatchUnresolved.map(x=>({...x,bindings:resultLinks.get(keyOfResult(x))??[]}));
+// All original hooks, not just the three explicit winner methods. Flatten
+// object spreads through the original checker and respect JS overrides.
+const declaredHooks=new Map(),closureWrapperSources=[];
+function registeredHooks(object){
+ for(const p of object.properties){
+   if(ts.isSpreadAssignment(p)){
+    let sym=checker.getSymbolAtLocation(p.expression);
+    if(sym&&(sym.flags&ts.SymbolFlags.Alias))sym=checker.getAliasedSymbol(sym);
+    const target=sym?.valueDeclaration?.initializer;
+    if(target&&ts.isObjectLiteralExpression(target)){
+     closureWrapperSources.push({binding:referenced(p.expression),sourceLine:object.getSourceFile().getLineAndCharacterOfPosition(p.getStart()).line+1});
+     registeredHooks(target);
+    }else closureWrapperSources.push({unresolved:p.expression.getText()});
+    continue;
+   }
+   const n=p.name.getText(),sf=p.getSourceFile(),id=owners.get(p)??(ts.isPropertyAssignment(p)?referenced(p.initializer).at(0):undefined);
+   declaredHooks.set(n,{name:n,line:sf.getLineAndCharacterOfPosition(p.getStart()).line+1,sourceBinding:id??null,
+    dispatchFrontier:dispatchKeys.includes(n),sourceClasses:id?map.get(id)??[]:[]});
+ }
+}
+registeredHooks(closure.initializer);const closureHooks=[...declaredHooks.values()];
+const dispatcherSummary={methods:dispatchKeys,scope:"Concrete original return/offer value producers in these exact methods, resolving local declaration initializers. Missing dynamic object/cache/assignments remain open; this frontier is not every old grammar or a count of implemented operations.",returnOfferSites:returnSites.length,directRegisteredOrNamedProducers:provedDispatch.length,reviewed:provedDispatch.filter(x=>x.knowledgeClasses.length).length,unlinked:provedDispatch.filter(x=>!x.knowledgeClasses.length).length,observedPropertyExpressions:dynamicResultDispositions,unresolvedObservedExpressions:dynamicResultDispositions.filter(x=>!x.bindings.length),producers:provedDispatch};
 
-const report={dispatcherSummary,reference:SHA,method:"Conservative symbol/registered-method reachability from the frozen public clause + construction pipeline, not dynamic observation and not a semantic completion metric. Includes infrastructure/data; unlinked requires triage, not presumed missing grammar. Dynamic dispatch gaps remain explicit.",
+const report={dispatcherSummary,closureHooks,closureWrapperSources,reference:SHA,method:"Conservative symbol/registered-method reachability from the frozen public clause + construction pipeline, not dynamic observation and not a semantic completion metric. Includes infrastructure/data; unlinked requires triage, not presumed missing grammar. Dynamic dispatch gaps remain explicit.",
   rootCount:roots.length,unresolvedRoots:seed.filter(v=>!byShort.has(v)),allLocalDeclarations:anchors.size,reachableAcrossSource:queue.length,hpsgReachable:details.length,
   hpsgReachableUnlinked:details.filter(x=>!x.reviewedBy.length).length,reachableHpsgWithUnresolvedDispatch:details.filter(x=>x.unresolvedDispatch.length).length,
   physical,inventoryRecords,inventoryOnlyLinkedRuntimeAnchors:details.filter(a=>!a.reviewedBy.length&&a.inventoryOnly.length).length,reviewedSemanticRows:entries.size-inventoryRecords.length,installedTaxonomy,prototypeTaxonomy,structuralInfrastructureReasons:Object.fromEntries(infrastructure),unreachedHpsgByStaticWalk:unreachable.map(a=>a.id).sort(),unknownTargetPaths,typeOnlyReviewed,dataOnly,ledgerReportedKnowledgeClasses:status,ledgerClasses:entries.size,invalid,duplicate,unresolvedLedgerAnchors:unresolved,byFile:counts,anchors:details};
