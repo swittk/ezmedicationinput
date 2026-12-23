@@ -266,10 +266,11 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
  // A lexical partition has exactly one preceding boundary for any end.
  // A port fed by several such declarations has <= number of distinct
  // declared partitions (+ root, if used) admissible starts per fixed end.
- const localStartCount=new Map<P,number>(),localRegionPopulation=new Set<P>();for(const p of ps){
+ const localStartCount=new Map<P,number>(),localEndCount=new Map<P,number>(),localRegionPopulation=new Set<P>();for(const p of ps){
    const rs=producers.get(p)??[];if(lex.has(p)||!rs.length)continue;
    if(rs.every(r=>r.atStart||r.fromBoundary||r.fromRegion))localRegionPopulation.add(p);
-   if(rs.every(r=>r.fromBoundary||r.atStart||r.fromRegion?.mode==="prefix"||r.fromRegion?.mode==="enclosedPrefix"))
+   if(rs.every(r=>r.atEnd||r.fromRegion?.mode==="suffix"))localEndCount.set(p,new Set(rs.map(r=>r.atEnd?null:r.fromRegion!.region)).size);
+    if(rs.every(r=>r.fromBoundary||r.atStart||r.fromRegion?.mode==="prefix"||r.fromRegion?.mode==="enclosedPrefix"))
      localStartCount.set(p,new Set(rs.map(r=>r.atStart?null:r.fromBoundary??r.fromRegion?.region)).size);
  }
  const cycle=new Set<string>(),color=new Map<P,number>(),path:P[]=[];
@@ -301,7 +302,7 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
      function bucket(p:P,bound:Set<string>,left:boolean,f:Filters){const shape=shapes.get(p);if(!shape)return null;
        const direct=lex.has(p)&&!producers.get(p)?.length;
        const oriented=density(p,f,!left);
-       const w=width(p,f),extent=(left?atStart:atEnd).get(p)?1:left&&localStartCount.has(p)?localStartCount.get(p)!:w;if(extent===null)return oriented;
+       const w=width(p,f),extent=(left?atStart:atEnd).get(p)?1:left&&localStartCount.has(p)?localStartCount.get(p)!:!left&&localEndCount.has(p)?localEndCount.get(p)!:w;if(extent===null)return oriented;
        const factors:Capacity[]=[extent];for(const k of Object.keys(shape.layout))if(!bound.has(k)&&!f.has(k)){const d=shape.layout[k];
          if(d.kind==="token"&&w!==null){factors.push(w);continue;}
          if(d.kind!=="finite")return oriented;factors.push(d.values.length);}

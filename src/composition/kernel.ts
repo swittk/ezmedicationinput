@@ -180,7 +180,7 @@ export function compileGrammar(grammar: Grammar) {
     for(const r of req??[]){bind(p,r.field);if(r.kind==="same")bind(p,r.other);}
   }
   const first=new Map<P,P[]>();
-  const lexical = new Set<P>(grammar.lexicalPorts), observed=new Set<P>(), enclosures=new Set<P>(), partitions=new Set<P>(),regions=new Set<Region>();
+  const lexical = new Set<P>(grammar.lexicalPorts), observed=new Set<P>(), enclosures=new Set<P>(), partitions=new Set<P>(),regions=new Set<Region>(),suffixes=new Set<Region>(),suffixBoundary=new Set<P>();
   for(const p of lexical){if(deferred.has(p)&&!shapes.get(p)?.lexical)throw TypeError("Deferred port cannot be a lexical source: "+p.id);register(p);}
   const installed=[...grammar.phraseRules].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
   for(const rule of installed) {
@@ -189,6 +189,7 @@ export function compileGrammar(grammar: Grammar) {
     if(deferred.has(rule.out)!==!!rule.realize)throw TypeError("Deferred output requires its own realization: "+rule.id);
     rules.add(rule.id);register(rule.out);append(first,rule.out,rule.kind==="binary"?rule.left:rule.input);
     if(rule.fromRegion){const q=rule.fromRegion,r=q.region;if(!genuineRegion(q)||!lexical.has(r.boundary)||r.enclosures.some(p=>!lexical.has(p)))throw TypeError("Unlicensed source region");
+      if(q.mode==="suffix"){suffixes.add(r);suffixBoundary.add(r.boundary);}
       partitions.add(r.boundary);for(const p of r.enclosures)enclosures.add(p);regions.add(r);}
     if(rule.fromBoundary){if(!lexical.has(rule.fromBoundary))throw TypeError("Local start is not registered lexical evidence");partitions.add(rule.fromBoundary);}
     for(const p of rule.scopes??[]){if(!lexical.has(p))throw TypeError("Scope is not registered lexical evidence: "+p.id);enclosures.add(p);}
@@ -294,6 +295,7 @@ export function compileGrammar(grammar: Grammar) {
     }
     const evidence=new Map<P,{starts:Map<number,State[]>;ends:Map<number,State[]>}>();
     const covered=new Map<P,{i:number;j:number}[]>(),fences=new Map<P,{open:Int32Array;close:Int32Array}>();
+    const hardEvidence=new Map<P,{i:number;j:number}[]>();
     const localStarts=new Map<P,Int32Array>();for(const p of partitions)localStarts.set(p,new Int32Array(tokenCount+1));
     const seenVocabulary=new Map<P,WeakSet<object>>();
     for(const e of entries) {
@@ -314,11 +316,12 @@ export function compileGrammar(grammar: Grammar) {
       metrics.lexicalOffers++;const state=offer(e.port,e.start,e.end,e.value,e.score,{kind:"lexical",source:e.source,...(e.vocabularyMatch?{vocabularyMatch:e.vocabularyMatch}:isVocabulary(shape?.lexical)?{vocabularyMatch:e.source}:{}),...(e.producer?{producer:e.producer}:{})},{local:"0"+id(e.port.id),preference:e.preference},e.selectedResult?()=>e.selectedResult!.value:undefined);
       if(observed.has(e.port)){let row=evidence.get(e.port);if(!row)evidence.set(e.port,row={starts:new Map(),ends:new Map()});
         append(row.starts,e.start,state);append(row.ends,e.end,state);}
+      if(suffixBoundary.has(e.port))append(hardEvidence,e.port,{i:e.start,j:e.end});
       if(enclosures.has(e.port))append(covered,e.port,{i:e.start,j:e.end});
       const partition=localStarts.get(e.port);if(partition)partition[e.end]=e.end;
     }
     for(const ends of localStarts.values())for(let i=1;i<ends.length;i++)if(!ends[i])ends[i]=ends[i-1];
-    const inRegion=compileRegions(regions,localStarts,covered,tokenCount);
+    const inRegion=compileRegions(regions,localStarts,covered,tokenCount,hardEvidence,suffixes);
     // Sweep once per actually present delimiter type. At a typed boundary,
     // only the innermost active opening/closing limit can be crossed first.
     for(const [p,intervals] of covered){
