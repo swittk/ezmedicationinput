@@ -5,6 +5,7 @@ import { binary, unary, field, factoredPort, compileGrammar, type Port, type Gra
   type Unary, type Binary, type Field, type KeyPart, type Lexeme } from "./kernel";
 import { oneOf,original,tokenOccurrence,observedScalar,shapes,setShape,type LexicalExtent,type Layout,type Literal,type Domain } from "./shape";
 import {genuineRegion} from "./region";
+import {capacities,type BoundExpression,type Capacity} from "./cardinality";
 import {checkLexicalWork,requireLexicalWork} from "./lexical-equations";
 export {checkLexicalWork,requireLexicalWork,declaredLexical,lexRead,lexCase,lexConst} from "./lexical-equations";
 import { bindLexicalMapping } from "./lexical-reading";
@@ -88,11 +89,9 @@ type Row={id:string;issues:string[];leftBucket?:string;rightBucket?:string};
  * Generic joins/indexing are at most polynomial for a fixed certified grammar;
  * this is not a universal linear-time bound on intervals or final rendering. */
 export interface Certificate { readonly supported:boolean;readonly rows:Row[];readonly ports:{id:string;issues:string[];finiteFactor?:string;openAxes?:number}[];
- readonly nullableCycles:string[]; readonly global:{port:string;via:string}[]; readonly unboundedExtents:string[] }
-// Overflow means we cannot prove a numerical constant with this target; it
-// never truncates a parse or narrows any certified grammar value.
-function product(values:number[]){let n=1;for(const x of values){if(x&&n>Number.MAX_SAFE_INTEGER/x)return Infinity;n*=x;}return n;}
+ readonly boundExpressions:readonly BoundExpression[];readonly nullableCycles:string[]; readonly global:{port:string;via:string}[]; readonly unboundedExtents:string[] }
 export function checkBoundedGrammar(g:Grammar):Certificate{
+ const cap=capacities(),product=cap.product;
  const lex=new Set(g.lexicalPorts),ps=new Set<P>(g.lexicalPorts),producers=new Map<P,RegisteredRule[]>(),ruleIds=new Set<string>(),dups=new Set<string>();
  for(const r of g.phraseRules){if(ruleIds.has(r.id))dups.add(r.id);ruleIds.add(r.id);ps.add(r.out);
    let list=producers.get(r.out);if(!list)producers.set(r.out,list=[]);list.push(r);
@@ -103,7 +102,7 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
    if(!shape)issues.push("opaque/undeclared active value; no finite or original-slot schema");
    if(lex.has(p)&&!shape?.lexical)issues.push("lexical occurrence extent not licensed");
    const ds=shape&&Object.keys(shape.layout).map(k=>shape.layout[k]);
-   return {id:p.id,issues,...(ds?{finiteFactor:String(product(ds.filter(d=>d.kind==="finite").map(d=>d.values.length))),openAxes:ds.filter(d=>d.kind!=="finite").length}:{})};
+   return {id:p.id,issues,...(ds?{finiteFactor:cap.show(product(ds.filter(d=>d.kind==="finite").map(d=>d.values.length))),openAxes:ds.filter(d=>d.kind!=="finite").length}:{})};
  });
  // Greatest invariant: every available producer must preserve this endpoint.
  const anchored=(left:boolean)=>{const a=new Map<P,boolean>();for(const p of ps)a.set(p,!lex.has(p)&&!!producers.get(p)?.length);
@@ -142,22 +141,22 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
      for(const r of producers.get(q)??[])todo.push(...(r.kind==="binary"?[r.left,r.right]:[r.input]));}
    if(safe)unionRanks.set(p,disjointUnions.get(u)!.length);
  }
- const widths=new Map<string,number|null>(),visiting=new Set<string>();
- const width=(p:P,f:Filters=empty):number|null=>{const tag=filterId(p,f);if(widths.has(tag))return widths.get(tag)!;if(visiting.has(tag))return null;
-   visiting.add(tag);const origin=shapes.get(p)?.lexical;let max:number|null=lex.has(p)?(origin==="unit"?1:isVocabulary(origin)?origin.maxWidth:null):0;
+ const widths=new Map<string,Capacity|null>(),visiting=new Set<string>();
+ const width=(p:P,f:Filters=empty):Capacity|null=>{const tag=filterId(p,f);if(widths.has(tag))return widths.get(tag)!;if(visiting.has(tag))return null;
+   visiting.add(tag);const origin=shapes.get(p)?.lexical;let max:Capacity|null=lex.has(p)?(origin==="unit"?1:isVocabulary(origin)?origin.maxWidth:null):0;
    for(const r of producers.get(p)??[]){if(max===null)break;if(unionRanks.has(p)&&disjointUnions.has(r))continue;const deps=dependencies(r,unionRanks.has(p)?empty:f);if(!deps)continue;
-     let n=0;for(const [q,cond] of deps){const v=width(q,cond);if(v===null||n>Number.MAX_SAFE_INTEGER-v){max=null;break;}n+=v;}
-     if(max!==null&&n>max)max=n;
-   }if(max!==null&&unionRanks.has(p)){const w=product([max,unionRanks.get(p)!]);max=Number.isFinite(w)?w:null;}visiting.delete(tag);widths.set(tag,max);return max;};
+     let n:Capacity=0;for(const [q,cond] of deps){const v=width(q,cond);if(v===null){max=null;break;}n=cap.add(n,v);}
+     if(max!==null)max=cap.max(max,n);
+   }if(max!==null&&unionRanks.has(p)){max=product([max,unionRanks.get(p)!]);}visiting.delete(tag);widths.set(tag,max);return max;};
  // At a fixed start, each left reading determines exactly one start for
  // its adjacent right. Thus per-start incidence of a fixed production is
  // Lstart*Rstart, independent of both widths. At a fixed end the symmetric
  // argument reads right then left. Different productions are a sum, never
  // a user supplied cap; a cyclic/unproven side stays unknown.
- const densities=new Map<string,number|null>(),densityStack=new Set<string>();
- function density(p:P,f:Filters,start:boolean):number|null{
+ const densities=new Map<string,Capacity|null>(),densityStack=new Set<string>();
+ function density(p:P,f:Filters,start:boolean):Capacity|null{
    const tag=(start?"s":"e")+filterId(p,f);if(densities.has(tag))return densities.get(tag)!;if(densityStack.has(tag))return null;
-   densityStack.add(tag);let n:number|null=0;const shape=shapes.get(p);
+   densityStack.add(tag);let n:Capacity|null=0;const shape=shapes.get(p);
    if(lex.has(p)){
      if(isVocabulary(shape?.lexical))n=start?shape.lexical.perStart:shape.lexical.perEnd;
      else if(shape?.lexical==="unit"){
@@ -167,11 +166,11 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
      }else n=null;
    }
    for(const r of producers.get(p)??[]){if(n===null)break;if(unionRanks.has(p)&&disjointUnions.has(r))continue;const ds=dependencies(r,unionRanks.has(p)?empty:f);if(!ds)continue;
-     let v=1;for(const [q,c] of ds){const m=density(q,c,start);if(m===null){n=null;break;}v=product([v,m]);}
-     if(n!==null){n+=v;if(!Number.isSafeInteger(n))n=null;}
+     let v:Capacity=1;for(const [q,c] of ds){const m=density(q,c,start);if(m===null){n=null;break;}v=product([v,m]);}
+     if(n!==null)n=cap.add(n,v);
    }
-   if(n!==null&&unionRanks.has(p)){const base=n,k=unionRanks.get(p)!;n=0;let power=1;
-     for(let j=0;j<k;j++){power=product([power,base]);n+=power;if(!Number.isSafeInteger(n)){n=null;break;}}
+   if(n!==null&&unionRanks.has(p)){const base=n,k=unionRanks.get(p)!;n=0;let power:Capacity=1;
+     for(let j=0;j<k;j++){power=product([power,base]);n=cap.add(n,power);}
    }
    densityStack.delete(tag);densities.set(tag,n);return n;
  }
@@ -212,12 +211,12 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
        const direct=lex.has(p)&&!producers.get(p)?.length;
        const oriented=density(p,f,!left);
        const w=width(p,f),extent=(left?atStart:atEnd).get(p)?1:left&&localStartCount.has(p)?localStartCount.get(p)!:w;if(extent===null)return oriented;
-       const factors:number[]=[extent];for(const k of Object.keys(shape.layout))if(!bound.has(k)&&!f.has(k)){const d=shape.layout[k];
+       const factors:Capacity[]=[extent];for(const k of Object.keys(shape.layout))if(!bound.has(k)&&!f.has(k)){const d=shape.layout[k];
          if(d.kind==="token"&&w!==null){factors.push(w);continue;}
          if(d.kind!=="finite")return oriented;factors.push(d.values.length);}
-       const result=product(factors);return Number.isFinite(result)?Math.min(result,oriented??Infinity):oriented;}
+       const result=product(factors);return oriented===null?result:cap.min(result,oriented);}
      const bl=bucket(r.left,L,true,imposed(r.left,r.leftRequires)),br=bucket(r.right,R,false,imposed(r.right,r.rightRequires));
-     row.leftBucket=bl===null?"unbounded":String(bl);row.rightBucket=br===null?"unbounded":String(br);
+     row.leftBucket=bl===null?"unbounded":cap.show(bl);row.rightBucket=br===null?"unbounded":cap.show(br);
      if(bl===null&&br===null)issues.push("both actual endpoint/key buckets may multiply (unfixed live origin or remote span)");
    }return row;
  });
@@ -242,7 +241,7 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
  const atLeft=endpointAxes(true),atRight=endpointAxes(false),pop=new Map<P,string>();
  for(const p of ps){if(!shapes.has(p))continue;
    if(!producers.get(p)?.length&&lex.has(p)){pop.set(p,"direct registered lexical source count L");continue;}
-   const w=width(p);if(w!==null){pop.set(p,"finite source neighborhood W="+w);continue;}
+   const w=width(p);if(w!==null){pop.set(p,"finite source neighborhood W="+cap.show(w));continue;}
    if(unionRanks.has(p)&&(density(p,empty,true)!==null||density(p,empty,false)!==null)){
      pop.set(p,"disjoint original slot union: <= "+unionRanks.get(p)+" nonempty seed daughters, finite oriented incidence");continue;}
    if((atStart.get(p)||atEnd.get(p)||localRegionPopulation.has(p))&&sources(p).every(k=>atLeft.get(p)!.has(k)||atRight.get(p)!.has(k))){
@@ -269,7 +268,7 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
  for(const p of ps)if(!pop.has(p)&&shapes.has(p)&&stratified(p,empty))pop.set(p,"finite-height source-incidence DAG from actual valence slot equations");
  const global=[...pop].map(([p,via])=>({port:p.id,via})),unboundedExtents=[...ps].filter(p=>shapes.has(p)&&!pop.has(p)).map(p=>p.id);
  for(const entry of ports)if(unboundedExtents.indexOf(entry.id)!==-1)entry.issues.push("unbounded recursive extent/live origin neighborhood: no certified source incidence");
- return {supported:!ports.some(p=>p.issues.length)&&!rows.some(r=>r.issues.length)&&!cycle.size,ports,rows,nullableCycles:[...cycle],global,unboundedExtents};
+ return {boundExpressions:cap.expressions,supported:!ports.some(p=>p.issues.length)&&!rows.some(r=>r.issues.length)&&!cycle.size,ports,rows,nullableCycles:[...cycle],global,unboundedExtents};
 }
 export function compileBoundedGrammar(g:Grammar,option?:{requireLexicalWork?:true}){
  const lexicalWork=option?.requireLexicalWork?requireLexicalWork(g):checkLexicalWork(g);
