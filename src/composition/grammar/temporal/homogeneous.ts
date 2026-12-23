@@ -1,4 +1,7 @@
 import {overtNextMedication,overtWithholdingRules,overtCommandRegion} from "../coordination/overt-command";
+import {periodMultiplier} from "./period-multiplier";
+import {weeklyPositions} from "./weekly";
+import type {Source} from "../action/terms";
 import {physicalEnclosures} from "../coordination/enclosures";
 import {fencedCalendarOperands} from "./exception";
 import {boundedPort,pairedSeries,deriveUnary,deriveBinary,slot,oneOf,literal,fromLeft,fromRight,finiteMeet} from "../../bounded";
@@ -16,7 +19,7 @@ import type {TimeValue} from "./values";
 import {preposedTime,postposedTime,occupiedTimeAtoms,independentTimeSlots,positionalTime,standingTime,selectedUnion,positionalDomain,positionalSorts,occupiedRoleNames,roleLayout,roleEquations,type Occupancy,type TimingAtom} from "./intersection";
 type Extent={readonly start:number;readonly end:number};
 interface Fringe {readonly time:TimeValue;readonly position:SelectedTokenSpan;readonly before:boolean}
-export interface TimeList {readonly exterior?:Fringe;readonly fringe?:Fringe;readonly sort:TimingAtom;readonly head:TimeValue;readonly position:SelectedTokenSpan;readonly marker?:ControlMarker;readonly next?:TimeList}
+export interface TimeList {readonly cycle?:{n:number;source:Source;position:SelectedTokenSpan};readonly exterior?:Fringe;readonly fringe?:Fringe;readonly sort:TimingAtom;readonly head:TimeValue;readonly position:SelectedTokenSpan;readonly marker?:ControlMarker;readonly next?:TimeList}
 interface Axes extends Occupancy{readonly kind:TimingAtom;readonly choice:boolean}
 const flag=oneOf(false,true);
 // Both source placements use the SAME positional class, original connector,
@@ -52,6 +55,12 @@ export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeVal
      assign:{...leftRoles,kind:fromLeft("kind"),choice:literal(false)},selectedInputs:"left",realize:(f,h)=>({head:h.value,sort:f.kind,position:{start:h.start,end:h.end}})}),
     deriveUnary({id:name+"-interior-tail",input:group,out:tail,...scope,
      assign:{...leftRoles,kind:fromLeft("kind"),choice:fromLeft("choice")},selectedInputs:"left",realize:(_f,t)=>t.value}));
+   // At a front edge the same original week selector is consumed first.
+   // Its operand is still the whole completed list, not merely its first day.
+   if(front)rules.push(deriveBinary({id:"calendar.fronted-week-list-head",left:periodMultiplier,right:positionalTime,out:tail,...scope,
+     rightRequires:[is(slot(positionalTime,"kind"),"weekday"),is(slot(positionalTime,"cadence"),false)],
+     assign:{...rightRoles,cadence:literal(true),kind:fromRight("kind"),choice:literal(false)},selectedInputs:"both",
+     realize:(_f,n,t)=>({head:t.value,position:{start:t.start,end:t.end},sort:"weekday" as const,cycle:{...n.value,position:{start:n.start,end:n.end}}})}));
    // The terminal nominal need not itself touch the outside clause boundary.
    // Its true neighbor may complete that boundary using the ordinary installed
    // slot intersection. Carry the entire neighbor as one deferred adjunct;
@@ -84,7 +93,7 @@ export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeVal
    rules.push(front?deriveBinary({id:name+"-edge",left:tail,right:separator,out:marked,...scope,assign:markerAssign,
     selectedInputs:"both",realize:(_f,t,m)=>({marker:m.value,tail:t.value})}):
     deriveBinary({id:name+"-edge",left:separator,right:tail,out:marked,...scope,assign:markerAssign,selectedInputs:"both",realize:(_f,m,t)=>({marker:m.value,tail:t.value})}));
-   const cons=(h:import("../../kernel").Selected<TimeValue>,m:M):TimeList=>({head:h.value,position:{start:h.start,end:h.end},sort:m.tail.sort,fringe:m.tail.fringe,marker:m.marker,next:m.tail});
+   const cons=(h:import("../../kernel").Selected<TimeValue>,m:M):TimeList=>({head:h.value,position:{start:h.start,end:h.end},sort:m.tail.sort,cycle:m.tail.cycle,fringe:m.tail.fringe,marker:m.marker,next:m.tail});
    for(const op of ["and","or"] as const){const requires=[is(slot(marked,"op"),op)],assign={...(front?leftRoles:rightRoles),kind:(front?fromLeft:fromRight)("kind"),
      choice:op==="or"?literal(true):(front?fromLeft:fromRight)("choice")};
      rules.push(front?deriveBinary({id:name+"/"+op,left:marked,right:positionalTime,out:group,...scope,
@@ -122,6 +131,11 @@ export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeVal
    // on its immediately adjacent right can now participate.
    if(!front)rules.push(deriveBinary({id:"time.closed-series-following-adjunct",left:sealed,right:standingTime,out,compatibleOperandsOf:independentTimeSlots,
     assign:{choice:fromLeft("choice")},selectedInputs:"both",realize:(_f,g,s)=>({...g.value,exterior:{time:s.value,position:{start:s.start,end:s.end},before:false}})}));
+   // A selected week domain distributes over the original closed day
+   // group, never over an independent prescription or a group of clocks.
+   if(!front)rules.push(deriveBinary({id:"calendar.period-of-named-week-group",left:periodMultiplier,right:source,out,...scope,
+     rightRequires:[is(slot(source,"kind"),"weekday"),is(slot(source,"cadence"),false)],assign:{choice:fromRight("choice")},selectedInputs:"both",
+     realize:(_f,n,g)=>({...g.value,cycle:{...n.value,position:{start:n.start,end:n.end}}})}));
    return out;
  }
  const originalAfter=spine(false),after=completed(false,originalAfter),before=completed(true,spine(true));
@@ -147,10 +161,10 @@ export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeVal
 // The prefix grew from the opposite boundary. Reverse its chosen persistent
 // spine once; no growing member arrays or historical references in admission.
 function inOrder(reversed:TimeList):TimeList{let previous:TimeList|undefined,marker:ControlMarker|undefined;
- for(let n:TimeList|undefined=reversed;n;n=n.next){previous={sort:n.sort,head:n.head,position:n.position,fringe:n.fringe,marker,next:previous};marker=n.marker;}
+ for(let n:TimeList|undefined=reversed;n;n=n.next){previous={sort:n.sort,head:n.head,position:n.position,fringe:n.fringe,cycle:reversed.cycle,marker,next:previous};marker=n.marker;}
  return previous!;
 }
-function withNeighbors(t:TimeValue,l:TimeList){return withFringe(withFringe(t,l.fringe),l.exterior);}
+function withNeighbors(t:TimeValue,l:TimeList){return withFringe(withFringe(l.cycle?weeklyPositions(l.cycle,t):t,l.fringe),l.exterior);}
 function withFringe(t:TimeValue,adjunct:Fringe|undefined){return !adjunct?t:adjunct.before?selectedUnion(adjunct.time,t):selectedUnion(t,adjunct.time);}
 export function jointPositions(kind:TimingAtom,list:TimeList,end?:TimeList):TimeValue{
  const first=list.head,last={start:first.range.start,end:first.range.end},origins:TimeValue["origins"][number][]=[],daughters:NonNullable<TimeValue["daughters"]>[number][]=[],ranges:Extent[]=[];
@@ -185,7 +199,7 @@ function alternatives(member:CompositionMember,recipient:SelectedTokenSpan,list:
    // daughters. Other OR arms lie inside the text envelope but have no claim here.
    const common=member.tokenSpans??[recipient],arm={start:start.position.start,end:last.position.end};
    const spans=arm.end<=recipient.start?[arm,...common]:[...common,arm];
-   for(const fringe of [list.fringe,list.exterior])if(fringe){let j=0;while(j<spans.length&&spans[j].start<fringe.position.start)j++;spans.splice(j,0,fringe.position);}
+   for(const fringe of [list.fringe,list.exterior,list.cycle])if(fringe){let j=0;while(j<spans.length&&spans[j].start<fringe.position.start)j++;spans.splice(j,0,fringe.position);}
    members.push({...m,choice,tokenSpans:spans});
  }
  function* originalMarkers(){for(let n:TimeList|undefined=list;n;n=n.next)if(n.marker)yield n.marker;}

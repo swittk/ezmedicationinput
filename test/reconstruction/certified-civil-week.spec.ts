@@ -4,6 +4,9 @@ const env={from:"2027-01-04T00:00:00Z",orderedAt:"2027-01-04T00:00:00Z",duration
 const carriers=(p:ReturnType<typeof parseSig>)=>[p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)].map(x=>JSON.parse(JSON.stringify(x)));
 type Check={s:string;qty:number;supply:number;dates:string[];clock?:number;roundtrip?:boolean};
 const cases:Check[]=[
+ {s:"Take 1 tablet every Tuesday and Thursday",qty:1,supply:2,dates:["01-05","01-07","01-12","01-14"],roundtrip:true},
+ {s:"Take 1 tablet every other Tuesday and Thursday at noon",qty:1,supply:2,dates:["01-05","01-07","01-19","01-21"],clock:12,roundtrip:true},
+ {s:"Every other Tuesday and Thursday take 1 tablet",qty:1,supply:2,dates:["01-05","01-07","01-19","01-21"],roundtrip:true},
  {s:"Take 1 tablet every other Monday at noon",qty:1,supply:1,dates:["01-04","01-18","02-01","02-15"],clock:12,roundtrip:true},
  {s:"Take 2 tablets alternate days",qty:2,supply:8,dates:["01-04","01-06","01-08","01-10"],roundtrip:true},
  {s:"Take 1 tablet every other Monday through Wednesday at noon",qty:1,supply:3,dates:["01-04","01-05","01-06","01-18"],clock:12},
@@ -36,4 +39,15 @@ it.each([
 });
 it.each(["Take 1 tablet every other meal","Take 1 tablet every other immediately","twice a capsule","four times a wound"])("a non-period operand or an indeterminate meal cannot become an every-other-day medication: %s",s=>{
  for(const w of carriers(parseSig(s)))expect(nextDueDoses(w,env)).toEqual([]);
+});
+
+it.each(["Take 1 tablet every other Tuesday or Thursday","Every other Tuesday or Thursday, take 1 tablet"])("the original week multiplier covers the selected disjunct only: %s",s=>{
+ const verify=(w:any)=>{const m=importCanonicalCourse(w).stages.flatMap(s=>s.administrations);
+   expect(m.map(a=>a.schedule?.recurrence?.dayOfWeek)).toEqual([["tue"],["thu"]]);
+   expect(()=>calculateTotalUnits({...env,dosage:w})).toThrow();
+   for(const [i,x] of m.entries()){const c=x.choice!,q={...env,alternativeChoices:{[c.groupId]:c.branchId}};
+     expect(calculateTotalUnits({...q,dosage:w}).totalUnits).toBe(1);
+     expect(nextDueDoses(w,q).slice(0,2).map(d=>d.slice(5,10))).toEqual(i?["01-07","01-21"]:["01-05","01-19"]);}};
+ for(const w of carriers(parseSig(s))){verify(w);for(const locale of ["en","th"] as const)
+  for(const z of carriers(parseSig(formatSig(w,"long",{locale,realizationMode:"normalized"}),{locale})))verify(z);}
 });

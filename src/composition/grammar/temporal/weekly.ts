@@ -26,6 +26,12 @@ function selected(source:Source,s:HpsgScheduleFeature):TimeValue{
  return {lexicalSource:source,range,slots:timeSlots(s),schedule,origins:[source.first,source.last],
    daughters:[{sourceRange:range,value:schedule,argument:{role:AdviceArgumentRole.Time,span:range,text:source.text}}]};
 }
+/** Only the original week multiplier governs these named positions. Each
+ * independently selected disjunction arm keeps its own cardinality. */
+export function weeklyPositions(n:{n:number;source:Source},d:TimeValue):TimeValue{
+ const cadence=buildPeriodScheduleFeature(n.n,FhirPeriodUnit.Week);
+ return {...selectedUnion(selected(n.source,cadence),d),calendarBasis:{cadence,obligatoryDays:d.schedule.dayOfWeek!.length}};
+}
 /** Weekdays are cyclic positions, not quantities. A selected range of
  * weekdays spills across the week boundary, never into the dose or a civil
  * date. An original multiplier can select any temporal unit, including
@@ -64,10 +70,7 @@ export function weeklyFamily(out:Port<{readonly kind:TimingAtom},TimeValue>,posi
    deriveUnary({id:"calendar.week-positions",input:days,out:position,assign:{kind:literal("weekday")},selectedInputs:"left",realize:(_f,d)=>d.value}),
    ...[true,false].map(named=>deriveBinary({id:"time.civil-week-recurrence/"+(named?"named":"group"),left:periodMultiplier,right:days,out,
     rightRequires:[is(slot(days,"named"),named)],leftRequires:named?undefined:[is(slot(periodMultiplier,"unitStep"),true)],assign:{kind:literal("periodic-calendar")},
-    selectedInputs:"both",realize:(_f,n,d)=>{
-     const chosen=d.value.schedule.dayOfWeek!,cadence=buildPeriodScheduleFeature(n.value.n,FhirPeriodUnit.Week);
-     return {...selected(through(n.value.source,d.value.lexicalSource!),{...cadence,dayOfWeek:chosen}),
-      calendarBasis:{cadence,obligatoryDays:chosen.length}};}}))
+    selectedInputs:"both",realize:(_f,n,d)=>weeklyPositions(n.value,d.value)}))
   ]};
  };
  return {...configure(),configured:{byLocale:true,catalogKeys:[],using:o=>configure(getMedicationLexerLocalePack(o.locale!)?.periodMultipliers)}};
