@@ -1,4 +1,4 @@
-import {mappedLexical,readMatched,functionalSource,lexicalVocabulary,tokenText} from "../src/composition/bounded";
+import {disjointUnion,mappedLexical,readMatched,functionalSource,lexicalVocabulary,tokenText} from "../src/composition/bounded";
 import {it,expect} from "vitest";
 import {isOneOf,is,agree,unary,binary,port,lexeme,compileGrammar} from "../src/composition/kernel";
 import {boundedPort,oneOf,original,observedScalar,tokenOccurrence,slot,deriveBinary,deriveUnary,fromLeft,fromRight,literal,lexicalFact,checkBoundedGrammar,compileBoundedGrammar} from "../src/composition/bounded";
@@ -212,4 +212,22 @@ it("certifies a local left spine at actual registered internal boundaries, never
   const c=parse(2*n+1,fs);expect(c.at(seq,n+1,2*n+1)[0].value).toBe("x".repeat(n));
   expect(c.at(seq,n+2,2*n+1)).toHaveLength(0);expect(c.at(seq,0,2*n+1)).toHaveLength(0);expect(c.metrics.binaryAttempts).toBe(2*(n-1));
  }
+});
+
+it("merges orthogonal selected roles using one registered relation and derives a true monotone-height bound",()=>{
+ const bits=oneOf(true,false),S={a:bits,b:bits,c:bits};
+ type V={a:boolean;b:boolean;c:boolean};
+ const atom=boundedPort<V,string>("atoms",S,{lexical:"unit"}),merged=boundedPort<V,string>("orthogonal",S);
+ const source=deriveUnary({id:"seeds",input:atom,out:merged,assign:{a:fromLeft("a"),b:fromLeft("b"),c:fromLeft("c")},realize:(_f,v)=>v.value});
+ const join=disjointUnion({id:"orthogonal role union",port:merged,realize:(_f,a,b)=>a.value+b.value});
+ const spec={lexicalPorts:[atom],phraseRules:[source,join]},g=compileBoundedGrammar(spec);
+ expect(g.certificate.global.find(x=>x.port==="orthogonal")?.via).toMatch(/W=3/);
+ for(const text of ["abc","bca","cab","aa","aba","abca"]){
+   const facts=Array.from(text,(v,i)=>lexicalFact(atom,i,i+1,{a:v==="a",b:v==="b",c:v==="c"},{},v));
+   const c=g.parse(text.length,facts,[merged]);expect(c.best(merged)?.value).toBe(new Set(text).size===text.length?text:undefined);
+ }
+ const empty=lexicalFact(atom,0,1,{a:false,b:false,c:false},{},"_"),a=lexicalFact(atom,1,2,{a:true,b:false,c:false},{},"a");
+ expect(g.parse(2,[empty,a],[merged]).best(merged)).toBeUndefined();
+ const reset=deriveBinary({id:"forgets original incidence",left:merged,right:atom,out:merged,assign:{a:literal(false),b:literal(false),c:literal(true)},realize:(_f,a)=>a.value});
+ expect(checkBoundedGrammar({...spec,phraseRules:[...spec.phraseRules,reset]}).supported).toBe(false);
 });

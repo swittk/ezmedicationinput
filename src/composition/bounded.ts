@@ -56,6 +56,23 @@ export function deriveBinary<L extends object,R extends object,O extends object,
  return trusted(binary({...d,leftRequires:requirements(d.leftRequires),rightRequires:requirements(d.rightRequires),unify:requirements(d.unify),scopes:d.scopes&&Object.freeze([...d.scopes]),
    apply:(a,b)=>project(a.value,b.value) as O}),d.assign);
 }
+const disjointUnions=new WeakMap<object,readonly string[]>();
+/** Merge independent, nonempty valences only. Every active field of the
+ * operand is a registered boolean slot. Neither the historical value nor
+ * a clinical string can influence applicability; overlapping evidence must
+ * first form an actual alternative/coordination through its own relation. */
+export function disjointUnion<I extends object,R>(d:{id:string;port:Port<I,R>;realize:(facet:I,l:import("./kernel").Selected<R>,r:import("./kernel").Selected<R>)=>R}){
+ const p=d.port,shape=shapes.get(p),ks=Object.keys(shape?.layout??{});
+ if(!ks.length||!shape||ks.some(k=>{const v=shape.layout[k];return v.kind!=="finite"||v.values.length!==2||v.values.indexOf(true)<0||v.values.indexOf(false)<0;}))
+   throw TypeError("Disjoint valences require an exact finite boolean slot set");
+ const rule=binary({id:d.id,left:p,right:p,out:p,realize:d.realize,apply:(a,b)=>{
+   let left=false,right=false;const v:Record<string,boolean>={};
+   for(const k of ks){const x=(a.value as RecordValue)[k],y=(b.value as RecordValue)[k];if(x&&y)return;
+     left=left||x;right=right||y;v[k]=x||y;}
+   return left&&right?v as I:undefined;
+ }});
+ disjointUnions.set(rule,Object.freeze(ks));eq.add(rule);return Object.freeze(rule);
+}
 type Row={id:string;issues:string[];leftBucket?:string;rightBucket?:string};
 /** For n tokens, L distinct supplied original facts and port p with f_p
  * finite configurations and k_p live origin axes, states(p) <=
@@ -110,13 +127,25 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
      else {const f=filters[a.from];if(!valid(operands[a.from],a.name,v)||f.has(a.name)&&f.get(a.name)!==v)return null;f.set(a.name,v);}
    }return operands.map((p,i)=>[p,filters[i]]);
  }
+ // A disjoint union expression over k Boolean slots contains at most k
+ // nonempty leaves. Other routes out of the same port may not reset its
+ // rank via a different production. Check the actual dependency graph --
+ // no port name or asserted user height can authorize that induction.
+ const unionRanks=new Map<P,number>();
+ for(const p of ps){const rs=producers.get(p)??[],u=rs.find(r=>disjointUnions.has(r));if(!u)continue;
+   const seen=new Set<P>(),todo:P[]=[];for(const r of rs)if(!disjointUnions.has(r))
+     todo.push(...(r.kind==="binary"?[r.left,r.right]:[r.input]));
+   let safe=true;while(todo.length){const q=todo.pop()!;if(q===p){safe=false;break;}if(seen.has(q))continue;seen.add(q);
+     for(const r of producers.get(q)??[])todo.push(...(r.kind==="binary"?[r.left,r.right]:[r.input]));}
+   if(safe)unionRanks.set(p,disjointUnions.get(u)!.length);
+ }
  const widths=new Map<string,number|null>(),visiting=new Set<string>();
  const width=(p:P,f:Filters=empty):number|null=>{const tag=filterId(p,f);if(widths.has(tag))return widths.get(tag)!;if(visiting.has(tag))return null;
    visiting.add(tag);const origin=shapes.get(p)?.lexical;let max:number|null=lex.has(p)?(origin==="unit"?1:isVocabulary(origin)?origin.maxWidth:null):0;
-   for(const r of producers.get(p)??[]){if(max===null)break;const deps=dependencies(r,f);if(!deps)continue;
+   for(const r of producers.get(p)??[]){if(max===null)break;if(unionRanks.has(p)&&disjointUnions.has(r))continue;const deps=dependencies(r,unionRanks.has(p)?empty:f);if(!deps)continue;
      let n=0;for(const [q,cond] of deps){const v=width(q,cond);if(v===null||n>Number.MAX_SAFE_INTEGER-v){max=null;break;}n+=v;}
      if(max!==null&&n>max)max=n;
-   }visiting.delete(tag);widths.set(tag,max);return max;};
+   }if(max!==null&&unionRanks.has(p)){const w=product([max,unionRanks.get(p)!]);max=Number.isFinite(w)?w:null;}visiting.delete(tag);widths.set(tag,max);return max;};
  // At a fixed start, each left reading determines exactly one start for
  // its adjacent right. Thus per-start incidence of a fixed production is
  // Lstart*Rstart, independent of both widths. At a fixed end the symmetric
@@ -134,9 +163,12 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
        if(n!==null)n=product(fs);
      }else n=null;
    }
-   for(const r of producers.get(p)??[]){if(n===null)break;const ds=dependencies(r,f);if(!ds)continue;
+   for(const r of producers.get(p)??[]){if(n===null)break;if(unionRanks.has(p)&&disjointUnions.has(r))continue;const ds=dependencies(r,unionRanks.has(p)?empty:f);if(!ds)continue;
      let v=1;for(const [q,c] of ds){const m=density(q,c,start);if(m===null){n=null;break;}v=product([v,m]);}
      if(n!==null){n+=v;if(!Number.isSafeInteger(n))n=null;}
+   }
+   if(n!==null&&unionRanks.has(p)){const base=n,k=unionRanks.get(p)!;n=0;let power=1;
+     for(let j=0;j<k;j++){power=product([power,base]);n+=power;if(!Number.isSafeInteger(n)){n=null;break;}}
    }
    densityStack.delete(tag);densities.set(tag,n);return n;
  }
@@ -205,6 +237,8 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
  for(const p of ps){if(!shapes.has(p))continue;
    if(!producers.get(p)?.length&&lex.has(p)){pop.set(p,"direct registered lexical source count L");continue;}
    const w=width(p);if(w!==null){pop.set(p,"finite source neighborhood W="+w);continue;}
+   if(unionRanks.has(p)&&(density(p,empty,true)!==null||density(p,empty,false)!==null)){
+     pop.set(p,"disjoint original slot union: <= "+unionRanks.get(p)+" nonempty seed daughters, finite oriented incidence");continue;}
    if((atStart.get(p)||atEnd.get(p)||localStartCount.has(p))&&sources(p).every(k=>atLeft.get(p)!.has(k)||atRight.get(p)!.has(k))){
      pop.set(p,localStartCount.has(p)?"original registered boundary partition and bounded live endpoint axes":"declared root/end relation + live source axes with oriented, provider-derived endpoint density");}
  }
