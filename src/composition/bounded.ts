@@ -44,7 +44,7 @@ function assignments(out:P,inputs:readonly P[],plan:RecordValue){
 function trusted<T extends object>(r:T,assign:Record<string,Ref>){const plan:Record<string,Ref>={};for(const k of Object.keys(assign))plan[k]=Object.freeze({...assign[k]});assignmentInfo.set(r,Object.freeze(plan));eq.add(r);return Object.freeze(r);}
 function requirements<T>(items:T|undefined):T|undefined{
  if(!items)return items;
- return Object.freeze((items as any[]).map(x=>Object.freeze({...x}))) as T;
+ return Object.freeze((items as any[]).map(x=>Object.freeze(x.kind==="oneOf"?{...x,values:Object.freeze(x.values.slice())}:{...x}))) as T;
 }
 export function deriveUnary<I extends object,O extends object,IR,OR>(d:Omit<Unary<I,O,IR,OR>,"apply">&{assign:Assign<O>}){
  const project=assignments(d.out,[d.input],d.assign);
@@ -153,7 +153,8 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
    if(!r.realize)issues.push("no deferred output realization");
    if(r.kind==="observe")issues.push("observation evidence bucket not yet certified");
    const req=(p:P,rs?:readonly any[])=>{for(const x of rs??[])for(const f of [x.field,...(x.kind==="same"?[x.other]:[])])
-     if(!slotNames.has(f)||f.port!==p)issues.push("opaque feature predicate");};
+     if(!slotNames.has(f)||f.port!==p)issues.push("opaque feature predicate");
+     else if(x.kind==="oneOf"&&(!x.values.length||!x.values.every((v:unknown)=>valid(p,slotNames.get(f)!,v))))issues.push("membership outside declared finite slot");};
    if(r.kind!=="binary"){req(r.input,r.requires);if(!shapes.has(r.input))issues.push("unbounded input facet");}
    else{
      req(r.left,r.leftRequires);req(r.right,r.rightRequires);if(r.index)issues.push("opaque custom index is not a multiplicity proof");

@@ -51,9 +51,11 @@ export function field<T,V extends KeyPart>(port:Port<T,any>, id:string, read:(v:
 }
 type Requirement<T> = { readonly kind:"present"; readonly field:Field<T> } |
   { readonly kind:"is"; readonly field:Field<T>; readonly value: KeyPart } |
-  { readonly kind:"same"; readonly field:Field<T>; readonly other:Field<T> };
+  { readonly kind:"same"; readonly field:Field<T>; readonly other:Field<T> } |
+  { readonly kind:"oneOf"; readonly field:Field<T>; readonly values:readonly KeyPart[] };
 export function present<T>(f:Field<T>):Requirement<T> {return {kind:"present",field:f};}
 export function is<T,V extends KeyPart>(f:Field<T,V>, value:V):Requirement<T> {return {kind:"is",field:f,value};}
+export function isOneOf<T,V extends KeyPart>(f:Field<T,V>,...values:V[]):Requirement<T>{return Object.freeze({kind:"oneOf",field:f,values:Object.freeze(values.slice())});}
 export function same<T,V extends KeyPart>(f:Field<T,V>, g:Field<T,V>):Requirement<T> {return {kind:"same",field:f,other:g};}
 export function agree<L,R,V extends KeyPart>(left:Field<L,V>, right:Field<R,V>) {return {left,right};}
 /** Rules observe their original daughters' typed values and intervals, not
@@ -330,7 +332,7 @@ export function compileGrammar(grammar: Grammar) {
     }
     function satisfies(state:State, list?:readonly Requirement<Any>[]) {
       for(const req of list??[]){const v=read(state,req.field);
-        if(req.kind==="present"?v===undefined||v===null:req.kind==="is"?!Object.is(v,req.value):
+        if(req.kind==="present"?v===undefined||v===null:req.kind==="is"?!Object.is(v,req.value):req.kind==="oneOf"?req.values.indexOf(v)<0:
             v===undefined||v===null||!Object.is(v,read(state,req.other)))return false;
       }return true;
     }

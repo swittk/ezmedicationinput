@@ -1,6 +1,6 @@
 import {mappedLexical,readMatched,functionalSource,lexicalVocabulary,tokenText} from "../src/composition/bounded";
 import {it,expect} from "vitest";
-import {is,agree,unary,binary,port,lexeme,compileGrammar} from "../src/composition/kernel";
+import {isOneOf,is,agree,unary,binary,port,lexeme,compileGrammar} from "../src/composition/kernel";
 import {boundedPort,oneOf,original,observedScalar,tokenOccurrence,slot,deriveBinary,deriveUnary,fromLeft,fromRight,literal,lexicalFact,checkBoundedGrammar,compileBoundedGrammar} from "../src/composition/bounded";
 const one=oneOf(true),role=oneOf("active","other"),o=original(),q=original();
 it("certifies a true source diagonal independently of lexical candidate population; selected result is still deferred",()=>{
@@ -190,4 +190,13 @@ it("retains the actual registered alias row and refuses substituting another tru
  for(const forged of [{...x,selectedResult:y.selectedResult},{...x,value:y.value},{...x,vocabularyMatch:b},{...x,preference:"X"}])
    expect(()=>g.parse(1,[forged],[p],tokens,ctx)).toThrow(/Substituted registered lexical row/);
  expect(()=>g.parse(1,[x],[p],tokens,{tokens})).toThrow(/issuer context/);
+});
+
+it("checks a finite membership set on one installed operator category",()=>{
+ const k=oneOf("and","or","then"),x=boundedPort<{k:string},string>("c",{k},{lexical:"unit"}),out=boundedPort<{yes:boolean},string>("result",{yes:one});
+ const select=deriveUnary({id:"relation",input:x,out,requires:[isOneOf(slot(x,"k"),"and","then")],assign:{yes:literal(true)},realize:(_f,d)=>d.value});
+ const g=compileBoundedGrammar({lexicalPorts:[x],phraseRules:[select]});for(const v of ["and","or","then"])
+  expect(g.parse(1,[lexicalFact(x,0,1,{k:v},{},v)],[out]).best(out)?.value).toBe(v==="or"?undefined:v);
+ const forged=deriveUnary({id:"wrong",input:x,out,requires:[isOneOf(slot(x,"k"),"foreign")],assign:{yes:literal(true)},realize:()=>""});
+ expect(checkBoundedGrammar({lexicalPorts:[x],phraseRules:[forged]}).supported).toBe(false);
 });
