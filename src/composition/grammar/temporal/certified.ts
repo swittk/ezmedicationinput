@@ -1,3 +1,4 @@
+import {standingTime,temporalIntersection,type TimingAtom} from "./intersection";
 import {eventGrammar,bareEvent,governedEvent} from "./events";
 import {originalTimeWord} from "./word-ports";
 import {publishMeasuredMember} from "../program/completion";
@@ -20,8 +21,8 @@ import {timeSlots,type TimeValue} from "./values";
 import type {HpsgScheduleFeature} from "../../../hpsg/signature";
 import {realizeOwnedTime} from "./owned-time";
 
-type TK="clock"|"event"|"weekday"|"cadence";
-const kinds=oneOf("clock","event","weekday","cadence"),yes=oneOf(true),period=oneOf("period");
+type TK=TimingAtom;
+const kinds=oneOf("clock","event","weekday","cadence","anchored-cadence"),yes=oneOf(true),period=oneOf("period");
 interface TF{readonly kind:TK}
 type Single={readonly original:true};
 interface Period{readonly kind:"period"; readonly precision:"point"|"range"}
@@ -41,7 +42,7 @@ const cadenceSource=originalTimeWord<TF,TimeValue,HpsgScheduleFeature>("time.ori
  const w=normalizeTokenLower(t),d=t.annotations?.timingAbbreviation??TIMING_ABBREVIATIONS[w];
  if(!d||mapFrequencyAdverb(w)||compactIntervalParts(w)||EVENT_TIMING_TOKENS[w]&&d.frequency===undefined&&d.period===undefined)return;
  return {frequency:d.frequency,frequencyMax:d.frequencyMax,period:d.period,periodUnit:d.periodUnit,when:d.when,timingCode:d.code};
-},(v,s)=>({facet:{kind:"cadence"},value:time(s,v)}));
+},(v,s)=>({facet:{kind:v.when?.length?"anchored-cadence":"cadence"},value:time(s,v)}));
 const hourSource=originalTimeWord<Single,SourceOf,true>("time.twelve-hour-operand",{original:yes},t=>{
  const p=parseClockToken(t),w=normalizeTokenLower(t),h=p?Number(p.value.slice(0,2)):t.value;
  return h!==undefined&&h>=1&&h<=12&&(p?!p.explicitMeridiem:/^[0-9]{1,2}$/.test(w)&&!t.derived)?true:undefined;
@@ -76,28 +77,31 @@ const measuredDuration=boundedPort<Pick<Period,"precision">,TimeValue>("time.mea
 const count=boundedPort<Single,NumberValue>("time.frequency-numerator",{original:yes});
 export const periodPort=boundedPort<Period,TimeValue>("time.period-only",{kind:period,precision});
 export const certifiedTimePort=boundedPort<TF,TimeValue>("time.standing-expression",{kind:kinds});
-export interface TimedFrontier extends MeasuredFrontier{readonly timing:TK}
+export type TimedFrontier=MeasuredFrontier;
 export const timedMeasuredMemberPort=boundedPort<TimedFrontier,CompositionMember>("time.measured-holder",{
- kind:oneOf("measured"),before:flag,after:flag,owner:ownerOccurrence,negative:negativeLicense,timing:kinds});
+ kind:oneOf("measured"),before:flag,after:flag,owner:ownerOccurrence,negative:negativeLicense});
 function time(source:SourceOf,s:HpsgScheduleFeature,clock?:string):TimeValue{
  const range=source.range,schedule={...s,sourceRanges:[range]};return {range,slots:timeSlots(s),schedule,origins:[source.first,source.last],
-  ...(clock?{daughters:[{value:schedule,sourceRange:range,argument:{role:Role.Time,normalized:clock,span:range,text:source.text}}]}:{})};
+  daughters:[{value:schedule,sourceRange:range,argument:{role:Role.Time,normalized:clock,span:range,text:source.text}}]};
 }
 const combined=(a:SourceOf,b:SourceOf):SourceOf=>({...a,last:b.last,range:{start:a.range.start,end:b.range.end},
  text:a.input.slice(a.range.start,b.range.end)});
-const endpoint=(a:TimeValue,s:SourceOf,prefix:boolean):TimeValue=>({...a,
- range:{start:prefix?s.range.start:a.range.start,end:prefix?a.range.end:s.range.end},
- origins:prefix?[s.first,...a.origins]:[...a.origins,s.first]});
+function endpoint(a:TimeValue,s:SourceOf,prefix:boolean):TimeValue{
+ const range={start:prefix?s.range.start:a.range.start,end:prefix?a.range.end:s.range.end};
+ const schedule={...a.schedule,sourceRanges:[range]};
+ return {...a,range,schedule,origins:prefix?[s.first,...a.origins]:[...a.origins,s.first],
+  daughters:a.daughters?.map(d=>({value:schedule,sourceRange:range,argument:{...d.argument,text:s.input.slice(range.start,range.end),span:range}}))};
+}
 function interval(n:number,unit:FhirPeriodUnit,high?:number):HpsgScheduleFeature {
  if(high===undefined)return buildPeriodScheduleFeature(n,unit);
  const r=normalizePeriodRange(n,high,unit);return {period:r.low,periodMax:r.high,periodUnit:r.unit,frequency:1};
 }
 function frequency(c:NumberValue,t:TimeValue,prefix:boolean):TimeValue{
- const scope=endpoint(t,c.source,prefix),schedule={...scope.schedule,frequency:c.n,timingCode:undefined,sourceRanges:[scope.range]};return {...scope,schedule};
+ const scope=endpoint(t,c.source,prefix),schedule={...scope.schedule,frequency:c.n,timingCode:undefined,sourceRanges:[scope.range]};return {...scope,schedule,daughters:scope.daughters?.map(d=>({...d,value:schedule}))};
 }
 export const certifiedTemporalGrammar:GrammarFamily={
  lexicalPorts:[...eventGrammar.lexicalPorts,...sources.map(s=>s.port)],
- phraseRules:[...eventGrammar.phraseRules,publishMeasuredMember(timedMeasuredMemberPort),
+ phraseRules:[...eventGrammar.phraseRules,...temporalIntersection(certifiedTimePort),publishMeasuredMember(timedMeasuredMemberPort),
   deriveUnary({id:"time.intrinsic-event",input:bareEvent,out:position,assign:{kind:literal("event")},realize:(_f,t)=>t.value}),
   deriveUnary({id:"time.related-event",input:governedEvent,out:certifiedTimePort,assign:{kind:literal("event")},realize:(_f,t)=>t.value}),
   ...positions.map(s=>deriveUnary({id:"time.position/"+s.port.id,input:s.port,out:position,assign:{kind:fromLeft("kind")},realize:(_f,t)=>t.value})),
@@ -122,10 +126,10 @@ export const certifiedTemporalGrammar:GrammarFamily={
    realize:(_f,n,t)=>frequency(n.value,t.value,true)}),
   deriveBinary({id:"time.period-with-frequency",left:periodPort,right:count,out:certifiedTimePort,assign:{kind:literal("cadence")},
    realize:(_f,t,n)=>frequency(n.value,t.value,false)}),
-  deriveBinary({id:"time.positive-holder-postposed",left:measuredMemberPort,right:certifiedTimePort,out:timedMeasuredMemberPort,
-   leftRequires:[is(slot(measuredMemberPort,"after"),true)],assign:{kind:fromLeft("kind"),before:fromLeft("before"),after:fromLeft("after"),owner:fromLeft("owner"),negative:fromLeft("negative"),timing:fromRight("kind")},
+  deriveBinary({id:"time.positive-holder-postposed",left:measuredMemberPort,right:standingTime,out:timedMeasuredMemberPort,
+   leftRequires:[is(slot(measuredMemberPort,"after"),true)],assign:{kind:fromLeft("kind"),before:fromLeft("before"),after:fromLeft("after"),owner:fromLeft("owner"),negative:fromLeft("negative")},
    realize:(_f,m,t)=>realizeOwnedTime(m.value,t.value,m.value.administration!.owner,"administration")}),
-  deriveBinary({id:"time.positive-holder-fronted",left:certifiedTimePort,right:measuredMemberPort,out:timedMeasuredMemberPort,
-   rightRequires:[is(slot(measuredMemberPort,"before"),true)],assign:{kind:fromRight("kind"),before:fromRight("before"),after:fromRight("after"),owner:fromRight("owner"),negative:fromRight("negative"),timing:fromLeft("kind")},
+  deriveBinary({id:"time.positive-holder-fronted",left:standingTime,right:measuredMemberPort,out:timedMeasuredMemberPort,
+   rightRequires:[is(slot(measuredMemberPort,"before"),true)],assign:{kind:fromRight("kind"),before:fromRight("before"),after:fromRight("after"),owner:fromRight("owner"),negative:fromRight("negative")},
    realize:(_f,t,m)=>realizeOwnedTime(m.value,t.value,m.value.administration!.owner,"administration")})
  ]};
