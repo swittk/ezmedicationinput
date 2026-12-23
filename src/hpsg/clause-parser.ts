@@ -4677,6 +4677,35 @@ function heldAlternatives(context: HpsgClauseContext, starts: LexicalBoundaries,
 
   };
   return {
+    select(): HpsgSign | undefined {
+      // A measured warning can name successive equal doses. Its single
+      // source occurrence cannot nominate a unique alternative in that case.
+      let recipient = false;
+      for (const { amount } of branches) if (amount.synsem.head.dose!.value === target.value) {
+        if (recipient) return;
+        recipient = true;
+      }
+      const days = governedWeekdayOperand(context, starts, heldEnd, cut, UNIFY_ADJACENT);
+      const warning = days && registeredNativeDaughter(UNIFY_ADJACENT, context, opening, days);
+      if (!warning) return;
+      const terms: HpsgSign[] = [];
+      for (const branch of branches) {
+        const binding = branch.amount.synsem.head.dose!.actionBinding;
+        const method = binding && sole(starts[branch.marker.span.end], s => s.type === "method-sign" &&
+          !!s.synsem.valence.instructionActions?.some(action => selectedActionOrigin(action) === selectedActionOrigin(binding.frame)));
+        if (binding && !method) return;
+        let operand: HpsgSign | undefined = method ? registeredNativeDaughter(UNIFY_ADJACENT, context, method, branch.amount) : branch.amount;
+        for (const time of branch.times) operand = operand && registeredNativeDaughter(UNIFY_ADJACENT, context, operand, time);
+        if (!operand || operand.span.start !== branch.marker.span.end || operand.span.end !== branch.stop ||
+            operand.consumedTokenIndices.length !== branch.stop - branch.marker.span.end) return;
+        terms.push(operand);
+      }
+      const choice = joinIndependentOperands(terms, (left, k, right) => joinMeasuredChoice(context, left, branches[k].marker, right));
+      const result = choice && joinMeasuredChoice(context, warning, branches[0].marker, choice);
+      const complete = result && terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, result, terminal) : result;
+      return complete && complete.span.start === 0 && complete.span.end === context.limit &&
+        complete.consumedTokenIndices.length === context.limit && this.owns(complete) ? complete : undefined;
+    },
     admits,
     // The nominal projection omits the signed instruction. A bare
     // weekday omits the governor from its constraint's incidence.
@@ -4713,13 +4742,19 @@ function heldAlternatives(context: HpsgClauseContext, starts: LexicalBoundaries,
     },
     owns(root: HpsgSign) {
       const u = root.synsem.cont.utterance;
-      if (!u || u.pending || u.adjuncts?.length || u.members.length !== branches.length ||
-          u.links.length !== branches.length - 1 || !u.members[0].synsem.valence.instructionWithholding?.some(
-            h => selectedActionOrigin(h.frame) === owner)) return false;
+      if (!u || u.pending || u.adjuncts?.some(scope => scope.from !== scope.to ||
+          branches[scope.from]?.amount.synsem.head.dose?.value !== target.value ||
+          !scope.synsem.valence.instructionWithholding?.some(h => selectedActionOrigin(h.frame) === owner)) ||
+          u.members.length !== branches.length || u.links.length !== branches.length - 1) return false;
+      let ownsWarning = false;
       for (let i = 0; i < branches.length; i++) {
         const { amount, times, link } = branches[i], member = u.members[i];
         const { head, cont } = member.synsem;
         const dose = amount.synsem.head.dose!;
+        if (member.synsem.valence.instructionWithholding?.some(h => selectedActionOrigin(h.frame) === owner)) {
+          if (dose.value !== target.value) return false;
+          ownsWarning = true;
+        }
         const binding = dose.actionBinding, selected = head.dose?.actionBinding;
         if (binding ? !selected || selectedActionOrigin(selected.frame) !== selectedActionOrigin(binding.frame) :
             !!selected) return false;
@@ -4736,7 +4771,7 @@ function heldAlternatives(context: HpsgClauseContext, starts: LexicalBoundaries,
           if (ranges[j].start !== expected.start || ranges[j].end !== expected.end) return false;
         }
       }
-      return true;
+      return ownsWarning;
     }
   };
 }
@@ -10180,40 +10215,63 @@ function nominatedActionDomain(context: HpsgClauseContext, starts: LexicalBounda
   return result;
 }
 
-/** The exterior OR receives entire independently prepared and consumed
- * products. Its interior Amount, medium and weekday list are not its arms.
+/** The exterior OR receives complete independently prepared products or
+ * headed regimens with locally selected calendars. Neither an interior
+ * Amount, preparation medium nor a weekday list becomes a choice arm.
  * A localized heading can only be discharged by the resulting real choice. */
-function preparedOptionProduct(context: HpsgClauseContext, starts: LexicalBoundaries) {
+function measuredOptionProduct(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const header = CHOICE_HEADER_LEXICON.match(context, 0)[0];
   const start = header?.span.end ?? 0;
-  if (!starts[start]?.some(({ sign }) => sign?.synsem.head.dose?.actionBinding?.preparation)) return;
+  const prepared = starts[start]?.some(({ sign }) => sign?.synsem.head.dose?.actionBinding?.preparation);
+  if (!prepared && (!header || !starts[start]?.some(({ sign }) => sign?.type === "method-sign"))) return;
+  const exclusions = new Map<number, HpsgSign>();
   const terminal = sole(starts[context.limit - 1], terminalDelimiter);
   const stop = terminal?.span.start ?? context.limit, links: HpsgSign[] = [];
   for (let i = start + 1; i < stop; i++) {
     const mark = sole(starts[i], s => s.type === "connector-sign" &&
       s.synsem.cont.coordinationMarker?.coordination === "disjunction" &&
       !s.synsem.cont.coordinationMarker.implicit);
-    if (!mark) continue;
+    if (!mark) {
+      if (!prepared) {
+        const day = sole(starts[i], s => !!selectedLocalCalendarExclusion(s, context));
+        if (day) {
+          if (exclusions.has(day.span.end)) return;
+          exclusions.set(day.span.end, day);
+        }
+      }
+      continue;
+    }
     const next = mark.span.end;
-    const prepared = starts[next]?.some(({ sign }) => sign?.synsem.head.dose?.actionBinding?.preparation);
-    const method = !prepared ? selectedPreparedMethod(starts, next) : undefined;
-    const frame = method?.synsem.valence.instructionActions?.[0];
-    if (!prepared && !(method?.synsem.head.method?.applicationVerb && frame &&
-        selectedActionOrigin(frame).args.some(a => a.role === AdviceArgumentRole.Amount && !!a.quantity))) return;
+    if (prepared) {
+      if (!starts[next]?.some(({ sign }) => sign?.synsem.head.dose?.actionBinding?.preparation)) {
+        const method = selectedPreparedMethod(starts, next), frame = method?.synsem.valence.instructionActions?.[0];
+        if (!method?.synsem.head.method?.applicationVerb || !frame ||
+            !selectedActionOrigin(frame).args.some(a => a.role === AdviceArgumentRole.Amount && !!a.quantity)) return;
+      }
+    } else if (!starts[next]?.some(({ sign }) => sign?.type === "method-sign")) return;
     links.push(mark);
   }
-  if (!links.length) return;
+  if (!links.length || !prepared && !exclusions.size) return;
   const parts: HpsgSign[] = [];
   let from = start;
   for (let i = 0; i <= links.length; i++) {
     const cut = links[i]?.span.start ?? stop;
-    const segment = { ...context, limit: cut };
-    const prep = starts[from]?.some(({ sign }) => sign?.synsem.head.dose?.actionBinding?.preparation);
-    const part = closedPreparedApplication(segment, starts, from, cut) ||
-      prep && nominatedActionDomain(segment, starts, from);
-    if (!part || part.span.start !== from || part.span.end !== cut ||
-        !(prep ? part.synsem.head.dose?.actionBinding?.administration : part.synsem.head.dose?.actionBinding &&
-          !part.synsem.head.dose.actionBinding.preparation) || !part.synsem.head.schedule ||
+    let part: HpsgSign | undefined;
+    if (prepared) {
+      const segment = { ...context, limit: cut };
+      const prep = starts[from]?.some(({ sign }) => sign?.synsem.head.dose?.actionBinding?.preparation);
+      part = closedPreparedApplication(segment, starts, from, cut) || (prep ? nominatedActionDomain(segment, starts, from) : undefined);
+      const binding = part?.synsem.head.dose?.actionBinding;
+      if (!binding || (prep ? !binding.administration : binding.preparation)) return;
+    } else {
+      const mark = exclusions.get(cut);
+      const host = witnessedStandingHead(context, starts, from, mark?.span.start ?? cut, true, true);
+      part = host && mark ? registeredNativeDaughter(UNIFY_ADJACENT, context, host, mark) : host;
+      if (!part || !host?.synsem.head.dose?.actionBinding ||
+          part.synsem.head.dose?.actionBinding?.argument !== host.synsem.head.dose.actionBinding.argument ||
+          !equalStructuredValues(part.synsem.cont.clinicalAdjunct, mark?.synsem.cont.clinicalAdjunct)) return;
+    }
+    if (!part || part.span.start !== from || part.span.end !== cut || !part.synsem.head.schedule ||
         part.consumedTokenIndices.length !== cut - from) return;
     parts.push(part);
     from = links[i]?.span.end ?? stop;
@@ -38109,7 +38167,12 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   independentMembers(context, starts, grammar, partial, offer) {
     const native = nativePhraseGrammar(context, grammar);
     if (native && canPlanNativeUnification(context.deps)) {
-      const option = preparedOptionProduct(context, starts);
+      if (!partial && starts[0]?.some(({ sign }) => sign?.type === "instruction-sign" &&
+          sign.synsem.valence.instructionWithholding?.length === 1 && sign.synsem.valence.instructionWithholding[0].target.dose)) {
+        const held = heldAlternatives(context, starts)?.select();
+        if (held) return held;
+      }
+      const option = measuredOptionProduct(context, starts);
       if (option) return option;
     }
     if (native && canPlanNativeUnification(context.deps)) {

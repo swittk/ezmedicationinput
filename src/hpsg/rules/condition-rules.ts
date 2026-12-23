@@ -566,7 +566,7 @@ function isCompleteWithholdingWeekdayArgument(
  * object, including a configured sense of a unit, retains its own reading.
  * False means a provider proved a physical object. Undefined leaves other
  * nominal readings open, including separately licensed dose references. */
-function selectedMedicationMeasure(
+export function selectedMedicationMeasure(
   context: HpsgClauseContext, frame: AdviceFrame, amount: AdviceFrame["args"][number]
 ) {
   if (amount.relation || amount.coding || amount.conceptId ||

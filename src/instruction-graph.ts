@@ -2850,6 +2850,15 @@ export function canonicalWithholdingOccurrence(
         argument.role === AdviceArgumentRole.Time && argument.relation === AdviceRelation.On && !argument.quantity &&
         days.some(day => day === argument.normalized)) &&
       days.every(day => frame.args.some(argument => argument.role === AdviceArgumentRole.Time && argument.normalized === day))) return [];
+  if (!incoming.length && days?.length && frame.relation === AdviceRelation.On && frame.args.length === 2 &&
+      frame.predicate.semanticClass === "withhold-administration" && clause.dose?.unit && clause.dose.value !== undefined &&
+      !clause.dose.range && !clause.dose.comparator) {
+    const [amount, time] = frame.args, q = amount.quantity;
+    if ((amount.role === AdviceArgumentRole.Object || amount.role === AdviceArgumentRole.Theme) && !amount.relation &&
+        q && !q.range && !q.comparator && q.unit === clause.dose.unit && q.value === clause.dose.value &&
+        time.role === AdviceArgumentRole.Time && time.relation === AdviceRelation.On &&
+        days.length === 1 && days[0] === time.normalized) return [];
+  }
   if (!incoming.length && days?.length && frame.args.length &&
       (frame.relation === undefined || frame.relation === AdviceRelation.On) &&
       frame.args.every(argument => argument.role === AdviceArgumentRole.Time &&

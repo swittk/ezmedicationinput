@@ -24,7 +24,7 @@ import { matchesCadenceArgument } from "../locale-realization";
 import { canonicalClauseHasAdministrationSemantics } from "../ir";
 import { equalStructuredValues } from "../stable-structure";
 import { authoredWarningOccurrence } from "../instruction-occurrence";
-import { canRoundtripAuthoredActionSequence } from "../instruction-graph";
+import { canonicalWithholdingOccurrence, canRoundtripAuthoredActionSequence } from "../instruction-graph";
 import { resolveMedicationInstructionActionForMethod } from "../instruction-action-terminology";
 import { instructionConceptDefinitionForWording, localizedInstructionConceptText } from "../instruction-concept-terminology";
 import { getDoseQuantityUnit, wordingIncludesLabel } from "../maps";
@@ -2692,8 +2692,13 @@ export function formatCanonicalCourse(
       } : undefined,
       deferAdvice ? member => {
         const graph = member.syntax?.instructionGraph;
-        return Boolean(graph?.primaryAdministrationSpan && graph.actions.some((action, i) =>
-          i !== graph.primaryOwnership?.administrationActionIndex && authoredWarningOccurrence(action) !== undefined));
+        if (!graph?.primaryAdministrationSpan) return false;
+        let clause: CanonicalSigClause | undefined;
+        return graph.actions.some((action, i) => i !== graph.primaryOwnership?.administrationActionIndex &&
+          authoredWarningOccurrence(action) !== undefined &&
+          !(action.args[0]?.quantity && canonicalWithholdingOccurrence(graph, i,
+            clause ??= compiled?.get(member) ?? clauseForAdministration(member, options))));
+
       } : undefined
     );
     if (!cycleInstructions && postInstructions?.length) rendered = [rendered, ...postInstructions].filter(Boolean).join(" ");

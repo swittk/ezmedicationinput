@@ -43,7 +43,7 @@ import { closedAdjunctDependencies } from "./adjunct-dependencies";
 import { materialReferent, boundAdviceMaterialReferenceArguments, registeredMedicationMaterialReference, repeatedMedicationMaterial, hasAdviceArgumentFacts, preservesAdviceArgumentFacts, preservesAdviceFrameFacts } from "../advice";
 import { scalarScheduleOperand } from "./schedule-constituents";
 import { isNativeUnificationContext, canPlanNativeUnification } from "./native-unification-context";
-import { splitsMeasurementUnit } from "./rules/condition-rules";
+import { selectedMedicationMeasure, splitsMeasurementUnit } from "./rules/condition-rules";
 import { selectedUnitPeriod } from "./quantity-lexicon";
 import { LexKind } from "../lexer/token-types";
 import { getSiteMeaningCandidates, getTimingAbbreviationMeaning } from "../lexer/meaning";
@@ -7629,6 +7629,16 @@ function timedCalendarRecipient(
   return "ambiguous";
 }
 
+/** A flat alternative may elide its Method, but never its own Amount and complete local Times. */
+function separatelyStatedChoiceDose(member: HpsgUtteranceMember): boolean {
+  const { head, valence, cont } = member.synsem, amount = head.dose, schedule = head.schedule;
+  const ranges = valence.temporal?.doseRanges, time = schedule?.sourceRanges;
+  if (!amount || amount.attachmentClass === "procedure" || !amount.unit || amount.defaulted || amount.comparator || amount.range ||
+      valence.prn || valence.site || cont.condition || cont.guard || cont.clinicalAdjunct ||
+      !time?.length || ranges?.length !== 1 || ranges[0].start < member.sourceRange.start ||
+      ranges[0].end > member.sourceRange.end) return false;
+  return time.every(t => t.start >= ranges[0].end && t.end <= member.sourceRange.end);
+}
 /** The same measured recipient can consume its registered unit period.
  * Its selected Method still owns the Amount ending just before that period. */
 function selectedCalendarAmount(member: HpsgUtteranceMember): boolean {
@@ -22279,9 +22289,35 @@ function extendCore(
       selectedMedicationCalendarTarget(eventTargets[0], adjunct.synsem)) {
     const item = value.members[0];
     if (value.members.length !== 1) {
-      const owner = timedCalendarRecipient(value, eventTargets[0], adjunct.synsem, headSide === "left");
+      const groupedChoice = headSide === "right" && !value.pending && item.choice && !item.choice.nested &&
+        value.members.every(m => m.choice?.groupId === item.choice!.groupId && !m.choice?.nested &&
+          !m.daughters?.length && !m.allowance && m.phase === item.phase && separatelyStatedChoiceDose(m)) &&
+        value.links.every(link => link.kind === "alternative" && !link.implicit && !link.condition);
+      const measured = eventTargets[0];
+      let owner: number | "ambiguous" | undefined;
+      if (groupedChoice) {
+        for (let i = 0; i < value.members.length; i++) if (eventCalendarTargetMatches(measured, value.members[i], false, adjunct.synsem)) {
+          if (owner !== undefined) { owner = "ambiguous"; break; }
+          owner = i;
+        }
+      } else owner = timedCalendarRecipient(value, measured, adjunct.synsem, headSide === "left");
       if (owner !== undefined && owner !== "ambiguous") {
-        if (headSide === "right") linkedAmount = true;
+        if (groupedChoice && adjunct.synsem.valence.instructionActions?.length === 1 && measured.dose?.unit &&
+            measured.excludedWeekdays?.length === 1 && !measured.excludedDates?.length &&
+            Object.keys(measured).every(k => k === "dose" || k === "sourceActionRanges" || k === "excludedWeekdays")) {
+          const frame = adjunct.synsem.valence.instructionActions[0], [object, time] = frame.args;
+          if (frame.args.length === 2 && frame.predicate.semanticClass === "withhold-administration" &&
+              object.role === AdviceArgumentRole.Object && !object.quantity &&
+              time.role === AdviceArgumentRole.Time && time.relation === AdviceRelation.On &&
+              time.normalized === measured.excludedWeekdays[0]) {
+            const quantity = selectedMedicationMeasure(context, frame, object);
+            if (quantity && quantity.value === measured.dose.value && quantity.unit === measured.dose.unit) {
+              const current = selectActionArgument(frame, { ...object, quantity: measured.dose }, context.deps);
+              adjunct = memberWithSynsem(adjunct, publishSelectedActionOccurrences(adjunct.synsem, adjunct.synsem.head.method, [current]));
+            }
+          }
+        }
+        if (headSide === "right" && !groupedChoice) linkedAmount = true;
         else if (!value.pending) measuredCalendarRecipient = owner;
       }
       if (!linkedAmount && measuredCalendarRecipient === undefined) targets = [];
