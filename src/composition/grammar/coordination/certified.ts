@@ -1,5 +1,6 @@
 import {boundedPort,deriveBinary,deriveUnary,oneOf,slot,fromLeft,literal,declaredLexical,lexRead,lexicalVocabulary,tokenText} from "../../bounded";
-import {is,sourceRegion} from "../../kernel";
+import {is} from "../../kernel";
+import {clinicalSourceRegion as region} from "../program/source-region";
 import {firstPair,pair} from "./enclosures";
 import type {GrammarFamily} from "../../family";
 import type {CompositionSourceContext as Context} from "../../source-context";
@@ -22,7 +23,7 @@ function originalHeading(options?:ParseOptions){
    spelling:literalSpelling({mode:"literal",text:["label"],caseFold:true})}));
 }
 const bit=oneOf(true,false);type Requirements={readonly needsChoice:boolean};
-const region=sourceRegion(hardBoundaryPort,firstPair,pair),scope={fromRegion:region.through},ongoing={fromRegion:region.prefix};
+const scope={fromRegion:region.through},ongoing={fromRegion:region.prefix};
 const operand=boundedPort<{},Local>("coordinate.positive-operand",{});
 const opened=boundedPort<Requirements,Local>("coordinate.measured-left",{needsChoice:bit});
 const marked=boundedPort<Requirements,{local:Local;operator:ControlMarker}>("coordinate.open-positive-operator",{needsChoice:bit});
