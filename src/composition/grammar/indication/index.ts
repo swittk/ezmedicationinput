@@ -1,8 +1,10 @@
 import {adjustmentBasis,adjustIndication} from "./adjustment";
 import {requiresComplement} from "../../kernel";
+import {onsetSources,pairedOnset} from "./onset";
+import {coordinatedReasons} from "./coordination";
 import type {GrammarFamily} from "../../family";
 import type {sourceOccurrence} from "../../original-source";
-import {is} from "../../kernel";
+import {is,type Port} from "../../kernel";
 import {boundedPort,declaredLexical,deriveBinary,deriveUnary,fromRight,lexRead,lexicalVocabulary,literal,oneOf,slot,tokenText} from "../../bounded";
 import type {LexToken} from "../../../lexer/token-types";
 import {AS_NEEDED_LEAD_PHRASES,EMBEDDED_VERBAL_NEED,PRN_LEADS,SYMPTOM_ONSET_PREFIX_PATTERNS} from "../../../hpsg/lexical-classes";
@@ -34,10 +36,11 @@ const forTable=lexicalVocabulary<string,LexToken>(["for"],w=>[w],wordFields);
 const forMarker=boundedPort<{},Physical>("indication.for",{ },declaredLexical(forTable,{},lexRead("source"),{source:"occurrence"}));
 requiresComplement(marker);requiresComplement(forMarker);requiresComplement(adjustmentBasis);
 const reason=boundedPort<{},Finding>("indication.symptom",{});
-const completed=boundedPort<{},Indication>("indication.licensed",{});
+const markedFinding=boundedPort<{},Indication>("indication.qualified-reason",{});
+const completed=boundedPort<{before:boolean},Indication>("indication.licensed",{before:flag});
 const neutral=deriveUnary({id:"indication.nominal",selectedInputs:"left",input:clinicalFindingPort,out:reason,assign:{},realize:(_f,n)=>n.value});
 const governed=deriveBinary({id:"indication.for-nominal",selectedInputs:"right",left:forMarker,right:clinicalFindingPort,out:reason,assign:{},realize:(_f,l,r)=>r.value});
-const phrase=deriveBinary({id:"indication.governed-reason",selectedInputs:"both",left:marker,right:reason,out:completed,assign:{},
+const phrase=deriveBinary({id:"indication.governed-reason",selectedInputs:"both",left:marker,right:reason,out:markedFinding,assign:{},
  realize:(_f,m,r)=>({range:{start:m.value.range.start,end:r.value.range.end},finding:r.value,
    ...(m.value.kind==="onset"?{phase:"onset" as const}:{}),...(m.value.conditional?{conditional:true as const}:{})})});
 // In an original verbal suffix the same physical temporal conjunction has
@@ -49,18 +52,19 @@ const verbalNeed=boundedPort<{},Indication>("indication.verbal-local-need",{});
 const embedded=deriveBinary({id:"indication.verbal-finding",left:verbalSuffix,right:clinicalFindingPort,out:verbalNeed,assign:{},selectedInputs:"both",
  realize:(_f,l,r)=>({range:{start:l.value.range.start,end:r.value.range.end},finding:r.value})});
 const unsigned=is(slot(actionSlots,"use"),"medication"),open=is(slot(actionSlots,"selectedIndication"),false);
-function attachRight(p:typeof completed,id:string,verbal=false){return deriveBinary({id,left:actionSlots,right:p,out:actionSlots,selectedInputs:"both",
+function attachRight<I extends object>(p:Port<I,Indication>,id:string,verbal=false){return deriveBinary({id,left:actionSlots,right:p,out:actionSlots,selectedInputs:"both",
  leftRequires:verbal?[unsigned,open,is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"selectedSite"),false),
    is(slot(actionSlots,"selectedTime"),false),is(slot(actionSlots,"explicitRoute"),false)]:[unsigned,open],
  assign:{...forwardSlots(),selectedIndication:literal(true),...(verbal?{negative:literal("none")}:{})},
  realize:(_f,a,r)=>({...a.value,indication:r.value})});}
 const local=[
  attachRight(completed,"indication.postposed"),attachRight(verbalNeed,"indication.medication-verbal-complement",true),
- deriveBinary({id:"indication.fronted",selectedInputs:"both",left:completed,right:actionSlots,out:actionSlots,rightRequires:[unsigned,open],
+ deriveBinary({id:"indication.fronted",selectedInputs:"both",left:completed,right:actionSlots,out:actionSlots,leftRequires:[is(slot(completed,"before"),true)],rightRequires:[unsigned,open],
    assign:{...forwardSlots(fromRight),negative:literal("none"),selectedIndication:literal(true)},realize:(_f,r,a)=>({...a.value,indication:r.value})})
 ];
-export const indicationGrammar:GrammarFamily={lexicalPorts:[marker,forMarker,verbalSuffix,adjustmentBasis],phraseRules:[
- neutral,governed,phrase,embedded,...adjustIndication(completed),...local,
+export const indicationGrammar:GrammarFamily={lexicalPorts:[marker,forMarker,verbalSuffix,adjustmentBasis,...onsetSources],phraseRules:[
+ neutral,governed,phrase,embedded,...adjustIndication(markedFinding),...pairedOnset(markedFinding),...coordinatedReasons(markedFinding,completed),...local,
+ deriveUnary({id:"indication.single-reason",input:markedFinding,out:completed,assign:{before:literal(true)},selectedInputs:"left",realize:(_f,m)=>m.value}),
  deriveUnary({id:"indication.unqualified-need",selectedInputs:"left",input:marker,out:completed,requires:[is(slot(marker,"standalone"),true)],
-  assign:{},realize:(_f,m)=>({range:m.value.range})})
+  assign:{before:literal(true)},realize:(_f,m)=>({range:m.value.range})})
 ]};

@@ -61,3 +61,28 @@ it("a positive verbal suffix may govern a symptom; fronted WHEN, explicit IF and
    expect(rows.find(r=>r.amounts?.length)?.asNeeded).not.toBe(true);
  }
 });
+
+it("carries the original jointly required or alternative findings and per-reason onset across all wires and both regenerated labels",()=>{
+ for(const [text,expected] of [
+  ["Take 1 tablet every 6 hours at migraine onset or as needed for headache.",[["37796009","onset"],["25064002",undefined]]],
+  ["Take 1 tablet when headache starts or pain.",[["25064002","onset"],["22253000","onset"]]],
+  ["Take 1 tablet PRN nausea or PRN fever.",[["422587007",undefined],["386661006",undefined]]],
+  ["Take 1 tablet PRN nausea and fever or headache.",[[["422587007","386661006"],undefined],["25064002",undefined]]]
+ ] as const)for(const w of views(text)){
+   const d=importCanonicalCourse(w).stages.flatMap(s=>s.administrations).find(x=>x.amounts?.length)!;
+   expect(d.amounts![0].quantity.value).toBe(1);expect(d.asNeeded).toBe(true);
+   expect(d.syntax?.prn?.reasons?.map(r=>[r.conjunction?.operands.map(a=>"role" in a?a.coding?.code:undefined)??r.coding?.code,r.triggerPhase])).toEqual(expected);
+ }
+ for(const s of ["Take 1 tablet nausea or fever.","Take 1 tablet at migraine starts.","Take 1 tablet when headache onset."])
+   for(const r of parseSig(s).meta.canonical.course!.stages.flatMap(k=>k.administrations))expect(r.asNeeded).not.toBe(true);
+});
+it("does not distribute a signed symptom list onto a different positive dose in either source order",()=>{
+ const warning="Do not take 3 tablets as needed for nausea or fever";
+ for(const s of [warning+". Take 1 tablet at noon.","Take 1 tablet at noon. "+warning+"."])for(const w of views(s)){
+  const rows=importCanonicalCourse(w).stages.flatMap(k=>k.administrations);
+  expect(rows.filter(r=>r.asNeeded)).toHaveLength(0);expect(rows.flatMap(r=>r.amounts?.map(q=>q.quantity.value)??[])).toEqual([1]);
+  const neg=rows.flatMap(r=>r.syntax?.instructionGraph?.actions??[]).find(a=>a.polarity==="negate");
+  expect(neg?.args.some(a=>a.role==="manner"&&a.text.indexOf("fever")!==-1)).toBe(true);
+  expect(calculateTotalUnits({dosage:w,from:epoch,orderedAt:epoch,timeZone:"UTC",eventClock:{NOON:"12:00"},durationValue:7,durationUnit:"d"}).totalUnits).toBe(7);
+ }
+});

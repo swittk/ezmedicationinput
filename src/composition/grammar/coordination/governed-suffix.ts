@@ -1,4 +1,5 @@
 import {boundedPort,deriveBinary,deriveUnary,fromLeft,oneOf,slot} from "../../bounded";
+import {shapes} from "../../shape";
 import {is,type Port} from "../../kernel";
 import {clinicalSourceRegion} from "../program/source-region";
 import type {GrammarFamily} from "../../family";
@@ -16,9 +17,10 @@ export function governedSuffix<T>(name:string,item:Port<OvertLicense,T>,marker:P
  const end=boundedPort<OvertLicense,T>(name+".terminal",layout);
  const group=boundedPort<OvertLicense,T>(name+".group",layout);
  const open=boundedPort<{}, {m:ControlMarker;r:T}>(name+".operator",{});
+ const gate=shapes.get(marker)!.layout.requiresOvert;const modes=gate.kind==="finite"?gate.values:[];
  const rules:GrammarFamily["phraseRules"]=[
   ...[item,group].map(p=>deriveUnary({id:name+".suffix/"+p.id,input:p,out:end,fromRegion:region,assign:{licensed:fromLeft("licensed")},selectedInputs:"left",realize:(_f,l)=>l.value})),
-  ...([false,true] as const).map(need=>deriveBinary({id:name+(need?".overt-right":".shared-right"),left:marker,right:end,out:open,fromRegion:region,
+  ...modes.map(v=>v===true).map(need=>deriveBinary({id:name+(need?".overt-right":".shared-right"),left:marker,right:end,out:open,fromRegion:region,
    leftRequires:[is(slot(marker,"requiresOvert"),need)],rightRequires:need?[is(slot(end,"licensed"),true)]:undefined,assign:{},selectedInputs:"both",realize:(_f,m,r)=>({m:m.value,r:r.value})})),
   deriveBinary({id:name+".prepend",left:item,right:open,out:group,fromRegion:region,assign:{licensed:fromLeft("licensed")},
    selectedInputs:"both",realize:(_f,l,r)=>join(l.value,r.value.m,r.value.r)})

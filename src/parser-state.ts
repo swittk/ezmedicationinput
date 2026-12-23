@@ -72,6 +72,7 @@ export class ParserState {
   prnReasonConjunctions?: Map<PrnReasonLookupRequest, {
     members: readonly PrnReasonLookupRequest[];
     predicate?: CanonicalPrnReasonExpr["conjunction"];
+    selectedConjunction?: CanonicalPrnReasonExpr["conjunction"];
   }>;
   prnReasonLookups: PrnReasonLookupDetail[];
   methodVerb?: string;

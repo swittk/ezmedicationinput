@@ -490,6 +490,8 @@ export interface HpsgPrnFeature {
     observed?: true;
     /** The selected symptoms are jointly required by one indication. */
     conjuncts?: PrnReasonLookupRequest[];
+    /** Actual original coordinated finding, independent of any resolved display wording. */
+    selectedConjunction?: import("../types").CanonicalPrnReasonExpr["conjunction"];
   }>;
   lookupRequests?: PrnReasonLookupRequest[];
 }

@@ -610,7 +610,7 @@ function projectPrnToState(prn: NonNullable<HpsgSign["synsem"]["valence"]["prn"]
   if (prn.reasons?.length) {
     for (const reason of prn.reasons) if (reason.conjuncts && reason.lookupRequest &&
         !state.prnReasonConjunctions?.has(reason.lookupRequest))
-      (state.prnReasonConjunctions ??= new Map()).set(reason.lookupRequest, { members: reason.conjuncts });
+      (state.prnReasonConjunctions ??= new Map()).set(reason.lookupRequest, { members: reason.conjuncts,selectedConjunction:reason.selectedConjunction });
     state.asNeededReasons = prn.reasons.map((reason) => ({
       text: reason.text,
       triggerPhase: reason.triggerPhase

@@ -485,7 +485,10 @@ function reasonConjunction(
  * wording. Only a still unresolved joint predicate needs inflection. */
 function resolvedPrnReason(internal: ParserState, request: PrnReasonLookupRequest, definition?: PrnReasonDefinition) {
   const predicate = internal.prnReasonPredicates?.get(request);
-  const conjunction = !definition && internal.prnReasonConjunctions?.get(request)?.predicate;
+  // A source-coordinated requirement and a terminology display can coexist.
+  // Translating the already selected operands must not delete their AND.
+  const joint=internal.prnReasonConjunctions?.get(request);
+  const conjunction=joint?.selectedConjunction ?? (!definition && joint?.predicate);
   const coding = codingFromPrnDefinition(definition);
   return {
     text: request.text,
