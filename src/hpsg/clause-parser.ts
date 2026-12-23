@@ -122,7 +122,7 @@ import {
   timingLexicalRule
 } from "./rules/timing-rules";
 import { coordinatedIndication, coordinatedIndicationSynsem, prnLexicalRule, purposeBeforeAmount, symptomAdjustmentLexicalRule, symptomOnsetPrnRule } from "./rules/prn-rules";
-import {
+import { overtDirectiveSite,
   completeIndicatedCadence,
   instructionLexicalRule, isAuthoredActionDiscourseNote,
   negativeSiteEllipsisLexicalRule,
@@ -45462,7 +45462,11 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
           command.frame.span.start === right.tokens[0].sourceStart &&
           command.frame.span.end === right.tokens[right.tokens.length - 1].sourceEnd &&
           right.synsem.valence.instructionActions?.length === 1 && right.synsem.valence.instructionActions[0] === command.frame) {
-        const selected = registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
+        // The guard receives the Site-bound projection of this directive.
+        // Its original lexical sign is still available to a coordinator
+        // governing a different (possibly explicitly positive) peer.
+        const consequent = overtDirectiveSite(context, right) ?? right;
+        const selected = registeredNativeDaughter(UNIFY_ADJACENT, context, left, consequent, acceptMother);
         const scope = selected?.synsem.valence.instructionConditionAntecedents;
         if (scope?.length === 1 && scope[0].predicate === fronted.predicate &&
             scope[0].relation === fronted.relation && scope[0].sourceStart === fronted.sourceStart &&

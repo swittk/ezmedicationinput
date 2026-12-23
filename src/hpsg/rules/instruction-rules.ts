@@ -3136,7 +3136,7 @@ export function isAuthoredActionDiscourseNote(sign: HpsgSign): boolean {
 
 /** A directive retains its actual bare Site daughter even when an overt
  * imperative marker precedes its procedure head. */
-function overtDirectiveSite(context: HpsgClauseContext, sign: HpsgSign): HpsgSign | undefined {
+export function overtDirectiveSite(context: HpsgClauseContext, sign: HpsgSign): HpsgSign | undefined {
   const actions = sign.synsem.valence.instructionActions, frame = actions?.[0], last = sign.tokens[sign.tokens.length - 1];
   if (!frame || actions?.length !== 1 || !last || sign.type !== "instruction-sign" || sign.synsem.valence.site) return;
   const directive = intrinsicActionDirective(frame), argument = frame.args[0];
@@ -3354,7 +3354,7 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.instruction", (context, start) => {
     const readings = match(context, start);
     for (let i = 0; i < readings.length; i++)
-      readings[i] = overtDirectiveSite(context, readings[i]) ?? publishLexicalWithholdingDaughters(context, readings[i]);
+      readings[i] = publishLexicalWithholdingDaughters(context, readings[i]);
     return readings;
   });
 }
