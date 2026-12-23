@@ -19,7 +19,7 @@ import {certifiedDivisionGrammar} from "./grammar/quantity-division/certified";
 import {indicationGrammar} from "./grammar/indication";
 import {certifiedDirectiveGrammar} from "./grammar/directive-scope/certified";
 import {measuredActionGrammar} from "./grammar/action/certified";
-import {certifiedTemporalGrammar,certifiedTreatmentCycles,certifiedMonthlyGrammar,certifiedWeeklyGrammar,certifiedTimeLists,certifiedAbsoluteDates} from "./grammar/temporal/certified";
+import {certifiedTemporalGrammar,certifiedTreatmentCycles,certifiedMonthlyGrammar,certifiedWeeklyGrammar,certifiedTimeLists,certifiedAbsoluteDates,certifiedCalendarExceptions} from "./grammar/temporal/certified";
 import {unitGrammar} from "./grammar/quantity/unit";
 import {certifiedMealVectorGrammar} from "./grammar/temporal/meal-vector";
 import {certifiedProductGrammar} from "./grammar/preparation/certified";
@@ -30,7 +30,7 @@ export type {GrammarFamily} from "./family";
 
 // One installed grammar. A family without a proven composition contract
 // remains uninstalled; it is never tried as a fallback on unsupported input.
-export const families: readonly GrammarFamily[] = [magnitudeGrammar,measurementGrammar,measuredActionGrammar,certifiedAnatomyGrammar,dimensionalGrammar,certifiedAbsoluteDates,certifiedTemporalGrammar,certifiedTreatmentCycles,certifiedMonthlyGrammar,certifiedWeeklyGrammar,phaseReferenceGrammar,certifiedTimeLists,unitGrammar,certifiedMealVectorGrammar,certifiedDivisionGrammar,certifiedDirectiveGrammar,indicationGrammar,connectiveGrammar,finiteCareSequence,certifiedProductGrammar,certifiedCoordinationGrammar,uncodedSentenceGrammar,completionGrammar];
+export const families: readonly GrammarFamily[] = [magnitudeGrammar,measurementGrammar,measuredActionGrammar,certifiedAnatomyGrammar,dimensionalGrammar,certifiedAbsoluteDates,certifiedCalendarExceptions,certifiedTemporalGrammar,certifiedTreatmentCycles,certifiedMonthlyGrammar,certifiedWeeklyGrammar,phaseReferenceGrammar,certifiedTimeLists,unitGrammar,certifiedMealVectorGrammar,certifiedDivisionGrammar,certifiedDirectiveGrammar,indicationGrammar,connectiveGrammar,finiteCareSequence,certifiedProductGrammar,certifiedCoordinationGrammar,uncodedSentenceGrammar,completionGrammar];
 function compileInstallation(families: readonly GrammarFamily[], roots?:Grammar["lexicalPorts"]) {
   const lexicalPorts: Array<Grammar["lexicalPorts"][number]> = [];
   const phraseRules: Array<Grammar["phraseRules"][number]> = [];
