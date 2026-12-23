@@ -1922,6 +1922,10 @@ function selectedTreatmentSiteDaughters(
   const r = "actions" in rightMeaning ? rightMeaning : undefined;
   const procedure = "procedure" in rightMeaning ? rightMeaning : undefined;
   const site = a ? a.valence.site : l!.site;
+  // Only an action actually carried across the chosen preparation may
+  // transfer its locus; an alternative can omit that local action.
+  const link = a?.cont.coordinationMarker ?? l?.incoming ?? b?.cont.coordinationMarker ?? r?.incoming;
+  if (link?.coordination === "disjunction") return;
   const rightSite = b ? b.valence.site : r?.site;
   const method = b ? b.head.method : procedure ? procedure.procedure.method?.fields : r!.head.method;
   const leftActions = a ? a.valence.instructionActions : l!.actions;
@@ -1990,7 +1994,6 @@ function selectedTreatmentSiteDaughters(
       const head = selectedActionOrigin(action);
       if (head === origin || action.span.start < origin.span.end ||
           site.preparationHeads?.some(prior => selectedActionOrigin(prior) === head)) continue;
-      const link = a!.cont.coordinationMarker ?? b?.cont.coordinationMarker ?? r?.incoming;
       const sequence = a!.cont.instructionRelationMarkers ?? b?.cont.instructionRelationMarkers ??
         r?.terminal ?? procedure?.terminal;
       const rightSchedule = b ? b.head.schedule : procedure ? procedure.procedure.head?.schedule : r!.head.schedule;

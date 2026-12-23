@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { importCanonicalCourse, parseSig, toFhirR5Dosages } from "../src";
+import { calculateTotalUnits, formatSig, importCanonicalCourse, parseSig, toFhirR5Dosages } from "../src";
 
 function freshReadings(result: ReturnType<typeof parseSig>) {
   return [result.meta.canonical.course!, toFhirR5Dosages(result.fhir, result.course), result.fhirNext].map(
@@ -22,6 +22,16 @@ it.each([
     expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "g" });
     expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
   }
+  if (source === "Clean wound and pat dry. Apply 1 g daily") {
+    const original = parseSig(source);
+    for (const locale of ["en", "th"] as const) {
+      const text = formatSig(structuredClone(original.fhirNext), "long", { locale, realizationMode: "normalized" });
+      const fresh = parseSig(text, { locale });
+      for (const member of freshReadings(fresh)) expect(member.target?.text).toBe("wound");
+      expect(calculateTotalUnits({ dosage: structuredClone(fresh.fhirNext), orderedAt: "2027-01-01T00:00:00Z",
+        from: "2027-01-01T00:00:00Z", durationValue: 7, durationUnit: "d", timeZone: "UTC" }).totalUnits).toBe(7);
+    }
+  }
 });
 
 it("a completed preparation conjunct alone does not manufacture a medication dose", () => {
@@ -33,13 +43,15 @@ it("a completed preparation conjunct alone does not manufacture a medication dos
 });
 
 it.each([false, true])("requires an affirmative provider treatment locus to share it (%s)", treatmentLocus => {
-  const result = parseSig("Clean clinic zone and dry then apply 1 g daily", {
-    siteCodeMap: { "clinic zone": { text: "clinic region", treatmentLocus, routeHint: "6064005" } }
-  });
-  for (const member of freshReadings(result)) {
+  const options = { siteCodeMap: { "clinic zone": { text: "clinic region", treatmentLocus, routeHint: "6064005" } } };
+  for (const [source, required] of [
+    ["Clean clinic zone and dry then apply 1 g daily", true],
+    ["Clean clinic zone and pat dry. Apply 1 g daily.", true],
+    ["Clean clinic zone or pat dry. Apply 1 g daily.", false]
+  ] as const) for (const member of freshReadings(parseSig(source, options))) {
     expect(member.syntax?.instructionGraph?.actions.map(action => action.predicate.lemma)).toEqual(["clean", "dry"]);
     expect(member.syntax?.instructionGraph?.actions[0].args).toMatchObject([{ role: "site", text: "clinic zone" }]);
-    expect(member.target?.text).toBe(treatmentLocus ? "clinic region" : undefined);
+    expect(member.target?.text).toBe(treatmentLocus && required ? "clinic region" : undefined);
     expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "g" });
   }
 });

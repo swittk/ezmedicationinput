@@ -43917,8 +43917,14 @@ function positiveClosedActionProduct(context: HpsgClauseContext, starts: Lexical
     // care program falsely demand a medication quantity.
     const method = preserveLocalMethod && (sole(starts[from], sign => sign.type === "method-sign" && owns(sign)) ??
       closedLocalProcedurePrefix(context, starts, from, stop, false, "method-sign"));
-    const operand = method && owns(method) ? method : sole(starts[from], sign => sign.type === "instruction-sign" && owns(sign)) ??
-      closedLocalProcedurePrefix(context, starts, from, stop);
+    let operand = method && owns(method) ? method : undefined;
+    if (!operand) {
+      const local = closedLocalProcedurePrefix(context, starts, from, stop, true);
+      // Its coextensive wording row does not carry the original Site’s
+      // treatment license. Only the actual located constituent can donate it.
+      operand = local?.synsem.valence.site?.treatmentLocus && owns(local) ? local :
+        sole(starts[from], sign => sign.type === "instruction-sign" && owns(sign)) ?? local;
+    }
     if (!operand || !owns(operand)) return;
     rows.push(operand);
     if (mark) links.push(mark);
