@@ -44761,6 +44761,16 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
         return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
       if (selectedCourseEventDaughters(context, left, right))
         return registeredNativeDaughter(courseEventReceiver(context, right), context, left, right, acceptMother);
+      // A Method receives the original count-and-period daughter as a whole,
+      // even without some further indication to re-nominate its amount.
+      if (left.type === "method-sign" && left.synsem.head.method && !left.synsem.head.dose &&
+          right.type === "schedule-sign" && right.tokens[0]?.distributivePeriod &&
+          right.synsem.head.dose && right.synsem.head.schedule) {
+        const selected = registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
+        if (selected?.synsem.head.method === left.synsem.head.method &&
+            selected.synsem.head.dose === right.synsem.head.dose &&
+            selected.synsem.head.schedule === right.synsem.head.schedule) return selected;
+      }
       const applicationNeed = localUnmeasuredApplicationNeed(context, left, right);
       if (applicationNeed) {
         const selected = receivedApplicationNeed(context, left, right, applicationNeed, acceptMother);

@@ -808,33 +808,28 @@ const DISTRIBUTIVE_SINGLE_DOSE_KINDS = new Set([
  * elided cardinal one: Thai `วันละเม็ด` => one tablet daily. This is narrower
  * than globally treating every bare unit as one dose.
  */
+export function cadenceFirstImplicitSingleDoseAt(context: QuantityLexicalContext, start: number) {
+  if (!quantityTokenAvailable(context, start) || !quantityTokenAvailable(context, start + 1)) return;
+  const cadence = context.tokens[start], unitToken = context.tokens[start + 1];
+  const periodUnit = mapFrequencyAdverb(normalizeTokenLower(cadence));
+  if (!periodUnit) return;
+  const unit = normalizeUnit(normalizeTokenLower(unitToken), context.options);
+  if (!unit || !DISTRIBUTIVE_SINGLE_DOSE_KINDS.has(getDoseUnitKind(unit) ?? "")) return;
+  const normalizedPeriod = normalizePeriodValue(1, periodUnit);
+  return { end: start + 2, dose: { value: 1, unit },
+    schedule: { frequency: 1, period: normalizedPeriod.value, periodUnit: normalizedPeriod.unit } };
+}
+
 export function cadenceFirstImplicitSingleDoseRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.schedule.cadenceFirstImplicitSingleDose", (context, start) => {
-    const cadence = (quantityTokenAvailable(context, start) ? context.tokens[start] : undefined);
-    if (!cadence) return [];
-    const periodUnit = mapFrequencyAdverb(normalizeTokenLower(cadence));
-    if (!periodUnit) return [];
-    const unitToken = context.tokens[start + 1];
-    if (!unitToken || context.state.consumed.has(unitToken.index)) return [];
-    const unit = normalizeUnit(normalizeTokenLower(unitToken), context.options);
-    if (!unit || !DISTRIBUTIVE_SINGLE_DOSE_KINDS.has(getDoseUnitKind(unit) ?? "")) return [];
-    const normalizedPeriod = normalizePeriodValue(1, periodUnit);
+    const nominal = cadenceFirstImplicitSingleDoseAt(context, start);
+    if (!nominal) return [];
     return [lexicalSign({
       type: "schedule-sign",
       rule: "hpsg.lex.schedule.cadenceFirstImplicitSingleDose",
-      tokens: [cadence, unitToken],
-      synsem: {
-        head: {
-          dose: { value: 1, unit },
-          schedule: {
-            frequency: 1,
-            period: normalizedPeriod.value,
-            periodUnit: normalizedPeriod.unit
-          }
-        },
-        valence: {},
-        cont: { clauseKind: "administration" }
-      },
+      tokens: [context.tokens[start], context.tokens[start + 1]],
+      synsem: { head: { dose: nominal.dose, schedule: nominal.schedule },
+        valence: {}, cont: { clauseKind: "administration" } },
       score: 20
     })];
   });

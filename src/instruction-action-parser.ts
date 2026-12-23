@@ -35,7 +35,7 @@ import { inferRouteFromContext } from "./context";
 import { additionalDoseCoordinationAt, explicitDoseLexicalEnd, hasGovernedRouteAt, phaseAdjustmentAt } from "./hpsg/rules/core-rules";
 import { clockSeparatedMeasuredTimeStart, hasPrecedingMedicationAmount, incompleteClockRangeAt } from "./hpsg/quantity-lexicon";
 import { onsetArgument, cadenceTimeArgument, dependentRepeatLimit, isCadenceArgument, isRepeatOccurrence, isIndicatedRepeatEvent, isLocalRepeatEvent, repeatAccompaniment, repeatCourse } from "./hpsg/cadence-argument";
-import { maximumForQuantityEnd, elapsedDurationNominalAt, maximumRangeAt, calendarDateSchedule, ordinalPeriodStageHeaderAt, treatmentRelativePeriodStartAt, coordinatedWeekdayTimeAt, cadenceBoundaryNominalAt, cadenceNominalEnd, closedCadenceNominalEnd, markedCompactCourse, countFrequencyNominalAt, markedCountNominalAt, authoredOccurrenceMaximumAt, singleOccurrencePhraseAt, independentActivityMaximumAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, weeklyWeekdayFromSurface, weekdayNominalAt, closedWeekdayAdjunct, weekdayNominalPrefixAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt, elapsedQualifierClockEnd, timedQuantitySeparator } from "./hpsg/rules/timing-rules";
+import { cadenceFirstImplicitSingleDoseAt, maximumForQuantityEnd, elapsedDurationNominalAt, maximumRangeAt, calendarDateSchedule, ordinalPeriodStageHeaderAt, treatmentRelativePeriodStartAt, coordinatedWeekdayTimeAt, cadenceBoundaryNominalAt, cadenceNominalEnd, closedCadenceNominalEnd, markedCompactCourse, countFrequencyNominalAt, markedCountNominalAt, authoredOccurrenceMaximumAt, singleOccurrencePhraseAt, independentActivityMaximumAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, weeklyWeekdayFromSurface, weekdayNominalAt, closedWeekdayAdjunct, weekdayNominalPrefixAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt, elapsedQualifierClockEnd, timedQuantitySeparator } from "./hpsg/rules/timing-rules";
 import { governedWeekdayComplementEnd } from "./hpsg/timing-lexicon";
 import { licensesTrailingEventOffset, mealAnchorForDaypart } from "./hpsg/event-lexicon";
 import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, WORD_FREQUENCIES } from "./maps";
@@ -65,7 +65,7 @@ import { inferMedicationLocale, shouldJoinAdjacentSourceTokens, withMedicationSo
 import { weekdayListLabels } from "./weekday-wording";
 import { measuredParticipantRole, quantityOnlyInstructionArgument } from "./action-complements";
 import { getInstructionActionLocaleAdapter } from "./instruction-locale-providers";
-import { clockDoseSlotLabels, clockIntervalLabels, joinLocalizedTokens, medicationDoseSlotNominalLabels, occurrenceCountLabels, recurringEventLabels, registeredTimeArgument } from "./locale-realization";
+import { cadenceArgumentLabels, clockDoseSlotLabels, clockIntervalLabels, joinLocalizedTokens, medicationDoseSlotNominalLabels, occurrenceCountLabels, recurringEventLabels, registeredTimeArgument } from "./locale-realization";
 import {
   BODY_SITE_LOCATIVE_RELATION_ALIASES,
   BODY_SITE_LOCATIVE_RELATION_TOKEN_PARTS,
@@ -9999,6 +9999,28 @@ export function instructionActionLexicalCandidates(
           relationHasGrammarFeature(actionArgumentRelation(key(parts[governedTime.end])), "conditionalTail"));
     if (localTimeBeforeAdjunct) end = governedTime.end;
     if (!wholeNominal) for (let index = objectEnd; index < end; index++) {
+      // The same registered elided Amount and its period are complements of an
+      // explicitly withheld administration, not another executable regimen.
+      if (parts[index].distributivePeriod &&
+          isMedicationWithholdingHeadCandidate(definition, prefix?.polarity === AdvicePolarity.Negate)) {
+        const counted = cadenceFirstImplicitSingleDoseAt({ tokens: parts, options, limit: end }, index);
+        if (counted?.end === end) {
+          const time = cadenceTimeArgument(counted.schedule, rangeFor(parts, index, index + 1, 0),
+            sourceFor(parts, index, index + 1, sourceText));
+          if (time.coding?.code) time.i18n = cadenceArgumentLabels(time.coding.code);
+          const amount: AdviceArgument = { role: AdviceArgumentRole.Amount, quantity: counted.dose,
+            normalized: counted.dose.unit, text: sourceFor(parts, index + 1, end, sourceText),
+            span: rangeFor(parts, index + 1, end, 0) };
+          const noun = index > argumentStart
+            ? argumentFromParts(parts, argumentStart, index, sourceText, undefined, options) : undefined;
+          if (index === argumentStart || noun?.conceptId) {
+            const owner = buildActionFrame(parts, start, end, argumentStart, sourceText, 0, 0, options, prefix,
+              undefined, { start: index, args: [amount, time], nominal: noun && { role: noun.role, conceptId: noun.conceptId } },
+              elapsed, match, routeEndAt);
+            if (owner) { completedValence = owner; break; }
+          }
+        }
+      }
       // A delimited fronted Clock selects the following Action. Keep it
       // out of the preceding lexical frame, which would otherwise assign
       // one point twice when the two clauses are selected.
