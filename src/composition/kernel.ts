@@ -1,0 +1,189 @@
+/** The generic composition kernel knows only ports, registered deductions, token
+ * intervals and native witness identity. It cannot establish a clinical owner.
+ * A port's semantic key names exactly the information its successors observe.
+ * Include original owner/occurrence objects in a compound key when identity
+ * matters; identical text, coding or source offsets are not an owner key. */
+export type KeyPart = string | number | boolean | null | object;
+export type SemanticKey = string | readonly KeyPart[];
+export type JoinKey = string | number | object;
+export interface Port<T> {
+  readonly id: string;
+  readonly key: (value: T) => SemanticKey;
+}
+export function port<T>(id: string, key: (value: T) => SemanticKey): Port<T> { return { id, key }; }
+
+/** Rules observe their original daughters' typed values and intervals, not
+ * alternative parse scores or a particular exotic derivation of an equal value. */
+export interface Operand<T> {
+  readonly port: Port<T>; readonly start: number; readonly end: number; readonly value: T;
+}
+export interface Constituent<T> extends Operand<T> {
+  readonly score: number; readonly proof: Proof;
+}
+export type Proof = { readonly kind: "lexical"; readonly source: object } |
+  { readonly kind: "unary"; readonly rule: string; readonly input: Constituent<unknown> } |
+  { readonly kind: "binary"; readonly rule: string; readonly left: Constituent<unknown>; readonly right: Constituent<unknown> };
+export interface Lexeme<T> extends Operand<T> {
+  readonly source: object; readonly score: number;
+}
+export function lexeme<T>(p: Port<T>, start: number, end: number, value: T, source: object, score = 0): Lexeme<T> {
+  return { port: p, start, end, value, source, score };
+}
+
+interface Boundaries { readonly atStart?: true; readonly atEnd?: true }
+interface BaseRule<O> extends Boundaries { readonly id: string; readonly out: Port<O>; readonly weight?: number }
+export interface Unary<I,O> extends BaseRule<O> {
+  readonly input: Port<I>; readonly apply: (i: Operand<I>) => O | undefined;
+}
+export interface Binary<L,R,O> extends BaseRule<O> {
+  readonly left: Port<L>; readonly right: Port<R>;
+  readonly index?: { readonly left: (left: Operand<L>) => JoinKey | undefined;
+    readonly right: (right: Operand<R>) => JoinKey | undefined };
+  readonly apply: (left: Operand<L>, right: Operand<R>) => O | undefined;
+}
+export function unary<I,O>(definition: Unary<I,O>) { return { kind: "unary" as const, ...definition }; }
+export function binary<L,R,O>(definition: Binary<L,R,O>) { return { kind: "binary" as const, ...definition }; }
+
+// Heterogeneous ports erase the carrier only inside the compiler after the
+// typed rule factories have connected the operands and result.
+type Any = any;
+type Rule = ReturnType<typeof unary<Any,Any>> | ReturnType<typeof binary<Any,Any,Any>>;
+type BRule = Extract<Rule, { kind: "binary" }>;
+type URule = Extract<Rule, { kind: "unary" }>;
+type P = Port<Any>;
+export type RegisteredRule = Rule;
+export interface Grammar { readonly lexicalPorts: readonly Port<Any>[]; readonly phraseRules: readonly Rule[] }
+export interface Metrics {
+  spans: number; states: number; lexicalOffers: number; unaryAttempts: number; binaryAttempts: number;
+  accepted: number; packed: number; indexedLookups: number; indexedPostings: number; maxCellWidth: number;
+}
+interface State { fact: Constituent<Any>; input: Operand<Any>; meaning: string; tie: string }
+type Cell = Map<P,Map<string,State>>;
+function append<K,V>(map: Map<K,V[]>, key: K, value: V) {
+  const bucket=map.get(key); if(bucket)bucket.push(value); else map.set(key,[value]);
+}
+function part(value: string) { return value.length + ":" + value; }
+function id(value: string) { return part(value); }
+class Order {
+  private items: number[] = [];
+  get size() { return this.items.length; }
+  push(value:number) {
+    const a=this.items;let i=a.length;a.push(value);
+    while(i){const parent=(i-1)>>1;if(a[parent]<=value)break;a[i]=a[parent];i=parent;}a[i]=value;
+  }
+  pop() {
+    const a=this.items,first=a[0],tail=a.pop()!;
+    if(a.length){let i=0;while(i*2+1<a.length){let child=i*2+1;if(child+1<a.length&&a[child+1]<a[child])child++;
+      if(a[child]>=tail)break;a[i]=a[child];i=child;}a[i]=tail;}
+    return first;
+  }
+}
+
+export function compileGrammar(grammar: Grammar) {
+  const ports = new Map<string,P>(), rules = new Set<string>();
+  const unaryBy = new Map<P,URule[]>(), byLeft = new Map<P,BRule[]>(), byRight = new Map<P,BRule[]>();
+  const incoming = new Map<P,number>(), rank = new Map<P,number>(), order: P[] = [];
+  function register(p:P) {
+    const old=ports.get(p.id);if(old&&old!==p)throw TypeError("Conflicting composition port: "+p.id);
+    if(!old){ports.set(p.id,p);incoming.set(p,0);}
+  }
+  const lexical = new Set<P>(grammar.lexicalPorts);
+  for(const p of lexical)register(p);
+  for(const rule of grammar.phraseRules) {
+    if(rules.has(rule.id))throw TypeError("Duplicate composition rule: "+rule.id);
+    if(!Number.isFinite(rule.weight??0))throw TypeError("Invalid composition rule weight: "+rule.id);
+    rules.add(rule.id);register(rule.out);
+    if(rule.kind==="unary"){register(rule.input);append(unaryBy,rule.input,rule);
+      incoming.set(rule.out,incoming.get(rule.out)!+1);}
+    else {register(rule.left);register(rule.right);append(byLeft,rule.left,rule);append(byRight,rule.right,rule);}
+  }
+  // Equal-width (unary) closure is a finite declared DAG. Every binary
+  // deduction strictly widens a positive interval; neither path can loop.
+  const ready: P[]=[];for(const [p,n] of incoming) if(!n)ready.push(p);
+  for(let i=0;i<ready.length;i++){const p=ready[i];rank.set(p,order.length);order.push(p);
+    for(const r of unaryBy.get(p)??[]){const n=incoming.get(r.out)!-1;incoming.set(r.out,n);if(!n)ready.push(r.out);}}
+  if(order.length!==ports.size)throw TypeError("Cyclic equal-width composition rules");
+  return { parse(tokenCount:number, entries:readonly Lexeme<Any>[]) {
+    const metrics: Metrics = {spans:0,states:0,lexicalOffers:0,unaryAttempts:0,binaryAttempts:0,accepted:0,
+      packed:0,indexedLookups:0,indexedPostings:0,maxCellWidth:0};
+    const charts: (Map<number,Cell>|undefined)[] = [], spans: (Order|undefined)[] = [];
+    const posts: (Map<BRule,Map<JoinKey,State[]>>|undefined)[] = [];
+    const ids=new WeakMap<object,number>();let nextIdentity=0;
+    // Allocation order is only identity interning; stable semantic keys and
+    // registered rule IDs rank competitors. Native owner objects must not
+    // be equated merely because JSON or toString prints them alike.
+    function key(k: SemanticKey) {
+      if(typeof k==="string")return "s"+part(k);
+      let result="k";for(const v of k){
+        if(v===null){result+="n";continue;}
+        if(typeof v==="object"){let x=ids.get(v);if(x===undefined)ids.set(v,x=++nextIdentity);result+="o"+x+";";}
+        else result+=typeof v==="string"?"s"+part(v):typeof v==="boolean"?(v?"t":"f"):"d"+v+";";
+      }return result;
+    }
+    function offer<T>(p:Port<T>, start:number,end:number,value:T,score:number,proof:Proof,tie:string){
+      const endCells=charts[end]??=new Map();let cell=endCells.get(start);
+      if(!cell){endCells.set(start,cell=new Map());(spans[end]??=new Order()).push(-start);metrics.spans++;}
+      let states=cell.get(p);if(!states)cell.set(p,states=new Map());
+      const semantic=key(p.key(value));
+      const meaning=proof.kind==="lexical"?id(semantic)+key([proof.source]):semantic,old=states.get(meaning);
+      if(old){metrics.packed++;if(old.fact.score>score||old.fact.score===score&&old.tie<=tie)return;}
+      else metrics.states++;
+      const input={port:p,start,end,value};
+      states.set(meaning,{input,fact:{...input,score,proof},meaning,tie});
+      if(states.size>metrics.maxCellWidth)metrics.maxCellWidth=states.size;
+    }
+    for(const e of entries) {
+      if(!Number.isInteger(e.start)||!Number.isInteger(e.end)||e.start<0||e.end>tokenCount||e.start>=e.end)
+        throw RangeError("Invalid lexical composition interval");
+      if(!Number.isFinite(e.score))throw TypeError("Invalid lexical composition score");
+      if(!lexical.has(e.port))throw TypeError("Unregistered lexical port identity: "+e.port.id);
+      metrics.lexicalOffers++;offer(e.port,e.start,e.end,e.value,e.score,{kind:"lexical",source:e.source},"0"+id(e.port.id));
+    }
+    const any={};
+    for(let end=1;end<=tokenCount;end++){
+      const queue=spans[end];if(!queue)continue;
+      while(queue.size){const start=-queue.pop(),cell=charts[end]!.get(start)!;
+        // Only actually populated intervals exist. A right child's newly
+        // produced binary mother has an earlier start and is visited later.
+        if(unaryBy.size){const todo=new Order(),seen=new Set<P>();
+          for(const p of cell.keys())if(unaryBy.has(p)){todo.push(rank.get(p)!);seen.add(p);}
+          while(todo.size){const p=order[todo.pop()];for(const r of unaryBy.get(p)??[]){
+            if(r.atStart&&start!==0||r.atEnd&&end!==tokenCount)continue;
+            for(const a of cell.get(p)!.values()){metrics.unaryAttempts++;
+              const value=r.apply(a.input);if(value===undefined)continue;metrics.accepted++;
+              offer(r.out,start,end,value,a.fact.score+(r.weight??0),{kind:"unary",rule:r.id,input:a.fact},
+                "1"+id(r.id)+id(a.meaning));
+              if(unaryBy.has(r.out)&&!seen.has(r.out)){todo.push(rank.get(r.out)!);seen.add(r.out);}
+            }
+          }}
+        }
+        for(const [p,states] of cell) {
+          for(const r of byRight.get(p)??[]){if(r.atEnd&&end!==tokenCount)continue;
+            const buckets=posts[start]?.get(r);if(!buckets)continue;
+            for(const right of states.values()) {
+              const match=r.index?r.index.right(right.input):any;if(match===undefined)continue;metrics.indexedLookups++;
+              for(const left of buckets.get(match)??[]){metrics.binaryAttempts++;
+                const value=r.apply(left.input,right.input);if(value===undefined)continue;metrics.accepted++;
+                offer(r.out,left.fact.start,end,value,left.fact.score+right.fact.score+(r.weight??0),
+                  {kind:"binary",rule:r.id,left:left.fact,right:right.fact},
+                  "2"+id(r.id)+start+":"+id(left.meaning)+id(right.meaning));
+              }
+            }
+          }
+          for(const r of byLeft.get(p)??[]){if(r.atStart&&start!==0)continue;
+            const row=posts[end]??=new Map();let buckets=row.get(r);if(!buckets)row.set(r,buckets=new Map());
+            for(const a of states.values()){const match=r.index?r.index.left(a.input):any;
+              if(match!==undefined){append(buckets,match,a);metrics.indexedPostings++;}}
+          }
+        }
+      }
+    }
+    function at<T>(p:Port<T>,start:number,end:number): readonly Constituent<T>[] {
+      const states=charts[end]?.get(start)?.get(p);if(!states)return [];
+      const values=[...states.values()];values.sort((a,b)=>b.fact.score-a.fact.score||
+        (a.tie<b.tie?-1:a.tie>b.tie?1:a.meaning<b.meaning?-1:a.meaning>b.meaning?1:0));
+      return values.map(s=>s.fact);
+    }
+    return {metrics, at, best<T>(p:Port<T>):Constituent<T>|undefined {return at(p,0,tokenCount)[0];}};
+  }};
+}
