@@ -1,3 +1,5 @@
+import {is} from "../../kernel";
+import {slot} from "../../bounded";
 import {dimension} from "../quantity-division/numeric-values";
 import {boundedPort,oneOf,original,mappedLexical,declaredLexical,lexConst,lexRead} from "../../bounded";
 import type {CompositionMember} from "../../domain";
@@ -60,3 +62,7 @@ export const timeAuthority=oneOf("open-action","external-member");
 export interface MeasuredFrontier {readonly timeAuthority:"open-action"|"external-member";readonly kind:"measured";readonly before:boolean;readonly after:boolean;readonly owner:object;readonly negative:NegativeLicense}
 export const measuredMemberPort=boundedPort<MeasuredFrontier,CompositionMember>("action.measured-member",
   {kind:measured,timeAuthority,before:flag,after:flag,owner:ownerOccurrence,negative:negativeLicense});
+
+/** Ordinary measured completion and structure-preserving choice lifts must
+ * observe the same original dose valence, not their own interpretation. */
+export const completedOrdinaryAmount=[is(slot(actionSlots,"selectedAmount"),true),is(slot(actionSlots,"basis"),"ordinary")];

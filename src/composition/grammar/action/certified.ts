@@ -16,7 +16,7 @@ import {forwardHead,forwardSlots} from "./slot-projection";
 import {routeEquations,nominateRoutes} from "./route";
 import {routeVocabulary} from "./route-vocabulary";
 import {originalRoute} from "./route-source";
-import {lexicalMeasuredHead,lexicalMeasure,lexicalDottedMeasure,bareMeasure,lexicalPerDose,quantifiedNominal,unmarkedQuantifiedNominal,measuredMemberPort,actionSlots,routeAtom,routePhrase,routePhrasePort} from "./certified-ports";
+import {completedOrdinaryAmount,lexicalMeasuredHead,lexicalMeasure,lexicalDottedMeasure,bareMeasure,lexicalPerDose,quantifiedNominal,unmarkedQuantifiedNominal,measuredMemberPort,actionSlots,routeAtom,routePhrase,routePhrasePort} from "./certified-ports";
 export * from "./certified-ports";
 
 /** One source pass: a finite registered head and an independently measured NP
@@ -46,7 +46,7 @@ function family(heads:ReturnType<typeof actionHeadVocabulary>,routes=routePhrase
       selectedInputs:"both",realize:(_f,h,n)=>bindSelectedQuantity({action:h.value},n.value,"medication")}),
     ...nominateRoutes(routes),...routeEquations,
     deriveUnary({id:"action.complete-measured",input:actionSlots,out:measuredMemberPort,
-      requires:[is(slot(actionSlots,"selectedAmount"),true),is(slot(actionSlots,"basis"),"ordinary")],
+      requires:completedOrdinaryAmount,
       assign:{kind:literal("measured"),timeAuthority:literal("open-action"),before:literal(true),after:literal(true),owner:fromLeft("owner"),negative:fromLeft("negative")},
       selectedInputs:"left",realize:(_f,a)=>publishActionMember(a.value)})
   ]

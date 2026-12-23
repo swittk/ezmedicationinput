@@ -2,7 +2,9 @@ import {magnitude} from "../quantity/magnitude";
 import {objectEntries} from "../../../utils/object";
 import {courseBoundFamily} from "./course-bounds";
 import {openActionTimeRules} from "./open-action";
-import {standingTime,temporalIntersection,type TimingAtom} from "./intersection";
+import {standingTime,postposedTime,temporalIntersection,type TimingAtom} from "./intersection";
+import {clinicalSourceRegion} from "../program/source-region";
+import {registeredTimeLists} from "./homogeneous";
 import {eventGrammar,bareEvent,governedEvent} from "./events";
 import {originalTimeWord,tokenReading,wordTable} from "./word-ports";
 import {publishMeasuredMember} from "../program/completion";
@@ -100,6 +102,8 @@ function frequency(c:NumberValue,t:TimeValue,prefix:boolean):TimeValue{
  const scope=endpoint(t,c.source,prefix),schedule={...scope.schedule,frequency:c.n,timingCode:undefined,sourceRanges:[scope.range]};return {...scope,schedule,daughters:scope.daughters?.map(d=>({...d,value:schedule}))};
 }
 const bounds=courseBoundFamily(certifiedTimePort,number,unit,measuredDuration);
+const lists=registeredTimeLists(certifiedTimePort,kinds);
+export const certifiedTimeLists:GrammarFamily={lexicalPorts:[],phraseRules:[...lists.rules,deriveUnary({id:"time.joint-postposition",input:lists.ordinary,out:postposedTime,fromRegion:clinicalSourceRegion.suffix,assign:{},selectedInputs:"left",realize:(_f,t)=>t.value})]};
 export const certifiedTemporalGrammar:GrammarFamily={
  lexicalPorts:[...bounds.lexicalPorts,...eventGrammar.lexicalPorts,...sources.map(s=>s.port)],
  phraseRules:[...bounds.phraseRules,...eventGrammar.phraseRules,...openActionTimeRules,...temporalIntersection(certifiedTimePort),publishMeasuredMember(timedMeasuredMemberPort),
@@ -128,7 +132,7 @@ export const certifiedTemporalGrammar:GrammarFamily={
    selectedInputs:"both",realize:(_f,n,t)=>frequency(n.value,t.value,true)}),
   deriveBinary({id:"time.period-with-frequency",left:periodPort,right:count,out:certifiedTimePort,assign:{kind:literal("cadence")},
    selectedInputs:"both",realize:(_f,t,n)=>frequency(n.value,t.value,false)}),
-  deriveBinary({id:"time.positive-holder-postposed",left:measuredMemberPort,right:standingTime,out:timedMeasuredMemberPort,
+  deriveBinary({id:"time.positive-holder-postposed",left:measuredMemberPort,right:postposedTime,out:timedMeasuredMemberPort,
    leftRequires:[is(slot(measuredMemberPort,"after"),true),is(slot(measuredMemberPort,"timeAuthority"),"external-member")],assign:{kind:fromLeft("kind"),timeAuthority:fromLeft("timeAuthority"),before:fromLeft("before"),after:fromLeft("after"),owner:fromLeft("owner"),negative:fromLeft("negative")},
    selectedInputs:"both",realize:(_f,m,t)=>realizeOwnedTime(m.value,t.value,m.value.administration!.owner,"administration")}),
   deriveBinary({id:"time.positive-holder-fronted",left:standingTime,right:measuredMemberPort,out:timedMeasuredMemberPort,
