@@ -86,7 +86,7 @@ import { closedRoot, completesProceduralIndication, parseHpsgChart, type HpsgLex
 import { canPlanNativeUnification } from "./native-unification-context";
 import { directiveDaughterRelation } from "./directive-relation";
 import { frontedEventAtComma, isSafetyScopeTarget, unlocatedCleansingAction } from "./action-scope";
-import { argumentEventTiming, codingEquivalent, frameActionDefinition, isSupplementalHydrationInstruction } from "../instruction-graph-ownership";
+import { argumentContainsAmountOccurrence, argumentEventTiming, codingEquivalent, frameActionDefinition, isSupplementalHydrationInstruction } from "../instruction-graph-ownership";
 import { eventOffsetMinutes, eventOffsetQuantityAt, licensesTrailingEventOffset, mealRelationFromToken } from "./event-lexicon";
 import { resolveAdviceRelationSurface } from "../relation-terminology";
 import { crossesDeclaredProcedureMaterial, positionedCadence, admittedActivity, witnessedLocalEventTail, isCalendarGovernor, openEventDisplacement, eventMeasureArgument, selectedEventNominalOrigin, needsLeftEventGovernor, eventConstituentLexicalRule, eventConstituentPhraseRule, eventComplementCandidatesAt, unownedQuantifiedDirectionalEvent, type HpsgEventSelection, lexicalEventComplement, lexicalSubstanceClosure } from "./event-constituents";
@@ -28819,8 +28819,86 @@ function closedMeasuredMaterialProcedure(context: HpsgClauseContext, starts: Lex
     if (root?.span.end !== context.limit || root.consumedTokenIndices.length !== context.limit) return;
     return root;
   }
+  // A selected measured Material can carry both its own Clock and elapsed
+  // procedure argument before a truly separate measured phase. The original
+  // method, material, clock and duration operations close that first member;
+  // the original right-marked Utterance then retains the successor's dose.
+  function clockedMaterialPhase(method: HpsgSign): HpsgSign | undefined {
+    const frame = method.synsem.valence.instructionActions?.[0];
+    const definition = frame && frameActionDefinition(frame, context.options);
+    const head = method.synsem.head.method;
+    if (method.type !== "method-sign" || !head || !frame || !definition?.procedural ||
+        frame.polarity || frame.modality || frame.force !== AdviceForce.Sequence ||
+        !selectedActionOwnsMethod(frame, head) || method.synsem.valence.instructionActions?.length !== 1) return;
+    const material = frame.args.find(arg => (arg.role === AdviceArgumentRole.Substance || arg.role === AdviceArgumentRole.Material) &&
+      arg.relation === AdviceRelation.With && !!arg.quantity && !!arg.span);
+    const amount = frame.args.find(arg => arg.role === AdviceArgumentRole.Amount && !!arg.quantity && !!arg.span);
+    const time = frame.args.find(arg => arg.role === AdviceArgumentRole.Time && !!arg.span && !arg.quantity);
+    const elapsed = frame.args.find(arg => arg.role === AdviceArgumentRole.Duration && !!arg.quantity && !!arg.span);
+    if (frame.args.length !== (time ? 4 : 3) || !material?.span || !amount?.span || !elapsed?.span ||
+        !argumentContainsAmountOccurrence(material, amount)) return;
+    const ordered = (time ? [material, time, elapsed] : [material, elapsed]).sort((a, b) => a.span!.start - b.span!.start);
+    let state = method;
+    for (const arg of ordered) {
+      const end = arg.span!.end;
+      const source = sole(starts[state.span.end], sign => {
+        if (sign.tokens[sign.tokens.length - 1].sourceEnd !== end || sign.warnings?.length) return false;
+        if (arg === material) return directUnownedEventDaughter(sign)?.daughter.nominal.argument === material;
+        if (arg === time) return sign.type === "schedule-sign" &&
+          sign.synsem.head.schedule?.timeOfDay?.length === 1 &&
+          sign.synsem.valence.temporal?.clocks?.length === 1;
+        return sign.type === "procedure-duration-sign" && sign.synsem.valence.nominalArgument === elapsed;
+      });
+      if (!source) return;
+      const rule = arg === elapsed && state.synsem.head.dose ? PROCEDURE_DURATION_RULE : UNIFY_ADJACENT;
+      const next = registeredNativeDaughter(rule, context, state, source);
+      if (!next || next.warnings?.length) return;
+      const binding = next.synsem.head.dose?.actionBinding;
+      if (arg === material || state.synsem.head.dose) {
+        if (binding?.argument !== amount || selectedActionOrigin(binding.frame) !== selectedActionOrigin(frame)) return;
+      }
+      if (arg === time && !next.synsem.head.schedule?.timeOfDay?.length) return;
+      state = next;
+    }
+    // The original scoped Method may not have rendered a lexical Time
+    // argument. Only the directly following registered clock is eligible.
+    if (!time) {
+      const clock = sole(starts[state.span.end], sign => sign.type === "schedule-sign" &&
+        sign.synsem.head.schedule?.timeOfDay?.length === 1 &&
+        sign.synsem.valence.temporal?.clocks?.length === 1 && !sign.warnings?.length);
+      const local = clock && registeredNativeDaughter(UNIFY_ADJACENT, context, state, clock);
+      if (!local || local.synsem.head.dose?.actionBinding?.argument !== amount) return;
+      state = local;
+    }
+    const local = state, localDose = local.synsem.head.dose?.actionBinding;
+    if (localDose?.argument !== amount || !local.synsem.head.schedule?.timeOfDay?.length ||
+        !selectedDirectiveClosure(local).closed || local.consumedTokenIndices.length !== local.span.end) return;
+    const edge = alignedSequenceLink(starts, local.span.end) ??
+      sole(starts[local.span.end], sign => terminalDelimiter(sign) && sign.span.end < end);
+    if (!edge || edge.span.end >= end || crossesDeclaredProcedureMaterial(context, starts, local, edge)) return;
+    const successor = witnessedStandingHead(context, starts, edge.span.end, end, true, true);
+    const nextDose = successor?.synsem.head.dose?.actionBinding;
+    if (!successor || !nextDose || nextDose.preparation || !successor.synsem.head.schedule ||
+        successor.span.start !== edge.span.end || successor.span.end !== end || successor.warnings?.length) return;
+    const marked = registeredNativeDaughter(UTTERANCE_RULE, context, edge, successor);
+    const combined = marked && registeredNativeDaughter(UTTERANCE_RULE, context, local, marked);
+    const members = combined?.synsem.cont.utterance?.members;
+    if (!combined || members?.length !== 2 || members[0].synsem.head.dose?.actionBinding?.argument !== amount ||
+        members[1].synsem.head.dose?.actionBinding?.argument !== nextDose.argument ||
+        !equalStructuredValues(members[0].synsem.head.schedule, local.synsem.head.schedule) ||
+        !equalStructuredValues(members[1].synsem.head.schedule, successor.synsem.head.schedule) ||
+        combined.consumedTokenIndices.length !== end || combined.warnings?.length) return;
+    return terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, combined, terminal) : combined;
+  }
   let selected: HpsgSign | undefined;
   for (const { sign: head } of starts[0] ?? []) {
+    if (head) {
+      const clocked = clockedMaterialPhase(head);
+      if (clocked) {
+        if (selected && !equalSynsemMeaning(selected.synsem, clocked.synsem)) return;
+        selected = clocked;
+      }
+    }
     // This lexical producer has already selected the measured Amount,
     // Material and elapsed interval. Only the exact registered suffix is owed.
     if ((head?.type === "instruction-sign" || head?.type === "head-adjunct-phrase") &&

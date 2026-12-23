@@ -8864,6 +8864,34 @@ describe("measured preparatory accompaniments beside an independent dose", () =>
     }
   });
 
+  it.each([
+    "Gargle with 15 mL water at 08:00 for 2 days then take 1 tablet BID",
+    "Gargle with 15 mL water at 08:00 for 2 days. Take 1 tablet BID"
+  ])("retains measured material, its clock and elapsed time through its own bilingual labels: %s", source => {
+    const parsed = parseBatch(source);
+    const views = [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)];
+    const check = (value: typeof views[number]) => {
+      const members = importCanonicalCourse(value).stages.flatMap(stage => stage.administrations);
+      const fluid = members.find(member => member.amounts?.some(amount => amount.quantity.unit === "mL"));
+      const tablet = members.find(member => member.amounts?.some(amount => amount.quantity.unit === "tab"));
+      expect(members.flatMap(member => member.amounts ?? []).map(amount => ({
+        value: amount.quantity.value, unit: amount.quantity.unit
+      }))).toEqual([{value:15, unit:"mL"}, {value:1, unit:"tab"}]);
+      expect(fluid?.schedule?.recurrence?.clocks).toEqual(["08:00:00"]);
+      expect(tablet?.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      const gargle = fluid?.syntax?.instructionGraph?.actions.find(action => action.predicate.lemma === "gargle");
+      expect(gargle?.args.find(argument => argument.role === AdviceArgumentRole.Duration)?.quantity).toEqual({ value: 2, unit: "d" });
+      expect(gargle?.args.find(argument => argument.role === AdviceArgumentRole.Substance)?.quantity).toEqual({ value: 15, unit: "mL" });
+    };
+    for (const input of views) {
+      check(input);
+      for (const locale of ["en", "th"]) {
+        const fresh = parseBatch(formatSig(input, "long", { locale, realizationMode: "normalized" }));
+        check(fresh.meta.canonical.course!);
+      }
+    }
+  });
+
   it("retains the selected opaque measured noun once without inventing a translated concept", () => {
     const source = "Rinse mouth with 15 mL sterile saline at 08:00", parsed = parseBatch(source);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
