@@ -1,0 +1,15 @@
+import {it,expect} from "vitest";
+import {parseSig,formatSig,importCanonicalCourse,toFhirR5Dosages,formatSigBatch} from "../../src";
+it.each([false,true])("separates an independent schedule from the complete choice in every detached long label (%s)",choiceFirst=>{
+ const fixed="Take 2 tablets at noon on Tuesday",choice="Choose one: Take 1 tablet at 08:00 on Monday or take 1 tablet at 20:00 on Monday";
+ const parsed=parseSig(choiceFirst?choice+". "+fixed+".":fixed+". "+choice+".");
+ const wires=(p:ReturnType<typeof parseSig>)=>[p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)].map(x=>JSON.parse(JSON.stringify(x)));
+ function check(w:any){const a=importCanonicalCourse(w).stages.flatMap(s=>s.administrations).filter(x=>x.amounts?.length);
+ expect(a.filter(x=>!x.choice)).toHaveLength(1);
+ const fixed=a.find(x=>!x.choice)!;expect(fixed.amounts![0].quantity.value).toBe(2);expect(fixed.schedule?.recurrence).toMatchObject({dayOfWeek:["tue"],anchors:["NOON"]});
+ const arms=a.filter(x=>x.choice);expect(arms.map(x=>x.amounts![0].quantity.value)).toEqual([1,1]);
+ expect(arms.map(x=>x.schedule?.recurrence)).toMatchObject([{dayOfWeek:["mon"],clocks:["08:00:00"]},{dayOfWeek:["mon"],clocks:["20:00:00"]}]);
+ expect(new Set(arms.map(x=>x.choice!.branchId)).size).toBe(2);expect(new Set(arms.map(x=>x.choice!.groupId)).size).toBe(1);}
+ for(const w of wires(parsed)){check(w);for(const locale of ["en","th"]){const label=formatSig(w,"long",{locale,realizationMode:"normalized"}),q=parseSig(label,{locale});expect(q.meta.leftoverText,label).toBeFalsy();for(const cold of wires(q))check(cold);}}
+ const batch=Array.isArray(parsed.fhir)?parsed.fhir:[parsed.fhir];expect(formatSigBatch(batch,"long",{separator:" / "})).toContain(" / ");
+});

@@ -1246,7 +1246,9 @@ export function formatSigBatch(
     // The complete native group owns choice wording; individual row previews
     // may already need that formatter for their independent clinical facts.
     return formatCanonicalCourse(courseFromR5(dosages,undefined,undefined,undefined,true),style,
-      defaultFormatOptions(options, hasCourse ? undefined : separator));
+      // A long selection prompt starts a real clause, as in canonical and R6.
+      // Do not override its native boundary with the fallback display-list comma.
+      defaultFormatOptions(options, !hasCourse && style === "short" ? separator : undefined));
   }
   const text:string[]=[];
   let completeSentences=style==="long"&&options?.separator===undefined;
