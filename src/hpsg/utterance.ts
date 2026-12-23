@@ -2399,6 +2399,20 @@ function standaloneHandlingAdvice(sign: HpsgSign): boolean {
     closed(sign) && selectedDirectiveClosure(sign).closed;
 }
 
+/** A prohibition whose second predicate stays opaque ("avoid driving or
+ * operating machinery") still is one complete warning: its Action and the
+ * authored coordinate tail cover the whole daughter. */
+function opaqueCoordinateWarning(sign: HpsgSign): boolean {
+  const { head, valence, cont } = sign.synsem, actions = valence.instructionActions;
+  if (actions?.length !== 1 || head.dose || head.method || head.schedule || valence.prn ||
+      cont.condition || cont.guard || cont.clinicalAdjunct || cont.utterance) return false;
+  const owner = actions[0];
+  if (owner.force !== AdviceForce.Warning || owner.polarity !== AdvicePolarity.Negate || owner.modality ||
+      owner.span.start !== sign.tokens[0].sourceStart) return false;
+  const end = sign.tokens[sign.tokens.length - 1].sourceEnd;
+  return !!valence.instructionDirectives?.some(directive => directive.frame === owner && directive.explicit &&
+    directive.unresolvedCoordinationTail?.sourceRange.end === end) && closed(sign);
+}
 /** One complete warning, affirmative or negated, with its own predicate. */
 function standaloneWarning(sign: HpsgSign): boolean {
   return independentWarningAdvice(sign) || independentInstructionHead(sign, true);
@@ -2728,7 +2742,7 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
     (slot !== AdjunctSlot.Independent || right.synsem.valence.instructionActions![0].predicate.semanticClass !== "prepare") &&
     (implicit ||
     right.synsem.valence.instructionActions![0].predicate.semanticClass !== "cleanse");
-  const ownWarning = standaloneWarning(right) || ownStep;
+  const ownWarning = standaloneWarning(right) || opaqueCoordinateWarning(right) || ownStep;
   const modalAdvice = standaloneHandlingAdvice(right);
   if (!implicit && !ownWarning && !modalAdvice && !overtAdjunctOperand(right)) return;
   // An alternative marker can first take its punctuation while still
@@ -2757,7 +2771,8 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
   // closure. Its own cadence cannot license a medication member.
   const localSafety = implicit
     ? scopedSafetyInstruction(right) || ownStep || modalAdvice ||
-        negative && (sharedProhibition(right) || independentInstructionHead(right, true)) ||
+        negative && (sharedProhibition(right) || independentInstructionHead(right, true) ||
+          opaqueCoordinateWarning(right)) ||
         independentWarningAdvice(right)
     : coordination && (ownWarning || modalAdvice || negative && sharedProhibition(right) &&
         right.synsem.valence.instructionActions?.some(frame => frame.args.some(isCadenceArgument)));

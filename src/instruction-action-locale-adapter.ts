@@ -2534,6 +2534,10 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
     const prefix = c.modalityText ? c.modalityText + " not " :
       (c.frame.modality && EN_NEGATED_MODALITY_PREFIX[c.frame.modality]) ?? "Do not ";
     const selectedWording = hasSelectedActionWording(c.frame, c.locale);
+    // An authored "avoid" governs a gerund operand ("avoid driving or
+    // operating machinery"); a finite "Do not operating" is not English.
+    if (completeAction && !c.modalityText && !c.frame.modality && /^avoid\s/iu.test(c.frame.sourceText) &&
+        /^\p{L}{3,}ing\b/u.test(completeAction)) return `Avoid ${completeAction}`;
     if (completeAction) return prefix + (selectedWording ? completeAction : lowerInitial(completeAction));
     const label = selectedWording ? c.label : c.label.toLowerCase();
     const objectRelation = object ? selectedActionSiteRelation(c.frame) : undefined;
