@@ -31,6 +31,16 @@ const RESOLVED_REGIONAL_LOCALIZATIONS = new Map<string, {
   localization: SigLocalization;
 }>();
 
+// Declared pack rendering supplies a presentation of selected facts. It is not
+// independently authored Dosage.text; an ordinary per-call clause override is.
+const normalizedPackRenderers=new WeakSet<NonNullable<SigLocalization["formatLong"]>>();
+export function registerPackPresentation(view:SigLocalization):void{
+  if(view.formatLong)normalizedPackRenderers.add(view.formatLong);
+  registerSigLocalization(view);
+}
+export function isPackPresentation(view:SigLocalization|undefined):boolean{
+  return !!view?.formatLong&&normalizedPackRenderers.has(view.formatLong);
+}
 export function registerSigLocalization(localization: SigLocalization): void {
   const key = localization.locale.toLowerCase();
   const native = (localization as NativeLocalization)[NATIVE_CLAUSE_RENDERING] ?? REGISTERED_LOCALIZATIONS.get(key)?.native;

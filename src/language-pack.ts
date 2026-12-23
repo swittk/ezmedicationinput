@@ -1,7 +1,7 @@
 import {registerMedicationGrammarFamilies} from "./composition/language-families";
 import {registerDeclaredMedicationLexer} from "./lexer/locale";
 import type {DeclaredMedicationLexicon} from "./lexer/declared-locale";
-import {registerSigLocalization} from "./localization-registry";
+import {registerPackPresentation} from "./localization-registry";
 import type {SigLocalization} from "./i18n";
 import {baseLanguageTag} from "./localization";
 import type {GrammarFamily} from "./composition/family";
@@ -22,5 +22,5 @@ export function registerMedicationLanguagePack(pack:MedicationLanguagePack):void
  registerDeclaredMedicationLexer(locale,pack.lexicon);
  const grammar=pack.grammar?.()??[];
  registerMedicationGrammarFamilies(locale,pack.routes?.length?[registeredRouteForms(locale,pack.routes),...grammar]:grammar);
- registerSigLocalization({...pack.rendering,locale});
+ registerPackPresentation({...pack.rendering,locale});
 }

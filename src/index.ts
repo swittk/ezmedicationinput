@@ -1,3 +1,4 @@
+import {isPackPresentation} from "./localization-registry";
 export {registerMedicationGrammarFamilies} from "./composition/language-families";
 export type {GrammarFamily as MedicationGrammarFamily} from "./composition/family";
 import { selectedUtteranceClauseSigns, selectedUtteranceSourceMembers, memberSigns } from "./hpsg/utterance-model";
@@ -1804,8 +1805,14 @@ function buildParseResult(
   // lowering owner, including non-calendar start/end and multiple-limit metadata.
   const nativeProjection = Boolean(choice || clause.schedule?.maxDosePerAdministration?.length || state.relativePhaseStart ||
     clause.clinicalAdjuncts?.courseStart || clause.clinicalAdjuncts?.courseEnd);
+  // Keep the author's original source on the wire when the pack presents
+  // selected clinical facts in another surface form (dates, inflection, etc.).
+  // A per-call text override remains independently authored. The preview still
+  // receives the exact selected language presentation.
+  const packSource=isPackPresentation(localization)&&!options?.i18n?.formatLong;
+  const memberText=packSource?clause.rawText:longText;
   const administration = compileStandaloneAdministration || nativeProjection
-    ? administrationFromClause(clause, longText, sequence, state.relativePhaseStart, !customLong) : undefined;
+    ? administrationFromClause(clause, memberText, sequence, state.relativePhaseStart, !customLong || packSource) : undefined;
   if (choice) administration!.choice = choice;
   const projectionOptions = {
     sequence,
@@ -1814,7 +1821,7 @@ function buildParseResult(
   };
   const fhir = nativeProjection
     ? projectNativeR5Administration(administration!, sequence, projectionOptions, clause)
-    : canonicalToFhir(clause, longText, projectionOptions);
+    : canonicalToFhir(clause, memberText, projectionOptions);
   // Mark immutable parser-origin source ownership. Defaulted amounts still
   // do not prove graph authorship; fresh submitted copies use persisted proof.
   markFreshDoseSource(fhir, clause.dose?.defaulted === true, administration
