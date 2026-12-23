@@ -66,7 +66,7 @@ function oppositeRules(lexical:Port<{},TextRange>){
     fromRegion:region.suffix,rightRequires:[is(slot(subject,"role"),"medication")],assign:{},selectedInputs:"both",
     realize:(_f,m,r)=>({recipient:r.value,marker:m.value})}),
   deriveBinary({id:"directive-scope.opposite-consequent",left:previous,right:branch,out:completeCourse,
-    assign:{positiveTail:literal(false)},selectedInputs:"both",realize:(_f,l,r):CompositionProgram=>{
+    assign:{tail:literal("nonpositive")},selectedInputs:"both",realize:(_f,l,r):CompositionProgram=>{
      const {recipient,marker}=r.value,a=l.value,g=a.governingGuard,p=g.clinicalCondition!;
      const b=withClinicalPredicate(recipient,g.relation===AdviceRelation.Unless?p:{kind:"not",condition:p},marker);
      return {key:[a,b,marker],members:[a,{...b,sourceRange:{start:marker.start,end:b.sourceRange.end}}],links:[

@@ -66,7 +66,7 @@ function registration(options?:ParseOptions):GrammarFamily{
   deriveBinary({id:"phase.open-ended-extent",left:anchored,right:onward,out:origin,
    assign:{anchor:fromLeft("anchor")},selectedInputs:"both",realize:(_f,a,e)=>({...a.value,source:extent(a.value.source,e.value)})}),
   deriveBinary({id:"phase.initial-origin",left:origin,right:positiveLocalTerm,out:courseBody,atStart:true,
-   leftRequires:[is(slot(origin,"anchor"),"treatment-start")],assign:{positiveTail:literal(true)},selectedInputs:"both",realize:(_f,a,p)=>{
+   leftRequires:[is(slot(origin,"anchor"),"treatment-start")],assign:{tail:fromRight("tail")},selectedInputs:"both",realize:(_f,a,p)=>{
     const term=p.value;return {key:[a.value,term],members:term.members,links:term.links} as CompositionProgram;}}),
   deriveUnary({id:"phase.relative-origin",input:origin,out:references,requires:[isOneOf(slot(origin,"anchor"),"previous-phase-end","previous-phase-next-day")],
    assign:{},selectedInputs:"left",realize:(_f,a)=>pointRelation(a.value)}),

@@ -53,6 +53,6 @@ function installedCoordination(options?:ParseOptions):GrammarFamily{
    assign:{needsChoice:fromLeft("needsChoice")},selectedInputs:"both",realize:(_f,l,r)=>({local:l.value,operator:punctuation(r.value)})}),
   deriveBinary({id:"coordinate.measured-recipient",left:marked,right:operand,out:joined,...scope,
    assign:{needsChoice:fromLeft("needsChoice")},selectedInputs:"both",realize:(_f,l,r)=>({expr:{left:l.value.local.expr,marker:l.value.operator,right:r.value.expr}})}),
-  deriveUnary({id:"coordinate.discharge",input:joined,out:positiveLocalTerm,...scope,requires:[is(slot(joined,"needsChoice"),false)],assign:{},selectedInputs:"left",realize:(_f,g)=>materialize(g.value)})
+  deriveUnary({id:"coordinate.discharge",input:joined,out:positiveLocalTerm,...scope,requires:[is(slot(joined,"needsChoice"),false)],assign:{tail:literal("group")},selectedInputs:"left",realize:(_f,g)=>materialize(g.value)})
  ]};}
 export const certifiedCoordinationGrammar=installedCoordination();

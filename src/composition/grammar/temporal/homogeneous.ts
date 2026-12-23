@@ -47,7 +47,7 @@ export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeVal
     is(slot(measuredMemberPort,"timeAuthority"),"external-member"),is(slot(measuredMemberPort,"after"),true)],
     assign:{},selectedInputs:"left",realize:(_f,a)=>a.value}),
   deriveBinary({id:"time.select-alternatives",left:activeOwner,right:group,out:positiveLocalTerm,
-    rightRequires:[is(slot(group,"choice"),true)],assign:{},selectedInputs:"both",realize:(_f,a,t)=>alternatives(a.value,{start:a.start,end:a.end},t.value)})
+    rightRequires:[is(slot(group,"choice"),true)],assign:{tail:literal("group")},selectedInputs:"both",realize:(_f,a,t)=>alternatives(a.value,{start:a.start,end:a.end},t.value)})
  ];
  return {rules,ordinary,group};
 }

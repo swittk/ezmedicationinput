@@ -10,12 +10,13 @@ export {hardBoundaryPort} from "./terminal";
 type Sealed = Record<never,never>;
 // No hidden clinical owner or list is readable from a completed phrase.
 // Families with a complete local course may return that same deferred term.
-type Tail={readonly positiveTail:boolean};
-const tail={positiveTail:oneOf(false,true)};
+export type PositiveTail="single"|"group"|"qualified";
+type Tail={readonly tail:PositiveTail|"nonpositive"};
+const tail={tail:oneOf("nonpositive","single","group","qualified")},positiveTail={tail:oneOf("single","group","qualified")};
 export const completeCourse = boundedPort<Tail,CompositionProgram>("program.complete-course",tail);
 /** A sealed local regimen, whether a single real administration or a completed
  * coordinated group. A surrounding sequence never picks one of its branches. */
-export const positiveLocalTerm=boundedPort<Sealed,CompositionProgram>("program.positive-local-term",{});
+export const positiveLocalTerm=boundedPort<{tail:PositiveTail},CompositionProgram>("program.positive-local-term",positiveTail);
 export const positiveMeasuredTerm=boundedPort<Sealed,CompositionProgram>("program.selected-positive-administration",{});
 export const completedUtterance = boundedPort<Sealed,CompositionProgram>("program.utterance",{});
 export const courseBody = boundedPort<Tail,CompositionProgram>("program.body",tail);
@@ -29,7 +30,7 @@ function selectedMember(m:Selected<CompositionMember>):CompositionProgram {
 }
 type MemberRequirements<I extends object>=Unary<I,{},CompositionMember,CompositionProgram>["requires"];
 export function publishMember<I extends object>(input:Port<I,CompositionMember>,requires?:MemberRequirements<I>){
-  return deriveUnary({id:"program.publish/"+input.id,input,out:completeCourse,requires,assign:{positiveTail:literal(false)},
+  return deriveUnary({id:"program.publish/"+input.id,input,out:completeCourse,requires,assign:{tail:literal("nonpositive")},
     selectedInputs:"left",realize:(_facet,m)=>selectedMember(m)});
 }
 
@@ -42,14 +43,14 @@ export function publishMeasuredMember<I extends object>(input:Port<I,Composition
 export const completionGrammar:GrammarFamily={
   lexicalPorts:punctuationSources,
   phraseRules:[...punctuationRules,
-    deriveUnary({id:"program.complete-measured",input:positiveMeasuredTerm,out:positiveLocalTerm,assign:{},selectedInputs:"left",realize:(_f,m)=>m.value}),
-    deriveUnary({id:"program.positive-local-completion",input:positiveLocalTerm,out:completeCourse,assign:{positiveTail:literal(true)},selectedInputs:"left",realize:(_f,p)=>p.value}),
+    deriveUnary({id:"program.complete-measured",input:positiveMeasuredTerm,out:positiveLocalTerm,assign:{tail:literal("single")},selectedInputs:"left",realize:(_f,m)=>m.value}),
+    deriveUnary({id:"program.positive-local-completion",input:positiveLocalTerm,out:completeCourse,assign:{tail:fromLeft("tail")},selectedInputs:"left",realize:(_f,p)=>p.value}),
     // The root spine begins at input start. Its local daughters are available
     // at every true position. A succeeding Then sees only whether the last complete term is a positive regimen.
-    deriveUnary({id:"program.start",input:completeCourse,out:courseBody,atStart:true,assign:{positiveTail:fromLeft("positiveTail")},selectedInputs:"left",realize:(_f,p)=>p.value}),
+    deriveUnary({id:"program.start",input:completeCourse,out:courseBody,atStart:true,assign:{tail:fromLeft("tail")},selectedInputs:"left",realize:(_f,p)=>p.value}),
     deriveBinary({id:"program.boundary",left:courseBody,right:hardBoundaryPort,out:pending,assign:{},
       selectedInputs:"both",realize:(_f,p,m)=>({previous:p.value,marker:m.value})}),
-    deriveBinary({id:"program.independent",left:pending,right:completeCourse,out:courseBody,assign:{positiveTail:fromRight("positiveTail")},
+    deriveBinary({id:"program.independent",left:pending,right:completeCourse,out:courseBody,assign:{tail:fromRight("tail")},
       selectedInputs:"both",realize:(_f,p,g)=>{const {previous,marker}=p.value;return appendAtPhase(previous,g.value,{kind:"independent",implicit:true,
         sourceRange:{start:marker.sourceStart,end:marker.sourceEnd}},[marker],true);}}),
     deriveUnary({id:"program.complete",input:courseBody,out:completedUtterance,assign:{},selectedInputs:"left",realize:(_f,p)=>p.value}),
