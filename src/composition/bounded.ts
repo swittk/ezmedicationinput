@@ -256,8 +256,19 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
      const ds=dependencies(r,u?empty:f);if(!ds)continue;const plan=assignmentInfo.get(r);
      const sub=ds.map(([q])=>new Set<string>(u||!plan?fullAxes(q):[]));
      if(plan&&!u)for(const k of axes){const a=plan[k];if(a&&!("literal" in a))sub[a.from].add(a.name);}
-     let v:Capacity=1;for(let i=0;i<ds.length;i++){const [q,c]=ds[i],m=density(q,c,start,[...sub[i]]);if(m===null){n=null;break;}v=product([v,m]);}
-     if(n!==null)n=cap.add(n,v);
+     // A producer's own original scope gives at most one far endpoint
+     // at this fixed split, even when other producers of the SAME port
+     // are ordinary bounded local terms. One unioned semantic role needn't
+     // become a separate attachment rule per licensed source of evidence.
+     const single=start?(r.atEnd||r.fromRegion?.mode==="suffix"):
+       (r.atStart||r.fromBoundary||r.fromRegion?.mode==="prefix"||r.fromRegion?.mode==="enclosedPrefix");
+     let scoped:Capacity|null=null;if(single){let finite:Capacity=1,possible=true;
+       for(const k of axes){const d=shape?.layout[k];if(d?.kind!=="finite"){possible=false;break;}finite=product([finite,d.values.length]);}
+       if(possible)scoped=finite;
+     }
+     let v:Capacity|null=1;if(scoped!==1)for(let i=0;i<ds.length;i++){const [q,c]=ds[i],m=density(q,c,start,[...sub[i]]);if(m===null){v=null;break;}v=product([v,m]);}
+     if(scoped!==null)v=v===null?scoped:cap.min(v,scoped);
+     n=v===null?null:cap.add(n,v);
    }
    if(n!==null&&u){const base=n;n=0;let power:Capacity=1;for(let j=0;j<u;j++){power=product([power,base]);n=cap.add(n,power);}}
    if(geometry!==null)n=n===null?geometry:cap.min(geometry,n);
