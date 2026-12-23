@@ -1,3 +1,4 @@
+import { dormantMethodWithholding } from "./withholding-source";
 import { codingEquivalent } from "../instruction-graph-ownership";
 import { selectedActionOrigin } from "../action-origin";
 import { coordinationConnectorKind } from "./lexical-classes";
@@ -1383,6 +1384,7 @@ interface PreparedProcedureReceipt {
   consumer: AdviceFrame;
   binding: PreparationBinding;
   measured?: HpsgSign;
+  instructionOnly?: boolean;
   extendedAmount?: HpsgSign;
   edge?: HpsgSign;
   route: HpsgSynsem["head"]["route"];
@@ -1399,7 +1401,7 @@ function ownsPreparedProcedure(sem: HpsgSynsem, receipt: PreparedProcedureReceip
   if (!assigned || actions?.length !== 2 || !retainsRoute ||
       selectedActionOrigin(actions[0]) !== preparer || selectedActionOrigin(actions[1]) !== consumer) return false;
   const measured = receipt.measured?.synsem.head.dose;
-  if (measured) {
+  if (measured || receipt.instructionOnly) {
     if (!receipt.edge) return false;
     const links = sem.cont.instructionRelations, relation = links?.[0];
     const marker = receipt.edge.synsem.cont.instructionRelationMarkers?.[0];
@@ -1413,8 +1415,12 @@ function ownsPreparedProcedure(sem: HpsgSynsem, receipt: PreparedProcedureReceip
         !equalStructuredValues(relation.sourceRange, marker.sourceRange) ||
         !source || !relation.to.action || selectedActionOrigin(relation.to.action) !== consumer :
         links?.length || receipt.edge.synsem.cont.coordinationMarker?.coordination !== "conjunction") return false;
-    if (actions[0].args.indexOf(binding.argument) < 0 ||
-        assigned.preparation || assigned.administration || selectedActionOrigin(assigned.frame) !== consumer ||
+    if (actions[0].args.indexOf(binding.argument) < 0 || assigned.administration) return false;
+    if (!measured) {
+      if (!marker?.implicit || !relation?.implicit || assigned.preparation !== binding.preparation ||
+          selectedActionOrigin(assigned.frame) !== preparer || assigned.argument !== binding.argument ||
+          actions[1].args.length) return false;
+    } else if (assigned.preparation || selectedActionOrigin(assigned.frame) !== consumer ||
         assigned.argument !== measured.actionBinding!.argument || actions[1].args.indexOf(assigned.argument) < 0 ||
         sem.head.dose?.unit !== measured.unit || sem.head.dose?.value !== measured.value) return false;
   } else if (!assigned.administration || selectedActionOrigin(assigned.frame) !== preparer ||
@@ -2462,7 +2468,16 @@ function preparedIngestion(context: HpsgClauseContext, starts: Inventory,
       actions[0].args.some(a => a.role === AdviceArgumentRole.Object &&
         a.span?.end === context.tokens[s.span.end - 1].sourceEnd && !!registeredMedicationMaterialReference(a));
   });
-  const reference = overt ?? head;
+  // An implicit sequence can select the closed Instruction of the same
+  // consuming Action. Its Amount stays entirely on the preparation.
+  const instruction = !overt && !priorCadence && !consumer.args.length && head.span.end === end &&
+    consumer.predicate.semanticClass === "ingest" && edge.synsem.cont.instructionRelationMarkers?.[0]?.implicit &&
+    selectedDirectiveClosure(transfer.preparation).closed
+    ? sole(starts[head.span.start], s => s.type === "instruction-sign" && s.span.end === head.span.end &&
+      s.synsem.valence.instructionActions?.length === 1 &&
+      selectedActionOrigin(s.synsem.valence.instructionActions[0]) === consumer && selectedDirectiveClosure(s).closed)
+    : undefined;
+  const reference = instruction ?? overt ?? head;
   const object = overt?.synsem.valence.instructionActions![0].args.find(a => a.role === AdviceArgumentRole.Object);
   const body = reference.span.end;
   if (overt && (!object?.span || object.span.end !== context.tokens[body - 1].sourceEnd)) return;
@@ -2482,7 +2497,7 @@ function preparedIngestion(context: HpsgClauseContext, starts: Inventory,
     ? selectedPreparedCalendarTime(context, starts, consumer, body, end, adjacent) : undefined;
   const calendar = ownedCalendar?.phrase, selected = ownedCalendar?.selected;
   const bareTimedRecipient = !!priorCadence && !object && !consumer.args.length && consumer.predicate.semanticClass === "ingest";
-  if (!first && !calendar && !bareTimedRecipient &&
+  if (!instruction && !first && !calendar && !bareTimedRecipient &&
       (!object || !directIngestionObject(reference.type, reference.tokens[reference.tokens.length - 1].sourceEnd,
         reference.synsem.head.schedule, consumer))) return;
   const operands = first && preparedEventOperands(context, starts, first, end);
@@ -2537,7 +2552,8 @@ function preparedIngestion(context: HpsgClauseContext, starts: Inventory,
     if (!sign || sign.span.end > end || sign !== priorCadence && sign.warnings?.length ||
         sign.synsem.nonlocal?.scopeRequirements?.length) return;
     const { head: h, valence: v } = sign.synsem;
-    if (v.instructionCondition || v.prn || v.instructionWithholding?.length ||
+    if (v.instructionCondition || v.prn || v.instructionWithholding?.length &&
+        (sign !== head || !dormantMethodWithholding(v.instructionWithholding, v.instructionActions![0])) ||
         h.dose?.actionBinding && h.dose.actionBinding.argument !== binding.argument &&
           h.dose.actionBinding.frame !== binding.frame) return;
     for (const action of v.instructionActions ?? []) {
@@ -2550,18 +2566,24 @@ function preparedIngestion(context: HpsgClauseContext, starts: Inventory,
   if (calendar) times.unshift(calendar);
   if (followingCalendar) times.unshift(followingCalendar);
   const receipt: PreparedProcedureReceipt = { start, end, edge, preparer, consumer, binding, times,
-    route: reference.synsem.head.route };
-  const source = signedPreparation(context, starts, transfer, adjacent);
+    route: reference.synsem.head.route, instructionOnly: !!instruction };
+  const source = instruction ? transfer.preparation : signedPreparation(context, starts, transfer, adjacent);
   if (!source) return;
   const phrase = calendar ?? (operands && preparedEventPhrase(starts, operands));
   if (first && !phrase) return;
   // Without an explicit reference, the consuming Method can
   // discharge its own Duration. An overt Object binds first.
   const combineAdjacent = orderedRightOperands(adjacent, context, "ordinal").combine;
-  const marked = combineAdjacent(source, edge);
-  let use = marked && (phrase ? combineAdjacent(reference, phrase) : reference);
-  if (use && !overt && duration) use = combineAdjacent(use, duration);
-  let full = marked && use && combineAdjacent(marked, use);
+  let full: HpsgSign | undefined;
+  if (instruction) {
+    const marked = combineAdjacent(edge, instruction);
+    full = marked && combineAdjacent(source, marked);
+  } else {
+    const marked = combineAdjacent(source, edge);
+    let use = marked && (phrase ? combineAdjacent(reference, phrase) : reference);
+    if (use && !overt && duration) use = combineAdjacent(use, duration);
+    full = marked && use && combineAdjacent(marked, use);
+  }
   if (full && followingCalendar) full = combineAdjacent(full, followingCalendar);
   if (full && overt && duration) full = combineAdjacent(full, duration);
   const root = full && closing ? orderedRightOperands(utterance, context, "ordinal").combine(full, closing) : full;

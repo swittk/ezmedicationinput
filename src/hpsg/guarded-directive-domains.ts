@@ -5,7 +5,7 @@ import { explicitDoseLexicalEnd, explicitRouteEnd } from "./rules/core-rules";
 import { AUTHORED_QUALIFIED_MATERIAL_RULE } from "./instruction-occurrences";
 import { isSentenceBoundaryChar } from "../lexer/surface";
 import { coordinatedRightSiteTokens, selectedAnchoredSites, independentSite, timedSiteNominal } from "./rules/site-rules";
-import { localNegativeWithholding, withholdingSenseOwner } from "./withholding-source";
+import { localNegativeWithholding, dormantMethodWithholding } from "./withholding-source";
 import { unmeasuredProcedureRecipient, closedIndependentProcedure, closedOperand, selectedElapsedCareOwner } from "./operand-closure";
 import { getDoseQuantityUnit, normalizeBodySiteKey } from "../maps";
 import { resolveBodySiteAnatomyDefinition } from "../body-site-grammar";
@@ -1365,12 +1365,8 @@ export function preparedTransferConstraint(sign: HpsgSign): PreparedTransferCons
       onlyProcedureFields(head, ["method", "route"]) &&
       onlyProcedureFields(valence, ["instructionActions", "instructionDirectives", "instructionWithholding"]) &&
       action.span.start <= head.method.sourceRange.start && head.method.sourceRange.end <= action.span.end) {
-    // A Method's own detached negative hypothesis is dormant in this
-    // reading. Retain it on the original source for a real negating join;
-    // it is neither an asserted warning nor another Action's valence.
     const pending = valence.instructionWithholding;
-    if (pending && (pending.length !== 1 || !pending[0].requiresNegation ||
-        withholdingSenseOwner(pending[0].frame) !== action)) return;
+    if (pending && !dormantMethodWithholding(pending, action)) return;
     stage = "recipient";
   } else return;
   let owned = 0;

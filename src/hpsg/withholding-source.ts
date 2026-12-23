@@ -18,6 +18,12 @@ export function withholdingSenseOwner(sense: AdviceFrame): AdviceFrame | undefin
   return detachedWithholdingSenses.has(sense) ? selectedActionPredecessor(sense) : undefined;
 }
 
+/** A Method's detached negative hypothesis belongs to the same
+ * lexical Action and stays dormant until a negating join selects it. */
+export function dormantMethodWithholding(pending: readonly HpsgInstructionWithholdingDaughter[], action: AdviceFrame): boolean {
+  return pending.length === 1 && !!pending[0].requiresNegation && withholdingSenseOwner(pending[0].frame) === action;
+}
+
 /** The original selected withholding Time licenses closing its mixed
  * nominal as one restriction. Positive Date and Weekday programmes have
  * different consumers of the open connective at their scope boundary. */
