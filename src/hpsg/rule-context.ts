@@ -187,6 +187,8 @@ export interface HpsgClauseContext extends HpsgChartContext {
     continuedRateHeads?: Set<number>;
     /** Original localized heading names a following choice; it is not part of that choice body. */
     initialChoiceHeader?: HpsgSign;
+    /** Original finite Action coordination, independently of the list-packing cut. */
+    positiveProcedureProgram?: HpsgSign;
     /** Exact predicate and target bounds witnessed by the selected fronted-directive partition. */
     frontedDirectiveAt?: readonly ({ readonly start: number; readonly predicateBodyEnd: number;
       readonly body: number; readonly end: number } | undefined)[];

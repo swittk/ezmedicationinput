@@ -15,7 +15,7 @@ import { hasOpenInstructionRelation } from "./instruction-relations";
 import type { HpsgSign, HpsgSynsem, HpsgInstructionRelationMarker } from "./signature";
 import { nativeSourceMeaning } from "./source-history";
 import { exactSourceTokenIndex } from "./source-ranges";
-import { measuredIndication, pendingConditionalTarget, selectedDirectiveClosure, unmeasuredCleansingCadenceOwner, selectsProcedureSiteArgument, type NativeUnificationSource } from "./unification";
+import { measuredIndication, pendingConditionalTarget, selectedDirectiveClosure, unmeasuredCleansingCadenceOwner, procedureOwnsMethodRoute, selectsProcedureSiteArgument, type NativeUnificationSource } from "./unification";
 
 /** Observe the actual complete Object and Time on the original Action. */
 function closedTimedObject(sign: HpsgSign): AdviceFrame | undefined {
@@ -550,6 +550,11 @@ export function closedIndependentProcedure(sign: HpsgSign, independent?: HpsgCla
         valence.prn || valence.instructionCondition || valence.instructionConditionAntecedents?.length && !scoped ||
         valence.instructionReferences?.length || sign.synsem.nonlocal?.scopeRequirements?.length ||
         !directives || directives.length !== frames.length || !closedOperand(sign) || !selectedDirectiveClosure(sign).closed) return false;
+    // The registered positive coordination can join bare/located care as
+    // well as Material-bearing care. Retain its own selected Method (not a
+    // separate administration) and the exact arguments on each daughter.
+    const localCoordination = !scoped && (!head.method && !head.route ||
+      procedureOwnsMethodRoute(head, frames, valence.site));
     const positions = new Map<AdviceFrame, number>(), withMaterial = new Set<AdviceFrame>();
     const activityOwners = new Set<AdviceFrame>();
     for (const event of cont.eventSelections ?? []) {
@@ -569,7 +574,12 @@ export function closedIndependentProcedure(sign: HpsgSign, independent?: HpsgCla
       // separate Event sign. A timed Event may refer to this same guard.
       const warning = localEvents && directAvoidanceNominal(frame);
       const timed = activityOwners.has(frame);
-      let ownsLocal = !!warning || timed || withMaterial.has(frame);
+      const lexical = localCoordination && def && !selectedActionDoseArgument(frame) &&
+        (frame.args.length || procedureWithoutSelectedDose(frame, def)) &&
+        !directive.dependent && frame.args.every(arg => selectedActionOrigin(frame).args.indexOf(arg) >= 0 &&
+          (arg.role === AdviceArgumentRole.Manner || arg.role === AdviceArgumentRole.Site) &&
+          !arg.quantity && !arg.medicationReferenceI18n && !arg.administrationSiteReference);
+      let ownsLocal = !!warning || timed || !!lexical || withMaterial.has(frame);
       if (scoped) for (const argument of frame.args) {
         if (!argument.span || argument.span.start < frame.span.start || argument.span.end > frame.span.end ||
             argument.medicationReferenceI18n || argument.administrationSiteReference) return false;
@@ -580,7 +590,7 @@ export function closedIndependentProcedure(sign: HpsgSign, independent?: HpsgCla
       // Some procedural verbs also name an administration method. The
       // registered head may do both; this scoped reading selected only the
       // original instruction directives, with no Dose or administration Method.
-      if (!ownsLocal || !def?.procedural || def.primaryAdministrationHead && (!(scoped || timed) || head.method?.headClass === "administration") ||
+      if (!ownsLocal || !def?.procedural || def.primaryAdministrationHead && !lexical && (!(scoped || timed) || head.method?.headClass === "administration") ||
           directive.frame !== frame || directive.activityForm === "nonfinite" || !warning && frame.force !== AdviceForce.Sequence ||
           frame.polarity || frame.modality || k && frames[k - 1].span.end > frame.span.start) return false;
       positions.set(frame, k);

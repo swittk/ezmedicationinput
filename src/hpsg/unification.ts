@@ -3046,6 +3046,10 @@ export function procedureOwnsMethodRoute(
   for (const frame of frames) {
     if (frame.predicate.semanticClass === "administration" ||
         frame.span.start !== method.sourceRange.start || !selectedActionOwnsMethod(frame, method)) continue;
+    // The registered procedure may declare a distinct Method code from
+    // its Action concept. The actual same-source Method is still its own.
+    const licensed = selectedLexicalActionDefinition(frame)?.administrationMethod;
+    if (licensed && sameCoding(licensed, method.coding)) return true;
     for (const code of frame.predicate.codings ?? []) if (sameCoding(code, method.coding)) return true;
   }
   return false;

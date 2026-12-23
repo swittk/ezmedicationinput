@@ -1455,6 +1455,18 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   let routePart = !retainedRoute && shouldSuppressRoutePhrase(clause, grammar, baseVerb)
     ? undefined
     : buildRoutePhrase(clause, grammar, Boolean(sitePart), retainedRoute);
+  // A bare care verb already supplies its own default route. Adding the
+  // display adverb inside an authored coordination can create a new Object
+  // on a cold parse. A separately stated Route or measured Method is not
+  // implicit and keeps its wording.
+  const graph = clause.instructionGraph, endpoint = graph?.primaryOwnership?.administrationActionIndex;
+  const bareCare = endpoint !== undefined && graph?.actions[endpoint];
+  if (routePart && !retainedRoute && !clause.dose && !graph?.primaryOwnership?.dose &&
+      bareCare && !bareCare.args.length && methodDefinition?.procedural &&
+      methodDefinition.verbRouteHint === clause.route?.code && actionMatchesCanonicalMethod(bareCare, clause) &&
+      !clause.evidence?.some(item => item.lexicalCategory === "route") &&
+      graph?.connectorSpans?.some(link => link.actionEndpoints?.leftActionIndex === endpoint ||
+        link.actionEndpoints?.rightActionIndex === endpoint)) routePart = undefined;
   if (bareWindow) routePart = undefined;
   else if (roundTrip && clause.route?.code && !retainedRoute) {
     routePart = explicitRoundTripRoutePhrase(clause.route.code) ?? routePart;

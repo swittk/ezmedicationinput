@@ -2247,7 +2247,15 @@ function realizeAction(
   };
   const product = clause?.method && defaultArguments?.objectArg &&
     translatedProductMethod(frame, defaultArguments.objectArg, clause.method, locale);
-  const label = product ?? actionLabel(frame, locale, definition, roundtripSafe);
+  // The selected predicate is a real endpoint, not a generic standalone
+  // display caption. Use its registered unambiguous verb when generating
+  // this conjunct in another language; keep custom translations untouched.
+  const linkedPredicate = !!frame.authoredOccurrenceId && !!definition?.roundtripI18n && !!selectedGraph?.connectorSpans?.some(link => {
+    const ends = link.actionEndpoints;
+    return ends && (selectedGraph.actions[ends.leftActionIndex]?.authoredOccurrenceId === frame.authoredOccurrenceId ||
+      selectedGraph.actions[ends.rightActionIndex]?.authoredOccurrenceId === frame.authoredOccurrenceId);
+  });
+  const label = product ?? actionLabel(frame, locale, definition, roundtripSafe || linkedPredicate);
   let amount = first(AdviceArgumentRole.Amount);
   const amountArgument = firstArguments[AdviceArgumentRole.Amount];
   // A dose-defining procedure can use the measured companion as its dose.

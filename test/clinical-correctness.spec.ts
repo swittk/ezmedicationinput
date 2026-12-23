@@ -2939,25 +2939,41 @@ describe("disjunctive administration methods are alternatives, not overwritten c
     expect(parsed.meta.canonical.clauses.map(c => c.rawText).join(" ")).toContain("not both");
   });
   it("does not manufacture two dosed administrations from a nondose procedure choice", () => {
-    const source = "Rinse mouth or wash hands";
-    const parsed = parseSig(source);
-    expect(parsed.items.every(item =>
-      !item.fhir.doseAndRate?.[0]?.doseQuantity?.value
-    )).toBe(true);
-    expect(parsed.meta.canonical.clauses[0]?.rawText).toBe(source);
-    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.items.map(item => item.fhir))),
-      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
-      const saved = JSON.stringify(input), course = importCanonicalCourse(input);
-      const connectors = course.stages.flatMap(stage => stage.administrations)
-        .flatMap(member => member.syntax?.instructionGraph?.connectorSpans ?? []);
-      expect(connectors).toContainEqual(expect.objectContaining({ text: "or", coordination: "disjunction" }));
-      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
-        .toBe("Rinse mouth or wash the hands.");
-      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toMatch(/^บ้วนปาก\s*หรือ\s*ล้างบริเวณมือ\.$/u);
-      expect(course.stages.flatMap(stage => stage.administrations)
-        .map(member => member.syntax?.instructionGraph?.sourceText)).toEqual([source]);
-      expect(JSON.stringify(input)).toBe(saved);
+    for (const [word, coordination] of [["or", "disjunction"], ["and", "conjunction"]] as const) {
+      for (const [leftText, leftLemma, rightText, rightLemma, role, code] of [
+        ["Rinse mouth", "rinse_mouth", "wash hands", "wash", "site", "85562004"],
+        ["Shampoo", "shampoo", "rinse thoroughly", "rinse", "manner", "769407000"],
+        ["Wash", "wash", "rinse thoroughly", "rinse", "manner", "769407000"]
+      ] as const) {
+        const parsed = parseSig(leftText + " " + word + " " + rightText + ".");
+        const samples = [parsed, ...(["en", "th"] as const).map(locale => parseSig(
+          formatSig(parsed.meta.canonical.course!, "long", { locale, realizationMode: "normalized" }), { locale }))];
+        for (const sample of samples) {
+          expect(sample.meta.leftoverText).toBeFalsy();
+          for (const src of [sample.meta.canonical.course!, sample.fhir, sample.fhirNext, toFhirR5Dosages(sample.fhirNext)]) {
+            const input = structuredClone(src), saved = JSON.stringify(input);
+            const rows = importCanonicalCourse(input).stages.flatMap(s => s.administrations);
+            expect(rows.some(row => row.amounts?.length)).toBe(false);
+            expect(calculateTotalUnits({ dosage: input, durationValue: 2, durationUnit: FhirPeriodUnit.Day,
+              orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC" }).totalUnits).toBe(0);
+            // The authored connective must connect these two care Actions,
+            // not two medication choices or words from an unrelated clause.
+            const owned = rows.some(row => {
+              const graph = row.syntax?.instructionGraph;
+              return graph?.connectorSpans?.some(link => {
+                const endpoints = link.actionEndpoints;
+                if (link.coordination !== coordination || !endpoints) return false;
+                const left = graph.actions[endpoints.leftActionIndex], right = graph.actions[endpoints.rightActionIndex];
+                return left?.predicate.lemma === leftLemma && !left.polarity && !left.args.length &&
+                  right?.predicate.lemma === rightLemma && !right.polarity &&
+                  right.args.some(arg => arg.role === role && arg.coding?.code === code);
+              });
+            });
+            expect(owned).toBe(true);
+            expect(JSON.stringify(input)).toBe(saved);
+          }
+        }
+      }
     }
   });
 });

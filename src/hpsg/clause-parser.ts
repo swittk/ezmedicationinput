@@ -73,7 +73,7 @@ import { hardConditionDelimiter } from "./condition-source";
 import { crossesPendingCalendar, hasDirectiveGovernor, hasOpenInstructionDirective, hasWithoutComplement } from "./action-directives";
 import { adviceNominalLexicalRule, isInstructionSeparator } from "./rules/advice-nominal-rules";
 import { hasOpenInstructionRelation, measuredSequenceRelation } from "./instruction-relations";
-import { sameStandingApplicationSchedule, declaredApplicationSite, selectedUndosedContainer, selectedLexicalActionDefinition, selectedActionDoseArgument, selectedPreparationArgument } from "./action-binding";
+import { sameStandingApplicationSchedule, declaredApplicationSite, selectedUndosedContainer, procedureWithoutSelectedDose, selectedLexicalActionDefinition, selectedActionDoseArgument, selectedPreparationArgument } from "./action-binding";
 import { DURATION_LEAD_TOKENS, previousTimeConcept } from "./lexical-classes";
 import { conjunctiveSupportArguments, unmeasuredDirectCareSite, selectedBareMethodTime, matchesBareMethodTime, selectedRecommendationEvent, selectedUnboundMealTime, selectedSiteOwnerView, opaqueWorkflowArgument, selectsCompleteSite, selectedRelativeClockChoice, typedMeasuredSiteArgument, measuredSiteManner, selectedMeasuredAmountNominal, selectedMaterialEvent, directUnownedEventDaughter, directUnownedEventSelection, measuredWithAccompanimentDose, selectedVerbalAdviceReference, preposedActivityRelation, selectedMeasuredActivityMaterial, selectedApplicationCompanionEvent, selectedCadencedApplication } from "./action-binding";
 import { clockAlternativeSelection, ownsClockAlternative, directAvoidanceNominal, selectedBoundedAvoidanceNominal, mealCounselAction, sameMedicationMeal, independentApplicationChoice, selectedActionLocalDuration, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, sourceHasActionOrigin, sourceEventRangeMatches, sourceEventEndsAt, selectedPreparationVehicle, registerPairedMeasuredNominal, isSelectedPairedMeasuredNominal, selectedRepeatedApplicationActivity, selectedActionOwnsMethod, unannotatedCoordinatedArgument, ownsProcedureSite as boundProcedureSiteArgument } from "./action-binding";
@@ -95,7 +95,7 @@ import { explicitScalarTreatmentCourse, selectClauseDurationValence, elapsedComp
 import { eventTimingExpressionAt } from "../event-timing-expression";
 import { HpsgGrammar, lexicalSign, HpsgLexicalRule, HpsgNativePhraseRule, HpsgDaughterJoin, HpsgDaughterRelation, HpsgSign, HpsgSynsem, HpsgInstructionManner, HpsgTemporalValence, ProhibitionSlot } from "./signature";
 import { combineSignFeatureStructures, signFeatureStructure, synsemFeatureStructure } from "./feature-structure";
-import { governedCalendarArguments, deferredMeasuredWindow, nominalRepeatTarget, measuredIndication, measuredPendingWindow, sameScalarTargetDose, selectsHoldCalendar, independentActionPayload, retainsPreposedAdministrationClock, independentElapsedAction, durationProcedure, procedureRecurrence, selectsProcedureSiteArgument, independentNominalDirective, independentProcedureNominal, nativeMarkerSource, leadingIndependentActionSource, unificationDaughterPorts, qualifiesDaypartEvent, procedureOwnsScopedHead, selectedAdviceCadenceSource, combineSigns, selectedGovernedMaterialPair, detachedProcedureActivity, incompatibleProcedureSites, generalConstructionDaughter, selectedDirectiveClosure, selectedBareWithholdingTime, selectedSignedNominalCalendar, selectedNegativeNecessityCalendar, fixedCoordinationSource, measuredIndicationRelation, selectedCourseEndResult, selectedConditionPredicateSign, selectedWithholdingOccurrence } from "./unification";
+import { governedCalendarArguments, deferredMeasuredWindow, nominalRepeatTarget, measuredIndication, measuredPendingWindow, sameScalarTargetDose, selectsHoldCalendar, independentActionPayload, retainsPreposedAdministrationClock, independentElapsedAction, durationProcedure, procedureRecurrence, selectsProcedureSiteArgument, independentNominalDirective, independentProcedureNominal, nativeMarkerSource, leadingIndependentActionSource, unificationDaughterPorts, qualifiesDaypartEvent, procedureOwnsMethodRoute, procedureOwnsScopedHead, selectedAdviceCadenceSource, combineSigns, selectedGovernedMaterialPair, detachedProcedureActivity, incompatibleProcedureSites, generalConstructionDaughter, selectedDirectiveClosure, selectedBareWithholdingTime, selectedSignedNominalCalendar, selectedNegativeNecessityCalendar, fixedCoordinationSource, measuredIndicationRelation, selectedCourseEndResult, selectedConditionPredicateSign, selectedWithholdingOccurrence } from "./unification";
 import { selectHpsgConstruction, constructionDaughterJoin, generalEventOperandClosed, otherwiseConditionMarkerAt } from "./constructions";
 import {
   compactIntervalRule,
@@ -38555,7 +38555,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       // partially attached Method/Event for every such sentence.
       const recommended = !partial && measuredRecommendationMember(context, starts, 0, context.limit);
       if (recommended) return recommended;
-      const care = !partial && closedCoordinations.get(context)?.positiveRoot;
+      const care = !partial && context.clinicalCache.positiveProcedureProgram;
       if (care) return care;
       const eventProduct = !partial && (groundedDirectionalEventChoices(context, starts) ??
         groundedPostposedQualifiedEvents(context, starts));
@@ -39071,14 +39071,18 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       coordinatedObjectCoverage(context, starts, coverage);
     const signedOpaqueHeads: SignedOpaqueSource[] = [];
     const coordination = actionCoordinationDomain(context, starts, signedOpaqueHeads);
-    const region = coordination ? undefined : independentlyObservedActionRegion(context, starts);
+    const region = coordination?.cut ? undefined : independentlyObservedActionRegion(context, starts);
     if (coordination && !coordination.membership.continuationOnly) {
       // Complete the original typed local product before its certified
       // interval cuts replace equivalent partial chart associations.
-      const positiveRoot = positiveClosedActionProduct(context, starts, coordination.membership);
-      closedCoordinations.set(context, { ...coordination, positiveRoot });
-    } else if (region && !region.continuationOnly) closedProcedureRegions.set(context, region);
-    const proof = coordination?.membership ?? region;
+      const positiveRoot = positiveClosedActionProduct(context, starts, coordination.membership, !coordination.cut);
+      context.clinicalCache.positiveProcedureProgram = positiveRoot;
+      // Two original procedures license the same Action conjunction or OR.
+      // A two-member nomination is not a many-member packing certificate.
+      if (coordination.cut) closedCoordinations.set(context, { ...coordination.cut, membership: coordination.membership });
+    }
+    if (region && !region.continuationOnly) closedProcedureRegions.set(context, region);
+    const proof = coordination?.cut ? coordination.membership : region;
     // A registered complete local Action/list determines where its polarity
     // actually ends. Publish it before an overlapping lexical nomination
     // whose later sibling has not yet selected its own finite directive.
@@ -43346,6 +43350,16 @@ interface ClosedActionMembership {
   sharedPair?: true;
   separators: NonNullable<HpsgSynsem["cont"]["coordinationMarker"]>[];
 }
+/** A finite, dose-free procedural verb can be its entire operand. Its
+ * original lexical directive (not its zero arguments) proves closure. */
+function selectedBareProcedureVerb(frame: AdviceFrame): boolean {
+  if (frame.polarity || frame.modality || frame.force !== AdviceForce.Sequence || frame.args.length) return false;
+  const origin = selectedActionOrigin(frame), head = intrinsicActionDirective(origin);
+  const definition = selectedLexicalActionDefinition(origin);
+  return !!(head && !head.dependent && !head.explicit && !head.complementRelation &&
+    head.head.start === frame.span.start && head.head.end === frame.span.end &&
+    definition?.procedural && procedureWithoutSelectedDose(origin, definition));
+}
 function closedActionCoordinationMembership(context: HpsgClauseContext, starts: LexicalBoundaries,
   graph: { cuts: Int32Array; prefix: Uint8Array; suffix: Uint8Array }, origin = 0, signedList = false, limit = context.limit): ClosedActionMembership | undefined {
   const { tokens } = context;
@@ -43465,6 +43479,7 @@ function closedActionCoordinationMembership(context: HpsgClauseContext, starts: 
           head.complementRelation || head.frame !== frame || frame.modality && !(signedList && first && head.explicit && frame.polarity === AdvicePolarity.Negate) ||
           frame.span.start !== tokens[start].sourceStart || (!tail && endOfMember !== frame.span.end) ||
           !frame.args.some(arg => !!arg.span && arg.span.end === frame.span.end) &&
+            (signedList || !selectedBareProcedureVerb(frame)) &&
             !(signedList && frame.args.every(arg => arg.span && arg.span.end <= head.head.start &&
                 selectedImmediateArguments.some(alias => sameImmediateArgument(arg, alias))) &&
               head.head.end === frame.span.end &&
@@ -43561,7 +43576,7 @@ function closedActionCoordinationMembership(context: HpsgClauseContext, starts: 
       memberStart = separator.span.end;
     }
   }
-  if (members.length < (signedList ? 1 : 2) || members.length !== graph.cuts[limit] || signedList && !polarity) return;
+  if (!members.length || members.length !== graph.cuts[limit] || signedList && !polarity) return;
   // A complete two-Action warning can share the original signed
   // continuation without sealing any competing lexical reading.
   function complete(last: AdviceFrame, end: number): ClosedActionMembership | undefined {
@@ -43572,7 +43587,7 @@ function closedActionCoordinationMembership(context: HpsgClauseContext, starts: 
           !requiresSharedNegativeCoordination(governor.synsem, peer.synsem,
             marker.sourceRange, uniform, members[0].span, last.span)) return;
       continuationOnly = sharedPair = true;
-    } else if (signedList && !uniform && !opaqueEnd || members.length < 2 && !opaqueEnd ||
+    } else if (signedList && !uniform && !opaqueEnd || members.length < 2 && !opaqueEnd && (!uniform || scope || polarity) ||
         members[0].modality && !signedList) return;
     if (members[0].modality) continuationOnly = true;
     if (!localDurationAliases(last, end) || !localImmediateAliases(last) ||
@@ -43797,8 +43812,9 @@ function publishClosedOpaqueContinuations(context: HpsgClauseContext, starts: Le
 
 const closedProcedureRegions = new WeakMap<HpsgClauseContext, ClosedActionMembership>();
 
-/** A list has at least three grammatical operands. An already owned
- * opaque terminator fills one operand without becoming an Action. */
+/** One real coordinator can connect a pair. Only a list of three or more
+ * positive operands also licenses the general association cut. An already
+ * owned opaque terminator fills one operand without becoming an Action. */
 function actionCoordinationDomain(context: HpsgClauseContext, starts: LexicalBoundaries, signedOpaqueHeads?: SignedOpaqueSource[]) {
   let links = 0, actions = 0, opaqueActionEnd = false;
   let opaque: Map<HpsgSign, number> | undefined;
@@ -43833,7 +43849,7 @@ function actionCoordinationDomain(context: HpsgClauseContext, starts: LexicalBou
     if (marker) links++;
     if (head) actions++;
   }
-  if (links < (signedList ? 1 : 2) && !opaqueActionEnd || actions < (opaqueActionEnd ? 2 : 3)) return;
+  if (signedList ? !links && !opaqueActionEnd || actions < (opaqueActionEnd ? 2 : 3) : !links || actions < 2) return;
 
   function resolve(shadowed?: ReadonlyMap<HpsgSign, number>) {
     const graph = lexicalCoordinationCuts(starts, context.limit, shadowed, 0, signedList);
@@ -43843,8 +43859,8 @@ function actionCoordinationDomain(context: HpsgClauseContext, starts: LexicalBou
       if (!coversWorkflowText(context, membership, shadowed, graph.prefix)) return;
       membership.shadowed = shadowed;
     }
-    const targets = conditionalCutTargets(context, starts, graph.prefix, graph.suffix);
-    return { cuts: graph.cuts, targets, membership };
+    const cut = !signedList && links === 1 ? undefined : { cuts: graph.cuts, targets: conditionalCutTargets(context, starts, graph.prefix, graph.suffix) };
+    return { membership, cut };
   }
   // An indivisible head can leave more than one rank-bearing scope.
   // Prefer the ordinary complete lexical proof whenever it is available.
@@ -43919,12 +43935,13 @@ function conditionalCutTargets(context: HpsgClauseContext, starts: LexicalBounda
   return targets;
 }
 
-const closedCoordinations = new WeakMap<HpsgClauseContext,
-  NonNullable<ReturnType<typeof actionCoordinationDomain>> & { positiveRoot?: HpsgSign }>();
+const closedCoordinations = new WeakMap<HpsgClauseContext, { membership: ClosedActionMembership; cuts: Int32Array; targets: Int32Array }>();
 
 /** Reuse the original closed Action membership and its actual Boolean
- * markers. No Method or medication timing may survive this construction. */
-function positiveClosedActionProduct(context: HpsgClauseContext, starts: LexicalBoundaries, proof: ClosedActionMembership) {
+ * markers. Only an actually selected local procedural Method may survive;
+ * medication amount or timing cannot be inherited. */
+function positiveClosedActionProduct(context: HpsgClauseContext, starts: LexicalBoundaries, proof: ClosedActionMembership,
+  preserveLocalMethod: boolean) {
   if (proof.polarity || proof.scope || proof.opaqueEnd || proof.directiveBody ||
       proof.continuationOnly || proof.entry !== 0) return;
   const terminal = sole(starts[context.limit - 1], terminalDelimiter);
@@ -43947,12 +43964,20 @@ function positiveClosedActionProduct(context: HpsgClauseContext, starts: Lexical
       const { head, valence, cont } = sign.synsem, frame = valence.instructionActions?.[0];
       return sign.span.start === from && sign.span.end === stop &&
         sign.consumedTokenIndices.length === stop - from && !sign.warnings?.length &&
-        !head.dose && !head.schedule && !head.method && !head.route && !valence.prn &&
+        !head.dose && !head.schedule && !valence.prn &&
+        (!head.method && !head.route || preserveLocalMethod && !!frame &&
+          (valence.site ? selectsProcedureSiteArgument(frame, valence.site) : selectedBareProcedureVerb(frame)) &&
+          procedureOwnsMethodRoute(head, [frame], valence.site)) &&
         !cont.clinicalAdjunct && !cont.utterance && valence.instructionActions?.length === 1 && !!frame &&
         selectedActionOrigin(frame) === selectedActionOrigin(action) &&
         equalStructuredValues(frame.args, action.args) && selectedDirectiveClosure(sign).closed;
     };
-    const operand = sole(starts[from], sign => sign.type === "instruction-sign" && owns(sign)) ??
+    // A direct anatomical Method can be an already closed procedural
+    // daughter. Dropping that actual selected Method can make an undosed
+    // care program falsely demand a medication quantity.
+    const method = preserveLocalMethod && (sole(starts[from], sign => sign.type === "method-sign" && owns(sign)) ??
+      closedLocalProcedurePrefix(context, starts, from, stop, false, "method-sign"));
+    const operand = method && owns(method) ? method : sole(starts[from], sign => sign.type === "instruction-sign" && owns(sign)) ??
       closedLocalProcedurePrefix(context, starts, from, stop);
     if (!operand || !owns(operand)) return;
     rows.push(operand);
@@ -43969,7 +43994,12 @@ function positiveClosedActionProduct(context: HpsgClauseContext, starts: Lexical
     registeredNativeDaughter(UTTERANCE_RULE, context, product, terminal);
   const value = product?.synsem, actions = value?.valence.instructionActions, edges = value?.valence.instructionCoordinations;
   if (!product || product.span.end !== context.limit || product.consumedTokenIndices.length !== context.limit ||
-      product.warnings?.length || !value || value.head.dose || value.head.schedule || value.head.method ||
+      product.warnings?.length || !value || value.head.dose || value.head.schedule ||
+      (value.head.method || value.head.route) && !rows.some(row => {
+        const { head, valence } = row.synsem;
+        return !!head.method && value.head.method === head.method && equalStructuredValues(value.head.route, head.route) &&
+          !!actions && procedureOwnsMethodRoute(value.head, actions, valence.site);
+      }) ||
       value.valence.prn || !selectedDirectiveClosure(product).closed || actions?.length !== proof.members.length ||
       edges?.length !== proof.separators.length) return;
   if (!ownsActionMembership(actions, edges, proof) ||
@@ -43995,16 +44025,10 @@ function closedActionProgramHead(value: HpsgSynsem, proof: ClosedActionMembershi
       valence.instructionReferences?.length || valence.prn || cont.utterance ||
       cont.scopedAdministrations?.length || cont.guard || cont.clinicalAdjunct || nonlocal?.scopeRequirements?.length)
     return value;
-  for (let i = 0; i < actions.length; i++) {
-    const action = actions[i], witness = proof.members[i];
-    if (!witness || selectedActionOrigin(action) !== selectedActionOrigin(witness) ||
-        action.span.start !== witness.span.start || action.span.end !== witness.span.end) return value;
-    if (!i) continue;
-    const edge = edges[i - 1], authored = proof.separators[i - 1];
-    if (!!edge.implicit !== !!authored.implicit || authored.coordination !== edge.coordination ||
-        authored.sourceRange!.start !== edge.sourceRange.start || authored.sourceRange!.end !== edge.sourceRange.end)
-      return value;
-  }
+  // A completed prefix can normalize only its *actual* constituent
+  // endpoints. Use the original same-source membership also used by exact
+  // final publication; the exterior Method/Route check remains separate.
+  if (actions.length > proof.members.length || !ownsActionMembership(actions, edges, proof)) return value;
   let observed = value;
   const holds = valence.instructionWithholding, directives = valence.instructionDirectives;
   if (!hasExterior && proof.polarity === AdvicePolarity.Negate && holds?.length && directives?.length === actions.length) {
@@ -44085,7 +44109,8 @@ function ownsActionMembership(actions: readonly AdviceFrame[],
         selectedActionOrigin(edge.right) !== selectedActionOrigin(right) ||
         left.polarity !== proof.polarity || right.polarity !== proof.polarity ||
         left.span.end > edge.sourceRange.start || edge.sourceRange.end > right.span.start ||
-        (!proof.polarity && (!left.args.length || !right.args.length))) return false;
+        (!proof.polarity && (!left.args.length && !selectedBareProcedureVerb(left) ||
+          !right.args.length && !selectedBareProcedureVerb(right)))) return false;
   }
   if (tail) {
     const owner = actions[actions.length - 1];
