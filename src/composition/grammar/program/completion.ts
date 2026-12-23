@@ -1,15 +1,20 @@
-import {boundedPort,deriveBinary,deriveUnary,lexicalFact} from "../../bounded";
+import {boundedPort,deriveBinary,deriveUnary,lexicalFact,oneOf,slot,lexicalVocabulary} from "../../bounded";
 import type {CompositionProgram,CompositionMember} from "../../domain";
 import type {GrammarFamily} from "../../family";
-import type {Port} from "../../kernel";
-import {isTerminalDelimiter} from "./terminal";
+import {is,type Port} from "../../kernel";
+import type {Token} from "../../../parser-state";
+import {appendGroup} from "./sequence";
+import {isTerminalDelimiter,terminalDelimiters} from "./terminal";
 
 type Sealed = Record<never,never>;
 // No hidden clinical owner or list is readable from a completed phrase.
 // Families with a complete local course may return that same deferred term.
 export const completeCourse = boundedPort<Sealed,CompositionProgram>("program.complete-course",{});
 export const completedUtterance = boundedPort<Sealed,CompositionProgram>("program.utterance",{});
-const stop = boundedPort<Sealed,string>("program.stop",{}, {lexical:"unit"});
+const punctuation=lexicalVocabulary<Token,string>([...terminalDelimiters,";"],s=>[s],tok=>tok.original);
+const stop = boundedPort<{terminal:boolean},Token>("program.stop",{terminal:oneOf(true,false)}, {lexical:punctuation});
+const body = boundedPort<Sealed,CompositionProgram>("program.body",{});
+const pending = boundedPort<Sealed,{previous:CompositionProgram;marker:Token}>("program.boundary",{});
 
 /** A typed output bridge for any registered family that has already selected
  * a complete clinical member. It may not examine its deferred semantics. */
@@ -24,12 +29,22 @@ export const completionGrammar:GrammarFamily={
     const facts=[];
     for(let i=0;i<ctx.limit;i++){
       const token=ctx.tokens[i];
-      if(isTerminalDelimiter(token.original))facts.push(lexicalFact(stop,i,i+1,{},token,token.original));
+      for(const match of punctuation.at(ctx.tokens,i))facts.push({
+        ...lexicalFact(stop,i,i+1,{terminal:isTerminalDelimiter(match.row)},token,token),vocabularyMatch:match
+      });
     }
     return facts;
   },
   phraseRules:[
-    deriveUnary({id:"program.complete",input:completeCourse,out:completedUtterance,assign:{},realize:(_f,p)=>p.value}),
-    deriveBinary({id:"program.final-punctuation",left:completeCourse,right:stop,out:completedUtterance,assign:{},realize:(_f,p)=>p.value})
+    // The root spine begins at input start. Its local daughters are available
+    // at every true position. Growing histories have no live slots.
+    deriveUnary({id:"program.start",input:completeCourse,out:body,atStart:true,assign:{},realize:(_f,p)=>p.value}),
+    deriveBinary({id:"program.boundary",left:body,right:stop,out:pending,assign:{},
+      realize:(_f,p,m)=>({previous:p.value,marker:m.value})}),
+    deriveBinary({id:"program.independent",left:pending,right:completeCourse,out:body,assign:{},
+      realize:(_f,p,g)=>{const {previous,marker}=p.value;return appendGroup(previous,g.value,{kind:"independent",implicit:true,
+        sourceRange:{start:marker.sourceStart,end:marker.sourceEnd}},[marker]);}}),
+    deriveUnary({id:"program.complete",input:body,out:completedUtterance,assign:{},realize:(_f,p)=>p.value}),
+    deriveBinary({id:"program.final-punctuation",left:body,right:stop,out:completedUtterance,rightRequires:[is(slot(stop,"terminal"),true)],assign:{},realize:(_f,p)=>p.value})
   ]
 };

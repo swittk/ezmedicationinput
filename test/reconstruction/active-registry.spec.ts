@@ -1,7 +1,7 @@
 import {readFileSync,readdirSync} from "node:fs";
 import {join} from "node:path";
 import {it,expect} from "vitest";
-import {parseSig} from "../../src/index";
+import {parseSig,importCanonicalCourse,toFhirR5Dosages} from "../../src/index";
 import {boundedPort,checkBoundedGrammar} from "../../src/composition/bounded";
 import {unary} from "../../src/composition/kernel";
 import {families,install} from "../../src/composition/registry";
@@ -28,4 +28,20 @@ it("exposes original measured quantities and does not discard an unsupported sig
   }
   for(const source of ["Do not take 2 tablets.","Mix 2 tablets."])
     expect(parseSig(source).fhir.some(d=>d.doseAndRate?.some(r=>r.doseQuantity?.value===2))).toBe(false);
+});
+
+it("independent hard boundaries select every original measured member and do not terminate a signed comma list",()=>{
+  const amounts=(source:string)=>{
+    const result=parseSig(source);
+    return [result.meta.canonical!.course,result.fhir,result.fhirNext,toFhirR5Dosages(result.fhirNext)].map(wire=>
+      importCanonicalCourse(wire).stages.flatMap(s=>s.administrations).flatMap(a=>a.amounts??[]).map(a=>a.quantity?.value)
+    );
+  };
+  for(const n of [2,4,8,16,32]){
+    const values=Array.from({length:n},(_,i)=>i+1);
+    const source=values.map(i=>"Take "+i+" tablets").join(n===2?". ":"; ")+".";
+    expect(amounts(source)).toEqual([values,values,values,values]);
+  }
+  for(const unsupported of ["Do not take 3 tablets, take 1 tablet.","Take 1 tablet; Mix 3 tablets."])
+    expect(amounts(unsupported)).toEqual([[],[],[],[]]);
 });
