@@ -134,4 +134,23 @@ describe("independent grammar module installation and actual original proofs",()
     const dual=compileGrammar({lexicalPorts:[bead,slot,seal],phraseRules:[exact,toSeal]});
     expect(dual.parse(1,[lexeme(seal,0,1,"licensed",{surface:"licensed"})]).best(seal)?.proof.kind).toBe("lexical");
   });
+  it("does not erase a derived owner that a later binder can distinguish, even if a module supplies a lossy key",()=>{
+    const source=port<{owner:object}>("opaque.source",()=>"identical");
+    const candidate=port<{owner:object}>("opaque.derived",()=>"identical");
+    const peer=port<object>("opaque.peer",()=>"identical");
+    const accepted=port<string>("opaque.result",s=>s);
+    const a={text:"same"},b={text:"same"};
+    const left=unary({id:"opaque.project",input:source,out:candidate,apply:row=>({owner:row.value.owner})});
+    const right=binary({id:"opaque.select",left:candidate,right:peer,out:accepted,
+      apply:(c,p)=>c.value.owner===p.value?"matched":undefined});
+    const g=compileGrammar({lexicalPorts:[source,peer],phraseRules:[left,right]});
+    const ea=lexeme(source,0,1,{owner:a},a,10),eb=lexeme(source,0,1,{owner:b},b,0);
+    for(const recipient of [a,b]){
+      const rows=g.parse(2,[ea,eb,lexeme(peer,1,2,recipient,recipient)]);
+      expect(rows.at(candidate,0,1)).toHaveLength(2);
+      const proof=rows.best(accepted)?.proof;
+      expect(proof?.kind==="binary" && proof.left.proof.kind==="unary" &&
+        proof.left.proof.input.proof.kind==="lexical" && proof.left.proof.input.proof.source).toBe(recipient);
+    }
+  });
 });
