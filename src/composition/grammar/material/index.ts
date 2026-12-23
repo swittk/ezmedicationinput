@@ -1,3 +1,6 @@
+import {adviceSubstanceNominals} from "../../../advice";
+import {getMedicationInstructionConcept} from "../../../instruction-concept-terminology";
+import {substanceOperand} from "./operand";
 import {unclassifiedWords} from "../nominal/source";
 import {knownProcedureObject,procedureObjectRules} from "../nominal/procedure-object";
 import {nominalDeterminer,determined} from "../nominal/determiner";
@@ -18,21 +21,28 @@ import type {GrammarFamily} from "../../family";
 type Kind="dietary"|"other";
 const kinds=oneOf("dietary","other"),shape={material:kinds};
 type OriginalKind=Kind|"object";
-const originalShape={material:oneOf("dietary","other","object")};
-type Row={surface:string;words:string[];definition:MedicationInstructionConceptDefinition;material:OriginalKind};
+const originalShape={warning:oneOf("implicit","explicit","none"),material:oneOf("dietary","other","object")};
+type WarningKind="implicit"|"explicit"|"none";
+type Row={warning:WarningKind;surface:string;words:string[];definition:MedicationInstructionConceptDefinition;material:OriginalKind};
 type Nominal=LocalNominal&{dietary:boolean};
 type Mark={source:Source;relation:AdviceRelation};
 const spelling=literalSpelling({text:["surface"],mode:"fold-whitespace",caseFold:true});
 const keys=tokenText<Token>("lower");
 function originalNoun(o?:ParseOptions){
- const rows:Row[]=[];
- for(const {surface,definition} of originalInstructionConceptForms(o)){
-  if((definition.role!==R.Substance&&definition.role!==R.Material&&definition.role!==R.Object&&definition.role!==R.Container)||definition.impliedArgument)continue;
-  const words=lexInput(surface).map(x=>x.lower);if(words.length)rows.push({surface,words,definition,material:definition.role===R.Object||definition.role===R.Container?"object":definition.dietaryMaterial?"dietary":"other"});
+ const rows:Row[]=[],seen=new Set<string>();
+ const senses=new Set(adviceSubstanceNominals.map(r=>r.conceptId));
+ function add(surface:string,definition:MedicationInstructionConceptDefinition){
+  if(seen.has(surface))return;seen.add(surface);
+  if((definition.role!==R.Substance&&definition.role!==R.Material&&definition.role!==R.Object&&definition.role!==R.Container)||definition.impliedArgument)return;
+  const words=lexInput(surface).map(x=>x.lower);if(words.length)rows.push({surface,words,definition,warning:definition.role!==R.Substance?"none":senses.has(definition.code)?"implicit":"explicit",material:definition.role===R.Object||definition.role===R.Container?"object":definition.dietaryMaterial?"dietary":"other"});
  }
+ for(const {surface,definition} of originalInstructionConceptForms(o))add(surface,definition);
+ // Short forms such as alc come from the original advice lexicon. A configured
+ // spelling (even one of a different role) is never overwritten by this alias.
+ for(const row of adviceSubstanceNominals){const d=getMedicationInstructionConcept(row.conceptId);if(d)add(row.surface,d);}
  const t=lexicalVocabulary<Row,Token>(rows,r=>r.words,keys);
- return boundedPort<{material:OriginalKind},Nominal>("material.original-substance",originalShape,
-  declaredLexical<typeof t,{material:OriginalKind},Source,Nominal>(t,{material:lexRead("row","material")},{realize:({match,source})=>({
+ return boundedPort<{material:OriginalKind;warning:WarningKind},Nominal>("material.original-substance",originalShape,
+  declaredLexical<typeof t,{material:OriginalKind;warning:WarningKind},Source,Nominal>(t,{warning:lexRead("row","warning"),material:lexRead("row","material")},{realize:({match,source})=>({
    source,argument:{...argumentFromConceptDefinition(match.row.definition,source.text),span:source.range},dietary:match.row.material==="dietary"
   })},{source:"occurrence",spelling,preference:lexRead("row","definition","code")}));
 }
@@ -53,6 +63,8 @@ export function materialGrammar(o?:ParseOptions):GrammarFamily{
  const base=originalNoun(o),noun=boundedPort<{material:Kind},Nominal>("material.noun-phrase",shape),assignment={...forwardSlots(),material:fromRight("material"),selectedMaterial:literal(true)};
  return {lexicalPorts:[base,governor,unclassifiedWords],phraseRules:[
   ...procedureObjectRules,
+  deriveUnary({id:"material.original-warning-substance",input:base,out:substanceOperand,requires:[isOneOf(slot(base,"warning"),"implicit","explicit")],
+   assign:{warning:fromLeft("warning")},selectedInputs:"left",realize:(_f,n)=>n.value}),
   deriveUnary({id:"nominal.select-original-object",input:base,out:knownProcedureObject,requires:[is(slot(base,"material"),"object")],assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
   deriveUnary({id:"material.bare-noun",input:base,out:noun,requires:[isOneOf(slot(base,"material"),"dietary","other")],assign:{material:fromLeft("material")},selectedInputs:"left",realize:(_f,n)=>n.value}),
   deriveBinary({id:"material.determined-noun",left:nominalDeterminer,right:base,out:noun,rightRequires:[isOneOf(slot(base,"material"),"dietary","other")],leftRequires:[is(slot(nominalDeterminer,"general"),true)],assign:{material:fromRight("material")},selectedInputs:"both",realize:(_f,d,n)=>determined(d.value,n.value)}),

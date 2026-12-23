@@ -2563,7 +2563,14 @@ function formatAdditionalInstructionThai(
   if (!authoredWording && !translation && isEmptyStomachInstruction(instruction)) return "ขณะท้องว่าง.";
   const selected = applicationAdviceWording(instruction, locale);
   const action = selected && "predicate" in selected ? realizeSelectedInstructionAction(selected, locale) : undefined;
-  let text = action ?? translation ?? (authoredWording ? instruction.text : undefined) ??
+  // A stock code can have several equivalent source predicates (e.g. Avoid
+  // versus Do not drink). If the displayed English is exactly the existing
+  // selected frame, localize that actual frame. Never replace independent or
+  // additional authored wording merely because the code happens to match.
+  const frame = authoredWording && !translation && instruction.frames?.length === 1 ? instruction.frames[0] : undefined;
+  const selectedFrameText = frame && instruction.text === realizeSelectedInstructionAction(frame, "en")
+    ? realizeSelectedInstructionAction(frame, locale) : undefined;
+  let text = action ?? translation ?? selectedFrameText ?? (authoredWording ? instruction.text : undefined) ??
     (instruction.frames?.length ? realizeAdviceFramesThai(instruction.frames, instruction.attachment) : undefined) ??
     (instruction.text ? THAI_ADMINISTRATION_WINDOW_TRANSLATIONS.get(instruction.text.toLowerCase().trim()) : undefined) ??
     instruction.text ?? instruction.coding?.display;

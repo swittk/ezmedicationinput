@@ -1,3 +1,5 @@
+import {substanceOperand} from "../material/operand";
+import {negativeNominal} from "./substance-ellipsis";
 import {procedureNoun} from "../nominal/procedure-object";
 import {discharge} from "../action/discharge";
 import type {LexicalHead,LocalNominal} from "../action/terms";
@@ -48,6 +50,9 @@ const signedAction=[
  deriveBinary({id:"directive-scope.original-avoidance-object",left:lexicalMeasuredHead,right:procedureNoun,out:signedMember,
   leftRequires:[is(slot(lexicalMeasuredHead,"procedureObject"),"avoidance")],assign:{},selectedInputs:"both",realize:(_f,h,n)=>{
    const a=originalObject(h.value,n.value);return warning(directiveReading(a,a.directive,a.frame.span.start));}}),
+ deriveBinary({id:"directive-scope.overt-avoidance-substance",left:lexicalMeasuredHead,right:substanceOperand,out:signedMember,
+  leftRequires:[is(slot(lexicalMeasuredHead,"procedureObject"),"avoidance")],assign:{},selectedInputs:"both",realize:(_f,h,n)=>{
+   const a=originalObject(h.value,n.value);return warning(directiveReading(a,a.directive,a.frame.span.start));}}),
  deriveUnary({id:"directive-scope.signable-action",input:actionSlots,out:signable,
   requires:[isOneOf(slot(actionSlots,"negative"),"finite","switchable"),isOneOf(slot(actionSlots,"basis"),"none","ordinary")],
   assign:{bareWitness:literal(false),bareMedication:literal(false),standingTimeEligible:fromLeft("standingTimeEligible"),selectedTime:fromLeft("selectedTime")},selectedInputs:"left",realize:(_f,a)=>a.value}),
@@ -72,7 +77,7 @@ const signedElapsed=[
 export function createDirectiveScopeGrammar(catalog?:ParseOptions):GrammarFamily{
   const {conditionLeadPort,consequentPort,findingPort,conditionRules}=catalog?registeredConditionVocabulary(catalog):stockConditionVocabulary;
   const alt=alternativeLead(catalog);
-  return {lexicalPorts:[conditionLeadPort,consequentPort,findingPort,negativeOperator,alt,...negativeSiteEllipsis.lexicalPorts],phraseRules:[...negativeSiteEllipsis.phraseRules,...conditionRules,...signedAction,scalar,...signedElapsed,...signedList(originalSigned,signedMember),
+  return {lexicalPorts:[...negativeNominal.lexicalPorts,conditionLeadPort,consequentPort,findingPort,negativeOperator,alt,...negativeSiteEllipsis.lexicalPorts],phraseRules:[...negativeNominal.phraseRules,...negativeSiteEllipsis.phraseRules,...conditionRules,...signedAction,scalar,...signedElapsed,...signedList(originalSigned,signedMember),
     scopeHolder(unmeasuredTreatment,"unmeasured-treatment"),scopeHolder(signedMember,"instruction"),scopeHolder(positiveCareMember,"instruction",careAsInstruction),scopeHolder(measuredMemberPort,"medication"),scopeHolder(timedMeasuredMemberPort,"medication"),
     ...scopeAttachmentRules(consequentPort,alt),offerInstruction(signedMember),publishMember(signedMember)]};
 }

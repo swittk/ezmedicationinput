@@ -589,7 +589,7 @@
               "argConcepts": [
                 {
                   "conceptIds": [
-                    "alcohol"
+                    "alcohol", "alcoholic-beverage"
                   ],
                   "role": "substance"
                 }
@@ -606,7 +606,7 @@
               "argConcepts": [
                 {
                   "conceptIds": [
-                    "alcohol"
+                    "alcohol", "alcoholic-beverage"
                   ],
                   "role": "substance"
                 }
