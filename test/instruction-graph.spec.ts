@@ -452,40 +452,43 @@ describe("procedural instruction graph", () => {
     ["1 minute", "for 1 minute", { start: 26, end: 38 }]
   ] as const)("keeps wait-for %s as a one-minute procedural duration", (duration, sourceText, span) => {
     const source = `Take 1 tablet daily; wait for ${duration} before drinking`;
-    const parsed = parseSig(source);
-    const clause = parsed.meta.canonical.clauses[0];
-    const graph = clause?.instructionGraph;
-    const wait = graph?.actions.find((action) => action.predicate.lemma === "wait");
-    const proceduralDuration = wait?.args.find((arg) => arg.role === "duration");
-
-    expect(parsed.items).toHaveLength(1);
-    expect(clause?.dose).toEqual({ value: 1, unit: "tab" });
-    expect(clause?.schedule).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
-    expect(clause?.schedule?.duration).toBeUndefined();
-    expect(parsed.fhir.timing?.repeat?.boundsDuration).toBeUndefined();
-    expect(parsed.fhir.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "tab" });
-    expect(wait?.sourceText).toBe(`wait for ${duration} before drinking`);
-    expect(proceduralDuration).toMatchObject({
-      role: "duration",
-      text: sourceText,
-      quantity: { value: 1, unit: "min" },
-      span
-    });
-    expect(wait?.args.some((arg) => arg.role === "amount")).toBe(false);
-    expect(realizeInstructionGraph(graph!, "en")).toBe("Wait 1 minute before drinking");
-    expect(parsed.longText).toContain("Wait 1 minute before drinking.");
-    expect(parsed.longText).not.toContain("Wait for.");
-
-    const restored = fromFhirDosage(parsed.fhir).meta.normalized;
-    const restoredWait = restored.instructionGraph?.actions.find(
-      (action) => action.predicate.lemma === "wait"
-    );
-    expect(restored.schedule?.duration).toBeUndefined();
-    expect(restoredWait?.args).toContainEqual(expect.objectContaining({
-      role: "duration",
-      quantity: { value: 1, unit: "min" },
-      span
-    }));
+    const parsed = parsePublicSig(source);
+    const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+      timeZone: "UTC", limit: 2, frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } } };
+    for (const wire of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
+      const input = JSON.parse(JSON.stringify(wire)), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      const measured = members.filter(member => member.amounts?.length);
+      expect(measured).toHaveLength(1);
+      expect(measured[0].amounts).toHaveLength(1);
+      expect(measured[0].amounts![0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(measured[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(projectCanonicalCourse(course).fhir.some(row => row.timing?.repeat?.boundsDuration)).toBe(false);
+      // An independently retained instruction-only Wait is not a second
+      // scheduled dose. Its minute and subsequent Activity stay on Wait.
+      const owners = members.filter(member => member.syntax?.instructionGraph?.actions.some(a => a.predicate.lemma === "wait"));
+      expect(owners).toHaveLength(1);
+      const owner = owners[0], graph = owner.syntax!.instructionGraph!;
+      if (owner !== measured[0]) {
+        expect(graph.primaryOwnership?.instructionOnly).toBe(true);
+        expect(owner.schedule?.recurrence).toBeUndefined();
+      }
+      const waits = graph.actions.filter(a => a.predicate.lemma === "wait");
+      expect(waits).toHaveLength(1);
+      expect(waits[0].sourceText).toBe(`wait for ${duration} before drinking`);
+      expect(waits[0].args).toContainEqual(expect.objectContaining({
+        role: "duration", text: sourceText, quantity: { value: 1, unit: "min" }, span
+      }));
+      expect(waits[0].args).toContainEqual(expect.objectContaining({ role: "activity", relation: "before", text: "drinking" }));
+      expect(waits[0].args.some(arg => arg.role === "amount")).toBe(false);
+      expect(realizeInstructionGraph(graph, "en")).toBe("Wait 1 minute before drinking");
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en).toContain("Wait 1 minute before drinking.");
+      expect(en).not.toContain("Wait for.");
+      expect(nextDueDoses(input, query)).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+    }
   });
 
   it("exposes the package-owned action CodeSystem vocabulary and exact external mappings", () => {
@@ -2117,8 +2120,12 @@ describe("HL7 entity handling as exact composed instructions", () => {
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
         .toContain("เขย่าขวดก่อนใช้");
       expect(nextDueDoses(input, query)).toEqual([]);
-      expect(() => calculateTotalUnits({ dosage: input, ...query,
-        durationValue: 7, durationUnit: FhirPeriodUnit.Day })).toThrow();
+      // A positively identified instruction-only preparation dispenses zero.
+      // Without that ownership, unknown dose remains an explicit diagnostic.
+      const supply = () => calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day });
+      if (member.syntax?.instructionGraph?.primaryOwnership?.instructionOnly)
+        expect(supply()).toMatchObject({ totalUnits: 0, quantityKind: "scheduled" });
+      else expect(supply).toThrowError(expect.objectContaining({ code: "missing-dose" }));
       expect(JSON.stringify(input)).toBe(before);
     }
     expect(JSON.stringify(parsed)).toBe(saved);
@@ -16229,8 +16236,11 @@ describe("unowned clauses beside selected procedural valence", () => {
     for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
       const members = course.stages.flatMap(stage => stage.administrations);
-      expect(members).toHaveLength(1);
-      const shakes = members[0].syntax?.instructionGraph?.actions.filter(action => action.predicate.lemma === "shake");
+      const measured = members.filter(member => member.amounts?.length);
+      expect(measured).toHaveLength(1);
+      expect(measured[0].amounts![0].quantity).toMatchObject({ value: 5, unit: "mL" });
+      const shakes = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? [])
+        .filter(action => action.predicate.lemma === "shake");
       expect.soft(shakes).toHaveLength(1);
       expect.soft(shakes?.[0].sourceText?.toLowerCase()).toBe(selected);
       expect.soft(shakes?.[0].args.some(arg => /store|refrigerator/iu.test(arg.text))).toBe(false);
