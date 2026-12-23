@@ -34,3 +34,31 @@ it("does not mint a frequency from the window or confuse a punctual Wake or a si
   const p=parseSig(source);expect(p.meta.canonical.course.stages.flatMap(s=>s.administrations).filter(x=>x.schedule?.recurrence?.eventWindow)).toHaveLength(0);
  }
 });
+
+it("uses the authored first event of a recurring daily window once, from the configured patient's clocks",()=>{
+ const source="Take 1 tablet on waking, then 1 tablet every 4 hours while awake.";
+ const same=(w:ReturnType<typeof wires>[number])=>{
+  check(w,4,4,false);
+  expect(calculateTotalUnits({...base,durationValue:21,dosage:w}).totalUnits).toBe(84);
+  const other={...base,eventClock:{WAKE:"09:15",HS:"18:00"}};
+  expect(nextDueDoses(w,{...other,limit:3}).map(x=>x.slice(11,16))).toEqual(["09:15","13:15","17:15"]);
+  expect(calculateTotalUnits({...other,durationValue:7,dosage:w}).totalUnits).toBe(21);
+ };
+ const p=parseSig(source);
+ for(const w of wires(p)){
+  same(w);
+  for(const locale of ["en","th"] as const){const cold=parseSig(formatSig(w,"long",{locale,realizationMode:"normalized"}),{locale});
+   expect(cold.meta.leftoverText).toBeFalsy();for(const f of wires(cold))same(f);}
+ }
+});
+it.each([
+ ["Take 2 tablets on waking, then 1 tablet every 4 hours while awake.",2,"WAKE"],
+ ["Take 1 tablet on waking; take 1 tablet every 4 hours while awake.",1,"WAKE"],
+ ["Take 1 tablet on waking, then take 1 tablet every 4 hours while awake.",1,"WAKE"],
+ ["Take 1 tablet at bedtime, then 1 tablet every 4 hours while awake.",1,"HS"],
+ ["Take 1 tablet at noon, then 1 tablet every 4 hours while awake.",1,"NOON"],
+] as const)("does not identify a different amount, governor or first Event with the start of a window: %s",(s,initial,event)=>{
+ for(const w of wires(parseSig(s))){const rows=importCanonicalCourse(w!).stages.flatMap(st=>st.administrations);
+  expect(rows.filter(a=>a.schedule?.recurrence?.anchors?.includes(event)).map(a=>a.amounts[0].quantity?.value)).toEqual([initial]);
+  expect(rows.filter(a=>a.schedule?.recurrence?.eventWindow).map(a=>a.amounts[0].quantity?.value)).toEqual([1]);}
+});

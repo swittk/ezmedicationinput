@@ -7,6 +7,7 @@ import {appendAtPhase,terminalGroup,replaceTerminalUnit} from "../program/sequen
 import {DOSE_TARGET_DAYPART_CLOCK_RANGES} from "../../../timing-period";
 import {EventTiming,type AdviceFrame} from "../../../types";
 import {timeSlots,TimeSlot} from "./values";
+import {sharedDailyOrigin} from "./event-window";
 import type {CompositionMember,CompositionProgram} from "../../domain";
 /** A pair of selected, independently authored ordinary day positions can order
  * visits within the day. An elapsed course, cap, calendar, PRN or relative
@@ -58,6 +59,8 @@ export function selectedStep(previous:CompositionProgram,group:CompositionProgra
  }
  const priorGroup=terminalGroup(previous),a=priorGroup.members.length===1?priorGroup.members[0]:undefined,
   b=group.members.length===1?group.members[0]:undefined;
+ const shared=a&&b&&!repeatedAdministration&&sharedDailyOrigin(a,b,marker);
+ if(shared)return replaceTerminalUnit(previous,shared);
  const x=a&&ordinaryPosition(a),y=b&&ordinaryPosition(b);
  const within=!!x&&!!y&&intraday(x,y);
  // An overt successor outside the previous ordinary day can consume a
