@@ -1,7 +1,7 @@
 import { sameBodySiteSpatialRelation } from "../../body-site-spatial";
 
 
-import { ROUTE_TEXT, splitBodySiteLaterality, BODY_SITE_LATERALITIES } from "../../maps";
+import { ROUTE_TEXT, splitBodySiteLaterality } from "../../maps";
 import { defaultSymptomDefinitionByCoding, readDefaultSymptomDefinition } from "../../symptom-terminology";
 import { inferMedicationLocale } from "../../locale-detection";
 import { getBodySiteText } from "../../body-site-lookup";
@@ -990,9 +990,7 @@ function formatSite(
   // Retain the coded anatomy separately instead of rewriting the placement.
   if (translated && !resolvedSite?.coding && coding?.code) {
     const anatomy = getBodySiteText(coding) ?? (authored && resolveBodySitePhrase(authored)?.resolutionCanonical);
-    const words = lower.split(/[^a-z]+/u);
-    if (anatomy && splitBodySiteLaterality(anatomy) && !bodySiteWordingIncludesTarget(text, coding) &&
-        !BODY_SITE_LATERALITIES.some(side => words.indexOf(side.englishPrefix) >= 0))
+    if (anatomy && splitBodySiteLaterality(anatomy) && !bodySiteWordingIncludesTarget(text, coding))
       noun += " (" + anatomy + ")";
   }
   if (compactNoun && resolvedSite?.nominalModifiers?.length) noun += " " + resolvedSite.nominalModifiers.join(" ");

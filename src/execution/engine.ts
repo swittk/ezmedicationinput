@@ -1201,8 +1201,11 @@ type ExplicitEventStatus = {
 type SupplyShortfall = {
   visit?: MedicationQuantityCalculationError;
   rounds?: MedicationQuantityCalculationError;
+  coincident?: true;
 };
 const VISIT_SUBTOTAL_NOTE = "Subtotal only. An appointment without a resolved time was not counted.";
+const COINCIDENT_CLOCK_NOTE =
+  "Two prescribed daily positions resolve to the same time and were counted once. Review the clocks before using this total.";
 const ROUNDS_SUBTOTAL_NOTE =
   "Scheduled subtotal only. The upper frequency needs rounds compatible with the time limits.";
 
@@ -1248,11 +1251,14 @@ function markSubtotal(result: TotalUnitsResult): void {
 /** The single reading of everything a requested total left out. */
 function reportSupplyShortfall(result: TotalUnitsResult, shortfall: SupplyShortfall): TotalUnitsResult {
   const error = shortfall.visit ?? shortfall.rounds;
-  if (!error) return result;
-  if (!(result.totalUnits > 0)) throw error;
+  if (!error && !shortfall.coincident) return result;
+  if (error && !(result.totalUnits > 0)) throw error;
   markSubtotal(result);
-  const notes = [shortfall.visit && VISIT_SUBTOTAL_NOTE, shortfall.rounds && ROUNDS_SUBTOTAL_NOTE]
-    .filter((note): note is string => !!note && !result.explanation?.includes(note));
+  const notes = [
+    shortfall.visit && VISIT_SUBTOTAL_NOTE,
+    shortfall.rounds && ROUNDS_SUBTOTAL_NOTE,
+    shortfall.coincident && COINCIDENT_CLOCK_NOTE,
+  ].filter((note): note is string => !!note && !result.explanation?.includes(note));
   if (notes.length) result.explanation = [...notes, result.explanation].filter(Boolean).join(" ");
   return result;
 }
@@ -7036,7 +7042,6 @@ function executionCourseWithPeriodOffsets(course: CanonicalCourse, detail?: Deta
 /** Internal phase execution must distinguish recurrence origin from first
  * eligible administration. This never becomes public options or FHIR state. */
 type PhaseCountOptions = NextDueDoseOptions & {
-  clockReview?: { coincident?: true };
   countEligibilityStart?: Date;
   /** A query-fallback phase cannot locate a new delayed count's first point. */
   clinicalOpeningKnown?: false;
@@ -9915,7 +9920,7 @@ function countScheduleEvents(
   eligibleFrom?: Date,
   clockOrigin?: Date,
   countedActualTimes?: ReadonlySet<number>,
-  clockReview?: PhaseCountOptions["clockReview"]
+  shortfall?: SupplyShortfall
 ): number {
   const timing = dosage.schedule;
   const repeat = executionRecurrence(dosage, config);
@@ -9987,7 +9992,7 @@ function countScheduleEvents(
   const timeOfDayEntries = repeat.clocks ?? [];
   if (whenCodes.length > 0 || timeOfDayEntries.length > 0) {
     const cadenceAnchor = clockOrigin ?? resolveRepeatBoundsStart(repeat, timeZone) ?? orderedAt ?? from;
-    const review = !!clockReview && reviewDailyPositions(repeat);
+    const review = !!shortfall && reviewDailyPositions(repeat);
     const needAllPositions = !historyExcludesDaypart(repeat, config, from, to, timeZone);
     const expanded = resolveExplicitClockEntries(dosage, repeat, config, enforceDayFilter, needAllPositions, review);
     if (arrayIncludes(whenCodes, TimingEvent.Immediate)) {
@@ -10019,7 +10024,7 @@ function countScheduleEvents(
       if (count >= countLimit) return count;
       visitClockOccurrences(dosage, repeat, expanded, cadenceAnchor, from, orderedAt, to,
         timeZone, hardLimit, dayFilter, enforceDayFilter, calendarDays, (at, origins) => {
-          if (recordCandidate(at) && review && origins && origins.length > 1) clockReview!.coincident = true;
+          if (recordCandidate(at) && review && origins && origins.length > 1) shortfall!.coincident = true;
           return count >= countLimit;
         }, eligibleFrom, clockOrigin, undefined, undefined, countedActualTimes, !dosage.asNeeded,
         undefined, undefined, review);
@@ -11349,7 +11354,7 @@ function calculateTotalUnitsSingle(
             (options as PhaseCountOptions).countedActualTimes ??
               (dosage.asNeeded && options.priorDoseTimes?.length ? new Set(options.priorDoseTimes.map(
                 value => coerceDate(value, "priorDoseTimes").getTime())) : undefined),
-            (options as PhaseCountOptions).clockReview
+            (options as PhaseCountOptions).shortfall
           );
   }
   if (countOnlyRange) {
@@ -12603,17 +12608,10 @@ function requireCourseSupplyTimeZone(options: Pick<CanonicalSupplyOptions, "time
   return zone;
 }
 export function calculateTotalUnits(options: CanonicalSupplyOptions): TotalUnitsResult {
-  const clockReview: NonNullable<PhaseCountOptions["clockReview"]> = {};
   const shortfall: SupplyShortfall = {};
-  const result = reportSupplyShortfall(calculateSupply({ ...options,
+  return reportSupplyShortfall(calculateSupply({ ...options,
     dosage: options?.dosage && prnExecutionInput(options.dosage, options.priorDoseTimes, undefined, true),
-    clockReview, shortfall } as CanonicalSupplyOptions), shortfall);
-  if (clockReview.coincident) {
-    result.quantityKind ??= "scheduled";
-    result.explanation = (result.explanation ? result.explanation + " " : "") +
-      "Two prescribed daily positions resolve to the same time and were counted once. Review the clocks before using this total.";
-  }
-  return result;
+    shortfall } as CanonicalSupplyOptions), shortfall);
 }
 
 function calculateSupply(options: CanonicalSupplyOptions): TotalUnitsResult {
@@ -12756,9 +12754,9 @@ function reviewDailyPositions(repeat?: CanonicalRecurrence): boolean {
   return positions > 1 && repeat.frequency === positions;
 }
 function reviewCountedClock(options: NextDueDoseOptions, occurrence?: Occurrence): void {
-  const review = (options as PhaseCountOptions).clockReview;
-  if (review && occurrence && typeof occurrence !== "string" && (occurrence.origins?.length ?? 0) > 1)
-    review.coincident = true;
+  const shortfall = (options as PhaseCountOptions).shortfall;
+  if (shortfall && occurrence && typeof occurrence !== "string" && (occurrence.origins?.length ?? 0) > 1)
+    shortfall.coincident = true;
 }
 function incompleteDailyPositions(): never {
   throw new MedicationQuantityCalculationError("timing-required",
