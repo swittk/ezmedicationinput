@@ -7,7 +7,7 @@ import { oneOf,original,tokenOccurrence,observedScalar,shapes,setShape,type Lexi
 import { bindLexicalMapping } from "./lexical-reading";
 export { mappedLexical,readMatched,hasLexicalMapping } from "./lexical-reading";
 import { isVocabulary } from "./vocabulary";
-export { lexicalVocabulary,endingSource,functionalSource,tokenText,type VocabularyMatch } from "./vocabulary";
+export { lexicalVocabulary,endingSource,functionalSource,functionalTokenSource,tokenText,type VocabularyMatch } from "./vocabulary";
 export { oneOf,original,tokenOccurrence,observedScalar };
 type Any=any;type P=Port<Any,Any>;type RecordValue=Record<string,Any>;
 const slotNames=new WeakMap<object,string>(),eq=new WeakSet<object>(),assignmentInfo=new WeakMap<object,Record<string,Ref>>(),slots=new WeakMap<P,Map<string,Field<Any>>>();

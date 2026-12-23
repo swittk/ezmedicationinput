@@ -53,15 +53,15 @@ export function verifyVocabulary(v:Vocabulary,match:object,input:readonly unknow
  * time bound is inferred. In particular, the result's extent is not clipped.
  * Context (including immutable options) is closed over by this per-run source.
  * Input is supplied by the actual registered scanner, not by source metadata. */
-function sourceFromEndpoint<T,R,C extends object|undefined>(startOrEnd:"start"|"end",recognize:(input:readonly T[],point:number,context:C)=>{readonly other:number;readonly row:R}|undefined){
+function sourceFromEndpoint<T,R,C extends object|undefined>(startOrEnd:"start"|"end"|"token",recognize:(input:readonly T[],point:number,context:C)=>{readonly other?:number;readonly row:R}|undefined){
  const cache=new WeakMap<object,WeakMap<readonly T[],Map<number,VocabularyMatch<T,R>|null>>>();
- const table=Object.freeze({maxWidth:null,perStart:startOrEnd==="start"?1:null,perEnd:startOrEnd==="end"?1:null,at(input:readonly T[],point:number,...contextArg:C extends undefined?[]:[C]):VocabularyMatch<T,R>|undefined{
-   if(!Number.isInteger(point)||point<0||point>input.length||startOrEnd==="start"&&point===input.length||startOrEnd==="end"&&point===0)throw RangeError("Invalid original functional source endpoint");
+ const table=Object.freeze({maxWidth:startOrEnd==="token"?1:null,perStart:startOrEnd==="end"?null:1,perEnd:startOrEnd==="start"?null:1,at(input:readonly T[],point:number,...contextArg:C extends undefined?[]:[C]):VocabularyMatch<T,R>|undefined{
+   if(!Number.isInteger(point)||point<0||point>input.length||startOrEnd!=="end"&&point===input.length||startOrEnd==="end"&&point===0)throw RangeError("Invalid original functional source endpoint");
    const context=contextArg[0] as C;let runs=cache.get(context??input);if(!runs)cache.set(context??input,runs=new WeakMap());
    let c=runs.get(input);if(!c)runs.set(input,c=new Map());if(c.has(point))return c.get(point)??undefined;
    const x=recognize(input,point,context);if(x===undefined){c.set(point,null);return;}
-   const start=startOrEnd==="start"?point:x.other,end=startOrEnd==="end"?point:x.other;
-   if(!Number.isInteger(x.other)||start<0||end<=start||end>input.length)throw RangeError("Invalid original functional source extent");
+   const start=startOrEnd==="end"?x.other!:point,end=startOrEnd==="token"?point+1:startOrEnd==="end"?point:x.other!;
+   if(!Number.isInteger(start)||!Number.isInteger(end)||start<0||end<=start||end>input.length)throw RangeError("Invalid original functional source extent");
    const first=input[start],last=input[end-1],match=Object.freeze({row:x.row,start,end,first,last});
    evidence.set(match,{table,input,context,start,end,valid:()=>input[start]===first&&input[end-1]===last});c.set(point,match);return match;
  }});tables.add(table);return table;
@@ -72,4 +72,13 @@ export function functionalSource<T,R,C extends object|undefined=undefined>(recog
 }
 export function endingSource<T,R,C extends object|undefined=undefined>(recognize:(input:readonly T[],end:number,context:C)=>{readonly start:number;readonly row:R}|undefined){
  return sourceFromEndpoint<T,R,C>("end",(input,point,context)=>{const v=recognize(input,point,context);return v&&{other:v.start,row:v.row};});
+}
+
+/** A token annotation has no user-supplied endpoint. The registered reader
+ * can supply at most one lexical meaning; both edges and its density follow
+ * from the actual coordinate, never an asserted bound or a row property. */
+export function functionalTokenSource<T,R,C extends object|undefined=undefined>(read:(token:T,index:number,context:C)=>R|undefined){
+ return sourceFromEndpoint<T,R,C>("token",(input,index,ctx)=>{
+   const row=read(input[index],index,ctx);return row===undefined?undefined:{row};
+ });
 }
