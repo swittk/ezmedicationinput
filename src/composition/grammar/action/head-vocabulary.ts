@@ -1,3 +1,4 @@
+import {methodRouteEntries,methodRoutes} from "./route-sense";
 import {requiresComplement} from "../../kernel";
 import {boundedPort,declaredLexical,deriveUnary,lexicalVocabulary,lexRead,tokenText} from "../../bounded";
 import {literalSpelling} from "../../lexical-spelling";
@@ -36,16 +37,18 @@ function fields(){
  * finite dictionary slots, the authoritative original spelling, and a source
  * occurrence only. A clinical frame/amount is never created for a loser. */
 export function actionHeadVocabulary(options?:ParseOptions) {
+ const senses=methodRouteEntries(options),routes=methodRoutes(senses);
  const authored:HeadRow[]=[],normalized:HeadRow[]=[];
  const catalog=options?.instructionActionMap?{instructionActionMap:options.instructionActionMap}:undefined;
- function add(row:OriginalRow){
+ function add(row:OriginalRow,dependentRoute=false){
 
   const tokens=lexInput(row.surface,catalog);if(!tokens.length)return;
-  const intrinsic=intrinsicRow(row,tokens),words=tokens.map(t=>t.lower);
+  const base=intrinsicRow(row,tokens),intrinsic=dependentRoute?{...base,use:"route-dependent" as const}:base,words=tokens.map(t=>t.lower);
   if(row.activityForm&&!intrinsic.verbalActivity)return;
   if(words.every(Boolean))authored.push({...row,words,intrinsic,preference:"0:"+row.definition.code});
   const terms=row.surface.split(" ");if(terms.length&&terms.every(Boolean))normalized.push({...row,words:terms,intrinsic,preference:"1:"+row.definition.code});
  }
+ for(const h of senses.dependentHeads)add(h,true);
  const nominalOnly=new Set<string>();
  for(const row of bareInstructionActionVocabulary(options)){
   add(row);if(isMedicationInstructionActivityOnlyAlias(row.definition,row.surface))nominalOnly.add(row.surface+"\0"+row.definition.code);
@@ -69,6 +72,6 @@ export function actionHeadVocabulary(options?:ParseOptions) {
   return {port,table};
  };
  const sources=[make(authored,tokenText<Token>("lower"),"authored"),make(normalized,tokenText<Token>("canonical","lower"),"normalized")];
- return {ports:sources.map(x=>x.port),rules:sources.map(({port:input})=>deriveUnary({id:"action.original-head/"+input.id,input,out:lexicalMeasuredHead,
-   assign:forwardHead(),selectedInputs:"left",realize:(_f,h)=>h.value}))};
+ return {ports:[...sources.map(x=>x.port),...routes.ports],rules:[...routes.rules,...sources.map(({port:input})=>deriveUnary({id:"action.original-head/"+input.id,input,out:lexicalMeasuredHead,
+   assign:forwardHead(),selectedInputs:"left",realize:(_f,h)=>h.value}))]};
 }

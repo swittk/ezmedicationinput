@@ -67,3 +67,13 @@ it.each(["Infuse 500 mL IV over 2 hours","Infuse IV 500 mL over 2 hours","Infuse
 it.each(["Infuse IV over 2 hours","Infuse 500 mL IV for 2 days","Mix 500 mL IV over 2 hours"])("never transfers an unowned elapsed interval to the medication: %s",text=>{
  for(const ms of members(text))for(const m of ms){expect(m.schedule?.recurrence?.occurrenceDuration).toBeUndefined();for(const a of m.amounts??[])expect(a.rateRatio).toBeUndefined();}
 });
+it.each([["Infuse 500 mL IV over 2 hours","764794000",500,500,2],["Give 20 mg in 500 mL IV over 4 hours","738990001",20,500,4],["ให้ยา 500 มิลลิลิตร ทางหลอดเลือดดำแบบหยด ใช้เวลาให้ยาครั้งละ 2 ชั่วโมง","764794000",500,500,2]] as const)("keeps the actual Method, not just a compatible rate, in both fresh labels: %s",(s,method,dose,volume,duration)=>{
+ const p=parseSig(s);for(const w of [p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhir,p.course)])for(const label of [s,...["en","th"].map(locale=>formatSig(w,"long",{locale,realizationMode:"normalized"}))])for(const rows of members(label)){
+  const a=rows.find(m=>m.amounts?.length)!;expect(a.method?.coding?.[0]?.code).toBe(method);expect(a.route?.coding?.[0]?.code).toBe("47625008");expect(a.amounts?.[0].quantity?.value).toBe(dose);
+  expect(a.amounts?.[0].rateRatio?.numerator).toMatchObject({value:volume,unit:"mL"});expect(a.schedule?.recurrence?.occurrenceDuration).toBe(duration);
+ }
+});
+it("keeps a homographic generic administration generic without its registered method-specific route",()=>{
+ for(const rows of members("ให้ยา 500 มิลลิลิตร")){const a=rows[0];expect(a.method?.coding?.[0]?.code).not.toBe("764794000");expect(a.route).toBeUndefined();}
+ for(const rows of members("Take 1 tablet ทางหลอดเลือดดำแบบหยด"))expect(rows.flatMap(m=>m.amounts??[])).toHaveLength(0);
+});

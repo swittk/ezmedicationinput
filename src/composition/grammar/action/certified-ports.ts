@@ -19,12 +19,12 @@ import type {HpsgRouteFeature} from "../../../hpsg/signature";
 /** Original lexical identity is a token incidence, with its actual alias row, not a predicate code or a
  * license to peek at the selected output. Distinct reading capabilities stay
  * live as explicit finite dimensions when another registered rule needs them. */
-export type HeadUse=ReturnType<typeof quantityLicense>|"nonfinite"|"dependent-medication";
+export type HeadUse=ReturnType<typeof quantityLicense>|"nonfinite"|"dependent-medication"|"route-dependent";
 export type Guardability="care"|"requires-local-complement"|"none";
 export type NegativeLicense="intrinsic"|"switchable"|"finite"|"none";
 export type QuantityBasis="ordinary"|"periodTotal"|"carrier";
 const product=oneOf("supply","receive","neither"),basis=oneOf("ordinary","periodTotal","carrier"),emptyOrBasis=oneOf("none","ordinary","periodTotal","carrier");
-const uses=oneOf("medication","withholding","repeat","preparation","none","nonfinite","dependent-medication");
+const uses=oneOf("medication","withholding","repeat","preparation","none","nonfinite","dependent-medication","route-dependent");
 export const ownerOccurrence=original(),yes=oneOf(true),flag=oneOf(false,true),
   negativeLicense=oneOf("intrinsic","switchable","finite","none"),guardability=oneOf("care","requires-local-complement","none");
 export const registeredRoute=oneOf(null,...Object.keys(ROUTE_TEXT)),measured=oneOf("measured");
@@ -33,8 +33,8 @@ export const siteSlots=oneOf("compartment","med-site","direct","locative","desti
 export type MaterialState='none'|'governed'|'direct-or-governed'|'incorporated'|'dietary'|'other'|'accompaniment';
 export const materialState=oneOf('none','governed','direct-or-governed','incorporated','dietary','other','accompaniment');
 export const mannerClass=observedScalar("string");
-export interface HeadFacet {readonly implicitDoseReference:boolean;readonly verbalActivity:boolean;readonly methodManners:string;readonly procedureObject:"none"|"care"|"direct"|"avoidance";readonly material:MaterialState;readonly courseOperator:"pause"|"repeat"|"none";readonly adjustment:boolean;readonly carrierRuntime:boolean;readonly standingTimeEligible:boolean;readonly siteSlot:SiteSlot;readonly owner:object;readonly use:HeadUse;readonly guard:Guardability;readonly negative:NegativeLicense;readonly route:RouteCode|null;readonly method:boolean;readonly productSlot:ProductLicense}
-export const headLayout={implicitDoseReference:flag,verbalActivity:flag,methodManners:mannerClass,procedureObject:oneOf("none","care","direct","avoidance"),material:materialState,courseOperator:oneOf("pause","repeat","none"),adjustment:flag,carrierRuntime:flag,standingTimeEligible:flag,siteSlot:siteSlots,owner:ownerOccurrence,use:uses,guard:guardability,negative:negativeLicense,route:registeredRoute,method:flag,productSlot:product};
+export interface HeadFacet {readonly methodRouteSense:string;readonly implicitDoseReference:boolean;readonly verbalActivity:boolean;readonly methodManners:string;readonly procedureObject:"none"|"care"|"direct"|"avoidance";readonly material:MaterialState;readonly courseOperator:"pause"|"repeat"|"none";readonly adjustment:boolean;readonly carrierRuntime:boolean;readonly standingTimeEligible:boolean;readonly siteSlot:SiteSlot;readonly owner:object;readonly use:HeadUse;readonly guard:Guardability;readonly negative:NegativeLicense;readonly route:RouteCode|null;readonly method:boolean;readonly productSlot:ProductLicense}
+export const headLayout={methodRouteSense:mannerClass,implicitDoseReference:flag,verbalActivity:flag,methodManners:mannerClass,procedureObject:oneOf("none","care","direct","avoidance"),material:materialState,courseOperator:oneOf("pause","repeat","none"),adjustment:flag,carrierRuntime:flag,standingTimeEligible:flag,siteSlot:siteSlots,owner:ownerOccurrence,use:uses,guard:guardability,negative:negativeLicense,route:registeredRoute,method:flag,productSlot:product};
 export const lexicalMeasuredHead=boundedPort<HeadFacet,LexicalHead>("action.finite-head",headLayout);
 const dimensionDomain=oneOf("mass","volume","biologic-activity","administration-unit"),precision=oneOf("point","range");
 export type MeasureFacet={ocularPermit:boolean;positive:boolean;visitClassifier:boolean;presentation:boolean;quantity:true;dimension:ReturnType<typeof dimension>;precision:"point"|"range"};

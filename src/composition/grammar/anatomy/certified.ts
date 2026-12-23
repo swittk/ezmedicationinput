@@ -24,7 +24,7 @@ const offer=roles.map(wants=>{
    assign:{ocularPermit:medication?fromLeft("ocularPermit"):literal(true),targetCountEligible:medication?fromLeft("targetCountEligible"):literal(false),wants:literal(wants),hint:medication?fromLeft("hint"):literal(null)},
    selectedInputs:"left",realize:(_f,n)=>n.value});
 });
-const internal=deriveUnary({id:"anatomy.internal-compartment",input:anatomicalPhrase,out:offered,
+const internal=deriveUnary({id:"anatomy.internal-compartment",weight:1,input:anatomicalPhrase,out:offered,
   requires:[isOneOf(slot(anatomicalPhrase,"compartment"),...compartmentRoutes)],assign:{ocularPermit:literal(true),targetCountEligible:fromLeft("targetCountEligible"),wants:literal("compartment"),hint:fromLeft("compartment")},selectedInputs:"left",realize:(_f,n)=>n.value});
 const selected=agree(slot(actionSlots,"siteSlot"),slot(offered,"wants"));
 const qualified=isOneOf(slot(offered,"hint"),...SITE_ROUTE_HINTS_ALLOWED_IN_GRAMMAR,...compartmentRoutes);

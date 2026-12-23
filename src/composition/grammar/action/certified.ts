@@ -52,7 +52,7 @@ function family(heads:ReturnType<typeof actionHeadVocabulary>,routes=routePhrase
     deriveUnary({id:"action.open-valence",input:lexicalMeasuredHead,out:actionSlots,
       assign:freshActionSlots(),selectedInputs:"left",realize:(_f,h)=>initialAction(h.value)}),
     ...selectOcularCompatible({id:"action.discharge-measured-quantity",left:actionSlots,right:quantifiedNominal,out:actionSlots,
-      leftRequires:[isOneOf(slot(actionSlots,"use"),"medication","dependent-medication"),is(slot(actionSlots,"selectedAmount"),false)],
+      leftRequires:[isOneOf(slot(actionSlots,"use"),"medication","dependent-medication","route-dependent"),is(slot(actionSlots,"selectedAmount"),false)],
       assign:{...forwardSlots(),ocularPermit:finiteMeet("ocularPermit","ocularPermit",false,true),selectedAmount:literal(true),basis:fromRight("basis"),carrierRuntime:finiteMeet("carrierRuntime","runtime",false,true)},
       selectedInputs:"both",realize:(_f,h,n)=>bindSelectedQuantity({action:h.value},n.value,"medication")}),
     // In this word order the licensed unit belongs to the actual original
