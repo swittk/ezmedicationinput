@@ -120,7 +120,7 @@ type P = Port<Any>;
 export type RegisteredRule = Rule;
 export interface Grammar { readonly lexicalPorts: readonly Port<Any>[]; readonly phraseRules: readonly Rule[] }
 export interface Metrics {
-  spans: number; states: number; lexicalOffers: number; unaryAttempts: number; binaryAttempts: number;
+  spans: number; states: number; predictions:number; lexicalOffers: number; unaryAttempts: number; binaryAttempts: number;
   accepted: number; packed: number; indexedLookups: number; indexedPostings: number; maxCellWidth: number;
 }
 interface Rank {readonly preference?:string;readonly local:string;readonly left?:Rank;readonly right?:Rank}
@@ -165,6 +165,7 @@ export function compileGrammar(grammar: Grammar) {
   function requirements(p:P, req?:readonly Requirement<Any>[]) {
     for(const r of req??[]){bind(p,r.field);if(r.kind==="same")bind(p,r.other);}
   }
+  const first=new Map<P,P[]>();
   const lexical = new Set<P>(grammar.lexicalPorts), observed=new Set<P>(), enclosures=new Set<P>();
   for(const p of lexical){if(deferred.has(p))throw TypeError("Deferred port cannot be a lexical source: "+p.id);register(p);}
   const installed=[...grammar.phraseRules].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
@@ -172,7 +173,7 @@ export function compileGrammar(grammar: Grammar) {
     if(rules.has(rule.id))throw TypeError("Duplicate composition rule: "+rule.id);
     if(!Number.isFinite(rule.weight??0))throw TypeError("Invalid composition rule weight: "+rule.id);
     if(deferred.has(rule.out)!==!!rule.realize)throw TypeError("Deferred output requires its own realization: "+rule.id);
-    rules.add(rule.id);register(rule.out);
+    rules.add(rule.id);register(rule.out);append(first,rule.out,rule.kind==="binary"?rule.left:rule.input);
     for(const p of rule.scopes??[]){if(!lexical.has(p))throw TypeError("Scope is not registered lexical evidence: "+p.id);enclosures.add(p);}
     if(rule.kind!=="binary"){
       if(rule.kind==="observe"){if(!lexical.has(rule.evidence))throw TypeError("Observation is not registered lexical evidence: "+rule.evidence.id);observed.add(rule.evidence);}
@@ -188,9 +189,23 @@ export function compileGrammar(grammar: Grammar) {
   for(let i=0;i<ready.length;i++){const p=ready[i];rank.set(p,order.length);order.push(p);
     for(const r of unaryBy.get(p)??[]){const n=incoming.get(r.out)!-1;incoming.set(r.out,n);if(!n)ready.push(r.out);}}
   if(order.length!==ports.size)throw TypeError("Cyclic equal-width composition rules");
-  return { parse(tokenCount:number, entries:readonly Lexeme<Any>[]) {
-    const metrics: Metrics = {spans:0,states:0,lexicalOffers:0,unaryAttempts:0,binaryAttempts:0,accepted:0,
+  return { parse(tokenCount:number, entries:readonly Lexeme<Any>[], roots?:readonly P[]) {
+    const metrics: Metrics = {spans:0,states:0,predictions:0,lexicalOffers:0,unaryAttempts:0,binaryAttempts:0,accepted:0,
       packed:0,indexedLookups:0,indexedPostings:0,maxCellWidth:0};
+    // The unscoped query exposes all legal cells; requesting root ports
+    // demands only their reachable deductions. Both use this identical
+    // chart, ranking and proof construction. Prediction is an overestimate:
+    // unknown operand features never suppress a possible registered rule.
+    const needed:(Set<P>|undefined)[]|undefined=roots?[]:undefined;
+    function expect(start:number,p:P) {
+      if(!needed)return;
+      const set=needed[start]??=new Set();if(set.has(p))return;
+      const todo=[p];set.add(p);metrics.predictions++;
+      while(todo.length){for(const daughter of first.get(todo.pop()!)??[]){
+        if(set.has(daughter))continue;set.add(daughter);metrics.predictions++;todo.push(daughter);
+      }}
+    }
+    for(const p of roots??[]){if(ports.get(p.id)!==p)throw TypeError("Unknown requested composition result: "+p.id);expect(0,p);}
     const charts: (Map<number,Cell>|undefined)[] = [], spans: (Order|undefined)[] = [];
     const posts: (Map<BRule,Map<JoinKey,State[]>>|undefined)[] = [];
     const ids=new WeakMap<object,number>(),symbols=new Map<symbol,number>();let nextIdentity=0;
@@ -318,7 +333,7 @@ export function compileGrammar(grammar: Grammar) {
         if(unaryBy.size){const todo=new Order(),seen=new Set<P>();
           for(const p of cell.keys())if(unaryBy.has(p)){todo.push(rank.get(p)!);seen.add(p);}
           while(todo.size){const p=order[todo.pop()];for(const r of unaryBy.get(p)??[]){
-            if(r.atStart&&start!==0||r.atEnd&&end!==tokenCount||crosses(r.scopes,start,end))continue;
+            if(needed&&!needed[start]?.has(r.out)||r.atStart&&start!==0||r.atEnd&&end!==tokenCount||crosses(r.scopes,start,end))continue;
             for(const a of cell.get(p)!.values()){if(!satisfies(a,r.requires))continue;
               if(r.kind==="observe"){
                 const row=evidence.get(r.evidence);if(!row)continue;
@@ -351,10 +366,10 @@ export function compileGrammar(grammar: Grammar) {
               }
             }
           }
-          for(const r of byLeft.get(p)??[]){if(r.atStart&&start!==0)continue;
+          for(const r of byLeft.get(p)??[]){if(needed&&!needed[start]?.has(r.out)||r.atStart&&start!==0)continue;
             const row=posts[end]??=new Map();let buckets=row.get(r);if(!buckets)row.set(r,buckets=new Map());
             for(const a of states.values()){const matched=match(r,a,true);
-              if(matched!==undefined){append(buckets,matched,a);metrics.indexedPostings++;}}
+              if(matched!==undefined){append(buckets,matched,a);expect(end,r.right);metrics.indexedPostings++;}}
           }
         }
       }

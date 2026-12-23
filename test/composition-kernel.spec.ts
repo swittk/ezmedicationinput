@@ -177,3 +177,25 @@ it("treats empty and absent preferences alike before inspecting stable semantic 
    const c=compileGrammar({lexicalPorts:[source],phraseRules:[same]}).parse(1,tags.map(tag=>lexeme(source,0,1,{tag},{})));
    expect(c.at(source,0,1).map(x=>x.value.tag)).toEqual(["A","B"]);expect(c.best(shared)?.value).toBe("A");}
 });
+
+it("derives a nested family's demand from an unrelated consumer's actual posting, not a list of callers",()=>{
+ const atom=port<number>("atom",String),link=port<string>("link",String),next=port<string>("phase",String),mark=port<number>("marked",String),
+   more=port<number>("group",String),local=port<number>("complete",String),prefix=port<number>("prefix",String),result=port<number>("result",String);
+ const family=[unary({id:"base",input:atom,out:more,apply:a=>a.value}),binary({id:"coord",left:more,right:link,out:mark,apply:g=>g.value}),
+   binary({id:"append",left:mark,right:atom,out:more,apply:(g,a)=>g.value+a.value}),unary({id:"seal",input:more,out:local,apply:g=>g.value})];
+ const alone=unary({id:"top",input:local,out:result,apply:l=>l.value});
+ const boundary=binary({id:"third-party.pending",left:result,right:next,out:prefix,apply:r=>r.value});
+ const complete=binary({id:"third-party.receive",left:prefix,right:local,out:result,apply:(p,g)=>1000*p.value+g.value});
+ const g=compileGrammar({lexicalPorts:[atom,link,next],phraseRules:[...family,alone,boundary,complete]});
+ for(const n of [1,2,4,8,16]){
+   const rows:ReturnType<typeof lexeme<any>>[]=[lexeme(atom,0,1,2,{}),lexeme(next,1,2,"next",{})];
+   for(let i=0;i<n;i++){if(i)rows.push(lexeme(link,2*i+1,2*i+2,"+",{}));rows.push(lexeme(atom,2*i+2,2*i+3,1,{}));}
+   const length=2*n+1,broad=g.parse(length,rows),query=g.parse(length,rows,[result]),q=query.best(result)!;
+   expect(q.value).toBe(2000+n);expect(q.score).toBe(broad.best(result)?.score);const walk=(root:any)=>{const order:string[]=[];const todo=[root];while(todo.length){const x=todo.pop()!.proof;
+     if(x.kind==="lexical"){order.push("source");continue;}order.push(x.rule);
+     if(x.kind==="binary")todo.push(x.right,x.left);else todo.push(x.input);}return order;};
+   expect(walk(q)).toEqual(walk(broad.best(result)));
+   expect(query.metrics.binaryAttempts).toBeLessThanOrEqual(3*n+1);
+   if(n>=8)expect(broad.metrics.binaryAttempts).toBeGreaterThan(2*query.metrics.binaryAttempts);
+ }
+});
