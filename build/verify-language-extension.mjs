@@ -1,6 +1,7 @@
 // Independent installed-package clinical probe. No imports of source, private
 // grammar ports, or providers. Run in a new Node process for each package.
 import assert from "node:assert/strict";
+import {probePublicLocale} from "./probe-public-locale.mjs";
 import {execFileSync} from "node:child_process";
 import {fileURLToPath} from "node:url";
 import {mkdtempSync,readFileSync,writeFileSync,mkdirSync,symlinkSync,rmSync} from "node:fs";
@@ -145,5 +146,6 @@ try{
  publicAPI.registerMedicationLanguagePack({...spanish,lexicon:{...spanish.lexicon,words:spanish.lexicon.words.map(w=>w.form==="dos"?{...w,number:3}:w)}});
  const revised=clinical(source,"es");assert.deepEqual(revised.amounts,[3]);assert.ok(revised.clocks.some(x=>/^08:00(?::00)?$/.test(x)));
  assert.deepEqual(stock(),stable);assert.equal(callbacks,0);assert.equal(fingerprint(),before);
- console.log(JSON.stringify({...verified,timestampChecks,callerDateOrderViews:4,signedViews:4,prnViews:4,publicHostSHA256:before,knockoutRules:removed,legacyCallbacksExecuted:callbacks,registrationRefresh:true}));
+ const detector=probePublicLocale(publicAPI,spanish);
+ console.log(JSON.stringify({...verified,localeRoutes:detector.rows.length,legacyDetectorCalls:Object.keys(detector.calls).length,timestampChecks,callerDateOrderViews:4,signedViews:4,prnViews:4,publicHostSHA256:before,knockoutRules:removed,legacyCallbacksExecuted:callbacks,registrationRefresh:true}));
 }finally{rmSync(consumer,{recursive:true,force:true});}
