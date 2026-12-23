@@ -155,7 +155,7 @@ import { combineSigns } from "../unification";
 import { combineSignFeatureStructures, signFeatureStructure } from "../feature-structure";
 import { clinicalQuantityLexicalRule } from "./clinical-quantity-rules";
 import { getInstructionActionLocaleAdapter } from "../../instruction-locale-providers";
-import { productRouteHint } from "./product-route";
+import { productRouteHint, compoundProductRouteHint } from "./product-route";
 import { baseLanguageTag } from "../../localization";
 import { inferMedicationLocale } from "../../locale-detection";
 
@@ -505,7 +505,7 @@ export function methodLexicalRule(directive?: ActionValenceSelection): HpsgLexic
     // Punctuation or an already consumed daughter cannot establish that nominal.
     const productNominal = !joined && start > 0 ? tokensAvailable(context, start - 1, 2) : undefined;
     const productPrefix = productNominal && normalizeTokenLower(productNominal[0]);
-    if (productPrefix && !isPunctuation(productPrefix) && productRouteHint(productPrefix + " " + verb)) return [];
+    if (compoundProductRouteHint(productPrefix, verb)) return [];
     const initialValence = directive ?? selectedActionValenceAt(context, first.sourceStart, token.sourceEnd);
     const valences = [initialValence];
     if (!directive && initialValence?.dose) {

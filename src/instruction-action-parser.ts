@@ -31,7 +31,7 @@ import { LexKind } from "./lexer/token-types";
 import { SHORT_DECIMAL } from "./unicode-patterns";
 import { type AnnotatedLexToken, getPrimarySiteMeaningCandidate, hasEventTimingMeaning, hasRouteMeaning, hasSiteMeaningCandidate } from "./lexer/meaning";
 import { enforceHouseholdUnitPolicy, getDoseUnitKind, normalizeUnit } from "./unit-lexicon";
-import { productRouteHint } from "./hpsg/rules/product-route";
+import { productRouteHint, compoundProductRouteHint } from "./hpsg/rules/product-route";
 import { inferRouteFromContext } from "./context";
 import { additionalDoseCoordinationAt, explicitDoseLexicalEnd, hasGovernedRouteAt, phaseAdjustmentAt } from "./hpsg/rules/core-rules";
 import { clockSeparatedMeasuredTimeStart, hasPrecedingMedicationAmount, incompleteClockRangeAt } from "./hpsg/quantity-lexicon";
@@ -420,7 +420,7 @@ export function actionMatchAt(
       if (definition) {
         // A registered product nominal owns its internal action-like head,
         // matching the existing HPSG method admission for the same words.
-        if (!joined && previous && productRouteHint(key(previous) + " " + key(current))) continue;
+        if (!joined && compoundProductRouteHint(key(previous), key(current))) continue;
         const selectedSurface = joined ? key(next) : candidate;
         if (isInstructionConditionActivity(parts, index, definition, selectedSurface)) continue;
         const objectLicenses = definition.objectLicensedAliases;

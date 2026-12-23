@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatSig, importCanonicalCourse, parseSig } from "../src";
+import { calculateTotalUnits, formatSig, importCanonicalCourse, parseSig } from "../src";
 
 function views(parsed: ReturnType<typeof parseSig>) {
   return [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
@@ -34,6 +34,31 @@ describe("English directions after a method without a dose", () => {
           coordination, actionEndpoints: { leftActionIndex: 0, rightActionIndex: 1 }
         });
         expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe(source);
+      }
+    }
+  });
+
+  it("keeps the original procedural group local on either side of a measured prescription", () => {
+    for (const [source, coordination] of [
+      ["Take 1 tablet daily. Shampoo and rinse thoroughly.", "conjunction"],
+      ["Shampoo or rinse thoroughly; take 1 tablet daily.", "disjunction"]
+    ]) {
+      const parsed = parseSig(source);
+      const input = parsed.meta.canonical.course!;
+      for (const round of [parsed, ...(["en", "th"] as const).map(locale =>
+        parseSig(formatSig(input, "long", { locale, realizationMode: "normalized" }), { locale }))]) {
+        for (const wire of views(round)) {
+          const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+          const graphs = rows.flatMap(row => row.syntax?.instructionGraph ? [row.syntax.instructionGraph] : []);
+          const graph = graphs.find(g => g.actions.some(action => action.predicate.lemma === "shampoo"));
+          expect(graph?.actions.map(a => a.predicate.lemma)).toEqual(["shampoo", "rinse"]);
+          expect(graph?.actions[1].args[0]).toMatchObject({ role: "manner", coding: { code: "769407000" } });
+          expect(graph?.connectorSpans).toContainEqual(expect.objectContaining({
+            coordination, actionEndpoints: { leftActionIndex: 0, rightActionIndex: 1 }
+          }));
+          expect(calculateTotalUnits({ dosage: wire, from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z",
+            durationValue: 2, durationUnit: "d", timeZone: "UTC" }).totalUnits).toBe(2);
+        }
       }
     }
   });

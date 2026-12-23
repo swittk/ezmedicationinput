@@ -1,3 +1,4 @@
+import { isPunctuation } from "../lexical-classes";
 import {
   KNOWN_TMT_DOSAGE_FORM_TO_SNOMED_ROUTE,
   PRODUCT_FORM_HINTS,
@@ -16,4 +17,10 @@ export function productRouteHint(phrase: string | undefined): RouteCode | undefi
   }
   const snomed = KNOWN_TMT_DOSAGE_FORM_TO_SNOMED_ROUTE[key];
   return snomed ? ROUTE_BY_SNOMED[snomed] : undefined;
+}
+
+/** A registered two-word product owns an internal verb only when a real
+ * nominal prefix was present. A normalized sentence stop is not that word. */
+export function compoundProductRouteHint(prefix: string | undefined, head: string): RouteCode | undefined {
+  return prefix && !isPunctuation(prefix) ? productRouteHint(prefix + " " + head) : undefined;
 }
