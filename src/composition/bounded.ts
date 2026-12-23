@@ -119,11 +119,12 @@ export function deriveBinary<L extends object,R extends object,O extends object,
  * operand is a registered boolean slot. Neither the historical value nor
  * a clinical string can influence applicability; overlapping evidence must
  * first form an actual alternative/coordination through its own relation. */
-export function disjointUnion<I extends object,R>(d:{id:string;port:Port<I,R>;boxes?:PhysicalBoxes;selectedInputs:import("./kernel/selected-result").SelectedInputs;realize:(facet:I,l:import("./kernel").Selected<R>,r:import("./kernel").Selected<R>)=>R}){
- const p=d.port,shape=shapes.get(p),ks=Object.keys(shape?.layout??{});
- if(!ks.length||!shape||ks.some(k=>{const v=shape.layout[k];return v.kind!=="finite"||v.values.length!==2||v.values.indexOf(true)<0||v.values.indexOf(false)<0;}))
+export function disjointUnion<I extends object,R>(d:{id:string;port:Port<I,R>;boxes?:PhysicalBoxes;originalOnly?:readonly (keyof I&string)[];selectedInputs:import("./kernel/selected-result").SelectedInputs;realize:(facet:I,l:import("./kernel").Selected<R>,r:import("./kernel").Selected<R>)=>R}){
+ const p=d.port,shape=shapes.get(p),fields=Object.keys(shape?.layout??{}),irreducible=new Set<string>(d.originalOnly),ks=fields.filter(k=>!irreducible.has(k));
+ if(irreducible.size+ks.length!==fields.length || !ks.length||!shape||fields.some(k=>{const v=shape.layout[k];return v.kind!=="finite"||v.values.length!==2||v.values.indexOf(true)<0||v.values.indexOf(false)<0;}))
    throw TypeError("Disjoint valences require an exact finite boolean slot set");
- const rule=binary({id:d.id,left:p,right:p,out:p,selectedInputs:d.selectedInputs,realize:d.realize,apply:(a,b)=>unionValue(ks,a.value as RecordValue,b.value as RecordValue) as I|undefined});
+ const rule=binary({id:d.id,left:p,right:p,out:p,selectedInputs:d.selectedInputs,realize:d.realize,apply:(a,b)=>{const out=unionValue(ks,a.value as RecordValue,b.value as RecordValue);
+   if(out)for(const k of irreducible)out[k]=false;return out as I|undefined;}});
  if(d.boxes){if(!originalBoxes(d.boxes))throw TypeError("Unregistered physical grouping");boxedUnions.set(rule,d.boxes);}
  Object.freeze(ks);disjointUnions.set(rule,ks);indexedSupports.set(rule,ks);eq.add(rule);return Object.freeze(rule);
 }
@@ -203,13 +204,18 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
  // nonempty leaves. Other routes out of the same port may not reset its
  // rank via a different production. Check the actual dependency graph --
  // no port name or asserted user height can authorize that induction.
- const unionRanks=new Map<P,number>();
+ const unionRanks=new Map<P,number>(),unionRoles=new Map<P,readonly string[]>();
  for(const p of ps){const rs=producers.get(p)??[],u=rs.find(r=>disjointUnions.has(r));if(!u)continue;
    const seen=new Set<P>(),todo:P[]=[];for(const r of rs)if(!disjointUnions.has(r))
      todo.push(...(r.kind==="binary"?[r.left,r.right]:[r.input]));
    let safe=true;while(todo.length){const q=todo.pop()!;if(q===p){safe=false;break;}if(seen.has(q))continue;seen.add(q);
      for(const r of producers.get(q)??[])todo.push(...(r.kind==="binary"?[r.left,r.right]:[r.input]));}
-   if(safe)unionRanks.set(p,disjointUnions.get(u)!.length);
+   const roles=disjointUnions.get(u)!;
+   // A role excluded from the union is an elementary witness only: every
+   // union of this type must clear it rather than silently re-introduce it.
+   if(rs.some(r=>{const ks=disjointUnions.get(r);return ks&&(ks.length!==roles.length||ks.some((k,i)=>k!==roles[i]));}))
+     ports.find(x=>x.id===p.id)!.issues.push("inconsistent disjoint role schema");
+   else if(safe){unionRanks.set(p,roles.length);unionRoles.set(p,roles);}
  }
  const widths=new Map<string,Capacity|null>(),visiting=new Set<string>();
  const width=(p:P,f:Filters=empty):Capacity|null=>{const tag=filterId(p,f);if(widths.has(tag))return widths.get(tag)!;if(visiting.has(tag))return null;
@@ -349,7 +355,10 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
  }
  function disjointEndpointBound(p:P,f:Filters,start:boolean,axes:readonly string[]):Capacity|null{
    if(lex.has(p))return null;
-   const keys=fullAxes(p),seeds:{source:string;roles:string[];width:Capacity|null;count:Capacity|null;sealed:boolean;terminalPoints?:ReadonlySet<number>;initialPoints?:ReadonlySet<number>}[]=[];
+   const fields=fullAxes(p),keys=unionRoles.get(p)!,originalOnly=fields.filter(k=>keys.indexOf(k)<0);
+   const observingOriginal=originalOnly.some(k=>axes.indexOf(k)>=0||f.get(k)===true);
+   let extra:Capacity=0,extraEitherWidth:Capacity|null=0;
+   const seeds:{source:string;roles:string[];width:Capacity|null;count:Capacity|null;sealed:boolean;terminalPoints?:ReadonlySet<number>;initialPoints?:ReadonlySet<number>}[]=[];
    for(const r of producers.get(p)??[]){if(disjointUnions.has(r))continue;
      const plan=assignmentInfo.get(r);if(!plan)return null;
      const roles:string[]=[];for(const k of keys){const a=plan[k];if(!a||!("literal" in a))return null;if(a.literal===true)roles.push(k);}
@@ -363,6 +372,15 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
        terminalPoints=originalPointSet(last,cond,!start);initialPoints=originalPointSet(first,fc,start);
        d=d===null?terminalPoints.size:cap.min(d,terminalPoints.size);}
      const lens=ds[0],box=boxUsers.get(p),sealed=!!box&&r.kind==="unary"&&exactBox(lens[0],lens[1],box);
+     if(observingOriginal){
+       // Only a seed can exhibit a nonfalse original-only field. At a
+       // fixed endpoint its completely literal selection has no more rows
+       // than its authentic incidence or possible opposite coordinates.
+       let exceptional=false;for(const k of originalOnly){const q=plan[k];
+         if(!q||!("literal" in q))return null;if(q.literal===true)exceptional=true;}
+       if(exceptional){const nm=w===null?d:d===null?w:cap.min(w,d);if(nm===null)return null;extra=cap.add(extra,nm);
+           extraEitherWidth=w===null||extraEitherWidth===null?null:cap.add(extraEitherWidth,w);}
+     }
      if(w!==0&&d!==0)seeds.push({source:r.id,roles,width:sealed?1:staticPivots?.has(r.id)?null:w,count:d,sealed,terminalPoints,initialPoints});
    }
    const variable=seeds.filter(s=>s.width===null),sealed=seeds.filter(s=>s.sealed),finite=seeds.filter(s=>s.width!==null);
@@ -413,7 +431,7 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
    // new coordinates. Count these endpoints times *reachable* masks,
    // not all masks of an installation whose source atoms are absent.
    if(input&&seeds.length){let configurations:Capacity=1;for(const k of values(seeds))if(axes.indexOf(k)>=0&&!f.has(k))configurations=product([2,configurations]);
-     if(axes.length===keys.length&&!f.size&&typeof configurations==="number")configurations--;
+     if(axes.length===fields.length&&!f.size&&typeof configurations==="number")configurations--;
      let extent:Capacity=originalPoints(p,f,!start);
      // Pick any actually occupied role K. If the final seed carries K,
      // the nearer end of that seed is either the requested starting
@@ -433,13 +451,14 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
      const physical=product([extent,configurations]);
      total=total===null?physical:cap.min(total,physical);
    }
-   if(input&&start&&!f.size&&axes.length===keys.length&&typeof W==="number"&&Number.isSafeInteger(W)&&!workEnvelope.has(p)){
+   if(input&&start&&!f.size&&axes.length===fields.length&&typeof W==="number"&&Number.isSafeInteger(W)&&!workEnvelope.has(p)){
     const roleStarts=seeds.filter(s=>variable.indexOf(s)<0).map(s=>({width:typeof s.width==="number"?s.width:W,roles:s.roles,begins:s.initialPoints!,ends:s.terminalPoints!}));
     const actual=localMaskEnvelope(input.tokens,input.ribbons(boxUsers.get(p)),W,roleStarts,variable.map(s=>s.roles));
-    if(actual)workEnvelope.set(p,{sourceSafeRows:Math.max(actual.start,actual.end),sourceIntervals:actual.intervals,sourceSteps:actual.steps});
+    if(actual&&typeof extraEitherWidth==="number"&&Number.isSafeInteger(Math.max(actual.start,actual.end)+extraEitherWidth))workEnvelope.set(p,{sourceSafeRows:Math.max(actual.start,actual.end)+extraEitherWidth,sourceIntervals:actual.intervals,sourceSteps:actual.steps});
    }
-   if(!f.size&&axes.length===keys.length){let C:Capacity=0;for(const k of values(seeds))C=cap.add(product([2,C]),1);
-     unionEvidence.set(p.id+(start?"+":"-"),{port:p.id,direction:start?"start":"end",...(total===null?{}:{allStatesAtEndpoint:total}),fixedWidth:W,nonemptyConfigurations:C,fixedOnlyPerEndpoint:sealed.length?product([2,fixedOnlyPerEndpoint]):fixedOnlyPerEndpoint,variableAtoms:sealed.length?varEvidence.map(v=>({...v,statesPerOriginal:product([2,v.statesPerOriginal]),statesAtOneEndpoint:product([2,v.statesAtOneEndpoint])})):varEvidence,...(sealed.length?{extentUnit:"physical-enclosure-ribbon" as const,domainsAtEndpoint:2,sealedSeries:sealed.map(s=>({source:s.source,roles:s.roles,atEndpoint:s.count!}))}:{}),
+   if(total!==null)total=cap.add(total,extra);
+   if(!f.size&&axes.length===fields.length){let C:Capacity=0;for(const k of values(seeds))C=cap.add(product([2,C]),1);
+     unionEvidence.set(p.id+(start?"+":"-"),{port:p.id,direction:start?"start":"end",...(total===null?{}:{allStatesAtEndpoint:total}),fixedWidth:W,nonemptyConfigurations:C,fixedOnlyPerEndpoint:cap.add(sealed.length?product([2,fixedOnlyPerEndpoint]):fixedOnlyPerEndpoint,extra),variableAtoms:sealed.length?varEvidence.map(v=>({...v,statesPerOriginal:product([2,v.statesPerOriginal]),statesAtOneEndpoint:product([2,v.statesAtOneEndpoint])})):varEvidence,...(sealed.length?{extentUnit:"physical-enclosure-ribbon" as const,domainsAtEndpoint:2,sealedSeries:sealed.map(s=>({source:s.source,roles:s.roles,atEndpoint:s.count!}))}:{}),
        supportIndex:{activeSlots:keys.length,maxCommonChecksAtFrozenSplit:C,
          maxColdWordReadsAtFrozenSplit:product([C,keys.length,typeof C==="number"?Math.ceil(C/32):C]),
          maxWordReadsAtInterleavedSplit:product([C,C,keys.length])}});}
@@ -494,7 +513,7 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
    }
    // Remove exactly the empty tuple only if every registered seed or
    // non-union production guarantees at least one occupied slot.
-   if(geometry!==null&&u&&axes.length===fullAxes(p).length&&!f.size&&typeof w==="number"&&
+   if(geometry!==null&&u&&u===fullAxes(p).length&&axes.length===fullAxes(p).length&&!f.size&&typeof w==="number"&&
      !lex.has(p)&&(producers.get(p)??[]).every(r=>disjointUnions.has(r)||Object.keys(assignmentInfo.get(r)??{}).some(k=>{const a=assignmentInfo.get(r)![k];return "literal" in a&&a.literal===true;})))
      {let masks:Capacity=0;for(let i=0;i<u;i++)masks=cap.add(product([masks,2]),1);geometry=cap.min(geometry,product([w,masks]));}
    let n:Capacity|null=0;

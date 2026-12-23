@@ -37,7 +37,7 @@ import type {HpsgScheduleFeature} from "../../../hpsg/signature";
 
 
 type TK=TimingAtom;
-const kinds=oneOf("calendar-exception","clock","event","weekday","periodic-calendar","calendar-member","cadence","anchored-cadence","course","count","limit","date-event","date-start","date-end"),yes=oneOf(true),period=oneOf("period");
+const kinds=oneOf("immediate","calendar-exception","clock","event","weekday","periodic-calendar","calendar-member","cadence","anchored-cadence","course","count","limit","date-event","date-start","date-end"),yes=oneOf(true),period=oneOf("period");
 interface TF{readonly kind:TK}
 type Single={readonly original:true};
 interface Period{readonly kind:"period"; readonly precision:"point"|"range"}
@@ -90,7 +90,7 @@ export const periodPort=boundedPort<Period,TimeValue>("time.period-only",{kind:p
 export const certifiedTimePort=boundedPort<TF,TimeValue>("time.standing-expression",{kind:kinds});
 export type TimedFrontier=MeasuredFrontier;
 export const timedMeasuredMemberPort=boundedPort<TimedFrontier,CompositionMember>("time.measured-holder",{
- kind:oneOf("measured"),qualified:flag,timeAuthority,before:flag,after:flag,negative:negativeLicense});
+ singularImmediate:flag,kind:oneOf("measured"),qualified:flag,timeAuthority,before:flag,after:flag,negative:negativeLicense});
 function time(source:SourceOf,s:HpsgScheduleFeature,argument?:Pick<import("../../../types").AdviceArgument,"normalized"|"relation">):TimeValue{
  const range=source.range,schedule={...s,sourceRanges:[range]};return {lexicalSource:source,range,slots:timeSlots(s),schedule,origins:[source.first,source.last],
   daughters:[{value:schedule,sourceRange:range,argument:{role:Role.Time,...argument,span:range,text:source.text}}]};
@@ -126,9 +126,10 @@ export const certifiedCalendarExceptions:GrammarFamily={lexicalPorts:[calendarEx
 ]};
 export const certifiedTemporalGrammar:GrammarFamily={
  lexicalPorts:[...bounds.lexicalPorts,...eventGrammar.lexicalPorts,...sources.map(s=>s.port)],
- phraseRules:[...elapsedPointRules(measuredDuration),...dependentRepeatRules,...positivePhaseRules,...bounds.phraseRules,...eventGrammar.phraseRules,...openActionTimeRules,...temporalIntersection(certifiedTimePort),publishMeasuredMember(timedMeasuredMemberPort,fromLeft("qualified")),
+ phraseRules:[...elapsedPointRules(measuredDuration),...dependentRepeatRules,...positivePhaseRules,...bounds.phraseRules,...eventGrammar.phraseRules,...openActionTimeRules,...temporalIntersection(certifiedTimePort),publishMeasuredMember(timedMeasuredMemberPort,fromLeft("qualified"),undefined,fromLeft("singularImmediate")),
   deriveUnary({id:"time.ordinary-position",input:simplePositions,out:certifiedTimePort,assign:{kind:fromLeft("kind")},selectedInputs:"left",realize:(_f,t)=>t.value}),
-  deriveUnary({id:"time.intrinsic-event",input:bareEvent,out:position,assign:{kind:literal("event")},selectedInputs:"left",realize:(_f,t)=>t.value}),
+  deriveUnary({id:"time.intrinsic-event",input:bareEvent,out:position,requires:[is(slot(bareEvent,"immediate"),false)],assign:{kind:literal("event")},selectedInputs:"left",realize:(_f,t)=>t.value}),
+  deriveUnary({id:"time.intrinsic-immediate",input:bareEvent,out:position,requires:[is(slot(bareEvent,"immediate"),true)],assign:{kind:literal("immediate")},selectedInputs:"left",realize:(_f,t)=>t.value}),
   deriveUnary({id:"time.related-event",input:governedEvent,out:simplePositions,assign:{kind:literal("event")},selectedInputs:"left",realize:(_f,t)=>t.value}),
   ...positions.map(s=>deriveUnary({id:"time.position/"+s.port.id,input:s.port,out:position,assign:{kind:fromLeft("kind")},selectedInputs:"left",realize:(_f,t)=>t.value})),
   ...governors.map(s=>deriveUnary({id:"time.governor/"+s.port.id,input:s.port,out:governor,assign:{kind:fromLeft("kind")},selectedInputs:"left",realize:(_f,t)=>t.value})),

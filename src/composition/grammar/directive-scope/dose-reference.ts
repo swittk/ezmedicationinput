@@ -30,7 +30,7 @@ export function doseReferenceRules(){return [
   leftRequires:[is(slot(positiveMeasuredTerm,"qualified"),false),is(slot(positiveMeasuredTerm,"plural"),false)],
   assign:{},selectedInputs:"left",realize:(_f,a)=>a.value}),
  deriveBinary({id:"directive-reference.bind-selected-dose",left:pending,right:qualified,out:positiveMeasuredTerm,
-  rightRequires:[is(slot(qualified,"role"),"dose-reference")],assign:{qualified:literal(true),plural:literal(false)},selectedInputs:"both",
+  rightRequires:[is(slot(qualified,"role"),"dose-reference")],assign:{singularImmediate:literal(false),qualified:literal(true),plural:literal(false)},selectedInputs:"both",
   realize:(_f,a,b)=>{
    const prior=a.value.members[0],warning=b.value,guard=warning.governingGuard,p=guard.clinicalCondition!;
    const range:TextRange={start:guard.sourceStart,end:guard.sourceEnd};

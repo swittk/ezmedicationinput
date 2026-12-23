@@ -33,7 +33,7 @@ function family(heads:ReturnType<typeof actionHeadVocabulary>,routes=routePhrase
   configured:{catalogKeys:["instructionActionMap","routeMap","instructionConceptMap"],using:(options:ParseOptions)=>family(options.instructionActionMap?actionHeadVocabulary(options):stockHeads,options.routeMap?routePhrasePort(options.routeMap):routePhrase,options.instructionConceptMap?materialGrammar(options):material,options.instructionConceptMap?medicationTheme(options):theme,options.instructionActionMap||options.instructionConceptMap?mannerGrammar(options):manner,options.instructionConceptMap?originalActivity(options):activities)},
   lexicalPorts:[...manner.lexicalPorts,...activities.lexicalPorts,...theme.lexicalPorts,...material.lexicalPorts,...heads.ports,lexicalPerDose,routeAtom,routes],
   phraseRules:[...manner.phraseRules,...activities.phraseRules,...theme.phraseRules,...undosedTreatmentRules,...material.phraseRules,...heads.rules,...certifiedCareRules,
-    ...nominalRegimens,publishMeasuredMember(measuredMemberPort,fromLeft("qualified")),
+    ...nominalRegimens,publishMeasuredMember(measuredMemberPort,fromLeft("qualified"),undefined,fromLeft("singularImmediate")),
     deriveUnary({id:"quantity.bare",input:bareMeasure,out:unmarkedQuantifiedNominal,assign:{quantity:fromLeft("quantity"),basis:literal("ordinary")},selectedInputs:"left",realize:(_f,n)=>n.value}),
     deriveUnary({id:"quantity.unmarked",input:unmarkedQuantifiedNominal,out:quantifiedNominal,assign:{quantity:fromLeft("quantity"),basis:fromLeft("basis")},selectedInputs:"left",realize:(_f,n)=>n.value}),
     // The numeral's own span is not expanded to the marker. Grammar incidence
@@ -58,7 +58,7 @@ function family(heads:ReturnType<typeof actionHeadVocabulary>,routes=routePhrase
     ...nominateRoutes(routes),...routeEquations,
     deriveUnary({id:"action.complete-measured",input:actionSlots,out:measuredMemberPort,
       requires:completedOrdinaryAmount,
-      assign:{kind:literal("measured"),qualified:fromLeft("selectedIndication"),timeAuthority:literal("open-action"),before:literal(true),after:literal(true),negative:fromLeft("negative")},
+      assign:{singularImmediate:fromLeft("singularImmediate"),kind:literal("measured"),qualified:fromLeft("selectedIndication"),timeAuthority:literal("open-action"),before:literal(true),after:literal(true),negative:fromLeft("negative")},
       selectedInputs:"left",realize:(_f,a)=>publishActionMember(a.value)})
   ]
 };}

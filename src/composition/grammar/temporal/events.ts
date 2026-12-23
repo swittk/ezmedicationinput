@@ -22,12 +22,12 @@ const mealRoles=oneOf("none","before","after","with");
 function genericMeal(when:EventTiming):MealRole {
  return when===EventTiming["Before Meal"]?"before":when===EventTiming["After Meal"]?"after":when===EventTiming.Meal?"with":"none";
 }
-type Word={words:readonly string[];license:License;when:EventTiming;meal:MealRole};
+type Word={words:readonly string[];license:License;when:EventTiming;meal:MealRole;immediate:boolean};
 type Event={source:Source;when:EventTiming};
 const roles=oneOf("unmarked","before","after","with"),yes=oneOf(true);
 const entries:Word[]=[],registered=new Set<string>();
 function row(words:readonly string[],license:License,when:EventTiming){
- const key=JSON.stringify([words,license,when]);if(registered.has(key))return;registered.add(key);entries.push({words,license,when,meal:genericMeal(when)});
+ const key=JSON.stringify([words,license,when]);if(registered.has(key))return;registered.add(key);entries.push({words,license,when,meal:genericMeal(when),immediate:when===EventTiming.Immediate});
 }
 function nominal(words:readonly string[],when?:EventTiming){
  if(when)row(words,"unmarked",when);
@@ -61,13 +61,13 @@ const relations=lexicalVocabulary<{token:string;role:Relation;elapsed:boolean},T
  token,role,elapsed:role==="after"&&afterHeads.has(token)
 })),r=>[r.token],fields);
 const articles=lexicalVocabulary<string,Token>(Array.from(INSTRUCTION_NOMINAL_ARTICLES),s=>[s],fields);
-const word=boundedPort<{role:License;meal:MealRole},Event>("event.original-noun",{role:roles,meal:mealRoles},declaredLexical(events,{role:lexRead("row","license"),meal:lexRead("row","meal")},
+const word=boundedPort<{role:License;meal:MealRole;immediate:boolean},Event>("event.original-noun",{role:roles,meal:mealRoles,immediate:oneOf(false,true)},declaredLexical(events,{role:lexRead("row","license"),meal:lexRead("row","meal"),immediate:lexRead("row","immediate")},
  {realize:({match,source})=>({source:source as Source,when:match.row.when})},{source:"occurrence"}));
 export const eventGovernor=boundedPort<{role:Relation;elapsed:boolean},{source:Source;relation:Relation}>("event.original-relation",{role:roles,elapsed:oneOf(false,true)},declaredLexical(relations,{role:lexRead("row","role"),elapsed:lexRead("row","elapsed")},
  {realize:({match,source})=>({source:source as Source,relation:match.row.role})},{source:"occurrence"}));
 const article=boundedPort<{original:true},Source>("event.article",{original:yes},declaredLexical(articles,{original:lexConst(true)},lexRead("source"),{source:"occurrence"}));
-const np=boundedPort<{role:License;meal:MealRole},Event>("event.nominal",{role:roles,meal:mealRoles});
-export const bareEvent=boundedPort<{meal:MealRole},TimeValue>("event.positive-position",{meal:mealRoles});
+const np=boundedPort<{role:License;meal:MealRole;immediate:boolean},Event>("event.nominal",{role:roles,meal:mealRoles,immediate:oneOf(false,true)});
+export const bareEvent=boundedPort<{meal:MealRole;immediate:boolean},TimeValue>("event.positive-position",{meal:mealRoles,immediate:oneOf(false,true)});
 export const governedEvent=boundedPort<{meal:MealRole},TimeValue>("event.governed-position",{meal:mealRoles});
 export const genericMealModifier=boundedPort<{meal:MealRole},{time:TimeValue;relation:MealRelation}>("event.generic-meal-relation",{meal:mealRoles});
 function extend(left:Source,right:Source):Source {const range={start:left.range.start,end:right.range.end};
@@ -84,9 +84,9 @@ function complete(s:Source,when:EventTiming,rel?:Relation):TimeValue{
 export const eventGrammar:GrammarFamily={
  lexicalPorts:[word,eventGovernor,article],
  phraseRules:[
-  deriveUnary({id:"event.selected-noun",input:word,out:np,assign:{role:fromLeft("role"),meal:fromLeft("meal")},selectedInputs:"left",realize:(_f,w)=>w.value}),
-  deriveBinary({id:"event.determined-noun",left:article,right:word,out:np,assign:{role:fromRight("role"),meal:fromRight("meal")},selectedInputs:"both",realize:(_f,a,w)=>({...w.value,source:extend(a.value,w.value.source)})}),
-  deriveUnary({id:"event.intrinsic-position",input:np,out:bareEvent,requires:[is(slot(np,"role"),"unmarked")],assign:{meal:fromLeft("meal")},selectedInputs:"left",realize:(_f,n)=>complete(n.value.source,n.value.when)}),
+  deriveUnary({id:"event.selected-noun",input:word,out:np,assign:{role:fromLeft("role"),meal:fromLeft("meal"),immediate:fromLeft("immediate")},selectedInputs:"left",realize:(_f,w)=>w.value}),
+  deriveBinary({id:"event.determined-noun",left:article,right:word,out:np,assign:{role:fromRight("role"),meal:fromRight("meal"),immediate:fromRight("immediate")},selectedInputs:"both",realize:(_f,a,w)=>({...w.value,source:extend(a.value,w.value.source)})}),
+  deriveUnary({id:"event.intrinsic-position",input:np,out:bareEvent,requires:[is(slot(np,"role"),"unmarked")],assign:{meal:fromLeft("meal"),immediate:fromLeft("immediate")},selectedInputs:"left",realize:(_f,n)=>complete(n.value.source,n.value.when)}),
   deriveBinary({id:"event.governed-noun",left:eventGovernor,right:np,out:governedEvent,unify:[agree(slot(eventGovernor,"role"),slot(np,"role"))],assign:{meal:fromRight("meal")},
    selectedInputs:"both",realize:(_f,m,n)=>complete(extend(m.value.source,n.value.source),n.value.when,m.value.relation)}),
   ...[bareEvent,governedEvent].map(input=>deriveUnary({id:"event.generic-meal/"+input.id,input,out:genericMealModifier,

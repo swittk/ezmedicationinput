@@ -1,3 +1,5 @@
+import {fixedIntervalMinutes} from "../../../timing-period";
+import type {HpsgDoseFeature} from "../../../hpsg/signature";
 import {occurrenceRange} from "../../domain";
 import type {GrammarFamily} from "../../family";
 import {boundedPort,deriveUnary,deriveBinary,disjointUnion,literal,oneOf,fromRight,slot} from "../../bounded";
@@ -29,11 +31,13 @@ const head=boundedPort<{},LexicalHead>("repeat.elided-argument",{});
 type RelativeFields={point:boolean;ceiling:boolean};
 const relativeFields=boundedPort<RelativeFields,TimeValue>("repeat.elapsed-argument-fields",{point:oneOf(false,true),ceiling:oneOf(false,true)});
 const relative=boundedPort<{},TimeValue>("repeat.local-elapsed",{});
-const measured=boundedPort<{},LexicalHead>("repeat.selected-quantity-head",{});
+type RepeatHead=LexicalHead&{repeatQuantity?:HpsgDoseFeature};
+const measured=boundedPort<{},RepeatHead>("repeat.selected-quantity-head",{});
 type Tail={tail:"single"|"nonpositive"};
 const outcomes={tail:oneOf("single","nonpositive")};
 const cadence=boundedPort<Tail,TimeValue>("repeat.authored-timing",outcomes);
-const demand=boundedPort<Tail, {head:LexicalHead;time:TimeValue}>("repeat.requires-original-administration",outcomes);
+const demand=boundedPort<{tail:Tail["tail"]|"point"}, {head:RepeatHead;time:TimeValue}>("repeat.requires-original-administration",{tail:oneOf("single","nonpositive","point")});
+const limited=boundedPort<{},TimeValue>("repeat.elapsed-review",{});
 function retained(m:CompositionMember|undefined,h:LexicalHead,t:TimeValue,marker:Transition):CompositionMember{
  const span={start:h.source.range.start,end:t.range.end},text=h.source.input.slice(span.start,span.end);
  const args=[...h.frame.args];for(const c of t.daughters??[]){
@@ -70,12 +74,16 @@ export const dependentRepeatRules:GrammarFamily["phraseRules"]=[
  // never a new independently executable Dose.
  deriveBinary({id:"repeat.selected-local-amount",left:head,right:quantifiedNominal,out:measured,rightRequires:[is(slot(quantifiedNominal,"basis"),"ordinary")],
   assign:{},selectedInputs:"both",realize:(_f,h,n)=>{const a=bindSelectedQuantity({action:initialAction(h.value)},n.value,"repeat");
-   return {...h.value,frame:a.frame,directive:a.directive};}}),
+   return {...h.value,frame:a.frame,directive:a.directive,repeatQuantity:a.repeatAmount!.amount};}}),
  deriveUnary({id:"repeat.elapsed-field",input:elapsedPoint,out:relativeFields,assign:{point:literal(true),ceiling:literal(false)},selectedInputs:"left",realize:(_f,v)=>v.value}),
  deriveUnary({id:"repeat.occurrence-ceiling",input:occurrenceCeiling,out:relativeFields,assign:{point:literal(false),ceiling:literal(true)},selectedInputs:"left",realize:(_f,v)=>v.value}),
  disjointUnion({id:"repeat.independent-elapsed-fields",port:relativeFields,selectedInputs:"both",realize:(_f,a,b)=>selectedUnion(a.value,b.value)}),
  deriveUnary({id:"repeat.receives-elapsed-point",input:relativeFields,out:relative,requires:[is(slot(relativeFields,"point"),true)],assign:{},selectedInputs:"left",realize:(_f,v)=>v.value}),
- ...[head,measured].map(input=>deriveBinary({id:"repeat.selected-elapsed/"+input.id,left:input,right:relative,out:demand,
+ deriveUnary({id:"repeat.qualified-elapsed",input:relativeFields,out:limited,requires:[is(slot(relativeFields,"point"),true),is(slot(relativeFields,"ceiling"),true)],assign:{},selectedInputs:"left",realize:(_f,t)=>t.value}),
+ deriveUnary({id:"repeat.calendar-relative-point",input:elapsedPoint,out:limited,requires:[isOneOf(slot(elapsedPoint,"basis"),"fixed-civil","calendar")],assign:{},selectedInputs:"left",realize:(_f,t)=>t.value}),
+ deriveBinary({id:"repeat.required-measured-elapsed",left:measured,right:elapsedPoint,out:demand,rightRequires:[is(slot(elapsedPoint,"basis"),"elapsed")],assign:{tail:literal("point")},selectedInputs:"both",
+  realize:(_f,h,t)=>({head:h.value,time:t.value})}),
+ ...([[head,relative],[measured,limited]] as const).map(([input,operand])=>deriveBinary({id:"repeat.selected-elapsed/"+input.id,left:input,right:operand,out:demand,
   assign:{tail:literal("nonpositive")},selectedInputs:"both",realize:(_f,h,t)=>({head:h.value,time:t.value})})),
  deriveUnary({id:"repeat.cadence-license",input:standingTime,out:cadence,requires:[is(slot(standingTime,"cadence"),true)],
   assign:{tail:literal("single")},selectedInputs:"left",realize:(_f,s)=>s.value}),
@@ -94,8 +102,23 @@ export const dependentRepeatRules:GrammarFamily["phraseRules"]=[
    const {previous,marker}=b.value,member=retained(undefined,r.value.head,r.value.time,marker);
    // The outside instruction is not silently attributed to one OR branch.
    return appendAtPhase(previous,{key:member.key,members:[member],links:[]},{kind:"independent",implicit:true,sourceRange:marker.sourceRange},marker.key,false);}}),
+ deriveBinary({id:"repeat.unlocated-positive-reference",left:introducedPredecessor,right:demand,out:courseBody,atStart:true,
+  leftRequires:[is(slot(introducedPredecessor,"tail"),"single")],rightRequires:[is(slot(demand,"tail"),"point")],assign:{tail:literal("nonpositive")},selectedInputs:"both",
+  realize:(_f,b,r)=>{const {previous,marker}=b.value;return replaceTerminalUnit(previous,retained(lastProgramMember(previous),r.value.head,r.value.time,marker));}}),
+ deriveBinary({id:"repeat.original-measured-point",left:introducedPredecessor,right:demand,out:courseBody,atStart:true,
+  leftRequires:[is(slot(introducedPredecessor,"tail"),"immediate")],rightRequires:[is(slot(demand,"tail"),"point")],assign:{tail:literal("single")},selectedInputs:"both",
+  realize:(_f,b,r)=>{
+   const {previous,marker}=b.value,{head:h,time:t}=r.value,prior=lastProgramMember(previous);
+   const range={start:h.source.range.start,end:t.range.end},interval=t.schedule.relativeAdministrationInterval!;
+   const frame=preserveSelectedActionOrigin(h.frame,{...h.frame,span:range,sourceText:h.source.input.slice(range.start,range.end),args:[...h.frame.args,t.daughters![0].argument]});
+   const d={...h.repeatQuantity!,attachmentClass:"administration" as const,actionBinding:{...h.repeatQuantity!.actionBinding!,frame}};
+   const m:CompositionMember={key:[frame,d],sourceRange:range,administration:{owner:frame,quantity:d},temporalBoundary:{after:frame,before:frame},
+    synsem:{head:{dose:d,method:prior.synsem.head.method,route:prior.synsem.head.route},valence:{site:prior.synsem.valence.site,instructionActions:[frame],instructionDirectives:[{...h.directive,frame}]},cont:{}}};
+   const next=realizeOwnedTime(m,t,frame,"administration",{...t.schedule,count:1,administrationOffsetMinutes:fixedIntervalMinutes(interval.value,interval.unit)!});
+   return selectedStep(previous,{key:next.key,members:[next],links:[]},marker,frame);
+  }}),
  deriveBinary({id:"repeat.bind-unique-antecedent",left:introducedPredecessor,right:demand,out:courseBody,atStart:true,
-  leftRequires:[is(slot(introducedPredecessor,"tail"),"single")],assign:{tail:fromRight("tail")},selectedInputs:"both",realize:(f,b,r)=>{
+  leftRequires:[isOneOf(slot(introducedPredecessor,"tail"),"single","immediate")],rightRequires:[isOneOf(slot(demand,"tail"),"single","nonpositive")],assign:{tail:fromRight("tail")},selectedInputs:"both",realize:(f,b,r)=>{
     const {previous,marker}=b.value,{head:h,time:t}=r.value,prior=lastProgramMember(previous),d=prior.administration!;
     if(f.tail==="nonpositive")return replaceTerminalUnit(previous,retained(prior,h,t,marker));
     const local:CompositionMember={key:[h,d.owner,d.quantity],sourceRange:h.source.range,

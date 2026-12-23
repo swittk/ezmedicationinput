@@ -1,6 +1,6 @@
 import {expect,it} from "vitest";
 import {agree,unary,type Port} from "../../src/composition/kernel";
-import {boundedPort,checkBoundedGrammar,compileBoundedGrammar,deriveBinary,deriveUnary,fromLeft,lexicalFact,literal,oneOf,original,slot} from "../../src/composition/bounded";
+import {boundedPort,checkBoundedGrammar,compileBoundedGrammar,disjointUnion,deriveBinary,deriveUnary,fromLeft,lexicalFact,literal,oneOf,original,slot} from "../../src/composition/bounded";
 type Tag={t:"unit"};
 const tag=oneOf("unit");
 const p=(id:string,lexical?:"unit"|"span")=>boundedPort<Tag,string>(id,{t:tag},lexical?{lexical}:undefined);
@@ -56,4 +56,16 @@ it("rejects a source-supplied hidden axis, fabricated owner and unrestricted cal
   expect(()=>g.parse(1,[lexicalFact(a,0,1,Object.assign({o:ss},{hidden:["accumulated"]}),ss,"value")])).toThrow();
   const result=p("result");const arbitrary=unary({id:"hidden-admission",input:a,out:result,apply:()=>({t:"unit" as const}),realize:()=>""});
   expect(()=>compileBoundedGrammar({lexicalPorts:[a],phraseRules:[arbitrary]})).toThrow();
+});
+
+it("treats a primitive witness as unavailable after any real union, not an independently occupiable role",()=>{
+ const flag=oneOf(false,true),a=boundedPort<{},string>("witness.left",{},{lexical:"unit"}),b=boundedPort<{},string>("witness.right",{},{lexical:"unit"});
+ const v=boundedPort<{x:boolean;y:boolean;point:boolean},string>("elementary.features",{x:flag,y:flag,point:flag});
+ const seed=(q:typeof a,x:boolean,point:boolean,id:string)=>deriveUnary({id,input:q,out:v,assign:{x:literal(x),y:literal(!x),point:literal(point)},selectedInputs:"left",realize:(f,s)=>s.value+":"+String(f.point)});
+ const union=disjointUnion({id:"point-discharged",port:v,originalOnly:["point"],selectedInputs:"both",realize:(f,l,r)=>l.value+r.value+":"+String(f.point)});
+ const grammar=compileBoundedGrammar({lexicalPorts:[a,b],phraseRules:[seed(a,true,true,"genuine-point"),seed(b,false,false,"bound"),union]});
+ const t=["x","y"],one=lexicalFact(a,0,1,{},t,"A"),two=lexicalFact(b,1,2,{},t,"B"),run=grammar.parse(2,[one,two],undefined,t);
+ expect(run.at(v,0,1)[0].value).toBe("A:true");expect(run.at(v,0,2)[0].value).toBe("A:trueB:false:false");
+ const duplicated=grammar.parse(2,[one,lexicalFact(a,1,2,{},t,"A")],undefined,t);expect(duplicated.at(v,0,2)).toHaveLength(0);
+ expect(()=>disjointUnion({id:"no-roles",port:v,originalOnly:["x","y","point"],selectedInputs:"left",realize:(_f,l)=>l.value})).toThrow();
 });

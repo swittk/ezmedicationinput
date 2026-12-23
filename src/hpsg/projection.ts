@@ -1348,8 +1348,8 @@ export function utteranceProjectionOwners(value: HpsgUtterance) {
     if (link.kind !== "sequence") continue;
     share(a.head.dose?.actionBinding?.argument ?? a.head.dose, b.head.dose?.actionBinding?.argument ?? b.head.dose);
     share(a.head.method, b.head.method);
-    if (link.repeatedAdministration && a.head.method && a.head.method === b.head.method &&
-        a.head.dose && a.head.dose === b.head.dose)
+    if (link.repeatedAdministration && (b.head.dose?.actionBinding?.frame===link.repeatedAdministration ||
+        a.head.method && a.head.method === b.head.method && a.head.dose && a.head.dose === b.head.dose))
       (repeats ??= new Map()).set(link.to, link.repeatedAdministration);
     share(a.head.route, b.head.route);
     share(a.valence.site, b.valence.site);

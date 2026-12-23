@@ -32,7 +32,7 @@ export function calendarExclusion(out:Port<{readonly kind:TimingAtom},TimeValue>
   // unrestricted Cartesian product with another arbitrary-length modifier.
   deriveBinary({id:"calendar.excluded-closed-positions",left:calendarExceptionHead,right:fencedCalendarOperands,out:closedException,
    fromRegion:suffix,assign:{},selectedInputs:"both",realize:(_f,h,d)=>restrict(h.value,d.value)}),
-  deriveUnary({id:"calendar.closed-exception-time",input:closedException,out:postposedTime,fromRegion:suffix,assign:{},selectedInputs:"left",realize:(_f,r)=>r.value}),
+  deriveUnary({id:"calendar.closed-exception-time",input:closedException,out:postposedTime,fromRegion:suffix,assign:{singularImmediate:literal(false)},selectedInputs:"left",realize:(_f,r)=>r.value}),
   deriveBinary({id:"calendar.time-with-closed-exception",left:standingTime,right:closedException,out:postposedTime,fromRegion:suffix,
-   leftRequires:[is(slot(standingTime,"exclusion"),false)],assign:{},selectedInputs:"both",realize:(_f,t,r)=>selectedUnion(t.value,r.value)})];
+   leftRequires:[is(slot(standingTime,"exclusion"),false)],assign:{singularImmediate:literal(false)},selectedInputs:"both",realize:(_f,t,r)=>selectedUnion(t.value,r.value)})];
 }

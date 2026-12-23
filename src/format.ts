@@ -1,5 +1,5 @@
 import {cycleSourceAgreement} from "./canonical/modifier-source";
-import { FIXED_TIMING_PERIOD_SECONDS } from "./timing-period";
+import { fixedIntervalMinutes, FIXED_TIMING_PERIOD_SECONDS } from "./timing-period";
 export { doseUnitUsesTargetScope } from "./body-site-selection";
 import { productMethodRealizations, productStrength } from "./hpsg/lexical-classes.json";
 import { firstTranslationContent, getPrimitiveTranslation } from "./fhir-translations";
@@ -21,7 +21,7 @@ import { hasAdviceArgumentFacts, findAdditionalInstructionDefinitionByCoding, is
 import { shouldJoinAdjacentSourceTokens } from "./locale-detection";
 import { getMedicationInstructionAction, resolveMedicationInstructionAction, normalizeActionSurface, resolveMedicationInstructionActionByMethod, resolveMedicationInstructionActionForMethod } from "./instruction-action-terminology";
 import { flattenLocaleAliases, localizedValue, quantityComparatorText } from "./localization";
-import { getMedicationInstructionConcept, instructionConceptDefinitionForWording } from "./instruction-concept-terminology";
+import { getMedicationInstructionConcept, instructionConceptDefinitionForWording, isMeasuredFollowUpAdministration, isElapsedRepeatReference, isFirstAdministrationReference } from "./instruction-concept-terminology";
 import { canonicalSiteOwnsPrimaryPhrase, realizeClauseInstructions, realizeCompleteTemporalAdministration, type InstructionGraphPrimaryCondition } from "./instruction-graph";
 import { instructionGraphPreparationOwnsDose, primaryDoseAmountOwner, quantityCoveredByDose, siteArgumentCoveredByClause } from "./instruction-graph-ownership";
 
@@ -1171,6 +1171,34 @@ export function formatNativeCanonicalClause(
   const offset = clause.schedule?.administrationOffsetMinutes;
   if (offset !== undefined && Number.isFinite(offset)) {
     const schedule = { ...clause.schedule, administrationOffsetMinutes: undefined };
+    // A measured action can already express the complete one-shot
+    // displacement in its own selected argument. Do not display that same
+    // point again as a recurring offset. Other doses and ramps retain their
+    // distinct timing, including offsets absent from the selected action.
+    const graph = clause.instructionGraph;
+    const owner = graph && primaryDoseAmountOwner(graph, clause);
+    if (style === "long" && offset > 0 && schedule.count === 1 && schedule.frequency === undefined &&
+        schedule.period === undefined && owner && clause.dose && graph?.primaryOwnership?.administrationActionIndex !== undefined &&
+        graph.actions[graph.primaryOwnership.administrationActionIndex] === owner.action && isMeasuredFollowUpAdministration(owner.action)) {
+      const index = owner.action.args.findIndex(a => isElapsedRepeatReference(a) || isFirstAdministrationReference(a));
+      const argument = owner.action.args[index], q = argument?.quantity, unit = q && getQuantityDurationUnit(q);
+      const factor = unit && fixedIntervalMinutes(1, unit);
+      if (factor && q?.value !== undefined) {
+        let current = graph;
+        if (q.value * factor !== offset) {
+          // A structured wire edit owns the new displacement. Reuse only the
+          // linguistic role of the selected source, not its stale quantity.
+          const value = offset / factor, args = owner.action.args.slice();
+          const quantity = Number.isInteger(value) ? {value,unit} : {value:offset,unit:FhirPeriodUnit.Minute};
+          args[index] = {...argument,quantity,text:"",i18n:undefined};
+          const actions = graph.actions.slice();
+          actions[graph.primaryOwnership.administrationActionIndex] = {...owner.action,args,sourceText:""};
+          current = {...graph,actions,sourceProjectionVerified:false};
+        }
+        return formatNativeCanonicalClause({ ...clause, instructionGraph:current, schedule: { ...schedule, count: undefined } }, style, localization, options,
+          authoredPrimary, deferredDirections, sharedCountAlreadyDisplayed, administrationTimingNote, displayedWarnings);
+      }
+    }
     // Elapsed displacement is relative to each resolved instant. A preview
     // has no execution date or zone with which to substitute a wall clock.
     const note = offset === 0 ? administrationTimingNote : administrationTimingNote

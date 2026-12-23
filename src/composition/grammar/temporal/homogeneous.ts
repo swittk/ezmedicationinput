@@ -118,7 +118,7 @@ export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeVal
    deriveUnary({id:"time.choice-external-medication",input:measuredMemberPort,out:activeOwner,requires:[isOneOf(slot(measuredMemberPort,"timeAuthority"),"external-member","postposed-action")],
    assign:{before:fromLeft("before"),after:fromLeft("after")},selectedInputs:"left",realize:(_f,a)=>a.value}));
  for(const [input,out,id,scope] of [[after,postposedTime,"time.joint-postposition",region.suffix],[before,preposedTime,"time.joint-preposition",region.prefix]] as const)
-   rules.push(deriveUnary({id,input,out,...(input===before?{fromRegion:scope}:{}),requires:[is(slot(input,"choice"),false)],assign:{},selectedInputs:"left",
+   rules.push(deriveUnary({id,input,out,...(input===before?{fromRegion:scope}:{}),requires:[is(slot(input,"choice"),false)],assign:{singularImmediate:literal(false)},selectedInputs:"left",
      realize:(_f,t)=>withNeighbors(jointPositions(t.value.sort,t.value),t.value)}));
  rules.push(deriveBinary({id:"time.select-alternatives",left:activeOwner,right:after,out:positiveLocalTerm,
     leftRequires:[is(slot(activeOwner,"after"),true)],rightRequires:[is(slot(after,"choice"),true)],assign:{tail:literal("group")},selectedInputs:"both",realize:(_f,a,t)=>alternatives(a.value,{start:a.start,end:a.end},t.value)}),

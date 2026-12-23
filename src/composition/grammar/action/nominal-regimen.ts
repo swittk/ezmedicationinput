@@ -1,6 +1,6 @@
-import {standingTime} from "../temporal/intersection";
+import {standingTime,singularImmediate} from "../temporal/intersection";
 import {realizeOwnedTime} from "../temporal/owned-time";
-import {boundedPort,deriveBinary,deriveUnary,literal,slot} from "../../bounded";
+import {boundedPort,deriveBinary,deriveUnary,literal,fromRight,oneOf,slot} from "../../bounded";
 import type {TimeValue} from "../temporal/values";
 import {is} from "../../kernel";
 import {bareMeasure,routeTerm,measuredMemberPort} from "./certified-ports";
@@ -16,16 +16,16 @@ function regimen(n:LocalNominal,r?:{source:Source;route:HpsgRouteFeature}):Compo
  return {key:r?[n.argument,r.source.first,r.source.last]:[n.argument],sourceRange,administration:{nominal:n.argument,quantity},
     synsem:{head:{dose:quantity,route:r?.route},valence:{nominalArgument:n.argument},cont:{clauseKind:"administration"}}};
 }
-const assign={kind:literal("measured"),qualified:literal(false),timeAuthority:literal("external-member"),before:literal(true),after:literal(true),negative:literal("none")};
+const assign={singularImmediate:literal(false),kind:literal("measured"),qualified:literal(false),timeAuthority:literal("external-member"),before:literal(true),after:literal(true),negative:literal("none")};
 const physical=[is(slot(bareMeasure,"positive"),true),is(slot(bareMeasure,"visitClassifier"),false)];
 // A genuine medication presentation plus affirmative visit timing is a complete
 // nominal prescription. A mere maximum, duration, visit count or material is not.
 const form=[...physical,is(slot(bareMeasure,"presentation"),true)];
-const occurrence=boundedPort<{},TimeValue>("time.prescribed-occurrence",{});
+const occurrence=boundedPort<{singularImmediate:boolean},TimeValue>("time.prescribed-occurrence",{singularImmediate:oneOf(false,true)});
 const role=(name:"cadence"|"position")=>deriveUnary({id:"time.prescribed-occurrence/"+name,input:standingTime,out:occurrence,
  requires:name==="cadence"?[is(slot(standingTime,"cadence"),true)]:[is(slot(standingTime,"cadence"),false),is(slot(standingTime,"position"),true)],
- assign:{},selectedInputs:"left",realize:(_f,t)=>t.value});
-const timed={...assign,timeAuthority:literal("open-action")};
+ assign:{singularImmediate},selectedInputs:"left",realize:(_f,t)=>t.value});
+const timed={...assign,singularImmediate:fromRight("singularImmediate"),timeAuthority:literal("open-action")};
 export const nominalRegimens=[role("cadence"),role("position"),
  deriveBinary({id:"action.scheduled-presentation-nominal",left:bareMeasure,right:occurrence,out:measuredMemberPort,leftRequires:form,assign:timed,selectedInputs:"both",
   realize:(_f,n,t)=>realizeOwnedTime(regimen(n.value),t.value,n.value.argument,"administration")}),

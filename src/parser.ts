@@ -1,3 +1,4 @@
+import {selectedActionOrigin} from "./action-origin";
 import {EXCERPT_SEPARATOR} from "./hpsg/segmenter";
 import { realizeTimeArgument } from "./instruction-action-locale-adapter";
 import { selectedArgumentPresenter } from "./selected-argument-wording";
@@ -492,8 +493,13 @@ export function projectSelectedClauseSign(
   const state = new ParserState(input, tokens);
   state.selectedHpsgSign = sign;
   projectHpsgSignToState(sign, state, tokens, clauseProjectionDependencies(state, options), clauseProjectionPresentation(options, state));
-  if (repeatedAdministration && !state.selectedAdministrationHead)
+  if (repeatedAdministration && !state.selectedAdministrationHead) {
     state.selectedAdministrationHead = repeatedAdministration;
+    // The completed repeat owns its selected independent quantity; an
+    // inherited method's head span still names the prior administration.
+    if (sign.synsem.head.dose?.actionBinding?.frame === repeatedAdministration)
+      state.selectedAdministrationHeadRange = selectedActionOrigin(repeatedAdministration).span;
+  }
   // Evidence uses the original token coordinates; only authored local tokens
   // participate in this daughter's leftover view.
   if (sourceTokens) state.tokens = sourceTokens;

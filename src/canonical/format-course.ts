@@ -27,7 +27,7 @@ import { equalStructuredValues } from "../stable-structure";
 import { authoredWarningOccurrence } from "../instruction-occurrence";
 import { canonicalWithholdingOccurrence, canRoundtripAuthoredActionSequence } from "../instruction-graph";
 import { resolveMedicationInstructionActionForMethod } from "../instruction-action-terminology";
-import { instructionConceptDefinitionForWording, localizedInstructionConceptText } from "../instruction-concept-terminology";
+import { instructionConceptDefinitionForWording, localizedInstructionConceptText, isMeasuredFollowUpAdministration } from "../instruction-concept-terminology";
 import { getDoseQuantityUnit, wordingIncludesLabel } from "../maps";
 import { firstTranslationContent, getPrimitiveTranslation } from "../fhir-translations";
 import { baseLanguageTag, localizedValue } from "../localization";
@@ -2320,7 +2320,21 @@ export function formatCanonicalCourse(
         const sharedLabel = groupId === undefined || typeof groupId === "number" && !sourceAllowance
           ? undefined : stageSharedLabels?.get(groupId);
         const baseClause = compiled?.get(component) ?? clauseForAdministration(component, options);
-        const clause = customFormatter ? patientClause(component, baseClause, environment.locale) : baseClause;
+        let clause = customFormatter ? patientClause(component, baseClause, environment.locale) : baseClause;
+        // An explicitly measured Repeat denotes another occurrence of the
+        // immediately preceding regimen. Do not relabel that relational
+        // predicate as its antecedent's method. An edited/different method,
+        // route or target remains visible; other arms never supply a donor.
+        const graph = clause.instructionGraph, primary = graph?.primaryOwnership?.administrationActionIndex;
+        const previous = index > 0 && oneOrCourse.stages[index - 1].administrations;
+        const donor = previous && previous.length === 1 && !previous[0].choice && previous[0];
+        if (!customFormatter && donor && step.administrations.length === 1 && !component.choice && component.delayMinutes !== undefined &&
+            primary !== undefined && graph!.primaryOwnership?.dose?.actionIndex === primary &&
+            graph!.actions[primary].predicate.semanticClass === "repeat" && isMeasuredFollowUpAdministration(graph!.actions[primary])) {
+          clause = { ...clause, method: equalStructuredValues(donor.method, component.method) ? undefined : clause.method,
+            route: equalStructuredValues(donor.route, component.route) ? undefined : clause.route,
+            site: equalStructuredValues(donor.target, component.target) ? undefined : clause.site };
+        }
         if (contextualSequence && generatedPrimary)
           generatedPrimary = Boolean(clause.dose && !clause.instructionGraph && !clause.patientInstruction &&
             (!clause.method || resolveMedicationInstructionActionForMethod(clause.method, options)));

@@ -1,6 +1,6 @@
 import {boundedPort,deriveBinary,oneOf,fromLeft,fromRight,literal,slot} from "../../bounded";
 import {is,isOneOf} from "../../kernel";
-import {courseBody,positiveLocalTerm} from "../program/completion";
+import {courseBody,noninitialPositive} from "../program/completion";
 import {punctuationPort} from "../program/terminal";
 import {transition,type Transition} from "./phase-reference";
 import {appendAtPhase,terminalGroup,replaceTerminalUnit} from "../program/sequence";
@@ -73,7 +73,7 @@ export function selectedStep(previous:CompositionProgram,group:CompositionProgra
  * participant, and no earlier sibling is available as a fallback antecedent.
  * This is the same anchored course spine as ordinary independent membership.
  * At most one live yes/no per end, with zero historic offsets in admission. */
-export const introducedPredecessor=boundedPort<{tail:"single"|"group"|"qualified"|"nonpositive";link:"overt"|"dependent"}, {previous:CompositionProgram;marker:Transition}>("phase.introduced-predecessor",{tail:oneOf("single","group","qualified","nonpositive"),link:oneOf("overt","dependent")});
+export const introducedPredecessor=boundedPort<{tail:"immediate"|"single"|"group"|"qualified"|"nonpositive";link:"overt"|"dependent"}, {previous:CompositionProgram;marker:Transition}>("phase.introduced-predecessor",{tail:oneOf("immediate","single","group","qualified","nonpositive"),link:oneOf("overt","dependent")});
 export const positivePhaseRules=[
  deriveBinary({id:"phase.overt-transition",left:courseBody,right:transition,out:introducedPredecessor,atStart:true,
   assign:{tail:fromLeft("tail"),link:literal("overt")},selectedInputs:"both",realize:(_f,p,m)=>({previous:p.value,marker:m.value})}),
@@ -82,8 +82,8 @@ export const positivePhaseRules=[
  deriveBinary({id:"phase.local-reference-boundary",left:courseBody,right:punctuationPort,out:introducedPredecessor,atStart:true,
   assign:{tail:fromLeft("tail"),link:literal("dependent")},selectedInputs:"both",
   realize:(_f,p,m)=>({previous:p.value,marker:{kind:"boundary" as const,key:[m.value],sourceRange:{start:m.value.sourceStart,end:m.value.sourceEnd}}})}),
- deriveBinary({id:"phase.positive-successor",left:introducedPredecessor,right:positiveLocalTerm,out:courseBody,atStart:true,
-  leftRequires:[is(slot(introducedPredecessor,"link"),"overt"),isOneOf(slot(introducedPredecessor,"tail"),"single","group","qualified")],
+ deriveBinary({id:"phase.positive-successor",left:introducedPredecessor,right:noninitialPositive,out:courseBody,atStart:true,
+  leftRequires:[is(slot(introducedPredecessor,"link"),"overt"),isOneOf(slot(introducedPredecessor,"tail"),"immediate","single","group","qualified")],
   assign:{tail:fromRight("tail")},selectedInputs:"both",realize:(_f,p,g)=>{
    const {previous,marker}=p.value;
    return selectedStep(previous,g.value,marker);}})

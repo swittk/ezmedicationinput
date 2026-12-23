@@ -1,5 +1,5 @@
 import {frontedOwnerTime} from "./fronted-owner";
-import {deriveBinary,fromLeft,literal,slot} from "../../bounded";
+import {deriveBinary,fromLeft,fromRight,literal,slot} from "../../bounded";
 import {is,type RegisteredRule} from "../../kernel";
 import {actionSlots,actionLayout} from "../action/certified-ports";
 import {forwardSlots} from "../action/slot-projection";
@@ -14,8 +14,8 @@ export const availableStandingTime=[is(slot(actionSlots,"standingTimeEligible"),
 function bind(a:ClinicalAction,t:TimeValue):ClinicalAction{return {...a,standingTime:t};}
 export const openActionTimeRules:readonly RegisteredRule[]=[
  deriveBinary({id:"time.open-action-postposed",left:actionSlots,right:postposedTime,out:actionSlots,
-  leftRequires:availableStandingTime,assign:{...forwardSlots(fromLeft),selectedTime:literal(true)},selectedInputs:"both",realize:(_f,a,t)=>bind(a.value,t.value)}),
+  leftRequires:availableStandingTime,assign:{...forwardSlots(fromLeft),singularImmediate:fromRight("singularImmediate"),selectedTime:literal(true)},selectedInputs:"both",realize:(_f,a,t)=>bind(a.value,t.value)}),
  ...frontedOwnerTime({port:actionSlots,layout:actionLayout,eligible:availableStandingTime,source:forwardSlots,
-   filled:side=>({...forwardSlots(side),selectedTime:literal(true)}),joined:bind,
+   filled:(side,singularImmediate)=>({...forwardSlots(side),singularImmediate,selectedTime:literal(true)}),joined:bind,
    ids:["time.action-left-fringe","time.open-action-fronted","time.action-selects-left-roles","time.action-complementary-right-roles"]})
 ];
