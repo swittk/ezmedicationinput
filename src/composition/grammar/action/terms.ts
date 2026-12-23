@@ -9,7 +9,7 @@ import type { CompositionSourceContext } from "../../source-context";
  * or spelling alone never identifies a second occurrence of the same head. */
 export interface Source { readonly first:CompositionSourceContext["tokens"][number]; readonly last:CompositionSourceContext["tokens"][number];
   readonly range:TextRange; readonly text:string; readonly input:string; readonly provider:string }
-export interface LexicalHead { readonly source:Source; readonly definition:MedicationInstructionActionDefinition;
+export interface LexicalHead { readonly surfaceAuthority?:"authored"|"normalized"; readonly source:Source; readonly definition:MedicationInstructionActionDefinition;
   readonly frame:AdviceFrame; readonly directive:HpsgInstructionDirective; readonly method?:HpsgMethodFeature;
   readonly route?:HpsgRouteFeature; readonly requiredConcepts?:readonly string[] }
 export interface LocalNominal { readonly source:Source; readonly argument:AdviceArgument; readonly dose?:HpsgDoseFeature;

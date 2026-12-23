@@ -13,12 +13,12 @@ import type {LexicalHead,LocalNominal,Source} from "./terms";
 import {isPerDoseMarker,normalizeTokenLower} from "../../../hpsg/lexical-classes";
 import {definitionCanRepresentPrimaryAdministration} from "../../../instruction-action-terminology";
 
-type HeadUse=ReturnType<typeof quantityLicense>|"nonfinite";
+export type HeadUse=ReturnType<typeof quantityLicense>|"nonfinite";
 const headUses=oneOf("medication","withholding","repeat","preparation","none","nonfinite"),yes=oneOf(true),k=oneOf("measured");
 export const lexicalMeasuredHead=boundedPort<{use:HeadUse},LexicalHead>("action.finite-head-atom",{use:headUses},{lexical:"unit"});
-const lexicalMeasure=boundedPort<{quantity:true},LocalNominal>("action.quantity-atom",{quantity:yes},{lexical:"span"});
-const lexicalPerDose=boundedPort<{marker:true},Source>("action.per-dose-atom",{marker:yes},{lexical:"unit"});
-const measure=boundedPort<{quantity:true},LocalNominal>("action.measured-complement",{quantity:yes});
+export const lexicalMeasure=boundedPort<{quantity:true},LocalNominal>("action.quantity-atom",{quantity:yes},{lexical:"span"});
+export const lexicalPerDose=boundedPort<{marker:true},Source>("action.per-dose-atom",{marker:yes},{lexical:"unit"});
+export const quantifiedNominal=boundedPort<{quantity:true},LocalNominal>("action.measured-complement",{quantity:yes});
 export interface MeasuredFrontier {readonly kind:"measured";readonly before:true;readonly after:true}
 export const measuredMemberPort=boundedPort<MeasuredFrontier,CompositionMember>("action.measured-member",{kind:k,before:yes,after:yes});
 
@@ -30,13 +30,10 @@ export function measuredLexicalReceipts(ctx:CompositionSourceContext){
   const out:Lexeme<any>[]=[],src=sourceOf(ctx);
   for(let i=0;i<ctx.limit;i++){
     lexicalActionHeadsAt(ctx,i,src,(start,end,h)=>{
-      // Exact unit extent is licensed by the certified port. Multi-token
-      // registered heads need a trie-width certificate, not a clipped match.
-      if(end!==start+1)return;
       const use:HeadUse=h.directive.activityForm==="nonfinite" ? "nonfinite" : quantityLicense(h.definition);
       const eligible=use!=="medication" || definitionCanRepresentPrimaryAdministration(h.definition) && !h.frame.polarity && !h.frame.modality && !h.requiredConcepts?.length;
       out.push(lexicalFact(lexicalMeasuredHead,start,end,{use:eligible?use:"none"},h.source,h));
-    });
+    },"unit");
     quantityNominalsAt(ctx,i,src,(start,end,n)=>out.push(lexicalFact(lexicalMeasure,start,end,{quantity:true},n.source,n)));
     if(isPerDoseMarker(normalizeTokenLower(ctx.tokens[i]))){
       const original=src("amount-marker",i,i+1);
@@ -49,12 +46,12 @@ export const measuredActionGrammar:GrammarFamily={
   lexicalPorts:[lexicalMeasuredHead,lexicalMeasure,lexicalPerDose],lexicalReceipts:measuredLexicalReceipts,
   phraseRules:[
     publishMember(measuredMemberPort),
-    deriveUnary({id:"quantity.bare",input:lexicalMeasure,out:measure,assign:{quantity:fromLeft("quantity")},realize:(_f,n)=>n.value}),
+    deriveUnary({id:"quantity.bare",input:lexicalMeasure,out:quantifiedNominal,assign:{quantity:fromLeft("quantity")},realize:(_f,n)=>n.value}),
     // The numeral's own span is not expanded to the marker. Grammar incidence
     // already requires true adjacency and prohibits a second per-dose marker.
-    deriveBinary({id:"quantity.per-dose",left:lexicalPerDose,right:lexicalMeasure,out:measure,
+    deriveBinary({id:"quantity.per-dose",left:lexicalPerDose,right:lexicalMeasure,out:quantifiedNominal,
       assign:{quantity:fromRight("quantity")},realize:(_f,_marker,n)=>n.value}),
-    deriveBinary({id:"action.discharge-measured-quantity",left:lexicalMeasuredHead,right:measure,out:measuredMemberPort,
+    deriveBinary({id:"action.discharge-measured-quantity",left:lexicalMeasuredHead,right:quantifiedNominal,out:measuredMemberPort,
       leftRequires:[is(slot(lexicalMeasuredHead,"use"),"medication")],assign:{kind:literal("measured"),before:literal(true),after:literal(true)},
       realize:(_f,h,n)=>publishActionMember(bindSelectedQuantity({action:initialAction(h.value)},n.value,"medication"))})
   ]

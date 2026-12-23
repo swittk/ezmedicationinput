@@ -1,3 +1,4 @@
+import {lexicalActionHeadsAt,sourceOf} from "../../src/composition/grammar/action/head-source";
 import {it,expect} from "vitest";
 import {compileBoundedGrammar} from "../../src/composition/bounded";
 import {measuredActionGrammar,measuredMemberPort,measuredLexicalReceipts,lexicalMeasuredHead} from "../../src/composition/grammar/action/certified";
@@ -29,4 +30,17 @@ it("certifies the original single-token head and independent lexical quantity wi
 });
 it.each(["Do not take 3 tablets","Hold 3 tablets","Repeat 3 tablets","Mix 3 tablets","Zorbix 3 tablets","Wash hands","3 tablets","Take","Take ครั้งละ ครั้งละ 3 เม็ด"])("cannot publish an eligible measured member for %s",(text)=>{
  expect(probe(text).c.best(measuredMemberPort)).toBeUndefined();
+});
+
+it("does not read further tokens to rule out unlicensed multiword heads in the unit emitter",()=>{
+ const text="alpha beta gamma",options={instructionActionMap:{[text]:{code:"clinic-three-word",definesDose:true,acceptsAmount:true}}};
+ const tokens=tokenize(text,options),state=new ParserState(text,tokens);
+ const limited=new Proxy(tokens,{get(target,key,receiver){if(key==="1"||key==="2")throw Error("Looked beyond licensed source");return Reflect.get(target,key,receiver);}});
+ const ctx={tokens:limited,state,limit:3,options,dateSpans:[]};
+ const matches:LexicalHead[]=[];
+ lexicalActionHeadsAt(ctx,0,sourceOf(ctx),(_a,_b,h)=>matches.push(h),"unit");
+ expect(matches).toHaveLength(0);
+ const open={...ctx,tokens};
+ lexicalActionHeadsAt(open,0,sourceOf(open),(_a,_b,h)=>matches.push(h),"registered");
+ expect(matches.map(x=>x.definition.code)).toContain("clinic-three-word");
 });

@@ -14,9 +14,9 @@ export function sourceOf(ctx:CompositionSourceContext){
     return Object.freeze({provider,first,last,range:Object.freeze(range),text:input.slice(range.start,range.end),input});
   };
 }
-export function lexicalActionHeadsAt(ctx:CompositionSourceContext,i:number,src:ReturnType<typeof sourceOf>,emit:(i:number,j:number,head:LexicalHead)=>void){
+export function lexicalActionHeadsAt(ctx:CompositionSourceContext,i:number,src:ReturnType<typeof sourceOf>,emit:(i:number,j:number,head:LexicalHead)=>void,extent:"unit"|"registered"="registered"){
   const {tokens,options,limit}=ctx,lower=normalizeTokenLower(tokens[i]);
-    const max=actionPhraseSpan(lower,options,tokens,i,limit);
+    const max=extent==="unit"?1:actionPhraseSpan(lower,options,tokens,i,limit);
     let canonical="",canonicalComplete=true;
     for(let n=1;n<=max;n++){
       const part=normalizeTokenLower(tokens[i+n-1]);
@@ -43,7 +43,8 @@ export function lexicalActionHeadsAt(ctx:CompositionSourceContext,i:number,src:R
         const code=def.methodRouteOverride??(!def.suppressMethodRouteHint?def.verbRouteHint:undefined);
         const route=code?{code,text:ROUTE_TEXT[code],sourceRange:source.range}:undefined;
         registerActionLexicalValence(frame,undefined,undefined,undefined,def,method?.headClass==="administration");
-        const value:LexicalHead={source,frame,definition:def,directive,method,route};
+        const value:LexicalHead={source,frame,definition:def,directive,method,route,
+          surfaceAuthority:surface===source.text?"authored":"normalized"};
         emit(i,i+n,value);
       }
     }
