@@ -253,6 +253,18 @@ function qualifiedRelativeTimePoint(quantity: CanonicalMeasure, words: CourseLan
 }
 /** Clinical validity is determined here. The language realizes either a
  * known repetition or an uninterpreted source-qualified interval. */
+function hasMemberPhaseBoundary(
+  member: CanonicalAdministration,
+  includeOrigin = Boolean(member.phaseOrigin?.value)
+): boolean {
+  return Boolean(
+    member.phaseStart ||
+    member.phaseEnd ||
+    includeOrigin ||
+    member.phasePredecessors?.length
+  );
+}
+
 function formatCourseRepetition(course: CanonicalCourse, words: CourseLanguage, locale?: string): string {
   const cycle = course.cycleInterval;
   const unresolved = course.cycleCountUnresolved ? words.unresolvedCycleTiming("") + "." : "";
@@ -281,8 +293,7 @@ function formatCourseRepetition(course: CanonicalCourse, words: CourseLanguage, 
     activeDays > 0 && cycleDays > activeDays &&
     (course.cycleCount === undefined || course.cycleCount > 1) &&
     stage && !stage.start && !stage.end && stage.count === undefined && !stage.countUnresolved &&
-    member && !member.choice && !member.phaseStart && !member.phaseEnd &&
-    !member.phaseOrigin?.value && !member.phasePredecessors?.length && !member.delayMinutes &&
+    member && !member.choice && !hasMemberPhaseBoundary(member) && !member.delayMinutes &&
     !administrationHasDatedStart(member) && !administrationHasDatedSelectedStart(member) &&
     !recurrence?.calendarWindow && !recurrence?.courseLengthRange &&
     !recurrence?.startOffset && !recurrence?.endOffset
@@ -2024,7 +2035,7 @@ function formatStageScope(
           !step.countUnresolved && (step.count === undefined || step.count === 1) &&
           step.administrations.every(member => {
             const repeat = member.schedule?.recurrence;
-            const fitsWindow = !mayExtendPastAdmission(member) && !member.phaseStart && !member.phaseOrigin && !member.phaseEnd && member.delayMinutes === undefined &&
+            const fitsWindow = !mayExtendPastAdmission(member) && !hasMemberPhaseBoundary(member, Boolean(member.phaseOrigin)) && member.delayMinutes === undefined &&
               (member.onsetDays === undefined ? member.onsetReference === undefined
                 : member.onsetDays === startDays && member.onsetReference === startAnchor) &&
               !repeat?.calendarWindow && !repeat?.courseLengthRange &&
@@ -2215,8 +2226,7 @@ export function formatCanonicalCourse(
     !oneOrCourse.cycleInterval &&
     oneOrCourse.cycleCount === undefined &&
     !oneOrCourse.cycleCountUnresolved &&
-    !administration.phaseStart && !administration.phaseEnd && !administration.phaseOrigin?.value &&
-    !administration.phasePredecessors?.length &&
+    !hasMemberPhaseBoundary(administration) &&
     !administration.choice
   ) {
     const recurrence = (administration.schedule ?? administration.provisionalSchedule)?.recurrence;
@@ -2785,7 +2795,7 @@ function formatCourseStages(
           if (independentAdvice?.safety) body = joinGeneratedClauses([body, independentAdvice.safety]);
           if (independentAdvice?.additional) body = joinGeneratedClauses([body, independentAdvice.additional]);
           if (independentAdvice?.patient) body = joinGeneratedClauses([body, independentAdvice.patient]);
-          const memberTiming = component.phaseStart || component.phaseEnd || origin || component.phasePredecessors?.length
+          const memberTiming = hasMemberPhaseBoundary(component, Boolean(origin))
             ? memberBoundaryWording(component, oneOrCourse, index, environment, cycleStart) : undefined;
           return memberTiming ? memberTiming + ": " + body : body;
         };
