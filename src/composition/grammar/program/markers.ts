@@ -1,5 +1,7 @@
-import {boundedPort,lexicalVocabulary,tokenText,oneOf} from "../../bounded";
-import {originalFact,sourceOccurrence} from "../../original-source";
+import {boundedPort,lexicalVocabulary,tokenText,oneOf,mappedLexical,deriveUnary,deriveBinary,fromLeft,fromRight,slot} from "../../bounded";
+import {originalMatch,sourceOccurrence} from "../../original-source";
+import {isOneOf} from "../../kernel";
+import {punctuationPort} from "./terminal";
 import type {ControlMarker} from "../../domain";
 import type {GrammarFamily} from "../../family";
 import type {Token} from "../../../parser-state";
@@ -16,18 +18,27 @@ for(const s of DISJUNCTIVE_COORDINATION_SURFACES)entry(s.split(/\s+/u),"or");
 for(const s of ACTION_SEQUENCE_MARKERS)entry([s],"then");
 for(const parts of REGIMEN_SEQUENCE_CONNECTOR_PHRASES)entry(parts,"then");
 const vocab=lexicalVocabulary<Entry,Token>(rows,r=>r.words,tokenText<Token>("canonical","lower"));
-export const connectivePort=boundedPort<{kind:Kind},ControlMarker>("program.original-connective",{kind:oneOf("and","or","then")},{lexical:vocab});
+type Source=ReturnType<typeof sourceOccurrence>;
+const original=boundedPort<{kind:Kind},ControlMarker>("program.connective-atom",{kind:oneOf("and","or","then")},mappedLexical(vocab,(m,_ctx,source:Source)=>({
+ facet:{kind:m.row.kind},value:{kind:m.row.kind,sourceRange:source.range,key:[m.row.kind,source.first,source.last]}
+})));
+export const connectivePort=boundedPort<{kind:Kind},ControlMarker>("program.original-connective",{kind:oneOf("and","or","then")});
 /** Original connective dictionary, not a command to join. The same selected
  * operator is available to temporal, product, and clinical coordination.
  * Punctuation and negative list linkers are not aliases for positive AND. */
 export const connectiveGrammar:GrammarFamily={
- lexicalPorts:[connectivePort],phraseRules:[],lexicalReceipts(ctx){
+ lexicalPorts:[original],phraseRules:[
+  deriveUnary({id:"connective.bare",input:original,out:connectivePort,assign:{kind:fromLeft("kind")},realize:(_f,c)=>c.value}),
+  deriveBinary({id:"connective.punctuated",left:punctuationPort,right:original,out:connectivePort,
+   leftRequires:[isOneOf(slot(punctuationPort,"kind"),"semicolon","comma")],assign:{kind:fromRight("kind")},
+   realize:(_f,_p,c)=>c.value})
+ ],lexicalReceipts(ctx){
   const out=[];
   for(let i=0;i<ctx.limit;i++)for(const m of vocab.at(ctx.tokens,i)){
    const kind=m.row.kind;
    if(m.end>ctx.limit||kind==="then"&&sequenceConnectorEnd(ctx.tokens,i)!==m.end)continue;
    const source=sourceOccurrence(ctx,"program-connective",i,m.end);
-   out.push(originalFact(ctx,connectivePort,i,m.end,{kind},source,{kind,sourceRange:source.range,key:[kind,source.first,source.last]},0,m));
+   out.push(originalMatch(ctx,original,m,source));
   }
   return out;
  }};

@@ -1,15 +1,17 @@
 import {expect,it} from "vitest";
+import {install} from "../../src/composition/registry";
 import {compileBoundedGrammar} from "../../src/composition/bounded";
-import {certifiedTemporalGrammar,certifiedTimeReceipts,periodPort,timedMeasuredMemberPort} from "../../src/composition/grammar/temporal/certified";
-import {measuredActionGrammar,measuredLexicalReceipts} from "../../src/composition/grammar/action/certified";
+import {certifiedTemporalGrammar,periodPort,timedMeasuredMemberPort} from "../../src/composition/grammar/temporal/certified";
+import {measuredActionGrammar} from "../../src/composition/grammar/action/certified";
 import {ParserState} from "../../src/parser-state";
 import {tokenize} from "../../src/parser";
 import type {CompositionSourceContext} from "../../src/composition/source-context";
 const g=compileBoundedGrammar({lexicalPorts:[...measuredActionGrammar.lexicalPorts,...certifiedTemporalGrammar.lexicalPorts],
  phraseRules:[...measuredActionGrammar.phraseRules,...certifiedTemporalGrammar.phraseRules]});
+const configured=install([measuredActionGrammar,certifiedTemporalGrammar],[periodPort,timedMeasuredMemberPort]);
 function run(s:string){
  const tokens=tokenize(s,{}),ctx:CompositionSourceContext={state:new ParserState(s,tokens),tokens,limit:tokens.length,dateSpans:[]};
- return g.parse(tokens.length,[...measuredLexicalReceipts(ctx),...certifiedTimeReceipts(ctx)],undefined,tokens);
+ return configured(ctx);
 }
 it("certifies every actual cross-boundary posting and the complete installed source incidence",()=>{
  expect(g.certificate.supported).toBe(true);

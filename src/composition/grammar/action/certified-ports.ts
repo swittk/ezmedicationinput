@@ -35,6 +35,6 @@ export const routeTerm=boundedPort<{route:RouteCode},{source:Source;route:HpsgRo
 export interface ActionSlots extends HeadFacet {readonly selectedAmount:boolean;readonly explicitRoute:boolean;readonly basis:"none"|QuantityBasis}
 export const actionSlots=boundedPort<ActionSlots,ClinicalAction>("action.constituent",
   {...headLayout,selectedAmount:flag,explicitRoute:flag,basis:emptyOrBasis});
-export interface MeasuredFrontier {readonly kind:"measured";readonly before:true;readonly after:true;readonly owner:object;readonly negative:NegativeLicense}
+export interface MeasuredFrontier {readonly kind:"measured";readonly before:boolean;readonly after:boolean;readonly owner:object;readonly negative:NegativeLicense}
 export const measuredMemberPort=boundedPort<MeasuredFrontier,CompositionMember>("action.measured-member",
-  {kind:measured,before:yes,after:yes,owner:ownerOccurrence,negative:negativeLicense});
+  {kind:measured,before:flag,after:flag,owner:ownerOccurrence,negative:negativeLicense});

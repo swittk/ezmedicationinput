@@ -5,7 +5,7 @@ import {agree,is,type Lexeme} from "../../kernel";
 import type {GrammarFamily} from "../../family";
 import type {CompositionSourceContext} from "../../source-context";
 import type {CompositionMember} from "../../domain";
-import {measuredMemberPort,negativeLicense,ownerOccurrence,type MeasuredFrontier} from "../action/certified";
+import {measuredMemberPort,negativeLicense,ownerOccurrence,flag,type MeasuredFrontier} from "../action/certified";
 import {sourceOf} from "../action/head-source";
 import type {Source as SourceOf} from "../action/terms";
 import {normalizeTokenLower,parseClockToken,MERIDIEM_TOKENS,eventTimingExpressionAt,CLOCK_LEAD_TOKENS,EVENT_PREPOSITIONS} from "../../../hpsg/lexical-classes";
@@ -45,7 +45,7 @@ export const periodPort=boundedPort<Period,TimeValue>("time.period-only",{kind:p
 export const certifiedTimePort=boundedPort<TF,TimeValue>("time.standing-expression",{kind:kinds});
 export interface TimedFrontier extends MeasuredFrontier{readonly timing:TK}
 export const timedMeasuredMemberPort=boundedPort<TimedFrontier,CompositionMember>("time.measured-holder",{
- kind:oneOf("measured"),before:yes,after:yes,owner:ownerOccurrence,negative:negativeLicense,timing:kinds});
+ kind:oneOf("measured"),before:flag,after:flag,owner:ownerOccurrence,negative:negativeLicense,timing:kinds});
 function time(source:SourceOf,s:HpsgScheduleFeature,clock?:string):TimeValue{
  const range=source.range,schedule={...s,sourceRanges:[range]};return {range,slots:timeSlots(s),schedule,origins:[source.first,source.last],
   ...(clock?{daughters:[{value:schedule,sourceRange:range,argument:{role:Role.Time,normalized:clock,span:range,text:source.text}}]}:{})};

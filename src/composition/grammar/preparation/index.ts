@@ -1,8 +1,8 @@
 import type {GrammarFamily} from "../../family";
 import {binary,field,is,recordPort,type RegisteredRule} from "../../kernel";
-import {keyParts,markerPort,memberPort,type ControlMarker,type CompositionMember} from "../../domain";
+import {markerPort,memberPort} from "../../domain";
 import {clinicalActionPort,type ClinicalAction} from "../action";
-import {AdviceArgumentRole as Role,AdviceForce,AdviceRelation} from "../../../types";
+import {AdviceArgumentRole as Role,AdviceForce} from "../../../types";
 import {registeredMedicationMaterialReference} from "../../../advice";
 import {productLicenseForOriginalHead} from "./valence";
 
@@ -27,18 +27,8 @@ const demand=field(clinicalActionPort,"preparation.product-recipient",a=>{
    a.frame.args.every(x=>x.role===Role.Site || x.role===Role.Manner || !!registeredMedicationMaterialReference(x));
 });
 const sequential=field(markerPort,"preparation.product-link",m=>m.kind==="and"||m.kind==="then");
-interface Pending {readonly action:ClinicalAction;readonly link:ControlMarker}
+import {type PendingProduct as Pending,realizeProductRecipient as receive} from "./discharge";
 const marked=recordPort<Pending>("preparation.available-product",{action:true,link:true});
-function receive(p:Pending,b:ClinicalAction):CompositionMember{
- const a=p.action,link=p.link,x=a.amount!,binding=x.actionBinding!;
- const dose={...x,attachmentClass:"administration" as const,actionBinding:{...binding,administration:b.frame}};
- const coord=link.kind==="and" ? [{left:a.frame,right:b.frame,coordination:"conjunction" as const,sourceRange:link.sourceRange}] : undefined;
- const rel=link.kind==="then" ? [{kind:AdviceRelation.Then,from:{action:a.frame,sourceRange:a.frame.span},to:{action:b.frame,sourceRange:b.frame.span},sourceRange:link.sourceRange}]:undefined;
- return {key:[a,...keyParts(link.key),b],sourceRange:{start:a.frame.span.start,end:b.frame.span.end},
-   administration:{owner:b.frame,quantity:dose},temporalBoundary:{before:a.frame,after:b.frame},
-   synsem:{head:{dose,method:b.method,route:b.route},valence:{site:b.site,instructionActions:[a.frame,b.frame],
-     instructionDirectives:[a.directive,b.directive],instructionCoordinations:coord},cont:{instructionRelations:rel}}};
-}
 /** Two joins form one product-argument discharge; no schedule, choice,
  * preceding program, or conjunction history can enter either operand.
  * For a fixed pair of original action heads every supplier exposes one exact
