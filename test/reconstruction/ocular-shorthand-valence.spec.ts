@@ -22,3 +22,11 @@ it("keeps systemic OD on the originating medication and cannot corroborate a loc
   for(const w of views(s))for(const a of rows(w))if(a.amounts?.[0].quantity?.unit!=="drop")expect(a.target?.coding?.[0].code).toBeUndefined();
  for(const w of views("Use OU daily",{context:{dosageForm:"tablet"}}))expect(rows(w).some(a=>a.target?.coding?.length)).toBe(false);
 });
+
+it("distinguishes selected Site focus from an Only-if guard, including the provider's opposite nominal word order",()=>{
+ for(const [text,target,total] of [["Instill 1 drop OS only BID","left eye only",4],["Instill 1 drop OU only BID","both eyes only",8],["Instill only the left eye 1 drop twice daily","left eye only",4]] as const){
+  const raw=views(text),labels=new Map<string,string>();for(const w of raw)for(const locale of ["en","th"])labels.set(formatSig(w,"long",{locale,realizationMode:"normalized"}),locale);
+  for(const w of [...raw,...[...labels].flatMap(([s,locale])=>views(s,{locale}))]){expect(rows(w).find(a=>a.amounts?.length)?.target?.text).toBe(target);expect(calculateTotalUnits({...q,dosage:w}).totalUnits).toBe(total);}
+ }
+ for(const w of views("Instill 1 drop OS only if pain"))expect(rows(w).find(a=>a.amounts?.length)?.target?.text).toBe("left eye");
+});
