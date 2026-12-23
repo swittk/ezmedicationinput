@@ -1,5 +1,5 @@
 import { AdviceArgumentRole, AdviceRelation, type AdviceArgument, type TextRange } from "../../../types";
-import type { HpsgClauseContext } from "../../../hpsg/rule-context";
+import type { CompositionSourceContext } from "../../source-context";
 import type { HpsgInstructionConditionDaughter } from "../../../hpsg/signature";
 import { medicationConditionLexicalFeatures, medicationGuardLeadLexeme } from "../../../medication-condition";
 import { resolveSymptomDefinition, symptomSurfaceState } from "../../../symptom-terminology";
@@ -25,7 +25,7 @@ export const conditionRules = [
       ...(lead.restrictive?{restrictive:true as const}:{})})})
 ];
 
-export function conditionLexicalReceipts(c:HpsgClauseContext) {
+export function conditionLexicalReceipts(c:CompositionSourceContext) {
   const out:(Lexeme<Lead>|Lexeme<Finding>|Lexeme<object>)[]=[];
   const {tokens,limit}=c, input=c.state.input;
   const locale=c.options?.locale??inferMedicationLocale(input)??"en";

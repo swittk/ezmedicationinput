@@ -3,11 +3,11 @@ import { port, type SemanticKey } from "../../kernel";
 import type { AdviceArgument, AdviceFrame, AdviceRelation, MedicationInstructionActionDefinition, TextRange } from "../../../types";
 import type { HpsgDoseFeature, HpsgInstructionDirective, HpsgInstructionWithholdingDaughter,
   HpsgMethodFeature, HpsgRouteFeature, HpsgSiteFeature } from "../../../hpsg/signature";
-import type { HpsgClauseContext } from "../../../hpsg/rule-context";
+import type { CompositionSourceContext } from "../../source-context";
 
 /** The source token objects are the caller's original lexer witnesses. A type
  * or spelling alone never identifies a second occurrence of the same head. */
-export interface Source { readonly first:HpsgClauseContext["tokens"][number]; readonly last:HpsgClauseContext["tokens"][number];
+export interface Source { readonly first:CompositionSourceContext["tokens"][number]; readonly last:CompositionSourceContext["tokens"][number];
   readonly range:TextRange; readonly text:string; readonly input:string; readonly provider:string }
 export interface LexicalHead { readonly source:Source; readonly definition:MedicationInstructionActionDefinition;
   readonly frame:AdviceFrame; readonly directive:HpsgInstructionDirective; readonly method?:HpsgMethodFeature;

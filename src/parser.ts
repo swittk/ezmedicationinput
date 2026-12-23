@@ -6,14 +6,13 @@ import { getInstructionActionLocaleAdapter } from "./instruction-locale-provider
 import { renderOpaqueInstructionScope } from "./opaque-directive-wording";
 import { realizeAdviceFramesText } from "./advice";
 import { formatCycleScheduleWarning, resolveCourseLanguage, resolveSigLocalization } from "./i18n";
-import { nativeUnificationContext } from "./hpsg/native-unification-context";
 import { selectedActionOccurrences, selectedOpaqueCoordination } from "./hpsg/action-binding";
 import { selectedInstructionActions } from "./hpsg/instruction-relations";
 import type { CanonicalEvidence, CanonicalLexicalCategory, CanonicalSourceSpan, CanonicalSiteExpr } from "./types";
 import { parseComposition } from "./composition/parse";
 import { projectHpsgSignToState, type HpsgProjectionPresentation } from "./hpsg/projection";
 import type { HpsgSign } from "./hpsg/signature";
-import type { HpsgClauseContext } from "./hpsg/rule-context";
+import type { HpsgProjectionDeps } from "./hpsg/projection";
 import { scanMedicationDateListSpans } from "./date-interpretation";
 import { coordinationConnectorKind } from "./hpsg/lexical-classes";
 import { buildTranslationPrimitiveElement } from "./fhir-translations";
@@ -343,21 +342,16 @@ export function findUnparsedTokenGroups(
 
 export function clauseProjectionDependencies(
   state: ParserState, options?: ParseOptions
-): HpsgClauseContext["deps"] {
-  return nativeUnificationContext({
+): HpsgProjectionDeps {
+  return {
     addDayOfWeekList,
     addWhen,
-    isCompatibleRouteRefinement,
     markToken,
-    normalizeSiteText: normalizeBodySiteKey,
-    sourceTokens: state.tokens,
-    sourceText: (start, end) => state.input.slice(start, end),
-    sourceLocale: options?.locale,
     options,
     recordEvidence,
     refreshMethodSurface: (target) => refreshMethodSurface(target, options),
     setRoute
-  });
+  };
 }
 
 function parseTypedClauseSign(
@@ -375,12 +369,7 @@ function parseTypedClauseSign(
     rawTokens,
     options,
     dateSpans: scanMedicationDateListSpans(state.input, options, false),
-    limit: state.tokens.length,
-    clinicalCache: {},
-    inheritedAdministration,
-    inheritedSite,
-    deps,
-    project
+    limit: state.tokens.length
   });
   if (project && selected && !selected.synsem.cont.utterance)
     projectHpsgSignToState(selected, state, state.tokens, deps, clauseProjectionPresentation(options, state));

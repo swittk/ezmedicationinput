@@ -1,10 +1,10 @@
 import { appendGroup } from "./sequence";
 import { lexeme, unary, binary, factoredPort } from "../../kernel";
 import { memberPort, markerPort, programPort, closedProgramPort, type ProgramFrontier, type ControlMarker, type CompositionProgram } from "../../domain";
-import type { HpsgClauseContext } from "../../../hpsg/rule-context";
+import type { CompositionSourceContext } from "../../source-context";
 import { coordinationConnectorKind, sequenceConnectorEnd, HARD_SEGMENT_BOUNDARY_TOKENS, normalizeTokenLower } from "../../../hpsg/lexical-classes";
 export const programLexicalPorts = [markerPort];
-export function markerLexicalReceipts(context: HpsgClauseContext) {
+export function markerLexicalReceipts(context: CompositionSourceContext) {
   const result = [];
   const tokens = context.tokens;
   for (let i = 0; i < context.limit; i++) {

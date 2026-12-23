@@ -1,6 +1,6 @@
 import {procedureRules} from "./grammar/procedure";
 import { compileGrammar, type Grammar, type Lexeme } from "./kernel";
-import type { HpsgClauseContext } from "../hpsg/rule-context";
+import type { CompositionSourceContext } from "./source-context";
 import { actionLexicalPorts, actionLexicalReceipts, actionRules } from "./grammar/action";
 import { actionMember } from "./grammar/action/member";
 import { directiveScopeLexicalPorts, directiveScopeLexicalReceipts, directiveScopeRules } from "./grammar/directive-scope";
@@ -12,7 +12,7 @@ import { markerLexicalReceipts, programLexicalPorts, programRules } from "./gram
 export interface GrammarFamily {
   readonly lexicalPorts: Grammar["lexicalPorts"];
   readonly phraseRules: Grammar["phraseRules"];
-  readonly lexicalReceipts: (context: HpsgClauseContext) => readonly Lexeme<any>[];
+  readonly lexicalReceipts: (context: CompositionSourceContext) => readonly Lexeme<any>[];
 }
 const families: readonly GrammarFamily[] = [
   {lexicalPorts:[],lexicalReceipts:()=>[],phraseRules:procedureRules},
@@ -29,7 +29,7 @@ export function install(families: readonly GrammarFamily[]) {
   const providers = families.map(family => ({
     producer: family.lexicalReceipts, ports: new Set(family.lexicalPorts)
   }));
-  return (context: HpsgClauseContext) => {
+  return (context: CompositionSourceContext) => {
     const facts: Lexeme<any>[] = [];
     // Only the installed original provider issues facts. Another family's
     // output port being valid for the union grammar grants no authority here.

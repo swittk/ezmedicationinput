@@ -1,7 +1,7 @@
 import { preserveSelectedActionOrigin } from "../../../action-origin";
 import { AdviceForce, AdvicePolarity, type AdviceFrame, type TextRange } from "../../../types";
 import { type HpsgDoseFeature, type HpsgInstructionDirective, type HpsgInstructionWithholdingDaughter } from "../../../hpsg/signature";
-import type { HpsgClauseContext } from "../../../hpsg/rule-context";
+import type { CompositionSourceContext } from "../../source-context";
 import { DIRECTIVES_BY_FIRST, normalizeTokenLower } from "../../../hpsg/lexical-classes";
 import { clinicalActionPort, type ClinicalAction } from "../action";
 import { agree, binary, field, is, present, recordPort, same, unary, lexeme, port, type Lexeme } from "../../kernel";
@@ -13,7 +13,7 @@ export interface SignedAction {
 }
 export const negativePort=port<NegativeOperator>("directive-scope.prohibitive-marker",v=>[v.occurrence,v.range.start,v.range.end]);
 export const signedPort=recordPort<SignedAction>("directive-scope.signed-head",{directive:true,frame:true,input:true,start:true,end:true,amount:true,target:true,operator:true});
-export function negativeLexicalReceipts(c:HpsgClauseContext) {
+export function negativeLexicalReceipts(c:CompositionSourceContext) {
   const out:Lexeme<NegativeOperator>[]=[];
   for(let i=0;i<c.limit;i++) {
     const token=c.tokens[i];

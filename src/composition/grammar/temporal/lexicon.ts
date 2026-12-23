@@ -1,6 +1,6 @@
 import { calendarDatePort, calendarLexicalReceipts } from "./calendar";
 import { lexeme, type Lexeme } from "../../kernel";
-import type { HpsgClauseContext } from "../../../hpsg/rule-context";
+import type { CompositionSourceContext } from "../../source-context";
 import { exactCountCardinalValue, maximumCountLeadAt, maximumCountValueIndex, maximumDosePeriodAt } from "../../../hpsg/occurrence-quantity-lexicon";
 import type { HpsgScheduleFeature } from "../../../hpsg/signature";
 import { CLOCK_LEAD_TOKENS, EVENT_PREPOSITIONS, normalizeTokenLower, parseClockAt, eventTimingExpressionAt, clinicalDurationAt,
@@ -19,7 +19,7 @@ export const temporalLexicalPorts=[timeAtomPort,positionMarkerPort,calendarDateP
 type Receipt=Lexeme<TimeValue>|Lexeme<PositionMarker>|ReturnType<typeof calendarLexicalReceipts>[number];
 /** Publish only a local vocabulary reading: the registered lexical pack,
  * dates, numbers and units. No action candidate lookup or whole-clause grammar. */
-export function temporalLexicalReceipts(c:HpsgClauseContext):Receipt[] {
+export function temporalLexicalReceipts(c:CompositionSourceContext):Receipt[] {
   const out:Receipt[]=calendarLexicalReceipts(c), {tokens,limit}=c;
   const words=tokens.map(normalizeTokenLower);
   for(let i=0;i<limit;i++){

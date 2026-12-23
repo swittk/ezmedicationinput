@@ -10,14 +10,14 @@ import { registeredMethodFeature } from "../../../hpsg/method-lexicon";
 import { registerActionLexicalValence, registerIntrinsicActionDirective } from "../../../hpsg/action-binding";
 import { medicationAmountAt, plainClinicalNumberAt } from "../../../hpsg/quantity-lexicon";
 import { INSTRUCTION_NOMINAL_ARTICLES, isPerDoseMarker, normalizeTokenLower } from "../../../hpsg/lexical-classes";
-import type { HpsgClauseContext } from "../../../hpsg/rule-context";
+import type { CompositionSourceContext } from "../../source-context";
 import { lexeme } from "../../kernel";
 import { headPort, nominalPort, governorPort, perDosePort, articlePort, routePort, type Source, type LexicalHead, type LocalNominal } from "./terms";
 
 /** Input boundary: every positive reading of each registered surface at
  * a given position. No chart, prior Action frame, previous article list,
  * downstream guard, sequence or selected clinical owner is consulted. */
-export function actionLexicalReceipts(ctx:HpsgClauseContext) {
+export function actionLexicalReceipts(ctx:CompositionSourceContext) {
   const out=[];
   const {tokens,options,limit}=ctx, input=ctx.state.input;
   const src=(provider:string,i:number,j:number):Source=>{

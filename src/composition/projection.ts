@@ -1,14 +1,14 @@
 import { signFeatureStructure } from "../hpsg/feature-structure";
 import { memberSigns, type HpsgUtteranceMember } from "../hpsg/utterance-model";
 import type { HpsgSign, HpsgSynsem } from "../hpsg/signature";
-import type { HpsgClauseContext } from "../hpsg/rule-context";
+import type { CompositionSourceContext } from "./source-context";
 import type { Constituent } from "./kernel";
 import type { CompositionProgram } from "./domain";
 
 /** Mechanical adapter for the existing canonical/FHIR boundary. Only an
  * actually selected complete program reaches here. No grammar, reparsing or
  * choice of semantic owners occurs while converting the carrier. */
-export function projectProgram(context: HpsgClauseContext, selected: Constituent<CompositionProgram>): HpsgSign {
+export function projectProgram(context: CompositionSourceContext, selected: Constituent<CompositionProgram>): HpsgSign {
   function carrier(synsem: HpsgSynsem, start: number, end: number, type: HpsgSign["type"]): HpsgSign {
     const tokens = context.tokens.slice(start, end);
     return { type, span: {start,end}, tokens, synsem, fs: signFeatureStructure(type,synsem),

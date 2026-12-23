@@ -2,13 +2,13 @@ import { lexeme, port, unary, type Lexeme } from "../../kernel";
 import { termPort } from "./productions";
 import { timeSlots, type TimeValue } from "./values";
 import { calendarDateSchedule } from "../../../hpsg/calendar-date-feature";
-import type { HpsgClauseContext } from "../../../hpsg/rule-context";
+import type { CompositionSourceContext } from "../../source-context";
 import type { MedicationDateListMatch } from "../../../date-interpretation";
 
 export const calendarDatePort=port<MedicationDateListMatch>("calendar.resolved-date",d=>[d]);
 /** The local date provider owns lexical parsing, locale, exclusive/inclusive
  * relation and Gregorian resolution. Preserve each original dated occurrence. */
-export function calendarLexicalReceipts(c:HpsgClauseContext):Lexeme<MedicationDateListMatch>[] {
+export function calendarLexicalReceipts(c:CompositionSourceContext):Lexeme<MedicationDateListMatch>[] {
   if(!c.dateSpans.length)return [];
   const starts=new Map<number,number>(),ends=new Map<number,number>();
   for(let i=0;i<c.limit;i++){starts.set(c.tokens[i].sourceStart,i);ends.set(c.tokens[i].sourceEnd,i+1);}

@@ -1,4 +1,4 @@
-import type { HpsgClauseContext } from "../../../hpsg/rule-context";
+import type { CompositionSourceContext } from "../../source-context";
 import type { HpsgInstructionConditionDaughter, HpsgConditionFeature, HpsgSynsem } from "../../../hpsg/signature";
 import type { TextRange } from "../../../types";
 import { binary, field, is, recordPort, unary, port, type SemanticKey } from "../../kernel";
@@ -128,6 +128,6 @@ export const directiveScopeRules=[
     apply:({value:s})=>scopeMember(s)})
 ];
 export const directiveScopeLexicalPorts=[conditionLeadPort,findingPort,consequentPort,negativePort];
-export function directiveScopeLexicalReceipts(c:HpsgClauseContext) {
+export function directiveScopeLexicalReceipts(c:CompositionSourceContext) {
   return [...conditionLexicalReceipts(c),...negativeLexicalReceipts(c)];
 }
