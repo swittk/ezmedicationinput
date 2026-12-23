@@ -1,3 +1,6 @@
+import {localMaskEnvelope} from "./kernel/local-mask-envelope";
+import {pairedRelations,pairedStrata,boxedUnions,originalBoxes,type PhysicalBoxes} from "./kernel/paired-rule";
+import {sourceWork} from "./vocabulary";
 import {physicalWidth,onePhysicalFence,include,concatenate,rectangleSize,type Footprint} from "./kernel/fenced-footprint";
 import {disjointUnions,unionValue,supportLicenses,indexedSupports,supportsDisjoint} from "./kernel/disjoint-support";
 import {orderedTest,type ScalarExpression} from "./kernel/scalar-order";
@@ -14,7 +17,7 @@ import {checkLexicalWork,requireLexicalWork} from "./lexical-equations";
 export {checkLexicalWork,requireLexicalWork,declaredLexical,lexRead,lexCase,lexConst} from "./lexical-equations";
 import { bindLexicalMapping } from "./lexical-reading";
 export { mappedLexical,readMatched,hasLexicalMapping } from "./lexical-reading";
-import { isVocabulary } from "./vocabulary";
+import {isVocabulary,opaqueCoverageSource} from "./vocabulary";
 export { lexicalVocabulary,tokenRunSuffix,endingSource,functionalSource,functionalTokenSource,tokenText,type VocabularyMatch } from "./vocabulary";
 export { oneOf,original,tokenOccurrence,observedScalar };
 type Any=any;type P=Port<Any,Any>;type RecordValue=Record<string,Any>;
@@ -88,6 +91,15 @@ export function deriveUnary<I extends object,O extends object,IR,OR>(d:Omit<Unar
    apply:a=>checks&&!checks.accept(a.value,a.value)?undefined:project(a.value) as O}),d.assign);
  if(checks)comparisonCosts.set(rule,checks.steps);return rule;
 }
+/** The entire candidate is one actually issued scope pair. There is no
+ * registration form for "enumerate every reachable entry/exit interval".
+ * The hidden selected body is read only to emit the winning source. */
+export function pairedSeries<I extends object,O extends object,IR,OR,A,M,T extends object>(d:{
+ id:string;boxes:PhysicalBoxes;out:Port<O,OR>;assign:Assign<O>;stem:Port<T,A>;key:keyof T&string;kind:Literal;link:Port<any,M>;
+ realize:(path:readonly ({marker:false;selected:import("./kernel").Selected<A>}|{marker:true;selected:import("./kernel").Selected<M>})[])=>OR}){
+ const rule=deriveUnary({id:d.id,input:d.boxes.opening,out:d.out,assign:d.assign,selectedInputs:"none",realize:()=>{throw Error("Selected series requires its original paired demand");}});
+ pairedRelations.set(rule,Object.freeze({boxes:d.boxes,stem:d.stem,link:d.link,reverse:d.boxes.closing,stemKey:d.key,value:d.kind,realize:d.realize as any}));return rule;
+}
 export function deriveBinary<L extends object,R extends object,O extends object,LR,RR,OR>(d:Omit<Binary<L,R,O,LR,RR,OR>,"apply"|"index"|"selectedInputs">&{selectedInputs:import("./kernel/selected-result").SelectedInputs;assign:Assign<O>;
  /** A fixed scalar comparison narrows admission. It is NOT an equality
   * posting key and supplies no density, span or work evidence to the compiler. */
@@ -106,14 +118,15 @@ export function deriveBinary<L extends object,R extends object,O extends object,
  * operand is a registered boolean slot. Neither the historical value nor
  * a clinical string can influence applicability; overlapping evidence must
  * first form an actual alternative/coordination through its own relation. */
-export function disjointUnion<I extends object,R>(d:{id:string;port:Port<I,R>;selectedInputs:import("./kernel/selected-result").SelectedInputs;realize:(facet:I,l:import("./kernel").Selected<R>,r:import("./kernel").Selected<R>)=>R}){
+export function disjointUnion<I extends object,R>(d:{id:string;port:Port<I,R>;boxes?:PhysicalBoxes;selectedInputs:import("./kernel/selected-result").SelectedInputs;realize:(facet:I,l:import("./kernel").Selected<R>,r:import("./kernel").Selected<R>)=>R}){
  const p=d.port,shape=shapes.get(p),ks=Object.keys(shape?.layout??{});
  if(!ks.length||!shape||ks.some(k=>{const v=shape.layout[k];return v.kind!=="finite"||v.values.length!==2||v.values.indexOf(true)<0||v.values.indexOf(false)<0;}))
    throw TypeError("Disjoint valences require an exact finite boolean slot set");
  const rule=binary({id:d.id,left:p,right:p,out:p,selectedInputs:d.selectedInputs,realize:d.realize,apply:(a,b)=>unionValue(ks,a.value as RecordValue,b.value as RecordValue) as I|undefined});
+ if(d.boxes){if(!originalBoxes(d.boxes))throw TypeError("Unregistered physical grouping");boxedUnions.set(rule,d.boxes);}
  Object.freeze(ks);disjointUnions.set(rule,ks);indexedSupports.set(rule,ks);eq.add(rule);return Object.freeze(rule);
 }
-type Row={id:string;issues:string[];scalarSteps?:number;leftBucket?:string;rightBucket?:string;pairFactor?:string};
+type Row={id:string;issues:string[];series?:{stemWidth:string;stemPerStart:string;linkWidth:string;linkPerStart:string;demandsPerStart:number;demandsPerEnd:number};disjointWork?:{symbolicSafeRows:string;sourceSafeRows?:number;sourceIntervals?:number;sourceSteps?:number;charge:"leftRows+rightRows"};scalarSteps?:number;leftBucket?:string;rightBucket?:string;pairFactor?:string};
 /** For n tokens, L distinct supplied original facts and port p with f_p
  * finite configurations and k_p live origin axes, states(p) <=
  * n(n+1)/2 * f_p * max(1,L)^k_p. Each accepted rule is a fixed substitution.
@@ -124,7 +137,7 @@ type Row={id:string;issues:string[];scalarSteps?:number;leftBucket?:string;right
  * plus lexical facts and unary closures, not the product of past histories.
  * Generic joins/indexing are at most polynomial for a fixed certified grammar;
  * this is not a universal linear-time bound on intervals or final rendering. */
-export interface DisjointExtentEvidence {port:string;direction:"start"|"end";fixedWidth:Capacity;nonemptyConfigurations:Capacity;fixedOnlyPerEndpoint:Capacity;supportIndex:{activeSlots:number;maxCommonChecksAtFrozenSplit:Capacity;maxColdWordReadsAtFrozenSplit:Capacity;maxWordReadsAtInterleavedSplit:Capacity};variableAtoms:{roles:readonly string[];source:string;atEndpoint:Capacity|null;neighborWidth:Capacity;statesPerOriginal:Capacity;statesAtOneEndpoint:Capacity}[]}
+export interface DisjointExtentEvidence {port:string;direction:"start"|"end";fixedWidth:Capacity;nonemptyConfigurations:Capacity;fixedOnlyPerEndpoint:Capacity;extentUnit?:"physical-enclosure-ribbon";domainsAtEndpoint?:number;sealedSeries?:{roles:readonly string[];source:string;atEndpoint:Capacity}[];allStatesAtEndpoint?:Capacity;supportIndex:{activeSlots:number;maxCommonChecksAtFrozenSplit:Capacity;maxColdWordReadsAtFrozenSplit:Capacity;maxWordReadsAtInterleavedSplit:Capacity};variableAtoms:{roles:readonly string[];source:string;atEndpoint:Capacity|null;neighborWidth:Capacity;statesPerOriginal:Capacity;statesAtOneEndpoint:Capacity}[]}
 export interface FencedExtentEvidence {rule:string;side:"left"|"right";port:string;fixedWidth:number;ordinaryRoots:Capacity;variable:{rectangles:{near:number;far:number}[];endpoints:number;roots:Capacity}[];upper:Capacity}
 export interface Certificate {readonly fencedExtentEvidence:readonly FencedExtentEvidence[]; readonly disjointExtentEvidence:readonly DisjointExtentEvidence[]; readonly supported:boolean;readonly rows:Row[];readonly ports:{id:string;issues:string[];finiteFactor?:string;openAxes?:number}[];
  readonly boundExpressions:readonly BoundExpression[];readonly nullableCycles:string[]; readonly global:{port:string;via:string}[]; readonly unboundedExtents:string[] }
@@ -285,8 +298,8 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
  // or last lexical endpoint of some original reachable daughter. Project
  // only that one coordinate from each registered production. This is graph
  // reachability over finite slot filters, not a chart of possible intervals.
- const pointCache=new Map<string,number>();
- function originalPoints(p:P,f:Filters,left:boolean):number{
+ const pointCache=new Map<string,ReadonlySet<number>>();
+ function originalPointSet(p:P,f:Filters,left:boolean):ReadonlySet<number>{
    if(!input)throw Error("Original endpoints need the actual lexical tape");
    const tag=(left?"L":"R")+filterId(p,f),old=pointCache.get(tag);if(old!==undefined)return old;
    const positions=new Set<number>(),seen=new Set<string>(),todo:[P,Filters][]=[[p,f]];
@@ -298,8 +311,9 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
        if(ds.length===2&&width(ds[left?1:0][0],ds[left?1:0][1])===0)continue;
        todo.push(ds.length===2&&!left?ds[1]:ds[0]);
      }
-   }pointCache.set(tag,positions.size);return positions.size;
+   }pointCache.set(tag,positions);return positions;
  }
+ function originalPoints(p:P,f:Filters,left:boolean){return originalPointSet(p,f,left).size;}
  // A disjoint finite-feature term is a sequence of nonempty original atoms.
  // Many bracketings or orders can land at the SAME (end, live feature set).
  // Count that state once. One genuinely variable-width atom may occur if
@@ -312,10 +326,26 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
  // The support-set index does <= K comparisons in each observed mask pair
  // per split; it never allocates all theoretical masks. The independent
  // sourceCertificate tightens this proof before joining the original tape.
+ const workEnvelope=new Map<P,{sourceSafeRows:number;sourceIntervals:number;sourceSteps:number}>();
  const unionEvidence=new Map<string,DisjointExtentEvidence>();
+ // A nonrecursive fixed-width prefix/suffix can wrap an authentic
+ // closed component (e.g. an overt plural heading and its closing noun).
+ // Under actual filtered productions this remains bounded at both ends;
+ // neither an arbitrary functional callback nor an open substring qualifies.
+ const boxUsers=new Map<P,PhysicalBoxes>();for(const r of g.phraseRules){const b=boxedUnions.get(r);if(b)boxUsers.set(r.out,b);}
+ const exactBoxes=new Map<PhysicalBoxes,Map<string,boolean>>(),checkingBox=new Set<string>();
+ function exactBox(q:P,f:Filters,box:PhysicalBoxes):boolean{
+   const tag=filterId(q,f);let memo=exactBoxes.get(box);if(!memo)exactBoxes.set(box,memo=new Map());if(memo.has(tag))return memo.get(tag)!;
+   if(checkingBox.has(tag)||lex.has(q))return false;checkingBox.add(tag);
+   let seen=false,yes=true;for(const r of producers.get(q)??[]){const ds=dependencies(r,f);if(!ds)continue;seen=true;
+     const matched=pairedRelations.get(r);if(matched){if(matched.boxes!==box){yes=false;break;}continue;}
+     if(r.kind!=="unary"||ds.length!==1||!exactBox(ds[0][0],ds[0][1],box)){yes=false;break;}
+   }
+   checkingBox.delete(tag);memo.set(tag,seen&&yes);return seen&&yes;
+ }
  function disjointEndpointBound(p:P,f:Filters,start:boolean,axes:readonly string[]):Capacity|null{
    if(lex.has(p))return null;
-   const keys=fullAxes(p),seeds:{source:string;roles:string[];width:Capacity|null;count:Capacity|null}[]=[];
+   const keys=fullAxes(p),seeds:{source:string;roles:string[];width:Capacity|null;count:Capacity|null;sealed:boolean;terminalPoints?:ReadonlySet<number>;initialPoints?:ReadonlySet<number>}[]=[];
    for(const r of producers.get(p)??[]){if(disjointUnions.has(r))continue;
      const plan=assignmentInfo.get(r);if(!plan)return null;
      const roles:string[]=[];for(const k of keys){const a=plan[k];if(!a||!("literal" in a))return null;if(a.literal===true)roles.push(k);}
@@ -324,10 +354,18 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
      const ds=dependencies(r,empty);if(!ds)continue;
      let w:Capacity|null=0,d:Capacity|null=1;for(const [q,c] of ds){const qw=width(q,c),qd=density(q,c,start,[]);
        w=qw===null||w===null?null:cap.add(w,qw);d=qd===null||d===null?null:product([d,qd]);}
-     if(input&&ds.length){const [last,cond]=ds[start?ds.length-1:0],pts=originalPoints(last,cond,!start);d=d===null?pts:cap.min(d,pts);}
-     if(w!==0&&d!==0)seeds.push({source:r.id,roles,width:staticPivots?.has(r.id)?null:w,count:d});
+     let terminalPoints:ReadonlySet<number>|undefined,initialPoints:ReadonlySet<number>|undefined;if(input&&ds.length){
+       const [last,cond]=ds[start?ds.length-1:0],[first,fc]=ds[start?0:ds.length-1];
+       terminalPoints=originalPointSet(last,cond,!start);initialPoints=originalPointSet(first,fc,start);
+       d=d===null?terminalPoints.size:cap.min(d,terminalPoints.size);}
+     const lens=ds[0],box=boxUsers.get(p),sealed=!!box&&r.kind==="unary"&&exactBox(lens[0],lens[1],box);
+     if(w!==0&&d!==0)seeds.push({source:r.id,roles,width:sealed?1:staticPivots?.has(r.id)?null:w,count:d,sealed,terminalPoints,initialPoints});
    }
-   const variable=seeds.filter(s=>s.width===null),finite=seeds.filter(s=>s.width!==null);
+   const variable=seeds.filter(s=>s.width===null),sealed=seeds.filter(s=>s.sealed),finite=seeds.filter(s=>s.width!==null);
+   // A complete physical child is one coordinate step on its parent's
+   // ribbon, including when an ordinary group inside the child used a
+   // variable pivot. Charge this step to one of its occupied roles.
+   if(sealed.length)for(const s of variable)finite.push({...s,width:1});
    for(const a of variable)if(variable.some(b=>!a.roles.some(k=>b.roles.indexOf(k)>=0)))return null;
    // A seed with multiple occupied slots is charged once, to an actual
    // occupied slot. No two admissible leaves can share that account.
@@ -359,8 +397,45 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
      // occurrence; oriented density bounds its possible readings at each d.
      if(total!==null){if(pivot.count===null)total=null;else total=cap.add(total,product([pivot.count,Q.tri]));}
    }
+   // On a properly nested original scope forest there are at most two
+   // admissible ribbons per oriented endpoint: its nearest strict enclosing
+   // pair and (if present) the one original pair beginning/ending exactly
+   // there. Extending past any nearer strict enclosure would straddle it.
+   // Within one ribbon raw finite source widths never grow; a closed child
+   // is ONE step. No independent multiplier per sealed role or nesting depth.
+   if(sealed.length){if(total!==null)total=product([total,2]);}
+   // Every selected final endpoint is admitted by one original source
+   // leaf of one genuinely available role. A sealed series does not add
+   // new coordinates. Count these endpoints times *reachable* masks,
+   // not all masks of an installation whose source atoms are absent.
+   if(input&&seeds.length){let configurations:Capacity=1;for(const k of values(seeds))if(axes.indexOf(k)>=0&&!f.has(k))configurations=product([2,configurations]);
+     if(axes.length===keys.length&&!f.size&&typeof configurations==="number")configurations--;
+     let extent:Capacity=originalPoints(p,f,!start);
+     // Pick any actually occupied role K. If the final seed carries K,
+     // the nearer end of that seed is either the requested starting
+     // coordinate or an original end of a NON-K seed, since no role can
+     // occur twice. Otherwise the final endpoint itself is a NON-K end.
+     // E <= M + (M+1)D, M=number of genuine possible NON-K tape
+     // endpoints, D=oriented local postings of seeds carrying K. Mirror
+     // at the opposite end. One long homogeneous list does not introduce
+     // N additional endpoints at every independent calendar/limit.
+     for(const k of values(seeds)){const other=new Set<number>();for(const s of seeds)if(s.roles.indexOf(k)<0)
+       for(const x of s.terminalPoints!)other.add(x);
+       let bound:Capacity|null=other.size;for(const s of seeds)if(s.roles.indexOf(k)>=0){
+         if(s.count===null){bound=null;break;}let adjacent=0;for(const x of other)if(s.initialPoints!.has(x))adjacent++;
+         bound=cap.add(bound!,product([adjacent+1,s.count]));}
+       if(bound!==null)extent=cap.min(extent,bound);
+     }
+     const physical=product([extent,configurations]);
+     total=total===null?physical:cap.min(total,physical);
+   }
+   if(input&&start&&!f.size&&axes.length===keys.length&&typeof W==="number"&&Number.isSafeInteger(W)&&!workEnvelope.has(p)){
+    const roleStarts=seeds.filter(s=>variable.indexOf(s)<0).map(s=>({width:typeof s.width==="number"?s.width:W,roles:s.roles,begins:s.initialPoints!,ends:s.terminalPoints!}));
+    const actual=localMaskEnvelope(input.tokens,input.ribbons(boxUsers.get(p)),W,roleStarts,variable.map(s=>s.roles));
+    if(actual)workEnvelope.set(p,{sourceSafeRows:Math.max(actual.start,actual.end),sourceIntervals:actual.intervals,sourceSteps:actual.steps});
+   }
    if(!f.size&&axes.length===keys.length){let C:Capacity=0;for(const k of values(seeds))C=cap.add(product([2,C]),1);
-     unionEvidence.set(p.id+(start?"+":"-"),{port:p.id,direction:start?"start":"end",fixedWidth:W,nonemptyConfigurations:C,fixedOnlyPerEndpoint,variableAtoms:varEvidence,
+     unionEvidence.set(p.id+(start?"+":"-"),{port:p.id,direction:start?"start":"end",...(total===null?{}:{allStatesAtEndpoint:total}),fixedWidth:W,nonemptyConfigurations:C,fixedOnlyPerEndpoint:sealed.length?product([2,fixedOnlyPerEndpoint]):fixedOnlyPerEndpoint,variableAtoms:sealed.length?varEvidence.map(v=>({...v,statesPerOriginal:product([2,v.statesPerOriginal]),statesAtOneEndpoint:product([2,v.statesAtOneEndpoint])})):varEvidence,...(sealed.length?{extentUnit:"physical-enclosure-ribbon" as const,domainsAtEndpoint:2,sealedSeries:sealed.map(s=>({source:s.source,roles:s.roles,atEndpoint:s.count!}))}:{}),
        supportIndex:{activeSlots:keys.length,maxCommonChecksAtFrozenSplit:C,
          maxColdWordReadsAtFrozenSplit:product([C,keys.length,typeof C==="number"?Math.ceil(C/32):C]),
          maxWordReadsAtInterleavedSplit:product([C,C,keys.length])}});}
@@ -439,6 +514,10 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
        if(possible)scoped=finite;
      }
      let v:Capacity|null=1;if(scoped!==1)for(let i=0;i<ds.length;i++){const [q,c]=ds[i],m=density(q,c,start,[...sub[i]]);if(m===null){v=null;break;}v=product([v,m]);}
+     const pair=pairedRelations.get(r);if(pair&&r.kind==="unary"){
+       const loc=shapes.get(start?r.input:pair.reverse)?.lexical;if(isVocabulary(loc)){
+        const n=start?loc.perStart:loc.perEnd;if(n!==null){let sz:Capacity=n;for(const k of axes){const d=shape?.layout[k];if(d?.kind!=="finite"){sz=null as any;break;}sz=product([sz,d.values.length]);}
+           if(sz!==null)v=v===null?sz:cap.min(v,sz);}}}
      if(scoped!==null)v=v===null?scoped:cap.min(v,scoped);
      n=v===null?null:cap.add(n,v);
    }
@@ -461,7 +540,31 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
  const visit=(p:P)=>{if(color.get(p)===2)return;if(color.get(p)===1){for(const q of path.slice(path.indexOf(p)))cycle.add(q.id);return;}
    color.set(p,1);path.push(p);for(const r of producers.get(p)??[])if(r.kind!=="binary")visit(r.input);path.pop();color.set(p,2);};
  for(const p of ps)visit(p);
- const rows=g.phraseRules.map(r=>{const issues:string[]=[],row:Row={id:r.id,issues}; const sc=comparisonCosts.get(r);if(sc!==undefined)row.scalarSteps=sc;
+ // A demanded series is a sequence of positively evidenced grammar terms,
+ // never a shortcut that turns an uncoded partition into a coded constituent.
+ const originalSeriesReads=new Map<string,boolean>();
+ function solelyOriginal(p:P,f:Filters,seen=new Set<string>()):boolean{
+  const k=filterId(p,f);if(originalSeriesReads.has(k))return originalSeriesReads.get(k)!;if(seen.has(k))return true;
+  if(opaqueCoverageSource(shapes.get(p)?.lexical))return false;
+  seen.add(k);let genuine=true;for(const r of producers.get(p)??[]){const ds=dependencies(r,f);if(!ds)continue;
+    if(ds.some(([q,c])=>!solelyOriginal(q,c,seen))){genuine=false;break;}}
+  seen.delete(k);if(!genuine||seen.size===0)originalSeriesReads.set(k,genuine);return genuine;
+ }
+ let invalidSeries:string|undefined;try{pairedStrata(g.phraseRules);}catch(e){invalidSeries=String(e);}
+ const rows=g.phraseRules.map(r=>{const issues:string[]=[],row:Row={id:r.id,issues};
+   const box=boxedUnions.get(r);if(box){const l=shapes.get(box.opening)?.lexical,h=shapes.get(box.closing)?.lexical;
+    if(!originalBoxes(box)||lex.has(r.out)||!lex.has(box.opening)||!lex.has(box.closing)||producers.has(box.opening)||producers.has(box.closing)||!isVocabulary(l)||!isVocabulary(h)||sourceWork(l)?.basis!=="indexed-original-endpoints"||sourceWork(h)?.basis!=="indexed-original-endpoints"||l.perStart!==1||h.perEnd!==1)
+      issues.push("contracted original enclosures require a derived-only result and a functional authentic opening and closing source");
+    if((producers.get(r.out)??[]).some(z=>boxedUnions.has(z)&&boxedUnions.get(z)!==box))issues.push("conflicting scope geometry on disjoint port");}
+   const pair=pairedRelations.get(r);if(pair){const spec=r.kind!=="binary"?shapes.get(r.input)?.lexical:undefined,second=shapes.get(pair.reverse)?.lexical,target=shapes.get(pair.stem)?.layout[pair.stemKey];
+    if(invalidSeries||r.kind!=="unary"||(producers.get(r.input)?.length??0)>0||(producers.get(pair.reverse)?.length??0)>0||!lex.has(r.input)||!isVocabulary(spec)||sourceWork(spec)?.basis!=="indexed-original-endpoints"||spec.perStart===null||!lex.has(pair.reverse)||!isVocabulary(second)||sourceWork(second)?.basis!=="indexed-original-endpoints"||second.perEnd===null)
+      issues.push(invalidSeries??"series requires one authentic original pair per oriented demand; unrestricted all-pairs is uncertified");
+    const selected=new Map([[pair.stemKey,pair.value]]),sw=width(pair.stem,selected),lw=width(pair.link),sp=density(pair.stem,selected,true),lp=density(pair.link,empty,true);
+    if(!ps.has(pair.stem)||!ps.has(pair.link)||target?.kind!=="finite"||target.values.indexOf(pair.value)<0||sw===null||lw===null||sp===null||lp===null)
+      issues.push("series requires installed finite-width stems and connectors with certified original posting multiplicity for a bounded source seam");
+    else if(!solelyOriginal(pair.stem,selected)||!solelyOriginal(pair.link,empty))issues.push("demanded series must not promote an unanalysed original partition");
+    else if(isVocabulary(spec)&&isVocabulary(second)&&spec.perStart!==null&&second.perEnd!==null)row.series={stemWidth:String(sw),stemPerStart:String(sp),linkWidth:String(lw),linkPerStart:String(lp),demandsPerStart:spec.perStart,demandsPerEnd:second.perEnd};
+   } const sc=comparisonCosts.get(r);if(sc!==undefined)row.scalarSteps=sc;
    if(r.fromRegion&&(!genuineRegion(r.fromRegion)||[r.fromRegion.region.boundary,...r.fromRegion.region.enclosures,...r.fromRegion.region.starts].some(p=>!lex.has(p)||!shapes.has(p))))issues.push("scope must derive only from registered original lexical enclosures");
    if(r.fromBoundary&&(!lex.has(r.fromBoundary)||!shapes.has(r.fromBoundary)))issues.push("local start delimiter is not a registered original lexical source");
    for(const fence of r.scopes??[])if(!lex.has(fence)||!shapes.has(fence))issues.push("scope evidence is not a certified registered lexical fact");
@@ -531,6 +634,8 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
      if(bl!==null||br!==null)row.pairFactor=cap.show(bl===null?br!:br===null?bl:cap.min(bl,br));
       row.leftBucket=bl===null?"unbounded":cap.show(bl);row.rightBucket=br===null?"unbounded":cap.show(br);
      if(bl===null&&br===null)issues.push("both actual endpoint/key buckets may multiply (unfixed live origin or remote span)");
+     if(disjointUnions.has(r)){
+      const x=unionEvidence.get(r.out.id+"+"),y=unionEvidence.get(r.out.id+"-");if(x&&y)row.disjointWork={symbolicSafeRows:cap.show(cap.max(x.fixedOnlyPerEndpoint,y.fixedOnlyPerEndpoint)),...workEnvelope.get(r.out),charge:"leftRows+rightRows"};}
      if(disjointUnions.has(r)&&width(r.out,empty)===null&&!unionEvidence.has(r.out.id+"+")&&!unionEvidence.has(r.out.id+"-"))
        issues.push("unbounded disjoint-support extent lacks a mutually exclusive variable pivot");
    }return row;

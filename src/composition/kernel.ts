@@ -1,3 +1,5 @@
+import {pairedRelations,pairedStrata,boxedUnions,boxedDomain,type PhysicalBoxes,type BoxReceipt} from "./kernel/paired-rule";
+import {demandedSeams,type InputArc} from "./kernel/series-seam";
 import {indexedSupports,DisjointPosting} from "./kernel/disjoint-support";
 import {readResult,type ResultNode,type SelectedInputs} from "./kernel/selected-result";
 import {proofOrder, Rank, RankInput, RankWork} from "./kernel/proof-order";
@@ -84,7 +86,7 @@ export interface Constituent<R> extends Selected<R> {
 }
 export interface Support<R> {readonly score:number; readonly proof:Proof; readonly value:R}
 
-export type Proof = { readonly kind: "lexical"; readonly source: object; readonly producer?: object; readonly vocabularyMatch?:object } |
+export type Proof = {readonly kind:"paired-series";readonly rule:string;readonly demand:Constituent<unknown>;readonly closing:Constituent<unknown>;readonly selected:()=>readonly Constituent<unknown>[]} | { readonly kind: "lexical"; readonly source: object; readonly producer?: object; readonly vocabularyMatch?:object } |
   { readonly kind: "unary"; readonly rule: string; readonly input: Constituent<unknown> } |
   { readonly kind: "binary"; readonly rule: string; readonly left: Constituent<unknown>; readonly right: Constituent<unknown> };
 export interface Lexeme<T> extends Operand<T> {
@@ -140,7 +142,7 @@ type P = Port<Any>;
 export type RegisteredRule = Rule;
 export interface Grammar { readonly lexicalPorts: readonly Port<Any>[]; readonly phraseRules: readonly Rule[] }
 export interface Metrics extends RankWork {
-  spans: number; states: number; predictions:number; lexicalOffers: number; unaryAttempts: number; binaryAttempts: number;
+  seriesArcs:number;seriesVisited:number;seriesStored:number;seriesQueries:number;spans: number; states: number; predictions:number; lexicalOffers: number; unaryAttempts: number; binaryAttempts: number;
   realizationCalls:number; accepted: number; packed: number; indexedLookups: number; indexedPostings: number; supportSetComparisons:number; supportIndexWordReads:number; maxCellWidth: number;
 }
 
@@ -235,8 +237,13 @@ export function compileGrammar(grammar: Grammar) {
   for(let i=0;i<ready.length;i++){const p=ready[i];rank.set(p,order.length);order.push(p);
     for(const r of unaryBy.get(p)??[]){const n=incoming.get(r.out)!-1;incoming.set(r.out,n);if(!n)ready.push(r.out);}}
   if(order.length!==ports.size)throw TypeError("Cyclic equal-width composition rules");
+  const boxedPorts=new Map<P,PhysicalBoxes>(),boxProviders=new Set<P>();for(const r of installed){const b=boxedUnions.get(r);if(!b)continue;boxedPorts.set(r.out,b);boxProviders.add(b.opening);boxProviders.add(b.closing);}
+  const pairBoxes=new Set<PhysicalBoxes>(boxedPorts.values());for(const r of installed){const c=pairedRelations.get(r);if(!c)continue;pairBoxes.add(c.boxes);boxProviders.add(c.boxes.opening);boxProviders.add(c.boxes.closing);}
+  const naked=[{unary:unaryBy,byLeft,byRight,build:[] as RegisteredRule[],demands:new Set<P>()}];
+  const pairEntrances=new Set(installed.filter(r=>r.kind!=="binary"&&pairedRelations.has(r)).map(r=>(r as Unary<any,any>).input));
+  const staged=pairedStrata(installed).map(s=>({...s,unary:new Map([...unaryBy].map(([p,rs])=>[p,rs.filter(r=>s.rules.has(r))] as const).filter(e=>e[1].length)),byLeft:new Map([...byLeft].map(([p,rs])=>[p,rs.filter(r=>s.rules.has(r))] as const).filter(e=>e[1].length)),byRight:new Map([...byRight].map(([p,rs])=>[p,rs.filter(r=>s.rules.has(r))] as const).filter(e=>e[1].length))}));
   return { parse(tokenCount:number, entries:readonly Lexeme<Any>[], roots?:readonly P[],sourceTokens?:readonly unknown[],sourceContext?:object,sourceContextsByIssuer?:ReadonlyMap<object,object>) {
-    const metrics: Metrics = {spans:0,states:0,predictions:0,lexicalOffers:0,unaryAttempts:0,binaryAttempts:0,accepted:0,
+    const metrics: Metrics = {seriesArcs:0,seriesVisited:0,seriesStored:0,seriesQueries:0,spans:0,states:0,predictions:0,lexicalOffers:0,unaryAttempts:0,binaryAttempts:0,accepted:0,
       realizationCalls:0,packed:0,indexedLookups:0,indexedPostings:0,supportSetComparisons:0,supportIndexWordReads:0,maxCellWidth:0,rankNodes:0,rankComparisons:0,rankTreeSteps:0};
     // The unscoped query exposes all legal cells; requesting root ports
     // demands only their reachable deductions. Both use this identical
@@ -336,10 +343,13 @@ export function compileGrammar(grammar: Grammar) {
         if(required===true||required&&e.vocabularyMatch&&required.has((e.vocabularyMatch as {row:object}).row)){blocked[e.start]++;blocked[e.end]--;}}
       let open=0,total=0;for(let i=0;i<tokenCount;i++){open+=blocked[i];blocked[i]=total;if(open)total++;}blocked[tokenCount]=total;
     }
+    const boxesObserved=new Map<P,BoxReceipt[]>();let hasPhysicalNomination=false;
     const verifyInput=lexicalInputVerifier(lexical,tokenCount,sourceTokens,sourceContext,sourceContextsByIssuer);
     for(const e of entries) {
       const shape=verifyInput(e);
       if(blocked&&opaqueCoverageSource(shape?.lexical)&&blocked[e.end]!==blocked[e.start])continue;
+      if(pairEntrances.has(e.port))hasPhysicalNomination=true;
+      if(boxProviders.has(e.port)&&e.vocabularyMatch){const row=(e.vocabularyMatch as {row:object}).row;if(row&&typeof row==="object")append(boxesObserved,e.port,{start:e.start,end:e.end,row});}
       metrics.lexicalOffers++;const state=offer(e.port,e.start,e.end,e.value,e.score,{kind:"lexical",source:e.source,...(e.vocabularyMatch?{vocabularyMatch:e.vocabularyMatch}:isVocabulary(shape?.lexical)?{vocabularyMatch:e.source}:{}),...(e.producer?{producer:e.producer}:{})},{local:"0"+id(e.port.id),preference:e.preference},e.selectedResult?()=>e.selectedResult!.value:undefined);
       if(observed.has(e.port)){let row=evidence.get(e.port);if(!row)evidence.set(e.port,row={starts:new Map(),ends:new Map()});
         append(row.starts,e.start,state);append(row.ends,e.end,state);}
@@ -384,6 +394,15 @@ export function compileGrammar(grammar: Grammar) {
       if(r.index){const v=left?r.index.left(a.input):r.index.right(a.input);if(v===undefined)return;parts.push(v);}
       return key(parts);
     }
+    const geometry=new Map<PhysicalBoxes,ReturnType<typeof boxedDomain>>(),boxAllow=new Map<P,(s:number,e:number)=>boolean>();
+    for(const b of pairBoxes){const a=boxesObserved.get(b.opening),c=boxesObserved.get(b.closing);if(a&&c){const d=boxedDomain(tokenCount,a,c);if(d.size)geometry.set(b,d);}}
+    for(const [p,b] of boxedPorts){const d=geometry.get(b);if(d)boxAllow.set(p,d.admits);}
+    const outside=(p:P,s:number,e:number)=>{const f=boxAllow.get(p);return !!f&&!f(s,e);};
+    const pairs=new Map<RegisteredRule,ReturnType<typeof demandedSeams<State>>>();
+    const stages=hasPhysicalNomination&&geometry.size?staged:naked;
+    for(let strata=0;strata<stages.length;strata++){const stage=stages[strata],unaryBy=stage.unary,byLeft=stage.byLeft,byRight=stage.byRight;
+    if(strata){posts.length=0;for(let end=1;end<charts.length;end++)if(charts[end])for(const start of charts[end]!.keys())(spans[end]??=new Order()).push(-start);}
+    if(needed)for(const p of stage.demands)for(let i=0;i<tokenCount;i++)expect(i,p);
     for(let end=1;end<=tokenCount;end++){
       const queue=spans[end];if(!queue)continue;
       while(queue.size){const start=-queue.pop(),cell=charts[end]!.get(start)!;
@@ -392,7 +411,7 @@ export function compileGrammar(grammar: Grammar) {
         if(unaryBy.size){const todo=new Order(),seen=new Set<P>();
           for(const p of cell.keys())if(unaryBy.has(p)){todo.push(rank.get(p)!);seen.add(p);}
           while(todo.size){const p=order[todo.pop()];for(const r of unaryBy.get(p)??[]){
-            if(needed&&!needed[start]?.has(r.out)||r.atStart&&start!==0||r.atEnd&&end!==tokenCount||r.fromBoundary&&localStarts.get(r.fromBoundary)![end]!==start||r.fromRegion&&!inRegion(r.fromRegion,start,end)||crosses(r.scopes,start,end))continue;
+            if(outside(r.out,start,end)||needed&&!needed[start]?.has(r.out)||r.atStart&&start!==0||r.atEnd&&end!==tokenCount||r.fromBoundary&&localStarts.get(r.fromBoundary)![end]!==start||r.fromRegion&&!inRegion(r.fromRegion,start,end)||crosses(r.scopes,start,end))continue;
             for(const a of cell.get(p)!.values()){if(!satisfies(a,r.requires))continue;
               if(r.kind==="observe"){
                 const row=evidence.get(r.evidence);if(!row)continue;
@@ -404,9 +423,19 @@ export function compileGrammar(grammar: Grammar) {
                 }
                 if(!cell.has(r.out))continue;
               }else{
-                metrics.unaryAttempts++;const value=r.apply(a.input);if(value===undefined)continue;metrics.accepted++;
+                metrics.unaryAttempts++;const value=r.apply(a.input);if(value===undefined)continue;const spec=pairedRelations.get(r);
+                if(spec){const source=a.fact.proof;
+                  if(source.kind!=="lexical"||!source.vocabularyMatch)continue;
+                  const original=(source.vocabularyMatch as {row:object}).row,other=cell.get(spec.reverse);
+                  if(typeof original!=="object"||original===null||!other)continue;
+                  let ending:State|undefined;for(const s of other.values()){const e=s.fact.proof;
+                    if(e.kind==="lexical"&&e.vocabularyMatch&&(e.vocabularyMatch as {row:object}).row===original){ending=s;break;}}
+                  if(!ending)continue;metrics.seriesQueries++;const chosen=pairs.get(r)?.query(start,end);if(!chosen)continue;metrics.accepted++;
+                  offer(r.out,start,end,value,a.fact.score+chosen.score+(r.weight??0),{kind:"paired-series",rule:r.id,demand:a.fact,closing:ending.fact,selected:()=>chosen.selected().map(e=>e.value.fact)},
+                     {local:"4"+id(r.id),left:a.tie},()=>spec.realize(chosen.selected().map(e=>({marker:e.marker,selected:e.value.selected}))),a,undefined,"none");
+                }else{metrics.accepted++;
                 offer(r.out,start,end,value,a.fact.score+(r.weight??0),{kind:"unary",rule:r.id,input:a.fact},
-                  {local:"1"+id(r.id),left:a.tie},r.realize ? facet=>r.realize!(facet,child(a,"left",r.selectedInputs)):undefined,a,undefined,r.selectedInputs);
+                  {local:"1"+id(r.id),left:a.tie},r.realize ? facet=>r.realize!(facet,child(a,"left",r.selectedInputs)):undefined,a,undefined,r.selectedInputs);}
               }
               if(unaryBy.has(r.out)&&!seen.has(r.out)){todo.push(rank.get(r.out)!);seen.add(r.out);}
             }
@@ -417,7 +446,7 @@ export function compileGrammar(grammar: Grammar) {
             const buckets=posts[start]?.get(r);if(!buckets)continue;
             for(const right of states.values()) {
               const matched=match(r,right,false);if(matched===undefined)continue;metrics.indexedLookups++;
-              for(const left of buckets instanceof DisjointPosting?buckets.candidates(right.input.value,metrics):buckets.get(matched)??[]){if(r.fromBoundary&&localStarts.get(r.fromBoundary)![end]!==left.input.start||r.fromRegion&&!inRegion(r.fromRegion,left.input.start,end)||crosses(r.scopes,left.input.start,end))continue;metrics.binaryAttempts++;
+              for(const left of buckets instanceof DisjointPosting?buckets.candidates(right.input.value,metrics):buckets.get(matched)??[]){if(outside(r.out,left.input.start,end)||r.fromBoundary&&localStarts.get(r.fromBoundary)![end]!==left.input.start||r.fromRegion&&!inRegion(r.fromRegion,left.input.start,end)||crosses(r.scopes,left.input.start,end))continue;metrics.binaryAttempts++;
                 const value=r.apply(left.input,right.input);if(value===undefined)continue;metrics.accepted++;
                 offer(r.out,left.fact.start,end,value,left.fact.score+right.fact.score+(r.weight??0),
                   {kind:"binary",rule:r.id,left:left.fact,right:right.fact},
@@ -433,6 +462,14 @@ export function compileGrammar(grammar: Grammar) {
         }
       }
     }
+    if(stage.build.length){const cache=new Map<P,State[]>();for(const p of stage.demands)cache.set(p,[]);
+     for(const cells of charts)if(cells)for(const cell of cells.values())for(const [p,states] of cell){const list=cache.get(p);if(list)for(const s of states.values())list.push(s);}
+     for(const r of stage.build){const p=pairedRelations.get(r)!,arcs:InputArc<State>[]=[];
+      for(const m of [false,true])for(const s of cache.get(m?p.link:p.stem)!){if(!m&&s.input.value[p.stemKey]!==p.value)continue;
+       arcs.push({from:s.fact.start,to:s.fact.end,marker:m,value:s,score:s.fact.score});}
+      const domain=geometry.get(p.boxes);if(!domain)continue;const index=demandedSeams(arcs,(a,b)=>compare(a.tie,b.tie),domain);pairs.set(r,index);
+      metrics.seriesArcs+=index.arcs;metrics.seriesVisited+=index.crossVisits;metrics.seriesStored+=index.indexedStates;}
+    }}
     function at<T,R>(p:Port<T,R>,start:number,end:number): readonly Constituent<R>[] {
       const states=charts[end]?.get(start)?.get(p);if(!states)return [];
       const values=[...states.values()];values.sort((a,b)=>(a.fact.unanalysed??0)-(b.fact.unanalysed??0)||b.fact.score-a.fact.score||

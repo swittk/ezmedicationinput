@@ -1,3 +1,4 @@
+import {physicalBoxes} from "../../kernel/paired-rule";
 import {boundedPort,declaredLexical,lexRead} from "../../bounded";
 import {locatedTokenRecord} from "../../vocabulary";
 import type {Token} from "../../../parser-state";
@@ -9,3 +10,5 @@ export const firstPairSource=locatedTokenRecord<Token,Enclosure>("start",["paren
 const closingPairSource=locatedTokenRecord<Token,Enclosure>("end",["closingParenthesis"],["start"],["end"],physical);
 export const firstPair=boundedPort<{},Enclosure>("coordinate.original-opening",{},declaredLexical(firstPairSource,{},lexRead("row")));
 export const pair=boundedPort<{},Enclosure>("coordinate.original-enclosure",{},declaredLexical(closingPairSource,{},lexRead("row")));
+
+export const physicalEnclosures=physicalBoxes(firstPair,pair);

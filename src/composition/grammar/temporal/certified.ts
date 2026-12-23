@@ -112,12 +112,13 @@ function interval(n:number,unit:FhirPeriodUnit,high?:number):HpsgScheduleFeature
 function frequency(c:NumberValue,t:TimeValue,prefix:boolean):TimeValue{
  const scope=endpoint(t,c.source,prefix),schedule={...scope.schedule,frequency:c.n,timingCode:undefined,sourceRanges:[scope.range]};return {...scope,schedule,daughters:scope.daughters?.map(d=>({...d,value:schedule}))};
 }
-export const certifiedAbsoluteDates=absoluteDateGrammar(certifiedTimePort);
+const simplePositions=boundedPort<TF,TimeValue>("time.original-local-expression",{kind:kinds});
+export const certifiedAbsoluteDates=absoluteDateGrammar(simplePositions);
 const bounds=courseBoundFamily(certifiedTimePort,unit,measuredDuration);
 export const certifiedTreatmentCycles=treatmentCycleFamily(number,courseBoundOperator,measuredDuration,periodPort,certifiedTimePort);
 export const certifiedWeeklyGrammar=weeklyFamily(certifiedTimePort,position,weekdaySource.port,unit,every,periodPort);
 export const certifiedMonthlyGrammar=monthlyFamily(certifiedTimePort,weekdaySource.port,every,governors[2].port);
-const lists=registeredTimeLists();
+const lists=registeredTimeLists(simplePositions);
 export const certifiedTimeLists:GrammarFamily={lexicalPorts:[],phraseRules:lists};
 export const certifiedCalendarExceptions:GrammarFamily={lexicalPorts:[calendarExceptionHead],phraseRules:[
   ...calendarExclusion(certifiedTimePort),
@@ -126,14 +127,15 @@ export const certifiedCalendarExceptions:GrammarFamily={lexicalPorts:[calendarEx
 export const certifiedTemporalGrammar:GrammarFamily={
  lexicalPorts:[...bounds.lexicalPorts,...eventGrammar.lexicalPorts,...sources.map(s=>s.port)],
  phraseRules:[...elapsedPointRules(measuredDuration),...dependentRepeatRules,...positivePhaseRules,...bounds.phraseRules,...eventGrammar.phraseRules,...openActionTimeRules,...temporalIntersection(certifiedTimePort),publishMeasuredMember(timedMeasuredMemberPort,fromLeft("qualified")),
+  deriveUnary({id:"time.ordinary-position",input:simplePositions,out:certifiedTimePort,assign:{kind:fromLeft("kind")},selectedInputs:"left",realize:(_f,t)=>t.value}),
   deriveUnary({id:"time.intrinsic-event",input:bareEvent,out:position,assign:{kind:literal("event")},selectedInputs:"left",realize:(_f,t)=>t.value}),
-  deriveUnary({id:"time.related-event",input:governedEvent,out:certifiedTimePort,assign:{kind:literal("event")},selectedInputs:"left",realize:(_f,t)=>t.value}),
+  deriveUnary({id:"time.related-event",input:governedEvent,out:simplePositions,assign:{kind:literal("event")},selectedInputs:"left",realize:(_f,t)=>t.value}),
   ...positions.map(s=>deriveUnary({id:"time.position/"+s.port.id,input:s.port,out:position,assign:{kind:fromLeft("kind")},selectedInputs:"left",realize:(_f,t)=>t.value})),
   ...governors.map(s=>deriveUnary({id:"time.governor/"+s.port.id,input:s.port,out:governor,assign:{kind:fromLeft("kind")},selectedInputs:"left",realize:(_f,t)=>t.value})),
   deriveBinary({id:"time.clock-meridiem",left:hour,right:meridiem,out:position,assign:{kind:literal("clock")},
    selectedInputs:"both",realize:(_f,h,m)=>{const c=parseClockToken(h.value.first,m.value.first)!;return time(combined(h.value,m.value),{timeOfDay:[c.value]},c.value);}}),
-  deriveUnary({id:"time.selected-bare-position",input:position,out:certifiedTimePort,assign:{kind:fromLeft("kind")},selectedInputs:"left",realize:(_f,t)=>t.value}),
-  deriveBinary({id:"time.position-selection",left:governor,right:position,out:certifiedTimePort,
+  deriveUnary({id:"time.selected-bare-position",input:position,out:simplePositions,assign:{kind:fromLeft("kind")},selectedInputs:"left",realize:(_f,t)=>t.value}),
+  deriveBinary({id:"time.position-selection",left:governor,right:position,out:simplePositions,
    unify:[agree(slot(governor,"kind"),slot(position,"kind"))],assign:{kind:fromRight("kind")},selectedInputs:"both",realize:(_f,l,r)=>endpoint(r.value,l.value,true)}),
   deriveUnary({id:"time.standing-period",input:barePeriod,out:periodPort,assign:{kind:fromLeft("kind"),precision:fromLeft("precision")},selectedInputs:"left",realize:(_f,t)=>t.value}),
   deriveBinary({id:"time.interval-quantity",left:magnitude,right:unit,out:measuredDuration,leftRequires:[is(slot(magnitude,"positive"),true)],assign:{precision:fromLeft("precision"),fixedCivil:fromRight("fixedCivil"),integral:fromLeft("integral")},

@@ -1,3 +1,4 @@
+import {physicalEnclosures} from "../coordination/enclosures";
 import {boundedPort,deriveUnary,disjointUnion,oneOf,slot,literal} from "../../bounded";
 import {is,type Port} from "../../kernel";
 import type {TimeValue} from "./values";
@@ -39,13 +40,13 @@ export const occupiedRoleNames=Object.keys(roleLayout) as (keyof Occupancy)[];
 export function roleEquations<T>(f:(key:keyof Occupancy)=>T):{[K in keyof Occupancy]:T}{
  const out={} as Record<keyof Occupancy,T>;for(const k of occupiedRoleNames)out[k]=f(k);return out;
 }
-export const independentTimeSlots=disjointUnion({id:"time.independent-slot-union",port:standingTime,selectedInputs:"both",realize:(_f,l,r)=>selectedUnion(l.value,r.value)});
+export const independentTimeSlots=disjointUnion({id:"time.independent-slot-union",port:standingTime,boxes:physicalEnclosures,selectedInputs:"both",realize:(_f,l,r)=>selectedUnion(l.value,r.value)});
 function rolesOf(kind:TimingAtom){const has=(role:keyof Occupancy)=>literal(atomRoles[kind].indexOf(role)>=0);
  return roleEquations(has);}
+export function occupiedTimeAtoms(raw:Port<{readonly kind:TimingAtom},TimeValue>,kinds:readonly TimingAtom[],prefix="time.occupancy/"){return kinds.map(kind=>deriveUnary({
+  id:prefix+kind,input:raw,out:standingTime,requires:[is(slot(raw,"kind"),kind)],assign:rolesOf(kind),selectedInputs:"left",realize:(_f,t)=>t.value}));}
 export function temporalIntersection(raw:Port<{readonly kind:TimingAtom},TimeValue>){
- return [ordinaryPreposedTime,ordinaryPostposedTime,...(Object.keys(atomRoles) as TimingAtom[]).map(kind=>deriveUnary({
-  id:"time.occupancy/"+kind,input:raw,out:standingTime,requires:[is(slot(raw,"kind"),kind)],
-  assign:rolesOf(kind),selectedInputs:"left",realize:(_f,t)=>t.value})),...positionalSorts.map(kind=>deriveUnary({
+ return [ordinaryPreposedTime,ordinaryPostposedTime,...occupiedTimeAtoms(raw,Object.keys(atomRoles) as TimingAtom[]),...positionalSorts.map(kind=>deriveUnary({
   id:"time.positional-valence/"+kind,input:raw,out:positionalTime,requires:[is(slot(raw,"kind"),kind)],
   assign:{...rolesOf(kind),kind:literal(kind)},selectedInputs:"left",realize:(_f,t)=>t.value})),independentTimeSlots];
 }

@@ -1,5 +1,6 @@
+import {physicalEnclosures} from "../coordination/enclosures";
 import {fencedCalendarOperands} from "./exception";
-import {boundedPort,deriveUnary,deriveBinary,slot,oneOf,literal,fromLeft,fromRight,finiteMeet} from "../../bounded";
+import {boundedPort,pairedSeries,deriveUnary,deriveBinary,slot,oneOf,literal,fromLeft,fromRight,finiteMeet} from "../../bounded";
 import {agree,is,isOneOf,type Port,type RegisteredRule} from "../../kernel";
 import {clinicalSourceRegion as region} from "../program/source-region";
 import {punctuationPort} from "../program/terminal";
@@ -12,7 +13,7 @@ import {publishActionMember} from "../action/member";
 import {positiveLocalTerm} from "../program/completion";
 import {realizeOwnedTime} from "./owned-time";
 import type {TimeValue} from "./values";
-import {preposedTime,postposedTime,independentTimeSlots,positionalTime,standingTime,selectedUnion,positionalDomain,occupiedRoleNames,roleLayout,roleEquations,type Occupancy,type TimingAtom} from "./intersection";
+import {preposedTime,postposedTime,occupiedTimeAtoms,independentTimeSlots,positionalTime,standingTime,selectedUnion,positionalDomain,positionalSorts,occupiedRoleNames,roleLayout,roleEquations,type Occupancy,type TimingAtom} from "./intersection";
 type Extent={readonly start:number;readonly end:number};
 interface Fringe {readonly time:TimeValue;readonly position:SelectedTokenSpan;readonly before:boolean}
 export interface TimeList {readonly exterior?:Fringe;readonly fringe?:Fringe;readonly sort:TimingAtom;readonly head:TimeValue;readonly position:SelectedTokenSpan;readonly marker?:ControlMarker;readonly next?:TimeList}
@@ -21,13 +22,20 @@ const flag=oneOf(false,true);
 // Both source placements use the SAME positional class, original connector,
 // homogeneous kind agreement, and disjunction state. Only the indexed
 // source extension direction differs; neither loop can start at every token.
-export function registeredTimeLists(){
+export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeValue>){
  const layout={...roleLayout,kind:positionalDomain,choice:flag},op=oneOf("and","or","then"),rules:RegisteredRule[]=[];
  const separator=boundedPort<{op:string},ControlMarker>("time.original-list-connector",{op});
  rules.push(deriveUnary({id:"time.list-marker",input:connectivePort,out:separator,requires:[isOneOf(slot(connectivePort,"kind"),"and","or")],
    assign:{op:fromLeft("kind")},selectedInputs:"left",realize:(_f,m)=>m.value}),
   deriveUnary({id:"time.list-comma",input:punctuationPort,out:separator,requires:[is(slot(punctuationPort,"kind"),"comma")],
    assign:{op:literal("and")},selectedInputs:"left",realize:(_f,m)=>({kind:"and" as const,listDelimiter:true as const,sourceRange:{start:m.value.sourceStart,end:m.value.sourceEnd},key:[m.value]})}));
+ const and=boundedPort<{},ControlMarker>("time.conjunctive-list-marker",{});rules.push(deriveUnary({id:"time.conjunctive-link",input:separator,out:and,requires:[is(slot(separator,"op"),"and")],assign:{},selectedInputs:"left",realize:(_f,m)=>m.value}));
+ const enclosed=boundedPort<{readonly kind:TimingAtom},TimeValue>("time.paired-joint",{kind:positionalDomain});
+ for(const k of positionalSorts)rules.push(pairedSeries({id:"time.paired-series/"+k,boxes:physicalEnclosures,out:enclosed,stem:atom,key:"kind",kind:k,link:and,assign:{kind:literal(k)},
+  realize:parts=>{let list:TimeList|undefined,mark:ControlMarker|undefined;
+    for(let i=parts.length-1;i>=0;i--){const p=parts[i];if(p.marker)mark=p.selected.value;else{list={sort:k,head:p.selected.value,position:{start:p.selected.start,end:p.selected.end},marker:mark,next:list};mark=undefined;}}
+    return jointPositions(k,list!);}}));
+ rules.push(...occupiedTimeAtoms(enclosed,positionalSorts,"time.paired-occupancy/"));
  const leftRoles=roleEquations(fromLeft),rightRoles=roleEquations(fromRight);
  // The residual support passed through the list is exactly the union of
  // already selected orthogonal slots. The ordinary disjoint relation licensed
