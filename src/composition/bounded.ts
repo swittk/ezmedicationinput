@@ -161,27 +161,28 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
  // union of the originating lexical postings, not the sum of all paths.
  // Near daughters inherit the fixed endpoint; a far daughter never does.
  const rootedCache=new Map<string,Capacity|null>();
- function rooted(p:P,start:boolean,keys:readonly string[]):Capacity|null{
+ function rooted(p:P,f:Filters,start:boolean,keys:readonly string[]):Capacity|null{
    if(!keys.length)return 1;
-   const rootTag=JSON.stringify([p.id,start,keys]);if(rootedCache.has(rootTag))return rootedCache.get(rootTag)!;
+   const rootTag=JSON.stringify([filterId(p,f),start,keys]);if(rootedCache.has(rootTag))return rootedCache.get(rootTag)!;
    type Axis={field:string}|{literal:Literal};
-   const next:{port:P;a:readonly Axis[]}[]=[{port:p,a:keys.map(field=>({field}))}],seen=new Set<string>(),sources=new Map<string,Capacity>();
+   const next:{port:P;f:Filters;a:readonly Axis[]}[]=[{port:p,f,a:keys.map(field=>({field}))}],seen=new Set<string>(),sources=new Map<string,Capacity>();
    let failed=false;
    while(next.length&&!failed){
-     const {port:q,a}=next.pop()!,tag=JSON.stringify([q.id,a]);if(seen.has(tag))continue;seen.add(tag);
+     const {port:q,f:condition,a}=next.pop()!,sourceTag=JSON.stringify([q.id,a]),tag=JSON.stringify([sourceTag,filterId(q,condition)]);if(seen.has(tag))continue;seen.add(tag);
      if(a.every(e=>"literal" in e)){sources.set(JSON.stringify(["literals",a]),1);continue;}
      if(lex.has(q)){
        const sh=shapes.get(q),v=sh?.lexical;let bound:Capacity|null=null;
        if(isVocabulary(v))bound=start?v.perStart:v.perEnd;
        else if(v==="unit"&&sh){const parts:number[]=[];let ok=true;for(const e of a)if("field" in e){
          const d=sh.layout[e.field];if(d.kind==="finite")parts.push(d.values.length);else if(d.kind!=="token"){ok=false;break;}}if(ok)bound=product(parts);}
-       if(bound===null){failed=true;break;}sources.set(tag,bound);
+       if(bound===null){failed=true;break;}sources.set(sourceTag,bound);
      }
      for(const r of producers.get(q)??[]){
+       const ds=dependencies(r,condition);if(!ds)continue;
        const near=r.kind==="binary"&&!start?1:0,plan=assignmentInfo.get(r);if(!plan){failed=true;break;}
        const b:Axis[]=[];for(const e of a){if("literal" in e){b.push(e);continue;}const x=plan[e.field];
          if(!x){failed=true;break;}if("literal" in x)b.push({literal:x.literal});else if(x.from===near)b.push({field:x.name});else{failed=true;break;}}
-       if(failed)break;next.push({port:r.kind==="binary"?(start?r.left:r.right):r.input,a:b});
+       if(failed)break;next.push({port:ds[near][0],f:ds[near][1],a:b});
      }
    }
    let total:Capacity=0;for(const v of sources.values())total=cap.add(total,v);
@@ -201,8 +202,8 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
      if(d?.kind==="finite")geometry=product([geometry,d.values.length]);
      else if(d?.kind==="token")geometry=product([geometry,w!]);else{geometry=null;break;}}
    if(w!==null){const originalAxes=axes.filter(k=>shape?.layout[k]?.kind!=="finite");
-     const joint=rooted(p,start,axes);if(joint!==null){const n=product([w,joint]);geometry=geometry===null?n:cap.min(geometry,n);}
-     else if(originalAxes.length){const orig=rooted(p,start,originalAxes);
+     const joint=rooted(p,f,start,axes);if(joint!==null){const n=product([w,joint]);geometry=geometry===null?n:cap.min(geometry,n);}
+     else if(originalAxes.length){const orig=rooted(p,f,start,originalAxes);
        if(orig!==null){const n=product([w,orig,...axes.filter(k=>shape?.layout[k]?.kind==="finite").map(k=>(shape!.layout[k] as {values:readonly unknown[]}).values.length)]);
          geometry=geometry===null?n:cap.min(geometry,n);}}
    }

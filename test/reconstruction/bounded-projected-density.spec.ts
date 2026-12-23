@@ -1,5 +1,5 @@
 import {expect,it} from "vitest";
-import {boundedPort,deriveBinary,deriveUnary,checkBoundedGrammar,fromLeft,fromRight,slot,oneOf,original} from "../../src/composition/bounded";
+import {boundedPort,deriveBinary,deriveUnary,checkBoundedGrammar,literal,fromLeft,fromRight,slot,oneOf,original} from "../../src/composition/bounded";
 import {lexicalVocabulary} from "../../src/composition/vocabulary";
 import {is} from "../../src/composition/kernel";
 // These are actual source tables rather than a user-specified budget. Two
@@ -19,4 +19,21 @@ it("does not multiply duplicate derivations of an endpoint tuple or pretend a fa
  const cert=checkBoundedGrammar({lexicalPorts:[H,M,any],phraseRules:rs});
  expect(cert.rows.find(r=>r.id==="a+near")?.rightBucket).toBe("4"); // two possible extents × two original homographs
  expect(cert.rows.find(r=>r.id==="a+far")?.rightBucket).toBe("unbounded");
+});
+
+it("an opposite-end original is excluded only when that actual operation cannot meet the consumer condition",()=>{
+ const vocab=lexicalVocabulary(["x","x"],s=>[s]),owner=original(),flag=oneOf(false,true);
+ const h=boundedPort<{owner:object},string>("selector.h",{owner},{lexical:vocab});
+ const any=boundedPort<{},string>("selector.unbound",{},{lexical:"span"});
+ const s=boundedPort<{owner:object;external:boolean},string>("selector.either",{owner,external:flag});
+ const good=boundedPort<{owner:object},string>("selector.qualified",{owner}),bad=boundedPort<{owner:object},string>("selector.foreign",{owner});
+ const out=boundedPort<{},string>("selector.result",{});
+ const binary=(n:string,p:typeof good)=>deriveBinary({id:n,left:any,right:p,out,assign:{},selectedInputs:"right",realize:(_f,_a,b)=>b.value});
+ const rs=[deriveUnary({id:"near",input:h,out:s,assign:{owner:fromLeft("owner"),external:literal(false)},selectedInputs:"left",realize:(_f,x)=>x.value}),
+     deriveBinary({id:"elsewhere",left:any,right:h,out:s,assign:{owner:fromRight("owner"),external:literal(true)},selectedInputs:"right",realize:(_f,_a,b)=>b.value}),
+ ...([false,true] as const).map(external=>deriveUnary({id:"prefer."+external,input:s,out:external?bad:good,requires:[is(slot(s,"external"),external)],
+   assign:{owner:fromLeft("owner")},selectedInputs:"left",realize:(_f,x)=>x.value})),binary("admit",good),binary("reject",bad)];
+ const c=checkBoundedGrammar({lexicalPorts:[h,any],phraseRules:rs});
+ expect(c.rows.find(r=>r.id==="admit")?.rightBucket).toBe("2");
+ expect(c.rows.find(r=>r.id==="reject")?.rightBucket).toBe("unbounded");
 });
