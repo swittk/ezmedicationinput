@@ -1298,6 +1298,9 @@ function observedFrequencyEnd(context: HpsgClauseContext, first: Token, cursor: 
 }
 
 const prnOperands = new WeakMap<HpsgSign, ReturnType<typeof instructionConditionDaughter>>();
+// The original conditional marker may span several words. Its closure must
+// not reinterpret the first word as a different relation (e.g. Thai "at").
+const nominalConditionMarkers = new WeakMap<HpsgSign, { canonical: string; end: number }>();
 
 /** The same coordination can join two predicates or two commands.
  * Keep the shorter need only if a separate, marked measurement starts
@@ -1811,6 +1814,10 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         score: reasonTokens.length ? 10 + reasonTokens.length : 16
       });
     });
+    if (contextualLead) {
+      const marker = { canonical: contextualLead.canonical, end: contextualLead.tokens[contextualLead.tokens.length - 1].sourceEnd };
+      for (const sign of signs) nominalConditionMarkers.set(sign, marker);
+    }
     if (series) prnOperands.set(signs[0], series.operand);
     if (!operand) return signs;
     for (const sign of signs) {
@@ -1918,10 +1925,11 @@ function conditionalPrnDaughter(context: HpsgClauseContext, sign: HpsgSign): Hps
   const lexicon = medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(context.state.input));
   const text = context.state.input.slice(range.start, range.end);
   const lead = medicationGuardLeadLexeme(text, true, lexicon);
+  const contextual = nominalConditionMarkers.get(sign);
   const relation = lead?.marker === "unless" ? AdviceRelation.Unless
-    : resolveActionRelationSurface(normalizeTokenLower(sign.tokens[0]));
+    : resolveActionRelationSurface(contextual?.canonical ?? normalizeTokenLower(sign.tokens[0]));
   if (!relation || !relationHasGrammarFeature(relation, "conditionalTail")) return sign;
-  const markerEnd = lead?.start === 0 ? range.start + lead.end : sign.tokens[0].sourceEnd;
+  const markerEnd = contextual?.end ?? (lead?.start === 0 ? range.start + lead.end : sign.tokens[0].sourceEnd);
   const selected = prnOperands.get(sign) ?? instructionConditionDaughter(context, markerEnd, range.end, lexicon);
   if (!selected.sign || !selected.predicate || !selected.clinicalCondition) return sign;
   // A selected preceding phase closes the omitted administration of a whole
