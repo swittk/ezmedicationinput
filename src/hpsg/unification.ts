@@ -1398,34 +1398,51 @@ function daypartEventAdjunctSynsem(
   daypartSign: HpsgSign, eventSign: HpsgSign, context: HpsgUnificationContext
 ): HpsgSynsem | undefined {
   const daypart = daypartSign.synsem.head.schedule, event = eventSign.synsem.head.schedule;
-  if (daypart?.when?.length !== 1 || !event?.when?.length ||
+  const isChoiceEvent = Boolean(!event?.when?.length && event?.eventAlternatives?.length);
+  if (daypart?.when?.length !== 1 || (!event?.when?.length && !isChoiceEvent) ||
       !context.sourceText || daypart.offset !== undefined ||
       daypart.offsetMin !== undefined || daypart.offsetMax !== undefined ||
       (daypartSign.synsem.head.dose && eventSign.synsem.head.dose)) return undefined;
   // A generic meal qualifier can accompany one specific meal event.
   // Its existing meal normalization still owns that qualifier; it does not
   // prevent the specific event from refining this adjacent broad daypart.
-  const specifics = event.when.filter(value => value !== EventTiming.Meal);
-  if (specifics.length !== 1) return undefined;
-  const broad = daypart.when[0], specific = specifics[0];
-  if (broad === specific ||
-      !(broad === EventTiming.Night && specific === EventTiming["Before Sleep"] ||
-        (DOSE_TARGET_EVENT_MEMBERS.get(broad)?.indexOf(specific) ?? -1) >= 0)) return undefined;
-  const eventRange = (sign: HpsgSign) => {
+  const broad = daypart.when[0];
+  const refinesBroad = (values: readonly EventTiming[] | undefined): boolean => {
+    if (!values?.length) return false;
+    const specifics = values.filter(value => value !== EventTiming.Meal);
+    if (specifics.length !== 1) return false;
+    const specific = specifics[0];
+    return broad !== specific &&
+      (broad === EventTiming.Night && specific === EventTiming["Before Sleep"] ||
+        (DOSE_TARGET_EVENT_MEMBERS.get(broad)?.indexOf(specific) ?? -1) >= 0);
+  };
+  const refinedByEvent = isChoiceEvent
+    ? event!.eventAlternatives!.every(option => refinesBroad(option.when))
+    : refinesBroad(event!.when);
+  if (!refinedByEvent) return undefined;
+  const eventRange = (sign: HpsgSign, allowChoiceConnector = false) => {
     const indices = new Set<number>();
     for (const evidence of sign.evidence)
-      if ((evidence.scheduleFields?.indexOf("when") ?? -1) >= 0)
+      if ((evidence.scheduleFields?.indexOf("when") ?? -1) >= 0 ||
+          allowChoiceConnector && (evidence.scheduleFields?.indexOf("eventAlternatives") ?? -1) >= 0)
         for (const index of evidence.tokenIndices) indices.add(index);
     let start = Infinity, end = -Infinity, coordinated = false;
     for (const token of sign.tokens) {
       if (!indices.has(token.index)) continue;
       start = Math.min(start, token.sourceStart);
       end = Math.max(end, token.sourceEnd);
-      coordinated ||= coordinationConnectorKind(token.canonical ?? token.lower) !== "unknown";
+      if (!allowChoiceConnector)
+        coordinated ||= coordinationConnectorKind(token.canonical ?? token.lower) !== "unknown";
+    }
+    if (allowChoiceConnector && start === Infinity && sign.synsem.head.schedule?.sourceRanges?.length) {
+      for (const range of sign.synsem.head.schedule.sourceRanges) {
+        start = Math.min(start, range.start);
+        end = Math.max(end, range.end);
+      }
     }
     return { start, end, coordinated };
   };
-  const daypartRange = eventRange(daypartSign), specificRange = eventRange(eventSign);
+  const daypartRange = eventRange(daypartSign), specificRange = eventRange(eventSign, isChoiceEvent);
   if (daypartRange.start === Infinity || specificRange.start === Infinity ||
       daypartRange.coordinated || specificRange.coordinated) return undefined;
   const start = daypartRange.end <= specificRange.start ? daypartRange.end : specificRange.end;

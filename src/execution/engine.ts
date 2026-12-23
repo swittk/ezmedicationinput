@@ -5163,7 +5163,7 @@ function scheduleTreatmentRelativeCourse(
   // A resumed planner settles only its own pending transition. Another
   // cycle may still have a clipped stage with no accepted completion.
   let awaitingCompletion = false;
-  const consume = (planned = planner.next(), appointment = false): void => {
+  const consume = (planned = planner.next(), appointment = false): AcceptedStageCompletion | undefined => {
     if (!appointment && clippedSupply && awaitingCompletion) {
       clippedSupply.unresolved--;
       awaitingCompletion = false;
@@ -5174,9 +5174,9 @@ function scheduleTreatmentRelativeCourse(
       if (collect && !appointment && window.independentVisit) {
         // Even a counted visit is an independent admission here. Its quota
         // still applies, but it cannot signal completion of the clipped phase.
-        consume(planned, true);
+        const visitCompletion = consume(planned, true);
         if (clippedSupply) clippedSupply.independentVisits = true;
-        planned = planner.next();
+        planned = planner.next(visitCompletion);
         continue;
       }
       // All members must complete before an implicit successor can begin.
@@ -5186,6 +5186,7 @@ function scheduleTreatmentRelativeCourse(
       let pending = dependencies?.pending ?? 0,
         canComplete = Boolean(!appointment && collect && (window.completionPending || !window.end));
       let latest: AcceptedStageCompletion | undefined;
+      let acceptedVisit: AcceptedStageCompletion | undefined;
       let unresolvedCount = 0;
       let earliestUnresolved: Date | undefined, latestUnresolved: Date | undefined;
       const checkUnresolvedCompletion = () => {
@@ -5259,7 +5260,13 @@ function scheduleTreatmentRelativeCourse(
         const waitingSupply = trackCompletion && eventQueryEnd && clippedSupply &&
           waitingBeyondClip(member, eventQueryEnd, timeZone) ? clippedSupply : undefined;
         if (waitingSupply) waitingSupply.pendingMembers++;
-        const deferred = Boolean(collect && (canComplete || trackCompletion) &&
+        const trackVisitCompletion = Boolean(appointment && collect && window.independentVisit &&
+          window.administrations.length === 1 && !member.unlocatedVisitDate &&
+          member.clinicalOpeningKnown !== false &&
+          member.administration.schedule?.explicitEvents?.length &&
+          (member.completionPending || !member.completionEnd) &&
+          finiteCompletionCount(member.administration.schedule?.recurrence) !== undefined);
+        const deferred = Boolean(collect && (canComplete || trackCompletion || trackVisitCompletion) &&
           (member.completionPending || !member.completionEnd) &&
           (member.explicitThrough || finiteCompletionCount(member.administration.schedule?.recurrence) !== undefined));
         const effectiveEnd = cycleOwnedAdministrationEnd(window, member, eventCycleEnd) ??
@@ -5403,6 +5410,7 @@ function scheduleTreatmentRelativeCourse(
           const completeMember = (completion: AcceptedStageCompletion) => {
             if (waitingSupply) waitingSupply.pendingMembers--;
             if (quota.shared) quota.advance = undefined;
+            if (trackVisitCompletion) acceptedVisit = completion;
             if (canComplete) {
               if (resumed && (!member.endExclusive || completion.end < member.endExclusive))
                 member.endExclusive = completion.end;
@@ -5496,7 +5504,7 @@ function scheduleTreatmentRelativeCourse(
       for (let memberIndex = 0; memberIndex < admitted; memberIndex++) {
         scheduleMember(window.administrations[memberIndex], memberIndex);
       }
-      if (appointment) return;
+      if (appointment) return acceptedVisit;
       if (suspended && !window.end && step.repetition + 1 === (stage.count ?? 1) &&
           step.nextStageIndex < course.stages.length) {
         // An independent visit cannot precede this cutoff unless accepted

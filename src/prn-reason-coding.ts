@@ -161,6 +161,14 @@ function lookupPrnReasonDefinition(
         }
       }
     }
+    for (const localized of [definition.i18n, definition.conditionI18n]) {
+      if (!localized) continue;
+      for (const [, label] of objectEntries(localized)) {
+        if (label && arrayIncludes(canonicals, normalizePrnReasonKey(label))) {
+          return definition;
+        }
+      }
+    }
   }
   return undefined;
 }
