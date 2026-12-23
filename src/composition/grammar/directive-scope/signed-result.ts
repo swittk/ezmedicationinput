@@ -38,3 +38,13 @@ export function inheritOperator(witness:object,a:ClinicalAction):SignedAction {
 export function directiveReading(a:ClinicalAction,operator:object,start:number):SignedAction {
   return {directive:a.directive,frame:a.frame,input:a.head?.source.input,target:a.withholding,route:a.route,amount:a.amount,operator,start,end:a.frame.span.end};
 }
+
+/** A selected local modifier belongs to the same signed occurrence, never
+ * an executable medication or an independently selected dose. */
+export function withSignedArguments(a:SignedAction,t:import("../temporal/values").TimeValue):SignedAction{
+ const span={start:Math.min(a.start,t.range.start),end:Math.max(a.end,t.range.end)};
+ const frame=preserveSelectedActionOrigin(a.frame,{...a.frame,span,args:[...a.frame.args,...t.daughters!.map(d=>d.argument)],
+  sourceText:a.input?.slice(span.start,span.end)??a.frame.sourceText});
+ return {...a,...span,frame,directive:{...a.directive,frame},
+  target:a.target&&{...a.target,frame,targetSource:[...a.target.targetSource??[],t.range]}};
+}

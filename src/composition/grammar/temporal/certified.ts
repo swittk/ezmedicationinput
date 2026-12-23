@@ -1,3 +1,4 @@
+import {elapsedPointRules} from "./elapsed-point";
 import {calendarOperands,calendarExceptionHead,calendarExclusion} from "./exception";
 import {occurrenceCount as count,type OccurrenceCount as NumberValue} from "../quantity/occurrence-count";
 import {durationLayout,type DurationFacet,treatmentCycleFamily} from "./treatment-cycle";
@@ -124,7 +125,7 @@ export const certifiedCalendarExceptions:GrammarFamily={lexicalPorts:[calendarEx
 ]};
 export const certifiedTemporalGrammar:GrammarFamily={
  lexicalPorts:[...bounds.lexicalPorts,...eventGrammar.lexicalPorts,...sources.map(s=>s.port)],
- phraseRules:[...dependentRepeatRules,...positivePhaseRules,...bounds.phraseRules,...eventGrammar.phraseRules,...openActionTimeRules,...temporalIntersection(certifiedTimePort),publishMeasuredMember(timedMeasuredMemberPort,fromLeft("qualified")),
+ phraseRules:[...elapsedPointRules(measuredDuration),...dependentRepeatRules,...positivePhaseRules,...bounds.phraseRules,...eventGrammar.phraseRules,...openActionTimeRules,...temporalIntersection(certifiedTimePort),publishMeasuredMember(timedMeasuredMemberPort,fromLeft("qualified")),
   deriveUnary({id:"time.intrinsic-event",input:bareEvent,out:position,assign:{kind:literal("event")},selectedInputs:"left",realize:(_f,t)=>t.value}),
   deriveUnary({id:"time.related-event",input:governedEvent,out:certifiedTimePort,assign:{kind:literal("event")},selectedInputs:"left",realize:(_f,t)=>t.value}),
   ...positions.map(s=>deriveUnary({id:"time.position/"+s.port.id,input:s.port,out:position,assign:{kind:fromLeft("kind")},selectedInputs:"left",realize:(_f,t)=>t.value})),

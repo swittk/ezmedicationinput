@@ -1,3 +1,4 @@
+import {elapsedPoint} from "../temporal/elapsed-point";
 import {negativeSiteEllipsis} from "./site-ellipsis";
 import {offerInstruction} from "../procedure/certified-sequence";
 import {initialAction} from "../action/initial";
@@ -17,7 +18,7 @@ import type {CompositionMember} from "../../domain";
 import type {ParseOptions} from "../../../types";
 import {registeredConditionVocabulary,stockConditionVocabulary} from "./condition";
 import {negativeOperator} from "./negative-source";
-import {markNegative} from "./signed-result";
+import {markNegative,withSignedArguments} from "./signed-result";
 import {careAsInstruction,instructionMember} from "./publication";
 
 /** Overt polarity changes an original selected administration into advice
@@ -41,11 +42,17 @@ const signedAction=[
  deriveBinary({id:"directive-scope.explicit-negative-head",left:negativeOperator,right:signable,out:originalSigned,
   assign:{bareWitness:fromRight("bareWitness")},selectedInputs:"both",realize:(_f,op,a)=>markNegative(op.value,a.value)})];
 const scalar=deriveUnary({id:"directive-scope.original-warning",input:originalSigned,out:signedMember,assign:{},selectedInputs:"left",
- realize:(_f,x)=>{const a=x.value;return instructionMember([a],{start:a.start,end:a.end},[a.operator,a.frame]);}});
+ realize:(_f,x)=>warning(x.value)});
+function warning(a:SignedAction){return instructionMember([a],{start:a.start,end:a.end},[a.operator,a.frame]);}
+const signedElapsed=[
+ deriveBinary({id:"directive-scope.local-elapsed-postposed",left:originalSigned,right:elapsedPoint,out:signedMember,
+  assign:{},selectedInputs:"both",realize:(_f,a,t)=>warning(withSignedArguments(a.value,t.value))}),
+ deriveBinary({id:"directive-scope.local-elapsed-fronted",left:elapsedPoint,right:originalSigned,out:signedMember,
+  assign:{},selectedInputs:"both",realize:(_f,t,a)=>warning(withSignedArguments(a.value,t.value))})];
 export function createDirectiveScopeGrammar(catalog?:ParseOptions):GrammarFamily{
   const {conditionLeadPort,consequentPort,findingPort,conditionRules}=catalog?registeredConditionVocabulary(catalog):stockConditionVocabulary;
   const alt=alternativeLead(catalog);
-  return {lexicalPorts:[conditionLeadPort,consequentPort,findingPort,negativeOperator,alt,...negativeSiteEllipsis.lexicalPorts],phraseRules:[...negativeSiteEllipsis.phraseRules,...conditionRules,...signedAction,scalar,...signedList(originalSigned,signedMember),
+  return {lexicalPorts:[conditionLeadPort,consequentPort,findingPort,negativeOperator,alt,...negativeSiteEllipsis.lexicalPorts],phraseRules:[...negativeSiteEllipsis.phraseRules,...conditionRules,...signedAction,scalar,...signedElapsed,...signedList(originalSigned,signedMember),
     scopeHolder(signedMember,"instruction"),scopeHolder(positiveCareMember,"instruction",careAsInstruction),scopeHolder(measuredMemberPort,"medication"),scopeHolder(timedMeasuredMemberPort,"medication"),
     ...scopeAttachmentRules(consequentPort,alt),offerInstruction(signedMember),publishMember(signedMember)]};
 }
