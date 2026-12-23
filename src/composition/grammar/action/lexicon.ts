@@ -9,7 +9,7 @@ import { resolveActionRelationSurfaceCandidates } from "../../../relation-termin
 import { getRouteMeaning } from "../../../lexer/meaning";
 import { registeredMethodFeature } from "../../../hpsg/method-lexicon";
 import { registerActionLexicalValence, registerIntrinsicActionDirective } from "../../../hpsg/action-binding";
-import { medicationAmountAt, plainClinicalNumberAt } from "../../../hpsg/quantity-lexicon";
+import {quantityNominalsAt} from "./quantity-source";
 import { INSTRUCTION_NOMINAL_ARTICLES, isPerDoseMarker, normalizeTokenLower } from "../../../hpsg/lexical-classes";
 import type { CompositionSourceContext } from "../../source-context";
 import {lexeme,type Lexeme} from "../../kernel";
@@ -25,7 +25,6 @@ export function actionLexicalReceipts(ctx:CompositionSourceContext) {
     const first=tokens[i],last=tokens[j-1],range={start:first.sourceStart,end:last.sourceEnd};
     return Object.freeze({provider,first,last,range:Object.freeze(range),text:input.slice(range.start,range.end),input});
   };
-  const qctx={tokens,options,limit};
   for(let i=0;i<limit;i++){
     const token=tokens[i],lower=normalizeTokenLower(token),raw=token.original;
     const max=actionPhraseSpan(lower,options,tokens,i,limit);
@@ -59,17 +58,7 @@ export function actionLexicalReceipts(ctx:CompositionSourceContext) {
         out.push(lexeme(headPort,i,i+n,value,source));
       }
     }
-    // Quantities are lexical NPs, not administrations. No previously inferred
-    // action/dose caches or nominated owner enter this provider's context.
-    const quantity=medicationAmountAt(qctx,i);
-    if(quantity?.unit) {
-      const value=quantity.range?undefined:plainClinicalNumberAt(qctx,i)?.value;
-      if(value!==undefined||quantity.range){
-        const source=src("quantity-vocabulary",i,quantity.end), dose={value,range:quantity.range,unit:quantity.unit};
-        const argument={role:AdviceArgumentRole.Amount,text:source.text,span:source.range,quantity:{value,range:quantity.range,unit:quantity.unit}};
-        out.push(lexeme<LocalNominal>(nominalPort,i,quantity.end,{source,argument,dose},source));
-      }
-    }
+    quantityNominalsAt(ctx,i,src,out);
     const cn=Math.max(medicationInstructionConceptSpanLimit(lower,options),medicationInstructionConceptSpanLimit(raw.toLowerCase(),options));
     let spelling="",conceptComplete=true;
     for(let n=1;n<=cn&&i+n<=limit;n++){

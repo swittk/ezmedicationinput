@@ -52,3 +52,15 @@ it("retains original amount, site and route receipts without assigning another h
   }
   expect(new Set(receipts.filter(r=>r.port.id==="action.route"&&(r.source as Source).text==="orally").map(r=>(r.source as Source).first)).size).toBe(2);
 });
+it("retains both genuine abbreviation extents without consuming unrelated punctuation",()=>{
+  for(const [s,expected,unit] of [
+    ["รับประทาน 600 มก. ต่อวัน แบ่งเป็น 3 ครั้ง",["600 มก","600 มก."],"mg"],
+    ["Take 2 mg. per day",["2 mg","2 mg."],"mg"],
+    ["Take 2 tablets. Wash hands.",["2 tablets"],"tab"]
+  ] as const){
+    const {receipts}=lexical(s),q=receipts.filter(r=>r.port===nominalPort).map(r=>r.value as LocalNominal)
+      .filter(n=>n.dose?.unit===unit);
+    expect(q.map(n=>n.source.text)).toEqual(expected);
+    for(const n of q){expect(n.argument.normalized).toBe(unit);expect(n.argument.quantity?.unit).toBe(unit);}
+  }
+});
