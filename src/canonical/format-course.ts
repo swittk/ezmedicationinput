@@ -2709,6 +2709,12 @@ export function formatCanonicalCourse(
             /[.!?]$/u.test(text));
       } : undefined,
       deferAdvice ? member => {
+        // A conjunction inside one selectable clause belongs to that arm.
+        // Enclose it at the choice level, just as for several jointly
+        // authored components or a warning. No parsing of rendered words.
+        const r=member.schedule?.recurrence;
+        if ((r?.clocks?.length??0)>1 || (r?.anchors?.length??0)>1 ||
+            (r?.dayOfWeek?.length??0)>1) return true;
         const graph = member.syntax?.instructionGraph;
         if (!graph?.primaryAdministrationSpan) return false;
         let clause: CanonicalSigClause | undefined;

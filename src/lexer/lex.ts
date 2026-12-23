@@ -1502,6 +1502,7 @@ export function lexInput(input: string, options?: ParseOptions): LexToken[] {
   const surfaces=scanSurfaceTokens(input,declaredSurfaceTokenizer(locale));
   const output: LexToken[] = [];
   let parentheses: { surface: number; token: number }[] | undefined;
+  let enclosed: NonNullable<LexToken["parenthesis"]>[] | undefined;
   let hasCompactRange = false;
   let precedingSuffix: ReturnType<typeof parseClockToken>;
   let index = 0;
@@ -1563,9 +1564,8 @@ export function lexInput(input: string, options?: ParseOptions): LexToken[] {
         const open = parentheses?.pop(), first = open && output[open.token];
         if (open && first && first.sourceStart === surfaces[open.surface + 1].start &&
             output[output.length - 1].sourceEnd === surfaces[index - 1].end) {
-          first.parenthesis = { start: first.sourceStart, end: surfaces[index - 1].end,
-            previousEnd: surfaces[open.surface - 1]?.end };
-          output[output.length - 1].closingParenthesis = first.parenthesis;
+          (enclosed ??= []).push({ start: first.sourceStart, end: surfaces[index - 1].end,
+            previousEnd: surfaces[open.surface - 1]?.end });
         }
       } else if ([",", ";", ".", "!", "?"].indexOf(current.original) >= 0) {
         output.push(buildToken(current.original, [current], input));
@@ -1593,6 +1593,20 @@ export function lexInput(input: string, options?: ParseOptions): LexToken[] {
   }
 
   const tokens=completeNumericLexemes(applyLocaleLexicon(output,input,locale,options),input,options,hasCompactRange);
+  // Locale morphology may legitimately split or merge original words.
+  // Transport a real balanced pair only when *both* of its exact source
+  // endpoints survived on the final lexical tape. Never match by spelling.
+  if (enclosed) {
+    const firstAt = new Map<number, LexToken>(), lastAt = new Map<number, LexToken>();
+    for (const t of tokens) {
+      if (!firstAt.has(t.sourceStart)) firstAt.set(t.sourceStart,t);
+      lastAt.set(t.sourceEnd,t);
+    }
+    for (const group of enclosed) {
+      const first=firstAt.get(group.start), last=lastAt.get(group.end);
+      if (first && last) { first.parenthesis=group; last.closingParenthesis=group; }
+    }
+  }
   const unitContext={tokens,options};
   for(let i=0;i<tokens.length;i++){
     const t=tokens[i];
