@@ -156,9 +156,6 @@ import {
 import {
   buildCanonicalParallelRegimen
 } from "./regimen/parallel-course";
-import {
-  eventAlternativeScheduleProjections
-} from "./event-alternatives";
 import { getQuantityComparator, retainedTextLimit } from "./fhir-quantity-operator";
 import type { BoundaryPlan } from "./hpsg/signature";
 import { createBoundaryPlan, takeBoundaryParsedState } from "./regimen/planner";
@@ -167,9 +164,7 @@ import {
   type RegimenGraph
 } from "./regimen/regimen";
 import {
-  administrationTargetProjections, selectedAdministrationTargetIndex,
-  cloneSiteRestrictions, projectSequenceEvidence, utteranceProjectionOwners,
-  projectAdministrationTargetClauses, projectEventAlternativeClause
+  cloneSiteRestrictions, projectSequenceEvidence, utteranceProjectionOwners
 } from "./hpsg/projection";
 import { formatCanonicalClause, formatNativeCanonicalClause, independentTimingText } from "./format";
 import { canonicalWithholdingOccurrence } from "./instruction-graph";
@@ -708,65 +703,14 @@ interface CanonicalMemberProjection {
   choice?: CanonicalAdministration["choice"];
 }
 
-/** Expand typed sites and event alternatives once, before either course owner. */
-function projectCanonicalMembers(
-  state: ParserState,
-  choice?: CanonicalAdministration["choice"],
-  sourceMember = 0, sourceAdministration = sourceMember
-): CanonicalMemberProjection[] {
-  const targets = administrationTargetProjections(state.clauses);
-  const selected = state.eventAlternativeProjection;
-  const schedule = state.primaryClause.schedule;
-  const alternatives = !selected && schedule?.eventAlternatives?.length ? eventAlternativeScheduleProjections(schedule,
-    `event-count:${sourceAdministration + 1}`, selectedAdministrationTargetIndex(state.primaryClause),
-    state.primaryClause.prn?.enabled === true) : undefined;
-  const projections: CanonicalMemberProjection[] = [];
-  for (let index = 0; index < (alternatives?.length || 1); index++) {
-    const alternative = alternatives?.[index];
-    const alternativeIndex = selected ? selected.alternativeIndex : alternative?.alternativeIndex;
-    // Independent positions remain concurrent within the parent choice; only
-    // the selected event daughter acquires its nested event-choice membership.
-    const eventChoice = alternativeIndex !== undefined ? {
-      groupId: "event-choice-" + (sourceMember + 1),
-      branchId: "branch-" + (alternativeIndex + 1)
-    } : undefined;
-    const membership = choice && eventChoice
-      ? { ...choice, nested: eventChoice } : eventChoice ?? choice;
-    const clauses = alternative ? state.clauses.map(clause => clause.schedule?.eventAlternatives
-      ? { ...projectEventAlternativeClause(state, clause, alternativeIndex),
-        schedule: { ...clause.schedule, ...alternative.schedule,
-        count: alternative.schedule.count, countMax: alternative.schedule.countMax } }
-      : clause) : choice && state.selectedEventConstituents?.length
-        ? state.clauses.map(clause => projectEventAlternativeClause(state, clause, undefined, choice)) : state.clauses;
-    for (const target of targets) {
-      // Apply anatomical identity after timing projection so each independently
-      // authored site keeps its own allowance while its timing daughters share it.
-      projections.push({ clauses: projectAdministrationTargetClauses(clauses, target), choice: membership });
-    }
-  }
-  return projections;
+/** Member multiplicity, target, and choice were decided by the registered
+ * grammar. A formatter or FHIR projection cannot authorize additional doses. */
+function projectCanonicalMembers(state: ParserState, choice?: CanonicalAdministration["choice"]): CanonicalMemberProjection[] {
+  return [{clauses:state.clauses, choice}];
 }
-
-/** A shared coordination copies the alternative array while retaining its
- * immutable selected daughters. Equal independently authored choices keep
- * distinct daughter identities and therefore remain independent. */
-function projectCanonicalBatchMembers(
-  states: readonly ParserState[],
-  choices?: readonly CanonicalAdministration["choice"][]
-): CanonicalMemberProjection[][] {
-  let sourceChoices: WeakMap<object, number> | undefined;
-  return states.map((state, index) => {
-    const sourceChoice = state.eventAlternativeProjection?.source ?? state.eventAlternativeSource ??
-      state.primaryClause.schedule?.eventAlternatives?.[0];
-    let sourceMember = index;
-    if (sourceChoice && states.length > 1) {
-      sourceChoices ??= new WeakMap();
-      const prior = sourceChoices.get(sourceChoice);
-      if (prior === undefined) sourceChoices.set(sourceChoice, index);
-      else sourceMember = prior;
-    }
-    return projectCanonicalMembers(state, choices?.[index], sourceMember, index);
-  });
+function projectCanonicalBatchMembers(states: readonly ParserState[],
+  choices?: readonly CanonicalAdministration["choice"][]): CanonicalMemberProjection[][] {
+  return states.map((state,index)=>projectCanonicalMembers(state,choices?.[index]));
 }
 
 /**
