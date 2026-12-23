@@ -1,6 +1,8 @@
 import type {GrammarFamily} from "../../family";
 import {boundedPort,deriveUnary,deriveBinary,literal,oneOf,fromRight,slot} from "../../bounded";
-import {is} from "../../kernel";
+import {is,isOneOf} from "../../kernel";
+import {occurrenceCountLabels} from "../../../locale-realization";
+import {cadenceTimeArgument} from "../../../hpsg/cadence-argument";
 import {AdviceArgumentRole,AdviceRelation} from "../../../types";
 import type {Transition} from "./phase-reference";
 import type {CompositionMember} from "../../domain";
@@ -8,11 +10,11 @@ import {lexicalMeasuredHead} from "../action/certified-ports";
 import type {LexicalHead} from "../action/terms";
 import {courseBody} from "../program/completion";
 import {preserveSelectedActionOrigin} from "../../../action-origin";
-import {lastProgramMember,replaceTerminalUnit} from "../program/sequence";
+import {appendAtPhase,lastProgramMember,replaceTerminalUnit} from "../program/sequence";
 import {standingTime} from "./intersection";
 import type {TimeValue} from "./values";
 import {realizeOwnedTime} from "./owned-time";
-import {openPositivePredecessor,selectedStep} from "./positive-phase";
+import {introducedPredecessor,selectedStep} from "./positive-phase";
 /** A genuinely finite Repeat with an independent cadence licenses an
  * administration only upon discharge by ONE preceding positive regimen.
  * The selected Amount, Method, Route and Site are the very same original
@@ -23,21 +25,30 @@ type Tail={tail:"single"|"nonpositive"};
 const outcomes={tail:oneOf("single","nonpositive")};
 const cadence=boundedPort<Tail,TimeValue>("repeat.authored-timing",outcomes);
 const demand=boundedPort<Tail, {head:LexicalHead;time:TimeValue}>("repeat.requires-original-administration",outcomes);
-function retained(m:CompositionMember,h:LexicalHead,t:TimeValue,marker:Transition):CompositionMember{
+function retained(m:CompositionMember|undefined,h:LexicalHead,t:TimeValue,marker:Transition):CompositionMember{
  const span={start:h.source.range.start,end:t.range.end},text=h.source.input.slice(span.start,span.end);
  const args=[...h.frame.args];for(const c of t.daughters??[]){
   // Here a counted visit is an argument of the instruction, not a new
   // administration, time-of-day or a quantity of medicinal product.
   const a=c.argument;
-  args.push((c.value.count!==undefined||c.value.countMax!==undefined)&&a.quantity?
-   {...a,role:AdviceArgumentRole.Amount,normalized:"dose",quantity:{...a.quantity,unit:"dose"}}:a);
+  const visits=c.value.count??c.value.countMax;
+  if(visits!==undefined&&a.quantity&&t.schedule.period!==undefined){
+   const upper=c.value.countMax!==undefined,labels=occurrenceCountLabels(visits,upper?"maximum":"bounded");
+   args.push({...a,role:AdviceArgumentRole.Time,authoredPhrase:true,i18n:labels,normalized:labels.en,
+    quantity:upper?{value:visits,comparator:"<="}:{value:visits}});
+  }else args.push(visits!==undefined&&a.quantity?{...a,role:AdviceArgumentRole.Amount,normalized:"dose",quantity:{...a.quantity,unit:"dose"}}:
+    c.value.period!==undefined?cadenceTimeArgument(c.value,c.sourceRange,a.text):a);
  }
- const frame=preserveSelectedActionOrigin(h.frame,{...h.frame,span,sourceText:text,args}),v=m.synsem.valence;
+ const frame=preserveSelectedActionOrigin(h.frame,{...h.frame,span,sourceText:text,args}),directive={...h.directive,frame};
+ const instruction={frames:[frame],text,wordingIntent:"selected-action-or-source" as const,attachment:"independent" as const};
+ if(!m)return {key:[frame],sourceRange:span,synsem:{head:{},valence:{instructionActions:[frame],instructionOnlyActions:[frame],
+  instructionDirectives:[directive],instructions:[instruction]},cont:marker.kind==="then"?{instructionRelationMarkers:[{kind:AdviceRelation.Then,sourceRange:marker.sourceRange}]}:{}}};
+ const v=m.synsem.valence;
  return {...m,key:[m,frame],temporalBoundary:{before:m.temporalBoundary?.before},sourceRange:{start:m.sourceRange.start,end:span.end},synsem:{...m.synsem,cont:marker.kind==="then"?{...m.synsem.cont,
   instructionRelations:[...(m.synsem.cont.instructionRelations??[]),{kind:AdviceRelation.Then,
     from:{administration:true,sourceRange:m.administration!.owner.span},to:{action:frame,sourceRange:span},sourceRange:marker.sourceRange}]}:m.synsem.cont,valence:{...v,
-  instructionActions:[...(v.instructionActions??[]),frame],instructionDirectives:[...(v.instructionDirectives??[]),{...h.directive,frame}],
-  instructions:[...(v.instructions??[]),{frames:[frame],text,wordingIntent:"selected-action-or-source",attachment:"independent"}]}}};
+  instructionActions:[...(v.instructionActions??[]),frame],instructionDirectives:[...(v.instructionDirectives??[]),directive],
+  instructions:[...(v.instructions??[]),instruction]}}};
 }
 export const dependentRepeatRules:GrammarFamily["phraseRules"]=[
  deriveUnary({id:"repeat.present-dependent-head",input:lexicalMeasuredHead,out:head,requires:[is(slot(lexicalMeasuredHead,"use"),"repeat")],
@@ -48,8 +59,19 @@ export const dependentRepeatRules:GrammarFamily["phraseRules"]=[
   assign:{tail:literal("nonpositive")},selectedInputs:"left",realize:(_f,s)=>s.value}),
  deriveBinary({id:"repeat.select-local-timing",left:head,right:cadence,out:demand,assign:{tail:fromRight("tail")},selectedInputs:"both",
   realize:(_f,h,t)=>({head:h.value,time:t.value})}),
- deriveBinary({id:"repeat.bind-unique-antecedent",left:openPositivePredecessor,right:demand,out:courseBody,atStart:true,
-  leftRequires:[is(slot(openPositivePredecessor,"tail"),"single")],assign:{tail:fromRight("tail")},selectedInputs:"both",realize:(f,b,r)=>{
+ // The contingent prescription remains visible with its original condition.
+ // This is an instruction about that exact participant, never a scheduled
+ // transmission of an unconditional amount or cadence.
+ deriveBinary({id:"repeat.retain-qualified-reference",left:introducedPredecessor,right:demand,out:courseBody,atStart:true,
+  leftRequires:[is(slot(introducedPredecessor,"tail"),"qualified")],assign:{tail:literal("nonpositive")},selectedInputs:"both",realize:(_f,b,r)=>{
+   const {previous,marker}=b.value;return replaceTerminalUnit(previous,retained(lastProgramMember(previous),r.value.head,r.value.time,marker));}}),
+ deriveBinary({id:"repeat.preserve-unresolved-reference",left:introducedPredecessor,right:demand,out:courseBody,atStart:true,
+  leftRequires:[isOneOf(slot(introducedPredecessor,"tail"),"group","nonpositive")],assign:{tail:literal("nonpositive")},selectedInputs:"both",realize:(_f,b,r)=>{
+   const {previous,marker}=b.value,member=retained(undefined,r.value.head,r.value.time,marker);
+   // The outside instruction is not silently attributed to one OR branch.
+   return appendAtPhase(previous,{key:member.key,members:[member],links:[]},{kind:"independent",implicit:true,sourceRange:marker.sourceRange},marker.key,false);}}),
+ deriveBinary({id:"repeat.bind-unique-antecedent",left:introducedPredecessor,right:demand,out:courseBody,atStart:true,
+  leftRequires:[is(slot(introducedPredecessor,"tail"),"single")],assign:{tail:fromRight("tail")},selectedInputs:"both",realize:(f,b,r)=>{
     const {previous,marker}=b.value,{head:h,time:t}=r.value,prior=lastProgramMember(previous),d=prior.administration!;
     if(f.tail==="nonpositive")return replaceTerminalUnit(previous,retained(prior,h,t,marker));
     const local:CompositionMember={key:[h,d.owner,d.quantity],sourceRange:h.source.range,
