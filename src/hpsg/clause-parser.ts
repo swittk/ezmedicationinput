@@ -27363,12 +27363,14 @@ function groundedAuthoredAdjunctPrograms(context: HpsgClauseContext, starts: Lex
       frame.force === AdviceForce.Warning && !!intrinsicActionDirective(frame)?.explicit;
     // The same marked receiver can carry a fully selected unresolved
     // calendar. A narrower initial weekday is not its dose exclusion.
+    const governedRestriction = (frame: AdviceFrame) => frame.predicate.semanticClass === "withhold-administration" &&
+      frame.args.some(arg => arg.role === AdviceArgumentRole.Activity && arg.relation);
     const dayChoice = hasInteriorDirectiveBoundary(context) && starts.some(row =>
       row?.some(({ sign }) => authoredSignedCadenceMarker(sign)));
     if (!dayChoice && !hasPostposedAuthoredText(context) && !groups?.size &&
         (!hasInteriorDirectiveBoundary(context) ||
           !prepareInstructionCandidates(context).actions.some(({ frame }) =>
-            literalWarning(frame) || !!directAvoidanceNominal(frame) || finiteUndosedActivityHead(frame) || startsPreparation && separateWarning(frame)))) return;
+            literalWarning(frame) || !!directAvoidanceNominal(frame) || governedRestriction(frame) || finiteUndosedActivityHead(frame) || startsPreparation && separateWarning(frame)))) return;
     const adjacent = (a: HpsgSign, b: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, a, b);
     const utterance = (a: HpsgSign, b: HpsgSign) => registeredNativeDaughter(UTTERANCE_RULE, context, a, b);
     const local = (from: number, to: number, host = false) => {
@@ -27522,6 +27524,11 @@ function groundedAuthoredAdjunctPrograms(context: HpsgClauseContext, starts: Lex
         const scoped = localScoped(marker.span.end, to, marker);
         body = scoped?.body;
         carriedAuthoredAdvice ||= scoped?.guard.span.start === marker.span.end;
+        // A postposed guard on the directive's governed Activity is signed
+        // advice. An actual withholding target must keep its drug receiver.
+        if (body && !body.synsem.cont.clinicalAdjunct?.withholding && !body.synsem.cont.clinicalAdjunct?.conditionTarget &&
+            !body.synsem.valence.instructionWithholding?.some(target => !target.adviceOnly))
+          carriedAuthoredAdvice ||= !!body.synsem.valence.instructionActions?.some(governedRestriction);
       }
       if (!body) {
         // A new positively measured command starts a different host. All

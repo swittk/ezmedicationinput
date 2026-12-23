@@ -179,14 +179,21 @@ it.each([
   ["กิน 5 มล เวลา 08:00 และ 21:00 น. งดยา 5 มล ก่อน 9 มล ถ้าเวียนศีรษะ", "9 มล"]
 ])("keeps the governed measure inside its warning in %s", (source, text) => {
   for (const dosage of forms(source)) {
-    const stages = importCanonicalCourse(dosage).stages;
-    expect(stages).toHaveLength(1);
-    expect(stages[0].administrations).toHaveLength(1);
-    const row = stages[0].administrations[0], graph = row.syntax?.instructionGraph;
-    expect(row.amounts?.[0].quantity).toMatchObject({ value: 5, unit: "mL" });
-    expect(graph?.actions[0].args).toContainEqual(expect.objectContaining({ role: "activity", relation: "before", text }));
+    const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+    const amounts = rows.flatMap(row => row.amounts ?? []);
+    expect(amounts.map(amount => amount.quantity)).toEqual([expect.objectContaining({ value: 5, unit: "mL" })]);
+    const warnings = rows.flatMap(row => row.syntax?.instructionGraph ?? []);
+    const owners = warnings.flatMap(graph => graph.actions.filter(action => action.args.some(
+      arg => arg.role === "activity" && arg.relation === "before" && arg.text === text)));
+    expect(owners).toHaveLength(1);
+    expect(owners[0].args).toContainEqual(expect.objectContaining({ role: "object" }));
     if (source.includes("if dizzy") || source.includes("ถ้า"))
-      expect(graph?.relations?.some(edge => edge.kind === "if")).toBe(true);
+      expect(warnings.some(graph => graph.relations?.some(edge => edge.kind === "if" &&
+        graph.actions[edge.toActionIndex!] === owners[0]))).toBe(true);
+    expect(nextDueDoses(dosage, query)).toEqual([
+      "2027-01-01T08:00:00+00:00", "2027-01-01T21:00:00+00:00",
+      "2027-01-02T08:00:00+00:00", "2027-01-02T21:00:00+00:00"
+    ]);
     expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase()).toContain(text.toLowerCase());
     expect(calculateTotalUnits({ ...query, dosage })).toMatchObject({ totalUnits: 70, unit: "mL" });
   }

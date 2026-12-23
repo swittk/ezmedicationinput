@@ -106,14 +106,19 @@ export function selectedElapsedManipulation(action: AdviceFrame, withCadence = f
   return duration;
 }
 
+/** An intrinsic withholding directive is not affirmative care even when
+ * its surface is an imperative and its Object has no selected Dose. */
+export function affirmativeProcedure(frame: AdviceFrame, definition?: MedicationInstructionActionDefinition): boolean {
+  return !!definition?.procedural && frame.force === AdviceForce.Sequence && !frame.polarity && !frame.modality &&
+    frame.predicate.semanticClass !== "withhold-administration";
+}
+
 /** A procedure can close on its own clock, registered Event or selected object
  * duration. Both chart receivers use the original frame, not its wording. */
 export function closedProcedureTimeFrame(action: AdviceFrame, options?: ParseOptions): boolean {
   const range = action.span;
   const def = frameActionDefinition(action, options);
-  if (!def?.procedural || def.definesDose || def.primaryAdministrationHead ||
-      action.predicate.semanticClass === "withhold-administration" || action.force !== AdviceForce.Sequence ||
-      action.polarity || action.modality || !action.args.length)
+  if (!def || !affirmativeProcedure(action, def) || def.definesDose || def.primaryAdministrationHead || !action.args.length)
     return false;
   let localTime = false, duration = false;
   for (let i = 0; i < action.args.length; i++) {

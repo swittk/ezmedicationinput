@@ -8,7 +8,7 @@ import { isCadenceArgument } from "../timing-coding";
 import { hasAdviceArgumentFacts } from "../advice";
 import { getMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { AdviceForce, AdviceArgumentRole, AdviceRelation, type AdviceFrame } from "../types";
-import { selectedActionDoseArgument, directAvoidanceNominal, selectedActionAttachment, selectedLexicalActionDefinition, selectedActionOwnsMethod, hasOpenActionDose, ownsProcedureIndication, ownsProcedureSite, selectedRelativeClockChoice, selectedActionOccurrences, procedureWithoutSelectedDose, selectedMaterialEvent, selectedEventBindingClosed } from "./action-binding";
+import { affirmativeProcedure, selectedActionDoseArgument, directAvoidanceNominal, selectedActionAttachment, selectedLexicalActionDefinition, selectedActionOwnsMethod, hasOpenActionDose, ownsProcedureIndication, ownsProcedureSite, selectedRelativeClockChoice, selectedActionOccurrences, procedureWithoutSelectedDose, selectedMaterialEvent, selectedEventBindingClosed } from "./action-binding";
 import { hasOpenInstructionDirective } from "./action-directives";
 import { reviewOnlyTimedMedication, timedCounselObject } from "./action-scope";
 import { hasOpenInstructionRelation } from "./instruction-relations";
@@ -408,8 +408,7 @@ export function closedGovernedActivitySeries(synsem: HpsgSynsem): AdviceFrame | 
       head.method || head.dose || head.schedule || head.route || valence.prn || valence.site ||
       valence.instructionReferences?.length || synsem.nonlocal?.scopeRequirements?.length) return;
   const frame = frames[0], definition = selectedLexicalActionDefinition(frame);
-  if (!frame.args.length || frame.force !== AdviceForce.Sequence || frame.polarity || frame.modality ||
-      !definition?.procedural) return;
+  if (!frame.args.length || !definition || !affirmativeProcedure(frame, definition)) return;
   let end = directive.head.end, activity = false, nonActivity = false, material = false;
   const origin = selectedActionOrigin(frame);
   const lexicalTime = procedureWithoutSelectedDose(frame, definition) &&
@@ -515,8 +514,7 @@ export function onlyProcedureActivityEvents(sign: HpsgSign): boolean {
 /** Read the original lexical action capability, not the spelling of the verb. */
 export function finiteUndosedActivityHead(frame: AdviceFrame): boolean {
   const def = selectedLexicalActionDefinition(frame);
-  return !!def?.procedural && frame.force === AdviceForce.Sequence && !frame.polarity && !frame.modality &&
-    procedureWithoutSelectedDose(frame, def);
+  return !!def && affirmativeProcedure(frame, def) && procedureWithoutSelectedDose(frame, def);
 }
 /** A finite non-administration head keeps its original direct complements and
  * its own selected Activity. It owes no additional Object or Site. */
