@@ -9,7 +9,7 @@ const g=compileBoundedGrammar({lexicalPorts:[...measuredActionGrammar.lexicalPor
  phraseRules:[...measuredActionGrammar.phraseRules,...certifiedTemporalGrammar.phraseRules]});
 function run(s:string){
  const tokens=tokenize(s,{}),ctx:CompositionSourceContext={state:new ParserState(s,tokens),tokens,limit:tokens.length,dateSpans:[]};
- return g.parse(tokens.length,[...measuredLexicalReceipts(ctx),...certifiedTimeReceipts(ctx)]);
+ return g.parse(tokens.length,[...measuredLexicalReceipts(ctx),...certifiedTimeReceipts(ctx)],undefined,tokens);
 }
 it("certifies every actual cross-boundary posting and the complete installed source incidence",()=>{
  expect(g.certificate.supported).toBe(true);
@@ -34,6 +34,8 @@ it("publishes a period independent of its numerator",()=>{
  const p=run("every 24 hours").best(periodPort)?.value;
  expect(p?.schedule).toMatchObject({period:24,periodUnit:"h"});
  expect(run("twice every 24 hours").best(periodPort)).toBeUndefined();
+ const range=run("q6-8h").best(periodPort);
+ expect(range?.value.schedule).toMatchObject({period:6,periodMax:8,periodUnit:"h"});
 });
 
 import {parseSig,nextDueDoses,calculateTotalUnits,toFhirR5Dosages,formatSig} from "../../src";

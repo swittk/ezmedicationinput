@@ -12,7 +12,7 @@ import {normalizeTokenLower,parseClockToken,MERIDIEM_TOKENS,eventTimingExpressio
 import {mapFrequencyAdverb,buildPeriodScheduleFeature,EVERY_INTERVAL_TOKENS,FREQUENCY_SIMPLE_WORDS,FREQUENCY_TIMES_WORDS} from "../../../hpsg/timing-lexicon";
 import {exactCountCardinalValue} from "../../../hpsg/occurrence-quantity-lexicon";
 import {TIMING_ABBREVIATIONS} from "../../../maps";
-import {compactIntervalParts,mapIntervalUnit} from "../../../timing-period";
+import {compactIntervalParts,mapIntervalUnit,normalizePeriodRange} from "../../../timing-period";
 import {getDayOfWeekMeaning} from "../../../lexer/meaning";
 import {resolveActionRelationSurface} from "../../../relation-terminology";
 import {AdviceArgumentRole as Role,AdviceRelation,type FhirPeriodUnit} from "../../../types";
@@ -24,23 +24,24 @@ type TK="clock"|"event"|"weekday"|"cadence";
 const kinds=oneOf("clock","event","weekday","cadence"),yes=oneOf(true),period=oneOf("period");
 interface TF{readonly kind:TK}
 type Single={readonly original:true};
-interface Period{readonly kind:"period"}
-interface NumberValue{readonly n:number;readonly source:SourceOf}
+interface Period{readonly kind:"period"; readonly precision:"point"|"range"}
+const precision=oneOf("point","range");
+interface NumberValue{readonly n:number;readonly high?:number;readonly source:SourceOf}
 interface PeriodValue{readonly unit:FhirPeriodUnit;readonly source:SourceOf}
 const finiteTime=boundedPort<TF,TimeValue>("time.lexical-position",{kind:kinds},{lexical:"unit"});
 const position=boundedPort<TF,TimeValue>("time.intrinsic-position",{kind:kinds});
 const hour=boundedPort<Single,SourceOf>("time.twelve-hour-operand",{original:yes},{lexical:"unit"});
 const meridiem=boundedPort<Single,SourceOf>("time.meridiem",{original:yes},{lexical:"unit"});
 const governor=boundedPort<TF,SourceOf>("time.position-governor",{kind:kinds},{lexical:"unit"});
-const barePeriod=boundedPort<Period,TimeValue>("time.lexical-period",{kind:period},{lexical:"unit"});
+const barePeriod=boundedPort<Period,TimeValue>("time.lexical-period",{kind:period,precision},{lexical:"unit"});
 const unit=boundedPort<Single,PeriodValue>("time.unit-nominal",{original:yes},{lexical:"unit"});
-const number=boundedPort<Single,NumberValue>("time.positive-cardinal",{original:yes},{lexical:"unit"});
+const number=boundedPort<Pick<Period,"precision">,NumberValue>("time.positive-cardinal",{precision},{lexical:"unit"});
 const every=boundedPort<Single,SourceOf>("time.period-governor",{original:yes},{lexical:"unit"});
 const times=boundedPort<Single,SourceOf>("time.frequency-classifier",{original:yes},{lexical:"unit"});
 const exactCount=boundedPort<Single,NumberValue>("time.simple-frequency",{original:yes},{lexical:"unit"});
-const measuredDuration=boundedPort<Single,TimeValue>("time.measured-period",{original:yes});
+const measuredDuration=boundedPort<Pick<Period,"precision">,TimeValue>("time.measured-period",{precision});
 const count=boundedPort<Single,NumberValue>("time.frequency-numerator",{original:yes});
-export const periodPort=boundedPort<Period,TimeValue>("time.period-only",{kind:period});
+export const periodPort=boundedPort<Period,TimeValue>("time.period-only",{kind:period,precision});
 export const certifiedTimePort=boundedPort<TF,TimeValue>("time.standing-expression",{kind:kinds});
 export interface TimedFrontier{readonly kind:"measured";readonly before:true;readonly after:true;readonly timing:TK}
 export const timedMeasuredMemberPort=boundedPort<TimedFrontier,CompositionMember>("time.measured-holder",{
@@ -54,6 +55,10 @@ const combined=(a:SourceOf,b:SourceOf):SourceOf=>({...a,last:b.last,range:{start
 const endpoint=(a:TimeValue,s:SourceOf,prefix:boolean):TimeValue=>({...a,
  range:{start:prefix?s.range.start:a.range.start,end:prefix?a.range.end:s.range.end},
  origins:prefix?[s.first,...a.origins]:[...a.origins,s.first]});
+function interval(n:number,unit:FhirPeriodUnit,high?:number):HpsgScheduleFeature {
+ if(high===undefined)return buildPeriodScheduleFeature(n,unit);
+ const r=normalizePeriodRange(n,high,unit);return {period:r.low,periodMax:r.high,periodUnit:r.unit,frequency:1};
+}
 function frequency(c:NumberValue,t:TimeValue,prefix:boolean):TimeValue{
  const scope=endpoint(t,c.source,prefix),schedule={...scope.schedule,frequency:c.n,timingCode:undefined,sourceRanges:[scope.range]};return {...scope,schedule};
 }
@@ -72,8 +77,8 @@ export function certifiedTimeReceipts(ctx:CompositionSourceContext):Lexeme<any>[
   if(event?.length===1)out.push(originalFact(ctx,finiteTime,i,i+1,{kind:"event"},t,time(s,{when:[event.timing]})));
   if(weekday?.length)out.push(originalFact(ctx,finiteTime,i,i+1,{kind:"weekday"},t,time(s,{dayOfWeek:weekday})));
   const adv=mapFrequencyAdverb(w),compact=compactIntervalParts(w),periodUnit=compact && mapIntervalUnit(compact.unitSurface);
-  if(adv || compact && periodUnit)out.push(originalFact(ctx,barePeriod,i,i+1,{kind:"period"},t,
-    time(s,adv?buildPeriodScheduleFeature(1,adv):{...buildPeriodScheduleFeature(compact!.period,periodUnit!),periodMax:compact!.periodMax})));
+  if(adv || compact && periodUnit)out.push(originalFact(ctx,barePeriod,i,i+1,{kind:"period",precision:!adv&&compact?.periodMax!==undefined?"range":"point"},t,
+    time(s,adv?buildPeriodScheduleFeature(1,adv):interval(compact!.period,periodUnit!,compact!.periodMax))));
   const timing=t.annotations?.timingAbbreviation??TIMING_ABBREVIATIONS[w];
   if(timing && !adv && !compact && (!event || timing.frequency!==undefined || timing.period!==undefined))
    out.push(originalFact(ctx,finiteTime,i,i+1,{kind:"cadence"},t,time(s,{frequency:timing.frequency,frequencyMax:timing.frequencyMax,
@@ -85,7 +90,9 @@ export function certifiedTimeReceipts(ctx:CompositionSourceContext):Lexeme<any>[
   if(rel===AdviceRelation.In||rel===AdviceRelation.On)out.push(originalFact(ctx,governor,i,i+1,{kind:"weekday"},t,s));
   const per=mapIntervalUnit(w),n=exactCountCardinalValue(t),simple=FREQUENCY_SIMPLE_WORDS[w];
   if(per)out.push(originalFact(ctx,unit,i,i+1,single,t,{unit:per,source:s}));
-  if(n && n>0)out.push(originalFact(ctx,number,i,i+1,single,t,{n,source:s}));
+  if(n && n>0)out.push(originalFact(ctx,number,i,i+1,{precision:"point"},t,{n,source:s}));
+  else if(t.low!==undefined&&t.low>0&&t.high!==undefined&&t.high>=t.low)
+   out.push(originalFact(ctx,number,i,i+1,{precision:"range"},t,{n:t.low,high:t.high,source:s}));
   if(simple)out.push(originalFact(ctx,exactCount,i,i+1,single,t,{n:simple,source:s}));
   if(EVERY_INTERVAL_TOKENS.has(w))out.push(originalFact(ctx,every,i,i+1,single,t,s));
   if(FREQUENCY_TIMES_WORDS.has(w))out.push(originalFact(ctx,times,i,i+1,single,t,s));
@@ -101,16 +108,16 @@ export const certifiedTemporalGrammar:GrammarFamily={
   deriveUnary({id:"time.selected-bare-position",input:position,out:certifiedTimePort,assign:{kind:fromLeft("kind")},realize:(_f,t)=>t.value}),
   deriveBinary({id:"time.position-selection",left:governor,right:position,out:certifiedTimePort,
    unify:[agree(slot(governor,"kind"),slot(position,"kind"))],assign:{kind:fromRight("kind")},realize:(_f,l,r)=>endpoint(r.value,l.value,true)}),
-  deriveUnary({id:"time.standing-period",input:barePeriod,out:periodPort,assign:{kind:fromLeft("kind")},realize:(_f,t)=>t.value}),
-  deriveBinary({id:"time.interval-quantity",left:number,right:unit,out:measuredDuration,assign:{original:literal(true)},
-   realize:(_f,n,u)=>time(combined(n.value.source,u.value.source),buildPeriodScheduleFeature(n.value.n,u.value.unit))}),
-  deriveBinary({id:"time.period-of-unit",left:every,right:unit,out:periodPort,assign:{kind:literal("period")},
+  deriveUnary({id:"time.standing-period",input:barePeriod,out:periodPort,assign:{kind:fromLeft("kind"),precision:fromLeft("precision")},realize:(_f,t)=>t.value}),
+  deriveBinary({id:"time.interval-quantity",left:number,right:unit,out:measuredDuration,assign:{precision:fromLeft("precision")},
+   realize:(_f,n,u)=>time(combined(n.value.source,u.value.source),interval(n.value.n,u.value.unit,n.value.high))}),
+  deriveBinary({id:"time.period-of-unit",left:every,right:unit,out:periodPort,assign:{kind:literal("period"),precision:literal("point")},
    realize:(_f,g,u)=>time(combined(g.value,u.value.source),buildPeriodScheduleFeature(1,u.value.unit))}),
-  deriveBinary({id:"time.period-of-measure",left:every,right:measuredDuration,out:periodPort,assign:{kind:literal("period")},
+  deriveBinary({id:"time.period-of-measure",left:every,right:measuredDuration,out:periodPort,assign:{kind:literal("period"),precision:fromRight("precision")},
    realize:(_f,g,u)=>endpoint(u.value,g.value,true)}),
   deriveUnary({id:"time.absolute-period",input:periodPort,out:certifiedTimePort,assign:{kind:literal("cadence")},realize:(_f,t)=>t.value}),
   deriveUnary({id:"time.single-word-frequency",input:exactCount,out:count,assign:{original:literal(true)},realize:(_f,t)=>t.value}),
-  deriveBinary({id:"time.classified-frequency",left:number,right:times,out:count,assign:{original:literal(true)},
+  deriveBinary({id:"time.classified-frequency",left:number,right:times,out:count,leftRequires:[is(slot(number,"precision"),"point")],assign:{original:literal(true)},
    realize:(_f,n,t)=>({n:n.value.n,source:combined(n.value.source,t.value)})}),
   deriveBinary({id:"time.frequency-per-period",left:count,right:periodPort,out:certifiedTimePort,assign:{kind:literal("cadence")},
    realize:(_f,n,t)=>frequency(n.value,t.value,true)}),
