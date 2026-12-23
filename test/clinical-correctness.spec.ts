@@ -10763,17 +10763,17 @@ describe("governed preparation boundaries and container nominals", () => {
 
   it.each([
     { source: "Apply 1 g gel after cleaning wound with saline BID", qualifier: "cleaning wound with saline", unit: "g" },
-    { source: "Apply 1 g gel after rinsing mouth with 15 mL water BID", qualifier: /\brins(?:e|ing) (?:the )?mouth with 15 mL water\b/iu, unit: "g" },
+    { source: "Apply 1 g gel after rinsing mouth with 15 mL water BID", qualifier: /\brins(?:e|ing) (?:the )?mouth with 15 mL water\b/iu, unit: "g", rinse: true },
     { source: "Apply 1 g gel after cleaning wound with saline to left knee BID", qualifier: "cleaning wound with saline", unit: "g", site: true },
     { source: "ทา 1 กรัม หลังล้างแผลด้วยน้ำเกลือ วันละ 2 ครั้ง นาน 7 วัน", qualifier: "ล้างแผลด้วยน้ำเกลือ", unit: "g" },
     { source: "After cleaning wound with saline, apply 1 g gel BID", qualifier: "cleaning wound with saline", unit: "g" },
-    { source: "After rinsing mouth with 15 mL water, apply 1 g gel BID", qualifier: "rinsing mouth with 15 mL water", unit: "g" },
+    { source: "After rinsing mouth with 15 mL water, apply 1 g gel BID", qualifier: /\brins(?:e|ing) (?:the )?mouth with 15 mL water\b/iu, unit: "g", rinse: true },
     { source: "After washing hands with soap and water, instill 1 drop OD BID", qualifier: "washing hands with soap and water", unit: "drop" },
     { source: "หลังล้างแผลด้วยน้ำเกลือ ทา 1 กรัม วันละ 2 ครั้ง", qualifier: "ล้างแผลด้วยน้ำเกลือ", unit: "g" }
   ])("keeps one administration and the complete local preparation: $source", fixture => {
     const parsed = parseBatch(fixture.source), previews: string[][] = [];
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
-      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      JSON.parse(JSON.stringify(parsed.fhirNext)), JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhirNext)))]) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input), rows = projectCanonicalCourse(course).fhir;
       expect(course.stages.flatMap(stage => stage.administrations)).toHaveLength(1);
       expect(rows[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: fixture.unit });
@@ -10786,6 +10786,21 @@ describe("governed preparation boundaries and container nominals", () => {
         .toMatchObject({ totalUnits: 4, unit: fixture.unit });
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      if (fixture.rinse) {
+        // "Rinse ... then apply" and "apply after rinsing ..." express the
+        // same order. The relation and its two owners, not one tense, matter.
+        const graph = course.stages[0].administrations[0].syntax?.instructionGraph!;
+        const rinse = graph.actions.findIndex(a => a.predicate.lemma === "rinse");
+        const apply = graph.actions.findIndex(a => a.predicate.lemma === "apply");
+        expect(rinse).toBeGreaterThanOrEqual(0);
+        expect(apply).toBeGreaterThanOrEqual(0);
+        expect(graph.actions[rinse].args).toContainEqual(expect.objectContaining({
+          role: AdviceArgumentRole.Substance, conceptId: "water", quantity: { value: 15, unit: "mL" }
+        }));
+        expect(graph.relations).toContainEqual(expect.objectContaining({
+          kind: AdviceRelation.After, fromActionIndex: apply, toActionIndex: rinse
+        }));
+      }
       expect(en.split(fixture.qualifier)).toHaveLength(2);
       expect(en).not.toMatch(/take with/iu);
       expect(th).not.toMatch(/รับประทาน\s*พร้อม/u);
@@ -10794,6 +10809,7 @@ describe("governed preparation boundaries and container nominals", () => {
     }
     expect(previews[1]).toEqual(previews[0]);
     expect(previews[2]).toEqual(previews[0]);
+    expect(previews[3]).toEqual(previews[0]);
   });
 
   it.each([
