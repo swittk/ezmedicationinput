@@ -32,7 +32,13 @@ function selectRouteDefault(
   warn: (warning: string) => void
 ): HpsgRouteFeature | undefined {
   const contextRoute = inferRouteFromContext(context);
-  if (route && route.attachmentClass !== "procedure") {
+  // The oral route a verb such as Take supplies is only its default: a
+  // device-actuation dose (puff) selects its own respiratory route over it,
+  // while an authored route (by mouth) never yields.
+  const verbDefaultOral = route?.code === RouteCode["Oral route"] && !route.sourceRanges && !!method?.sourceRange &&
+    route.sourceRange?.start === method.sourceRange.start && route.sourceRange.end === method.sourceRange.end;
+  if (route && route.attachmentClass !== "procedure" &&
+      !(verbDefaultOral && dose?.attachmentClass !== "procedure" && dose?.unit === "puff")) {
     if (contextRoute !== undefined && route.code !== contextRoute &&
         !(contextRoute === RouteCode["Oral route"] &&
           ROUTE_NEUTRAL_ORAL_FORMS.has(normalizeDosageForm(context?.dosageForm) ?? "") &&
