@@ -18,6 +18,8 @@ interface Scope {
 const scopePort=recordPort<Scope>("directive-scope.closed",{condition:true,last:true,prior:true,link:true,first:true,count:true,proceduralOnly:true});
 const pendingScope=port<{scope:Scope; marker:ControlMarker}>("directive-scope.coordination-valence",
   s=>[s.scope,s.marker]);
+const measuredEdge=port<{medication:CompositionMember; marker:ControlMarker}>("directive-scope.measured-adjunct-valence",
+  v=>[v.medication,v.marker]);
 const openedGuard=port<HpsgInstructionConditionDaughter>("directive-scope.preposed-condition",guardPort.key);
 const markedScope=port<{scope:Scope; marker:ControlMarker}>("directive-scope.exterior-edge",s=>[s.scope,s.marker]);
 function firstScope(condition:HpsgInstructionConditionDaughter,action:SignedAction):Scope {
@@ -60,7 +62,7 @@ function scopeMember(scope:Scope):CompositionMember {
 function attachScope(scope:Scope,marker:ControlMarker,standing:CompositionMember):CompositionMember|undefined {
   const warning=scopeMember(scope),w=warning.synsem,s=standing.synsem;
   return { ...standing,key:[...keyParts(warning.key),...keyParts(marker.key),...keyParts(standing.key)],
-    sourceRange:{start:warning.sourceRange.start,end:standing.sourceRange.end},synsem:{...s,
+    sourceRange:{start:Math.min(warning.sourceRange.start,standing.sourceRange.start),end:Math.max(warning.sourceRange.end,standing.sourceRange.end)},synsem:{...s,
       valence:{...s.valence, instructionActions:[...w.valence.instructionActions!,...(s.valence.instructionActions??[])],
        instructionDirectives:[...w.valence.instructionDirectives!,...(s.valence.instructionDirectives??[])],
        instructions:[...w.valence.instructions!,...(s.valence.instructions??[])],
@@ -68,6 +70,7 @@ function attachScope(scope:Scope,marker:ControlMarker,standing:CompositionMember
       cont:{...s.cont,scopedAdministrations:[...w.cont.scopedAdministrations!,...(s.cont.scopedAdministrations??[])]}}};
 }
 const isComma=field(markerPort,"list-delimiter",m=>!!m.listDelimiter);
+const separateEdge=field(markerPort,"separate-action",m=>m.kind==="then" || m.kind==="boundary"&&!m.listDelimiter);
 const isSequence=field(markerPort,"sequence",m=>m.kind==="then");
 const listLink=field(markerPort,"list-coordinator",m=>!!m.listDelimiter||m.kind==="and");
 const isPreposed=field(scopePort,"fronted",s=>s.condition.sourceEnd<=s.first.start);
@@ -90,13 +93,22 @@ export const directiveScopeRules=[
   binary({id:"directive-scope.signed-conjunct",left:pendingScope,right:signedPort,out:scopePort,
     apply:({value:{scope,marker}},a)=>({condition:scope.condition,first:scope.first,last:a.value,prior:scope,
       count:scope.count+1,link:marker,proceduralOnly:scope.proceduralOnly && !a.value.amount && (!a.value.target || !!a.value.target.adviceOnly)})}),
-  binary({id:"directive-scope.exterior-sequence",left:scopePort,right:markerPort,out:markedScope,
-    rightRequires:[is(isSequence,true)],apply:(s,m)=>({scope:s.value,marker:m.value})}),
+  binary({id:"directive-scope.exterior-marker",left:scopePort,right:markerPort,out:markedScope,
+    rightRequires:[is(separateEdge,true)],apply:(s,m)=>({scope:s.value,marker:m.value})}),
   binary({id:"directive-scope.punctuated-sequence",left:pendingScope,right:markerPort,out:markedScope,
     leftRequires:[is(pendingComma,true)],rightRequires:[is(isSequence,true)],apply:(s,m)=>({scope:s.value.scope,marker:m.value})}),
   binary({id:"directive-scope.independent-medication",left:markedScope,right:memberPort,out:memberPort,
+    // This exact typed attachment leaves one medication; generic coordination
+    // is less informative than an actual independently guarded advice adjunct.
+    weight:1,
     leftRequires:[is(exteriorWarning,true)],rightRequires:[is(executable,true)],
     apply:({value:{scope,marker}},right)=>attachScope(scope,marker,right.value)}),
+  binary({id:"directive-scope.measured-marker",left:memberPort,right:markerPort,out:measuredEdge,
+    leftRequires:[is(executable,true)],rightRequires:[is(separateEdge,true)],
+    apply:(m,e)=>({medication:m.value,marker:e.value})}),
+  binary({id:"directive-scope.trailing-nondosing-adjunct",left:measuredEdge,right:scopePort,out:memberPort,
+    rightRequires:[is(field(scopePort,"scope.procedural-only",s=>s.proceduralOnly),true)],weight:1,
+    apply:({value:{medication,marker}},s)=>attachScope(s.value,marker,medication)}),
   unary({id:"directive-scope.advice-member",input:signedPort,out:memberPort,
     apply:({value:a})=>memberOf([a],{start:a.start,end:a.end},[a.frame,a.target??null,a.operator])}),
   unary({id:"directive-scope.scoped-member",input:scopePort,out:memberPort,

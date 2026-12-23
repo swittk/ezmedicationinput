@@ -36,7 +36,7 @@ export function conditionLexicalReceipts(c:HpsgClauseContext) {
       let end=start+marker.end;
       while(end>start && /\s/u.test(input[end-1])) end--;
       const j=ends.get(end);
-      if(j!==undefined && j>i) out.push(lexeme(conditionLeadPort,i,j,{
+      if(j!==undefined && j>i) out.push(lexeme<Lead>(conditionLeadPort,i,j,{
         relation:marker.marker==="unless"?AdviceRelation.Unless:AdviceRelation.If,
         range:{start,end},...(marker.marker==="only-if"?{restrictive:true as const}:{})},first));
     }

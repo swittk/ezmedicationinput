@@ -25,7 +25,7 @@ export function negativeLexicalReceipts(c:HpsgClauseContext) {
       while(j<end && normalizeTokenLower(c.tokens[j])===prefix.parts[j-i])j++;
       if(j!==end || end>=c.limit)continue;
       const next=c.tokens[end].sourceStart;
-      out.push(lexeme(negativePort,i,end,{range:{start:token.sourceStart,end:c.tokens[end-1].sourceEnd},occurrence:token,next,
+      out.push(lexeme<NegativeOperator>(negativePort,i,end,{range:{start:token.sourceStart,end:c.tokens[end-1].sourceEnd},occurrence:token,next,
         prefixText:c.state.input.slice(token.sourceStart,next)},token));
     }
   }
